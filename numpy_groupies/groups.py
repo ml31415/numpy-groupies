@@ -1,5 +1,7 @@
-"""The tools of the groups: the ways to lay them out, to number them and to
-carry their values.
+"""The tools of the groups: the ways to lay them out and to carry their values.
+
+The numbering of the groups - the labelling of the values into the group labels
+the aggregations take - lives in :mod:`numpy_groupies.labeling`.
 """
 
 from collections.abc import Iterable, Sequence
@@ -29,65 +31,6 @@ def multi_arange(n: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
     ret[n_cumsum[n_mask]] -= n[n_mask]
     ret[0] -= 1
     return cast("npt.NDArray[np.intp]", np.cumsum(ret)[:-1])
-
-
-def label_contiguous_1d(X: npt.NDArray[np.number]) -> npt.NDArray[np.intp]:
-    """Label each contiguous block of truthy (or equal) values, starting at 1.
-    E.g. ``[F T T F F T]`` -> ``[0 1 1 0 0 2]``.
-
-    WARNING: the API is liable to change!
-    """
-
-    if X.ndim != 1:
-        raise ValueError("this is for 1d masks only.")
-
-    is_start = np.empty(len(X), dtype=bool)
-    is_start[0] = X[0]  # True if X[0] is True or non-zero
-
-    if X.dtype.kind == "b":
-        # the kind test has established a boolean array, the signature says generic
-        M = cast("npt.NDArray[np.bool_]", X)
-        is_start[1:] = ~M[:-1] & M[1:]
-    else:
-        M = X.astype(bool)
-        is_start[1:] = X[:-1] != X[1:]
-        is_start[~M] = False
-
-    L = np.cumsum(is_start)
-    L[~M] = 0
-    return cast("npt.NDArray[np.intp]", L)
-
-
-def relabel_groups_unique(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
-    """Relabel groups to fill gaps, keeping order. See ``relabel_groups_masked``.
-    E.g. unique input groups ``1,2,3,5`` -> group 5 becomes ``4``.
-    """
-
-    keep_group = np.zeros(np.max(group_idx) + 1, dtype=bool)
-    keep_group[0] = True
-    keep_group[group_idx] = True
-    return relabel_groups_masked(group_idx, keep_group)
-
-
-def relabel_groups_masked(
-    group_idx: npt.NDArray[np.integer], keep_group: npt.NDArray[np.bool_]
-) -> npt.NDArray[np.intp]:
-    """Relabel groups so that groups masked out by ``keep_group`` are removed and the
-    gaps are filled, keeping order (``keep_group[0]`` is meaningless, group 0 stays).
-    E.g. removing group 2 of ``[0 3 3 0 2 5]`` relabels 3, 5 to 2, 4.
-    """
-
-    # astype(bool) is what normalizes an int mask that arrives anyway
-    keep_group = keep_group.astype(bool, copy=False)
-    if not keep_group[0]:  # ensuring keep_group[0] is True makes life easier
-        # the copy belongs here, to the one write of its own, and not to a flag
-        # that has to read the element it is about to change
-        keep_group = keep_group.copy()
-        keep_group[0] = True
-
-    relabel = np.zeros(keep_group.size, dtype=group_idx.dtype)
-    relabel[keep_group] = np.arange(np.count_nonzero(keep_group))
-    return cast("npt.NDArray[np.intp]", relabel[group_idx])
 
 
 def exact_integer_group_mean(

@@ -276,9 +276,12 @@ Small tools around `aggregate`, all exported from the package root. They need Nu
 | `step_count(group_idx)`                       | Number of runs of equal, contiguous labels in `group_idx`. |
 | `step_indices(group_idx)`                     | The edges of those runs, `step_count(group_idx) + 1` values including the start and the end. |
 | `multi_arange(n)`                            | The concatenation of `arange(k)` for every `k` in `n` — a vectorised `np.hstack([np.arange(k) for k in n])`. |
-| `label_contiguous_1d(X)`                     | Labels consecutive blocks 1, 2, 3, …, leaving `0` or `False` as 0. |
-| `relabel_groups_unique(group_idx)`           | Closes gaps in sparse labels while keeping their order. |
-| `relabel_groups_masked(group_idx, keep_group)` | Drops the groups where `keep_group` is false and shifts the remaining ones down; the dropped items end up in group 0. |
+| `label_contiguous(X)`                   | Labels the contiguous blocks of equal (or truthy) values 1, 2, 3, …, leaving `0` or `False` as 0. |
+| `relabel_dense(values)`                      | Relabels the values densely, by their ascending order — the group labels without the gaps. |
+| `relabel_masked(group_idx, keep_group)`      | Drops the groups where `keep_group` is false and shifts the remaining ones down; the dropped items end up in group 0. |
+| `to_labels(values, *, sort=False)`            | Labels the values by their equality, the labels counting in the order of the first appearance (as `pandas.factorize` does) or sorted (`sort=True`). Answers the labels and the values of the labels. |
+| `combine_labels(label_arrays)`               | Combines several label vectors into one, every distinct combination getting an id of its own (a mixed radix code over the columns). |
+| `label_periods(values, freq="day")`       | Groups the datetimes into the periods of a calendar — `year`, `quarter`, `month`, `week`, `day`, `hour`, `minute`, `second` and the smaller ones. Answers the labels and the starts of the periods. |
 | `default_fill_value(func, dtype=None)`       | The `fill_value` `aggregate` would use for empty groups, see [Fill values](#fill-values). `func` may be a name, an alias or a callable; pass the `dtype` of your real output to get the value that would actually be used. |
 | `purge_cache()`                               | Removes the cached compiles of the Numba backend — the directory `$NUMBA_CACHE_DIR` (or `~/.cache/numba/numpy_groupies`) and the leftovers of the versions that cached next to their source. Returns the number of the files removed. Needs no NumPy. Pass `cache_dir` and `source_tree` to sweep other directories than the ones of the package. |
 
@@ -288,19 +291,41 @@ Small tools around `aggregate`, all exported from the package root. They need Nu
 a - npg.uaggregate(group_idx, a, func="mean")
 ```
 
-Since the output size of `aggregate` is `max(group_idx) + 1`, sparse labels waste memory. The two `relabel_…` functions close those gaps:
+Since the output size of `aggregate` is `max(group_idx) + 1`, sparse labels waste memory. The `relabel_…` functions close those gaps:
 
 ```python
 group_idx = np.array([0, 3, 3, 3, 0, 2, 5, 2, 0, 1, 1, 0, 3, 5, 5])
 
-npg.relabel_groups_unique(group_idx)
+npg.relabel_dense(group_idx)
 # array([0, 3, 3, 3, 0, 2, 4, 2, 0, 1, 1, 0, 3, 4, 4])     label 4 was unused, so 5 -> 4
 
-npg.relabel_groups_masked(group_idx, np.array([0, 1, 0, 1, 1, 1]))
+npg.relabel_masked(group_idx, np.array([0, 1, 0, 1, 1, 1]))
 # array([0, 2, 2, 2, 0, 0, 4, 0, 0, 1, 1, 0, 2, 4, 4])     group 2 dropped, its items merged into group 0
 ```
 
 `keep_group[0]` is ignored — group 0 is where the dropped items go.
+
+`to_labels` is the way to the group labels of the values that carry none — the strings, the floats, the dates:
+
+```python
+npg.to_labels(["b", "a", "b"])
+# Factorization(labels=array([0, 1, 0]), uniques=array(['b', 'a'], dtype='<U1'))
+
+npg.to_labels(["b", "a", "b"], sort=True)
+# Factorization(labels=array([1, 0, 1]), uniques=array(['a', 'b'], dtype='<U1'))
+```
+
+The labels count in the order the values appear first, as `pandas.factorize` counts them; the values of the labels follow the labels. The nan is a value like any other and gets a label of its own — the aggregations of the package know no sentinel for the missing values. `npg.factorize` is the same function under the name pandas gives it.
+
+`combine_labels` puts several label vectors into one, and `label_periods` groups the datetimes into the periods of a calendar:
+
+```python
+npg.combine_labels([[0, 0, 1, 1], [0, 1, 0, 1]])
+# array([0, 1, 2, 3])
+
+npg.label_periods(np.array(["2021-05-03", "2021-05-17", "2021-06-01"], dtype="datetime64[D]"), "month").uniques
+# array(['2021-05', '2021-06'], dtype='datetime64[M]')
+```
 
 `step_count` and `step_indices` look for runs of equal values as they are stored, without sorting or hashing, so they assume a `group_idx` whose equal labels are contiguous, e.g. data sorted by group. Runs are counted as they appear, hence a label that shows up in two separate places counts as two runs:
 
@@ -314,12 +339,12 @@ edges = npg.step_indices(gi)
 [gi[i:j] for i, j in zip(edges[:-1], edges[1:])]      # the four runs
 ```
 
-`label_contiguous_1d` labels the runs of a boolean array, where every block of `True` is one run, or of an array where every block of identical non-zero values is one. The result is a ready-made `group_idx` for "aggregate over each run of …" questions:
+`label_contiguous` labels the contiguous blocks of a boolean array, where every block of `True` is one block, or of an array where every block of identical non-zero values is one. The result is a ready-made `group_idx` for "aggregate over each block of …" questions:
 
 ```python
-npg.label_contiguous_1d(np.array([False, True, True, False, False, True]))
+npg.label_contiguous(np.array([False, True, True, False, False, True]))
 # array([0, 1, 1, 0, 0, 2])
-npg.label_contiguous_1d(np.array([0, 3, 3, 0, 0, 5, 5, 5, 1, 1, 0, 2]))
+npg.label_contiguous(np.array([0, 3, 3, 0, 0, 5, 5, 5, 1, 1, 0, 2]))
 # array([0, 1, 1, 0, 0, 2, 2, 2, 3, 3, 0, 4])
 ```
 

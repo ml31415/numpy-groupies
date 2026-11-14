@@ -5,13 +5,17 @@ of a value is the label at its position.  Real data rarely carries such labels -
 it carries strings, floats, dates - so it has to be labelled first.  This module
 holds that labelling:
 
-- :func:`factorize` labels the values by their equality, densely and in the
-  order of their sorted values, and answers the values of the labels as well.
+- :func:`to_labels` labels the values by their equality, densely and in the
+  order of their first appearance, and answers the values of the labels as well.
 - :func:`relabel_dense` relabels an already labelled vector densely, by the
   ascending order of the labels.
+- :func:`relabel_masked` drops the groups a mask keeps out and fills the gaps
+  the dropping leaves.
+- :func:`label_contiguous` labels the contiguous blocks of equal (or
+  truthy) values.
 - :func:`combine_labels` combines several label vectors into one, every
   distinct combination getting its own id.
-- :func:`label_datetime` groups the datetimes into the periods of a calendar -
+- :func:`label_periods` groups the datetimes into the periods of a calendar -
   the year, the quarter, the month, the week, the day and the smaller ones.
 
 The labelling by the *patterns* - the bytes of a string, the bits of a float -
@@ -28,7 +32,16 @@ from typing import Any, NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
-__all__ = ["Factorization", "combine_labels", "factorize", "label_datetime", "relabel_dense"]
+__all__ = [
+    "Factorization",
+    "combine_labels",
+    "factorize",
+    "label_contiguous",
+    "label_periods",
+    "relabel_dense",
+    "relabel_masked",
+    "to_labels",
+]
 
 
 class Factorization(NamedTuple):
@@ -58,16 +71,16 @@ class Factorization(NamedTuple):
         return cast("npt.NDArray[Any]", values)
 
 
-def factorize(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
+def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
     """Label the values densely, by their equality.
 
     The labels are the group labels the aggregations of the package take: they
     are non-negative integers, every distinct value has one of its own, and the
     values of the labels are the values themselves.
 
-        >>> factorize(["b", "a", "b"]).labels
+        >>> to_labels(["b", "a", "b"]).labels
         array([0, 1, 0])
-        >>> factorize(["b", "a", "b"]).uniques
+        >>> to_labels(["b", "a", "b"]).uniques
         array(['b', 'a'], dtype='<U1')
 
     The labels count in the order the values appear first - the order
@@ -100,6 +113,16 @@ def factorize(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
     return Factorization(labels=labels.astype(np.intp, copy=False), uniques=uniques)
 
 
+def factorize(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
+    """The labels of the values - :func:`to_labels` under the name of pandas.
+
+    ``pandas.factorize`` labels the values the same way, the labels counting in
+    the order of the first appearance; the name is kept for the pandas users,
+    the function of the package is :func:`to_labels`.
+    """
+    return to_labels(values, sort=sort)
+
+
 def relabel_dense(strata: npt.ArrayLike) -> npt.NDArray[np.intp]:
     """Relabel the strata densely, by the ascending order of their values.
 
@@ -109,11 +132,70 @@ def relabel_dense(strata: npt.ArrayLike) -> npt.NDArray[np.intp]:
     The labels of the answer are the positions of the strata in the sorted array
     of the distinct ones, so the labelling is dense and ordered - the order the
     aggregations of the package expect of a group index.
+
+    The group indices are relabelled the same way; the labelling of the values
+    themselves is :func:`to_labels`.
     """
     arr = np.asanyarray(strata)
     if arr.ndim != 1:
         raise ValueError("the strata must be a 1d array.")
     return np.unique(arr, return_inverse=True)[1].astype(np.intp, copy=False)
+
+
+def relabel_masked(group_idx: npt.ArrayLike, keep_group: npt.ArrayLike) -> npt.NDArray[np.intp]:
+    """Relabel the groups so that the groups a mask keeps out are removed and the
+    gaps are filled, keeping the order of the group indices.
+
+    E.g. removing the group 2 of ``[0 3 3 0 2 5]`` relabels 3 and 5 to 2 and 4.
+
+    The group 0 stays whatever the mask says - it is the group of the values
+    that are in no group at all, and it keeps its place in the numbering.
+    """
+    idx = np.asanyarray(group_idx)
+    keep = np.asanyarray(keep_group).astype(bool, copy=False)
+    if keep.size == 0:
+        raise ValueError("the mask must have a group 0.")
+    if not keep[0]:  # ensuring keep[0] is True makes life easier
+        # the copy belongs here, to the one write of its own, and not to a flag
+        # that has to read the element it is about to change
+        keep = keep.copy()
+        keep[0] = True
+
+    relabel = np.zeros(keep.size, dtype=idx.dtype)
+    relabel[keep] = np.arange(np.count_nonzero(keep))
+    return cast("npt.NDArray[np.intp]", relabel[idx])
+
+
+def label_contiguous(values: npt.ArrayLike) -> npt.NDArray[np.intp]:
+    """Label the contiguous blocks of equal (or truthy) values.
+
+    E.g. ``[F T T F F T]`` -> ``[0 1 1 0 0 2]``.
+
+    The values of a block of truthy values share a label, the falsy ones get the
+    label 0 - the blocks of the equal values are numbered in the order they
+    appear.
+    """
+    arr = np.asanyarray(values)
+    if arr.ndim != 1:
+        raise ValueError("the values must be a 1d array.")
+    if arr.size == 0:
+        return np.zeros(0, dtype=np.intp)
+
+    is_start = np.empty(arr.shape[0], dtype=bool)
+    is_start[0] = bool(arr[0])
+
+    if arr.dtype.kind == "b":
+        # the kind test has established a boolean array, the signature says generic
+        mask = cast("npt.NDArray[np.bool_]", arr)
+        is_start[1:] = ~mask[:-1] & mask[1:]
+    else:
+        truthy = arr.astype(bool)
+        is_start[1:] = arr[:-1] != arr[1:]
+        is_start[~truthy] = False
+
+    labels = np.cumsum(is_start)
+    labels[~arr.astype(bool)] = 0
+    return cast("npt.NDArray[np.intp]", labels)
 
 
 def combine_labels(label_arrays: Sequence[npt.ArrayLike]) -> npt.NDArray[np.int64]:
@@ -156,7 +238,7 @@ def combine_labels(label_arrays: Sequence[npt.ArrayLike]) -> npt.NDArray[np.int6
     return combined
 
 
-def label_datetime(values: npt.ArrayLike, freq: str = "day") -> Factorization:
+def label_periods(values: npt.ArrayLike, freq: str = "day") -> Factorization:
     """Group the datetimes into the periods of a calendar.
 
     The period is the one the frequency names - ``"year"``, ``"quarter"``,
@@ -166,7 +248,7 @@ def label_datetime(values: npt.ArrayLike, freq: str = "day") -> Factorization:
     the package, the values of the labels are the starts of the periods.
 
         >>> dates = np.array(["2021-05-03", "2021-05-17", "2021-06-01"], dtype="datetime64[D]")
-        >>> label_datetime(dates, "month").uniques
+        >>> label_periods(dates, "month").uniques
         array(['2021-05', '2021-06'], dtype='datetime64[M]')
 
     The quarter starts in january, april, july and october, the week on the

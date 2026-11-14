@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 
     import numpy.typing as npt
 
+    from numpy_groupies.labeling import Factorization
     from numpy_groupies.registry import FuncName
     from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 
@@ -90,9 +91,13 @@ if TYPE_CHECKING:
     step_count: Callable[[npt.NDArray[np.integer]], int] | None
     step_indices: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
     multi_arange: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
-    label_contiguous_1d: Callable[[npt.NDArray[np.number]], npt.NDArray[np.intp]] | None
-    relabel_groups_unique: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
-    relabel_groups_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
+    label_contiguous: Callable[[npt.NDArray[np.number]], npt.NDArray[np.intp]] | None
+    relabel_dense: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
+    relabel_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
+    to_labels: Callable[[npt.ArrayLike], Factorization] | None
+    factorize: Callable[[npt.ArrayLike], Factorization] | None
+    combine_labels: Callable[[Sequence[npt.ArrayLike]], npt.NDArray[np.int64]] | None
+    label_periods: Callable[..., Factorization] | None
     default_fill_value: Callable[..., AFillValue] | None
 
 
@@ -126,8 +131,10 @@ except ImportError:
     npg_numpy = None
     aggregate_np = None
     aggregate_numpy = None
-    multi_arange = label_contiguous_1d = None
-    relabel_groups_masked = relabel_groups_unique = None
+    multi_arange = label_contiguous = None
+    relabel_dense = relabel_masked = None
+    to_labels = factorize = None
+    combine_labels = label_periods = None
     default_fill_value = None
     step_count = step_indices = None
 
@@ -145,11 +152,15 @@ else:
         sys.modules["numpy_groupies.aggregate_numpy"] = npg_numpy
 
     from numpy_groupies.fills import default_fill_value
-    from numpy_groupies.groups import (
-        label_contiguous_1d,
-        multi_arange,
-        relabel_groups_masked,
-        relabel_groups_unique,
+    from numpy_groupies.groups import multi_arange
+    from numpy_groupies.labeling import (
+        combine_labels,
+        factorize,
+        label_contiguous,
+        label_periods,
+        relabel_dense,
+        relabel_masked,
+        to_labels,
     )
 
 try:
