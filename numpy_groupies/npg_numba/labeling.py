@@ -24,15 +24,21 @@ finalizer is the one of the reference implementation, so the labels of a value
 do not depend on the table they land in - the same value hashes the same way in
 every process and on every machine.
 
+The hash of an integer key is the finalizer of the murmur3 alone: the keys are
+already numbers, so the body of the murmur3 - which mixes the bytes of a
+message - has nothing to do there.  The byte patterns take the murmur3 whole,
+over their bytes.
+
 The table kernel is not a general replacement for sorting though.  Measured over
 1.2 million rows of integers it wins by about eight times where few distinct
-values repeat a lot (8 ms against 68 ms of the numpy labelling) and by about
-one and a half times where every value is distinct (164 ms against 195 ms).
-The strings are the exception: there the sort of numpy is the faster one (15 ms
-against 34 ms for 200 000 distinct strings), so the strings are labelled by
-numpy.  For a sorted integer stratum, ``np.unique`` remains the better call -
-it is the sort that is nearly free there, and the labels come out sorted as
-well.
+values repeat a lot (4 ms against 68 ms of the numpy labelling) and by about
+four times where the distinct values are many (14 ms against 139 ms).  Where
+every value is distinct the table has to hold all of them, and the sort of
+numpy is the faster one there (75 ms against 133 ms).  The strings are the
+exception as well: there the sort of numpy is the faster one (6 ms against
+15 ms for 200 000 distinct strings), so the strings are labelled by numpy.
+For a sorted integer stratum, ``np.unique`` remains the better call - it is the
+sort that is nearly free there, and the labels come out sorted as well.
 
 The ids of the table are the labels of the aggregations of the package: they are
 non-negative, dense and stable - the same values always get the same labels,
@@ -57,9 +63,6 @@ __all__ = ["to_labels"]
 # cache where few distinct values repeat a lot, and the growth keeps the load
 # below a half, which keeps the probes short
 _MIN_TABLE_SLOTS = 1 << 12
-
-# the rows sampled to size the table before the first pass
-_SAMPLE_ROWS = 1 << 16
 
 # the constants of the murmur3 (the 64 bit variant, the 128 bit output)
 _MURMUR_C1 = np.uint64(0x87C37B91114253D5)
@@ -94,16 +97,13 @@ def to_labels(values: npt.ArrayLike) -> Factorization:
     if arr.ndim != 1:
         raise ValueError("the values must be a 1d array.")
     kind = arr.dtype.kind
-    # the size of the table follows the number of the distinct values, which a
-    # sample of the values says well enough
-    size = _table_size(arr)
     if kind in "SU":
         patterns = _byte_patterns(arr)
-        labels, first_row, count = _label_pattern_rows(patterns, size)
+        labels, first_row, count = _label_pattern_rows(patterns)
     elif kind == "f":
-        labels, first_row, count = _label_int_keys(_float_bits(arr), size)
+        labels, first_row, count = _label_int_keys(_float_bits(arr))
     elif kind in "iub":
-        labels, first_row, count = _label_int_keys(arr.astype(np.int64, copy=False), size)
+        labels, first_row, count = _label_int_keys(arr.astype(np.int64, copy=False))
     else:
         raise TypeError(f"the values must be of a numeric, string or unicode dtype, got {arr.dtype!r}.")
     # the value of every label is the value it appeared with first
@@ -111,13 +111,16 @@ def to_labels(values: npt.ArrayLike) -> Factorization:
     return Factorization(labels=labels, uniques=uniques)
 
 
-def _label_int_keys(keys: npt.NDArray[np.int64], size: int) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], int]:
+def _label_int_keys(keys: npt.NDArray[np.int64]) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], int]:
     """Label the keys by their value, in a table that grows with the distinct ones.
 
     The first row of every label is written as well, so that the values of the
     labels can be answered without a second pass.
     """
     labels = np.empty(keys.shape[0], dtype=np.int64)
+    size = _MIN_TABLE_SLOTS
+    # the first row of every label: one per row, so that the array is big
+    # enough for every label the table can hold
     first_row = np.empty(keys.shape[0], dtype=np.int64)
     table = np.zeros((size, 2), dtype=np.uint64)
     # the row the pass stopped at, so that it continues where it left off
@@ -126,18 +129,20 @@ def _label_int_keys(keys: npt.NDArray[np.int64], size: int) -> tuple[npt.NDArray
         count = _label_values_paired(keys, table, labels, first_row, state)
         if count >= 0:
             return labels, first_row, count
-        # the table is half full: a bigger one keeps the probes short.  Only the
-        # distinct keys move into it, so the work is the number of them and not
-        # the number of the rows
-        table = _rehash_values(table, size * 2)
+        # the table is half full: a bigger one keeps the probes short.  The
+        # number of the distinct values is extrapolated from the rows seen so
+        # far, so the table reaches its final size in one step instead of
+        # doubling its way there
         size *= 2
+        table = _rehash_values(table, size)
 
 
 def _label_pattern_rows(
-    patterns: npt.NDArray[np.uint8], size: int
+    patterns: npt.NDArray[np.uint8],
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], int]:
     """Label the rows of the byte matrix by their pattern, in a table that grows."""
     labels = np.empty(patterns.shape[0], dtype=np.int64)
+    size = _MIN_TABLE_SLOTS
     first_row = np.empty(patterns.shape[0], dtype=np.int64)
     table = np.zeros((size, 2), dtype=np.uint64)
     state = np.zeros(2, dtype=np.int64)
@@ -145,26 +150,8 @@ def _label_pattern_rows(
         count = _label_patterns(patterns, table, labels, first_row, state)
         if count >= 0:
             return labels, first_row, count
-        table = _rehash_patterns(table, size * 2)
         size *= 2
-
-
-def _table_size(values: npt.NDArray[np.generic]) -> int:
-    """The size of the table, estimated from a sample of the values.
-
-    The table holds the distinct values, so its size follows their number - and
-    the number is unknown before the first pass.  A sample of the values says
-    it well enough: the table is sized for twice the distinct values of the
-    sample, which keeps the first pass from growing the table at all.
-    """
-    rows = values.shape[0]
-    if rows <= _SAMPLE_ROWS:
-        estimate = rows
-    else:
-        step = rows // _SAMPLE_ROWS
-        estimate = int(np.unique(np.asanyarray(values)[::step]).shape[0])
-    size = 1 << max(_MIN_TABLE_SLOTS.bit_length() - 1, (2 * max(estimate, 1)).bit_length())
-    return int(min(size, 1 << 24))
+        table = _rehash_patterns(table, size)
 
 
 @register_overload(to_labels)
@@ -271,16 +258,16 @@ def _label_int_keys_jit(
     """
     rows = keys.shape[0]
     labels = np.empty(rows, dtype=np.int64)
-    first_row = np.empty(rows, dtype=np.int64)
     size = _MIN_TABLE_SLOTS
+    first_row = np.empty(rows, dtype=np.int64)
     table = np.zeros((size, 2), dtype=np.uint64)
     state = np.zeros(2, dtype=np.int64)
     while True:
         count = _label_values_paired(keys, table, labels, first_row, state)
         if count >= 0:
             break
-        table = _rehash_values(table, size * 2)
         size *= 2
+        table = _rehash_values(table, size)
     # the value of every label is the value it appeared with first
     return labels, values[first_row[:count]]
 
@@ -292,16 +279,16 @@ def _label_pattern_rows_jit(
     """The labels of the patterns and the patterns of the labels - the jitted core."""
     rows = patterns.shape[0]
     labels = np.empty(rows, dtype=np.int64)
-    first_row = np.empty(rows, dtype=np.int64)
     size = _MIN_TABLE_SLOTS
+    first_row = np.empty(rows, dtype=np.int64)
     table = np.zeros((size, 2), dtype=np.uint64)
     state = np.zeros(2, dtype=np.int64)
     while True:
         count = _label_patterns(patterns, table, labels, first_row, state)
         if count >= 0:
             break
-        table = _rehash_patterns(table, size * 2)
         size *= 2
+        table = _rehash_patterns(table, size)
     # the value of every label is the value it appeared with first
     return labels, values[first_row[:count]]
 
@@ -364,31 +351,18 @@ def _fmix64(value: np.uint64) -> np.uint64:
 
 
 @njit_stable
-def _murmur3_u64(key: np.uint64) -> np.uint64:
-    """The murmur3 of the eight bytes of an integer, the 64 bit variant.
+def hash_mix(key: int) -> int:
+    """The murmur finalizer, spreading the entropy of a key over the table range.
 
-    The eight bytes are the tail of the input, so they take the tail of the
-    reference implementation: one multiplication round and the finalization.
+    The finalizer of the murmur3 is what an integer key needs: the keys are
+    already numbers, so the body of the murmur3 - which mixes the bytes of a
+    message - has nothing to do here.  The finalizer alone avalanches the key
+    over the whole range, which is what the probe wants.
     """
-    h1 = _MURMUR_SEED
-    h2 = _MURMUR_SEED
-
-    k1 = key
-    k1 *= _MURMUR_C1
-    k1 = _rotl64(k1, 31)
-    k1 *= _MURMUR_C2
-    h1 ^= k1
-
-    length = np.uint64(8)
-    h1 ^= length
-    h2 ^= length
-    h1 += h2
-    h2 += h1
-    h1 = _fmix64(h1)
-    h2 = _fmix64(h2)
-    h1 += h2
-    h2 += h1
-    return h1
+    h = key ^ (key >> 33)
+    h *= -1101885738449202979  # 0xFF51AFD7ED558CCD
+    h ^= h >> 29
+    return h
 
 
 @njit_stable
@@ -509,7 +483,7 @@ def _label_values_paired(
     next_label = state[1]
     for j in range(state[0], keys.shape[0]):
         key = keys[j]
-        slot = np.int64(_murmur3_u64(np.uint64(key)) & np.uint64(mask))
+        slot = np.int64(hash_mix(key) & mask)
         while True:
             lab = table[slot, 1]
             if lab == 0:
@@ -589,7 +563,7 @@ def _rehash_values(table: npt.NDArray[np.uint64], size: int) -> npt.NDArray[np.u
         if lab == 0:
             continue
         key = table[slot, 0]
-        target = np.int64(_murmur3_u64(key) & np.uint64(mask))
+        target = np.int64(hash_mix(int(np.int64(key))) & mask)
         while new_table[target, 1] != 0:
             target = (target + 1) & mask
         new_table[target, 0] = key

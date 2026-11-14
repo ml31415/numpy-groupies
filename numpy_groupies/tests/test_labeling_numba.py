@@ -83,6 +83,20 @@ class TestToLabels:
         sums = npg.aggregate(labels, values, func="sum")
         assert sorted(sums.tolist()) == [2.0, 4.0, 4.0]
 
+    def test_the_table_grows(self):
+        # more distinct values than the table holds at first: the table grows,
+        # and the labels and the values of the labels stay right
+        values = np.arange(100_000, dtype=np.int64)
+        result = to_labels(values)
+        assert result.labels.tolist() == list(range(100_000))
+        assert result.uniques.tolist() == list(range(100_000))
+
+    def test_the_table_grows_with_the_strings(self):
+        values = np.array([f"id{i:06d}".encode() for i in range(50_000)], dtype="S8")
+        result = to_labels(values)
+        assert result.labels.tolist() == list(range(50_000))
+        assert result.uniques.tolist() == list(values)
+
     def test_an_empty_array_labels_nothing(self):
         result = to_labels(np.array([], dtype=np.int64))
         assert result.labels.size == 0
@@ -118,6 +132,12 @@ class TestJitted:
         labels, uniques = self._label(np.array([b"ab", b"cd", b"ab"]))
         assert labels.tolist() == [0, 1, 0]
         assert uniques.tolist() == [b"ab", b"cd"]
+
+    def test_the_table_grows(self):
+        values = np.arange(100_000, dtype=np.int64)
+        labels, uniques = self._label(values)
+        assert labels.tolist() == list(range(100_000))
+        assert uniques.tolist() == list(range(100_000))
 
     def test_the_labels_are_the_ones_of_the_python_entry(self):
         values = np.array([5, 3, 5, 7])
