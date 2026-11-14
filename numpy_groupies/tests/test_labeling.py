@@ -12,22 +12,38 @@ from numpy_groupies.labeling import combine_labels, factorize, label_datetime, r
 class TestFactorize:
     def test_strings_get_a_label_each(self):
         result = factorize(["b", "a", "b"])
+        # the labels count in the order of the first appearance, as pandas does
+        assert result.labels.tolist() == [0, 1, 0]
+        # the values of the labels follow the labels: the order of the first appearance
+        assert result.uniques.tolist() == ["b", "a"]
+
+    def test_the_sorted_order_is_asked_for(self):
+        result = factorize(["b", "a", "b"], sort=True)
         assert result.labels.tolist() == [1, 0, 1]
         assert result.uniques.tolist() == ["a", "b"]
+
+    def test_the_labels_of_pandas_are_the_same(self):
+        pd = pytest.importorskip("pandas")
+        values = pd.Series(["b", "a", "b", "c"])
+        codes, uniques = pd.factorize(values)
+        result = factorize(values)
+        assert result.labels.tolist() == codes.tolist()
+        assert result.uniques.tolist() == list(uniques)
 
     def test_the_values_come_back(self):
         values = np.array(["x", "y", "x", "z"])
         result = factorize(values)
         assert result.uniques[result.labels].tolist() == values.tolist()
 
-    def test_inverse_is_the_uniques(self):
-        result = factorize([1.5, 2.5])
-        assert result.inverse is result.uniques
+    def test_the_inverse_gives_the_values_back(self):
+        result = factorize(["b", "a", "b"])
+        assert result.inverse().tolist() == ["b", "a"]
+        assert result.inverse([1, 0, 1]).tolist() == ["a", "b", "a"]
 
     def test_floats_are_labelled_by_their_value(self):
-        result = factorize([0.5, 0.7, 0.5])
+        result = factorize([0.7, 0.5, 0.7])
         assert result.labels.tolist() == [0, 1, 0]
-        assert result.uniques.tolist() == [0.5, 0.7]
+        assert result.uniques.tolist() == [0.7, 0.5]
 
     def test_the_nans_share_one_label(self):
         result = factorize([1.0, np.nan, np.nan])
@@ -46,8 +62,8 @@ class TestFactorize:
         result = factorize(["a", "b", "a", "c"])
         values = np.array([1.0, 2.0, 3.0, 4.0])
         sums = npg.aggregate(result.labels, values, func="sum")
+        # the labels count in the order of the first appearance
         assert sums.tolist() == [4.0, 2.0, 4.0]
-        # the order of the groups is the order of the sorted values
         assert result.uniques.tolist() == ["a", "b", "c"]
 
 

@@ -23,7 +23,7 @@ where the values are many and the distinct ones few.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -35,39 +35,51 @@ class Factorization(NamedTuple):
     """The labels of the values and the values of the labels.
 
     ``labels`` holds the label of every value, ``uniques`` the value of every
-    label - so ``uniques[labels]`` gives the original values back.
+    label - so ``uniques[labels]`` gives the original values back.  The names
+    are the ones of pandas (``codes`` there, ``uniques`` as well); numpy calls
+    the labels the *inverse indices*, the indices of the unique array that
+    reconstruct the input.
     """
 
     labels: npt.NDArray[np.intp]
     uniques: npt.NDArray[Any]
 
-    @property
-    def inverse(self) -> npt.NDArray[Any]:
-        """The value of every label - the inverse of the labelling.
+    def inverse(self, labels: npt.ArrayLike | None = None) -> npt.NDArray[Any]:
+        """The values of the labels - the labelling undone.
 
-        The same array as :attr:`uniques`: the labelling maps the values to the
-        labels, the inverse maps the labels back to the values.
+        Without an argument the values of all the labels, with the labels the
+        values of those.  The direction is the one of the labelling: from the
+        labels back to the values, where numpy's inverse indices run the other
+        way, from the values to the labels.
         """
-        return self.uniques
+        if labels is None:
+            return self.uniques
+        values = self.uniques[np.asarray(labels)]
+        return cast("npt.NDArray[Any]", values)
 
 
-def factorize(values: npt.ArrayLike) -> Factorization:
-    """Label the values densely, by their sorted order.
+def factorize(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
+    """Label the values densely, by their equality.
 
     The labels are the group labels the aggregations of the package take: they
     are non-negative integers, every distinct value has one of its own, and the
     values of the labels are the values themselves.
 
         >>> factorize(["b", "a", "b"]).labels
-        array([1, 0, 1])
+        array([0, 1, 0])
         >>> factorize(["b", "a", "b"]).uniques
-        array(['a', 'b'], dtype='<U1')
+        array(['b', 'a'], dtype='<U1')
 
-    The values are sorted, so the labels of the values are not the order of their
-    appearance - and, unlike ``pandas.factorize``, the missing values are no
-    exception: a nan is a value like any other and gets a label of its own
-    (numpy collapses the nans of a float array into one value, so they share
-    that label).
+    The labels count in the order the values appear first - the order
+    ``pandas.factorize`` and the codes of a polars categorical use - unless
+    ``sort`` asks for the sorted order of the values, which is the order of
+    ``np.unique``.  The values of the labels follow the labels: they are in the
+    order of the first appearance as well, and sorted for ``sort``.
+
+    The missing values are no exception: a nan is a value like any other and
+    gets a label of its own (numpy collapses the nans of a float array into one
+    value, so they share that label).  There is no sentinel for them, as there
+    is none in the aggregations of the package.
 
     The values must be comparable, as they are sorted; an array of objects
     therefore needs a comparable content.
@@ -75,7 +87,16 @@ def factorize(values: npt.ArrayLike) -> Factorization:
     arr = np.asanyarray(values)
     if arr.ndim != 1:
         raise ValueError("the values must be a 1d array.")
-    uniques, labels = np.unique(arr, return_inverse=True)
+    uniques, first_index, codes = np.unique(arr, return_index=True, return_inverse=True)
+    if sort:
+        labels = codes
+    else:
+        # the order the values appear first, the labels counted in it
+        order = np.argsort(first_index)
+        rank = np.empty(order.shape[0], dtype=np.intp)
+        rank[order] = np.arange(order.shape[0], dtype=np.intp)
+        labels = rank[codes]
+        uniques = uniques[order]
     return Factorization(labels=labels.astype(np.intp, copy=False), uniques=uniques)
 
 
