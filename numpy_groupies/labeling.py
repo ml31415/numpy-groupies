@@ -100,17 +100,17 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
     arr = np.asanyarray(values)
     if arr.ndim != 1:
         raise ValueError("the values must be a 1d array.")
-    uniques, first_index, codes = np.unique(arr, return_index=True, return_inverse=True)
     if sort:
-        labels = codes
-    else:
-        # the order the values appear first, the labels counted in it
-        order = np.argsort(first_index)
-        rank = np.empty(order.shape[0], dtype=np.intp)
-        rank[order] = np.arange(order.shape[0], dtype=np.intp)
-        labels = rank[codes]
-        uniques = uniques[order]
-    return Factorization(labels=labels.astype(np.intp, copy=False), uniques=uniques)
+        # the sorted order needs no index of the first occurrences
+        uniques, labels = np.unique(arr, return_inverse=True)
+        return Factorization(labels=labels.astype(np.intp, copy=False), uniques=uniques)
+    uniques, first_index, codes = np.unique(arr, return_index=True, return_inverse=True)
+    # the order the values appear first, the labels counted in it
+    order = np.argsort(first_index)
+    rank = np.empty(order.shape[0], dtype=np.intp)
+    rank[order] = np.arange(order.shape[0], dtype=np.intp)
+    labels = rank[codes]
+    return Factorization(labels=labels.astype(np.intp, copy=False), uniques=uniques[order])
 
 
 def factorize(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
