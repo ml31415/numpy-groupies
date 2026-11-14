@@ -317,7 +317,7 @@ npg.to_labels(["b", "a", "b"], sort=True)
 
 The labels count in the order the values appear first, as `pandas.factorize` counts them; the values of the labels follow the labels. The nan is a value like any other and gets a label of its own — the aggregations of the package know no sentinel for the missing values. `npg.factorize` is the same function under the name pandas gives it.
 
-The numbers are labelled by the murmur hash table of the Numba backend, which is up to eight times faster than the sort of NumPy where few distinct values repeat a lot; the strings are labelled by NumPy, whose sort of them is the faster one. The labels are the same either way.
+The numbers are labelled by the murmur hash table of the Numba backend, which is up to eight times faster than the sort of NumPy where few distinct values repeat a lot; the strings are labelled by NumPy, on the bytes of the values, which it sorts faster than it compares strings. The labels are the same either way — except for the byte strings that differ in their trailing nulls alone: those are grouped apart, as the Numba backend groups them.
 
 `combine_labels` puts several label vectors into one, and `label_periods` groups the datetimes into the periods of a calendar:
 

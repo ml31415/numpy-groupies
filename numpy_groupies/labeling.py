@@ -94,6 +94,12 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
     value, so they share that label).  There is no sentinel for them, as there
     is none in the aggregations of the package.
 
+    The strings are grouped by their byte pattern, so the trailing nulls of a
+    byte string count: two byte strings that numpy calls equal - the ones that
+    differ in their trailing nulls alone - get a label each.  The grouping is
+    done on the bytes of the values, which numpy sorts faster than it compares
+    strings.
+
     The values must be comparable, as they are sorted; an array of objects
     therefore needs a comparable content.
     """
@@ -104,13 +110,43 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
         # the sorted order needs no index of the first occurrences
         uniques, labels = np.unique(arr, return_inverse=True)
         return Factorization(labels=labels.astype(np.intp, copy=False), uniques=uniques)
+    if arr.dtype.kind in "SU":
+        # the strings are grouped by their byte pattern, which the sort of
+        # their bytes does faster than the comparison of the strings
+        keys = _byte_keys(arr)
+        uniques, first_index, codes = np.unique(keys, return_index=True, return_inverse=True)
+        order = np.argsort(first_index)
+        rank = np.empty(order.shape[0], dtype=np.intp)
+        rank[order] = np.arange(order.shape[0], dtype=np.intp)
+        labels = rank[codes]
+        return Factorization(labels=labels.astype(np.intp, copy=False), uniques=arr[first_index[order]])
     uniques, first_index, codes = np.unique(arr, return_index=True, return_inverse=True)
     # the order the values appear first, the labels counted in it
     order = np.argsort(first_index)
     rank = np.empty(order.shape[0], dtype=np.intp)
     rank[order] = np.arange(order.shape[0], dtype=np.intp)
     labels = rank[codes]
-    return Factorization(labels=labels.astype(np.intp, copy=False), uniques=uniques[order])
+    return Factorization(labels=labels.astype(np.intp, copy=False), uniques=arr[first_index[order]])
+
+
+def _byte_keys(values: npt.NDArray[np.generic]) -> npt.NDArray[np.generic]:
+    """The values as the bytes they are made of, in a shape that sorts fast.
+
+    The fixed width dtypes keep their whole pattern, so the bytes are the
+    values as they are - the trailing nulls of a byte string included.  Eight
+    bytes or less become one integer, which numpy sorts faster than it
+    compares strings; more than eight become a void, which numpy sorts by its
+    bytes.
+    """
+    contiguous = np.ascontiguousarray(values)
+    width = contiguous.dtype.itemsize
+    rows = contiguous.shape[0]
+    raw = contiguous.view(np.uint8).reshape(rows, width)
+    if width == 8:
+        return raw.view(np.uint64).reshape(rows)
+    if width == 4:
+        return raw.view(np.uint32).reshape(rows)
+    return raw.reshape(-1).view(np.void(width))
 
 
 def factorize(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
