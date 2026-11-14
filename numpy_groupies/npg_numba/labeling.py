@@ -101,7 +101,10 @@ def to_labels(values: npt.ArrayLike) -> Factorization:
         patterns = _byte_patterns(arr)
         labels, first_row, count = _label_pattern_rows(patterns)
     elif kind == "f":
-        labels, first_row, count = _label_int_keys(_float_bits(arr))
+        # the bits of the floats are the keys of the hash labelling: the
+        # folding of the zeros and the nans happens in one compiled pass
+        bits = _float_bits_jit32(arr) if arr.dtype.itemsize == 4 else _float_bits_jit64(arr)
+        labels, first_row, count = _label_int_keys(bits)
     elif kind in "iub":
         labels, first_row, count = _label_int_keys(arr.astype(np.int64, copy=False))
     else:
