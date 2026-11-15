@@ -113,7 +113,7 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
     if arr.dtype.kind in "SU":
         # the strings are grouped by their byte pattern, which the sort of
         # their bytes does faster than the comparison of the strings
-        keys = _byte_keys(arr)
+        keys = _pattern_sort_keys(arr)
         uniques, first_index, codes = np.unique(keys, return_index=True, return_inverse=True)
         order = np.argsort(first_index)
         rank = np.empty(order.shape[0], dtype=np.intp)
@@ -129,7 +129,7 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
     return Factorization(labels=labels.astype(np.intp, copy=False), uniques=arr[first_index[order]])
 
 
-def _byte_keys(values: npt.NDArray[np.generic]) -> npt.NDArray[np.generic]:
+def _pattern_sort_keys(values: npt.NDArray[np.generic]) -> npt.NDArray[np.generic]:
     """The values as the bytes they are made of, in a shape that sorts fast.
 
     The fixed width dtypes keep their whole pattern, so the bytes are the
