@@ -480,8 +480,9 @@ def _label_values_paired(
     The table must be at least twice as large as the number of values, which
     also guarantees the probe loop terminates.
 
-    The pass gives up with a -1 where the table is half full - the caller then
-    hands a bigger table over and the pass starts again."""
+    The pass gives up with a -1 where the table is three quarters full - the
+    caller then hands a bigger table over and the pass continues where it
+    stopped."""
     mask = table.shape[0] - 1
     next_label = state[1]
     for j in range(state[0], keys.shape[0]):
@@ -490,7 +491,7 @@ def _label_values_paired(
         while True:
             lab = table[slot, 1]
             if lab == 0:
-                if 2 * (next_label + 1) > mask + 1:
+                if 4 * (next_label + 1) > 3 * (mask + 1):
                     state[0] = j
                     state[1] = next_label
                     return -1
@@ -523,8 +524,10 @@ def _label_patterns(
     compared byte by byte, so a collision of the hashes costs a comparison and
     merges nothing.
 
-    The pass gives up with a -1 where the table is half full - the caller then
-    hands a bigger table over and the pass continues where it stopped."""
+    The pass gives up with a -1 where the table is three quarters full - the
+    caller then hands a bigger table over and the pass continues where it
+    stopped.  The three quarters are the load factor of the pandas hash table:
+    a fuller table is a smaller one, and the smaller one is the faster one."""
     mask = table.shape[0] - 1
     width = patterns.shape[1]
     next_label = state[1]
@@ -534,7 +537,7 @@ def _label_patterns(
         while True:
             lab = table[slot, 1]
             if lab == 0:
-                if 2 * (next_label + 1) > mask + 1:
+                if 4 * (next_label + 1) > 3 * (mask + 1):
                     state[0] = j
                     state[1] = next_label
                     return -1
