@@ -163,7 +163,7 @@ else:
         relabel_dense,
         relabel_masked,
     )
-    from numpy_groupies.labeling import to_labels as to_labels_numpy
+    from numpy_groupies.labeling import to_labels as to_labels_np
 
 
 def to_labels(values: npt.ArrayLike) -> Factorization:
@@ -182,7 +182,7 @@ def to_labels(values: npt.ArrayLike) -> Factorization:
     """
     if to_labels_nb is not None:
         return to_labels_nb(values)
-    return to_labels_numpy(values)
+    return to_labels_np(values)
 
 
 def factorize(values: npt.ArrayLike) -> Factorization:
