@@ -1,7 +1,7 @@
 """The tools of the groups: the ways to lay them out and to carry their values.
 
 The numbering of the groups - the labelling of the values into the group labels
-the aggregations take - lives in :mod:`numpy_groupies.labeling`.
+the aggregations take - lives in :mod:`numpy_groupies.npg_numpy.labeling`.
 """
 
 from collections.abc import Iterable, Sequence

@@ -58,14 +58,15 @@ def test_uint64_sum_kernel_keeps_integer_precision(name, large):
 # many of the tests below ask them all.  ``step_count`` and ``step_indices`` are
 # jitted functions with a signature of their own, ``unpack`` and ``unpack_into``
 # gather a result back onto the input, ``aggregate`` is the python-level
-# dispatcher of the module and ``to_labels`` labels the values into the group
-# labels the kernels take: none of them is such an entry point
+# dispatcher of the module and ``to_labels`` and ``factorize`` label the values
+# into the group labels the kernels take: none of them is such an entry point
 _ALL_KERNELS = [
     name
     for name in npg_numba.__all__
     if name
     not in (
         "aggregate",
+        "factorize",
         "step_count",
         "step_indices",
         "to_labels",

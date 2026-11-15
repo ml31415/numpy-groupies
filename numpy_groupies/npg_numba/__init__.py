@@ -48,7 +48,7 @@ from numpy_groupies.groups import exact_integer_group_mean
 from numpy_groupies.npg_numba import argreductions, averaging, collect, cumulative, reductions, specials
 from numpy_groupies.npg_numba.fallback import FALLBACK
 from numpy_groupies.npg_numba.gather import unpack, unpack_into
-from numpy_groupies.npg_numba.labeling import to_labels
+from numpy_groupies.npg_numba.labeling import factorize, to_labels
 from numpy_groupies.npg_numba.ops import _dispatch
 from numpy_groupies.npg_numba.ops import state_bytes_per_group as state_bytes_per_group
 from numpy_groupies.npg_numba.steps import step_count, step_indices
@@ -276,6 +276,7 @@ __all__ = [
     "cummin",
     "cumprod",
     "cumsum",
+    "factorize",
     "first",
     "kurt",
     "last",

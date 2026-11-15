@@ -1,6 +1,6 @@
 """The labelling of values by equality, without sorting: the hash table.
 
-The labelling of :mod:`numpy_groupies.labeling` sorts the values to find the
+The labelling of :mod:`numpy_groupies.npg_numpy.labeling` sorts the values to find the
 distinct ones - the price of a sort, paid over and over where the same values
 are labelled again and again.  This module labels the values by their equality
 alone, in one pass over them, with a hash table of the murmur flavour:
@@ -47,9 +47,9 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.labeling import Factorization
 from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
+from numpy_groupies.npg_numpy.labeling import Factorization
 
 __all__ = ["factorize", "to_labels"]
 
@@ -69,7 +69,7 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
     The labels are the group labels of the aggregations of the package: every
     distinct value gets a label of its own, and the labels are numbered in the
     order of the first appearance of their values - the order
-    :func:`numpy_groupies.labeling.to_labels` counts them in as well.
+    :func:`numpy_groupies.npg_numpy.labeling.to_labels` counts them in as well.
 
         >>> to_labels([3, 1, 3, 2]).labels
         array([0, 1, 0, 2])
@@ -113,7 +113,7 @@ def _sort_labels(
 
     The labels of the answer count in the sorted order of the values, and the
     values of the labels are sorted as well - the order
-    :func:`numpy_groupies.labeling.to_labels` answers them in.
+    :func:`numpy_groupies.npg_numpy.labeling.to_labels` answers them in.
     """
     order = np.argsort(uniques)
     rank = np.empty(order.shape[0], dtype=np.int64)

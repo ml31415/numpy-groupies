@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
     import numpy.typing as npt
 
-    from numpy_groupies.labeling import Factorization
+    from numpy_groupies.npg_numpy.labeling import Factorization
     from numpy_groupies.registry import FuncName
     from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 
@@ -169,7 +169,7 @@ else:
 
     from numpy_groupies.fills import default_fill_value
     from numpy_groupies.groups import multi_arange
-    from numpy_groupies.labeling import (
+    from numpy_groupies.npg_numpy.labeling import (
         combine_labels,
         factorize,
         label_contiguous,

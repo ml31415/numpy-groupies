@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies.labeling import (
+from numpy_groupies.npg_numpy.labeling import (
     combine_labels,
     factorize,
     label_periods,

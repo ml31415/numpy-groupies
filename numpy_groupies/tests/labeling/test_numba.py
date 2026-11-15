@@ -5,9 +5,9 @@ from __future__ import annotations
 import numpy as np
 
 import numpy_groupies as npg
-from numpy_groupies.labeling import to_labels as numpy_to_labels
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.labeling import _column_codes, to_labels
+from numpy_groupies.npg_numpy.labeling import to_labels as numpy_to_labels
 
 
 @njit_stable
