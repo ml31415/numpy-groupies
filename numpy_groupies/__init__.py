@@ -94,6 +94,8 @@ if TYPE_CHECKING:
     label_contiguous: Callable[[npt.NDArray[np.number]], npt.NDArray[np.intp]] | None
     relabel_dense: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
     relabel_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
+    to_labels: Callable[[npt.ArrayLike], Factorization] | None
+    factorize: Callable[[npt.ArrayLike], Factorization] | None
     to_labels_nb: Callable[[npt.ArrayLike], Factorization] | None
     combine_labels: Callable[[Sequence[npt.ArrayLike]], npt.NDArray[np.int64]] | None
     label_periods: Callable[..., Factorization] | None
@@ -120,7 +122,37 @@ aggregate_nb: Aggregate | None
 aggregate_py = npg_purepy.aggregate
 aggregate_purepy = npg_purepy
 
+
 # old module name kept in sys.modules, so the import path stays
+def _to_labels(values: npt.ArrayLike) -> Factorization:
+    """Label the values by their equality - the fastest implementation at hand.
+
+    The labels are the group labels the aggregations of the package take: every
+    distinct value gets a label of its own, the labels count in the order the
+    values appear first, and the values of the labels come with them.
+
+    The numba backend labels the values by their hash, which is faster than the
+    sort of numpy - eight times as fast where few distinct values repeat a lot.
+    Its own function knows the sorted order as well, and so does the one of
+    numpy: ``numpy_groupies.labeling.to_labels(values, sort=True)``.
+
+    See also ``factorize``, the same function under the name of pandas.
+    """
+    if to_labels_nb is not None:
+        return to_labels_nb(values)
+    return to_labels_numpy(values)
+
+
+def _factorize(values: npt.ArrayLike) -> Factorization:
+    """Label the values by their equality - ``to_labels`` under the name of pandas.
+
+    ``pandas.factorize`` labels the values the same way, the labels counting in
+    the order of the first appearance; the name is kept for the pandas users,
+    the function of the package is ``to_labels``.
+    """
+    return _to_labels(values)
+
+
 sys.modules["numpy_groupies.aggregate_purepy"] = npg_purepy
 
 try:
@@ -136,6 +168,8 @@ except ImportError:
     relabel_masked = None
     combine_labels = None
     label_periods = None
+    to_labels = None
+    factorize = None
     default_fill_value = None
     step_count = None
     step_indices = None
@@ -164,6 +198,10 @@ else:
     )
     from numpy_groupies.labeling import to_labels as to_labels_numpy
 
+    # the labelling of the values: the names are public, the dispatchers are not
+    to_labels = _to_labels
+    factorize = _factorize
+
 try:
     import numba
 except ImportError:
@@ -184,37 +222,6 @@ else:
     aggregate_numba = npg_numba
     if npg_numba is not None:
         sys.modules["numpy_groupies.aggregate_numba"] = npg_numba
-
-
-def to_labels(values: npt.ArrayLike) -> Factorization:
-    """Label the values by their equality - the fastest implementation at hand.
-
-    The labels are the group labels the aggregations of the package take: every
-    distinct value gets a label of its own, the labels count in the order the
-    values appear first, and the values of the labels come with them.
-
-    The numba backend labels the values by their hash, which is faster than the
-    sort of numpy - eight times as fast where few distinct values repeat a lot.
-    Its own function knows the sorted order as well, and so does the one of
-    numpy: ``numpy_groupies.labeling.to_labels(values, sort=True)``.
-
-    See also ``factorize``, the same function under the name of pandas.
-    """
-    if npg_numpy is None:
-        raise ImportError("the labelling of the values needs numpy.")
-    if to_labels_nb is not None:
-        return to_labels_nb(values)
-    return to_labels_numpy(values)
-
-
-def factorize(values: npt.ArrayLike) -> Factorization:
-    """Label the values by their equality - ``to_labels`` under the name of pandas.
-
-    ``pandas.factorize`` labels the values the same way, the labels counting in
-    the order of the first appearance; the name is kept for the pandas users,
-    the function of the package is ``to_labels``.
-    """
-    return to_labels(values)
 
 
 def uaggregate(
