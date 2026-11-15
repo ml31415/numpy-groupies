@@ -94,7 +94,7 @@ if TYPE_CHECKING:
     label_contiguous: Callable[[npt.NDArray[np.number]], npt.NDArray[np.intp]] | None
     relabel_dense: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
     relabel_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
-    _to_labels_numba: Callable[[npt.ArrayLike], Factorization] | None
+    to_labels_nb: Callable[[npt.ArrayLike], Factorization] | None
     combine_labels: Callable[[Sequence[npt.ArrayLike]], npt.NDArray[np.int64]] | None
     label_periods: Callable[..., Factorization] | None
     default_fill_value: Callable[..., AFillValue] | None
@@ -162,7 +162,7 @@ else:
         relabel_dense,
         relabel_masked,
     )
-    from numpy_groupies.labeling import to_labels as _to_labels_numpy
+    from numpy_groupies.labeling import to_labels as to_labels_numpy
 
 try:
     import numba
@@ -172,12 +172,12 @@ except ImportError:
     aggregate_nb = None
     aggregate_numba = None
     unpack_into = None
-    _to_labels_numba = None
+    to_labels_nb = None
 else:
     # importing the module also sets it as the package attribute
     from numpy_groupies import npg_numba
     from numpy_groupies.npg_numba import aggregate, step_count, step_indices, unpack, unpack_into
-    from numpy_groupies.npg_numba.labeling import to_labels as _to_labels_numba
+    from numpy_groupies.npg_numba.labeling import to_labels as to_labels_nb
 
     # numba wins as the aggregate of the package
     aggregate_nb = aggregate
@@ -202,9 +202,9 @@ def to_labels(values: npt.ArrayLike) -> Factorization:
     """
     if npg_numpy is None:
         raise ImportError("the labelling of the values needs numpy.")
-    if _to_labels_numba is not None:
-        return _to_labels_numba(values)
-    return _to_labels_numpy(values)
+    if to_labels_nb is not None:
+        return to_labels_nb(values)
+    return to_labels_numpy(values)
 
 
 def factorize(values: npt.ArrayLike) -> Factorization:
