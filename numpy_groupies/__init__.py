@@ -130,12 +130,15 @@ except ImportError:
     npg_numpy = None
     aggregate_np = None
     aggregate_numpy = None
-    multi_arange = label_contiguous = None
-    relabel_dense = relabel_masked = None
-
-    combine_labels = label_periods = None
+    multi_arange = None
+    label_contiguous = None
+    relabel_dense = None
+    relabel_masked = None
+    combine_labels = None
+    label_periods = None
     default_fill_value = None
-    step_count = step_indices = None
+    step_count = None
+    step_indices = None
 
     # pure python is the only backend: it answers with a list and gathers a list
     aggregate = cast("Aggregate", aggregate_py)
