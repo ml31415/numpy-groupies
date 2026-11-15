@@ -51,7 +51,7 @@ from numpy_groupies.labeling import Factorization
 from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 
-__all__ = ["to_labels"]
+__all__ = ["factorize", "to_labels"]
 
 # the table starts small and grows: a table of the size of the data thrashes the
 # cache where few distinct values repeat a lot, and the growth keeps the load
@@ -120,6 +120,16 @@ def _sort_labels(
     for i in range(order.shape[0]):
         rank[order[i]] = i
     return rank[labels], uniques[order]
+
+
+def factorize(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
+    """Label the values by their equality - :func:`to_labels` under the name of pandas.
+
+    ``pandas.factorize`` labels the values the same way, the labels counting in
+    the order of the first appearance; the name is kept for the pandas users,
+    the function of the package is :func:`to_labels`.
+    """
+    return to_labels(values, sort=sort)
 
 
 @register_overload(to_labels)
