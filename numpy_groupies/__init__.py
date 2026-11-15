@@ -94,7 +94,6 @@ if TYPE_CHECKING:
     label_contiguous: Callable[[npt.NDArray[np.number]], npt.NDArray[np.intp]] | None
     relabel_dense: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
     relabel_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
-    factorize: Callable[[npt.ArrayLike], Factorization] | None
     _to_labels_numba: Callable[[npt.ArrayLike], Factorization] | None
     combine_labels: Callable[[Sequence[npt.ArrayLike]], npt.NDArray[np.int64]] | None
     label_periods: Callable[..., Factorization] | None
@@ -133,7 +132,7 @@ except ImportError:
     aggregate_numpy = None
     multi_arange = label_contiguous = None
     relabel_dense = relabel_masked = None
-    factorize = None
+
     combine_labels = label_periods = None
     default_fill_value = None
     step_count = step_indices = None
@@ -155,7 +154,6 @@ else:
     from numpy_groupies.groups import multi_arange
     from numpy_groupies.labeling import (
         combine_labels,
-        factorize,
         label_contiguous,
         label_periods,
         relabel_dense,
@@ -185,27 +183,35 @@ else:
         sys.modules["numpy_groupies.aggregate_numba"] = npg_numba
 
 
-def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
+def to_labels(values: npt.ArrayLike) -> Factorization:
     """Label the values by their equality - the fastest implementation at hand.
 
     The labels are the group labels the aggregations of the package take: every
     distinct value gets a label of its own, the labels count in the order the
     values appear first, and the values of the labels come with them.
 
-    The numba backend labels the numbers by their hash, which is faster than
-    the sort of numpy - eight times as fast where few distinct values repeat a
-    lot.  The strings are labelled by numpy, whose sort of them is the faster
-    one.  The labels are the same either way.
+    The numba backend labels the values by their hash, which is faster than the
+    sort of numpy - eight times as fast where few distinct values repeat a lot.
+    Its own function knows the sorted order as well, and so does the one of
+    numpy: ``numpy_groupies.labeling.to_labels(values, sort=True)``.
 
     See also ``factorize``, the same function under the name of pandas.
     """
     if npg_numpy is None:
         raise ImportError("the labelling of the values needs numpy.")
-    if not sort and _to_labels_numba is not None:
-        arr = np.asanyarray(values)
-        if arr.ndim == 1 and arr.dtype.kind in "iubf":
-            return _to_labels_numba(arr)
-    return _to_labels_numpy(values, sort=sort)
+    if _to_labels_numba is not None:
+        return _to_labels_numba(values)
+    return _to_labels_numpy(values)
+
+
+def factorize(values: npt.ArrayLike) -> Factorization:
+    """Label the values by their equality - ``to_labels`` under the name of pandas.
+
+    ``pandas.factorize`` labels the values the same way, the labels counting in
+    the order of the first appearance; the name is kept for the pandas users,
+    the function of the package is ``to_labels``.
+    """
+    return to_labels(values)
 
 
 def uaggregate(

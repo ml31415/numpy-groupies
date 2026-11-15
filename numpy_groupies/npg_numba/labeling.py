@@ -63,7 +63,7 @@ _NAN_BITS_64 = 9221120237041090560  # 0x7FF8000000000000
 _NAN_BITS_32 = 2143289344  # 0x7FC00000
 
 
-def to_labels(values: npt.ArrayLike) -> Factorization:
+def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
     """Label the values densely by equality, without sorting.
 
     The labels are the group labels of the aggregations of the package: every
@@ -73,6 +73,9 @@ def to_labels(values: npt.ArrayLike) -> Factorization:
 
         >>> to_labels([3, 1, 3, 2]).labels
         array([0, 1, 0, 2])
+
+    The ``sort`` asks for the sorted order of the values instead - the labels
+    then count in it, and the values of the labels are sorted as well.
 
     The integers take the paired table kernel, the fixed width strings the
     pattern kernel and the floats their bit pattern - see the module docstring
@@ -99,12 +102,28 @@ def to_labels(values: npt.ArrayLike) -> Factorization:
     else:
         raise TypeError(f"the values must be of a numeric, string or unicode dtype, got {arr.dtype!r}.")
     # the value of every label is the value it appeared with first
-    uniques = arr[first_row[:count]]
-    return Factorization(labels=labels, uniques=uniques)
+    return _answer(labels, arr[first_row[:count]], sort)
+
+
+@njit_stable
+def _sort_labels(
+    labels: npt.NDArray[np.int64], uniques: npt.NDArray[np.generic]
+) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.generic]]:
+    """The labels counted in the sorted order of their values.
+
+    The labels of the answer count in the sorted order of the values, and the
+    values of the labels are sorted as well - the order
+    :func:`numpy_groupies.labeling.to_labels` answers them in.
+    """
+    order = np.argsort(uniques)
+    rank = np.empty(order.shape[0], dtype=np.int64)
+    for i in range(order.shape[0]):
+        rank[order[i]] = i
+    return rank[labels], uniques[order]
 
 
 @register_overload(to_labels)
-def _to_labels_overload(values: Any) -> Callable[..., Factorization]:
+def _to_labels_overload(values: Any, sort: bool = False) -> Callable[..., Factorization]:
     """The jitted body of the labelling - one per dtype.
 
     A jitted caller gets the labels without leaving the compiled code: the
@@ -115,30 +134,42 @@ def _to_labels_overload(values: Any) -> Callable[..., Factorization]:
     if dtype.kind == "f":
         if dtype.itemsize == 4:
 
-            def _to_labels_body(values: Any) -> Factorization:
+            def _to_labels_body(values: Any, sort: bool = False) -> Factorization:
                 labels, first_row, count = _label_keys(_float_bits32(values))
-                return Factorization(labels, values[first_row[:count]])
+                return _answer(labels, values[first_row[:count]], sort)
 
         else:
 
-            def _to_labels_body(values: Any) -> Factorization:
+            def _to_labels_body(values: Any, sort: bool = False) -> Factorization:
                 labels, first_row, count = _label_keys(_float_bits64(values))
-                return Factorization(labels, values[first_row[:count]])
+                return _answer(labels, values[first_row[:count]], sort)
 
     elif dtype.kind in "iub":
 
-        def _to_labels_body(values: Any) -> Factorization:
+        def _to_labels_body(values: Any, sort: bool = False) -> Factorization:
             labels, first_row, count = _label_keys(values.astype(np.int64))
-            return Factorization(labels, values[first_row[:count]])
+            return _answer(labels, values[first_row[:count]], sort)
 
     else:
         width = dtype.itemsize
 
-        def _to_labels_body(values: Any) -> Factorization:
+        def _to_labels_body(values: Any, sort: bool = False) -> Factorization:
             labels, first_row, count = _label_patterns(_byte_patterns(values, width))
-            return Factorization(labels, values[first_row[:count]])
+            return _answer(labels, values[first_row[:count]], sort)
 
     return _to_labels_body
+
+
+@njit_stable
+def _answer(labels: npt.NDArray[np.int64], uniques: npt.NDArray[np.generic], sort: bool = False) -> Factorization:
+    """The answer of the labelling - the labels and the values of the labels.
+
+    The sorted order is asked for by the caller, and the labels are then
+    counted in the sorted order of their values.
+    """
+    if sort:
+        labels, uniques = _sort_labels(labels, uniques)
+    return Factorization(labels, uniques)
 
 
 def _column_codes(values: npt.ArrayLike) -> tuple[npt.NDArray[np.int64], int]:

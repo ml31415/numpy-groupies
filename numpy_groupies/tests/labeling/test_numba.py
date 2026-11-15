@@ -11,9 +11,9 @@ from numpy_groupies.npg_numba.labeling import _column_codes, to_labels
 
 
 @njit_stable
-def _label_in_jitted_code(values):
+def _label_in_jitted_code(values, sort=False):
     """The labelling from inside a jitted kernel."""
-    result = to_labels(values)
+    result = to_labels(values, sort=sort)
     return result.labels, result.uniques
 
 
@@ -87,6 +87,12 @@ def test_to_labels_gives_the_values_of_the_labels_back():
     assert result.uniques[result.labels].tolist() == values.tolist()
 
 
+def test_to_labels_asks_for_the_sorted_order():
+    result = to_labels([3, 1, 3, 2], sort=True)
+    assert result.labels.tolist() == [2, 0, 2, 1]
+    assert result.uniques.tolist() == [1, 2, 3]
+
+
 def test_to_labels_answers_the_labels_of_the_numpy_backend():
     rng = np.random.default_rng(0)
     for values in (
@@ -153,6 +159,12 @@ def test_the_jitted_code_labels_the_bytes():
     labels, uniques = _label_in_jitted_code(np.array([b"ab", b"cd", b"ab"]))
     assert labels.tolist() == [0, 1, 0]
     assert uniques.tolist() == [b"ab", b"cd"]
+
+
+def test_the_jitted_code_asks_for_the_sorted_order():
+    labels, uniques = _label_in_jitted_code(np.array([3, 1, 3, 2], dtype=np.int64), True)
+    assert labels.tolist() == [2, 0, 2, 1]
+    assert uniques.tolist() == [1, 2, 3]
 
 
 def test_the_jitted_code_answers_the_labels_of_the_python_entry():
