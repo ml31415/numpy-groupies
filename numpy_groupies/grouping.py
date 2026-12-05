@@ -156,7 +156,8 @@ def _take_observed(group_idx: npt.NDArray[Any], size: int, n_labels: int, sort: 
 
     None where that is every one of them in their own order.
     """
-    counts = np.asarray(cast("Any", npg.aggregate)(group_idx, 1, func="len", size=size))[:n_labels]
+    # the labels are their own values here: a scalar would be spread out to an array of the rows first
+    counts = np.asarray(cast("Any", npg.aggregate)(group_idx, group_idx, func="len", size=size))[:n_labels]
     if sort and size == n_labels and bool(counts.all()):
         return None
     take = np.flatnonzero(counts)
@@ -473,7 +474,7 @@ class GroupBy(Generic[TResult]):
     def size(self) -> TResult:
         """The number of the rows of every group."""
         grouping = self.grouping
-        by_label = cast("Any", npg.aggregate)(grouping.group_idx, 1, func="len", size=grouping.size)
+        by_label = cast("Any", npg.aggregate)(grouping.group_idx, grouping.group_idx, func="len", size=grouping.size)
         counts = grouping.select(np.asarray(by_label))
         return self._frame.build_result(grouping, {"size": counts}, as_column=True)
 
