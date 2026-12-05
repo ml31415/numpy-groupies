@@ -93,6 +93,7 @@ def test_pattern_table_growth():
 # the threads
 
 
+@pytest.mark.mt
 @pytest.mark.parametrize("threads", [1, 2, 3, 6], indirect=True)
 @pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
 @pytest.mark.parametrize(
@@ -106,6 +107,7 @@ def test_labels_independent_of_threads(threads, rows, groups, sort):
         assert_valid_labelling(values, to_labels(values, sort=sort), sort)
 
 
+@pytest.mark.mt
 @pytest.mark.parametrize("threads", [2, 3, 6], indirect=True)
 def test_chunks_give_up_on_many_new_values(threads):
     """One row in eight of a chunk may be a new value; beyond that the merge would cost what the pass costs."""

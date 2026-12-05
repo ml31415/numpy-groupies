@@ -32,6 +32,7 @@ def test_to_labels_matches_reference(impl, column, sort):
     assert_same_labelling(impl.to_labels(SMALL_COLUMNS[column], sort=sort), small_column_labels(column, sort))
 
 
+@pytest.mark.mt
 @_SORT
 @pytest.mark.parametrize(
     "rows, groups",
