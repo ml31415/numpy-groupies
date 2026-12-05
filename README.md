@@ -154,6 +154,18 @@ pd.Series(a).groupby(group_idx).sum().reindex(range(group_idx.max() + 1), fill_v
 # array([ 10. ,  -8.2,   0. ,  26.6,  53.7,  92.1])
 ```
 
+## Named columns and pandas
+
+`npg.groupby` groups named columns by their keys - a mapping of arrays, or a pandas `DataFrame` or `Series`, which then answers a `Series` or a `DataFrame` as pandas does:
+
+```python
+npg.groupby(df, "key")["value"].mean()
+df.npg.groupby(["key", "day"])[["x", "y"]].sum()
+npg.groupby({"key": keys, "x": x}, "key").sum()   # no pandas needed
+```
+
+pandas is no dependency and is not imported by the package itself. [docs/pandas.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/pandas.md) says what is there and where the answers differ from the ones of pandas.
+
 ## Input forms
 
 `aggregate(group_idx, a, func="sum", size=None, fill_value=DEFAULT, order="C", dtype=None, axis=None, ddof=0, ...)` accepts five combinations of input shapes:

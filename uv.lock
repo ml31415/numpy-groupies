@@ -621,6 +621,9 @@ dev = [
 fast = [
     { name = "numba" },
 ]
+pandas = [
+    { name = "pandas" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -630,13 +633,14 @@ requires-dist = [
     { name = "numbagg", marker = "extra == 'dev'" },
     { name = "numpy" },
     { name = "pandas", marker = "extra == 'dev'" },
+    { name = "pandas", marker = "extra == 'pandas'" },
     { name = "polars", marker = "extra == 'dev'" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=4" },
     { name = "pytest", marker = "extra == 'dev'" },
     { name = "pytest-xdist", marker = "extra == 'dev'" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17" },
 ]
-provides-extras = ["fast", "dev"]
+provides-extras = ["fast", "pandas", "dev"]
 
 [[package]]
 name = "packaging"
