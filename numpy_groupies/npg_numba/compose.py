@@ -1634,12 +1634,14 @@ def build_kernel(
 
         kernel = njit_stable(kernel, name=f"{op_name}_kernel")
 
-        def _raise_fault(fault: int) -> None:
+        def _raise_fault(fault: int, size_arg: int) -> None:
             # the indices complaint, in the words of the validation module -
             # the kernel could not raise it itself
             if fault & 1:
                 raise ValueError(NEGATIVE_INDICES)
             if fault & 2:
+                if size_arg >= 0:
+                    _raise_too_large_for_size(size_arg)
                 raise ValueError(TOO_LARGE)
 
         _raise_fault = njit_stable(_raise_fault, name=f"{op_name}_raise_fault")
@@ -1658,19 +1660,20 @@ def build_kernel(
             fill_value: float,
             extra: Any,
         ) -> AResult | list[AResult]:
-            # numba's np.max reduction is several times faster here than a
-            # scalar loop; negative indices are caught by the kernel's bounds
-            # check below
-            size = np.max(group_idx) + 1
             if size_arg >= 0:
-                # an explicit size may be larger than the largest index, never smaller
-                if size > size_arg:
-                    _raise_too_large_for_size(size_arg)
+                # an explicit size is taken as it is, without a pass over the
+                # indices: the kernel checks every index against it anyway, and
+                # its fault is the complaint of a size that is too small
                 size = size_arg
+            else:
+                # numba's np.max reduction is several times faster here than a
+                # scalar loop; negative indices are caught by the kernel's
+                # bounds check below
+                size = np.max(group_idx) + 1
             st = init_c(size, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
             seed_c(st, a)
             fault = kernel(group_idx, a, st, fill_value, extra, size)
-            _raise_fault(fault)
+            _raise_fault(fault, size_arg)
             return finish_pass(st, size, len(group_idx), fill_value, extra)
 
         passes = njit_stable(passes, name=f"{op_name}_passes")
@@ -1702,11 +1705,8 @@ def build_kernel(
                 machine: Any,
                 state_bytes: int,
             ) -> AResult | list[AResult]:
-                size = np.max(group_idx) + 1
-                if size_arg >= 0:
-                    if size > size_arg:
-                        _raise_too_large_for_size(size_arg)
-                    size = size_arg
+                # an explicit size without a pass over the indices, as above
+                size = size_arg if size_arg >= 0 else np.max(group_idx) + 1
                 n_values = len(group_idx)
                 threads = mt_thread_plan(size, n_threads, n_values, state_size, state_bytes, machine)
                 if threads < 2:
@@ -1740,7 +1740,7 @@ def build_kernel(
                 fault = faults[0]
                 for c in range(1, n_chunks):
                     fault |= faults[c]
-                _raise_fault(fault)
+                _raise_fault(fault, size_arg)
                 return finish_pass(acc, size, n_values, fill_value, extra)
 
             mt_passes = njit_stable(mt_passes, name=f"{op_name}_mt_passes", parallel=True)
