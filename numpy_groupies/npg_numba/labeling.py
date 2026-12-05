@@ -25,14 +25,20 @@ What numba cannot read is handed to the numpy backend, so the labelling takes
 whatever that one takes: the objects, which are hashed there as well and not
 sorted, and the dtypes numba has no type for - the long double and the void.
 
+From python the keys of a big column are labelled across the threads: a chunk
+and a table per thread, a merge of the distinct values and the labels of the
+sequential pass, bit for bit - see ``mt.LABEL_MT_MIN_VALUES``.  The byte
+patterns and the calls from jitted code are sequential.
+
 The table is not a general replacement for sorting.  Measured over 1.2 million
-rows against the labelling of the numpy backend, it wins where the values
-repeat - ten distinct integers in 3 ms against 70 ms, a thousand distinct
-floats in 7 ms against 143 ms, a thousand distinct strings of eight characters
-in 56 ms against 393 ms - and where the sort has work to do: integers that are
-all distinct, in a random order, take 111 ms against 213 ms.  A column that is
-sorted already and holds every value once is the case of the sort, which finds
-nothing to do there: 30 ms, where the table takes its 109 ms all the same.
+rows against the labelling of the numpy backend, one thread and six, it wins
+where the values repeat - ten distinct integers in 3.1 ms and 1.4 ms against
+67 ms, a thousand distinct floats in 7.6 ms and 3.1 ms against 137 ms, a
+thousand distinct strings of eight characters in 58 ms against 403 ms - and
+where the sort has work to do: integers that are all distinct, in a random
+order, take 88 ms against 211 ms.  A column that is sorted already and holds
+every value once is the case of the sort, which finds nothing to do there:
+35 ms, where the table takes its 87 ms all the same.
 
 The labels are the ones of the aggregations of the package: non-negative,
 dense and the same for the same values in every process.
@@ -47,6 +53,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.npg_numba import mt
 from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numpy.labeling import Factorization, sort_labels
@@ -55,9 +62,23 @@ from numpy_groupies.npg_numpy.labeling import to_labels as to_labels_np
 __all__ = ["factorize", "to_labels"]
 
 # the table starts small and grows: a table of the size of the data thrashes the
-# cache where few distinct values repeat a lot, and the growth keeps the load
-# below four fifths, which keeps the probes short
+# cache where few distinct values repeat a lot
 _MIN_TABLE_SLOTS = 1 << 12
+
+# the table is at most three fifths full.  Measured with every value distinct,
+# a fuller table costs time - 0.8 a tenth to a quarter more than 0.6 - and an
+# emptier one memory: 0.5 is 7% quicker and a fifth bigger
+_MAX_LOAD_NUM = 3
+_MAX_LOAD_DEN = 5
+
+# the table grows fourfold while it is small and doubles from here on, 16 MB.
+# A value that moves into the bigger table costs what its insert cost once the
+# table has left the cache, and doubling moves every value once more on
+# average, growing fourfold a third of them: 500 000 distinct values take 13 ms
+# instead of 35 ms.  Fourfold leaves the table up to four times too big though
+# - 107 bytes a distinct value instead of 53 - and that is not paid above 16 MB,
+# where the growth made no difference that could be measured any more
+_FAST_GROWTH_BELOW = 1 << 20
 
 # the bits of the canonical nan, the one every nan is folded onto
 _NAN_BITS_64 = 9221120237041090560  # 0x7FF8000000000000
@@ -89,21 +110,26 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
     kind = arr.dtype.kind
     width = arr.dtype.itemsize
     if kind in "iub":
-        labels, first_row, count = _label_keys(arr.astype(np.int64, copy=False))
+        labels, first_row, count = _label_key_column(arr.astype(np.int64, copy=False))
     elif kind in "mM":
-        labels, first_row, count = _label_keys(arr.view(np.int64))
+        labels, first_row, count = _label_key_column(arr.view(np.int64))
     elif kind == "f" and width == 8:
-        labels, first_row, count = _label_keys(_float_bits64(arr))
+        bits = arr.view(np.int64).copy()
+        _fold_floats(arr, bits, _NAN_BITS_64)
+        labels, first_row, count = _label_key_column(bits)
     elif kind == "f" and width <= 4:
         # a float16 is widened: numba has no type for it, and every one of its
         # values is a float32 with the same equalities
-        labels, first_row, count = _label_keys(_float_bits32(arr.astype(np.float32, copy=False)))
+        floats = arr.astype(np.float32, copy=False)
+        bits = floats.view(np.int32).astype(np.int64)
+        _fold_floats(floats, bits, _NAN_BITS_32)
+        labels, first_row, count = _label_key_column(bits)
     elif kind == "c" and width == 16:
-        labels, first_row, count = _label_patterns(_complex_patterns128(arr))
+        labels, first_row, count = _label_pattern_column(_complex_patterns(arr, np.float64, np.int64, _NAN_BITS_64))
     elif kind == "c" and width == 8:
-        labels, first_row, count = _label_patterns(_complex_patterns64(arr))
+        labels, first_row, count = _label_pattern_column(_complex_patterns(arr, np.float32, np.int32, _NAN_BITS_32))
     elif kind in "SU":
-        labels, first_row, count = _label_patterns(_byte_patterns(arr, width))
+        labels, first_row, count = _label_pattern_column(_byte_patterns(arr, width))
     else:
         # the objects, which numba cannot read and the numpy backend hashes,
         # and the dtypes without a numba type
@@ -113,6 +139,78 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
     if sort:
         labels, uniques = sort_labels(labels, uniques)
     return Factorization(labels=labels, uniques=uniques)
+
+
+def _label_key_column(keys: npt.NDArray[np.int64]) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], int]:
+    """The labels of the keys of a column, in the chunks of the threads where that pays.
+
+    The arrays of the answer are numpy's: numba takes its memory page by page,
+    numpy a big array in huge pages, and the labels of five million rows cost
+    27 ms to touch for the first time in the one and 3 ms in the other.
+    """
+    rows = keys.shape[0]
+    labels = np.empty(rows, dtype=np.int64)
+    n_threads = mt.mt_thread_count()
+    if n_threads > 1 and rows >= mt.LABEL_MT_MIN_VALUES:
+        merged = _label_keys_mt(keys, labels, n_threads)
+        if merged is not None:
+            return labels, merged[0], merged[1]
+    first_row = np.empty(rows, dtype=np.int64)
+    count = _label_keys_into(keys, labels, first_row, rows + 1, np.zeros(1, dtype=np.int64))
+    return labels, first_row, count
+
+
+def _label_keys_mt(
+    keys: npt.NDArray[np.int64], labels: npt.NDArray[np.int64], n_chunks: int
+) -> tuple[npt.NDArray[np.int64], int] | None:
+    """The labels of the keys across the threads, or None where the keys are too many.
+
+    Every thread labels a chunk of the rows with a table of its own; the
+    distinct values of the chunks are then merged in the order of the chunks -
+    which is the order the values appear in first - and the labels of the
+    chunks are renumbered to the merged ones.  The labels are the ones of the
+    sequential pass, bit for bit.
+
+    The merge is sequential and costs what the distinct values of all the
+    chunks cost, so a chunk gives up - and all of them with it - where more
+    than one row in ``mt.LABEL_MT_NEW_VALUE_SHARE`` is a new value.
+    """
+    rows = keys.shape[0]
+    cap = rows // n_chunks // mt.LABEL_MT_NEW_VALUE_SHARE
+    if cap == 0:
+        return None
+    first_rows = np.empty((n_chunks, cap), dtype=np.int64)
+    counts = np.zeros(n_chunks, dtype=np.int64)
+    gave_up = np.zeros(1, dtype=np.int64)
+    _label_chunks(keys, labels, first_rows, counts, gave_up)
+    if gave_up[0]:
+        return None
+    merged_labels = np.empty((n_chunks, cap), dtype=np.int64)
+    first_row = np.empty(int(counts.sum()), dtype=np.int64)
+    count = _merge_chunks(keys, first_rows, counts, merged_labels, first_row)
+    _renumber_chunks(labels, merged_labels)
+    return first_row, count
+
+
+def _label_pattern_column(
+    patterns: npt.NDArray[np.uint8],
+) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], int]:
+    """The labels of the patterns of a column, in arrays of numpy - see :func:`_label_key_column`."""
+    rows = patterns.shape[0]
+    labels = np.empty(rows, dtype=np.int64)
+    first_row = np.empty(rows, dtype=np.int64)
+    return labels, first_row, _label_patterns_into(patterns, labels, first_row)
+
+
+def _complex_patterns(
+    values: npt.NDArray[np.complexfloating], float_dtype: Any, int_dtype: Any, nan_bits: int
+) -> npt.NDArray[np.uint8]:
+    """The complex values as the rows of a byte matrix: the folded bits of their two parts."""
+    parts = np.ascontiguousarray(values).view(float_dtype)
+    bits = parts.view(int_dtype).copy()
+    _fold_complex(parts, bits, nan_bits)
+    patterns: npt.NDArray[np.uint8] = bits.view(np.uint8).reshape(values.shape[0], values.dtype.itemsize)
+    return patterns
 
 
 def factorize(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
@@ -227,50 +325,86 @@ def _rank_of(order: npt.NDArray[np.int64]) -> npt.NDArray[np.int64]:
 
 @njit_stable
 def _label_keys(keys: npt.NDArray[np.int64]) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], int]:
-    """Label the keys by their value, in a table that grows with the distinct ones.
+    """The labels of the keys, the first row of every label and the number of the labels.
 
-    The labels and the first row of every label come back, so that the values
-    of the labels can be answered without a second pass.
+    The entry of the jitted callers, which have no arrays of numpy to bring:
+    sequential, with the arrays of numba.
     """
     rows = keys.shape[0]
     labels = np.empty(rows, dtype=np.int64)
-    size = _MIN_TABLE_SLOTS
     # the first row of every label: there are no more labels than rows
     first_row = np.empty(rows, dtype=np.int64)
-    table = np.zeros((size, 2), dtype=np.uint64)
-    # the row the pass stopped at, so that it continues where it left off
-    state = np.zeros(2, dtype=np.int64)
-    while True:
-        count = _label_values(keys, table, labels, first_row, state)
-        if count >= 0:
-            return labels, first_row, count
-        # the table is full enough: a bigger one keeps the probes short.  Only
-        # the distinct keys move into it, so the work is the number of them and
-        # not the number of the rows
-        size *= 2
-        table = _rehash_keys(table, size)
+    count = _label_keys_into(keys, labels, first_row, rows + 1, np.zeros(1, dtype=np.int64))
+    return labels, first_row, count
 
 
 @njit_stable
 def _label_patterns(
     patterns: npt.NDArray[np.uint8],
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], int]:
-    """Label the rows of the byte matrix by their pattern, in a table that grows.
-
-    The labels and the first row of every label come back, so that the values
-    of the labels can be answered without a second pass.
-    """
+    """The labels of the rows of the byte matrix, the first row of every label and their number."""
     rows = patterns.shape[0]
     labels = np.empty(rows, dtype=np.int64)
-    size = _MIN_TABLE_SLOTS
     first_row = np.empty(rows, dtype=np.int64)
+    count = _label_patterns_into(patterns, labels, first_row)
+    return labels, first_row, count
+
+
+@njit_stable
+def _grown(size: int) -> int:
+    """The size of the table after the one given: fourfold while it is small, twice from there on."""
+    if size < _FAST_GROWTH_BELOW:
+        return size * 4
+    return size * 2
+
+
+@njit_stable
+def _label_keys_into(
+    keys: npt.NDArray[np.int64],
+    labels: npt.NDArray[np.int64],
+    first_row: npt.NDArray[np.int64],
+    cap: int,
+    gave_up: npt.NDArray[np.int64],
+) -> int:
+    """Label the keys by their value, in a table that grows with the distinct ones.
+
+    The labels and the first row of every label are written into the arrays of
+    the caller, the number of the labels is the answer - or -2 where there are
+    more of them than the cap, which is the way a chunk of the parallel
+    labelling gives up.
+    """
+    size = _MIN_TABLE_SLOTS
+    table = np.zeros((size, 2), dtype=np.uint64)
+    # the row the pass stopped at, so that it continues where it left off
+    state = np.zeros(2, dtype=np.int64)
+    while True:
+        count = _label_values(keys, table, labels, first_row, state, cap, gave_up)
+        if count != -1:
+            return count
+        # the table is full enough: a bigger one keeps the probes short.  Only
+        # the distinct keys move into it, so the work is the number of them and
+        # not the number of the rows
+        size = _grown(size)
+        table = _rehash_keys(table, size)
+
+
+@njit_stable
+def _label_patterns_into(
+    patterns: npt.NDArray[np.uint8], labels: npt.NDArray[np.int64], first_row: npt.NDArray[np.int64]
+) -> int:
+    """Label the rows of the byte matrix by their pattern, in a table that grows.
+
+    The labels and the first row of every label are written into the arrays of
+    the caller, the number of the labels is the answer.
+    """
+    size = _MIN_TABLE_SLOTS
     table = np.zeros((size, 2), dtype=np.uint64)
     state = np.zeros(2, dtype=np.int64)
     while True:
         count = _label_rows(patterns, table, labels, first_row, state)
         if count >= 0:
-            return labels, first_row, count
-        size *= 2
+            return count
+        size = _grown(size)
         table = _rehash_patterns(table, size)
 
 
@@ -281,16 +415,20 @@ def _label_values(
     labels: npt.NDArray[np.int64],
     first_row: npt.NDArray[np.int64],
     state: npt.NDArray[np.int64],
+    cap: int,
+    gave_up: npt.NDArray[np.int64],
 ) -> int:
     """Label rows by equal values in one pass over a paired (key, label+1) table.
 
     Keeping key and label in one cache line halves the random misses per probe;
     the label of an empty slot is 0, so no key value needs a reserved marker.
-    A fifth of the slots stays empty, which ends every probe.
+    Two fifths of the slots stay empty, which ends every probe.
 
-    The pass gives up with a -1 where the table is four fifths full - the
-    caller then hands a bigger table over and the pass continues where it
-    stopped."""
+    The pass stops with a -1 where the table is three fifths full - the caller
+    then hands a bigger table over and the pass continues where it stopped -
+    and with a -2 where a new value is one more than the cap allows, or where
+    another chunk of the parallel labelling has given up already: the flag is
+    shared, and looked at only where a new value turns up."""
     mask = table.shape[0] - 1
     next_label = state[1]
     for j in range(state[0], keys.shape[0]):
@@ -299,7 +437,10 @@ def _label_values(
         while True:
             lab = table[slot, 1]
             if lab == 0:
-                if 5 * (next_label + 1) > 4 * (mask + 1):
+                if next_label == cap or gave_up[0] != 0:
+                    gave_up[0] = 1
+                    return -2
+                if _MAX_LOAD_DEN * (next_label + 1) > _MAX_LOAD_NUM * (mask + 1):
                     state[0] = j
                     state[1] = next_label
                     return -1
@@ -317,6 +458,88 @@ def _label_values(
     return int(next_label)
 
 
+@njit_stable(parallel=True)
+def _label_chunks(
+    keys: npt.NDArray[np.int64],
+    labels: npt.NDArray[np.int64],
+    first_rows: npt.NDArray[np.int64],
+    counts: npt.NDArray[np.int64],
+    gave_up: npt.NDArray[np.int64],
+) -> None:
+    """Label every chunk of the rows by itself, a thread and a table each.
+
+    The labels of a chunk count from zero and the first rows from the start of
+    the chunk; ``first_rows`` has a row per chunk, as long as the labels a
+    chunk may hand out.  One chunk per thread and not several: every chunk
+    pays for a table of its own and for its share of the merge.
+    """
+    n_chunks = first_rows.shape[0]
+    cap = first_rows.shape[1]
+    rows = keys.shape[0]
+    for c in nb.prange(n_chunks):
+        start = c * rows // n_chunks
+        stop = (c + 1) * rows // n_chunks
+        counts[c] = _label_keys_into(keys[start:stop], labels[start:stop], first_rows[c], cap, gave_up)
+
+
+@njit_stable
+def _merge_chunks(
+    keys: npt.NDArray[np.int64],
+    first_rows: npt.NDArray[np.int64],
+    counts: npt.NDArray[np.int64],
+    merged_labels: npt.NDArray[np.int64],
+    first_row: npt.NDArray[np.int64],
+) -> int:
+    """Label the distinct values of the chunks, in the order of the chunks.
+
+    A value appears first in the first chunk that holds it, and within a chunk
+    the labels count in the order of the first appearance already - so the
+    chunks in their order, each in the order of its labels, is the order of the
+    first appearance in the whole column.  ``merged_labels`` answers the label
+    of the column for every label of every chunk, ``first_row`` the row every
+    label of the column appeared in first.
+    """
+    n_chunks = first_rows.shape[0]
+    rows = keys.shape[0]
+    size = _MIN_TABLE_SLOTS
+    while _MAX_LOAD_DEN * counts.sum() > _MAX_LOAD_NUM * size:
+        size *= 2
+    mask = size - 1
+    table = np.zeros((size, 2), dtype=np.uint64)
+    next_label = 0
+    for c in range(n_chunks):
+        start = c * rows // n_chunks
+        for local in range(counts[c]):
+            row = start + first_rows[c, local]
+            key = keys[row]
+            slot = np.int64(hash_key(key) & mask)
+            while True:
+                lab = table[slot, 1]
+                if lab == 0:
+                    next_label += 1
+                    table[slot, 0] = np.uint64(key)
+                    table[slot, 1] = np.uint64(next_label)
+                    first_row[next_label - 1] = row
+                    lab = np.uint64(next_label)
+                    break
+                if table[slot, 0] == np.uint64(key):
+                    break
+                slot = (slot + 1) & mask
+            merged_labels[c, local] = np.int64(lab - 1)
+    return next_label
+
+
+@njit_stable(parallel=True)
+def _renumber_chunks(labels: npt.NDArray[np.int64], merged_labels: npt.NDArray[np.int64]) -> None:
+    """Replace the labels of the chunks by the labels of the column, every thread in its chunk."""
+    n_chunks = merged_labels.shape[0]
+    rows = labels.shape[0]
+    for c in nb.prange(n_chunks):
+        of_chunk = merged_labels[c]
+        for i in range(c * rows // n_chunks, (c + 1) * rows // n_chunks):
+            labels[i] = of_chunk[labels[i]]
+
+
 @njit_stable
 def _label_rows(
     patterns: npt.NDArray[np.uint8],
@@ -332,7 +555,7 @@ def _label_rows(
     compared byte by byte, so a collision of the hashes costs a comparison and
     merges nothing.
 
-    The pass gives up with a -1 where the table is four fifths full - the
+    The pass gives up with a -1 where the table is three fifths full - the
     caller then hands a bigger table over and the pass continues where it
     stopped."""
     mask = table.shape[0] - 1
@@ -344,7 +567,7 @@ def _label_rows(
         while True:
             lab = table[slot, 1]
             if lab == 0:
-                if 5 * (next_label + 1) > 4 * (mask + 1):
+                if _MAX_LOAD_DEN * (next_label + 1) > _MAX_LOAD_NUM * (mask + 1):
                     state[0] = j
                     state[1] = next_label
                     return -1
@@ -364,7 +587,7 @@ def _label_rows(
 
 @njit_stable
 def _rehash_keys(table: npt.NDArray[np.uint64], size: int) -> npt.NDArray[np.uint64]:
-    """The table of the keys, twice as big, with the same labels.
+    """The table of the keys in a bigger one of the given size, with the same labels.
 
     Only the keys that are in the table move into the new one, so the work is
     the number of the distinct values and not the number of the rows.
@@ -386,7 +609,7 @@ def _rehash_keys(table: npt.NDArray[np.uint64], size: int) -> npt.NDArray[np.uin
 
 @njit_stable
 def _rehash_patterns(table: npt.NDArray[np.uint64], size: int) -> npt.NDArray[np.uint64]:
-    """The table of the patterns, twice as big, with the same labels.
+    """The table of the patterns in a bigger one of the given size, with the same labels.
 
     The hash of a pattern does not depend on the size of the table, so the
     slots are only moved - and the patterns are not hashed again.
@@ -417,36 +640,34 @@ def _rows_equal(patterns: npt.NDArray[np.uint8], first: int, second: int, width:
 
 @njit_stable
 def _float_bits64(values: npt.NDArray[np.float64]) -> npt.NDArray[np.int64]:
-    """The bits of the float64 values, as the keys of the hash labelling.
-
-    The negative and the positive zero share a value but not a bit pattern, so
-    they are folded onto one pattern; the nans are folded onto one pattern as
-    well, so that all of them share one label - the bits of a nan carry a
-    payload, and the payloads would give every nan a label of its own.
-    """
-    rows = values.shape[0]
-    bits = np.ascontiguousarray(values).view(np.int64).astype(np.int64)
-    for i in range(rows):
-        value = values[i]
-        if value == 0.0:
-            bits[i] = 0
-        elif value != value:  # a nan
-            bits[i] = _NAN_BITS_64
+    """The bits of the float64 values, as the keys of the hash labelling - see :func:`_fold_floats`."""
+    bits = np.ascontiguousarray(values).view(np.int64).copy()
+    _fold_floats(values, bits, _NAN_BITS_64)
     return bits
 
 
 @njit_stable
 def _float_bits32(values: npt.NDArray[np.float32]) -> npt.NDArray[np.int64]:
-    """The bits of the float32 values, as the keys of the hash labelling."""
-    rows = values.shape[0]
+    """The bits of the float32 values, as the keys of the hash labelling - see :func:`_fold_floats`."""
     bits = np.ascontiguousarray(values).view(np.int32).astype(np.int64)
-    for i in range(rows):
+    _fold_floats(values, bits, _NAN_BITS_32)
+    return bits
+
+
+@njit_stable
+def _fold_floats(values: npt.NDArray[np.floating], bits: npt.NDArray[np.int64], nan_bits: int) -> None:
+    """Fold the zeros and the nans of the floats onto one pattern each, in their bits.
+
+    The negative and the positive zero share a value but not a bit pattern,
+    and the bits of a nan carry a payload: without the folding the two zeros
+    would have a label each, and so would every payload.
+    """
+    for i in range(values.shape[0]):
         value = values[i]
         if value == 0.0:
             bits[i] = 0
         elif value != value:  # a nan
-            bits[i] = _NAN_BITS_32
-    return bits
+            bits[i] = nan_bits
 
 
 @njit_stable

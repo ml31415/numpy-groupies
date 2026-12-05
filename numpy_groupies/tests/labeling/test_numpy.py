@@ -74,6 +74,15 @@ def test_to_labels_gives_the_nans_one_label():
     assert result.labels.tolist() == [0, 1, 1]
 
 
+def test_to_labels_counts_the_complex_nan_where_it_appears_first():
+    # the nans of a complex column sort by their parts, and the smallest of them is not the first
+    values = np.array([complex(np.nan, 9), 1 + 1j, complex(np.nan, 0), 1 + 1j, complex(2, np.nan)])
+    result = to_labels(values)
+    assert result.labels.tolist() == [0, 1, 0, 1, 0]
+    assert np.isnan(result.uniques[0]) and result.uniques[0].imag == 9
+    assert to_labels(values, sort=True).labels.tolist() == [1, 0, 1, 0, 1]
+
+
 def test_to_labels_hashes_the_objects():
     # the values need not compare - a None among strings - and a missing value is told by its identity
     values = np.array(["b", None, "a", None, np.nan, 1, 1.0, np.nan], dtype=object)

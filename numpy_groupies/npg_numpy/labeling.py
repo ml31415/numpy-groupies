@@ -117,6 +117,12 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
         # the strings are told apart by their bytes, which numpy sorts faster
         # than it compares strings - the order of the keys is not asked for
         keys = _pattern_sort_keys(arr) if arr.dtype.kind in "SU" else arr
+        if arr.dtype.kind == "c":
+            # the nans of a complex column are one value, but they sort by
+            # their parts: made the same, the sort keeps them in their rows
+            # and the first of them is the one that appeared first
+            keys = arr.copy()
+            keys[np.isnan(keys)] = np.nan
         _, first_index, codes = np.unique(keys, return_index=True, return_inverse=True)
         # the order the values appear first, the labels counted in it
         order = np.argsort(first_index)

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
+from numpy_groupies.npg_numba import labeling, mt
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.labeling import factorize, to_labels
 from numpy_groupies.npg_numpy.labeling import to_labels as numpy_to_labels
@@ -33,7 +34,9 @@ _COLUMNS = {
     "float16": np.round(_RNG.standard_normal(5000), 1).astype(np.float16),
     "float zeros and nans": np.array([0.0, -0.0, 1.0, -0.0, np.nan, -np.nan]),
     "longdouble": np.round(_RNG.standard_normal(500), 1).astype(np.longdouble),
-    "complex128": np.array([1 + 2j, 0j, -0j, complex(0, -0.0), complex(np.nan, 1), complex(2, np.nan), 1 + 2j, 3j]),
+    "complex128": np.array(
+        [complex(np.nan, 9), 1 + 2j, 0j, -0j, complex(0, -0.0), complex(np.nan, 1), complex(2, np.nan), 1 + 2j, 3j]
+    ),
     "complex64": (np.round(_RNG.standard_normal(5000)) + 1j * np.round(_RNG.standard_normal(5000))).astype(
         np.complex64
     ),
@@ -287,3 +290,97 @@ def test_the_table_grows_in_the_jitted_code():
     labels, uniques = _label_in_jitted_code(values)
     assert labels.tolist() == list(range(100_000))
     assert uniques.tolist() == list(range(100_000))
+
+
+# ---------------------------------------------------------------------------
+# the table as it grows
+
+
+def test_the_table_grows_fourfold_while_it_is_small_and_doubles_from_16_mb_on():
+    sizes = [labeling._MIN_TABLE_SLOTS]
+    while sizes[-1] < 1 << 22:
+        sizes.append(labeling._grown.py_func(sizes[-1]))
+    assert sizes == [1 << 12, 1 << 14, 1 << 16, 1 << 18, 1 << 20, 1 << 21, 1 << 22]
+    # a slot is a key and a label, sixteen bytes
+    assert labeling._FAST_GROWTH_BELOW * 16 == 16 * 2**20
+
+
+def test_the_table_grows_past_the_size_it_doubles_from():
+    # more distinct values than three fifths of 2**20 slots hold
+    values = np.random.default_rng(0).permutation(700_000)
+    result = to_labels(values)
+    assert result.labels.tolist() == list(range(700_000))
+    np.testing.assert_array_equal(result.uniques, values)
+
+
+# ---------------------------------------------------------------------------
+# the labelling across the threads
+
+
+@pytest.fixture
+def threads(request):
+    """The pool of numba with the number of threads the test asks for, and as it was afterwards."""
+    before = nb.get_num_threads()
+    nb.set_num_threads(min(request.param, nb.config.NUMBA_NUM_THREADS))
+    yield nb.get_num_threads()
+    nb.set_num_threads(before)
+
+
+def _key_columns(rows, groups):
+    """The columns that are labelled by a key: one of every dtype, the awkward values among them."""
+    rng = np.random.default_rng(rows + groups)
+    ids = rng.integers(0, groups, rows)
+    floats = ids * 0.25 - 3.0
+    floats[::97] = np.nan
+    floats[::101] = -0.0
+    floats[::103] = 0.0
+    dates = (ids * 86_400).astype("M8[s]")
+    dates[::89] = np.datetime64("NaT", "s")
+    return {
+        "int64": ids * 7 - 1000,
+        "uint64 beyond int64": ids.astype(np.uint64) + np.uint64(2**63 - 5),
+        "bool": ids % 2 == 0,
+        "float64": floats,
+        "float32": floats.astype(np.float32),
+        "datetime64": dates,
+        "strided": (ids * 3)[::2],
+    }
+
+
+@pytest.mark.parametrize("threads", [1, 2, 3, 6], indirect=True)
+@pytest.mark.parametrize(
+    "rows, groups",
+    [(mt.LABEL_MT_MIN_VALUES - 1, 50), (mt.LABEL_MT_MIN_VALUES, 7), (250_003, 4000), (250_000, 60_000)],
+    ids=["below the floor", "at the floor", "many rows a group", "too many groups"],
+)
+def test_the_threads_answer_as_the_numpy_backend(threads, rows, groups):
+    """The labels do not depend on the threads: they are the ones of the sequential pass, bit for bit.
+
+    The cases are the ones the parallel path decides about - the floor of the
+    rows, a column it runs through and a column its chunks give up on.
+    """
+    for values in _key_columns(rows, groups).values():
+        for sort in (False, True):
+            _assert_same_answer(to_labels(values, sort=sort), numpy_to_labels(values, sort=sort))
+
+
+@pytest.mark.parametrize("threads", [2, 3, 6], indirect=True)
+def test_the_chunks_give_up_where_the_new_values_are_too_many(threads):
+    """One row in eight of a chunk may be a new value; beyond that the merge would cost what the pass costs."""
+    rows = 240_000
+    cap = rows // threads // mt.LABEL_MT_NEW_VALUE_SHARE
+    few = np.random.default_rng(0).integers(0, cap // 2, rows)
+    many = np.random.default_rng(0).integers(0, 4 * cap, rows)
+    labels = np.empty(rows, dtype=np.int64)
+    merged = labeling._label_keys_mt(few, labels, threads)
+    assert merged is not None
+    first_row, count = merged
+    want = numpy_to_labels(few)
+    assert count == want.uniques.size
+    assert labels.tolist() == want.labels.tolist()
+    np.testing.assert_array_equal(few[first_row[:count]], want.uniques)
+    assert labeling._label_keys_mt(many, labels, threads) is None
+
+
+def test_the_labelling_takes_the_floor_of_the_reductions():
+    assert mt.LABEL_MT_MIN_VALUES == mt.MT_MIN_VALUES
