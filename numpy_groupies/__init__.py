@@ -93,7 +93,7 @@ if TYPE_CHECKING:
         implementation at import time).
         """
 
-        def __call__(self, values: npt.ArrayLike) -> Factorization: ...
+        def __call__(self, values: npt.ArrayLike, *, sort: bool = False) -> Factorization: ...
 
     # tools needing a package the caller may not have: None where absent
     unpack_into: Callable[[npt.NDArray[np.integer], AResult, AResult], AResult] | None
@@ -105,7 +105,12 @@ if TYPE_CHECKING:
     relabel_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
     to_labels: ToLabels | None
     factorize: ToLabels | None
+    to_labels_np: ToLabels | None
     to_labels_nb: ToLabels | None
+    # the names the functions of the group indices had before
+    label_contiguous_1d: Callable[[npt.NDArray[np.number]], npt.NDArray[np.intp]] | None
+    relabel_groups_unique: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
+    relabel_groups_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
     combine_labels: Callable[[Sequence[npt.ArrayLike]], npt.NDArray[np.int64]] | None
     label_periods: Callable[..., Factorization] | None
     default_fill_value: Callable[..., AFillValue] | None
@@ -131,7 +136,6 @@ aggregate_nb: Aggregate | None
 aggregate_py = npg_purepy.aggregate
 aggregate_purepy = npg_purepy
 
-
 # old module name kept in sys.modules, so the import path stays
 sys.modules["numpy_groupies.aggregate_purepy"] = npg_purepy
 
@@ -150,6 +154,10 @@ except ImportError:
     label_periods = None
     to_labels = cast("ToLabels", None)
     factorize = cast("ToLabels", None)
+    to_labels_np = None
+    label_contiguous_1d = None
+    relabel_groups_unique = None
+    relabel_groups_masked = None
     default_fill_value = None
     step_count = None
     step_indices = None
@@ -173,14 +181,16 @@ else:
         combine_labels,
         factorize,
         label_contiguous,
+        label_contiguous_1d,
         label_periods,
         relabel_dense,
+        relabel_groups_masked,
+        relabel_groups_unique,
         relabel_masked,
         to_labels,
     )
 
     to_labels_np = to_labels
-
 
 try:
     import numba

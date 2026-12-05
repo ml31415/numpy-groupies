@@ -1,8 +1,9 @@
-"""The tests of the hashes of the labelling: the murmur hash of a key and of a pattern."""
+"""The tests of the hashes of the labelling: the mixer of a key and the murmur3 of a pattern."""
 
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern
 from numpy_groupies.npg_numba.jit import njit_stable
@@ -28,6 +29,48 @@ def test_the_hash_of_a_key_keeps_the_sign():
     # the keys are signed, and the negative ones must spread as well
     hashes = {hash_key(-key) for key in range(1, 1000)}
     assert len(hashes) == 999
+
+
+@pytest.mark.parametrize(
+    "floats",
+    [
+        np.arange(4096, dtype=np.float64),
+        -np.arange(1, 4097, dtype=np.float64),
+        np.arange(4096) * 0.01,
+        np.arange(4096) * 0.25,
+        1e12 + np.arange(4096, dtype=np.float64),
+    ],
+    ids=["whole numbers", "negative ones", "multiples of 0.01", "multiples of 0.25", "huge ones"],
+)
+def test_the_hash_of_a_key_spreads_the_bits_of_the_floats(floats):
+    """The floats of a column differ in the high half of their bits, the slot is the low end of the hash.
+
+    The table is at most four fifths full, so 4096 keys have 8192 slots or
+    more.  Thrown in at random they would take about 3200 of them; a hash that
+    takes the low bits of the keys as they are puts every one of these columns
+    into a handful.
+    """
+    slots = {hash_key(int(key)) & 0x1FFF for key in floats.view(np.int64)}
+    assert len(slots) > 2800
+
+
+# the vectors of the reference implementation, MurmurHash3_x64_128 with the
+# seed 0: the first half of the hash of the text
+_MURMUR3_VECTORS = [
+    (b"", 0x0000000000000000),
+    (b"hello", 0xCBD8A7B341BD9B02),
+    (b"hello, world", 0x342FAC623A5EBC8E),
+    (b"19 Jan 2038 at 3:14:07 AM", 0xB89E5988B737AFFC),
+    (b"The quick brown fox jumps over the lazy dog", 0xE34BBC7BBC071B6C),
+    (b"The quick brown fox jumps over the lazy dog.", 0xCD99481F9EE902C9),
+]
+
+
+@pytest.mark.parametrize("text, first_half", _MURMUR3_VECTORS, ids=[str(len(text)) for text, _ in _MURMUR3_VECTORS])
+def test_the_hash_of_a_pattern_is_the_murmur3_of_the_reference(text, first_half):
+    """The lengths cover no block, a tail of every half, whole blocks and a block with a tail."""
+    pattern = np.frombuffer(text, dtype=np.uint8)
+    assert hash_pattern(pattern, len(text)) & 0xFFFFFFFFFFFFFFFF == first_half
 
 
 def test_the_hash_of_a_pattern_is_the_same_every_time():
@@ -56,6 +99,9 @@ def test_the_hash_of_a_pattern_depends_on_the_length():
 def test_the_hashes_work_inside_a_jitted_kernel():
     @njit_stable
     def _hashes(keys):
-        return [hash_key(key) for key in keys]
+        hashes = np.empty(keys.shape[0], dtype=np.int64)
+        for i in range(keys.shape[0]):
+            hashes[i] = hash_key(keys[i])
+        return hashes
 
-    assert _hashes([1, 2, 3]) == [hash_key(1), hash_key(2), hash_key(3)]
+    assert _hashes(np.array([1, 2, 3])).tolist() == [hash_key(1), hash_key(2), hash_key(3)]

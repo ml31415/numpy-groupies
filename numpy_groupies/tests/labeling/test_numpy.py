@@ -74,6 +74,25 @@ def test_to_labels_gives_the_nans_one_label():
     assert result.labels.tolist() == [0, 1, 1]
 
 
+def test_to_labels_hashes_the_objects():
+    # the values need not compare - a None among strings - and a missing value is told by its identity
+    values = np.array(["b", None, "a", None, np.nan, 1, 1.0, np.nan], dtype=object)
+    result = to_labels(values)
+    assert result.labels.tolist() == [0, 1, 2, 1, 3, 4, 4, 3]
+    assert result.uniques.tolist()[:3] == ["b", None, "a"]
+
+
+def test_to_labels_sorts_the_objects_that_compare():
+    result = to_labels(np.array(["b", "a", "b", "c"], dtype=object), sort=True)
+    assert result.labels.tolist() == [1, 0, 1, 2]
+    assert result.uniques.tolist() == ["a", "b", "c"]
+
+
+def test_to_labels_refuses_the_objects_without_a_hash():
+    with pytest.raises(TypeError, match="unhashable"):
+        to_labels(np.array([[1], "a"], dtype=object))
+
+
 def test_to_labels_of_an_empty_array_labels_nothing():
     result = to_labels([])
     assert result.labels.size == 0
@@ -150,9 +169,10 @@ def test_combine_labels_refuses_no_column():
         combine_labels([])
 
 
-def test_combine_labels_gives_dense_ids():
-    combined = combine_labels([[0, 0, 0], [1, 2, 1]])
-    assert sorted(set(combined.tolist())) == [0, 1]
+def test_combine_labels_leaves_the_ids_of_the_absent_combinations_unused():
+    # two columns of two labels each are four ids, and two of them occur
+    assert combine_labels([[0, 1], [0, 1]]).tolist() == [0, 3]
+    assert relabel_dense(combine_labels([[0, 1], [0, 1]])).tolist() == [0, 1]
 
 
 # ---------------------------------------------------------------------------
@@ -221,6 +241,20 @@ def test_label_periods_takes_date_as_an_alias_of_day():
 def test_label_periods_refuses_an_unknown_frequency():
     with pytest.raises(ValueError, match="unknown frequency"):
         label_periods(DATES, "fortnight")
+
+
+@pytest.mark.parametrize("freq", ["year", "quarter", "month", "week", "day", "hour"])
+def test_label_periods_keeps_the_nat_out_of_the_periods(freq):
+    dates = np.array(["2021-05-03", "NaT", "2021-05-03", "2023-11-20"], dtype="datetime64[D]")
+    result = label_periods(dates, freq)
+    assert result.labels.tolist() == [0, 2, 0, 1]
+    assert np.isnat(result.uniques).tolist() == [False, False, True]
+
+
+def test_label_periods_starts_the_weeks_before_the_epoch_on_the_monday():
+    # the last day of 1969 was a wednesday
+    dates = np.array(["1969-12-31", "1970-01-01"], dtype="datetime64[D]")
+    assert label_periods(dates, "week").uniques.tolist() == [np.datetime64("1969-12-29").item()]
 
 
 def test_label_periods_refuses_values_that_are_no_datetimes():
@@ -294,3 +328,20 @@ def test_relabel_masked_takes_an_integer_mask():
     """A mask of the caller that is no boolean one is read as one."""
     group_idx = np.array([0, 1, 2])
     np.testing.assert_array_equal(npg.relabel_masked(group_idx, np.array([1, 0, 1])), [0, 0, 1])
+
+
+# ---------------------------------------------------------------------------
+# the names the functions had before
+
+
+def test_the_old_names_are_the_functions():
+    assert npg.label_contiguous_1d is npg.label_contiguous
+    assert npg.relabel_groups_masked is npg.relabel_masked
+
+
+def test_relabel_groups_unique_keeps_the_group_0():
+    """The old name keeps its old answer: the group 0 stays, whether a value is in it or not."""
+    group_idx = np.array([0, 3, 3, 3, 0, 2, 5, 2, 0, 1, 1, 0, 3, 5, 5])
+    np.testing.assert_array_equal(npg.relabel_groups_unique(group_idx), [0, 3, 3, 3, 0, 2, 4, 2, 0, 1, 1, 0, 3, 4, 4])
+    np.testing.assert_array_equal(npg.relabel_groups_unique(np.array([3, 1, 3])), [2, 1, 2])
+    np.testing.assert_array_equal(npg.relabel_dense(np.array([3, 1, 3])), [1, 0, 1])

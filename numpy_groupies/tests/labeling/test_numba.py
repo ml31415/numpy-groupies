@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import numba as nb
 import numpy as np
+import pytest
 
 import numpy_groupies as npg
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.npg_numba.labeling import _column_codes, to_labels
+from numpy_groupies.npg_numba.labeling import factorize, to_labels
 from numpy_groupies.npg_numpy.labeling import to_labels as numpy_to_labels
 
 
@@ -17,8 +19,115 @@ def _label_in_jitted_code(values, sort=False):
     return result.labels, result.uniques
 
 
+# every dtype the numpy backend labels, with the values that are awkward in it:
+# the two zeros, the nans with and without a payload, the NaT, the values
+# beyond the int64 and the columns that are empty
+_RNG = np.random.default_rng(0)
+_COLUMNS = {
+    "int64": _RNG.integers(-50, 50, 5000),
+    "uint8": _RNG.integers(0, 200, 5000).astype(np.uint8),
+    "bool": _RNG.random(500) > 0.5,
+    "uint64 beyond int64": _RNG.integers(2**63, 2**63 + 9000, 20_000, dtype=np.uint64),
+    "float64": np.where(_RNG.random(5000) < 0.1, np.nan, np.round(_RNG.standard_normal(5000), 1)),
+    "float32": np.round(_RNG.standard_normal(5000), 1).astype(np.float32),
+    "float16": np.round(_RNG.standard_normal(5000), 1).astype(np.float16),
+    "float zeros and nans": np.array([0.0, -0.0, 1.0, -0.0, np.nan, -np.nan]),
+    "longdouble": np.round(_RNG.standard_normal(500), 1).astype(np.longdouble),
+    "complex128": np.array([1 + 2j, 0j, -0j, complex(0, -0.0), complex(np.nan, 1), complex(2, np.nan), 1 + 2j, 3j]),
+    "complex64": (np.round(_RNG.standard_normal(5000)) + 1j * np.round(_RNG.standard_normal(5000))).astype(
+        np.complex64
+    ),
+    "datetime64[D]": np.array(["2021-01-02", "NaT", "2021-01-01", "2021-01-02", "NaT", "1960-03-01"], dtype="M8[D]"),
+    "datetime64[ns]": (_RNG.integers(0, 5000, 20_000) * 10**9).astype("M8[ns]"),
+    "timedelta64": np.array([2, 1, "NaT", 2, -5], dtype="m8[s]"),
+    "unicode": np.array([f"k{i}" for i in _RNG.integers(0, 9000, 20_000)]),
+    "bytes": np.array([f"k{i}".encode() for i in _RNG.integers(0, 300, 5000)]),
+    "objects": np.array([f"k{i}" for i in _RNG.integers(0, 300, 5000)], dtype=object),
+    "strided": _RNG.integers(0, 50, 5000)[::3],
+    "empty float": np.array([]),
+    "empty unicode": np.array([], dtype="U4"),
+    "empty objects": np.array([], dtype=object),
+    "empty complex": np.array([], dtype=complex),
+}
+# the columns numba has no type for: the python entry takes them, jitted code cannot hold them
+_NO_NUMBA_TYPE = {"float16", "longdouble", "objects", "empty objects"}
+
+
+def _assert_same_answer(got, want):
+    """The two labellings are the same one: the labels, and the values of the labels with their dtype."""
+    assert got.labels.dtype == want.labels.dtype
+    assert got.labels.tolist() == want.labels.tolist()
+    assert got.uniques.dtype == want.uniques.dtype
+    if want.uniques.dtype.kind == "O":
+        assert list(got.uniques) == list(want.uniques)
+    else:
+        np.testing.assert_array_equal(got.uniques, want.uniques)
+
+
 # ---------------------------------------------------------------------------
 # to_labels
+
+
+@pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
+@pytest.mark.parametrize("column", _COLUMNS)
+def test_to_labels_answers_as_the_numpy_backend(column, sort):
+    """Whatever the numpy backend labels, the numba backend labels the same way.
+
+    The public ``to_labels`` is the one of the numba backend where numba is
+    there, so a dtype it refused would be a dtype the package refuses with
+    numba and takes without it.
+    """
+    values = _COLUMNS[column]
+    want = numpy_to_labels(values, sort=sort)
+    _assert_same_answer(to_labels(values, sort=sort), want)
+    _assert_same_answer(npg.to_labels(values, sort=sort), want)
+
+
+@pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
+@pytest.mark.parametrize("column", [name for name in _COLUMNS if name not in _NO_NUMBA_TYPE])
+def test_the_jitted_code_answers_as_the_numpy_backend(column, sort):
+    values = _COLUMNS[column]
+    labels, uniques = _label_in_jitted_code(values, sort)
+    got = numpy_to_labels(values, sort=sort)._replace(labels=labels, uniques=uniques)
+    _assert_same_answer(got, numpy_to_labels(values, sort=sort))
+
+
+def test_to_labels_takes_the_strings_of_a_pandas_column():
+    pd = pytest.importorskip("pandas")
+    column = pd.Series(["b", "a", None, "b", None])
+    codes, uniques = pd.factorize(column, use_na_sentinel=False)
+    result = npg.to_labels(column)
+    assert result.labels.tolist() == codes.tolist()
+    assert result.uniques[:2].tolist() == list(uniques[:2])
+
+
+def test_to_labels_tells_the_complex_nans_as_numpy_does():
+    # a nan in either part is the one nan of the column, and the two zeros are one value
+    values = np.array([complex(np.nan, 1), complex(2, np.nan), complex(np.nan, np.nan), 0j, complex(-0.0, -0.0)])
+    assert to_labels(values).labels.tolist() == [0, 0, 0, 1, 1]
+
+
+def test_to_labels_gives_the_nat_one_label_and_sorts_it_last():
+    values = np.array(["2021-01-02", "NaT", "2021-01-01", "NaT"], dtype="M8[D]")
+    assert to_labels(values).labels.tolist() == [0, 1, 2, 1]
+    assert to_labels(values, sort=True).labels.tolist() == [1, 2, 0, 2]
+    labels, _uniques = _label_in_jitted_code(values, True)
+    assert labels.tolist() == [1, 2, 0, 2]
+
+
+def test_factorize_is_the_same_function_in_jitted_code_as_well():
+    @njit_stable
+    def _factorize(values):
+        return factorize(values).labels
+
+    values = np.array([3, 1, 3, 2])
+    assert factorize(values).labels.tolist() == to_labels(values).labels.tolist()
+    assert _factorize(values).tolist() == to_labels(values).labels.tolist()
+
+
+def test_the_jitted_code_refuses_what_it_cannot_label():
+    with pytest.raises(nb.errors.TypingError, match="1d array"):
+        _label_in_jitted_code(np.zeros((2, 2)))
 
 
 def test_to_labels_labels_the_integers_by_their_value():
@@ -178,42 +287,3 @@ def test_the_table_grows_in_the_jitted_code():
     labels, uniques = _label_in_jitted_code(values)
     assert labels.tolist() == list(range(100_000))
     assert uniques.tolist() == list(range(100_000))
-
-
-# ---------------------------------------------------------------------------
-# the codes of a column
-
-
-def test_the_codes_of_a_column_are_positive():
-    codes, radix = _column_codes(np.array([5, 5, 7]))
-    assert codes.tolist() == [1, 1, 2]
-    assert radix == 3
-
-
-def test_the_radix_leaves_room_for_a_zero():
-    _codes, radix = _column_codes(np.array([1.0, 2.0, 3.0]))
-    assert radix == 4
-
-
-def test_the_codes_give_the_zeros_one_code():
-    codes, _radix = _column_codes(np.array([0.0, -0.0]))
-    assert codes[0] == codes[1]
-
-
-def test_the_codes_give_the_nans_one_code():
-    codes, _radix = _column_codes(np.array([1.0, np.nan, np.nan]))
-    assert codes[1] == codes[2]
-    assert codes[0] != codes[1]
-
-
-def test_the_codes_keep_the_equality_of_the_floats():
-    codes, _radix = _column_codes(np.array([0.5, 0.7, 0.5]))
-    assert codes[0] == codes[2]
-    assert codes[0] != codes[1]
-
-
-def test_the_codes_label_the_strings_by_their_pattern():
-    codes, radix = _column_codes(np.array([b"ab", b"cd", b"ab"]))
-    assert codes[0] == codes[2]
-    assert codes[0] != codes[1]
-    assert radix == 3
