@@ -118,6 +118,38 @@ GROUP_MT_CHUNKS_PER_THREAD = 2
 GATHER_MT_MIN_VALUES = MT_MIN_VALUES
 
 
+# --- the labelling, which hashes every value and merges the distinct ones ---
+#
+# The labelling cuts the rows into one chunk per thread; every chunk is
+# labelled with a table of its own, the distinct values of the chunks are
+# merged sequentially and the labels renumbered in the chunks again - the
+# labels of the sequential pass bit for bit.  Neither the bandwidth model nor
+# the group loop describes that: the number of the groups is not known before
+# the values are labelled, so the floor names the rows and the chunks find out
+# about the groups themselves.
+#
+# Measured warm on the machine of ``docs/benchmarks.md`` - six threads on three
+# cores - with int64 keys, parallel against sequential: three and six threads
+# pay from 30 000 to 50 000 rows (0.55 and 0.44 of the sequential time at
+# 50 000), two threads reach the ``MT_MAX_RATIO`` margin from 75 000 to 100 000
+# (0.72 at 100 000).  The floor is the conservative side of that, and the floor
+# of the reductions.  Cold - the pool asleep - the region costs milliseconds
+# and breaks even at half a million rows, which a floor fitted on it would
+# hold against every workload that calls in a loop (see ``_OVERHEAD_US``).
+LABEL_MT_MIN_VALUES = MT_MIN_VALUES
+
+# a chunk gives up where more than one in so many of its rows is a new value.
+# The merge of the chunks is sequential and costs what their distinct values
+# cost, so the parallel path pays while those are few: with a share of 8 it
+# won wherever it ran through (0.26 to 0.58 of the sequential time with three
+# and six threads) and the chunks that gave up cost 2% to 8% on top of the
+# sequential pass they left the work to - up to 30% with two threads, whose
+# chunks are half of the rows.  A share of 4 lets the merge grow to the cost
+# of the pass, a share of 16 gives up on columns the threads would have halved
+# (500 000 rows in 10 000 groups).
+LABEL_MT_NEW_VALUE_SHARE = 8
+
+
 @njit_stable
 def _parallel_parts(n_threads: int) -> float:
     """The number of the threads worth of work the parallel path gets done in."""

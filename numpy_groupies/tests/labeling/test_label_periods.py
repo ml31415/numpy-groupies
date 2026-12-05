@@ -1,0 +1,71 @@
+"""``label_periods``: the datetimes grouped into the periods of a calendar."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import numpy_groupies as npg
+
+DATES = np.array(["2021-01-15", "2021-02-17", "2021-02-18", "2022-03-01"], dtype="datetime64[D]")
+
+
+@pytest.mark.parametrize(
+    "freq, labels, starts",
+    [
+        ("day", [0, 1, 2, 3], ["2021-01-15", "2021-02-17", "2021-02-18", "2022-03-01"]),
+        ("date", [0, 1, 2, 3], ["2021-01-15", "2021-02-17", "2021-02-18", "2022-03-01"]),
+        # the 15th of january 2021 was a friday, the 17th and the 18th of february a wednesday and a thursday
+        ("week", [0, 1, 1, 2], ["2021-01-11", "2021-02-15", "2022-02-28"]),
+        ("month", [0, 1, 1, 2], ["2021-01", "2021-02", "2022-03"]),
+        ("quarter", [0, 0, 0, 1], ["2021-01", "2022-01"]),
+        ("year", [0, 0, 0, 1], ["2021", "2022"]),
+    ],
+)
+def test_label_periods(freq, labels, starts):
+    result = npg.label_periods(DATES, freq)
+    assert result.labels.tolist() == labels
+    assert result.uniques.tolist() == [np.datetime64(start).item() for start in starts]
+
+
+def test_label_periods_quarter_starts():
+    dates = np.array(["2021-01-05", "2021-03-31", "2021-04-01", "2021-09-30", "2021-12-31"], dtype="datetime64[D]")
+    result = npg.label_periods(dates, "quarter")
+    assert result.labels.tolist() == [0, 0, 1, 2, 3]
+    assert result.uniques.astype(str).tolist() == ["2021-01", "2021-04", "2021-07", "2021-10"]
+
+
+def test_label_periods_weeks_before_epoch():
+    # the last day of 1969 was a wednesday
+    dates = np.array(["1969-12-31", "1970-01-01", "1969-12-28"], dtype="datetime64[D]")
+    assert npg.label_periods(dates, "week").uniques.astype(str).tolist() == ["1969-12-22", "1969-12-29"]
+
+
+def test_label_periods_below_day():
+    stamps = np.array(["2021-01-01T10:15:30", "2021-01-01T10:45:00"], dtype="datetime64[s]")
+    assert npg.label_periods(stamps, "hour").labels.tolist() == [0, 0]
+    assert npg.label_periods(stamps, "minute").labels.tolist() == [0, 1]
+    assert npg.label_periods(stamps, "second").labels.tolist() == [0, 1]
+
+
+@pytest.mark.parametrize("freq", ["year", "quarter", "month", "week", "day", "hour"])
+def test_label_periods_nat(freq):
+    dates = np.array(["2021-05-03", "NaT", "2021-05-03", "2023-11-20"], dtype="datetime64[D]")
+    result = npg.label_periods(dates, freq)
+    assert result.labels.tolist() == [0, 2, 0, 1]
+    assert np.isnat(result.uniques).tolist() == [False, False, True]
+
+
+def test_label_periods_refuses_unknown_freq():
+    with pytest.raises(ValueError, match="unknown frequency"):
+        npg.label_periods(DATES, "fortnight")
+
+
+def test_label_periods_refuses_non_datetimes():
+    with pytest.raises(ValueError, match="datetime dtype"):
+        npg.label_periods([1, 2, 3])
+
+
+def test_label_periods_refuses_2d():
+    with pytest.raises(ValueError, match="1d"):
+        npg.label_periods(DATES.reshape(2, 2))

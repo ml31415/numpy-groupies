@@ -695,3 +695,67 @@ def aggregate_ref_along_axis(
         # and the columns of the topk follow the rows they belong to
         return ret
     return np.moveaxis(ret, -1, axis)
+
+
+def _is_missing(value: Any) -> bool:
+    """Whether the value is the nan or the NaT of its dtype - a nan in either part, for a complex one."""
+    if isinstance(value, (np.floating, np.complexfloating)):
+        return bool(np.isnan(value))
+    if isinstance(value, (np.datetime64, np.timedelta64)):
+        return bool(np.isnat(value))
+    return False
+
+
+def _same_value(one: Any, other: Any) -> bool:
+    """Whether the labelling takes the two values for one.
+
+    The missing values of a dtype are one value, whatever numpy says about a
+    nan and itself.  An object is itself, and beside that whatever python calls
+    equal to it - what answers neither yes nor no (a ``pandas.NA``) is not.
+    """
+    if one is other:
+        return True
+    if _is_missing(one) or _is_missing(other):
+        return _is_missing(one) and _is_missing(other)
+    try:
+        return bool(one == other)
+    except (TypeError, ValueError):
+        return False
+
+
+def _sort_key(value: Any) -> tuple[Any, ...]:
+    """The place of a value among the sorted ones, as numpy sorts: the missing last, the complex by their parts."""
+    if _is_missing(value):
+        return (1,)
+    if isinstance(value, np.complexfloating):
+        return (0, value.real, value.imag)
+    return (0, value)
+
+
+def to_labels_ref(values: npt.ArrayLike, sort: bool = False) -> tuple[npt.NDArray[np.intp], np.ndarray]:
+    """``to_labels`` spelled out: every value is compared with the values seen before it.
+
+    A value that is none of them gets the next label; the labels and the value
+    every label appeared with first are the answer.  The loop is quadratic and
+    knows neither a hash nor a sort of the rows, so it shares nothing with the
+    backends it is the specification of - and it is for small columns only.
+    ``sort`` counts the labels in the order of their sorted values instead.
+    """
+    arr = np.asarray(values)
+    first_rows: list[int] = []
+    labels = np.empty(arr.shape[0], dtype=np.intp)
+    for row in range(arr.shape[0]):
+        for label, first_row in enumerate(first_rows):
+            if _same_value(arr[row], arr[first_row]):
+                labels[row] = label
+                break
+        else:
+            labels[row] = len(first_rows)
+            first_rows.append(row)
+    uniques = arr[np.array(first_rows, dtype=np.intp)]
+    if sort:
+        order = sorted(range(len(first_rows)), key=lambda label: _sort_key(uniques[label]))
+        rank = np.empty(len(order), dtype=np.intp)
+        rank[np.array(order, dtype=np.intp)] = np.arange(len(order), dtype=np.intp)
+        return rank[labels], uniques[np.array(order, dtype=np.intp)]
+    return labels, uniques
