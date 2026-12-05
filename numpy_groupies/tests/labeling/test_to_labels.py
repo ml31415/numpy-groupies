@@ -4,7 +4,8 @@ The backends are the ones of the ``impl`` fixture; the one without a
 labelling - the pure python backend - is skipped by it.  The answers are held
 against the reference, which compares every value with every label
 (:func:`numpy_groupies.tests.reference.to_labels_ref`), and the columns that
-are too big for that against the properties that make a labelling.
+are too big for that against the properties that make a labelling - in two
+scales, below the floor of the threads of the numba backend and above it.
 """
 
 from __future__ import annotations
@@ -13,12 +14,13 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies.npg_numba import mt
 from numpy_groupies.tests.labeling.helpers import (
+    COLUMN_SCALES,
+    COLUMN_SHAPES,
     SMALL_COLUMNS,
     assert_same_labelling,
     assert_valid_labelling,
-    key_columns,
+    shaped_key_columns,
     small_column_labels,
 )
 
@@ -32,22 +34,16 @@ def test_to_labels_matches_reference(impl, column, sort):
     assert_same_labelling(impl.to_labels(SMALL_COLUMNS[column], sort=sort), small_column_labels(column, sort))
 
 
-@pytest.mark.mt
 @_SORT
-@pytest.mark.parametrize(
-    "rows, groups",
-    [
-        (mt.LABEL_MT_MIN_VALUES - 1, 50),
-        (mt.LABEL_MT_MIN_VALUES, 7),
-        (250_003, 4000),
-        (250_000, 60_000),
-        (700_000, None),
-    ],
-    ids=["below the floor of the threads", "at the floor", "many rows a group", "few rows a group", "every value once"],
-)
-def test_to_labels_big_columns(impl, rows, groups, sort):
-    """The sizes a backend decides about: the threads it takes, and the growth of what it keeps the values in."""
-    for values in key_columns(rows, groups).values():
+@pytest.mark.parametrize("scale", COLUMN_SCALES)
+@pytest.mark.parametrize("shape", COLUMN_SHAPES)
+def test_to_labels_key_columns(impl, shape, scale, sort):
+    """The sizes a backend decides about: the threads it takes, and the growth of what it keeps the values in.
+
+    Every shape is asked below the floor of the threads and at it or above -
+    the sequential pass and the parallel one answer the same questions.
+    """
+    for values in shaped_key_columns(shape, scale).values():
         assert_valid_labelling(values, impl.to_labels(values, sort=sort), sort)
 
 

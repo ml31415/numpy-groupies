@@ -15,11 +15,14 @@ from numpy_groupies.npg_numba import labeling, mt
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.labeling import factorize, to_labels
 from numpy_groupies.tests.labeling.helpers import (
+    COLUMN_SCALES,
+    COLUMN_SHAPES,
     NO_NUMBA_TYPE,
     SMALL_COLUMNS,
     assert_same_labelling,
     assert_valid_labelling,
     key_columns,
+    shaped_key_columns,
     small_column_labels,
 )
 
@@ -93,17 +96,17 @@ def test_pattern_table_growth():
 # the threads
 
 
-@pytest.mark.mt
 @pytest.mark.parametrize("threads", [1, 2, 3, 6], indirect=True)
 @pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
-@pytest.mark.parametrize(
-    "rows, groups",
-    [(mt.LABEL_MT_MIN_VALUES, 7), (250_003, 4000), (250_000, 60_000)],
-    ids=["at the floor", "many rows a group", "few rows a group"],
-)
-def test_labels_independent_of_threads(threads, rows, groups, sort):
-    """The parallel path answers the labels of the sequential pass - where it runs through, and where it gives up."""
-    for values in key_columns(rows, groups).values():
+@pytest.mark.parametrize("scale", COLUMN_SCALES)
+@pytest.mark.parametrize("shape", [shape for shape in COLUMN_SHAPES if shape != "every value once"])
+def test_labels_independent_of_threads(threads, shape, scale, sort):
+    """The labels are the ones of the sequential pass, whatever the number of the threads.
+
+    Below the floor the threads are not asked at all; above it the parallel
+    path answers the same labels - where it runs through, and where it gives up.
+    """
+    for values in shaped_key_columns(shape, scale).values():
         assert_valid_labelling(values, to_labels(values, sort=sort), sort)
 
 

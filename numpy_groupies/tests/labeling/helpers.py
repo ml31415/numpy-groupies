@@ -12,6 +12,7 @@ from functools import cache
 
 import numpy as np
 
+from numpy_groupies.npg_numba import mt
 from numpy_groupies.tests.reference import to_labels_ref
 
 _RNG = np.random.default_rng(0)
@@ -83,6 +84,32 @@ def key_columns(rows: int, groups: int | None) -> dict[str, np.ndarray]:
         "datetime64": dates,
         "strided": (ids * 3)[::2],
     }
+
+
+# The shapes of the big key columns, every one of them in two scales: the small
+# one stays below the floor of the threads of the numba backend
+# (``mt.LABEL_MT_MIN_VALUES``), the large one is at the floor or above it - so
+# the very same test asks the sequential pass and the parallel one.  A shape
+# names the rows and the groups of a scale; no number of groups makes every
+# value its own.  The collection marks the large scale of the numba backend
+# ``mt`` (see the conftest of this package).
+COLUMN_SCALES = ("small", "large")
+COLUMN_SHAPES: dict[str, dict[str, tuple[int, int | None]]] = {
+    # the two sides of the floor itself
+    "few groups": {"small": (mt.LABEL_MT_MIN_VALUES - 1, 7), "large": (mt.LABEL_MT_MIN_VALUES, 7)},
+    # rows that the chunks of the threads do not divide evenly
+    "many rows a group": {"small": (25_003, 400), "large": (250_003, 4000)},
+    # so many new values that the chunks of the parallel path give up
+    "few rows a group": {"small": (25_000, 6_000), "large": (250_000, 60_000)},
+    # the growth of the table the values are kept in
+    "every value once": {"small": (70_000, None), "large": (700_000, None)},
+}
+
+
+def shaped_key_columns(shape: str, scale: str) -> dict[str, np.ndarray]:
+    """The key columns of a shape, at the scale that is asked for."""
+    rows, groups = COLUMN_SHAPES[shape][scale]
+    return key_columns(rows, groups)
 
 
 def assert_same_labelling(got: tuple[np.ndarray, np.ndarray], want: tuple[np.ndarray, np.ndarray]) -> None:
