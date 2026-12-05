@@ -65,14 +65,5 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
         run: uv pip install pytest-github-actions-annotate-failures
 
-      # The memory of the runner is printed once a minute, into the log of the
-      # step: a runner that runs out of it is stopped without a word, and the
-      # last line before the end of the log then says how close it was.
       - name: Run Tests
-        run: |
-          (while sleep 60; do
-            free -m | awk 'NR==2 {printf "[memory] used %d MB, available %d MB", $3, $7} NR==3 {printf ", swap %d MB\n", $3}'
-          done) &
-          sampler=$!
-          trap 'pkill -P "$sampler"; kill "$sampler"' EXIT
-          uv run pytest -m "${{ matrix.marker }}"
+        run: uv run pytest -m "${{ matrix.marker }}"
