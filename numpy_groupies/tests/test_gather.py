@@ -33,6 +33,7 @@ def test_unpack_answers_same(impl, rng, groups):
         assert isinstance(got, list)
 
 
+@pytest.mark.mt
 def test_parallel_path_answers_same(rng):
     """The gather of the numba implementation across the threads of the pool.
 
@@ -48,6 +49,7 @@ def test_parallel_path_answers_same(rng):
         np.testing.assert_array_equal(npg_numba.unpack(group_idx, vals), vals[group_idx])
 
 
+@pytest.mark.mt
 def test_parallel_path_keeps_shape_of_out(rng):
     """The gather writes into the array of the caller and not into a new one.
 

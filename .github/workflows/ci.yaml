@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build (${{ matrix.python-version }}, ${{ matrix.os }})
+    name: Build (${{ matrix.python-version }}, ${{ matrix.os }}, ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -23,6 +23,15 @@ jobs:
       matrix:
         os: ["ubuntu-latest"]
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        # The suite in two jobs: the tests of the parallel path of the numba
+        # backend (mt) and all the others (st). Every worker keeps the kernels
+        # it compiled in memory, so one job for all of them outgrows the runner.
+        shard: ["st", "mt"]
+        include:
+          - shard: "st"
+            marker: "not mt"
+          - shard: "mt"
+            marker: "mt"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -34,17 +43,17 @@ jobs:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
 
-      # Style checks are independent of the interpreter, so run them on the same single
-      # leg as the error reporter instead of once per Python version.
+      # Style checks are independent of the interpreter and of the shard, so run them on
+      # a single leg instead of once per job.
       - name: Cache pre-commit environments
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11' && matrix.shard == 'st'
         uses: actions/cache@v6
         with:
           path: ~/.cache/pre-commit
           key: ${{ runner.os }}-pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
 
       - name: Run pre-commit
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11' && matrix.shard == 'st'
         run: uvx pre-commit run --all-files
 
       - name: Install package and test dependencies
@@ -56,5 +65,14 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
         run: uv pip install pytest-github-actions-annotate-failures
 
+      # The memory of the runner is printed once a minute, into the log of the
+      # step: a runner that runs out of it is stopped without a word, and the
+      # last line before the end of the log then says how close it was.
       - name: Run Tests
-        run: uv run pytest
+        run: |
+          (while sleep 60; do
+            free -m | awk 'NR==2 {printf "[memory] used %d MB, available %d MB", $3, $7} NR==3 {printf ", swap %d MB\n", $3}'
+          done) &
+          sampler=$!
+          trap 'pkill -P "$sampler"; kill "$sampler"' EXIT
+          uv run pytest -m "${{ matrix.marker }}"

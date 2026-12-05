@@ -11,6 +11,7 @@ from numpy_groupies.tests.helpers import (
     SWEEP_SIZES,
     _BackendProxy,
     impl_name,
+    is_numba,
     is_purepy,
     is_supported,
 )
@@ -205,6 +206,7 @@ def scaled_block(block, n_values):
     )
 
 
+@pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config, items):
     """Deselect the combos that cannot run at all.
 
@@ -216,7 +218,14 @@ def pytest_collection_modifyitems(config, items):
     data in a python loop and has no threads anyway, so the big size would
     measure the very same path twice.  Tests that ask for the same function
     are put into one group, so the workers of a parallel run share the compiled
-    kernel of that function (see :func:`_group_of`).
+    kernel of that function (see :func:`_group_of`).  The big sweep size of
+    the numba backend is marked ``mt``: it is the data of the parallel path,
+    which the ci runs as a job of its own (``-m mt`` against ``-m "not mt"``).
+
+    The hook runs first: the worker of xdist reads the groups in a hook of the
+    same name, and this conftest is registered before that worker whenever a
+    path is given on the command line - without the order named here the
+    groups would be set after they were read, and silently be none at all.
     """
     removed, kept = [], []
     for item in items:
@@ -233,6 +242,8 @@ def pytest_collection_modifyitems(config, items):
         ):
             removed.append(item)
             continue
+        if "impl" in params and is_numba(params["impl"]) and params.get("n_values", 0) > SWEEP_SIZES["small"]:
+            item.add_marker(pytest.mark.mt)
         group = _group_of(item, params)
         if group is not None:
             item.add_marker(pytest.mark.xdist_group(name=group))

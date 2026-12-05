@@ -125,6 +125,8 @@ def test_complex_values_are_refused(impl):
             impl.aggregate(group_idx, a, func=func)
 
 
+# the sample is big enough for the parallel path of the numba backend
+@pytest.mark.mt
 def test_kurtosis_is_excess_of_normal_distribution(impl, rng):
     """The kurtosis of a normal distribution is zero - the excess over three."""
     # the excess kurtosis of a normal sample is zero up to its own error,

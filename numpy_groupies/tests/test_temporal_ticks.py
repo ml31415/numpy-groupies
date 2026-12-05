@@ -230,6 +230,7 @@ def test_mean_of_ticks_keeps_unit(impl):
     np.testing.assert_array_equal(res, np.array([2], dtype="m8[ns]"))
 
 
+@pytest.mark.mt
 def test_parallel_path_of_mean_answers_same(impl):
     # the parallel path splits the data into chunks, and every chunk measures
     # its deviations from its own origin - the mean must not depend on the
@@ -299,6 +300,7 @@ def test_timedelta_median_of_huge_ticks_is_exact(impl):
     np.testing.assert_array_equal(np.asarray(res_nan).view(np.int64), np.asarray(res_nan_ref).view(np.int64))
 
 
+@pytest.mark.mt
 def test_parallel_path_of_median_answers_same(impl):
     # the groups are cut into ranges the threads work on alone - the answer
     # must not depend on where the cut falls.  The data is big enough for the
@@ -331,6 +333,7 @@ def test_parallel_path_of_median_answers_same(impl):
         np.testing.assert_array_equal(np.asarray(parallel_nan).view(np.int64), sequential_nan)
 
 
+@pytest.mark.mt
 def test_parallel_path_of_quantile_answers_same(impl):
     # the groups are cut into ranges the threads work on alone - the answer
     # must not depend on where the cut falls.  The data is big enough for the
