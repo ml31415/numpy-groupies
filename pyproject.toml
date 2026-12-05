@@ -89,6 +89,11 @@ omit = ["numpy_groupies/benchmarks/*"]
 # the workers are given the tests of one function together (loadgroup), so that
 # the kernel of a function is compiled once and not once per worker
 addopts = "-n auto --dist loadgroup"
+# a plain run selects nothing by marker and runs the whole suite; the ci
+# splits it in two jobs, -m mt and -m "not mt", whose kernels differ
+markers = [
+    "mt: the test takes the parallel path of the numba backend",
+]
 
 [tool.ruff.lint]
 # relative imports are not used anywhere in the package, and the imports of a
