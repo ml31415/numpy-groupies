@@ -56,5 +56,8 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
         run: uv pip install pytest-github-actions-annotate-failures
 
+      # Two workers instead of one per core: every worker compiles its kernels
+      # with LLVM, and runners have shut down in the middle of the tests -
+      # four compiling workers at once are the suspected cause.
       - name: Run Tests
-        run: uv run pytest
+        run: uv run pytest -n 2
