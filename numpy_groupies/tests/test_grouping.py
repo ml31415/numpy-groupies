@@ -136,8 +136,19 @@ def test_groupby_labels_keys_that_are_no_labels(keys):
     grouped = npg.groupby(data, "key")
     assert grouped.grouping.group_idx is not data["key"]
     assert grouped["i"].sum()["key"].tolist() == sorted(set(keys))
-    with pytest.raises(ValueError, match="label=False"):
+    with pytest.raises(ValueError, match="label=False|negative indices"):
         npg.groupby(data, "key", label=False).sum()
+
+
+@pytest.mark.parametrize("sort", [True, False])
+def test_groupby_labels_negative_keys_among_several(sort):
+    data = {"a": np.array([1, -1, 1, -1]), "b": np.array([0, 3, 0, 2]), "i": np.arange(4)}
+    result = npg.groupby(data, ["a", "b"], sort=sort)["i"].sum()
+    assert sorted(zip(result["a"].tolist(), result["b"].tolist(), result["i"].tolist())) == [
+        (-1, 2, 3),
+        (-1, 3, 1),
+        (1, 0, 2),
+    ]
 
 
 def test_groupby_label_option():

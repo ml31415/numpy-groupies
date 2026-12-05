@@ -25,6 +25,7 @@ import numpy as np
 import numpy.typing as npt
 
 import numpy_groupies as npg
+from numpy_groupies.validation import NEGATIVE_INDICES
 
 __all__ = ["Frame", "GroupBy", "Grouping", "KeyColumn", "MappingFrame", "groupby", "label_keys"]
 
@@ -134,21 +135,28 @@ def _label_key(key: KeyColumn, sort: bool, dropna: bool) -> tuple[npt.NDArray[np
     return remap[labels], uniques[order], False
 
 
-def _find_label_span(values: npt.NDArray[Any]) -> int | None:
+def _find_label_span(values: npt.NDArray[Any], *, check_negative: bool) -> int | None:
     """The number of labels the values are, where they can be the group labels as they are.
 
-    That takes integers from zero on that do not reach far beyond the number
-    of the rows - an array of the size of the largest one is allocated a
-    result.  None says the values have to be labelled.
+    That takes integers that do not reach far beyond the number of the rows -
+    an array of the size of the largest one is allocated a result.  None says
+    the values have to be labelled.
+
+    The one pass here is the one of the largest value.  A negative value is
+    found by ``aggregate`` itself, in the pass it runs anyway, so it is asked
+    for here only where no ``aggregate`` sees the values as they are:
+    ``check_negative``, for the keys that are combined.
     """
     if values.dtype.kind not in "iub" or values.ndim != 1 or len(values) == 0:
         return None
     if values.dtype.kind == "b":
         return 2
-    if values.min() < 0:
-        return None
     largest = int(values.max())
-    return largest + 1 if largest < max(2 * len(values), _MIN_DIRECT_SPAN) else None
+    if largest < 0 or largest >= max(2 * len(values), _MIN_DIRECT_SPAN):
+        return None
+    if check_negative and values.dtype.kind == "i" and values.min() < 0:
+        return None
+    return largest + 1
 
 
 def _take_observed(group_idx: npt.NDArray[Any], size: int, n_labels: int, sort: bool) -> npt.NDArray[np.intp] | None:
@@ -183,7 +191,8 @@ def label_keys(
 
     The keys are labelled where that is needed only.  Integer keys from zero
     on are group labels already and are taken as they are; the labels no row
-    has are left out of the answer.  ``label=True`` labels in any case, and
+    has are left out of the answer.  Whether an integer key is negative is
+    left to ``aggregate`` to find, and the keys are labelled when it does.  ``label=True`` labels in any case, and
     ``label=False`` never does: the keys have to be labels then, and every
     label up to the largest is a group, whether a row has it or not.
     """
@@ -197,7 +206,7 @@ def label_keys(
     for key in keys:
         if len(key.values) != n_rows:
             raise ValueError("label_keys: the keys must have the same lengths.")
-        span = None if label else _find_label_span(key.values)
+        span = None if label else _find_label_span(key.values, check_negative=len(keys) > 1)
         is_taken.append(span is not None)
         if span is not None:
             labelled.append((_as_labels(key.values), np.arange(span).astype(key.values.dtype), False))
@@ -240,7 +249,13 @@ def label_keys(
     elif label is False or (not label and n_combinations < max(2 * n_rows, _MIN_DIRECT_SPAN)):
         # the ids are few enough to be the labels: nothing is labelled
         group_idx = combined
-        take = None if label is False else _take_observed(combined, size, n_combinations, sort)
+        try:
+            take = None if label is False else _take_observed(combined, size, n_combinations, sort)
+        except ValueError as error:
+            if str(error) != NEGATIVE_INDICES:
+                raise
+            # a negative key, found by aggregate in its own pass: the keys are no labels
+            return label_keys(keys, sort=sort, dropna=dropna, label=True)
         ids = np.arange(n_combinations, dtype=np.intp) if take is None else take
     else:
         group_idx, ids = _to_labels(combined, sort)
