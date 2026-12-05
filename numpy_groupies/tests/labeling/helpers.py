@@ -1,0 +1,126 @@
+"""The columns the labelling is asked about, and the questions every answer of it is asked.
+
+The module holds no test: the tests of the labelling are generic over the
+backends (the ``impl`` fixture), and what is special to one backend - the
+jitted callers and the threads of the numba one - asks the same columns the
+same questions.
+"""
+
+from __future__ import annotations
+
+from functools import cache
+
+import numpy as np
+
+from numpy_groupies.tests.reference import to_labels_ref
+
+_RNG = np.random.default_rng(0)
+_ROWS = 400
+
+# a small column of every dtype, with the values that are awkward in it: the
+# two zeros, the nans with and without a payload, the NaT, the values beyond
+# the int64, the objects that do not compare and the columns that are empty.
+# Small, because the reference compares every value with every label.
+SMALL_COLUMNS = {
+    "int64": _RNG.integers(-20, 20, _ROWS),
+    "uint8": _RNG.integers(0, 200, _ROWS).astype(np.uint8),
+    "bool": _RNG.random(_ROWS) > 0.5,
+    "uint64 beyond int64": _RNG.integers(2**63, 2**63 + 50, _ROWS, dtype=np.uint64),
+    "float64": np.where(_RNG.random(_ROWS) < 0.1, np.nan, np.round(_RNG.standard_normal(_ROWS), 1)),
+    "float32": np.round(_RNG.standard_normal(_ROWS), 1).astype(np.float32),
+    "float16": np.round(_RNG.standard_normal(_ROWS), 1).astype(np.float16),
+    "float zeros and nans": np.array([0.0, -0.0, 1.0, -0.0, np.nan, -np.nan]),
+    "longdouble": np.round(_RNG.standard_normal(_ROWS), 1).astype(np.longdouble),
+    # the nans of a complex column sort by their parts: the first of them is not the smallest
+    "complex128": np.array(
+        [complex(np.nan, 9), 1 + 2j, 0j, -0j, complex(0, -0.0), complex(np.nan, 1), complex(2, np.nan), 1 + 2j, 3j]
+    ),
+    "complex64": (np.round(_RNG.standard_normal(_ROWS)) + 1j * np.round(_RNG.standard_normal(_ROWS))).astype(
+        np.complex64
+    ),
+    "datetime64[D]": np.array(["2021-01-02", "NaT", "2021-01-01", "2021-01-02", "NaT", "1960-03-01"], dtype="M8[D]"),
+    "datetime64[ns]": (_RNG.integers(0, 50, _ROWS) * 10**9).astype("M8[ns]"),
+    "timedelta64": np.array([2, 1, "NaT", 2, -5], dtype="m8[s]"),
+    "unicode": np.array([f"k{i}" for i in _RNG.integers(0, 60, _ROWS)]),
+    "bytes": np.array([f"k{i}".encode() for i in _RNG.integers(0, 60, _ROWS)]),
+    "objects": np.array([f"k{i}" for i in _RNG.integers(0, 60, _ROWS)], dtype=object),
+    "strided": _RNG.integers(0, 50, 2 * _ROWS)[::2],
+    "empty float": np.array([]),
+    "empty unicode": np.array([], dtype="U4"),
+    "empty objects": np.array([], dtype=object),
+    "empty complex": np.array([], dtype=complex),
+}
+
+# the columns numba has no type for: jitted code cannot hold them
+NO_NUMBA_TYPE = frozenset({"float16", "longdouble", "objects", "empty objects"})
+
+
+@cache
+def small_column_labels(column: str, sort: bool) -> tuple[np.ndarray, np.ndarray]:
+    """The labelling of a small column as the reference spells it out - once, however many backends ask."""
+    return to_labels_ref(SMALL_COLUMNS[column], sort)
+
+
+def key_columns(rows: int, groups: int | None) -> dict[str, np.ndarray]:
+    """Big columns of the dtypes that are labelled by a key, the awkward values among them.
+
+    ``groups`` is the number of the distinct ids the values are made of, and
+    None makes every id its own.
+    """
+    rng = np.random.default_rng(rows + (groups or 0))
+    ids = rng.integers(0, groups, rows) if groups else rng.permutation(rows)
+    floats = ids * 0.25 - 3.0
+    floats[::97] = np.nan
+    floats[::101] = -0.0
+    floats[::103] = 0.0
+    dates = (ids * 86_400).astype("M8[s]")
+    dates[::89] = np.datetime64("NaT", "s")
+    return {
+        "int64": ids * 7 - 1000,
+        "uint64 beyond int64": ids.astype(np.uint64) + np.uint64(2**63 - 5),
+        "float64": floats,
+        "float32": floats.astype(np.float32),
+        "datetime64": dates,
+        "strided": (ids * 3)[::2],
+    }
+
+
+def assert_same_labelling(got: tuple[np.ndarray, np.ndarray], want: tuple[np.ndarray, np.ndarray]) -> None:
+    """The two labellings are the same one: the labels, and the values of the labels with their dtype."""
+    labels, uniques = got
+    want_labels, want_uniques = want
+    assert labels.dtype == np.intp
+    assert labels.tolist() == want_labels.tolist()
+    assert uniques.dtype == want_uniques.dtype
+    if want_uniques.dtype.kind == "O":
+        assert [(type(value), value) for value in uniques] == [(type(value), value) for value in want_uniques]
+    else:
+        np.testing.assert_array_equal(uniques, want_uniques)
+
+
+def assert_valid_labelling(values: np.ndarray, result: tuple[np.ndarray, np.ndarray], sort: bool) -> None:
+    """The answer is the labelling of the values - asked of the answer itself, so of a column of any size.
+
+    Four things make a labelling, and there is one answer that has them all:
+    every value is the value of its label, no two labels have the same value,
+    every label is used, and the labels count in the order their values appear
+    first - or in the order of the sorted values.
+    """
+    labels, uniques = result
+    rows = values.shape[0]
+    count = uniques.shape[0]
+    assert labels.dtype == np.intp
+    assert labels.shape == values.shape
+    assert uniques.dtype == values.dtype
+    # every value is the value of its label - the nans and the two zeros are equal here
+    np.testing.assert_array_equal(uniques[labels], values)
+    # no two labels have the same value: numpy takes the nans for one value as well
+    assert np.unique(uniques).shape[0] == count
+    # every label is used, and the row it is used in first
+    first_row = np.full(count, rows, dtype=np.intp)
+    np.minimum.at(first_row, labels, np.arange(rows, dtype=np.intp))
+    assert (first_row < rows).all()
+    if sort:
+        np.testing.assert_array_equal(uniques, np.sort(uniques))
+    else:
+        assert (np.diff(first_row) > 0).all()

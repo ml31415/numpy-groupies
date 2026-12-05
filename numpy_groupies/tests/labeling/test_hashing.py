@@ -9,23 +9,23 @@ from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern
 from numpy_groupies.npg_numba.jit import njit_stable
 
 
-def test_the_hash_of_a_key_is_the_same_every_time():
+def test_hash_key_deterministic():
     assert hash_key(12345) == hash_key(12345)
 
 
-def test_the_hash_of_a_key_spreads_the_neighbours():
+def test_hash_key_spreads_neighbours():
     # two keys that differ in one bit must not land in the same place
     hashes = {hash_key(key) for key in range(1000)}
     assert len(hashes) == 1000
 
 
-def test_the_hash_of_a_key_uses_the_whole_range():
+def test_hash_key_spreads_low_bits():
     # the low bits are the ones the table looks at: they must differ
     slots = {hash_key(key) & 0xFFF for key in range(1000)}
     assert len(slots) > 900
 
 
-def test_the_hash_of_a_key_keeps_the_sign():
+def test_hash_key_negative_keys():
     # the keys are signed, and the negative ones must spread as well
     hashes = {hash_key(-key) for key in range(1, 1000)}
     assert len(hashes) == 999
@@ -42,7 +42,7 @@ def test_the_hash_of_a_key_keeps_the_sign():
     ],
     ids=["whole numbers", "negative ones", "multiples of 0.01", "multiples of 0.25", "huge ones"],
 )
-def test_the_hash_of_a_key_spreads_the_bits_of_the_floats(floats):
+def test_hash_key_spreads_float_bits(floats):
     """The floats of a column differ in the high half of their bits, the slot is the low end of the hash.
 
     The table is at most four fifths full, so 4096 keys have 8192 slots or
@@ -67,36 +67,36 @@ _MURMUR3_VECTORS = [
 
 
 @pytest.mark.parametrize("text, first_half", _MURMUR3_VECTORS, ids=[str(len(text)) for text, _ in _MURMUR3_VECTORS])
-def test_the_hash_of_a_pattern_is_the_murmur3_of_the_reference(text, first_half):
+def test_hash_pattern_murmur3_vectors(text, first_half):
     """The lengths cover no block, a tail of every half, whole blocks and a block with a tail."""
     pattern = np.frombuffer(text, dtype=np.uint8)
     assert hash_pattern(pattern, len(text)) & 0xFFFFFFFFFFFFFFFF == first_half
 
 
-def test_the_hash_of_a_pattern_is_the_same_every_time():
+def test_hash_pattern_deterministic():
     pattern = np.frombuffer(b"abc", dtype=np.uint8)
     assert hash_pattern(pattern, 3) == hash_pattern(pattern, 3)
 
 
-def test_the_hash_of_a_pattern_spreads_the_neighbours():
+def test_hash_pattern_spreads_neighbours():
     hashes = {hash_pattern(np.frombuffer(f"{i:04d}".encode(), dtype=np.uint8), 4) for i in range(1000)}
     assert len(hashes) == 1000
 
 
-def test_the_hash_of_a_pattern_depends_on_every_byte():
+def test_hash_pattern_depends_on_every_byte():
     # a byte changed anywhere changes the hash
     first = np.frombuffer(b"abcd", dtype=np.uint8)
     second = np.frombuffer(b"abce", dtype=np.uint8)
     assert hash_pattern(first, 4) != hash_pattern(second, 4)
 
 
-def test_the_hash_of_a_pattern_depends_on_the_length():
+def test_hash_pattern_depends_on_length():
     # the length goes into the hash, so a pattern and its prefix differ
     pattern = np.frombuffer(b"abcd", dtype=np.uint8)
     assert hash_pattern(pattern, 4) != hash_pattern(pattern, 3)
 
 
-def test_the_hashes_work_inside_a_jitted_kernel():
+def test_hash_key_jitted():
     @njit_stable
     def _hashes(keys):
         hashes = np.empty(keys.shape[0], dtype=np.int64)
