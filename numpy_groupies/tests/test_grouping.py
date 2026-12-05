@@ -103,7 +103,61 @@ def test_label_keys_restores_codes():
     grouping = label_keys([key])
     assert grouping.group_idx.tolist() == [1, 2, 0, 1]
     assert grouping.keys[0].tolist() == ["x", "y"]
-    assert (grouping.n_groups, grouping.has_dropped) == (2, True)
+    assert (grouping.n_groups, grouping.size) == (2, 3)
+
+
+def test_groupby_takes_integer_keys_as_labels():
+    """Keys that are labels already are not labelled: the group_idx is the key column itself."""
+    data = {"key": np.array([3, 0, 3, 5, 0]), "i": np.arange(5)}
+    grouped = npg.groupby(data, "key")
+    assert grouped.grouping.group_idx is data["key"]
+    result = grouped["i"].sum()
+    # the labels no row has are no groups
+    assert result["key"].tolist() == [0, 3, 5]
+    assert result["i"].tolist() == [5, 2, 3]
+    assert grouped.size()["size"].tolist() == [2, 2, 1]
+    unsorted = npg.groupby(data, "key", sort=False)
+    assert unsorted.grouping.group_idx is data["key"]
+    assert unsorted["i"].sum()["key"].tolist() == [3, 0, 5]
+
+
+def test_groupby_takes_several_integer_keys_without_labelling():
+    data = {"a": np.array([1, 0, 1, 1]), "b": np.array([True, False, True, False]), "i": np.arange(4)}
+    result = npg.groupby(data, ["a", "b"])["i"].sum()
+    assert result["a"].tolist() == [0, 1, 1]
+    assert result["b"].tolist() == [False, False, True]
+    assert result["i"].tolist() == [1, 3, 2]
+    assert npg.groupby(data, ["a", "b"]).grouping.size == 4
+
+
+@pytest.mark.parametrize("keys", [[-1, 0, 1], [0, 10**9, 0], [0.0, 1.0, 0.0]], ids=["negative", "far", "floats"])
+def test_groupby_labels_keys_that_are_no_labels(keys):
+    data = {"key": np.array(keys), "i": np.arange(3)}
+    grouped = npg.groupby(data, "key")
+    assert grouped.grouping.group_idx is not data["key"]
+    assert grouped["i"].sum()["key"].tolist() == sorted(set(keys))
+    with pytest.raises(ValueError, match="label=False"):
+        npg.groupby(data, "key", label=False).sum()
+
+
+def test_groupby_label_option():
+    data = {"key": np.array([3, 0, 3]), "i": np.arange(3)}
+    labelled = npg.groupby(data, "key", label=True)
+    assert labelled.grouping.group_idx.tolist() == [1, 0, 1]
+    assert labelled["i"].sum()["i"].tolist() == [1, 2]
+    # never labelled: every label up to the largest is a group, as aggregate answers
+    trusted = npg.groupby(data, "key", label=False)["i"].sum()
+    assert trusted["key"].tolist() == [0, 1, 2, 3]
+    assert trusted["i"].tolist() == [1, 0, 0, 2]
+
+
+def test_groupby_labels_once():
+    grouped = npg.groupby(DATA, "key")
+    grouping = grouped.grouping
+    assert grouped["i"].grouping is grouping
+    assert grouped[["i", "x"]].grouping is grouping
+    grouped.sum()
+    assert grouped.grouping is grouping
 
 
 def test_groupby_refuses_bad_input():

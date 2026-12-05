@@ -21,7 +21,7 @@ def compose_frame(rows=500):
     return pd.DataFrame(
         {
             "name": names,
-            "num": rng.integers(0, 4, rows),
+            "num": rng.integers(0, 4, rows) * 2,
             "fkey": rng.choice([0.5, 1.5, np.nan], rows),
             "cat": pd.Categorical(rng.choice(["x", "y", "z"], rows), categories=["z", "y", "x", "unused"]),
             "day": rng.choice(np.array(["2021-01-01", "2021-01-02", "NaT"], dtype="M8[ns]"), rows),
@@ -46,11 +46,12 @@ def assert_same_answer(got, want):
 
 @pytest.mark.parametrize("dropna", [True, False])
 @pytest.mark.parametrize("sort", [True, False])
+@pytest.mark.parametrize("label", [None, True], ids=["as needed", "labelled"])
 @pytest.mark.parametrize("by", KEYS, ids=str)
 @pytest.mark.parametrize("func", FUNCS)
-def test_groupby_matches_pandas(func, by, sort, dropna):
+def test_groupby_matches_pandas(func, by, label, sort, dropna):
     values = ["x", "i", "nullable"]
-    got = getattr(FRAME.npg.groupby(by, sort=sort, dropna=dropna)[values], func)()
+    got = getattr(FRAME.npg.groupby(by, sort=sort, dropna=dropna, label=label)[values], func)()
     want = getattr(FRAME.groupby(by, sort=sort, dropna=dropna, observed=True)[values], func)()
     assert_same_answer(got, want)
 

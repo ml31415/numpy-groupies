@@ -33,7 +33,7 @@ g["x"].sum()
 
 | Call | Meaning |
 | ---- | ------- |
-| `npg.groupby(data, by, sort=True, dropna=True, skipna=True)` | `by`: the name of a column, the keys themselves (array, `Series`), or a list of either |
+| `npg.groupby(data, by, sort=True, dropna=True, skipna=True, label=None)` | `by`: the name of a column, the keys themselves (array, `Series`), or a list of either |
 | `g["x"]`, `g[["x", "y"]]` | one column (answers a `Series`) or several (a `DataFrame`) |
 | `sum prod mean median std var min max first last any all nunique count quantile(q)` | the reductions; without a selection over every numeric column that is no key |
 | `g.size()` | the rows of every group |
@@ -41,6 +41,15 @@ g["x"].sum()
 | `g.ngroups`, `g.grouping` | the number of the groups; the group labels of the rows and the keys of the groups |
 
 Beside it the package has the names a pandas user looks for: `npg.agg` is `npg.aggregate`, and `npg.count` and `npg.size` are `npg.len`.
+
+## When the keys are labelled
+
+The labelling of the keys is the larger part of the time of a groupby, so it is done only where it is needed, and once:
+
+- Nothing is labelled before the first answer is asked for (the selection `g["x"]` included), and the labels are kept: hold on to `g` and every further answer reuses them. A new `df.npg.groupby(...)` labels anew.
+- Integer and boolean keys from zero on are group labels already and are taken as they are - the categorical columns of pandas through their codes. The labels no row has are left out of the answer. Several such keys are combined without a labelling as long as their combinations are not far more than the rows.
+- Everything else is labelled by `to_labels`: floats, datetimes, negative or far apart integers, and the keys with a missing value.
+- `label=True` labels in any case. `label=False` never does: the keys have to be labels, and every label up to the largest is a group of the answer, whether a row has it or not - the answer of `aggregate` itself, without a pass over the keys.
 
 ## Where it answers as pandas does
 
@@ -64,14 +73,18 @@ Beside it the package has the names a pandas user looks for: `npg.agg` is `npg.a
 
 ## Speed
 
-Two million rows, a thousand groups, two float columns, six threads; the labelling of the keys included:
+Two million rows, two float columns, six threads, integer keys that are labels already (milliseconds):
 
-| Keys | `sum` | `mean` | `std` | `median` |
-| ---- | ----- | ------ | ----- | -------- |
-| `int64` | 1.8x | 2.8x | 2.6x | 2.2x |
-| `float64` | 2.8x | 3.0x | 2.7x | 2.9x |
-| categorical | 2.4x | 2.3x | 2.3x | 3.1x |
-| two integer keys | 1.5x | 1.7x | 1.5x | 1.8x |
-| strings (`str` dtype) | 1.0x | 1.0x | 1.0x | 1.2x |
+| Groups | Function | `npg.groupby` | pandas |
+| ------ | -------- | ------------- | ------ |
+| 10 | `sum` | 7.1 | 24.0 |
+| 10 | `mean` | 5.7 | 30.6 |
+| 10 | `median` | 35.9 | 96.2 |
+| 1 000 | `sum` | 6.5 | 25.6 |
+| 1 000 | `mean` | 5.7 | 27.2 |
+| 1 000 | `median` | 28.2 | 99.7 |
+| 100 000 | `sum` | 12.9 | 58.2 |
+| 100 000 | `mean` | 17.7 | 58.8 |
+| 100 000 | `median` | 54.3 | 132.5 |
 
-The numbers are the time of pandas over the time of `df.npg.groupby`. The string keys are labelled by `pandas.factorize` itself, so nothing is won there; the aggregation alone is far ahead of pandas (see [benchmarks.md](benchmarks.md)), and what is left of the time is the labelling.
+Keys that have to be labelled cost the labelling on top: about 5 ms for a thousand distinct values here, 35 ms for 100 000. String keys of pandas are labelled by `pandas.factorize` itself, so a groupby over them takes about as long as the one of pandas.

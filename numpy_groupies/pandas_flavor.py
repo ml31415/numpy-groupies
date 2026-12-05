@@ -110,7 +110,13 @@ class PandasFrame(Frame[Any]):
 
 
 def groupby(
-    data: pd.DataFrame | pd.Series, by: Any, *, sort: bool = True, dropna: bool = True, skipna: bool = True
+    data: pd.DataFrame | pd.Series,
+    by: Any,
+    *,
+    sort: bool = True,
+    dropna: bool = True,
+    skipna: bool = True,
+    label: bool | None = None,
 ) -> GroupBy[Any]:
     """Group the rows of a ``DataFrame`` or a ``Series`` by the keys ``by``.
 
@@ -124,6 +130,7 @@ def groupby(
         sort=sort,
         dropna=dropna,
         skipna=skipna,
+        label=label,
         selection=[_SERIES_COLUMN] if is_series else None,
         as_column=is_series,
     )
@@ -135,9 +142,11 @@ class _Accessor:
     def __init__(self, data: pd.DataFrame | pd.Series) -> None:
         self._data = data
 
-    def groupby(self, by: Any, *, sort: bool = True, dropna: bool = True, skipna: bool = True) -> GroupBy[Any]:
+    def groupby(
+        self, by: Any, *, sort: bool = True, dropna: bool = True, skipna: bool = True, label: bool | None = None
+    ) -> GroupBy[Any]:
         """Group the rows by the keys ``by`` - see :func:`numpy_groupies.groupby`."""
-        return groupby(self._data, by, sort=sort, dropna=dropna, skipna=skipna)
+        return groupby(self._data, by, sort=sort, dropna=dropna, skipna=skipna, label=label)
 
 
 pd.api.extensions.register_dataframe_accessor("npg")(_Accessor)
