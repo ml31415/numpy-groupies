@@ -553,7 +553,7 @@ def mt_thread_count() -> int:
 def team_limit(cores: int, hardware_threads: int) -> int:
     """The most threads a parallel call takes by itself on a machine of so
     many physical cores and hardware threads: the cores, and never all the
-    hardware threads - one of them stays free.
+    hardware threads - a quarter of them stays free, one at least.
 
     A parallel region waits for its slowest thread, and the chunks of a region
     are handed out once: no thread takes over the chunk of one that another
@@ -562,17 +562,18 @@ def team_limit(cores: int, hardware_threads: int) -> int:
     thread past a busy cpu is the scheduler, which moves it to a free one -
     where there is one.  A team that needs every cpu stalls for a time slice
     whenever something else runs: on six cpus with one of them busy a region
-    of 0.4 ms took 6 ms in one call of ten with a team of six, and 3.4 ms in
-    one of a hundred with five; with two cpus busy five stalled in one call
-    of ten.
+    of 0.4 ms took 6 ms in one call of ten with a team of six, 3.4 ms in one
+    of a hundred with five, and was not held up with four; with two cpus busy
+    five stalled in one call of ten and four in one of a hundred.
 
     Where every core has a second hardware thread the cores leave half of the
-    cpus free already.  The free one is for the machines where the cores are
-    all the cpus there are - one, since several cpus that stay busy on such a
-    machine are rare, and every cpu left free costs a share of the speed of
-    the quiet machine (five threads of six: 0.44 ms against 0.36 ms).
+    cpus free already.  The quarter is for the machines where the cores are
+    all the cpus there are: ``hardware_threads - max(hardware_threads / 4, 1)``,
+    rounded down - on a large machine more than one cpu is busy more often,
+    and a single free one of thirty-two would be none.
     """
-    return max(1, min(cores, hardware_threads - 1))
+    spare = max(hardware_threads / 4, 1.0)
+    return max(1, min(cores, int(hardware_threads - spare)))
 
 
 def is_pool_set_by_hand(pool: int) -> bool:

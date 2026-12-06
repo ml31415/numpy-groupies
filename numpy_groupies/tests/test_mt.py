@@ -267,11 +267,14 @@ def test_thread_count_ends_at_the_physical_cores():
         (6, 12, 6),
         (16, 32, 16),
         (2, 4, 2),
-        # the cores are all the cpus there are: one of them stays free
-        (6, 6, 5),
+        # the cores are all the cpus there are: a quarter of them stays free, one at least
+        (6, 6, 4),
         (4, 4, 3),
-        (8, 8, 7),
-        (16, 16, 15),
+        (3, 3, 2),
+        (5, 5, 3),
+        (8, 8, 6),
+        (16, 16, 12),
+        (32, 32, 24),
         (2, 2, 1),
         (1, 1, 1),
         # a machine that reports fewer cores than it has: the cores it reports
