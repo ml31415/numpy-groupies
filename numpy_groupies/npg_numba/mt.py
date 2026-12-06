@@ -400,8 +400,8 @@ def mt_thread_plan(
     nothing (12 threads against 6 on six cores: between 0.85 and 1.4 times
     the time), and a team of all the hardware threads has no core left for
     anything else that runs - with one other process busy on the machine such
-    a team took 2 to 40 times the *sequential* time, where a team of the
-    physical cores was not held up at all.
+    a team took up to 160 times the *sequential* time, where a team of the
+    physical cores was not held up.
 
     Over the candidates ``estimate_thread_ratio`` decides, and the fewest
     threads within ``_THREAD_SLACK`` of the best estimate are taken: a thread
@@ -496,9 +496,10 @@ def mt_thread_count() -> int:
     for the others.  A team of all the hardware threads leaves no core for
     anything else, and whatever else runs takes one away from a thread the
     team waits for - measured with one other busy process on a machine of
-    six cores and twelve threads, a region of twelve threads took 2 to 40
-    times the sequential time, and a region of two working threads in a pool
-    of twelve up to 4 times.  So no path asks for more than the physical
+    six cores and twelve threads, a team of twelve took up to 160 times the
+    sequential time over 100 000 values and still 1.7 times over ten million,
+    whether two of its threads had work or six; a team of six took 0.4 to 0.9
+    times.  So no path asks for more than the physical
     cores, and every parallel call of the package narrows the pool to the
     threads it asks for, for as long as it runs (``run_in_team``).
 

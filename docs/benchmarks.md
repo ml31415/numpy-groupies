@@ -136,8 +136,8 @@ things came out of it, and the model is built on them:
 
 - A team never exceeds the physical cores. Twelve threads on six cores
   brought the cheap operations nothing, and with one other busy process a
-  team of twelve took 2 to 160 times the sequential time - a team of six was
-  not held up.
+  team of twelve took up to 160 times the sequential time - a team of six
+  was not held up.
 - Every thread holds a state of a cell per group. Where the states of the
   threads fit the cache together, a byte of state costs about one and a half
   bytes of data; where they do not, more than two threads were never better
