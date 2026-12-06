@@ -64,15 +64,15 @@ _GRID_CACHES = (2 << 20, 8 << 20, 12 << 20, 16 << 20, 32 << 20, 256 << 20)
 
 @pytest.mark.parametrize("cores", [1, 2, 3, 4, 6, 8, 16, 64])
 def test_plan_never_leaves_the_cores(cores):
-    """No machine gets a team beyond its physical cores or beyond the most the model was measured with - and
-    none a team that does not promise the margin itself, however close to the best it is."""
+    """No machine gets a team beyond its physical cores, and none a team that does not promise the margin
+    itself, however close to the best it is."""
     for cache in _GRID_CACHES:
         machine = mt.MachineLimits(cache, cores)
         for n_values in _GRID_VALUES:
             for n_groups in _GRID_GROUPS:
                 for state_bytes in _GRID_STATES:
                     threads = plan(n_groups, n_values, state_bytes, pool=2 * cores, machine=machine)
-                    assert 1 <= threads <= min(cores, mt._MAX_TEAM)
+                    assert 1 <= threads <= cores
                     if threads > 1:
                         ratio = mt.estimate_thread_ratio(n_groups, threads, n_values, state_bytes, cache, cores)
                         assert ratio <= mt.MT_MAX_RATIO
@@ -96,14 +96,19 @@ def test_plan_takes_no_count_outside_the_margin(n_groups, n_values, state_bytes,
     assert threads != 2
 
 
-def test_plan_asks_for_no_more_than_it_was_measured_with():
-    """A machine of many cores gets the team of a small one: values beyond the caches a few threads, the
-    others no more than the limit."""
-    machine = mt.MachineLimits(32 << 20, 64)
-    assert plan(1000, 10**7, pool=128, machine=machine) <= 4
-    assert plan(1000, 10**6, pool=128, machine=machine) <= mt._MAX_TEAM
-    # and several sockets are no more cores to the model than one
-    assert plan(1000, 10**6, pool=512, machine=mt.MachineLimits(32 << 20, 256)) <= mt._MAX_TEAM
+@pytest.mark.parametrize("cores", [24, 48, 64])
+def test_plan_of_many_cores(cores):
+    """A machine of many cores uses them where the values come out of its caches, and where they do not as
+    many as its memory is taken to feed: more than the two of a small machine, far fewer than the cores."""
+    machine = mt.MachineLimits(32 << 20, cores)
+    # two million values: 32 MB, out of the caches - more threads than a small machine has cores, and
+    # no more than are worth their fixed cost
+    assert 8 < plan(1000, 2 * 10**6, pool=2 * cores, machine=machine) <= cores
+    # a hundred million values: the memory
+    memory_bound = plan(1000, 10**8, pool=2 * cores, machine=machine)
+    assert 2 < memory_bound <= cores // 4
+    # and never more threads for the memory than for the cache
+    assert memory_bound <= plan(1000, 10**7, pool=2 * cores, machine=machine)
 
 
 @pytest.mark.parametrize("cores", [2, 6, 64])

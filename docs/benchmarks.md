@@ -147,9 +147,11 @@ things came out of it, and the model is built on them:
   million values of a cheap operation reached 1.5 to 2.6 times the
   sequential speed with three or four threads, and no more with six.
 
-The model was measured with up to six cores, so no plan asks for more than
-eight threads: what a larger team does on a machine with many cores or
-several sockets is not known.
+The model was measured with up to six cores. On a machine with more of them
+it uses the cores where the values come out of the caches; for values
+beyond them it takes the bandwidth of the memory to grow by a sixth of a
+core per core, which no measurement stands behind - it is set low, and a
+machine of many cores is worth a run of the table above.
 
 Every kernel is measured twice: warm (the threads of the pool awake, which
 is the state of a workload that is called in a loop) and cold (the pool
