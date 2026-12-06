@@ -117,8 +117,34 @@ the group path (the median, the quantile, the sort, the topk, the mode and
 the number of the distinct values) and the gather - fits the constants of the model to the
 measurements and prints them together with the crossovers, the sizes from
 which the parallel path is faster. It writes no file: its output is the
-result, and the constants in `numpy_groupies/npg_numba/mt.py` are the
-ones it prints.
+result.
+
+The number of the threads of the chunked path is a question the tool does
+not ask - it compares the parallel path with the sequential one. That one is
+answered by the table of the thread counts, which forces every count in turn:
+
+```sh
+python -m numpy_groupies.benchmarks --mt
+```
+
+The constants of `numpy_groupies/npg_numba/mt.py` say where they were
+measured: the thread plan on forced thread counts of two machines with six
+cores and twelve hardware threads (one to twelve threads, eight operations,
+a hundred thousand to a hundred million values in ten to ten million
+groups), quiet and with one and three cores busy with another process. Three
+things came out of it, and the model is built on them:
+
+- A team never exceeds the physical cores. Twelve threads on six cores
+  brought the cheap operations nothing, and with one other busy process a
+  team of twelve took 2 to 160 times the sequential time - a team of six was
+  not held up.
+- Every thread holds a state of a cell per group. Where the states of the
+  threads fit the cache together, a byte of state costs about one and a half
+  bytes of data; where they do not, more than two threads were never better
+  than two, and two only pay with many values a group.
+- Values far beyond the caches arrive at the bandwidth of the memory: ten
+  million values of a cheap operation reached two to two and a half times
+  the sequential speed with three threads, and no more with six.
 
 Every kernel is measured twice: warm (the threads of the pool awake, which
 is the state of a workload that is called in a loop) and cold (the pool

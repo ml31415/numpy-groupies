@@ -1383,6 +1383,9 @@ class KernelHandle(NamedTuple):
     mt_driver: Callable[..., AResult | list[AResult]] | None = None
     mt_min_values: int = 0
     state_bytes_per_group_of: Callable[[StateLayout], int] | None = None
+    # whether the parallel path is the chunked one of ``build_kernel``, whose
+    # number of threads ``mt.mt_thread_plan`` says before the call as well
+    plans_threads: bool = False
 
 
 def make_tick_call(name: str, handle: KernelHandle) -> Callable[..., Any]:
@@ -1772,6 +1775,7 @@ def build_kernel(
             mt_driver=mt_driver,
             mt_min_values=MT_MIN_VALUES if mt_driver is not None else 0,
             state_bytes_per_group_of=state_bytes_per_group_of,
+            plans_threads=mt_driver is not None,
         )
 
     plain = build(False)

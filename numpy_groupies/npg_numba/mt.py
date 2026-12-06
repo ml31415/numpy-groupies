@@ -1,41 +1,89 @@
-"""The decision whether a kernel runs multithreaded.
+"""The decision whether a kernel runs multithreaded, and with how many threads.
 
-The cost model is fitted to measurements of the sum kernel on the machine of
-``docs/benchmarks.md`` (AMD EPYC, OpenMP); the constants are deliberately on
-the pessimistic side - scaled down (the bandwidth) and up (the group costs) -
-so the model errs towards the sequential path, and the ``MT_MAX_RATIO`` margin
-adds to that.  The times are in microseconds, the constants in nanoseconds or
-bytes per second::
+The chunked reductions give every thread a chunk of the values and a state of
+its own - one cell a group - and fold the states afterwards.  Two things pull
+against each other: the threads share out the pass over the values, and every
+thread brings a state that has to be filled, folded and kept in the cache.
+The model says what the parallel path takes as a multiple of the sequential
+one, for a number of threads::
 
-    sequential:  n_values * bytes / BW(n_values, 1)  +  n_groups * cg_seq
-    parallel:    n_values * bytes / BW(n_values, n_threads)
-                 +  n_groups * cg_mt  +  n_threads * n_groups * c_part
-                 +  overhead
+    ratio(T) = 1 / parallelism(T)
+               + traffic * T * state bytes / data bytes
+               + fixed cost / sequential time
 
-The bandwidth saturates at the machine, not at the number of threads: a core
-delivers its share and the machine about twice that - the model divides by the
-bandwidth the threads use together, not by the thread count.  The parallel path
-pays twice for the groups (the partial matrix and its fold), which is why the
-group count enters the decision at all.  Nothing is measured at run time.
+``mt_thread_plan`` asks it of every thread count up to the physical cores
+and takes the fewest threads that come close to the best - a thread costs
+memory and bandwidth, and a core that is busy elsewhere costs a small team
+less than a large one.  The constants are fitted to measurements of two
+machines with six cores (see below) and sit on the cautious side, and the
+``MT_MAX_RATIO`` margin adds to that: where the model is unsure, the call
+stays sequential.  Nothing is measured at run time.
 """
 
 import contextlib
 import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, TypeVar
 
 import numba as nb
 
 from numpy_groupies.npg_numba.jit import njit_stable
 
-# --- the fitted constants, on the pessimistic side ---
+TResult = TypeVar("TResult")
+
+# --- the model of the chunked path ---
+#
+# Fitted on forced thread counts - 1, 2, 3, 4, 6, 8 and 12 threads in turns,
+# eight operations, 100 000 to 100 million values in 10 to 10 million groups -
+# on an AMD Ryzen 5 3600X (6 cores, 12 threads, 2 x 16 MB last-level cache)
+# and an Intel Core i7-8700 (6 cores, 12 threads, 12 MB), and checked against
+# an AMD EPYC with three cores.  The cheap operations (sum, len, min) decide:
+# for them the state weighs most against the pass over the values, so what
+# pays for them pays for the others.
 _BYTES_PER_ELEMENT = 16.0  # a float64 value and an int64 index
-_CORE_BYTES_PER_S = 2.003e10  # what one core delivers at a working set of 1 MB
-_CORE_BYTES_PER_DECADE = -0.04499  # and how that depends on the working set
-_PEAK_CORES = 2  # the peak of the machine, in cores
-_CG_SEQ = 1.2286  # nanoseconds per group, sequential
-_CG_MT = 7.8473  # nanoseconds per group, parallel
-_C_PART = 0.16679  # nanoseconds per element of the partial matrix
+
+# what a thread beyond the first adds to the pass over the values, as a share
+# of a thread: 2, 3, 4 and 6 threads took 0.50, 0.35, 0.27 and 0.19 of the
+# sequential time where the state is small
+_PER_THREAD = 0.8
+
+# the bandwidth of the memory, in cores: values that do not fit the caches of
+# the machine arrive no faster than the memory delivers them.  Ten million
+# values of a cheap operation reached 1.5 to 2.6 times the sequential speed
+# and no more with any number of threads.  The caches of the machine are
+# more than the one the model is handed (a last-level cache per group of
+# cores, the caches of the cores themselves), so the limit sets in past
+# ``_CACHED_DATA`` times that one and grows into its full weight from there.
+_PEAK_CORES = 2.0
+_CACHED_DATA = 2.0
+
+# what a byte of state costs against a byte of data, for every thread: its
+# cells are set, scattered into and folded.  Measured at 1.0 to 1.6 where the
+# states of the threads fit the cache together (100 000 groups, 2 to 12
+# threads); the cautious end of that.
+_STATE_TRAFFIC = 1.5
+
+# past the cache every scatter of every thread misses it, as the scatter of
+# the sequential path does already when its one state is that large: the
+# threads then gain what the memory lets them, and each state costs its
+# passes.  Three threads were never better than two there and six worse than
+# one alone, so the parallelism ends at two.  And two are worth it only where
+# the values are many times the states: with ten values a group they took
+# 0.62 to 0.93 of the sequential time on a quiet machine and 1.2 to 1.4 with
+# a core of it busy, with a hundred values a group 0.53 to 0.98.  The traffic
+# is set so that the first stays sequential and the second does not.
+_UNCACHED_PARALLELISM = 1.6
+_UNCACHED_STATE_TRAFFIC = 2.0
+
+# what a value of the cheapest operation costs sequentially, in nanoseconds -
+# the fixed cost of the region is weighed against it, so a small call of any
+# operation is kept sequential at least as long as the cheapest would be
+_NS_PER_VALUE = 0.6
+
+# a thread count within this share of the best one is as good as the best:
+# the fewest threads that reach it are taken
+_THREAD_SLACK = 0.07
 
 # the fixed cost of the parallel path, measured directly (an empty prange
 # loop costs a few microseconds)
@@ -51,6 +99,12 @@ _C_PART = 0.16679  # nanoseconds per element of the partial matrix
 # times the warm one and paid once - a floor fitted on it would keep such
 # workloads out of the parallel path for good.
 _OVERHEAD_US = 5.0
+
+# the fixed cost of a chunked region and what every thread of it adds, warm:
+# 100 000 values in ten groups lay 13 to 16 microseconds above their share of
+# the sequential time with 2 to 6 threads, 27 with 12
+_REGION_US = 10.0
+_REGION_US_PER_THREAD = 2.0
 
 # below this many values the parallel path cannot pay for itself, whatever the
 # number of groups: its fixed cost alone is a few percent of the sequential time
@@ -229,41 +283,38 @@ def chunk_count(n_threads: int, n_values: int) -> int:
 
 
 @njit_stable
-def _bandwidth_bytes_per_s(n_values: int, n_threads: int) -> float:
-    """The bandwidth the threads use together for a working set of the given size:
-    a core delivers its share, the machine about twice that, and the threads
-    beyond the second bring little."""
-    megabytes: float = max(n_values * _BYTES_PER_ELEMENT / 1024 / 1024, 1e-6)
-    core: float = max(0.5e9, _CORE_BYTES_PER_S * megabytes**_CORE_BYTES_PER_DECADE)
-    return core * min(n_threads, _PEAK_CORES)
+def estimate_thread_ratio(
+    n_groups: int,
+    threads: int,
+    n_values: int,
+    state_bytes: int,
+    cache_size: int,
+    cores: int,
+) -> float:
+    """The estimated time of the chunked path with ``threads`` threads, as a
+    multiple of the sequential one.  Below 1 the parallel path is faster.
 
-
-@njit_stable
-def estimate_seq_time_us(n_groups: int, n_values: int) -> float:
-    """The estimated time of the sequential path, in microseconds."""
-    data_us = n_values * _BYTES_PER_ELEMENT / _bandwidth_bytes_per_s(n_values, 1) * 1e6
-    return data_us + n_groups * _CG_SEQ / 1e3
-
-
-@njit_stable
-def estimate_mt_time_us(n_groups: int, n_threads: int, n_values: int, state_size: int = 1) -> float:
-    """The estimated time of the parallel path, in microseconds.
-
-    The data arrives at the threads' joint bandwidth; the per-group cost of
-    filling and folding the states scales with ``state_size``, the number of
-    the state arrays against the two of the sum kernel.
+    ``state_bytes`` is the bytes the state of the kernel holds per group,
+    ``cache_size`` the last-level cache of the machine and ``cores`` the
+    number of its physical cores - see the constants of the module for what
+    the three terms are and where they were measured.
     """
-    data_us = n_values * _BYTES_PER_ELEMENT / _bandwidth_bytes_per_s(n_values, n_threads) * 1e6
-    # the states are one per thread, and the threads are the ones of the pool
-    partials_us = n_threads * n_groups * _C_PART * state_size / 1e3
-    return data_us + n_groups * _CG_MT * state_size / 1e3 + partials_us + _OVERHEAD_US
-
-
-@njit_stable
-def estimate_mt_ratio(n_groups: int, n_threads: int, n_values: int, state_size: int = 1) -> float:
-    """The estimated time of the parallel path as a multiple of the sequential
-    one.  Below 1 means the parallel path is faster; 1 means they are equal."""
-    return estimate_mt_time_us(n_groups, n_threads, n_values, state_size) / estimate_seq_time_us(n_groups, n_values)
+    data_bytes = max(n_values * _BYTES_PER_ELEMENT, 1.0)
+    # the pass over the values: a share of a thread per thread, never more
+    # than the cores - and no more than the memory delivers where the values
+    # do not come out of the cache
+    parallelism = min(1.0 + (threads - 1) * _PER_THREAD, float(cores))
+    cached_bytes = _CACHED_DATA * cache_size
+    if data_bytes > cached_bytes:
+        parallelism = min(parallelism, max(_PEAK_CORES, cores * cached_bytes / data_bytes))
+    # the states: one per thread
+    states_bytes = float(threads) * n_groups * state_bytes
+    if states_bytes <= cache_size:
+        ratio = 1.0 / parallelism + _STATE_TRAFFIC * states_bytes / data_bytes
+    else:
+        ratio = 1.0 / min(parallelism, _UNCACHED_PARALLELISM) + _UNCACHED_STATE_TRAFFIC * states_bytes / data_bytes
+    sequential_us = max(n_values * _NS_PER_VALUE / 1e3, 1e-3)
+    return ratio + (_REGION_US + _REGION_US_PER_THREAD * threads) / sequential_us
 
 
 # the size of the last-level cache of a machine that does not name its
@@ -333,56 +384,6 @@ CACHE_SIZE = cache_size_bytes()
 
 
 @njit_stable
-def is_dram_bound(n_groups: int, n_threads: int, n_values: int, state_bytes: int, cache_limit: int) -> bool:
-    """Whether the sequential state of a kernel misses the last-level cache
-    itself, so the cache-residency argument against the parallel path is
-    gone.  The count is the sequential state, not the duplicated one of the
-    parallel path - the two regimes meet where the state outgrows the cache
-    for one thread already.
-
-    Past the cache the duplicated states of the parallel path add no cache
-    pressure of their own, the fold is a streaming pass, and the threads hide
-    the latency of the scatter the sequential loop waits on alone (measured
-    on the sum, a hundred million values in ten million groups: the parallel
-    path one and a half times the sequential speed - while at a tenth of the
-    groups, where the sequential state still fits the cache, the parallel
-    path measured half again slower).  Below the limit the ratio decides,
-    above it the cache no longer does.
-
-    ``state_bytes`` is the bytes the state of the kernel holds per group,
-    measured from the state itself: the count of the arrays of the state
-    would say nothing about the size of it - a float32 state is half the
-    size of a float64 one, a complex one twice, and the row of four numbers
-    of the dispersion four times the array of its own.
-
-    ``cache_limit`` is the size of the last-level cache of the machine, in
-    bytes, handed in by the caller: it is a property of the machine, and a
-    value that differs from one machine to the next must not be baked into
-    the compiled artifact - the cache of the compiles is the user-wide one,
-    and a home shared between machines would serve the artifacts of the
-    other."""
-    if n_threads < 2:
-        return False
-    if n_values < MT_MIN_VALUES:
-        return False
-    return n_groups * state_bytes > cache_limit
-
-
-@njit_stable
-def threads_that_fit(n_groups: int, state_bytes: int, cache_size: int) -> int:
-    """The number of threads whose states fit in the cache of the machine.
-
-    Every thread of the parallel path holds a state of its own, so the
-    states of the threads together are as many times the state of a kernel
-    as there are threads.
-    """
-    if n_groups <= 0 or state_bytes <= 0:
-        return 1
-    per_thread = n_groups * state_bytes
-    return max(1, cache_size // per_thread)
-
-
-@njit_stable
 def mt_thread_plan(
     n_groups: int,
     n_threads: int,
@@ -394,23 +395,22 @@ def mt_thread_plan(
     """The number of threads the parallel path should use - one means the
     sequential path, whose result is the parallel one's bit for bit.
 
-    The candidates are the physical cores of the machine: the threads of the
-    pool beyond them share a core with another thread, and such a thread
-    brings no bandwidth of its own - the caches and the bus of the core are
-    shared with the thread beside it - but it holds a state of its own and
-    the traffic of it.  Measured on the sum: at ten million values in a
-    million groups two threads at 17ms against six at 40ms, at a hundred
-    million values in a million groups two at 131ms against six at 159ms.
+    The candidates end at the physical cores of the machine.  A thread beyond
+    them shares a core with another one: it brought the cheap operations
+    nothing (12 threads against 6 on six cores: between 0.85 and 1.4 times
+    the time), and a team of all the hardware threads has no core left for
+    anything else that runs - with one other process busy on the machine such
+    a team took 2 to 40 times the *sequential* time, where a team of the
+    physical cores was not held up at all.
 
-    Over the candidates the model of the per-group costs decides: the
-    bandwidth grows with the threads, the traffic of the states and of their
-    fold with them as well, and the best of them is the one that wins.
+    Over the candidates ``estimate_thread_ratio`` decides, and the fewest
+    threads within ``_THREAD_SLACK`` of the best estimate are taken: a thread
+    that brings little is memory, bandwidth and a core that are better left
+    alone.  Where no count promises ``MT_MAX_RATIO`` the call stays
+    sequential.
 
-    Where the state of the kernel does not fit the cache of the machine, not
-    even for two threads, the arithmetic turns around: the duplicated states
-    add no cache pressure of their own any more, the fold is a streaming
-    pass, and the threads hide the latency of the scatter the sequential
-    loop waits on alone.  There the cores of the machine are used.
+    ``state_size`` is not asked - the bytes of the state say what it weighs -
+    and stays in the signature of the callers.
     """
     if n_threads < 2:
         return 1
@@ -424,20 +424,31 @@ def mt_thread_plan(
     top = min(n_threads, machine.physical_cores)
     if top < 2:
         return 1
-    if threads_that_fit(n_groups, state_bytes, machine.cache_size) < 2:
-        # the state does not fit the cache: past it the arithmetic turns
-        # around, and the cores of the machine are used
-        return top
-    best = 1
     best_ratio = 1.0
     for threads in range(2, top + 1):
-        ratio = estimate_mt_ratio(n_groups, threads, n_values, state_size)
-        if ratio < best_ratio:
-            best_ratio = ratio
-            best = threads
-    if best_ratio <= MT_MAX_RATIO:
-        return best
+        ratio = estimate_thread_ratio(
+            n_groups, threads, n_values, state_bytes, machine.cache_size, machine.physical_cores
+        )
+        best_ratio = min(best_ratio, ratio)
+    if best_ratio > MT_MAX_RATIO:
+        return 1
+    for threads in range(2, top + 1):
+        ratio = estimate_thread_ratio(
+            n_groups, threads, n_values, state_bytes, machine.cache_size, machine.physical_cores
+        )
+        if ratio <= best_ratio * (1.0 + _THREAD_SLACK):
+            return threads
     return 1
+
+
+@njit_stable
+def estimate_mt_ratio(n_groups: int, n_threads: int, n_values: int, state_size: int = 1) -> float:
+    """The estimated time of the parallel path with ``n_threads`` threads as a
+    multiple of the sequential one, for a caller that knows neither the bytes
+    of its state nor the machine: ``state_size`` counts the state arrays of
+    eight bytes a group, the cache is the default one, and the threads are
+    taken for cores.  The gather asks it without a state at all."""
+    return estimate_thread_ratio(n_groups, n_threads, n_values, state_size * 8, DEFAULT_CACHE_SIZE, n_threads)
 
 
 @njit_stable
@@ -449,27 +460,20 @@ def should_use_mt(
     state_bytes: int = 8,
     cache_limit: int = DEFAULT_CACHE_SIZE,
 ) -> bool:
-    """Whether the multithreaded variant of a kernel is worth using.
+    """Whether the multithreaded variant of a kernel is worth using with up
+    to ``n_threads`` threads on as many cores.
 
     ``n_values`` is the input length, not the ``size`` argument of ``aggregate``
-    (that one is the number of groups); ``state_size`` counts the state arrays
-    against the two of the sum kernel.  False whenever the parallel path could
-    be slower - too few values, or no clear gain promised.
-
-    ``state_bytes`` is the bytes the state of the kernel holds per group,
-    ``cache_limit`` the size of the last-level cache of the machine - see
-    ``is_dram_bound``.
+    (that one is the number of groups).  False whenever the parallel path could
+    be slower - too few values, or no clear gain promised.  ``state_bytes`` is
+    the bytes the state of the kernel holds per group - a caller that does not
+    name them is taken for ``state_size`` arrays of eight bytes - and
+    ``cache_limit`` the size of the last-level cache of the machine.
     """
-    if n_threads < 2:
-        return False
-    if n_values < MT_MIN_VALUES:
-        return False
-    if is_dram_bound(n_groups, n_threads, n_values, state_bytes, cache_limit):
-        # the state of even the sequential path sits in the DRAM: the cache
-        # economics the ratio below is built on do not apply, and the
-        # duplicated states cost the streaming fold alone
-        return True
-    return estimate_mt_ratio(n_groups, n_threads, n_values, state_size) <= MT_MAX_RATIO
+    weight = max(state_bytes, state_size * 8)
+    return (
+        mt_thread_plan(n_groups, n_threads, n_values, state_size, weight, MachineLimits(cache_limit, n_threads, 0)) > 1
+    )
 
 
 # --- the machine, for the number of threads ---
@@ -478,14 +482,53 @@ _physical_cores: int | None = None
 
 
 def mt_thread_count() -> int:
-    """The number of the threads the parallel path uses.
+    """The most threads a parallel path may use: the threads of the pool of
+    numba, and no more than the physical cores of the machine.
 
-    The pool size of numba - ``NUMBA_NUM_THREADS`` at process start,
-    ``numba.set_num_threads`` at any time - read per call, since a number
+    The pool - ``NUMBA_NUM_THREADS`` at process start,
+    ``numba.set_num_threads`` at any time - is read per call, since a number
     captured at the import would go stale.  One thread means the sequential
     path, with its result bit for bit.
+
+    The pool of numba is as large as the hardware threads of the machine, and
+    a parallel region runs with all the threads of its pool, whether the
+    region has work for them or not: the ones without work wait in a spin
+    for the others.  A team of all the hardware threads leaves no core for
+    anything else, and whatever else runs takes one away from a thread the
+    team waits for - measured with one other busy process on a machine of
+    six cores and twelve threads, a region of twelve threads took 2 to 40
+    times the sequential time, and a region of two working threads in a pool
+    of twelve up to 4 times.  So no path asks for more than the physical
+    cores, and every parallel call of the package narrows the pool to the
+    threads it asks for, for as long as it runs (``run_in_team``).
+
+    ``forced_threads`` lifts the limit of the cores: its caller measures what
+    a number of threads does.
     """
-    return nb.get_num_threads()
+    pool = int(nb.get_num_threads())
+    if MACHINE.forced_threads >= 2:
+        return pool
+    return max(1, min(pool, MACHINE.physical_cores))
+
+
+def run_in_team(threads: int, call: Callable[..., TResult], *args: Any) -> TResult:
+    """Call a parallel kernel with the pool of numba narrowed to ``threads``.
+
+    The team of a parallel region is the pool, whatever the region has work
+    for - see ``mt_thread_count``.  The pool is narrowed for the call and
+    widened again behind it, also where the call raises; the setting is the
+    one of the calling thread alone.  Done here and not in the kernels: the
+    pool setting inside a compiled function is a dynamic global, which keeps
+    the function out of the on-disk cache.
+    """
+    pool = nb.get_num_threads()
+    if threads >= pool:
+        return call(*args)
+    nb.set_num_threads(max(threads, 1))
+    try:
+        return call(*args)
+    finally:
+        nb.set_num_threads(pool)
 
 
 def physical_core_count() -> int:

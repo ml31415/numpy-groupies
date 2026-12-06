@@ -167,15 +167,27 @@ def restore_the_thread_count():
 
 
 def test_thread_count_can_be_steered():
-    # the number of the threads is the one of the pool of numba, and the
-    # kernels use what they find there - there is no knob of our own
-    assert mt.mt_thread_count() == nb.get_num_threads()
+    # the number of the threads is the one of the pool of numba, up to the
+    # physical cores of the machine - a caller narrows the pool, and there is
+    # no knob of our own
+    cores = mt.physical_core_count()
+    assert mt.mt_thread_count() == min(nb.get_num_threads(), cores)
     nb.set_num_threads(2)
-    assert mt.mt_thread_count() == 2
+    assert mt.mt_thread_count() == min(2, cores)
     nb.set_num_threads(1)
     assert mt.mt_thread_count() == 1
     nb.set_num_threads(nb.config.NUMBA_NUM_THREADS)
-    assert mt.mt_thread_count() == nb.config.NUMBA_NUM_THREADS
+    assert mt.mt_thread_count() == min(nb.config.NUMBA_NUM_THREADS, cores)
+
+
+def test_parallel_call_leaves_the_pool_as_it_was(data):
+    # the calls narrow the pool to their team while they run, and only then
+    group_idx, values = data
+    pool = nb.get_num_threads()
+    for func in ("sum", "median", "argmax"):
+        aggregate(group_idx, values, func=func)
+        aggregate(group_idx, values, func=func, size=int(group_idx.max()) + 1)
+        assert nb.get_num_threads() == pool
 
 
 @pytest.mark.parametrize("func", CHUNKABLE)
