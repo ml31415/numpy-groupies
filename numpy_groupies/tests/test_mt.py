@@ -247,10 +247,49 @@ def test_team_inside_a_team_is_the_smaller_one():
 
 
 def test_thread_count_ends_at_the_physical_cores():
-    assert mt.mt_thread_count() <= mt.physical_core_count()
+    """The pool nobody chose is the hardware threads of the machine, and no call takes more of it than the cores."""
+    start = nb.config.NUMBA_NUM_THREADS
+    if mt.is_pool_set_by_hand(start):
+        pytest.skip("the size of the pool is named in the environment")
+    assert nb.get_num_threads() == start
+    assert mt.mt_thread_count() == min(start, mt.physical_core_count())
+    assert mt.machine_limits() == mt.MACHINE
     # the benchmark of the thread counts asks for what it asks for, of every path
     with mt.forced_threads(2):
-        assert mt.mt_thread_count() == min(2, nb.get_num_threads())
+        assert mt.mt_thread_count() == min(2, start)
+
+
+def test_pool_set_by_hand_is_taken_at_its_word():
+    """A caller who narrows the pool to more threads than the machine has cores gets them, and the plan
+    counts them as its cores - within them it still takes the fewest that come close to the best."""
+    start = nb.config.NUMBA_NUM_THREADS
+    cores = mt.physical_core_count()
+    by_hand = cores + 1
+    if by_hand >= start:
+        pytest.skip("no pool between the cores and the hardware threads of this machine")
+    nb.set_num_threads(by_hand)
+    try:
+        assert mt.is_pool_set_by_hand(by_hand)
+        assert mt.mt_thread_count() == by_hand
+        assert mt.machine_limits().physical_cores == by_hand
+        assert mt.machine_limits().cache_size == mt.MACHINE.cache_size
+        # a pool below the cores is the threads, and the machine as it is
+        nb.set_num_threads(1)
+        assert mt.mt_thread_count() == 1
+        assert mt.machine_limits() == mt.MACHINE
+    finally:
+        nb.set_num_threads(start)
+
+
+def test_pool_of_the_start_is_nobodys_choice(monkeypatch):
+    start = nb.config.NUMBA_NUM_THREADS
+    monkeypatch.delenv("NUMBA_NUM_THREADS", raising=False)
+    assert not mt.is_pool_set_by_hand(start)
+    if start > 1:
+        assert mt.is_pool_set_by_hand(start - 1)
+    # the environment names the size: a choice, whatever the size
+    monkeypatch.setenv("NUMBA_NUM_THREADS", str(start))
+    assert mt.is_pool_set_by_hand(start)
 
 
 _CPUINFO = """

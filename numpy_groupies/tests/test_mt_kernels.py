@@ -167,17 +167,20 @@ def restore_the_thread_count():
 
 
 def test_thread_count_can_be_steered():
-    # the number of the threads is the one of the pool of numba, up to the
-    # physical cores of the machine - a caller narrows the pool, and there is
-    # no knob of our own
-    cores = mt.physical_core_count()
-    assert mt.mt_thread_count() == min(nb.get_num_threads(), cores)
+    # the number of the threads is the one of the pool of numba - a caller
+    # who sets it gets it, and there is no knob of our own.  Only the pool
+    # nobody chose, the hardware threads numba starts with, ends at the
+    # physical cores of the machine
+    start = nb.config.NUMBA_NUM_THREADS
     nb.set_num_threads(2)
-    assert mt.mt_thread_count() == min(2, cores)
+    assert mt.mt_thread_count() == 2
     nb.set_num_threads(1)
     assert mt.mt_thread_count() == 1
-    nb.set_num_threads(nb.config.NUMBA_NUM_THREADS)
-    assert mt.mt_thread_count() == min(nb.config.NUMBA_NUM_THREADS, cores)
+    nb.set_num_threads(start)
+    if mt.is_pool_set_by_hand(start):
+        assert mt.mt_thread_count() == start
+    else:
+        assert mt.mt_thread_count() == min(start, mt.physical_core_count())
 
 
 @pytest.mark.parametrize("func", ["sum", "mean", "std", "argmax", "first"])

@@ -195,7 +195,7 @@ def _driver_call(handle: KernelHandle) -> Callable[..., Any]:
         call as a forced one.  A size the indices have to be scanned for is
         left to the driver, with a team of the threads it may plan with.
         """
-        machine = npg_mt.MACHINE
+        machine = npg_mt.machine_limits()
         if machine.forced_threads >= 2:
             return min(machine.forced_threads, n_threads), machine
         if plans_threads and size_arg >= 0:

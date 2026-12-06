@@ -523,11 +523,15 @@ def mt_thread_count() -> int:
     sequential time over 100 000 values and still 1.7 times over ten million,
     whether two of its threads had work or six; a team of six took 0.4 to 0.9
     times.  So no path asks for more than the physical
-    cores, and every parallel call of the package narrows the pool to the
+    cores by itself, and every parallel call of the package narrows the pool to the
     threads it asks for, for as long as it runs (``run_in_team``).
 
-    ``forced_threads`` replaces the limit of the cores by its own count: its
-    caller measures what a number of threads does.
+    The limit is for the pool nobody chose.  A caller who sets the size of the
+    pool by hand (``is_pool_set_by_hand``) gets the threads asked for, the
+    hardware threads beyond the cores included - within them the plan still
+    takes the fewest that come close to the best.  ``forced_threads`` goes
+    further and sets the count itself: its caller measures what a number of
+    threads does.
 
     Not every call is narrowed to the threads that work.  The chunked path
     plans its threads from the number of the groups; where the caller names
@@ -538,7 +542,40 @@ def mt_thread_count() -> int:
     pool = int(nb.get_num_threads())
     if MACHINE.forced_threads >= 2:
         return max(1, min(pool, MACHINE.forced_threads))
+    if is_pool_set_by_hand(pool):
+        return max(1, pool)
     return max(1, min(pool, MACHINE.physical_cores))
+
+
+def is_pool_set_by_hand(pool: int) -> bool:
+    """Whether the size of the pool of numba is a choice of the caller, and
+    not the hardware threads of the machine numba starts with.
+
+    A pool that ``numba.set_num_threads`` made smaller than the one of the
+    start is one, and so is a pool whose size ``NUMBA_NUM_THREADS`` names in
+    the environment.  A pool set to exactly the size of the start cannot be
+    told from one nobody set - the variable says it where that is meant.
+    """
+    # the pool numba starts with: the name is set when its configuration is read
+    start = int(getattr(nb.config, "NUMBA_NUM_THREADS", pool))
+    return pool != start or "NUMBA_NUM_THREADS" in os.environ
+
+
+def machine_limits() -> MachineLimits:
+    """The limits of the machine for the call at hand.
+
+    A pool the caller set by hand is taken at its word: where it is wider
+    than the physical cores, its threads are the cores the model plans with.
+    Nothing was measured that would say such a team is a good one - the
+    caller who asks for it knows the machine, or finds out.
+    """
+    machine = MACHINE
+    if machine.forced_threads >= 2:
+        return machine
+    pool = int(nb.get_num_threads())
+    if pool > machine.physical_cores and is_pool_set_by_hand(pool):
+        return machine._replace(physical_cores=pool)
+    return machine
 
 
 def run_in_team(threads: int, call: Callable[..., TResult], *args: Any) -> TResult:

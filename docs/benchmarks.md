@@ -135,7 +135,8 @@ a hundred thousand to a hundred million values in ten to ten million
 groups), quiet and with one and three cores busy with another process. Three
 things came out of it, and the model is built on them:
 
-- A team never exceeds the physical cores. Twelve threads on six cores
+- A team never exceeds the physical cores, unless the caller sets the size
+  of the pool by hand. Twelve threads on six cores
   brought the cheap operations nothing, and with one other busy process a
   team of twelve took up to 160 times the sequential time - a team of six
   was not held up.
