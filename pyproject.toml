@@ -38,6 +38,12 @@ dependencies = ["numpy"]
 fast = [
     "numba",
 ]
+pandas = [
+    "pandas",
+]
+polars = [
+    "polars",
+]
 dev = [
     "pytest",
     "pytest-xdist",
@@ -70,7 +76,7 @@ warn_return_any = true
 disallow_untyped_defs = true
 
 [[tool.mypy.overrides]]
-module = ["setuptools_scm", "setuptools_scm.*"]
+module = ["setuptools_scm", "setuptools_scm.*", "pandas", "pandas.*"]
 ignore_missing_imports = true
 
 [tool.ruff]

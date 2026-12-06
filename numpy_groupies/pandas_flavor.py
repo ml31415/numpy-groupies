@@ -1,0 +1,157 @@
+"""The groupby of the package for pandas: ``npg.groupby(df, by)`` and ``df.npg.groupby(by)``.
+
+This is the one module of the package that imports pandas.  The package
+imports it the first time a pandas object is grouped; importing it by hand
+registers the ``npg`` accessor of the ``DataFrame`` and the ``Series``.
+
+The answers are a ``Series`` or a ``DataFrame`` with the keys as the index,
+as pandas answers its own groupby.  What differs is said in ``docs/pandas.md``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Hashable
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+
+from numpy_groupies.grouping import Frame, GroupBy, Grouping, KeyColumn
+
+__all__ = ["PandasFrame", "groupby"]
+
+_SERIES_COLUMN = "__npg_series__"
+
+
+def _is_code_missing(codes: npt.NDArray[Any]) -> npt.NDArray[np.bool_]:
+    return codes < 0
+
+
+def _compose_key(name: Hashable, keys: pd.Series | pd.Index) -> KeyColumn:
+    """The key column of a pandas one.
+
+    The numpy dtypes are labelled as they are.  The columns of the other
+    ones are labelled through their codes: a categorical column has them
+    already, and the strings and the other extension dtypes get them of pandas.
+    """
+    dtype = keys.dtype
+    if isinstance(dtype, np.dtype) and dtype.kind != "O":
+        return KeyColumn(name, keys.to_numpy())
+    restore: Callable[[npt.NDArray[Any]], Any]
+    if isinstance(dtype, pd.CategoricalDtype):
+        codes = keys.cat.codes if isinstance(keys, pd.Series) else keys.codes
+
+        def restore(uniques: npt.NDArray[Any]) -> Any:
+            # the code of a missing key is -1 in pandas as well
+            return pd.Categorical.from_codes(uniques, dtype=dtype)
+
+    else:
+        # sorted here, so the order of the codes is the one of the keys
+        codes, categories = pd.factorize(keys, sort=True)
+
+        def restore(uniques: npt.NDArray[Any]) -> Any:
+            # the code of a missing key is -1, and its key the missing value of the dtype
+            return pd.Index(categories.array.take(uniques, allow_fill=True), dtype=categories.dtype)
+
+    return KeyColumn(name, np.asarray(codes), restore=restore, is_missing=_is_code_missing)
+
+
+class PandasFrame(Frame[Any]):
+    """The frame of a ``DataFrame``, or of a ``Series`` as its only column."""
+
+    def __init__(self, data: pd.DataFrame | pd.Series) -> None:
+        self._is_series = isinstance(data, pd.Series)
+        self._data = data
+
+    def list_columns(self) -> list[Hashable]:
+        return [_SERIES_COLUMN] if self._is_series else list(self._data.columns)
+
+    def has_column(self, name: Any) -> bool:
+        if self._is_series:
+            return isinstance(name, str) and name == _SERIES_COLUMN
+        return isinstance(name, Hashable) and name in self._data.columns
+
+    def get_key(self, by: Any) -> KeyColumn:
+        if not self._is_series and self.has_column(by):
+            return _compose_key(by, self._data[by])
+        if isinstance(by, (pd.Series, pd.Index)):
+            return _compose_key(by.name, by)
+        keys = np.asarray(by)
+        if keys.ndim != 1 or len(keys) != len(self._data):
+            raise KeyError(by)
+        return _compose_key(None, pd.Series(keys))
+
+    def is_numeric(self, name: Hashable) -> bool:
+        dtype = (self._data if self._is_series else self._data[name]).dtype
+        return bool(pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_bool_dtype(dtype))
+
+    def get_values(self, name: Hashable) -> npt.NDArray[Any]:
+        column = self._data if self._is_series else self._data[name]
+        dtype = column.dtype
+        if isinstance(dtype, np.dtype):
+            return np.asarray(column.to_numpy())
+        if pd.api.types.is_bool_dtype(dtype) or pd.api.types.is_numeric_dtype(dtype):
+            # the nullable numbers: the missing ones are nans, as ``aggregate`` knows them
+            if column.hasnans:
+                return np.asarray(column.to_numpy(dtype=np.float64, na_value=np.nan))
+            return np.asarray(column.to_numpy(dtype=dtype.numpy_dtype))
+        return np.asarray(column.to_numpy())
+
+    def build_result(self, grouping: Grouping, columns: dict[Hashable, npt.NDArray[Any]], *, as_column: bool) -> Any:
+        if len(grouping.keys) == 1:
+            index = pd.Index(grouping.keys[0], name=grouping.names[0])
+        else:
+            index = pd.MultiIndex.from_arrays(grouping.keys, names=grouping.names)
+        if as_column or self._is_series:
+            (name, values), *_ = columns.items()
+            if self._is_series:
+                name = self._data.name
+            elif name == "size":
+                name = None
+            return pd.Series(values, index=index, name=name)
+        return pd.DataFrame(columns, index=index)
+
+
+def groupby(
+    data: pd.DataFrame | pd.Series,
+    by: Any,
+    *,
+    sort: bool = True,
+    dropna: bool = True,
+    skipna: bool = True,
+    label: bool | None = None,
+) -> GroupBy[Any]:
+    """Group the rows of a ``DataFrame`` or a ``Series`` by the keys ``by``.
+
+    ``by`` is the name of a column, a ``Series`` or an array of keys, or a
+    list of them.  See :func:`numpy_groupies.grouping.groupby`.
+    """
+    is_series = isinstance(data, pd.Series)
+    return GroupBy(
+        PandasFrame(data),
+        by,
+        sort=sort,
+        dropna=dropna,
+        skipna=skipna,
+        label=label,
+        selection=[_SERIES_COLUMN] if is_series else None,
+        as_column=is_series,
+    )
+
+
+class _Accessor:
+    """``df.npg`` and ``series.npg``: the groupby of numpy-groupies on the object."""
+
+    def __init__(self, data: pd.DataFrame | pd.Series) -> None:
+        self._data = data
+
+    def groupby(
+        self, by: Any, *, sort: bool = True, dropna: bool = True, skipna: bool = True, label: bool | None = None
+    ) -> GroupBy[Any]:
+        """Group the rows by the keys ``by`` - see :func:`numpy_groupies.groupby`."""
+        return groupby(self._data, by, sort=sort, dropna=dropna, skipna=skipna, label=label)
+
+
+pd.api.extensions.register_dataframe_accessor("npg")(_Accessor)
+pd.api.extensions.register_series_accessor("npg")(_Accessor)

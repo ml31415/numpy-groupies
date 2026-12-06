@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 
     import numpy.typing as npt
 
+    from numpy_groupies.grouping import GroupBy
     from numpy_groupies.npg_numpy.labeling import Factorization
     from numpy_groupies.registry import FuncName
     from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
@@ -114,6 +115,7 @@ if TYPE_CHECKING:
     combine_labels: Callable[[Sequence[npt.ArrayLike]], npt.NDArray[np.int64]] | None
     label_periods: Callable[..., Factorization] | None
     default_fill_value: Callable[..., AFillValue] | None
+    groupby: Callable[..., GroupBy[Any]] | None
 
 
 # ---------------------------------------------------------------------------
@@ -159,6 +161,7 @@ except ImportError:
     relabel_groups_unique = None
     relabel_groups_masked = None
     default_fill_value = None
+    groupby = None
     step_count = None
     step_indices = None
 
@@ -259,6 +262,26 @@ def uaggregate(
 
 _functions = bind_functions(aggregate, function_names())
 globals().update(_functions)
+
+# the names a pandas user looks for: ``count`` and ``size`` are the ``len`` -
+# every value of the group, the nans as well (``nanlen`` leaves them out)
+agg = aggregate
+count = _functions["len"]
+size = _functions["len"]
+
+# the groupby over named columns; it calls the aggregate and the labelling
+# bound above, so it is imported behind them
+if npg_numpy is not None:
+    from numpy_groupies.grouping import groupby
+
+    # pandas and polars are no dependencies and are not imported here.  Where
+    # the caller has imported one already, its objects get the ``npg`` accessor
+    # now; otherwise with the first of its objects grouped, or by the import of
+    # ``numpy_groupies.pandas_flavor`` or ``numpy_groupies.polars_flavor``
+    if "pandas" in sys.modules:
+        from numpy_groupies import pandas_flavor
+    if "polars" in sys.modules:
+        from numpy_groupies import polars_flavor
 
 if TYPE_CHECKING:
     sum: EntryPoint
