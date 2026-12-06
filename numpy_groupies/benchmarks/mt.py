@@ -81,8 +81,8 @@ result is the one of the sequential kernel bit for bit.
     PARTS(T)             = 1 + (T - 1) * PER_THREAD
 
 ``NS_PER_VALUE`` is what one value of the operation costs, ``SHARE`` the part
-of it that stays single threaded (the counting sort that places the values
-before the groups can be worked on) and ``PER_THREAD`` what a thread beyond
+of it that stays single threaded (at most the counting sort that places the
+values before the groups can be worked on) and ``PER_THREAD`` what a thread beyond
 the first brings.
 
 The script needs numpy and numba, nothing else; numpy_groupies is optional

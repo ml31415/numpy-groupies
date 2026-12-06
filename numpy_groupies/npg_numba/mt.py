@@ -74,10 +74,11 @@ MT_CHUNKS_PER_THREAD = 2
 #
 # The order statistics (median, quantile, sort, distinct count) cannot be
 # reduced in chunks: a group's values have to be together where they are
-# worked on.  The counting sort that places the values stays single threaded,
-# and the group loop - the expensive part - is cut into ranges of one thread
-# per group: nothing folded, no partial matrix, the sequential result bit for
-# bit.  That shape is not the one the constants above were fitted on, so it is
+# worked on.  The counting sort that places the values runs over the threads
+# where a counter per group and thread is small beside the values (see
+# ``specials._place_values_mt``) and single threaded otherwise, and the group
+# loop - the expensive part - is cut into ranges of one thread per group:
+# nothing folded, no partial matrix, the sequential result bit for bit.  That shape is not the one the constants above were fitted on, so it is
 # not described by ``should_use_mt`` but by ``should_use_group_mt`` below.
 
 # what one thread beyond the first brings to a group loop, measured with the
@@ -87,8 +88,10 @@ MT_CHUNKS_PER_THREAD = 2
 _GROUP_PER_THREAD = 0.40
 
 # the share of these kernels the parallel path cannot take: the counting sort
-# of the placement, measured at about a third of the whole call (median and
-# sort alike) - the constant is the pessimistic side of that.
+# of the placement where it stays single threaded, measured at about a third
+# of the whole call (median and sort alike).  Where the placement runs over
+# the threads as well the share is smaller, so the constant is the pessimistic
+# side: the gate keeps a call sequential rather too long than too short.
 _GROUP_SERIAL_SHARE = 1.0 / 3.0
 
 # below this many values a group loop is not worth a parallel region.  These

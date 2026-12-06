@@ -42,6 +42,7 @@ from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.mt import group_chunk_count, should_use_group_mt
 from numpy_groupies.npg_numba.steps import group_count, group_place, group_ranges, group_starts
 from numpy_groupies.temporal import NAT_TICK
+from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE
 
 
 def _group_valid_plain(
@@ -108,6 +109,28 @@ def _valid_nan_scan(ticks: bool) -> Callable[..., int]:
 _SELECT_PASSES = 8
 
 
+# the ranges up to this length are ordered by insertion instead of partitioned
+_SELECT_INSERTION = 24
+# the neighbours looked at to tell whether the values come in an order
+_SELECT_PROBES = 32
+# from this length on the pivot is the median of three medians
+_SELECT_NINTHER = 128
+
+
+@njit_stable
+def _middle_of_three(x: Any, y: Any, z: Any) -> Any:
+    """The median of three values, with the ordering of the package."""
+    if complex_less(x, y):
+        small, middle = x, y
+    else:
+        small, middle = y, x
+    if complex_less(middle, z):
+        return middle
+    if complex_less(small, z):
+        return z
+    return small
+
+
 def _select_kth(
     arr: npt.NDArray[np.number],
     lo: int,
@@ -116,27 +139,69 @@ def _select_kth(
 ) -> np.number:
     """The k-th smallest of ``arr[lo:hi]``, the block reordered in place.
 
-    A quickselect: partitioned around a pivot until the position of the wanted
-    element settles; the pivot is the median of the first, the middle and the
-    last element, which keeps the passes logarithmic for sorted, reversed and
-    constant blocks alike.  A block past the pass limit is ordered instead, so
-    the worst case stays at O(n log n).  ``k`` is an index into ``arr``.
+    A quickselect.  Afterwards no value in front of ``k`` is larger than the
+    one at ``k`` and none behind it is smaller.  ``k`` is an index into ``arr``.
+    The block holds no nan and no NaT - the callers take them out before, and
+    with one of them among the values the answer means nothing.
+
+    The partition is chosen by the values.  On values in no order the
+    comparison with the pivot is a coin toss, and a branch on it is predicted
+    wrong every other time: there every value is swapped to the border of the
+    small ones and the border moves on by the outcome of the comparison (the
+    Lomuto scheme without a branch on the values - 9ms against 30ms over 2
+    million values in 1000 groups).  On values that mostly rise or mostly fall
+    the comparison is predicted well, and the two pointers that swap only
+    what stands on the wrong side (the Hoare scheme) leave most values where
+    they are.  A few neighbours of the block tell the two apart, once for the
+    whole call: the ranges it narrows down to are partitioned the same way.
+
+    - A block that is ordered already is found in one pass, which ends at the
+      first pair out of order - a few values into a block in no order.
+    - The pivot is the median of three values at places drawn anew for every
+      pass, and of three such medians in a long range: a pattern of the values
+      (two rising runs, a rise and a fall) cannot hand it the same bad pivot
+      pass after pass.  The draw is seeded by the length of the block and
+      nothing else, so the answer of a call is the same every time.
+    - Where few values are below the pivot, the ones equal to it are taken out
+      in a pass of their own, so a block of many equal values ends.
+    - A short range is ordered by insertion, and a block past the pass limit
+      is ordered as a whole, so the worst case stays at O(n log n).
 
     Numba's ``np.partition`` would copy every block it is given and hand the
-    copy back (9.2ms against 1.2ms over 500k values in 1000 groups) - the
-    copy is not needed here, the block is a temporary.
+    copy back - the copy is not needed here, the block is a temporary.
 
     The values compare with ``complex_less``, the lexicographic order numpy
     uses for complex values; for the real dtypes the call is the plain
     comparison - the branch settles when the kernel is compiled.
     """
-    limit = _SELECT_PASSES
+    is_ordered = True
+    for i in range(lo + 1, hi):
+        if complex_less(arr[i], arr[i - 1]):
+            is_ordered = False
+            break
+    if is_ordered:
+        # the value of the block
+        in_place: np.number = arr[k]
+        return in_place
     span = hi - lo
+    # whether the values come in an order: the share of the neighbours that fall
+    is_predictable = False
+    if span > 2 * _SELECT_PROBES:
+        step = span // _SELECT_PROBES
+        falls = 0
+        probes = 0
+        for i in range(lo + 1, hi, step):
+            falls += complex_less(arr[i], arr[i - 1])
+            probes += 1
+        is_predictable = falls * 8 <= probes or falls * 8 >= probes * 7
+    limit = _SELECT_PASSES
     remaining = span
     while remaining > 1:
         remaining >>= 1
         limit += 4
-    while span > 1:
+    # the places of the pivot candidates: a linear congruential draw
+    draw = span & 0x7FFFFFFF
+    while span > _SELECT_INSERTION:
         limit -= 1
         if limit <= 0:
             # the fallback: order the range, take the element from there
@@ -144,41 +209,87 @@ def _select_kth(
             # the value of the block
             ordered: np.number = arr[k]
             return ordered
-        mid = lo + span // 2
-        # the pivot: the median of the first, the middle and the last value,
-        # with the ordering of the package
-        x = arr[lo]
-        y = arr[mid]
-        z = arr[hi - 1]
-        if complex_less(x, y):
-            small, middle = x, y
-        else:
-            small, middle = y, x
-        if complex_less(middle, z):
-            pivot = middle
-        elif complex_less(small, z):
-            pivot = z
-        else:
-            pivot = small
-        i = lo - 1
-        j = hi
-        while True:
-            i += 1
-            while complex_less(arr[i], pivot):
+        draw = (draw * 1103515245 + 12345) & 0x7FFFFFFF
+        first = lo + draw % span
+        draw = (draw * 1103515245 + 12345) & 0x7FFFFFFF
+        second = lo + draw % span
+        draw = (draw * 1103515245 + 12345) & 0x7FFFFFFF
+        third = lo + draw % span
+        pivot = _middle_of_three(arr[first], arr[second], arr[third])
+        if span > _SELECT_NINTHER:
+            # two more medians of three, a third of the range and two thirds
+            # of it behind the drawn places: neighbours would be of the same
+            # rank where the values come in an order
+            third_of = span // 3
+            other = _middle_of_three(
+                arr[lo + (first - lo + third_of) % span],
+                arr[lo + (second - lo + third_of) % span],
+                arr[lo + (third - lo + third_of) % span],
+            )
+            another = _middle_of_three(
+                arr[lo + (first - lo + 2 * third_of) % span],
+                arr[lo + (second - lo + 2 * third_of) % span],
+                arr[lo + (third - lo + 2 * third_of) % span],
+            )
+            pivot = _middle_of_three(pivot, other, another)
+        if is_predictable:
+            # two pointers, swapping what stands on the wrong side
+            i = lo - 1
+            j = hi
+            while True:
                 i += 1
-            j -= 1
-            while complex_less(pivot, arr[j]):
+                while complex_less(arr[i], pivot):
+                    i += 1
                 j -= 1
-            if i >= j:
-                break
-            arr[i], arr[j] = arr[j], arr[i]
-        # arr[lo..j] is at most the pivot, arr[j+1..hi-1] at least it - the
-        # wanted element is in one of the two halves
-        if k <= j:
-            hi = j + 1
-        else:
-            lo = j + 1
+                while complex_less(pivot, arr[j]):
+                    j -= 1
+                if i >= j:
+                    break
+                arr[i], arr[j] = arr[j], arr[i]
+            # arr[lo..j] is at most the pivot, arr[j+1..hi-1] at least it - the
+            # wanted element is in one of the two halves
+            if k <= j:
+                hi = j + 1
+            else:
+                lo = j + 1
+            span = hi - lo
+            continue
+        # the values below the pivot to the front: arr[lo:store] is below it,
+        # arr[store:hi] is not
+        store = lo
+        for i in range(lo, hi):
+            v = arr[i]
+            arr[i] = arr[store]
+            arr[store] = v
+            store += complex_less(v, pivot)
+        if k < store:
+            hi = store
+            span = hi - lo
+            continue
+        if store - lo < span >> 3:
+            # few values below the pivot: the ones equal to it may be many,
+            # and they would stay in the range pass after pass - to the front
+            # with them, they are in their place
+            lo = store
+            for i in range(lo, hi):
+                v = arr[i]
+                arr[i] = arr[store]
+                arr[store] = v
+                store += not complex_less(pivot, v)
+            if k < store:
+                # the value of the block: one of the values equal to the pivot
+                equal: np.number = arr[k]
+                return equal
+        lo = store
         span = hi - lo
+    # a short range: ordered by insertion
+    for i in range(lo + 1, hi):
+        v = arr[i]
+        j = i - 1
+        while j >= lo and complex_less(v, arr[j]):
+            arr[j + 1] = arr[j]
+            j -= 1
+        arr[j + 1] = v
     # the value of the block
     element: np.number = arr[k]
     return element
@@ -556,6 +667,75 @@ def _place_values(
     return counts, starts, a_sorted
 
 
+# the placement runs over the threads where the values are at least this many
+# times the counters it needs for it, one per group and thread: the counters
+# are eight bytes each, so they stay below four bytes a value
+_PLACE_VALUES_PER_COUNTER = 2
+# the counters of two chunks are kept this many cells apart, so that no two
+# threads write into one cache line (two lines of 64 bytes)
+_PLACE_PADDING = 16
+
+
+def _place_values_mt(
+    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int, n_chunks: int
+) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], npt.NDArray[np.number]]:
+    """The counting sort of ``_place_values`` over the threads, with its answer bit for bit.
+
+    The values are cut into ``n_chunks`` consecutive chunks.  Every chunk
+    counts its own values by group; the counts are then turned into the place
+    of the first value of every chunk in every block - the chunks of a block
+    one behind the other, so the values of a block keep the order of the
+    input - and every chunk scatters its values from there.  No two chunks
+    write into the same place.
+
+    The counters are ``n_chunks * size`` cells of eight bytes beside the
+    values, which is what the caller weighs before it comes here.
+    """
+    n_values = group_idx.size
+    counters = np.zeros((n_chunks, size + _PLACE_PADDING), np.int64)
+    faults = np.zeros(n_chunks, np.int64)
+    for c in nb.prange(n_chunks):
+        counter = counters[c]
+        fault = 0
+        for i in range(c * n_values // n_chunks, (c + 1) * n_values // n_chunks):
+            g = group_idx[i]
+            if g < 0:
+                fault |= 1
+            elif g >= size:
+                fault |= 2
+            else:
+                counter[g] += 1
+        faults[c] = fault
+    fault = 0
+    for c in range(n_chunks):
+        fault |= faults[c]
+    if fault & 1:
+        raise ValueError(NEGATIVE_INDICES)
+    if fault & 2:
+        raise ValueError(TOO_LARGE)
+    counts = np.zeros(size, np.int64)
+    starts = np.empty(size, np.int64)
+    total = 0
+    for g in range(size):
+        starts[g] = total
+        for c in range(n_chunks):
+            in_chunk = counters[c, g]
+            counters[c, g] = total
+            total += in_chunk
+        counts[g] = total - starts[g]
+    a_sorted = np.empty(n_values, a.dtype)
+    for c in nb.prange(n_chunks):
+        cursor = counters[c]
+        for i in range(c * n_values // n_chunks, (c + 1) * n_values // n_chunks):
+            g = group_idx[i]
+            a_sorted[cursor[g]] = a[i]
+            cursor[g] += 1
+    return counts, starts, a_sorted
+
+
+_place_values_mt = njit_stable(_place_values_mt, parallel=True)
+
+
 class GroupMTSetup(NamedTuple):
     """The shared setup of the parallel passes that cut the GROUPS into ranges -
     numba compiles the named tuple to the native struct a plain tuple becomes,
@@ -590,7 +770,13 @@ def _group_mt_setup(
     n_values = group_idx.size
     if not should_use_group_mt(size, n_threads, n_values, ns_per_value):
         return None
-    counts, starts, a_sorted = _place_values(group_idx, a, size)
+    if size * n_threads * _PLACE_VALUES_PER_COUNTER <= n_values:
+        counts, starts, a_sorted = _place_values_mt(group_idx, a, size, n_threads)
+    else:
+        # too many groups for a counter per group and thread: their memory
+        # would come close to the one of the values, and the pass over them
+        # to the work of the counting it saves
+        counts, starts, a_sorted = _place_values(group_idx, a, size)
     n_ranges = group_chunk_count(n_threads, size)
     edges, largest = _ranges(counts, n_ranges)
     return GroupMTSetup(counts, starts, a_sorted, edges, largest)

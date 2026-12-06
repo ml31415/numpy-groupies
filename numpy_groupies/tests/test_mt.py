@@ -234,8 +234,8 @@ def test_thread_count_is_within_pool():
 #
 # The order statistics cannot be reduced in chunks: the values of a group have
 # to be together where they are worked on.  They cut the *groups* into ranges
-# instead - the counting sort stays single threaded, only the loop over the
-# groups is shared out.
+# instead - the loop over the groups is shared out, and the counting sort in
+# front of it where its counters are small beside the values.
 
 
 def test_one_thread_means_no_group_parallel_path():
