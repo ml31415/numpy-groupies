@@ -1,5 +1,8 @@
 """The decision whether a kernel runs multithreaded."""
 
+import itertools
+import threading
+
 import numba as nb
 import numpy as np
 import pytest
@@ -53,27 +56,78 @@ def test_plan_follows_measurement(n_groups, n_values, state_bytes, fewest, most)
     assert fewest <= plan(n_groups, n_values, state_bytes) <= most
 
 
+_GRID_VALUES = (10**5, 675_000, 10**6, 10**7, 5 * 10**7, 10**8)
+_GRID_GROUPS = (10, 10**3, 10**5, 160_000, 10**6, 7 * 10**6, 10**7)
+_GRID_STATES = (8, 9, 10, 16, 32, 64)
+_GRID_CACHES = (2 << 20, 8 << 20, 12 << 20, 16 << 20, 32 << 20, 256 << 20)
+
+
 @pytest.mark.parametrize("cores", [1, 2, 3, 4, 6, 8, 16, 64])
-@pytest.mark.parametrize("cache", [2 << 20, 12 << 20, 32 << 20, 256 << 20])
-def test_plan_never_leaves_the_cores(cores, cache):
-    """No machine gets a team beyond its physical cores, and none a team that the model sees no gain in."""
-    machine = mt.MachineLimits(cache, cores)
-    for n_values in (10**5, 10**6, 10**7, 10**8):
-        for n_groups in (10, 10**3, 10**5, 10**7):
-            for state_bytes in (8, 32):
-                threads = plan(n_groups, n_values, state_bytes, pool=2 * cores, machine=machine)
-                assert 1 <= threads <= cores
-                if threads > 1:
-                    ratio = mt.estimate_thread_ratio(n_groups, threads, n_values, state_bytes, cache, cores)
-                    assert ratio <= mt.MT_MAX_RATIO
+def test_plan_never_leaves_the_cores(cores):
+    """No machine gets a team beyond its physical cores or beyond the most the model was measured with - and
+    none a team that does not promise the margin itself, however close to the best it is."""
+    for cache in _GRID_CACHES:
+        machine = mt.MachineLimits(cache, cores)
+        for n_values in _GRID_VALUES:
+            for n_groups in _GRID_GROUPS:
+                for state_bytes in _GRID_STATES:
+                    threads = plan(n_groups, n_values, state_bytes, pool=2 * cores, machine=machine)
+                    assert 1 <= threads <= min(cores, mt._MAX_TEAM)
+                    if threads > 1:
+                        ratio = mt.estimate_thread_ratio(n_groups, threads, n_values, state_bytes, cache, cores)
+                        assert ratio <= mt.MT_MAX_RATIO
+
+
+@pytest.mark.parametrize(
+    ("n_groups", "n_values", "state_bytes", "machine"),
+    [
+        # three threads promise the margin and two are within the slack of them, but not within the margin
+        pytest.param(160_000, 10**6, 8, mt.MachineLimits(16 << 20, 6), id="six-cores"),
+        pytest.param(100_000, 675_000, 9, mt.MachineLimits(16 << 20, 6), id="six-cores-sum"),
+        pytest.param(7 * 10**6, 5 * 10**7, 10, mt.MachineLimits(256 << 20, 64), id="many-cores"),
+    ],
+)
+def test_plan_takes_no_count_outside_the_margin(n_groups, n_values, state_bytes, machine):
+    threads = plan(n_groups, n_values, state_bytes, pool=128, machine=machine)
+    assert threads == 1 or (
+        mt.estimate_thread_ratio(n_groups, threads, n_values, state_bytes, machine.cache_size, machine.physical_cores)
+        <= mt.MT_MAX_RATIO
+    )
+    assert threads != 2
+
+
+def test_plan_asks_for_no_more_than_it_was_measured_with():
+    """A machine of many cores gets the team of a small one: values beyond the caches a few threads, the
+    others no more than the limit."""
+    machine = mt.MachineLimits(32 << 20, 64)
+    assert plan(1000, 10**7, pool=128, machine=machine) <= 4
+    assert plan(1000, 10**6, pool=128, machine=machine) <= mt._MAX_TEAM
+    # and several sockets are no more cores to the model than one
+    assert plan(1000, 10**6, pool=512, machine=mt.MachineLimits(32 << 20, 256)) <= mt._MAX_TEAM
+
+
+@pytest.mark.parametrize("cores", [2, 6, 64])
+def test_plan_never_grows_with_the_state_or_with_a_smaller_cache(cores):
+    for n_values in _GRID_VALUES:
+        for n_groups in _GRID_GROUPS:
+            by_cache = []
+            for cache in _GRID_CACHES:
+                machine = mt.MachineLimits(cache, cores)
+                by_state = [plan(n_groups, n_values, state, pool=2 * cores, machine=machine) for state in _GRID_STATES]
+                # a heavier state: never more threads
+                assert by_state == sorted(by_state, reverse=True)
+                by_cache.append(by_state)
+            # a larger cache: never fewer threads
+            for smaller, larger in itertools.pairwise(by_cache):
+                assert all(few <= many for few, many in zip(smaller, larger))
 
 
 def test_plan_takes_no_thread_that_brings_little():
     """Past the bandwidth of the memory more threads do not help: the plan stays with the few that reach it."""
-    machine = mt.MachineLimits(_CACHE, 32)
-    assert plan(1000, 10**8, pool=64, machine=machine) <= 4
+    machine = mt.MachineLimits(_CACHE, 8)
+    assert plan(1000, 10**8, pool=16, machine=machine) <= 4
     # where the values come out of the cache, the cores are used
-    assert plan(1000, 10**6, pool=64, machine=machine) > 4
+    assert plan(1000, 10**6, pool=16, machine=machine) > 4
 
 
 def test_plan_takes_fewer_threads_for_a_heavier_state():
@@ -150,11 +204,92 @@ def test_pool_is_widened_again_where_the_call_raises():
     assert nb.get_num_threads() == pool
 
 
+def test_pool_of_another_thread_is_not_narrowed():
+    """The pool is narrowed for the thread that calls, and for no other one."""
+    pool = nb.get_num_threads()
+    if pool < 2:
+        pytest.skip("a pool of one thread cannot be narrowed")
+    seen = {}
+    inside = threading.Event()
+    done = threading.Event()
+
+    def narrowed():
+        seen["caller"] = nb.get_num_threads()
+        inside.set()
+        assert done.wait(timeout=30)
+
+    def other():
+        assert inside.wait(timeout=30)
+        seen["other"] = nb.get_num_threads()
+        # and a team of its own beside the first one
+        mt.run_in_team(1, lambda: seen.update(nested=nb.get_num_threads()))
+        seen["other afterwards"] = nb.get_num_threads()
+        done.set()
+
+    threads = [threading.Thread(target=mt.run_in_team, args=(1, narrowed)), threading.Thread(target=other)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert seen == {"caller": 1, "other": pool, "nested": 1, "other afterwards": pool}
+    assert nb.get_num_threads() == pool
+
+
+def test_team_inside_a_team_is_the_smaller_one():
+    pool = nb.get_num_threads()
+    seen = []
+    mt.run_in_team(1, lambda: mt.run_in_team(pool, lambda: seen.append(nb.get_num_threads())))
+    assert seen == [1]
+    assert nb.get_num_threads() == pool
+
+
 def test_thread_count_ends_at_the_physical_cores():
     assert mt.mt_thread_count() <= mt.physical_core_count()
-    # the benchmark of the thread counts asks for what it asks for
+    # the benchmark of the thread counts asks for what it asks for, of every path
     with mt.forced_threads(2):
-        assert mt.mt_thread_count() == nb.get_num_threads()
+        assert mt.mt_thread_count() == min(2, nb.get_num_threads())
+
+
+_CPUINFO = """
+processor\t: 0
+physical id\t: 0
+core id\t\t: 0
+
+processor\t: 1
+physical id\t: 0
+core id\t\t: 1
+
+processor\t: 2
+physical id\t: 0
+core id\t\t: 0
+
+processor\t: 3
+physical id\t: 0
+core id\t\t: 1
+
+processor\t: 4
+physical id\t: 1
+core id\t\t: 0
+""".splitlines()
+
+
+def test_cores_are_counted_once_and_only_where_the_process_may_run():
+    # five hardware threads: two cores of two threads on one socket, a core of another socket
+    assert mt.count_cores(_CPUINFO, {0, 1, 2, 3, 4}) == 3
+    # the two threads of one core are one core
+    assert mt.count_cores(_CPUINFO, {0, 2}) == 1
+    # a processor the process may not run on is no core of it, with all its lines
+    assert mt.count_cores(_CPUINFO, {0, 1}) == 2
+    assert mt.count_cores(_CPUINFO, {4}) == 1
+    # a machine that names no cores: nothing counted, the caller guesses
+    assert mt.count_cores(["processor : 0", "model name : some arm"], {0}) == 0
+    assert mt.count_cores([], {0}) == 0
+
+
+def test_unknown_cores_are_guessed_below():
+    assert mt.guess_cores(12) == 6
+    assert mt.guess_cores(1) == 1
+    assert mt.guess_cores(0) == 1
 
 
 # the decision of the path that cuts the groups into ranges: the same model,
@@ -264,6 +399,9 @@ def test_estimate_is_positive():
     assert np.isfinite(mt.estimate_mt_ratio(1000, 4, 10**6))
     # a call without a value and without a group is no division by zero
     assert np.isfinite(mt.estimate_thread_ratio(0, 2, 0, 0, _CACHE, _CORES))
+    # nor is a machine without a core, or a call without a thread
+    assert np.isfinite(mt.estimate_thread_ratio(1000, 2, 10**6, 8, 0, 0))
+    assert np.isfinite(mt.estimate_mt_ratio(1000, 0, 10**6))
 
 
 def test_core_counts_are_sane():

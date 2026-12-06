@@ -114,9 +114,10 @@ python -m numpy_groupies.benchmarks.mt
 The tool measures the parallel kernels against the sequential ones over a
 grid of sizes, group counts and thread counts - the chunked path (the sum),
 the group path (the median, the quantile, the sort, the topk, the mode and
-the number of the distinct values) and the gather - fits the constants of the model to the
+the number of the distinct values) and the gather - fits the constants of a model to the
 measurements and prints them together with the crossovers, the sizes from
-which the parallel path is faster. It writes no file: its output is the
+which the parallel path is faster. For the chunked path that model is the
+tool's own and not the one of the package, see below. It writes no file: its output is the
 result.
 
 The number of the threads of the chunked path is a question the tool does
@@ -143,8 +144,12 @@ things came out of it, and the model is built on them:
   bytes of data; where they do not, more than two threads were never better
   than two, and two only pay with many values a group.
 - Values far beyond the caches arrive at the bandwidth of the memory: ten
-  million values of a cheap operation reached two to two and a half times
-  the sequential speed with three threads, and no more with six.
+  million values of a cheap operation reached 1.5 to 2.6 times the
+  sequential speed with three or four threads, and no more with six.
+
+The model was measured with up to six cores, so no plan asks for more than
+eight threads: what a larger team does on a machine with many cores or
+several sockets is not known.
 
 Every kernel is measured twice: warm (the threads of the pool awake, which
 is the state of a workload that is called in a loop) and cold (the pool

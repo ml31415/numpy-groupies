@@ -22,7 +22,7 @@ stays sequential.  Nothing is measured at run time.
 
 import contextlib
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
 
@@ -44,15 +44,17 @@ TResult = TypeVar("TResult")
 _BYTES_PER_ELEMENT = 16.0  # a float64 value and an int64 index
 
 # what a thread beyond the first adds to the pass over the values, as a share
-# of a thread: 2, 3, 4 and 6 threads took 0.50, 0.35, 0.27 and 0.19 of the
-# sequential time where the state is small
+# of a thread.  Where the state is small 2, 3, 4 and 6 threads took 0.50, 0.35,
+# 0.27 and 0.19 of the sequential time - a share of 0.85 to 1.0; the constant
+# is below that.
 _PER_THREAD = 0.8
 
 # the bandwidth of the memory, in cores: values that do not fit the caches of
 # the machine arrive no faster than the memory delivers them.  Ten million
 # values of a cheap operation reached 1.5 to 2.6 times the sequential speed
-# and no more with any number of threads.  The caches of the machine are
-# more than the one the model is handed (a last-level cache per group of
+# on the two machines (the sum 1.5, the min 2.4, the len 2.6), with three or
+# four threads, and no more with six or twelve.  The caches of the machine
+# are more than the one the model is handed (a last-level cache per group of
 # cores, the caches of the cores themselves), so the limit sets in past
 # ``_CACHED_DATA`` times that one and grows into its full weight from there.
 _PEAK_CORES = 2.0
@@ -61,7 +63,7 @@ _CACHED_DATA = 2.0
 # what a byte of state costs against a byte of data, for every thread: its
 # cells are set, scattered into and folded.  Measured at 1.0 to 1.6 where the
 # states of the threads fit the cache together (100 000 groups, 2 to 12
-# threads); the cautious end of that.
+# threads); most of the cases lay below the constant.
 _STATE_TRAFFIC = 1.5
 
 # past the cache every scatter of every thread misses it, as the scatter of
@@ -85,24 +87,25 @@ _NS_PER_VALUE = 0.6
 # the fewest threads that reach it are taken
 _THREAD_SLACK = 0.07
 
-# the fixed cost of the parallel path, measured directly (an empty prange
-# loop costs a few microseconds)
-#
-# The cost of the region is the cost of waking the pool's threads up - the
-# threading layer of numba (OpenMP by default) spins them for a moment after a
-# region and sleeps them afterwards (the pause in the milliseconds): an empty
-# region costs a few microseconds with the threads awake and orders of
-# magnitude more with them asleep.  That cost decides whether a parallel path
-# is worth it at all - the reason the thresholds of this module are measured
-# and not guessed.  The floors below are fitted on the *warm* cost of a
-# workload called in a loop; the cold cost (first call, pool asleep) is many
-# times the warm one and paid once - a floor fitted on it would keep such
-# workloads out of the parallel path for good.
-_OVERHEAD_US = 5.0
+# the most threads a plan answers.  The model was measured with up to six
+# cores; what a team of thirty-two does to the memory of a machine with as
+# many cores, or with several sockets, it does not know - and a model that
+# does not know asks for little.  The bandwidth of the memory is taken to
+# grow with no more cores than these either.
+_MAX_TEAM = 8
 
 # the fixed cost of a chunked region and what every thread of it adds, warm:
 # 100 000 values in ten groups lay 13 to 16 microseconds above their share of
-# the sequential time with 2 to 6 threads, 27 with 12
+# the sequential time with 2 to 6 threads, 27 with 12.
+#
+# The cost of a region is the cost of waking the threads of the pool up - the
+# threading layer of numba (OpenMP by default) spins them for a moment after a
+# region and sleeps them afterwards (the pause in the milliseconds): a region
+# costs microseconds with the threads awake and orders of magnitude more with
+# them asleep.  The constants and the floors of this module are fitted on the
+# *warm* cost of a workload called in a loop; the cold cost (first call, pool
+# asleep) is many times the warm one and paid once - a floor fitted on it
+# would keep such workloads out of the parallel path for good.
 _REGION_US = 10.0
 _REGION_US_PER_THREAD = 2.0
 
@@ -118,8 +121,8 @@ MT_MAX_RATIO = 0.8
 # so a busy core delays its own chunk and not the whole call - one chunk per
 # thread would wait for the slowest core (measured: one slow chunk held up a
 # call by more than all its other chunks together were worth).  The states are
-# one per thread, written by that thread alone - no lock needed, and that is
-# the memory ``should_use_mt`` counts as the partial matrix.  A pool thread's
+# one per thread, written by that thread alone - no lock needed, and they are
+# the memory ``estimate_thread_ratio`` weighs against the values.  A pool thread's
 # own id is bounded by the thread count of the pool.
 MT_CHUNKS_PER_THREAD = 2
 
@@ -203,7 +206,7 @@ GATHER_MT_MIN_VALUES = MT_MIN_VALUES
 # (0.72 at 100 000).  The floor is the conservative side of that, and the floor
 # of the reductions.  Cold - the pool asleep - the region costs milliseconds
 # and breaks even at half a million rows, which a floor fitted on it would
-# hold against every workload that calls in a loop (see ``_OVERHEAD_US``).
+# hold against every workload that calls in a loop (see ``_REGION_US``).
 LABEL_MT_MIN_VALUES = MT_MIN_VALUES
 
 # a chunk gives up where more than one in so many of its rows is a new value.
@@ -298,12 +301,20 @@ def estimate_thread_ratio(
     ``cache_size`` the last-level cache of the machine and ``cores`` the
     number of its physical cores - see the constants of the module for what
     the three terms are and where they were measured.
+
+    The sequential path is not charged for its own state: where that one
+    misses the cache already, the parallel path looks worse here than it is.
+    And the states either fit the cache or do not - the estimate steps up
+    where they stop fitting, as the measurements did.
     """
     data_bytes = max(n_values * _BYTES_PER_ELEMENT, 1.0)
+    # the cores the model knows about: the ones of the machine, and no more
+    # than it was measured with
+    cores = max(1, min(cores, _MAX_TEAM))
     # the pass over the values: a share of a thread per thread, never more
     # than the cores - and no more than the memory delivers where the values
     # do not come out of the cache
-    parallelism = min(1.0 + (threads - 1) * _PER_THREAD, float(cores))
+    parallelism = min(1.0 + (max(threads, 1) - 1) * _PER_THREAD, float(cores))
     cached_bytes = _CACHED_DATA * cache_size
     if data_bytes > cached_bytes:
         parallelism = min(parallelism, max(_PEAK_CORES, cores * cached_bytes / data_bytes))
@@ -318,10 +329,11 @@ def estimate_thread_ratio(
 
 
 # the size of the last-level cache of a machine that does not name its
-# caches: 32 MiB, the size of the machine the model was fitted on - a state
-# that fits into it is treated as resident, so the parallel path is refused
-# where the machine might have the room for it
-DEFAULT_CACHE_SIZE = 32 << 20
+# caches, and of a caller that does not name the machine: 8 MiB, below the
+# caches of the machines the model was fitted on (12 and 16 MiB).  A larger
+# cache keeps more states in the cheap regime and lets more values count as
+# cached, so the small guess is the cautious one - fewer threads, not more.
+DEFAULT_CACHE_SIZE = 8 << 20
 
 
 def cache_size_bytes() -> int:
@@ -406,8 +418,9 @@ def mt_thread_plan(
     Over the candidates ``estimate_thread_ratio`` decides, and the fewest
     threads within ``_THREAD_SLACK`` of the best estimate are taken: a thread
     that brings little is memory, bandwidth and a core that are better left
-    alone.  Where no count promises ``MT_MAX_RATIO`` the call stays
-    sequential.
+    alone.  No count is taken that does not promise ``MT_MAX_RATIO`` itself,
+    and where none does the call stays sequential.  The candidates end at
+    ``_MAX_TEAM`` as well - the model was not measured beyond it.
 
     ``state_size`` is not asked - the bytes of the state say what it weighs -
     and stays in the signature of the callers.
@@ -421,7 +434,7 @@ def mt_thread_plan(
         # thread counts measures what a count does, and not what the model
         # decides about it
         return min(machine.forced_threads, n_threads)
-    top = min(n_threads, machine.physical_cores)
+    top = min(n_threads, machine.physical_cores, _MAX_TEAM)
     if top < 2:
         return 1
     best_ratio = 1.0
@@ -436,7 +449,8 @@ def mt_thread_plan(
         ratio = estimate_thread_ratio(
             n_groups, threads, n_values, state_bytes, machine.cache_size, machine.physical_cores
         )
-        if ratio <= best_ratio * (1.0 + _THREAD_SLACK):
+        # close to the best, and within the margin by itself
+        if ratio <= min(best_ratio * (1.0 + _THREAD_SLACK), MT_MAX_RATIO):
             return threads
     return 1
 
@@ -503,12 +517,18 @@ def mt_thread_count() -> int:
     cores, and every parallel call of the package narrows the pool to the
     threads it asks for, for as long as it runs (``run_in_team``).
 
-    ``forced_threads`` lifts the limit of the cores: its caller measures what
-    a number of threads does.
+    ``forced_threads`` replaces the limit of the cores by its own count: its
+    caller measures what a number of threads does.
+
+    Not every call is narrowed to the threads that work.  The chunked path
+    plans its threads from the number of the groups; where the caller names
+    the size of the output, that is known before the call and the team is the
+    plan.  Where the indices have to be scanned for it, the team is the
+    threads the driver may plan with, and the ones it does not use wait.
     """
     pool = int(nb.get_num_threads())
     if MACHINE.forced_threads >= 2:
-        return pool
+        return max(1, min(pool, MACHINE.forced_threads))
     return max(1, min(pool, MACHINE.physical_cores))
 
 
@@ -532,14 +552,53 @@ def run_in_team(threads: int, call: Callable[..., TResult], *args: Any) -> TResu
         nb.set_num_threads(pool)
 
 
+def count_cores(cpuinfo: Iterable[str], allowed: Collection[int]) -> int:
+    """The physical cores among the processors the process may run on, as the
+    lines of ``/proc/cpuinfo`` name them - zero where they name none.
+
+    A processor is a hardware thread; the ones that share a core share its
+    ``physical id`` and ``core id``.  The processors outside ``allowed`` are
+    left out with all the lines that belong to them.
+    """
+    cores: set[tuple[str, str]] = set()
+    physical_id = ""
+    is_allowed = False
+    for line in cpuinfo:
+        key, _, value = line.partition(":")
+        key = key.strip()
+        value = value.strip()
+        if key == "processor":
+            physical_id = ""
+            try:
+                is_allowed = int(value) in allowed
+            except ValueError:
+                is_allowed = False
+        elif not is_allowed:
+            continue
+        elif key == "physical id":
+            physical_id = value
+        elif key == "core id":
+            cores.add((physical_id, value))
+    return len(cores)
+
+
+def guess_cores(hardware_threads: int) -> int:
+    """The physical cores of a machine that names its hardware threads only:
+    half of them.  Where every core has two threads that is the number, and
+    where the cores have one it is the cautious guess - fewer threads, not
+    more."""
+    return max(1, hardware_threads // 2)
+
+
 def physical_core_count() -> int:
     """The number of physical cores the process may run on.
 
     Hardware threads sharing a core are counted once - measured, they brought
     between nothing and a third of a core, and where they brought nothing they
-    cost up to 40% of the bandwidth.  A wrong VM topology yields a guess, but
-    in the safe direction: fewer threads, not more.  Read once and kept; the
-    file behind it does not change while the process runs.
+    cost up to 40% of the bandwidth.  Read from ``/proc/cpuinfo``; a machine
+    that does not name its cores there - another system, a processor without
+    the entries - is taken for ``guess_cores`` of its hardware threads.  Read
+    once and kept; the file behind it does not change while the process runs.
     """
     global _physical_cores
     if _physical_cores is not None:
@@ -548,30 +607,16 @@ def physical_core_count() -> int:
     try:
         allowed = os.sched_getaffinity(0)
     except AttributeError:  # not on linux
-        _physical_cores = os.cpu_count() or 1
+        _physical_cores = guess_cores(os.cpu_count() or 1)
         return _physical_cores
 
-    cores: set[tuple[str, str]] = set()
-    physical_id = core_id = ""
     try:
         with open("/proc/cpuinfo") as info:
-            for line in info:
-                key, _, value = line.partition(":")
-                key = key.strip()
-                value = value.strip()
-                if key == "processor":
-                    if int(value) not in allowed:
-                        physical_id = core_id = ""
-                        continue
-                elif key == "physical id":
-                    physical_id = value
-                elif key == "core id":
-                    core_id = value
-                    cores.add((physical_id, core_id))
+            cores = count_cores(info, allowed)
     except OSError:
-        cores = set()
+        cores = 0
 
-    _physical_cores = len(cores) or len(allowed)
+    _physical_cores = cores or guess_cores(len(allowed))
     return _physical_cores
 
 

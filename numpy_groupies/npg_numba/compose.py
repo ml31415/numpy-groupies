@@ -1383,8 +1383,8 @@ class KernelHandle(NamedTuple):
     mt_driver: Callable[..., AResult | list[AResult]] | None = None
     mt_min_values: int = 0
     state_bytes_per_group_of: Callable[[StateLayout], int] | None = None
-    # whether the parallel path is the chunked one of ``build_kernel``, whose
-    # number of threads ``mt.mt_thread_plan`` says before the call as well
+    # whether the parallel path is a chunked one, whose number of threads
+    # ``mt.mt_thread_plan`` says before the call as well
     plans_threads: bool = False
 
 
@@ -1801,6 +1801,7 @@ def build_custom_kernel(
     assembles: bool = False,
     reject_fill: bool = False,
     mt_driver_factory: Callable[[bool, Callable[..., Any]], Any] | None = None,
+    plans_threads: bool = False,
     doc: str | None = None,
     tick: TickKernel | None = None,
 ) -> KernelPair:
@@ -1865,6 +1866,9 @@ def build_custom_kernel(
             assembles=assembles,
             mt_driver=mt_driver,
             mt_min_values=GROUP_MT_MIN_VALUES if mt_driver is not None else 0,
+            # a parallel driver that reduces chunks asks ``mt.mt_thread_plan``
+            # like the composed kernels do; one that cuts the groups does not
+            plans_threads=plans_threads and mt_driver is not None,
         )
 
     plain = build(False)

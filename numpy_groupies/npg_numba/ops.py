@@ -161,8 +161,9 @@ def _driver_call(handle: KernelHandle) -> Callable[..., Any]:
     first argument, read of every call: a number captured when the wrapper was
     built would break numba's on-disk cache (a dynamic global) and freeze the
     ``numba.set_num_threads`` knob - and it is read only where the call is big
-    enough for the parallel path at all.  The driver itself decides whether
-    the parallel path pays off (the cost model of ``npg_numba.mt``).
+    enough for the parallel path at all.  Whether the parallel path pays
+    off is the cost model of ``npg_numba.mt``: asked here where the size of
+    the output is given (``plan_team``), and by the driver itself otherwise.
     """
     driver = handle.driver
     mt_driver = handle.mt_driver
