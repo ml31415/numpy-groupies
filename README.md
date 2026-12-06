@@ -154,9 +154,9 @@ pd.Series(a).groupby(group_idx).sum().reindex(range(group_idx.max() + 1), fill_v
 # array([ 10. ,  -8.2,   0. ,  26.6,  53.7,  92.1])
 ```
 
-## Named columns and pandas
+## Named columns, pandas and polars
 
-`npg.groupby` groups named columns by their keys - a mapping of arrays, or a pandas `DataFrame` or `Series`, which then answers a `Series` or a `DataFrame` as pandas does:
+`npg.groupby` groups named columns by their keys - a mapping of arrays, or a `DataFrame` or `Series` of pandas or polars, which then answers an object of the same library:
 
 ```python
 npg.groupby(df, "key")["value"].mean()
@@ -164,7 +164,7 @@ df.npg.groupby(["key", "day"])[["x", "y"]].sum()
 npg.groupby({"key": keys, "x": x}, "key").sum()   # no pandas needed
 ```
 
-pandas is no dependency and is not imported by the package itself. [docs/pandas.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/pandas.md) says what is there and where the answers differ from the ones of pandas.
+pandas and polars are no dependencies and are not imported by the package itself. [docs/pandas.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/pandas.md) says what is there and where the answers differ from the ones of pandas.
 
 ## Input forms
 

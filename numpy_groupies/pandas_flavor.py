@@ -82,6 +82,10 @@ class PandasFrame(Frame[Any]):
             raise KeyError(by)
         return _compose_key(None, pd.Series(keys))
 
+    def is_numeric(self, name: Hashable) -> bool:
+        dtype = (self._data if self._is_series else self._data[name]).dtype
+        return bool(pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_bool_dtype(dtype))
+
     def get_values(self, name: Hashable) -> npt.NDArray[Any]:
         column = self._data if self._is_series else self._data[name]
         dtype = column.dtype

@@ -1,4 +1,4 @@
-# Coming from pandas
+# Coming from pandas or polars
 
 `npg.groupby` is the groupby of this package over named columns. It labels the key columns, hands the value columns to `aggregate` and answers the groups with their keys - a `Series` or a `DataFrame` where it was given one.
 
@@ -18,6 +18,26 @@ pandas is no dependency of the package and `import numpy_groupies` does not impo
 - or by hand, with `import numpy_groupies.pandas_flavor`.
 
 `pip install numpy-groupies[pandas]` installs the two together.
+
+## polars
+
+The same groupby takes the eager objects of polars, `pl.DataFrame` and `pl.Series`, and answers a `pl.DataFrame` with the keys as its first columns:
+
+```python
+import polars as pl
+import numpy_groupies as npg
+
+npg.groupby(df, "key")[["x", "y"]].sum()
+df.npg.groupby(["key", "day"]).mean()      # the namespace, registered as the accessor of pandas is
+```
+
+polars is no dependency either (`numpy-groupies[polars]` installs the two together), and the module is `numpy_groupies.polars_flavor`. What is said below about the functions, the options and the labelling holds for polars as well, with these differences:
+
+- **A `null` is a nan.** The values are handed to `aggregate` as numpy arrays, which know one missing value. `skipna=True` skips both and `skipna=False` lets both poison the group - polars itself skips the nulls and lets the nans through. An integer column with nulls is computed as `float64`, and a group without a value answers a nan and not a null.
+- **The groups are sorted by their keys** unless `sort=False` asks for the order of their first appearance (the `maintain_order=True` of polars). The rows of a null key are left out; `dropna=False` keeps them as the last group.
+- **No `LazyFrame` and no expressions.** The functions are given by their names; collect a lazy frame first.
+- **The key columns.** Numbers and booleans without a null are read as they are, without a copy - integers from zero on are group labels already. Every other key column (strings, categories, dates, columns with a null) is labelled through the ranks polars gives its values.
+- The answer of `size()` is a column named `size`.
 
 ## Without pandas
 

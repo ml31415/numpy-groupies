@@ -1,0 +1,150 @@
+"""The groupby of the package on polars objects, held against the ``group_by`` of polars."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+import numpy_groupies as npg
+
+pl = pytest.importorskip("polars")
+import numpy_groupies.polars_flavor
+
+# the function of the groupby and the expression of polars that answers the same
+# with the nulls skipped - polars counts a null as a value in some of its own
+EXPRESSIONS = {
+    "sum": lambda c: c.sum(),
+    "prod": lambda c: c.product(),
+    "mean": lambda c: c.mean(),
+    "median": lambda c: c.median(),
+    "std": lambda c: c.std(),
+    "var": lambda c: c.var(),
+    "min": lambda c: c.min(),
+    "max": lambda c: c.max(),
+    "first": lambda c: c.drop_nulls().first(),
+    "last": lambda c: c.drop_nulls().last(),
+    "count": lambda c: c.count(),
+    "nunique": lambda c: c.drop_nulls().n_unique(),
+}
+VALUES = ["x", "i", "nullable"]
+
+
+def compose_frame(rows=500):
+    rng = np.random.default_rng(0)
+    return pl.DataFrame(
+        {
+            "name": pl.Series(
+                rng.choice(np.array(["a", "b", "c", None], dtype=object), rows).tolist(), dtype=pl.String
+            ),
+            "num": rng.integers(0, 4, rows) * 2,
+            "fkey": rng.choice([0.5, 1.5, 2.5], rows),
+            "cat": pl.Series(rng.choice(["x", "y", "z"], rows), dtype=pl.Categorical),
+            "day": pl.Series(rng.choice(np.array(["2021-01-01", "2021-01-02", "NaT"], dtype="M8[D]"), rows)),
+            "inull": pl.Series([None if value == 3 else int(value) for value in rng.integers(0, 4, rows)]),
+            "flag": rng.random(rows) > 0.5,
+            "x": pl.Series(
+                np.where(rng.random(rows) < 0.2, None, rng.standard_normal(rows).round(1)).tolist(), dtype=pl.Float64
+            ),
+            "i": rng.integers(-5, 5, rows),
+            "nullable": pl.Series([None if value == 4 else int(value) for value in rng.integers(0, 5, rows)]),
+        }
+    )
+
+
+FRAME = compose_frame()
+KEYS = ["name", "num", "fkey", "cat", "day", "inull", "flag", ["name", "num"], ["cat", "inull", "flag"]]
+
+
+def assert_same_answer(got, want):
+    """The answer of polars: the keys as they are, the values as floats - a null of polars is a nan here."""
+    assert got.columns == want.columns
+    assert got.height == want.height
+    for name in got.columns:
+        if name in VALUES or name in ("size", "len"):
+            np.testing.assert_allclose(
+                got[name].cast(pl.Float64).fill_null(np.nan).to_numpy(),
+                want[name].cast(pl.Float64).fill_null(np.nan).to_numpy(),
+                equal_nan=True,
+                # the sums of polars add in another order
+                atol=1e-12,
+            )
+        else:
+            assert got[name].dtype == want[name].dtype
+            assert got[name].to_list() == want[name].to_list()
+
+
+def group_with_polars(by, expressions, sort, dropna):
+    """The ``group_by`` of polars as the groupby of the package is asked: the order and the null keys."""
+    keys = by if isinstance(by, list) else [by]
+    frame = FRAME.drop_nulls(keys) if dropna else FRAME
+    answer = frame.group_by(keys, maintain_order=True).agg(expressions)
+    return answer.sort(keys, nulls_last=True) if sort else answer
+
+
+@pytest.mark.parametrize("dropna", [True, False])
+@pytest.mark.parametrize("sort", [True, False])
+@pytest.mark.parametrize("by", KEYS, ids=str)
+@pytest.mark.parametrize("func", EXPRESSIONS)
+def test_groupby_matches_polars(func, by, sort, dropna):
+    got = getattr(FRAME.npg.groupby(by, sort=sort, dropna=dropna)[VALUES], func)()
+    want = group_with_polars(by, [EXPRESSIONS[func](pl.col(name)) for name in VALUES], sort, dropna)
+    assert_same_answer(got, want)
+
+
+@pytest.mark.parametrize("by", KEYS, ids=str)
+def test_groupby_size_matches_polars(by):
+    got = FRAME.npg.groupby(by).size()
+    assert_same_answer(got, group_with_polars(by, [pl.len().alias("size")], True, True))
+
+
+def test_groupby_takes_integer_keys_as_labels():
+    """The integer column of polars is the group_idx itself: a view, and nothing labelled."""
+    grouped = npg.groupby(FRAME, "num")
+    assert np.shares_memory(grouped.grouping.group_idx, FRAME["num"].to_numpy())
+
+
+def test_groupby_all_numeric_columns():
+    got = FRAME.npg.groupby("num").sum()
+    assert got.columns == ["num", "fkey", "inull", "flag", "x", "i", "nullable"]
+
+
+def test_groupby_skipna_decides_about_nulls_and_nans():
+    frame = pl.DataFrame({"k": [0, 0, 1, 1, 2], "x": [1.0, None, 2.0, float("nan"), 3.0]})
+    skipped = frame.npg.groupby("k")["x"].sum()["x"].to_list()
+    assert skipped == [1.0, 2.0, 3.0]
+    poisoned = frame.npg.groupby("k", skipna=False)["x"].sum()["x"].to_numpy()
+    np.testing.assert_array_equal(poisoned, [np.nan, np.nan, 3.0])
+
+
+def test_groupby_agg_forms():
+    got = FRAME.npg.groupby("num").agg(total=("x", "sum"), top=("i", "max"))
+    want = group_with_polars("num", [pl.col("x").sum().alias("total"), pl.col("i").max().alias("top")], True, True)
+    np.testing.assert_allclose(got["total"].to_numpy(), want["total"].to_numpy())
+    assert got["top"].to_list() == want["top"].to_list()
+    assert FRAME.npg.groupby("num").agg({"x": "mean"}).columns == ["num", "x"]
+
+
+def test_series_groupby():
+    got = FRAME["i"].npg.groupby(FRAME["num"]).sum()
+    assert got.columns == ["num", "i"]
+    assert got["i"].to_list() == FRAME.group_by("num").agg(pl.col("i").sum()).sort("num")["i"].to_list()
+    unnamed = npg.groupby(pl.Series([1.0, 2.0, 3.0]), np.array([1, 0, 1])).sum()
+    assert unnamed.columns == ["key_0", "value"]
+    assert unnamed["value"].to_list() == [2.0, 4.0]
+
+
+def test_groupby_refuses_lazy_frame():
+    with pytest.raises(TypeError, match="collect it"):
+        npg.groupby(FRAME.lazy(), "num")
+
+
+def test_package_does_not_import_polars():
+    code = (
+        "import sys, numpy_groupies as npg\n"
+        "npg.groupby({'k': [1, 1, 2], 'x': [1., 2., 3.]}, 'k').sum()\n"
+        "assert 'polars' not in sys.modules\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

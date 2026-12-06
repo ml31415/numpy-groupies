@@ -41,6 +41,9 @@ fast = [
 pandas = [
     "pandas",
 ]
+polars = [
+    "polars",
+]
 dev = [
     "pytest",
     "pytest-xdist",

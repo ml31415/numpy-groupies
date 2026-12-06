@@ -9,8 +9,9 @@ The layer knows no dataframe library.  :class:`GroupBy` works on numpy arrays
 only, and what is special to a library - how a column is read and what the
 answer is built of - is the :class:`Frame` it is given.  The frame of a plain
 mapping of arrays lives here (:class:`MappingFrame`), the one of pandas in
-``numpy_groupies.pandas_flavor``, imported the first time a pandas object is
-grouped.
+``numpy_groupies.pandas_flavor`` and the one of polars in
+``numpy_groupies.polars_flavor``, each imported the first time an object of
+its library is grouped.
 
 The semantics of ``aggregate`` are not changed here, only chosen: ``skipna``
 picks the ``nan...`` form of a function or the plain one, by name.
@@ -294,6 +295,10 @@ class Frame(Generic[TResult]):
         """The values of a column as an array ``aggregate`` takes."""
         raise NotImplementedError
 
+    def is_numeric(self, name: Hashable) -> bool:
+        """Whether the column is one of numbers - asked of the values, where the library does not say it cheaper."""
+        return self.get_values(name).dtype.kind in _NUMERIC_KINDS
+
     def build_result(
         self, grouping: Grouping, columns: dict[Hashable, npt.NDArray[Any]], *, as_column: bool
     ) -> TResult:
@@ -433,7 +438,7 @@ class GroupBy(Generic[TResult]):
         key_names = [by for by in self._by if self._frame.has_column(by)]
         names = [name for name in self._frame.list_columns() if name not in key_names]
         if numeric_only:
-            names = [name for name in names if self._frame.get_values(name).dtype.kind in _NUMERIC_KINDS]
+            names = [name for name in names if self._frame.is_numeric(name)]
         return names
 
     def _reduce_column(self, name: Hashable, func: str, skipna: bool, kwargs: dict[str, Any]) -> npt.NDArray[Any]:
@@ -518,8 +523,8 @@ def groupby(
 ) -> GroupBy[Any]:
     """Group the rows of ``data`` by the keys ``by``.
 
-    ``data`` is a mapping of names to arrays, or a pandas ``DataFrame`` or
-    ``Series`` - the answers are of the kind the data is.  ``by`` is the name
+    ``data`` is a mapping of names to arrays, or a ``DataFrame`` or a
+    ``Series`` of pandas or of polars - the answers are of the kind the data is.  ``by`` is the name
     of a column, the keys themselves, or a list of either.
 
         >>> g = groupby({"key": ["b", "a", "b"], "x": [1.0, 2.0, 3.0]}, "key")
@@ -536,10 +541,17 @@ def groupby(
     and answers every label up to the largest as a group, as ``aggregate``.
     """
     # the library is told by the type, so it is imported only for its own objects
-    if type(data).__module__.partition(".")[0] == "pandas":
+    library = type(data).__module__.partition(".")[0]
+    if library == "pandas":
         from numpy_groupies import pandas_flavor  # noqa: PLC0415 - optional dependency
 
         return pandas_flavor.groupby(data, by, sort=sort, dropna=dropna, skipna=skipna, label=label)
+    if library == "polars":
+        from numpy_groupies import polars_flavor  # noqa: PLC0415 - optional dependency
+
+        return polars_flavor.groupby(data, by, sort=sort, dropna=dropna, skipna=skipna, label=label)
     if isinstance(data, Mapping):
         return GroupBy(MappingFrame(data), by, sort=sort, dropna=dropna, skipna=skipna, label=label)
-    raise TypeError(f"groupby: no grouping of a {type(data).__name__}; a mapping of arrays or a pandas object is.")
+    raise TypeError(
+        f"groupby: no grouping of a {type(data).__name__}; a mapping of arrays, a pandas or a polars object is."
+    )
