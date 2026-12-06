@@ -81,8 +81,8 @@ result is the one of the sequential kernel bit for bit.
     PARTS(T)             = 1 + (T - 1) * PER_THREAD
 
 ``NS_PER_VALUE`` is what one value of the operation costs, ``SHARE`` the part
-of it that stays single threaded (the counting sort that places the values
-before the groups can be worked on) and ``PER_THREAD`` what a thread beyond
+of it that stays single threaded (at most the counting sort that places the
+values before the groups can be worked on) and ``PER_THREAD`` what a thread beyond
 the first brings.
 
 The script needs numpy and numba, nothing else; numpy_groupies is optional
@@ -557,7 +557,7 @@ def run_package_chunked_grid(sizes, group_counts, thread_counts, rounds: int, co
     warm = rng.integers(0, 10, 1000)
     warm_a = rng.random(1000)
     handle.driver(warm, warm_a, 10, out_dtype, aux_dtype, 0.0)
-    handle.mt_driver(2, warm, warm_a, 10, out_dtype, aux_dtype, 0.0)
+    handle.mt_driver(2, warm, warm_a, 10, out_dtype, aux_dtype, 0.0, 0, package_mt.MACHINE)
     print("         compiled, measuring", flush=True)
 
     for n_values in sizes:
@@ -573,7 +573,9 @@ def run_package_chunked_grid(sizes, group_counts, thread_counts, rounds: int, co
                     return handle.driver(group_idx, a, n_groups, out_dtype, aux_dtype, 0.0)
 
                 def mt_call(group_idx=group_idx, a=a, n_groups=n_groups, n_threads=n_threads):
-                    return handle.mt_driver(n_threads, group_idx, a, n_groups, out_dtype, aux_dtype, 0.0)
+                    return handle.mt_driver(
+                        n_threads, group_idx, a, n_groups, out_dtype, aux_dtype, 0.0, 0, package_mt.MACHINE
+                    )
 
                 nb.set_num_threads(n_threads)
                 seq_us = mt_us = float("inf")

@@ -99,10 +99,9 @@ _GROUP_CASES = [
     pytest.param(1000, 1, 10**9, False, id="one-thread"),
     pytest.param(1000, 4, mt.GROUP_MT_MIN_VALUES - 1, False, id="too-few-values"),
     pytest.param(1000, 4, mt.GROUP_MT_MIN_VALUES, True, id="from-the-floor-on"),
-    # a third of these kernels stays single threaded, so two threads leave
-    # less than the margin of the model: the call would run the parallel
-    # region, pay for it and still be near the sequential time
-    pytest.param(1000, 2, 10**6, False, id="two-threads"),
+    # the placement runs over the threads as well, so little of these kernels
+    # stays single threaded and a second thread is worth its region already
+    pytest.param(1000, 2, 10**6, True, id="two-threads"),
     pytest.param(1000, 6, 10**6, True, id="six-threads"),
 ]
 
@@ -234,8 +233,16 @@ def test_thread_count_is_within_pool():
 #
 # The order statistics cannot be reduced in chunks: the values of a group have
 # to be together where they are worked on.  They cut the *groups* into ranges
-# instead - the counting sort stays single threaded, only the loop over the
-# groups is shared out.
+# instead - the loop over the groups is shared out, and the counting sort in
+# front of it where its counters are small beside the values.
+
+
+def test_two_threads_pay_fixed_cost_later_than_four():
+    # the fixed cost of the path against what the threads save: at the floor a
+    # second thread does not save it on the values of a selection, four do
+    assert not mt.should_use_group_mt(1000, 2, mt.GROUP_MT_MIN_VALUES, specials._NS_PER_VALUE_SELECT)
+    assert mt.should_use_group_mt(1000, 4, mt.GROUP_MT_MIN_VALUES, specials._NS_PER_VALUE_SELECT)
+    assert mt.should_use_group_mt(1000, 2, 50_000, specials._NS_PER_VALUE_SELECT)
 
 
 def test_one_thread_means_no_group_parallel_path():
