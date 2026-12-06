@@ -786,17 +786,20 @@ _group_mt_setup = njit_stable(_group_mt_setup)
 
 
 # the cost per value of the sequential kernels, measured on the machine of
-# ``docs/benchmarks.md`` - all of them cost orders of magnitude more than the
-# sum the cost model was fitted on, so the fixed cost of a parallel region is
-# a far smaller share of their time
-_NS_PER_VALUE_SELECT = 18.0
+# ``docs/benchmarks.md`` - all of them cost far more than the sum the cost
+# model of the reductions was fitted on.  The value enters the gate through
+# the fixed cost of the parallel path alone, which is a smaller share of a
+# call the more a value costs.  The selection: 7 to 8 ns over groups of 500
+# values and more, more over smaller ones - the cheaper end, so a small call
+# stays sequential rather too long than too short.
+_NS_PER_VALUE_SELECT = 8.0
 # the distinct count and the mode count their values in a hash table, no
 # ordering needed
 _NS_PER_VALUE_NUNIQUE = 13.0
 _NS_PER_VALUE_SORT = 68.0
 # the topk's selection, with the gathering of the values better than the
-# border
-_NS_PER_VALUE_TOPK = 24.0
+# border: measured like the selection alone
+_NS_PER_VALUE_TOPK = 8.0
 # the distinct count's table, with the counter and the tie-break besides
 _NS_PER_VALUE_MODE = 14.0
 

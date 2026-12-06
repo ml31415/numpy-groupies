@@ -81,25 +81,36 @@ MT_CHUNKS_PER_THREAD = 2
 # nothing folded, no partial matrix, the sequential result bit for bit.  That shape is not the one the constants above were fitted on, so it is
 # not described by ``should_use_mt`` but by ``should_use_group_mt`` below.
 
-# what one thread beyond the first brings to a group loop, measured with the
-# full pool of the benchmarks machine: a fraction of a thread short of the
-# linear share.  These loops do arithmetic on the values, not memory work, so
-# they do not run into the bandwidth the model above is built around.
-_GROUP_PER_THREAD = 0.40
+# what one thread beyond the first brings to these operations and the share of
+# them the parallel path cannot take, measured on the benchmarks machine with
+# two, three and four threads (median, quantile, topk, sort, nunique and mode
+# over half a million and two million values): the parallel path took 0.59,
+# 0.45 and 0.37 of the sequential time, which a share of 0.14 and 0.92 of a
+# thread describe.  The constants are the cautious side of that - 0.62, 0.48
+# and 0.40 - so the gate keeps a call sequential rather too long than too
+# short.  The loops do arithmetic on the values, not memory work, so they do
+# not run into the bandwidth the model above is built around.
+#
+# The share is small because the counting sort of the placement runs over the
+# threads as well (``specials._place_values_mt``).  Where it does not - more
+# groups than a counter per group and thread is worth, and the callable of
+# the caller - the placement is a larger share than the constant says, and
+# the group loop behind it costs enough for the path to pay all the same.
+_GROUP_PER_THREAD = 0.8
+_GROUP_SERIAL_SHARE = 0.15
 
-# the share of these kernels the parallel path cannot take: the counting sort
-# of the placement where it stays single threaded, measured at about a third
-# of the whole call (median and sort alike).  Where the placement runs over
-# the threads as well the share is smaller, so the constant is the pessimistic
-# side: the gate keeps a call sequential rather too long than too short.
-_GROUP_SERIAL_SHARE = 1.0 / 3.0
+# the fixed cost of the path in microseconds, warm: two parallel regions - the
+# placement and the group loop - and the counters and the ranges they are
+# handed.  The calls of 20 000 and 50 000 values lay 41 microseconds above
+# what their size alone would cost (23 to 66 between the quartiles).
+_GROUP_OVERHEAD_US = 50.0
 
 # below this many values a group loop is not worth a parallel region.  These
 # operations cost orders of magnitude more per value than the sum kernel, so
 # the same overhead of a few microseconds is a far smaller share of their time:
 # the measured break even sits far below ``MT_MIN_VALUES``, which would keep
 # them single threaded long past the point where the region pays handsomely.
-# Fitted on the *warm* cost of the region (see ``_OVERHEAD_US``); the cold one
+# Fitted on the *warm* cost of the path (see ``_GROUP_OVERHEAD_US``); the cold one
 # puts the break even higher, and the floor is the conservative side of both.
 GROUP_MT_MIN_VALUES = 20_000
 
@@ -180,13 +191,13 @@ def estimate_group_mt_ratio(n_groups: int, n_threads: int, n_values: int, ns_per
     ``ns_per_value`` is the *total* sequential cost per value, counting sort of
     the placement included - which is why bandwidth and groups do not enter the
     estimate again.  The parallel time keeps the unshareable share and divides
-    the rest by the threads' worth of work; the region overhead is the *warm*
+    the rest by the threads' worth of work; the fixed cost of the path is the *warm*
     one - the estimate is what the path is worth in a loop, the floors what a
     single call is worth.
     """
     seq_us = n_values * ns_per_value / 1e3
     par_us = seq_us * (_GROUP_SERIAL_SHARE + (1.0 - _GROUP_SERIAL_SHARE) / _parallel_parts(n_threads))
-    return (par_us + _OVERHEAD_US) / seq_us
+    return (par_us + _GROUP_OVERHEAD_US) / seq_us
 
 
 @njit_stable
