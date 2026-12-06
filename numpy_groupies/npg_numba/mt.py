@@ -127,13 +127,15 @@ MT_MIN_VALUES = 100_000
 # absorbs the error of model and measurement, in the conservative direction
 MT_MAX_RATIO = 0.8
 
-# several chunks per thread: the pool's threads take the chunks from a queue,
-# so a busy core delays its own chunk and not the whole call - one chunk per
-# thread would wait for the slowest core (measured: one slow chunk held up a
-# call by more than all its other chunks together were worth).  The states are
-# one per thread, written by that thread alone - no lock needed, and they are
-# the memory ``estimate_thread_ratio`` weighs against the values.  A pool thread's
-# own id is bounded by the thread count of the pool.
+# the chunks of the gather per thread.  The reductions take one chunk and one
+# state per thread of their plan.  More chunks than threads were meant to let
+# the threads that are done take the chunks of a core that is busy elsewhere -
+# the threading layer of numba hands the chunks of a region out once, each
+# thread its share, and none takes over another's (measured with OpenMP, with
+# two to thirty-two chunks a thread, and with ``numba.set_parallel_chunksize``
+# as well).  What keeps a call from waiting for a busy core is a team that
+# does not need every cpu, see ``team_limit``; the two here are kept as they
+# were, they cost the gather nothing.
 MT_CHUNKS_PER_THREAD = 2
 
 
@@ -241,10 +243,11 @@ def _parallel_parts(n_threads: int) -> float:
 def group_chunk_count(n_threads: int, n_groups: int) -> int:
     """The number of the ranges the groups are cut into.
 
-    More than the threads, for the same two reasons the reduction chunks have:
-    a busy core delays its own range and not the whole call, and the ranges are
-    the unit the balance is struck in.  Never more than there are groups, and
-    a single thread is not split at all.
+    More than the threads: the ranges are the unit the balance is struck in,
+    cut by the number of the values and not of the groups.  They do not
+    protect the call from a core that is busy elsewhere - every thread keeps
+    the ranges it was handed, see ``team_limit`` for what does.  Never more
+    than there are groups, and a single thread is not split at all.
     """
     if n_threads < 2:
         return 1
@@ -285,9 +288,9 @@ def should_use_group_mt(n_groups: int, n_threads: int, n_values: int, ns_per_val
 def chunk_count(n_threads: int, n_values: int) -> int:
     """The number of the chunks the data is split into.
 
-    Several per thread, so a busy core delays its own chunk and not the whole
-    call.  Never more than there are values, and a single thread is not split
-    at all - the result is the sequential kernel's, bit for bit.
+    Several per thread (see ``MT_CHUNKS_PER_THREAD``).  Never more than there
+    are values, and a single thread is not split at all - the result is the
+    sequential kernel's, bit for bit.
     """
     if n_threads < 2:
         return 1
@@ -544,7 +547,28 @@ def mt_thread_count() -> int:
         return max(1, min(pool, MACHINE.forced_threads))
     if is_pool_set_by_hand(pool):
         return max(1, pool)
-    return max(1, min(pool, MACHINE.physical_cores))
+    return max(1, min(pool, TEAM_LIMIT))
+
+
+def team_limit(cores: int, hardware_threads: int) -> int:
+    """The most threads a parallel call takes by itself on a machine of so
+    many physical cores and hardware threads: the cores, and never all the
+    hardware threads - a quarter of them stays free, one at least.
+
+    A parallel region waits for its slowest thread, and the chunks of a region
+    are handed out once: no thread takes over the chunk of one that another
+    process keeps from its cpu (measured - not with more chunks than threads
+    either, and not with ``numba.set_parallel_chunksize``).  A team that needs
+    every cpu stalls for a time slice of the scheduler whenever something else
+    runs: on six cpus with one of them busy a region of 0.4 ms took 6 ms in
+    one call of ten with a team of six, 3.4 ms in one of a hundred with five,
+    and was not held up with four; with two cpus busy five stalled in one
+    call of ten and four in one of a hundred.  Where every core has a second
+    hardware thread the cores leave half of the cpus free already; the quarter
+    is for the machines where the cores are all the cpus there are.
+    """
+    spare = max(1, (hardware_threads + 3) // 4)
+    return max(1, min(cores, hardware_threads - spare))
 
 
 def is_pool_set_by_hand(pool: int) -> bool:
@@ -694,3 +718,7 @@ def logical_core_count() -> int:
         return len(os.sched_getaffinity(0))
     except AttributeError:  # not on linux
         return os.cpu_count() or 1
+
+
+# the most threads a call takes of a pool nobody chose - see ``team_limit``
+TEAM_LIMIT = team_limit(physical_core_count(), logical_core_count())

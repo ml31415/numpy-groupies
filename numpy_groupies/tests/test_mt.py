@@ -252,11 +252,35 @@ def test_thread_count_ends_at_the_physical_cores():
     if mt.is_pool_set_by_hand(start):
         pytest.skip("the size of the pool is named in the environment")
     assert nb.get_num_threads() == start
-    assert mt.mt_thread_count() == min(start, mt.physical_core_count())
+    assert mt.mt_thread_count() == min(start, mt.TEAM_LIMIT)
+    assert mt.TEAM_LIMIT <= mt.physical_core_count()
     assert mt.machine_limits() == mt.MACHINE
     # the benchmark of the thread counts asks for what it asks for, of every path
     with mt.forced_threads(2):
         assert mt.mt_thread_count() == min(2, start)
+
+
+@pytest.mark.parametrize(
+    ("cores", "hardware_threads", "expected"),
+    [
+        # every core with a second hardware thread: the cores, half of the cpus stay free anyway
+        (6, 12, 6),
+        (16, 32, 16),
+        (2, 4, 2),
+        # the cores are all the cpus there are: a quarter of them stays free, one at least
+        (6, 6, 4),
+        (4, 4, 3),
+        (8, 8, 6),
+        (16, 16, 12),
+        (2, 2, 1),
+        (1, 1, 1),
+        # a machine that reports fewer cores than it has: the cores it reports
+        (3, 6, 3),
+    ],
+)
+def test_team_never_needs_every_cpu(cores, hardware_threads, expected):
+    assert mt.team_limit(cores, hardware_threads) == expected
+    assert mt.team_limit(cores, hardware_threads) < hardware_threads or hardware_threads == 1
 
 
 def test_pool_set_by_hand_is_taken_at_its_word():
@@ -265,6 +289,7 @@ def test_pool_set_by_hand_is_taken_at_its_word():
     start = nb.config.NUMBA_NUM_THREADS
     cores = mt.physical_core_count()
     by_hand = cores + 1
+    assert mt.TEAM_LIMIT <= cores
     if by_hand >= start:
         pytest.skip("no pool between the cores and the hardware threads of this machine")
     nb.set_num_threads(by_hand)

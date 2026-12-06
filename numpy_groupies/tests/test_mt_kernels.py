@@ -180,7 +180,7 @@ def test_thread_count_can_be_steered():
     if mt.is_pool_set_by_hand(start):
         assert mt.mt_thread_count() == start
     else:
-        assert mt.mt_thread_count() == min(start, mt.physical_core_count())
+        assert mt.mt_thread_count() == min(start, mt.TEAM_LIMIT)
 
 
 @pytest.mark.parametrize("func", ["sum", "mean", "std", "argmax", "first"])
