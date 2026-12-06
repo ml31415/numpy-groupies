@@ -568,12 +568,12 @@ def team_limit(cores: int, hardware_threads: int) -> int:
 
     Where every core has a second hardware thread the cores leave half of the
     cpus free already.  The quarter is for the machines where the cores are
-    all the cpus there are: ``hardware_threads - max(hardware_threads / 4, 1)``,
-    rounded down - on a large machine more than one cpu is busy more often,
-    and a single free one of thirty-two would be none.
+    all the cpus there are: ``hardware_threads - ceil(hardware_threads / 4)`` -
+    on a large machine more than one cpu is busy more often, and a single
+    free one of thirty-two would be none.
     """
-    spare = max(hardware_threads / 4, 1.0)
-    return max(1, min(cores, int(hardware_threads - spare)))
+    spare = (hardware_threads + 3) // 4  # the quarter, rounded up
+    return max(1, min(cores, hardware_threads - spare))
 
 
 def is_pool_set_by_hand(pool: int) -> bool:
