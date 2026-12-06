@@ -93,7 +93,7 @@ def unpack_into(
             and group_idx.size >= mt.GATHER_MT_MIN_VALUES
             and mt.estimate_mt_ratio(0, n_threads, group_idx.size, 0) <= mt.MT_MAX_RATIO
         ):
-            return _gather_1d_mt(ret, group_idx, out, n_threads)
+            return mt.run_in_team(n_threads, _gather_1d_mt, ret, group_idx, out, n_threads)
         return _gather_1d(ret, group_idx, out)
     out[...] = ret[group_idx]
     return out

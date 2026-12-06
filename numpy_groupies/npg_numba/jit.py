@@ -45,7 +45,7 @@ except ImportError:  # pragma: no cover - windows
 # helper is no part of its caller's key either: a change of _fill_differs
 # alone would keep serving the callers that inlined the old one, so the change
 # of that comparison goes with a bump of this revision.
-_cache_revision = "12"
+_cache_revision = "13"
 
 
 @contextlib.contextmanager
