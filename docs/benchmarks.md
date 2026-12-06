@@ -136,12 +136,13 @@ groups), quiet and with one and three cores busy with another process. Three
 things came out of it, and the model is built on them:
 
 - A team never exceeds the physical cores and never takes all the hardware
-  threads - a quarter of them stays free where the cores are all there are -
+  threads - one of them stays free where the cores are all there are -
   unless the caller sets the size of the pool by hand. A region waits for its
-  slowest thread, and the chunks of a region are handed out once: on six cpus
-  without a second hardware thread and one of them busy, a team of six took
-  up to 24 times the sequential time in the median and up to 59 times in one
-  call of ten, a team of four 0.3 to 0.7 times. Twelve threads on six cores
+  slowest thread, and the chunks of a region are handed out once; the
+  scheduler moves a thread past a busy cpu only where a free one is left. On
+  six cpus without a second hardware thread and one of them busy, a region of
+  0.4 ms took 6 ms in one call of ten with a team of six and 3.4 ms in one of
+  a hundred with a team of five. Twelve threads on six cores
   brought the cheap operations nothing, and with one other busy process a
   team of twelve took up to 160 times the sequential time - a team of six
   was not held up.
