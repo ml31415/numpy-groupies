@@ -140,7 +140,8 @@ things came out of it, and the model is built on them:
   unless the caller sets the size of the pool by hand. A region waits for its
   slowest thread, and the chunks of a region are handed out once: on six cpus
   without a second hardware thread and one of them busy, a team of six took
-  2 to 59 times the sequential time in the median, a team of four 0.3 to 0.7. Twelve threads on six cores
+  up to 24 times the sequential time in the median and up to 59 times in one
+  call of ten, a team of four 0.3 to 0.7 times. Twelve threads on six cores
   brought the cheap operations nothing, and with one other busy process a
   team of twelve took up to 160 times the sequential time - a team of six
   was not held up.
