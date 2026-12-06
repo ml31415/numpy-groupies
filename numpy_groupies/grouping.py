@@ -96,9 +96,9 @@ def _find_missing(uniques: npt.NDArray[Any]) -> npt.NDArray[np.bool_] | None:
     """The mask of the missing values among the uniques, None where the dtype has none."""
     kind = uniques.dtype.kind
     if kind in "fc":
-        return np.isnan(uniques)
+        return np.asarray(np.isnan(uniques), dtype=bool)
     if kind in "mM":
-        return np.isnat(uniques)
+        return np.asarray(np.isnat(uniques), dtype=bool)
     if kind == "O":
         # None, and whatever is not equal to itself: the nan, the NaT
         return np.fromiter((value is None or value != value for value in uniques), dtype=bool, count=len(uniques))
