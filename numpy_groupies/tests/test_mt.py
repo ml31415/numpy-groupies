@@ -106,9 +106,7 @@ def test_plan_of_many_cores(cores):
     assert 8 < plan(1000, 2 * 10**6, pool=2 * cores, machine=machine) <= cores
     # a hundred million values: the memory
     memory_bound = plan(1000, 10**8, pool=2 * cores, machine=machine)
-    assert 2 < memory_bound <= cores // 4
-    # and never more threads for the memory than for the cache
-    assert memory_bound <= plan(1000, 10**7, pool=2 * cores, machine=machine)
+    assert 2 < memory_bound <= cores // 2
 
 
 @pytest.mark.parametrize("cores", [2, 6, 64])

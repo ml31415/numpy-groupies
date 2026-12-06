@@ -50,16 +50,16 @@ _BYTES_PER_ELEMENT = 16.0  # a float64 value and an int64 index
 _PER_THREAD = 0.8
 
 # the bandwidth of the memory, in cores: values that do not fit the caches of
-# the machine arrive no faster than the memory delivers them.  Ten million
-# values of a cheap operation reached 1.5 to 2.6 times the sequential speed
-# on the two machines (the sum 1.5, the min 2.4, the len 2.6), with three or
-# four threads, and no more with six or twelve - two memory channels for six
-# cores.  A machine of many cores has more channels, so the bandwidth is
-# taken to grow with the cores, a sixth of a core per core and no less than
-# the two that were measured.  THAT SHARE IS NOT MEASURED: no machine of more
-# than six cores was at hand, and it is set low on purpose - a server
-# delivers more than that, and a plan that asks for too few threads is slow
-# where one that asks for too many can be slower than no plan at all.
+# the machine arrive no faster than the memory delivers them.  On the two
+# machines of six cores and two memory channels ten million values of a cheap
+# operation reached 1.5 to 2.6 times the sequential speed (the sum 1.5, the
+# min 2.4, the len 2.6) with three or four threads, and no more with six or
+# twelve.  A machine of many cores has more channels: sixteen cores of an AMD
+# EPYC 9655P (twelve channels, the machine shared with others) reached 7 to 8
+# times with sixteen threads, 5 with eight and 3.7 with four.  So the
+# bandwidth is taken to grow with the cores, a third of a core per core -
+# the six cores at their two, the sixteen below what they reached - and no
+# less than two.  Beyond sixteen cores that share is not measured.
 #
 # The caches of the machine are more than the one the model is handed (a
 # last-level cache per group of cores, the caches of the cores themselves),
@@ -67,7 +67,7 @@ _PER_THREAD = 0.8
 # bandwidth with the square of what the values exceed it by: two million
 # values on 32 MB of cache still scaled with the cores, ten million did not.
 _PEAK_CORES = 2.0
-_PEAK_CORES_PER_CORE = 1.0 / 6.0
+_PEAK_CORES_PER_CORE = 1.0 / 3.0
 _CACHED_DATA = 2.0
 
 # what a byte of state costs against a byte of data, for every thread: its
@@ -75,6 +75,12 @@ _CACHED_DATA = 2.0
 # states of the threads fit the cache together (100 000 groups, 2 to 12
 # threads); most of the cases lay below the constant.
 _STATE_TRAFFIC = 1.5
+
+# the share of the cache the states of the threads may take and still count as
+# cached: the values pass through the same cache, and so does whatever else
+# runs.  States of 27 MB in a cache of 32 MB took 0.58 to 0.79 of the
+# sequential time on a quiet machine and 1.44 with a core of it busy.
+_STATE_CACHE_SHARE = 0.5
 
 # past the cache every scatter of every thread misses it, as the scatter of
 # the sequential path does already when its one state is that large: the
@@ -324,7 +330,7 @@ def estimate_thread_ratio(
         parallelism = min(parallelism, max(peak, cores * excess * excess))
     # the states: one per thread
     states_bytes = float(threads) * n_groups * state_bytes
-    if states_bytes <= cache_size:
+    if states_bytes <= _STATE_CACHE_SHARE * cache_size:
         ratio = 1.0 / parallelism + _STATE_TRAFFIC * states_bytes / data_bytes
     else:
         ratio = 1.0 / min(parallelism, _UNCACHED_PARALLELISM) + _UNCACHED_STATE_TRAFFIC * states_bytes / data_bytes

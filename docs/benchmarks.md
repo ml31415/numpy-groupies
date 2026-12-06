@@ -147,11 +147,12 @@ things came out of it, and the model is built on them:
   million values of a cheap operation reached 1.5 to 2.6 times the
   sequential speed with three or four threads, and no more with six.
 
-The model was measured with up to six cores. On a machine with more of them
-it uses the cores where the values come out of the caches; for values
-beyond them it takes the bandwidth of the memory to grow by a sixth of a
-core per core, which no measurement stands behind - it is set low, and a
-machine of many cores is worth a run of the table above.
+The model was fitted on six cores and checked on sixteen cores of a server
+(AMD EPYC 9655P). On a machine of many cores it uses the cores where the
+values come out of the caches; for values beyond them it takes the bandwidth
+of the memory to grow by a third of a core per core - the sixteen cores
+reached more than that, and beyond them nothing was measured, so a machine
+of many cores is worth a run of the table above.
 
 Every kernel is measured twice: warm (the threads of the pool awake, which
 is the state of a workload that is called in a loop) and cold (the pool

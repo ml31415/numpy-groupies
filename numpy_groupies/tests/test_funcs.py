@@ -57,7 +57,10 @@ def test_ddof(impl, rng, func, ddof, dtype, size):
     # three decimal digits, and the pure python implementation accumulates its
     # squares in float16 steps, so the reduced statistic may sit a hundredth
     # off the exact value; float32 keeps seven
-    tol = {np.float16: 1e-2, np.float32: 1e-6, np.float64: 1e-10}[dtype]
+    # (a variance of twenty float32 values was seen nine units in the last
+    # place off, 1.9e-6 at a value of 1.8 - the data of the test depends on
+    # the tests the worker ran before it)
+    tol = {np.float16: 1e-2, np.float32: 1e-5, np.float64: 1e-10}[dtype]
     assert abs(res[0] - ref) < tol
 
 
