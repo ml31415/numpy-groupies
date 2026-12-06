@@ -32,8 +32,7 @@ EXPRESSIONS = {
 VALUES = ["x", "i", "nullable"]
 
 
-def compose_frame(rows=500):
-    rng = np.random.default_rng(0)
+def compose_frame(rng, rows=500):
     return pl.DataFrame(
         {
             "name": pl.Series(
@@ -54,7 +53,12 @@ def compose_frame(rows=500):
     )
 
 
-FRAME = compose_frame()
+@pytest.fixture(scope="module")
+def frame(rng):
+    """The frame of the module, drawn once from the generator of the suite."""
+    return compose_frame(rng)
+
+
 KEYS = ["name", "num", "fkey", "cat", "day", "inull", "flag", ["name", "num"], ["cat", "inull", "flag"]]
 
 
@@ -76,11 +80,11 @@ def assert_same_answer(got, want):
             assert got[name].to_list() == want[name].to_list()
 
 
-def group_with_polars(by, expressions, sort, dropna):
+def group_with_polars(data, by, expressions, sort, dropna):
     """The ``group_by`` of polars as the groupby of the package is asked: the order and the null keys."""
     keys = by if isinstance(by, list) else [by]
-    frame = FRAME.drop_nulls(keys) if dropna else FRAME
-    answer = frame.group_by(keys, maintain_order=True).agg(expressions)
+    kept = data.drop_nulls(keys) if dropna else data
+    answer = kept.group_by(keys, maintain_order=True).agg(expressions)
     return answer.sort(keys, nulls_last=True) if sort else answer
 
 
@@ -88,26 +92,26 @@ def group_with_polars(by, expressions, sort, dropna):
 @pytest.mark.parametrize("sort", [True, False])
 @pytest.mark.parametrize("by", KEYS, ids=str)
 @pytest.mark.parametrize("func", EXPRESSIONS)
-def test_groupby_matches_polars(func, by, sort, dropna):
-    got = getattr(FRAME.npg.groupby(by, sort=sort, dropna=dropna)[VALUES], func)()
-    want = group_with_polars(by, [EXPRESSIONS[func](pl.col(name)) for name in VALUES], sort, dropna)
+def test_groupby_matches_polars(frame, func, by, sort, dropna):
+    got = getattr(frame.npg.groupby(by, sort=sort, dropna=dropna)[VALUES], func)()
+    want = group_with_polars(frame, by, [EXPRESSIONS[func](pl.col(name)) for name in VALUES], sort, dropna)
     assert_same_answer(got, want)
 
 
 @pytest.mark.parametrize("by", KEYS, ids=str)
-def test_groupby_size_matches_polars(by):
-    got = FRAME.npg.groupby(by).size()
-    assert_same_answer(got, group_with_polars(by, [pl.len().alias("size")], True, True))
+def test_groupby_size_matches_polars(frame, by):
+    got = frame.npg.groupby(by).size()
+    assert_same_answer(got, group_with_polars(frame, by, [pl.len().alias("size")], True, True))
 
 
-def test_groupby_takes_integer_keys_as_labels():
+def test_groupby_takes_integer_keys_as_labels(frame):
     """The integer column of polars is the group_idx itself: a view, and nothing labelled."""
-    grouped = npg.groupby(FRAME, "num")
-    assert np.shares_memory(grouped.grouping.group_idx, FRAME["num"].to_numpy())
+    grouped = npg.groupby(frame, "num")
+    assert np.shares_memory(grouped.grouping.group_idx, frame["num"].to_numpy())
 
 
-def test_groupby_all_numeric_columns():
-    got = FRAME.npg.groupby("num").sum()
+def test_groupby_all_numeric_columns(frame):
+    got = frame.npg.groupby("num").sum()
     assert got.columns == ["num", "fkey", "inull", "flag", "x", "i", "nullable"]
 
 
@@ -119,26 +123,28 @@ def test_groupby_skipna_decides_about_nulls_and_nans():
     np.testing.assert_array_equal(poisoned, [np.nan, np.nan, 3.0])
 
 
-def test_groupby_agg_forms():
-    got = FRAME.npg.groupby("num").agg(total=("x", "sum"), top=("i", "max"))
-    want = group_with_polars("num", [pl.col("x").sum().alias("total"), pl.col("i").max().alias("top")], True, True)
+def test_groupby_agg_forms(frame):
+    got = frame.npg.groupby("num").agg(total=("x", "sum"), top=("i", "max"))
+    want = group_with_polars(
+        frame, "num", [pl.col("x").sum().alias("total"), pl.col("i").max().alias("top")], True, True
+    )
     np.testing.assert_allclose(got["total"].to_numpy(), want["total"].to_numpy())
     assert got["top"].to_list() == want["top"].to_list()
-    assert FRAME.npg.groupby("num").agg({"x": "mean"}).columns == ["num", "x"]
+    assert frame.npg.groupby("num").agg({"x": "mean"}).columns == ["num", "x"]
 
 
-def test_series_groupby():
-    got = FRAME["i"].npg.groupby(FRAME["num"]).sum()
+def test_series_groupby(frame):
+    got = frame["i"].npg.groupby(frame["num"]).sum()
     assert got.columns == ["num", "i"]
-    assert got["i"].to_list() == FRAME.group_by("num").agg(pl.col("i").sum()).sort("num")["i"].to_list()
+    assert got["i"].to_list() == frame.group_by("num").agg(pl.col("i").sum()).sort("num")["i"].to_list()
     unnamed = npg.groupby(pl.Series([1.0, 2.0, 3.0]), np.array([1, 0, 1])).sum()
     assert unnamed.columns == ["key_0", "value"]
     assert unnamed["value"].to_list() == [2.0, 4.0]
 
 
-def test_groupby_refuses_lazy_frame():
+def test_groupby_refuses_lazy_frame(frame):
     with pytest.raises(TypeError, match="collect it"):
-        npg.groupby(FRAME.lazy(), "num")
+        npg.groupby(frame.lazy(), "num")
 
 
 def test_package_does_not_import_polars():

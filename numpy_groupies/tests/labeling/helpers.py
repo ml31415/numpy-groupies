@@ -8,67 +8,90 @@ same questions.
 
 from __future__ import annotations
 
-from functools import cache
-
 import numpy as np
 
 from numpy_groupies.npg_numba import mt
-from numpy_groupies.tests.reference import to_labels_ref
 
-_RNG = np.random.default_rng(0)
 _ROWS = 400
 
 # a small column of every dtype, with the values that are awkward in it: the
 # two zeros, the nans with and without a payload, the NaT, the values beyond
 # the int64, the objects that do not compare and the columns that are empty.
-# Small, because the reference compares every value with every label.
-SMALL_COLUMNS = {
-    "int64": _RNG.integers(-20, 20, _ROWS),
-    "uint8": _RNG.integers(0, 200, _ROWS).astype(np.uint8),
-    "bool": _RNG.random(_ROWS) > 0.5,
-    "uint64 beyond int64": _RNG.integers(2**63, 2**63 + 50, _ROWS, dtype=np.uint64),
-    "float64": np.where(_RNG.random(_ROWS) < 0.1, np.nan, np.round(_RNG.standard_normal(_ROWS), 1)),
-    "float32": np.round(_RNG.standard_normal(_ROWS), 1).astype(np.float32),
-    "float16": np.round(_RNG.standard_normal(_ROWS), 1).astype(np.float16),
-    "float zeros and nans": np.array([0.0, -0.0, 1.0, -0.0, np.nan, -np.nan]),
-    "longdouble": np.round(_RNG.standard_normal(_ROWS), 1).astype(np.longdouble),
-    # the nans of a complex column sort by their parts: the first of them is not the smallest
-    "complex128": np.array(
-        [complex(np.nan, 9), 1 + 2j, 0j, -0j, complex(0, -0.0), complex(np.nan, 1), complex(2, np.nan), 1 + 2j, 3j]
-    ),
-    "complex64": (np.round(_RNG.standard_normal(_ROWS)) + 1j * np.round(_RNG.standard_normal(_ROWS))).astype(
-        np.complex64
-    ),
-    "datetime64[D]": np.array(["2021-01-02", "NaT", "2021-01-01", "2021-01-02", "NaT", "1960-03-01"], dtype="M8[D]"),
-    "datetime64[ns]": (_RNG.integers(0, 50, _ROWS) * 10**9).astype("M8[ns]"),
-    "timedelta64": np.array([2, 1, "NaT", 2, -5], dtype="m8[s]"),
-    "unicode": np.array([f"k{i}" for i in _RNG.integers(0, 60, _ROWS)]),
-    "bytes": np.array([f"k{i}".encode() for i in _RNG.integers(0, 60, _ROWS)]),
-    "objects": np.array([f"k{i}" for i in _RNG.integers(0, 60, _ROWS)], dtype=object),
-    "strided": _RNG.integers(0, 50, 2 * _ROWS)[::2],
-    "empty float": np.array([]),
-    "empty unicode": np.array([], dtype="U4"),
-    "empty objects": np.array([], dtype=object),
-    "empty complex": np.array([], dtype=complex),
-}
+# Small, because the reference compares every value with every label.  The
+# names are what the tests are parametrized over; the columns are drawn from
+# the generator of the suite (``small_columns`` in the conftest of this
+# package), so ``--seed`` draws other ones.
+SMALL_COLUMN_NAMES = (
+    "int64",
+    "uint8",
+    "bool",
+    "uint64 beyond int64",
+    "float64",
+    "float32",
+    "float16",
+    "float zeros and nans",
+    "longdouble",
+    "complex128",
+    "complex64",
+    "datetime64[D]",
+    "datetime64[ns]",
+    "timedelta64",
+    "unicode",
+    "bytes",
+    "objects",
+    "strided",
+    "empty float",
+    "empty unicode",
+    "empty objects",
+    "empty complex",
+)
+
+
+def compose_small_columns(rng: np.random.Generator) -> dict[str, np.ndarray]:
+    """The small columns, drawn from the generator."""
+    return {
+        "int64": rng.integers(-20, 20, _ROWS),
+        "uint8": rng.integers(0, 200, _ROWS).astype(np.uint8),
+        "bool": rng.random(_ROWS) > 0.5,
+        "uint64 beyond int64": rng.integers(2**63, 2**63 + 50, _ROWS, dtype=np.uint64),
+        "float64": np.where(rng.random(_ROWS) < 0.1, np.nan, np.round(rng.standard_normal(_ROWS), 1)),
+        "float32": np.round(rng.standard_normal(_ROWS), 1).astype(np.float32),
+        "float16": np.round(rng.standard_normal(_ROWS), 1).astype(np.float16),
+        "float zeros and nans": np.array([0.0, -0.0, 1.0, -0.0, np.nan, -np.nan]),
+        "longdouble": np.round(rng.standard_normal(_ROWS), 1).astype(np.longdouble),
+        # the nans of a complex column sort by their parts: the first of them is not the smallest
+        "complex128": np.array(
+            [complex(np.nan, 9), 1 + 2j, 0j, -0j, complex(0, -0.0), complex(np.nan, 1), complex(2, np.nan), 1 + 2j, 3j]
+        ),
+        "complex64": (np.round(rng.standard_normal(_ROWS)) + 1j * np.round(rng.standard_normal(_ROWS))).astype(
+            np.complex64
+        ),
+        "datetime64[D]": np.array(
+            ["2021-01-02", "NaT", "2021-01-01", "2021-01-02", "NaT", "1960-03-01"], dtype="M8[D]"
+        ),
+        "datetime64[ns]": (rng.integers(0, 50, _ROWS) * 10**9).astype("M8[ns]"),
+        "timedelta64": np.array([2, 1, "NaT", 2, -5], dtype="m8[s]"),
+        "unicode": np.array([f"k{i}" for i in rng.integers(0, 60, _ROWS)]),
+        "bytes": np.array([f"k{i}".encode() for i in rng.integers(0, 60, _ROWS)]),
+        "objects": np.array([f"k{i}" for i in rng.integers(0, 60, _ROWS)], dtype=object),
+        "strided": rng.integers(0, 50, 2 * _ROWS)[::2],
+        "empty float": np.array([]),
+        "empty unicode": np.array([], dtype="U4"),
+        "empty objects": np.array([], dtype=object),
+        "empty complex": np.array([], dtype=complex),
+    }
+
 
 # the columns numba has no type for: jitted code cannot hold them
 NO_NUMBA_TYPE = frozenset({"float16", "longdouble", "objects", "empty objects"})
 
 
-@cache
-def small_column_labels(column: str, sort: bool) -> tuple[np.ndarray, np.ndarray]:
-    """The labelling of a small column as the reference spells it out - once, however many backends ask."""
-    return to_labels_ref(SMALL_COLUMNS[column], sort)
-
-
-def key_columns(rows: int, groups: int | None) -> dict[str, np.ndarray]:
+def key_columns(rng: np.random.Generator, rows: int, groups: int | None) -> dict[str, np.ndarray]:
     """Big columns of the dtypes that are labelled by a key, the awkward values among them.
 
     ``groups`` is the number of the distinct ids the values are made of, and
     None makes every id its own.
     """
-    rng = np.random.default_rng(rows + (groups or 0))
     ids = rng.integers(0, groups, rows) if groups else rng.permutation(rows)
     floats = ids * 0.25 - 3.0
     floats[::97] = np.nan
@@ -106,10 +129,10 @@ COLUMN_SHAPES: dict[str, dict[str, tuple[int, int | None]]] = {
 }
 
 
-def shaped_key_columns(shape: str, scale: str) -> dict[str, np.ndarray]:
+def shaped_key_columns(rng: np.random.Generator, shape: str, scale: str) -> dict[str, np.ndarray]:
     """The key columns of a shape, at the scale that is asked for."""
     rows, groups = COLUMN_SHAPES[shape][scale]
-    return key_columns(rows, groups)
+    return key_columns(rng, rows, groups)
 
 
 def assert_same_labelling(got: tuple[np.ndarray, np.ndarray], want: tuple[np.ndarray, np.ndarray]) -> None:

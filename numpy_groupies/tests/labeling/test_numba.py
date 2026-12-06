@@ -18,12 +18,11 @@ from numpy_groupies.tests.labeling.helpers import (
     COLUMN_SCALES,
     COLUMN_SHAPES,
     NO_NUMBA_TYPE,
-    SMALL_COLUMNS,
+    SMALL_COLUMN_NAMES,
     assert_same_labelling,
     assert_valid_labelling,
     key_columns,
     shaped_key_columns,
-    small_column_labels,
 )
 
 
@@ -54,13 +53,13 @@ def threads(request):
 
 @pytest.mark.parametrize("call", [_to_labels_jitted, _factorize_jitted], ids=["to_labels", "factorize"])
 @pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
-@pytest.mark.parametrize("column", [name for name in SMALL_COLUMNS if name not in NO_NUMBA_TYPE])
-def test_jitted_matches_reference(column, sort, call):
-    assert_same_labelling(call(SMALL_COLUMNS[column], sort), small_column_labels(column, sort))
+@pytest.mark.parametrize("column", [name for name in SMALL_COLUMN_NAMES if name not in NO_NUMBA_TYPE])
+def test_jitted_matches_reference(small_columns, small_column_labels, column, sort, call):
+    assert_same_labelling(call(small_columns[column], sort), small_column_labels(column, sort))
 
 
-def test_jitted_table_growth():
-    values = key_columns(700_000, None)["int64"]
+def test_jitted_table_growth(rng):
+    values = key_columns(rng, 700_000, None)["int64"]
     assert_valid_labelling(values, _to_labels_jitted(values), sort=False)
 
 
@@ -87,8 +86,8 @@ def test_table_growth_steps():
     assert labeling._FAST_GROWTH_BELOW * 16 == 16 * 2**20
 
 
-def test_pattern_table_growth():
-    values = np.array([f"id{i:06d}".encode() for i in np.random.default_rng(0).permutation(50_000)], dtype="S8")
+def test_pattern_table_growth(rng):
+    values = np.array([f"id{i:06d}".encode() for i in rng.permutation(50_000)], dtype="S8")
     assert_valid_labelling(values, to_labels(values), sort=False)
 
 
@@ -100,24 +99,24 @@ def test_pattern_table_growth():
 @pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
 @pytest.mark.parametrize("scale", COLUMN_SCALES)
 @pytest.mark.parametrize("shape", [shape for shape in COLUMN_SHAPES if shape != "every value once"])
-def test_labels_independent_of_threads(threads, shape, scale, sort):
+def test_labels_independent_of_threads(rng, threads, shape, scale, sort):
     """The labels are the ones of the sequential pass, whatever the number of the threads.
 
     Below the floor the threads are not asked at all; above it the parallel
     path answers the same labels - where it runs through, and where it gives up.
     """
-    for values in shaped_key_columns(shape, scale).values():
+    for values in shaped_key_columns(rng, shape, scale).values():
         assert_valid_labelling(values, to_labels(values, sort=sort), sort)
 
 
 @pytest.mark.mt
 @pytest.mark.parametrize("threads", [2, 3, 6], indirect=True)
-def test_chunks_give_up_on_many_new_values(threads):
+def test_chunks_give_up_on_many_new_values(rng, threads):
     """One row in eight of a chunk may be a new value; beyond that the merge would cost what the pass costs."""
     rows = 240_000
     cap = rows // threads // mt.LABEL_MT_NEW_VALUE_SHARE
-    few = np.random.default_rng(0).integers(0, cap // 2, rows)
-    many = np.random.default_rng(0).integers(0, 4 * cap, rows)
+    few = rng.integers(0, cap // 2, rows)
+    many = rng.integers(0, 4 * cap, rows)
     labels = np.empty(rows, dtype=np.int64)
     merged = labeling._label_keys_mt(few, labels, threads)
     assert merged is not None
