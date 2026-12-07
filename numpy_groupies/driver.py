@@ -120,7 +120,7 @@ def _drop_nans(
     return a, group_idx[good]
 
 
-def _aggregate_wrap(
+def aggregate_with(
     dispatch: Registry,
     group_idx: npt.NDArray[np.integer],
     a: AValue,

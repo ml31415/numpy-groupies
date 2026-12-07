@@ -464,4 +464,4 @@ def _custom_operation(func: Any) -> Resolved:
     return Resolved(callable_, callable_)
 
 
-_dispatch = Registry(_op_dict, aliasing, _custom_operation)
+dispatch = Registry(_op_dict, aliasing, _custom_operation)

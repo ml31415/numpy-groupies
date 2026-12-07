@@ -9,10 +9,10 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.npg_numba.compose import (
-    _raise_too_large_for_size,
     build_custom_kernel,
     checked_max_groups,
     complex_less,
+    raise_too_large_for_size,
     rule_int64,
 )
 from numpy_groupies.npg_numba.jit import njit_stable
@@ -224,7 +224,7 @@ def _arg_mt_factory(greater: bool) -> Callable[[bool, Callable[..., Any]], Any]:
             if size_arg >= 0:
                 # an explicit size may be larger than the largest index, never smaller
                 if size > size_arg:
-                    _raise_too_large_for_size(size_arg)
+                    raise_too_large_for_size(size_arg)
                 size = size_arg
             n_values = group_idx.shape[0]
             threads = mt_thread_plan(size, n_threads, n_values, _MT_STATE_SIZE, state_bytes, machine)

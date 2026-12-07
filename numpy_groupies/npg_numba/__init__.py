@@ -50,7 +50,7 @@ from numpy_groupies.npg_numba import argreductions, averaging, collect, cumulati
 from numpy_groupies.npg_numba.gather import unpack, unpack_into
 from numpy_groupies.npg_numba.jit import cache_file_bases
 from numpy_groupies.npg_numba.labeling import factorize, to_labels
-from numpy_groupies.npg_numba.ops import _dispatch
+from numpy_groupies.npg_numba.ops import dispatch
 from numpy_groupies.npg_numba.ops import state_bytes_per_group as state_bytes_per_group
 from numpy_groupies.npg_numba.steps import step_count, step_indices
 from numpy_groupies.registry import (
@@ -92,11 +92,11 @@ def aggregate(
     **kwargs: Any,
 ) -> AResult:
     try:
-        funcname, op, temporal_op = _dispatch[func]
+        funcname, op, temporal_op = dispatch[func]
     except TypeError:
         # a func that is no key of the table names no function either: the
         # registry answers it as a callable of the caller
-        funcname, op, temporal_op = _dispatch.custom(func)
+        funcname, op, temporal_op = dispatch.custom(func)
 
     if op is None:
         # this backend implements every function of the package, so the guard

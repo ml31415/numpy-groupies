@@ -883,7 +883,7 @@ def _temporal_aggregation(
     # duration is answered by the kernel that takes temporal values as they
     # are (numpy counts a timedelta64 among the integers, so ask for the
     # temporal scalars first).  Both paths owe the caller the fill of the
-    # groups they never touched - the numba kernels by _fill_differs, which
+    # groups they never touched - the numba kernels by fill_differs, which
     # compares a temporal fill by its tick.
     plain_fill = is_tick_number(fill_value)
     if policy.is_native and ctx.user_dtype is None and not plain_fill:

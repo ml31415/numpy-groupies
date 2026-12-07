@@ -8,7 +8,7 @@ import pandas as pd
 
 from numpy_groupies import aggregate_np
 from numpy_groupies.driver import (
-    _aggregate_wrap,
+    aggregate_with,
     aliasing,
 )
 from numpy_groupies.dtypes import (
@@ -160,7 +160,7 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     return Resolved(callable_, partial(_wrapper, func=callable_))
 
 
-_dispatch = Registry(_op_dict, aliasing, _custom_operation)
+dispatch = Registry(_op_dict, aliasing, _custom_operation)
 
 
 def aggregate(
@@ -188,8 +188,8 @@ def aggregate(
             axis=axis,
             **kwargs,
         )
-    return _aggregate_wrap(
-        _dispatch,
+    return aggregate_with(
+        dispatch,
         group_idx,
         a,
         func,

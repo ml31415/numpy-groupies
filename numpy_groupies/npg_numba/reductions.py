@@ -10,12 +10,12 @@ import numpy.typing as npt
 
 from numpy_groupies.npg_numba.compose import (
     StateLayout,
-    _fill_differs,
-    _raise_too_large_for_size,
     build_custom_kernel,
     build_kernel,
     checked_max_groups,
     complex_less,
+    fill_differs,
+    raise_too_large_for_size,
     rule_bool,
     rule_int64,
     rule_same,
@@ -79,7 +79,7 @@ def _sum_init(
 ) -> ReductionState:
     # the accumulation starts at 0 - a custom fill value is applied after
     # the loop
-    track = _fill_differs(fill_value, forced_fill)
+    track = fill_differs(fill_value, forced_fill)
     untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
     return ReductionState(np.zeros(size, out_dtype), untouched, track)
 
@@ -155,7 +155,7 @@ def _prod_init(
     fill_value: float,
     forced_fill: float,
 ) -> ReductionState:
-    track = _fill_differs(fill_value, forced_fill)
+    track = fill_differs(fill_value, forced_fill)
     untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
     return ReductionState(np.ones(size, out_dtype), untouched, track)
 
@@ -212,7 +212,7 @@ def _len_init(
     fill_value: float,
     forced_fill: float,
 ) -> ReductionState:
-    track = _fill_differs(fill_value, forced_fill)
+    track = fill_differs(fill_value, forced_fill)
     untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
     return ReductionState(np.zeros(size, out_dtype), untouched, track)
 
@@ -265,7 +265,7 @@ def _all_init(
     fill_value: float,
     forced_fill: float,
 ) -> ReductionState:
-    track = _fill_differs(fill_value, forced_fill)
+    track = fill_differs(fill_value, forced_fill)
     untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
     return ReductionState(np.ones(size, np.bool_), untouched, track)
 
@@ -318,7 +318,7 @@ def _any_init(
     fill_value: float,
     forced_fill: float,
 ) -> ReductionState:
-    track = _fill_differs(fill_value, forced_fill)
+    track = fill_differs(fill_value, forced_fill)
     untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
     return ReductionState(np.zeros(size, np.bool_), untouched, track)
 
@@ -533,7 +533,7 @@ def _ordered_mt_factory(last: bool) -> Callable[[bool, Callable[..., Any]], Any]
             if size_arg >= 0:
                 # an explicit size may be larger than the largest index, never smaller
                 if size > size_arg:
-                    _raise_too_large_for_size(size_arg)
+                    raise_too_large_for_size(size_arg)
                 size = size_arg
             n_values = group_idx.shape[0]
             threads = mt_thread_plan(size, n_threads, n_values, _MT_STATE_SIZE, state_bytes, machine)
@@ -604,7 +604,7 @@ def _allnan_init(
     fill_value: float,
     forced_fill: float,
 ) -> ReductionState:
-    track = _fill_differs(fill_value, forced_fill)
+    track = fill_differs(fill_value, forced_fill)
     untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
     return ReductionState(np.ones(size, np.bool_), untouched, track)
 
@@ -651,7 +651,7 @@ def _anynan_init(
     fill_value: float,
     forced_fill: float,
 ) -> ReductionState:
-    track = _fill_differs(fill_value, forced_fill)
+    track = fill_differs(fill_value, forced_fill)
     untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
     return ReductionState(np.zeros(size, np.bool_), untouched, track)
 
@@ -877,7 +877,7 @@ def _sumofsquares_init(
     fill_value: float,
     forced_fill: float,
 ) -> ReductionState:
-    track = _fill_differs(fill_value, forced_fill)
+    track = fill_differs(fill_value, forced_fill)
     untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
     return ReductionState(np.zeros(size, out_dtype), untouched, track)
 

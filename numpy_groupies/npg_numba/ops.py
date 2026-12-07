@@ -31,7 +31,7 @@ from numpy_groupies.functions import QUANTILE_METHODS, func_extras
 from numpy_groupies.inputs import input_validation, shape_answer
 from numpy_groupies.npg_numba import argreductions, averaging, collect, cumulative, reductions, specials
 from numpy_groupies.npg_numba import mt as npg_mt
-from numpy_groupies.npg_numba.compose import KERNEL_ARGUMENT_DEFAULTS, KernelHandle, StateLayout, _round_float16
+from numpy_groupies.npg_numba.compose import KERNEL_ARGUMENT_DEFAULTS, KernelHandle, StateLayout, round_float16
 from numpy_groupies.npg_numba.mt import (
     GROUP_MT_MIN_VALUES,
     group_chunk_count,
@@ -367,7 +367,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                     # only the collecting operation assembles a list
                     ret = cast(AResult, ret)
                 if is16 and dtype is None:
-                    ret = cast(AResult, _round_float16(ret))
+                    ret = cast(AResult, round_float16(ret))
                 return ret
 
         validated = input_validation(
@@ -430,7 +430,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             check_topk_shape(ret, flat_size, extra[0])
         ret = shape_answer(ret, validated, fill_value, order, axis, func)
         if is16 and user_dtype is None:
-            ret = cast(AResult, _round_float16(ret))
+            ret = cast(AResult, round_float16(ret))
         return ret
 
     return aggregate
@@ -600,7 +600,7 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
             a = cast("npt.NDArray[np.number]", a).astype(np.float32)
         loop = _get_cached_generic(callable_)
         ret = loop(group_idx, a, size, fill_value, order, dtype, axis, **kwargs)
-        return cast("AResult", _round_float16(ret)) if is16 and dtype is None else ret
+        return cast("AResult", round_float16(ret)) if is16 and dtype is None else ret
 
     return Resolved(callable_, op)
 
@@ -759,4 +759,4 @@ _temporal_ops = get_temporal_ops(_op_dict, _tick_ops)
 # alias (string or callable) -> (canonical name, wrapper function), every
 # alias of every known function and so one dict lookup on the call path -
 # names this backend has no wrapper for come along holding None
-_dispatch = Registry(_op_dict, aliasing, _custom_operation, _temporal_ops)
+dispatch = Registry(_op_dict, aliasing, _custom_operation, _temporal_ops)

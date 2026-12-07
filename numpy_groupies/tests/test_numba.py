@@ -25,7 +25,7 @@ from numpy_groupies.dtypes import resolve_output_dtype
 from numpy_groupies.npg_numba import aggregate, averaging, ops
 from numpy_groupies.npg_numba.gather import _gather_1d
 from numpy_groupies.npg_numba.jit import _OVERLOADS, _ProcessSafeCacheFile, njit_stable
-from numpy_groupies.npg_numba.ops import _dispatch
+from numpy_groupies.npg_numba.ops import dispatch
 
 
 @pytest.fixture(
@@ -278,7 +278,7 @@ def test_every_known_function_is_implemented():
     collecting function included, which has no compiled kernel but a python
     implementation of its own.
     """
-    missing = sorted({resolved.funcname for resolved in _dispatch.values() if resolved.op is None})
+    missing = sorted({resolved.funcname for resolved in dispatch.values() if resolved.op is None})
     assert missing == []
 
 

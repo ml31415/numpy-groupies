@@ -110,4 +110,4 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
 # and timedelta64 input, built like the numeric ones and registered beside them
 _temporal_ops = build_temporal_ops(_op_dict)
 
-_dispatch = Registry(_op_dict, aliasing, _custom_operation, _temporal_ops)
+dispatch = Registry(_op_dict, aliasing, _custom_operation, _temporal_ops)

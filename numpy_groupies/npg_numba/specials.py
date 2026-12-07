@@ -26,14 +26,14 @@ from numpy_groupies.functions import nan
 from numpy_groupies.npg_numba.compose import (
     StateLayout,
     TickKernel,
-    _fill_differs,
-    _raise_too_large_for_size,
     build_custom_kernel,
     build_driver,
     build_kernel,
     complex_less,
+    fill_differs,
     make_tick_call,
     make_tick_call_q,
+    raise_too_large_for_size,
     resolve_max_groups,
     rule_float,
     rule_int64,
@@ -695,7 +695,7 @@ def _place_values_mt(
     if fault & 1:
         raise ValueError(NEGATIVE_INDICES)
     if fault & 2:
-        _raise_too_large_for_size(size)
+        raise_too_large_for_size(size)
     counts = np.zeros(size, np.int64)
     starts = np.empty(size, np.int64)
     total = 0
@@ -1681,7 +1681,7 @@ def _trapezoid_init(
     fill_value: float,
     forced_fill: float,
 ) -> TrapezoidState:
-    track = _fill_differs(fill_value, forced_fill)
+    track = fill_differs(fill_value, forced_fill)
     untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
     return TrapezoidState(
         np.zeros(size, out_dtype),

@@ -459,7 +459,7 @@ def _fill_fits_overload(fill_value: Any, low: Any, high: Any, high_exclusive: An
 
 
 @njit_stable
-def _fill_differs(fill_value: Any, forced_fill: float) -> bool:
+def fill_differs(fill_value: Any, forced_fill: float) -> bool:
     """Whether the fill value is the caller's own rather than the forced default.
 
     A temporal fill is compared by its tick, since numba knows no comparison of
@@ -529,7 +529,7 @@ def _array_type(dtype: np.dtype) -> nb.types.Type:
 
 
 @njit_stable
-def _raise_too_large_for_size(size_arg: int) -> None:
+def raise_too_large_for_size(size_arg: int) -> None:
     """The complaint of an explicit size that is too small.
 
     Built in a function of its own: the numba string machinery inlined into
@@ -555,7 +555,7 @@ def checked_max_groups(group_idx: npt.NDArray[np.integer], size_arg: int) -> int
     if size_arg >= 0:
         # an explicit size may be larger than the largest index, never smaller
         if n_groups > size_arg:
-            _raise_too_large_for_size(size_arg)
+            raise_too_large_for_size(size_arg)
         n_groups = size_arg
     return n_groups
 
@@ -830,7 +830,7 @@ def _typing_prologue(
 # signatures differ, which ``_kernel_builder`` fills into the one source.
 
 
-def _round_float16(ret: Any) -> AResult | list[AResult]:
+def round_float16(ret: Any) -> AResult | list[AResult]:
     """The result of a kernel that ran on the float32 its float16 input was
     widened to: float results are rounded back to the input dtype (every
     float16 survives the widening exactly), other kinds pass through - and the
@@ -866,7 +866,7 @@ def _call_kernel_stub(
         a = a.astype(np.float32)
     group_idx, a, out_dtype, aux_dtype, fill = resolve(group_idx, a, size, fill_value)
     ret = driver(group_idx, a, size, out_dtype, aux_dtype, fill, *extra_args)
-    return _round_float16(ret) if is16 else ret
+    return round_float16(ret) if is16 else ret
 
 
 # The two functions of a kernel, written out per signature.  The arguments an
@@ -1339,7 +1339,7 @@ def build_kernel(
         def fill_untouched(st: Any, size: int, fill_value: float) -> None:
             # a custom fill value also belongs to the untouched groups, whose
             # output was seeded with the forced default of the operation
-            if forced_fill is not None and _fill_differs(fill_value, forced_fill):
+            if forced_fill is not None and fill_differs(fill_value, forced_fill):
                 un = untouched_c(st)
                 for g in range(size):
                     if un[g]:
@@ -1432,7 +1432,7 @@ def build_kernel(
             if fault & 1:
                 raise ValueError(NEGATIVE_INDICES)
             if fault & 2:
-                _raise_too_large_for_size(n_groups)
+                raise_too_large_for_size(n_groups)
 
         _raise_fault = njit_stable(_raise_fault, name=f"{op_name}_raise_fault")
 
