@@ -114,11 +114,52 @@ python -m numpy_groupies.benchmarks.mt
 The tool measures the parallel kernels against the sequential ones over a
 grid of sizes, group counts and thread counts - the chunked path (the sum),
 the group path (the median, the quantile, the sort, the topk, the mode and
-the number of the distinct values) and the gather - fits the constants of the model to the
+the number of the distinct values) and the gather - fits the constants of a model to the
 measurements and prints them together with the crossovers, the sizes from
-which the parallel path is faster. It writes no file: its output is the
-result, and the constants in `numpy_groupies/npg_numba/mt.py` are the
-ones it prints.
+which the parallel path is faster. For the chunked path that model is the
+tool's own and not the one of the package, see below. It writes no file: its output is the
+result.
+
+The number of the threads of the chunked path is a question the tool does
+not ask - it compares the parallel path with the sequential one. That one is
+answered by the table of the thread counts, which forces every count in turn:
+
+```sh
+python -m numpy_groupies.benchmarks --mt
+```
+
+The constants of `numpy_groupies/npg_numba/mt.py` say where they were
+measured: the thread plan on forced thread counts of two machines with six
+cores and twelve hardware threads (one to twelve threads, eight operations,
+a hundred thousand to a hundred million values in ten to ten million
+groups), quiet and with one and three cores busy with another process. Three
+things came out of it, and the model is built on them:
+
+- A team never exceeds the physical cores and never takes all the hardware
+  threads - a quarter of them stays free, one at least, where the cores are
+  all there are - unless the caller sets the size of the pool by hand. A
+  region waits for its slowest thread, and the chunks of a region are handed
+  out once; the scheduler moves a thread past a busy cpu only where a free
+  one is left. On six cpus without a second hardware thread and one of them
+  busy, a region of 0.4 ms took 6 ms in one call of ten with a team of six,
+  3.4 ms in one of a hundred with five, and was not held up with four. Twelve threads on six cores
+  brought the cheap operations nothing, and with one other busy process a
+  team of twelve took up to 160 times the sequential time - a team of six
+  was not held up.
+- Every thread holds a state of a cell per group. Where the states of the
+  threads fit the cache together, a byte of state costs about one and a half
+  bytes of data; where they do not, more than two threads were never better
+  than two, and two only pay with many values a group.
+- Values far beyond the caches arrive at the bandwidth of the memory: ten
+  million values of a cheap operation reached 1.5 to 2.6 times the
+  sequential speed with three or four threads, and no more with six.
+
+The model was fitted on six cores and checked on sixteen cores of a server
+(AMD EPYC 9655P). On a machine of many cores it uses the cores where the
+values come out of the caches; for values beyond them it takes the bandwidth
+of the memory to grow by a third of a core per core - the sixteen cores
+reached more than that, and beyond them nothing was measured, so a machine
+of many cores is worth a run of the table above.
 
 Every kernel is measured twice: warm (the threads of the pool awake, which
 is the state of a workload that is called in a loop) and cold (the pool

@@ -40,6 +40,8 @@ from numpy_groupies.npg_numba.mt import (
     GROUP_MT_MIN_VALUES,
     group_chunk_count,
     mt_thread_count,
+    mt_thread_plan,
+    run_in_team,
     should_use_group_mt,
 )
 from numpy_groupies.npg_numba.steps import group_count, group_place, group_ranges, group_starts
@@ -159,17 +161,19 @@ def _driver_call(handle: KernelHandle) -> Callable[..., Any]:
     first argument, read of every call: a number captured when the wrapper was
     built would break numba's on-disk cache (a dynamic global) and freeze the
     ``numba.set_num_threads`` knob - and it is read only where the call is big
-    enough for the parallel path at all.  The driver itself decides whether
-    the parallel path pays off (the cost model of ``npg_numba.mt``).
+    enough for the parallel path at all.  Whether the parallel path pays
+    off is the cost model of ``npg_numba.mt``: asked here where the size of
+    the output is given (``plan_team``), and by the driver itself otherwise.
     """
     driver = handle.driver
     mt_driver = handle.mt_driver
     min_values = handle.mt_min_values
-    # the size of the last-level cache of the machine, read once: the cost
-    # model measures the state of a kernel against it, and the value goes
-    # into the call - a value of the machine must not be baked into the
-    # compiled artifact, whose cache is the user-wide one
-    machine = npg_mt.MACHINE
+    # the limits of the machine are asked of every call, like the thread
+    # count: the cost model measures the state of a kernel against them, and
+    # ``npg_mt.forced_threads`` replaces them for the calls inside it - a value
+    # read here once would not see that.  They go into the call as an
+    # argument; a value of the machine must not be baked into the compiled
+    # artifact, whose cache is the user-wide one
     # the bytes the state of the operation holds per group, declared beside
     # the state itself: the cost model measures the state against the cache
     # of the machine, and it needs the size of it in bytes
@@ -179,6 +183,27 @@ def _driver_call(handle: KernelHandle) -> Callable[..., Any]:
     def state_bytes_of(out_dtype: np.dtype, aux_dtype: np.dtype, in_dtype: np.dtype) -> int:
         """The bytes the state of the operation holds per group."""
         return measure_state(StateLayout(out_dtype, aux_dtype, in_dtype))
+
+    plans_threads = handle.plans_threads
+
+    def plan_team(n_threads: int, n_values: int, size_arg: int, state_bytes: int) -> tuple[int, npg_mt.MachineLimits]:
+        """The threads the call runs with - the team its pool is narrowed to - and the limits it is handed.
+
+        Where the size of the output is given, the chunked path is planned
+        here already: the plan of the driver would be the same one, and the
+        team can be as small as the threads that work.  The plan goes into the
+        call as a forced one.  A size the indices have to be scanned for is
+        left to the driver, with a team of the threads it may plan with.
+        """
+        machine = npg_mt.machine_limits()
+        if machine.forced_threads >= 2:
+            return min(machine.forced_threads, n_threads), machine
+        if plans_threads and size_arg >= 0:
+            threads = int(mt_thread_plan(size_arg, n_threads, n_values, 1, state_bytes, machine))
+            if threads > 1:
+                machine = machine._replace(forced_threads=threads)
+            return threads, machine
+        return n_threads, machine
 
     if handle.variant == "none":
 
@@ -200,18 +225,22 @@ def _driver_call(handle: KernelHandle) -> Callable[..., Any]:
                     # without a second thread the parallel region is pure
                     # overhead
                     state_bytes = state_bytes_of(out_dtype, aux_dtype, a.dtype)
-                    return mt_driver(
-                        n_threads,
-                        group_idx,
-                        a,
-                        size_arg,
-                        out_dtype,
-                        aux_dtype,
-                        fill_value,
-                        0,
-                        machine,
-                        state_bytes,
-                    )
+                    threads, machine = plan_team(n_threads, group_idx.size, size_arg, state_bytes)
+                    if threads > 1:
+                        return run_in_team(
+                            threads,
+                            mt_driver,
+                            threads,
+                            group_idx,
+                            a,
+                            size_arg,
+                            out_dtype,
+                            aux_dtype,
+                            fill_value,
+                            0,
+                            machine,
+                            state_bytes,
+                        )
             return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value)
 
         return call_nothing
@@ -234,18 +263,22 @@ def _driver_call(handle: KernelHandle) -> Callable[..., Any]:
                 n_threads = mt_thread_count()
                 if n_threads > 1:
                     state_bytes = state_bytes_of(out_dtype, aux_dtype, a.dtype)
-                    return mt_driver(
-                        n_threads,
-                        group_idx,
-                        a,
-                        size_arg,
-                        out_dtype,
-                        aux_dtype,
-                        fill_value,
-                        (q, method),
-                        machine,
-                        state_bytes,
-                    )
+                    threads, machine = plan_team(n_threads, group_idx.size, size_arg, state_bytes)
+                    if threads > 1:
+                        return run_in_team(
+                            threads,
+                            mt_driver,
+                            threads,
+                            group_idx,
+                            a,
+                            size_arg,
+                            out_dtype,
+                            aux_dtype,
+                            fill_value,
+                            (q, method),
+                            machine,
+                            state_bytes,
+                        )
             return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, q, method)
 
         return call_q_method
@@ -268,18 +301,22 @@ def _driver_call(handle: KernelHandle) -> Callable[..., Any]:
                 n_threads = mt_thread_count()
                 if n_threads > 1:
                     state_bytes = state_bytes_of(out_dtype, aux_dtype, a.dtype)
-                    return mt_driver(
-                        n_threads,
-                        group_idx,
-                        a,
-                        size_arg,
-                        out_dtype,
-                        aux_dtype,
-                        fill_value,
-                        (ddof, q),
-                        machine,
-                        state_bytes,
-                    )
+                    threads, machine = plan_team(n_threads, group_idx.size, size_arg, state_bytes)
+                    if threads > 1:
+                        return run_in_team(
+                            threads,
+                            mt_driver,
+                            threads,
+                            group_idx,
+                            a,
+                            size_arg,
+                            out_dtype,
+                            aux_dtype,
+                            fill_value,
+                            (ddof, q),
+                            machine,
+                            state_bytes,
+                        )
             return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, (ddof, q))
 
         return call_topk
@@ -301,18 +338,22 @@ def _driver_call(handle: KernelHandle) -> Callable[..., Any]:
             n_threads = mt_thread_count()
             if n_threads > 1:
                 state_bytes = state_bytes_of(out_dtype, aux_dtype, a.dtype)
-                return mt_driver(
-                    n_threads,
-                    group_idx,
-                    a,
-                    size_arg,
-                    out_dtype,
-                    aux_dtype,
-                    fill_value,
-                    ddof,
-                    machine,
-                    state_bytes,
-                )
+                threads, machine = plan_team(n_threads, group_idx.size, size_arg, state_bytes)
+                if threads > 1:
+                    return run_in_team(
+                        threads,
+                        mt_driver,
+                        threads,
+                        group_idx,
+                        a,
+                        size_arg,
+                        out_dtype,
+                        aux_dtype,
+                        fill_value,
+                        ddof,
+                        machine,
+                        state_bytes,
+                    )
         return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, ddof)
 
     return call_ddof
@@ -612,7 +653,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         else:
             n_threads = 1
         if n_threads > 1:
-            mt_jitfunc(group_idx, a, ret, n_threads)
+            run_in_team(n_threads, mt_jitfunc, group_idx, a, ret, n_threads)
         else:
             jitfunc(group_idx, a, ret)
 

@@ -152,7 +152,7 @@ def _label_key_column(keys: npt.NDArray[np.int64]) -> tuple[npt.NDArray[np.int64
     labels = np.empty(rows, dtype=np.int64)
     n_threads = mt.mt_thread_count()
     if n_threads > 1 and rows >= mt.LABEL_MT_MIN_VALUES:
-        merged = _label_keys_mt(keys, labels, n_threads)
+        merged = mt.run_in_team(n_threads, _label_keys_mt, keys, labels, n_threads)
         if merged is not None:
             return labels, merged[0], merged[1]
     first_row = np.empty(rows, dtype=np.int64)

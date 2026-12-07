@@ -35,7 +35,7 @@ def _round_half_even(fr):
     return q
 
 
-def test_average_of_two_ticks_is_exact_over_whole_int64_range():
+def test_average_of_two_ticks_is_exact_over_whole_int64_range(rng):
     # the mean of the two middles of an even group must not take the sum of
     # the two: pairs at the ends of the int64 range sum past it, and the
     # wraparound answers a tick of no value of the group.  The average is
@@ -63,7 +63,6 @@ def test_average_of_two_ticks_is_exact_over_whole_int64_range():
     assert int(_tick_pair_average(np.int64(hi), np.int64(hi))) == hi
     assert int(_tick_pair_average(np.int64(lo), np.int64(lo))) == lo
     # and twenty thousand pairs drawn over the whole range
-    rng = np.random.default_rng(11)
     first = [int(v) for v in rng.integers(lo, hi, 20_000, dtype=np.int64)]
     second = [int(v) for v in rng.integers(lo, hi, 20_000, dtype=np.int64)]
     for a, b in zip(first, second):
@@ -97,11 +96,10 @@ def test_timedelta_mean_rounds_half_to_even(impl, unit):
     assert int(np.asarray(res_tie).view(np.int64)[0]) == 2
 
 
-def test_datetime_mean_is_exact_beyond_float64(impl):
+def test_datetime_mean_is_exact_beyond_float64(impl, rng):
     # ns ticks around 2**62: their sums leave the window float64 represents
     # exactly - the limb sums of the wrapper keep the mean exact, and the
     # python integers are the yardstick
-    rng = np.random.default_rng(42)
     group_idx = rng.integers(0, 8, size=200)
     ticks = rng.integers(2**62, 2**62 + 10**7, size=200, dtype=np.int64)
     a = ticks.view("M8[ns]")
@@ -112,10 +110,9 @@ def test_datetime_mean_is_exact_beyond_float64(impl):
         assert int(np.asarray(res).view(np.int64)[g]) == want
 
 
-def test_datetime_mean_negative_ticks_exact(impl):
+def test_datetime_mean_negative_ticks_exact(impl, rng):
     # the ticks before 1970 are negative - the limb sums of the signed
     # pattern are corrected by the count of the negatives
-    rng = np.random.default_rng(7)
     group_idx = rng.integers(0, 5, size=120)
     ticks = -rng.integers(0, 2**62, size=120, dtype=np.int64)
     a = ticks.view("M8[ns]")
@@ -231,13 +228,12 @@ def test_mean_of_ticks_keeps_unit(impl):
 
 
 @pytest.mark.mt
-def test_parallel_path_of_mean_answers_same(impl):
+def test_parallel_path_of_mean_answers_same(impl, rng):
     # the parallel path splits the data into chunks, and every chunk measures
     # its deviations from its own origin - the mean must not depend on the
     # origin, and the chunks of the data know their values by their place in
     # the chunk, not by their place in the data.  The data is big enough for
     # the parallel path to run at all.
-    rng = np.random.default_rng(3)
     size = 300_000
     groups = 500
     group_idx = rng.integers(0, groups, size).astype(np.int64)
@@ -271,13 +267,12 @@ def test_bare_tick_mean_poisons_nat_of_group():
     np.testing.assert_array_equal(nan, np.array([10, 4], dtype=np.int64))
 
 
-def test_timedelta_median_of_huge_ticks_is_exact(impl):
+def test_timedelta_median_of_huge_ticks_is_exact(impl, rng):
     # ticks around 2**62 carry more bits than the 53 of a float64 mantissa:
     # the mean of the two middles of an even group rounds the answer off the
     # tick grid where float64 averages it, as np.median and the numeric
     # kernel of the numba backend do - the exact integer mean of the ticks
     # does not
-    rng = np.random.default_rng(7)
     group_idx = rng.integers(0, 40, 400).astype(np.int64)
     ticks = rng.integers(2**62, 2**62 + 10**6, 400, dtype=np.int64)
     a = ticks.view("m8[ns]")
@@ -301,11 +296,10 @@ def test_timedelta_median_of_huge_ticks_is_exact(impl):
 
 
 @pytest.mark.mt
-def test_parallel_path_of_median_answers_same(impl):
+def test_parallel_path_of_median_answers_same(impl, rng):
     # the groups are cut into ranges the threads work on alone - the answer
     # must not depend on where the cut falls.  The data is big enough for the
     # parallel path to run at all.
-    rng = np.random.default_rng(5)
     size = 300_000
     groups = 500
     group_idx = rng.integers(0, groups, size).astype(np.int64)
@@ -334,11 +328,10 @@ def test_parallel_path_of_median_answers_same(impl):
 
 
 @pytest.mark.mt
-def test_parallel_path_of_quantile_answers_same(impl):
+def test_parallel_path_of_quantile_answers_same(impl, rng):
     # the groups are cut into ranges the threads work on alone - the answer
     # must not depend on where the cut falls.  The data is big enough for the
     # parallel path to run at all.
-    rng = np.random.default_rng(5)
     size = 300_000
     groups = 500
     group_idx = rng.integers(0, groups, size).astype(np.int64)

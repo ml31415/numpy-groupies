@@ -17,33 +17,32 @@ import numpy_groupies as npg
 from numpy_groupies.tests.labeling.helpers import (
     COLUMN_SCALES,
     COLUMN_SHAPES,
-    SMALL_COLUMNS,
+    SMALL_COLUMN_NAMES,
     assert_same_labelling,
     assert_valid_labelling,
     shaped_key_columns,
-    small_column_labels,
 )
 
 _SORT = pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
 
 
 @_SORT
-@pytest.mark.parametrize("column", SMALL_COLUMNS)
-def test_to_labels_matches_reference(impl, column, sort):
+@pytest.mark.parametrize("column", SMALL_COLUMN_NAMES)
+def test_to_labels_matches_reference(impl, small_columns, small_column_labels, column, sort):
     """Every dtype, with the values that are awkward in it: the labels and the values of the labels."""
-    assert_same_labelling(impl.to_labels(SMALL_COLUMNS[column], sort=sort), small_column_labels(column, sort))
+    assert_same_labelling(impl.to_labels(small_columns[column], sort=sort), small_column_labels(column, sort))
 
 
 @_SORT
 @pytest.mark.parametrize("scale", COLUMN_SCALES)
 @pytest.mark.parametrize("shape", COLUMN_SHAPES)
-def test_to_labels_key_columns(impl, shape, scale, sort):
+def test_to_labels_key_columns(impl, rng, shape, scale, sort):
     """The sizes a backend decides about: the threads it takes, and the growth of what it keeps the values in.
 
     Every shape is asked below the floor of the threads and at it or above -
     the sequential pass and the parallel one answer the same questions.
     """
-    for values in shaped_key_columns(shape, scale).values():
+    for values in shaped_key_columns(rng, shape, scale).values():
         assert_valid_labelling(values, impl.to_labels(values, sort=sort), sort)
 
 

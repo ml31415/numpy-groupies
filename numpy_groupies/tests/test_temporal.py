@@ -172,7 +172,7 @@ def test_nan_argreductions_of_temporal_group_differ_from_numpy(impl):
 
 
 @pytest.mark.parametrize("trial", range(25))
-def test_nan_argreductions_of_temporal_group_match_reference(impl, trial):
+def test_nan_argreductions_of_temporal_group_match_reference(impl, rng, trial):
     # the reference of the suite computes the nan argreductions the way the
     # contract of the nan forms says: it filters the missing values out and
     # takes the plain argmin over the values that are left, at the positions
@@ -180,7 +180,6 @@ def test_nan_argreductions_of_temporal_group_match_reference(impl, trial):
     # datetime64 cannot stand for, since it does not skip.  Both backends
     # match it over data drawn at random, NaT included, whole NaT groups
     # included - those answer the fill value on both sides.
-    rng = np.random.default_rng(11 + trial)
     n = int(rng.integers(1, 30))
     groups = int(rng.integers(1, 6))
     group_idx = rng.integers(0, groups, n)
@@ -328,7 +327,7 @@ def test_timedelta_quantile_linear(impl, q, want):
 
 @pytest.mark.parametrize("method", ["linear", "lower", "higher", "nearest", "midpoint"])
 @pytest.mark.parametrize("q", [0.0, 0.1, 0.25, 1 / 3, 0.5, 0.6, 0.75, 0.9, 1.0])
-def test_temporal_quantile_answers_like_numpy(impl, method, q):
+def test_temporal_quantile_answers_like_numpy(impl, rng, method, q):
     # numpy computes the quantile of a temporal value (numpy/numpy#11620,
     # closed with numpy/numpy#11627): it interpolates between the two ticks
     # the quantile falls between, in the arithmetic of the ticks - the
@@ -337,7 +336,6 @@ def test_temporal_quantile_answers_like_numpy(impl, method, q):
     # backends answer the same as numpy does, tick for tick, over values of
     # every size - the ticks of a nanosecond timestamp are around 1.6e18,
     # far beyond the window a float64 holds exactly.
-    rng = np.random.default_rng(5)
     group_idx = rng.integers(0, 3, 24)
     scale = 10**18
     ticks = rng.integers(-scale, scale, 24).astype(np.int64)

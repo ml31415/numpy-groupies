@@ -3,6 +3,27 @@
 import pytest
 
 from numpy_groupies.tests.helpers import is_numba, is_purepy
+from numpy_groupies.tests.labeling.helpers import compose_small_columns
+from numpy_groupies.tests.reference import to_labels_ref
+
+
+@pytest.fixture(scope="module")
+def small_columns(rng):
+    """The small columns of every dtype, drawn once a module from the generator of the suite."""
+    return compose_small_columns(rng)
+
+
+@pytest.fixture(scope="module")
+def small_column_labels(small_columns):
+    """The labelling of a small column as the reference spells it out - once, however many tests ask."""
+    answers = {}
+
+    def label(column, sort):
+        if (column, sort) not in answers:
+            answers[column, sort] = to_labels_ref(small_columns[column], sort)
+        return answers[column, sort]
+
+    return label
 
 
 def pytest_collection_modifyitems(config, items):

@@ -16,9 +16,8 @@ pytest.importorskip("numba")
 from numpy_groupies.npg_numba import specials
 
 
-def compose_block(shape: str, size: int) -> np.ndarray:
-    """A block of values in one of the orders a selection has to get through - the same one for the same arguments."""
-    rng = np.random.default_rng([SHAPES.index(shape), size])
+def compose_block(rng: np.random.Generator, shape: str, size: int) -> np.ndarray:
+    """A block of values in one of the orders a selection has to get through, drawn from the generator."""
     rising = np.sort(rng.random(size))
     if shape == "no order":
         return rng.random(size)
@@ -75,8 +74,8 @@ SIZES = [1, 2, 3, 24, 25, 64, 65, 128, 129, 1000, 20_000]
 
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("shape", SHAPES)
-def test_select_finds_kth_and_partitions(shape, size):
-    block = compose_block(shape, size)
+def test_select_finds_kth_and_partitions(rng, shape, size):
+    block = compose_block(rng, shape, size)
     ordered = np.sort(block)
     # the values beside the block: the ones a selection that leaves it would move
     before, behind = (10**6, -(10**6)) if block.dtype.kind == "i" else (np.inf, -np.inf)
@@ -93,9 +92,8 @@ def test_select_finds_kth_and_partitions(shape, size):
 
 
 @pytest.mark.parametrize("size", [25, 26, 40, 65, 130, 300])
-def test_select_every_k_within_a_range(size):
+def test_select_every_k_within_a_range(rng, size):
     """Every place of a block that does not start at the start of its array, on the shapes that break pivots."""
-    rng = np.random.default_rng(size)
     rising = np.sort(rng.integers(0, size // 2, size)).astype(float)
     largest_last = rng.random(size)
     largest_last[-1] = 2.0
@@ -109,8 +107,8 @@ def test_select_every_k_within_a_range(size):
             np.testing.assert_array_equal(work[-5:], [-9.0] * 5)
 
 
-def test_select_answers_same_every_call():
-    block = compose_block("no order", 5000)
+def test_select_answers_same_every_call(rng):
+    block = compose_block(rng, "no order", 5000)
     first, second = block.copy(), block.copy()
     specials._select(first, 0, 5000, 1234)
     specials._select(second, 0, 5000, 1234)
@@ -119,14 +117,14 @@ def test_select_answers_same_every_call():
 
 
 @pytest.mark.parametrize("shape", ["no order", "rising then falling", "few values"])
-def test_select_orders_block_past_pass_limit(shape, monkeypatch):
+def test_select_orders_block_past_pass_limit(rng, shape, monkeypatch):
     """The net below the partitions: a block that runs out of passes is ordered as a whole.
 
     No block of a test runs out of them by itself, so the limit is taken away -
     from the function as python runs it, which reads the limit at the call.
     """
     monkeypatch.setattr(specials, "_SELECT_PASSES", -1000)
-    block = compose_block(shape, 200)
+    block = compose_block(rng, shape, 200)
     ordered = np.sort(block)
     for k in (0, 77, 199):
         work = np.concatenate([[9.0] * 5, block, [-9.0] * 5])
@@ -141,8 +139,7 @@ def test_select_orders_block_past_pass_limit(shape, monkeypatch):
 @pytest.mark.parametrize(
     "n_values, size", [(0, 3), (1, 1), (5, 3), (20, 1000), (1000, 7), (100_003, 1000), (50_000, 50_000)]
 )
-def test_place_values_mt_matches_sequential(n_values, size, n_chunks):
-    rng = np.random.default_rng([n_values, size, n_chunks])
+def test_place_values_mt_matches_sequential(rng, n_values, size, n_chunks):
     group_idx = rng.integers(0, size, n_values)
     values = rng.random(n_values)
     counts, starts, placed = specials._place_values(group_idx, values, size)
