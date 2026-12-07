@@ -5,16 +5,17 @@ has no object arrays); the python-level ``aggregate()`` assembles that list into
 an object array, so it matches the numpy implementation's result exactly.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.groups import blocks_to_object_array
 from numpy_groupies.npg_numba.compose import build_custom_kernel, resolve_max_groups, rule_object
-from numpy_groupies.npg_numba.fallback import FALLBACK
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.steps import group_count, group_place, group_starts
+from numpy_groupies.npg_numpy import aggregate as aggregate_np
+from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
 
 # the dtypes the compiled driver can place: the other operations let numba
 # refuse a dtype it cannot take (a clean NumbaNotImplementedError), while this
@@ -83,13 +84,29 @@ def _array_driver_factory(nan_variant: bool) -> Callable[..., list[npt.NDArray[n
     return njit_stable(driver, name=f"{'nan' if nan_variant else ''}array_driver")
 
 
+def _collect_with_numpy(
+    group_idx: npt.NDArray[np.integer],
+    a: AValue,
+    func: str,
+    size: int | Sequence[int] | None,
+    fill_value: AFillValue,
+    order: RavelOrder,
+    dtype: npt.DTypeLike | None,
+    axis: int | None,
+) -> AResult:
+    """The values of a dtype numba has none for - a float16, an object, a
+    float128 - collected by the numpy implementation: the one call of this
+    backend that another one answers."""
+    return aggregate_np(group_idx, a, "array", size=size, fill_value=fill_value, order=order, dtype=dtype, axis=axis)
+
+
 array = build_custom_kernel(
     "array",
     driver_factory=_array_driver_factory,
     rule=rule_object,
     fill_default=0,
     nans=False,
-    fallback=FALLBACK.as_operation(),
+    fallback=_collect_with_numpy,
     # the placeable dtypes, and the assembly of the result into the caller's
     # object array
     placeable=_placeable,

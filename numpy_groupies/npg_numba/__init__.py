@@ -47,26 +47,18 @@ from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.functions import aggregate_common_doc
 from numpy_groupies.groups import exact_integer_group_mean
 from numpy_groupies.npg_numba import argreductions, averaging, collect, cumulative, reductions, specials
-from numpy_groupies.npg_numba.fallback import FALLBACK
 from numpy_groupies.npg_numba.gather import unpack, unpack_into
 from numpy_groupies.npg_numba.jit import cache_file_bases
 from numpy_groupies.npg_numba.labeling import factorize, to_labels
 from numpy_groupies.npg_numba.ops import _dispatch
 from numpy_groupies.npg_numba.ops import state_bytes_per_group as state_bytes_per_group
 from numpy_groupies.npg_numba.steps import step_count, step_indices
-
-# the numpy implementation answers the three calls numba cannot: the median
-# of a complex input, the quantile of a non-linear method, and the collecting
-# function of a dtype numba has none for - the only dependency on it
-from numpy_groupies.npg_numpy import aggregate as _numpy_aggregate
 from numpy_groupies.registry import (
     FuncName,
     missing_impl_error,
 )
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA, check_fill_kind
-
-FALLBACK.set_implementation(_numpy_aggregate)
 
 # numba never removes a cached compile, and every version of the package names
 # its files anew: the ones no function of this process names and nothing has
