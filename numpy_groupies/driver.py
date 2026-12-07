@@ -1,10 +1,16 @@
-"""The driver of the numpy based backends, and the aliases resolving numpy
+"""The driver of the numpy implementation, and the aliases resolving numpy
 functions to the names of the package.
 
-One call for all the numpy based backends: input validation, resolution of
-the operation and output dtype, the answer and its shape. What differs per
-backend is its table of operations and the nan lengths - which the caller
-feeds in.
+One call for a backend whose operations take validated input: input
+validation, resolution of the operation and output dtype, the answer and its
+shape.  What differs per backend is its table of operations, which the caller
+feeds in - the numpy implementation, and the comparison backends of the
+benchmarks (pandas, polars, the ufuncs).  The numba backend does not come
+through here: its operations validate themselves, so that a plain call of one
+dimension reaches the compiled driver without the general validation
+(``npg_numba.ops``).  What the two share is in modules of their own - the
+validation and the shape of the answer in ``inputs``, the dtypes in
+``dtypes``, the fill values in ``fills``.
 """
 
 from collections.abc import Callable, Sequence
