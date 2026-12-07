@@ -32,7 +32,15 @@ from pathlib import Path
 from numba.core.caching import NullCache
 
 import numpy_groupies
-from numpy_groupies.cache import numba_cache_dir, package_dir, purge_cache
+from numpy_groupies.cache import (
+    STALE_AFTER_SECONDS,
+    numba_cache_dir,
+    package_dir,
+    purge_cache,
+    sweep_stale_cache,
+    sweep_stale_cache_daily,
+)
+from numpy_groupies.npg_numba.jit import cache_file_bases
 from numpy_groupies.tests.test_numba import _walk_dispatchers
 from numpy_groupies.tests.test_purepy import _BLOCKER
 
@@ -198,3 +206,80 @@ def test_cache_of_kernel_lands_in_directory_and_is_used(tmp_path):
     # the second run hits the cache: no file is added and none is written
     # anew
     assert after == before
+
+
+_LIVE = "reductions.sum_driver-120.py314-r13-0123456789abcdef"
+_GONE = "reductions.sum_driver-118.py314-r12-fedcba9876543210"
+_NOW = 2_000_000_000.0
+
+
+def _cached_files(cache: Path, base: str, age: float) -> list[Path]:
+    """The index, a data file and the lock of one function, last touched ``age`` seconds before ``_NOW``."""
+    cache.mkdir(parents=True, exist_ok=True)
+    files = [cache / f"{base}.nbi", cache / f"{base}.1.nbc", cache / f"{base}.nbi.lock"]
+    for path in files:
+        path.write_text("compiled")
+        os.utime(path, (_NOW - age, _NOW - age))
+    return files
+
+
+def test_sweep_stale_cache_removes_old_files_of_no_function(tmp_path):
+    old = STALE_AFTER_SECONDS + 1
+    live = _cached_files(tmp_path, _LIVE, old)
+    gone = _cached_files(tmp_path, _GONE, old)
+    assert sweep_stale_cache({_LIVE}, tmp_path, _NOW) == len(gone)
+    assert all(path.exists() for path in live)
+    assert not any(path.exists() for path in gone)
+
+
+def test_sweep_stale_cache_keeps_files_touched_lately(tmp_path):
+    """The files of another installation that shares the directory are no files of this process, and in use."""
+    fresh = _cached_files(tmp_path, _GONE, STALE_AFTER_SECONDS - 1)
+    assert sweep_stale_cache({_LIVE}, tmp_path, _NOW) == 0
+    assert all(path.exists() for path in fresh)
+
+
+def test_sweep_stale_cache_keeps_files_read_lately(tmp_path):
+    """A file is as old as its last read, where the file system records one."""
+    old = STALE_AFTER_SECONDS + 1
+    read = _cached_files(tmp_path, _GONE, old)
+    for path in read:
+        os.utime(path, (_NOW - 1, _NOW - old))
+    assert sweep_stale_cache({_LIVE}, tmp_path, _NOW) == 0
+    assert all(path.exists() for path in read)
+
+
+def test_sweep_stale_cache_leaves_other_files_alone(tmp_path):
+    other = tmp_path / "notes.txt"
+    other.write_text("no compile of the package")
+    os.utime(other, (0, 0))
+    assert sweep_stale_cache(set(), tmp_path, _NOW) == 0
+    assert other.exists()
+
+
+def test_sweep_stale_cache_answers_without_directory(tmp_path):
+    assert sweep_stale_cache(set(), tmp_path / "nothing", _NOW) == 0
+
+
+def test_sweep_stale_cache_daily_runs_once_a_day(tmp_path):
+    old = STALE_AFTER_SECONDS + 1
+    first = _cached_files(tmp_path, _GONE, old)
+    assert sweep_stale_cache_daily({_LIVE}, tmp_path, _NOW) == len(first)
+    # the files of the next hour stay: the directory was swept today
+    second = _cached_files(tmp_path, _GONE, old)
+    assert sweep_stale_cache_daily({_LIVE}, tmp_path, _NOW + 3600) == 0
+    assert all(path.exists() for path in second)
+    assert sweep_stale_cache_daily({_LIVE}, tmp_path, _NOW + 25 * 3600) == len(second)
+
+
+def test_cache_file_bases_name_files_of_kernels():
+    """Every cache file of this process belongs to a function the sweep knows as alive."""
+    bases = cache_file_bases()
+    checked = 0
+    for dispatcher in _walk_dispatchers():
+        cache = dispatcher._cache
+        if isinstance(cache, NullCache):
+            continue
+        assert cache._impl.filename_base in bases
+        checked += 1
+    assert checked > 0
