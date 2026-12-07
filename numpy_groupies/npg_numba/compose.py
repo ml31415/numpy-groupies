@@ -34,18 +34,15 @@ forced_fill) -> state``
     operations that provide one can be reduced in chunks, and their driver
     then has a parallel path
 
-The parallel path has one state per chunk or one per thread, and more chunks
-than threads: the pool's threads take the chunks from a queue, so a busy core
-delays only its own chunk.  The chunks are aggregated into the state of the
-thread that takes them, so a thread never writes into the state of another and
-no lock is needed.  The float sums fold in the order the chunks reach the
-threads, so they differ in the last bits from run to run - the extremes, the
-counts and the logic are exact.  The thread count is the pool size of numba,
-and one state per thread suffices because a thread id is bounded by it.
-Whether the states are one per chunk or one per thread is a question of memory:
-a state is group-sized, so chunk states cost twice the thread states - with few
-groups per chunk wins (the fold runs in chunk order, the same bits every time),
-with many groups the memory counts.
+The parallel path cuts the values into one chunk per thread its plan asks
+for (``mt.mt_thread_plan``), and every chunk has a state of its own: no two
+threads write into one state, so no lock is needed.  The states are folded in
+the order of the chunks, so a call gives the same bits every time it runs with
+the same number of threads - the float sums differ in the last bits from the
+sequential ones, the extremes, the counts and the logic are exact.  More
+chunks than threads would not keep a call from waiting for a busy core: the
+threading layer hands every thread its share and none takes over another's
+(see ``mt.MT_CHUNKS_PER_THREAD``).
 
 The factory assembles these into ONE compiled driver per operation that owns
 the group loop, bounds checks and pass structure, and exposes it as a function

@@ -242,7 +242,7 @@ aggregate_common_doc = """
         cannot hold ``nan``, so those functions fall back to ``0``.  For complex
         output the default ``nan`` fills with a nan in *both* parts, so that an
         empty group looks the same in every implementation.  Use
-        ``common.default_fill_value(func, dtype)`` to query the value, or pass
+        ``npg.default_fill_value(func, dtype)`` to query the value, or pass
         your own.  ``None`` is a value and not a request: it fills the object
         result of ``array`` and is refused for every other function, since the
         request for a default is made with ``DEFAULT_FILL_VALUE``.  Note that
