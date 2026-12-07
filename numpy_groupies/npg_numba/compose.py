@@ -847,12 +847,13 @@ def _call_kernel_stub(
     a: Any,
     size: int,
     fill_value: AScalar | None,
-    extra_args: tuple[Any, ...] = (),
+    *extra_args: Any,
 ) -> AResult | list[AResult]:
     """The python half of a call of a kernel: the two arrays, the size, the two
-    dtypes and the fill value - plus, for an operation that has one, its own
-    argument as the last one (the ``ddof``, the quantile ``q``, the ``dx``, the
-    ``reverse`` flag); an operation without one hands the driver nothing.
+    dtypes and the fill value - plus, for an operation that has them, the
+    arguments of its own in the one slot of the driver (the ``ddof``, the
+    ``dx``, the ``reverse`` flag, the pair of the quantile and its method); an
+    operation without one hands the driver nothing.
 
     A float16 input is widened to float32 ahead of the driver, an inexact
     result rounded back after it: numba has no float16, and the values survive
@@ -886,7 +887,7 @@ def build(name, driver, resolve, prepare, tick):
             ticks = a.view(np.int64)
             fill = _tick_fill(fill_value, a.dtype)
             return tick(group_idx, ticks, {names}size, fill).view(a.dtype)
-        return _call_kernel_stub(driver, resolve, group_idx, a, size, fill_value, ({names}))
+        return _call_kernel_stub(driver, resolve, group_idx, a, size, fill_value{packed})
 
     def typing(group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None) -> Any:
         out_dtype, aux_dtype, default_fill, message, is_bool, is_exact, low, high, high_exclusive = prepare(
@@ -910,10 +911,10 @@ def build(name, driver, resolve, prepare, tick):
         ) -> Any:
             _require_inputs(group_idx, a)
             if fill_value is None:
-                return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill{arguments})
+                return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill{packed})
             else:
                 _require_fittable(fill_value, is_bool, is_exact, low, high, high_exclusive, message)
-                return driver(group_idx, a, size, out_dtype, aux_dtype, fill_value{arguments})
+                return driver(group_idx, a, size, out_dtype, aux_dtype, fill_value{packed})
 
         _kernel_impl.__qualname__ = name + "_kernel_impl"
         return _kernel_impl
@@ -938,8 +939,11 @@ def _kernel_builder(extras: tuple[tuple[str, str, Any], ...]) -> Callable[..., _
         for extra, annotation, default in extras
     )
     names = "".join(f"{extra}, " for extra, _annotation, _default in extras)
-    arguments = "".join(f", {extra}" for extra, _annotation, _default in extras)
-    source = _KERNEL_SOURCE.format(parameters=parameters, names=names, arguments=arguments)
+    # the driver takes the arguments of the operation in one slot behind the
+    # fill value: the value itself where it is one, a tuple where they are
+    # several, and nothing at all where the operation has none
+    packed = "" if not extras else f", {extras[0][0]}" if len(extras) == 1 else f", ({names.rstrip(', ')})"
+    source = _KERNEL_SOURCE.format(parameters=parameters, names=names, packed=packed)
     filename = f"<{__name__} kernel({names.rstrip(', ')})>"
     linecache.cache[filename] = (len(source), None, source.splitlines(keepends=True), filename)
     # the names the source uses, and the module the functions belong to:
@@ -1203,7 +1207,7 @@ def make_tick_call_q(name: str, handle: KernelHandle, scale: float = 1.0) -> Cal
 
     @njit_stable(name=name)
     def call(group_idx: Any, ticks: Any, q: float, method: str, size: int, fill: int) -> AResult | list[AResult]:
-        return driver(group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill, q * scale, method)
+        return driver(group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill, (q * scale, method))
 
     return call
 

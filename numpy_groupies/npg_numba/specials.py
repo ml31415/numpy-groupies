@@ -16,7 +16,6 @@ few places that read such an element state the type of the local instead.
 
 import functools
 from collections.abc import Callable
-from functools import partial
 from typing import Any, NamedTuple
 
 import numba as nb
@@ -30,6 +29,7 @@ from numpy_groupies.npg_numba.compose import (
     _fill_differs,
     _raise_too_large_for_size,
     build_custom_kernel,
+    build_driver,
     build_kernel,
     complex_less,
     make_tick_call,
@@ -399,9 +399,9 @@ def _median_group(ticks: bool, nans: bool) -> Callable[..., None]:
     variants (plain/nan) - compiled into the four combinations, the branches
     that do not belong to the call not even typed.  The flavours differ in
     the middle of the block and in the missing value, the variants in what a
-    missing value does to the group.  ``buf`` and ``fill_value`` are the two
-    arguments the nan variant needs and the plain one does not; the shared
-    signature keeps the drivers of the two variants the same loop.
+    missing value does to the group.  The signature is the one of every
+    group function of ``_group_drivers``: ``buf`` is the scratch of the nan
+    variant, and the median has no argument of its own to find in ``extra``.
     """
     middle = _middle_of(ticks)
     valid_nan = _valid_nan_scan(ticks)
@@ -412,9 +412,10 @@ def _median_group(ticks: bool, nans: bool) -> Callable[..., None]:
         a_sorted: npt.NDArray[np.number],
         counts: npt.NDArray[np.int64],
         starts: npt.NDArray[np.int64],
-        buf: npt.NDArray[np.number],
         out: npt.NDArray[np.number],
         fill_value: Any,
+        buf: npt.NDArray[np.number],
+        extra: Any,
     ) -> None:
         if counts[g] == 0:
             return  # untouched group, keeps the fill value
@@ -445,12 +446,6 @@ def _median_group(ticks: bool, nans: bool) -> Callable[..., None]:
                 out[g] = middle(a_sorted, starts[g], m)
 
     return group
-
-
-_median_group_plain = _median_group(False, False)
-_median_group_nan = _median_group(False, True)
-_tick_median_group_plain = _median_group(True, False)
-_tick_median_group_nan = _median_group(True, True)
 
 
 def _quantile_at(a_sorted: npt.NDArray[np.number], begin: int, m: int, q: float, method: str) -> np.number:
@@ -543,58 +538,44 @@ def _quantile_at_ticks(a_sorted: npt.NDArray[np.int64], begin: int, m: int, q: f
 _quantile_at_ticks = njit_stable(_quantile_at_ticks, name="tick_quantile_at")
 
 
-def _quantile_group_plain(
-    g: int,
-    a_sorted: npt.NDArray[np.number],
-    counts: npt.NDArray[np.int64],
-    starts: npt.NDArray[np.int64],
-    buf: npt.NDArray[np.number],
-    out: npt.NDArray[np.number],
-    fill_value: float,
-    q: float,
-    method: str,
-) -> None:
-    """the quantile of one group of the placed values.
+@functools.lru_cache(maxsize=4)
+def _quantile_group(nans: bool, scale: float) -> Callable[..., None]:
+    """the quantile of one group of the placed values, the nan values of the
+    group left out by the nan variant.
 
-    The arguments of the nan variant it does not use are there for the reason
-    stated at ``_median_group``.
+    ``scale`` is the unit of the argument: the percentile takes it in percent
+    and scales it down before it reaches the selection.
     """
-    if counts[g] == 0:
-        return  # untouched group, keeps the fill value
-    m = _valid_plain(g, a_sorted, counts, starts)
-    if m == 0:
-        # a nan-poisoned group - the poison is shaped like the output: the
-        # cell's fill value of the output dtype, times nan (a plain nan in a
-        # complex column would leave its imaginary part at zero)
-        out[g] = out[g] * np.nan
-    else:
-        out[g] = _quantile_at(a_sorted, starts[g], m, q, method)
+    unit = "percentile" if scale != 1.0 else "quantile"
 
+    @njit_stable(name=f"{'nan' if nans else ''}{unit}_group")
+    def group(
+        g: int,
+        a_sorted: npt.NDArray[np.number],
+        counts: npt.NDArray[np.int64],
+        starts: npt.NDArray[np.int64],
+        out: npt.NDArray[np.number],
+        fill_value: float,
+        buf: npt.NDArray[np.number],
+        extra: Any,
+    ) -> None:
+        if counts[g] == 0:
+            return  # untouched group, keeps the fill value
+        q, method = extra
+        if nans:
+            m = _valid_nan(g, a_sorted, counts, starts, buf)
+            if m == 0:
+                out[g] = fill_value
+            else:
+                out[g] = _quantile_at(buf, 0, m, q * scale, method)
+        else:
+            m = _valid_plain(g, a_sorted, counts, starts)
+            if m == 0:
+                out[g] = out[g] * np.nan
+            else:
+                out[g] = _quantile_at(a_sorted, starts[g], m, q * scale, method)
 
-def _quantile_group_nan(
-    g: int,
-    a_sorted: npt.NDArray[np.number],
-    counts: npt.NDArray[np.int64],
-    starts: npt.NDArray[np.int64],
-    buf: npt.NDArray[np.number],
-    out: npt.NDArray[np.number],
-    fill_value: float,
-    q: float,
-    method: str,
-) -> None:
-    """the quantile of one group, the nan values of the group left out"""
-    if counts[g] == 0:
-        return  # untouched group, keeps the fill value
-    m = _valid_nan(g, a_sorted, counts, starts, buf)
-    if m == 0:
-        # all-nan group: it keeps the fill value
-        out[g] = fill_value
-    else:
-        out[g] = _quantile_at(buf, 0, m, q, method)
-
-
-_quantile_group_plain = njit_stable(_quantile_group_plain, name="quantile_group")
-_quantile_group_nan = njit_stable(_quantile_group_nan, name="nanquantile_group")
+    return group
 
 
 def _tick_quantile_group(nans: bool) -> Callable[..., None]:
@@ -612,14 +593,14 @@ def _tick_quantile_group(nans: bool) -> Callable[..., None]:
         a_sorted: npt.NDArray[np.int64],
         counts: npt.NDArray[np.int64],
         starts: npt.NDArray[np.int64],
-        buf: npt.NDArray[np.int64],
         out: npt.NDArray[np.int64],
         fill_value: int,
-        q: float,
-        method: str,
+        buf: npt.NDArray[np.int64],
+        extra: Any,
     ) -> None:
         if counts[g] == 0:
             return  # untouched group, keeps the fill value
+        q, method = extra
         if nans:
             m = valid_nan(g, a_sorted, counts, starts, buf)
             if m == 0:
@@ -806,47 +787,67 @@ _NS_PER_VALUE_TOPK = 8.0
 _NS_PER_VALUE_MODE = 14.0
 
 
-def _median_driver_factory(nans: bool, ticks: bool = False) -> Callable[..., npt.NDArray[np.number]]:
-    # both drivers work on the ONE compiled body of the block of a group (see
-    # ``_median_group``); the counting sort is the shared one of the module
-    # (see the note at ``_count``)
-    group = _median_group(ticks, nans)
+def _no_scratch(largest: int, dtype: np.dtype) -> npt.NDArray[np.number]:
+    """the scratch of a group function that needs none"""
+    return np.empty(0, dtype)
 
-    def driver(
+
+def _block_scratch(largest: int, dtype: np.dtype) -> npt.NDArray[np.number]:
+    """a buffer for the values of the largest block - the scratch of the nan
+    variants, which filter the missing values out of a block into it"""
+    return np.empty(largest, dtype)
+
+
+_no_scratch = njit_stable(_no_scratch)
+_block_scratch = njit_stable(_block_scratch)
+
+
+def _group_drivers(
+    name: str,
+    group: Callable[..., None],
+    scratch: Callable[..., Any],
+    ns_per_value: float,
+) -> tuple[Callable[..., Any], Callable[..., Any]]:
+    """The compiled driver and the parallel passes of an operation that
+    answers one value per group out of the block of its values.
+
+    A counting sort places the values of every group in a contiguous block
+    (the order within a block is arbitrary), and ``group(g, a_sorted, counts,
+    starts, out, fill_value, scratch, extra)`` writes the answer of one block
+    into ``out[g]`` - ``extra`` the argument the operation has of its own,
+    the zero of one that has none.  ``scratch(largest, dtype)`` allocates what
+    a group function needs beside the block, sized for the largest block it
+    is going to see.
+
+    The parallel passes cut the *groups* into ranges: gate, counting sort and
+    range cut are the shared setup of ``_group_mt_setup``.  Every group
+    belongs to exactly one range and every range has a scratch of its own, so
+    no two threads touch one block, nothing is folded afterwards and the
+    result is the sequential one bit for bit.  The scratch of a range is
+    sized after the largest block of that range - summed over the ranges no
+    more than the sequential path holds.
+    """
+
+    def passes(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        size_arg: int,
+        n_groups: int,
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        extra: Any,
     ) -> npt.NDArray[np.number]:
-        # median is order-insensitive and takes nothing of its own
-        size = resolve_max_groups(group_idx, size_arg)
-        out = np.full(size, fill_value, out_dtype)
-        # counting-sort placement into contiguous group-blocks (the order
-        # within a block is arbitrary, which the median ignores)
-        counts, starts, a_sorted = _place_values(group_idx, a, size)
-        # the nan variant filters the nans out into a buffer of its own, the
-        # plain one needs none
-        buf = np.empty(group_idx.size, a.dtype) if nans else np.empty(0, a.dtype)
-        for g in range(size):
-            group(g, a_sorted, counts, starts, buf, out, fill_value)
+        out = np.full(n_groups, fill_value, out_dtype)
+        counts, starts, a_sorted = _place_values(group_idx, a, n_groups)
+        largest = 0
+        for g in range(n_groups):
+            largest = max(largest, counts[g])
+        room = scratch(largest, a.dtype)
+        for g in range(n_groups):
+            group(g, a_sorted, counts, starts, out, fill_value, room, extra)
         return out
 
-    return njit_stable(driver, name=f"{'nan' if nans else ''}{'tick_' if ticks else ''}median_driver")
-
-
-def _median_mt_factory(
-    nans: bool, driver: Callable[..., npt.NDArray[np.number]], ticks: bool = False
-) -> Callable[..., npt.NDArray[np.number]]:
-    """The parallel passes of the median: the groups cut into ranges.
-
-    Gate, counting sort and range cut are the shared setup of
-    ``_group_mt_setup``; every group belongs to exactly one range, so no two
-    threads touch one block, nothing is folded afterwards and the result is
-    the sequential driver's bit for bit.
-    """
-    group = _median_group(ticks, nans)
+    passes = njit_stable(passes, name=f"{name}_passes")
 
     def mt_passes(
         group_idx: npt.NDArray[np.integer],
@@ -861,108 +862,74 @@ def _median_mt_factory(
         state_bytes: int = 8,
     ) -> npt.NDArray[np.number]:
         # the number of the groups, resolved once for the setup and for the
-        # sequential driver behind it
-        # the scan for the largest index is written out here and not asked of
-        # ``resolve_max_groups``: in this parallel function the compiler spreads
-        # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
+        # sequential passes behind it.  The scan for the largest index is
+        # written out here and not asked of ``resolve_max_groups``: in this
+        # parallel function the compiler spreads it over the threads (5
+        # million indices: 0.5 ms against 1.5 ms)
         n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
-        setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_SELECT, n_threads)
+        setup = _group_mt_setup(group_idx, a, n_groups, ns_per_value, n_threads)
         if setup is None:
-            # not worth a parallel region: the sequential driver, bit for bit
-            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value)
+            # not worth a parallel region: the sequential passes, bit for bit
+            return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra)
         # unpacked before the prange - a tuple that crosses the parallel
         # border trips numba's gufunc creation (parfor_lowering reads a .loc
         # of it that is not there)
         counts, starts, a_sorted, edges, largest = setup
-        # the same seeding of the empty groups as the sequential driver gives
+        # the same seeding of the empty groups as the sequential passes give
         # them
         out = np.full(counts.size, fill_value, out_dtype)
-        # the buffer of a range is sized after the largest block of that
-        # range - summed over the ranges at most the number of the values, so
-        # the parallel path holds no more scratch than the sequential one
-        bufs = [np.empty(k, a.dtype) for k in largest] if nans else [np.empty(0, a.dtype)] * largest.size
+        rooms = [scratch(k, a.dtype) for k in largest]
         for c in nb.prange(largest.size):
-            buf = bufs[c]
+            room = rooms[c]
             for g in range(edges[c], edges[c + 1]):
-                group(g, a_sorted, counts, starts, buf, out, fill_value)
+                group(g, a_sorted, counts, starts, out, fill_value, room, extra)
         return out
 
-    return njit_stable(
-        mt_passes, name=f"{'nan' if nans else ''}{'tick_' if ticks else ''}median_mt_passes", parallel=True
+    return (
+        build_driver(name, passes, "_driver"),
+        njit_stable(mt_passes, name=f"{name}_mt_passes", parallel=True),
     )
 
 
-def _tick_quantile_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
-    """The driver of the quantile of the ticks - the same counting sort and
-    selection the median uses, and numpy's rule of the interpolation on the
-    ticks of the values."""
-    group = _tick_quantile_group(nans)
+def _group_factories(
+    name: str,
+    group_of: Callable[[bool], Callable[..., None]],
+    scratch_of: Callable[[bool], Callable[..., Any]],
+    ns_per_value: float,
+) -> tuple[Callable[[bool], Any], Callable[[bool, Any], Any]]:
+    """The two factories ``build_custom_kernel`` asks for - the one of the
+    driver and the one of the parallel passes, by the nan variant - out of the
+    group function and the scratch of an operation (see ``_group_drivers``)."""
 
-    def driver(
-        group_idx: npt.NDArray[np.integer],
-        a: npt.NDArray[np.int64],
-        size_arg: int,
-        out_dtype: np.dtype,
-        aux_dtype: np.dtype,
-        fill_value: int,
-        q: float,
-        method: str,
-    ) -> npt.NDArray[np.int64]:
-        size = resolve_max_groups(group_idx, size_arg)
-        out = np.full(size, fill_value, out_dtype)
-        # counting-sort placement into contiguous group-blocks (the order
-        # within a block is arbitrary, which the quantile ignores)
-        counts, starts, a_sorted = _place_values(group_idx, a, size)
-        # the nan variant filters the NaT ticks out into a buffer of its own,
-        # the plain one needs none
-        buf = np.empty(group_idx.size, a.dtype) if nans else np.empty(0, a.dtype)
-        for g in range(size):
-            group(g, a_sorted, counts, starts, buf, out, fill_value, q, method)
-        return out
+    @functools.cache
+    def drivers(nans: bool) -> tuple[Callable[..., Any], Callable[..., Any]]:
+        return _group_drivers(("nan" if nans else "") + name, group_of(nans), scratch_of(nans), ns_per_value)
 
-    return njit_stable(driver, name=f"{'nan' if nans else ''}tick_quantile_driver")
+    return (lambda nans: drivers(nans)[0]), (lambda nans, driver: drivers(nans)[1])
 
 
-def _tick_quantile_mt_factory(
-    nans: bool, driver: Callable[..., npt.NDArray[np.int64]]
-) -> Callable[..., npt.NDArray[np.number]]:
-    """The parallel passes of the quantile of the ticks: the groups cut into
-    ranges, every group in exactly one of them - the result of the sequential
-    driver bit for bit."""
-    group = _tick_quantile_group(nans)
+def _scratch_of_nans(nans: bool) -> Callable[..., Any]:
+    """the scratch of the selections: the nan variant filters the missing
+    values out into a buffer of its own, the plain one needs none"""
+    return _block_scratch if nans else _no_scratch
 
-    def mt_passes(
-        group_idx: npt.NDArray[np.integer],
-        a: npt.NDArray[np.int64],
-        size_arg: int,
-        out_dtype: np.dtype,
-        aux_dtype: np.dtype,
-        fill_value: int,
-        extra: Any,
-        n_threads: int,
-        cache_limit: int = 0,
-        state_bytes: int = 8,
-    ) -> npt.NDArray[np.int64]:
-        # the number of the groups, resolved once for the setup and for the
-        # sequential driver behind it
-        # the scan for the largest index is written out here and not asked of
-        # ``resolve_max_groups``: in this parallel function the compiler spreads
-        # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
-        n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
-        setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_SELECT, n_threads)
-        if setup is None:
-            # not worth a parallel region: the sequential driver, bit for bit
-            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra[0], extra[1])
-        counts, starts, a_sorted, edges, largest = setup
-        out = np.full(counts.size, fill_value, out_dtype)
-        bufs = [np.empty(k, a.dtype) for k in largest] if nans else [np.empty(0, a.dtype)] * largest.size
-        for c in nb.prange(largest.size):
-            buf = bufs[c]
-            for g in range(edges[c], edges[c + 1]):
-                group(g, a_sorted, counts, starts, buf, out, fill_value, extra[0], extra[1])
-        return out
 
-    return njit_stable(mt_passes, name=f"{'nan' if nans else ''}tick_quantile_mt_passes", parallel=True)
+_tick_median_driver, _tick_median_mt = _group_factories(
+    "tick_median", lambda nans: _median_group(True, nans), _scratch_of_nans, _NS_PER_VALUE_SELECT
+)
+_median_driver, _median_mt = _group_factories(
+    "median", lambda nans: _median_group(False, nans), _scratch_of_nans, _NS_PER_VALUE_SELECT
+)
+_tick_quantile_driver, _tick_quantile_mt = _group_factories(
+    "tick_quantile", _tick_quantile_group, _scratch_of_nans, _NS_PER_VALUE_SELECT
+)
+_quantile_driver, _quantile_mt = _group_factories(
+    "quantile", lambda nans: _quantile_group(nans, 1.0), _scratch_of_nans, _NS_PER_VALUE_SELECT
+)
+# the percentile takes its argument in percent
+_percentile_driver, _percentile_mt = _group_factories(
+    "percentile", lambda nans: _quantile_group(nans, 0.01), _scratch_of_nans, _NS_PER_VALUE_SELECT
+)
 
 
 tick_median = build_custom_kernel(
@@ -970,8 +937,8 @@ tick_median = build_custom_kernel(
     # the numeric median's driver and parallel passes with the tick bodies:
     # the exact int64 middle, and the NaT tick as the missing value - the
     # answer stays on the tick grid
-    driver_factory=lambda nans: _median_driver_factory(nans, True),
-    mt_driver_factory=lambda nans, driver: _median_mt_factory(nans, driver, True),
+    driver_factory=_tick_median_driver,
+    mt_driver_factory=_tick_median_mt,
     rule=rule_int64,
     fill_default=0,
     doc="Median of the ticks of every group, the exact middle of the ticks - the tick of a NaT poisons its group, and the nan form leaves it out",
@@ -980,8 +947,8 @@ tick_median = build_custom_kernel(
 
 median = build_custom_kernel(
     "median",
-    driver_factory=_median_driver_factory,
-    mt_driver_factory=_median_mt_factory,
+    driver_factory=_median_driver,
+    mt_driver_factory=_median_mt,
     rule=rule_float,
     fill_default=np.nan,
     doc="Median of the values of every group",
@@ -993,99 +960,13 @@ median = build_custom_kernel(
 )
 
 
-def _quantile_driver_factory(
-    nans: bool, scale: float = 1.0, name: str = "quantile"
-) -> Callable[..., npt.NDArray[np.number]]:
-    """The driver of the quantile - the median is the quantile 0.5.
-
-    It groups the data the way the median does: a counting sort places the
-    values of every group in a contiguous block, the wanted quantile is
-    selected out of it.  The percentile's driver scales its percent argument
-    down before it reaches the selection.
-    """
-    op_name = ("nan" if nans else "") + name
-    group = _quantile_group_nan if nans else _quantile_group_plain
-
-    def driver(
-        group_idx: npt.NDArray[np.integer],
-        a: npt.NDArray[np.number],
-        size_arg: int,
-        out_dtype: np.dtype,
-        aux_dtype: np.dtype,
-        fill_value: float,
-        q: float,
-        method: str,
-    ) -> npt.NDArray[np.number]:
-        # the quantile is order-insensitive and takes its quantile
-        size = resolve_max_groups(group_idx, size_arg)
-        out = np.full(size, fill_value, out_dtype)
-        # counting-sort placement into contiguous group-blocks (the order
-        # within a block is arbitrary, which the quantile ignores)
-        counts, starts, a_sorted = _place_values(group_idx, a, size)
-        # the nan variant filters the nans out into a buffer of its own, the
-        # plain one needs none
-        buf = np.empty(group_idx.size, a.dtype) if nans else np.empty(0, a.dtype)
-        # the percentile takes its argument in percent
-        fraction = q * scale
-        for g in range(size):
-            group(g, a_sorted, counts, starts, buf, out, fill_value, fraction, method)
-        return out
-
-    return njit_stable(driver, name=f"{op_name}_driver")
-
-
-def _quantile_mt_factory(
-    nans: bool, driver: Callable[..., npt.NDArray[np.number]], scale: float = 1.0, name: str = "quantile"
-) -> Callable[..., npt.NDArray[np.number]]:
-    """The parallel passes of the quantile, the groups cut into ranges - the
-    same shape as ``_median_mt_factory``, for the same reasons."""
-    op_name = ("nan" if nans else "") + name
-    group = _quantile_group_nan if nans else _quantile_group_plain
-
-    def mt_passes(
-        group_idx: npt.NDArray[np.integer],
-        a: npt.NDArray[np.number],
-        size_arg: int,
-        out_dtype: np.dtype,
-        aux_dtype: np.dtype,
-        fill_value: float,
-        extra: Any,
-        n_threads: int,
-        cache_limit: int = 0,
-        state_bytes: int = 8,
-    ) -> npt.NDArray[np.number]:
-        # the number of the groups, resolved once for the setup and for the
-        # sequential driver behind it
-        # the scan for the largest index is written out here and not asked of
-        # ``resolve_max_groups``: in this parallel function the compiler spreads
-        # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
-        n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
-        setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_SELECT, n_threads)
-        if setup is None:
-            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra[0] * scale, extra[1])
-        # unpacked before the prange - see the note in _median_mt_factory
-        counts, starts, a_sorted, edges, largest = setup
-        out = np.full(counts.size, fill_value, out_dtype)
-        bufs = [np.empty(k, a.dtype) for k in largest] if nans else [np.empty(0, a.dtype)] * largest.size
-        # the percentile takes its argument in percent
-        fraction = extra[0] * scale
-        method = extra[1]
-        for c in nb.prange(largest.size):
-            buf = bufs[c]
-            for g in range(edges[c], edges[c + 1]):
-                group(g, a_sorted, counts, starts, buf, out, fill_value, fraction, method)
-        return out
-
-    return njit_stable(mt_passes, name=f"{op_name}_mt_passes", parallel=True)
-
-
 tick_quantile = build_custom_kernel(
     "tick_quantile",
     # the median's counting sort and selection, with numpy's rule of the
     # interpolation on the ticks - the branch on the method happens once per
     # group
-    driver_factory=_tick_quantile_driver_factory,
-    mt_driver_factory=_tick_quantile_mt_factory,
+    driver_factory=_tick_quantile_driver,
+    mt_driver_factory=_tick_quantile_mt,
     rule=rule_int64,
     fill_default=0,
     doc="Quantile of the ticks of every group, the way numpy computes it - the tick of a NaT poisons its group, and the nan form leaves it out",
@@ -1094,8 +975,8 @@ tick_quantile = build_custom_kernel(
 
 quantile = build_custom_kernel(
     "quantile",
-    driver_factory=_quantile_driver_factory,
-    mt_driver_factory=_quantile_mt_factory,
+    driver_factory=_quantile_driver,
+    mt_driver_factory=_quantile_mt,
     rule=rule_float,
     fill_default=np.nan,
     doc="Quantile of the values of every group",
@@ -1111,8 +992,8 @@ percentile = build_custom_kernel(
     "percentile",
     # the driver and the parallel passes of the quantile, with the argument
     # scaled down: the percentile is the quantile in percent
-    driver_factory=partial(_quantile_driver_factory, scale=0.01, name="percentile"),
-    mt_driver_factory=partial(_quantile_mt_factory, scale=0.01, name="percentile"),
+    driver_factory=_percentile_driver,
+    mt_driver_factory=_percentile_mt,
     rule=rule_float,
     fill_default=np.nan,
     doc="Percentile of the values of every group - the quantile in percent",
@@ -1281,7 +1162,7 @@ def _sort_mt_factory(
         setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_SORT, n_threads)
         if setup is None:
             return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, reverse)
-        # unpacked before the prange - see the note in _median_mt_factory
+        # unpacked before the prange - see the note in _group_drivers
         counts, starts, a_sorted, edges, _ = setup
         for c in nb.prange(edges.size - 1):
             for g in range(edges[c], edges[c + 1]):
@@ -1459,9 +1340,9 @@ def _topk_driver_factory(ticks: bool) -> Callable[..., npt.NDArray[np.number]]:
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
-        k: int,
-        largest: bool,
+        extra: Any,
     ) -> npt.NDArray[np.number]:
+        k, largest = extra
         size = resolve_max_groups(group_idx, size_arg)
         counts, starts, a_sorted = _place_values(group_idx, a, size)
         out = np.full((size, k), fill_value, out_dtype)
@@ -1508,8 +1389,8 @@ def _topk_mt_factory(
         n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
         setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_TOPK, n_threads)
         if setup is None:
-            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, k, largest)
-        # unpacked before the prange - see the note in _median_mt_factory
+            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra)
+        # unpacked before the prange - see the note in _group_drivers
         counts, starts, a_sorted, edges, _ = setup
         out = np.full((counts.size, k), fill_value, out_dtype)
         if k == 0:
@@ -1589,37 +1470,45 @@ def _count_distinct(
     return distinct, has_nan
 
 
-@njit_stable
-def _nunique_group(
-    g: int,
-    a_sorted: npt.NDArray[np.number],
-    counts: npt.NDArray[np.int64],
-    starts: npt.NDArray[np.int64],
-    out: npt.NDArray[np.integer],
-    slots: npt.NDArray[np.number],
-    gens: npt.NDArray[np.int32],
-    count_nans: bool,
-) -> None:
+@functools.lru_cache(maxsize=2)
+def _nunique_group(nans: bool) -> Callable[..., None]:
     """the number of the distinct values of one group of the placed values.
 
-    ``slots``/``gens`` are the caller's hash table, one per parallel range -
-    one thread writes into its own, none of another; the group index is the
-    generation, so no clearing between groups.
+    ``table`` - the slots and their generations - is the hash table of the
+    caller, one per parallel range: one thread writes into its own, none of
+    another; the group index is the generation, so no clearing between
+    groups.  The plain variant counts the nans of a group as one value, the
+    nan variant leaves them out.
     """
-    n = counts[g]
-    if n == 0:
-        return  # untouched group, keeps the fill value
-    # this group's table holds only as many slots as it needs - the slots of
-    # the other groups are not touched
-    mask = 1
-    while mask < 2 * n:
-        mask *= 2
-    mask -= 1
-    distinct, has_nan = _count_distinct(a_sorted, starts[g], n, slots, gens, g, mask)
-    if has_nan and count_nans:
-        # the plain variant counts the nans of the group as one value
-        distinct += 1
-    out[g] = distinct
+
+    @njit_stable(name=f"{'nan' if nans else ''}nunique_group")
+    def group(
+        g: int,
+        a_sorted: npt.NDArray[np.number],
+        counts: npt.NDArray[np.int64],
+        starts: npt.NDArray[np.int64],
+        out: npt.NDArray[np.integer],
+        fill_value: Any,
+        table: tuple[npt.NDArray[np.number], npt.NDArray[np.int32]],
+        extra: Any,
+    ) -> None:
+        n = counts[g]
+        if n == 0:
+            return  # untouched group, keeps the fill value
+        # this group's table holds only as many slots as it needs - the slots of
+        # the other groups are not touched
+        mask = 1
+        while mask < 2 * n:
+            mask *= 2
+        mask -= 1
+        slots, gens = table
+        distinct, has_nan = _count_distinct(a_sorted, starts[g], n, slots, gens, g, mask)
+        if has_nan and not nans:
+            # the plain variant counts the nans of the group as one value
+            distinct += 1
+        out[g] = distinct
+
+    return group
 
 
 def _table_capacity(n: int) -> int:
@@ -1634,91 +1523,25 @@ def _table_capacity(n: int) -> int:
 _table_capacity = njit_stable(_table_capacity)
 
 
-def _nunique_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
-    """The driver of the distinct count: counting-sort placement, then a hash
-    table per group - no ordering of the values needed.  The plain variant
-    counts the nans as one value, the nan variant leaves them out.
-    """
-    op_name = "nannunique" if nans else "nunique"
-    capacity_of = _table_capacity
-
-    def driver(
-        group_idx: npt.NDArray[np.integer],
-        a: npt.NDArray[np.number],
-        size_arg: int,
-        out_dtype: np.dtype,
-        aux_dtype: np.dtype,
-        fill_value: float,
-    ) -> npt.NDArray[np.number]:
-        # the number of the distinct values takes nothing of its own
-        size = resolve_max_groups(group_idx, size_arg)
-        out = np.full(size, fill_value, out_dtype)
-        # counting-sort placement into contiguous group-blocks
-        counts, starts, a_sorted = _place_values(group_idx, a, size)
-        max_count = 0
-        for g in range(size):
-            max_count = max(max_count, counts[g])
-        capacity = capacity_of(max_count)
-        slots = np.empty(capacity, a.dtype)
-        # the generation of a group says which of the slots it uses
-        gens = np.full(capacity, -1, np.int32)
-        for g in range(size):
-            _nunique_group(g, a_sorted, counts, starts, out, slots, gens, not nans)
-        return out
-
-    return njit_stable(driver, name=f"{op_name}_driver")
+def _distinct_table(largest: int, dtype: np.dtype) -> tuple[npt.NDArray[np.number], npt.NDArray[np.int32]]:
+    """the hash table of the distinct count, for blocks of up to ``largest``
+    values: the slots of the values and the generation that says which group
+    wrote a slot - scratch that every group clears by its generation."""
+    capacity = _table_capacity(largest)
+    return np.empty(capacity, dtype), np.full(capacity, -1, np.int32)
 
 
-def _nunique_mt_factory(
-    nans: bool, driver: Callable[..., npt.NDArray[np.number]]
-) -> Callable[..., npt.NDArray[np.number]]:
-    """The parallel passes of the distinct count: the groups cut into ranges.
+_distinct_table = njit_stable(_distinct_table)
 
-    A hash table of its own per range - scratch that every group clears by
-    its generation, which two ranges cannot do in one table.  Sized after the
-    range's largest block: summed over the ranges at most twice the number of
-    the values, where a table per the global maximum would be that per thread.
-    """
-    capacity_of = _table_capacity
-
-    def mt_passes(
-        group_idx: npt.NDArray[np.integer],
-        a: npt.NDArray[np.number],
-        size_arg: int,
-        out_dtype: np.dtype,
-        aux_dtype: np.dtype,
-        fill_value: float,
-        extra: Any,
-        n_threads: int,
-        cache_limit: int = 0,
-        state_bytes: int = 8,
-    ) -> npt.NDArray[np.number]:
-        # the number of the groups, resolved once for the setup and for the
-        # sequential driver behind it
-        # the scan for the largest index is written out here and not asked of
-        # ``resolve_max_groups``: in this parallel function the compiler spreads
-        # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
-        n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
-        setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_NUNIQUE, n_threads)
-        if setup is None:
-            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value)
-        # unpacked before the prange - see the note in _median_mt_factory
-        counts, starts, a_sorted, edges, largest = setup
-        out = np.full(counts.size, fill_value, out_dtype)
-        tables = [(np.empty(capacity_of(k), a.dtype), np.full(capacity_of(k), -1, np.int32)) for k in largest]
-        for c in nb.prange(largest.size):
-            slots, gens = tables[c]
-            for g in range(edges[c], edges[c + 1]):
-                _nunique_group(g, a_sorted, counts, starts, out, slots, gens, not nans)
-        return out
-
-    return njit_stable(mt_passes, name=f"{'nan' if nans else ''}nunique_mt_passes", parallel=True)
+_nunique_driver, _nunique_mt = _group_factories(
+    "nunique", _nunique_group, lambda nans: _distinct_table, _NS_PER_VALUE_NUNIQUE
+)
 
 
 nunique = build_custom_kernel(
     "nunique",
-    driver_factory=_nunique_driver_factory,
-    mt_driver_factory=_nunique_mt_factory,
+    driver_factory=_nunique_driver,
+    mt_driver_factory=_nunique_mt,
     rule=rule_int64,
     fill_default=0,
     doc="Number of distinct values of every group",
@@ -1743,19 +1566,21 @@ def _mode_group(
     counts: npt.NDArray[np.int64],
     starts: npt.NDArray[np.int64],
     out: npt.NDArray[np.number],
-    slots: npt.NDArray[np.number],
-    gens: npt.NDArray[np.int32],
-    slot_counts: npt.NDArray[np.int64],
+    fill_value: Any,
+    table: tuple[npt.NDArray[np.number], npt.NDArray[np.int32], npt.NDArray[np.int64]],
+    extra: Any,
 ) -> None:
     """The most frequent value of one group of the placed values, into row ``g``.
 
-    ``slots``/``gens``/``slot_counts`` are the caller's table, one per
-    parallel range; the group index is the generation, so no clearing between
-    groups - a stale slot is overwritten at the first touch.
+    ``table`` - the slots, their generations and their counts - is the table
+    of the caller, one per parallel range; the group index is the generation,
+    so no clearing between groups - a stale slot is overwritten at the first
+    touch.
     """
     n = counts[g]
     if n == 0:
         return  # untouched group, keeps the fill value
+    slots, gens, slot_counts = table
     # the table of this group holds only as many slots as the group needs -
     # the slots of the other groups are not touched
     mask = 1
@@ -1799,93 +1624,27 @@ def _mode_group(
         out[g] = best_value
 
 
-def _mode_driver_factory() -> Callable[..., npt.NDArray[np.number]]:
-    """The driver of the mode: counting-sort placement, then the hash table
-    count of every block - no ordering of the values needed, like the
-    distinct count."""
-    capacity_of = _table_capacity
-
-    def driver(
-        group_idx: npt.NDArray[np.integer],
-        a: npt.NDArray[np.number],
-        size_arg: int,
-        out_dtype: np.dtype,
-        aux_dtype: np.dtype,
-        fill_value: float,
-    ) -> npt.NDArray[np.number]:
-        # the mode takes nothing of its own
-        size = resolve_max_groups(group_idx, size_arg)
-        out = np.full(size, fill_value, out_dtype)
-        # counting-sort placement into contiguous group-blocks
-        counts, starts, a_sorted = _place_values(group_idx, a, size)
-        max_count = 0
-        for g in range(size):
-            max_count = max(max_count, counts[g])
-        capacity = capacity_of(max_count)
-        slots = np.empty(capacity, a.dtype)
-        gens = np.full(capacity, -1, np.int32)
-        slot_counts = np.empty(capacity, np.int64)
-        for g in range(size):
-            _mode_group(g, a_sorted, counts, starts, out, slots, gens, slot_counts)
-        return out
-
-    return njit_stable(driver, name="mode_driver")
+def _mode_table(
+    largest: int, dtype: np.dtype
+) -> tuple[npt.NDArray[np.number], npt.NDArray[np.int32], npt.NDArray[np.int64]]:
+    """the hash table of the mode: the one of the distinct count, with the
+    count of every slot beside it"""
+    capacity = _table_capacity(largest)
+    return np.empty(capacity, dtype), np.full(capacity, -1, np.int32), np.empty(capacity, np.int64)
 
 
-def _mode_mt_factory(driver: Callable[..., npt.NDArray[np.number]]) -> Callable[..., npt.NDArray[np.number]]:
-    """The parallel passes of the mode: the groups cut into ranges.
+_mode_table = njit_stable(_mode_table)
 
-    A hash table of its own per range, sized after the range's largest block,
-    like the table of the distinct count is.
-    """
-    capacity_of = _table_capacity
-
-    def mt_passes(
-        group_idx: npt.NDArray[np.integer],
-        a: npt.NDArray[np.number],
-        size_arg: int,
-        out_dtype: np.dtype,
-        aux_dtype: np.dtype,
-        fill_value: float,
-        extra: Any,
-        n_threads: int,
-        cache_limit: int = 0,
-        state_bytes: int = 8,
-    ) -> npt.NDArray[np.number]:
-        # the number of the groups, resolved once for the setup and for the
-        # sequential driver behind it
-        # the scan for the largest index is written out here and not asked of
-        # ``resolve_max_groups``: in this parallel function the compiler spreads
-        # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
-        n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
-        setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_MODE, n_threads)
-        if setup is None:
-            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value)
-        # unpacked before the prange - see the note in _median_mt_factory
-        counts, starts, a_sorted, edges, largest = setup
-        out = np.full(counts.size, fill_value, out_dtype)
-        tables = [
-            (
-                np.empty(capacity_of(k), a.dtype),
-                np.full(capacity_of(k), -1, np.int32),
-                np.empty(capacity_of(k), np.int64),
-            )
-            for k in largest
-        ]
-        for c in nb.prange(largest.size):
-            slots, gens, slot_counts = tables[c]
-            for g in range(edges[c], edges[c + 1]):
-                _mode_group(g, a_sorted, counts, starts, out, slots, gens, slot_counts)
-        return out
-
-    return njit_stable(mt_passes, name="mode_mt_passes", parallel=True)
+# the mode has no nan variant: the missing values are in no selection
+_mode_driver, _mode_mt = _group_factories(
+    "mode", lambda nans: _mode_group, lambda nans: _mode_table, _NS_PER_VALUE_MODE
+)
 
 
 mode = build_custom_kernel(
     "mode",
-    # the mode has no nan variant: the missing values are in no selection
-    driver_factory=lambda nans: _mode_driver_factory(),
-    mt_driver_factory=lambda nans, driver: _mode_mt_factory(driver),
+    driver_factory=_mode_driver,
+    mt_driver_factory=_mode_mt,
     rule=rule_same,
     fill_default=nan,
     nans=False,
