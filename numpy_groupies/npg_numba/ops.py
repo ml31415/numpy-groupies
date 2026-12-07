@@ -229,6 +229,10 @@ def _driver_call(handle: KernelHandle, n_extras: int) -> Callable[..., Any]:
                         machine,
                         state_bytes,
                     )
+        if n_extras == 0:
+            # most operations have no argument of their own, and the plain
+            # call is the quicker one
+            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value)
         return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, *extra)
 
     return call
