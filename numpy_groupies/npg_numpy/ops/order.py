@@ -1,17 +1,15 @@
-"""The order statistics of the numpy implementation: the median, the quantile,
-the percentile, the number of distinct values, the sort - the operations that
-need the values of a group in their order, gathered group by group first."""
-
-from typing import Any, cast
+"""The order statistics of the numpy implementation: ``median``, ``quantile`` and
+``percentile``, and their exact forms on the ticks of temporal values.
+"""
 
 import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.fills import nan_of
 from numpy_groupies.functions import QUANTILE_METHODS
-from numpy_groupies.npg_numpy.steps import group_order, sort_key
+from numpy_groupies.npg_numpy.steps import group_order
 from numpy_groupies.temporal import NAT_TICK
-from numpy_groupies.typing import AResult, AScalar
+from numpy_groupies.typing import AScalar
 
 # the quantile interpolations between the two values it falls between, under
 # the names numpy uses for them
@@ -178,165 +176,6 @@ def _percentile(
     return _quantile(group_idx, a, size, fill_value, dtype=dtype, q=q / 100.0, method=method)
 
 
-def _topk(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.number],
-    size: int,
-    fill_value: AScalar,
-    dtype: npt.DTypeLike | None = None,
-    k: int = 5,
-    largest: bool = True,
-) -> npt.NDArray[np.generic]:
-    """The k largest (or the k smallest) values of every group, one row per
-    group and k columns in the order of their rank - the largest first if
-    ``largest`` is true, the smallest first otherwise; a group with fewer
-    than k values fills the empty places with the fill value.
-
-    The missing values - the nans of the inexact dtypes, the NaT of the
-    temporal ones - are in no selection, and a group of nothing but them
-    answers the fill value in every column.  One numpy partition per group
-    leaves the k wanted ones at the end of the block.
-    """
-    out_dtype = np.dtype(dtype) if dtype is not None else a.dtype
-    out = np.full((size, k), fill_value, dtype=out_dtype)
-    if k == 0 or a.size == 0:
-        return out
-    # the missing values are left out before the groups are gathered
-    good: npt.NDArray[np.bool_] | None = None
-    if a.dtype.kind in "fc":
-        good = ~np.isnan(a)
-    elif a.dtype.kind in "mM":
-        good = ~np.isnat(a)
-    order = group_order(group_idx, a, good)
-    starts, counts, values = order.starts, order.counts, order.values
-    labels = order.group_idx
-    for grp in range(starts.size):
-        count = int(counts[grp])
-        if count == 0:
-            continue
-        block = values[starts[grp] : starts[grp] + count]
-        if count <= k:
-            chosen = np.sort(block)
-        elif largest:
-            # the k wanted ones sit behind the k-th, in no order of their own
-            chosen = np.sort(np.partition(block, count - k)[count - k :])
-        else:
-            # the k smallest sit in front of the k-th, which lands sorted
-            chosen = np.sort(np.partition(block, k - 1)[:k])
-        if largest:
-            chosen = chosen[::-1]
-        # a group with no value has no block and keeps the fill value
-        out[labels[starts[grp]], : min(count, k)] = chosen[:k]
-    return out
-
-
-def _nunique(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.number],
-    size: int,
-    fill_value: AScalar,
-    dtype: npt.DTypeLike | None = None,
-) -> npt.NDArray[np.int64]:
-    """The number of distinct values of every group: the ordered values that
-    differ from their predecessor.  The nans are one value among themselves
-    (a nan in either part of a complex value makes it one), counted apart -
-    the plain function counts them, the nan variant never sees them.
-    """
-    if group_idx.size == 0:
-        return np.full(size, fill_value, dtype=dtype or np.intp)
-    if a.dtype.kind in "fc":
-        nans = np.isnan(a)
-    else:
-        nans = np.zeros(a.size, dtype=bool)
-    good = ~nans
-    ret = np.full(size, fill_value, dtype=dtype or np.intp)
-    if good.any():
-        # the values of every group in one row, the nans left out
-        order = group_order(group_idx, a, good)
-        group_idx_srt, a_srt = order.group_idx, order.values
-        starts, counts = order.starts, order.counts
-        # distinct values: those that differ from their predecessor in the
-        # ordered group
-        vals = np.empty(starts.size, dtype=np.int64)
-        for grp in range(starts.size):
-            start, count = starts[grp], counts[grp]
-            block = np.sort(a_srt[start : start + count])
-            vals[grp] = 1 + np.count_nonzero(block[1:] != block[:-1])
-        ret[group_idx_srt[starts]] = vals
-    if nans.any():
-        # the nans are one value of their own, in every group that holds one
-        ret += np.bincount(group_idx[nans], minlength=size) > 0
-    return ret
-
-
-def _mode(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.number],
-    size: int,
-    fill_value: AScalar,
-    dtype: npt.DTypeLike | None = None,
-) -> npt.NDArray[np.generic]:
-    """The most frequent value of every group, the smallest on a tie - the
-    way ``scipy.stats.mode`` breaks one: in the ordered group the first run
-    of maximal length wins.  Like the topk, the mode has no nan variant: the
-    missing values are in no selection, and a group of nothing but them
-    keeps the fill value, as does a group the labels never name.
-    """
-    out_dtype = np.dtype(dtype) if dtype is not None else a.dtype
-    ret = np.full(size, fill_value, dtype=out_dtype)
-    if group_idx.size == 0:
-        return ret
-    # the nans of the inexact dtypes are left out - a temporal input never
-    # reaches here, the wrapper hands the int64 ticks over without them
-    good: npt.NDArray[np.bool_] | None = None
-    if a.dtype.kind in "fc":
-        good = ~np.isnan(a)
-        if not good.any():
-            return ret
-    order = group_order(group_idx, a, good)
-    values, starts, counts = order.values, order.starts, order.counts
-    labels = order.group_idx
-    vals = np.empty(starts.size, dtype=out_dtype)
-    for grp in range(starts.size):
-        begin, count = starts[grp], counts[grp]
-        block = np.sort(values[begin : begin + count])
-        # runs of equal values are neighbours; the first maximal run is the
-        # smallest of the values that share the count
-        bounds = np.flatnonzero(np.concatenate(([True], block[1:] != block[:-1])))
-        lengths = np.diff(np.append(bounds, block.size))
-        vals[grp] = block[bounds[int(np.argmax(lengths))]]
-    ret[labels[starts]] = vals
-    return ret
-
-
-def _sort(
-    group_idx: npt.NDArray[np.integer],
-    a: Any,
-    size: int | tuple[int, ...] | None = None,
-    fill_value: AScalar | None = None,
-    dtype: npt.DTypeLike | None = None,
-    reverse: bool = False,
-) -> AResult:
-    if reverse:
-        # the descending key: bitwise inversion reverses the order of the
-        # integral and boolean dtypes exactly, where negation does not (the
-        # smallest value of a signed dtype survives negation as itself, a zero
-        # of an unsigned one stays the smallest key) - the inexact dtypes
-        # negate cleanly, a nan stays last either way
-        key = cast("npt.NDArray[np.integer]", ~a) if a.dtype.kind in "iub" else cast("npt.NDArray[np.floating]", -a)
-    else:
-        key = a
-    sort_group_idx = sort_key(group_idx)
-    sortidx = np.lexsort((key, sort_group_idx))
-    # unsort back into the original order, keeping the groupwise value sort:
-    # scattering through the group-stable argsort is exactly the inverse
-    # permutation, avoiding the classic argsort-of-argsort
-    gsort = np.argsort(sort_group_idx, kind="stable")
-    ret = cast(AResult, np.empty_like(a))
-    ret[gsort] = a[sortidx]
-    return ret
-
-
 # ---------------------------------------------------------------------------
 # the order statistics of the ticks of a temporal input
 #
@@ -476,3 +315,12 @@ def _temporal_quantile(
     of the values.
     """
     return _temporal_group_quantile(group_idx, ticks, size, fill_tick, fraction, method)
+
+
+# the operations of the module by the name of their function: the table the
+# backend is put together from
+OPS = {
+    "median": _median,
+    "quantile": _quantile,
+    "percentile": _percentile,
+}

@@ -15,17 +15,9 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.npg_numba.compose import (
-    StateLayout,
-    TickKernel,
-    build_kernel,
-    complex_less,
-    make_tick_call,
-    rule_float,
-    rule_int64,
-    rule_real_float,
-)
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
+from numpy_groupies.npg_numba.kernel.build import StateLayout, TickKernel, build_kernel, make_tick_call
+from numpy_groupies.npg_numba.kernel.rules import complex_less, rule_float, rule_int64, rule_real_float
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.validation import (
     EXACT_FLOAT64_INTEGER_LIMIT,
@@ -957,3 +949,20 @@ var = build_kernel(
     doc="Variance of the values of every group",
     state_bytes=_std_state_bytes,
 )
+
+
+# the kernels of the module by the name of their function: the table the
+# backend is put together from
+KERNELS = {
+    "mean": mean,
+    "std": std,
+    "var": var,
+    "skew": skew,
+    "kurt": kurt,
+}
+
+# the kernels on the int64 ticks of temporal values, for the functions whose
+# numeric kernel is not exact on them
+TICK_KERNELS = {
+    "mean": tick_mean,
+}

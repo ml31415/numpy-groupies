@@ -43,3 +43,10 @@ def _generic_callable(
         if np.ndim(grp) == 1 and len(grp) > 0:
             ret[i] = func(grp)
     return ret
+
+
+# the operations of the module by the name of their function: the table the
+# backend is put together from
+OPS = {
+    "array": _array,
+}

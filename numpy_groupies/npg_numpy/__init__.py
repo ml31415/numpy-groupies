@@ -1,28 +1,15 @@
 """The numpy implementation of aggregate: the vectorized operations, one per
 function, behind one dispatch shared with the other numpy based backend."""
 
-from collections.abc import Callable, Sequence
 from typing import Any
 
-import numpy as np
-import numpy.typing as npt
-
-from numpy_groupies.driver import aggregate_with
-from numpy_groupies.fills import DEFAULT_FILL_VALUE
-from numpy_groupies.functions import (
-    aggregate_common_doc,
-    bind_functions,
-)
-from numpy_groupies.npg_numpy.collect import blocks_to_object_array
+from numpy_groupies.functions import bind_functions
+from numpy_groupies.npg_numpy.api import aggregate
 from numpy_groupies.npg_numpy.gather import unpack
 from numpy_groupies.npg_numpy.labeling import factorize, to_labels
-from numpy_groupies.npg_numpy.ops import dispatch
+from numpy_groupies.npg_numpy.ops.collect import blocks_to_object_array
 from numpy_groupies.npg_numpy.steps import step_count, step_indices
-from numpy_groupies.registry import (
-    FuncName,
-    function_names,
-)
-from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
+from numpy_groupies.registry import function_names
 
 __all__ = [
     "aggregate",
@@ -35,46 +22,11 @@ __all__ = [
 ]
 
 
-def aggregate(
-    group_idx: npt.NDArray[np.integer],
-    a: AValue,
-    func: FuncName | Callable[..., AScalar] = "sum",
-    size: int | Sequence[int] | None = None,
-    fill_value: AFillValue = DEFAULT_FILL_VALUE,
-    order: RavelOrder = "C",
-    dtype: npt.DTypeLike | None = None,
-    axis: int | None = None,
-    out: AResult | None = None,
-    **kwargs: Any,
-) -> AResult:
-    return aggregate_with(
-        dispatch,
-        group_idx,
-        a,
-        func,
-        size=size,
-        fill_value=fill_value,
-        order=order,
-        dtype=dtype,
-        axis=axis,
-        out=out,
-        **kwargs,
-    )
-
-
-aggregate.__doc__ = (
-    """
-    This is the pure numpy implementation of aggregate.
-    """
-    + aggregate_common_doc
-)
-
-
 # ---------------------------------------------------------------------------
 # the functions of the backend, by their name
 #
-# one entry point per function of the package, calling the implementation
-# above with the name of its function
+# one entry point per function of the package, calling the entry point of the
+# backend with the name of its function
 
 _functions = bind_functions(aggregate, function_names())
 

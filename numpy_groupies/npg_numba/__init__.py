@@ -35,153 +35,29 @@ the median and the quantiles answer on the ticks, the mean exact, rounded
 half to even.
 """
 
-from collections.abc import Callable, Sequence
-from typing import Any, cast
-
-import numpy as np
-import numpy.typing as npt
-
 from numpy_groupies.cache import sweep_old_revisions_once
-from numpy_groupies.dtypes import is_temporal_input
-from numpy_groupies.fills import DEFAULT_FILL_VALUE
-from numpy_groupies.functions import aggregate_common_doc
-from numpy_groupies.groups import exact_integer_group_mean
-from numpy_groupies.npg_numba import argreductions, averaging, collect, cumulative, reductions, specials
+from numpy_groupies.npg_numba.api import aggregate
+from numpy_groupies.npg_numba.dispatching import state_bytes_per_group as state_bytes_per_group
 from numpy_groupies.npg_numba.gather import unpack, unpack_into
 from numpy_groupies.npg_numba.jit import cache_revision
 from numpy_groupies.npg_numba.labeling import factorize, to_labels
-from numpy_groupies.npg_numba.ops import dispatch
-from numpy_groupies.npg_numba.ops import state_bytes_per_group as state_bytes_per_group
-from numpy_groupies.npg_numba.steps import step_count, step_indices
-from numpy_groupies.registry import (
-    FuncName,
-    missing_impl_error,
+from numpy_groupies.npg_numba.ops import (
+    argreductions,
+    averaging,
+    collect,
+    cumulative,
+    distinct,
+    integration,
+    order,
+    reductions,
+    sorting,
 )
-from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
-from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA, check_fill_kind
+from numpy_groupies.npg_numba.steps import step_count, step_indices
 
 # numba never removes a cached compile: the ones of the cache revisions before
 # the one of this package are never read again, and are removed here - once
 # per revision
 sweep_old_revisions_once(cache_revision())
-
-
-def _into_out(ret: AResult, out: AResult | None) -> AResult:
-    """The answer of the call, written into the caller's array where one was given."""
-    if out is None:
-        return ret
-    if out.shape != ret.shape or out.dtype != ret.dtype:
-        raise TypeError(
-            f"out must have shape {ret.shape} and dtype {ret.dtype}, got shape {out.shape} and dtype {out.dtype}"
-        )
-    out[...] = ret
-    return out
-
-
-def aggregate(
-    group_idx: npt.NDArray[np.integer],
-    a: AValue,
-    func: FuncName | Callable[..., AScalar] = "sum",
-    size: int | Sequence[int] | None = None,
-    fill_value: AFillValue = DEFAULT_FILL_VALUE,
-    order: RavelOrder = "C",
-    dtype: npt.DTypeLike | None = None,
-    axis: int | None = None,
-    out: AResult | None = None,
-    **kwargs: Any,
-) -> AResult:
-    try:
-        funcname, op, temporal_op = dispatch[func]
-    except TypeError:
-        # a func that is no key of the table names no function either: the
-        # registry answers it as a callable of the caller
-        funcname, op, temporal_op = dispatch.custom(func)
-
-    if op is None:
-        # this backend implements every function of the package, so the guard
-        # is only the table's shape
-        raise missing_impl_error(funcname)
-
-    # datetime64/timedelta64 run on their int64 ticks: the temporal operation
-    # takes them apart, refuses what numpy refuses and answers a temporal
-    # value - only the functions of the package go through it, and their
-    # numpy aliases are the same functions, so np.mean gets its answer
-    # the kind of a fill value is asked of the values and not of the answer:
-    # no count, no position and no tick of another kind is a date, and the
-    # kernels behind this call would answer the compiler's TypingError instead
-    check_fill_kind(fill_value, getattr(a, "dtype", None))
-
-    a_dtype = getattr(a, "dtype", None)
-    if a_dtype is not None and a_dtype.kind == "O" and funcname != "array":
-        # the compiled kernels have no dtype for the values of an object
-        # column - the collecting function is the one call this backend
-        # hands to the numpy implementation
-        raise TypeError(OBJECT_COLUMN_NOT_FOR_NUMBA)
-
-    if temporal_op is not None and is_temporal_input(a):
-        if size is None:
-            if not group_idx.size:
-                # the kernels of the operations refuse an empty input as well
-                raise ValueError(EMPTY_GROUP_IDX)
-            # the NaT rows the nan variants drop would shrink the detected
-            # group count - pin it before the filter
-            size = int(group_idx.max()) + 1
-        ret, _ = temporal_op(
-            group_idx,
-            a,
-            cast("int", size),
-            fill_value,
-            dtype,
-            order=order,
-            axis=axis,
-            **kwargs,
-        )
-        return _into_out(ret, out)
-
-    if not isinstance(funcname, str):
-        # a callable of the caller: no output array of its own, its compiled
-        # loop memoized in the bounded LRU of this backend
-        if out is not None:
-            raise NotImplementedError("out= is only supported for named functions") from None
-        return cast("AResult", op(group_idx, a, size, fill_value, order, dtype, axis, **kwargs))
-
-    if funcname in ("mean", "nanmean") and isinstance(a, np.ndarray) and a.dtype.kind in "iu" and a.size:
-        # these integer sums can leave the window float64 represents exactly,
-        # and the kernel refuses the mean then (it knows the bounds from its
-        # own accumulation pass) - the exact answer comes from the limb sums,
-        # like the numpy backend computes it
-        try:
-            ret = cast(AResult, op(group_idx, a, size, fill_value, order, dtype, axis, **kwargs))
-        except OverflowError:
-            n = int(group_idx.max()) + 1 if size is None else cast("int", size)
-            out_dtype = np.dtype(dtype) if dtype is not None else np.dtype(np.float64)
-            ret = cast(
-                AResult,
-                exact_integer_group_mean(
-                    group_idx,
-                    cast("npt.NDArray[np.integer]", a),
-                    n,
-                    cast("AScalar", fill_value),
-                    out_dtype,
-                ),
-            )
-        return _into_out(ret, out)
-
-    return _into_out(cast(AResult, op(group_idx, a, size, fill_value, order, dtype, axis, **kwargs)), out)
-
-
-aggregate.__doc__ = (
-    """
-    This is the numba implementation of aggregate.
-
-    This implementation accepts one additional keyword argument:
-
-    out: default=None
-        an array the packed result is copied into (matching shape and dtype
-        are required).  The array is returned, so calls can be chained.
-    """
-    + aggregate_common_doc
-)
 
 
 # ---------------------------------------------------------------------------
@@ -229,19 +105,19 @@ nanskew = averaging.skew.nan.stub
 kurt = averaging.kurt.plain.stub
 nankurt = averaging.kurt.nan.stub
 
-median = specials.median.plain.stub
-nanmedian = specials.median.nan.stub
-quantile = specials.quantile.plain.stub
-nanquantile = specials.quantile.nan.stub
-percentile = specials.percentile.plain.stub
-nanpercentile = specials.percentile.nan.stub
-trapezoid = specials.trapezoid.plain.stub
-nantrapezoid = specials.trapezoid.nan.stub
-sort = specials.sort.plain.stub
-nunique = specials.nunique.plain.stub
-nannunique = specials.nunique.nan.stub
-topk = specials.topk.plain.stub
-mode = specials.mode.plain.stub
+median = order.median.plain.stub
+nanmedian = order.median.nan.stub
+quantile = order.quantile.plain.stub
+nanquantile = order.quantile.nan.stub
+percentile = order.percentile.plain.stub
+nanpercentile = order.percentile.nan.stub
+trapezoid = integration.trapezoid.plain.stub
+nantrapezoid = integration.trapezoid.nan.stub
+sort = sorting.sort.plain.stub
+nunique = distinct.nunique.plain.stub
+nannunique = distinct.nunique.nan.stub
+topk = sorting.topk.plain.stub
+mode = distinct.mode.plain.stub
 
 # the collecting function: a list of the arrays of the groups - numba cannot
 # hold an object array, a list of arrays it can

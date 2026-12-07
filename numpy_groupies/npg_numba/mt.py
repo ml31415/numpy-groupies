@@ -145,7 +145,7 @@ MT_CHUNKS_PER_THREAD = 2
 # reduced in chunks: a group's values have to be together where they are
 # worked on.  The counting sort that places the values runs over the threads
 # where a counter per group and thread is small beside the values (see
-# ``specials._place_values_mt``) and single threaded otherwise, and the group
+# ``grouped.place.place_values_mt``) and single threaded otherwise, and the group
 # loop - the expensive part - is cut into ranges of one thread per group:
 # nothing folded, no partial matrix, the sequential result bit for bit.  That shape is not the one the constants above were fitted on, so it is
 # not described by ``should_use_mt`` but by ``should_use_group_mt`` below.
@@ -161,7 +161,7 @@ MT_CHUNKS_PER_THREAD = 2
 # not run into the bandwidth the model above is built around.
 #
 # The share is small because the counting sort of the placement runs over the
-# threads as well (``specials._place_values_mt``).  Where it does not - more
+# threads as well (``grouped.place.place_values_mt``).  Where it does not - more
 # groups than a counter per group and thread is worth, and the callable of
 # the caller - the placement is a larger share than the constant says, and
 # the group loop behind it costs enough for the path to pay all the same.

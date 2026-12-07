@@ -48,7 +48,7 @@ def step_indices(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
 # the counting sort: every group's values in a contiguous block, in input
 # order, cut into ranges of about equal value count for the parallel path.
 # Plain functions - every operation compiles its own named copies (see the
-# note in ``compose.build_kernel``).
+# note in ``kernel.build.build_kernel``).
 
 
 def group_count(group_idx: npt.NDArray[np.integer], size: int) -> npt.NDArray[np.int64]:

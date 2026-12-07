@@ -32,7 +32,8 @@ import numpy as np
 import pytest
 
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
-from numpy_groupies.npg_numba import aggregate, averaging, mt
+from numpy_groupies.npg_numba import aggregate, mt
+from numpy_groupies.npg_numba.ops import averaging
 
 # the module is about the parallel path, so all of it runs in the job of the
 # ci that compiles the parallel kernels

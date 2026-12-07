@@ -11,8 +11,10 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.groups import blocks_to_object_array
-from numpy_groupies.npg_numba.compose import build_custom_kernel, resolve_max_groups, rule_object
 from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.npg_numba.kernel.build import build_custom_kernel
+from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
+from numpy_groupies.npg_numba.kernel.rules import rule_object
 from numpy_groupies.npg_numba.steps import group_count, group_place, group_starts
 from numpy_groupies.npg_numpy import aggregate as aggregate_np
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
@@ -56,7 +58,7 @@ def _array_driver_factory(nan_variant: bool) -> Callable[..., list[npt.NDArray[n
     post hook, which knows the groups that received no value.
     """
     # every operation builds its own copies of the shared helpers - one compiled
-    # specialization must not reach into another (see compose.build_kernel)
+    # specialization must not reach into another (see kernel.build.build_kernel)
     _count = njit_stable(group_count)
     _starts = njit_stable(group_starts)
     _place = njit_stable(group_place)
@@ -80,7 +82,7 @@ def _array_driver_factory(nan_variant: bool) -> Callable[..., list[npt.NDArray[n
 
     # the name carries the variant: numba mangles the symbol from module,
     # qualname and signature, so the plain and nan variants of one operation
-    # must not share it (see compose.build_kernel)
+    # must not share it (see kernel.build.build_kernel)
     return njit_stable(driver, name=f"{'nan' if nan_variant else ''}array_driver")
 
 
@@ -117,3 +119,10 @@ array = build_custom_kernel(
     reject_fill=True,
     doc="The values of every group, one sequence per group",
 )
+
+
+# the kernels of the module by the name of their function: the table the
+# backend is put together from
+KERNELS = {
+    "array": array,
+}

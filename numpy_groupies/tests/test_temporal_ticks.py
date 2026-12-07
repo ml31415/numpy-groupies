@@ -19,7 +19,7 @@ import numpy as np
 import pytest
 
 from numpy_groupies import npg_numba
-from numpy_groupies.npg_numba.specials import _tick_pair_average
+from numpy_groupies.npg_numba.ops.order import _tick_pair_average
 from numpy_groupies.tests.helpers import impl_name
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
@@ -244,7 +244,7 @@ def test_parallel_path_of_mean_answers_same(impl, rng):
     parallel = impl.aggregate(group_idx, a, func="mean", size=groups)
     if impl_name(impl) == "numba":
         # the sequential kernel of the numba backend is the yardstick
-        sequential = npg_numba.ops._tick_ops["mean"](group_idx, ticks, groups)
+        sequential = npg_numba.dispatching._tick_ops["mean"](group_idx, ticks, groups)
         np.testing.assert_array_equal(np.asarray(parallel).view(np.int64), sequential)
     # and the answer is the exact mean of the ticks, NaT and all
     for g in range(groups):
@@ -261,9 +261,9 @@ def test_bare_tick_mean_poisons_nat_of_group():
     # kernel leaves it out
     group_idx = np.array([0, 0, 1, 1])
     ticks = np.array([10, np.iinfo(np.int64).min, 3, 5], dtype=np.int64)
-    plain = npg_numba.ops._tick_ops["mean"](group_idx, ticks, 2)
+    plain = npg_numba.dispatching._tick_ops["mean"](group_idx, ticks, 2)
     np.testing.assert_array_equal(plain, np.array([np.iinfo(np.int64).min, 4], dtype=np.int64))
-    nan = npg_numba.ops._tick_ops["nanmean"](group_idx, ticks, 2)
+    nan = npg_numba.dispatching._tick_ops["nanmean"](group_idx, ticks, 2)
     np.testing.assert_array_equal(nan, np.array([10, 4], dtype=np.int64))
 
 
@@ -315,8 +315,8 @@ def test_parallel_path_of_median_answers_same(impl, rng):
         # as the plain answer of the aggregation (the NaT of the wrapper)
         nat_groups = np.zeros(groups, dtype=bool)
         np.maximum.at(nat_groups, group_idx[a.view(np.int64) == np.iinfo(np.int64).min], True)
-        sequential = npg_numba.ops._tick_ops["median"](group_idx, ticks, groups)
-        sequential_nan = npg_numba.ops._tick_ops["nanmedian"](group_idx, ticks, groups)
+        sequential = npg_numba.dispatching._tick_ops["median"](group_idx, ticks, groups)
+        sequential_nan = npg_numba.dispatching._tick_ops["nanmedian"](group_idx, ticks, groups)
         np.testing.assert_array_equal(
             np.asarray(parallel).view(np.int64)[~nat_groups], np.asarray(sequential)[~nat_groups]
         )
@@ -362,14 +362,16 @@ def test_bare_tick_median_poisons_nat_of_group():
     # on its own and answers the middle of the ticks that remain
     group_idx = np.array([0, 0, 1, 1])
     ticks = np.array([np.iinfo(np.int64).min, 10, 3, 5], dtype=np.int64)
-    plain = npg_numba.ops._tick_ops["median"](group_idx, ticks, 2)
+    plain = npg_numba.dispatching._tick_ops["median"](group_idx, ticks, 2)
     # the NaT of the unit
     assert int(plain[0]) == np.iinfo(np.int64).min
     assert int(plain[1]) == 4
-    nan = npg_numba.ops._tick_ops["nanmedian"](group_idx, ticks, 2)
+    nan = npg_numba.dispatching._tick_ops["nanmedian"](group_idx, ticks, 2)
     np.testing.assert_array_equal(nan, np.array([10, 4], dtype=np.int64))
     # an even group whose middles sum beyond the window of int64 - the exact
     # average of (2**62, 2**62 + 1) is a half above 2**62, and half to even
     # keeps the even neighbour
-    edge = npg_numba.ops._tick_ops["nanmedian"](np.array([0, 0]), np.array([2**62, 2**62 + 1], dtype=np.int64), 1)
+    edge = npg_numba.dispatching._tick_ops["nanmedian"](
+        np.array([0, 0]), np.array([2**62, 2**62 + 1], dtype=np.int64), 1
+    )
     assert int(edge[0]) == 2**62

@@ -117,12 +117,12 @@ from numpy_groupies.npg_numba.mt import logical_core_count, physical_core_count
 try:
     from numpy_groupies import npg_numba
     from numpy_groupies.npg_numba import mt as package_mt
-    from numpy_groupies.npg_numba import reductions, specials
+    from numpy_groupies.npg_numba.ops import distinct, order, reductions, sorting
 except ImportError:  # pragma: no cover - the package is optional
     npg_numba = None
     package_mt = None
     reductions = None
-    specials = None
+    order = None
 
 BYTES_PER_ELEMENT = 16.0  # a float64 value and an int64 index
 
@@ -160,15 +160,15 @@ def _package_ns_per_value() -> dict[str, float]:
     global _PACKAGE_NS_PER_VALUE
     if _PACKAGE_NS_PER_VALUE:
         return _PACKAGE_NS_PER_VALUE
-    if specials is None:
+    if order is None:
         return {}
     _PACKAGE_NS_PER_VALUE = {
-        "median": specials._NS_PER_VALUE_SELECT,
-        "quantile": specials._NS_PER_VALUE_SELECT,
-        "sort": specials._NS_PER_VALUE_SORT,
-        "nunique": specials._NS_PER_VALUE_NUNIQUE,
-        "topk": specials._NS_PER_VALUE_TOPK,
-        "mode": specials._NS_PER_VALUE_MODE,
+        "median": order.NS_PER_VALUE_SELECT,
+        "quantile": order.NS_PER_VALUE_SELECT,
+        "sort": sorting.NS_PER_VALUE_SORT,
+        "nunique": distinct.NS_PER_VALUE_NUNIQUE,
+        "topk": sorting.NS_PER_VALUE_TOPK,
+        "mode": distinct.NS_PER_VALUE_MODE,
     }
     return _PACKAGE_NS_PER_VALUE
 
@@ -387,11 +387,12 @@ def _package_kernel():
 
 def _group_handles():
     """The handles of the operations that parallelize over the groups."""
-    if specials is None:
+    if order is None:
         return {}
+    kernels = {**order.KERNELS, **sorting.KERNELS, **distinct.KERNELS}
     handles = {}
     for name in GROUP_OPS:
-        kernel = getattr(specials, name, None)
+        kernel = kernels.get(name)
         if kernel is not None:
             handles[name] = kernel.plain
     return handles

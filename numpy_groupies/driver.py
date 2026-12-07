@@ -8,7 +8,7 @@ feeds in - the numpy implementation, and the comparison backends of the
 benchmarks (pandas, polars, the ufuncs).  The numba backend does not come
 through here: its operations validate themselves, so that a plain call of one
 dimension reaches the compiled driver without the general validation
-(``npg_numba.ops``).  What the two share is in modules of their own - the
+(``npg_numba.dispatching``).  What the two share is in modules of their own - the
 validation and the shape of the answer in ``inputs``, the dtypes in
 ``dtypes``, the fill values in ``fills``.
 """

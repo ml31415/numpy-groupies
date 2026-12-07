@@ -13,7 +13,7 @@ from numpy_groupies.dtypes import (
     object_nan_mask,
 )
 from numpy_groupies.functions import nan
-from numpy_groupies.npg_numpy.reductions import _max, _min, _object_extreme
+from numpy_groupies.npg_numpy.ops.reductions import _max, _min, _object_extreme
 from numpy_groupies.typing import AScalar
 
 
@@ -104,3 +104,13 @@ def _argmin(
 # the positions they answer are the ones of the input as it was given
 _nanargmax = partial(_argmax, skip_nans=True)
 _nanargmin = partial(_argmin, skip_nans=True)
+
+
+# the operations of the module by the name of their function: the table the
+# backend is put together from
+OPS = {
+    "argmax": _argmax,
+    "argmin": _argmin,
+    "nanargmax": _nanargmax,
+    "nanargmin": _nanargmin,
+}

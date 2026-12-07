@@ -252,3 +252,51 @@ def _anynan(
     dtype: npt.DTypeLike | None = bool,
 ) -> npt.NDArray[np.bool_]:
     return _any(group_idx, np.isnan(a), size, fill_value=fill_value, dtype=dtype)
+
+
+def _sum_of_squares(
+    group_idx: npt.NDArray[np.integer],
+    a: npt.NDArray[np.number],
+    size: int,
+    fill_value: AScalar,
+    dtype: npt.DTypeLike | None = np.dtype(np.float64),
+) -> npt.NDArray[np.floating]:
+    if np.issubdtype(a.dtype, np.integer):
+        a = a.astype(dtype, copy=False)
+    if iscomplexobj(a):
+        # the squared magnitude |a|^2 - a real result like np.var, not the
+        # complex a*a; a square is real, so bincount takes it as weight
+        sq = a.real**2
+        sq += a.imag**2
+        ret = np.bincount(group_idx, weights=sq, minlength=size)
+    elif np.dtype(dtype).kind in "iu":
+        # the squares accumulate in the integral dtype the resolution chose -
+        # the float64 weights of bincount would round and wrap on the way back
+        ret = np.zeros(size, dtype=np.dtype(dtype))
+        np.add.at(ret, group_idx, a.astype(np.dtype(dtype)) ** 2)
+    else:
+        # the square of the values, in the dtype of the input itself
+        sq = a * a
+        ret = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", sq), minlength=size)
+    if fill_value != 0:
+        counts = np.bincount(group_idx, minlength=size)
+        ret[counts == 0] = fill_value
+    return ret.astype(dtype, copy=False)
+
+
+# the operations of the module by the name of their function: the table the
+# backend is put together from
+OPS = {
+    "sum": _sum,
+    "prod": _prod,
+    "len": _len,
+    "last": _last,
+    "first": _first,
+    "all": _all,
+    "any": _any,
+    "min": _min,
+    "max": _max,
+    "allnan": _allnan,
+    "anynan": _anynan,
+    "sumofsquares": _sum_of_squares,
+}
