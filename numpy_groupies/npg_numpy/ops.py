@@ -8,7 +8,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.driver import aliasing
-from numpy_groupies.npg_numpy.argreductions import _argmax, _argmin
+from numpy_groupies.npg_numpy.argreductions import _argmax, _argmin, _nanargmax, _nanargmin
 from numpy_groupies.npg_numpy.averaging import (
     _kurt,
     _mean,
@@ -84,6 +84,8 @@ _op_dict: dict[str, Callable[..., AResult]] = {
 }
 _op_dict.update(("nan" + k, v) for k, v in list(_op_dict.items()) if k not in funcs_no_separate_nan)
 _op_dict["nancumsum"] = _nancumsum
+_op_dict["nanargmax"] = _nanargmax
+_op_dict["nanargmin"] = _nanargmin
 
 
 def _custom_operation(func: Callable[..., AScalar]) -> Resolved:

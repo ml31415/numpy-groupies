@@ -68,9 +68,6 @@ def _wrapper(
         funcname = "cumsum"
     if funcname in ("var", "std"):
         kwargs["ddof"] = ddof
-    # kwargs starting with "_" are internal flags (e.g. _nansqueeze injected by
-    # aggregate) that pandas does not understand - the rest is forwarded.
-    kwargs = {k: v for k, v in kwargs.items() if not k.startswith("_")}
     # grouping a Series over the raw arrays skips per-call DataFrame
     # construction (~2ms) and direct method calls skip the generic
     # aggregate-dispatch (~1ms)

@@ -90,18 +90,17 @@ def _drop_nans(
     funcname: str,
     a: AValue,
     group_idx: npt.NDArray[np.integer],
-    kwargs: dict[str, Any],
     len_counts_values: bool,
 ) -> tuple[AValue, npt.NDArray[np.integer]]:
     """The input of a known nan function without its nan values.
-    The cumulative variants keep every row, the rest drops the nans.
+    The cumulative variants and the arg reductions keep every row, the rest
+    drops the nans.
     """
     if is_scalar_input(a):
         raise ValueError("nan-version not supported for scalar input.")
-    if "arg" in funcname:
-        kwargs["_nansqueeze"] = True
-        return a, group_idx
-    if "cum" in funcname:
+    if "arg" in funcname or "cum" in funcname:
+        # the operation handles the nans itself: the positions are the ones
+        # of the input as it was given, and a running value has every row
         return a, group_idx
     if getattr(getattr(a, "dtype", None), "kind", None) == "O":
         # numpy's isnan knows no object dtype: the question is asked of every
@@ -189,7 +188,7 @@ def _aggregate_wrap(
     else:
         # a known function: the nan variants drop the nans of the input first
         if funcname.startswith("nan"):
-            a, group_idx = _drop_nans(funcname, a, group_idx, kwargs, len_counts_values)
+            a, group_idx = _drop_nans(funcname, a, group_idx, len_counts_values)
 
         # the overflow guess needs the (nan-filtered) input length;
         # flat_size counts output groups and can be much smaller
