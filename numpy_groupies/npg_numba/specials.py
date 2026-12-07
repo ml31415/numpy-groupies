@@ -1088,7 +1088,6 @@ tick_quantile = build_custom_kernel(
     mt_driver_factory=_tick_quantile_mt_factory,
     rule=rule_int64,
     fill_default=0,
-    variant="q_method",
     doc="Quantile of the ticks of every group, the way numpy computes it - the tick of a NaT poisons its group, and the nan form leaves it out",
 )
 
@@ -1099,7 +1098,6 @@ quantile = build_custom_kernel(
     mt_driver_factory=_quantile_mt_factory,
     rule=rule_float,
     fill_default=np.nan,
-    variant="q_method",
     doc="Quantile of the values of every group",
     # the quantile of the temporal input is the quantile of the ticks
     tick=TickKernel(
@@ -1117,7 +1115,6 @@ percentile = build_custom_kernel(
     mt_driver_factory=partial(_quantile_mt_factory, scale=0.01, name="percentile"),
     rule=rule_float,
     fill_default=np.nan,
-    variant="q_method",
     doc="Percentile of the values of every group - the quantile in percent",
     # the percentile of the temporal input is the percentile of the ticks
     tick=TickKernel(
@@ -1306,7 +1303,6 @@ sort = build_custom_kernel(
     rule=rule_same,
     nans=False,
     nton=True,
-    variant="reverse",
     doc="Values of every group in ascending, or with reverse=True in descending order",
 )
 
@@ -1463,9 +1459,9 @@ def _topk_driver_factory(ticks: bool) -> Callable[..., npt.NDArray[np.number]]:
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
-        extra: Any,
+        k: int,
+        largest: bool,
     ) -> npt.NDArray[np.number]:
-        k, largest = extra
         size = resolve_max_groups(group_idx, size_arg)
         counts, starts, a_sorted = _place_values(group_idx, a, size)
         out = np.full((size, k), fill_value, out_dtype)
@@ -1512,7 +1508,7 @@ def _topk_mt_factory(
         n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
         setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_TOPK, n_threads)
         if setup is None:
-            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra)
+            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, k, largest)
         # unpacked before the prange - see the note in _median_mt_factory
         counts, starts, a_sorted, edges, _ = setup
         out = np.full((counts.size, k), fill_value, out_dtype)
@@ -1538,7 +1534,6 @@ topk = build_custom_kernel(
     rule=rule_same,
     fill_default=nan,
     nans=False,
-    variant="topk",
     doc="The k largest, or with largest=False the k smallest, values of every group",
 )
 
@@ -1551,7 +1546,6 @@ tick_topk = build_custom_kernel(
     rule=rule_int64,
     fill_default=0,
     nans=False,
-    variant="topk",
     doc="The k largest, or with largest=False the k smallest, ticks of every group",
 )
 
@@ -1964,7 +1958,6 @@ trapezoid = build_kernel(
     rule=rule_float,
     # the kernel's default is the integer 1: a float in that slot compiles
     # the trapezoid kernel a few percent slower
-    variant="dx",
     doc="Trapezoidal integration of the samples of every group",
     state_bytes=_trapezoid_state_bytes,
 )

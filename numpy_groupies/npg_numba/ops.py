@@ -10,7 +10,6 @@ registry at the bottom builds a wrapper per registered operation, so that
 
 import functools
 from collections.abc import Callable, Mapping
-from functools import partial
 from typing import Any, TypeAlias, cast
 
 import numba as nb
@@ -32,7 +31,7 @@ from numpy_groupies.functions import QUANTILE_METHODS, func_extras
 from numpy_groupies.inputs import input_validation, shape_answer
 from numpy_groupies.npg_numba import argreductions, averaging, collect, cumulative, reductions, specials
 from numpy_groupies.npg_numba import mt as npg_mt
-from numpy_groupies.npg_numba.compose import KernelHandle, StateLayout, _round_float16
+from numpy_groupies.npg_numba.compose import KERNEL_ARGUMENT_DEFAULTS, KernelHandle, StateLayout, _round_float16
 from numpy_groupies.npg_numba.mt import (
     GROUP_MT_MIN_VALUES,
     group_chunk_count,
@@ -147,40 +146,30 @@ def _driver_fill(handle: KernelHandle, fill_value: AFillValue) -> AScalar:
     return 0.0 if handle.assembles else cast("AScalar", fill_value)
 
 
-def _driver_call(handle: KernelHandle) -> Callable[..., Any]:
-    """Call the compiled driver of one variant with the arguments of a
+def _driver_call(handle: KernelHandle, n_extras: int) -> Callable[..., Any]:
+    """Call the compiled driver of one kernel with the arguments of a
     python-level call.
 
-    The argument the operation has of its own travels last, in the slot the
-    driver is written for - ``ddof`` and ``q`` have slots of their own, the
-    ``dx`` and the ``reverse`` arrive through the ``ddof`` slot (see
-    ``_ARGUMENT_WRAPPERS``).  A parallel driver takes the thread count as its
-    first argument, read of every call: a number captured when the wrapper was
-    built would break numba's on-disk cache (a dynamic global) and freeze the
-    ``numba.set_num_threads`` knob - and it is read only where the call is big
-    enough for the parallel path at all.  Whether the parallel path pays
+    The arguments the operation has of its own arrive as one tuple, in the
+    order of ``functions.FUNC_EXTRAS``, and travel last: the sequential driver
+    takes them one by one, the parallel one in the one slot it has for them -
+    the value itself where it is one, the tuple where they are several, a zero
+    where the operation has none.  A parallel driver takes the thread count as
+    its first argument, read of every call: a number captured when the wrapper
+    was built would break numba's on-disk cache (a dynamic global) and freeze
+    the ``numba.set_num_threads`` knob - and it is read only where the call is
+    big enough for the parallel path at all.  Whether the parallel path pays
     off is the cost model of ``npg_numba.mt``: asked here where the size of
     the output is given (``plan_team``), and by the driver itself otherwise.
     """
     driver = handle.driver
     mt_driver = handle.mt_driver
     min_values = handle.mt_min_values
-    # the limits of the machine are asked of every call, like the thread
-    # count: the cost model measures the state of a kernel against them, and
-    # ``npg_mt.forced_threads`` replaces them for the calls inside it - a value
-    # read here once would not see that.  They go into the call as an
-    # argument; a value of the machine must not be baked into the compiled
-    # artifact, whose cache is the user-wide one
     # the bytes the state of the operation holds per group, declared beside
     # the state itself: the cost model measures the state against the cache
     # of the machine, and it needs the size of it in bytes
     measure_state = handle.state_bytes_per_group_of
     assert measure_state is not None  # every kernel carries the declaration
-
-    def state_bytes_of(out_dtype: np.dtype, aux_dtype: np.dtype, in_dtype: np.dtype) -> int:
-        """The bytes the state of the operation holds per group."""
-        return measure_state(StateLayout(out_dtype, aux_dtype, in_dtype))
-
     plans_threads = handle.plans_threads
 
     def plan_team(n_threads: int, n_values: int, size_arg: int, state_bytes: int) -> tuple[int, npg_mt.MachineLimits]:
@@ -191,6 +180,11 @@ def _driver_call(handle: KernelHandle) -> Callable[..., Any]:
         team can be as small as the threads that work.  The plan goes into the
         call as a forced one.  A size the indices have to be scanned for is
         left to the driver, with a team of the threads it may plan with.
+
+        The limits of the machine are asked of every call, like the thread
+        count: ``npg_mt.forced_threads`` replaces them for the calls inside it,
+        and a value of the machine must not be baked into the compiled
+        artifact, whose cache is the user-wide one.
         """
         machine = npg_mt.machine_limits()
         if machine.forced_threads >= 2:
@@ -202,139 +196,21 @@ def _driver_call(handle: KernelHandle) -> Callable[..., Any]:
             return threads, machine
         return n_threads, machine
 
-    if handle.variant == "none":
-
-        def call_nothing(
-            group_idx: npt.NDArray[np.integer],
-            a: npt.NDArray[np.number],
-            size_arg: int,
-            out_dtype: np.dtype,
-            aux_dtype: np.dtype,
-            fill_value: AScalar,
-            ddof: float,
-            q: float,
-            method: str = "linear",
-        ) -> AResult | list[AResult]:
-            if mt_driver is not None and group_idx.size >= min_values:
-                # the thread count is asked of every call, see _driver_call
-                n_threads = mt_thread_count()
-                if n_threads > 1:
-                    # without a second thread the parallel region is pure
-                    # overhead
-                    state_bytes = state_bytes_of(out_dtype, aux_dtype, a.dtype)
-                    threads, machine = plan_team(n_threads, group_idx.size, size_arg, state_bytes)
-                    if threads > 1:
-                        return run_in_team(
-                            threads,
-                            mt_driver,
-                            threads,
-                            group_idx,
-                            a,
-                            size_arg,
-                            out_dtype,
-                            aux_dtype,
-                            fill_value,
-                            0,
-                            machine,
-                            state_bytes,
-                        )
-            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value)
-
-        return call_nothing
-
-    if handle.variant == "q_method":
-        # the quantile and its method arrive in the slots of their own
-
-        def call_q_method(
-            group_idx: npt.NDArray[np.integer],
-            a: npt.NDArray[np.number],
-            size_arg: int,
-            out_dtype: np.dtype,
-            aux_dtype: np.dtype,
-            fill_value: AScalar,
-            ddof: float,
-            q: float,
-            method: str,
-        ) -> AResult | list[AResult]:
-            if mt_driver is not None and group_idx.size >= min_values:
-                n_threads = mt_thread_count()
-                if n_threads > 1:
-                    state_bytes = state_bytes_of(out_dtype, aux_dtype, a.dtype)
-                    threads, machine = plan_team(n_threads, group_idx.size, size_arg, state_bytes)
-                    if threads > 1:
-                        return run_in_team(
-                            threads,
-                            mt_driver,
-                            threads,
-                            group_idx,
-                            a,
-                            size_arg,
-                            out_dtype,
-                            aux_dtype,
-                            fill_value,
-                            (q, method),
-                            machine,
-                            state_bytes,
-                        )
-            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, q, method)
-
-        return call_q_method
-
-    if handle.variant == "topk":
-        # k and largest arrive in the slots of the ddof and the q
-
-        def call_topk(
-            group_idx: npt.NDArray[np.integer],
-            a: npt.NDArray[np.number],
-            size_arg: int,
-            out_dtype: np.dtype,
-            aux_dtype: np.dtype,
-            fill_value: AScalar,
-            ddof: float,
-            q: float,
-            method: str = "linear",
-        ) -> AResult | list[AResult]:
-            if mt_driver is not None and group_idx.size >= min_values:
-                n_threads = mt_thread_count()
-                if n_threads > 1:
-                    state_bytes = state_bytes_of(out_dtype, aux_dtype, a.dtype)
-                    threads, machine = plan_team(n_threads, group_idx.size, size_arg, state_bytes)
-                    if threads > 1:
-                        return run_in_team(
-                            threads,
-                            mt_driver,
-                            threads,
-                            group_idx,
-                            a,
-                            size_arg,
-                            out_dtype,
-                            aux_dtype,
-                            fill_value,
-                            (ddof, q),
-                            machine,
-                            state_bytes,
-                        )
-            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, (ddof, q))
-
-        return call_topk
-
-    # ddof, dx and reverse: the three arrive in the ddof of the call
-
-    def call_ddof(
+    def call(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
         size_arg: int,
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: AScalar,
-        ddof: float,
-        q: float,
-        method: str = "linear",
+        extra: tuple[Any, ...],
     ) -> AResult | list[AResult]:
         if mt_driver is not None and group_idx.size >= min_values:
+            # the thread count is asked of every call, see above
             n_threads = mt_thread_count()
             if n_threads > 1:
-                state_bytes = state_bytes_of(out_dtype, aux_dtype, a.dtype)
+                # without a second thread the parallel region is pure overhead
+                state_bytes = measure_state(StateLayout(out_dtype, aux_dtype, a.dtype))
                 threads, machine = plan_team(n_threads, group_idx.size, size_arg, state_bytes)
                 if threads > 1:
                     return run_in_team(
@@ -347,13 +223,45 @@ def _driver_call(handle: KernelHandle) -> Callable[..., Any]:
                         out_dtype,
                         aux_dtype,
                         fill_value,
-                        ddof,
+                        0 if n_extras == 0 else extra[0] if n_extras == 1 else extra,
                         machine,
                         state_bytes,
                     )
-        return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, ddof)
+        return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, *extra)
 
-    return call_ddof
+    return call
+
+
+def _check_quantile(limit: float) -> Callable[[tuple[Any, ...]], tuple[Any, ...]]:
+    """The check of the quantile and of its method - the quantile a fraction,
+    the percentile a percentage, whose kernel scales the argument down itself."""
+
+    def check(extra: tuple[Any, ...]) -> tuple[Any, ...]:
+        q, method = extra
+        if not 0.0 <= q <= limit:
+            raise ValueError(f"Quantiles must be in the range [0, {round(limit)}]")
+        if method not in QUANTILE_METHODS:
+            raise ValueError(f"unknown interpolation method '{method}' - use one of {sorted(QUANTILE_METHODS)}")
+        return extra
+
+    return check
+
+
+def _check_topk(extra: tuple[Any, ...]) -> tuple[Any, ...]:
+    """The check of the number of the values of the topk: a fraction or a
+    negative k would fail to type inside the compiled driver, saying nothing a
+    caller can act on."""
+    k, largest = extra
+    return check_topk_k(k), largest
+
+
+# the checks of the arguments an operation has of its own, by the name of the
+# function - asked once per call, before the driver is reached
+_EXTRA_CHECKS: dict[str, Callable[[tuple[Any, ...]], tuple[Any, ...]]] = {
+    "quantile": _check_quantile(1.0),
+    "percentile": _check_quantile(100.0),
+    "topk": _check_topk,
+}
 
 
 def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult]:
@@ -364,10 +272,19 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
     jitted driver; inputs the driver cannot handle go to the operation's
     python-level ``fallback``, or raise its ``refusal``.
     """
-    driver_call = _driver_call(handle)
-    # the names of the arguments the operation has of its own - only those
-    # reach the fallback of the backend, under their own names
-    extra_names = {name for name, _annotation, _default in func_extras(func)}
+    # the arguments the operation has of its own, as the table of the package
+    # names them: taken off the keywords of the call by their names, and
+    # handed to the driver in the order of the table
+    extras = func_extras(func)
+    extra_names = tuple(name for name, _annotation, _default in extras)
+    extra_defaults = tuple(KERNEL_ARGUMENT_DEFAULTS.get(name, default) for name, _annotation, default in extras)
+    extra_arguments = tuple(zip(extra_names, extra_defaults, strict=True))
+    check_extra = _EXTRA_CHECKS.get(func.removeprefix("nan").removeprefix("tick_"))
+    driver_call = _driver_call(handle, len(extras))
+    # the sort emits one value per input item and never fills a hole: the
+    # empty list the shared fill value resolution hands out for it becomes
+    # the scalar the compiled driver expects
+    scalar_default_fill = func == "sort"
 
     def aggregate(
         group_idx: npt.NDArray[np.integer],
@@ -377,11 +294,17 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         order: RavelOrder = "C",
         dtype: npt.DTypeLike | None = None,
         axis: int | None = None,
-        ddof: float = 0,
-        q: float = 0.5,
-        method: str = "linear",
         **kwargs: Any,
     ) -> AResult:
+        # the defaults are a tuple that is there already: a call that names
+        # none of the arguments pays nothing for them
+        extra = extra_defaults
+        if kwargs and extra_names:
+            extra = tuple([kwargs.pop(name, default) for name, default in extra_arguments])
+            if check_extra is not None:
+                extra = check_extra(extra)
+        if scalar_default_fill and fill_value is DEFAULT_FILL_VALUE:
+            fill_value = 0
         # numba has no float16: the values survive the widening cast to
         # float32 exactly, an inexact result is rounded back once, after the
         # kernel - the collecting function hands its values out themselves
@@ -397,9 +320,8 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             if handle.fallback is not None:
                 # the fallback (the numpy implementation) takes the arguments
                 # of the operation under their own names
-                extra = {name: value for name, value in (("ddof", ddof), ("q", q)) if name in extra_names}
-                extra.update(kwargs)
-                return handle.fallback(group_idx, a, func, size, fill_value, order, dtype, axis, **extra)
+                own = dict(zip(extra_names, extra, strict=True))
+                return handle.fallback(group_idx, a, func, size, fill_value, order, dtype, axis, **own, **kwargs)
             # the refusal is thrown while the call is still being prepared
             raise TypeError(handle.refusal)
         # fast path: plain 1d-in/1d-out - bounds check, size detection,
@@ -435,9 +357,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                     plan_dtype,
                     _aux_dtype(handle, a_key, plan_dtype),
                     _driver_fill(handle, plan_fill),
-                    ddof,
-                    q,
-                    method,
+                    extra,
                 )
                 if handle.post is not None:
                     ret = handle.post(ret, group_idx, plan_fill)
@@ -493,9 +413,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             dtype,
             _aux_dtype(handle, a_key, dtype),
             _driver_fill(handle, fill_value),
-            ddof,
-            q,
-            method,
+            extra,
         )
         if handle.post is not None:
             # the post hook makes what the driver assembled the result of the
@@ -506,8 +424,8 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             ret = cast(AResult, ret)
 
         if ndim_idx <= 1 and func == "topk":
-            # the topk answers (size, k), k travelling in the slot of the ddof
-            check_topk_shape(ret, flat_size, int(ddof))
+            # the topk answers (size, k)
+            check_topk_shape(ret, flat_size, extra[0])
         ret = shape_answer(ret, validated, fill_value, order, axis, func)
         if is16 and user_dtype is None:
             ret = cast(AResult, _round_float16(ret))
@@ -728,124 +646,6 @@ _TABLE = (
 )
 
 
-def _topk_arguments(op: Callable[..., AResult]) -> Callable[..., AResult]:
-    """Expose the arguments of the topk under their public names - the number
-    of the values and the direction flag reach the driver in the positions
-    otherwise used for ``ddof`` and ``q``."""
-
-    def topk_op(
-        group_idx: npt.NDArray[np.integer],
-        a: AValue,
-        size: int | tuple[int, ...] | npt.NDArray[np.integer] | None = None,
-        fill_value: AFillValue = DEFAULT_FILL_VALUE,
-        order: RavelOrder = "C",
-        dtype: npt.DTypeLike | None = None,
-        axis: int | None = None,
-        k: int = 5,
-        largest: bool = True,
-    ) -> AResult:
-        # a fraction or a negative k would fail to type inside the compiled
-        # driver, saying nothing a caller can act on
-        k = check_topk_k(k)
-        # the arguments travel twice: in the slots of the signature, how the
-        # compiled driver takes them, and under their own names, how the
-        # fallback of the backend takes them
-        return op(group_idx, a, size, fill_value, order, dtype, axis, k, largest, k=k, largest=largest)
-
-    return topk_op
-
-
-def _dx_argument(op: Callable[..., AResult]) -> Callable[..., AResult]:
-    """Expose the trapezoid's sample spacing under its public name ``dx``.
-
-    The default is the integer 1 and not the float 1.0: a float in the slot
-    compiles the kernel a few percent slower (see the note at the kernel
-    builder of the trapezoid).
-    """
-
-    def trapezoid_op(
-        group_idx: npt.NDArray[np.integer],
-        a: AValue,
-        size: int | tuple[int, ...] | None = None,
-        fill_value: AFillValue = DEFAULT_FILL_VALUE,
-        order: RavelOrder = "C",
-        dtype: npt.DTypeLike | None = None,
-        axis: int | None = None,
-        dx: float = 1,
-    ) -> AResult:
-        return op(group_idx, a, size, fill_value, order, dtype, axis, dx)
-
-    return trapezoid_op
-
-
-def _sort_arguments(op: Callable[..., AResult]) -> Callable[..., AResult]:
-    """Expose the reverse flag of the sort under its public name.
-
-    The flag reaches the driver in the position otherwise used for ``ddof``;
-    the empty list the shared fill value resolution hands out for ``sort``
-    becomes the scalar the compiled driver expects - sort emits one value per
-    input item and never fills a hole.
-    """
-
-    def sort_op(
-        group_idx: npt.NDArray[np.integer],
-        a: AValue,
-        size: int | tuple[int, ...] | None = None,
-        fill_value: AFillValue = DEFAULT_FILL_VALUE,
-        order: RavelOrder = "C",
-        dtype: npt.DTypeLike | None = None,
-        axis: int | None = None,
-        reverse: bool = False,
-    ) -> AResult:
-        if fill_value is DEFAULT_FILL_VALUE:
-            fill_value = 0
-        return op(group_idx, a, size, fill_value, order, dtype, axis, reverse, reverse=reverse)
-
-    return sort_op
-
-
-def _quantile_arguments(op: Callable[..., AResult], *, default: float, limit: float = 1.0) -> Callable[..., AResult]:
-    """Expose the quantile argument of the quantile and of the percentile.
-
-    The kernels take it in the unit of their own - the quantile a fraction,
-    the percentile a percentage, whose kernel scales the argument down
-    itself; the range of the quantile and the names of the methods are asked
-    here, once per call.
-    """
-
-    def quantile_op(
-        group_idx: npt.NDArray[np.integer],
-        a: AValue,
-        size: int | tuple[int, ...] | None = None,
-        fill_value: AFillValue = DEFAULT_FILL_VALUE,
-        order: RavelOrder = "C",
-        dtype: npt.DTypeLike | None = None,
-        axis: int | None = None,
-        q: float = default,
-        method: str = "linear",
-        **kwargs: Any,
-    ) -> AResult:
-        if not 0.0 <= q <= limit:
-            raise ValueError(f"Quantiles must be in the range [0, {round(limit)}]")
-        if method not in QUANTILE_METHODS:
-            raise ValueError(f"unknown interpolation method '{method}' - use one of {sorted(QUANTILE_METHODS)}")
-        return op(group_idx, a, size, fill_value, order, dtype, axis, q=q, method=method, **kwargs)
-
-    return quantile_op
-
-
-# operations whose public keyword argument is not the plain ddof of the kernel
-_ARGUMENT_WRAPPERS: dict[str, Callable[[Callable[..., AResult]], Callable[..., AResult]]] = {
-    "trapezoid": _dx_argument,
-    "sort": _sort_arguments,
-    "topk": _topk_arguments,
-    "quantile": partial(_quantile_arguments, default=0.5),
-    "nanquantile": partial(_quantile_arguments, default=0.5),
-    "percentile": partial(_quantile_arguments, default=50.0, limit=100.0),
-    "nanpercentile": partial(_quantile_arguments, default=50.0, limit=100.0),
-}
-
-
 def state_bytes_per_group(func: str, dtype: np.dtype = np.dtype("float64")) -> int:
     """The bytes the state of the operation holds per group.
 
@@ -865,12 +665,9 @@ def get_ops() -> dict[str, Callable[..., AResult]]:
     """Create the wrapper function of every registered operation variant."""
     funcs: dict[str, Callable[..., AResult]] = {}
     for funcname, pair in _TABLE:
-        wrap = _ARGUMENT_WRAPPERS.get(funcname)
-        op = build_aggregate_op(funcname, pair.plain)
-        funcs[funcname] = op if wrap is None else wrap(op)
+        funcs[funcname] = build_aggregate_op(funcname, pair.plain)
         if funcname not in funcs_no_separate_nan:
-            op = build_aggregate_op("nan" + funcname, pair.nan)
-            funcs["nan" + funcname] = op if wrap is None else wrap(op)
+            funcs["nan" + funcname] = build_aggregate_op("nan" + funcname, pair.nan)
     return funcs
 
 
@@ -897,10 +694,6 @@ def get_tick_ops() -> dict[str, Callable[..., AResult]]:
     for funcname, pair in _TICK_TABLE:
         ops[funcname] = build_aggregate_op("tick_" + funcname, pair.plain)
         ops["nan" + funcname] = build_aggregate_op("tick_" + funcname, pair.nan)
-        wrap = _ARGUMENT_WRAPPERS.get(funcname)
-        if wrap is not None:
-            ops[funcname] = wrap(ops[funcname])
-            ops["nan" + funcname] = wrap(ops["nan" + funcname])
     # the percentile is the quantile in percent - the kernel scales the
     # argument down itself, so the wrapper is the one of the quantile
     ops["percentile"] = ops["quantile"]

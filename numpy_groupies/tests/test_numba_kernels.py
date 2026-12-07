@@ -252,14 +252,14 @@ def test_kernel_argument_matches_function_argument():
     in a compiled dress, and a caller that reads the signature of one of them
     reads the signature of the other.  The one exception is the sample
     spacing of the trapezoid, which the kernel carries as the integer 1 and
-    not as the float 1.0 (see ``compose._KERNEL_ARGUMENT_DEFAULTS``).
+    not as the float 1.0 (see ``compose.KERNEL_ARGUMENT_DEFAULTS``).
     """
     for name, typing_function in compose._TYPING_FUNCTIONS.items():
         parameters = signature(typing_function).parameters
         for extra, annotation, default in func_extras(name):
             parameter = parameters[extra]
             assert parameter.annotation.__name__ == annotation, name
-            expected = compose._KERNEL_ARGUMENT_DEFAULTS.get(extra, default)
+            expected = compose.KERNEL_ARGUMENT_DEFAULTS.get(extra, default)
             assert parameter.default == expected, name
             assert type(parameter.default) is type(expected), name
 
