@@ -41,14 +41,14 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.cache import sweep_stale_cache_daily
+from numpy_groupies.cache import sweep_old_revisions_once
 from numpy_groupies.dtypes import is_temporal_input
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.functions import aggregate_common_doc
 from numpy_groupies.groups import exact_integer_group_mean
 from numpy_groupies.npg_numba import argreductions, averaging, collect, cumulative, reductions, specials
 from numpy_groupies.npg_numba.gather import unpack, unpack_into
-from numpy_groupies.npg_numba.jit import cache_file_bases
+from numpy_groupies.npg_numba.jit import cache_revision
 from numpy_groupies.npg_numba.labeling import factorize, to_labels
 from numpy_groupies.npg_numba.ops import dispatch
 from numpy_groupies.npg_numba.ops import state_bytes_per_group as state_bytes_per_group
@@ -60,11 +60,10 @@ from numpy_groupies.registry import (
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA, check_fill_kind
 
-# numba never removes a cached compile, and every version of the package names
-# its files anew: the ones no function of this process names and nothing has
-# touched for a month are removed, once a day.  Every kernel of the backend is
-# imported by now, so their files are known
-sweep_stale_cache_daily(cache_file_bases())
+# numba never removes a cached compile: the ones of the cache revisions before
+# the one of this package are never read again, and are removed here - once
+# per revision
+sweep_old_revisions_once(cache_revision())
 
 
 def _into_out(ret: AResult, out: AResult | None) -> AResult:

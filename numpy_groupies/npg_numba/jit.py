@@ -47,15 +47,11 @@ except ImportError:  # pragma: no cover - windows
 # of that comparison goes with a bump of this revision.
 _cache_revision = "13"
 
-# the names of the cache files of the functions of this process, up to their
-# fingerprint: what the sweep of the stale compiles must not remove
-_CACHE_FILE_BASES: set[str] = set()
 
-
-def cache_file_bases() -> frozenset[str]:
-    """The cache file names of the functions compiled by this process so far,
-    up to their fingerprint (see ``numpy_groupies.cache.sweep_stale_cache``)."""
-    return frozenset(_CACHE_FILE_BASES)
+def cache_revision() -> int:
+    """The cache revision of the package: the files of the revisions before it
+    are never read again (see ``numpy_groupies.cache.sweep_old_revisions``)."""
+    return int(_cache_revision)
 
 
 @contextlib.contextmanager
@@ -286,7 +282,6 @@ def njit_stable(
             # compiled artifacts.
             cache_impl = disp._cache._impl
             cache_impl._filename_base = f"{cache_impl._filename_base}-r{_cache_revision}-{uuid}"
-            _CACHE_FILE_BASES.add(cache_impl._filename_base)
             # the cache lives in a package directory, not next to the source:
             # numba never cleans its cache up, and beside an installed package
             # it would survive uninstallation and break it (numba #9312).

@@ -6,11 +6,12 @@ installation behind (numba #9312). This package therefore caches in a
 directory of its own (``NUMBA_CACHE_DIR``, else numba's user-wide cache
 directory); ``purge_cache()`` removes it and the next-to-source leftovers.
 
-Numba never removes a compile either: a new version of the package names its
-files anew and leaves the ones of the version before behind, megabytes with
-every upgrade.  ``sweep_stale_cache`` removes the files that no function of
-the running package names and that nothing has touched for a month, and the
-numba backend asks for it once a day.
+Numba never removes a compile either, and a compile that an older version of
+the package left behind is never read again: the names of the cache files
+carry the cache revision of the package (``npg_numba.jit``), which goes up
+whenever the files of the revision before must not be read any more.
+``sweep_old_revisions`` removes the files of the revisions before the running
+one, and the numba backend asks for it once per revision.
 
 The module imports nothing but the standard library: the package has to be
 importable without numpy.
@@ -20,8 +21,6 @@ import os
 import re
 import shutil
 import sys
-import time
-from collections.abc import Collection
 from pathlib import Path
 
 
@@ -91,40 +90,23 @@ def purge_cache(cache_dir: Path | None = None, source_tree: Path | None = None) 
     return removed
 
 
-# a cached compile is stale when no function of the running package names it
-# and nothing has read or written it for this long.  The age keeps the files
-# of another installation alive that shares the directory - another version in
-# another environment, whose functions this process cannot know - and the ones
-# of the functions that are built with the first call of them only.
-STALE_AFTER_SECONDS = 30 * 24 * 3600
+# the revision in the name of a cache file (see ``njit_stable``), which the
+# index, the data files and the lock of one function share
+_FILE_REVISION = re.compile(r"-r(\d+)-[0-9a-f]{16}\.")
 
-# the sweep runs at most this often: the marker file carries the time of the last one
-_SWEEP_EVERY_SECONDS = 24 * 3600
-_SWEEP_MARKER = ".swept"
-
-# the name of a cache file up to the fingerprint of its function, which the
-# index, the data files and the lock of one function share (see ``njit_stable``)
-_FILE_BASE = re.compile(r"^(.+-r\d+-[0-9a-f]{16})\.")
+# the marker of a directory that was swept for a revision, the revision behind it
+_SWEEP_MARKER = ".swept-r"
 
 
-def sweep_stale_cache(
-    live_bases: Collection[str],
-    cache_dir: Path | None = None,
-    now: float | None = None,
-) -> int:
-    """Remove the cached compiles no function of the running package names
-    and nothing has touched for ``STALE_AFTER_SECONDS``.  Returns the number
-    of the files removed.
+def sweep_old_revisions(revision: int, cache_dir: Path | None = None) -> int:
+    """Remove the cached compiles of the cache revisions before ``revision``.
+    Returns the number of the files removed.
 
-    ``live_bases`` are the file names of the functions of this process, up to
-    their fingerprint.  A file that is no cached compile of the package - one
-    whose name carries no fingerprint - is left alone.  The age of a file is
-    the later of its last read and its last write: where the file system
-    records no reads, a file that is still read by another installation is
-    removed a month after it was written, and compiled once more.
+    A file that names no revision is no cached compile of the package and is
+    left alone, and so are the files of a later revision: they belong to a
+    newer version of the package that shares the directory.
     """
     cache = numba_cache_dir() if cache_dir is None else Path(cache_dir)
-    moment = time.time() if now is None else now
     removed = 0
     try:
         entries = list(os.scandir(cache))
@@ -132,13 +114,10 @@ def sweep_stale_cache(
         # no directory, nothing cached
         return 0
     for entry in entries:
-        match = _FILE_BASE.match(entry.name)
-        if match is None or match.group(1) in live_bases:
+        match = _FILE_REVISION.search(entry.name)
+        if match is None or int(match.group(1)) >= revision:
             continue
         try:
-            status = entry.stat()
-            if moment - max(status.st_atime, status.st_mtime) < STALE_AFTER_SECONDS:
-                continue
             os.unlink(entry.path)
         except OSError:  # pragma: no cover - the file is gone, or not ours to remove
             continue
@@ -146,27 +125,28 @@ def sweep_stale_cache(
     return removed
 
 
-def sweep_stale_cache_daily(
-    live_bases: Collection[str], cache_dir: Path | None = None, now: float | None = None
-) -> int:
-    """The sweep of the stale compiles, at most once a day: the marker file
-    of the directory carries the time of the last one.  Never raises - a
-    directory that cannot be written is a cache that is not swept."""
+def sweep_old_revisions_once(revision: int, cache_dir: Path | None = None) -> int:
+    """The sweep of the older revisions, once per revision and directory: a
+    marker file says that it ran.  Never raises - a directory that cannot be
+    written is a cache that is not swept.
+
+    An older version of the package that is still in use beside this one
+    compiles its kernels once more after the sweep, and keeps them: the next
+    sweep is the one of the next revision.
+    """
     cache = numba_cache_dir() if cache_dir is None else Path(cache_dir)
-    moment = time.time() if now is None else now
-    marker = cache / _SWEEP_MARKER
-    try:
-        if moment - marker.stat().st_mtime < _SWEEP_EVERY_SECONDS:
-            return 0
-    except OSError:
-        # no marker: the directory was never swept
-        pass
+    marker = cache / f"{_SWEEP_MARKER}{revision}"
+    if marker.exists():
+        return 0
     try:
         cache.mkdir(parents=True, exist_ok=True)
         # the marker first: the processes that start beside this one find it
         # and leave the sweep to this one
         marker.touch()
-        os.utime(marker, (moment, moment))
+        for other in cache.glob(f"{_SWEEP_MARKER}*"):
+            swept = other.name[len(_SWEEP_MARKER) :]
+            if swept.isdigit() and int(swept) < revision:
+                other.unlink()
     except OSError:
         return 0
-    return sweep_stale_cache(live_bases, cache, moment)
+    return sweep_old_revisions(revision, cache)
