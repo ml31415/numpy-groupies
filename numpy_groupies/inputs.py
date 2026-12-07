@@ -189,47 +189,74 @@ def input_validation(
     if check_bounds and np.any(group_idx < 0):
         raise ValueError(NEGATIVE_INDICES)
 
-    # axis arg: turn 1d indexing into multidimensional indexing along the axis
     if axis is not None:
-        if axis >= ndim_a or axis < -ndim_a:
-            raise ValueError("axis arg too large for np.ndim(a)")
-        axis = axis if axis >= 0 else ndim_a + axis  # negative indexing
-        if ndim_idx > 1:
-            # multidimensional group labels, e.g. per row - broadcast across
-            # the non-axis dimensions of a (issue #74)
-            if ndim_idx != ndim_a:
-                raise ValueError("when using axis arg, group_idx must be 1d, or of the same dimensionality as a")
-            try:
-                group_idx = np.broadcast_to(group_idx, a.shape)
-            except ValueError as err:
-                raise ValueError(
-                    f"group_idx with shape {group_idx.shape} cannot be broadcast to a with shape {a.shape}"
-                ) from err
-            ndim_idx = 1
-        if group_idx.ndim == 1 and a.shape[axis] != group_idx.shape[0]:
-            raise ValueError("a.shape[axis] doesn't match length of group_idx.")
-        if size is not None and not np.isscalar(size):
-            raise NotImplementedError("when using axis arg, size must be None or scalar.")
-        is_form_3 = ndim_a > 1
-        orig_shape = a.shape if is_form_3 else group_idx.shape
-        unravel_shape = orig_shape if isinstance(func_name, str) and "arg" in func_name else None
+        return _validate_along_axis(group_idx, a, size, order, axis, func_name)
+    return _validate_labels(group_idx, a, size, order, check_bounds)
 
-        method = "offset" if axis == ndim_a - 1 and order == "C" else "ravel"
-        group_idx, size = _ravel_group_idx(group_idx, a, axis, size, order, method=method)
-        flat_size = np.prod(size)
-        ndim_idx = ndim_a
-        one_to_one = is_form_3 and isinstance(func_name, str) and ("cum" in func_name or func_name == "sort")
-        size = orig_shape if one_to_one else size
-        ravel_order = order if one_to_one else "C"
-        return ValidatedInput(
-            group_idx.ravel(order=ravel_order),
-            a.ravel(order=ravel_order),
-            flat_size,
-            ndim_idx,
-            size,
-            unravel_shape,
-        )
 
+def _validate_along_axis(
+    group_idx: Any,
+    a: Any,
+    size: Any,
+    order: RavelOrder,
+    axis: int,
+    func_name: str | None,
+) -> ValidatedInput:
+    """The input of a call with an axis: the labels of one dimension become
+    labels of every dimension of the values, the groups along the axis."""
+    ndim_idx = group_idx.ndim
+    ndim_a = getattr(a, "ndim", 0)
+    if axis >= ndim_a or axis < -ndim_a:
+        raise ValueError("axis arg too large for np.ndim(a)")
+    axis = axis if axis >= 0 else ndim_a + axis  # negative indexing
+    if ndim_idx > 1:
+        # multidimensional group labels, e.g. per row - broadcast across
+        # the non-axis dimensions of a (issue #74)
+        if ndim_idx != ndim_a:
+            raise ValueError("when using axis arg, group_idx must be 1d, or of the same dimensionality as a")
+        try:
+            group_idx = np.broadcast_to(group_idx, a.shape)
+        except ValueError as err:
+            raise ValueError(
+                f"group_idx with shape {group_idx.shape} cannot be broadcast to a with shape {a.shape}"
+            ) from err
+        ndim_idx = 1
+    if group_idx.ndim == 1 and a.shape[axis] != group_idx.shape[0]:
+        raise ValueError("a.shape[axis] doesn't match length of group_idx.")
+    if size is not None and not np.isscalar(size):
+        raise NotImplementedError("when using axis arg, size must be None or scalar.")
+    is_form_3 = ndim_a > 1
+    orig_shape = a.shape if is_form_3 else group_idx.shape
+    unravel_shape = orig_shape if isinstance(func_name, str) and "arg" in func_name else None
+
+    method = "offset" if axis == ndim_a - 1 and order == "C" else "ravel"
+    group_idx, size = _ravel_group_idx(group_idx, a, axis, size, order, method=method)
+    flat_size = np.prod(size)
+    ndim_idx = ndim_a
+    one_to_one = is_form_3 and isinstance(func_name, str) and ("cum" in func_name or func_name == "sort")
+    size = orig_shape if one_to_one else size
+    ravel_order = order if one_to_one else "C"
+    return ValidatedInput(
+        group_idx.ravel(order=ravel_order),
+        a.ravel(order=ravel_order),
+        flat_size,
+        ndim_idx,
+        size,
+        unravel_shape,
+    )
+
+
+def _validate_labels(
+    group_idx: Any,
+    a: Any,
+    size: Any,
+    order: RavelOrder,
+    check_bounds: bool,
+) -> ValidatedInput:
+    """The input of a call without an axis: flat labels, or a row of labels
+    per dimension of the answer, raveled into flat ones."""
+    ndim_idx = group_idx.ndim
+    ndim_a = getattr(a, "ndim", 0)
     if ndim_idx == 1:
         if size is None:
             size = int(np.max(group_idx)) + 1
