@@ -22,12 +22,11 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.functions import nan
+from numpy_groupies.functions import func_extras, nan
 from numpy_groupies.npg_numba.compose import (
     StateLayout,
     TickKernel,
     build_custom_kernel,
-    build_driver,
     build_kernel,
     complex_less,
     fill_differs,
@@ -814,8 +813,8 @@ def _group_drivers(
     A counting sort places the values of every group in a contiguous block
     (the order within a block is arbitrary), and ``group(g, a_sorted, counts,
     starts, out, fill_value, scratch, extra)`` writes the answer of one block
-    into ``out[g]`` - ``extra`` the argument the operation has of its own,
-    the zero of one that has none.  ``scratch(largest, dtype)`` allocates what
+    into ``out[g]`` - ``extra`` the arguments the operation has of its own
+    as a tuple, the zero of an operation that has none.  ``scratch(largest, dtype)`` allocates what
     a group function needs beside the block, sized for the largest block it
     is going to see.
 
@@ -885,8 +884,44 @@ def _group_drivers(
                 group(g, a_sorted, counts, starts, out, fill_value, room, extra)
         return out
 
+    # the driver takes the arguments of the operation one by one and by their
+    # number, and hands them on in the one slot of the passes: a ``*extra``
+    # would be the same line for every operation, and the dispatcher of numba
+    # types it as a tuple in python - 15 us a call where one of them is a
+    # string, three times what a small call of the quantile takes
+    n_extras = len(func_extras(name))
+    if n_extras == 0:
+
+        def driver(
+            group_idx: npt.NDArray[np.integer],
+            a: npt.NDArray[np.number],
+            size_arg: int,
+            out_dtype: np.dtype,
+            aux_dtype: np.dtype,
+            fill_value: float,
+        ) -> npt.NDArray[np.number]:
+            return passes(group_idx, a, resolve_max_groups(group_idx, size_arg), out_dtype, aux_dtype, fill_value, 0)
+
+    elif n_extras == 2:
+
+        def driver(  # type: ignore[misc]
+            group_idx: npt.NDArray[np.integer],
+            a: npt.NDArray[np.number],
+            size_arg: int,
+            out_dtype: np.dtype,
+            aux_dtype: np.dtype,
+            fill_value: float,
+            first: Any,
+            second: Any,
+        ) -> npt.NDArray[np.number]:
+            n_groups = resolve_max_groups(group_idx, size_arg)
+            return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, (first, second))
+
+    else:  # pragma: no cover - no operation of this shape takes another number of them
+        raise NotImplementedError(f"no driver for the {n_extras} arguments of {name}")
+
     return (
-        build_driver(name, passes, "_driver"),
+        njit_stable(driver, name=f"{name}_driver"),
         njit_stable(mt_passes, name=f"{name}_mt_passes", parallel=True),
     )
 
@@ -1340,9 +1375,9 @@ def _topk_driver_factory(ticks: bool) -> Callable[..., npt.NDArray[np.number]]:
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
-        extra: Any,
+        k: int,
+        largest: bool,
     ) -> npt.NDArray[np.number]:
-        k, largest = extra
         size = resolve_max_groups(group_idx, size_arg)
         counts, starts, a_sorted = _place_values(group_idx, a, size)
         out = np.full((size, k), fill_value, out_dtype)
@@ -1389,7 +1424,7 @@ def _topk_mt_factory(
         n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
         setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_TOPK, n_threads)
         if setup is None:
-            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra)
+            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, k, largest)
         # unpacked before the prange - see the note in _group_drivers
         counts, starts, a_sorted, edges, _ = setup
         out = np.full((counts.size, k), fill_value, out_dtype)

@@ -405,11 +405,11 @@ def _group_callers(handle, group_idx, a, n_groups, out_dtype, aux_dtype, fill_va
     others nothing.
     """
     # the arguments of the operation at their defaults, as the table of the
-    # package names them, in the one slot a driver has for them
+    # package names them: one by one for the sequential driver, in its one
+    # slot for the parallel one
     extra = tuple(default for _name, _annotation, default in func_extras(handle.name))
     packed = 0 if not extra else extra[0] if len(extra) == 1 else extra
-    own = (packed,) if extra else ()
-    seq = lambda: handle.driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, *own)
+    seq = lambda: handle.driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, *extra)
     par = lambda: handle.mt_driver(n_threads, group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, packed)
     return seq, par
 

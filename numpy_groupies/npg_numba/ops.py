@@ -151,10 +151,12 @@ def _driver_call(handle: KernelHandle, n_extras: int) -> Callable[..., Any]:
     python-level call.
 
     The arguments the operation has of its own arrive as one tuple, in the
-    order of ``functions.FUNC_EXTRAS``, and travel last, in the one slot a
-    driver has for them: the value itself where it is one, the tuple where
-    they are several - and nothing where the operation has none, for which
-    the parallel driver is handed a zero.  A parallel driver takes the thread count as
+    order of ``functions.FUNC_EXTRAS``, and travel last: the sequential driver
+    takes them one by one, the parallel one in the one slot it has for them -
+    the value itself where it is one, the tuple where they are several, a zero
+    where the operation has none.  One by one is what a small call can afford:
+    the dispatcher of numba types a tuple that holds a string in python, at
+    15 us a call of the quantile - more than the whole call takes otherwise.  A parallel driver takes the thread count as
     its first argument, read of every call: a number captured when the wrapper
     was built would break numba's on-disk cache (a dynamic global) and freeze
     the ``numba.set_num_threads`` knob - and it is read only where the call is
@@ -227,9 +229,7 @@ def _driver_call(handle: KernelHandle, n_extras: int) -> Callable[..., Any]:
                         machine,
                         state_bytes,
                     )
-        if n_extras == 0:
-            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value)
-        return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, extra[0] if n_extras == 1 else extra)
+        return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, *extra)
 
     return call
 
