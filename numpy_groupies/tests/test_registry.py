@@ -29,6 +29,7 @@ from numpy_groupies.registry import (
     build_dispatch,
     custom_callable,
     funcs_common,
+    funcs_no_separate_nan,
     function_names,
     resolve_name,
 )
@@ -341,6 +342,18 @@ def test_entry_point_passes_arguments_of_function(name, kwargs):
     got = getattr(npg, name)(group_idx, a, size=2, **kwargs)
     want = npg.aggregate(group_idx, a, func=name, size=2, **kwargs)
     assert_same_result(got, want, name)
+
+
+@pytest.mark.parametrize(("name", "kwargs"), _ENTRY_POINT_ARGUMENTS)
+@pytest.mark.parametrize("prefix", ["", "nan"])
+def test_entry_point_signature_names_arguments_of_function(name, kwargs, prefix):
+    """The signature of the entry point names the arguments of its function,
+    the one of the nan variant as well - the help of it is read off there."""
+    if prefix and name in funcs_no_separate_nan:
+        pytest.skip(f"{name} has no nan variant")
+    parameters = inspect.signature(getattr(npg, prefix + name)).parameters
+    assert set(kwargs) <= set(parameters)
+    assert "func" not in parameters
 
 
 @pytest.mark.parametrize("alias", sorted(alias for alias in aliasing if isinstance(alias, str)))

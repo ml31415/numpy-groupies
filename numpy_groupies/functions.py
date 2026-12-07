@@ -350,7 +350,7 @@ def _signature_of(func: Callable[..., Any], name: str) -> inspect.Signature:
             parameters.append(parameter)
             parameters.extend(
                 inspect.Parameter(extra, inspect.Parameter.KEYWORD_ONLY, default=default)
-                for extra, _annotation, default in FUNC_EXTRAS.get(name, ())
+                for extra, _annotation, default in func_extras(name)
             )
             continue
         if behind_the_values:
