@@ -23,8 +23,9 @@ from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     resolve_fill_value,
 )
+from numpy_groupies.functions import answers_position, fixed_result_types
 from numpy_groupies.groups import exact_integer_group_mean
-from numpy_groupies.registry import missing_impl_error
+from numpy_groupies.registry import function_names, missing_impl_error
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
 from numpy_groupies.validation import fill_kind_refusal
 
@@ -130,10 +131,12 @@ TEMPORAL_NAT_FILL = frozenset(
 
 # the functions that answer a position in the group - a date and a duration
 # names none of them
-TEMPORAL_POSITION_FUNCS = frozenset({"argmin", "argmax", "nanargmin", "nanargmax"})
+TEMPORAL_POSITION_FUNCS = frozenset(name for name in function_names() if answers_position(name))
 # the functions that answer a count of the group - the same answer no date and
 # no duration names
-TEMPORAL_COUNT_FUNCS = frozenset({"len", "nanlen", "nunique", "nannunique"})
+TEMPORAL_COUNT_FUNCS = frozenset(name for name in function_names() if fixed_result_types.get(name) is int) - (
+    TEMPORAL_POSITION_FUNCS
+)
 
 
 def _refuse_other_kind(fill_value: Any, a_dtype: np.dtype) -> TypeError:
