@@ -403,11 +403,6 @@ class MachineLimits(NamedTuple):
     forced_threads: int = 0
 
 
-# the size of the last-level cache of the machine the process runs on - the
-# model measures the state of a kernel against it
-CACHE_SIZE = cache_size_bytes()
-
-
 @njit_stable
 def mt_thread_plan(
     n_groups: int,

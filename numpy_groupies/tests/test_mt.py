@@ -434,13 +434,13 @@ def test_the_declared_state_bytes_match_the_state(operation, init, expected_f64,
 def test_cache_size_is_read_from_the_machine():
     """The size of the last-level cache, as the machine names it."""
     assert mt.cache_size_bytes() > 0
-    assert mt.CACHE_SIZE == mt.cache_size_bytes()
+    assert mt.MACHINE.cache_size == mt.cache_size_bytes()
 
 
 def test_decision_does_not_depend_on_machine():
     # nothing is measured at run time - the answer is the same every time
-    first = mt.should_use_mt(1000, 4, 10**6, 1, 8, mt.CACHE_SIZE)
-    second = mt.should_use_mt(1000, 4, 10**6, 1, 8, mt.CACHE_SIZE)
+    first = mt.should_use_mt(1000, 4, 10**6, 1, 8, mt.MACHINE.cache_size)
+    second = mt.should_use_mt(1000, 4, 10**6, 1, 8, mt.MACHINE.cache_size)
     assert first == second
 
 
@@ -517,7 +517,7 @@ def test_group_path_needs_fewer_values_than_chunked_one():
     # magnitude more per value than the sum: the fixed cost of a parallel
     # region is a far smaller share of their time, so they parallelize where
     # the reductions still run single threaded
-    assert not mt.should_use_mt(1000, 4, mt.GROUP_MT_MIN_VALUES, 1, 8, mt.CACHE_SIZE)
+    assert not mt.should_use_mt(1000, 4, mt.GROUP_MT_MIN_VALUES, 1, 8, mt.MACHINE.cache_size)
     assert mt.should_use_group_mt(1000, 4, mt.GROUP_MT_MIN_VALUES, 18.0)
 
 
