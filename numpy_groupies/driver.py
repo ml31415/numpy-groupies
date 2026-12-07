@@ -19,7 +19,7 @@ from numpy_groupies.fills import (
     resolve_fill_value,
 )
 from numpy_groupies.functions import func_argument_default
-from numpy_groupies.inputs import check_nton_shape, input_validation
+from numpy_groupies.inputs import input_validation, shape_answer
 from numpy_groupies.registry import (
     Registry,
     get_aliasing,
@@ -137,7 +137,7 @@ def _aggregate_wrap(
         raise NotImplementedError("out= is only supported by the numba implementation")
 
     # the name the function resolves to; the aliases are the ones of numpy
-    iv = input_validation(
+    validated = input_validation(
         group_idx,
         a,
         size=size,
@@ -145,7 +145,7 @@ def _aggregate_wrap(
         axis=axis,
         func_name=resolve_name(func, aliasing),
     )
-    group_idx, a, flat_size, ndim_idx, size, unravel_shape = iv
+    group_idx, a, flat_size, ndim_idx = validated[:4]
 
     if group_idx.dtype == np.dtype("uint64"):
         # Force conversion to signed int, to avoid issues with bincount etc later
@@ -201,22 +201,7 @@ def _aggregate_wrap(
         check_fill_value(fill_value, dtype, func=funcname)
         ret = op(group_idx, a, flat_size, fill_value=fill_value, dtype=dtype, **kwargs)
 
-    # deal with ndimensional indexing
-    if ndim_idx > 1:
-        if unravel_shape is not None:
-            # a negative fill_value cannot, and should not, be unraveled
-            mask = ret == fill_value
-            ret[mask] = 0
-            # the axis is not None whenever the shape to unravel to is known
-            assert axis is not None
-            ret = cast(
-                "AResult",
-                np.unravel_index(cast("npt.NDArray[np.integer]", ret), unravel_shape)[axis],
-            )
-            ret[mask] = cast("AScalar", fill_value)
-        check_nton_shape(ret, size, funcname)
-        return cast(AResult, ret.reshape(size, order=order))
-    if funcname == "topk":
+    if ndim_idx <= 1 and funcname == "topk":
         # shape is (size, k), not one-out-per-in
         check_topk_shape(ret, flat_size, kwargs["k"])
-    return cast(AResult, ret)
+    return shape_answer(ret, validated, fill_value, order, axis, funcname)

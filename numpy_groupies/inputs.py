@@ -10,7 +10,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import is_duck_array
-from numpy_groupies.typing import AScalar, RavelOrder, ValidatedInput
+from numpy_groupies.typing import AFillValue, AResult, AScalar, RavelOrder, ValidatedInput
 from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
     GROUP_IDX_TOO_MANY_DIMS,
@@ -39,6 +39,39 @@ def check_nton_shape(
             f"'{name}' gives one value per input item and cannot fill the "
             f"{prod - ret.size} absent group entries of size {_size_tuple(size)}"
         )
+
+
+def shape_answer(
+    ret: AResult,
+    validated: ValidatedInput,
+    fill_value: AFillValue,
+    order: RavelOrder,
+    axis: int | None,
+    func: str | Callable[..., AScalar],
+) -> AResult:
+    """The flat answer of an operation in the shape the call asked for.
+
+    An answer of one dimension is the flat one.  One of more is reshaped to
+    the size of the call, and the positions an arg reduction found along an
+    axis are positions in the raveled values first: they are unraveled to the
+    ones along the axis, the fill value of the absent groups set aside.
+    """
+    if validated.ndim_idx <= 1:
+        return ret
+    if validated.unravel_shape is not None:
+        # a negative fill_value cannot, and should not, be unraveled
+        mask = ret == fill_value
+        ret[mask] = 0
+        # the axis is not None whenever the shape to unravel to is known
+        assert axis is not None
+        ret = cast(
+            "AResult",
+            np.unravel_index(cast("npt.NDArray[np.integer]", ret), validated.unravel_shape)[axis],
+        )
+        ret[mask] = cast("AScalar", fill_value)
+    check_nton_shape(ret, validated.size, func)
+    # numpy takes the shape as an int, a sequence of ints or an array of them
+    return cast("AResult", ret.reshape(validated.size, order=order))
 
 
 def _size_tuple(size: int | tuple[int, ...] | npt.NDArray[np.integer]) -> tuple[int, ...]:

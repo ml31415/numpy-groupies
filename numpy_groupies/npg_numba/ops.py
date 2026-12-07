@@ -29,10 +29,7 @@ from numpy_groupies.fills import (
     resolve_fill_value,
 )
 from numpy_groupies.functions import QUANTILE_METHODS, func_extras
-from numpy_groupies.inputs import (
-    check_nton_shape,
-    input_validation,
-)
+from numpy_groupies.inputs import input_validation, shape_answer
 from numpy_groupies.npg_numba import argreductions, averaging, collect, cumulative, reductions, specials
 from numpy_groupies.npg_numba import mt as npg_mt
 from numpy_groupies.npg_numba.compose import KernelHandle, StateLayout, _round_float16
@@ -451,7 +448,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                     ret = cast(AResult, _round_float16(ret))
                 return ret
 
-        iv = input_validation(
+        validated = input_validation(
             group_idx,
             a,
             size=size,
@@ -460,7 +457,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             check_bounds=False,
             func_name=resolve_name(func, aliasing),
         )
-        group_idx, a, flat_size, ndim_idx, size, unravel_shape = iv
+        group_idx, a, flat_size, ndim_idx = validated[:4]
         if func == "topk":
             # the topk answers a (size, k) matrix: the axis of a 1d value
             # leaves the answer at its (size, k) and is granted, a group
@@ -508,26 +505,10 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             # only the collecting operation assembles a list
             ret = cast(AResult, ret)
 
-        # Deal with ndimensional indexing
-        if ndim_idx > 1:
-            if unravel_shape is not None:
-                # argreductions only
-                mask = ret == fill_value
-                ret[mask] = 0
-                # the axis is not None whenever the shape to unravel to is known
-                assert axis is not None
-                ret = cast(
-                    "AResult",
-                    np.unravel_index(cast("npt.NDArray[np.integer]", ret), unravel_shape)[axis],
-                )
-                ret[mask] = cast("AScalar", fill_value)
-            check_nton_shape(ret, size, func)
-            # numpy takes the shape as an int, a sequence of ints or an array
-            # of them
-            ret = cast("AResult", ret.reshape(size, order=order))
-        elif func == "topk":
+        if ndim_idx <= 1 and func == "topk":
             # the topk answers (size, k), k travelling in the slot of the ddof
             check_topk_shape(ret, flat_size, int(ddof))
+        ret = shape_answer(ret, validated, fill_value, order, axis, func)
         if is16 and user_dtype is None:
             ret = cast(AResult, _round_float16(ret))
         return ret
@@ -634,8 +615,10 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
     ) -> AResult:
         # this loop runs only for funcs that are no key of the dispatch table:
         # no arg reduction, no one-to-one answer
-        iv = input_validation(group_idx, a, size=size, order=order, axis=axis, check_bounds=False, func_name=None)
-        group_idx, a, flat_size, ndim_idx, size, _ = iv
+        validated = input_validation(
+            group_idx, a, size=size, order=order, axis=axis, check_bounds=False, func_name=None
+        )
+        group_idx, a, flat_size = validated[:3]
 
         # without a dtype of the caller, the answer of a callable of the
         # caller is read as a float - what the numpy based backends answer in
@@ -657,11 +640,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         else:
             jitfunc(group_idx, a, ret)
 
-        # Deal with ndimensional indexing
-        if ndim_idx > 1:
-            check_nton_shape(ret, size, func)
-            ret = ret.reshape(size, order=order)
-        return ret
+        return shape_answer(ret, validated, fill_value, order, axis, func)
 
     return aggregate
 
