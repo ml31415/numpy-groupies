@@ -34,18 +34,15 @@ forced_fill) -> state``
     operations that provide one can be reduced in chunks, and their driver
     then has a parallel path
 
-The parallel path has one state per chunk or one per thread, and more chunks
-than threads: the pool's threads take the chunks from a queue, so a busy core
-delays only its own chunk.  The chunks are aggregated into the state of the
-thread that takes them, so a thread never writes into the state of another and
-no lock is needed.  The float sums fold in the order the chunks reach the
-threads, so they differ in the last bits from run to run - the extremes, the
-counts and the logic are exact.  The thread count is the pool size of numba,
-and one state per thread suffices because a thread id is bounded by it.
-Whether the states are one per chunk or one per thread is a question of memory:
-a state is group-sized, so chunk states cost twice the thread states - with few
-groups per chunk wins (the fold runs in chunk order, the same bits every time),
-with many groups the memory counts.
+The parallel path cuts the values into one chunk per thread its plan asks
+for (``mt.mt_thread_plan``), and every chunk has a state of its own: no two
+threads write into one state, so no lock is needed.  The states are folded in
+the order of the chunks, so a call gives the same bits every time it runs with
+the same number of threads - the float sums differ in the last bits from the
+sequential ones, the extremes, the counts and the logic are exact.  More
+chunks than threads would not keep a call from waiting for a busy core: the
+threading layer hands every thread its share and none takes over another's
+(see ``mt.MT_CHUNKS_PER_THREAD``).
 
 The factory assembles these into ONE compiled driver per operation that owns
 the group loop, bounds checks and pass structure, and exposes it as a function
@@ -57,8 +54,9 @@ blocks are replaced by synthesized no-ops, which LLVM folds away.
 """
 
 import functools
+import linecache
 from collections.abc import Callable
-from typing import Any, Literal, NamedTuple, cast
+from typing import Any, NamedTuple, cast
 
 import numba as nb
 import numpy as np
@@ -69,7 +67,7 @@ from numpy_groupies.dtypes import (
     is_temporal_input,
     is_temporal_scalar,
 )
-from numpy_groupies.functions import func_argument_default, nan
+from numpy_groupies.functions import func_extras, nan
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.mt import (
     GROUP_MT_MIN_VALUES,
@@ -461,7 +459,7 @@ def _fill_fits_overload(fill_value: Any, low: Any, high: Any, high_exclusive: An
 
 
 @njit_stable
-def _fill_differs(fill_value: Any, forced_fill: float) -> bool:
+def fill_differs(fill_value: Any, forced_fill: float) -> bool:
     """Whether the fill value is the caller's own rather than the forced default.
 
     A temporal fill is compared by its tick, since numba knows no comparison of
@@ -531,7 +529,7 @@ def _array_type(dtype: np.dtype) -> nb.types.Type:
 
 
 @njit_stable
-def _raise_too_large_for_size(size_arg: int) -> None:
+def raise_too_large_for_size(size_arg: int) -> None:
     """The complaint of an explicit size that is too small.
 
     Built in a function of its own: the numba string machinery inlined into
@@ -557,7 +555,7 @@ def checked_max_groups(group_idx: npt.NDArray[np.integer], size_arg: int) -> int
     if size_arg >= 0:
         # an explicit size may be larger than the largest index, never smaller
         if n_groups > size_arg:
-            _raise_too_large_for_size(size_arg)
+            raise_too_large_for_size(size_arg)
         n_groups = size_arg
     return n_groups
 
@@ -598,21 +596,17 @@ class TickKernel(NamedTuple):
 
 
 # ---------------------------------------------------------------------------
-# the argument an operation has of its own: nothing (``none``), the variance
-# ``ddof``, the quantile ``q``, the trapezoid ``dx`` or the sort ``reverse`` -
-# named as the caller names it, all the way from the kernel signature to the
-# jitted driver's signature.
-Variant = Literal["none", "ddof", "q_method", "dx", "reverse", "topk"]
+# the arguments an operation has of its own - the variance ``ddof``, the
+# quantile ``q`` and its ``method``, the trapezoid ``dx``, the sort ``reverse``,
+# the ``k`` and ``largest`` of the topk - are the ones of the table of the
+# package (``numpy_groupies.functions.FUNC_EXTRAS``), named as the caller names
+# them all the way from the kernel signature to the signature of the driver.
 
 # the kernels' defaults for their own argument, as in the table
 # (``numpy_groupies.functions.FUNC_EXTRAS``) - except the trapezoid ``dx``,
 # carried as the integer 1: a float in the driver slot compiles the trapezoid
 # kernel a few percent slower (the nan variant measured ~3% slower).
-_KERNEL_ARGUMENT_DEFAULTS: dict[str, Any] = {"dx": 1}
-
-# the variants ``build_kernel`` composes - the quantile and the reverse flag
-# belong to the hand-written pass structures of ``numpy_groupies.npg_numba.specials``
-ComposedVariant = Literal["none", "ddof", "dx"]
+KERNEL_ARGUMENT_DEFAULTS: dict[str, Any] = {"dx": 1}
 
 # what the python half of a kernel call hands the driver: the two checked
 # arrays, the resolved dtype pair and the resolved fill value
@@ -622,7 +616,7 @@ _PythonCall = tuple[Any, Any, np.dtype, np.dtype, AScalar]
 # the dtype pair, the default fill value, the fill-fit complaint and rules
 _TypingCall = tuple[np.dtype, np.dtype, AScalar, str, bool, bool, int, int, float]
 
-# the two halves of a kernel call; one variant of an operation is the pair of
+# the two halves of a kernel call; one kernel of an operation is the pair of
 # the python entry point and the typing function of the overload
 _PythonPrologue = Callable[[Any, Any, int, AScalar | None], _PythonCall]
 _TypingPrologue = Callable[[Any, Any, Any], _TypingCall]
@@ -830,13 +824,13 @@ def _typing_prologue(
 # rather than having it assembled: numba compares the typing function with
 # the implementation it returns, argument names and annotations included, and
 # the argument an operation has of its own is what a caller of the kernel
-# reads the signature for.  Their bodies are shared: the stub of every variant
+# reads the signature for.  Their bodies are shared: the stub of every kernel
 # calls the driver through the helper below, and the implementation asks the
 # same two questions - the two input checks and the fill value.  Only the
-# signatures differ.
+# signatures differ, which ``_kernel_builder`` fills into the one source.
 
 
-def _round_float16(ret: Any) -> AResult | list[AResult]:
+def round_float16(ret: Any) -> AResult | list[AResult]:
     """The result of a kernel that ran on the float32 its float16 input was
     widened to: float results are rounded back to the input dtype (every
     float16 survives the widening exactly), other kinds pass through - and the
@@ -853,12 +847,13 @@ def _call_kernel_stub(
     a: Any,
     size: int,
     fill_value: AScalar | None,
-    extra_args: tuple[Any, ...] = (),
+    *extra_args: Any,
 ) -> AResult | list[AResult]:
     """The python half of a call of a kernel: the two arrays, the size, the two
-    dtypes and the fill value - plus, for an operation that has one, its own
-    argument as the last one (the ``ddof``, the quantile ``q``, the ``dx``, the
-    ``reverse`` flag); an operation without one hands the driver nothing.
+    dtypes and the fill value - plus, for an operation that has them, the
+    arguments of its own, one by one (the ``ddof``, the ``dx``, the ``reverse``
+    flag, the quantile and its method); an operation without one hands the
+    driver nothing.
 
     A float16 input is widened to float32 ahead of the driver, an inexact
     result rounded back after it: numba has no float16, and the values survive
@@ -871,330 +866,105 @@ def _call_kernel_stub(
         a = a.astype(np.float32)
     group_idx, a, out_dtype, aux_dtype, fill = resolve(group_idx, a, size, fill_value)
     ret = driver(group_idx, a, size, out_dtype, aux_dtype, fill, *extra_args)
-    return _round_float16(ret) if is16 else ret
+    return round_float16(ret) if is16 else ret
 
 
-def _kernel_none(
-    name: str,
-    driver: Callable[..., AResult | list[AResult]],
-    resolve: _PythonPrologue,
-    prepare: _TypingPrologue,
-    tick: Callable[..., Any] | None = None,
-) -> _Kernel:
-    """The kernel of an operation that takes nothing of its own; with a tick
-    kernel, the stub answers the temporal input with it - the values handed
-    over as their int64 ticks, the answer viewed back into the unit."""
-
-    def stub(group_idx: Any, a: Any, size: int = -1, fill_value: float | None = None) -> AResult | list[AResult]:
+# The two functions of a kernel, written out per signature.  The arguments an
+# operation has of its own are part of the signature - by their names, their
+# annotations and their defaults - and numba binds a jitted call against the
+# signature of the typing function, so the functions cannot take them as a
+# ``*args``: the source is filled in from the table of the package
+# (``numpy_groupies.functions.FUNC_EXTRAS``) and compiled once per signature.
+# The names the source uses are handed to it by ``_kernel_builder``; what differs per
+# kernel reaches the two functions through the closure of ``build``.
+_KERNEL_SOURCE = """
+def build(name, driver, resolve, prepare, tick):
+    def stub(group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None) -> Any:
         if tick is not None and is_temporal_input(a):
+            # the temporal input is handed to the kernel of the ticks, the
+            # answer viewed back into the unit
             group_idx, a = _kernel_checks(group_idx, a)
             ticks = a.view(np.int64)
             fill = _tick_fill(fill_value, a.dtype)
-            # the answer of the tick kernel, viewed back into the unit
-            answer: AResult = tick(group_idx, ticks, size, fill).view(a.dtype)
-            return answer
-        return _call_kernel_stub(driver, resolve, group_idx, a, size, fill_value)
+            return tick(group_idx, ticks, {names}size, fill).view(a.dtype)
+        return _call_kernel_stub(driver, resolve, group_idx, a, size, fill_value{arguments})
 
-    def typing(
-        group_idx: Any, a: Any, size: int = -1, fill_value: float | None = None
-    ) -> Callable[..., AResult | list[AResult]]:
+    def typing(group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None) -> Any:
         out_dtype, aux_dtype, default_fill, message, is_bool, is_exact, low, high, high_exclusive = prepare(
             group_idx, a, fill_value
         )
         if tick is not None and _is_temporal_type(a):
 
             def _temporal_impl(
-                group_idx: Any, a: Any, size: int = -1, fill_value: float | None = None
-            ) -> AResult | list[AResult]:
+                group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None
+            ) -> Any:
                 _require_inputs(group_idx, a)
                 ticks = a.view(np.int64)
                 fill = NAT_TICK if fill_value is None else np.int64(fill_value)
-                # the answer of the tick kernel, viewed back into the unit
-                answer: AResult = tick(group_idx, ticks, size, fill).view(a.dtype)
-                return answer
+                return tick(group_idx, ticks, {names}size, fill).view(a.dtype)
 
-            _temporal_impl.__qualname__ = f"{name}_temporal_impl"
+            _temporal_impl.__qualname__ = name + "_temporal_impl"
             return _temporal_impl
 
         def _kernel_impl(
-            group_idx: Any, a: Any, size: int = -1, fill_value: float | None = None
-        ) -> AResult | list[AResult]:
+            group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None
+        ) -> Any:
             _require_inputs(group_idx, a)
             if fill_value is None:
-                return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill)
+                return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill{arguments})
             else:
                 _require_fittable(fill_value, is_bool, is_exact, low, high, high_exclusive, message)
-                return driver(group_idx, a, size, out_dtype, aux_dtype, fill_value)
+                return driver(group_idx, a, size, out_dtype, aux_dtype, fill_value{arguments})
 
-        _kernel_impl.__qualname__ = f"{name}_kernel_impl"
+        _kernel_impl.__qualname__ = name + "_kernel_impl"
         return _kernel_impl
 
     return stub, typing
+"""
 
 
-def _kernel_ddof(
-    name: str,
-    driver: Callable[..., AResult | list[AResult]],
-    resolve: _PythonPrologue,
-    prepare: _TypingPrologue,
-    tick: Callable[..., Any] | None = None,
-) -> _Kernel:
-    """The kernel of an operation that takes the ``ddof`` of the variance."""
-    if tick is not None:
-        # this operation has no kernel on the ticks
-        raise TypeError("the _kernel_ddof kernel takes no tick kernel")
+@functools.cache
+def _kernel_builder(extras: tuple[tuple[str, str, Any], ...]) -> Callable[..., _Kernel]:
+    """The builder of the two functions of a kernel - the python entry point
+    and the typing function of the overload - for the operations that take
+    ``extras`` as the arguments of their own.
 
-    def stub(
-        group_idx: Any, a: Any, ddof: int = 0, size: int = -1, fill_value: float | None = None
-    ) -> AResult | list[AResult]:
-        return _call_kernel_stub(driver, resolve, group_idx, a, size, fill_value, (ddof,))
-
-    def typing(
-        group_idx: Any, a: Any, ddof: int = 0, size: int = -1, fill_value: float | None = None
-    ) -> Callable[..., AResult | list[AResult]]:
-        out_dtype, aux_dtype, default_fill, message, is_bool, is_exact, low, high, high_exclusive = prepare(
-            group_idx, a, fill_value
-        )
-
-        def _kernel_impl(
-            group_idx: Any, a: Any, ddof: int = 0, size: int = -1, fill_value: float | None = None
-        ) -> AResult | list[AResult]:
-            _require_inputs(group_idx, a)
-            if fill_value is None:
-                return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill, ddof)
-            else:
-                _require_fittable(fill_value, is_bool, is_exact, low, high, high_exclusive, message)
-                return driver(group_idx, a, size, out_dtype, aux_dtype, fill_value, ddof)
-
-        _kernel_impl.__qualname__ = f"{name}_kernel_impl"
-        return _kernel_impl
-
-    return stub, typing
-
-
-def _kernel_dx(
-    name: str,
-    driver: Callable[..., AResult | list[AResult]],
-    resolve: _PythonPrologue,
-    prepare: _TypingPrologue,
-    tick: Callable[..., Any] | None = None,
-) -> _Kernel:
-    """The kernel of an operation that takes the sample spacing ``dx`` of the
-    trapezoid.  The default is the integer 1, not the float 1.0: a float in
-    the driver slot compiles the trapezoid kernel a few percent slower (the
-    nan variant measured ~3% slower)."""
-    if tick is not None:
-        # this operation has no kernel on the ticks
-        raise TypeError("the _kernel_dx kernel takes no tick kernel")
-
-    def stub(
-        group_idx: Any, a: Any, dx: float = 1, size: int = -1, fill_value: float | None = None
-    ) -> AResult | list[AResult]:
-        return _call_kernel_stub(driver, resolve, group_idx, a, size, fill_value, (dx,))
-
-    def typing(
-        group_idx: Any, a: Any, dx: float = 1, size: int = -1, fill_value: float | None = None
-    ) -> Callable[..., AResult | list[AResult]]:
-        out_dtype, aux_dtype, default_fill, message, is_bool, is_exact, low, high, high_exclusive = prepare(
-            group_idx, a, fill_value
-        )
-
-        def _kernel_impl(
-            group_idx: Any, a: Any, dx: float = 1, size: int = -1, fill_value: float | None = None
-        ) -> AResult | list[AResult]:
-            _require_inputs(group_idx, a)
-            if fill_value is None:
-                return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill, dx)
-            else:
-                _require_fittable(fill_value, is_bool, is_exact, low, high, high_exclusive, message)
-                return driver(group_idx, a, size, out_dtype, aux_dtype, fill_value, dx)
-
-        _kernel_impl.__qualname__ = f"{name}_kernel_impl"
-        return _kernel_impl
-
-    return stub, typing
-
-
-def _kernel_reverse(
-    name: str,
-    driver: Callable[..., AResult | list[AResult]],
-    resolve: _PythonPrologue,
-    prepare: _TypingPrologue,
-    tick: Callable[..., Any] | None = None,
-) -> _Kernel:
-    """The kernel of an operation that takes the ``reverse`` flag of the sort."""
-    if tick is not None:
-        # this operation has no kernel on the ticks
-        raise TypeError("the _kernel_reverse kernel takes no tick kernel")
-
-    def stub(
-        group_idx: Any, a: Any, reverse: bool = False, size: int = -1, fill_value: float | None = None
-    ) -> AResult | list[AResult]:
-        return _call_kernel_stub(driver, resolve, group_idx, a, size, fill_value, (reverse,))
-
-    def typing(
-        group_idx: Any, a: Any, reverse: bool = False, size: int = -1, fill_value: float | None = None
-    ) -> Callable[..., AResult | list[AResult]]:
-        out_dtype, aux_dtype, default_fill, message, is_bool, is_exact, low, high, high_exclusive = prepare(
-            group_idx, a, fill_value
-        )
-
-        def _kernel_impl(
-            group_idx: Any, a: Any, reverse: bool = False, size: int = -1, fill_value: float | None = None
-        ) -> AResult | list[AResult]:
-            _require_inputs(group_idx, a)
-            if fill_value is None:
-                return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill, reverse)
-            else:
-                _require_fittable(fill_value, is_bool, is_exact, low, high, high_exclusive, message)
-                return driver(group_idx, a, size, out_dtype, aux_dtype, fill_value, reverse)
-
-        _kernel_impl.__qualname__ = f"{name}_kernel_impl"
-        return _kernel_impl
-
-    return stub, typing
-
-
-def _kernel_q_method(
-    name: str,
-    driver: Callable[..., AResult | list[AResult]],
-    resolve: _PythonPrologue,
-    prepare: _TypingPrologue,
-    tick: Callable[..., Any] | None = None,
-) -> _Kernel:
-    """The kernel of an operation that takes a quantile and the method of the
-    interpolation - the numpy method name, branched on once per group, which
-    costs nothing next to the work of the group itself.  All five methods run
-    in the compiled kernel, numeric and ticks alike."""
-    default_q = func_argument_default(name, "q")
-    default_method = func_argument_default(name, "method")
-
-    def stub(
-        group_idx: Any,
-        a: Any,
-        q: float = default_q,
-        method: str = default_method,
-        size: int = -1,
-        fill_value: float | None = None,
-    ) -> AResult | list[AResult]:
-        if tick is not None and is_temporal_input(a):
-            group_idx, a = _kernel_checks(group_idx, a)
-            ticks = a.view(np.int64)
-            fill = _tick_fill(fill_value, a.dtype)
-            # the answer of the tick kernel, viewed back into the unit
-            answer: AResult = tick(group_idx, ticks, q, method, size, fill).view(a.dtype)
-            return answer
-        return _call_kernel_stub(driver, resolve, group_idx, a, size, fill_value, (q, method))
-
-    def typing(
-        group_idx: Any,
-        a: Any,
-        q: float = default_q,
-        method: str = default_method,
-        size: int = -1,
-        fill_value: float | None = None,
-    ) -> Callable[..., AResult | list[AResult]]:
-        out_dtype, aux_dtype, default_fill, message, is_bool, is_exact, low, high, high_exclusive = prepare(
-            group_idx, a, fill_value
-        )
-        if tick is not None and _is_temporal_type(a):
-
-            def _temporal_impl(
-                group_idx: Any,
-                a: Any,
-                q: float = default_q,
-                method: str = default_method,
-                size: int = -1,
-                fill_value: float | None = None,
-            ) -> AResult | list[AResult]:
-                _require_inputs(group_idx, a)
-                ticks = a.view(np.int64)
-                fill = NAT_TICK if fill_value is None else np.int64(fill_value)
-                # the answer of the tick kernel, viewed back into the unit
-                answer: AResult = tick(group_idx, ticks, q, method, size, fill).view(a.dtype)
-                return answer
-
-            _temporal_impl.__qualname__ = f"{name}_temporal_impl"
-            return _temporal_impl
-
-        def _kernel_impl(
-            group_idx: Any,
-            a: Any,
-            q: float = default_q,
-            method: str = default_method,
-            size: int = -1,
-            fill_value: float | None = None,
-        ) -> AResult | list[AResult]:
-            _require_inputs(group_idx, a)
-            if fill_value is None:
-                return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill, q, method)
-            else:
-                _require_fittable(fill_value, is_bool, is_exact, low, high, high_exclusive, message)
-                return driver(group_idx, a, size, out_dtype, aux_dtype, fill_value, q, method)
-
-        _kernel_impl.__qualname__ = f"{name}_kernel_impl"
-        return _kernel_impl
-
-    return stub, typing
-
-
-def _kernel_topk(
-    name: str,
-    driver: Callable[..., AResult | list[AResult]],
-    resolve: _PythonPrologue,
-    prepare: _TypingPrologue,
-    tick: Callable[..., Any] | None = None,
-) -> _Kernel:
-    """The kernel of the topk: how many values every group keeps, largest or
-    smallest.  The two arguments arrive in the slots the other operations use
-    for the ``ddof`` and the ``q``."""
-    if tick is not None:
-        # this operation has no kernel on the ticks
-        raise TypeError("the _kernel_topk kernel takes no tick kernel")
-
-    def stub(
-        group_idx: Any, a: Any, k: int = 5, largest: bool = True, size: int = -1, fill_value: float | None = None
-    ) -> AResult | list[AResult]:
-        return _call_kernel_stub(driver, resolve, group_idx, a, size, fill_value, ((k, largest),))
-
-    def typing(
-        group_idx: Any, a: Any, k: int = 5, largest: bool = True, size: int = -1, fill_value: float | None = None
-    ) -> Callable[..., AResult | list[AResult]]:
-        out_dtype, aux_dtype, default_fill, message, is_bool, is_exact, low, high, high_exclusive = prepare(
-            group_idx, a, fill_value
-        )
-
-        def _kernel_impl(
-            group_idx: Any,
-            a: Any,
-            k: int = 5,
-            largest: bool = True,
-            size: int = -1,
-            fill_value: float | None = None,
-        ) -> AResult | list[AResult]:
-            _require_inputs(group_idx, a)
-            if fill_value is None:
-                return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill, (k, largest))
-            else:
-                _require_fittable(fill_value, is_bool, is_exact, low, high, high_exclusive, message)
-                return driver(group_idx, a, size, out_dtype, aux_dtype, fill_value, (k, largest))
-
-        _kernel_impl.__qualname__ = f"{name}_kernel_impl"
-        return _kernel_impl
-
-    return stub, typing
-
-
-_KERNEL_BUILDERS: dict[
-    Variant, Callable[[str, Callable[..., Any], _PythonPrologue, _TypingPrologue, Callable[..., Any] | None], _Kernel]
-] = {
-    "none": _kernel_none,
-    "ddof": _kernel_ddof,
-    "q_method": _kernel_q_method,
-    "dx": _kernel_dx,
-    "reverse": _kernel_reverse,
-    "topk": _kernel_topk,
-}
+    Both end at the same compiled driver with the same arguments, the ones of
+    the operation behind the fill value in the order of the table.  The source
+    is registered with ``linecache``, so that a traceback shows the line and
+    the fingerprint of a dispatcher (``njit_stable``) covers the body.
+    """
+    parameters = "".join(
+        f"{extra}: {annotation} = {KERNEL_ARGUMENT_DEFAULTS.get(extra, default)!r}, "
+        for extra, annotation, default in extras
+    )
+    names = "".join(f"{extra}, " for extra, _annotation, _default in extras)
+    # the driver takes the arguments of the operation one by one, behind the
+    # fill value
+    arguments = "".join(f", {extra}" for extra, _annotation, _default in extras)
+    source = _KERNEL_SOURCE.format(parameters=parameters, names=names, arguments=arguments)
+    filename = f"<{__name__} kernel({names.rstrip(', ')})>"
+    linecache.cache[filename] = (len(source), None, source.splitlines(keepends=True), filename)
+    # the names the source uses, and the module the functions belong to:
+    # numba mangles the symbol of an implementation from its module and its
+    # qualname
+    names_of_source = {
+        "__name__": __name__,
+        "Any": Any,
+        "np": np,
+        "NAT_TICK": NAT_TICK,
+        "is_temporal_input": is_temporal_input,
+        "_call_kernel_stub": _call_kernel_stub,
+        "_is_temporal_type": _is_temporal_type,
+        "_kernel_checks": _kernel_checks,
+        "_require_fittable": _require_fittable,
+        "_require_inputs": _require_inputs,
+        "_tick_fill": _tick_fill,
+    }
+    namespace: dict[str, Any] = {}
+    exec(compile(source, filename, "exec"), names_of_source, namespace)  # noqa: S102 - the source is the template above
+    builder: Callable[..., _Kernel] = namespace["build"]
+    return builder
 
 
 # the typing functions of the kernels, by the name of their operation - the
@@ -1208,7 +978,6 @@ def _make_stub(
     rule: Callable[[nb.types.Type], tuple[np.dtype, np.dtype]],
     fill_default: AScalar,
     doc: str | None,
-    variant: Variant = "none",
     reject_fill: bool = False,
     tick: Callable[..., Any] | None = None,
 ) -> Callable[..., Any]:
@@ -1224,13 +993,13 @@ def _make_stub(
     ``group_idx`` and a single value repeated over every label.
     ``fill_value=None`` asks for the dtype-dependent function default, resolved
     per path.  The signature is the one of the operation: its own argument
-    first, ``size`` and ``fill_value`` last - spelled out by the variant
-    builder, which also gives the driver of that variant its signature.
+    first, ``size`` and ``fill_value`` last - read from the table of the
+    package by the name of the operation (``_kernel_builder``).
     """
 
     resolve = _python_prologue(rule, fill_default, reject_fill, stub_name, tick)
     prepare = _typing_prologue(rule, fill_default, reject_fill, stub_name, tick)
-    stub, typing = _KERNEL_BUILDERS[variant](stub_name, driver, resolve, prepare, tick)
+    stub, typing = _kernel_builder(func_extras(stub_name))(stub_name, driver, resolve, prepare, tick)
     _TYPING_FUNCTIONS[stub_name] = typing
 
     stub.__name__ = stub.__qualname__ = stub_name
@@ -1261,7 +1030,7 @@ def _make_stub(
 
 
 # ---------------------------------------------------------------------------
-# the driver of a variant: the pass structure of ``build_kernel`` behind the
+# the driver of an operation: the pass structure of ``build_kernel`` behind the
 # signature of the operation - the argument an operation has of its own keeps
 # its name from the kernel caller to the update step; the driver itself hands
 # it on as the ``extra`` of the pass structure.
@@ -1356,9 +1125,6 @@ class KernelHandle(NamedTuple):
                     under, by name - the same call from python and jitted code
     ``driver``      the raw compiled driver - the python-level ``aggregate()``
                     calls it with fully resolved arguments
-    ``variant``     the driver's own argument, the one the caller of ``driver``
-                    has to supply - ``npg_numba.ops`` picks it out of the two
-                    its own entry point takes
     ``forced_fill`` the seeding default of the output (None: seeded with the
                     fill value itself)
     ``aux_widen``   the auxiliary dtype is the input dtype widened with
@@ -1378,7 +1144,7 @@ class KernelHandle(NamedTuple):
                     the post hook's business, not the driver's
     ``mt_driver``   the parallel driver beside the sequential one (chunked via
                     ``combine``, or ranged group loops via
-                    ``mt_driver_factory``): the variant signature with the
+                    ``mt_driver_factory``): the signature of the driver with the
                     thread count in front, falling back to the very driver
                     that always ran, so a fallback cannot change a result
     ``mt_min_values`` the values from which the parallel path is worth a look
@@ -1395,7 +1161,6 @@ class KernelHandle(NamedTuple):
     # the driver returns the result array - or the list of the group arrays,
     # for the collecting function
     driver: Callable[..., AResult | list[AResult]]
-    variant: Variant
     forced_fill: float | int | None
     aux_widen: bool
     nton: bool
@@ -1488,7 +1253,6 @@ def build_kernel(
     # of it are named.
     state_bytes: Callable[[StateLayout], int] | None = None,
     nans: bool = True,
-    variant: ComposedVariant = "none",
     aux_widen: bool = False,
     nton: bool = False,
     fallback: Callable[..., AResult] | None = None,
@@ -1507,8 +1271,8 @@ def build_kernel(
     folds the nan handling into its stores so LLVM keeps the loop vectorized -
     and otherwise the generic guard that skips nan values before ``update``.
 
-    ``variant`` names the operation's own argument and decides the signature
-    of driver and kernel together, so the two cannot drift apart.
+    The argument the operation has of its own is read from the table of the
+    package by its name, for the driver and the kernel together.
     ``combine`` folds two chunk states into one and enables the parallel path
     - the skewness and kurtosis moments fold as the merge of Chan et al. over
     their Welford running moments, not a plain addition.  ``state_size``
@@ -1574,7 +1338,7 @@ def build_kernel(
         def fill_untouched(st: Any, size: int, fill_value: float) -> None:
             # a custom fill value also belongs to the untouched groups, whose
             # output was seeded with the forced default of the operation
-            if forced_fill is not None and _fill_differs(fill_value, forced_fill):
+            if forced_fill is not None and fill_differs(fill_value, forced_fill):
                 un = untouched_c(st)
                 for g in range(size):
                     if un[g]:
@@ -1667,11 +1431,11 @@ def build_kernel(
             if fault & 1:
                 raise ValueError(NEGATIVE_INDICES)
             if fault & 2:
-                _raise_too_large_for_size(n_groups)
+                raise_too_large_for_size(n_groups)
 
         _raise_fault = njit_stable(_raise_fault, name=f"{op_name}_raise_fault")
 
-        # the pass structure of the operation, behind the driver variant that
+        # the pass structure of the operation, behind the driver that
         # ``build_driver`` below builds around it: ``extra`` is the operation's
         # own argument - the ddof, the dx, or the zero of one that has nothing
         # of its own.  One call of a call, like the building blocks it runs -
@@ -1769,7 +1533,6 @@ def build_kernel(
             rule,
             fill_default,
             doc,
-            variant,
             tick=None if tick is None else (tick.plain if not nan_variant else tick.nan),
         )
         return KernelHandle(
@@ -1777,7 +1540,6 @@ def build_kernel(
             nans=nan_variant,
             stub=stub,
             driver=driver,
-            variant=variant,
             forced_fill=forced_fill,
             aux_widen=aux_widen,
             nton=nton,
@@ -1805,7 +1567,6 @@ def build_custom_kernel(
     fill_default: AScalar = 0,
     forced_fill: float | None = None,
     nans: bool = True,
-    variant: Variant = "none",
     aux_widen: bool = False,
     nton: bool = False,
     fallback: Callable[..., AResult] | None = None,
@@ -1822,7 +1583,7 @@ def build_custom_kernel(
     """Compose the kernels of an operation with a hand-written driver.
 
     ``driver_factory(nans)`` returns the compiled driver with the signature of
-    the ``variant`` - the same arguments the kernel is called with, behind the
+    the operation - the same arguments the kernel is called with, behind the
     two arrays, the size, the dtype pair and the fill value.  For the pass
     structures that do not fit the accumulate/finish pattern (median groups the
     data with a counting sort before selecting, sort before ordering).
@@ -1832,7 +1593,7 @@ def build_custom_kernel(
     code, a ValueError to python.
 
     ``mt_driver_factory(nans, driver)`` returns the parallel passes, which take
-    the number of the threads as their last argument on top of the variant's;
+    the number of the threads as their last argument on top of the operation's;
     the sequential driver is handed to the factory as its second argument, so
     the passes can fall back to it - their decision whether the parallel path
     is worth it, and a fallback to the very driver that always ran is the one
@@ -1857,7 +1618,6 @@ def build_custom_kernel(
             rule,
             fill_default,
             doc,
-            variant,
             reject_fill,
             tick=None if tick is None else (tick.plain if not nan_variant else tick.nan),
         )
@@ -1866,7 +1626,6 @@ def build_custom_kernel(
             nans=nan_variant,
             stub=stub,
             driver=driver,
-            variant=variant,
             forced_fill=forced_fill,
             aux_widen=aux_widen,
             nton=nton,

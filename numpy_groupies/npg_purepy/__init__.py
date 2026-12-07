@@ -25,11 +25,11 @@ from numpy_groupies.functions import (
 from numpy_groupies.npg_purepy.compose import answer_groups
 from numpy_groupies.npg_purepy.ops import (
     _ONE_PER_ITEM,
-    _dispatch,
     _mean,
     _std,
     _topk,
     _var,
+    dispatch,
 )
 from numpy_groupies.registry import (
     FuncName,
@@ -172,10 +172,10 @@ def aggregate(
     # sizes, so a refused call speaks in the words of the package, not of
     # what this implementation happened to measure first
     try:
-        funcname, op, _temporal_op = _dispatch[func]
+        funcname, op, _temporal_op = dispatch[func]
     except TypeError:
         # no key of the table: run as the caller's own callable
-        funcname, op, _temporal_op = _dispatch.custom(func)
+        funcname, op, _temporal_op = dispatch.custom(func)
     if op is None:
         raise missing_impl_error(funcname)
 

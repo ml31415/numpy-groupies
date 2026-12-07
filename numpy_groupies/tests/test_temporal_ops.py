@@ -25,7 +25,7 @@ pytestmark = pytest.mark.usefixtures("skip_purepy")
 def test_every_function_has_temporal_operation(impl):
     """The temporal operation of every function of the package is in the
     dispatch of the backend, beside the numeric one."""
-    dispatch = impl._dispatch
+    dispatch = impl.dispatch
     for name in function_names():
         temporal_op = dispatch[name].temporal_op
         assert temporal_op is not None, name
@@ -36,7 +36,7 @@ def test_temporal_operations_are_not_aliases(impl):
     """The temporal operations are no aliases of the public functions - they
     are the other half of the operation of a function, and they are reached
     by their name."""
-    dispatch = impl._dispatch
+    dispatch = impl.dispatch
     if dispatch is None:
         pytest.skip("the pure python backend knows no temporal types")
     for name in function_names():

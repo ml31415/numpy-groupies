@@ -5,7 +5,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.driver import (
-    _aggregate_wrap,
+    aggregate_with,
     aliasing,
 )
 from numpy_groupies.dtypes import (
@@ -178,7 +178,7 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     raise NotImplementedError("No such ufunc available") from None
 
 
-_dispatch = Registry(_op_dict, aliasing, _custom_operation)
+dispatch = Registry(_op_dict, aliasing, _custom_operation)
 
 
 def aggregate(
@@ -192,8 +192,8 @@ def aggregate(
     axis: int | None = None,
     **kwargs: Any,
 ) -> npt.NDArray[np.generic]:
-    return _aggregate_wrap(
-        _dispatch,
+    return aggregate_with(
+        dispatch,
         group_idx,
         a,
         func,

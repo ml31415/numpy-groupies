@@ -47,6 +47,16 @@ def _to_labels(values: npt.NDArray[Any], sort: bool) -> tuple[npt.NDArray[np.int
     return labels, uniques
 
 
+def _aggregate(
+    group_idx: npt.NDArray[Any], values: npt.NDArray[Any], func: str, size: int, **kwargs: Any
+) -> npt.NDArray[Any]:
+    """One function over the values, by the labels - the aggregate of the
+    package, which is the one of the best implementation there is."""
+    # the name of the function is one of the table here, which the signature
+    # of the aggregate spells out as a literal
+    return np.asarray(cast("Any", npg.aggregate)(group_idx, values, func=func, size=size, **kwargs))
+
+
 class KeyColumn(NamedTuple):
     """A key column as the frame hands it over.
 
@@ -166,13 +176,13 @@ def _take_observed(group_idx: npt.NDArray[Any], size: int, n_labels: int, sort: 
     None where that is every one of them in their own order.
     """
     # the labels are their own values here: a scalar would be spread out to an array of the rows first
-    counts = np.asarray(cast("Any", npg.aggregate)(group_idx, group_idx, func="len", size=size))[:n_labels]
+    counts = _aggregate(group_idx, group_idx, "len", size)[:n_labels]
     if sort and size == n_labels and bool(counts.all()):
         return None
     take = np.flatnonzero(counts)
     if not sort:
         rows = np.arange(len(group_idx), dtype=np.intp)
-        first_row = np.asarray(cast("Any", npg.aggregate)(group_idx, rows, func="first", size=size))
+        first_row = _aggregate(group_idx, rows, "first", size)
         take = take[np.argsort(first_row[take], kind="stable")]
     return take
 
@@ -452,14 +462,8 @@ class GroupBy(Generic[TResult]):
         if func == "count" and values.dtype.kind not in _KINDS_WITH_MISSING:
             core_func = "len"
         grouping = self.grouping
-        result = cast("Any", npg.aggregate)(
-            grouping.group_idx,
-            values,
-            func=core_func,
-            size=grouping.size,
-            **{**_DEFAULT_KWARGS.get(func, {}), **kwargs},
-        )
-        return grouping.select(np.asarray(result))
+        own = {**_DEFAULT_KWARGS.get(func, {}), **kwargs}
+        return grouping.select(_aggregate(grouping.group_idx, values, core_func, grouping.size, **own))
 
     def agg(self, func: Any = None, *, skipna: bool | None = None, **kwargs: Any) -> TResult:
         """Aggregate the selected columns.
@@ -494,8 +498,7 @@ class GroupBy(Generic[TResult]):
     def size(self) -> TResult:
         """The number of the rows of every group."""
         grouping = self.grouping
-        by_label = cast("Any", npg.aggregate)(grouping.group_idx, grouping.group_idx, func="len", size=grouping.size)
-        counts = grouping.select(np.asarray(by_label))
+        counts = grouping.select(_aggregate(grouping.group_idx, grouping.group_idx, "len", grouping.size))
         return self._frame.build_result(grouping, {"size": counts}, as_column=True)
 
     sum = _reduce_by_name("sum")

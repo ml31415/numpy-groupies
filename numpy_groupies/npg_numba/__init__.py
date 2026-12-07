@@ -41,22 +41,18 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.cache import sweep_old_revisions_once
 from numpy_groupies.dtypes import is_temporal_input
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.functions import aggregate_common_doc
 from numpy_groupies.groups import exact_integer_group_mean
 from numpy_groupies.npg_numba import argreductions, averaging, collect, cumulative, reductions, specials
-from numpy_groupies.npg_numba.fallback import FALLBACK
 from numpy_groupies.npg_numba.gather import unpack, unpack_into
+from numpy_groupies.npg_numba.jit import cache_revision
 from numpy_groupies.npg_numba.labeling import factorize, to_labels
-from numpy_groupies.npg_numba.ops import _dispatch
+from numpy_groupies.npg_numba.ops import dispatch
 from numpy_groupies.npg_numba.ops import state_bytes_per_group as state_bytes_per_group
 from numpy_groupies.npg_numba.steps import step_count, step_indices
-
-# the numpy implementation answers the three calls numba cannot: the median
-# of a complex input, the quantile of a non-linear method, and the collecting
-# function of a dtype numba has none for - the only dependency on it
-from numpy_groupies.npg_numpy import aggregate as _numpy_aggregate
 from numpy_groupies.registry import (
     FuncName,
     missing_impl_error,
@@ -64,7 +60,10 @@ from numpy_groupies.registry import (
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA, check_fill_kind
 
-FALLBACK.set_implementation(_numpy_aggregate)
+# numba never removes a cached compile: the ones of the cache revisions before
+# the one of this package are never read again, and are removed here - once
+# per revision
+sweep_old_revisions_once(cache_revision())
 
 
 def _into_out(ret: AResult, out: AResult | None) -> AResult:
@@ -92,11 +91,11 @@ def aggregate(
     **kwargs: Any,
 ) -> AResult:
     try:
-        funcname, op, temporal_op = _dispatch[func]
+        funcname, op, temporal_op = dispatch[func]
     except TypeError:
         # a func that is no key of the table names no function either: the
         # registry answers it as a callable of the caller
-        funcname, op, temporal_op = _dispatch.custom(func)
+        funcname, op, temporal_op = dispatch.custom(func)
 
     if op is None:
         # this backend implements every function of the package, so the guard

@@ -74,7 +74,7 @@ def is_supported(impl, func):
     # every backend holds a dispatch table: a table of the aliases of the
     # functions it knows and the implementation of its own behind every one
     # of them - and one that has none knows no function at all
-    table = getattr(impl, "_dispatch", None)
+    table = getattr(impl, "dispatch", None)
     if table is None:
         return True
     resolved = table.get(func)
@@ -113,9 +113,9 @@ class _BackendProxy:
         self.aggregate = _wrap_notimplemented_skip(module.aggregate, f"aggregate_{self._name}")
 
     @property
-    def _dispatch(self):
+    def dispatch(self):
         """The dispatch table of the backend under test."""
-        return self._module._dispatch
+        return self._module.dispatch
 
     def __getattr__(self, name):
         if name.startswith("_"):

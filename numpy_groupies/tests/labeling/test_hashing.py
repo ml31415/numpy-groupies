@@ -1,11 +1,11 @@
-"""The tests of the hashes of the labelling: the mixer of a key and the murmur3 of a pattern."""
+"""The tests of the hashes of the numba backend: the mixer of a key, the hash of a value and the murmur3 of a pattern."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
-from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern
+from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern, hash_value
 from numpy_groupies.npg_numba.jit import njit_stable
 
 
@@ -52,6 +52,24 @@ def test_hash_key_spreads_float_bits(floats):
     """
     slots = {hash_key(int(key)) & 0x1FFF for key in floats.view(np.int64)}
     assert len(slots) > 2800
+
+
+def test_hash_value_holds_two_zeros_for_one():
+    assert hash_value(0.0) == hash_value(-0.0)
+    assert hash_value(complex(0.0, -0.0)) == hash_value(complex(-0.0, 0.0))
+
+
+def test_hash_value_tells_parts_of_complex_apart():
+    """A value and its mirror are two values, and so are the ones that differ in one part only."""
+    values = [complex(re, im) for re in range(30) for im in range(30)]
+    assert len({hash_value(value) for value in values}) == len(values)
+
+
+def test_hash_value_spreads_low_bits():
+    """The slot is the low end of the hash, whatever the number is carried in."""
+    for values in (range(1000), [float(key) for key in range(1000)], [np.float32(key) * 0.25 for key in range(1000)]):
+        slots = {hash_value(value) & 0xFFF for value in values}
+        assert len(slots) > 800
 
 
 # the vectors of the reference implementation, MurmurHash3_x64_128 with the

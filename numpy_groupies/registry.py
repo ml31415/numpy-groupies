@@ -1,6 +1,6 @@
 """Names, aliases and single-lookup dispatch for the functions of the package.
 
-Properties live in ``numpy_groupies.functions``; the default sentinel and its
+The names and their properties come from ``numpy_groupies.functions``; the default sentinel and its
 resolution in ``numpy_groupies.fills``.  This module must not import numpy:
 the pure python implementation loads before numpy is known to be available.
 """
@@ -10,53 +10,21 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypeAlias, cast
 
+from numpy_groupies.functions import FUNCTIONS, default_fill_values
+
 if TYPE_CHECKING:
     from numpy_groupies.typing import AScalar
 
 
-# fmt: off
-funcs_common = [
-    "sum",
-    "prod",
-    "first",
-    "last",
-    "len",
-    "nunique",
-    "mean",
-    "median",
-    "quantile",
-    "percentile",
-    "trapezoid",
-    "var",
-    "std",
-    "skew",
-    "kurt",
-    "all",
-    "any",
-    "allnan",
-    "anynan",
-    "max",
-    "min",
-    "argmax",
-    "argmin",
-    "sort",
-    "array",
-    "topk",
-    "mode",
-    "sumofsquares",
-    "cumsum",
-    "cumprod",
-    "cummax",
-    "cummin",
-]
+# the names of the functions, as the table of the package lists them
+funcs_common = list(FUNCTIONS)
 
-
-funcs_no_separate_nan = frozenset(["sort", "array", "allnan", "anynan", "topk", "mode"])
-
+funcs_no_separate_nan = frozenset(name for name, spec in FUNCTIONS.items() if not spec.nan_variant)
 
 funcs_collecting = frozenset(["array"])
 
 
+# fmt: off
 FuncName: TypeAlias = Literal[
     "add",
     "all",
@@ -211,6 +179,19 @@ def can_name_a_function(obj: object) -> bool:
 def resolve_name(func: Any, aliasing: Mapping[str | Callable[..., object], str] = aliasing_py) -> str | None:
     """The canonical name of ``func``, or ``None`` where it names no function."""
     return aliasing.get(func) if can_name_a_function(func) else None
+
+
+def fill_value_key(func: str | Callable[..., AScalar]) -> str:
+    """Map a function (name, alias or callable) onto a ``default_fill_values`` key."""
+    name = resolve_name(func)
+    if name is None:
+        # a custom callable is keyed by its __name__ (often absent: a lambda,
+        # a bound method)
+        name = getattr(func, "__name__", "")
+    if name not in default_fill_values and str(name).startswith("nan"):
+        # nan-variants fill like their plain counterparts
+        name = name[3:]
+    return name
 
 
 def function_names() -> list[str]:

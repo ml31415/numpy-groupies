@@ -234,6 +234,8 @@ The rest of the exports are small and situational: `unpack` (broadcast a per-gro
 
 The Numba backend compiles its kernels on the first call and caches them on the disk, so that the next process starts without compiling them again. The cache lives in `$NUMBA_CACHE_DIR` if that variable is set and in `~/.cache/numba/numpy_groupies` otherwise — *not* next to the source, where the cache of Numba would put it: Numba never cleans its cache up, and the cache of an installed package would sit in the installation directory, survive the uninstallation and leave a broken installation behind ([numba #9312](https://github.com/numba/numba/issues/9312)).
 
+The names of the cached kernels carry a cache revision of the package, which goes up when a new version cannot read the files of the one before; Numba would leave those behind for good. The package removes them itself: the first import of a new revision sweeps the files of the older ones out of the directory.
+
 `npg.purge_cache()` removes the cache of the package — both the directory above and the leftovers of the versions that cached next to their source — and returns the number of the files it removed:
 
 ```python
@@ -288,24 +290,24 @@ Best of ten passes, every cell measured five times and the fastest of the five c
 
 | function        | numpy  |  numba  | numbagg | polars | pandas |
 | --------------- | -----: | ------: | ------: | -----: | ------: |
-| `sum`           |  0.953 |   0.223 |   0.477 |  2.407 |  6.468 |
-| `sumofsquares`  |  1.059 |   0.217 |   0.449 |    ---- |    ---- |
-| `min`           |  1.674 |   0.237 |   0.814 |  3.222 |  6.041 |
-| `max`           |  1.661 |   0.262 |   0.852 |  3.263 |  6.012 |
-| `nunique`       | 15.340 |   2.660 |    ---- | 10.575 | 55.036 |
-| `mean`          |  1.492 |   0.230 |   0.527 |  2.181 |  6.841 |
-| `median`        | 12.133 |   2.844 |    ---- |  4.129 | 15.278 |
-| `quantile`      | 15.702 |   2.989 |    ---- |  3.821 | 22.842 |
-| `mode`          | 26.024 |   2.561 |    ---- |    ---- |    ---- |
-| `std`           |  3.107 |   0.430 |   0.669 |  2.575 |  7.126 |
-| `skew`          |  7.841 |   0.980 |    ---- |  3.176 |  9.115 |
-| `kurt`          |  7.789 |   0.957 |    ---- |  3.789 | 10.056 |
-| `sort`          | 70.517 |   5.936 |    ---- |    ---- |    ---- |
-| `topk`          | 13.797 |   2.685 |    ---- |    ---- |    ---- |
-| `array`         |  6.716 |   1.927 |    ---- |    ---- |    ---- |
-| `nansum`        |  4.140 |   0.203 |   1.757 |  6.045 |  8.109 |
-| `cumsum`        | 15.499 |   0.550 |    ---- |  8.693 |  6.780 |
-| custom callable | 111.338 |   2.520 |    ---- | 78.176 | 92.887 |
+| `sum`           |  0.902 |   0.294 |   0.472 |  2.622 |  6.666 |
+| `sumofsquares`  |  1.022 |   0.226 |   0.454 |   ---- |   ---- |
+| `min`           |  1.638 |   0.312 |   0.794 |  2.838 |  6.301 |
+| `max`           |  1.669 |   0.321 |   0.856 |  2.792 |  6.379 |
+| `nunique`       | 15.033 |   2.625 |    ---- |  9.597 | 55.455 |
+| `mean`          |  1.505 |   0.322 |   0.529 |  2.354 |  7.121 |
+| `median`        | 12.609 |   1.492 |    ---- |  3.606 | 15.584 |
+| `quantile`      | 14.740 |   1.554 |    ---- |  3.585 | 22.658 |
+| `mode`          | 26.048 |   2.871 |    ---- |   ---- |   ---- |
+| `std`           |  3.031 |   0.458 |   0.683 |  2.425 |  7.498 |
+| `skew`          |  7.857 |   1.106 |    ---- |  3.511 |  9.070 |
+| `kurt`          |  7.825 |   1.078 |    ---- |  3.154 | 10.205 |
+| `sort`          | 70.467 |   9.299 |    ---- |   ---- |   ---- |
+| `topk`          | 14.035 |   1.505 |    ---- |   ---- |   ---- |
+| `array`         |  6.969 |   1.894 |    ---- |   ---- |   ---- |
+| `nansum`        |  4.080 |   0.253 |   1.746 |  5.957 |  8.090 |
+| `cumsum`        | 14.708 |   0.528 |    ---- |  8.209 |  7.115 |
+| custom callable | 110.207 |   3.155 |    ---- | 76.718 | 93.354 |
 
 The `numba` column is the backend of this package, optimized as far as we could get it: it uses the threads of the machine where that pays for itself. The operations that can be reduced in chunks - the sums, the products, the counts, the extremes, the mean, the moments (the skewness and the kurtosis), the first and the last value of a group and the index of its best value (the argmax and the argmin) - split their data into chunks that are reduced separately and folded afterwards. The operations that cannot - the order statistics (the median, the quantile, the sort, the topk, the mode, the number of the distinct values) and the callables of the caller - cut their *groups* into ranges instead and let the threads work on the ranges one after another; every group belongs to one range, so nothing is folded afterwards and the result is the one of the sequential kernel bit for bit. The operations that give an output per value (the cumulatives) stay single-threaded.
 

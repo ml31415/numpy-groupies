@@ -15,7 +15,7 @@ import polars as pl
 
 from numpy_groupies import aggregate_np
 from numpy_groupies.driver import (
-    _aggregate_wrap,
+    aggregate_with,
     aliasing,
 )
 from numpy_groupies.dtypes import (
@@ -71,10 +71,16 @@ _EXPRESSIONS: dict[str, Callable[[], pl.Expr]] = {
     "anynan": lambda: pl.col("a").is_nan().any(),
     "allnan": lambda: pl.col("a").is_nan().all(),
     # the position of the extreme in the input, not in the group: the position
-    # is a column of its own and the index of the extreme picks from it (the
-    # index is that of the group, so the position is fetched from it)
-    "argmax": lambda: pl.col("i").get(pl.col("a").arg_max()),
-    "argmin": lambda: pl.col("i").get(pl.col("a").arg_min()),
+    # is a column of its own, ordered by the values with the ties in the
+    # order of the input, and its first is the first position of the extreme
+    # - as the package answers it.  ``arg_min`` and ``arg_max`` are quicker
+    # (2.8 ms against 4.3 ms), but name any of the positions of a tie since
+    # polars 2.2, and the data holds many zeros.  The nans are no values to
+    # polars' extremes; they go last here as well
+    "argmax": lambda: (
+        pl.col("i").sort_by(pl.col("a").fill_nan(None), descending=True, nulls_last=True, maintain_order=True).first()
+    ),
+    "argmin": lambda: pl.col("i").sort_by(pl.col("a").fill_nan(None), nulls_last=True, maintain_order=True).first(),
 }
 
 # the functions whose result polars reports per group, and that the group
@@ -310,7 +316,7 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     return Resolved(callable_, partial(_wrapper, func=callable_))
 
 
-_dispatch = Registry(_op_dict, aliasing, _custom_operation)
+dispatch = Registry(_op_dict, aliasing, _custom_operation)
 
 
 def aggregate(
@@ -338,8 +344,8 @@ def aggregate(
             axis=axis,
             **kwargs,
         )
-    return _aggregate_wrap(
-        _dispatch,
+    return aggregate_with(
+        dispatch,
         group_idx,
         a,
         func,

@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.driver import _aggregate_wrap
+from numpy_groupies.driver import aggregate_with
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.functions import (
     aggregate_common_doc,
@@ -16,7 +16,7 @@ from numpy_groupies.functions import (
 from numpy_groupies.npg_numpy.collect import blocks_to_object_array
 from numpy_groupies.npg_numpy.gather import unpack
 from numpy_groupies.npg_numpy.labeling import factorize, to_labels
-from numpy_groupies.npg_numpy.ops import _dispatch
+from numpy_groupies.npg_numpy.ops import dispatch
 from numpy_groupies.npg_numpy.steps import step_count, step_indices
 from numpy_groupies.registry import (
     FuncName,
@@ -47,8 +47,8 @@ def aggregate(
     out: AResult | None = None,
     **kwargs: Any,
 ) -> AResult:
-    return _aggregate_wrap(
-        _dispatch,
+    return aggregate_with(
+        dispatch,
         group_idx,
         a,
         func,

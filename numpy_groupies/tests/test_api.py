@@ -13,8 +13,8 @@ import pytest
 
 from numpy_groupies import npg_purepy
 from numpy_groupies.fills import default_fill_value
-from numpy_groupies.functions import default_fill_values, fill_value_key
-from numpy_groupies.registry import function_names
+from numpy_groupies.functions import default_fill_values
+from numpy_groupies.registry import fill_value_key, function_names
 from numpy_groupies.tests.helpers import (
     assert_same_result,
     func_list,

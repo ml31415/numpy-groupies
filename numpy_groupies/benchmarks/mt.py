@@ -110,6 +110,7 @@ import numba as nb
 import numpy as np
 
 from numpy_groupies.benchmarks import _release_numba_resources
+from numpy_groupies.functions import func_extras
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.mt import logical_core_count, physical_core_count
 
@@ -403,21 +404,13 @@ def _group_callers(handle, group_idx, a, n_groups, out_dtype, aux_dtype, fill_va
     sort its ``reverse`` flag, the topk its ``k`` and its ``largest``, the
     others nothing.
     """
-    if handle.variant == "none":
-        seq = lambda: handle.driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value)
-        par = lambda: handle.mt_driver(n_threads, group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, 0)
-    elif handle.variant == "q":
-        seq = lambda: handle.driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, 0.5)
-        par = lambda: handle.mt_driver(n_threads, group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, 0.5)
-    elif handle.variant == "topk":
-        # the topk keeps k values of every group - its answer is a matrix
-        # with a row per group, and the k is the number of its columns
-        extra = (5, True)
-        seq = lambda: handle.driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra)
-        par = lambda: handle.mt_driver(n_threads, group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra)
-    else:  # the reverse flag of the sort
-        seq = lambda: handle.driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, False)
-        par = lambda: handle.mt_driver(n_threads, group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, False)
+    # the arguments of the operation at their defaults, as the table of the
+    # package names them: one by one for the sequential driver, in its one
+    # slot for the parallel one
+    extra = tuple(default for _name, _annotation, default in func_extras(handle.name))
+    packed = 0 if not extra else extra[0] if len(extra) == 1 else extra
+    seq = lambda: handle.driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, *extra)
+    par = lambda: handle.mt_driver(n_threads, group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, packed)
     return seq, par
 
 

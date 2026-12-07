@@ -911,7 +911,6 @@ std = build_kernel(
     fill_default=np.nan,
     rule=rule_real_float,
     aux_widen=True,
-    variant="ddof",
     doc="Standard deviation of the values of every group",
     state_bytes=_std_state_bytes,
 )
@@ -955,7 +954,6 @@ var = build_kernel(
     fill_default=np.nan,
     rule=rule_real_float,
     aux_widen=True,
-    variant="ddof",
     doc="Variance of the values of every group",
     state_bytes=_std_state_bytes,
 )

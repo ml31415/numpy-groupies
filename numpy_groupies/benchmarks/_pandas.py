@@ -8,7 +8,7 @@ import pandas as pd
 
 from numpy_groupies import aggregate_np
 from numpy_groupies.driver import (
-    _aggregate_wrap,
+    aggregate_with,
     aliasing,
 )
 from numpy_groupies.dtypes import (
@@ -68,9 +68,6 @@ def _wrapper(
         funcname = "cumsum"
     if funcname in ("var", "std"):
         kwargs["ddof"] = ddof
-    # kwargs starting with "_" are internal flags (e.g. _nansqueeze injected by
-    # aggregate) that pandas does not understand - the rest is forwarded.
-    kwargs = {k: v for k, v in kwargs.items() if not k.startswith("_")}
     # grouping a Series over the raw arrays skips per-call DataFrame
     # construction (~2ms) and direct method calls skip the generic
     # aggregate-dispatch (~1ms)
@@ -163,7 +160,7 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     return Resolved(callable_, partial(_wrapper, func=callable_))
 
 
-_dispatch = Registry(_op_dict, aliasing, _custom_operation)
+dispatch = Registry(_op_dict, aliasing, _custom_operation)
 
 
 def aggregate(
@@ -191,8 +188,8 @@ def aggregate(
             axis=axis,
             **kwargs,
         )
-    return _aggregate_wrap(
-        _dispatch,
+    return aggregate_with(
+        dispatch,
         group_idx,
         a,
         func,
