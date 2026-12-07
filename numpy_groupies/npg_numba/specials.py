@@ -28,12 +28,13 @@ from numpy_groupies.npg_numba.compose import (
     StateLayout,
     TickKernel,
     _fill_differs,
+    _raise_too_large_for_size,
     build_custom_kernel,
     build_kernel,
     complex_less,
     make_tick_call,
     make_tick_call_q,
-    output_size,
+    resolve_max_groups,
     rule_float,
     rule_int64,
     rule_same,
@@ -42,7 +43,7 @@ from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.mt import group_chunk_count, should_use_group_mt
 from numpy_groupies.npg_numba.steps import group_count, group_place, group_ranges, group_starts
 from numpy_groupies.temporal import NAT_TICK
-from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE
+from numpy_groupies.validation import NEGATIVE_INDICES
 
 
 def _group_valid_plain(
@@ -712,7 +713,7 @@ def _place_values_mt(
     if fault & 1:
         raise ValueError(NEGATIVE_INDICES)
     if fault & 2:
-        raise ValueError(TOO_LARGE)
+        _raise_too_large_for_size(size)
     counts = np.zeros(size, np.int64)
     starts = np.empty(size, np.int64)
     total = 0
@@ -766,7 +767,7 @@ def _group_mt_setup(
     Jitted and disk cached like everything a compiled caller reaches into:
     numba cannot resolve an uncached callee from cached caller code.
     """
-    size = output_size(group_idx, size_arg)
+    size = resolve_max_groups(group_idx, size_arg)
     n_values = group_idx.size
     if not should_use_group_mt(size, n_threads, n_values, ns_per_value):
         return None
@@ -819,7 +820,7 @@ def _median_driver_factory(nans: bool, ticks: bool = False) -> Callable[..., npt
         fill_value: float,
     ) -> npt.NDArray[np.number]:
         # median is order-insensitive and takes nothing of its own
-        size = output_size(group_idx, size_arg)
+        size = resolve_max_groups(group_idx, size_arg)
         out = np.full(size, fill_value, out_dtype)
         # counting-sort placement into contiguous group-blocks (the order
         # within a block is arbitrary, which the median ignores)
@@ -858,10 +859,16 @@ def _median_mt_factory(
         cache_limit: int = 0,
         state_bytes: int = 8,
     ) -> npt.NDArray[np.number]:
-        setup = _group_mt_setup(group_idx, a, size_arg, _NS_PER_VALUE_SELECT, n_threads)
+        # the number of the groups, resolved once for the setup and for the
+        # sequential driver behind it
+        # the scan for the largest index is written out here and not asked of
+        # ``resolve_max_groups``: in this parallel function the compiler spreads
+        # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
+        n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
+        setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_SELECT, n_threads)
         if setup is None:
             # not worth a parallel region: the sequential driver, bit for bit
-            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value)
+            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value)
         # unpacked before the prange - a tuple that crosses the parallel
         # border trips numba's gufunc creation (parfor_lowering reads a .loc
         # of it that is not there)
@@ -900,7 +907,7 @@ def _tick_quantile_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.nu
         q: float,
         method: str,
     ) -> npt.NDArray[np.int64]:
-        size = output_size(group_idx, size_arg)
+        size = resolve_max_groups(group_idx, size_arg)
         out = np.full(size, fill_value, out_dtype)
         # counting-sort placement into contiguous group-blocks (the order
         # within a block is arbitrary, which the quantile ignores)
@@ -935,10 +942,16 @@ def _tick_quantile_mt_factory(
         cache_limit: int = 0,
         state_bytes: int = 8,
     ) -> npt.NDArray[np.int64]:
-        setup = _group_mt_setup(group_idx, a, size_arg, _NS_PER_VALUE_SELECT, n_threads)
+        # the number of the groups, resolved once for the setup and for the
+        # sequential driver behind it
+        # the scan for the largest index is written out here and not asked of
+        # ``resolve_max_groups``: in this parallel function the compiler spreads
+        # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
+        n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
+        setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_SELECT, n_threads)
         if setup is None:
             # not worth a parallel region: the sequential driver, bit for bit
-            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, extra[0], extra[1])
+            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra[0], extra[1])
         counts, starts, a_sorted, edges, largest = setup
         out = np.full(counts.size, fill_value, out_dtype)
         bufs = [np.empty(k, a.dtype) for k in largest] if nans else [np.empty(0, a.dtype)] * largest.size
@@ -1003,7 +1016,7 @@ def _quantile_driver_factory(
         method: str,
     ) -> npt.NDArray[np.number]:
         # the quantile is order-insensitive and takes its quantile
-        size = output_size(group_idx, size_arg)
+        size = resolve_max_groups(group_idx, size_arg)
         out = np.full(size, fill_value, out_dtype)
         # counting-sort placement into contiguous group-blocks (the order
         # within a block is arbitrary, which the quantile ignores)
@@ -1040,9 +1053,15 @@ def _quantile_mt_factory(
         cache_limit: int = 0,
         state_bytes: int = 8,
     ) -> npt.NDArray[np.number]:
-        setup = _group_mt_setup(group_idx, a, size_arg, _NS_PER_VALUE_SELECT, n_threads)
+        # the number of the groups, resolved once for the setup and for the
+        # sequential driver behind it
+        # the scan for the largest index is written out here and not asked of
+        # ``resolve_max_groups``: in this parallel function the compiler spreads
+        # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
+        n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
+        setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_SELECT, n_threads)
         if setup is None:
-            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, extra[0] * scale, extra[1])
+            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra[0] * scale, extra[1])
         # unpacked before the prange - see the note in _median_mt_factory
         counts, starts, a_sorted, edges, largest = setup
         out = np.full(counts.size, fill_value, out_dtype)
@@ -1218,7 +1237,7 @@ def _sort_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
     ) -> npt.NDArray[np.number]:
         # sort emits one value per input item, so neither the group count nor
         # the fill value is of any use here
-        size = output_size(group_idx, size_arg)
+        size = resolve_max_groups(group_idx, size_arg)
         counts, starts, a_sorted = _place_values(group_idx, a, size)
         _blocks(a_sorted, counts, starts, reverse)
         out = np.empty(group_idx.size, out_dtype)
@@ -1255,9 +1274,15 @@ def _sort_mt_factory(
         cache_limit: int = 0,
         state_bytes: int = 8,
     ) -> npt.NDArray[np.number]:
-        setup = _group_mt_setup(group_idx, a, size_arg, _NS_PER_VALUE_SORT, n_threads)
+        # the number of the groups, resolved once for the setup and for the
+        # sequential driver behind it
+        # the scan for the largest index is written out here and not asked of
+        # ``resolve_max_groups``: in this parallel function the compiler spreads
+        # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
+        n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
+        setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_SORT, n_threads)
         if setup is None:
-            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, reverse)
+            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, reverse)
         # unpacked before the prange - see the note in _median_mt_factory
         counts, starts, a_sorted, edges, _ = setup
         for c in nb.prange(edges.size - 1):
@@ -1440,7 +1465,7 @@ def _topk_driver_factory(ticks: bool) -> Callable[..., npt.NDArray[np.number]]:
         extra: Any,
     ) -> npt.NDArray[np.number]:
         k, largest = extra
-        size = output_size(group_idx, size_arg)
+        size = resolve_max_groups(group_idx, size_arg)
         counts, starts, a_sorted = _place_values(group_idx, a, size)
         out = np.full((size, k), fill_value, out_dtype)
         if k == 0:
@@ -1478,12 +1503,18 @@ def _topk_mt_factory(
         state_bytes: int = 8,
     ) -> npt.NDArray[np.number]:
         k, largest = extra
-        setup = _group_mt_setup(group_idx, a, size_arg, _NS_PER_VALUE_TOPK, n_threads)
+        # the number of the groups, resolved once for the setup and for the
+        # sequential driver behind it
+        # the scan for the largest index is written out here and not asked of
+        # ``resolve_max_groups``: in this parallel function the compiler spreads
+        # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
+        n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
+        setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_TOPK, n_threads)
         if setup is None:
-            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, extra)
+            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra)
         # unpacked before the prange - see the note in _median_mt_factory
         counts, starts, a_sorted, edges, _ = setup
-        out = np.full((output_size(group_idx, size_arg), k), fill_value, out_dtype)
+        out = np.full((counts.size, k), fill_value, out_dtype)
         if k == 0:
             return out
         for c in nb.prange(edges.size - 1):
@@ -1670,7 +1701,7 @@ def _nunique_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]
         fill_value: float,
     ) -> npt.NDArray[np.number]:
         # the number of the distinct values takes nothing of its own
-        size = output_size(group_idx, size_arg)
+        size = resolve_max_groups(group_idx, size_arg)
         out = np.full(size, fill_value, out_dtype)
         # counting-sort placement into contiguous group-blocks
         counts, starts, a_sorted = _place_values(group_idx, a, size)
@@ -1712,9 +1743,15 @@ def _nunique_mt_factory(
         cache_limit: int = 0,
         state_bytes: int = 8,
     ) -> npt.NDArray[np.number]:
-        setup = _group_mt_setup(group_idx, a, size_arg, _NS_PER_VALUE_NUNIQUE, n_threads)
+        # the number of the groups, resolved once for the setup and for the
+        # sequential driver behind it
+        # the scan for the largest index is written out here and not asked of
+        # ``resolve_max_groups``: in this parallel function the compiler spreads
+        # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
+        n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
+        setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_NUNIQUE, n_threads)
         if setup is None:
-            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value)
+            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value)
         # unpacked before the prange - see the note in _median_mt_factory
         counts, starts, a_sorted, edges, largest = setup
         out = np.full(counts.size, fill_value, out_dtype)
@@ -1829,7 +1866,7 @@ def _mode_driver_factory() -> Callable[..., npt.NDArray[np.number]]:
         fill_value: float,
     ) -> npt.NDArray[np.number]:
         # the mode takes nothing of its own
-        size = output_size(group_idx, size_arg)
+        size = resolve_max_groups(group_idx, size_arg)
         out = np.full(size, fill_value, out_dtype)
         # counting-sort placement into contiguous group-blocks
         counts, starts, a_sorted = _place_values(group_idx, a, size)
@@ -1867,9 +1904,15 @@ def _mode_mt_factory(driver: Callable[..., npt.NDArray[np.number]]) -> Callable[
         cache_limit: int = 0,
         state_bytes: int = 8,
     ) -> npt.NDArray[np.number]:
-        setup = _group_mt_setup(group_idx, a, size_arg, _NS_PER_VALUE_MODE, n_threads)
+        # the number of the groups, resolved once for the setup and for the
+        # sequential driver behind it
+        # the scan for the largest index is written out here and not asked of
+        # ``resolve_max_groups``: in this parallel function the compiler spreads
+        # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
+        n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
+        setup = _group_mt_setup(group_idx, a, n_groups, _NS_PER_VALUE_MODE, n_threads)
         if setup is None:
-            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value)
+            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value)
         # unpacked before the prange - see the note in _median_mt_factory
         counts, starts, a_sorted, edges, largest = setup
         out = np.full(counts.size, fill_value, out_dtype)

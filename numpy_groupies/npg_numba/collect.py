@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.groups import blocks_to_object_array
-from numpy_groupies.npg_numba.compose import build_custom_kernel, output_size, rule_object
+from numpy_groupies.npg_numba.compose import build_custom_kernel, resolve_max_groups, rule_object
 from numpy_groupies.npg_numba.fallback import FALLBACK
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.steps import group_count, group_place, group_starts
@@ -70,7 +70,7 @@ def _array_driver_factory(nan_variant: bool) -> Callable[..., list[npt.NDArray[n
     ) -> list[npt.NDArray[np.generic]]:
         # the fill value and the dtypes are of no use - the sequences carry the
         # dtype of the values
-        size = output_size(group_idx, size_arg)
+        size = resolve_max_groups(group_idx, size_arg)
         counts = _count(group_idx, size)
         starts = _starts(counts)
         values = np.empty(group_idx.shape[0], a.dtype)

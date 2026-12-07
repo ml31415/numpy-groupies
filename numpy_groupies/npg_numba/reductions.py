@@ -11,10 +11,11 @@ import numpy.typing as npt
 from numpy_groupies.npg_numba.compose import (
     StateLayout,
     _fill_differs,
+    _raise_too_large_for_size,
     build_custom_kernel,
     build_kernel,
+    checked_max_groups,
     complex_less,
-    output_size,
     rule_bool,
     rule_int64,
     rule_same,
@@ -462,7 +463,7 @@ def _ordered_driver_factory(nans: bool, last: bool) -> Callable[..., npt.NDArray
         aux_dtype: np.dtype,
         fill_value: float,
     ) -> npt.NDArray[np.number]:
-        size = output_size(group_idx, size_arg)
+        size = checked_max_groups(group_idx, size_arg)
         out = np.full(size, fill_value, out_dtype)
         # the state is allocated here, not in the scan itself: inside the
         # looping function it measures ~25% slower (numba reloads the data
@@ -524,13 +525,28 @@ def _ordered_mt_factory(last: bool) -> Callable[[bool, Callable[..., Any]], Any]
             machine: Any = None,
             state_bytes: int = 8,
         ) -> npt.NDArray[np.number]:
-            size = output_size(group_idx, size_arg)
+            # the scan for the largest index is written out here and not asked of
+            # ``checked_max_groups``: in this parallel function the compiler
+            # spreads it over the threads (5 million indices: 0.5 ms against
+            # 1.5 ms), and the sequential driver behind it is not asked to scan
+            # a second time
+            size = np.max(group_idx) + 1
+            if size_arg >= 0:
+                # an explicit size may be larger than the largest index, never smaller
+                if size > size_arg:
+                    _raise_too_large_for_size(size_arg)
+                size = size_arg
             n_values = group_idx.shape[0]
             threads = mt_thread_plan(size, n_threads, n_values, _MT_STATE_SIZE, state_bytes, machine)
             if threads < 2:
-                # not worth it, or one thread only: the sequential driver,
-                # with its result bit for bit
-                return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value)
+                # not worth it, or one thread only: the scan of the sequential
+                # driver over the whole input, with its result bit for bit -
+                # and without its pass for the size, which is known here
+                out = np.full(size, fill_value, out_dtype)
+                done = np.zeros(size, np.bool_)
+                if scan(group_idx, a, out, done):
+                    raise ValueError(NEGATIVE_INDICES)
+                return out
             # one chunk per thread the plan asks for: the states of the chunks
             # are the rows of the arrays below, and the threads of the pool
             # beyond the plan idle

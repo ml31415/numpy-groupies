@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE
+from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_SIZE_PREFIX
 
 
 # the annotations of the jitted functions below are documentation only - numba
@@ -59,7 +59,7 @@ def group_count(group_idx: npt.NDArray[np.integer], size: int) -> npt.NDArray[np
         if g < 0:
             raise ValueError(NEGATIVE_INDICES)
         if g >= size:
-            raise ValueError(TOO_LARGE)
+            raise ValueError(TOO_LARGE_SIZE_PREFIX + str(size))
         counts[g] += 1
     return counts
 
