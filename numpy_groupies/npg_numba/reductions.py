@@ -378,7 +378,6 @@ _MT_STATE_SIZE = 1
 # serves both paths, so the scan direction and the nan handling are written
 # down once; the state is the value of every group and the groups that have
 # one.
-_MT_STATE_SIZE = 1
 
 
 @functools.lru_cache(maxsize=4)
