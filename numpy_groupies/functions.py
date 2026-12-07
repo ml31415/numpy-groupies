@@ -132,6 +132,8 @@ complex_real_result = (
             "nanany",
             "len",
             "nanlen",
+            "nunique",
+            "nannunique",
             "allnan",
             "anynan",
             "argmax",

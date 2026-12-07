@@ -326,6 +326,9 @@ def test_accepts_complex_scalar_dtype_classes(impl, dtype, func, as_list):
         ("sumofsquares", np.float64),
         ("nanvar", np.float64),
         ("len", np.int64),
+        ("nunique", np.int64),
+        ("nannunique", np.int64),
+        ("argmax", np.int64),
         ("all", bool),
     ],
 )
