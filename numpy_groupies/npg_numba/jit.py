@@ -45,7 +45,14 @@ except ImportError:  # pragma: no cover - windows
 # helper is no part of its caller's key either: a change of fill_differs
 # alone would keep serving the callers that inlined the old one, so the change
 # of that comparison goes with a bump of this revision.
-_cache_revision = "13"
+#
+# The revision is raised by hand, with every change of the numba sources that
+# makes the files of the revision before useless or wrong to read: a renamed
+# type of a signature, a changed helper that callers inlined, kernels that were
+# rebuilt.  The files of the older revisions are removed with the first import
+# of the new one (``numpy_groupies.cache.sweep_old_revisions``), so a raise is
+# also what cleans up behind such a change.
+_cache_revision = "14"
 
 
 def cache_revision() -> int:
