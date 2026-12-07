@@ -103,7 +103,7 @@ def _trapezoid(
     return ret
 
 
-def _sum_of_squres(
+def _sum_of_squares(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,

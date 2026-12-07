@@ -14,7 +14,7 @@ from numpy_groupies.npg_numpy.averaging import (
     _mean,
     _skew,
     _std,
-    _sum_of_squres,
+    _sum_of_squares,
     _trapezoid,
     _var,
 )
@@ -79,7 +79,7 @@ _op_dict: dict[str, Callable[..., AResult]] = {
     "nunique": _nunique,
     "mode": _mode,
     "cumsum": _cumsum,
-    "sumofsquares": _sum_of_squres,
+    "sumofsquares": _sum_of_squares,
     "trapezoid": _trapezoid,
 }
 _op_dict.update(("nan" + k, v) for k, v in list(_op_dict.items()) if k not in funcs_no_separate_nan)
