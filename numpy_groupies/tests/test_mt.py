@@ -400,7 +400,7 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
 @pytest.mark.parametrize(
     ("operation", "init", "expected_f64", "expected_f32"),
     [
-        (reductions.sum, reductions._sum_init, 9, 5),
+        (reductions.sum, reductions._init_zeros, 9, 5),
         (averaging.mean, averaging._mean_init, 16, 12),
         (averaging.var, averaging._std_init, 32, 20),
         (averaging.skew, averaging._moment_init, 48, 28),

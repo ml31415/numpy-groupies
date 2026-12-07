@@ -68,20 +68,65 @@ def _selection_state_bytes(layout: StateLayout) -> int:
     return layout.out_dtype.itemsize + 1
 
 
-def _sum_init(
-    size: int,
-    n_input: int,
-    out_dtype: np.dtype,
-    aux_dtype: np.dtype,
-    in_dtype: np.dtype,
-    fill_value: float,
-    forced_fill: float,
-) -> ReductionState:
-    # the accumulation starts at 0 - a custom fill value is applied after
-    # the loop
-    track = fill_differs(fill_value, forced_fill)
-    untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
-    return ReductionState(np.zeros(size, out_dtype), untouched, track)
+def _reduction_init(seed: int, boolean: bool) -> Callable[..., ReductionState]:
+    """The init of a streaming reduction: ``out`` seeded with zeros or with
+    ones - of the output dtype, or the flags of the boolean reductions - and
+    the bookkeeping of the groups without a value, where a fill value of the
+    caller's own asks for it (a custom fill value is applied after the loop).
+
+    One function per seed, whatever the operation: the four of them are named
+    after what they seed, and numba mangles the symbol of a function from its
+    module and its qualname - two that differed in their closure alone would
+    share a symbol (see ``njit_stable``).
+    """
+    make = np.ones if seed else np.zeros
+
+    if boolean:
+
+        def init(
+            size: int,
+            n_input: int,
+            out_dtype: np.dtype,
+            aux_dtype: np.dtype,
+            in_dtype: np.dtype,
+            fill_value: float,
+            forced_fill: float,
+        ) -> ReductionState:
+            track = fill_differs(fill_value, forced_fill)
+            untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
+            return ReductionState(make(size, np.bool_), untouched, track)
+
+    else:
+
+        def init(
+            size: int,
+            n_input: int,
+            out_dtype: np.dtype,
+            aux_dtype: np.dtype,
+            in_dtype: np.dtype,
+            fill_value: float,
+            forced_fill: float,
+        ) -> ReductionState:
+            track = fill_differs(fill_value, forced_fill)
+            untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
+            return ReductionState(make(size, out_dtype), untouched, track)
+
+    kind = ("true" if seed else "false") if boolean else ("ones" if seed else "zeros")
+    init.__name__ = init.__qualname__ = f"reduction_init_{kind}"
+    return init
+
+
+# the sums and the counts start at zero, the product at one; a group is all
+# of something until a value says otherwise, and any of it once one does
+_init_zeros = _reduction_init(0, False)
+_init_ones = _reduction_init(1, False)
+_init_false = _reduction_init(0, True)
+_init_true = _reduction_init(1, True)
+
+
+def _untouched(st: ReductionState) -> npt.NDArray[np.bool_]:
+    """The groups without a value, of every reduction that keeps them."""
+    return st.untouched
 
 
 def _sum_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
@@ -112,10 +157,6 @@ def _sum_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value:
         st.out[ri] += val
 
 
-def _sum_untouched(st: ReductionState) -> npt.NDArray[np.bool_]:
-    return st.untouched
-
-
 @njit_stable
 def _combine_untouched(acc: ReductionState, other: ReductionState) -> None:
     """The groups that neither chunk touched stay untouched."""
@@ -133,31 +174,17 @@ def _sum_combine(acc: ReductionState, other: ReductionState, fill_value: float, 
 
 sum = build_kernel(
     "sum",
-    init=_sum_init,
+    init=_init_zeros,
     update=_sum_update,
     update_nan=_sum_update_nan,
     combine=_sum_combine,
-    untouched=_sum_untouched,
+    untouched=_untouched,
     forced_fill=0,
     fill_default=0,
     rule=rule_sum,
     doc="Sum of the values of every group",
     state_bytes=_reduction_state_bytes,
 )
-
-
-def _prod_init(
-    size: int,
-    n_input: int,
-    out_dtype: np.dtype,
-    aux_dtype: np.dtype,
-    in_dtype: np.dtype,
-    fill_value: float,
-    forced_fill: float,
-) -> ReductionState:
-    track = fill_differs(fill_value, forced_fill)
-    untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
-    return ReductionState(np.ones(size, out_dtype), untouched, track)
 
 
 def _prod_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
@@ -177,10 +204,6 @@ def _prod_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value
         st.out[ri] *= val
 
 
-def _prod_untouched(st: ReductionState) -> npt.NDArray[np.bool_]:
-    return st.untouched
-
-
 def _prod_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: Any) -> None:
     """Two chunk states folded into one: the products multiply."""
     out: np.ndarray = acc.out
@@ -190,31 +213,17 @@ def _prod_combine(acc: ReductionState, other: ReductionState, fill_value: float,
 
 prod = build_kernel(
     "prod",
-    init=_prod_init,
+    init=_init_ones,
     update=_prod_update,
     update_nan=_prod_update_nan,
     combine=_prod_combine,
-    untouched=_prod_untouched,
+    untouched=_untouched,
     forced_fill=1,
     fill_default=1,
     rule=rule_widen_int,
     doc="Product of the values of every group",
     state_bytes=_reduction_state_bytes,
 )
-
-
-def _len_init(
-    size: int,
-    n_input: int,
-    out_dtype: np.dtype,
-    aux_dtype: np.dtype,
-    in_dtype: np.dtype,
-    fill_value: float,
-    forced_fill: float,
-) -> ReductionState:
-    track = fill_differs(fill_value, forced_fill)
-    untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
-    return ReductionState(np.zeros(size, out_dtype), untouched, track)
 
 
 def _len_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
@@ -230,10 +239,6 @@ def _len_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value:
     st.out[ri] += 1 if valid else 0
 
 
-def _len_untouched(st: ReductionState) -> npt.NDArray[np.bool_]:
-    return st.untouched
-
-
 def _len_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: Any) -> None:
     """Two chunk states folded into one: the counts add up."""
     out: np.ndarray = acc.out
@@ -243,31 +248,17 @@ def _len_combine(acc: ReductionState, other: ReductionState, fill_value: float, 
 
 len = build_kernel(
     "len",
-    init=_len_init,
+    init=_init_zeros,
     update=_len_update,
     update_nan=_len_update_nan,
     combine=_len_combine,
-    untouched=_len_untouched,
+    untouched=_untouched,
     forced_fill=0,
     fill_default=0,
     rule=rule_int64,
     doc="Amount of values of every group",
     state_bytes=_reduction_state_bytes,
 )
-
-
-def _all_init(
-    size: int,
-    n_input: int,
-    out_dtype: np.dtype,
-    aux_dtype: np.dtype,
-    in_dtype: np.dtype,
-    fill_value: float,
-    forced_fill: float,
-) -> ReductionState:
-    track = fill_differs(fill_value, forced_fill)
-    untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
-    return ReductionState(np.ones(size, np.bool_), untouched, track)
 
 
 def _all_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
@@ -282,10 +273,6 @@ def _all_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value:
     st.out[ri] &= (val != val) | bool(val)
 
 
-def _all_untouched(st: ReductionState) -> npt.NDArray[np.bool_]:
-    return st.untouched
-
-
 def _all_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: Any) -> None:
     """Two chunk states folded into one: a group is true only if it is true
     in both chunks."""
@@ -296,31 +283,17 @@ def _all_combine(acc: ReductionState, other: ReductionState, fill_value: float, 
 
 all = build_kernel(
     "all",
-    init=_all_init,
+    init=_init_true,
     update=_all_update,
     update_nan=_all_update_nan,
     combine=_all_combine,
-    untouched=_all_untouched,
+    untouched=_untouched,
     forced_fill=1,
     fill_default=False,
     rule=rule_bool,
     doc="Whether all values of every group are truthy",
     state_bytes=_reduction_state_bytes,
 )
-
-
-def _any_init(
-    size: int,
-    n_input: int,
-    out_dtype: np.dtype,
-    aux_dtype: np.dtype,
-    in_dtype: np.dtype,
-    fill_value: float,
-    forced_fill: float,
-) -> ReductionState:
-    track = fill_differs(fill_value, forced_fill)
-    untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
-    return ReductionState(np.zeros(size, np.bool_), untouched, track)
 
 
 def _any_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
@@ -336,10 +309,6 @@ def _any_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value:
     st.out[ri] |= bool(val) & valid
 
 
-def _any_untouched(st: ReductionState) -> npt.NDArray[np.bool_]:
-    return st.untouched
-
-
 def _any_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: Any) -> None:
     """Two chunk states folded into one: a group is true if it is true in one
     of the chunks."""
@@ -350,11 +319,11 @@ def _any_combine(acc: ReductionState, other: ReductionState, fill_value: float, 
 
 any = build_kernel(
     "any",
-    init=_any_init,
+    init=_init_false,
     update=_any_update,
     update_nan=_any_update_nan,
     combine=_any_combine,
-    untouched=_any_untouched,
+    untouched=_untouched,
     forced_fill=0,
     fill_default=False,
     rule=rule_bool,
@@ -595,28 +564,10 @@ first = build_custom_kernel(
 )
 
 
-def _allnan_init(
-    size: int,
-    n_input: int,
-    out_dtype: np.dtype,
-    aux_dtype: np.dtype,
-    in_dtype: np.dtype,
-    fill_value: float,
-    forced_fill: float,
-) -> ReductionState:
-    track = fill_differs(fill_value, forced_fill)
-    untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
-    return ReductionState(np.ones(size, np.bool_), untouched, track)
-
-
 def _allnan_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
     if st.track:
         st.untouched[ri] = False
     st.out[ri] &= val != val
-
-
-def _allnan_untouched(st: ReductionState) -> npt.NDArray[np.bool_]:
-    return st.untouched
 
 
 def _allnan_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: Any) -> None:
@@ -629,10 +580,10 @@ def _allnan_combine(acc: ReductionState, other: ReductionState, fill_value: floa
 
 allnan = build_kernel(
     "allnan",
-    init=_allnan_init,
+    init=_init_true,
     update=_allnan_update,
     combine=_allnan_combine,
-    untouched=_allnan_untouched,
+    untouched=_untouched,
     forced_fill=1,
     fill_default=False,
     rule=rule_bool,
@@ -642,28 +593,10 @@ allnan = build_kernel(
 )
 
 
-def _anynan_init(
-    size: int,
-    n_input: int,
-    out_dtype: np.dtype,
-    aux_dtype: np.dtype,
-    in_dtype: np.dtype,
-    fill_value: float,
-    forced_fill: float,
-) -> ReductionState:
-    track = fill_differs(fill_value, forced_fill)
-    untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
-    return ReductionState(np.zeros(size, np.bool_), untouched, track)
-
-
 def _anynan_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
     if st.track:
         st.untouched[ri] = False
     st.out[ri] |= val != val
-
-
-def _anynan_untouched(st: ReductionState) -> npt.NDArray[np.bool_]:
-    return st.untouched
 
 
 def _anynan_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: Any) -> None:
@@ -676,10 +609,10 @@ def _anynan_combine(acc: ReductionState, other: ReductionState, fill_value: floa
 
 anynan = build_kernel(
     "anynan",
-    init=_anynan_init,
+    init=_init_false,
     update=_anynan_update,
     combine=_anynan_combine,
-    untouched=_anynan_untouched,
+    untouched=_untouched,
     forced_fill=0,
     fill_default=False,
     rule=rule_bool,
@@ -868,20 +801,6 @@ min = build_kernel(
 )
 
 
-def _sumofsquares_init(
-    size: int,
-    n_input: int,
-    out_dtype: np.dtype,
-    aux_dtype: np.dtype,
-    in_dtype: np.dtype,
-    fill_value: float,
-    forced_fill: float,
-) -> ReductionState:
-    track = fill_differs(fill_value, forced_fill)
-    untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
-    return ReductionState(np.zeros(size, out_dtype), untouched, track)
-
-
 def _sumofsquares_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
     if st.track:
         st.untouched[ri] = False
@@ -906,10 +825,6 @@ def _sumofsquares_update_nan(st: ReductionState, ri: int, i: int, val: float, fi
         st.out[ri] += val.real * val.real + val.imag * val.imag
 
 
-def _sumofsquares_untouched(st: ReductionState) -> npt.NDArray[np.bool_]:
-    return st.untouched
-
-
 def _sumofsquares_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: Any) -> None:
     """Two chunk states folded into one: the sums of the squared magnitudes
     add up."""
@@ -920,11 +835,11 @@ def _sumofsquares_combine(acc: ReductionState, other: ReductionState, fill_value
 
 sumofsquares = build_kernel(
     "sumofsquares",
-    init=_sumofsquares_init,
+    init=_init_zeros,
     update=_sumofsquares_update,
     update_nan=_sumofsquares_update_nan,
     combine=_sumofsquares_combine,
-    untouched=_sumofsquares_untouched,
+    untouched=_untouched,
     forced_fill=0,
     fill_default=0,
     rule=rule_sumofsquares,
