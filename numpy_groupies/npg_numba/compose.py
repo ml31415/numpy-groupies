@@ -86,7 +86,6 @@ from numpy_groupies.validation import (
     NEGATIVE_INDICES,
     NON_INTEGER_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
-    TOO_LARGE,
     TOO_LARGE_SIZE_PREFIX,
     check_fill_kind,
     check_fill_value_for_dtype,
@@ -543,18 +542,41 @@ def _raise_too_large_for_size(size_arg: int) -> None:
 
 
 @njit_stable
-def output_size(group_idx: npt.NDArray[np.integer], size_arg: int) -> int:
-    """The resolved output size of one aggregation: one past the largest group
-    index, capped by an explicitly requested size - afterwards every index is
-    within ``[0, size)``."""
-    size: int = np.max(group_idx) + 1
+def checked_max_groups(group_idx: npt.NDArray[np.integer], size_arg: int) -> int:
+    """The number of the groups of one aggregation, with every index known to
+    be below it: one past the largest index, or the explicitly requested size
+    where that is no smaller.
+
+    The scan for the largest index is taken in any case.  It is for the scans
+    that check no more than the sign of an index themselves - the first, the
+    last and the arg-reductions: a check of the upper end in their loop
+    measured 0.04 ms per half a million values, this scan 0.06 ms, and a
+    loop that checks would pay for both where no size is requested.
+    """
+    n_groups: int = np.max(group_idx) + 1
     if size_arg >= 0:
-        # an explicit output size may be larger than the largest index, but
-        # never smaller
-        if size > size_arg:
+        # an explicit size may be larger than the largest index, never smaller
+        if n_groups > size_arg:
             _raise_too_large_for_size(size_arg)
-        size = size_arg
-    return size
+        n_groups = size_arg
+    return n_groups
+
+
+@njit_stable
+def resolve_max_groups(group_idx: npt.NDArray[np.integer], size_arg: int) -> int:
+    """The number of the groups of one aggregation: the explicitly requested
+    size, or one past the largest group index if there is none.
+
+    The scan of the indices for their largest is a pass over all of them
+    (3ms per ten million indices), so it is only worth its price when the
+    number is not known yet.  A requested size that is too small is not
+    complained about here: the kernel knows the number and keeps the bounds
+    check of the indices - the complaint comes from there.
+    """
+    if size_arg >= 0:
+        return size_arg
+    n_groups: int = np.max(group_idx) + 1
+    return n_groups
 
 
 # ---------------------------------------------------------------------------
@@ -1319,7 +1341,9 @@ def build_driver(
         fill_value: float,
         extra: Any = 0,
     ) -> AResult | list[AResult]:
-        result: AResult | list[AResult] = passes(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, extra)
+        result: AResult | list[AResult] = passes(
+            group_idx, a, resolve_max_groups(group_idx, size_arg), out_dtype, aux_dtype, fill_value, extra
+        )
         return result
 
     return njit_stable(driver, name=f"{name}{suffix}")
@@ -1637,15 +1661,13 @@ def build_kernel(
 
         kernel = njit_stable(kernel, name=f"{op_name}_kernel")
 
-        def _raise_fault(fault: int, size_arg: int) -> None:
+        def _raise_fault(fault: int, n_groups: int) -> None:
             # the indices complaint, in the words of the validation module -
             # the kernel could not raise it itself
             if fault & 1:
                 raise ValueError(NEGATIVE_INDICES)
             if fault & 2:
-                if size_arg >= 0:
-                    _raise_too_large_for_size(size_arg)
-                raise ValueError(TOO_LARGE)
+                _raise_too_large_for_size(n_groups)
 
         _raise_fault = njit_stable(_raise_fault, name=f"{op_name}_raise_fault")
 
@@ -1657,27 +1679,17 @@ def build_kernel(
         def passes(
             group_idx: npt.NDArray[np.integer],
             a: npt.NDArray[np.number],
-            size_arg: int,
+            n_groups: int,
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
             extra: Any,
         ) -> AResult | list[AResult]:
-            if size_arg >= 0:
-                # an explicit size is taken as it is, without a pass over the
-                # indices: the kernel checks every index against it anyway, and
-                # its fault is the complaint of a size that is too small
-                size = size_arg
-            else:
-                # numba's np.max reduction is several times faster here than a
-                # scalar loop; negative indices are caught by the kernel's
-                # bounds check below
-                size = np.max(group_idx) + 1
-            st = init_c(size, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
+            st = init_c(n_groups, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
             seed_c(st, a)
-            fault = kernel(group_idx, a, st, fill_value, extra, size)
-            _raise_fault(fault, size_arg)
-            return finish_pass(st, size, len(group_idx), fill_value, extra)
+            fault = kernel(group_idx, a, st, fill_value, extra, n_groups)
+            _raise_fault(fault, n_groups)
+            return finish_pass(st, n_groups, len(group_idx), fill_value, extra)
 
         passes = njit_stable(passes, name=f"{op_name}_passes")
         driver = build_driver(op_name, passes, "_driver")
@@ -1708,14 +1720,16 @@ def build_kernel(
                 machine: Any,
                 state_bytes: int,
             ) -> AResult | list[AResult]:
-                # an explicit size without a pass over the indices, as above
-                size = size_arg if size_arg >= 0 else np.max(group_idx) + 1
+                # the scan for the largest index is written out here and not asked of
+                # ``resolve_max_groups``: in this parallel function the compiler spreads
+                # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
+                n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
                 n_values = len(group_idx)
-                threads = mt_thread_plan(size, n_threads, n_values, state_size, state_bytes, machine)
+                threads = mt_thread_plan(n_groups, n_threads, n_values, state_size, state_bytes, machine)
                 if threads < 2:
                     # not worth it, or only one thread: the sequential path,
                     # with its result bit for bit
-                    return passes(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, extra)
+                    return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra)
                 # one chunk and one state per thread the plan asks for: the
                 # state of a chunk is the state of the chunk, so no two
                 # threads ever write into the same one - no lock, and the
@@ -1726,7 +1740,7 @@ def build_kernel(
                 faults = np.zeros(n_chunks, np.int64)
                 n_states = n_chunks
                 states = [
-                    init_c(size, n_values, out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
+                    init_c(n_groups, n_values, out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
                     for _ in range(n_states)
                 ]
                 for c in nb.prange(n_chunks):
@@ -1735,7 +1749,7 @@ def build_kernel(
                     if stop > start:
                         state = states[c]
                         seed_c(state, a[start:stop])
-                        faults[c] = kernel(group_idx[start:stop], a[start:stop], state, fill_value, extra, size)
+                        faults[c] = kernel(group_idx[start:stop], a[start:stop], state, fill_value, extra, n_groups)
                 # the states, folded in the order of their index
                 acc = states[0]
                 for c in range(1, n_states):
@@ -1743,8 +1757,8 @@ def build_kernel(
                 fault = faults[0]
                 for c in range(1, n_chunks):
                     fault |= faults[c]
-                _raise_fault(fault, size_arg)
-                return finish_pass(acc, size, n_values, fill_value, extra)
+                _raise_fault(fault, n_groups)
+                return finish_pass(acc, n_groups, n_values, fill_value, extra)
 
             mt_passes = njit_stable(mt_passes, name=f"{op_name}_mt_passes", parallel=True)
             mt_driver = build_driver(op_name, mt_passes, "_mt_driver", multi_threading=True)
