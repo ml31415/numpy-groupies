@@ -188,7 +188,7 @@ def input_validation(
         one_to_one = is_form_3 and isinstance(func_name, str) and ("cum" in func_name or func_name == "sort")
         size = orig_shape if one_to_one else size
         ravel_order = order if one_to_one else "C"
-        return (
+        return ValidatedInput(
             group_idx.ravel(order=ravel_order),
             a.ravel(order=ravel_order),
             flat_size,
@@ -222,4 +222,4 @@ def input_validation(
     if not (ndim_a == 0 or len(a) == group_idx.size):
         raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
 
-    return (group_idx, a, flat_size, ndim_idx, size, None)
+    return ValidatedInput(group_idx, a, flat_size, ndim_idx, size, None)
