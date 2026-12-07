@@ -117,7 +117,6 @@ def input_validation(
     size: Any = None,
     order: RavelOrder = "C",
     axis: int | None = None,
-    ravel_group_idx: bool = True,
     check_bounds: bool = True,
     func_name: str | None = None,
 ) -> ValidatedInput:
@@ -217,8 +216,7 @@ def input_validation(
                 raise ValueError(f"output size must be of length {len(group_idx)}")
             if len(size) != len(group_idx):
                 raise ValueError(f"{len(size)} sizes given, but {len(group_idx)} output dimensions specified in index")
-        if ravel_group_idx:
-            group_idx = np.ravel_multi_index(group_idx, size, order=order, mode="raise")
+        group_idx = np.ravel_multi_index(group_idx, size, order=order, mode="raise")
         flat_size = np.prod(size)
 
     if not (ndim_a == 0 or len(a) == group_idx.size):
