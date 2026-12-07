@@ -39,6 +39,7 @@ from numpy_groupies.npg_numba.compose import (
     rule_int64,
     rule_same,
 )
+from numpy_groupies.npg_numba.hashing import hash_value
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.mt import group_chunk_count, should_use_group_mt
 from numpy_groupies.npg_numba.steps import group_count, group_place, group_ranges, group_starts
@@ -1556,49 +1557,6 @@ tick_topk = build_custom_kernel(
 
 
 @njit_stable
-def _mix_bits(x: np.uint64) -> np.uint64:
-    """the finalizer of splitmix64: a bijection of the 64 bits - every bit of
-    the input reaches every bit of the output, two different inputs have two
-    different outputs, which is why the counts come out right.  The
-    wraparound of the unsigned arithmetic is what a hash wants: the bits of
-    the word are the whole state.
-    """
-    x = (x ^ (x >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
-    x = (x ^ (x >> np.uint64(27))) * np.uint64(0x94D049BB61D108B)
-    return x ^ (x >> np.uint64(31))
-
-
-# the bits of -0.0 - the two zeros are one value, so they have one hash
-_ZERO_BITS = np.int64(-9223372036854775808)
-
-
-@njit_stable
-def _hash_float(v: float | np.floating[Any]) -> np.uint64:
-    """the hash of a floating point value - over its bits, which name the
-    value; the two zeros are the one exception, the same value on one hash.
-    The bits beat the frexp of the mantissa and the exponent: 2.0ms against
-    0.3ms per 500k values, more than half of the time the mode spends on its
-    data.
-    """
-    bits = np.float64(v).view(np.int64)
-    if bits == _ZERO_BITS:
-        # -0.0 and 0.0 are the same value
-        bits = np.int64(0)
-    return _mix_bits(np.uint64(bits))
-
-
-@njit_stable
-def _hash_value(v: Any) -> np.uint64:
-    """the hash of a value - the values that are equal have the same hash; a
-    complex value mixes the hashes of its two parts."""
-    if isinstance(v, (complex, np.complex64, np.complex128)):
-        return _mix_bits(_hash_float(v.real) ^ (_hash_float(v.imag) * np.uint64(0x9E3779B97F4A7C15)))
-    if isinstance(v, (float, np.float32, np.float64)):
-        return _hash_float(v)
-    return _mix_bits(np.uint64(v))
-
-
-@njit_stable
 def _count_distinct(
     values: npt.NDArray[np.number],
     begin: int,
@@ -1623,9 +1581,7 @@ def _count_distinct(
             # val != val - the nan of a complex value in either part
             has_nan = True
             continue
-        # the index is an int64: numba would widen a uint64 against the
-        # int64 of the mask to a float, which is no index
-        h = np.int64(_hash_value(v) & np.uint64(mask))
+        h = hash_value(v) & mask
         while True:
             if gens[h] != generation:
                 # a free slot: the value is a new one
@@ -1820,9 +1776,7 @@ def _mode_group(
             # the missing value of the numbers - in either part of a complex
             # value - and the NaT of the temporal ones: in no selection
             continue
-        # the index is an int64: numba would widen a uint64 against the
-        # int64 of the mask to a float, which is no index
-        h = np.int64(_hash_value(v) & np.uint64(mask))
+        h = hash_value(v) & mask
         while True:
             if gens[h] != g:
                 # a free slot: the value is a new one
