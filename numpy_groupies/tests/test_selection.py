@@ -1,6 +1,6 @@
 """The selection and the placement the order statistics of the numba backend are built on.
 
-``_select`` finds the k-th smallest value of a block and ``_place_values_mt``
+``select_value`` finds the k-th smallest value of a block and ``place_values_mt``
 puts the values of every group into a block, over the threads.  The median,
 the quantile, the topk, the sort, the nunique and the mode answer through
 them, so their shapes of data are asked here once, below the functions.
@@ -13,7 +13,7 @@ import pytest
 
 pytest.importorskip("numba")
 
-from numpy_groupies.npg_numba import specials
+from numpy_groupies.npg_numba.grouped import place, select
 
 
 def compose_block(rng: np.random.Generator, shape: str, size: int) -> np.ndarray:
@@ -81,7 +81,7 @@ def test_select_finds_kth_and_partitions(rng, shape, size):
     before, behind = (10**6, -(10**6)) if block.dtype.kind == "i" else (np.inf, -np.inf)
     for k in sorted({0, size // 4, size // 2, size - 1}):
         work = np.concatenate([[before], block, [behind]]).astype(block.dtype)
-        got = specials._select(work, 1, size + 1, k + 1)
+        got = select.select_value(work, 1, size + 1, k + 1)
         assert got == ordered[k]
         assert work[k + 1] == ordered[k]
         # the values of the block, each on its side of the k-th - and nothing written beside the block
@@ -101,7 +101,7 @@ def test_select_every_k_within_a_range(rng, size):
         ordered = np.sort(block)
         for k in range(size):
             work = np.concatenate([[9.0] * 5, block, [-9.0] * 5])
-            assert specials._select(work, 5, size + 5, k + 5) == ordered[k]
+            assert select.select_value(work, 5, size + 5, k + 5) == ordered[k]
             np.testing.assert_array_equal(np.sort(work[5 : k + 5]), ordered[:k])
             np.testing.assert_array_equal(work[:5], [9.0] * 5)
             np.testing.assert_array_equal(work[-5:], [-9.0] * 5)
@@ -110,8 +110,8 @@ def test_select_every_k_within_a_range(rng, size):
 def test_select_answers_same_every_call(rng):
     block = compose_block(rng, "no order", 5000)
     first, second = block.copy(), block.copy()
-    specials._select(first, 0, 5000, 1234)
-    specials._select(second, 0, 5000, 1234)
+    select.select_value(first, 0, 5000, 1234)
+    select.select_value(second, 0, 5000, 1234)
     np.testing.assert_array_equal(first, second)
     assert first[1234] == np.sort(block)[1234]
 
@@ -123,12 +123,12 @@ def test_select_orders_block_past_pass_limit(rng, shape, monkeypatch):
     No block of a test runs out of them by itself, so the limit is taken away -
     from the function as python runs it, which reads the limit at the call.
     """
-    monkeypatch.setattr(specials, "_SELECT_PASSES", -1000)
+    monkeypatch.setattr(select, "_SELECT_PASSES", -1000)
     block = compose_block(rng, shape, 200)
     ordered = np.sort(block)
     for k in (0, 77, 199):
         work = np.concatenate([[9.0] * 5, block, [-9.0] * 5])
-        assert specials._select_kth(work, 5, 205, k + 5) == ordered[k]
+        assert select._select_kth(work, 5, 205, k + 5) == ordered[k]
         np.testing.assert_array_equal(work[5:205], ordered)
         np.testing.assert_array_equal(work[:5], [9.0] * 5)
         np.testing.assert_array_equal(work[-5:], [-9.0] * 5)
@@ -142,8 +142,8 @@ def test_select_orders_block_past_pass_limit(rng, shape, monkeypatch):
 def test_place_values_mt_matches_sequential(rng, n_values, size, n_chunks):
     group_idx = rng.integers(0, size, n_values)
     values = rng.random(n_values)
-    counts, starts, placed = specials._place_values(group_idx, values, size)
-    mt_counts, mt_starts, mt_placed = specials._place_values_mt(group_idx, values, size, n_chunks)
+    counts, starts, placed = place.place_values(group_idx, values, size)
+    mt_counts, mt_starts, mt_placed = place.place_values_mt(group_idx, values, size, n_chunks)
     np.testing.assert_array_equal(mt_counts, counts)
     np.testing.assert_array_equal(mt_starts, starts)
     # bit for bit: the values of a block keep the order of the input
@@ -155,4 +155,4 @@ def test_place_values_mt_matches_sequential(rng, n_values, size, n_chunks):
 def test_place_values_mt_refuses_index_out_of_range(bad, words):
     group_idx = np.array([0, 1, bad, 2] * 10)
     with pytest.raises(ValueError, match=words):
-        specials._place_values_mt(group_idx, np.ones(40), 3, 4)
+        place.place_values_mt(group_idx, np.ones(40), 3, 4)

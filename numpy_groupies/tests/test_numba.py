@@ -22,10 +22,11 @@ from numba.core.serialize import dumps
 
 from numpy_groupies import npg_numba, uaggregate
 from numpy_groupies.dtypes import resolve_output_dtype
-from numpy_groupies.npg_numba import aggregate, averaging, ops
+from numpy_groupies.npg_numba import aggregate, dispatching
+from numpy_groupies.npg_numba.dispatching import dispatch
 from numpy_groupies.npg_numba.gather import _gather_1d
 from numpy_groupies.npg_numba.jit import _OVERLOADS, _ProcessSafeCacheFile, njit_stable
-from numpy_groupies.npg_numba.ops import dispatch
+from numpy_groupies.npg_numba.ops import averaging
 
 
 @pytest.fixture(
@@ -235,13 +236,13 @@ def test_numba_callable_cache_construction(monkeypatch):
     func = lambda x: np.sum(x)
 
     constructed = []
-    orig_build = ops.build_generic_aggregate
+    orig_build = dispatching.build_generic_aggregate
 
     def counting(func):
         constructed.append(func)
         return orig_build(func)
 
-    monkeypatch.setattr(ops, "build_generic_aggregate", counting)
+    monkeypatch.setattr(dispatching, "build_generic_aggregate", counting)
 
     for _ in range(3):
         npg_numba.aggregate(group_idx, a, func=func)
@@ -470,7 +471,7 @@ def _walk_dispatchers():
 
     queue = [npg_numba] + [
         importlib.import_module(f"numpy_groupies.npg_numba.{name}")
-        for _, name, _ in sorted(pkgutil.iter_modules(npg_numba.__path__))
+        for _, name, _ in sorted(pkgutil.walk_packages(npg_numba.__path__))
     ]
     while queue:
         item = queue.pop(0)

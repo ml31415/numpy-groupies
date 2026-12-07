@@ -52,7 +52,7 @@ except ImportError:  # pragma: no cover - windows
 # rebuilt.  The files of the older revisions are removed with the first import
 # of the new one (``numpy_groupies.cache.sweep_old_revisions``), so a raise is
 # also what cleans up behind such a change.
-_cache_revision = "15"
+_cache_revision = "16"
 
 
 def cache_revision() -> int:
@@ -237,7 +237,7 @@ def njit_stable(
     process).  The fingerprint covers module, qualname, source, options and
     closure contents, so dispatchers from the same factory lines for different
     operations get distinct identities, while the unnamed no-ops of
-    ``compose.build_kernel`` share one.  Usable as ``njit_stable(func,
+    ``kernel.build.build_kernel`` share one.  Usable as ``njit_stable(func,
     **options)`` or ``@njit_stable`` / ``@njit_stable(**options)``; disk caching
     on by default (``cache=True``), which is the point of this wrapper.
 
@@ -247,7 +247,7 @@ def njit_stable(
     share a symbol, and a dispatcher loaded from the on-disk cache would then
     bind its calls into the environment of the other - correct types, wrong
     results.  Blocks that differ per operation pass their name; see
-    ``compose.build_kernel``.
+    ``kernel.build.build_kernel``.
     """
 
     def wrap(func: Callable[..., Any]) -> Any:

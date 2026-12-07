@@ -686,7 +686,7 @@ def test_datetime_refusals(impl, func):
     kwargs = {"q": 0.5} if func in ("quantile", "percentile") else {}
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-01", "2011-03-01"], dtype="M8[s]")
-    ops = getattr(impl, "ops", None)
+    ops = getattr(impl, "dispatching", None)
     if ops is not None and ops._op_dict.get(func) is None:
         # a function the backend does not implement is one it cannot refuse
         # for a dtype either - the missing implementation is the answer
@@ -713,7 +713,7 @@ def test_datetime_refusals(impl, func):
 def test_timedelta_refusals(impl, func):
     group_idx = np.array([0, 0])
     a = np.array([1, 3], dtype="m8[s]")
-    ops = getattr(impl, "ops", None)
+    ops = getattr(impl, "dispatching", None)
     if ops is not None and ops._op_dict.get(func) is None:
         # a function the backend does not implement is one it cannot refuse
         # for a dtype either - the missing implementation is the answer

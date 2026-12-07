@@ -1,0 +1,660 @@
+"""The factories of the kernels: the compiled driver of an operation, assembled
+from its building blocks, behind the stub of its signature.
+"""
+
+from collections.abc import Callable
+from typing import Any, NamedTuple
+
+import numba as nb
+import numpy as np
+import numpy.typing as npt
+
+from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.npg_numba.kernel.checks import fill_differs, raise_too_large_for_size, resolve_max_groups
+from numpy_groupies.npg_numba.kernel.stub import make_stub
+from numpy_groupies.npg_numba.mt import (
+    GROUP_MT_MIN_VALUES,
+    MT_MIN_VALUES,
+    mt_thread_plan,
+)
+from numpy_groupies.typing import AResult, AScalar
+from numpy_groupies.validation import (
+    NEGATIVE_INDICES,
+)
+
+# ---------------------------------------------------------------------------
+# the kernel of a function on the int64 ticks of temporal values
+#
+# For the functions whose numeric kernel is not exact on the ticks - the mean,
+# the median, the quantile - the stub hands the ticks to the tick kernel and
+# views its answer back into the unit of the input.  The tick kernel stays
+# behind the stub: no function of the package.
+
+
+class TickKernel(NamedTuple):
+    """The kernel of a function on the int64 ticks of temporal values: the
+    function's arguments come first, as in its stub.  The ``nan`` call leaves
+    a group's NaT out, the ``plain`` one takes the group over with it."""
+
+    plain: Callable[..., Any]
+    nan: Callable[..., Any] | None = None
+
+
+# ---------------------------------------------------------------------------
+# the driver of an operation: the pass structure of ``build_kernel`` behind the
+# signature of the operation - the argument an operation has of its own keeps
+# its name from the kernel caller to the update step; the driver itself hands
+# it on as the ``extra`` of the pass structure.
+
+
+class StateLayout(NamedTuple):
+    """What the size of the state of an operation depends on: the dtypes of
+    the call.
+
+    The bytes of the state are a function of them - the dtype of the answer
+    says how wide it is, the auxiliary dtype how wide the deviations are, the
+    dtype of the input how wide the anchor is.  The operations take what they
+    need of it.
+    """
+
+    out_dtype: np.dtype
+    aux_dtype: np.dtype
+    in_dtype: np.dtype
+
+
+def _proxy_state_bytes(state_size: int) -> Callable[..., int]:
+    """The bytes the state holds per group, guessed from its arrays.
+
+    The guess of the model: the number of the arrays of the state times the
+    width of a float64.  Every operation declares its own - the guess is
+    wrong by a factor of two for the float32 and the complex input, and in
+    the direction that lets the parallel path into a state that does not fit
+    the cache.
+    """
+
+    def state_bytes(layout: StateLayout) -> int:
+        return state_size * 8
+
+    return state_bytes
+
+
+def build_driver(
+    name: str, passes: Any, suffix: str, multi_threading: bool = False
+) -> Callable[..., AResult | list[AResult]]:
+    """The driver of an operation: the two arrays, the size, the two dtypes and
+    the fill value - plus, for an operation that has one, its own argument as
+    the last one, with a default so that an operation without one hands the
+    driver nothing and the zero passes on.
+
+    The parallel driver takes the number of the threads as its first argument:
+    the pool's threads are read when the wrapper is built - a number read
+    inside the compiled code would keep the driver out of the on-disk cache
+    (numba refuses to cache a function that reads a dynamic global).
+    """
+    if multi_threading:
+
+        def driver_mt(
+            n_threads: int,
+            group_idx: npt.NDArray[np.integer],
+            a: npt.NDArray[np.number],
+            size_arg: int,
+            out_dtype: np.dtype,
+            aux_dtype: np.dtype,
+            fill_value: float,
+            extra: Any = 0,
+            machine: Any = None,
+            state_bytes: int = 8,
+        ) -> AResult | list[AResult]:
+            result: AResult | list[AResult] = passes(
+                group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, extra, n_threads, machine, state_bytes
+            )
+            return result
+
+        return njit_stable(driver_mt, name=f"{name}{suffix}")
+
+    def driver(
+        group_idx: npt.NDArray[np.integer],
+        a: npt.NDArray[np.number],
+        size_arg: int,
+        out_dtype: np.dtype,
+        aux_dtype: np.dtype,
+        fill_value: float,
+        extra: Any = 0,
+    ) -> AResult | list[AResult]:
+        result: AResult | list[AResult] = passes(
+            group_idx, a, resolve_max_groups(group_idx, size_arg), out_dtype, aux_dtype, fill_value, extra
+        )
+        return result
+
+    return njit_stable(driver, name=f"{name}{suffix}")
+
+
+class KernelHandle(NamedTuple):
+    """The compiled artifact of one operation variant.
+
+    ``stub``        the kernel of the operation: the function it is exported
+                    under, by name - the same call from python and jitted code
+    ``driver``      the raw compiled driver - the python-level ``aggregate()``
+                    calls it with fully resolved arguments
+    ``forced_fill`` the seeding default of the output (None: seeded with the
+                    fill value itself)
+    ``aux_widen``   the auxiliary dtype is the input dtype widened with
+                    float64 (the dispersion accumulators)
+    ``nton``        the output has the input length (the cumulatives)
+    ``fallback``    python-level callable for dtypes the compiled driver
+                    cannot handle (complex medians: numba cannot partition
+                    complex values)
+    ``refusal``     the TypeError message for the dtypes the driver cannot
+                    take at all - raised ahead of the kernel, where nothing
+                    parallel is running yet
+    ``placeable``   the dtypes the compiled driver can take - None means the
+                    default: only complex input goes to the fallback
+    ``post``        turns the driver result into the caller's (the collecting
+                    function assembles an object array of the groups)
+    ``assembles``   the driver assembles the result - the fill value is then
+                    the post hook's business, not the driver's
+    ``mt_driver``   the parallel driver beside the sequential one (chunked via
+                    ``combine``, or ranged group loops via
+                    ``mt_driver_factory``): the signature of the driver with the
+                    thread count in front, falling back to the very driver
+                    that always ran, so a fallback cannot change a result
+    ``mt_min_values`` the values from which the parallel path is worth a look
+                    - the cost model's floor; the pool size is a runtime call
+                    a too-small call should not pay for
+    ``state_bytes_per_group_of`` the bytes the state of the operation holds
+                    per group, measured from the state itself: the cost model
+                    measures the state against the cache of the machine
+    """
+
+    name: str
+    nans: bool
+    stub: Callable[..., Any]
+    # the driver returns the result array - or the list of the group arrays,
+    # for the collecting function
+    driver: Callable[..., AResult | list[AResult]]
+    forced_fill: float | int | None
+    aux_widen: bool
+    nton: bool
+    fallback: Callable[..., AResult] | None = None
+    refusal: str | None = None
+    placeable: Callable[[np.dtype | None], bool] | None = None
+    post: Callable[..., AResult] | None = None
+    assembles: bool = False
+    mt_driver: Callable[..., AResult | list[AResult]] | None = None
+    mt_min_values: int = 0
+    state_bytes_per_group_of: Callable[[StateLayout], int] | None = None
+    # whether the parallel path is a chunked one, whose number of threads
+    # ``mt.mt_thread_plan`` says before the call as well
+    plans_threads: bool = False
+
+
+def make_tick_call(name: str, handle: KernelHandle) -> Callable[..., Any]:
+    """The call of a tick kernel that takes no argument of its own.
+
+    The driver is bound in the closure - a global would be a name the compiler
+    cannot type.  The call is the sequential one: the parallel passes are
+    reached through the operation of the backend (the path ``aggregate()``
+    takes) - a compiled function that calls a parallel one cannot be cached
+    on disk, and the cache is worth more than the threads here.
+    """
+    driver = handle.driver
+
+    @njit_stable(name=name)
+    def call(group_idx: Any, ticks: Any, size: int, fill: int) -> AResult | list[AResult]:
+        return driver(group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill)
+
+    return call
+
+
+def make_tick_call_q(name: str, handle: KernelHandle, scale: float = 1.0) -> Callable[..., Any]:
+    """The call of a tick kernel that takes a quantile.
+
+    ``scale`` is the factor the quantile is multiplied with first (the
+    percentile argues in percent); the method passes through - the tick
+    kernel holds the five numpy methods like the numeric one does.
+    """
+    driver = handle.driver
+
+    @njit_stable(name=name)
+    def call(group_idx: Any, ticks: Any, q: float, method: str, size: int, fill: int) -> AResult | list[AResult]:
+        return driver(group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill, q * scale, method)
+
+    return call
+
+
+class KernelPair(NamedTuple):
+    """Plain and nan-variant handles of one operation; the four operations that
+    do not skip nans have no nan variant - ``nan_variant`` is None and the
+    property raises there."""
+
+    plain: KernelHandle
+    nan_variant: KernelHandle | None
+
+    @property
+    def nan(self) -> KernelHandle:
+        """The handle of the nan variant of the operation."""
+        if self.nan_variant is None:
+            raise ValueError(f"{self.plain.name} does not have a nan-version")
+        return self.nan_variant
+
+
+def build_kernel(
+    name: str,
+    *,
+    # the building blocks are jitted - their state differs from operation to
+    # operation, so their parameters stay open
+    init: Callable[..., Any],
+    update: Callable[..., None],
+    rule: Callable[[nb.types.Type], tuple[np.dtype, np.dtype]],
+    fill_default: AScalar = 0,
+    forced_fill: float | None = None,
+    seed: Callable[..., None] | None = None,
+    record: Callable[..., None] | None = None,
+    gate: Callable[..., None] | None = None,
+    finish: Callable[..., Any] | None = None,
+    untouched: Callable[..., npt.NDArray[np.bool_]] | None = None,
+    update_nan: Callable[..., None] | None = None,
+    combine: Callable[..., None] | None = None,
+    combine_nan: Callable[..., None] | None = None,
+    state_size: int = 1,
+    # the bytes the state of the operation holds per group, as a function of
+    # the dtypes of the call and of the fill value: the cost model measures
+    # the state against the cache of the machine, and it needs the size of it
+    # in bytes.  The declaration belongs beside the state, where the arrays
+    # of it are named.
+    state_bytes: Callable[[StateLayout], int] | None = None,
+    nans: bool = True,
+    aux_widen: bool = False,
+    nton: bool = False,
+    fallback: Callable[..., AResult] | None = None,
+    refusal: str | None = None,
+    placeable: Callable[[np.dtype | None], bool] | None = None,
+    post: Callable[..., AResult] | None = None,
+    assembles: bool = False,
+    doc: str | None = None,
+    tick: TickKernel | None = None,
+) -> KernelPair:
+    """Compose the kernels of one operation from jitted building blocks.
+
+    See the module docstring for the building-block signatures.  Both the plain
+    and (unless ``nans=False``) the nan-guarded variant are built; the nan one
+    uses ``update_nan`` when provided - a branchless select-form body that
+    folds the nan handling into its stores so LLVM keeps the loop vectorized -
+    and otherwise the generic guard that skips nan values before ``update``.
+
+    The argument the operation has of its own is read from the table of the
+    package by its name, for the driver and the kernel together.
+    ``combine`` folds two chunk states into one and enables the parallel path
+    - the skewness and kurtosis moments fold as the merge of Chan et al. over
+    their Welford running moments, not a plain addition.  ``state_size``
+    counts the state arrays against the two of the sum - the state of every
+    thread has to be filled and folded again, which the cost model needs to
+    know.
+    """
+    init_c = njit_stable(init)
+
+    # the bytes the state of this operation holds per group - declared
+    # beside the state, where the arrays of it are named, and handed to the
+    # cost model with every call: the state is measured against the cache of
+    # the machine, and the model needs its size in bytes
+    state_bytes_per_group_of = state_bytes if state_bytes is not None else _proxy_state_bytes(state_size)
+
+    update_c = njit_stable(update)
+    update_nan_c = njit_stable(update_nan) if update_nan is not None else None
+
+    # synthesized no-ops for the unused building blocks - all of them get
+    # inlined and folded away, the driver never branches on their presence.
+    # They carry no operation in their name: one and the same function in
+    # every operation - same source, no closure over anything operation
+    # specific - so symbol, cache entry and specialization are shared instead
+    # of copied.  Sharing is only sound while that holds, and these four once
+    # did carry the operation: numba 0.68 corrupted the boxing of the second
+    # driver's return array when the nan variants of sum and sumofsquares ran
+    # in that order (one state struct, one signature between them), which #129
+    # answered with a name per operation.  The corruption does not reproduce
+    # in either order, cold or warm cache, so they are shared again - should
+    # the error ("In 'NRT_adapt_ndarray_to_python', 'descr' is NULL") ever
+    # come back, the name is the knob.  The blocks that *are* used are
+    # different functions per operation and keep the operation's name (see
+    # below), as do the drivers and the kernels; the annotations below are
+    # documentation only - numba compiles from the argument types, the type
+    # checker needs them
+    def _seed_none(st: Any, a: Any) -> None:
+        pass
+
+    def _record_none(st: Any, ri: int, i: int) -> None:
+        pass
+
+    def _gate_none(st: Any, n_values: int) -> None:
+        pass
+
+    def _finish_none(st: Any, g: int, fill_value: float, extra: Any) -> np.generic:
+        # the element of the array - the stubs of numpy know no type for it
+        value: np.generic = st.out[g]
+        return value
+
+    # the same story in the other direction: nested blocks of this factory need
+    # the operation in their name - two different functions that share module,
+    # qualname and signature share numba's mangled symbol, and a driver loaded
+    # from the on-disk cache would bind its callees into the environment of the
+    # other function, correct types and wrong results (caught for ``last``
+    # against ``nanlast``, both taking an int64 and a float64 array)
+    seed_c = njit_stable(seed) if seed is not None else njit_stable(_seed_none)
+    record_c = njit_stable(record) if record is not None else njit_stable(_record_none)
+    gate_c = njit_stable(gate) if gate is not None else njit_stable(_gate_none)
+    finish_c = njit_stable(finish) if finish is not None else njit_stable(_finish_none)
+    if untouched is not None:
+        untouched_c = njit_stable(untouched)
+
+        def fill_untouched(st: Any, size: int, fill_value: float) -> None:
+            # a custom fill value also belongs to the untouched groups, whose
+            # output was seeded with the forced default of the operation
+            if forced_fill is not None and fill_differs(fill_value, forced_fill):
+                un = untouched_c(st)
+                for g in range(size):
+                    if un[g]:
+                        st.out[g] = fill_value
+
+    else:
+
+        def fill_untouched(st: Any, size: int, fill_value: float) -> None:
+            pass
+
+    fill_untouched = njit_stable(fill_untouched, name=f"{name}_fill_untouched")
+
+    @njit_stable(name=f"{name}_finish_pass")
+    def finish_pass(st: Any, size: int, n_values: int, fill_value: float, extra: Any) -> AResult:
+        """The gate, the per-group finishing pass and the fill of the untouched
+        groups - the same last third of an aggregation's work in the sequential
+        and the parallel path."""
+        gate_c(st, n_values)
+        # the state array is bound to a local: a write through the field of a
+        # state that came out of a list lands in a copy of it and is lost
+        out: AResult = st.out
+        for g in range(size):
+            out[g] = finish_c(st, g, fill_value, extra)
+        fill_untouched(st, size, fill_value)
+        return out
+
+    def build(nan_variant: bool) -> KernelHandle:
+        # plain and nan variant are two compiled artifacts of the same source
+        # block - without the name prefix their drivers share a symbol too
+        # (caught for ``last`` and ``nanlast``)
+        op_name = name if not nan_variant else f"nan{name}"
+        if nan_variant:
+            if update_nan_c is not None:
+                update_ = update_nan_c
+            else:
+
+                def guarded_update(
+                    st: Any,
+                    ri: int,
+                    i: int,
+                    val: float,
+                    fill_value: float,
+                    extra: Any,
+                ) -> None:
+                    if val == val:
+                        update_c(st, ri, i, val, fill_value, extra)
+
+                update_ = njit_stable(guarded_update, name=f"{op_name}_guarded_update")
+        else:
+            update_ = update_c
+
+        def kernel(
+            group_idx: npt.NDArray[np.integer],
+            a: npt.NDArray[np.number],
+            st: Any,
+            fill_value: float,
+            extra: Any,
+            size: int,
+        ) -> int:
+            # a function of its own on purpose: arrays living in the caller's
+            # frame (allocated there, reached through the state) measure the
+            # same loop ~12% slower - numba reloads the data pointers around
+            # every store (numba 0.68, argmax)
+            # a fault of the indices is returned, not raised: an exception out
+            # of the parallel region does not reach the caller in one piece
+            # (numba hands it over mangled, and with a single chunk it loses it
+            # altogether) - the driver reads the code and raises the same
+            # complaint
+            # the code travels as a number, not as a flag in an array: the
+            # store into the array would keep the loop from being vectorized
+            # (measured ten times slower)
+            fault = 0
+            for i in range(group_idx.shape[0]):
+                ri = group_idx[i]
+                if ri < 0:
+                    fault |= 1
+                    continue
+                if ri >= size:
+                    fault |= 2
+                    continue
+                update_(st, ri, i, a[i], fill_value, extra)
+                record_c(st, ri, i)
+            return fault
+
+        kernel = njit_stable(kernel, name=f"{op_name}_kernel")
+
+        def _raise_fault(fault: int, n_groups: int) -> None:
+            # the indices complaint, in the words of the validation module -
+            # the kernel could not raise it itself
+            if fault & 1:
+                raise ValueError(NEGATIVE_INDICES)
+            if fault & 2:
+                raise_too_large_for_size(n_groups)
+
+        _raise_fault = njit_stable(_raise_fault, name=f"{op_name}_raise_fault")
+
+        # the pass structure of the operation, behind the driver that
+        # ``build_driver`` below builds around it: ``extra`` is the operation's
+        # own argument - the ddof, the dx, or the zero of one that has nothing
+        # of its own.  One call of a call, like the building blocks it runs -
+        # a driver is reached once per aggregation.
+        def passes(
+            group_idx: npt.NDArray[np.integer],
+            a: npt.NDArray[np.number],
+            n_groups: int,
+            out_dtype: np.dtype,
+            aux_dtype: np.dtype,
+            fill_value: float,
+            extra: Any,
+        ) -> AResult | list[AResult]:
+            st = init_c(n_groups, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
+            seed_c(st, a)
+            fault = kernel(group_idx, a, st, fill_value, extra, n_groups)
+            _raise_fault(fault, n_groups)
+            return finish_pass(st, n_groups, len(group_idx), fill_value, extra)
+
+        passes = njit_stable(passes, name=f"{op_name}_passes")
+        driver = build_driver(op_name, passes, "_driver")
+
+        mt_driver = None
+        if combine is not None:
+            # The parallel path: one state per chunk, folded in the order of
+            # their index - the sequential kernel's result up to the order of
+            # the additions, and bit for bit with a single chunk.
+            #
+            # The nan variant folds with its own body where the plain one is
+            # not enough (the select-form kernels); chosen here in the factory,
+            # so the driver carries no branch for it.
+            combine_c = njit_stable(
+                combine_nan if (nan_variant and combine_nan is not None) else combine,
+                name=f"{op_name}_combine",
+            )
+
+            def mt_passes(
+                group_idx: npt.NDArray[np.integer],
+                a: npt.NDArray[np.number],
+                size_arg: int,
+                out_dtype: np.dtype,
+                aux_dtype: np.dtype,
+                fill_value: float,
+                extra: Any,
+                n_threads: int,
+                machine: Any,
+                state_bytes: int,
+            ) -> AResult | list[AResult]:
+                # the scan for the largest index is written out here and not asked of
+                # ``resolve_max_groups``: in this parallel function the compiler spreads
+                # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
+                n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
+                n_values = len(group_idx)
+                threads = mt_thread_plan(n_groups, n_threads, n_values, state_size, state_bytes, machine)
+                if threads < 2:
+                    # not worth it, or only one thread: the sequential path,
+                    # with its result bit for bit
+                    return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra)
+                # one chunk and one state per thread the plan asks for: the
+                # state of a chunk is the state of the chunk, so no two
+                # threads ever write into the same one - no lock, and the
+                # fold runs in the order of the chunks, the same bits every
+                # time.  The threads of the pool beyond the plan idle.
+                n_chunks = threads
+                chunk = (n_values + n_chunks - 1) // n_chunks
+                faults = np.zeros(n_chunks, np.int64)
+                n_states = n_chunks
+                states = [
+                    init_c(n_groups, n_values, out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
+                    for _ in range(n_states)
+                ]
+                for c in nb.prange(n_chunks):
+                    start = c * chunk
+                    stop = min(start + chunk, n_values)
+                    if stop > start:
+                        state = states[c]
+                        seed_c(state, a[start:stop])
+                        faults[c] = kernel(group_idx[start:stop], a[start:stop], state, fill_value, extra, n_groups)
+                # the states, folded in the order of their index
+                acc = states[0]
+                for c in range(1, n_states):
+                    combine_c(acc, states[c], fill_value, extra)
+                fault = faults[0]
+                for c in range(1, n_chunks):
+                    fault |= faults[c]
+                _raise_fault(fault, n_groups)
+                return finish_pass(acc, n_groups, n_values, fill_value, extra)
+
+            mt_passes = njit_stable(mt_passes, name=f"{op_name}_mt_passes", parallel=True)
+            mt_driver = build_driver(op_name, mt_passes, "_mt_driver", multi_threading=True)
+
+        stub = make_stub(
+            op_name,
+            driver,
+            rule,
+            fill_default,
+            doc,
+            tick=None if tick is None else (tick.plain if not nan_variant else tick.nan),
+        )
+        return KernelHandle(
+            name=op_name,
+            nans=nan_variant,
+            stub=stub,
+            driver=driver,
+            forced_fill=forced_fill,
+            aux_widen=aux_widen,
+            nton=nton,
+            fallback=fallback,
+            refusal=refusal,
+            placeable=placeable,
+            post=post,
+            assembles=assembles,
+            mt_driver=mt_driver,
+            mt_min_values=MT_MIN_VALUES if mt_driver is not None else 0,
+            state_bytes_per_group_of=state_bytes_per_group_of,
+            plans_threads=mt_driver is not None,
+        )
+
+    plain = build(False)
+    nan_variant = build(True) if nans else None
+    return KernelPair(plain, nan_variant)
+
+
+def build_custom_kernel(
+    name: str,
+    *,
+    driver_factory: Callable[[bool], Any],
+    rule: Callable[[nb.types.Type], tuple[np.dtype, np.dtype]],
+    fill_default: AScalar = 0,
+    forced_fill: float | None = None,
+    nans: bool = True,
+    aux_widen: bool = False,
+    nton: bool = False,
+    fallback: Callable[..., AResult] | None = None,
+    refusal: str | None = None,
+    placeable: Callable[[np.dtype | None], bool] | None = None,
+    post: Callable[..., AResult] | None = None,
+    assembles: bool = False,
+    reject_fill: bool = False,
+    mt_driver_factory: Callable[[bool, Callable[..., Any]], Any] | None = None,
+    plans_threads: bool = False,
+    doc: str | None = None,
+    tick: TickKernel | None = None,
+) -> KernelPair:
+    """Compose the kernels of an operation with a hand-written driver.
+
+    ``driver_factory(nans)`` returns the compiled driver with the signature of
+    the operation - the same arguments the kernel is called with, behind the
+    two arrays, the size, the dtype pair and the fill value.  For the pass
+    structures that do not fit the accumulate/finish pattern (median groups the
+    data with a counting sort before selecting, sort before ordering).
+
+    ``reject_fill`` says the driver cannot place a fill value: the kernel
+    refuses one instead of ignoring it silently - a typing error to jitted
+    code, a ValueError to python.
+
+    ``mt_driver_factory(nans, driver)`` returns the parallel passes, which take
+    the number of the threads as their last argument on top of the operation's;
+    the sequential driver is handed to the factory as its second argument, so
+    the passes can fall back to it - their decision whether the parallel path
+    is worth it, and a fallback to the very driver that always ran is the one
+    that cannot change a result.  For the operations that cannot be reduced in
+    chunks (no ``combine``) but whose group loop can be cut into ranges.
+    """
+
+    def build(nan_variant: bool) -> KernelHandle:
+        driver = driver_factory(nan_variant)
+        stub_name_variant = name if not nan_variant else "nan" + name
+        mt_driver = None
+        if mt_driver_factory is not None:
+            mt_driver = build_driver(
+                stub_name_variant,
+                mt_driver_factory(nan_variant, driver),
+                "_mt_driver",
+                multi_threading=True,
+            )
+        stub = make_stub(
+            stub_name_variant,
+            driver,
+            rule,
+            fill_default,
+            doc,
+            reject_fill,
+            tick=None if tick is None else (tick.plain if not nan_variant else tick.nan),
+        )
+        return KernelHandle(
+            name=stub_name_variant,
+            nans=nan_variant,
+            stub=stub,
+            driver=driver,
+            forced_fill=forced_fill,
+            aux_widen=aux_widen,
+            nton=nton,
+            fallback=fallback,
+            refusal=refusal,
+            # the state of these operations is the answer itself: one number
+            # per group, in the output dtype
+            state_bytes_per_group_of=lambda layout: layout.out_dtype.itemsize,
+            placeable=placeable,
+            post=post,
+            assembles=assembles,
+            mt_driver=mt_driver,
+            mt_min_values=GROUP_MT_MIN_VALUES if mt_driver is not None else 0,
+            # a parallel driver that reduces chunks asks ``mt.mt_thread_plan``
+            # like the composed kernels do; one that cuts the groups does not
+            plans_threads=plans_threads and mt_driver is not None,
+        )
+
+    plain = build(False)
+    nan_variant = build(True) if nans else None
+    return KernelPair(plain, nan_variant)

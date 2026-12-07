@@ -8,14 +8,10 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.npg_numba.compose import (
-    build_custom_kernel,
-    checked_max_groups,
-    complex_less,
-    raise_too_large_for_size,
-    rule_int64,
-)
 from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.npg_numba.kernel.build import build_custom_kernel
+from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_too_large_for_size
+from numpy_groupies.npg_numba.kernel.rules import complex_less, rule_int64
 from numpy_groupies.npg_numba.mt import mt_thread_plan
 from numpy_groupies.validation import NEGATIVE_INDICES
 
@@ -294,3 +290,11 @@ argmin = build_custom_kernel(
     fill_default=-1,
     doc="Position of the minimum value of every group",
 )
+
+
+# the kernels of the module by the name of their function: the table the
+# backend is put together from
+KERNELS = {
+    "argmin": argmin,
+    "argmax": argmax,
+}

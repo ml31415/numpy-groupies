@@ -70,3 +70,11 @@ def _nancumsum(
     a_nonans = np.where(np.isnan(a), 0, a)
     group_idx_nonans = np.where(np.isnan(group_idx), np.nanmax(group_idx) + 1, group_idx)
     return _cumsum(group_idx_nonans, a_nonans, size, fill_value=fill_value, dtype=dtype)
+
+
+# the operations of the module by the name of their function: the table the
+# backend is put together from
+OPS = {
+    "cumsum": _cumsum,
+    "nancumsum": _nancumsum,
+}

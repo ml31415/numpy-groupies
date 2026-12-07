@@ -29,9 +29,9 @@ from numpy_groupies.fills import (
 )
 from numpy_groupies.functions import QUANTILE_METHODS, func_extras
 from numpy_groupies.inputs import input_validation, shape_answer
-from numpy_groupies.npg_numba import argreductions, averaging, collect, cumulative, reductions, specials
 from numpy_groupies.npg_numba import mt as npg_mt
-from numpy_groupies.npg_numba.compose import KERNEL_ARGUMENT_DEFAULTS, KernelHandle, StateLayout, round_float16
+from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair, StateLayout
+from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS, round_float16
 from numpy_groupies.npg_numba.mt import (
     GROUP_MT_MIN_VALUES,
     group_chunk_count,
@@ -39,6 +39,17 @@ from numpy_groupies.npg_numba.mt import (
     mt_thread_plan,
     run_in_team,
     should_use_group_mt,
+)
+from numpy_groupies.npg_numba.ops import (
+    argreductions,
+    averaging,
+    collect,
+    cumulative,
+    distinct,
+    integration,
+    order,
+    reductions,
+    sorting,
 )
 from numpy_groupies.npg_numba.steps import group_count, group_place, group_ranges, group_starts
 from numpy_groupies.registry import (
@@ -48,6 +59,7 @@ from numpy_groupies.registry import (
     custom_callable,
     funcs_no_separate_nan,
     function_names,
+    merge_tables,
     resolve_name,
 )
 from numpy_groupies.temporal import build_temporal_op
@@ -611,45 +623,13 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
 
 # --------------------------------------------------------------- registry
 #
-# (name, kernel pair) - the order is the registration order; the pairs come
-# from their modules - binding 'len', 'sum' or 'min' here would shadow the
-# builtins used above
-_TABLE = (
-    ("sum", reductions.sum),
-    ("prod", reductions.prod),
-    ("len", reductions.len),
-    ("all", reductions.all),
-    ("any", reductions.any),
-    ("last", reductions.last),
-    ("first", reductions.first),
-    ("allnan", reductions.allnan),
-    ("anynan", reductions.anynan),
-    ("min", reductions.min),
-    ("max", reductions.max),
-    ("argmin", argreductions.argmin),
-    ("argmax", argreductions.argmax),
-    ("mean", averaging.mean),
-    ("median", specials.median),
-    ("quantile", specials.quantile),
-    ("percentile", specials.percentile),
-    ("trapezoid", specials.trapezoid),
-    ("std", averaging.std),
-    ("var", averaging.var),
-    ("skew", averaging.skew),
-    ("kurt", averaging.kurt),
-    ("sumofsquares", reductions.sumofsquares),
-    ("cumsum", cumulative.cumsum),
-    ("cumprod", cumulative.cumprod),
-    ("cummax", cumulative.cummax),
-    ("cummin", cumulative.cummin),
-    ("sort", specials.sort),
-    ("topk", specials.topk),
-    ("nunique", specials.nunique),
-    ("mode", specials.mode),
-    # the collecting function: the driver assembles a sequence per group into
-    # the object array the caller expects
-    ("array", collect.array),
-)
+# the families of the functions, in the order of their registration: every
+# module names its kernels in ``KERNELS``, and the table of the backend is
+# all of them - a family that is not named here does not exist
+_FAMILIES = (reductions, argreductions, averaging, order, integration, cumulative, sorting, distinct, collect)
+
+
+_TABLE: dict[str, KernelPair] = merge_tables(_FAMILIES, "KERNELS")
 
 
 def state_bytes_per_group(func: str, dtype: np.dtype = np.dtype("float64")) -> int:
@@ -659,7 +639,7 @@ def state_bytes_per_group(func: str, dtype: np.dtype = np.dtype("float64")) -> i
     the cache of the machine; the benchmark table of the thread counts
     reports it beside the times.
     """
-    pair = dict(_TABLE)[func]
+    pair = _TABLE[func]
     handle = pair.plain
     measure = handle.state_bytes_per_group_of
     assert measure is not None  # every kernel carries the declaration
@@ -670,7 +650,7 @@ def state_bytes_per_group(func: str, dtype: np.dtype = np.dtype("float64")) -> i
 def get_ops() -> dict[str, Callable[..., AResult]]:
     """Create the wrapper function of every registered operation variant."""
     funcs: dict[str, Callable[..., AResult]] = {}
-    for funcname, pair in _TABLE:
+    for funcname, pair in _TABLE.items():
         funcs[funcname] = build_aggregate_op(funcname, pair.plain)
         if funcname not in funcs_no_separate_nan:
             funcs["nan" + funcname] = build_aggregate_op("nan" + funcname, pair.nan)
@@ -682,11 +662,7 @@ _op_dict = get_ops()
 # the operations of the backend on the int64 ticks of temporal values - the
 # mean, the median and the quantile, whose numeric kernels are not exact on
 # the ticks: the float64 mean rounds, the int64 median promotes to float64
-_TICK_TABLE = (
-    ("mean", averaging.tick_mean),
-    ("median", specials.tick_median),
-    ("quantile", specials.tick_quantile),
-)
+_TICK_TABLE: dict[str, KernelPair] = merge_tables(_FAMILIES, "TICK_KERNELS")
 
 
 def get_tick_ops() -> dict[str, Callable[..., AResult]]:
@@ -697,7 +673,7 @@ def get_tick_ops() -> dict[str, Callable[..., AResult]]:
     and method names are asked of both alike.
     """
     ops: dict[str, Callable[..., AResult]] = {}
-    for funcname, pair in _TICK_TABLE:
+    for funcname, pair in _TICK_TABLE.items():
         ops[funcname] = build_aggregate_op("tick_" + funcname, pair.plain)
         ops["nan" + funcname] = build_aggregate_op("tick_" + funcname, pair.nan)
     # the percentile is the quantile in percent - the kernel scales the

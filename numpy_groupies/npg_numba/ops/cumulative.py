@@ -10,7 +10,8 @@ from typing import Any, NamedTuple
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.npg_numba.compose import build_kernel, complex_less, rule_same, rule_widen_int
+from numpy_groupies.npg_numba.kernel.build import build_kernel
+from numpy_groupies.npg_numba.kernel.rules import complex_less, rule_same, rule_widen_int
 
 
 class CumulativeState(NamedTuple):
@@ -236,3 +237,13 @@ cummin = build_kernel(
     nton=True,
     doc="Running minimum within every group",
 )
+
+
+# the kernels of the module by the name of their function: the table the
+# backend is put together from
+KERNELS = {
+    "cumsum": cumsum,
+    "cumprod": cumprod,
+    "cummax": cummax,
+    "cummin": cummin,
+}

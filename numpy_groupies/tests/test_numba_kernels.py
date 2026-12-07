@@ -20,8 +20,9 @@ from numpy_groupies import aggregate, npg_numba, npg_numpy
 from numpy_groupies.functions import (
     func_extras,
 )
-from numpy_groupies.npg_numba import averaging, compose, specials
 from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.npg_numba.kernel import stub as kernel_stub
+from numpy_groupies.npg_numba.ops import averaging, order, sorting
 from numpy_groupies.tests.reference import aggregate_ref
 from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
@@ -223,13 +224,13 @@ def _kernel_arguments(name, kwargs):
 # result of the operation, the typing function with the implementation it
 # hands numba - which numba compiles and whose answer is the one of the stub.
 def test_python_and_jitted_signature_of_kernel_are_one():
-    for name, typing_function in compose._TYPING_FUNCTIONS.items():
+    for name, typing_function in kernel_stub._TYPING_FUNCTIONS.items():
         stub = getattr(npg_numba, name, None)
         if stub is None:
             # the kernel of the ticks: no name of the package shadows it, and
             # its stub lives on the pair of its module
             base = name.removeprefix("nan")
-            for module in (averaging, specials):
+            for module in (averaging, order, sorting):
                 pair = getattr(module, base, None)
                 if pair is not None:
                     stub = pair.nan.stub if name.startswith("nan") else pair.plain.stub
@@ -239,7 +240,7 @@ def test_python_and_jitted_signature_of_kernel_are_one():
 
 
 def test_kernel_carries_arguments_of_function_and_no_others():
-    for name, typing_function in compose._TYPING_FUNCTIONS.items():
+    for name, typing_function in kernel_stub._TYPING_FUNCTIONS.items():
         extras = [extra for extra, _annotation, _default in func_extras(name)]
         expected = ["group_idx", "a", *extras, "size", "fill_value"]
         assert list(signature(typing_function).parameters) == expected, name
@@ -252,14 +253,14 @@ def test_kernel_argument_matches_function_argument():
     in a compiled dress, and a caller that reads the signature of one of them
     reads the signature of the other.  The one exception is the sample
     spacing of the trapezoid, which the kernel carries as the integer 1 and
-    not as the float 1.0 (see ``compose.KERNEL_ARGUMENT_DEFAULTS``).
+    not as the float 1.0 (see ``kernel.stub.KERNEL_ARGUMENT_DEFAULTS``).
     """
-    for name, typing_function in compose._TYPING_FUNCTIONS.items():
+    for name, typing_function in kernel_stub._TYPING_FUNCTIONS.items():
         parameters = signature(typing_function).parameters
         for extra, annotation, default in func_extras(name):
             parameter = parameters[extra]
             assert parameter.annotation.__name__ == annotation, name
-            expected = compose.KERNEL_ARGUMENT_DEFAULTS.get(extra, default)
+            expected = kernel_stub.KERNEL_ARGUMENT_DEFAULTS.get(extra, default)
             assert parameter.default == expected, name
             assert type(parameter.default) is type(expected), name
 
@@ -920,13 +921,23 @@ def test_layer1_layer2_share_driver():
     assert result.tobytes() == expected.tobytes()
 
 
-_OP_MODULES = ("reductions", "averaging", "cumulative", "argreductions", "specials", "collect")
+_OP_MODULES = (
+    "reductions",
+    "averaging",
+    "cumulative",
+    "argreductions",
+    "order",
+    "sorting",
+    "distinct",
+    "integration",
+    "collect",
+)
 
 
 def _all_drivers():
     """``(operation name, driver)`` of every operation of the numba backend."""
     for module_name in _OP_MODULES:
-        module = import_module(f"numpy_groupies.npg_numba.{module_name}")
+        module = import_module(f"numpy_groupies.npg_numba.ops.{module_name}")
         for pair in vars(module).values():
             if type(pair).__name__ != "KernelPair":
                 continue

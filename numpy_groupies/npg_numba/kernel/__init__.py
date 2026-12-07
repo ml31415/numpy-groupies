@@ -1,0 +1,54 @@
+"""The composition of the kernels of the numba implementation.
+
+Every operation is described by a ``State`` namedtuple - its named per-group
+scratch arrays - and a handful of tiny jitted building blocks:
+
+``init(size, n_input, out_dtype, aux_dtype, in_dtype, fill_value,
+forced_fill) -> state``
+    allocates the scratch arrays, including the ``out`` result array.  The
+    auxiliary dtype carries the widened accumulation dtype of the dispersion
+    kernels (the running deviation sum); every other operation ignores it.
+``seed(state, a)``
+    optional pre-loop initialization that needs input data (the min/max
+    scratch of the integer exactness gates)
+``update(state, ri, i, val, fill_value, extra)``
+    folds one value into the state (``i`` is the input position, only the
+    argreductions use it; ``extra`` is the argument the operation has of its
+    own - the ``ddof`` of the variance, the sample spacing ``dx`` of the
+    trapezoid - and the zero an operation without one is called with.  The
+    driver reaches the building blocks positionally, so a block that uses the
+    value names it, and one that ignores it leaves it as ``extra``)
+``record(state, ri, i)``
+    optional per-position side effect of the cumulative kernels
+``gate(state, n_values)``
+    optional exactness check between the accumulation and the finishing pass
+``finish(state, g, fill_value, extra) -> value``
+    optional per-group second pass (mean, std, var); groups that received too
+    few values return the fill value
+``untouched(state) -> bool array``
+    the groups that received no value, queried to apply a custom fill value
+    (empty whenever the fill value equals the forced default - the ops then
+    skip their untouched bookkeeping entirely)
+``combine(acc, other, fill_value, extra)``
+    optional fold of the states of two chunks of the data into one - the
+    operations that provide one can be reduced in chunks, and their driver
+    then has a parallel path
+
+The parallel path cuts the values into one chunk per thread its plan asks
+for (``mt.mt_thread_plan``), and every chunk has a state of its own: no two
+threads write into one state, so no lock is needed.  The states are folded in
+the order of the chunks, so a call gives the same bits every time it runs with
+the same number of threads - the float sums differ in the last bits from the
+sequential ones, the extremes, the counts and the logic are exact.  More
+chunks than threads would not keep a call from waiting for a busy core: the
+threading layer hands every thread its share and none takes over another's
+(see ``mt.MT_CHUNKS_PER_THREAD``).
+
+The factory assembles these into ONE compiled driver per operation that owns
+the group loop, bounds checks and pass structure, and exposes it as a function
+callable from jitted code and from python alike.  The driver hands the argument
+the operation has of its own on as the ``extra`` of the pass structure.  The
+python-level ``aggregate()`` calls the same driver with fully resolved
+arguments - exactly one compiled artifact per operation.  Unused building
+blocks are replaced by synthesized no-ops, which LLVM folds away.
+"""

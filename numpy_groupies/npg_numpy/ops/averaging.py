@@ -8,7 +8,7 @@ import numpy.typing as npt
 
 from numpy_groupies.dtypes import iscomplexobj
 from numpy_groupies.groups import exact_integer_group_mean
-from numpy_groupies.npg_numpy.reductions import _first, _last, _sum
+from numpy_groupies.npg_numpy.ops.reductions import _first
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import (
     EXACT_FLOAT64_INTEGER_LIMIT,
@@ -61,74 +61,6 @@ def _mean(
     with np.errstate(divide="ignore", invalid="ignore"):
         ret = sums / counts
     if not np.isnan(fill_value):
-        ret[counts == 0] = fill_value
-    return ret.astype(dtype, copy=False)
-
-
-def _trapezoid(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.number],
-    size: int,
-    fill_value: AScalar,
-    dtype: npt.DTypeLike | None = None,
-    dx: float = 1.0,
-) -> npt.NDArray[np.number]:
-    """
-    Trapezoidal integration of each group, keeping the order of the input.
-
-    With the constant sample spacing dx, the integral of a group collapses to
-    dx * (sum(y) - (y[0] + y[n-1]) / 2), which spares the grouping sort and
-    the pairwise products - the endpoints come from "first" and "last".
-
-    group_idx = np.array([4, 3, 3, 4, 4, 1, 1, 1, 7, 8, 7, 4, 3, 3, 1, 1])
-    a = np.array([3, 4, 1, 3, 9, 9, 6, 7, 7, 0, 8, 2, 1, 8, 9, 8])
-    _trapezoid(group_idx, a, np.max(group_idx) + 1)
-    >>> array([ 0. , 30.5,  0. ,  8. , 14.5,  0. ,  0. ,  7.5,  0. ])
-    """
-    # complex samples integrate to complex values, real ones stay float64
-    dtype = dtype or (a.dtype if iscomplexobj(a) else np.float64)
-    # the helpers answer in the dtype of their own signature - the policy
-    # above decides between the complex dtype of the samples and float64
-    total = _sum(group_idx, a, size, 0, dtype=dtype)
-    first = _first(group_idx, a, size, 0, dtype=dtype)
-    last = _last(group_idx, a, size, 0, dtype=dtype)
-    ret = (total - 0.5 * (first + last)) * dx
-
-    counts = np.bincount(group_idx, minlength=size)
-    if np.any(counts < 2):
-        # without a whole pair there is no extent, the group integrates to zero
-        ret[counts < 2] = 0.0
-    if np.any(counts == 0):
-        ret[counts == 0] = fill_value
-    return ret
-
-
-def _sum_of_squares(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.number],
-    size: int,
-    fill_value: AScalar,
-    dtype: npt.DTypeLike | None = np.dtype(np.float64),
-) -> npt.NDArray[np.floating]:
-    if np.issubdtype(a.dtype, np.integer):
-        a = a.astype(dtype, copy=False)
-    if iscomplexobj(a):
-        # the squared magnitude |a|^2 - a real result like np.var, not the
-        # complex a*a; a square is real, so bincount takes it as weight
-        sq = a.real**2
-        sq += a.imag**2
-        ret = np.bincount(group_idx, weights=sq, minlength=size)
-    elif np.dtype(dtype).kind in "iu":
-        # the squares accumulate in the integral dtype the resolution chose -
-        # the float64 weights of bincount would round and wrap on the way back
-        ret = np.zeros(size, dtype=np.dtype(dtype))
-        np.add.at(ret, group_idx, a.astype(np.dtype(dtype)) ** 2)
-    else:
-        # the square of the values, in the dtype of the input itself
-        sq = a * a
-        ret = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", sq), minlength=size)
-    if fill_value != 0:
-        counts = np.bincount(group_idx, minlength=size)
         ret[counts == 0] = fill_value
     return ret.astype(dtype, copy=False)
 
@@ -313,3 +245,14 @@ def _std(
     ddof: int = 0,
 ) -> npt.NDArray[np.floating]:
     return _var(group_idx, a, size, fill_value, dtype=dtype, sqrt=True, ddof=ddof)
+
+
+# the operations of the module by the name of their function: the table the
+# backend is put together from
+OPS = {
+    "mean": _mean,
+    "std": _std,
+    "var": _var,
+    "skew": _skew,
+    "kurt": _kurt,
+}

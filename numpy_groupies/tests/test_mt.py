@@ -7,8 +7,9 @@ import numba as nb
 import numpy as np
 import pytest
 
-from numpy_groupies.npg_numba import averaging, mt, reductions, specials
-from numpy_groupies.npg_numba.compose import StateLayout
+from numpy_groupies.npg_numba import mt
+from numpy_groupies.npg_numba.kernel.build import StateLayout
+from numpy_groupies.npg_numba.ops import averaging, order, reductions
 
 # The machine the cases below are built for: a last-level cache of sixteen
 # megabytes and six physical cores with twelve hardware threads - one of the
@@ -493,9 +494,9 @@ def test_thread_count_is_within_pool():
 def test_two_threads_pay_fixed_cost_later_than_four():
     # the fixed cost of the path against what the threads save: at the floor a
     # second thread does not save it on the values of a selection, four do
-    assert not mt.should_use_group_mt(1000, 2, mt.GROUP_MT_MIN_VALUES, specials._NS_PER_VALUE_SELECT)
-    assert mt.should_use_group_mt(1000, 4, mt.GROUP_MT_MIN_VALUES, specials._NS_PER_VALUE_SELECT)
-    assert mt.should_use_group_mt(1000, 2, 50_000, specials._NS_PER_VALUE_SELECT)
+    assert not mt.should_use_group_mt(1000, 2, mt.GROUP_MT_MIN_VALUES, order.NS_PER_VALUE_SELECT)
+    assert mt.should_use_group_mt(1000, 4, mt.GROUP_MT_MIN_VALUES, order.NS_PER_VALUE_SELECT)
+    assert mt.should_use_group_mt(1000, 2, 50_000, order.NS_PER_VALUE_SELECT)
 
 
 def test_one_thread_means_no_group_parallel_path():
@@ -564,5 +565,5 @@ def test_kernel_test_shape_reaches_parallel_path():
     # operations that cut their groups into ranges.
 
     for n_groups in (100, 1000, 10_000):
-        assert mt.should_use_group_mt(n_groups, 4, 200_000, specials._NS_PER_VALUE_SELECT)
-    assert not mt.should_use_group_mt(100, 4, 1000, specials._NS_PER_VALUE_SELECT)
+        assert mt.should_use_group_mt(n_groups, 4, 200_000, order.NS_PER_VALUE_SELECT)
+    assert not mt.should_use_group_mt(100, 4, 1000, order.NS_PER_VALUE_SELECT)

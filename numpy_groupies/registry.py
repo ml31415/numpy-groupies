@@ -7,7 +7,7 @@ the pure python implementation loads before numpy is known to be available.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypeAlias, cast
 
 from numpy_groupies.functions import FUNCTIONS, default_fill_values
@@ -201,6 +201,22 @@ def function_names() -> list[str]:
     names = list(funcs_common)
     names += ["nan" + name for name in funcs_common if name not in funcs_no_separate_nan]
     return names
+
+
+def merge_tables(families: Sequence[Any], table: str) -> dict[str, Any]:
+    """The tables of the families of a backend in one, by the name of the function.
+
+    Every family module names its operations in a table of the given name. A
+    function belongs to one family: a name that two of them register is
+    refused instead of letting the later one win.
+    """
+    merged: dict[str, Any] = {}
+    for family in families:
+        for name, operation in getattr(family, table, {}).items():
+            if name in merged:
+                raise ValueError(f"The function {name!r} is registered twice, the second time in {family.__name__}")
+            merged[name] = operation
+    return merged
 
 
 def missing_impl_error(name: str | Callable[..., AScalar]) -> Exception:

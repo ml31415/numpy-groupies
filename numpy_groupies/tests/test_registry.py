@@ -20,7 +20,7 @@ import numpy_groupies
 import numpy_groupies as npg
 from numpy_groupies import functions, validation
 from numpy_groupies.driver import aliasing
-from numpy_groupies.npg_numpy.ops import _op_dict
+from numpy_groupies.npg_numpy.dispatching import _op_dict
 from numpy_groupies.registry import (
     FuncName,
     Registry,

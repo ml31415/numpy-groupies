@@ -8,14 +8,11 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.npg_numba.compose import (
-    StateLayout,
-    build_custom_kernel,
-    build_kernel,
-    checked_max_groups,
+from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.npg_numba.kernel.build import StateLayout, build_custom_kernel, build_kernel
+from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, fill_differs, raise_too_large_for_size
+from numpy_groupies.npg_numba.kernel.rules import (
     complex_less,
-    fill_differs,
-    raise_too_large_for_size,
     rule_bool,
     rule_int64,
     rule_same,
@@ -23,7 +20,6 @@ from numpy_groupies.npg_numba.compose import (
     rule_sumofsquares,
     rule_widen_int,
 )
-from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.mt import mt_thread_plan
 from numpy_groupies.validation import NEGATIVE_INDICES
 
@@ -846,3 +842,21 @@ sumofsquares = build_kernel(
     doc="Sum of the squared magnitudes of the values of every group",
     state_bytes=_reduction_state_bytes,
 )
+
+
+# the kernels of the module by the name of their function: the table the
+# backend is put together from
+KERNELS = {
+    "sum": sum,
+    "prod": prod,
+    "len": len,
+    "all": all,
+    "any": any,
+    "last": last,
+    "first": first,
+    "allnan": allnan,
+    "anynan": anynan,
+    "min": min,
+    "max": max,
+    "sumofsquares": sumofsquares,
+}

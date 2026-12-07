@@ -81,7 +81,7 @@ def test_operations_on_ticks_are_operations_of_backend():
     """The operations on the int64 ticks of the temporal values are built by
     the same factory as every other operation of the numba backend - they
     take the same arguments and run their compiled kernel the same way."""
-    tick_ops = npg_numba.ops._tick_ops
+    tick_ops = npg_numba.dispatching._tick_ops
     for name in ("mean", "median", "quantile", "percentile"):
         assert name in tick_ops, name
     # the tick mean of the backend is the compiled kernel of the ticks, and
