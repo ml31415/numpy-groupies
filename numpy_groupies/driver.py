@@ -24,7 +24,7 @@ from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     resolve_fill_value,
 )
-from numpy_groupies.functions import func_argument_default
+from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
 from numpy_groupies.inputs import input_validation, shape_answer
 from numpy_groupies.registry import (
     Registry,
@@ -104,7 +104,7 @@ def _drop_nans(
     """
     if is_scalar_input(a):
         raise ValueError("nan-version not supported for scalar input.")
-    if "arg" in funcname or "cum" in funcname:
+    if answers_position(funcname) or answers_one_per_item(funcname):
         # the operation handles the nans itself: the positions are the ones
         # of the input as it was given, and a running value has every row
         return a, group_idx
@@ -114,7 +114,7 @@ def _drop_nans(
         good = ~object_nan_mask(cast("npt.NDArray[np.object_]", a))
     else:
         good = ~np.isnan(a)
-    if "len" not in funcname or len_counts_values:
+    if funcname != "nanlen" or len_counts_values:
         # a scalar a raised a branch above, only columns remain
         a = cast("npt.NDArray[np.generic]", a)[good]
     return a, group_idx[good]

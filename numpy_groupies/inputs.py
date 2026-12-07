@@ -10,6 +10,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import is_duck_array
+from numpy_groupies.functions import answers_one_per_item, answers_position
 from numpy_groupies.typing import AFillValue, AResult, AScalar, RavelOrder, ValidatedInput
 from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
@@ -227,13 +228,13 @@ def _validate_along_axis(
         raise NotImplementedError("when using axis arg, size must be None or scalar.")
     is_form_3 = ndim_a > 1
     orig_shape = a.shape if is_form_3 else group_idx.shape
-    unravel_shape = orig_shape if isinstance(func_name, str) and "arg" in func_name else None
+    unravel_shape = orig_shape if answers_position(func_name) else None
 
     method = "offset" if axis == ndim_a - 1 and order == "C" else "ravel"
     group_idx, size = _ravel_group_idx(group_idx, a, axis, size, order, method=method)
     flat_size = np.prod(size)
     ndim_idx = ndim_a
-    one_to_one = is_form_3 and isinstance(func_name, str) and ("cum" in func_name or func_name == "sort")
+    one_to_one = is_form_3 and answers_one_per_item(func_name)
     size = orig_shape if one_to_one else size
     ravel_order = order if one_to_one else "C"
     return ValidatedInput(

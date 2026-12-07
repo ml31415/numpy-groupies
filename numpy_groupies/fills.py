@@ -12,12 +12,11 @@ from typing import TYPE_CHECKING
 
 from numpy_groupies.functions import (
     default_fill_values,
-    fill_value_key,
     forced_float_types,
     forced_real_float_types,
     nan,
 )
-from numpy_groupies.registry import FuncName
+from numpy_groupies.registry import FuncName, fill_value_key
 from numpy_groupies.validation import (
     check_filling_with_none,
     holds_nan,

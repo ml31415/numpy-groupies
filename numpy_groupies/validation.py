@@ -11,7 +11,8 @@ import operator
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, SupportsInt, cast
 
-from numpy_groupies.functions import complex_real_result, fill_value_key, fixed_result_types
+from numpy_groupies.functions import complex_real_result, fixed_result_types
+from numpy_groupies.registry import fill_value_key
 
 if TYPE_CHECKING:
     import numpy.typing as npt
