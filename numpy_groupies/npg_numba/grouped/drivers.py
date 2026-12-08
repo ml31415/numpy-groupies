@@ -164,10 +164,10 @@ def _group_drivers(
     )
 
 
-def group_factories(
+def group_driver_factories(
     name: str,
-    group_of: Callable[[bool], Callable[..., None]],
-    scratch_of: Callable[[bool], Callable[..., Any]],
+    group_factory: Callable[[bool], Callable[..., None]],
+    scratch_factory: Callable[[bool], Callable[..., Any]],
     ns_per_value: float,
 ) -> tuple[Callable[[bool], Any], Callable[[bool, Any], Any]]:
     """The two factories ``build_custom_kernel`` asks for - the one of the
@@ -176,6 +176,6 @@ def group_factories(
 
     @functools.cache
     def drivers(nans: bool) -> tuple[Callable[..., Any], Callable[..., Any]]:
-        return _group_drivers(("nan" if nans else "") + name, group_of(nans), scratch_of(nans), ns_per_value)
+        return _group_drivers(("nan" if nans else "") + name, group_factory(nans), scratch_factory(nans), ns_per_value)
 
     return (lambda nans: drivers(nans)[0]), (lambda nans, driver: drivers(nans)[1])

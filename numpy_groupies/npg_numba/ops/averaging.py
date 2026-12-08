@@ -290,7 +290,7 @@ def _tick_mean_state_bytes(layout: StateLayout) -> int:
     return 8 + 8 + 8 + 1
 
 
-def _make_tick_mean_update(nan: bool) -> Callable[..., None]:
+def _tick_mean_update_factory(nans: bool) -> Callable[..., None]:
     """The update of the tick mean, in its plain and its nan form.
 
     The NaT is the tick -2**63, and the kernel sees ticks alone: the nan
@@ -301,7 +301,7 @@ def _make_tick_mean_update(nan: bool) -> Callable[..., None]:
     """
 
     def _tick_mean_update(st: TickMeanState, ri: int, i: int, val: int, fill_value: int, extra: ExtraSlot) -> None:
-        if nan and val == INT64_MIN:
+        if nans and val == INT64_MIN:
             return
         if val == INT64_MIN:
             st.poisoned[ri] = True
@@ -318,8 +318,8 @@ def _make_tick_mean_update(nan: bool) -> Callable[..., None]:
     return _tick_mean_update
 
 
-_tick_mean_update = _make_tick_mean_update(False)
-_tick_mean_update_nan = _make_tick_mean_update(True)
+_tick_mean_update = _tick_mean_update_factory(False)
+_tick_mean_update_nan = _tick_mean_update_factory(True)
 
 
 def _tick_mean_finish(st: TickMeanState, g: int, fill_value: int, extra: ExtraSlot) -> int:
@@ -770,16 +770,18 @@ def _std_combine(acc: StdState, other: StdState, fill_value: float, extra: Extra
     correction of the centered input.  The overload has to replace a function
     that is *called* - an overload of this function itself would never run.
     """
-    _fold_std(acc, other, fill_value, extra)
+    _combine_std_states(acc, other, fill_value, extra)
 
 
-def _fold_std(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
+def _combine_std_states(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
     """The fold of the two states - the integer and the inexact input differ."""
     raise NotImplementedError  # replaced by the overload below
 
 
-@register_overload(_fold_std)
-def _fold_std_overload(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> Callable[..., None]:
+@register_overload(_combine_std_states)
+def _combine_std_states_overload(
+    acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot
+) -> Callable[..., None]:
     # the dtype of the anchor field (the fourth) tells the cases apart - the
     # fields are reached through their types in the typing of the overload,
     # and the argument annotations must match the implementation's (numba

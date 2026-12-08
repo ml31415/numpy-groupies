@@ -603,7 +603,7 @@ def test_overload_implementations_are_registered():
 
     for stub in (averaging._track_extrema, averaging._mean_limit_check, averaging._span_limit_check):
         assert stub in _OVERLOADS, stub
-    assert averaging._fold_std in _OVERLOADS
+    assert averaging._combine_std_states in _OVERLOADS
 
 
 def test_dispatcher_identity_covers_overload_body(monkeypatch):
@@ -618,7 +618,7 @@ def test_dispatcher_identity_covers_overload_body(monkeypatch):
 
     def changed(func):
         source = original(func)
-        if func is averaging._fold_std_overload:
+        if func is averaging._combine_std_states_overload:
             return source + "\n# a change of the body\n"
         return source
 

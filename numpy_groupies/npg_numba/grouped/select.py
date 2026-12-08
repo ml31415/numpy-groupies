@@ -37,7 +37,7 @@ def _group_valid_plain(
 
 
 @functools.lru_cache(maxsize=2)
-def valid_nan_scan(ticks: bool) -> Callable[..., int]:
+def valid_nan_scan_factory(ticks: bool) -> Callable[..., int]:
     """copy the usable values of group g into buf, returning their number.
 
     The missing value of the numbers is the nan (not equal to itself), of a
@@ -277,7 +277,7 @@ valid_plain = njit_stable(_group_valid_plain)
 
 
 # the nan scan of the numbers - the temporal one is the same scan with the
-# NaT tick as the missing value (see ``valid_nan_scan``)
+# NaT tick as the missing value (see ``valid_nan_scan_factory``)
 @njit_stable(name="tick_holds_nat")
 def holds_nat_tick(a_sorted: npt.NDArray[np.number], begin: int, m: int) -> bool:
     """Whether the block holds the NaT tick - the block is not ordered, so it is scanned."""
@@ -287,7 +287,7 @@ def holds_nat_tick(a_sorted: npt.NDArray[np.number], begin: int, m: int) -> bool
     return False
 
 
-valid_nan = valid_nan_scan(False)
+valid_nan = valid_nan_scan_factory(False)
 # the selection: one compiled artifact for the median, the quantile and both
 # of their variants
 select_value = njit_stable(_select_kth)

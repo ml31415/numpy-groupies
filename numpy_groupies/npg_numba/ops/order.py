@@ -16,8 +16,14 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
-from numpy_groupies.npg_numba.grouped.drivers import block_scratch, group_factories, no_scratch
-from numpy_groupies.npg_numba.grouped.select import holds_nat_tick, select_value, valid_nan, valid_nan_scan, valid_plain
+from numpy_groupies.npg_numba.grouped.drivers import block_scratch, group_driver_factories, no_scratch
+from numpy_groupies.npg_numba.grouped.select import (
+    holds_nat_tick,
+    select_value,
+    valid_nan,
+    valid_nan_scan_factory,
+    valid_plain,
+)
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import (
     TickKernel,
@@ -31,7 +37,7 @@ from numpy_groupies.temporal import NAT_TICK
 
 
 @functools.lru_cache(maxsize=2)
-def _middle_of(ticks: bool) -> Callable[..., np.number | int]:
+def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
     """the middle value(s) of the block at ``a_sorted[begin:begin+m]``.
 
     No sorting: the wanted element is selected in place, the median does not
@@ -68,7 +74,7 @@ def _middle_of(ticks: bool) -> Callable[..., np.number | int]:
     return middle
 
 
-_middle = _middle_of(False)
+_middle = _middle_factory(False)
 
 
 def _tick_pair_average(lower: int, upper: int) -> int:
@@ -96,7 +102,7 @@ _tick_pair_average = njit_stable(_tick_pair_average, name="tick_pair_average")
 
 
 @functools.lru_cache(maxsize=4)
-def _median_group(ticks: bool, nans: bool) -> Callable[..., None]:
+def _median_group_factory(ticks: bool, nans: bool) -> Callable[..., None]:
     """the median of one group of the placed values.
 
     One body with two closure flags - the flavours (numbers/ticks) and the
@@ -107,8 +113,8 @@ def _median_group(ticks: bool, nans: bool) -> Callable[..., None]:
     group function of ``_group_drivers``: ``buf`` is the scratch of the nan
     variant, and the median has no argument of its own to find in ``extra``.
     """
-    middle = _middle_of(ticks)
-    valid_nan = valid_nan_scan(ticks)
+    middle = _middle_factory(ticks)
+    valid_nan = valid_nan_scan_factory(ticks)
 
     @njit_stable(name=f"{'nan' if nans else ''}{'tick_' if ticks else ''}median_group")
     def group(
@@ -243,7 +249,7 @@ _quantile_at_ticks = njit_stable(_quantile_at_ticks, name="tick_quantile_at")
 
 
 @functools.lru_cache(maxsize=4)
-def _quantile_group(nans: bool, scale: float) -> Callable[..., None]:
+def _quantile_group_factory(nans: bool, scale: float) -> Callable[..., None]:
     """the quantile of one group of the placed values, the nan values of the
     group left out by the nan variant.
 
@@ -282,14 +288,14 @@ def _quantile_group(nans: bool, scale: float) -> Callable[..., None]:
     return group
 
 
-def _tick_quantile_group(nans: bool) -> Callable[..., None]:
+def _tick_quantile_group_factory(nans: bool) -> Callable[..., None]:
     """The quantile of one group of the ticks, the way numpy computes it.
 
     The plain variant takes the group over like the plain variant of the
     numbers takes the group of a nan over; the nan variant leaves the NaT
     tick out, as every nan variant leaves the nan out.
     """
-    valid_nan = valid_nan_scan(True)
+    valid_nan = valid_nan_scan_factory(True)
 
     @njit_stable(name=f"{'nan' if nans else ''}tick_quantile_group")
     def group(
@@ -328,27 +334,27 @@ def _tick_quantile_group(nans: bool) -> Callable[..., None]:
 NS_PER_VALUE_SELECT = 8.0
 
 
-def _scratch_of_nans(nans: bool) -> Callable[..., Any]:
+def _selection_scratch_factory(nans: bool) -> Callable[..., Any]:
     """the scratch of the selections: the nan variant filters the missing
     values out into a buffer of its own, the plain one needs none"""
     return block_scratch if nans else no_scratch
 
 
-_tick_median_driver, _tick_median_mt = group_factories(
-    "tick_median", lambda nans: _median_group(True, nans), _scratch_of_nans, NS_PER_VALUE_SELECT
+_tick_median_driver_factory, _tick_median_mt_driver_factory = group_driver_factories(
+    "tick_median", lambda nans: _median_group_factory(True, nans), _selection_scratch_factory, NS_PER_VALUE_SELECT
 )
-_median_driver, _median_mt = group_factories(
-    "median", lambda nans: _median_group(False, nans), _scratch_of_nans, NS_PER_VALUE_SELECT
+_median_driver_factory, _median_mt_driver_factory = group_driver_factories(
+    "median", lambda nans: _median_group_factory(False, nans), _selection_scratch_factory, NS_PER_VALUE_SELECT
 )
-_tick_quantile_driver, _tick_quantile_mt = group_factories(
-    "tick_quantile", _tick_quantile_group, _scratch_of_nans, NS_PER_VALUE_SELECT
+_tick_quantile_driver_factory, _tick_quantile_mt_driver_factory = group_driver_factories(
+    "tick_quantile", _tick_quantile_group_factory, _selection_scratch_factory, NS_PER_VALUE_SELECT
 )
-_quantile_driver, _quantile_mt = group_factories(
-    "quantile", lambda nans: _quantile_group(nans, 1.0), _scratch_of_nans, NS_PER_VALUE_SELECT
+_quantile_driver_factory, _quantile_mt_driver_factory = group_driver_factories(
+    "quantile", lambda nans: _quantile_group_factory(nans, 1.0), _selection_scratch_factory, NS_PER_VALUE_SELECT
 )
 # the percentile takes its argument in percent
-_percentile_driver, _percentile_mt = group_factories(
-    "percentile", lambda nans: _quantile_group(nans, 0.01), _scratch_of_nans, NS_PER_VALUE_SELECT
+_percentile_driver_factory, _percentile_mt_driver_factory = group_driver_factories(
+    "percentile", lambda nans: _quantile_group_factory(nans, 0.01), _selection_scratch_factory, NS_PER_VALUE_SELECT
 )
 
 
@@ -357,8 +363,8 @@ tick_median = build_custom_kernel(
     # the numeric median's driver and parallel passes with the tick bodies:
     # the exact int64 middle, and the NaT tick as the missing value - the
     # answer stays on the tick grid
-    driver_factory=_tick_median_driver,
-    mt_driver_factory=_tick_median_mt,
+    driver_factory=_tick_median_driver_factory,
+    mt_driver_factory=_tick_median_mt_driver_factory,
     rule=rule_int64,
     fill_default=0,
     doc="Median of the ticks of every group, the exact middle of the ticks - the tick of a NaT poisons its group, and the nan form leaves it out",
@@ -367,8 +373,8 @@ tick_median = build_custom_kernel(
 
 median = build_custom_kernel(
     "median",
-    driver_factory=_median_driver,
-    mt_driver_factory=_median_mt,
+    driver_factory=_median_driver_factory,
+    mt_driver_factory=_median_mt_driver_factory,
     rule=rule_float,
     fill_default=np.nan,
     doc="Median of the values of every group",
@@ -385,8 +391,8 @@ tick_quantile = build_custom_kernel(
     # the median's counting sort and selection, with numpy's rule of the
     # interpolation on the ticks - the branch on the method happens once per
     # group
-    driver_factory=_tick_quantile_driver,
-    mt_driver_factory=_tick_quantile_mt,
+    driver_factory=_tick_quantile_driver_factory,
+    mt_driver_factory=_tick_quantile_mt_driver_factory,
     rule=rule_int64,
     fill_default=0,
     doc="Quantile of the ticks of every group, the way numpy computes it - the tick of a NaT poisons its group, and the nan form leaves it out",
@@ -395,8 +401,8 @@ tick_quantile = build_custom_kernel(
 
 quantile = build_custom_kernel(
     "quantile",
-    driver_factory=_quantile_driver,
-    mt_driver_factory=_quantile_mt,
+    driver_factory=_quantile_driver_factory,
+    mt_driver_factory=_quantile_mt_driver_factory,
     rule=rule_float,
     fill_default=np.nan,
     doc="Quantile of the values of every group",
@@ -412,8 +418,8 @@ percentile = build_custom_kernel(
     "percentile",
     # the driver and the parallel passes of the quantile, with the argument
     # scaled down: the percentile is the quantile in percent
-    driver_factory=_percentile_driver,
-    mt_driver_factory=_percentile_mt,
+    driver_factory=_percentile_driver_factory,
+    mt_driver_factory=_percentile_mt_driver_factory,
     rule=rule_float,
     fill_default=np.nan,
     doc="Percentile of the values of every group - the quantile in percent",
