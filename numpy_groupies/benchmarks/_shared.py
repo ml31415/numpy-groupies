@@ -27,15 +27,20 @@ def name_function(func: str | Callable[..., Any]) -> str | None:
     return resolve_name(func, aliasing)
 
 
-def scatter_groups(labels: npt.NDArray[Any], values: npt.NDArray[Any], name: str | None) -> npt.NDArray[Any]:
+def scatter_groups(
+    labels: npt.NDArray[Any], values: npt.NDArray[Any], name: str | None, size: int | None = None
+) -> npt.NDArray[Any]:
     """The answers of the groups in the order of the labels: the array this
     package answers with.
 
     The libraries answer a row per group they found, in an order of their
     own.  The largest label says how many groups there are - a pass over the
-    groups, not over the values.
+    groups, not over the values.  Where a library leaves a group out of its
+    answer, the caller names the ``size`` itself.
     """
     fill_value = np.nan if name is None else default_fill_value(name, values.dtype)  # type: ignore[arg-type]
-    ret = np.full(int(labels.max()) + 1, fill_value, dtype=values.dtype)
+    # a value per group, or a row of them
+    n_groups = int(labels.max()) + 1 if size is None else size
+    ret = np.full((n_groups, *values.shape[1:]), fill_value, dtype=values.dtype)
     ret[labels] = values
     return ret

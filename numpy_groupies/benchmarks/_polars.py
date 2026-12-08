@@ -54,6 +54,15 @@ def _reduce_kept_position(descending: bool) -> pl.Expr:
 _EXPRESSIONS: dict[str, Callable[[], pl.Expr]] = {
     "sum": lambda: _VALUES.sum(),
     "prod": lambda: _VALUES.product(),
+    "sumofsquares": lambda: (_VALUES * _VALUES).sum(),
+    # the mean of every pair of neighbours: the first value of a group has
+    # none before it, and the null of that pair is no part of the sum
+    "trapezoid": lambda: ((_VALUES + _VALUES.shift(1)) / 2).sum(),
+    # the values of a group in their order, a row per value like the
+    # cumulations; a nan is the largest value to polars and goes last
+    "sort": lambda: _VALUES.sort(),
+    # the values of a group as they stand
+    "array": lambda: _VALUES,
     # the extremes that answer a nan where there is one
     "min": lambda: _VALUES.nan_min(),
     "max": lambda: _VALUES.nan_max(),
@@ -92,6 +101,8 @@ _EXPRESSIONS: dict[str, Callable[[], pl.Expr]] = {
 _NAN_EXPRESSIONS: dict[str, Callable[[], pl.Expr]] = {
     "sum": lambda: _KEPT.sum(),
     "prod": lambda: _KEPT.product(),
+    "sumofsquares": lambda: (_KEPT * _KEPT).sum(),
+    "trapezoid": lambda: ((_KEPT + _KEPT.shift(1)) / 2).sum(),
     "min": lambda: _KEPT.min(),
     "max": lambda: _KEPT.max(),
     "mean": lambda: _KEPT.mean(),
@@ -109,6 +120,13 @@ _NAN_EXPRESSIONS: dict[str, Callable[[], pl.Expr]] = {
     "argmax": lambda: _reduce_kept_position(descending=True),
     "argmin": lambda: _reduce_kept_position(descending=False),
 }
+
+# the functions that know no nan variant and leave the nans out all the same:
+# the most frequent of the values - the smallest of them where several share
+# the count - and the largest of them, in their order
+_TOPK = 5
+_EXPRESSIONS["mode"] = lambda: _KEPT.mode().min()
+_EXPRESSIONS["topk"] = lambda: _KEPT.top_k(_TOPK).sort(descending=True)
 
 # the plain functions polars answers without the nan a group holds, while the
 # package answers such a group with the nan: the median and the quantile order
@@ -250,10 +268,10 @@ def aggregate(
     if plain.startswith("arg"):
         columns["i"] = pl.Series("i", _positions(len(group_idx)))
     query = pl.LazyFrame(columns)
-    if plain.startswith("cum"):
-        # the cumulative functions emit one value per input item, so they are
-        # a window over the labels and not an aggregation of them - the window
-        # keeps the order of the input
+    if plain.startswith("cum") or plain == "sort":
+        # the cumulative functions and the sort emit one value per input
+        # item, so they are a window over the labels and not an aggregation of
+        # them - the window keeps the rows of a group where they are
         if plain in ("cummax", "cummin"):
             # the running extremes of polars leave a nan behind them, while it
             # stays for the rest of its group in the package
@@ -280,6 +298,16 @@ def aggregate(
     result = _collect(grouped.agg(columns_of_agg), _engine(plain))
 
     labels = result["g"].to_numpy()
+    if plain == "array":
+        # a list per group: an array of arrays, as the package hands them out
+        ret = np.empty(int(labels.max()) + 1, dtype=object)
+        ret[labels] = [values.to_numpy() for values in result["v"]]
+        return ret
+    if plain == "topk":
+        # a row per group, the largest value first; a group of fewer values
+        # has nulls behind them, the nan of the matrix
+        columns_of_k = [pl.col("v").list.get(k, null_on_oob=True).alias(str(k)) for k in range(_TOPK)]
+        return scatter_groups(labels, result.select(columns_of_k).to_numpy(), name)
     values = result["v"].to_numpy()
     if corrected:
         values = _correct_moment(plain, values, result["c"].to_numpy())

@@ -5,8 +5,10 @@ backend of it: the wrapper turns one call of ``aggregate`` into the call of
 pandas that answers the same, and the answer back into an array.
 """
 
+import contextlib
+import functools
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -21,6 +23,8 @@ _SKIPNA_REDUCTIONS = frozenset(
     ["sum", "prod", "min", "max", "mean", "median", "var", "std", "skew", "kurt", "first", "last", "any"]
 )
 _CUMULATIONS = frozenset(["cumsum", "cumprod", "cummax", "cummin"])
+# the values the topk of the benchmark asks for - the default of the package
+_TOPK = 5
 
 
 def _group(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> Any:
@@ -58,6 +62,66 @@ def _reduce_positions(
     return ret
 
 
+@functools.cache
+def _compile_kernel(func: Callable[..., Any]) -> Callable[..., Any] | None:
+    """The callable as the kernel the numba engine of pandas compiles - the
+    values and the index of a group are its arguments - or None without numba.
+
+    One kernel per callable: pandas keeps what it compiled by the kernel it
+    was handed.
+    """
+    try:
+        from numba.extending import register_jitable  # noqa: PLC0415 - numba is optional to this participant
+    except ImportError:
+        return None
+    jitable = register_jitable(func)
+
+    def kernel(values: Any, index: Any) -> Any:
+        return jitable(values)
+
+    return kernel
+
+
+def _aggregate_callable(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any], func: Callable[..., Any]) -> Any:
+    """A callable of the caller's own over the groups: compiled by the numba
+    engine of pandas where it compiles (28ms against 103ms for the callable of
+    the benchmark), run by the interpreter where it does not."""
+    kernel = _compile_kernel(func)
+    if kernel is not None:
+        # whatever the compiler says about a callable it does not take
+        with contextlib.suppress(Exception):
+            return _group(group_idx, a).aggregate(kernel, engine="numba")
+    return _group(group_idx, a).aggregate(func)
+
+
+def _sort(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    """The values of every group in their order, in the rows of the group.
+
+    ``transform`` hands every group to the sort of numpy and puts the answer
+    back into its rows; a nan goes last.  Ordering the whole frame by the
+    labels and the values and placing the rows afterwards took longer (154ms
+    against 123ms).
+    """
+    return np.asarray(_group(group_idx, a).transform(np.sort).to_numpy())
+
+
+def _topk(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    """The largest values of every group, a row per group and the largest
+    first; a group of fewer values is filled up with the nan.
+
+    The values without their nans are ordered once, and the first of every
+    group are its largest - ``GroupBy.nlargest`` orders group by group and
+    took six times as long (528ms against 87ms).
+    """
+    ordered = pd.Series(a, copy=False).dropna().sort_values(ascending=False, kind="stable")
+    labels = group_idx[ordered.index.to_numpy()]
+    ranks = ordered.groupby(labels, sort=False).cumcount().to_numpy()
+    is_kept = ranks < _TOPK
+    ret = np.full((int(group_idx.max()) + 1, _TOPK), np.nan)
+    ret[labels[is_kept], ranks[is_kept]] = ordered.to_numpy()[is_kept]
+    return ret
+
+
 def _reduce(
     group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any], plain: str, is_nan_version: bool, ddof: int
 ) -> Any:
@@ -87,6 +151,16 @@ def _reduce(
     if plain == "quantile":
         # GroupBy.quantile() leaves the nans out and takes no skipna
         return _group(group_idx, a).quantile(0.5)
+    if plain == "sumofsquares":
+        return _group(group_idx, a * a).sum(skipna=is_nan_version)
+    if plain == "mode":
+        # the counts of the values of every group, without the nans: the
+        # largest count names the mode, the smallest value where several
+        # share it
+        counts = _group(group_idx, a).value_counts(sort=False).rename("n").reset_index(name="n")
+        counts.columns = ["g", "a", "n"]
+        modes = counts.sort_values(["n", "a"], ascending=[False, True]).drop_duplicates("g")
+        return modes.set_index("g")["a"]
     raise NotImplementedError(f"the pandas participant has no '{plain}'")
 
 
@@ -107,7 +181,7 @@ def aggregate(
     name = name_function(func)
     if name is None:
         # a callable of the caller's own: the groupby machinery runs it
-        result = _group(group_idx, a).aggregate(func)
+        result = _aggregate_callable(group_idx, a, cast("Callable[..., Any]", func))
         return scatter_groups(result.index.to_numpy(), result.to_numpy(), None)
     is_nan_version = name.startswith("nan")
     plain = name.removeprefix("nan")
@@ -120,10 +194,23 @@ def aggregate(
             return np.asarray(_group(group_idx, np.where(np.isnan(a), 0, a)).cumsum().to_numpy())
         # a nan stays in its group from where it stands (issue #91)
         return np.asarray(getattr(_group(group_idx, a), plain)(skipna=False).to_numpy())
+    if plain == "sort":
+        return _sort(group_idx, a)
+    if plain == "array":
+        # the values of every group as they stand, group by group
+        groups = [(label, values.to_numpy()) for label, values in _group(group_idx, a)]
+        ret = np.empty(max(label for label, _ in groups) + 1, dtype=object)
+        for label, values in groups:
+            ret[label] = values
+        return ret
+    if plain == "topk":
+        return _topk(group_idx, a)
     if plain in ("argmax", "argmin"):
         return _reduce_positions(group_idx, a, "idxmax" if plain == "argmax" else "idxmin", is_nan_version)
     result = _reduce(group_idx, a, plain, is_nan_version, ddof)
-    ret = scatter_groups(result.index.to_numpy(), result.to_numpy(), name)
+    # the counts of the values leave a group of nans alone out
+    size = int(group_idx.max()) + 1 if plain == "mode" else None
+    ret = scatter_groups(result.index.to_numpy(), result.to_numpy(), name, size)
     if plain == "quantile" and not is_nan_version:
         # the quantile of pandas knows no ``skipna``: the groups that hold a
         # nan are answered with it afterwards

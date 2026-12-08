@@ -570,6 +570,32 @@ def _version_of(package):
     return getattr(package, "__version__", "unknown")
 
 
+def read_cpu_model() -> str:
+    """The name the processor of the machine goes by."""
+    try:
+        with open("/proc/cpuinfo") as info:
+            for line in info:
+                if line.startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or "unknown"
+
+
+def compose_threads_note(implementation_names: list[str]) -> str:
+    """The threads the participants of a run worked with, as far as they
+    have a pool: the team a call of the numba backend takes of its pool, the
+    pool of polars.  The other columns work on one thread."""
+    notes = []
+    if "numba" in implementation_names:
+        pool = numba.get_num_threads()
+        team = npg_mt.mt_thread_count()
+        notes.append(f"numba {team} threads" if team == pool else f"numba up to {team} of {pool} threads")
+    if "polars" in implementation_names:
+        notes.append(f"polars {polars.thread_pool_size()} threads")
+    return ", ".join(notes)
+
+
 def _versions_line(implementations):
     """The setup of this run as an italic Markdown paragraph."""
     implementation_names = [name for name, _ in implementations]
@@ -582,20 +608,12 @@ def _versions_line(implementations):
         postfix += f", Pandas {_version_of(pandas)}"
     if "polars" in implementation_names:
         postfix += f", Polars {_version_of(polars)}"
-    # the threads the implementations had at their disposal
-    threads: list[tuple[str, int]] = []
-    if "numba" in implementation_names:
-        threads.append(("numba", numba.get_num_threads()))
-    if "polars" in implementation_names:
-        threads.append(("polars", polars.thread_pool_size()))
+    threads = compose_threads_note(implementation_names)
     if threads:
-        counts = [count for _, count in threads]
-        if len(set(counts)) == 1:
-            postfix += f" ({counts[0]} threads max)"
-        else:
-            postfix += " (" + ", ".join(f"{name} {count}" for name, count in threads) + " threads max)"
+        postfix += f"; {threads}"
     return (
-        f"*{platform.system()}({platform.machine()}), Python {sys.version.split()[0]}, "
+        f"*{read_cpu_model()}, {npg_mt.physical_core_count()} cores, {npg_mt.logical_core_count()} hardware threads; "
+        f"{platform.system()}({platform.machine()}), Python {sys.version.split()[0]}, "
         f"Numpy {np.version.version}{postfix}*"
     )
 
@@ -827,7 +845,7 @@ def temporal_benchmark(
     implementations, *, repeat=5, size=5e5, seed=100, groups=1000, raise_errors=False, runs=1, funcs=None
 ):
     """Measure the temporal functions of ``TEMPORAL_TABLE``, one block of rows
-    per dtype: the datetime64 questions on the ticks of the year 2020, the
+    per dtype: the datetime64 questions on ticks one day after the epoch, the
     timedelta64 ones on the durations below a millisecond - ``funcs`` narrows
     both blocks by name, the way ``--funcs`` names them.
 

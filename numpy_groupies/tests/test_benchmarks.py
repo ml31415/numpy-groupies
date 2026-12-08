@@ -24,9 +24,12 @@ from numpy_groupies.benchmarks import (
     _byte_snapshot,
     _numbagg,
     _restore,
+    _versions_line,
     benchmark_data,
+    compose_threads_note,
     func_list,
     mt,
+    read_cpu_model,
     select_funcs,
     select_temporal_funcs,
     temporal_benchmark_data,
@@ -123,11 +126,12 @@ def test_numbagg_column_exists_in_numbagg():
 
 
 # what a participant has to answer the way the package does: a group without
-# a nan, one with a nan in front, one of nans alone, one with a nan behind
-PARTICIPANT_LABELS = np.array([0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4])
-PARTICIPANT_CLEAN = np.array([3.0, 0.0, 3.0, 6.0, 2.0, 5.0, 7.0, 7.0, 4.0, 1.0, 0.0, 2.0, 9.0, 9.0, 1.0, 5.0])
+# a nan, one with a nan in front, one of nans alone, one with a nan behind,
+# and a last group of nans alone, which a library may leave out of its answer
+PARTICIPANT_LABELS = np.array([0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5])
+PARTICIPANT_CLEAN = np.array([3.0, 0.0, 3.0, 6.0, 2.0, 5.0, 7.0, 7.0, 4.0, 1.0, 0.0, 2.0, 9.0, 9.0, 1.0, 5.0, 8.0, 6.0])
 PARTICIPANT_MIXED = PARTICIPANT_CLEAN.copy()
-PARTICIPANT_MIXED[[3, 6, 7, 10]] = np.nan
+PARTICIPANT_MIXED[[3, 6, 7, 10, 16, 17]] = np.nan
 
 
 @pytest.mark.parametrize("values", [PARTICIPANT_CLEAN, PARTICIPANT_MIXED], ids=["clean", "mixed"])
@@ -169,12 +173,28 @@ def test_benchmark_data_holds_group_of_nans_and_group_without():
     assert not np.isnan(a).any()
 
 
+def test_versions_line_names_machine_and_threads_of_participants():
+    """The numbers of a table say little without the machine and the threads
+    the participants worked with: the team of the numba backend, the pool of
+    polars."""
+    pytest.importorskip("polars")
+    line = _versions_line([("numpy", None), ("numba", None), ("polars", None)])
+    assert read_cpu_model() in line
+    assert f"{package_mt.physical_core_count()} cores" in line
+    assert compose_threads_note(["numpy", "numba", "polars"]) in line
+    assert compose_threads_note(["numpy"]) == ""
+    assert compose_threads_note(["numba"]).startswith("numba ")
+
+
 def test_groups_are_scattered_by_their_labels():
     got = scatter_groups(np.array([3, 0]), np.array([1.5, 2.5]), "min")
     np.testing.assert_array_equal(got, [2.5, np.nan, np.nan, 1.5])
     # a position that is not there, a count of nothing
     np.testing.assert_array_equal(scatter_groups(np.array([2]), np.array([7]), "argmax"), [-1, -1, 7])
     np.testing.assert_array_equal(scatter_groups(np.array([2]), np.array([7]), "len"), [0, 0, 7])
+    # a row per group, and a group the library left out of its answer
+    got = scatter_groups(np.array([1]), np.array([[1.0, 2.0]]), "topk", size=3)
+    np.testing.assert_array_equal(got, [[np.nan, np.nan], [1.0, 2.0], [np.nan, np.nan]])
 
 
 @pytest.mark.skipif(_numbagg is None, reason="numbagg is not installed")
