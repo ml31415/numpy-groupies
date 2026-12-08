@@ -9,7 +9,7 @@ from numpy_groupies.npg_numba.jit import njit_stable
 
 
 @njit_stable
-def complex_less(x: Any, y: Any) -> bool:
+def is_less(x: Any, y: Any) -> bool:
     """The ordering every reduction kernel of this package compares with.
 
     Plain ``<`` for real values; complexes lexicographically (the real part

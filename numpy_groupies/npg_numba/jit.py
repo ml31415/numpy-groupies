@@ -52,7 +52,7 @@ except ImportError:  # pragma: no cover - windows
 # rebuilt.  The files of the older revisions are removed with the first import
 # of the new one (``numpy_groupies.cache.sweep_old_revisions``), so a raise is
 # also what cleans up behind such a change.
-_cache_revision = "16"
+_cache_revision = "17"
 
 
 def cache_revision() -> int:

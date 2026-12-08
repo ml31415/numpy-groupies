@@ -81,6 +81,7 @@ The labelling of the keys is the larger part of the time of a groupby, so it is 
 | Several keys | a `MultiIndex` |
 | `std`, `var` | `ddof=1` - `npg.std` itself keeps `ddof=0` |
 | `count` | the values that are not missing; `size` counts the rows |
+| `size()` | a `Series` of the rows of every group - without a name, or with the name of the one column the groupby was narrowed to (`g["x"].size()`) |
 
 ## Where it differs
 
