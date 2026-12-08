@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from numpy_groupies.npg_numba import mt
-from numpy_groupies.npg_numba.kernel.build import StateLayout
+from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.ops import averaging, order, reductions
 
 # The machine the cases below are built for: a last-level cache of sixteen

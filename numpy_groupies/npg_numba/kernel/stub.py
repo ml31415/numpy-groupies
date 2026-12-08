@@ -275,7 +275,7 @@ def round_float16(ret: Any) -> AResult | list[AResult]:
 
 
 def _call_kernel_stub(
-    driver: Callable[..., AResult | list[AResult]],
+    call: Callable[..., AResult | list[AResult]],
     resolve: _PythonPrologue,
     group_idx: Any,
     a: Any,
@@ -285,9 +285,8 @@ def _call_kernel_stub(
 ) -> AResult | list[AResult]:
     """The python half of a call of a kernel: the two arrays, the size, the two
     dtypes and the fill value - plus, for an operation that has them, the
-    arguments of its own, one by one (the ``ddof``, the ``dx``, the ``reverse``
-    flag, the quantile and its method); an operation without one hands the
-    driver nothing.
+    arguments of its own (the ``ddof``, the ``dx``, the ``reverse`` flag, the
+    quantile and its method), handed to the call of the drivers as one tuple.
 
     A float16 input is widened to float32 ahead of the driver, an inexact
     result rounded back after it: numba has no float16, and the values survive
@@ -299,7 +298,7 @@ def _call_kernel_stub(
     if is16:
         a = a.astype(np.float32)
     group_idx, a, out_dtype, aux_dtype, fill = resolve(group_idx, a, size, fill_value)
-    ret = driver(group_idx, a, size, out_dtype, aux_dtype, fill, *extra_args)
+    ret = call(group_idx, a, size, out_dtype, aux_dtype, fill, extra_args)
     return round_float16(ret) if is16 else ret
 
 
@@ -312,7 +311,7 @@ def _call_kernel_stub(
 # The names the source uses are handed to it by ``_kernel_builder``; what differs per
 # kernel reaches the two functions through the closure of ``build``.
 _KERNEL_SOURCE = """
-def build(name, driver, resolve, prepare, tick):
+def build(name, driver, call, resolve, prepare, tick, tick_python):
     def stub(group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None) -> Any:
         if tick is not None and is_temporal_input(a):
             # the temporal input is handed to the kernel of the ticks, the
@@ -321,8 +320,8 @@ def build(name, driver, resolve, prepare, tick):
             temporal_gate(name, a.dtype)
             ticks = a.view(np.int64)
             fill = tick_fill(fill_value, a.dtype)
-            return tick(group_idx, ticks, {names}size, fill).view(a.dtype)
-        return _call_kernel_stub(driver, resolve, group_idx, a, size, fill_value{arguments})
+            return tick_python(group_idx, ticks, {names}size, fill).view(a.dtype)
+        return _call_kernel_stub(call, resolve, group_idx, a, size, fill_value{arguments})
 
     def typing(group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None) -> Any:
         out_dtype, aux_dtype, default_fill, message, is_bool, is_exact, low, high, high_exclusive = prepare(
@@ -411,19 +410,26 @@ _TYPING_FUNCTIONS: dict[str, Callable[..., Any]] = {}
 def make_stub(
     stub_name: str,
     driver: Callable[..., AResult | list[AResult]],
+    call: Callable[..., AResult | list[AResult]],
     rule: Callable[[nb.types.Type], tuple[np.dtype, np.dtype]],
     fill_default: AScalar,
     doc: str | None,
     reject_fill: bool = False,
     tick: Callable[..., Any] | None = None,
+    tick_python: Callable[..., Any] | None = None,
 ) -> Callable[..., Any]:
     """Create the kernel of one variant: the function of the name of its
     operation (``mean``, ``nanmean``) with the signature of that operation.
 
-    The stub is one function with two ways in, both ending at the same compiled
-    driver with the same arguments: from python the dtypes are resolved itself
-    (``_python_prologue``), from jitted code the ``@overload`` resolves the
-    dtype rule at compile time (``_typing_prologue``).  Both say no to the
+    The stub is one function with two ways in.  From python the dtypes are
+    resolved itself (``_python_prologue``) and ``call`` picks the driver - the
+    sequential one or, where the cost model of the threads says it pays, the
+    parallel one, as ``aggregate()`` does (``kernel.call``).  From jitted code
+    the ``@overload`` resolves the dtype rule at compile time
+    (``_typing_prologue``) and calls the sequential ``driver``: compiled code
+    that calls a parallel function is not cached on disk.  ``tick`` and
+    ``tick_python`` are the two ways to the kernel of the ticks, in the same
+    manner.  Both ways say no to the
     input the drivers were not written for, in the same words - a fraction of
     what ``aggregate()`` asks, which also knows an axis, an indexed
     ``group_idx`` and a single value repeated over every label.
@@ -435,7 +441,7 @@ def make_stub(
 
     resolve = _python_prologue(rule, fill_default, reject_fill, stub_name, tick)
     prepare = _typing_prologue(rule, fill_default, reject_fill, stub_name, tick)
-    stub, typing = _kernel_builder(func_extras(stub_name))(stub_name, driver, resolve, prepare, tick)
+    stub, typing = _kernel_builder(func_extras(stub_name))(stub_name, driver, call, resolve, prepare, tick, tick_python)
     _TYPING_FUNCTIONS[stub_name] = typing
 
     stub.__name__ = stub.__qualname__ = stub_name

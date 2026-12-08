@@ -30,14 +30,13 @@ from numpy_groupies.fills import (
 )
 from numpy_groupies.functions import QUANTILE_METHODS, ExtraValues, func_extras
 from numpy_groupies.inputs import input_validation, shape_answer
-from numpy_groupies.npg_numba import mt as npg_mt
-from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair, StateLayout
+from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
+from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS, round_float16
 from numpy_groupies.npg_numba.mt import (
     GROUP_MT_MIN_VALUES,
     group_chunk_count,
     mt_thread_count,
-    mt_thread_plan,
     run_in_team,
     should_use_group_mt,
 )
@@ -153,98 +152,6 @@ def _driver_fill(handle: KernelHandle, fill_value: AFillValue) -> AScalar:
     return 0.0 if handle.assembles else cast("AScalar", fill_value)
 
 
-def _driver_call(handle: KernelHandle, n_extras: int) -> Callable[..., Any]:
-    """Call the compiled driver of one kernel with the arguments of a
-    python-level call.
-
-    The arguments the operation has of its own arrive as one tuple, in the
-    order of ``functions.FUNC_EXTRAS``, and travel last: the sequential driver
-    takes them one by one, the parallel one in the one slot it has for them -
-    the value itself where it is one, the tuple where they are several, a zero
-    where the operation has none.  One by one is what a small call can afford:
-    the dispatcher of numba types a tuple that holds a string in python, at
-    15 us a call of the quantile - more than the whole call takes otherwise.  A parallel driver takes the thread count as
-    its first argument, read of every call: a number captured when the wrapper
-    was built would break numba's on-disk cache (a dynamic global) and freeze
-    the ``numba.set_num_threads`` knob - and it is read only where the call is
-    big enough for the parallel path at all.  Whether the parallel path pays
-    off is the cost model of ``npg_numba.mt``: asked here where the size of
-    the output is given (``plan_team``), and by the driver itself otherwise.
-    """
-    driver = handle.driver
-    mt_driver = handle.mt_driver
-    min_values = handle.mt_min_values
-    # the bytes the state of the operation holds per group, declared beside
-    # the state itself: the cost model measures the state against the cache
-    # of the machine, and it needs the size of it in bytes
-    measure_state = handle.state_bytes_per_group_of
-    assert measure_state is not None  # every kernel carries the declaration
-    plans_threads = handle.plans_threads
-
-    def plan_team(n_threads: int, n_values: int, size_arg: int, state_bytes: int) -> tuple[int, npg_mt.MachineLimits]:
-        """The threads the call runs with - the team its pool is narrowed to - and the limits it is handed.
-
-        Where the size of the output is given, the chunked path is planned
-        here already: the plan of the driver would be the same one, and the
-        team can be as small as the threads that work.  The plan goes into the
-        call as a forced one.  A size the indices have to be scanned for is
-        left to the driver, with a team of the threads it may plan with.
-
-        The limits of the machine are asked of every call, like the thread
-        count: ``npg_mt.forced_threads`` replaces them for the calls inside it,
-        and a value of the machine must not be baked into the compiled
-        artifact, whose cache is the user-wide one.
-        """
-        machine = npg_mt.machine_limits()
-        if machine.forced_threads >= 2:
-            return min(machine.forced_threads, n_threads), machine
-        if plans_threads and size_arg >= 0:
-            threads = int(mt_thread_plan(size_arg, n_threads, n_values, 1, state_bytes, machine))
-            if threads > 1:
-                machine = machine._replace(forced_threads=threads)
-            return threads, machine
-        return n_threads, machine
-
-    def call(
-        group_idx: npt.NDArray[np.integer],
-        a: npt.NDArray[np.number],
-        size_arg: int,
-        out_dtype: np.dtype,
-        aux_dtype: np.dtype,
-        fill_value: AScalar,
-        extra: ExtraValues,
-    ) -> AResult | list[AResult]:
-        if mt_driver is not None and group_idx.size >= min_values:
-            # the thread count is asked of every call, see above
-            n_threads = mt_thread_count()
-            if n_threads > 1:
-                # without a second thread the parallel region is pure overhead
-                state_bytes = measure_state(StateLayout(out_dtype, aux_dtype, a.dtype))
-                threads, machine = plan_team(n_threads, group_idx.size, size_arg, state_bytes)
-                if threads > 1:
-                    return run_in_team(
-                        threads,
-                        mt_driver,
-                        threads,
-                        group_idx,
-                        a,
-                        size_arg,
-                        out_dtype,
-                        aux_dtype,
-                        fill_value,
-                        0 if n_extras == 0 else extra[0] if n_extras == 1 else extra,
-                        machine,
-                        state_bytes,
-                    )
-        if n_extras == 0:
-            # most operations have no argument of their own, and the plain
-            # call is the quicker one
-            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value)
-        return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, *extra)
-
-    return call
-
-
 def _check_quantile(limit: float) -> Callable[[tuple[Any, ...]], ExtraValues]:
     """The check of the quantile and of its method - the quantile a fraction,
     the percentile a percentage, whose kernel scales the argument down itself."""
@@ -295,7 +202,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
     extra_defaults = tuple(KERNEL_ARGUMENT_DEFAULTS.get(name, default) for name, _annotation, default in extras)
     extra_arguments = tuple(zip(extra_names, extra_defaults, strict=True))
     check_extra = _EXTRA_CHECKS.get(func.removeprefix("nan").removeprefix("tick_"))
-    driver_call = _driver_call(handle, len(extras))
+    driver_call = handle.call
     # the sort emits one value per input item and never fills a hole: the
     # empty list the shared fill value resolution hands out for it becomes
     # the scalar the compiled driver expects

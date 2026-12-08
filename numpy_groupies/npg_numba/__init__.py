@@ -11,6 +11,12 @@ dtypes and the fill value in the python call; there is no further validation:
 ``group_idx`` must be flat, 1d and of an integer dtype, the values flat, 1d
 and numeric.
 
+Called from python a kernel takes the threads of the machine where that pays,
+like ``aggregate()`` does - the same cost model, the same team.  Called from
+jitted code it runs on the thread of its caller: compiled code that calls a
+parallel function is not cached on disk, and a caller that wants threads
+there spreads its own loop.
+
 Every kernel takes ``(group_idx, a, size=-1, fill_value=<default>)`` plus the
 argument of its own (``ddof``, ``q``, ``dx``, ``reverse``, which sorts each
 group descending).  ``size=-1`` detects the group count from the data; the

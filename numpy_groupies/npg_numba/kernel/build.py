@@ -9,11 +9,12 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.functions import ExtraSlot
+from numpy_groupies.functions import ExtraSlot, func_extras
 from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.npg_numba.kernel.call import StateLayout, build_driver_call
 from numpy_groupies.npg_numba.kernel.checks import fill_differs, raise_too_large_for_size, resolve_max_groups
 from numpy_groupies.npg_numba.kernel.stub import make_stub
-from numpy_groupies.npg_numba.kernel.temporal import TickKernel, tick_call, tick_handle
+from numpy_groupies.npg_numba.kernel.temporal import TickKernel, tick_call, tick_handle, tick_python_call
 from numpy_groupies.npg_numba.mt import (
     GROUP_MT_MIN_VALUES,
     MT_MIN_VALUES,
@@ -31,19 +32,10 @@ from numpy_groupies.validation import (
 # it on as the ``extra`` of the pass structure.
 
 
-class StateLayout(NamedTuple):
-    """What the size of the state of an operation depends on: the dtypes of
-    the call.
-
-    The bytes of the state are a function of them - the dtype of the answer
-    says how wide it is, the auxiliary dtype how wide the deviations are, the
-    dtype of the input how wide the anchor is.  The operations take what they
-    need of it.
-    """
-
-    out_dtype: np.dtype
-    aux_dtype: np.dtype
-    in_dtype: np.dtype
+def _output_state_bytes(layout: StateLayout) -> int:
+    """The bytes a group of the answer holds - the state of the operations
+    that write nothing else per group."""
+    return layout.out_dtype.itemsize
 
 
 def _proxy_state_bytes(state_size: int) -> Callable[..., int]:
@@ -153,6 +145,8 @@ class KernelHandle(NamedTuple):
     name: str
     nans: bool
     stub: Callable[..., Any]
+    # the call of the drivers from python: the sequential or the parallel one
+    call: Callable[..., AResult | list[AResult]]
     # the driver returns the result array - or the list of the group arrays,
     # for the collecting function
     driver: Callable[..., AResult | list[AResult]]
@@ -491,15 +485,26 @@ def build_kernel(
             mt_passes = njit_stable(mt_passes, name=f"{op_name}_mt_passes", parallel=True)
             mt_driver = build_driver(op_name, mt_passes, "_mt_driver", multi_threading=True)
 
+        call = build_driver_call(
+            driver,
+            mt_driver,
+            MT_MIN_VALUES if mt_driver is not None else 0,
+            state_bytes_per_group_of,
+            mt_driver is not None,
+            len(func_extras(op_name)),
+        )
         stub = make_stub(
             op_name,
             driver,
+            call,
             rule,
             fill_default,
             doc,
             tick=tick_call(op_name, tick, nan_variant),
+            tick_python=tick_python_call(tick, nan_variant),
         )
         return KernelHandle(
+            call=call,
             tick=tick_handle(tick, nan_variant),
             name=op_name,
             nans=nan_variant,
@@ -577,16 +582,27 @@ def build_custom_kernel(
                 "_mt_driver",
                 multi_threading=True,
             )
+        call = build_driver_call(
+            driver,
+            mt_driver,
+            GROUP_MT_MIN_VALUES if mt_driver is not None else 0,
+            _output_state_bytes,
+            plans_threads and mt_driver is not None,
+            len(func_extras(stub_name_variant)),
+        )
         stub = make_stub(
             stub_name_variant,
             driver,
+            call,
             rule,
             fill_default,
             doc,
             reject_fill,
             tick=tick_call(stub_name_variant, tick, nan_variant),
+            tick_python=tick_python_call(tick, nan_variant),
         )
         return KernelHandle(
+            call=call,
             tick=tick_handle(tick, nan_variant),
             name=stub_name_variant,
             nans=nan_variant,
@@ -599,7 +615,7 @@ def build_custom_kernel(
             refusal=refusal,
             # the state of these operations is the answer itself: one number
             # per group, in the output dtype
-            state_bytes_per_group_of=lambda layout: layout.out_dtype.itemsize,
+            state_bytes_per_group_of=_output_state_bytes,
             placeable=placeable,
             post=post,
             assembles=assembles,

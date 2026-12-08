@@ -31,9 +31,11 @@ import numba as nb
 import numpy as np
 import pytest
 
+from numpy_groupies import npg_numba
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.npg_numba import aggregate, mt
-from numpy_groupies.npg_numba.ops import averaging
+from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.npg_numba.ops import averaging, order
 
 # the module is about the parallel path, so all of it runs in the job of the
 # ci that compiles the parallel kernels
@@ -377,6 +379,52 @@ def test_number_of_threads_of_call_reaches_kernel(data):
         nb.set_num_threads(threads)
         many = aggregate(group_idx, values, func="sum")
         assert not np.array_equal(one, many)
+
+
+def test_python_call_of_kernel_takes_parallel_path(data):
+    # a kernel called by its name plans its threads like aggregate() does: the
+    # float sum of several threads differs in its last bits from the one of a
+    # single thread, and is the very sum aggregate() answers
+    group_idx, values = data
+    if nb.get_num_threads() < 2:
+        pytest.skip("the machine has no second thread to compare against")
+    nb.set_num_threads(1)
+    one = npg_numba.sum(group_idx, values)
+    for threads in _thread_counts()[1:]:  # the ones above one
+        nb.set_num_threads(threads)
+        many = npg_numba.sum(group_idx, values)
+        assert not np.array_equal(one, many)
+        np.testing.assert_array_equal(many, aggregate(group_idx, values, func="sum"))
+
+
+@njit_stable
+def _sum_in_jitted_code(group_idx: np.ndarray, values: np.ndarray) -> np.ndarray:
+    return npg_numba.sum(group_idx, values)
+
+
+def test_jitted_call_of_kernel_stays_sequential(data):
+    # compiled code calls the sequential driver whatever the pool holds: a
+    # compiled function that calls a parallel one is not cached on disk
+    group_idx, values = data
+    nb.set_num_threads(1)
+    one = npg_numba.sum(group_idx, values)
+    for threads in _thread_counts():
+        nb.set_num_threads(threads)
+        np.testing.assert_array_equal(_sum_in_jitted_code(group_idx, values), one)
+
+
+def test_python_call_of_group_kernel_gives_result_of_aggregate(group_data):
+    # the operations that cut the groups into ranges answer the sequential
+    # result bit for bit, so no result tells their two paths apart: the kernel
+    # has a parallel driver, the call is large enough for it, and the answer
+    # is the one of aggregate()
+    group_idx, values = group_data
+    if mt.mt_thread_count() < 2:
+        pytest.skip("the machine has no second thread to compare against")
+    handle = order.KERNELS["median"].plain
+    assert handle.mt_driver is not None
+    assert len(values) >= handle.mt_min_values
+    _same(npg_numba.median(group_idx, values), aggregate(group_idx, values, func="median"))
 
 
 # ---------------------------------------------------------------------------
