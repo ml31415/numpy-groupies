@@ -10,7 +10,6 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import nan
-from numpy_groupies.npg_numba.comparators import complex_less
 from numpy_groupies.npg_numba.grouped.drivers import group_factories
 from numpy_groupies.npg_numba.hashing import hash_value
 from numpy_groupies.npg_numba.jit import njit_stable
@@ -18,6 +17,7 @@ from numpy_groupies.npg_numba.kernel.build import (
     build_custom_kernel,
 )
 from numpy_groupies.npg_numba.kernel.rules import rule_int64, rule_same
+from numpy_groupies.npg_numba.ordering import complex_less
 
 # the cost per value of the sequential kernels (see ``grouped.drivers``): the
 # distinct count and the mode count their values in a hash table, no ordering

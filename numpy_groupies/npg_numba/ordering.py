@@ -1,5 +1,5 @@
-"""The comparisons of the kernels: the ordering of the values that numba has
-none for - the complex ones."""
+"""The ordering of the values in the kernels: plain ``<``, and the one numba has
+none for - the complex values."""
 
 from typing import Any
 

@@ -15,10 +15,10 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.npg_numba.comparators import complex_less
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.build import StateLayout, TickKernel, build_kernel, make_tick_call
 from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64, rule_real_float
+from numpy_groupies.npg_numba.ordering import complex_less
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.validation import (
     EXACT_FLOAT64_INTEGER_LIMIT,
