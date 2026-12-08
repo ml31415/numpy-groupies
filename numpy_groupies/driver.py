@@ -97,7 +97,6 @@ def _drop_nans(
     funcname: str,
     a: AValue,
     group_idx: npt.NDArray[np.integer],
-    len_counts_values: bool,
 ) -> tuple[AValue, npt.NDArray[np.integer]]:
     """The input of a known nan function without its nan values.
     The cumulative variants and the arg reductions keep every row, the rest
@@ -118,7 +117,9 @@ def _drop_nans(
         good = ~object_nan_mask(cast("npt.NDArray[np.object_]", a))
     else:
         good = ~np.isnan(a)
-    if funcname != "nanlen" or len_counts_values:
+    if funcname != "nanlen":
+        # the count of the values that are no nan reads no value: the labels
+        # of them are all it counts
         # a scalar a raised a branch above, only columns remain
         a = cast("npt.NDArray[np.generic]", a)[good]
     return a, group_idx[good]
@@ -136,7 +137,6 @@ def aggregate_with(
     dtype: npt.DTypeLike | None = None,
     axis: int | None = None,
     out: AResult | None = None,
-    len_counts_values: bool = False,
     **kwargs: Any,
 ) -> AResult:
     """The answer of one call of a numpy based backend."""
@@ -203,7 +203,7 @@ def aggregate_with(
     else:
         # a known function: the nan variants drop the nans of the input first
         if funcname.startswith("nan"):
-            a, group_idx = _drop_nans(funcname, a, group_idx, len_counts_values)
+            a, group_idx = _drop_nans(funcname, a, group_idx)
 
         a = widen_strings(a, funcname, fill_value, dtype)
         # the overflow guess needs the (nan-filtered) input length;

@@ -1,213 +1,133 @@
-from collections.abc import Callable, Sequence
-from functools import partial
+"""The pandas participant of the benchmark: its groupby machinery.
+
+A reference for the numbers of the implementations of this package, not a
+backend of it: the wrapper turns one call of ``aggregate`` into the call of
+pandas that answers the same, and the answer back into an array.
+"""
+
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from numpy_groupies import aggregate_np
-from numpy_groupies.driver import (
-    aggregate_with,
-    aliasing,
+from numpy_groupies.benchmarks._shared import has_nan, name_function, scatter_groups
+
+# the reductions of pandas that take ``skipna``: with it they leave the nans
+# out, as the ``nan...`` functions of this package do, and without it a nan
+# is a value - the group that holds one answers with it
+_SKIPNA_REDUCTIONS = frozenset(
+    ["sum", "prod", "min", "max", "mean", "median", "var", "std", "skew", "kurt", "first", "last", "any"]
 )
-from numpy_groupies.dtypes import (
-    check_dtype,
-    is_complex_input,
-)
-from numpy_groupies.fills import DEFAULT_FILL_VALUE
-from numpy_groupies.functions import aggregate_common_doc
-from numpy_groupies.registry import (
-    Registry,
-    Resolved,
-    custom_callable,
-    funcs_no_separate_nan,
-)
-from numpy_groupies.typing import AFillValue, AResult, AScalar, RavelOrder
+_CUMULATIONS = frozenset(["cumsum", "cumprod", "cummax", "cummin"])
 
 
-def allnan(x: npt.NDArray[np.inexact]) -> np.bool_:
-    """True where every value of the group is a nan - the kernel of allnan."""
-    return np.all(np.isnan(x))
+def _group(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> Any:
+    """The values grouped by their labels.
+
+    A Series over the raw array skips the construction of a DataFrame (~2ms),
+    and ``copy=False`` lets it take the buffer of the array instead of a copy
+    of it (0.009ms against 0.215ms for 500 000 float64 values).  ``sort=False``:
+    the answers are scattered by their labels, so the order of the groups does
+    not matter.
+    """
+    return pd.Series(a, copy=False).groupby(group_idx, sort=False)
 
 
-def anynan(x: npt.NDArray[np.inexact]) -> np.bool_:
-    """True where any value of the group is a nan - the kernel of anynan."""
-    return np.any(np.isnan(x))
+def _reduce_positions(
+    group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any], method: str, is_nan_version: bool
+) -> npt.NDArray[Any]:
+    """The position of the extreme of every group in the input.
 
-
-def _wrapper(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.number],
-    size: int | tuple[int, ...] | None,
-    fill_value: float,
-    func: str | Callable[..., AScalar] = "sum",
-    dtype: np.dtype | None = None,
-    ddof: int = 0,
-    **kwargs: Any,
-) -> npt.NDArray[np.number]:
-    if len(group_idx) == 0:
-        raise ValueError("group_idx must not be empty")
-    # scalar input needs broadcasting before anything group-based can run
-    a = a if np.ndim(a) else np.broadcast_to(a, len(group_idx))
-    if func is anynan or func is allnan:
-        # route through the cython any/all kernels on a precomputed isnan
-        # mask - pushing a python callable through groupby.aggregate is
-        # ~10x slower
-        a = np.isnan(a)
-        func = "any" if func is anynan else "all"
-    funcname = func.__name__ if callable(func) else func
-    # pandas skips NaN in median; the plain median has to poison its group
-    # afterwards (GroupBy.median() accepts no skipna argument)
-    poison_nan = kwargs.pop("_nan_poison", False)
-    if funcname == "nancumsum":
-        # pandas skipna-cumsum keeps NaN in place, whereas nancumsum
-        # semantics expect NaN treated as 0 (issues #79 and #91)
-        a = np.where(np.isnan(a), 0, a)
-        func = "cumsum"
-        funcname = "cumsum"
-    if funcname in ("var", "std"):
-        kwargs["ddof"] = ddof
-    # grouping a Series over the raw arrays skips per-call DataFrame
-    # construction (~2ms) and direct method calls skip the generic
-    # aggregate-dispatch (~1ms)
-    #
-    # copy=False: the Series takes the buffer of the array instead of a copy
-    # of it (measured 0.009ms against 0.215ms for 500 000 float64 values).
-    # The benchmark goes from the array to the array, so a participant that
-    # copies the data pays for the copy - and this one does not have to.
-    grouped = pd.Series(a, copy=False).groupby(group_idx, sort=False)
-    if callable(func):
-        result = grouped.aggregate(func, **kwargs)
-    else:
-        result = getattr(grouped, funcname)(**kwargs)
-
-    # the sum overflow guess needs the maximum number of values that can be
-    # summed into a single group, i.e. the input length - not the output size
-    dtype = check_dtype(dtype, funcname, a, len(group_idx))
-    if funcname.startswith("cum"):
-        ret = result.to_numpy()
-    else:
-        ret = np.full(size, fill_value, dtype=dtype)
-        with np.errstate(invalid="ignore"):
-            ret[np.asarray(result.index)] = result.to_numpy()
-        if poison_nan:
-            poisoned = np.bincount(group_idx, weights=np.isnan(a), minlength=size) > 0
-            ret[poisoned] = np.nan
+    The index of the Series is the position, so ``idxmax`` names it.  It has
+    no answer for a group of nans alone, and none this package gives for a
+    group that holds one: the rows of the nans are left out before, and the
+    groups without an extreme get the fill value - every group of nans for
+    the nan function, every group that holds one for the plain function.
+    """
+    if not has_nan(a):
+        result = getattr(_group(group_idx, a), method)()
+        return scatter_groups(result.index.to_numpy(), result.to_numpy(), "argmax")
+    is_value = ~np.isnan(a)
+    series = pd.Series(a[is_value], index=np.flatnonzero(is_value), copy=False)
+    result = getattr(series.groupby(group_idx[is_value], sort=False), method)()
+    ret = np.full(int(group_idx.max()) + 1, -1, dtype=np.int64)
+    ret[result.index.to_numpy()] = result.to_numpy()
+    if not is_nan_version:
+        ret[group_idx[~is_value]] = -1
     return ret
 
 
-_supported_funcs = [
-    "sum",
-    "prod",
-    "all",
-    "any",
-    "min",
-    "max",
-    "mean",
-    "median",
-    "quantile",
-    "var",
-    "std",
-    "skew",
-    "kurt",
-    "first",
-    "last",
-    "cumsum",
-    "cumprod",
-    "cummax",
-    "cummin",
-]
-_op_dict: dict[str, Callable[..., AResult]] = {fn: partial(_wrapper, func=fn) for fn in _supported_funcs}
-_op_dict.update(("nan" + fn, partial(_wrapper, func=fn)) for fn in _supported_funcs if fn not in funcs_no_separate_nan)
-# plain cumsum must propagate NaNs within their group (issue #91), which is
-# pandas skipna=False - nancumsum is handled inside _wrapper instead
-_op_dict["cumsum"] = partial(_wrapper, func="cumsum", skipna=False)
-_op_dict["nancumsum"] = partial(_wrapper, func="nancumsum")
-# plain median propagates NaNs like np.median - pandas skips them by default
-# and GroupBy.median() takes no skipna argument
-_op_dict["median"] = partial(_wrapper, func="median", _nan_poison=True)
-# the same for the quantile: GroupBy.quantile() skips the NaNs as well
-_op_dict["quantile"] = partial(_wrapper, func="quantile", _nan_poison=True)
-# the moments skip the NaNs as well - GroupBy.skew() and GroupBy.kurt() have
-# no skipna argument, so the plain functions poison their groups afterwards
-_op_dict["skew"] = partial(_wrapper, func="skew", _nan_poison=True)
-_op_dict["kurt"] = partial(_wrapper, func="kurt", _nan_poison=True)
-_op_dict.update(
-    allnan=partial(_wrapper, func=allnan),
-    anynan=partial(_wrapper, func=anynan),
-    len=partial(_wrapper, func="count"),
-    nanlen=partial(_wrapper, func="count"),
-    # pandas counts the nans as a value of their own with dropna=False, and
-    # leaves them out with dropna=True - the plain function counts them, the
-    # nan variant does not
-    nunique=partial(_wrapper, func="nunique", dropna=False),
-    nannunique=partial(_wrapper, func="nunique", dropna=True),
-    argmax=partial(_wrapper, func="idxmax"),
-    argmin=partial(_wrapper, func="idxmin"),
-    nanargmax=partial(_wrapper, func="idxmax"),
-    nanargmin=partial(_wrapper, func="idxmin"),
-)
-
-
-def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
-    """The operation of a callable of the caller's own.
-
-    pandas' groupby machinery takes any callable, so the wrapper of this
-    backend runs it.
-    """
-    callable_ = custom_callable(func)
-    return Resolved(callable_, partial(_wrapper, func=callable_))
-
-
-dispatch = Registry(_op_dict, aliasing, _custom_operation)
+def _reduce(
+    group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any], plain: str, is_nan_version: bool, ddof: int
+) -> Any:
+    """The Series of the answers of the groups, for a function of the package."""
+    if plain in ("var", "std"):
+        return getattr(_group(group_idx, a), plain)(ddof=ddof, skipna=is_nan_version)
+    if plain == "all" and is_nan_version:
+        # the truth of the values that are no nan, and no truth of a group of
+        # nans alone: the smallest truth of a group is its ``all``, and the
+        # nan of a group without one is no truth
+        truth = (a != 0).astype(np.float64)
+        truth[np.isnan(a)] = np.nan
+        return _group(group_idx, truth).min() == 1.0
+    if plain in _SKIPNA_REDUCTIONS or plain == "all":
+        return getattr(_group(group_idx, a), plain)(skipna=is_nan_version)
+    if plain == "len":
+        grouped = _group(group_idx, a)
+        return grouped.count() if is_nan_version else grouped.size()
+    if plain == "nunique":
+        # pandas counts the nans as a value of their own with dropna=False
+        return _group(group_idx, a).nunique(dropna=is_nan_version)
+    if plain in ("anynan", "allnan"):
+        # the cython any/all kernels on the flags of the nans - a python
+        # callable pushed through groupby.aggregate is ~10x slower
+        grouped = _group(group_idx, np.isnan(a))
+        return grouped.any() if plain == "anynan" else grouped.all()
+    if plain == "quantile":
+        # GroupBy.quantile() leaves the nans out and takes no skipna
+        return _group(group_idx, a).quantile(0.5)
+    raise NotImplementedError(f"the pandas participant has no '{plain}'")
 
 
 def aggregate(
     group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.number],
-    func: str | Callable[..., AScalar] = "sum",
-    size: int | Sequence[int] | None = None,
-    fill_value: AFillValue = DEFAULT_FILL_VALUE,
-    order: RavelOrder = "C",
-    dtype: npt.DTypeLike = None,
-    axis: int | None = None,
-    **kwargs: Any,
-) -> Any:
-    if is_complex_input(a):
-        # pandas' groupby kernels have no signatures for complex dtypes - the
-        # numpy implementation handles complex values, scalars included
-        return aggregate_np(
-            group_idx,
-            a,
-            func=func,
-            size=size,
-            fill_value=fill_value,
-            order=order,
-            dtype=dtype,
-            axis=axis,
-            **kwargs,
-        )
-    return aggregate_with(
-        dispatch,
-        group_idx,
-        a,
-        func,
-        size=size,
-        fill_value=fill_value,
-        order=order,
-        dtype=dtype,
-        axis=axis,
-        len_counts_values=True,
-        **kwargs,
-    )
+    a: npt.NDArray[Any],
+    func: str | Callable[..., Any] = "sum",
+    ddof: int = 0,
+) -> npt.NDArray[Any]:
+    """The groupby of pandas as a participant of the benchmark.
 
-
-aggregate.__doc__ = (
+    Answers what ``numpy_groupies.aggregate`` answers for flat labels and flat
+    values: a plain function answers a group that holds a nan with the nan,
+    a ``nan...`` function leaves the nans out.  ``ddof`` defaults to 0 like in
+    the rest of this package (the default of pandas is 1).  A function pandas
+    has no counterpart of raises NotImplementedError and is reported as "----".
     """
-    This is the pandas implementation of aggregate. It makes use of
-    `pandas`'s groupby machinery and is mainly used for reference
-    and benchmarking.
-    """
-    + aggregate_common_doc
-)
+    name = name_function(func)
+    if name is None:
+        # a callable of the caller's own: the groupby machinery runs it
+        result = _group(group_idx, a).aggregate(func)
+        return scatter_groups(result.index.to_numpy(), result.to_numpy(), None)
+    is_nan_version = name.startswith("nan")
+    plain = name.removeprefix("nan")
+    if plain in _CUMULATIONS:
+        if is_nan_version:
+            if plain != "cumsum":
+                raise NotImplementedError(f"the pandas participant has no '{name}'")
+            # the nans count as zero: the skipping cumsum of pandas keeps
+            # them in place instead (issues #79 and #91)
+            return np.asarray(_group(group_idx, np.where(np.isnan(a), 0, a)).cumsum().to_numpy())
+        # a nan stays in its group from where it stands (issue #91), which is
+        # ``skipna=False`` - asked for only where the values hold a nan: the
+        # skipping path answers the same without one and is the quicker of
+        # the two (13.3ms against 17.7ms for the cumsum, measured in turns)
+        return np.asarray(getattr(_group(group_idx, a), plain)(skipna=not has_nan(a)).to_numpy())
+    if plain in ("argmax", "argmin"):
+        return _reduce_positions(group_idx, a, "idxmax" if plain == "argmax" else "idxmin", is_nan_version)
+    result = _reduce(group_idx, a, plain, is_nan_version, ddof)
+    ret = scatter_groups(result.index.to_numpy(), result.to_numpy(), name)
+    if plain == "quantile" and not is_nan_version and has_nan(a):
+        ret[group_idx[np.isnan(a)]] = np.nan
+    return ret

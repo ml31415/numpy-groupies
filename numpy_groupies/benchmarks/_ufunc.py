@@ -55,7 +55,9 @@ def _any(
     ret = np.full(size, fill_value, dtype=bool)
     if fill_value:
         ret[group_idx] = False  # any-test should start from False
-    np.logical_or.at(ret, group_idx, a)
+    # the truth of the values, and not the values: a cast inside of ``at``
+    # leaves its fast loop (32ms against 5ms for 500 000 values)
+    np.logical_or.at(ret, group_idx, a if a.dtype == bool else a != 0)
     return ret
 
 
@@ -70,7 +72,7 @@ def _all(
     ret = np.full(size, fill_value, dtype=bool)
     if not fill_value:
         ret[group_idx] = True  # all-test should start from True
-    np.logical_and.at(ret, group_idx, a)
+    np.logical_and.at(ret, group_idx, a if a.dtype == bool else a != 0)
     return ret
 
 

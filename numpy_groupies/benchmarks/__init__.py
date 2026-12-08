@@ -247,6 +247,12 @@ def benchmark_data(size=5e5, seed=100, groups=1000):
     a[a > 0.8] = 0
     nana = a.copy()
     nana[(nana < 0.2) & (nana != 0)] = np.nan
+    if groups >= 2:
+        # a group of nans alone and a group without one: what a participant
+        # answers for the two tells a function that leaves the nans out from
+        # one that does something else with them
+        nana[group_idx == 0] = np.nan
+        nana[group_idx == 1] = a[group_idx == 1]
     nan_share = np.mean(np.isnan(nana))
     assert 0.15 < nan_share < 0.25, f"{nan_share * 100:3f}% nans"
     return a, nana, group_idx
@@ -919,9 +925,11 @@ has no such function, and a line naming the versions it was measured with.  A
 single run prints its rows as they are measured; a repeated run replaces them
 with a counter and prints the fastest measurement of all runs once at the end.
 
+Every participant answers what this package answers: a plain function answers
+a group that holds a nan with the nan, a nan function leaves the nans out.
 numbagg ships nan-guarded reductions only, so its numbers for the plain
-functions are those of the nan twins - on the nan-free data of this benchmark
-the two coincide.  The threads of the machine are numbagg's own business: it
+functions are those of the nan twins, with a look whether the values hold a
+nan at all - without one the two coincide.  The threads of the machine are numbagg's own business: it
 compiles its grouped reductions to parallel targets and uses the pool where
 there is anything to split - and on a one-dimensional input there is
 nothing, the whole array being the core of the kernel.""",
