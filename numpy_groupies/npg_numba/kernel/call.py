@@ -11,6 +11,7 @@ from numpy_groupies.functions import ExtraValues
 from numpy_groupies.npg_numba import mt as npg_mt
 from numpy_groupies.npg_numba.mt import mt_thread_count, mt_thread_plan, run_in_team
 from numpy_groupies.typing import AResult, AScalar
+from numpy_groupies.validation import is_string_dtype
 
 
 class StateLayout(NamedTuple):
@@ -97,7 +98,10 @@ def build_driver_call(
         fill_value: AScalar,
         extra: ExtraValues,
     ) -> AResult | list[AResult]:
-        if mt_driver is not None and group_idx.size >= min_values:
+        # strings stay sequential: the compiler does not build the parallel
+        # loops over an array of them (its rewrite of the array constructors
+        # asks numpy for a dtype of the name numba has for it)
+        if mt_driver is not None and group_idx.size >= min_values and not is_string_dtype(a.dtype):
             # the thread count is asked of every call, see above
             n_threads = mt_thread_count()
             if n_threads > 1:

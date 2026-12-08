@@ -67,10 +67,15 @@ def test_array_hands_out_strings_of_every_group(impl):
         assert list(got[group]) == expected
 
 
+# few values, and more than the numba backend spreads over its threads from
+SIZES = pytest.mark.parametrize("n_values", [500, 250_000], ids=["few", "many"])
+
+
+@SIZES
 @pytest.mark.parametrize("func", ["min", "max", "first", "last", "argmin", "argmax", "len"])
-def test_function_answers_strings_like_group_loop(impl, rng, func):
-    group_idx = rng.integers(0, 40, 500)
-    values = compose_words(rng, 500, 60)
+def test_function_answers_strings_like_group_loop(impl, rng, func, n_values):
+    group_idx = rng.integers(0, 40, n_values)
+    values = compose_words(rng, n_values, 60)
     got = aggregate_strings(impl, group_idx, values, func=func, size=40)
     for group in range(40):
         positions = np.flatnonzero(group_idx == group)
@@ -91,14 +96,27 @@ def test_function_answers_strings_like_group_loop(impl, rng, func):
             assert got[group] == positions[block.index(extreme)]
 
 
+@SIZES
 @pytest.mark.parametrize("reverse", [False, True])
-def test_sort_orders_strings_within_every_group(impl, rng, reverse):
-    group_idx = rng.integers(0, 10, 200)
-    values = compose_words(rng, 200, 30)
+def test_sort_orders_strings_within_every_group(impl, rng, reverse, n_values):
+    group_idx = rng.integers(0, 10, n_values)
+    values = compose_words(rng, n_values, 30)
     got = aggregate_strings(impl, group_idx, values, func="sort", reverse=reverse)
     for group in range(10):
         positions = np.flatnonzero(group_idx == group)
         assert got[positions].tolist() == sorted(values[positions].tolist(), reverse=reverse)
+
+
+def test_array_and_gather_take_many_strings(impl, rng):
+    if is_purepy(impl):
+        pytest.skip("the pure python backend gathers nothing")
+    group_idx = rng.integers(0, 40, 250_000)
+    values = compose_words(rng, 250_000, 60)
+    blocks = impl.aggregate(group_idx, values, func="array", size=40)
+    for group in range(40):
+        assert blocks[group].tolist() == values[group_idx == group].tolist()
+    largest = impl.aggregate(group_idx, values, func="max", size=40)
+    np.testing.assert_array_equal(impl.unpack(group_idx, largest), largest[group_idx])
 
 
 def test_strings_are_ordered_by_their_characters(impl):
