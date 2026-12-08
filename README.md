@@ -38,7 +38,7 @@ Group 2 never occurs in `group_idx`, so its slot is filled with `fill_value`.
 
 ## Why numpy-groupies?
 
-- **Fast.** With Numba installed, `aggregate` is the fastest group-by aggregation for plain NumPy arrays in all but one of the functions we measure. See [Performance](#performance).
+- **Fast.** With Numba installed, `aggregate` is the fastest group-by aggregation for plain NumPy arrays in every function we measure. See [Performance](#performance).
 - **One call, many functions.** The usual reductions plus `median`, `quantile`/`percentile`, `skew`/`kurt`, `sort` (ascending or descending), `topk` (the k largest values of each group), `mode` (the most frequent value of each group), `trapezoid`, the cumulative `cumsum`/`cumprod`/`cummin`/`cummax`, `argmin`/`argmax`, `array` (collect the members of each group) and any custom callable. Every reduction has a `nan…` variant - the `topk` and the `mode` have none, their missing values are in no selection.
 - **Array in, array out.** Plain NumPy arrays, no DataFrame and no index. The result is an array indexed by group label, with empty groups filled with the value you choose. Multi-dimensional output (N-D binning) and aggregation along an `axis` are built in.
 - **Usable inside your own jitted code.** Every Numba kernel is `@njit`-callable, so group statistics can sit inside your own compiled loops.
@@ -290,32 +290,32 @@ Best of ten passes, every cell measured five times and the fastest of the five c
 
 | function        |   numpy |   numba | numbagg |  polars |  pandas |
 | --------------- | ------: | ------: | ------: | ------: | ------: |
-| `sum`           |   0.891 |   0.264 |    ---- |   2.270 |   6.737 |
-| `sumofsquares`  |   1.059 |   0.236 |    ---- |   2.473 |   6.994 |
-| `min`           |   1.667 |   0.355 |    ---- |   2.054 |   6.183 |
-| `max`           |   1.660 |   0.342 |    ---- |   2.268 |   6.362 |
-| `nunique`       |  15.020 |   2.578 |    ---- |   8.286 |  35.374 |
-| `mean`          |   1.475 |   0.309 |    ---- |   1.992 |   7.081 |
-| `median`        |  11.649 |   1.481 |    ---- |   3.477 |  14.366 |
-| `quantile`      |  14.243 |   1.548 |    ---- |   3.425 |  22.448 |
-| `mode`          |  25.083 |   2.837 |    ---- |   8.292 | 145.533 |
-| `std`           |   3.003 |   0.439 |    ---- |   2.309 |   7.654 |
-| `skew`          |   7.647 |   1.106 |    ---- |   2.808 |   7.836 |
-| `kurt`          |   7.687 |   1.082 |    ---- |   3.725 |   8.993 |
-| `sort`          |  69.958 |   9.259 |    ---- |   8.444 | 146.231 |
-| `topk`          |  13.714 |   1.497 |    ---- |   8.896 |  76.879 |
-| `array`         |   6.494 |   1.907 |    ---- |   6.823 |  12.463 |
-| `nansum`        |   4.152 |   0.252 |   1.759 |   4.130 |   7.469 |
-| `nanmean`       |   4.568 |   0.620 |   1.735 |   3.763 |   7.896 |
-| `nanstd`        |   5.943 |   0.834 |   1.917 |   3.604 |   8.213 |
-| `cumsum`        |  15.161 |   0.527 |    ---- |   7.949 |   6.830 |
-| custom callable | 111.519 |   3.237 |    ---- |  77.483 |  17.413 |
+| `sum`           |   0.877 |   0.270 |    ---- |   2.151 |   6.180 |
+| `sumofsquares`  |   1.038 |   0.261 |    ---- |   2.310 |   6.385 |
+| `min`           |   1.659 |   0.333 |    ---- |   2.229 |   5.732 |
+| `max`           |   1.636 |   0.302 |    ---- |   2.090 |   5.876 |
+| `nunique`       |  13.974 |   2.572 |    ---- |   8.607 |  34.129 |
+| `mean`          |   1.489 |   0.303 |    ---- |   2.034 |   6.673 |
+| `median`        |  11.714 |   1.508 |    ---- |   3.192 |  13.766 |
+| `quantile`      |  14.307 |   1.600 |    ---- |   3.293 |  21.967 |
+| `mode`          |  25.601 |   2.837 |    ---- |   7.973 | 145.036 |
+| `std`           |   3.031 |   0.445 |    ---- |   2.170 |   7.144 |
+| `skew`          |   8.006 |   1.101 |    ---- |   2.779 |   7.578 |
+| `kurt`          |   7.648 |   1.063 |    ---- |   2.994 |   8.544 |
+| `sort`          |  70.070 |   5.409 |    ---- |   8.222 | 145.019 |
+| `topk`          |  13.309 |   1.550 |    ---- |   9.996 |  76.962 |
+| `array`         |   6.319 |   1.916 |    ---- |   6.828 |  11.737 |
+| `nansum`        |   4.098 |   0.254 |   1.767 |   4.189 |   7.111 |
+| `nanmean`       |   4.597 |   0.616 |   1.761 |   4.006 |   7.461 |
+| `nanstd`        |   5.935 |   0.859 |   1.911 |   3.592 |   7.816 |
+| `cumsum`        |  14.705 |   0.515 |    ---- |   7.512 |   6.490 |
+| custom callable | 113.553 |   3.139 |    ---- |  76.331 |  16.814 |
 
 The `numba` column is the backend of this package, optimized as far as we could get it: it uses the threads of the machine where that pays for itself. The operations that can be reduced in chunks - the sums, the products, the counts, the extremes, the mean, the moments (the skewness and the kurtosis), the first and the last value of a group and the index of its best value (the argmax and the argmin) - split their data into chunks that are reduced separately and folded afterwards. The operations that cannot - the order statistics (the median, the quantile, the sort, the topk, the mode, the number of the distinct values) and the callables of the caller - cut their *groups* into ranges instead and let the threads work on the ranges one after another; every group belongs to one range, so nothing is folded afterwards and the result is the one of the sequential kernel bit for bit. The operations that give an output per value (the cumulatives) stay single-threaded.
 
 How many threads a call takes is decided per call, and it is no more than the physical cores of the machine (half of its hardware threads where the machine does not name its cores - other systems than Linux, some processors) and never all of its hardware threads - where the cores are all the hardware threads there are, a quarter of them stays free, one at least: a thread beyond the cores shares one, and a team of all the hardware threads leaves no core for anything else that runs: a parallel region waits for its slowest thread, and no thread takes over the work of one that another process keeps from its core - with one other busy process such a team took many times the *sequential* time on the machines this was measured on. Within that the fewest threads that come close to the best are taken; every thread holds a state of its own, which costs memory and bandwidth, so many groups or values far beyond the caches mean fewer threads. That limit is for the pool nobody chose: a caller who sets the size of the pool by hand - `numba.set_num_threads` with fewer threads than numba starts with, or `NUMBA_NUM_THREADS` in the environment - gets the threads asked for, the hardware threads beyond the cores included. While a call runs, the pool of the calling thread is narrowed to the team of the call - the threads that work, where `size` is given, and the threads the call may use otherwise - and it is what it was afterwards.
 
-The `numba` column is the fastest of every row but the `sort`, where polars is ahead by a tenth with all six hardware threads of the machine against our three; with more and shorter groups the order turns (see the complete results). numbagg has `nan` functions only. The custom callable is compiled by the `numba` column and by the numba engine of pandas, and run by the interpreter in the other two.
+The `numba` column is the fastest of every row, the `sort` of few long groups included (see the complete results). numbagg has `nan` functions only. The custom callable is compiled by the `numba` column and by the numba engine of pandas, and run by the interpreter in the other two.
 
 Every participant gets the same data, the same arguments and the same machine, calls its library alone and answers what this package answers - a group that holds a NaN with the NaN in the plain functions, without the NaNs in the `nan` ones. The threads of the machine are as much theirs as ours: polars works with all of them, pandas and numbagg on one.
 
