@@ -240,3 +240,10 @@ def test_sort_of_small_group_matches_reference(impl, rng, size, dtype):
         res = impl.aggregate(group_idx, a, func="sort", reverse=reverse)
         ref = aggregate_ref(group_idx, a, func="sort", reverse=reverse)
         np.testing.assert_array_equal(res, ref)
+
+
+def test_reference_answers_input_without_value():
+    """The group loop has no group to ask for the dtype of an empty answer."""
+    got = aggregate_ref(np.array([], dtype=np.intp), np.array([], dtype=np.float32), func="cumsum", size=3)
+    assert got.shape == (0,)
+    assert got.dtype == np.float32

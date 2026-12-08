@@ -102,6 +102,18 @@ class Grouping(NamedTuple):
         return by_label[: self.n_groups] if self.take is None else by_label[self.take]
 
 
+class _SizeColumn(str):
+    """The name of the column the row count of the groups is answered in."""
+
+    __slots__ = ()
+
+
+# the row count of the groups as a column: named "size" where a frame names
+# its columns, and told from a column of the caller that happens to be called
+# so by being this very object
+SIZE_COLUMN = _SizeColumn("size")
+
+
 def _find_missing(uniques: npt.NDArray[Any]) -> npt.NDArray[np.bool_] | None:
     """The mask of the missing values among the uniques, None where the dtype has none."""
     kind = uniques.dtype.kind
@@ -331,7 +343,11 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
     def get_key(self, by: Any) -> KeyColumn:
         if self.has_column(by):
             return KeyColumn(by, np.asarray(self._data[by]))
-        return KeyColumn(None, np.asarray(by))
+        keys = np.asarray(by)
+        if keys.ndim != 1:
+            # neither a column of the mapping nor a column of keys
+            raise KeyError(by)
+        return KeyColumn(None, keys)
 
     def get_values(self, name: Hashable) -> npt.NDArray[Any]:
         return np.asarray(self._data[name])
@@ -499,7 +515,7 @@ class GroupBy(Generic[TResult]):
         """The number of the rows of every group."""
         grouping = self.grouping
         counts = grouping.select(_aggregate(grouping.group_idx, grouping.group_idx, "len", grouping.size))
-        return self._frame.build_result(grouping, {"size": counts}, as_column=True)
+        return self._frame.build_result(grouping, {SIZE_COLUMN: counts}, as_column=True)
 
     sum = _reduce_by_name("sum")
     prod = _reduce_by_name("prod")

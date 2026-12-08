@@ -20,6 +20,7 @@ from numpy_groupies.registry import (
 from numpy_groupies.registry import (
     aliasing_py as aliasing,
 )
+from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX
 
 
 def _sum(x: Sequence[Any]) -> Any:
@@ -89,10 +90,16 @@ def _deviations(values: list[float]) -> list[float]:
     return [dev - mean for dev in devs]
 
 
+def _is_complex(value: Any) -> bool:
+    """Whether the value is a complex one - of numpy's as well, whose narrow
+    complex64 is no python complex."""
+    return isinstance(value, complex) or getattr(getattr(value, "dtype", None), "kind", None) == "c"
+
+
 def _skew(x: Sequence[Any]) -> Any:
     """The skewness of the values of one group, pandas-corrected for size."""
-    if any(isinstance(val, complex) for val in x):
-        raise TypeError("the skewness and the kurtosis are not defined for complex values")
+    if any(_is_complex(val) for val in x):
+        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
     n = len(x)
     if n < 3:
         return float("nan")
@@ -106,8 +113,8 @@ def _skew(x: Sequence[Any]) -> Any:
 
 def _kurt(x: Sequence[Any]) -> Any:
     """The excess kurtosis of the values of one group, pandas-corrected."""
-    if any(isinstance(val, complex) for val in x):
-        raise TypeError("the skewness and the kurtosis are not defined for complex values")
+    if any(_is_complex(val) for val in x):
+        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
     n = len(x)
     if n < 4:
         return float("nan")
@@ -276,7 +283,7 @@ def _propagate_nan(reduction: Callable[[Sequence[Any]], Any]) -> Callable[[Seque
 
 def _sorted_values(x: Sequence[Any]) -> list[Any]:
     """the values of a group, ordered like numpy does - complexes lexicographically."""
-    if any(isinstance(val, complex) or getattr(getattr(val, "dtype", None), "kind", None) == "c" for val in x):
+    if any(_is_complex(val) for val in x):
         return sorted(x, key=lambda val: (val.real, val.imag))
     return sorted(x)
 

@@ -193,3 +193,16 @@ def test_package_does_not_import_pandas():
         "assert 'pandas' not in sys.modules\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_groupby_refuses_unknown_column():
+    """A name that is no column of the mapping is told as one, like the frames tell it."""
+    with pytest.raises(KeyError, match="'y'"):
+        npg.groupby({"x": np.array([1, 2])}, "y").sum()
+
+
+def test_groupby_size_column_of_caller_is_no_row_count():
+    """A column the caller called ``size`` is a column like another."""
+    data = {"k": np.array([1, 1, 2]), "size": np.array([10, 20, 30])}
+    assert npg.groupby(data, "k").sum()["size"].tolist() == [30, 30]
+    assert npg.groupby(data, "k").size()["size"].tolist() == [2, 1]

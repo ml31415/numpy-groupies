@@ -154,3 +154,17 @@ def test_package_does_not_import_polars():
         "assert 'polars' not in sys.modules\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+@pytest.mark.parametrize(
+    "keys", [[1.0, float("nan"), 2.0, 1.0], [1.0, float("nan"), None, 1.0]], ids=["no null", "a null"]
+)
+def test_groupby_drops_nan_key_with_or_without_null(keys):
+    """The nan of a key column is a missing key, whether the column holds a
+    null beside it or not."""
+    data = pl.DataFrame({"k": keys, "x": [1.0, 2.0, 3.0, 4.0]})
+    dropped = data.npg.groupby("k").sum()
+    assert not dropped["k"].is_nan().any()
+    assert dropped.filter(pl.col("k") == 1.0)["x"].to_list() == [5.0]
+    kept = data.npg.groupby("k", dropna=False).sum()
+    assert kept.height == dropped.height + 1

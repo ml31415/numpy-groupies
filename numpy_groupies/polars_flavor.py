@@ -46,12 +46,20 @@ def _compose_key(name: Hashable, keys: pl.Series) -> KeyColumn:
     on are group labels then, and nothing is labelled.  Every other column -
     the strings, the dates, the categories, the ones with a null - is labelled
     through the ranks of its values, which polars counts in the order of the
-    sorted values; a null has no rank and is the missing key.
+    sorted values; a null has no rank and is the missing key.  The nan of a
+    float column is a missing key as well, as it is where the column holds no
+    null and is read as it is: polars ranks it behind every number, so the
+    codes of the numbers do not move when it is taken out.
     """
     if _is_plain_number(keys):
         return KeyColumn(name, keys.to_numpy())
-    codes = (keys.rank("dense") - 1).fill_null(-1).to_numpy().astype(np.intp)
-    categories = keys.drop_nulls().unique().sort()
+    ranks = keys.rank("dense") - 1
+    present = keys.drop_nulls()
+    if keys.dtype.is_float():
+        ranks = pl.select(pl.when(keys.is_nan()).then(None).otherwise(ranks)).to_series()
+        present = present.drop_nans()
+    codes = ranks.fill_null(-1).to_numpy().astype(np.intp)
+    categories = present.unique().sort()
 
     def restore(uniques: npt.NDArray[Any]) -> pl.Series:
         # the code of a missing key is -1, and its key the null

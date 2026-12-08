@@ -648,7 +648,8 @@ def aggregate_ref(
         # the labels simply has no slot - nothing to fill, nothing that could
         # be left uninitialized.  The cumulative functions follow numpy's own
         # promotion, the sort keeps the dtype of what it was given.
-        out_dtype = dtype or np.asarray(next(iter(results.values()))).dtype
+        # an input without a value has no group to ask for the dtype of the answer
+        out_dtype = dtype or (np.asarray(next(iter(results.values()))).dtype if results else a.dtype)
         ret = np.empty(a.shape, dtype=out_dtype)
         for group, values in results.items():
             ret[positions[group]] = values

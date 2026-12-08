@@ -415,7 +415,8 @@ def _period_start(values: npt.NDArray[np.generic], freq: str) -> npt.NDArray[np.
         return _week_start(values)
     unit = _PERIOD_UNITS.get(name)
     if unit is None:
-        raise ValueError(f"unknown frequency {freq!r}, known are: {', '.join(sorted(_PERIOD_UNITS))}.")
+        known = sorted({*_PERIOD_UNITS, "quarter", "week"})
+        raise ValueError(f"unknown frequency {freq!r}, known are: {', '.join(known)}.")
     return values.astype(f"datetime64[{unit}]")
 
 
