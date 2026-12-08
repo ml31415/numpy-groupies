@@ -12,7 +12,7 @@ import numpy.typing as npt
 
 from numpy_groupies.functions import forced_float_types, forced_real_float_types
 from numpy_groupies.typing import AFillValue, AScalar, AValue
-from numpy_groupies.validation import TEMPORAL_KINDS, check_complex_dtype, is_scalar_input
+from numpy_groupies.validation import TEMPORAL_KINDS, check_complex_dtype, check_scalar_input, is_scalar_input
 
 _next_int_dtype = {
     # the sign of the input stays (numpy sums into int64/uint64 likewise); no
@@ -184,8 +184,7 @@ def check_dtype(
     n: int | tuple[int, ...] | None,
 ) -> np.dtype:
     if is_scalar_input(a):
-        if func_str not in ("sum", "prod", "len"):
-            raise ValueError("scalar inputs are supported only for 'sum', 'prod' and 'len'")
+        check_scalar_input(func_str)
         a_dtype = scalar_dtype(a)
     else:
         a_dtype = a.dtype

@@ -740,8 +740,23 @@ def test_custom_callable_sees_values(impl):
 
 
 def test_timedelta_scalar_sum(impl):
-    res = impl.aggregate(np.array([0]), np.timedelta64(5, "s"), func="sum", size=1)
-    assert res[0] == np.timedelta64(5, "s")
+    res = impl.aggregate(np.array([0, 0, 1]), np.timedelta64(5, "s"), func="sum", size=2)
+    np.testing.assert_array_equal(res, np.array([10, 5], dtype="m8[s]"))
+    assert res.dtype == np.dtype("m8[s]")
+
+
+def test_temporal_scalar_len(impl):
+    res = impl.aggregate(np.array([0, 0, 1]), np.datetime64("2021-01-01"), func="len", size=2)
+    np.testing.assert_array_equal(res, [2, 1])
+
+
+@pytest.mark.parametrize("func", ["mean", "median", "min", "first", "nansum"])
+@pytest.mark.parametrize("value", [np.timedelta64(5, "s"), np.datetime64("2021-01-01")], ids=["duration", "date"])
+def test_temporal_scalar_is_refused_like_number(impl, func, value):
+    """A single date or duration stands for a column where a single number
+    does - for the sum and the count, and for nothing that needs the values."""
+    with pytest.raises((ValueError, TypeError), match="scalar inputs are supported only|is not supported for"):
+        impl.aggregate(np.array([0, 0, 1]), value, func=func, size=2)
 
 
 @pytest.mark.parametrize("reverse", [False, True])

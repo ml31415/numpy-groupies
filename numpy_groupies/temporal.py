@@ -28,6 +28,7 @@ from numpy_groupies.fills import (
 from numpy_groupies.functions import answers_position, fixed_result_types
 from numpy_groupies.registry import function_names, missing_impl_error
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
+from numpy_groupies.validation import check_scalar_input
 
 # ---------------------------------------------------------------------------
 # datetime64 and timedelta64 support
@@ -892,6 +893,11 @@ def _temporal_aggregation(
     operation is built.
     """
     values = np.asarray(a)
+    if values.ndim == 0:
+        # a single date or duration stands for a column of it where a single
+        # number does: for the sum and the count, in every backend alike
+        check_scalar_input(policy.funcname)
+        values = np.full(len(group_idx), values)
     ctx = _Context(
         policy=policy,
         group_idx=group_idx,
@@ -905,12 +911,6 @@ def _temporal_aggregation(
         axis=axis,
     )
     _reject_unsupported(ctx)
-
-    if not isinstance(a, np.ndarray):
-        # a temporal scalar comes through as its tick - sum and len answer
-        # in int64, like a plain integer scalar
-        ret = ctx.call(policy.op, cast("AValue", np.int64(values.view(np.int64))), fill_value, **kwargs)
-        return ret, fill_value
 
     # a plain number names a tick, so the ticks answer it; a date or a
     # duration is answered by the kernel that takes temporal values as they

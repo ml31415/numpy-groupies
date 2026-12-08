@@ -64,7 +64,13 @@ from numpy_groupies.registry import (
 )
 from numpy_groupies.temporal import build_temporal_op
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
-from numpy_groupies.validation import check_topk_input, check_topk_k, check_topk_shape, is_scalar_input
+from numpy_groupies.validation import (
+    check_scalar_input,
+    check_topk_input,
+    check_topk_k,
+    check_topk_shape,
+    is_scalar_input,
+)
 
 # input dtypes whose 'sum' output dtype depends on the input length (the
 # overflow guesses in resolve_output_dtype)
@@ -97,8 +103,8 @@ def _dtype_fill_plan_cached(
     n: int,
     scalar: bool,
 ) -> tuple[np.dtype, AFillValue]:
-    if scalar and func not in ("sum", "prod", "len"):
-        raise ValueError("scalar inputs are supported only for 'sum', 'prod' and 'len'")
+    if scalar:
+        check_scalar_input(func)
     out_dtype = resolve_output_dtype(dtype, func, a_dtype, n)
     if func in ("sort", "topk"):
         # sort and topk hand out the values themselves - the input dtype,
