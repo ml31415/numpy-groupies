@@ -3,7 +3,7 @@
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import iscomplexobj
+from numpy_groupies.dtypes import is_complex_input
 from numpy_groupies.npg_numpy.ops.reductions import first_op, last_op, sum_op
 from numpy_groupies.typing import AScalar
 
@@ -29,7 +29,7 @@ def trapezoid_op(
     >>> array([ 0. , 30.5,  0. ,  8. , 14.5,  0. ,  0. ,  7.5,  0. ])
     """
     # complex samples integrate to complex values, real ones stay float64
-    dtype = dtype or (a.dtype if iscomplexobj(a) else np.float64)
+    dtype = dtype or (a.dtype if is_complex_input(a) else np.float64)
     # the helpers answer in the dtype of their own signature - the policy
     # above decides between the complex dtype of the samples and float64
     total = sum_op(group_idx, a, size, 0, dtype=dtype)

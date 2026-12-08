@@ -7,7 +7,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import (
-    iscomplexobj,
+    is_complex_input,
     maxval,
     minimum_dtype,
     minimum_dtype_scalar,
@@ -42,7 +42,7 @@ def sum_op(
             if a.size * bound > 2**53:
                 bound = max(abs(int(a.min(initial=0))), abs(int(a.max(initial=0))))
                 exact_integer = a.size * bound > 2**53
-        if iscomplexobj(a):
+        if is_complex_input(a):
             ret = np.empty(size, dtype=dtype)
             ret.real = np.bincount(group_idx, weights=a.real, minlength=size)
             ret.imag = np.bincount(group_idx, weights=a.imag, minlength=size)
@@ -263,7 +263,7 @@ def sumofsquares_op(
 ) -> npt.NDArray[np.floating]:
     if np.issubdtype(a.dtype, np.integer):
         a = a.astype(dtype, copy=False)
-    if iscomplexobj(a):
+    if is_complex_input(a):
         # the squared magnitude |a|^2 - a real result like np.var, not the
         # complex a*a; a square is real, so bincount takes it as weight
         sq = a.real**2

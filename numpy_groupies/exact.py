@@ -21,7 +21,8 @@ def exact_integer_group_mean(
     """Per-group mean of integer values, exact where float64 would round (e.g.
     datetime64 ticks summing beyond +/-2**53).
 
-    Values are split into 32-bit limbs (16-bit for >2**21 values per group),
+    Values are split into 32-bit limbs (16-bit where the input holds more than
+    2**21 values, so that no sum of limbs leaves what float64 holds exactly),
     each limb is summed exactly via ``bincount`` and the totals are combined
     as python integers; the division is exact, the remainder rounds half to
     even. An integer dtype gets the exact rounded quotient, otherwise the

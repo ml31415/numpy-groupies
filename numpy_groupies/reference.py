@@ -312,7 +312,7 @@ def _nan_cumprod(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -
     return out
 
 
-def _sort_ref(values: npt.NDArray[np.number], reverse: bool = False) -> npt.NDArray[np.integer]:
+def _sort_ref(values: npt.NDArray[np.number], reverse: bool = False) -> npt.NDArray[np.number]:
     """one group, ordered the way numpy orders it."""
     ordered = np.sort(values)
     if not reverse:

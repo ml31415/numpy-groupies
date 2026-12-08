@@ -102,6 +102,15 @@ class Grouping(NamedTuple):
         return by_label[: self.n_groups] if self.take is None else by_label[self.take]
 
 
+# the name of the only column of a series, where a flavour reads one as a frame
+SERIES_COLUMN = "__npg_series__"
+
+
+def is_code_missing(codes: npt.NDArray[Any]) -> npt.NDArray[np.bool_]:
+    """The missing keys of a column a flavour labelled itself: the code -1."""
+    return codes < 0
+
+
 class _SizeColumn(str):
     """The name of the column the row count of the groups is answered in."""
 
@@ -134,19 +143,19 @@ def _label_key(key: KeyColumn, sort: bool, dropna: bool) -> tuple[npt.NDArray[np
     """
     values = key.values
     # objects with a missing one among them do not sort: they are ordered below
-    sort_here = sort and values.dtype.kind != "O"
-    labels, uniques = _to_labels(values, sort_here)
+    should_sort = sort and values.dtype.kind != "O"
+    labels, uniques = _to_labels(values, should_sort)
     missing = key.is_missing(uniques) if key.is_missing is not None else _find_missing(uniques)
     has_missing = missing is not None and bool(missing.any())
     is_dropping = dropna and has_missing
     # nothing to reorder: sorted with no missing value among the keys, or kept as they appeared
-    needs_order = sort and (has_missing or not sort_here)
-    if not is_dropping and not needs_order:
+    should_reorder = sort and (has_missing or not should_sort)
+    if not is_dropping and not should_reorder:
         return labels, uniques, False
     keep = np.ones(len(uniques), dtype=bool) if missing is None or not has_missing else ~missing
     # the order of the labels: the kept ones first - sorted where asked - the missing behind
     order = np.concatenate([np.flatnonzero(keep), np.flatnonzero(~keep)])
-    if sort and not sort_here:
+    if sort and not should_sort:
         kept = order[: keep.sum()]
         order[: len(kept)] = kept[np.argsort(uniques[kept], kind="stable")]
     remap = np.empty(len(uniques), dtype=np.intp)
@@ -485,7 +494,7 @@ class GroupBy(Generic[TResult]):
         """Aggregate the selected columns.
 
         ``func`` is the name of a function for every column, or a dict of the
-        function a column.  Without it the keywords name the columns of the
+        function per column.  Without it the keywords name the columns of the
         answer: ``agg(total=("x", "sum"), mean_y=("y", "mean"))``.  ``skipna``
         overrides the one the groupby was made with.
         """

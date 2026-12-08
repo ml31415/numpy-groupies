@@ -16,7 +16,7 @@ from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_SIZE_PREFIX
 # compiles from the argument types, the type checker needs them anyway
 @njit_stable
 def step_count(group_idx: npt.NDArray[np.integer]) -> int:
-    """Return the amount of index changes within group_idx."""
+    """The number of the runs of equal labels in ``group_idx``, none for an empty one."""
     cmp_pos = 0
     steps = 1
     if len(group_idx) < 1:

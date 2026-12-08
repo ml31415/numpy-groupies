@@ -17,15 +17,9 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from numpy_groupies.grouping import SIZE_COLUMN, Frame, GroupBy, Grouping, KeyColumn
+from numpy_groupies.grouping import SERIES_COLUMN, SIZE_COLUMN, Frame, GroupBy, Grouping, KeyColumn, is_code_missing
 
 __all__ = ["PandasFrame", "groupby"]
-
-_SERIES_COLUMN = "__npg_series__"
-
-
-def _is_code_missing(codes: npt.NDArray[Any]) -> npt.NDArray[np.bool_]:
-    return codes < 0
 
 
 def _compose_key(name: Hashable, keys: pd.Series | pd.Index) -> KeyColumn:
@@ -54,7 +48,7 @@ def _compose_key(name: Hashable, keys: pd.Series | pd.Index) -> KeyColumn:
             # the code of a missing key is -1, and its key the missing value of the dtype
             return pd.Index(categories.array.take(uniques, allow_fill=True), dtype=categories.dtype)
 
-    return KeyColumn(name, np.asarray(codes), restore=restore, is_missing=_is_code_missing)
+    return KeyColumn(name, np.asarray(codes), restore=restore, is_missing=is_code_missing)
 
 
 class PandasFrame(Frame[Any]):
@@ -65,11 +59,11 @@ class PandasFrame(Frame[Any]):
         self._data = data
 
     def list_columns(self) -> list[Hashable]:
-        return [_SERIES_COLUMN] if self._is_series else list(self._data.columns)
+        return [SERIES_COLUMN] if self._is_series else list(self._data.columns)
 
     def has_column(self, name: Any) -> bool:
         if self._is_series:
-            return isinstance(name, str) and name == _SERIES_COLUMN
+            return isinstance(name, str) and name == SERIES_COLUMN
         return isinstance(name, Hashable) and name in self._data.columns
 
     def get_key(self, by: Any) -> KeyColumn:
@@ -136,7 +130,7 @@ def groupby(
         dropna=dropna,
         skipna=skipna,
         label=label,
-        selection=[_SERIES_COLUMN] if is_series else None,
+        selection=[SERIES_COLUMN] if is_series else None,
         as_column=is_series,
     )
 

@@ -24,7 +24,7 @@ from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX
 
 
 def _sum(x: Sequence[Any]) -> Any:
-    # python ints do not wrap, numpy integer scalars do (bool is not Integral)
+    # python ints do not wrap, numpy integer scalars do (np.bool_ is not Integral)
     if all(isinstance(val, numbers.Integral) for val in x):
         return sum(int(val) for val in x)
     return sum(x)

@@ -300,7 +300,7 @@ def is_duck_array(value: object) -> bool:
     )
 
 
-def iscomplexobj(x: Any) -> bool:
+def is_complex_input(x: Any) -> bool:
     """Copied from np.iscomplexobj so that we place fewer requirements on duck array types."""
 
     try:

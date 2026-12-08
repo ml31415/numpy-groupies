@@ -118,7 +118,7 @@ def test_pure_python_call_refuses_fill_value_as_jitted_code_does():
 # and through the python-level aggregate() that shares the driver with them.
 # The input checks run once per call in each of them - at the entry point of the
 # kernel for the first two (the body of the stub and the implementation of its
-# overload), in numpy_groupies.inputs.input_validation for the third - and no call ever runs
+# overload), in numpy_groupies.inputs.validate_input for the third - and no call ever runs
 # them twice, which is what the fast path of the wrapper exists to avoid.  Each
 # style is a function of the kernel it is asked of: a kernel is an overload, and
 # an overload cannot be passed into jitted code as an argument.
@@ -258,7 +258,7 @@ def test_every_call_refuses_input_driver_cannot_read(
     The drivers take one value per label and numba never looks at the bounds
     of what it reads, so the entry points of the kernel ask the two lengths
     and the bounds of the labels before the driver runs - the same questions
-    ``input_validation`` asks the python-level call.  The words of the
+    ``validate_input`` asks the python-level call.  The words of the
     complaint are the ones of ``numpy_groupies.validation``, and every way
     of calling a kernel says the very same ones.
     """

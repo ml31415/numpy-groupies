@@ -7,8 +7,9 @@ hashes are at work:
 
 - :func:`hash_key` mixes the 64 bits of a key - an integer, the ticks of a
   date, the bits of a float.  It is no hash of a name: a xor-shift, one
-  multiplication and a xor-shift, half of the finalizer of the murmur3 and
-  trimmed for the pass over the keys, which pays for it once per value.
+  multiplication and a xor-shift - the shape of half of the finalizer of the
+  murmur3, with a multiplier of its own, trimmed for the pass over the keys,
+  which pays for it once per value.
 - :func:`hash_value` is the hash of a number as the kernels meet it - a
   float by its bits, the two zeros as one value, a complex value by its two
   parts - mixed by :func:`hash_key`.
@@ -60,7 +61,7 @@ def hash_key(key: int) -> int:
     probes for the whole numbers, thousands for the multiples of 2**45.
     """
     h = key ^ (key >> 33)
-    h *= -1101885738449202979  # 0xFF51AFD7ED558CCD
+    h *= -1101885738449202979  # 0xF0B550C248AA90DD
     h ^= h >> 29
     return h
 

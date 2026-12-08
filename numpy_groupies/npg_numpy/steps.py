@@ -23,9 +23,9 @@ def step_indices(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
     group_idx = np.asarray(group_idx)
     n = group_idx.size
     if n < 1:
-        return np.array([0], dtype=np.int64)
+        return np.array([0], dtype=np.intp)
     starts = np.flatnonzero(np.diff(group_idx) != 0) + 1
-    return np.concatenate(([0], starts, [n])).astype(np.int64, copy=False)
+    return np.concatenate(([0], starts, [n])).astype(np.intp, copy=False)
 
 
 class GroupOrder(NamedTuple):

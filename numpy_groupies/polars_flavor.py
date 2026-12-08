@@ -21,11 +21,10 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from numpy_groupies.grouping import Frame, GroupBy, Grouping, KeyColumn
+from numpy_groupies.grouping import SERIES_COLUMN, Frame, GroupBy, Grouping, KeyColumn, is_code_missing
 
 __all__ = ["PolarsFrame", "groupby"]
 
-_SERIES_COLUMN = "__npg_series__"
 # the name of the answer of a series without a name
 _UNNAMED_VALUES = "value"
 
@@ -33,10 +32,6 @@ _UNNAMED_VALUES = "value"
 def _is_plain_number(column: pl.Series) -> bool:
     """Whether the column is one of numbers or booleans without a null: numpy reads those as they are."""
     return bool((column.dtype.is_numeric() or column.dtype == pl.Boolean) and column.null_count() == 0)
-
-
-def _is_code_missing(codes: npt.NDArray[Any]) -> npt.NDArray[np.bool_]:
-    return codes < 0
 
 
 def _compose_key(name: Hashable, keys: pl.Series) -> KeyColumn:
@@ -66,7 +61,7 @@ def _compose_key(name: Hashable, keys: pl.Series) -> KeyColumn:
         positions = pl.Series(uniques, dtype=pl.Int64)
         return categories.gather(pl.when(positions >= 0).then(positions).otherwise(None))
 
-    return KeyColumn(name, codes, restore=restore, is_missing=_is_code_missing)
+    return KeyColumn(name, codes, restore=restore, is_missing=is_code_missing)
 
 
 class PolarsFrame(Frame["pl.DataFrame"]):
@@ -83,7 +78,7 @@ class PolarsFrame(Frame["pl.DataFrame"]):
 
     def list_columns(self) -> list[Hashable]:
         if isinstance(self._data, pl.Series):
-            return [_SERIES_COLUMN]
+            return [SERIES_COLUMN]
         return list(self._data.columns)
 
     def has_column(self, name: Any) -> bool:
@@ -117,7 +112,7 @@ class PolarsFrame(Frame["pl.DataFrame"]):
         for position, (name, key) in enumerate(zip(grouping.names, grouping.keys)):
             series.append(pl.Series(f"key_{position}" if name is None else str(name), key))
         for name, values in columns.items():
-            if name == _SERIES_COLUMN:
+            if name == SERIES_COLUMN:
                 name = self._data.name if isinstance(self._data, pl.Series) and self._data.name else _UNNAMED_VALUES
             series.append(pl.Series(str(name), values))
         return pl.DataFrame(series)
@@ -147,7 +142,7 @@ def groupby(
         dropna=dropna,
         skipna=skipna,
         label=label,
-        selection=[_SERIES_COLUMN] if is_series else None,
+        selection=[SERIES_COLUMN] if is_series else None,
         as_column=is_series,
     )
 

@@ -19,11 +19,11 @@ from numpy_groupies.functions import (
     aggregate_common_doc,
     forced_float_types,
     forced_real_float_types,
+    func_argument_default,
 )
 from numpy_groupies.npg_purepy.compose import answer_groups
 from numpy_groupies.npg_purepy.ops import (
     _ONE_PER_ITEM,
-    _mean,
     _std,
     _topk,
     _var,
@@ -94,15 +94,12 @@ def _values_dtype(a: Sequence[Any]) -> Any:
     return None
 
 
-def _check_integer_precision(a: Sequence[Any], func: Callable[..., AScalar]) -> None:
-    """The backend-uniform overflow gates for integer var/std; the mean needs none."""
+def _check_integer_precision(a: Sequence[Any]) -> None:
+    """The backend-uniform overflow gate of the integer var and std."""
     if _a_dtype(a) is not int or len(a) == 0:
         return
     values = [int(val) for val in a]
-    low = min(values)
-    high = max(values)
-    if func is not _mean:
-        check_integer_variance_span_overflow(low, high)
+    check_integer_variance_span_overflow(min(values), max(values))
 
 
 def _is_flat(values: Sequence[Any]) -> bool:
@@ -197,8 +194,8 @@ def aggregate(
     k = 0
     largest = True
     if op is _topk:
-        k = check_topk_k(kwargs.get("k", 5))
-        largest = kwargs.get("largest", True)
+        k = check_topk_k(kwargs.get("k", func_argument_default("topk", "k")))
+        largest = kwargs.get("largest", func_argument_default("topk", "largest"))
 
     for value in idx:
         try:
@@ -275,8 +272,8 @@ def aggregate(
             # a group of nothing but nans takes the fill value
             return [fill_value] * size
         pos, idx, vals = zip(*kept)
-    if op in (_mean, _var, _std):
-        _check_integer_precision(vals, op)
+    if op in (_var, _std):
+        _check_integer_precision(vals)
     return answer_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest)
 
 

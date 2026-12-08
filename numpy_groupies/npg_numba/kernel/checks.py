@@ -52,7 +52,7 @@ def resolve_default_fill(fill_default: AScalar, out_dtype: np.dtype) -> AScalar:
 # checks go into both entry points (see ``make_stub``).  ``aggregate()`` is
 # the entry point that knows an axis, an indexed ``group_idx`` and a single
 # value repeated over every label, and it validates all of that in
-# ``numpy_groupies.input_validation`` before a driver sees anything.  The
+# ``numpy_groupies.inputs.validate_input`` before a driver sees anything.  The
 # words of the complaints live in ``numpy_groupies.validation`` - python call
 # and kernels say the same things about the same faults.
 FLAT_INPUT = "the kernels take flat one-dimensional input"
