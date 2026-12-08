@@ -323,7 +323,7 @@ The complete table and the benchmark setup are in [docs/benchmarks.md](https://g
 python -m numpy_groupies.benchmarks --numbagg --pandas --polars
 ```
 
-Which calls take the parallel path is decided by a cost model, and the model is fitted on the machine it runs on — `python -m numpy_groupies.benchmarks.mt` measures the parallel kernels against the sequential ones and prints the constants and the crossovers it finds.
+Which calls take the parallel path, and with how many threads, is decided by a cost model that knows the cache and the cores of the machine it runs on — `python -m numpy_groupies.benchmarks.mt` measures the parallel paths against the sequential ones and shows where the machine disagrees with the model.
 
 The `numpy` and `numba` columns above are not the whole story: NumPy 1.25 brought major [speed improvements to ufuncs](https://numpy.org/doc/stable/release/1.25.0-notes.html), which narrowed the gap between the NumPy and Numba implementations considerably. The authors hope that `ufunc.at` or an equivalent in NumPy or SciPy will eventually become fast enough to make this package redundant.
 

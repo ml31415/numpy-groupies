@@ -11,6 +11,7 @@ second section: the measurement of a pair of calls, the crossover of the
 paths and the report of the decisions.
 """
 
+import math
 import time
 
 import numpy as np
@@ -28,7 +29,6 @@ from numpy_groupies.benchmarks import (
     temporal_benchmark_data,
 )
 from numpy_groupies.npg_numba import mt as package_mt
-from numpy_groupies.tests.mt.helpers import is_planned_parallel
 
 
 def test_function_names_of_package():
@@ -205,11 +205,15 @@ def test_decision_of_package_matches_model():
     The tool does not change the constants of the package - it says what
     they do, so that a decision can be compared with the measurement.
     """
-
-    row = {"path": "chunked", "n_values": 1_000_000, "n_groups": 1000, "n_threads": 6}
+    machine = package_mt.machine_limits()
+    row = {"path": "chunked", "n_values": 1_000_000, "n_groups": 1000, "n_threads": 2, "state_bytes": 16}
     decision, modelled = mt._package_decision(row)
-    assert decision == bool(is_planned_parallel(1000, 6, 1_000_000))
-    assert modelled == pytest.approx(package_mt.estimate_mt_ratio(1000, 6, 1_000_000))
+    if machine.physical_cores < 2:
+        assert decision is None
+    else:
+        expected = package_mt.estimate_thread_ratio(1000, 2, 1_000_000, 16, machine.cache_size, machine.physical_cores)
+        assert modelled == pytest.approx(expected)
+        assert decision == (expected <= package_mt.MT_MAX_RATIO)
 
     row = {"path": "gather", "n_values": 1_000_000, "n_groups": 1, "n_threads": 6}
     decision, modelled = mt._package_decision(row)
@@ -217,6 +221,91 @@ def test_decision_of_package_matches_model():
         1_000_000 >= package_mt.GATHER_MT_MIN_VALUES
         and package_mt.estimate_mt_ratio(0, 6, 1_000_000, 0) <= package_mt.MT_MAX_RATIO
     )
+
+
+def test_model_has_no_answer_beyond_cores():
+    """The plan picks among the thread counts up to the physical cores: a
+    measurement of more threads is reported, and compared with nothing."""
+    machine = package_mt.MachineLimits(32 << 20, 4, 0)
+    row = {"path": "chunked", "n_values": 1_000_000, "n_groups": 1000, "n_threads": 8, "state_bytes": 8}
+    assert math.isnan(mt.modelled_ratio(row, machine))
+    assert not math.isnan(mt.modelled_ratio({**row, "n_threads": 4}, machine))
+
+
+def test_default_thread_counts_end_at_cores_and_pool():
+    assert mt.default_thread_counts(12, 6) == [1, 2, 3, 4, 6, 12]
+    assert mt.default_thread_counts(6, 3) == [1, 2, 3, 6]
+    # the cores are all the hardware threads there are
+    assert mt.default_thread_counts(4, 4) == [1, 2, 3, 4]
+    # a ladder on a large machine, and never a count beyond the pool
+    assert mt.default_thread_counts(128, 64) == [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 128]
+    assert mt.default_thread_counts(2, 8) == [1, 2]
+    assert mt.default_thread_counts(1, 1) == [1]
+
+
+def test_regime_names_values_and_states_against_cache():
+    cache = 32 << 20
+    # 16 MB of values, the states of two threads a few kilobytes
+    assert mt.regime_of(1_000_000, 100, 2, 8, cache) == "the values in the cache, the states small"
+    # 160 MB of values
+    assert mt.regime_of(10_000_000, 100, 2, 8, cache) == "the values beyond the cache, the states small"
+    # states of 3.2 MB beside 16 MB of values
+    assert mt.regime_of(1_000_000, 100_000, 4, 8, cache) == "the values in the cache, the states in the cache"
+    # states of 32 MB
+    assert (
+        mt.regime_of(10_000_000, 1_000_000, 4, 8, cache) == "the values beyond the cache, the states beyond the cache"
+    )
+
+
+def test_turns_are_measured_round_after_round():
+    """The turns take turns: a hitch of the machine hits one round of all of
+    them and not all the rounds of one."""
+    order = []
+
+    def turn_of(name, seconds):
+        def turn():
+            order.append(name)
+            return seconds
+
+        return turn
+
+    times = mt.measure_turns({"a": turn_of("a", 0.02), "b": turn_of("b", 0.01)}, budget=0.1)
+    # the first turn is called once to size the rounds - five of them here
+    assert order == ["a"] + ["a", "b"] * 5
+    assert times["a"] == pytest.approx((20_000.0, 20_000.0))
+    assert times["b"] == pytest.approx((10_000.0, 10_000.0))
+
+
+def test_plan_is_summarized_against_sequential_and_best():
+    plan_rows = [
+        {"seq_us": 100.0, "best_us": 50.0, "own_us": 50.0},
+        {"seq_us": 100.0, "best_us": 100.0, "own_us": 120.0},
+    ]
+    summary = mt.summarize_plan(plan_rows, "own_us")
+    assert summary["against_seq"] == pytest.approx(math.sqrt(0.5 * 1.2))
+    assert summary["worst_against_seq"] == pytest.approx(1.2)
+    assert summary["slower"] == 1
+    assert summary["regret"] == pytest.approx(math.sqrt(1.0 * 1.2))
+    assert summary["worst_regret"] == pytest.approx(1.2)
+
+
+def test_regimes_hold_measurement_against_model():
+    machine = package_mt.MachineLimits(32 << 20, 4, 0)
+    rows = [
+        {"n_values": 1_000_000, "n_groups": 100, "n_threads": 2, "state_bytes": 8, "seq_us": 100.0, "mt_us": ratio}
+        for ratio in (50.0, 60.0, 70.0)
+    ]
+    ((regime, n_threads, cases, measured, modelled),) = mt.summarize_regimes(rows, machine)
+    assert regime == "the values in the cache, the states small"
+    assert (n_threads, cases) == (2, 3)
+    assert measured == pytest.approx(0.6)
+    assert modelled == pytest.approx(package_mt.estimate_thread_ratio(100, 2, 1_000_000, 8, 32 << 20, 4))
+
+
+def test_state_bytes_of_chunked_operations_grow_with_state():
+    """The model weighs the state of an operation in bytes: the sum holds a
+    cell per group, the mean and the std more."""
+    assert mt.state_bytes_of("sum") < mt.state_bytes_of("mean") < mt.state_bytes_of("std")
 
 
 def test_model_of_group_path_has_term_for_groups():

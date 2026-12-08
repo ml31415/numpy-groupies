@@ -1,34 +1,36 @@
-"""Calibration benchmark and cost model for the multithreaded kernels.
+"""Calibration benchmark of the multithreaded kernels.
 
 This module is a tool of its own, not a participant of the benchmark suite:
-it measures the parallel variant of the kernels against the sequential one
-and fits the cost models that decide between them.
+it measures the parallel paths of the kernels against the sequential ones
+and holds the measurements against the cost models of the package that
+decide between them.
 
-Run it on every machine whose numbers should go into the model:
+Run it on every machine whose numbers should go into the models:
 
     python -m numpy_groupies.benchmarks.mt
 
-It measures the parallel variant of the kernels against the sequential one
-over a grid of data sizes, group counts and thread counts, fits the cost
-models to the measurements and prints the constants and the crossovers they
-imply.  No file is written - the output is the result.
+It measures over a grid of data sizes, group counts and thread counts and
+prints what the machine did next to what the package expected of it, the
+crossovers, and the decisions of the package the measurements disagree
+with.  No file is written - the output is the result.
 
 What is measured:
 
-  the chunked path   the sum: the sequential kernel of this script against
-                     the parallel one, which splits the data into chunks and
-                     gives every chunk its own partial sums.  Their ratio is
-                     free of the machinery around the kernels and shows what
-                     the machine can do.
+  the chunked path   the reductions (the sum, the count, the minimum, the
+                     mean and the std): the values are split into chunks,
+                     every thread reduces a chunk into a state of its own,
+                     and the states are folded.  Every case is called
+                     sequentially, with every thread count forced, and the
+                     way the package calls it by itself.
 
-  the group path     the median, the sort and the number of the distinct
-                     values: the sequential kernel of the package against
-                     its parallel one, which cuts the groups into ranges and
-                     lets the threads work on the ranges.
+  the group path     the median, the sort, the topk, the mode and the number
+                     of the distinct values: the sequential kernel of the
+                     package against its parallel one, which cuts the groups
+                     into ranges and lets the threads work on the ranges.
 
   the gather         the gather of ``unpack_into`` against its parallel twin.
 
-  the overhead       the fixed cost of entering the parallel path - warm
+  the overhead       the fixed cost of entering a parallel region - warm
                      (the threads of the pool spinning) and cold (the pool
                      asleep, which is what a program that calls a kernel once
                      and waits pays).
@@ -36,59 +38,61 @@ What is measured:
   the scaling        how the parallel path scales with the number of the
                      threads, one process per thread count (--scaling).  The
                      threads of the pool spin after a region and disturb the
-                     measurement of the next one in the same process, so the
-                     question of how many threads are worth it is not asked
-                     inside the grids above, where the thread counts follow
-                     one another.
+                     measurement of the next one in the same process.
 
-Every kernel is measured twice: warm and cold.  The threads of the pool spin
-for a moment after a region and sleep afterwards - about ten milliseconds -
-and waking them up costs twenty times what the region itself costs.  A
-workload that is called in a loop finds the threads awake, a program that
-calls a kernel once finds them asleep.  The floors of the model are fitted
-on the cold measurement, and the model above the floors on the warm one.
+The threads of the pool spin for a moment after a region and sleep
+afterwards - about ten milliseconds - and waking them up costs many times
+what the region itself costs.  A workload that is called in a loop finds the
+threads awake, a program that calls a kernel once finds them asleep.  The
+models of the package describe the warm call; the cold one is measured
+beside it and reported with the crossovers.
 
-The model of the chunked path:
+The chunked path has no model of this tool: the one that is checked is the
+one of the package, ``npg_numba.mt.estimate_thread_ratio``, with the cache
+and the cores of the machine at hand.  It says what a call with T threads
+takes as a multiple of the sequential one, and ``mt_thread_plan`` picks the
+fewest threads that come close to the best of it.  The report holds the two
+against the measurements:
 
-    core(n)    = CORE0 * (working set / 1 MB) ** CORE_EXP
-    sibling(n) = SMT_FRACTION * core(n)      # what an SMT thread adds
-    peak(n)    = core(n) * PEAK_FACTOR       # what the machine delivers
-    bandwidth(n, T) = min(peak(n),
-                          core(n) * min(T, phys) + sibling(n) * max(0, T - phys))
+  the regimes    the measured ratio beside the one of the model, by thread
+                 count and by the regime the constants of the model stand
+                 for - the values in the caches or beyond them (the share of
+                 a thread, the bandwidth of the memory), the states of the
+                 threads small, in the cache or beyond it (the traffic of
+                 the states).  A regime the model is off in names the
+                 constant to look at.
 
-The model has seven constants.  More of them did not help: the fit has
-several solutions that explain the measurements equally well, and they all
-come to the same decisions.  With seven, the constants that mean something
-(the bandwidth of a core, the share of an SMT thread, the costs of the
-groups) are the same, whichever start the search begins at.
+  the plan       what the package took by itself against the sequential
+                 path and against the best of the forced thread counts, with
+                 the size of the output given and without it.
 
-    kernel_seq(n, g) = n * 16 / bandwidth(n, 1)  +  g * CG_SEQ
-    kernel_mt(n, g, T) = n * 16 / bandwidth(n, T)
-                          +  g * CG_MT + T * g * C_PART + OVERHEAD(T)
-
-The bounds are structural: the SMT fraction lies between 0 and 1, the peak
-factor is at least 1, the core bandwidth never exceeds the peak.  Nothing
-can drift into the nonsense an unconstrained fit produces.
+The constants of the package are set by hand, on the cautious side of what
+several machines measured (see the comments of ``npg_numba.mt``): the tool
+shows where a machine disagrees with them, it does not fit them anew.
 
 The model of the group path is of another shape: the values of a group have
 to be together where they are worked on, so the groups are cut into ranges
 and the threads work on the ranges - nothing is folded afterwards, and the
 result is the one of the sequential kernel bit for bit.
 
-    kernel_seq(n)        = n * NS_PER_VALUE
-    kernel_mt(n, T)      = kernel_seq(n) * (SHARE + (1 - SHARE) / PARTS(T))
-                           + OVERHEAD(T)
+    kernel_seq(n, g)     = n * NS_PER_VALUE + g * NS_PER_GROUP
+    kernel_mt(n, g, T)   = kernel_seq(n, g) * (SHARE + (1 - SHARE) / PARTS(T))
+                           + OVERHEAD(T) + FIXED
     PARTS(T)             = 1 + (T - 1) * PER_THREAD
 
 ``NS_PER_VALUE`` is what one value of the operation costs, ``SHARE`` the part
 of it that stays single threaded (at most the counting sort that places the
-values before the groups can be worked on) and ``PER_THREAD`` what a thread beyond
-the first brings.
+values before the groups can be worked on) and ``PER_THREAD`` what a thread
+beyond the first brings.  The tool fits these to its measurements and prints
+them beside the ones the package carries.
 
-The script needs numpy and numba, nothing else; numpy_groupies is optional
-for the chunked path and needed for the group path.  It checks that the
+The script needs numpy, numba and numpy_groupies.  It checks that the
 parallel result equals the sequential one before it reports a timing - a
 wrong result is worse than no result.
+
+The machine has to be idle, and a team of all its hardware threads is held
+up by whatever else runs: the report says how far the fastest call and the
+median of the calls are apart.
 
 Typical runtime: a few minutes with the default grid.
 """
@@ -109,29 +113,54 @@ import time
 import numba as nb
 import numpy as np
 
+from numpy_groupies import npg_numba
 from numpy_groupies.benchmarks import _release_numba_resources
 from numpy_groupies.functions import func_extras
+from numpy_groupies.npg_numba import mt as package_mt
 from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.mt import logical_core_count, physical_core_count
-
-try:
-    from numpy_groupies import npg_numba
-    from numpy_groupies.npg_numba import mt as package_mt
-    from numpy_groupies.npg_numba.ops import distinct, order, reductions, sorting
-except ImportError:  # pragma: no cover - the package is optional
-    npg_numba = None
-    package_mt = None
-    reductions = None
-    order = None
+from numpy_groupies.npg_numba.ops import averaging, distinct, order, reductions, sorting
 
 BYTES_PER_ELEMENT = 16.0  # a float64 value and an int64 index
 
-# the thresholds of the decision
+# the thresholds of the decision, as the package carries them
 MT_MIN_VALUES = 100_000
 MT_MAX_RATIO = 0.8
 
-# the fixed cost of the parallel path, measured directly (an empty prange loop)
-OVERHEAD_US = {1: 0.0, 2: 4.7, 3: 5.0, 4: 5.2, 6: 5.8, 8: 6.4, 16: 9.0}
+# the chunked reductions that are measured.  The cheap ones decide - their
+# state weighs most against the pass over the values - and the mean and the
+# std carry the larger states
+CHUNKED_OPS = ("sum", "len", "min", "mean", "std")
+
+# the thread counts that are measured up to the physical cores of the machine
+THREAD_LADDER = (2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128)
+
+# a case of the chunked path needs so many values per group: below that the
+# states of the threads are as large as the values, which no call is spread for
+MIN_VALUES_PER_GROUP = 5
+
+# the regimes the measurements of the chunked path are reported in.  Values
+# count as cached up to twice the last-level cache - the caches of a machine
+# are more than that one - and states up to half of it, as the model of the
+# package takes them; states below a fiftieth of the values are small
+CACHED_DATA = 2.0
+STATE_CACHE_SHARE = 0.5
+SMALL_STATE_SHARE = 0.02
+
+# the rounds of a case of the chunked path: enough that one disturbance of
+# the machine does not decide it, and no more than a fast case needs
+MIN_ROUNDS = 5
+MAX_ROUNDS = 200
+
+# what the plan of the package may lose against the sequential path before a
+# case counts as one it is slower in, and how far the model may be above a
+# measurement before it is called the cautious one
+PLAN_TOLERANCE = 0.05
+MODEL_TOLERANCE = 0.2
+
+# the number of cases a list of the report names
+PLAN_LISTED = 5
 
 # the pause that lets the threads of the pool go to sleep - it has to be
 # longer than the time they spin after a region (about ten milliseconds on
@@ -160,8 +189,6 @@ def _package_ns_per_value() -> dict[str, float]:
     global _PACKAGE_NS_PER_VALUE
     if _PACKAGE_NS_PER_VALUE:
         return _PACKAGE_NS_PER_VALUE
-    if order is None:
-        return {}
     _PACKAGE_NS_PER_VALUE = {
         "median": order.NS_PER_VALUE_SELECT,
         "quantile": order.NS_PER_VALUE_SELECT,
@@ -173,58 +200,8 @@ def _package_ns_per_value() -> dict[str, float]:
     return _PACKAGE_NS_PER_VALUE
 
 
-def overhead_us(n_threads: int) -> float:
-    """The fixed cost of entering the parallel path, in microseconds."""
-    known = sorted(OVERHEAD_US)
-    if n_threads in OVERHEAD_US:
-        return OVERHEAD_US[n_threads]
-    lower = max((t for t in known if t < n_threads), default=known[0])
-    upper = min((t for t in known if t > n_threads), default=known[-1])
-    if lower == upper:
-        return OVERHEAD_US[lower]
-    weight = (n_threads - lower) / (upper - lower)
-    return OVERHEAD_US[lower] * (1 - weight) + OVERHEAD_US[upper] * weight
-
-
 # ---------------------------------------------------------------------------
-# the kernels
-#
-# the sequential one is the shape the numba backend uses: one pass over the
-# data, the running value of every group in an output array.  the parallel
-# one splits the data into chunks, gives every chunk its own partial sums,
-# and adds them up afterwards.
-#
-# the original of the sequential kernel, for the record:
-#
-#     for i in range(group_idx.size):
-#         out[group_idx[i]] += a[i]
-
-
-@njit_stable
-def sum_seq(group_idx, a, out):
-    for i in range(group_idx.size):
-        out[group_idx[i]] += a[i]
-    return out
-
-
-@njit_stable(parallel=True)
-def sum_mt(group_idx, a, partials, n_groups):
-    """The parallel sum: one row of partials per thread.
-
-    Every chunk accumulates into its own buffer and writes it to its own row
-    afterwards, so that no two threads ever write to the same place.
-    """
-    n = group_idx.size
-    n_threads = partials.shape[0]
-    chunk = (n + n_threads - 1) // n_threads
-    for t in nb.prange(n_threads):
-        start = t * chunk
-        stop = min(start + chunk, n)
-        acc = np.zeros(n_groups, a.dtype)
-        for i in range(start, stop):
-            acc[group_idx[i]] += a[i]
-        partials[t] = acc
-    return partials
+# the region
 
 
 @njit_stable(parallel=True)
@@ -378,17 +355,8 @@ def repeat_for(n_values: int) -> int:
     return int(min(100, max(3, 2e6 / max(n_values, 1))))
 
 
-def _package_kernel():
-    """The sequential kernel of numpy_groupies, if the package is there."""
-    if npg_numba is None:  # the package is optional
-        return None
-    return npg_numba.sum
-
-
 def _group_handles():
     """The handles of the operations that parallelize over the groups."""
-    if order is None:
-        return {}
     kernels = {**order.KERNELS, **sorting.KERNELS, **distinct.KERNELS}
     handles = {}
     for name in GROUP_OPS:
@@ -415,200 +383,234 @@ def _group_callers(handle, group_idx, a, n_groups, out_dtype, aux_dtype, fill_va
     return seq, par
 
 
+def state_bytes_of(op: str) -> int:
+    """The bytes the state of a chunked operation holds per group, for
+    float64 values - what the cost model of the package is handed."""
+    handle = _chunked_handles()[op]
+    measure_state = handle.state_bytes_per_group_of
+    float64 = np.dtype(np.float64)
+    return int(measure_state(StateLayout(float64, float64, float64))) if measure_state is not None else 8
+
+
+def _chunked_handles() -> dict:
+    """The handles of the operations whose values are reduced in chunks."""
+    kernels = {**reductions.KERNELS, **averaging.KERNELS}
+    return {name: kernels[name].plain for name in CHUNKED_OPS if name in kernels}
+
+
+def default_thread_counts(pool: int, cores: int) -> list[int]:
+    """The thread counts of a run: one, the counts up to the physical cores,
+    and the pool.
+
+    The plan of the package picks among the counts up to the cores, so those
+    are the ones its model has to be right about - every one of them on a
+    small machine, a ladder of them on a large one.  The pool is the count
+    beyond the cores, where a hardware thread shares its core.
+    """
+    cores = max(1, min(cores, pool))
+    counts = {1, cores, pool}
+    counts.update(t for t in THREAD_LADDER if t <= cores)
+    return sorted(counts)
+
+
+def regime_of(n_values: int, n_groups: int, n_threads: int, state_bytes: int, cache_size: int) -> str:
+    """The regime of a measurement, in the terms the model of the package is
+    built on: whether the values come out of the caches, and what the states
+    of the threads weigh beside them.
+    """
+    data_bytes = n_values * BYTES_PER_ELEMENT
+    states_bytes = n_threads * n_groups * state_bytes
+    values = "in the cache" if data_bytes <= CACHED_DATA * cache_size else "beyond the cache"
+    if states_bytes <= SMALL_STATE_SHARE * data_bytes:
+        states = "small"
+    elif states_bytes <= STATE_CACHE_SHARE * cache_size:
+        states = "in the cache"
+    else:
+        states = "beyond the cache"
+    return f"the values {values}, the states {states}"
+
+
+def time_call(call) -> float:
+    """The seconds of one call that finds the threads of the pool awake: the
+    call before it woke them."""
+    call()
+    start = time.perf_counter()
+    call()
+    return time.perf_counter() - start
+
+
+def measure_turns(turns: dict, budget: float) -> dict:
+    """The fastest and the median call of every turn, in microseconds.
+
+    A turn is a callable that answers the seconds of one call.  The turns
+    take turns, round after round: a hitch of the machine then hits one
+    round of all of them and not all the rounds of one, and the fastest
+    round is the one that counts.  ``budget`` is the seconds a turn may take
+    in all, measured by the first one.
+    """
+    first = next(iter(turns.values()))()
+    rounds = int(max(MIN_ROUNDS, min(MAX_ROUNDS, budget / max(first, 1e-5))))
+    times: dict = {key: [] for key in turns}
+    for _ in range(rounds):
+        for key, turn in turns.items():
+            times[key].append(turn())
+    return {key: (min(values) * 1e6, statistics.median(values) * 1e6) for key, values in times.items()}
+
+
+def _forced_turn(call, n_threads: int, pool: int):
+    """The turn of a call with exactly so many threads - one is the
+    sequential path, more are forced upon the plan of the package."""
+
+    def turn() -> float:
+        if n_threads < 2:
+            nb.set_num_threads(1)
+            try:
+                return time_call(call)
+            finally:
+                nb.set_num_threads(pool)
+        with package_mt.forced_threads(n_threads):
+            return time_call(call)
+
+    return turn
+
+
+def _cold_us(call, n_threads: int, pool: int) -> float:
+    """The fastest cold call with so many threads forced - zero leaves the
+    count to the package."""
+    if n_threads == 1:
+        nb.set_num_threads(1)
+        try:
+            return measure_cold(call, COLD_REPEAT)[0]
+        finally:
+            nb.set_num_threads(pool)
+    if n_threads >= 2:
+        with package_mt.forced_threads(n_threads):
+            return measure_cold(call, COLD_REPEAT)[0]
+    return measure_cold(call, COLD_REPEAT)[0]
+
+
 # ---------------------------------------------------------------------------
 # the grids
 
 
-def run_chunked_grid(sizes, group_counts, thread_counts, rounds: int, cold: bool):
-    """The measurements of the chunked path: the sum of every group.
+def run_chunked_grid(sizes, group_counts, thread_counts, ops, budget: float, cold: bool) -> tuple[list, list]:
+    """The measurements of the chunked path: the reductions of the package.
 
-    Two pairs of kernels are measured: the prototype of this script, whose
-    ratio is free of the machinery around the kernels and shows what the
-    machine can do (the bandwidth constants are fitted to it), and the
-    kernels of the package, which are what the decisions are about.
+    Every case - an operation, a number of values, a number of groups - is
+    called sequentially and with every thread count forced, in turns, and
+    then the way the package calls it by itself: with the size of the output
+    given, where the threads are planned before the call, and without it,
+    where the driver plans them after its scan of the indices.
+
+    The first list holds a row per case and forced thread count, the second
+    a row per case with what the package took by itself.
     """
     rng = np.random.default_rng(100)
-    rows = []
-    pool = nb.get_num_threads()  # the size of the pool, before any set_num_threads
-
-    package_sum = _package_kernel()
-    if package_sum is None:
-        print("numpy_groupies is not importable - the overhead of the package is unknown")
-
-    points = len(sizes) * len(group_counts) * sum(1 for t in thread_counts if t <= pool)
-    print(f"--- the chunked path, the prototype of this script: {points} points ---", flush=True)
+    rows: list = []
+    plan_rows: list = []
+    pool = nb.get_num_threads()
+    counts = [t for t in thread_counts if 2 <= t <= pool]
+    cases = [(n, g) for n in sizes for g in group_counts if g * MIN_VALUES_PER_GROUP <= n]
+    print(
+        f"--- the chunked path, {len(ops)} operations: {len(ops) * len(cases)} cases, "
+        f"{len(counts) + 1} thread counts each ---",
+        flush=True,
+    )
     print("warming up the kernels ...", flush=True)
     warm = rng.integers(0, 10, 1000)
     warm_a = rng.random(1000)
-    for t in thread_counts:
-        if t <= pool:
-            sum_mt(warm, warm_a, np.zeros((t, 10)), 10)
-    empty_parallel(warm)
-    sum_seq(warm, warm_a, np.zeros(10))
-    if package_sum is not None:
-        package_sum(warm, warm_a)
+    for op in ops:
+        npg_numba.aggregate(warm, warm_a, func=op, size=10)
+        with package_mt.forced_threads(2):
+            npg_numba.aggregate(np.resize(warm, MT_MIN_VALUES), np.resize(warm_a, MT_MIN_VALUES), func=op, size=10)
     print("         compiled, measuring", flush=True)
 
-    for n_values in sizes:
-        repeat = repeat_for(n_values)
-        for n_groups in group_counts:
-            group_idx = rng.integers(0, n_groups, n_values)
-            a = rng.random(n_values)
+    for n_values, n_groups in cases:
+        group_idx = rng.integers(0, n_groups, n_values)
+        a = rng.random(n_values)
+        for op in ops:
+            state_bytes = state_bytes_of(op)
 
-            # the sequential kernel allocates its output and fills it - the
-            # allocation is part of the cost, so it belongs into the timing
-            def seq_call(group_idx=group_idx, a=a, n_groups=n_groups):
-                out = np.zeros(n_groups)
-                sum_seq(group_idx, a, out)
-                return out
+            def call(group_idx=group_idx, a=a, op=op, n_groups=n_groups):
+                return npg_numba.aggregate(group_idx, a, func=op, size=n_groups)
 
-            if package_sum is not None:
+            def call_unsized(group_idx=group_idx, a=a, op=op):
+                return npg_numba.aggregate(group_idx, a, func=op)
 
-                def npg_call(group_idx=group_idx, a=a):
-                    return package_sum(group_idx, a)
-
-            for n_threads in thread_counts:
-                if n_threads > pool:
-                    continue
-                partials = np.zeros((n_threads, n_groups))
-
-                def mt_call(group_idx=group_idx, a=a, partials=partials, n_groups=n_groups):
-                    partials[...] = 0.0
-                    sum_mt(group_idx, a, partials, n_groups)
-                    return partials.sum(axis=0)
-
-                # the result of the parallel kernel must be the one of the
-                # sequential one - the order of the additions differs, so the
-                # comparison is a close one, not an exact one
-                want = seq_call()
-                got = mt_call()
-                if not np.allclose(got, want, rtol=1e-9, atol=1e-12):
+            # the result of the parallel path must be the one of the
+            # sequential one - the order of the additions differs, so the
+            # comparison is a close one, not an exact one
+            if counts:
+                nb.set_num_threads(1)
+                want = call()
+                nb.set_num_threads(pool)
+                with package_mt.forced_threads(counts[-1]):
+                    got = call()
+                if not np.allclose(got, want, rtol=1e-9, atol=1e-12, equal_nan=True):
                     raise SystemExit(
-                        f"the parallel sum differs from the sequential one at "
-                        f"n_values={n_values}, n_groups={n_groups}, n_threads={n_threads}"
+                        f"the parallel {op} differs from the sequential one at "
+                        f"n_values={n_values}, n_groups={n_groups}, n_threads={counts[-1]}"
                     )
 
-                # the three are measured in the same round, one after the
-                # other: a hitch of the machine then hits all of them and not
-                # only one of them, and the fastest round is the one that
-                # counts
-                nb.set_num_threads(n_threads)
-                seq = mt = npg = float("inf")
-                seq_median = mt_median = 0.0
-                for _ in range(rounds):
-                    (seq, seq_median), (mt, mt_median) = measure_pair(seq_call, mt_call, repeat)
-                    if package_sum is not None:
-                        npg, _ = measure(npg_call, repeat)
-                nb.set_num_threads(pool)
-
-                row = {
-                    "path": "chunked",
-                    "kernel": "prototype",
-                    "n_values": n_values,
-                    "n_groups": n_groups,
-                    "n_threads": n_threads,
-                    "seq_us": seq,
-                    "mt_us": mt,
-                    "npg_us": npg,
-                    "seq_median_us": seq_median,
-                    "mt_median_us": mt_median,
-                }
-                if cold:
-                    # the same call with the threads of the pool asleep: the
-                    # state of a program that calls the kernel once
-                    row["seq_cold_us"], _ = measure_cold(seq_call, COLD_REPEAT)
-                    row["mt_cold_us"], _ = measure_cold(mt_call, COLD_REPEAT)
-                rows.append(row)
-                print(
-                    f"    chunked groups={n_groups:>8} threads={n_threads:>3}  "
-                    f"seq={seq:10.1f} us  mt={mt:10.1f} us  ratio={mt / seq:.2f}",
-                    flush=True,
+            turns = {t: _forced_turn(call, t, pool) for t in [1, *counts]}
+            turns["own"] = lambda call=call: time_call(call)
+            turns["unsized"] = lambda call_unsized=call_unsized: time_call(call_unsized)
+            times = measure_turns(turns, budget)
+            seq_us, seq_median = times[1]
+            for n_threads in counts:
+                mt_us, mt_median = times[n_threads]
+                rows.append(
+                    {
+                        "path": "chunked",
+                        "op": op,
+                        "n_values": n_values,
+                        "n_groups": n_groups,
+                        "n_threads": n_threads,
+                        "state_bytes": state_bytes,
+                        "seq_us": seq_us,
+                        "mt_us": mt_us,
+                        "seq_median_us": seq_median,
+                        "mt_median_us": mt_median,
+                    }
                 )
-
-    # the kernels of the package: the decisions are about them, and the
-    # prototype carries an overhead of its own (the numpy calls around the
-    # kernel) that they do not have
-    package_rows = run_package_chunked_grid(sizes, group_counts, thread_counts, rounds, cold)
-    return rows + package_rows
-
-
-def run_package_chunked_grid(sizes, group_counts, thread_counts, rounds: int, cold: bool):
-    """The measurements of the chunked path with the kernels of the package."""
-    if reductions is None:
-        print("numpy_groupies is not importable - the package kernels cannot be measured")
-        return []
-
-    rng = np.random.default_rng(100)
-    rows = []
-    pool = nb.get_num_threads()
-    handle = reductions.sum_k.plain
-    out_dtype = np.dtype(np.float64)
-    aux_dtype = np.dtype(np.float64)
-
-    points = len(sizes) * len(group_counts) * sum(1 for t in thread_counts if t <= pool)
-    print(f"--- the chunked path, the kernels of the package: {points} points ---", flush=True)
-    print("warming up the kernels of the package ...", flush=True)
-    warm = rng.integers(0, 10, 1000)
-    warm_a = rng.random(1000)
-    handle.driver(warm, warm_a, 10, out_dtype, aux_dtype, 0.0)
-    handle.mt_driver(2, warm, warm_a, 10, out_dtype, aux_dtype, 0.0, 0, package_mt.MACHINE)
-    print("         compiled, measuring", flush=True)
-
-    for n_values in sizes:
-        repeat = repeat_for(n_values)
-        for n_groups in group_counts:
-            group_idx = rng.integers(0, n_groups, n_values)
-            a = rng.random(n_values)
-            for n_threads in thread_counts:
-                if n_threads > pool:
-                    continue
-
-                def seq_call(group_idx=group_idx, a=a, n_groups=n_groups):
-                    return handle.driver(group_idx, a, n_groups, out_dtype, aux_dtype, 0.0)
-
-                def mt_call(group_idx=group_idx, a=a, n_groups=n_groups, n_threads=n_threads):
-                    return handle.mt_driver(
-                        n_threads, group_idx, a, n_groups, out_dtype, aux_dtype, 0.0, 0, package_mt.MACHINE
-                    )
-
-                nb.set_num_threads(n_threads)
-                seq_us = mt_us = float("inf")
-                seq_median = mt_median = 0.0
-                for _ in range(rounds):
-                    (seq_us, seq_median), (mt_us, mt_median) = measure_pair(seq_call, mt_call, repeat)
-                nb.set_num_threads(pool)
-
-                row = {
-                    "path": "chunked",
-                    "kernel": "package",
-                    "n_values": n_values,
-                    "n_groups": n_groups,
-                    "n_threads": n_threads,
-                    "seq_us": seq_us,
-                    "mt_us": mt_us,
-                    "npg_us": float("inf"),
-                    "seq_median_us": seq_median,
-                    "mt_median_us": mt_median,
-                }
-                if cold:
-                    row["seq_cold_us"], _ = measure_cold(seq_call, COLD_REPEAT)
-                    row["mt_cold_us"], _ = measure_cold(mt_call, COLD_REPEAT)
-                rows.append(row)
-                print(
-                    f"    chunked (the package) groups={n_groups:>8} threads={n_threads:>3}  "
-                    f"seq={seq_us:10.1f} us  mt={mt_us:10.1f} us  ratio={mt_us / seq_us:.2f}",
-                    flush=True,
+            best_threads = min([1, *counts], key=lambda t: times[t][0])
+            picked = int(
+                package_mt.mt_thread_plan(
+                    n_groups, package_mt.mt_thread_count(), n_values, 1, state_bytes, package_mt.machine_limits()
                 )
-    return rows
+            )
+            plan_row = {
+                "path": "plan",
+                "op": op,
+                "n_values": n_values,
+                "n_groups": n_groups,
+                "picked": picked,
+                "best_threads": best_threads,
+                "seq_us": seq_us,
+                "best_us": times[best_threads][0],
+                "own_us": times["own"][0],
+                "unsized_us": times["unsized"][0],
+                "seq_median_us": seq_median,
+                "mt_median_us": times["own"][1],
+            }
+            if cold:
+                # the same calls with the threads of the pool asleep: the
+                # state of a program that calls the kernel once
+                plan_row["seq_cold_us"] = _cold_us(call, 1, pool)
+                plan_row["own_cold_us"] = _cold_us(call, 0, pool)
+            plan_rows.append(plan_row)
+            cells = "  ".join(f"T{t}={times[t][0] / seq_us:.2f}" for t in counts)
+            print(
+                f"    {op:<6} values={n_values:>10} groups={n_groups:>8}  seq={seq_us:10.1f} us  {cells}"
+                f"  the package: T{picked}={times['own'][0] / seq_us:.2f}",
+                flush=True,
+            )
+    return rows, plan_rows
 
 
 def run_group_grid(sizes, group_counts, thread_counts, rounds: int, cold: bool):
     """The measurements of the group path: the order statistics."""
     handles = _group_handles()
-    if not handles:
-        print("numpy_groupies is not importable - the group path cannot be measured")
-        return []
-
     rng = np.random.default_rng(100)
     rows = []
     pool = nb.get_num_threads()
@@ -678,10 +680,6 @@ def run_group_grid(sizes, group_counts, thread_counts, rounds: int, cold: bool):
 
 def run_gather_grid(sizes, thread_counts, rounds: int, cold: bool):
     """The measurements of the gather: one value per value."""
-    if npg_numba is None:
-        print("numpy_groupies is not importable - the gather cannot be measured")
-        return []
-
     rng = np.random.default_rng(100)
     rows = []
     pool = nb.get_num_threads()
@@ -833,36 +831,6 @@ def run_scaling(sizes, thread_counts) -> None:
 # the model
 
 
-class Model:
-    """The cost model, with the bounds built into the parameters."""
-
-    def __init__(self, params: list, phys: int):
-        (self.core0, self.core_exp, self.smt_fraction, self.peak_factor, self.cg_seq, self.cg_mt, self.c_part) = params
-        self.phys = phys
-
-    def _megabytes(self, n_values: int) -> float:
-        return max(n_values * BYTES_PER_ELEMENT / 1024 / 1024, 1e-6)
-
-    def core_bandwidth(self, n_values: int) -> float:
-        return self.core0 * self._megabytes(n_values) ** self.core_exp
-
-    def bandwidth(self, n_values: int, n_threads: int) -> float:
-        core = self.core_bandwidth(n_values)
-        sibling = min(1.0, max(0.0, self.smt_fraction)) * core
-        peak = max(core, max(1.0, self.peak_factor) * core)
-        cores = min(n_threads, self.phys)
-        siblings = max(0, n_threads - self.phys)
-        return min(peak, core * cores + sibling * siblings)
-
-    def kernel_seq_us(self, n_values: int, n_groups: int) -> float:
-        data_us = n_values * BYTES_PER_ELEMENT / self.bandwidth(n_values, 1) * 1e6
-        return data_us + n_groups * self.cg_seq / 1e3
-
-    def kernel_mt_us(self, n_values: int, n_groups: int, n_threads: int) -> float:
-        data_us = n_values * BYTES_PER_ELEMENT / self.bandwidth(n_values, n_threads) * 1e6
-        return data_us + n_groups * self.cg_mt / 1e3 + n_threads * n_groups * self.c_part / 1e3 + overhead_us(n_threads)
-
-
 class GroupModel:
     """The cost model of the path that cuts the groups into ranges.
 
@@ -903,65 +871,6 @@ class GroupModel:
         par_us = seq_us * (self.share + (1.0 - self.share) / self.parts(n_threads))
         # the fixed cost of the region and of the setting up of the ranges
         return par_us + overhead + self.fixed_us
-
-
-def fit(observations, phys: int) -> tuple[list, float, list]:
-    """A pattern search over the constants - the loss is the squared
-    logarithmic error of the times."""
-
-    def bounded(p):
-        return [
-            max(1e6, p[0]),  # CORE0
-            min(1.0, max(-1.0, p[1])),  # CORE_EXP
-            min(1.0, max(0.0, p[2])),  # SMT_FRACTION
-            max(1.0, p[3]),  # PEAK_FACTOR
-            max(0.0, p[4]),  # CG_SEQ
-            max(0.0, p[5]),  # CG_MT
-            max(0.0, p[6]),  # C_PART
-        ]
-
-    def loss(p):
-        p = bounded(p)
-        model = Model(p, phys)
-        total = 0.0
-        for obs in observations:
-            seq = model.kernel_seq_us(obs["n_values"], obs["n_groups"])
-            mt = model.kernel_mt_us(obs["n_values"], obs["n_groups"], obs["n_threads"])
-            if seq <= 0 or mt <= 0:
-                return float("inf")
-            total += (math.log(mt) - math.log(obs["mt_us"])) ** 2
-            total += (math.log(seq) - math.log(obs["seq_us"])) ** 2
-        return total
-
-    # the search starts from several places: the landscape has more than one
-    # solution that explains the measurements equally well, and the best one
-    # is not always the one a single search finds
-    starts = [
-        [20e9, 0.0, 0.2, 4.0, 1.0, 3.0, 0.1],
-        [8e9, -0.4, 0.05, 8.0, 0.5, 6.0, 0.0],
-        [30e9, 0.3, 0.4, 2.0, 2.0, 1.0, 0.3],
-    ]
-    solutions = []
-    for start in starts:
-        params = bounded(start)
-        step = [8e9, 0.3, 0.15, 1.5, 0.8, 1.5, 0.15]
-        value = loss(params)
-        for _ in range(3000):
-            improved = False
-            for i in range(len(params)):
-                for sign in (1, -1):
-                    candidate = params.copy()
-                    candidate[i] = params[i] + sign * step[i]
-                    trial = loss(candidate)
-                    if trial < value - 1e-12:
-                        value, params, improved = trial, candidate, True
-            if not improved:
-                step = [s * 0.5 for s in step]
-                if abs(step[0]) < 1e5:
-                    break
-        solutions.append((value, bounded(params)))
-    solutions.sort(key=lambda item: item[0])
-    return solutions[0][1], solutions[0][0], [s for _, s in solutions]
 
 
 def fit_group(observations, overhead_us_by_threads: dict) -> tuple[GroupModel, float]:
@@ -1112,18 +1021,164 @@ def _spread(rows: list) -> tuple[float, float]:
     return spreads[len(spreads) // 2], spreads[-1]
 
 
-def report(rows: list, info: dict, overhead_rows: list, verbose: bool) -> None:
-    phys = int(info["physical_cores"])
-    chunked = [r for r in rows if r["path"] == "chunked" and r.get("kernel") == "prototype"]
-    package = [r for r in rows if r["path"] == "chunked" and r.get("kernel") == "package"]
+def geometric_mean(values) -> float:
+    """The geometric mean - the mean of ratios."""
+    values = list(values)
+    if not values:
+        return float("nan")
+    return math.exp(sum(math.log(value) for value in values) / len(values))
+
+
+def modelled_ratio(row: dict, machine) -> float:
+    """What the model of the package says about a measurement of the chunked
+    path: the time with the threads of the row as a multiple of the
+    sequential one, on the machine at hand.
+
+    The model has no answer for more threads than the machine has physical
+    cores - the plan picks among the counts up to them, and a thread that
+    shares its core is none of the model - so such a row gets a nan.
+    """
+    if row["n_threads"] > machine.physical_cores:
+        return float("nan")
+    return float(
+        package_mt.estimate_thread_ratio(
+            row["n_groups"],
+            row["n_threads"],
+            row["n_values"],
+            row.get("state_bytes", 8),
+            machine.cache_size,
+            machine.physical_cores,
+        )
+    )
+
+
+def summarize_regimes(rows: list, machine) -> list:
+    """The measurements of the chunked path against the model of the
+    package, regime by regime and thread count by thread count.
+
+    Every entry is ``(regime, threads, cases, measured, modelled)``: the
+    median of the measured ratios and the median of what the model says
+    about the same cases.  The regimes are the ones the constants of the
+    model stand for, so a regime the model is off in names the constant.
+    """
+    cells: dict = {}
+    for row in rows:
+        regime = regime_of(
+            row["n_values"], row["n_groups"], row["n_threads"], row.get("state_bytes", 8), machine.cache_size
+        )
+        measured = row["mt_us"] / row["seq_us"]
+        cells.setdefault((regime, row["n_threads"]), []).append((measured, modelled_ratio(row, machine)))
+    summary = []
+    for (regime, n_threads), pairs in sorted(cells.items()):
+        measured = statistics.median(pair[0] for pair in pairs)
+        # a nan throughout where the threads are beyond the cores
+        modelled = statistics.median(pair[1] for pair in pairs)
+        summary.append((regime, n_threads, len(pairs), measured, modelled))
+    return summary
+
+
+def summarize_plan(plan_rows: list, key: str) -> dict:
+    """What the package took by itself, against the sequential path and
+    against the best of the forced thread counts.
+
+    ``key`` names the time of the package - with the size of the output
+    given, or without it.  The regret is what the best thread count would
+    have saved: one where the plan picked it.
+    """
+    against_seq = [row[key] / row["seq_us"] for row in plan_rows]
+    regrets = [row[key] / row["best_us"] for row in plan_rows]
+    return {
+        "against_seq": geometric_mean(against_seq),
+        "worst_against_seq": max(against_seq, default=float("nan")),
+        "slower": sum(1 for ratio in against_seq if ratio > 1.0 + PLAN_TOLERANCE),
+        "regret": geometric_mean(regrets),
+        "worst_regret": max(regrets, default=float("nan")),
+    }
+
+
+def _case(row: dict) -> str:
+    return f"{row['op']:<6} {row['n_values']:>10,} values {row['n_groups']:>9,} groups"
+
+
+def report_chunked(rows: list, plan_rows: list, verbose: bool) -> None:
+    """The chunked path: the measurements against the model of the package,
+    and the plan of the package against the best thread count."""
+    machine = package_mt.machine_limits()
+    print("\n=== the chunked path (the reductions) ===")
+    print(
+        f"    {len(plan_rows)} cases, the model of the package on this machine: a cache of "
+        f"{machine.cache_size / 2**20:.0f} MB, {machine.physical_cores} physical cores"
+    )
+    print("\n    the parallel path as a multiple of the sequential one - the median of the")
+    print("    cases of a regime, measured and as the model of the package says it:")
+    regime = None
+    for name, n_threads, cases, measured, modelled in summarize_regimes(rows, machine):
+        if name != regime:
+            regime = name
+            print(f"\n      {name}")
+            print(f"      {'threads':>9} {'cases':>6} {'measured':>9} {'model':>7}")
+        mark = ""
+        if modelled <= MT_MAX_RATIO < measured:
+            mark = "  the model promises more than was measured"
+        elif measured <= MT_MAX_RATIO < modelled and measured < modelled * (1.0 - MODEL_TOLERANCE):
+            mark = "  the model is the cautious one"
+        if modelled != modelled:
+            print(f"      {n_threads:>9} {cases:>6} {measured:>9.2f} {'-':>7}  beyond the cores, not planned")
+            continue
+        print(f"      {n_threads:>9} {cases:>6} {measured:>9.2f} {modelled:>7.2f}{mark}")
+
+    print("\n    what the package takes by itself - the plan of the threads:")
+    for key, what in (("own_us", "the size given"), ("unsized_us", "the size scanned for")):
+        summary = summarize_plan(plan_rows, key)
+        print(
+            f"      {what + ':':<22} {summary['against_seq']:.2f} of the sequential time (the worst case "
+            f"{summary['worst_against_seq']:.2f}, {summary['slower']} slower than it by more than "
+            f"{PLAN_TOLERANCE:.0%}), {summary['regret']:.2f} of the best thread count (the worst {summary['worst_regret']:.2f})"
+        )
+    slowest = sorted(plan_rows, key=lambda row: -row["own_us"] / row["seq_us"])[:PLAN_LISTED]
+    print("      the cases the plan gains least in, or loses:")
+    for row in slowest:
+        print(
+            f"        {_case(row)}  {row['own_us'] / row['seq_us']:.2f} of the sequential time,"
+            f" took {row['picked']} threads, the best were {row['best_threads']}"
+        )
+    regretted = sorted(plan_rows, key=lambda row: -row["own_us"] / row["best_us"])[:PLAN_LISTED]
+    print("      the cases the plan leaves most in:")
+    for row in regretted:
+        print(
+            f"        {_case(row)}  {row['own_us'] / row['best_us']:.2f} of the best thread count,"
+            f" took {row['picked']} threads, the best were {row['best_threads']}"
+        )
+
+    warm_cross, warm_below = crossover(plan_rows, "seq_us", "own_us", MT_MAX_RATIO)
+    cold_cross, cold_below = crossover(plan_rows, "seq_cold_us", "own_cold_us", MT_MAX_RATIO)
+    print(f"\n    the crossover: warm at {_values(warm_cross)} (below {_values(warm_below)} it does not pay)")
+    print(f"                   cold at {_values(cold_cross)} (below {_values(cold_below)} it does not pay)")
+    print(f"    the floor of the package: {package_mt.MT_MIN_VALUES:,} values")
+
+    if verbose:
+        print("\n    every case: the measured ratio and the one of the model, per thread count")
+        threads = sorted({row["n_threads"] for row in rows})
+        print("    " + " " * 44 + "".join(f"{'T=' + str(t):>13}" for t in threads))
+        by_case: dict = {}
+        for row in rows:
+            by_case.setdefault((row["op"], row["n_values"], row["n_groups"]), {})[row["n_threads"]] = row
+        for cells in by_case.values():
+            line = ""
+            for t in threads:
+                row = cells.get(t)
+                line += (
+                    f"{'-':>13}"
+                    if row is None
+                    else f"{row['mt_us'] / row['seq_us']:>7.2f}/{modelled_ratio(row, machine):<5.2f}"
+                )
+            print(f"    {_case(next(iter(cells.values()))):<44}{line}")
+
+
+def report(rows: list, plan_rows: list, overhead_rows: list, verbose: bool) -> None:
+    chunked = [r for r in rows if r["path"] == "chunked"]
     group = [r for r in rows if r["path"] == "group"]
     gather = [r for r in rows if r["path"] == "gather"]
-    if package_mt is not None:
-        GATHER_MT_MIN_VALUES = package_mt.GATHER_MT_MIN_VALUES
-        MT_MIN_VALUES = package_mt.MT_MIN_VALUES
-    else:
-        GATHER_MT_MIN_VALUES = MT_MIN_VALUES = 0
-
     # the cost of the region, warm and cold
     warm_overhead = {r["n_threads"]: r["warm_us"] for r in overhead_rows}
     cold_overhead = {r["n_threads"]: r["cold_us"] for r in overhead_rows}
@@ -1142,7 +1197,7 @@ def report(rows: list, info: dict, overhead_rows: list, verbose: bool) -> None:
     print("    the fastest call against the median of the calls - a spread of two and more")
     print("    means that the machine was busy and that the numbers below are worth little")
     for name, part in (
-        ("the chunked path", [r for r in rows if r["path"] == "chunked" and r.get("kernel") == "package"]),
+        ("the chunked path", chunked),
         ("the group path", [r for r in rows if r["path"] == "group"]),
         ("the gather", [r for r in rows if r["path"] == "gather"]),
     ):
@@ -1154,49 +1209,7 @@ def report(rows: list, info: dict, overhead_rows: list, verbose: bool) -> None:
 
     # the chunked path
     if chunked:
-        print("\n=== the chunked path (the sum) ===")
-        print("    the prototype of the script and the kernel of the package are both")
-        print("    measured - the constants are fitted to the prototype, the crossovers")
-        print("    and the decisions to the kernel of the package")
-        params, loss_value, _solutions = fit(chunked, phys)
-        model = Model(params, phys)
-        print(f"    {len(chunked)} observations of the prototype, {phys} physical cores")
-        print("    the constants:")
-        names = [
-            ("CORE0", "the bandwidth of one core at a working set of 1 MB"),
-            ("CORE_EXP", "how it depends on the working set"),
-            ("SMT_FRACTION", "what an SMT thread brings in relation to a core"),
-            ("PEAK_FACTOR", "the peak of the machine, in cores"),
-            ("CG_SEQ", "ns per group, sequential"),
-            ("CG_MT", "ns per group, parallel"),
-            ("C_PART", "ns per element of the partial matrix"),
-        ]
-        for i, (name, what) in enumerate(names):
-            print(f"      {name:<13} = {params[i]:<12.6g} # {what}")
-        print(f"      residual error (log RMS) = {math.sqrt(loss_value / (2 * len(chunked))):.4f}")
-        warm_cross, warm_below = crossover(package, "seq_us", "mt_us", MT_MAX_RATIO)
-        cold_cross, cold_below = crossover(package, "seq_cold_us", "mt_cold_us", MT_MAX_RATIO)
-        print(f"    the crossover: warm at {_values(warm_cross)} (below {_values(warm_below)} it does not pay)")
-        print(f"                   cold at {_values(cold_cross)} (below {_values(cold_below)} it does not pay)")
-        print(f"    the floor of the package: {MT_MIN_VALUES:,} values")
-        if verbose:
-            print("\n    the times of the model against the measurement (sequential / parallel, us):")
-            sizes = sorted({r["n_values"] for r in chunked})
-            threads = sorted({r["n_threads"] for r in chunked})
-            print("    " + " " * 12 + "".join(f"{'T=' + str(t):>22}" for t in threads))
-            for n in sizes:
-                cells = ""
-                for t in threads:
-                    measured = [r for r in chunked if r["n_values"] == n and r["n_threads"] == t]
-                    if not measured:
-                        cells += f"{'-':>22}"
-                        continue
-                    row = measured[0]
-                    seq_model = model.kernel_seq_us(n, row["n_groups"])
-                    mt_model = model.kernel_mt_us(n, row["n_groups"], t)
-                    cells += f"{row['seq_us']:>7.0f}/{row['mt_us']:<6.0f}{seq_model:>5.0f}/{mt_model:<4.0f}"
-                print(f"    {n:>10} MB{cells}")
-            print("    (per cell: measured seq/mt, then model seq/mt)")
+        report_chunked(chunked, plan_rows, verbose)
 
     # the group path
     if group:
@@ -1220,10 +1233,7 @@ def report(rows: list, info: dict, overhead_rows: list, verbose: bool) -> None:
             print(f"      residual error (log RMS) = {math.sqrt(loss_value / (2 * len(observations))):.4f}")
             print(f"      the crossover: warm at {_values(warm_cross)} (below {_values(warm_below)} it does not pay)")
             print(f"                     cold at {_values(cold_cross)} (below {_values(cold_below)} it does not pay)")
-        try:
-            print(f"    the floor of the package: {package_mt.GROUP_MT_MIN_VALUES:,} values")
-        except AttributeError:
-            pass
+        print(f"    the floor of the package: {package_mt.GROUP_MT_MIN_VALUES:,} values")
 
     # the gather
     if gather:
@@ -1234,16 +1244,14 @@ def report(rows: list, info: dict, overhead_rows: list, verbose: bool) -> None:
         print("    values and holds no state, so it needs no constants of its own")
         print(f"    the crossover: warm at {_values(warm_cross)} (below {_values(warm_below)} it does not pay)")
         print(f"                   cold at {_values(cold_cross)} (below {_values(cold_below)} it does not pay)")
-        print(f"    the floor of the package: {GATHER_MT_MIN_VALUES:,} values")
+        print(f"    the floor of the package: {package_mt.GATHER_MT_MIN_VALUES:,} values")
 
     # the decisions of the package: what it takes against what the
     # measurement says
     print("\n=== the decisions of the package ===")
     disagreements = []
     for row in rows:
-        n = row["n_values"]
-        t = row["n_threads"]
-        if t < 2:
+        if row["n_threads"] < 2:
             continue
         decision, modelled = _package_decision(row)
         if decision is None:
@@ -1279,15 +1287,16 @@ def _package_decision(row: dict) -> tuple[bool | None, float]:
     constants it carries now - the tool does not change them, it says what
     they do.
     """
-    if package_mt is None:
-        return None, float("nan")
     n, g, t = row["n_values"], row["n_groups"], row["n_threads"]
     if row["path"] == "chunked":
-        # the plan of a machine of that many cores and the cache the package
-        # takes where a machine names none
-        machine = package_mt.MachineLimits(package_mt.DEFAULT_CACHE_SIZE, t, 0)
-        decision = bool(package_mt.mt_thread_plan(g, t, n, 1, 8, machine) > 1)
-        modelled = package_mt.estimate_mt_ratio(g, t, n)
+        # the threads of the row on the machine at hand: whether the model
+        # takes that many for worth it, which is what the measurement of
+        # that many answers
+        modelled = modelled_ratio(row, package_mt.machine_limits())
+        if modelled != modelled:
+            # more threads than cores: nothing the plan decides about
+            return None, modelled
+        decision = bool(n >= package_mt.MT_MIN_VALUES and modelled <= package_mt.MT_MAX_RATIO)
     elif row["path"] == "gather":
         decision = bool(
             n >= package_mt.GATHER_MT_MIN_VALUES and package_mt.estimate_mt_ratio(0, t, n, 0) <= package_mt.MT_MAX_RATIO
@@ -1311,9 +1320,26 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "--sizes",
-        default="50000,500000,2000000,10000000",
+        default="100000,500000,2000000,10000000",
         help="comma-separated numbers of values to measure (the chunked path)",
     )
+    parser.add_argument(
+        "--chunked-groups",
+        default="10,1000,100000,1000000",
+        help="comma-separated numbers of groups to measure (the chunked path)",
+    )
+    parser.add_argument(
+        "--funcs",
+        default=",".join(CHUNKED_OPS),
+        help=f"comma-separated operations of the chunked path to measure, of: {', '.join(CHUNKED_OPS)}",
+    )
+    parser.add_argument(
+        "--budget",
+        type=float,
+        default=0.25,
+        help="seconds of measuring one thread count of one case of the chunked path (default: 0.25)",
+    )
+    parser.add_argument("--no-chunked", action="store_true", help="skip the chunked path measurements")
     parser.add_argument(
         "--group-sizes",
         default="20000,100000,500000",
@@ -1327,14 +1353,19 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--groups",
         default="1000,100000",
-        help="comma-separated numbers of groups to measure",
+        help="comma-separated numbers of groups to measure (the group path)",
     )
     parser.add_argument(
         "--threads",
         default="",
-        help="comma-separated thread counts to measure (default: 1, the powers of two, and the pool size)",
+        help="comma-separated thread counts to measure (default: one, the counts up to the physical cores, the pool)",
     )
-    parser.add_argument("--rounds", type=int, default=3, help="measurement rounds, the fastest counts (default: 3)")
+    parser.add_argument(
+        "--rounds",
+        type=int,
+        default=3,
+        help="measurement rounds of the group path and of the gather, the fastest counts (default: 3)",
+    )
     parser.add_argument("--no-cold", action="store_true", help="skip the measurements with the threads asleep")
     parser.add_argument("--no-gather", action="store_true", help="skip the gather measurements")
     parser.add_argument("--no-group", action="store_true", help="skip the group path measurements")
@@ -1354,15 +1385,7 @@ def main(argv=None) -> int:
     if args.threads:
         thread_counts = [int(t) for t in args.threads.split(",")]
     else:
-        # one thread, then the powers of two, the pool itself at the end:
-        # the bandwidth of the threads saturates early, and a count in
-        # between moves the numbers by less than the noise of the machine -
-        # a pool of a hundred threads is then still a handful of points
-        thread_counts = [1]
-        while thread_counts[-1] * 2 < pool:
-            thread_counts.append(thread_counts[-1] * 2)
-        if thread_counts[-1] != pool:
-            thread_counts.append(pool)
+        thread_counts = default_thread_counts(pool, physical_core_count())
     # measured from the pool downwards: a pool that grows launches workers of
     # the openmp layer, and a launch ignores the interrupt for the whole
     # process - one that happened while a grid runs would swallow it until
@@ -1372,6 +1395,11 @@ def main(argv=None) -> int:
     group_sizes = [int(s) for s in args.group_sizes.split(",")]
     gather_sizes = [int(s) for s in args.gather_sizes.split(",")]
     group_counts = [int(g) for g in args.groups.split(",")]
+    chunked_groups = [int(g) for g in args.chunked_groups.split(",")]
+    ops = [op for op in args.funcs.split(",") if op]
+    unknown = [op for op in ops if op not in CHUNKED_OPS]
+    if unknown:
+        parser.error(f"no operation of the chunked path: {', '.join(unknown)} (known: {', '.join(CHUNKED_OPS)})")
 
     info = machine_info()
     print("=== the machine ===")
@@ -1388,7 +1416,10 @@ def main(argv=None) -> int:
         print()
 
     cold = not args.no_cold
-    rows = run_chunked_grid(sizes, group_counts, thread_counts, args.rounds, cold)
+    rows: list = []
+    plan_rows: list = []
+    if not args.no_chunked:
+        rows, plan_rows = run_chunked_grid(sizes, chunked_groups, thread_counts, ops, args.budget, cold)
     if not args.no_group:
         rows += run_group_grid(group_sizes, group_counts, thread_counts, args.rounds, cold)
     if not args.no_gather:
@@ -1396,7 +1427,7 @@ def main(argv=None) -> int:
     overhead_rows = run_overhead(thread_counts, args.rounds)
     if args.scaling:
         run_scaling(sizes, thread_counts)
-    report(rows, info, overhead_rows, args.verbose)
+    report(rows, plan_rows, overhead_rows, args.verbose)
     return 0
 
 
