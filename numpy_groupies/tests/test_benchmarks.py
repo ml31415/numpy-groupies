@@ -28,7 +28,7 @@ from numpy_groupies.benchmarks import (
     temporal_benchmark_data,
 )
 from numpy_groupies.npg_numba import mt as package_mt
-from numpy_groupies.tests.thread_plan import is_planned_parallel
+from numpy_groupies.tests.mt.helpers import is_planned_parallel
 
 
 def test_function_names_of_package():

@@ -28,8 +28,8 @@ from numpy_groupies.tests.helpers import (
     assert_matches_the_group_loop,
     func_list,
 )
+from numpy_groupies.tests.mt.helpers import is_planned_parallel
 from numpy_groupies.tests.test_complex import complex_funcs
-from numpy_groupies.tests.thread_plan import is_planned_parallel
 
 # the values of the block and the functions that answer for them - the
 # complex values are only asked of the functions whose result is defined for
@@ -102,6 +102,6 @@ def test_big_data_reaches_parallel_path(block):
         assert mt.should_use_group_mt(groups, 4, n_values, ns_per_value)
 
 
-# test_the_parallel_path_is_the_one_that_runs lives in test_mt_kernels.py
+# test_the_parallel_path_is_the_one_that_runs lives in mt/test_chunked.py
 # (``test_the_number_of_the_threads_of_a_call_reaches_the_kernel``): the same
 # tripwire over the same data, over every number of the threads above one.
