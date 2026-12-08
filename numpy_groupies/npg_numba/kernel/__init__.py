@@ -42,7 +42,7 @@ the same number of threads - the float sums differ in the last bits from the
 sequential ones, the extremes, the counts and the logic are exact.  More
 chunks than threads would not keep a call from waiting for a busy core: the
 threading layer hands every thread its share and none takes over another's
-(see ``mt.MT_CHUNKS_PER_THREAD``).
+(see ``mt.team_limit``).
 
 The factory assembles these into ONE compiled driver per operation that owns
 the group loop, bounds checks and pass structure, and exposes it as a function
