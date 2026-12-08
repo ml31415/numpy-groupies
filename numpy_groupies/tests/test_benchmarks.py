@@ -167,10 +167,13 @@ def test_numbagg_column_has_no_plain_reductions():
 
 
 def test_benchmark_data_holds_group_of_nans_and_group_without():
-    a, nana, group_idx = benchmark_data(size=5000, groups=20)
+    a, nana, group_idx = benchmark_data(size=50_000, groups=100)
     assert np.isnan(nana[group_idx == 0]).all()
     assert not np.isnan(nana[group_idx == 1]).any()
     assert not np.isnan(a).any()
+    # few groups are large ones: a group of nans alone would be a share of
+    # the values the nan functions are not measured on
+    benchmark_data(size=5000, groups=10)
 
 
 def test_versions_line_names_machine_and_threads_of_participants():

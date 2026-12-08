@@ -247,10 +247,11 @@ def benchmark_data(size=5e5, seed=100, groups=1000):
     a[a > 0.8] = 0
     nana = a.copy()
     nana[(nana < 0.2) & (nana != 0)] = np.nan
-    if groups >= 2:
+    if groups >= 100:
         # a group of nans alone and a group without one: what a participant
         # answers for the two tells a function that leaves the nans out from
-        # one that does something else with them
+        # one that does something else with them.  Not with a handful of
+        # groups, where one of them is a share of the values that counts
         nana[group_idx == 0] = np.nan
         nana[group_idx == 1] = a[group_idx == 1]
     nan_share = np.mean(np.isnan(nana))
