@@ -742,3 +742,18 @@ def test_custom_callable_sees_values(impl):
 def test_timedelta_scalar_sum(impl):
     res = impl.aggregate(np.array([0]), np.timedelta64(5, "s"), func="sum", size=1)
     assert res[0] == np.timedelta64(5, "s")
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_sort_keeps_largest_tick_beside_nat(impl, reverse):
+    """The largest tick stands in for the NaT while a group is sorted - a group
+    that holds that very tick as a value keeps it, and as many NaT as it had."""
+    largest, nat = np.iinfo(np.int64).max, np.iinfo(np.int64).min
+    a = np.array([largest, nat, 0, 5, largest, nat, largest], dtype=np.int64).view("M8[ns]")
+    group_idx = np.array([0, 0, 1, 0, 2, 2, 2])
+    got = impl.aggregate(group_idx, a, func="sort", reverse=reverse).view(np.int64)
+    if reverse:
+        expected = [nat, largest, 0, 5, nat, largest, largest]
+    else:
+        expected = [5, largest, 0, nat, largest, largest, nat]
+    np.testing.assert_array_equal(got, expected)
