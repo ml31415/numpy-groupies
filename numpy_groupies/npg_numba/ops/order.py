@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.npg_numba.comparators import complex_less
 from numpy_groupies.npg_numba.grouped.drivers import block_scratch, group_factories, no_scratch
 from numpy_groupies.npg_numba.grouped.select import holds_nat_tick, select_value, valid_nan, valid_nan_scan, valid_plain
 from numpy_groupies.npg_numba.jit import njit_stable
@@ -24,7 +25,7 @@ from numpy_groupies.npg_numba.kernel.build import (
     make_tick_call,
     make_tick_call_q,
 )
-from numpy_groupies.npg_numba.kernel.rules import complex_less, rule_float, rule_int64
+from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64
 from numpy_groupies.temporal import NAT_TICK
 
 

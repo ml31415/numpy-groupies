@@ -10,8 +10,9 @@ from typing import Any, NamedTuple
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.npg_numba.comparators import complex_less
 from numpy_groupies.npg_numba.kernel.build import build_kernel
-from numpy_groupies.npg_numba.kernel.rules import complex_less, rule_same, rule_widen_int
+from numpy_groupies.npg_numba.kernel.rules import rule_same, rule_widen_int
 
 
 class CumulativeState(NamedTuple):
