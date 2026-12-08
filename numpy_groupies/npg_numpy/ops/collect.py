@@ -12,7 +12,7 @@ from numpy_groupies.npg_numpy.steps import sort_key
 from numpy_groupies.typing import AScalar
 
 
-def _array(
+def array_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -26,7 +26,7 @@ def _array(
     return blocks_to_object_array(blocks, group_idx, fill_value)
 
 
-def _generic_callable(
+def generic_callable(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -36,7 +36,7 @@ def _generic_callable(
     **kwargs: Any,
 ) -> npt.NDArray[np.number]:
     """groups a by inds and applies func to each group in turn, into an array."""
-    groups = _array(group_idx, a, size, ())
+    groups = array_op(group_idx, a, size, ())
     ret = np.full(size, fill_value, dtype=dtype or np.float64)
 
     for i, grp in enumerate(groups):
@@ -73,5 +73,5 @@ def blocks_to_object_array(
 # the operations of the module by the name of their function: the table the
 # backend is put together from
 OPS = {
-    "array": _array,
+    "array": array_op,
 }

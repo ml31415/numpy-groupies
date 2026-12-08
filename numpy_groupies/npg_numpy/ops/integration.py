@@ -4,11 +4,11 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import iscomplexobj
-from numpy_groupies.npg_numpy.ops.reductions import _first, _last, _sum
+from numpy_groupies.npg_numpy.ops.reductions import first_op, last_op, sum_op
 from numpy_groupies.typing import AScalar
 
 
-def _trapezoid(
+def trapezoid_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -25,16 +25,16 @@ def _trapezoid(
 
     group_idx = np.array([4, 3, 3, 4, 4, 1, 1, 1, 7, 8, 7, 4, 3, 3, 1, 1])
     a = np.array([3, 4, 1, 3, 9, 9, 6, 7, 7, 0, 8, 2, 1, 8, 9, 8])
-    _trapezoid(group_idx, a, np.max(group_idx) + 1)
+    trapezoid_op(group_idx, a, np.max(group_idx) + 1)
     >>> array([ 0. , 30.5,  0. ,  8. , 14.5,  0. ,  0. ,  7.5,  0. ])
     """
     # complex samples integrate to complex values, real ones stay float64
     dtype = dtype or (a.dtype if iscomplexobj(a) else np.float64)
     # the helpers answer in the dtype of their own signature - the policy
     # above decides between the complex dtype of the samples and float64
-    total = _sum(group_idx, a, size, 0, dtype=dtype)
-    first = _first(group_idx, a, size, 0, dtype=dtype)
-    last = _last(group_idx, a, size, 0, dtype=dtype)
+    total = sum_op(group_idx, a, size, 0, dtype=dtype)
+    first = first_op(group_idx, a, size, 0, dtype=dtype)
+    last = last_op(group_idx, a, size, 0, dtype=dtype)
     ret = (total - 0.5 * (first + last)) * dx
 
     counts = np.bincount(group_idx, minlength=size)
@@ -49,5 +49,5 @@ def _trapezoid(
 # the operations of the module by the name of their function: the table the
 # backend is put together from
 OPS = {
-    "trapezoid": _trapezoid,
+    "trapezoid": trapezoid_op,
 }

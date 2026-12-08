@@ -11,7 +11,7 @@ from numpy_groupies.npg_numpy.steps import group_order, sort_key
 from numpy_groupies.typing import AResult, AScalar
 
 
-def _topk(
+def topk_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -63,7 +63,7 @@ def _topk(
     return out
 
 
-def _sort(
+def sort_op(
     group_idx: npt.NDArray[np.integer],
     a: Any,
     size: int | tuple[int, ...] | None = None,
@@ -94,6 +94,6 @@ def _sort(
 # the operations of the module by the name of their function: the table the
 # backend is put together from
 OPS = {
-    "sort": _sort,
-    "topk": _topk,
+    "sort": sort_op,
+    "topk": topk_op,
 }

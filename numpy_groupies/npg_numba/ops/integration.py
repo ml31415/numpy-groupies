@@ -68,7 +68,7 @@ def _trapezoid_untouched(st: TrapezoidState) -> npt.NDArray[np.bool_]:
     return st.untouched
 
 
-trapezoid = build_kernel(
+trapezoid_k = build_kernel(
     "trapezoid",
     init=_trapezoid_init,
     update=_trapezoid_update,
@@ -86,5 +86,5 @@ trapezoid = build_kernel(
 # the kernels of the module by the name of their function: the table the
 # backend is put together from
 KERNELS = {
-    "trapezoid": trapezoid,
+    "trapezoid": trapezoid_k,
 }

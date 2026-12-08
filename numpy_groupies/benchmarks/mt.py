@@ -541,7 +541,7 @@ def run_package_chunked_grid(sizes, group_counts, thread_counts, rounds: int, co
     rng = np.random.default_rng(100)
     rows = []
     pool = nb.get_num_threads()
-    handle = reductions.sum.plain
+    handle = reductions.sum_k.plain
     out_dtype = np.dtype(np.float64)
     aux_dtype = np.dtype(np.float64)
 

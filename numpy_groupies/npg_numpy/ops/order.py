@@ -16,7 +16,7 @@ from numpy_groupies.typing import AScalar
 _QUANTILE_METHODS = QUANTILE_METHODS
 
 
-def _median(
+def median_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -32,7 +32,7 @@ def _median(
 
     group_idx = np.array([4, 3, 3, 4, 4, 1, 1, 1, 7, 8, 7, 4, 3, 3, 1, 1])
     a = np.array([3, 4, 1, 3, 9, 9, 6, 7, 7, 0, 8, 2, 1, 8, 9, 8])
-    _median(group_idx, a, np.max(group_idx) + 1)
+    median_op(group_idx, a, np.max(group_idx) + 1)
     >>> array([0. , 8. , 4.5, 3. , 0. , 0. , 0. , 7.5, 0. ])
     """
     if group_idx.size == 0:
@@ -75,7 +75,7 @@ def _median(
     return ret
 
 
-def _quantile(
+def quantile_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -94,7 +94,7 @@ def _quantile(
 
     group_idx = np.array([4, 3, 3, 4, 4, 1, 1, 1, 7, 8, 7, 4, 3, 3, 1, 1])
     a = np.array([3, 4, 1, 3, 9, 9, 6, 7, 7, 0, 8, 2, 1, 8, 9, 8])
-    _quantile(group_idx, a, np.max(group_idx) + 1, q=0.5)
+    quantile_op(group_idx, a, np.max(group_idx) + 1, q=0.5)
     >>> array([0. , 8. , 4.5, 3. , 0. , 0. , 0. , 7.5, 0. ])
     """
     if method not in _QUANTILE_METHODS:
@@ -161,7 +161,7 @@ def _quantile(
     return ret
 
 
-def _percentile(
+def percentile_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -173,7 +173,7 @@ def _percentile(
     """The percentile of the values within each group - the quantile in percent."""
     if not 0.0 <= q <= 100.0:
         raise ValueError("Percentiles must be in the range [0, 100]")
-    return _quantile(group_idx, a, size, fill_value, dtype=dtype, q=q / 100.0, method=method)
+    return quantile_op(group_idx, a, size, fill_value, dtype=dtype, q=q / 100.0, method=method)
 
 
 # ---------------------------------------------------------------------------
@@ -279,7 +279,7 @@ def _temporal_group_median(
     return ret
 
 
-def _temporal_median(
+def temporal_median(
     group_idx: npt.NDArray[np.integer],
     ticks: npt.NDArray[np.int64],
     size: int,
@@ -301,7 +301,7 @@ def _temporal_median(
     return _temporal_group_median(group_idx, ticks, size, fill_tick)
 
 
-def _temporal_quantile(
+def temporal_quantile(
     group_idx: npt.NDArray[np.integer],
     ticks: npt.NDArray[np.int64],
     size: int,
@@ -320,7 +320,7 @@ def _temporal_quantile(
 # the operations of the module by the name of their function: the table the
 # backend is put together from
 OPS = {
-    "median": _median,
-    "quantile": _quantile,
-    "percentile": _percentile,
+    "median": median_op,
+    "quantile": quantile_op,
+    "percentile": percentile_op,
 }

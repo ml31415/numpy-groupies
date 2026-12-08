@@ -20,7 +20,7 @@ from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import is_scalar_input
 
 
-def _sum(
+def sum_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -63,7 +63,7 @@ def _sum(
     return ret
 
 
-def _prod(
+def prod_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -78,23 +78,23 @@ def _prod(
     return ret
 
 
-def _len(
+def len_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
     fill_value: AScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.int64]:
-    # _sum folds a scalar column of ones into its ndim-0 branch; the count of
+    # sum_op folds a scalar column of ones into its ndim-0 branch; the count of
     # them is as wide as a pointer, not as wide as the ones summed here (whose
     # own dtype would be the C long of the python integer 1)
     return cast(
         "npt.NDArray[np.int64]",
-        _sum(group_idx, cast("npt.NDArray[np.number]", 1), size, fill_value, dtype=dtype or np.intp),
+        sum_op(group_idx, cast("npt.NDArray[np.number]", 1), size, fill_value, dtype=dtype or np.intp),
     )
 
 
-def _last(
+def last_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -109,7 +109,7 @@ def _last(
     return ret
 
 
-def _first(
+def first_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -118,11 +118,11 @@ def _first(
 ) -> npt.NDArray[np.number]:
     dtype = minimum_dtype(fill_value, dtype or a.dtype)
     ret = np.full(size, fill_value, dtype=dtype)
-    ret[group_idx[::-1]] = a[::-1]  # same trick as _last, but in reverse
+    ret[group_idx[::-1]] = a[::-1]  # same trick as last_op, but in reverse
     return ret
 
 
-def _all(
+def all_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.bool_],
     size: int,
@@ -137,7 +137,7 @@ def _all(
     return ret
 
 
-def _any(
+def any_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.bool_],
     size: int,
@@ -159,7 +159,7 @@ def _any(
     return ret
 
 
-def _object_extreme(
+def object_extreme(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[Any],
     size: int,
@@ -188,7 +188,7 @@ def _object_extreme(
     return ret
 
 
-def _min(
+def min_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -199,7 +199,7 @@ def _min(
     if a.dtype.kind == "O":
         # the values of an object column have no dtype of their own: the seed
         # of the reduction would be a finfo of a dtype that is not there
-        ret = _object_extreme(group_idx, a, size, fill_value, is_min=True)
+        ret = object_extreme(group_idx, a, size, fill_value, is_min=True)
         return cast("npt.NDArray[np.number]", ret if dtype.kind == "O" else ret.astype(dtype))
     dmax = maxval(fill_value, dtype)
     with np.errstate(invalid="ignore"):
@@ -211,7 +211,7 @@ def _min(
     return ret
 
 
-def _max(
+def max_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -222,7 +222,7 @@ def _max(
     if a.dtype.kind == "O":
         # the values of an object column have no dtype of their own: the seed
         # of the reduction would be a finfo of a dtype that is not there
-        ret = _object_extreme(group_idx, a, size, fill_value, is_min=False)
+        ret = object_extreme(group_idx, a, size, fill_value, is_min=False)
         return cast("npt.NDArray[np.number]", ret if dtype.kind == "O" else ret.astype(dtype))
     dmin = minval(fill_value, dtype)
     with np.errstate(invalid="ignore"):
@@ -234,27 +234,27 @@ def _max(
     return ret
 
 
-def _allnan(
+def allnan_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
     fill_value: AScalar,
     dtype: npt.DTypeLike | None = bool,
 ) -> npt.NDArray[np.bool_]:
-    return _all(group_idx, np.isnan(a), size, fill_value=fill_value, dtype=dtype)
+    return all_op(group_idx, np.isnan(a), size, fill_value=fill_value, dtype=dtype)
 
 
-def _anynan(
+def anynan_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
     fill_value: AScalar,
     dtype: npt.DTypeLike | None = bool,
 ) -> npt.NDArray[np.bool_]:
-    return _any(group_idx, np.isnan(a), size, fill_value=fill_value, dtype=dtype)
+    return any_op(group_idx, np.isnan(a), size, fill_value=fill_value, dtype=dtype)
 
 
-def _sum_of_squares(
+def sumofsquares_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -294,16 +294,16 @@ def fill_untouched(idx: npt.NDArray[np.integer], ret: npt.NDArray[np.generic], f
 # the operations of the module by the name of their function: the table the
 # backend is put together from
 OPS = {
-    "sum": _sum,
-    "prod": _prod,
-    "len": _len,
-    "last": _last,
-    "first": _first,
-    "all": _all,
-    "any": _any,
-    "min": _min,
-    "max": _max,
-    "allnan": _allnan,
-    "anynan": _anynan,
-    "sumofsquares": _sum_of_squares,
+    "sum": sum_op,
+    "prod": prod_op,
+    "len": len_op,
+    "last": last_op,
+    "first": first_op,
+    "all": all_op,
+    "any": any_op,
+    "min": min_op,
+    "max": max_op,
+    "allnan": allnan_op,
+    "anynan": anynan_op,
+    "sumofsquares": sumofsquares_op,
 }

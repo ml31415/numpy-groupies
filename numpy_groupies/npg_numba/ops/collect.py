@@ -102,7 +102,7 @@ def _collect_with_numpy(
     return aggregate_np(group_idx, a, "array", size=size, fill_value=fill_value, order=order, dtype=dtype, axis=axis)
 
 
-array = build_custom_kernel(
+array_k = build_custom_kernel(
     "array",
     driver_factory=_array_driver_factory,
     rule=rule_object,
@@ -124,5 +124,5 @@ array = build_custom_kernel(
 # the kernels of the module by the name of their function: the table the
 # backend is put together from
 KERNELS = {
-    "array": array,
+    "array": array_k,
 }

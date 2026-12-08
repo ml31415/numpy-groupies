@@ -383,7 +383,7 @@ def _tick_mean_combine(acc: TickMeanState, other: TickMeanState, fill_value: int
         acc.poisoned[g] = acc.poisoned[g] or other.poisoned[g]
 
 
-tick_mean = build_kernel(
+tick_mean_k = build_kernel(
     "tick_mean",
     init=_tick_mean_init,
     update=_tick_mean_update,
@@ -398,7 +398,7 @@ tick_mean = build_kernel(
 )
 
 
-mean = build_kernel(
+mean_k = build_kernel(
     "mean",
     init=_mean_init,
     update=_mean_update,
@@ -415,7 +415,7 @@ mean = build_kernel(
     doc="Arithmetic mean of the values of every group",
     # the mean of the temporal input is the mean of the ticks: the stub hands
     # the ticks to the tick kernel and views the answer back
-    tick=TickKernel(tick_mean),
+    tick=TickKernel(tick_mean_k),
     state_bytes=_mean_state_bytes,
 )
 
@@ -611,7 +611,7 @@ def _kurt_finish(st: MomentState, g: int, fill_value: float, extra: ExtraSlot) -
     return kurt
 
 
-skew = build_kernel(
+skew_k = build_kernel(
     "skew",
     init=_moment_init,
     update=_moment_update,
@@ -637,7 +637,7 @@ skew = build_kernel(
 )
 
 
-kurt = build_kernel(
+kurt_k = build_kernel(
     "kurt",
     init=_moment_init,
     update=_moment_update,
@@ -892,7 +892,7 @@ def _std_finish(st: StdState, g: int, fill_value: float, ddof: int) -> float:
     return fill_value
 
 
-std = build_kernel(
+std_k = build_kernel(
     "std",
     init=_std_init,
     update=_std_update,
@@ -935,7 +935,7 @@ def _var_finish(st: StdState, g: int, fill_value: float, ddof: int) -> float:
     return fill_value
 
 
-var = build_kernel(
+var_k = build_kernel(
     "var",
     init=_std_init,
     update=_std_update,
@@ -957,9 +957,9 @@ var = build_kernel(
 # the kernels of the module by the name of their function: the table the
 # backend is put together from
 KERNELS = {
-    "mean": mean,
-    "std": std,
-    "var": var,
-    "skew": skew,
-    "kurt": kurt,
+    "mean": mean_k,
+    "std": std_k,
+    "var": var_k,
+    "skew": skew_k,
+    "kurt": kurt_k,
 }

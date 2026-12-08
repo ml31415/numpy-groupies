@@ -134,7 +134,7 @@ _nunique_driver_factory, _nunique_mt_driver_factory = group_driver_factories(
 )
 
 
-nunique = build_custom_kernel(
+nunique_k = build_custom_kernel(
     "nunique",
     driver_factory=_nunique_driver_factory,
     mt_driver_factory=_nunique_mt_driver_factory,
@@ -237,7 +237,7 @@ _mode_driver_factory, _mode_mt_driver_factory = group_driver_factories(
 )
 
 
-mode = build_custom_kernel(
+mode_k = build_custom_kernel(
     "mode",
     driver_factory=_mode_driver_factory,
     mt_driver_factory=_mode_mt_driver_factory,
@@ -251,6 +251,6 @@ mode = build_custom_kernel(
 # the kernels of the module by the name of their function: the table the
 # backend is put together from
 KERNELS = {
-    "nunique": nunique,
-    "mode": mode,
+    "nunique": nunique_k,
+    "mode": mode_k,
 }

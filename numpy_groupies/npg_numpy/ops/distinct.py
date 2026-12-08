@@ -9,7 +9,7 @@ from numpy_groupies.npg_numpy.steps import group_order
 from numpy_groupies.typing import AScalar
 
 
-def _nunique(
+def nunique_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -48,7 +48,7 @@ def _nunique(
     return ret
 
 
-def _mode(
+def mode_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -91,6 +91,6 @@ def _mode(
 # the operations of the module by the name of their function: the table the
 # backend is put together from
 OPS = {
-    "nunique": _nunique,
-    "mode": _mode,
+    "nunique": nunique_op,
+    "mode": mode_op,
 }

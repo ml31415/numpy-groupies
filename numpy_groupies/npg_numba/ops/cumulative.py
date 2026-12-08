@@ -55,7 +55,7 @@ def _cumsum_record(st: CumulativeState, ri: int, i: int) -> None:
     st.out[i] = st.running[ri]
 
 
-cumsum = build_kernel(
+cumsum_k = build_kernel(
     "cumsum",
     init=_cumsum_init,
     update=_cumsum_update,
@@ -96,7 +96,7 @@ def _cumprod_record(st: CumulativeState, ri: int, i: int) -> None:
     st.out[i] = st.running[ri]
 
 
-cumprod = build_kernel(
+cumprod_k = build_kernel(
     "cumprod",
     init=_cumprod_init,
     update=_cumprod_update,
@@ -170,7 +170,7 @@ def _cummax_record(st: CumExtremaState, ri: int, i: int) -> None:
     st.out[i] = st.running[ri]
 
 
-cummax = build_kernel(
+cummax_k = build_kernel(
     "cummax",
     init=_cummax_init,
     update=_cummax_update,
@@ -228,7 +228,7 @@ def _cummin_record(st: CumExtremaState, ri: int, i: int) -> None:
     st.out[i] = st.running[ri]
 
 
-cummin = build_kernel(
+cummin_k = build_kernel(
     "cummin",
     init=_cummin_init,
     update=_cummin_update,
@@ -244,8 +244,8 @@ cummin = build_kernel(
 # the kernels of the module by the name of their function: the table the
 # backend is put together from
 KERNELS = {
-    "cumsum": cumsum,
-    "cumprod": cumprod,
-    "cummax": cummax,
-    "cummin": cummin,
+    "cumsum": cumsum_k,
+    "cumprod": cumprod_k,
+    "cummax": cummax_k,
+    "cummin": cummin_k,
 }
