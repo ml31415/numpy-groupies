@@ -15,8 +15,8 @@ import numpy as np
 import pytest
 
 from numpy_groupies.npg_numba import aggregate
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_same_result
-from numpy_groupies.tests.reference import aggregate_ref
 
 
 @pytest.mark.parametrize("func", ["array", list])

@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
+from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.tests.helpers import is_numba, is_purepy
-from numpy_groupies.tests.reference import aggregate_ref, aggregate_ref_along_axis
 
 
 def _rows(answer):

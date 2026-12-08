@@ -15,7 +15,7 @@ measures the sequential path and the parallel one with the very same test -
 the backend that has threads takes the parallel path of the big data, and
 the ones that have none answer the same at both sizes.
 
-The yardstick is the group loop of :mod:`.reference`, which shares no code
+The yardstick is the group loop of :mod:`numpy_groupies.reference`, which shares no code
 with the backends: no bincount, no ufunc trick, no compiled kernel, one
 computation per group.
 """

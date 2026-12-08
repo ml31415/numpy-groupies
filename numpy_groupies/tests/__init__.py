@@ -17,7 +17,7 @@ call, the parallel paths), and the modules :mod:`.test_fast_path`,
 :mod:`.labeling` holds the tests of the labelling, :mod:`.test_purepy` what
 the pure python backend alone promises.
 
-Their yardstick is :mod:`.reference`, ``aggregate`` spelled out as a group loop:
+Their yardstick is :mod:`numpy_groupies.reference`, ``aggregate`` spelled out as a group loop:
 a backend is measured against it, never against itself.  A backend that
 deviates is measured like any other, and the difference is a bug to fix rather
 than a parametrization to filter out.  What the comparison against the group

@@ -14,6 +14,7 @@ import pytest
 from numpy_groupies import npg_purepy
 from numpy_groupies.fills import default_fill_value
 from numpy_groupies.functions import default_fill_values
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.registry import fill_value_key, function_names
 from numpy_groupies.tests.helpers import (
     assert_same_result,
@@ -22,7 +23,6 @@ from numpy_groupies.tests.helpers import (
     is_purepy,
     random_values,
 )
-from numpy_groupies.tests.reference import aggregate_ref
 
 # the one-out-per-item functions (the cumulative ones, sort) have nothing to fill an absent
 # group with - see test_one_out_per_in_cannot_fill in test_axis.py

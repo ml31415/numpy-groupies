@@ -3,7 +3,7 @@
 The backends are the ones of the ``impl`` fixture; the one without a
 labelling - the pure python backend - is skipped by it.  The answers are held
 against the reference, which compares every value with every label
-(:func:`numpy_groupies.tests.reference.to_labels_ref`), and the columns that
+(:func:`numpy_groupies.reference.to_labels_ref`), and the columns that
 are too big for that against the properties that make a labelling - in two
 scales, below the floor of the threads of the numba backend and above it.
 """

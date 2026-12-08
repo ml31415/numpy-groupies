@@ -2,9 +2,9 @@
 
 import pytest
 
+from numpy_groupies.reference import to_labels_ref
 from numpy_groupies.tests.helpers import is_numba, is_purepy, write_protect
 from numpy_groupies.tests.labeling.helpers import compose_small_columns
-from numpy_groupies.tests.reference import to_labels_ref
 
 
 @pytest.fixture(scope="module")

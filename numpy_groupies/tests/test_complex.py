@@ -4,11 +4,11 @@ import numpy as np
 import pytest
 
 from numpy_groupies import npg_numba, npg_numpy
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
     assert_result_dtype,
     impl_name,
 )
-from numpy_groupies.tests.reference import aggregate_ref
 
 # The functions with a well-defined complex result, following numpy semantics -
 # the order statistics included, as numpy orders complex values lexicographically.

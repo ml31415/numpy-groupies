@@ -12,15 +12,15 @@ import itertools
 import numpy as np
 import pytest
 
+from numpy_groupies.reference import (
+    aggregate_ref,
+    aggregate_ref_along_axis,
+)
 from numpy_groupies.tests.helpers import (
     assert_same_result,
     func_list,
     random_group_idx,
     random_values,
-)
-from numpy_groupies.tests.reference import (
-    aggregate_ref,
-    aggregate_ref_along_axis,
 )
 from numpy_groupies.validation import GROUP_IDX_TOO_MANY_DIMS
 

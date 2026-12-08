@@ -9,18 +9,20 @@ own group loop) proves nothing about the paths that differ between them.
 What the reference does not do is guess dtypes: a group reduction hands its
 values to the numpy function of the same name and takes the dtype that comes
 out of it.  The length dependent widening the package applies is its own
-policy, pinned by explicit expectations in :mod:`.test_dtypes`, and a reference
+policy, pinned by explicit expectations in the tests of the dtypes, and a reference
 that copied it would no longer be independent of the implementation.  The
-memory order of a multi-dimensional result is not part of it either - see
-:mod:`.test_axis`.
+memory order of a multi-dimensional result is not part of it either.
 
-The module deliberately does not import pytest, so the benchmarks can reach it
-the same way the tests do.  Reference implementations carry the ``_ref``
-suffix, which keeps them next to the function they mirror when sorted.
+The module is no backend: the package does not export it, picks it for no
+call and promises nothing about its speed.  It is part of the package because
+the benchmarks measure against it (the ``grouploop`` column) and are installed
+with the package, where the tests are not.  Reference implementations carry
+the ``_ref`` suffix, which keeps them next to the function they mirror when
+sorted.
 """
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -30,6 +32,7 @@ from numpy_groupies.fills import (
     check_fill_value,
     default_fill_value,
 )
+from numpy_groupies.registry import FuncName
 from numpy_groupies.validation import GROUP_IDX_TOO_MANY_DIMS, check_topk_k
 
 
@@ -38,13 +41,17 @@ def trapezoid_ref(*args: Any, **kwargs: Any) -> Any:
 
     ``np.trapz`` was renamed to ``np.trapezoid`` in numpy 2.0.
     """
-    func = getattr(np, "trapezoid", None) or getattr(np, "trapz", None)
-    return func(*args, **kwargs)
+    for name in ("trapezoid", "trapz"):
+        func: Callable[..., Any] | None = getattr(np, name, None)
+        if func is not None:
+            return func(*args, **kwargs)
+    raise AttributeError("numpy has neither a trapezoid nor a trapz")
 
 
 def _not_nan(values: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
     """the values a nan function may see: for a complex one, a nan in either part is a nan"""
-    return values[~np.isnan(values)]
+    kept: npt.NDArray[np.floating] = values[~np.isnan(values)]
+    return kept
 
 
 def _of(numpy_function: Callable[..., Any]) -> Callable[[np.ndarray, np.ndarray], Any]:
@@ -78,7 +85,9 @@ def _quantile_ref(values: npt.NDArray[np.number], q: float = 0.5, method: str = 
     real ones.
     """
     if values.dtype.kind != "c":
-        return np.quantile(values, q, method=method)
+        # the method is one of the names numpy knows - numpy says so where it is not
+        quantile: Callable[..., Any] = np.quantile
+        return quantile(values, q, method=method)
     if np.isnan(values).any():
         # a nan in either part makes the value incomparable, and the group
         # answers with a nan, like the median of a complex group does
@@ -213,7 +222,8 @@ def _deviations(values: npt.NDArray[np.number]) -> npt.NDArray[np.floating]:
     """
     values = values.astype(np.float64, copy=False)
     devs = values - values[0]
-    return devs - devs.mean()
+    centered: npt.NDArray[np.floating] = devs - devs.mean()
+    return centered
 
 
 def _skew_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> float:
@@ -234,7 +244,8 @@ def _skew_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> f
     if s2 == 0:
         return 0.0
     s3 = float((devs**3).sum())
-    return n * (n - 1) ** 0.5 / (n - 2) * s3 / s2**1.5
+    skewness: float = n * (n - 1) ** 0.5 / (n - 2) * s3 / s2**1.5
+    return skewness
 
 
 def _kurt_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> float:
@@ -377,7 +388,8 @@ def _result_dtype(call: Callable[..., Any], in_dtype: np.dtype) -> np.dtype:
     whose groups have all come back without an answer.
     """
     probe = np.ones(1, dtype=in_dtype)
-    return np.asarray(call(probe, np.zeros(1, dtype=np.intp))).dtype
+    result_dtype: np.dtype = np.asarray(call(probe, np.zeros(1, dtype=np.intp))).dtype
+    return result_dtype
 
 
 # the callables behind the string names of the aggregation functions, each
@@ -519,6 +531,8 @@ def aggregate_ref(
     name = func if isinstance(func, str) else getattr(func, "__name__", None)
     if name not in _REF_FUNCS:
         raise NotImplementedError(f"aggregate_ref does not know {func!r}")
+    # a name of the table of the reference is a name of the package
+    fill_name = cast("FuncName", name)
     if group_idx.ndim > 2:
         # labels as deep as these name no group; the package says so in its
         # own words, and the loop that measures it says so in the same ones
@@ -563,7 +577,7 @@ def aggregate_ref(
         The functions that only compare or hand the values out answer the
         very same values either way.
         """
-        values = a[index]
+        values: npt.NDArray[np.number] = a[index]
         if values.dtype.kind == "i" and values.dtype.itemsize < 8:
             return values.astype(np.int64)
         if values.dtype.kind == "u" and values.dtype.itemsize < 8:
@@ -585,7 +599,7 @@ def aggregate_ref(
         elif name in _REF_SEEDED_BY_FILL:
             # the running extreme starts at the fill value - the places before
             # the first value of a group hold it
-            fill = default_fill_value(name, a.dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
+            fill = default_fill_value(fill_name, a.dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
             value = call(_group_values(pos), pos, fill_value=fill, **kwargs)
         else:
             value = call(_group_values(pos), pos, **kwargs)
@@ -602,7 +616,7 @@ def aggregate_ref(
         # fill value, which is an empty sequence by default
         out_dtype = dtype or np.dtype(object)
         if fill_value is DEFAULT_FILL_VALUE:
-            fill = default_fill_value(name, out_dtype)
+            fill = default_fill_value(fill_name, out_dtype)
         else:
             check_fill_value(fill_value, out_dtype, name)
             fill = fill_value
@@ -620,7 +634,7 @@ def aggregate_ref(
         # one of its columns
         out_dtype = dtype or a.dtype
         if fill_value is DEFAULT_FILL_VALUE:
-            fill = default_fill_value(name, out_dtype)
+            fill = default_fill_value(fill_name, out_dtype)
         else:
             check_fill_value(fill_value, out_dtype, name)
             fill = fill_value
@@ -642,7 +656,7 @@ def aggregate_ref(
 
     out_dtype = dtype or _result_dtype(call, a.dtype)
     if fill_value is DEFAULT_FILL_VALUE:
-        fill = default_fill_value(name, out_dtype)
+        fill = default_fill_value(fill_name, out_dtype)
     else:
         check_fill_value(fill_value, out_dtype, name)
         fill = fill_value

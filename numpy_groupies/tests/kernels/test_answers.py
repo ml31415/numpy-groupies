@@ -7,6 +7,7 @@ import pytest
 
 from numpy_groupies import npg_numba, npg_numpy
 from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.kernels.helpers import (
     BOOL_A,
     FLOAT_A,
@@ -16,7 +17,6 @@ from numpy_groupies.tests.kernels.helpers import (
     layer2_result,
     python_kernel_result,
 )
-from numpy_groupies.tests.reference import aggregate_ref
 
 
 @pytest.mark.parametrize("name", ["sum", "nansum"])
