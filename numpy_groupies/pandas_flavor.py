@@ -17,7 +17,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from numpy_groupies.grouping import Frame, GroupBy, Grouping, KeyColumn
+from numpy_groupies.grouping import SIZE_COLUMN, Frame, GroupBy, Grouping, KeyColumn
 
 __all__ = ["PandasFrame", "groupby"]
 
@@ -107,7 +107,8 @@ class PandasFrame(Frame[Any]):
             (name, values), *_ = columns.items()
             if self._is_series:
                 name = self._data.name
-            elif name == "size":
+            elif name is SIZE_COLUMN:
+                # the row count of pandas has no name
                 name = None
             return pd.Series(values, index=index, name=name)
         return pd.DataFrame(columns, index=index)

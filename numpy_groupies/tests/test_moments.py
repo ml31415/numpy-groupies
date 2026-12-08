@@ -116,10 +116,12 @@ def test_absent_group_takes_fill_value(impl):
     assert np.isnan(got[3])
 
 
-def test_complex_values_are_refused(impl):
-    """The moments of a complex value are not defined - the backends say so."""
+@pytest.mark.parametrize("dtype", [np.complex128, np.complex64])
+def test_complex_values_are_refused(impl, dtype):
+    """The moments of a complex value are not defined - the backends say so,
+    of the narrow complex as well, which is no python complex."""
     group_idx = np.array([0, 0, 0, 0])
-    a = np.array([1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j])
+    a = np.array([1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j], dtype=dtype)
     for func in ("skew", "kurt"):
         with pytest.raises(TypeError, match="complex"):
             impl.aggregate(group_idx, a, func=func)

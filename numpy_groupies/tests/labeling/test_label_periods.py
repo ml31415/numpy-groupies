@@ -57,8 +57,12 @@ def test_label_periods_nat(freq):
 
 
 def test_label_periods_refuses_unknown_freq():
-    with pytest.raises(ValueError, match="unknown frequency"):
+    with pytest.raises(ValueError, match="unknown frequency") as refusal:
         npg.label_periods(DATES, "fortnight")
+    # the frequencies it names are the ones it takes - the two it computes
+    # itself among them
+    for known in ("day", "month", "quarter", "week", "year"):
+        assert known in str(refusal.value)
 
 
 def test_label_periods_refuses_non_datetimes():

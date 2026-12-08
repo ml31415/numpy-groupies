@@ -102,3 +102,11 @@ def test_series_groupby(frame):
 def test_groupby_keys_as_array(frame):
     keys = frame["num"].to_numpy() % 2
     assert_same_answer(frame.npg.groupby(keys)["i"].sum(), frame.groupby(keys)["i"].sum())
+
+
+def test_groupby_keeps_name_of_column_called_size():
+    """The row count of pandas has no name - a column called ``size`` has one."""
+    data = pd.DataFrame({"k": [1, 1, 2], "size": [10, 20, 30]})
+    assert data.npg.groupby("k")["size"].sum().name == "size"
+    assert data.npg.groupby("k").size().name is None
+    pd.testing.assert_series_equal(data.npg.groupby("k")["size"].sum(), data.groupby("k")["size"].sum())

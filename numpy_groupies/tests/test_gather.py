@@ -102,3 +102,15 @@ def test_gather_is_jitted():
     0.8ms - and the docstring of ``unpack_into`` promises the latter.
     """
     assert isinstance(_gather_1d, Dispatcher)
+
+
+def test_uaggregate_gathers_collected_groups():
+    """The collecting function answers an object array, whose values no
+    compiled loop takes - it is gathered all the same."""
+    group_idx = np.array([0, 1, 0])
+    got = npg_numba.unpack(group_idx, npg_numba.aggregate(group_idx, np.array([1.0, 2.0, 3.0]), func="array"))
+    assert got.dtype == object
+    for values, expected in zip(got, ([1.0, 3.0], [2.0], [1.0, 3.0]), strict=True):
+        np.testing.assert_array_equal(values, expected)
+    out = np.empty(3, dtype=object)
+    assert npg_numba.unpack_into(group_idx, npg_numba.aggregate(group_idx, np.arange(3.0), func="array"), out) is out

@@ -84,7 +84,9 @@ def unpack_into(
         raise ValueError(f"out with shape {out.shape} does not match the expected shape {shape}")
     if out.dtype != ret.dtype:
         raise TypeError(f"out dtype {out.dtype} does not match the result dtype {ret.dtype}")
-    if group_idx.ndim == 1 and ret.ndim == 1 and group_idx.flags.c_contiguous and out.flags.c_contiguous:
+    # the values of an object array are no type compiled code knows
+    is_compiled = not ret.dtype.hasobject and group_idx.flags.c_contiguous and out.flags.c_contiguous
+    if group_idx.ndim == 1 and ret.ndim == 1 and is_compiled:
         n_threads = mt.mt_thread_count()
         # one copy per value - nothing to accumulate, nothing to fold, and the
         # parallel region pays for itself from the size the reduction model names
