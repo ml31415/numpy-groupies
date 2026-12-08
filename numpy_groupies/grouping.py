@@ -26,6 +26,7 @@ import numpy as np
 import numpy.typing as npt
 
 import numpy_groupies as npg
+from numpy_groupies.registry import FuncName
 from numpy_groupies.validation import NEGATIVE_INDICES
 
 __all__ = ["Frame", "GroupBy", "Grouping", "KeyColumn", "MappingFrame", "groupby", "label_keys"]
@@ -43,7 +44,10 @@ _MIN_DIRECT_SPAN = 1024
 
 def _to_labels(values: npt.NDArray[Any], sort: bool) -> tuple[npt.NDArray[np.intp], npt.NDArray[Any]]:
     """The labelling of the package - the one of the best backend, looked up at the call."""
-    labels, uniques = cast("Any", npg.to_labels)(values, sort=sort)
+    to_labels = npg.to_labels
+    # the groupby is there where numpy is, and so is the labelling
+    assert to_labels is not None
+    labels, uniques = to_labels(values, sort=sort)
     return labels, uniques
 
 
@@ -52,9 +56,9 @@ def _aggregate(
 ) -> npt.NDArray[Any]:
     """One function over the values, by the labels - the aggregate of the
     package, which is the one of the best implementation there is."""
-    # the name of the function is one of the table here, which the signature
-    # of the aggregate spells out as a literal
-    return np.asarray(cast("Any", npg.aggregate)(group_idx, values, func=func, size=size, **kwargs))
+    # the name of a function is whatever the caller wrote, and the aggregate
+    # says so where it names none - its signature spells the names out
+    return np.asarray(npg.aggregate(group_idx, values, func=cast("FuncName", func), size=size, **kwargs))
 
 
 class KeyColumn(NamedTuple):

@@ -51,7 +51,7 @@ from numpy_groupies.cache import (
 )
 from numpy_groupies.npg_numba.jit import _OVERLOADS, _ProcessSafeCacheFile, cache_revision, njit_stable
 from numpy_groupies.npg_numba.ops import averaging
-from numpy_groupies.tests.test_purepy import _BLOCKER
+from numpy_groupies.tests.helpers import compose_import_blocker
 
 PACKAGE = package_dir()
 
@@ -142,7 +142,7 @@ def test_sweep_answers_where_backend_is_gone(tmp_path):
     backend of the package is gone - the cache is not.  Both directories the
     child removes are of this test, which it names in the call itself.
     """
-    (tmp_path / "sitecustomize.py").write_text(_BLOCKER)
+    (tmp_path / "sitecustomize.py").write_text(compose_import_blocker("numpy"))
     cache = tmp_path / "caches" / "numpy_groupies"
     cache.mkdir(parents=True)
     (cache / "a.nbi").write_text("index")

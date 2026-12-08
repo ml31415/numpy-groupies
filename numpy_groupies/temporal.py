@@ -13,7 +13,7 @@ both backends reach into this module.
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -672,7 +672,23 @@ def _nan_patches(ctx: _Context) -> None:
     patches.running_nat = _per_group_running_mask(ctx.group_idx, nat)
 
 
-def _mean_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
+class _TickAnswer(NamedTuple):
+    """What the engine computed itself for a function, ahead of its kernel.
+
+    ``answer``       the answer of the groups - None where the kernel of the
+                     operation answers the function
+    ``is_final``     the answer is what the caller gets: the float mean, which
+                     is no tick and takes no patch
+    ``is_temporal``  the answer is a value of the input's kind, in ticks that
+                     are viewed back into its unit
+    """
+
+    answer: npt.NDArray[Any] | None
+    is_final: bool
+    is_temporal: bool
+
+
+def _mean_result(ctx: _Context) -> _TickAnswer:
     """The mean - as a float, or as a tick.
 
     The tick mean of the backend measures the deviations from the first
@@ -706,7 +722,7 @@ def _mean_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
         if nat_groups_for_float is not None:
             computed = cast("npt.NDArray[Any]", np.asarray(computed))
             computed[nat_groups_for_float] = np.nan
-        return computed, True, False
+        return _TickAnswer(computed, is_final=True, is_temporal=False)
 
     if policy.tick_op is None:
         raise missing_impl_error(policy.funcname)
@@ -737,10 +753,10 @@ def _mean_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
                 "npt.NDArray[Any]",
                 exact_integer_group_mean(ctx.group_idx, ctx.ticks, ctx.size, fill_tick, np.dtype(np.int64)),
             )
-    return computed, False, True
+    return _TickAnswer(computed, is_final=False, is_temporal=True)
 
 
-def _median_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
+def _median_result(ctx: _Context) -> _TickAnswer:
     """The middle of the ticks of every group, by the operation of the backend
     on the ticks: the compiled kernel, or the exact median of the numpy
     backend (plain answers NaT-poisoned groups through the patch, nan leaves
@@ -753,10 +769,10 @@ def _median_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
         "npt.NDArray[Any]",
         ctx.call(policy.tick_op, ctx.ticks, fill_tick, dtype=np.dtype(np.int64), **ctx.kwargs),
     )
-    return computed, False, True
+    return _TickAnswer(computed, is_final=False, is_temporal=True)
 
 
-def _quantile_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
+def _quantile_result(ctx: _Context) -> _TickAnswer:
     """The quantile of the ticks of every group, interpolating with the
     method the caller names (as in ``np.quantile``)."""
     policy = ctx.policy
@@ -775,15 +791,13 @@ def _quantile_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool
         q=fraction,
         method=method,
     )
-    return cast("npt.NDArray[Any]", computed), False, True
+    return _TickAnswer(cast("npt.NDArray[Any]", computed), is_final=False, is_temporal=True)
 
 
-def _ticks_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
-    """The wrapper-computed answer - mean, median, quantiles - where the
-    ticks make the arithmetic exact; ``None`` for every other function.
-    Second value: whether the answer is final (the float mean is).  Third:
-    whether it is a temporal value whose ticks have to be viewed back.
-    """
+def _ticks_result(ctx: _Context) -> _TickAnswer:
+    """The answer the engine computes itself - mean, median, quantiles - where
+    the ticks make the arithmetic exact; no answer for every other function,
+    whose kernel answers it."""
     policy = ctx.policy
     if policy.base == "mean":
         return _mean_result(ctx)
@@ -792,7 +806,7 @@ def _ticks_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
     if policy.base in ("quantile", "percentile"):
         return _quantile_result(ctx)
     # every other function is answered by the kernel of its operation
-    return None, False, policy.value_result
+    return _TickAnswer(None, is_final=False, is_temporal=policy.value_result)
 
 
 def _array_result(ctx: _Context) -> tuple[AResult, AFillValue]:
@@ -935,19 +949,19 @@ def _temporal_aggregation(
 
     _nan_patches(ctx)
 
-    computed, computed_final, value_result = _ticks_result(ctx)
+    computed = _ticks_result(ctx)
 
     if policy.is_array:
         return _array_result(ctx)
 
-    ret = _kernel_result(ctx, computed, value_result)
+    ret = _kernel_result(ctx, computed.answer, computed.is_temporal)
 
-    if computed is not None and computed_final:
+    if computed.answer is not None and computed.is_final:
         # the float mean is a float and not a tick - the final answer
         return ret, fill_value
 
     ret = _patch_result(ctx, ret)
 
-    if value_result:
+    if computed.is_temporal:
         return _view_result(ret, ctx.a_dtype, ctx.user_dtype), fill_value
     return ret, fill_value

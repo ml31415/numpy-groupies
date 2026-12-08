@@ -14,8 +14,8 @@ packages :mod:`.kernels` (the kernels as functions of their own: signature,
 refusals, answers) and :mod:`.mt` (the plan of the threads, the team of a
 call, the parallel paths), and the modules :mod:`.test_fast_path`,
 :mod:`.test_out`, :mod:`.test_callable` and :mod:`.test_cache`.
-:mod:`.labeling` holds the tests of the labelling, :mod:`.test_purepy` what
-the pure python backend alone promises.
+:mod:`.labeling` holds the tests of the labelling, :mod:`.test_optional_imports` what
+the package does without numpy and without numba.
 
 Their yardstick is :mod:`numpy_groupies.reference`, ``aggregate`` spelled out as a group loop:
 a backend is measured against it, never against itself.  A backend that
