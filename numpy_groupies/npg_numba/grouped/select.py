@@ -9,8 +9,8 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.npg_numba.comparators import complex_less
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.npg_numba.kernel.rules import complex_less
 from numpy_groupies.temporal import NAT_TICK
 
 
