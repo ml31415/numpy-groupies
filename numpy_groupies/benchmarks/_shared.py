@@ -27,12 +27,6 @@ def name_function(func: str | Callable[..., Any]) -> str | None:
     return resolve_name(func, aliasing)
 
 
-def has_nan(a: npt.NDArray[Any]) -> bool:
-    """Whether the values hold a nan - one pass, and no array of flags: the
-    minimum of numpy answers a nan where there is one."""
-    return a.dtype.kind in "fc" and bool(np.isnan(np.min(a)))
-
-
 def scatter_groups(labels: npt.NDArray[Any], values: npt.NDArray[Any], name: str | None) -> npt.NDArray[Any]:
     """The answers of the groups in the order of the labels: the array this
     package answers with.

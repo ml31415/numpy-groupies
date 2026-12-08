@@ -12,7 +12,7 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from numpy_groupies.benchmarks._shared import has_nan, name_function, scatter_groups
+from numpy_groupies.benchmarks._shared import name_function, scatter_groups
 
 # the engines of a lazy query, the ones polars knows since 1.29
 Engine = Literal["in-memory", "streaming"]
@@ -254,17 +254,17 @@ def aggregate(
         # the cumulative functions emit one value per input item, so they are
         # a window over the labels and not an aggregation of them - the window
         # keeps the order of the input
-        if plain in ("cummax", "cummin") and has_nan(a):
+        if plain in ("cummax", "cummin"):
             # the running extremes of polars leave a nan behind them, while it
             # stays for the rest of its group in the package
             expression = pl.when(_VALUES.is_nan().cum_sum() > 0).then(float("nan")).otherwise(expression)
         window = query.with_columns(expression.over("g").alias("v"))
         # the in-memory engine, which keeps the order of the rows
         return _collect(window, "in-memory")["v"].to_numpy()
-    # the groups a nan poisons are asked for in the same aggregation - and
-    # only where the values hold a nan at all, which one pass of numpy says
-    # for less than the column of the flags costs (0.4ms of a cell of 4.6ms)
-    poisoned = plain in _POISONED_BY_NAN and not is_nan_version and has_nan(a)
+    # the groups a nan poisons are asked for in the same aggregation, which
+    # is cheaper than a pass over the whole input in numpy (0.4ms of a cell
+    # of 4.6ms)
+    poisoned = plain in _POISONED_BY_NAN and not is_nan_version
     # the moments are corrected for the number of the values they are made
     # of, so it comes with them, out of the same aggregation
     corrected = plain in ("skew", "kurt")

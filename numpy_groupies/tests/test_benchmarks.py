@@ -31,7 +31,7 @@ from numpy_groupies.benchmarks import (
     select_temporal_funcs,
     temporal_benchmark_data,
 )
-from numpy_groupies.benchmarks._shared import has_nan, scatter_groups
+from numpy_groupies.benchmarks._shared import scatter_groups
 from numpy_groupies.npg_numba import mt as package_mt
 
 
@@ -149,13 +149,17 @@ def test_participant_answers_what_package_answers(participant, func, values):
 
 
 @pytest.mark.skipif(_numbagg is None, reason="numbagg is not installed")
-def test_numbagg_column_answers_no_plain_function_over_nan():
-    """numbagg has nan functions alone: its plain column is the nan twin, as
-    long as the values hold no nan."""
-    labels, values = np.array([0, 0, 1]), np.array([1.0, np.nan, 2.0])
-    with pytest.raises(NotImplementedError, match="answers a nan with the nan"):
-        _numbagg.aggregate(labels, values, func="sum")
-    np.testing.assert_array_equal(_numbagg.aggregate(labels, values, func="nansum"), [1.0, 2.0])
+def test_numbagg_column_has_no_plain_reductions():
+    """numbagg has nan functions alone: a plain function that would answer a
+    nan with the nan is none of it, whatever the values hold."""
+    labels, values = np.array([0, 0, 1]), np.array([1.0, 3.0, 2.0])
+    for func in ("sum", "min", "mean", "std", "first", "argmax"):
+        with pytest.raises(NotImplementedError):
+            _numbagg.aggregate(labels, values, func=func)
+    np.testing.assert_array_equal(_numbagg.aggregate(labels, values, func="nansum"), [4.0, 2.0])
+    # the plain functions numbagg answers by its own means
+    np.testing.assert_array_equal(_numbagg.aggregate(labels, values, func="len"), [2, 1])
+    np.testing.assert_array_equal(_numbagg.aggregate(labels, values, func="all"), [True, True])
 
 
 def test_benchmark_data_holds_group_of_nans_and_group_without():
@@ -163,13 +167,6 @@ def test_benchmark_data_holds_group_of_nans_and_group_without():
     assert np.isnan(nana[group_idx == 0]).all()
     assert not np.isnan(nana[group_idx == 1]).any()
     assert not np.isnan(a).any()
-
-
-def test_has_nan_finds_nan_in_floats_alone():
-    assert has_nan(np.array([1.0, np.nan]))
-    assert not has_nan(np.array([1.0, 2.0]))
-    assert not has_nan(np.array([1, 2]))
-    assert not has_nan(np.array([True, False]))
 
 
 def test_groups_are_scattered_by_their_labels():

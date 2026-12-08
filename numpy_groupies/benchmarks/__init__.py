@@ -927,9 +927,8 @@ with a counter and prints the fastest measurement of all runs once at the end.
 
 Every participant answers what this package answers: a plain function answers
 a group that holds a nan with the nan, a nan function leaves the nans out.
-numbagg ships nan-guarded reductions only, so its numbers for the plain
-functions are those of the nan twins, with a look whether the values hold a
-nan at all - without one the two coincide.  The threads of the machine are numbagg's own business: it
+numbagg ships nan-guarded reductions only: its column is the nan functions,
+and of the plain ones the few it answers by its own means.  The threads of the machine are numbagg's own business: it
 compiles its grouped reductions to parallel targets and uses the pool where
 there is anything to split - and on a one-dimensional input there is
 nothing, the whole array being the core of the kernel.""",

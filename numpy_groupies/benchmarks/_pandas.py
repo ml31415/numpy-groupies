@@ -12,7 +12,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from numpy_groupies.benchmarks._shared import has_nan, name_function, scatter_groups
+from numpy_groupies.benchmarks._shared import name_function, scatter_groups
 
 # the reductions of pandas that take ``skipna``: with it they leave the nans
 # out, as the ``nan...`` functions of this package do, and without it a nan
@@ -40,22 +40,21 @@ def _reduce_positions(
 ) -> npt.NDArray[Any]:
     """The position of the extreme of every group in the input.
 
-    The index of the Series is the position, so ``idxmax`` names it.  It has
-    no answer for a group of nans alone, and none this package gives for a
-    group that holds one: the rows of the nans are left out before, and the
-    groups without an extreme get the fill value - every group of nans for
-    the nan function, every group that holds one for the plain function.
+    The index of the Series is the position, so ``idxmax`` names it - and
+    raises for a group that holds a nan (``skipna=False``) as for a group of
+    nans alone (``skipna=True``), where this package answers the fill value.
+    So the rows of the nans are left out before, and the groups without an
+    extreme are filled: every group of nans alone for the nan function, every
+    group that holds one for the plain function.
     """
-    if not has_nan(a):
-        result = getattr(_group(group_idx, a), method)()
-        return scatter_groups(result.index.to_numpy(), result.to_numpy(), "argmax")
-    is_value = ~np.isnan(a)
-    series = pd.Series(a[is_value], index=np.flatnonzero(is_value), copy=False)
-    result = getattr(series.groupby(group_idx[is_value], sort=False), method)()
+    series = pd.Series(a, copy=False)
+    is_nan = series.isna().to_numpy()
+    kept = series[~is_nan]
+    result = getattr(kept.groupby(group_idx[~is_nan], sort=False), method)()
     ret = np.full(int(group_idx.max()) + 1, -1, dtype=np.int64)
     ret[result.index.to_numpy()] = result.to_numpy()
     if not is_nan_version:
-        ret[group_idx[~is_value]] = -1
+        ret[group_idx[is_nan]] = -1
     return ret
 
 
@@ -119,15 +118,14 @@ def aggregate(
             # the nans count as zero: the skipping cumsum of pandas keeps
             # them in place instead (issues #79 and #91)
             return np.asarray(_group(group_idx, np.where(np.isnan(a), 0, a)).cumsum().to_numpy())
-        # a nan stays in its group from where it stands (issue #91), which is
-        # ``skipna=False`` - asked for only where the values hold a nan: the
-        # skipping path answers the same without one and is the quicker of
-        # the two (13.3ms against 17.7ms for the cumsum, measured in turns)
-        return np.asarray(getattr(_group(group_idx, a), plain)(skipna=not has_nan(a)).to_numpy())
+        # a nan stays in its group from where it stands (issue #91)
+        return np.asarray(getattr(_group(group_idx, a), plain)(skipna=False).to_numpy())
     if plain in ("argmax", "argmin"):
         return _reduce_positions(group_idx, a, "idxmax" if plain == "argmax" else "idxmin", is_nan_version)
     result = _reduce(group_idx, a, plain, is_nan_version, ddof)
     ret = scatter_groups(result.index.to_numpy(), result.to_numpy(), name)
-    if plain == "quantile" and not is_nan_version and has_nan(a):
-        ret[group_idx[np.isnan(a)]] = np.nan
+    if plain == "quantile" and not is_nan_version:
+        # the quantile of pandas knows no ``skipna``: the groups that hold a
+        # nan are answered with it afterwards
+        ret[np.bincount(group_idx, weights=np.isnan(a), minlength=len(ret)) > 0] = np.nan
     return ret
