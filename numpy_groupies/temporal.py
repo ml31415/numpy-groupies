@@ -247,6 +247,34 @@ def _first_true_position_per_group(
     return first >= 0, first
 
 
+def _restore_sorted_nat(
+    ret: npt.NDArray[Any],
+    group_idx: npt.NDArray[np.integer],
+    nat: npt.NDArray[np.bool_],
+    size: int,
+    reverse: bool,
+) -> None:
+    """Turn the ticks that stood in for the NaT of a sorted answer back into NaT.
+
+    The largest tick stood in, and a group may hold that very tick as a value
+    of its own: as many of them are turned back as the group had NaT, and no
+    more.  The answer of a group is in the order of the sort, so they are the
+    last of its largest ticks - the first, where the sort is reversed.
+    """
+    positions = np.flatnonzero(ret == np.iinfo(np.int64).max)
+    labels = group_idx[positions]
+    n_nat = np.bincount(group_idx[nat], minlength=size)
+    n_largest = np.bincount(labels, minlength=size)
+    # the rank of every largest tick among the ones of its group
+    order = np.argsort(labels, kind="stable")
+    starts = np.zeros(size, dtype=np.intp)
+    np.cumsum(n_largest[:-1], out=starts[1:])
+    ranks = np.empty(positions.size, dtype=np.intp)
+    ranks[order] = np.arange(positions.size, dtype=np.intp) - starts[labels[order]]
+    stood_in = ranks < n_nat[labels] if reverse else ranks >= (n_largest - n_nat)[labels]
+    ret[positions[stood_in]] = NAT_TICK
+
+
 def _per_group_running_mask(group_idx: npt.NDArray[np.integer], nat: npt.NDArray[np.bool_]) -> npt.NDArray[np.bool_]:
     """The positions from the first NaT of their group on.
 
@@ -466,7 +494,7 @@ class _Patches:
     nat_groups: npt.NDArray[np.bool_] | None = None  # groups a NaT poisons
     nat_positions: npt.NDArray[np.integer] | None = None  # first NaT per group
     running_nat: npt.NDArray[np.bool_] | None = None  # from first NaT on
-    sort_nat_restore: bool = False  # largest tick stood in for NaT while sorting
+    sort_nat: npt.NDArray[np.bool_] | None = None  # rows the largest tick stood in for while sorting
 
 
 @dataclass
@@ -641,7 +669,7 @@ def _nan_patches(ctx: _Context) -> None:
         # the largest tick stands in for the NaT through the sort; the
         # answer turns it back into NaT
         ctx.ticks = np.where(nat, np.iinfo(np.int64).max, ctx.ticks)
-        patches.sort_nat_restore = True
+        patches.sort_nat = nat
         return
     patches.running_nat = _per_group_running_mask(ctx.group_idx, nat)
 
@@ -812,10 +840,9 @@ def _patch_result(ctx: _Context, ret: AResult) -> AResult:
     if patches.running_nat is not None:
         ret = np.asarray(ret)
         ret[patches.running_nat] = NAT_TICK
-    if patches.sort_nat_restore:
-        # the largest tick stood in for NaT while sorting
+    if patches.sort_nat is not None:
         ret = np.asarray(ret)
-        ret[ret == np.iinfo(np.int64).max] = NAT_TICK
+        _restore_sorted_nat(ret, ctx.group_idx, patches.sort_nat, ctx.size, bool(ctx.kwargs.get("reverse", False)))
     if patches.nat_groups is not None:
         ret = np.asarray(ret)
         if patches.nat_positions is not None:
