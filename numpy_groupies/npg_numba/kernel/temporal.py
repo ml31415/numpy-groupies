@@ -163,14 +163,39 @@ def tick_call(name: str, tick: TickKernel | None, nans: bool) -> Callable[..., A
     return make_tick_call(call_name, handle)
 
 
+def tick_python_call(tick: TickKernel | None, nans: bool) -> Callable[..., Any] | None:
+    """The call the stub of a function hands the ticks to when it is called
+    from python: the arguments of ``tick_call``, answered by the call of the
+    drivers of the tick kernel - the parallel one where that pays."""
+    handle = tick_handle(tick, nans)
+    if tick is None or handle is None:
+        return None
+    call = handle.call
+    scale = tick.scale
+    ticks_dtype = np.dtype(np.int64)
+
+    if func_extras(handle.name):
+
+        def call_quantile(
+            group_idx: Any, ticks: Any, q: float, method: str, size: int, fill: int
+        ) -> AResult | list[AResult]:
+            return call(group_idx, ticks, size, ticks_dtype, ticks_dtype, fill, (q * scale, method))
+
+        return call_quantile
+
+    def call_plain(group_idx: Any, ticks: Any, size: int, fill: int) -> AResult | list[AResult]:
+        return call(group_idx, ticks, size, ticks_dtype, ticks_dtype, fill, ())
+
+    return call_plain
+
+
 def make_tick_call(name: str, handle: KernelHandle) -> Callable[..., Any]:
     """The call of a tick kernel that takes no argument of its own.
 
     The driver is bound in the closure - a global would be a name the compiler
-    cannot type.  The call is the sequential one: the parallel passes are
-    reached through the operation of the backend (the path ``aggregate()``
-    takes) - a compiled function that calls a parallel one cannot be cached
-    on disk, and the cache is worth more than the threads here.
+    cannot type.  The call is the one of jitted code and so the sequential
+    one: a compiled function that calls a parallel one cannot be cached on
+    disk.  A python call takes ``tick_python_call``.
     """
     driver = handle.driver
 

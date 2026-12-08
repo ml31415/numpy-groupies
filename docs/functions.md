@@ -67,7 +67,7 @@ def zscore(group_idx, a):
     return (a - mean[group_idx]) / std[group_idx]
 ```
 
-Calling a kernel from python is the very same call - the same arguments, the same compiled driver, only no jitted caller around it:
+Calling a kernel from python is the very same call - the same arguments, the same compiled code, only no jitted caller around it. A python call takes the threads of the machine where that pays, as `aggregate()` does; inside jitted code a kernel runs on the thread of its caller:
 
 ```python
 npg.mean(group_idx, a)          # the mean of every group

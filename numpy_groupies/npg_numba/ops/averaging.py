@@ -17,7 +17,8 @@ import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
-from numpy_groupies.npg_numba.kernel.build import StateLayout, build_kernel
+from numpy_groupies.npg_numba.kernel.build import build_kernel
+from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64, rule_real_float
 from numpy_groupies.npg_numba.kernel.temporal import TickKernel
 from numpy_groupies.npg_numba.ordering import complex_less

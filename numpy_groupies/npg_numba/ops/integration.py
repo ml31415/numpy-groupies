@@ -7,7 +7,8 @@ from typing import NamedTuple
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.npg_numba.kernel.build import StateLayout, build_kernel
+from numpy_groupies.npg_numba.kernel.build import build_kernel
+from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.checks import fill_differs
 from numpy_groupies.npg_numba.kernel.rules import rule_float
 
