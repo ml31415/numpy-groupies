@@ -14,6 +14,7 @@ from numpy_groupies.dtypes import (
     TEMPORAL_KINDS,
     is_temporal_scalar,
 )
+from numpy_groupies.fills import check_fill_kind
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AScalar
@@ -25,7 +26,6 @@ from numpy_groupies.validation import (
     NON_INTEGER_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
     TOO_LARGE_SIZE_PREFIX,
-    check_fill_kind,
     is_integer_dtype,
     is_numeric_dtype,
 )

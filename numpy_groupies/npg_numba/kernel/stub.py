@@ -14,6 +14,7 @@ from numpy_groupies.dtypes import (
     TEMPORAL_KINDS,
     is_temporal_input,
 )
+from numpy_groupies.fills import check_fill_kind, check_fill_value_for_dtype, fill_kind_refusal
 from numpy_groupies.functions import func_extras, nan
 from numpy_groupies.npg_numba.jit import register_overload
 from numpy_groupies.npg_numba.kernel.checks import (
@@ -40,9 +41,6 @@ from numpy_groupies.validation import (
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
-    check_fill_kind,
-    check_fill_value_for_dtype,
-    fill_kind_refusal,
     is_integer_dtype,
     is_numeric_dtype,
 )

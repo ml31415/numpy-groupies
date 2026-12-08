@@ -14,7 +14,7 @@ from numpy_groupies.dtypes import (
     minimum_dtype_scalar,
     minval,
 )
-from numpy_groupies.fills import DEFAULT_FILL_VALUE
+from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_boolean
 from numpy_groupies.functions import aggregate_common_doc
 from numpy_groupies.registry import (
     Registry,
@@ -22,7 +22,6 @@ from numpy_groupies.registry import (
     custom_callable,
 )
 from numpy_groupies.typing import AFillValue, AScalar, RavelOrder
-from numpy_groupies.validation import check_boolean
 
 
 def _anynan(

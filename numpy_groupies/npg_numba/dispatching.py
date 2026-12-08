@@ -25,6 +25,7 @@ from numpy_groupies.dtypes import (
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     DefaultFillMarker,
+    check_fill_value,
     resolve_fill_value,
 )
 from numpy_groupies.functions import QUANTILE_METHODS, func_extras
@@ -64,13 +65,7 @@ from numpy_groupies.registry import (
 )
 from numpy_groupies.temporal import build_temporal_op
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
-from numpy_groupies.validation import (
-    check_fill_value,
-    check_topk_input,
-    check_topk_k,
-    check_topk_shape,
-    is_scalar_input,
-)
+from numpy_groupies.validation import check_topk_input, check_topk_k, check_topk_shape, is_scalar_input
 
 # input dtypes whose 'sum' output dtype depends on the input length (the
 # overflow guesses in resolve_output_dtype)

@@ -9,16 +9,16 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import is_temporal_input
-from numpy_groupies.fills import DEFAULT_FILL_VALUE
+from numpy_groupies.exact import exact_integer_group_mean
+from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_kind
 from numpy_groupies.functions import aggregate_common_doc
-from numpy_groupies.groups import exact_integer_group_mean
 from numpy_groupies.npg_numba.dispatching import dispatch
 from numpy_groupies.registry import (
     FuncName,
     missing_impl_error,
 )
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
-from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA, check_fill_kind
+from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA
 
 
 def _into_out(ret: AResult, out: AResult | None) -> AResult:

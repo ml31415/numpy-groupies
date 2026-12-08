@@ -14,10 +14,10 @@ from numpy_groupies.dtypes import (
     minval,
     object_nan_mask,
 )
+from numpy_groupies.fills import check_boolean
 from numpy_groupies.functions import nan
-from numpy_groupies.groups import fill_untouched
 from numpy_groupies.typing import AScalar
-from numpy_groupies.validation import check_boolean, is_scalar_input
+from numpy_groupies.validation import is_scalar_input
 
 
 def _sum(
@@ -282,6 +282,13 @@ def _sum_of_squares(
         counts = np.bincount(group_idx, minlength=size)
         ret[counts == 0] = fill_value
     return ret.astype(dtype, copy=False)
+
+
+def fill_untouched(idx: npt.NDArray[np.integer], ret: npt.NDArray[np.generic], fill_value: AScalar) -> None:
+    """any elements of ret not indexed by idx are set to fill_value."""
+    untouched = np.ones_like(ret, dtype=bool)
+    untouched[idx] = False
+    ret[untouched] = fill_value
 
 
 # the operations of the module by the name of their function: the table the

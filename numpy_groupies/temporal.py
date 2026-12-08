@@ -19,15 +19,15 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import TEMPORAL_KINDS, is_temporal_scalar, is_tick_number
+from numpy_groupies.exact import exact_integer_group_mean
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
+    fill_kind_refusal,
     resolve_fill_value,
 )
 from numpy_groupies.functions import answers_position, fixed_result_types
-from numpy_groupies.groups import exact_integer_group_mean
 from numpy_groupies.registry import function_names, missing_impl_error
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
-from numpy_groupies.validation import fill_kind_refusal
 
 # ---------------------------------------------------------------------------
 # datetime64 and timedelta64 support

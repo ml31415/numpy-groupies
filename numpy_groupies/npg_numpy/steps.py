@@ -2,7 +2,7 @@
 operations on group-ordered data share: ``step_count``, ``step_indices`` and
 the gathering of every group's values into one contiguous block."""
 
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -86,3 +86,21 @@ def group_order(
         a_srt = a[good][sortidx]
     starts, counts = group_bounds(group_idx_srt)
     return GroupOrder(sortidx, group_idx_srt, a_srt, starts, counts)
+
+
+def multi_arange(n: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
+    """Concatenated ``arange``s, e.g. ``n = [0, 0, 3, 0, 2, 2, 1]`` gives
+    ``[0, 1, 2, 0, 1, 0, 1, 0]``. Faster than ``hstack((arange(n_i) for n_i in n))``.
+    """
+    if n.ndim != 1:
+        raise ValueError("n is supposed to be 1d array.")
+    if n.size == 0:
+        # no group, no value
+        return np.zeros(0, dtype=np.intp)
+
+    n_mask = n.astype(bool)
+    n_cumsum = np.cumsum(n)
+    ret = np.ones(n_cumsum[-1] + 1, dtype=int)
+    ret[n_cumsum[n_mask]] -= n[n_mask]
+    ret[0] -= 1
+    return cast("npt.NDArray[np.intp]", np.cumsum(ret)[:-1])
