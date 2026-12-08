@@ -93,7 +93,7 @@ FUNCTIONS: dict[str, FunctionSpec] = {
     "first": FunctionSpec(nan, strings=True),
     "last": FunctionSpec(nan, strings=True),
     "len": FunctionSpec(0, int, strings=True),
-    "nunique": FunctionSpec(0, int),
+    "nunique": FunctionSpec(0, int, strings=True),
     "mean": FunctionSpec(nan, FLOAT),
     "median": FunctionSpec(nan, FLOAT),
     "quantile": FunctionSpec(nan, FLOAT, (Extra("q", "float", 0.5), Extra("method", "str", "linear"))),
@@ -119,9 +119,11 @@ FUNCTIONS: dict[str, FunctionSpec] = {
     "array": FunctionSpec([], object, nan_variant=False, strings=True),
     # how many values per group, largest or smallest; fills with the dtype
     # default: nan where the output can hold one, else 0
-    "topk": FunctionSpec(nan, None, (Extra("k", "int", 5), Extra("largest", "bool", True)), nan_variant=False),
+    "topk": FunctionSpec(
+        nan, None, (Extra("k", "int", 5), Extra("largest", "bool", True)), nan_variant=False, strings=True
+    ),
     # a group never seen, or holding only missing values, has no mode
-    "mode": FunctionSpec(nan, nan_variant=False),
+    "mode": FunctionSpec(nan, nan_variant=False, strings=True),
     "sumofsquares": FunctionSpec(0, REAL_FLOAT),
     "cumsum": FunctionSpec(0, one_per_item=True),
     "cumprod": FunctionSpec(1, one_per_item=True),
@@ -149,6 +151,15 @@ def takes_strings(name: object) -> bool:
     """Whether the function takes strings as its values."""
     spec = function_spec(name)
     return spec is not None and spec.strings
+
+
+def hands_out_values(name: object) -> bool:
+    """Whether a group is answered with one of its values - the first, the
+    smallest, the most frequent - so that the result is of the type of the
+    values and a group without one is filled with a value of that type.  The
+    sort and the topk hand out values as well, in a shape of their own."""
+    spec = function_spec(name)
+    return spec is not None and spec.result is None and not spec.one_per_item and spec.strings
 
 
 def answers_one_per_item(name: object) -> bool:

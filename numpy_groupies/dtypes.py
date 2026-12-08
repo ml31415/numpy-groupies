@@ -10,13 +10,17 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.functions import forced_float_types, forced_real_float_types
+from numpy_groupies.functions import forced_float_types, forced_real_float_types, hands_out_values
 from numpy_groupies.typing import AFillValue, AScalar, AValue
 from numpy_groupies.validation import (
+    BYTES_NOT_TAKEN,
+    STRING_DTYPE_NEEDED,
+    STRING_DTYPE_TOO_NARROW,
     TEMPORAL_KINDS,
     check_complex_dtype,
     check_scalar_input,
     check_string_function,
+    is_bytes_dtype,
     is_scalar_input,
     is_string_dtype,
 )
@@ -212,6 +216,15 @@ def resolve_output_dtype(
         # strings are counted, ordered and handed out, and nothing is computed
         # with them: the functions that do are refused by name
         check_string_function(func_str)
+        if dtype is not None and hands_out_values(func_str):
+            # a group is answered with one of its strings (see ``widen_strings``)
+            if not is_string_dtype(np.dtype(dtype)):
+                raise TypeError(STRING_DTYPE_NEEDED.format(dtype=np.dtype(dtype)))
+            if string_width(np.dtype(dtype)) < string_width(a_dtype):
+                raise TypeError(STRING_DTYPE_TOO_NARROW.format(dtype=np.dtype(dtype), width=string_width(a_dtype)))
+            return np.dtype(dtype)
+    elif is_bytes_dtype(a_dtype) and isinstance(func_str, str):
+        raise TypeError(BYTES_NOT_TAKEN)
     if dtype is not None:
         # dtype set by the user (careful: np.bool != np.bool_)
         if np.issubdtype(dtype, np.bool_) and not (
@@ -297,19 +310,42 @@ def resolve_output_dtype(
     return a_dtype
 
 
-def widen_strings_for_fill(a: Any, fill_value: Any) -> Any:
-    """The strings in a dtype wide enough for the fill value.
+def string_width(dtype: np.dtype) -> int:
+    """The characters a string of the dtype holds."""
+    return int(dtype.itemsize // np.dtype("U1").itemsize)
+
+
+def widen_strings(a: Any, func: Any, fill_value: Any, dtype: npt.DTypeLike | None) -> Any:
+    """The strings in the dtype of the result, where that one is wider.
 
     The width of a dtype of strings is the one of the longest of them - a fact
-    of the data, and no bound a caller chose for the fill of a group without a
-    value.  The result has the dtype of the values, so the values are widened:
-    compiled code writes no string into an array of another width.
+    of the data, and no bound a caller chose.  A group is answered with one of
+    its strings, so the result has their dtype: a dtype the caller asks for,
+    or a fill value that is longer than the strings, widens the values, since
+    compiled code writes no string into an array of another width.  A function
+    that answers numbers - a count, a position - has nothing to widen, and the
+    sort and the topk fill no group.
     """
-    dtype = getattr(a, "dtype", None)
-    if dtype is None or not is_string_dtype(dtype) or not isinstance(fill_value, str):
+    if not hands_out_values(func):
         return a
-    width = dtype.itemsize // np.dtype("U1").itemsize
-    return a if len(fill_value) <= width else a.astype(f"U{len(fill_value)}")
+    if isinstance(a, (list, tuple)) and (isinstance(fill_value, str) or dtype is not None):
+        # a sequence of python has no width yet
+        a = np.asarray(a)
+    own = getattr(a, "dtype", None)
+    if own is None or not is_string_dtype(own):
+        return a
+    width = string_width(own)
+    if dtype is not None:
+        # the caller names the dtype: the fill has to fit it
+        wanted = np.dtype(dtype)
+        if not is_string_dtype(wanted):
+            raise TypeError(STRING_DTYPE_NEEDED.format(dtype=wanted))
+        if string_width(wanted) < width:
+            raise TypeError(STRING_DTYPE_TOO_NARROW.format(dtype=wanted, width=width))
+        return a if wanted == own else a.astype(wanted)
+    if isinstance(fill_value, str) and len(fill_value) > width:
+        return a.astype(f"U{len(fill_value)}")
+    return a
 
 
 def is_duck_array(value: object) -> bool:

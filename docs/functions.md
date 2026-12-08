@@ -260,13 +260,16 @@ npg.aggregate(group_idx, a, func="min")      # ['apple', 'fig', '', 'date']
 npg.aggregate(group_idx, a, func="first")    # ['pear', 'fig', '', 'date']
 npg.aggregate(group_idx, a, func="argmax")   # [0, 3, -1, 4]
 npg.aggregate(group_idx, a, func="len")      # [2, 2, 0, 1]
+npg.aggregate(group_idx, a, func="nunique")  # [2, 2, 0, 1]
 ```
 
-- **The functions that take strings** are `len`, `first`, `last`, `min`, `max`, `argmin`, `argmax`, `sort` and `array`, with their `nan` forms - a string is no missing value, so they answer what the plain ones do. Every other function raises a `TypeError` that names them.
+- **The functions that take strings** are `len`, `nunique`, `first`, `last`, `min`, `max`, `argmin`, `argmax`, `mode`, `topk`, `sort` and `array`. A string is no missing value, so the `nan` forms of them answer what the plain ones do. Every other function raises a `TypeError` that names them.
 - **The order** is the one of the code points, as Python and NumPy order strings: capitals before small letters, and no locale.
-- **A group without items** holds the empty string `""`: a result of strings has no `nan`. A `fill_value` of a result of strings is a string; a count and a position are numbers and filled with one.
-- **The result has the dtype of the values**, in every implementation - widened where the fill value is longer than the longest of them, at the price of a copy of the values. The kernels of the Numba implementation take strings from compiled code as they take numbers; a type is all compiled code knows of the result, so a longer fill value is cut to the width of the values there.
-- **Bytes** (`S...`) are not taken, and the strings of an `object` column are the business of the next section.
+- **A group without items** holds the empty string `""` where it is answered with one of its strings - a result of strings has no `nan` - and its `fill_value` is a string. A count and a position are numbers and are filled with a number, `0` and `-1` by default.
+- **The result has the dtype of the values** in the NumPy and in the Numba implementation; the pure Python one answers a list of strings. A `fill_value` that is longer than the longest string widens the result, and so does a `dtype` of wider strings - at the price of a copy of the values. A `dtype` that is none of strings, or a narrower one, raises a `TypeError`.
+- **The kernels of the Numba implementation** take strings from compiled code as they take numbers. A type is all compiled code knows of the result, so a longer fill value is cut to the width of the values there, where the Python call of the kernel widens them. `nunique` and `mode` are not compiled for strings: `aggregate()` hands a column of them to the NumPy implementation, and their kernels refuse it.
+- **Large columns** of strings are not spread over the threads by the Numba implementation.
+- **Bytes** (`S...`) raise a `TypeError` - decode them into strings. The strings of an `object` column are the business of the next section.
 
 ## Object columns
 

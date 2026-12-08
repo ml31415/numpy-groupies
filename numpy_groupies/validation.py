@@ -89,7 +89,15 @@ OBJECT_COLUMN_NOT_FOR_NUMBA = (
 # the strings of numpy: a column of them is counted, ordered and handed out by
 # the functions that compute nothing with their values
 STRING_KINDS = "U"
+BYTES_KINDS = "S"
 STRINGS_NOT_TAKEN = "{func} is not defined for strings - they are counted, ordered and handed out, by: {known}"
+BYTES_NOT_TAKEN = "byte strings are not taken as values - decode them into strings (numpy's str dtype)"
+STRING_DTYPE_NEEDED = "the dtype of a result of strings is one of strings, not {dtype}"
+STRING_DTYPE_TOO_NARROW = "the dtype {dtype} is narrower than the strings of the values ({width} characters)"
+STRINGS_NOT_COMPILED = (
+    "the kernel {func} is not compiled for strings - aggregate() answers them with the numpy implementation"
+)
+FILL_IS_STRING_OF_ARRAY = "the fill value is the element of an array of strings - hand it over as str(value)"
 FILL_NOT_A_STRING = "the fill value of a result of strings is a string, not {fill!r}"
 FILL_STRING_TOO_LONG = "the fill value {fill!r} is longer than the strings of the result ({width} characters)"
 
@@ -148,8 +156,22 @@ def count_dimensions(values: Any) -> int:
 
 
 def is_string_dtype(dtype: Any) -> bool:
-    """Whether the dtype is the one of the strings of numpy, or the python ``str``."""
-    return dtype is str or _dtype_kind(dtype) in tuple(STRING_KINDS)
+    """Whether the dtype is the one of the strings of numpy - the dtype, its
+    name (``"U5"``, ``"str"``) or the python type."""
+    kind = _dtype_kind(dtype)
+    if kind is not None:
+        return kind in STRING_KINDS
+    if isinstance(dtype, str):
+        return dtype.lstrip("<>=|").startswith(("U", "str"))
+    return isinstance(dtype, type) and issubclass(dtype, str)
+
+
+def is_bytes_dtype(dtype: Any) -> bool:
+    """Whether the dtype is the one of the byte strings of numpy, or the python ``bytes``."""
+    kind = _dtype_kind(dtype)
+    if kind is not None:
+        return kind in BYTES_KINDS
+    return isinstance(dtype, type) and issubclass(dtype, bytes)
 
 
 def check_string_function(func: Any) -> None:
@@ -164,8 +186,9 @@ def check_string_function(func: Any) -> None:
 
 
 def is_numeric_dtype(dtype: Any) -> bool:
-    """Whether the values are of a dtype the kernels can read (numba refuses
-    datetime, text and structured dtypes - a harder error than this one).
+    """Whether the values are numbers - the dtypes every function computes
+    with (strings and temporal values have rules of their own, bytes and
+    structured dtypes are refused).
     """
     kind = _dtype_kind(dtype)
     if kind is not None:
