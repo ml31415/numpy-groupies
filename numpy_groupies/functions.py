@@ -185,7 +185,6 @@ FUNC_EXTRAS: dict[str, Extras] = {
     **{name: spec.extras for name, spec in FUNCTIONS.items() if spec.extras},
     # the bare temporal kernels on the int64 ticks - no package functions,
     # but they take the arguments of the topk and of the quantile the same way
-    "tick_topk": FUNCTIONS["topk"].extras,
     "tick_quantile": FUNCTIONS["quantile"].extras,
 }
 

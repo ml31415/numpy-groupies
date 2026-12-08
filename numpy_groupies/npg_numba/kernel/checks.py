@@ -12,16 +12,13 @@ import numpy.typing as npt
 
 from numpy_groupies.dtypes import (
     TEMPORAL_KINDS,
-    is_temporal_scalar,
 )
-from numpy_groupies.fills import check_fill_kind
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
     FILL_NOT_BOOLEAN,
-    FILL_NOT_CONVERTIBLE,
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
@@ -61,55 +58,6 @@ def resolve_default_fill(fill_default: AScalar, out_dtype: np.dtype) -> AScalar:
 FLAT_INPUT = "the kernels take flat one-dimensional input"
 _SCALAR_INPUT = "the kernels take one value per label - a scalar is not supported"
 NUMERIC_VALUES = "the kernels take numeric values"
-
-# the temporal dtypes a kernel does not take.  The comparisons of compiled code
-# order temporal values (NaT as the smallest tick) and ``val != val`` detects
-# NaT like a nan, so the selection and reduction kernels run on temporal values
-# directly - but the arithmetic of the squared moments has no temporal unit
-# (numpy refuses it as well), the sort of numba makes no move when a NaT is in
-# the values (its comparison leaves the NaT incomparable, and the algorithm
-# hands the input back - numba/numba#10981; the partition answers the NaT the
-# way numpy does), and the truthiness and hashing of a temporal value are not
-# compiled operations.
-_TEMPORAL_KERNEL_REFUSED = frozenset(
-    {
-        "sort",
-        "all",
-        "any",
-        "prod",
-        "cumprod",
-        "var",
-        "std",
-        "skew",
-        "kurt",
-        "trapezoid",
-        "sumofsquares",
-    }
-)
-# a datetime64 sum has no unit to accumulate either; the durations of a
-# timedelta64 add up fine, NaT included, which the addition propagates
-_TEMPORAL_DATETIME_REFUSED = frozenset({"sum", "cumsum"})
-
-
-def _temporal_refusal(stub_name: str, a_dtype: np.dtype) -> str:
-    """The complaint of a kernel that does not take temporal values."""
-    base = stub_name.removeprefix("nan")
-    if a_dtype.kind == "M" and base in _TEMPORAL_DATETIME_REFUSED:
-        return (
-            f"the {stub_name} kernel takes no {a_dtype.name} values - numpy refuses {base} "
-            f"of datetime64 values as well, and so does aggregate()"
-        )
-    return (
-        f"the {stub_name} kernel takes no {a_dtype.name} values - aggregate() aggregates "
-        f"temporal input on its int64 ticks"
-    )
-
-
-def temporal_gate(stub_name: str, a_dtype: np.dtype) -> None:
-    """Refuse the temporal dtypes a kernel cannot take, by its name."""
-    base = stub_name.removeprefix("nan")
-    if base in _TEMPORAL_KERNEL_REFUSED or (a_dtype.kind == "M" and base in _TEMPORAL_DATETIME_REFUSED):
-        raise TypeError(_temporal_refusal(stub_name, a_dtype))
 
 
 # what only the kernel of an operation that cannot place a fill value has to
@@ -153,42 +101,6 @@ def kernel_inputs(group_idx: Any, a: Any) -> tuple[Any, Any]:
     if not is_numeric_dtype(a.dtype) and a.dtype.kind not in TEMPORAL_KINDS:
         raise ValueError(f"{NUMERIC_VALUES}, not {a.dtype}")
     return group_idx, a
-
-
-def tick_fill(fill_value: Any, a_dtype: np.dtype) -> int:
-    """The tick of the fill value of a temporal column, for its tick kernel.
-
-    Nothing given and a nan are the NaT of the unit, a plain number is a tick
-    of that unit, and a date or a duration of the column's own kind is read in
-    that unit: ``np.int64()`` of it reads its value and forgets its unit, and of
-    a date even answers its seconds since the epoch.  The kind of the fill is
-    asked here too - the tick stub answers a temporal column without ever
-    reaching the python prologue that asks it for the other kernels.
-    """
-    check_fill_kind(fill_value, a_dtype)
-    if fill_value is None or (isinstance(fill_value, float) and fill_value != fill_value):
-        return NAT_TICK
-    if is_temporal_scalar(fill_value):
-        return int(np.asarray(fill_value, dtype=a_dtype).view(np.int64))
-    return int(fill_value)
-
-
-def temporal_fill_scalar(fill_value: Any, out_dtype: np.dtype) -> AScalar:
-    """The fill value of a temporal output, as the scalar of its dtype: a nan
-    (and the averaging functions' default) is the unit's NaT, an integer the
-    tick it names, and a temporal value passes through."""
-    if isinstance(fill_value, (float, np.floating)) and fill_value != fill_value:
-        return cast("AScalar", np.asarray(NAT_TICK).view(out_dtype)[()])
-    if isinstance(fill_value, (np.datetime64, np.timedelta64)):
-        if np.asarray(fill_value).dtype.kind == out_dtype.kind:
-            return cast("AScalar", np.asarray(fill_value).astype(out_dtype)[()])
-        raise ValueError(FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__))
-    if isinstance(fill_value, (bool, np.bool_, int, np.integer)):
-        # a plain number names the tick of the unit, as it does for
-        # aggregate() - the value plus the ticks since the NaT would make
-        # the zero of the unit the end of time and answer it with a NaT
-        return cast("AScalar", np.asarray(int(fill_value), dtype=np.int64).view(out_dtype)[()])
-    raise ValueError(FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__))
 
 
 def numpy_dtype(dtype: Any) -> np.dtype | None:

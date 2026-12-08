@@ -11,7 +11,6 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies.npg_numba.ops import sorting
 from numpy_groupies.tests.helpers import is_numba, is_purepy
 from numpy_groupies.tests.reference import aggregate_ref, aggregate_ref_along_axis
 
@@ -233,18 +232,6 @@ def test_function_answers_same_as_call(impl):
     group_idx = np.array([0, 0, 1, 1, 1, 2])
     a = np.array([5.0, 9.0, 1.0, 7.0, 3.0, 4.0])
     np.testing.assert_array_equal(impl.topk(group_idx, a, k=2), impl.aggregate(group_idx, a, func="topk", k=2))
-
-
-def test_tick_kernel_answers_ticks():
-    """The bare kernel of the topk of the ticks works on the int64 ticks, and
-    it leaves the NaT of a group out."""
-
-    ticks = np.array([5, -9223372036854775808, 9, 3], dtype=np.int64)
-    group_idx = np.array([0, 0, 1, 1])
-    np.testing.assert_array_equal(
-        sorting.tick_topk.plain.stub(group_idx, ticks, 2),
-        np.array([[5, 0], [9, 3]], dtype=np.int64),
-    )
 
 
 def test_temporal_input_can_be_asked_for_in_ticks(impl, skip_purepy):

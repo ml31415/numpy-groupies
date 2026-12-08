@@ -4,7 +4,6 @@ positions their group occupies in the input.  ``topk`` selects the k largest
 or smallest values of every group.
 """
 
-import functools
 from collections.abc import Callable
 
 import numba as nb
@@ -19,9 +18,8 @@ from numpy_groupies.npg_numba.kernel.build import (
     build_custom_kernel,
 )
 from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
-from numpy_groupies.npg_numba.kernel.rules import rule_int64, rule_same
+from numpy_groupies.npg_numba.kernel.rules import rule_same
 from numpy_groupies.npg_numba.ordering import complex_less
-from numpy_groupies.temporal import NAT_TICK
 
 # the cost per value of the sequential kernels (see ``grouped.drivers``)
 NS_PER_VALUE_SORT = 68.0
@@ -225,42 +223,20 @@ sort = build_custom_kernel(
 # ---------------------------------------------------------------------------
 
 
-@functools.lru_cache(maxsize=2)
-def _compact_valid_factory(ticks: bool) -> Callable[..., int]:
+@njit_stable(name="compact_valid_numbers")
+def _compact_valid(block: npt.NDArray[np.number], begin: int, m: int) -> int:
     """The values of the block that are no missing value, pushed to its front;
     their number handed back.  The write index never runs ahead of the read
-    index, so no unread value is overwritten.
-
-    Numbers and ticks need two bodies: a comparison of a tick with a number
-    is no comparison numba has; the closure flag is a compile-time constant,
-    so the branch that does not belong to the call is not even typed.
+    index, so no unread value is overwritten.  A NaT is a missing value like
+    a nan: ``v == v`` is false for both.
     """
-
-    if ticks:
-
-        @njit_stable(name="compact_valid_ticks")
-        def compact_valid(block: npt.NDArray[np.number], begin: int, m: int) -> int:
-            good = 0
-            for i in range(begin, begin + m):
-                v = block[i]
-                if v != NAT_TICK:
-                    block[begin + good] = v
-                    good += 1
-            return good
-
-    else:
-
-        @njit_stable(name="compact_valid_numbers")
-        def compact_valid(block: npt.NDArray[np.number], begin: int, m: int) -> int:
-            good = 0
-            for i in range(begin, begin + m):
-                v = block[i]
-                if v == v:
-                    block[begin + good] = v
-                    good += 1
-            return good
-
-    return compact_valid
+    good = 0
+    for i in range(begin, begin + m):
+        v = block[i]
+        if v == v:
+            block[begin + good] = v
+            good += 1
+    return good
 
 
 @njit_stable
@@ -351,12 +327,12 @@ def _topk_group(
     _rank_order(out, g, k, largest)
 
 
-def _topk_driver_factory(ticks: bool) -> Callable[..., npt.NDArray[np.number]]:
+def _topk_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
     """The compiled driver of the topk: the values placed in their blocks, the
     missing values pushed to the block's end, the k wanted ones selected out
     of what is left."""
 
-    compact = _compact_valid_factory(ticks)
+    compact = _compact_valid
 
     def driver(
         group_idx: npt.NDArray[np.integer],
@@ -381,17 +357,17 @@ def _topk_driver_factory(ticks: bool) -> Callable[..., npt.NDArray[np.number]]:
                     _topk_group(a_sorted, starts[g], m, out, g, k, largest)
         return out
 
-    return njit_stable(driver, name=f"{'tick_' if ticks else ''}topk_driver")
+    return njit_stable(driver, name="topk_driver")
 
 
 def _topk_mt_driver_factory(
-    ticks: bool, driver: Callable[..., npt.NDArray[np.number]]
+    nans: bool, driver: Callable[..., npt.NDArray[np.number]]
 ) -> Callable[..., npt.NDArray[np.number]]:
     """The parallel passes of the topk: the blocks cut into ranges, one group
     per range - no fold, no lock, the answer of the sequential path bit for
     bit."""
 
-    compact = _compact_valid_factory(ticks)
+    compact = _compact_valid
 
     def mt_passes(
         group_idx: npt.NDArray[np.integer],
@@ -430,29 +406,17 @@ def _topk_mt_driver_factory(
                         _topk_group(a_sorted, starts[g], m, out, g, k, largest)
         return out
 
-    return njit_stable(mt_passes, name=f"{'tick_' if ticks else ''}topk_mt_passes", parallel=True)
+    return njit_stable(mt_passes, name="topk_mt_passes", parallel=True)
 
 
 topk = build_custom_kernel(
     "topk",
-    driver_factory=lambda nans: _topk_driver_factory(False),
-    mt_driver_factory=lambda nans, driver: _topk_mt_driver_factory(False, driver),
+    driver_factory=_topk_driver_factory,
+    mt_driver_factory=_topk_mt_driver_factory,
     rule=rule_same,
     fill_default=nan,
     nans=False,
     doc="The k largest, or with largest=False the k smallest, values of every group",
-)
-
-# the topk of the ticks of a temporal input - the same selection on the
-# int64 ticks, where the NaT is the smallest tick of all
-tick_topk = build_custom_kernel(
-    "tick_topk",
-    driver_factory=lambda nans: _topk_driver_factory(True),
-    mt_driver_factory=lambda nans, driver: _topk_mt_driver_factory(True, driver),
-    rule=rule_int64,
-    fill_default=0,
-    nans=False,
-    doc="The k largest, or with largest=False the k smallest, ticks of every group",
 )
 
 

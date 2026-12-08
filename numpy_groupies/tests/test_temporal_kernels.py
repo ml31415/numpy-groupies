@@ -104,7 +104,7 @@ def test_bare_kernel_accumulates_durations_with_nat():
     )
 
 
-@pytest.mark.parametrize("func", ["sort", "var", "std"])
+@pytest.mark.parametrize("func", ["sort", "var", "std", "sum", "median", "nanmedian"])
 def test_bare_kernel_refuses_uncomputable_input(func):
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-03", "2011-01-01"], dtype="M8[s]")
@@ -121,8 +121,6 @@ def test_bare_kernel_refuses_uncomputable_input(func):
         # which numba truncates
         ("mean", (2,), "2011-01-02T00:00:00"),
         ("nanmean", (2,), "2011-01-02T00:00:00"),
-        ("median", (2,), "2011-01-02T00:00:00"),
-        ("nanmedian", (2,), "2011-01-02T00:00:00"),
         ("quantile", (0.5, "linear", 2), "2011-01-02T00:00:00"),
         ("nanquantile", (0.5, "linear", 2), "2011-01-02T00:00:00"),
         ("percentile", (50.0, "linear", 2), "2011-01-02T00:00:00"),
@@ -130,7 +128,7 @@ def test_bare_kernel_refuses_uncomputable_input(func):
     ],
 )
 def test_bare_kernel_answers_temporal_input_on_ticks(func, args, expected):
-    """The kernel of the mean, the median and the quantile answers the
+    """The kernel of the mean and of the quantile answers the
     temporal input: it hands the ticks to the kernel of the ticks and views
     the answer back into the unit of the input."""
     group_idx = np.array([0, 0])
@@ -140,6 +138,18 @@ def test_bare_kernel_answers_temporal_input_on_ticks(func, args, expected):
     assert res.dtype == a.dtype
     # the second group holds no value - it answers the NaT of the unit
     np.testing.assert_array_equal(res, np.array([expected, "NaT"], dtype="M8[s]"))
+
+
+@pytest.mark.parametrize("func", ["median", "nanmedian"])
+def test_bare_kernel_answers_median_of_durations_on_ticks(func):
+    """The median of durations is answered on the ticks, like the mean - of
+    dates it is refused, by the kernel as by ``aggregate()``."""
+    group_idx = np.array([0, 0])
+    a = np.array([1, 4], dtype="m8[s]")
+    res = getattr(npg_numba, func)(group_idx, a, 2)
+    assert res.dtype == a.dtype
+    # the middle of the ticks 1 and 4 is 2.5 - rounded half to even, that is 2
+    np.testing.assert_array_equal(res, np.array([2, "NaT"], dtype="m8[s]"))
 
 
 def test_bare_kernel_answers_mean_of_durations_on_ticks():
