@@ -6,7 +6,7 @@ from typing import cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import iscomplexobj
+from numpy_groupies.dtypes import is_complex_input
 from numpy_groupies.exact import exact_integer_group_mean
 from numpy_groupies.npg_numpy.ops.reductions import first_op
 from numpy_groupies.typing import AScalar
@@ -45,7 +45,7 @@ def mean_op(
                 ),
             )
     counts = np.bincount(group_idx, minlength=size)
-    if iscomplexobj(a):
+    if is_complex_input(a):
         # np.bincount takes no complex weights - the floating views of the real
         # and imaginary parts are accumulated separately instead
         sums = np.empty(size, dtype=dtype)
@@ -126,7 +126,7 @@ def skew_op(
     dtype: npt.DTypeLike | None = np.dtype(np.float64),
 ) -> npt.NDArray[np.floating]:
     """The skewness of the values of every group, pandas-corrected for size."""
-    if iscomplexobj(a):
+    if is_complex_input(a):
         # the moments of the complex deviations are complex, their ratio
         # meaningless
         raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
@@ -156,7 +156,7 @@ def kurt_op(
     dtype: npt.DTypeLike | None = np.dtype(np.float64),
 ) -> npt.NDArray[np.floating]:
     """The excess kurtosis of the values of every group, pandas-corrected."""
-    if iscomplexobj(a):
+    if is_complex_input(a):
         raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
     if a.dtype.kind in "iu" and a.size:
         bound = max(int(a.max()), -int(a.min()))
@@ -201,7 +201,7 @@ def var_op(
             else:
                 a = a.astype(np.int64) - origins.astype(np.int64)[group_idx]
     counts = np.bincount(group_idx, minlength=size)
-    if iscomplexobj(a):
+    if is_complex_input(a):
         # np.bincount takes no complex weights - the floating views of the
         # real and imaginary parts are accumulated separately
         sums = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", a.real), minlength=size)
@@ -219,7 +219,7 @@ def var_op(
         means = sums / counts
         counts = np.where(answerable, counts - ddof, 0)
         devs = a - means[group_idx]
-        if iscomplexobj(a):
+        if is_complex_input(a):
             # |dev|^2 is real, so the result is real like np.var
             devs_sq = devs.real**2
             devs_sq += devs.imag**2

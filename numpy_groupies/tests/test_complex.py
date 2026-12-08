@@ -72,9 +72,7 @@ complex_asymmetric_funcs = complex_order_funcs + complex_arg_funcs
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 def test_cumsum_nan_components_stay_in_group(impl, dtype):
     """A NaN in one component of a complex cumulative sum must not contaminate
-    the other groups' other component. Pandas decides on its own what a nan
-    in a complex value is, so it is excluded alongside purepy (which does
-    not implement cumsum).
+    the other groups' other component.
     """
     group_idx = np.array([0, 1, 0, 1, 2, 2, 3])
     a = np.array([1 + 2j, 3 + 4j, complex(np.nan, 5), 2 + 1j, complex(7, np.nan), 1 + 3j, 4 + 6j], dtype=dtype)

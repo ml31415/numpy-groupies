@@ -42,11 +42,10 @@ from numpy_groupies.validation import check_scalar_input
 # add two middles.  The unit of the input is the unit of the answer; NaT is
 # the fill value.
 
-# functions whose result is viewed back into the dtype of the input
-
 # the tick of NaT - the smallest tick of a group, skipped by the nan forms
 NAT_TICK: int = -(2**63)
 
+# functions whose result is viewed back into the dtype of the input
 TEMPORAL_VALUE_FUNCS = frozenset(
     {
         "min",
@@ -190,8 +189,8 @@ def _temporal_fill_value(fill_value: Any, a_dtype: np.dtype, base: str) -> Any:
         return np.asarray(tick, dtype=np.int64).view(a_dtype)[()]
     if is_tick_number(fill_value):
         # the tick the number names, and not the default of the function:
-        # the same reading as _temporal_fill_tick, _tick_fill and
-        # _temporal_fill_scalar give it
+        # the same reading as ``_temporal_fill_tick`` and, in the kernels of
+        # the numba backend, ``tick_fill`` and ``temporal_fill_scalar`` give it
         return np.asarray(int(fill_value), dtype=np.int64).view(a_dtype)[()]
     return fill_value
 
@@ -332,7 +331,6 @@ class _Policy:
     is_native: bool  # the kernel takes temporal values as they are
     drops_nat: bool
     swaps_nat: bool  # nan-argreductions stand NaT rows in as a sentinel
-    tick_handles_nat: bool  # the tick op carries the NaT policy itself
     flag: str | None  # the question the function asks, if any
     patch: str | None  # what the NaT does to the answer of the kernel
     value_result: bool
@@ -451,7 +449,6 @@ def build_temporal_op(
         is_native=is_native,
         drops_nat=drops_nat,
         swaps_nat=swaps_nat,
-        tick_handles_nat=handles_nat,
         flag=flag,
         patch=patch,
         value_result=base in TEMPORAL_VALUE_FUNCS,
@@ -744,9 +741,10 @@ def _mean_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
 
 
 def _median_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
-    """The middle of the ticks of every group: the backend kernel in compiled
-    code, or the exact median of this module (plain answers NaT-poisoned
-    groups through the patch, nan leaves the NaT tick out on its own)."""
+    """The middle of the ticks of every group, by the operation of the backend
+    on the ticks: the compiled kernel, or the exact median of the numpy
+    backend (plain answers NaT-poisoned groups through the patch, nan leaves
+    the NaT tick out on its own)."""
     policy = ctx.policy
     if policy.tick_op is None:
         raise missing_impl_error(policy.funcname)
@@ -821,9 +819,8 @@ def _kernel_result(ctx: _Context, computed: npt.NDArray[Any] | None, value_resul
     answer = _answers_no_temporal_value(policy)
     if answer is not None and is_temporal_scalar(ctx.fill_value):
         raise _refuse_temporal_fill(policy, ctx.fill_value, answer)
+    # the flags are answered before the kernel is asked (``_flag_result``)
     out_dtype = ctx.user_dtype if ctx.user_dtype is not None else np.dtype(np.intp)
-    if policy.flag in ("allnan", "anynan"):
-        out_dtype = np.dtype(np.bool_)
     return ctx.call(
         policy.op,
         ctx.ticks,

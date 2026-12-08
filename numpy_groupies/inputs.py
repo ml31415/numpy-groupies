@@ -141,11 +141,11 @@ def _ravel_group_idx(
     if ravel:
         group_idx = np.ravel_multi_index(labels, size, order=order, mode="raise")
     elif method == "offset":
-        group_idx = offset_labels(group_idx_in, a.shape, axis, order, size_in)
+        group_idx = _offset_labels(group_idx_in, a.shape, axis, order, size_in)
     return group_idx, size
 
 
-def offset_labels(
+def _offset_labels(
     group_idx: npt.NDArray[np.integer], inshape: tuple[int, ...], axis: int, order: RavelOrder, size: int
 ) -> npt.NDArray[np.integer]:
     """Offset group labels by dimension, for reductions over a subset of the
@@ -164,7 +164,7 @@ def offset_labels(
     return group_idx
 
 
-def input_validation(
+def validate_input(
     # the unvalidated user input, narrowed down by this function
     group_idx: Any,
     a: Any,

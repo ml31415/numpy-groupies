@@ -29,7 +29,7 @@ from numpy_groupies.fills import (
     resolve_fill_value,
 )
 from numpy_groupies.functions import QUANTILE_METHODS, ExtraValues, func_extras
-from numpy_groupies.inputs import input_validation, position_marker, shape_answer
+from numpy_groupies.inputs import position_marker, shape_answer, validate_input
 from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS, round_float16
@@ -296,7 +296,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                     ret = cast(AResult, round_float16(ret))
                 return ret
 
-        validated = input_validation(
+        validated = validate_input(
             group_idx,
             a,
             size=size,
@@ -461,9 +461,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
     ) -> AResult:
         # this loop runs only for funcs that are no key of the dispatch table:
         # no arg reduction, no one-to-one answer
-        validated = input_validation(
-            group_idx, a, size=size, order=order, axis=axis, check_bounds=False, func_name=None
-        )
+        validated = validate_input(group_idx, a, size=size, order=order, axis=axis, check_bounds=False, func_name=None)
         group_idx, a, flat_size = validated[:3]
 
         # without a dtype of the caller, the answer of a callable of the

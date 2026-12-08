@@ -46,6 +46,7 @@ __all__ = [
     "relabel_groups_masked",
     "relabel_groups_unique",
     "relabel_masked",
+    "sort_labels",
     "to_labels",
 ]
 

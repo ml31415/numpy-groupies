@@ -20,7 +20,7 @@ from numpy_groupies.driver import (
 )
 from numpy_groupies.dtypes import (
     check_dtype,
-    iscomplexobj,
+    is_complex_input,
 )
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.functions import aggregate_common_doc
@@ -330,7 +330,7 @@ def aggregate(
     axis: int | None = None,
     **kwargs: Any,
 ) -> Any:
-    if iscomplexobj(a):
+    if is_complex_input(a):
         # polars' group_by kernels have no signatures for complex dtypes - the
         # numpy implementation handles complex values, scalars included
         return aggregate_np(

@@ -27,7 +27,7 @@ from numpy_groupies.fills import (
     resolve_fill_value,
 )
 from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
-from numpy_groupies.inputs import input_validation, position_marker, shape_answer
+from numpy_groupies.inputs import position_marker, shape_answer, validate_input
 from numpy_groupies.registry import (
     Registry,
     get_aliasing,
@@ -137,7 +137,7 @@ def aggregate_with(
         raise NotImplementedError("out= is only supported by the numba implementation")
 
     # the name the function resolves to; the aliases are the ones of numpy
-    validated = input_validation(
+    validated = validate_input(
         group_idx,
         a,
         size=size,
