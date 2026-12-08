@@ -273,8 +273,8 @@ def estimate_group_mt_ratio(n_groups: int, n_threads: int, n_values: int, ns_per
 def should_use_group_mt(n_groups: int, n_threads: int, n_values: int, ns_per_value: float) -> bool:
     """Whether the loop over the groups of an operation is worth spreading.
 
-    The arguments of ``should_use_mt`` plus ``ns_per_value``; ``n_groups`` is
-    not in the estimate (no per-group cost of its own) but gates the call.
+    ``n_groups`` is not in the estimate (no per-group cost of its own) but
+    gates the call.
     """
     if n_threads < 2:
         return False
@@ -463,31 +463,6 @@ def estimate_mt_ratio(n_groups: int, n_threads: int, n_values: int, state_size: 
     eight bytes a group, the cache is the default one, and the threads are
     taken for cores.  The gather asks it without a state at all."""
     return estimate_thread_ratio(n_groups, n_threads, n_values, state_size * 8, DEFAULT_CACHE_SIZE, n_threads)
-
-
-@njit_stable
-def should_use_mt(
-    n_groups: int,
-    n_threads: int,
-    n_values: int,
-    state_size: int = 1,
-    state_bytes: int = 8,
-    cache_limit: int = DEFAULT_CACHE_SIZE,
-) -> bool:
-    """Whether the multithreaded variant of a kernel is worth using with up
-    to ``n_threads`` threads on as many cores.
-
-    ``n_values`` is the input length, not the ``size`` argument of ``aggregate``
-    (that one is the number of groups).  False whenever the parallel path could
-    be slower - too few values, or no clear gain promised.  ``state_bytes`` is
-    the bytes the state of the kernel holds per group - a caller that does not
-    name them is taken for ``state_size`` arrays of eight bytes - and
-    ``cache_limit`` the size of the last-level cache of the machine.
-    """
-    weight = max(state_bytes, state_size * 8)
-    return (
-        mt_thread_plan(n_groups, n_threads, n_values, state_size, weight, MachineLimits(cache_limit, n_threads, 0)) > 1
-    )
 
 
 # --- the machine, for the number of threads ---

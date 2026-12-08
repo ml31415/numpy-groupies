@@ -28,6 +28,7 @@ from numpy_groupies.benchmarks import (
     temporal_benchmark_data,
 )
 from numpy_groupies.npg_numba import mt as package_mt
+from numpy_groupies.tests.thread_plan import is_planned_parallel
 
 
 def test_function_names_of_package():
@@ -207,7 +208,7 @@ def test_decision_of_package_matches_model():
 
     row = {"path": "chunked", "n_values": 1_000_000, "n_groups": 1000, "n_threads": 6}
     decision, modelled = mt._package_decision(row)
-    assert decision == bool(package_mt.should_use_mt(1000, 6, 1_000_000))
+    assert decision == bool(is_planned_parallel(1000, 6, 1_000_000))
     assert modelled == pytest.approx(package_mt.estimate_mt_ratio(1000, 6, 1_000_000))
 
     row = {"path": "gather", "n_values": 1_000_000, "n_groups": 1, "n_threads": 6}

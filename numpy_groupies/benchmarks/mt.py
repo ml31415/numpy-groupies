@@ -1283,7 +1283,10 @@ def _package_decision(row: dict) -> tuple[bool | None, float]:
         return None, float("nan")
     n, g, t = row["n_values"], row["n_groups"], row["n_threads"]
     if row["path"] == "chunked":
-        decision = bool(package_mt.should_use_mt(g, t, n))
+        # the plan of a machine of that many cores and the cache the package
+        # takes where a machine names none
+        machine = package_mt.MachineLimits(package_mt.DEFAULT_CACHE_SIZE, t, 0)
+        decision = bool(package_mt.mt_thread_plan(g, t, n, 1, 8, machine) > 1)
         modelled = package_mt.estimate_mt_ratio(g, t, n)
     elif row["path"] == "gather":
         decision = bool(

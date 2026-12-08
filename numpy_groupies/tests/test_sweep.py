@@ -29,6 +29,7 @@ from numpy_groupies.tests.helpers import (
     func_list,
 )
 from numpy_groupies.tests.test_complex import complex_funcs
+from numpy_groupies.tests.thread_plan import is_planned_parallel
 
 # the values of the block and the functions that answer for them - the
 # complex values are only asked of the functions whose result is defined for
@@ -94,7 +95,7 @@ def test_big_data_reaches_parallel_path(block):
     # state of the cheapest and of the dearest one of them - two threads are
     # the fewest the path takes
     for state_size in (1, 5):
-        assert mt.should_use_mt(groups, 2, n_values, state_size)
+        assert is_planned_parallel(groups, 2, n_values, state_size)
     # the path over the groups: the order statistics, the cheapest and the
     # dearest of them - four threads are the fewest theirs takes
     for ns_per_value in (13.0, 68.0):

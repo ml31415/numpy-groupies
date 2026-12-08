@@ -36,6 +36,8 @@ from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.npg_numba import aggregate, mt
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.ops import averaging, order
+from numpy_groupies.tests.helpers import write_protect
+from numpy_groupies.tests.thread_plan import is_planned_parallel
 
 # the module is about the parallel path, so all of it runs in the job of the
 # ci that compiles the parallel kernels
@@ -91,22 +93,11 @@ def _thread_counts() -> list[int]:
     return counts
 
 
-def _write_protected(*arrays: np.ndarray) -> None:
-    """The arrays of a fixture are write protected.
-
-    The fixtures are shared by the tests of the module, so a test that writes
-    into one of them fails at that place rather than in whatever test reads
-    the data next.
-    """
-    for array in arrays:
-        array.setflags(write=False)
-
-
 @pytest.fixture(scope="module")
-def data(rng):
-    group_idx = rng.integers(0, 100, 200_000)
-    values = rng.random(200_000)
-    _write_protected(group_idx, values)
+def data(rng_mod):
+    group_idx = rng_mod.integers(0, 100, 200_000)
+    values = rng_mod.random(200_000)
+    write_protect(group_idx, values)
     return group_idx, values
 
 
@@ -117,28 +108,29 @@ def _group_data(
     values = rng.integers(-1000, 1000, n_values).astype(np.float64)
     if nans:
         values[::10] = np.nan
+    write_protect(group_idx, values)
     return group_idx, values
 
 
 @pytest.fixture(scope="module")
-def group_data(rng) -> tuple[np.ndarray, np.ndarray]:
+def group_data(rng_mod) -> tuple[np.ndarray, np.ndarray]:
     """A shape the cost model of the group path sends to the parallel path.
 
     The values carry nan values, which the nan variants filter out and the
     plain ones answer with a poisoned cell.
     """
-    return _group_data(rng)
+    return _group_data(rng_mod)
 
 
 @pytest.fixture(scope="module")
-def group_clean(rng) -> tuple[np.ndarray, np.ndarray]:
+def group_clean(rng_mod) -> tuple[np.ndarray, np.ndarray]:
     """The same, without the nan values - for the comparisons that a nan in
     either of the two results would break."""
-    return _group_data(rng, nans=False)
+    return _group_data(rng_mod, nans=False)
 
 
 @pytest.fixture(scope="module")
-def group_skewed(rng) -> tuple[np.ndarray, np.ndarray]:
+def group_skewed(rng_mod) -> tuple[np.ndarray, np.ndarray]:
     """The same number of values, in groups of wildly different size.
 
     A zipf distribution over the groups, so a handful of them hold most of the
@@ -149,10 +141,10 @@ def group_skewed(rng) -> tuple[np.ndarray, np.ndarray]:
     """
     weights = 1.0 / np.arange(1, N_GROUPS + 1)
     weights /= weights.sum()
-    group_idx = rng.choice(N_GROUPS, size=N_VALUES, p=weights).astype(np.intp)
-    values = rng.integers(-1000, 1000, N_VALUES).astype(np.float64)
+    group_idx = rng_mod.choice(N_GROUPS, size=N_VALUES, p=weights).astype(np.intp)
+    values = rng_mod.integers(-1000, 1000, N_VALUES).astype(np.float64)
     values[::10] = np.nan
-    _write_protected(group_idx, values)
+    write_protect(group_idx, values)
     return group_idx, values
 
 
@@ -648,7 +640,7 @@ def test_moments_take_parallel_path(data):
     # call single threaded - the state of the moments is the widest of the
     # package, and the model counts it
     _group_idx, values = data
-    assert mt.should_use_mt(N_GROUPS, 2, len(values), 5)
+    assert is_planned_parallel(N_GROUPS, 2, len(values), 5)
 
 
 @pytest.mark.parametrize("func", MOMENTS)
@@ -772,7 +764,7 @@ def test_ordered_values_take_parallel_path(data):
     # compare the sequential path with itself if the cost model kept the
     # call single threaded
     _group_idx, values = data
-    assert mt.should_use_mt(N_GROUPS, 2, len(values), 1)
+    assert is_planned_parallel(N_GROUPS, 2, len(values), 1)
 
 
 @pytest.mark.parametrize("func", ORDERED)
@@ -993,7 +985,7 @@ def test_arguments_take_parallel_path(data):
     # compare the sequential path with itself if the cost model kept the
     # call single threaded
     _group_idx, values = data
-    assert mt.should_use_mt(N_GROUPS, 2, len(values), 2)
+    assert is_planned_parallel(N_GROUPS, 2, len(values), 2)
 
 
 @pytest.mark.parametrize("func", ARGUMENTS)

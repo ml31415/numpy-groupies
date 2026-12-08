@@ -2,15 +2,17 @@
 
 import pytest
 
-from numpy_groupies.tests.helpers import is_numba, is_purepy
+from numpy_groupies.tests.helpers import is_numba, is_purepy, write_protect
 from numpy_groupies.tests.labeling.helpers import compose_small_columns
 from numpy_groupies.tests.reference import to_labels_ref
 
 
 @pytest.fixture(scope="module")
-def small_columns(rng):
-    """The small columns of every dtype, drawn once a module from the generator of the suite."""
-    return compose_small_columns(rng)
+def small_columns(rng_mod):
+    """The small columns of every dtype, drawn once a module and write protected."""
+    columns = compose_small_columns(rng_mod)
+    write_protect(*columns.values())
+    return columns
 
 
 @pytest.fixture(scope="module")
