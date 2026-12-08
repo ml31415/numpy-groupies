@@ -652,9 +652,9 @@ def _mean_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
     The tick mean of the backend measures the deviations from the first
     value of each group, so the sum of ticks stays exact and the answer is
     a tick again; the plain kernel poisons the group of a NaT on its own,
-    the nan one leaves NaT out.  A backend without a kernel gets the exact
-    mean of this module (python-integer sums).  The float answer is final:
-    it is not viewed back into the dtype of the input.
+    the nan one leaves NaT out.  The float answer is the exact mean of the
+    limb sums (``numpy_groupies.exact``) and final: it is not viewed back
+    into the dtype of the input, and its absent groups hold a nan.
     """
     policy = ctx.policy
     fill_tick = _temporal_fill_tick(ctx.fill_value, ctx.a_dtype, True)
@@ -670,9 +670,12 @@ def _mean_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
             nat = np.isnat(ctx.values)
             if nat.any():
                 nat_groups_for_float = _groups_holding(ctx.group_idx, nat, ctx.size)
+        # the missing answer of a float is the nan - the tick of the NaT is the
+        # missing answer of a tick, and as a float it is a number like another
+        float_fill = np.nan if _is_missing_answer(ctx.fill_value) else fill_tick
         computed = cast(
             "npt.NDArray[Any]",
-            exact_integer_group_mean(mean_idx, mean_ticks, ctx.size, fill_tick, ctx.user_dtype),
+            exact_integer_group_mean(mean_idx, mean_ticks, ctx.size, float_fill, ctx.user_dtype),
         )
         if nat_groups_for_float is not None:
             computed = cast("npt.NDArray[Any]", np.asarray(computed))

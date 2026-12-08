@@ -175,6 +175,21 @@ def test_nanmean_float_dtype_leaves_nat_out(impl):
     assert res[1] == float(ticks[3])
 
 
+@pytest.mark.parametrize("func", ["mean", "nanmean"])
+@pytest.mark.parametrize("fill_value", [None, np.nan, 0, 7])
+def test_mean_float_dtype_fills_absent_groups_like_a_float(impl, func, fill_value):
+    # the missing answer of a float is the nan and not the tick of the NaT
+    # read as a number; a number the caller names is that number
+    a = np.array(["2000-01-01", "NaT"], dtype="M8[s]")
+    kwargs = {} if fill_value is None else {"fill_value": fill_value}
+    res = impl.aggregate(np.array([0, 1]), a, func=func, size=3, dtype=np.float64, **kwargs)
+    assert res[0] == float(a[:1].view(np.int64)[0])
+    # a group of nothing but a NaT: poisoned by it, or left without a value
+    expected_missing = np.nan if fill_value is None or fill_value != fill_value else float(fill_value)
+    np.testing.assert_array_equal(res[2], expected_missing)
+    np.testing.assert_array_equal(res[1], np.nan if func == "mean" else expected_missing)
+
+
 def test_mean_of_spanning_group_with_nat_answers_nat(impl):
     # a NaT and a value of this epoch: the span of the ticks alone would
     # overflow the deviations of the kernel, and the limb sums take over -
