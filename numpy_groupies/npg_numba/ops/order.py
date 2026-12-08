@@ -356,7 +356,7 @@ _percentile_driver_factory, _percentile_mt_driver_factory = group_driver_factori
 )
 
 
-tick_median = build_custom_kernel(
+tick_median_k = build_custom_kernel(
     "tick_median",
     # the numeric median's driver and parallel passes with the tick bodies:
     # the exact int64 middle, and the NaT tick as the missing value - the
@@ -369,7 +369,7 @@ tick_median = build_custom_kernel(
 )
 
 
-median = build_custom_kernel(
+median_k = build_custom_kernel(
     "median",
     driver_factory=_median_driver_factory,
     mt_driver_factory=_median_mt_driver_factory,
@@ -377,11 +377,11 @@ median = build_custom_kernel(
     fill_default=np.nan,
     doc="Median of the values of every group",
     # the median of the temporal input is the median of the ticks
-    tick=TickKernel(tick_median),
+    tick=TickKernel(tick_median_k),
 )
 
 
-tick_quantile = build_custom_kernel(
+tick_quantile_k = build_custom_kernel(
     "tick_quantile",
     # the median's counting sort and selection, with numpy's rule of the
     # interpolation on the ticks - the branch on the method happens once per
@@ -394,7 +394,7 @@ tick_quantile = build_custom_kernel(
 )
 
 
-quantile = build_custom_kernel(
+quantile_k = build_custom_kernel(
     "quantile",
     driver_factory=_quantile_driver_factory,
     mt_driver_factory=_quantile_mt_driver_factory,
@@ -402,11 +402,11 @@ quantile = build_custom_kernel(
     fill_default=np.nan,
     doc="Quantile of the values of every group",
     # the quantile of the temporal input is the quantile of the ticks
-    tick=TickKernel(tick_quantile),
+    tick=TickKernel(tick_quantile_k),
 )
 
 
-percentile = build_custom_kernel(
+percentile_k = build_custom_kernel(
     "percentile",
     # the driver and the parallel passes of the quantile, with the argument
     # scaled down: the percentile is the quantile in percent
@@ -417,14 +417,14 @@ percentile = build_custom_kernel(
     doc="Percentile of the values of every group - the quantile in percent",
     # the percentile of the temporal input is the percentile of the ticks
     # the percentile is the quantile in percent: the same kernel of the ticks
-    tick=TickKernel(tick_quantile, scale=0.01),
+    tick=TickKernel(tick_quantile_k, scale=0.01),
 )
 
 
 # the kernels of the module by the name of their function: the table the
 # backend is put together from
 KERNELS = {
-    "median": median,
-    "quantile": quantile,
-    "percentile": percentile,
+    "median": median_k,
+    "quantile": quantile_k,
+    "percentile": percentile_k,
 }

@@ -170,7 +170,7 @@ def _sum_combine(acc: ReductionState, other: ReductionState, fill_value: float, 
     _combine_untouched(acc, other)
 
 
-sum = build_kernel(
+sum_k = build_kernel(
     "sum",
     init=_init_zeros,
     update=_sum_update,
@@ -209,7 +209,7 @@ def _prod_combine(acc: ReductionState, other: ReductionState, fill_value: float,
     _combine_untouched(acc, other)
 
 
-prod = build_kernel(
+prod_k = build_kernel(
     "prod",
     init=_init_ones,
     update=_prod_update,
@@ -244,7 +244,7 @@ def _len_combine(acc: ReductionState, other: ReductionState, fill_value: float, 
     _combine_untouched(acc, other)
 
 
-len = build_kernel(
+len_k = build_kernel(
     "len",
     init=_init_zeros,
     update=_len_update,
@@ -279,7 +279,7 @@ def _all_combine(acc: ReductionState, other: ReductionState, fill_value: float, 
     _combine_untouched(acc, other)
 
 
-all = build_kernel(
+all_k = build_kernel(
     "all",
     init=_init_true,
     update=_all_update,
@@ -315,7 +315,7 @@ def _any_combine(acc: ReductionState, other: ReductionState, fill_value: float, 
     _combine_untouched(acc, other)
 
 
-any = build_kernel(
+any_k = build_kernel(
     "any",
     init=_init_false,
     update=_any_update,
@@ -540,7 +540,7 @@ def _ordered_mt_driver_factory(
     return njit_stable(mt_passes, name=f"{'nan' if nans else ''}{name}_mt_passes", parallel=True)
 
 
-last = build_custom_kernel(
+last_k = build_custom_kernel(
     "last",
     driver_factory=functools.partial(_ordered_driver_factory, last=True),
     mt_driver_factory=functools.partial(_ordered_mt_driver_factory, last=True),
@@ -551,7 +551,7 @@ last = build_custom_kernel(
 )
 
 
-first = build_custom_kernel(
+first_k = build_custom_kernel(
     "first",
     driver_factory=functools.partial(_ordered_driver_factory, last=False),
     mt_driver_factory=functools.partial(_ordered_mt_driver_factory, last=False),
@@ -576,7 +576,7 @@ def _allnan_combine(acc: ReductionState, other: ReductionState, fill_value: floa
     _combine_untouched(acc, other)
 
 
-allnan = build_kernel(
+allnan_k = build_kernel(
     "allnan",
     init=_init_true,
     update=_allnan_update,
@@ -605,7 +605,7 @@ def _anynan_combine(acc: ReductionState, other: ReductionState, fill_value: floa
     _combine_untouched(acc, other)
 
 
-anynan = build_kernel(
+anynan_k = build_kernel(
     "anynan",
     init=_init_false,
     update=_anynan_update,
@@ -735,7 +735,7 @@ def _min_combine_nan(acc: SelectionState, other: SelectionState, fill_value: flo
                 acc.out[g] = other.out[g]
 
 
-max = build_kernel(
+max_k = build_kernel(
     "max",
     init=_max_init,
     update=_max_update,
@@ -785,7 +785,7 @@ def _min_update_nan(st: SelectionState, ri: int, i: int, val: float, fill_value:
     st.out[ri] = val if (valid & (first | best)) else cur
 
 
-min = build_kernel(
+min_k = build_kernel(
     "min",
     init=_min_init,
     update=_min_update,
@@ -833,7 +833,7 @@ def _sumofsquares_combine(acc: ReductionState, other: ReductionState, fill_value
     _combine_untouched(acc, other)
 
 
-sumofsquares = build_kernel(
+sumofsquares_k = build_kernel(
     "sumofsquares",
     init=_init_zeros,
     update=_sumofsquares_update,
@@ -851,16 +851,16 @@ sumofsquares = build_kernel(
 # the kernels of the module by the name of their function: the table the
 # backend is put together from
 KERNELS = {
-    "sum": sum,
-    "prod": prod,
-    "len": len,
-    "all": all,
-    "any": any,
-    "last": last,
-    "first": first,
-    "allnan": allnan,
-    "anynan": anynan,
-    "min": min,
-    "max": max,
-    "sumofsquares": sumofsquares,
+    "sum": sum_k,
+    "prod": prod_k,
+    "len": len_k,
+    "all": all_k,
+    "any": any_k,
+    "last": last_k,
+    "first": first_k,
+    "allnan": allnan_k,
+    "anynan": anynan_k,
+    "min": min_k,
+    "max": max_k,
+    "sumofsquares": sumofsquares_k,
 }

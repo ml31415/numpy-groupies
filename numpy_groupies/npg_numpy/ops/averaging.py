@@ -8,7 +8,7 @@ import numpy.typing as npt
 
 from numpy_groupies.dtypes import iscomplexobj
 from numpy_groupies.exact import exact_integer_group_mean
-from numpy_groupies.npg_numpy.ops.reductions import _first
+from numpy_groupies.npg_numpy.ops.reductions import first_op
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import (
     EXACT_FLOAT64_INTEGER_LIMIT,
@@ -19,7 +19,7 @@ from numpy_groupies.validation import (
 )
 
 
-def _mean(
+def mean_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -76,7 +76,7 @@ def _central_moments(
     cancel each other out.
     """
     counts = np.bincount(group_idx, minlength=size)
-    origins = _first(group_idx, a, size, 0, dtype=a.dtype)
+    origins = first_op(group_idx, a, size, 0, dtype=a.dtype)
     # narrow-integer deviations wrap in their dtype (0 against an origin of
     # 3 is a 253 there) - the arithmetic runs in float64, where no value of
     # the input can lose its sign
@@ -118,7 +118,7 @@ def _central_moments(
     return counts, s2, s3, s4
 
 
-def _skew(
+def skew_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -148,7 +148,7 @@ def _skew(
     return ret.astype(dtype, copy=False)
 
 
-def _kurt(
+def kurt_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -174,7 +174,7 @@ def _kurt(
     return ret.astype(dtype, copy=False)
 
 
-def _var(
+def var_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -192,7 +192,7 @@ def _var(
         high = int(a.max())
         if a.size * max(high, -low) > EXACT_FLOAT64_INTEGER_LIMIT:
             check_integer_variance_span_overflow(low, high)
-            origins = _first(group_idx, a, size, 0, dtype=a.dtype)
+            origins = first_op(group_idx, a, size, 0, dtype=a.dtype)
             if a.dtype == np.dtype(np.uint64):
                 # uint64 subtraction wraps modulo 2**64, the exact two's
                 # complement deviation while |deviation| < 2**63 (the span
@@ -236,7 +236,7 @@ def _var(
     return ret.astype(dtype, copy=False)
 
 
-def _std(
+def std_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -244,15 +244,15 @@ def _std(
     dtype: npt.DTypeLike | None = np.dtype(np.float64),
     ddof: int = 0,
 ) -> npt.NDArray[np.floating]:
-    return _var(group_idx, a, size, fill_value, dtype=dtype, sqrt=True, ddof=ddof)
+    return var_op(group_idx, a, size, fill_value, dtype=dtype, sqrt=True, ddof=ddof)
 
 
 # the operations of the module by the name of their function: the table the
 # backend is put together from
 OPS = {
-    "mean": _mean,
-    "std": _std,
-    "var": _var,
-    "skew": _skew,
-    "kurt": _kurt,
+    "mean": mean_op,
+    "std": std_op,
+    "var": var_op,
+    "skew": skew_op,
+    "kurt": kurt_op,
 }

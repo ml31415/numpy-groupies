@@ -15,8 +15,8 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.exact import exact_integer_group_mean
-from numpy_groupies.npg_numpy.ops.order import _temporal_median, _temporal_quantile
-from numpy_groupies.npg_numpy.ops.reductions import _all, _any
+from numpy_groupies.npg_numpy.ops.order import temporal_median, temporal_quantile
+from numpy_groupies.npg_numpy.ops.reductions import all_op, any_op
 from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import NAT_TICK, build_temporal_op
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
@@ -75,7 +75,7 @@ def _tick_median(
     rows of the NaT ticks before the selection, like the nan median of the
     numba backend does inside its kernel.
     """
-    return _temporal_median(group_idx, ticks, size, fill_value=fill_value, nan=nan)
+    return temporal_median(group_idx, ticks, size, fill_value=fill_value, nan=nan)
 
 
 def _tick_quantile(
@@ -92,7 +92,7 @@ def _tick_quantile(
     tick difference by a fraction, a product no int64 arithmetic holds, the
     way numpy runs it on the durations of the values.
     """
-    return _temporal_quantile(group_idx, ticks, size, fill_value, q, method)
+    return temporal_quantile(group_idx, ticks, size, fill_value, q, method)
 
 
 def _nan_tick_op(op: Callable[..., AResult]) -> Callable[..., AResult]:
@@ -125,9 +125,9 @@ def _resolve(name: str) -> Callable[..., AResult] | None:
     """The operation of the backend behind a name - the flags of the missing
     value are the plain any and all of the NaT mask."""
     if name == "any":
-        return _any
+        return any_op
     if name == "all":
-        return _all
+        return all_op
     return None
 
 

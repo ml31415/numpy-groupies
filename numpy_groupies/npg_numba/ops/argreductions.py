@@ -272,7 +272,7 @@ def _arg_mt_driver_factory(
     return njit_stable(mt_passes, name=f"{'nan' if nans else ''}{name}_mt_passes", parallel=True)
 
 
-argmax = build_custom_kernel(
+argmax_k = build_custom_kernel(
     "argmax",
     driver_factory=functools.partial(_arg_driver_factory, greater=True),
     mt_driver_factory=functools.partial(_arg_mt_driver_factory, greater=True),
@@ -283,7 +283,7 @@ argmax = build_custom_kernel(
 )
 
 
-argmin = build_custom_kernel(
+argmin_k = build_custom_kernel(
     "argmin",
     driver_factory=functools.partial(_arg_driver_factory, greater=False),
     mt_driver_factory=functools.partial(_arg_mt_driver_factory, greater=False),
@@ -297,6 +297,6 @@ argmin = build_custom_kernel(
 # the kernels of the module by the name of their function: the table the
 # backend is put together from
 KERNELS = {
-    "argmin": argmin,
-    "argmax": argmax,
+    "argmin": argmin_k,
+    "argmax": argmax_k,
 }

@@ -33,7 +33,7 @@ def _group_cumsum_sorted(
     return a_srt_cumsum
 
 
-def _cumsum(
+def cumsum_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -48,7 +48,7 @@ def _cumsum(
 
     group_idx = np.array([4, 3, 3, 4, 4, 1, 1, 1, 7, 8, 7, 4, 3, 3, 1, 1])
     a = np.array([3, 4, 1, 3, 9, 9, 6, 7, 7, 0, 8, 2, 1, 8, 9, 8])
-    _cumsum(group_idx, a, np.max(group_idx) + 1)
+    cumsum_op(group_idx, a, np.max(group_idx) + 1)
     >>> array([ 3,  4,  5,  6, 15,  9, 15, 22,  7,  0, 15, 17,  6, 14, 31, 39])
     """
     order = group_order(group_idx, a)
@@ -60,7 +60,7 @@ def _cumsum(
     return ret
 
 
-def _nancumsum(
+def nancumsum_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
@@ -69,12 +69,12 @@ def _nancumsum(
 ) -> npt.NDArray[np.number]:
     a_nonans = np.where(np.isnan(a), 0, a)
     group_idx_nonans = np.where(np.isnan(group_idx), np.nanmax(group_idx) + 1, group_idx)
-    return _cumsum(group_idx_nonans, a_nonans, size, fill_value=fill_value, dtype=dtype)
+    return cumsum_op(group_idx_nonans, a_nonans, size, fill_value=fill_value, dtype=dtype)
 
 
 # the operations of the module by the name of their function: the table the
 # backend is put together from
 OPS = {
-    "cumsum": _cumsum,
-    "nancumsum": _nancumsum,
+    "cumsum": cumsum_op,
+    "nancumsum": nancumsum_op,
 }

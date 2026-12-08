@@ -73,71 +73,71 @@ sweep_old_revisions_once(cache_revision())
 # the builtins 'len', 'sum', 'min', 'all' and 'any' for this whole module -
 # the one place of the package where 'sum' is not the builtin.
 
-sum = reductions.sum.plain.stub
-nansum = reductions.sum.nan.stub
-prod = reductions.prod.plain.stub
-nanprod = reductions.prod.nan.stub
-len = reductions.len.plain.stub
-nanlen = reductions.len.nan.stub
-all = reductions.all.plain.stub
-nanall = reductions.all.nan.stub
-any = reductions.any.plain.stub
-nanany = reductions.any.nan.stub
-last = reductions.last.plain.stub
-nanlast = reductions.last.nan.stub
-first = reductions.first.plain.stub
-nanfirst = reductions.first.nan.stub
-allnan = reductions.allnan.plain.stub
-anynan = reductions.anynan.plain.stub
-min = reductions.min.plain.stub
-nanmin = reductions.min.nan.stub
-max = reductions.max.plain.stub
-nanmax = reductions.max.nan.stub
-sumofsquares = reductions.sumofsquares.plain.stub
-nansumofsquares = reductions.sumofsquares.nan.stub
+sum = reductions.sum_k.plain.stub
+nansum = reductions.sum_k.nan.stub
+prod = reductions.prod_k.plain.stub
+nanprod = reductions.prod_k.nan.stub
+len = reductions.len_k.plain.stub
+nanlen = reductions.len_k.nan.stub
+all = reductions.all_k.plain.stub
+nanall = reductions.all_k.nan.stub
+any = reductions.any_k.plain.stub
+nanany = reductions.any_k.nan.stub
+last = reductions.last_k.plain.stub
+nanlast = reductions.last_k.nan.stub
+first = reductions.first_k.plain.stub
+nanfirst = reductions.first_k.nan.stub
+allnan = reductions.allnan_k.plain.stub
+anynan = reductions.anynan_k.plain.stub
+min = reductions.min_k.plain.stub
+nanmin = reductions.min_k.nan.stub
+max = reductions.max_k.plain.stub
+nanmax = reductions.max_k.nan.stub
+sumofsquares = reductions.sumofsquares_k.plain.stub
+nansumofsquares = reductions.sumofsquares_k.nan.stub
 
-argmax = argreductions.argmax.plain.stub
-nanargmax = argreductions.argmax.nan.stub
-argmin = argreductions.argmin.plain.stub
-nanargmin = argreductions.argmin.nan.stub
+argmax = argreductions.argmax_k.plain.stub
+nanargmax = argreductions.argmax_k.nan.stub
+argmin = argreductions.argmin_k.plain.stub
+nanargmin = argreductions.argmin_k.nan.stub
 
-mean = averaging.mean.plain.stub
-nanmean = averaging.mean.nan.stub
-std = averaging.std.plain.stub
-nanstd = averaging.std.nan.stub
-var = averaging.var.plain.stub
-nanvar = averaging.var.nan.stub
-skew = averaging.skew.plain.stub
-nanskew = averaging.skew.nan.stub
-kurt = averaging.kurt.plain.stub
-nankurt = averaging.kurt.nan.stub
+mean = averaging.mean_k.plain.stub
+nanmean = averaging.mean_k.nan.stub
+std = averaging.std_k.plain.stub
+nanstd = averaging.std_k.nan.stub
+var = averaging.var_k.plain.stub
+nanvar = averaging.var_k.nan.stub
+skew = averaging.skew_k.plain.stub
+nanskew = averaging.skew_k.nan.stub
+kurt = averaging.kurt_k.plain.stub
+nankurt = averaging.kurt_k.nan.stub
 
-median = order.median.plain.stub
-nanmedian = order.median.nan.stub
-quantile = order.quantile.plain.stub
-nanquantile = order.quantile.nan.stub
-percentile = order.percentile.plain.stub
-nanpercentile = order.percentile.nan.stub
-trapezoid = integration.trapezoid.plain.stub
-nantrapezoid = integration.trapezoid.nan.stub
-sort = sorting.sort.plain.stub
-nunique = distinct.nunique.plain.stub
-nannunique = distinct.nunique.nan.stub
-topk = sorting.topk.plain.stub
-mode = distinct.mode.plain.stub
+median = order.median_k.plain.stub
+nanmedian = order.median_k.nan.stub
+quantile = order.quantile_k.plain.stub
+nanquantile = order.quantile_k.nan.stub
+percentile = order.percentile_k.plain.stub
+nanpercentile = order.percentile_k.nan.stub
+trapezoid = integration.trapezoid_k.plain.stub
+nantrapezoid = integration.trapezoid_k.nan.stub
+sort = sorting.sort_k.plain.stub
+nunique = distinct.nunique_k.plain.stub
+nannunique = distinct.nunique_k.nan.stub
+topk = sorting.topk_k.plain.stub
+mode = distinct.mode_k.plain.stub
 
 # the collecting function: a list of the arrays of the groups - numba cannot
 # hold an object array, a list of arrays it can
-array = collect.array.plain.stub
+array = collect.array_k.plain.stub
 
-cumsum = cumulative.cumsum.plain.stub
-nancumsum = cumulative.cumsum.nan.stub
-cumprod = cumulative.cumprod.plain.stub
-nancumprod = cumulative.cumprod.nan.stub
-cummax = cumulative.cummax.plain.stub
-nancummax = cumulative.cummax.nan.stub
-cummin = cumulative.cummin.plain.stub
-nancummin = cumulative.cummin.nan.stub
+cumsum = cumulative.cumsum_k.plain.stub
+nancumsum = cumulative.cumsum_k.nan.stub
+cumprod = cumulative.cumprod_k.plain.stub
+nancumprod = cumulative.cumprod_k.nan.stub
+cummax = cumulative.cummax_k.plain.stub
+nancummax = cumulative.cummax_k.nan.stub
+cummin = cumulative.cummin_k.plain.stub
+nancummin = cumulative.cummin_k.nan.stub
 
 
 def __dir__() -> list[str]:

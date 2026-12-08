@@ -200,7 +200,7 @@ def _sort_mt_driver_factory(
     return njit_stable(mt_passes, name=f"{'nan' if nans else ''}sort_mt_passes", parallel=True)
 
 
-sort = build_custom_kernel(
+sort_k = build_custom_kernel(
     "sort",
     driver_factory=_sort_driver_factory,
     mt_driver_factory=_sort_mt_driver_factory,
@@ -409,7 +409,7 @@ def _topk_mt_driver_factory(
     return njit_stable(mt_passes, name="topk_mt_passes", parallel=True)
 
 
-topk = build_custom_kernel(
+topk_k = build_custom_kernel(
     "topk",
     driver_factory=_topk_driver_factory,
     mt_driver_factory=_topk_mt_driver_factory,
@@ -423,6 +423,6 @@ topk = build_custom_kernel(
 # the kernels of the module by the name of their function: the table the
 # backend is put together from
 KERNELS = {
-    "sort": sort,
-    "topk": topk,
+    "sort": sort_k,
+    "topk": topk_k,
 }

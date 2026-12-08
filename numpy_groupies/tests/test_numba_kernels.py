@@ -231,7 +231,7 @@ def test_python_and_jitted_signature_of_kernel_are_one():
             # its stub lives on the pair of its module
             base = name.removeprefix("nan")
             for module in (averaging, order, sorting):
-                pair = getattr(module, base, None)
+                pair = getattr(module, base + "_k", None)
                 if pair is not None:
                     stub = pair.nan.stub if name.startswith("nan") else pair.plain.stub
                     break
