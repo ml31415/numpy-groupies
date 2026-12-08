@@ -21,6 +21,7 @@ from numpy_groupies.dtypes import (
     check_dtype,
     resolve_output_dtype,
     scalar_dtype,
+    widen_strings_for_fill,
 )
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
@@ -235,6 +236,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         if scalar_default_fill and fill_value is DEFAULT_FILL_VALUE:
             # of the dtype the driver is compiled for: a number, or a string
             fill_value = "" if is_string_dtype(getattr(a, "dtype", None)) else 0
+        a = widen_strings_for_fill(a, fill_value)
         # numba has no float16: the values survive the widening cast to
         # float32 exactly, an inexact result is rounded back once, after the
         # kernel - the collecting function hands its values out themselves

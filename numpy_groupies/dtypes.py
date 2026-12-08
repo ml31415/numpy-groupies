@@ -297,6 +297,21 @@ def resolve_output_dtype(
     return a_dtype
 
 
+def widen_strings_for_fill(a: Any, fill_value: Any) -> Any:
+    """The strings in a dtype wide enough for the fill value.
+
+    The width of a dtype of strings is the one of the longest of them - a fact
+    of the data, and no bound a caller chose for the fill of a group without a
+    value.  The result has the dtype of the values, so the values are widened:
+    compiled code writes no string into an array of another width.
+    """
+    dtype = getattr(a, "dtype", None)
+    if dtype is None or not is_string_dtype(dtype) or not isinstance(fill_value, str):
+        return a
+    width = dtype.itemsize // np.dtype("U1").itemsize
+    return a if len(fill_value) <= width else a.astype(f"U{len(fill_value)}")
+
+
 def is_duck_array(value: object) -> bool:
     """This function was copied from xarray/core/utils.py under the terms of Xarray's Apache-2 license."""
 

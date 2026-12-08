@@ -264,8 +264,8 @@ npg.aggregate(group_idx, a, func="len")      # [2, 2, 0, 1]
 
 - **The functions that take strings** are `len`, `first`, `last`, `min`, `max`, `argmin`, `argmax`, `sort` and `array`, with their `nan` forms - a string is no missing value, so they answer what the plain ones do. Every other function raises a `TypeError` that names them.
 - **The order** is the one of the code points, as Python and NumPy order strings: capitals before small letters, and no locale.
-- **A group without items** holds the empty string `""`: a result of strings has no `nan`. A `fill_value` of a result of strings is a string no longer than the strings of the values; a count and a position are numbers and filled with one.
-- **The result has the dtype of the values**, in every implementation, and the kernels of the Numba implementation take strings from compiled code as they take numbers. A fill value that is longer than the strings is cut to their length there, where the Python call refuses it.
+- **A group without items** holds the empty string `""`: a result of strings has no `nan`. A `fill_value` of a result of strings is a string; a count and a position are numbers and filled with one.
+- **The result has the dtype of the values**, in every implementation - widened where the fill value is longer than the longest of them, at the price of a copy of the values. The kernels of the Numba implementation take strings from compiled code as they take numbers; a type is all compiled code knows of the result, so a longer fill value is cut to the width of the values there.
 - **Bytes** (`S...`) are not taken, and the strings of an `object` column are the business of the next section.
 
 ## Object columns

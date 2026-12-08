@@ -124,7 +124,15 @@ def test_fill_value_of_strings_is_a_string(impl):
     np.testing.assert_array_equal(aggregate_strings(impl, GROUP_IDX, VALUES, func="len", fill_value=-1), [2, 3, -1, 1])
 
 
-@pytest.mark.parametrize("fill_value", [5, np.nan, "longer than the values"], ids=["number", "nan", "too long"])
+def test_fill_value_longer_than_strings_widens_result(impl):
+    """The width of the strings is a fact of the data and no bound of the fill."""
+    got = aggregate_strings(impl, GROUP_IDX, VALUES, func="min", fill_value="no value at all")
+    np.testing.assert_array_equal(got, ["apple", "fig", "no value at all", "date"])
+    got = aggregate_strings(impl, np.array([0, 2]), np.array(["a", "b"]), func="first", fill_value="n/a")
+    np.testing.assert_array_equal(got, ["a", "n/a", "b"])
+
+
+@pytest.mark.parametrize("fill_value", [5, np.nan], ids=["number", "nan"])
 def test_fill_value_no_result_of_strings_holds_is_refused(impl, fill_value):
     if is_purepy(impl):
         pytest.skip("a list holds whatever it is filled with")
