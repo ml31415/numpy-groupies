@@ -337,3 +337,24 @@ def test_matches_group_loop(impl, block, ndim, order):
     want = aggregate_ref(group_idx, block.a, func="sum", size=size, fill_value=0)
     assert got.shape == size
     np.testing.assert_allclose(got, want, rtol=10**-10)
+
+
+@pytest.mark.parametrize("group_idx", [[[0, 1, 2], [0, 1, 1]], [0, 1, 2]], ids=["labels per row", "labels of axis"])
+def test_axis_refuses_label_beyond_size(impl, group_idx):
+    """A label beyond the size is refused along an axis as it is without one -
+    it is no group of the next row."""
+    a = np.arange(6.0).reshape(2, 3)
+    with pytest.raises(ValueError, match="too large for size 2"):
+        impl.aggregate(np.array(group_idx), a, func="sum", axis=1, size=2)
+
+
+@pytest.mark.parametrize("func", ["argmax", "argmin", "nanargmax", "nanargmin"])
+@pytest.mark.parametrize("fill_value", [-1, 0, 5, 7])
+def test_axis_position_is_not_taken_for_fill_value(impl, func, fill_value):
+    """A fill value that is a position in the raveled values fills the absent
+    groups and no other: the position found there is the one along the axis."""
+    a = np.arange(6.0).reshape(2, 3)
+    if "min" in func:
+        a = -a
+    got = impl.aggregate(np.array([0, 0, 1]), a, func=func, axis=1, size=3, fill_value=fill_value)
+    np.testing.assert_array_equal(got, [[1, 2, fill_value], [1, 2, fill_value]])
