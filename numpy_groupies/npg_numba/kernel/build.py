@@ -13,6 +13,7 @@ from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.checks import fill_differs, raise_too_large_for_size, resolve_max_groups
 from numpy_groupies.npg_numba.kernel.stub import make_stub
+from numpy_groupies.npg_numba.kernel.temporal import TickKernel, tick_call, tick_handle
 from numpy_groupies.npg_numba.mt import (
     GROUP_MT_MIN_VALUES,
     MT_MIN_VALUES,
@@ -22,24 +23,6 @@ from numpy_groupies.typing import AResult, AScalar
 from numpy_groupies.validation import (
     NEGATIVE_INDICES,
 )
-
-# ---------------------------------------------------------------------------
-# the kernel of a function on the int64 ticks of temporal values
-#
-# For the functions whose numeric kernel is not exact on the ticks - the mean,
-# the median, the quantile - the stub hands the ticks to the tick kernel and
-# views its answer back into the unit of the input.  The tick kernel stays
-# behind the stub: no function of the package.
-
-
-class TickKernel(NamedTuple):
-    """The kernel of a function on the int64 ticks of temporal values: the
-    function's arguments come first, as in its stub.  The ``nan`` call leaves
-    a group's NaT out, the ``plain`` one takes the group over with it."""
-
-    plain: Callable[..., Any]
-    nan: Callable[..., Any] | None = None
-
 
 # ---------------------------------------------------------------------------
 # the driver of an operation: the pass structure of ``build_kernel`` behind the
@@ -187,40 +170,9 @@ class KernelHandle(NamedTuple):
     # whether the parallel path is a chunked one, whose number of threads
     # ``mt.mt_thread_plan`` says before the call as well
     plans_threads: bool = False
-
-
-def make_tick_call(name: str, handle: KernelHandle) -> Callable[..., Any]:
-    """The call of a tick kernel that takes no argument of its own.
-
-    The driver is bound in the closure - a global would be a name the compiler
-    cannot type.  The call is the sequential one: the parallel passes are
-    reached through the operation of the backend (the path ``aggregate()``
-    takes) - a compiled function that calls a parallel one cannot be cached
-    on disk, and the cache is worth more than the threads here.
-    """
-    driver = handle.driver
-
-    @njit_stable(name=name)
-    def call(group_idx: Any, ticks: Any, size: int, fill: int) -> AResult | list[AResult]:
-        return driver(group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill)
-
-    return call
-
-
-def make_tick_call_q(name: str, handle: KernelHandle, scale: float = 1.0) -> Callable[..., Any]:
-    """The call of a tick kernel that takes a quantile.
-
-    ``scale`` is the factor the quantile is multiplied with first (the
-    percentile argues in percent); the method passes through - the tick
-    kernel holds the five numpy methods like the numeric one does.
-    """
-    driver = handle.driver
-
-    @njit_stable(name=name)
-    def call(group_idx: Any, ticks: Any, q: float, method: str, size: int, fill: int) -> AResult | list[AResult]:
-        return driver(group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill, q * scale, method)
-
-    return call
+    # the kernel on the int64 ticks of temporal values, for the functions
+    # whose numeric kernel is not exact on them (see ``kernel.temporal``)
+    tick: "KernelHandle | None" = None
 
 
 class KernelPair(NamedTuple):
@@ -545,9 +497,10 @@ def build_kernel(
             rule,
             fill_default,
             doc,
-            tick=None if tick is None else (tick.plain if not nan_variant else tick.nan),
+            tick=tick_call(op_name, tick, nan_variant),
         )
         return KernelHandle(
+            tick=tick_handle(tick, nan_variant),
             name=op_name,
             nans=nan_variant,
             stub=stub,
@@ -631,9 +584,10 @@ def build_custom_kernel(
             fill_default,
             doc,
             reject_fill,
-            tick=None if tick is None else (tick.plain if not nan_variant else tick.nan),
+            tick=tick_call(stub_name_variant, tick, nan_variant),
         )
         return KernelHandle(
+            tick=tick_handle(tick, nan_variant),
             name=stub_name_variant,
             nans=nan_variant,
             stub=stub,

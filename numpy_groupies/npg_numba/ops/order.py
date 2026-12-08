@@ -26,12 +26,10 @@ from numpy_groupies.npg_numba.grouped.select import (
 )
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import (
-    TickKernel,
     build_custom_kernel,
-    make_tick_call,
-    make_tick_call_q,
 )
 from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64
+from numpy_groupies.npg_numba.kernel.temporal import TickKernel
 from numpy_groupies.npg_numba.ordering import complex_less
 from numpy_groupies.temporal import NAT_TICK
 
@@ -379,10 +377,7 @@ median = build_custom_kernel(
     fill_default=np.nan,
     doc="Median of the values of every group",
     # the median of the temporal input is the median of the ticks
-    tick=TickKernel(
-        plain=make_tick_call("tick_median_call", tick_median.plain),
-        nan=make_tick_call("nantick_median_call", tick_median.nan),
-    ),
+    tick=TickKernel(tick_median),
 )
 
 
@@ -407,10 +402,7 @@ quantile = build_custom_kernel(
     fill_default=np.nan,
     doc="Quantile of the values of every group",
     # the quantile of the temporal input is the quantile of the ticks
-    tick=TickKernel(
-        plain=make_tick_call_q("tick_quantile_call", tick_quantile.plain),
-        nan=make_tick_call_q("nantick_quantile_call", tick_quantile.nan),
-    ),
+    tick=TickKernel(tick_quantile),
 )
 
 
@@ -424,10 +416,8 @@ percentile = build_custom_kernel(
     fill_default=np.nan,
     doc="Percentile of the values of every group - the quantile in percent",
     # the percentile of the temporal input is the percentile of the ticks
-    tick=TickKernel(
-        plain=make_tick_call_q("tick_percentile_call", tick_quantile.plain, scale=0.01),
-        nan=make_tick_call_q("nantick_percentile_call", tick_quantile.nan, scale=0.01),
-    ),
+    # the percentile is the quantile in percent: the same kernel of the ticks
+    tick=TickKernel(tick_quantile, scale=0.01),
 )
 
 
@@ -437,11 +427,4 @@ KERNELS = {
     "median": median,
     "quantile": quantile,
     "percentile": percentile,
-}
-
-# the kernels on the int64 ticks of temporal values, for the functions whose
-# numeric kernel is not exact on them
-TICK_KERNELS = {
-    "median": tick_median,
-    "quantile": tick_quantile,
 }

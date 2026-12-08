@@ -17,8 +17,9 @@ import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
-from numpy_groupies.npg_numba.kernel.build import StateLayout, TickKernel, build_kernel, make_tick_call
+from numpy_groupies.npg_numba.kernel.build import StateLayout, build_kernel
 from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64, rule_real_float
+from numpy_groupies.npg_numba.kernel.temporal import TickKernel
 from numpy_groupies.npg_numba.ordering import complex_less
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.validation import (
@@ -413,10 +414,7 @@ mean = build_kernel(
     doc="Arithmetic mean of the values of every group",
     # the mean of the temporal input is the mean of the ticks: the stub hands
     # the ticks to the tick kernel and views the answer back
-    tick=TickKernel(
-        plain=make_tick_call("tick_mean_call", tick_mean.plain),
-        nan=make_tick_call("nantick_mean_call", tick_mean.nan),
-    ),
+    tick=TickKernel(tick_mean),
     state_bytes=_mean_state_bytes,
 )
 
@@ -963,10 +961,4 @@ KERNELS = {
     "var": var,
     "skew": skew,
     "kurt": kurt,
-}
-
-# the kernels on the int64 ticks of temporal values, for the functions whose
-# numeric kernel is not exact on them
-TICK_KERNELS = {
-    "mean": tick_mean,
 }

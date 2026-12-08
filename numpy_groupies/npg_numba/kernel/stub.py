@@ -28,11 +28,15 @@ from numpy_groupies.npg_numba.kernel.checks import (
     require_fittable,
     require_inputs,
     resolve_default_fill,
+)
+from numpy_groupies.npg_numba.kernel.rules import rule_same
+from numpy_groupies.npg_numba.kernel.temporal import (
+    is_temporal_type,
+    temporal_fill_kind,
     temporal_fill_scalar,
     temporal_gate,
     tick_fill,
 )
-from numpy_groupies.npg_numba.kernel.rules import rule_same
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AResult, AScalar
 from numpy_groupies.validation import (
@@ -73,18 +77,6 @@ _TypingPrologue = Callable[[Any, Any, Any], _TypingCall]
 _Kernel = tuple[Callable[..., Any], Callable[..., Any]]
 
 
-# the two temporal types of numba, by the kind letter they answer with
-_TEMPORAL_FILL_KINDS: dict[type, str] = {nb.types.NPDatetime: "M", nb.types.NPTimedelta: "m"}
-
-
-def _temporal_fill_kind(fill_type: Any) -> str | None:
-    """The kind of a temporal fill value, of its numba type alone."""
-    for temporal_type, kind in _TEMPORAL_FILL_KINDS.items():
-        if isinstance(fill_type, temporal_type):
-            return kind
-    return None
-
-
 def _no_fill_value(fill_type: Any) -> bool:
     """Whether the argument of the signature asks for the default fill value -
     the None of the default arrives as the default itself, as the numba type
@@ -92,13 +84,6 @@ def _no_fill_value(fill_type: Any) -> bool:
     if fill_type is None or isinstance(fill_type, nb.types.NoneType):
         return True
     return bool(isinstance(fill_type, nb.types.Omitted) and fill_type.value is None)
-
-
-def _is_temporal_type(a: Any) -> bool:
-    """Whether the values of a call are temporal ones, read from the numpy dtype
-    behind the numba type the overload's typing function sees."""
-    a_dtype = numpy_dtype(getattr(a, "dtype", None))
-    return a_dtype is not None and a_dtype.kind in TEMPORAL_KINDS
 
 
 def _kernel_checks(group_idx: Any, a: Any) -> tuple[Any, Any]:
@@ -130,7 +115,7 @@ def _python_prologue(
 
     def resolve(group_idx: Any, a: Any, size: int, fill_value: AScalar | None) -> _PythonCall:
         group_idx, a = kernel_inputs(group_idx, a)
-        if a.dtype.kind in TEMPORAL_KINDS and tick is None:
+        if a.dtype.kind in TEMPORAL_KINDS:
             temporal_gate(stub_name, a.dtype)
         # the kind question of the python half, the twin of the one the typing
         # function asks: no number of the values is a date and no duration,
@@ -214,12 +199,11 @@ def _typing_prologue(
         if not temporal and not is_numeric_dtype(a_dtype):
             raise nb.TypingError(NUMERIC_VALUES)
         if temporal and a_dtype is not None:
-            if tick is None:
-                try:
-                    temporal_gate(stub_name, a_dtype)
-                except TypeError as err:
-                    raise nb.TypingError(str(err)) from None
-            else:
+            try:
+                temporal_gate(stub_name, a_dtype)
+            except TypeError as err:
+                raise nb.TypingError(str(err)) from None
+            if tick is not None:
                 # the tick kernel answers the ticks - viewed back into the unit
                 out_dtype, aux_dtype = rule_same(a)
                 return _temporal_typing_call(out_dtype, aux_dtype)
@@ -229,7 +213,7 @@ def _typing_prologue(
         # to say that no number of the values is one of them - and a complaint
         # raised here is the TypeError of the package and not the TypingError
         # of the compiler behind it
-        fill_kind = _temporal_fill_kind(fill_value)
+        fill_kind = temporal_fill_kind(fill_value)
         if fill_kind is not None and (a_dtype is None or a_dtype.kind != fill_kind):
             raise fill_kind_refusal("the fill value", fill_kind, a_dtype)
         if reject_fill:
@@ -334,6 +318,7 @@ def build(name, driver, resolve, prepare, tick):
             # the temporal input is handed to the kernel of the ticks, the
             # answer viewed back into the unit
             group_idx, a = _kernel_checks(group_idx, a)
+            temporal_gate(name, a.dtype)
             ticks = a.view(np.int64)
             fill = tick_fill(fill_value, a.dtype)
             return tick(group_idx, ticks, {names}size, fill).view(a.dtype)
@@ -343,7 +328,7 @@ def build(name, driver, resolve, prepare, tick):
         out_dtype, aux_dtype, default_fill, message, is_bool, is_exact, low, high, high_exclusive = prepare(
             group_idx, a, fill_value
         )
-        if tick is not None and _is_temporal_type(a):
+        if tick is not None and is_temporal_type(a):
 
             def _temporal_impl(
                 group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None
@@ -405,7 +390,8 @@ def _kernel_builder(extras: Extras) -> Callable[..., _Kernel]:
         "NAT_TICK": NAT_TICK,
         "is_temporal_input": is_temporal_input,
         "_call_kernel_stub": _call_kernel_stub,
-        "_is_temporal_type": _is_temporal_type,
+        "is_temporal_type": is_temporal_type,
+        "temporal_gate": temporal_gate,
         "_kernel_checks": _kernel_checks,
         "require_fittable": require_fittable,
         "require_inputs": require_inputs,

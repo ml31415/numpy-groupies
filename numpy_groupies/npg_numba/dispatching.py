@@ -656,27 +656,28 @@ def get_ops() -> dict[str, Callable[..., AResult]]:
 
 _op_dict = get_ops()
 
-# the operations of the backend on the int64 ticks of temporal values - the
-# mean, the median and the quantile, whose numeric kernels are not exact on
-# the ticks: the float64 mean rounds, the int64 median promotes to float64
-_TICK_TABLE: dict[str, KernelPair] = merge_tables(_FAMILIES, "TICK_KERNELS")
-
 
 def get_tick_ops() -> dict[str, Callable[..., AResult]]:
-    """The operations of the backend on the int64 ticks of temporal values.
+    """The operations of the backend on the int64 ticks of temporal values -
+    for the functions whose numeric kernel is not exact on them: the float64
+    mean rounds, the int64 median promotes to float64.
 
-    One per function name, built by the same factory as the numeric ones -
-    the wrapper of the quantile is the one of the numeric values, so range
-    and method names are asked of both alike.
+    The kernel of such a function names its tick kernel (``handle.tick``, see
+    ``kernel.temporal``), and the operation is built from it by the same
+    factory as the numeric ones - so range and method names of a quantile are
+    asked of both alike.  The percentile shares the kernel of the quantile
+    and its operation: the policy of the package hands the fraction over.
     """
+    built: dict[str, Callable[..., AResult]] = {}
     ops: dict[str, Callable[..., AResult]] = {}
-    for funcname, pair in _TICK_TABLE.items():
-        ops[funcname] = build_aggregate_op("tick_" + funcname, pair.plain)
-        ops["nan" + funcname] = build_aggregate_op("tick_" + funcname, pair.nan)
-    # the percentile is the quantile in percent - the kernel scales the
-    # argument down itself, so the wrapper is the one of the quantile
-    ops["percentile"] = ops["quantile"]
-    ops["nanpercentile"] = ops["nanquantile"]
+    for funcname, pair in _TABLE.items():
+        for name, handle in ((funcname, pair.plain), ("nan" + funcname, pair.nan_variant)):
+            if handle is None or handle.tick is None:
+                continue
+            tick = handle.tick
+            if tick.name not in built:
+                built[tick.name] = build_aggregate_op(tick.name.removeprefix("nan"), tick)
+            ops[name] = built[tick.name]
     return ops
 
 
