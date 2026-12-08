@@ -30,7 +30,7 @@ from numpy_groupies.npg_numba.kernel.build import (
 )
 from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64
 from numpy_groupies.npg_numba.kernel.temporal import TickKernel
-from numpy_groupies.npg_numba.ordering import complex_less
+from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.temporal import NAT_TICK
 
 
@@ -60,7 +60,7 @@ def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
         # selection left in place
         lower = a_sorted[begin]
         for i in range(begin + 1, begin + k):
-            if complex_less(lower, a_sorted[i]):
+            if is_less(lower, a_sorted[i]):
                 lower = a_sorted[i]
         if ticks:
             # the ticks are integers - the exact mean of two of them is one
@@ -182,7 +182,7 @@ def _quantile_at(a_sorted: npt.NDArray[np.number], begin: int, m: int, q: float,
     # front of the one it picked - the ones below it
     lower = a_sorted[begin]
     for i in range(begin + 1, begin + lower_index + 1):
-        if complex_less(lower, a_sorted[i]):
+        if is_less(lower, a_sorted[i]):
             lower = a_sorted[i]
     # numpy's own ``_lerp`` branches: below a half the answer grows from the
     # lower value, from a half on it shrinks from the upper one.  The 1.0

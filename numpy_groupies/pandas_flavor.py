@@ -17,7 +17,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from numpy_groupies.grouping import SERIES_COLUMN, SIZE_COLUMN, Frame, GroupBy, Grouping, KeyColumn, is_code_missing
+from numpy_groupies.grouping import SERIES_COLUMN, Frame, GroupBy, Grouping, KeyColumn, SizeColumn, is_code_missing
 
 __all__ = ["PandasFrame", "groupby"]
 
@@ -101,9 +101,10 @@ class PandasFrame(Frame[Any]):
             (name, values), *_ = columns.items()
             if self._is_series:
                 name = self._data.name
-            elif name is SIZE_COLUMN:
-                # the row count of pandas has no name
-                name = None
+            elif isinstance(name, SizeColumn):
+                # the row count of pandas has the name of the one column that
+                # was selected, and none without one
+                name = name.column
             return pd.Series(values, index=index, name=name)
         return pd.DataFrame(columns, index=index)
 

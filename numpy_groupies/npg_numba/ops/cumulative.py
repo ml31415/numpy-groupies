@@ -13,7 +13,7 @@ import numpy.typing as npt
 from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.rules import rule_same, rule_widen_int
-from numpy_groupies.npg_numba.ordering import complex_less
+from numpy_groupies.npg_numba.ordering import is_less
 
 
 class CumulativeState(NamedTuple):
@@ -144,7 +144,7 @@ def _cummax_update(st: CumExtremaState, ri: int, i: int, val: float, fill_value:
     cur = st.running[ri]
     # the comparison is resolved into a local before the select expression -
     # reaching it as a call defeats the branchless form (2.5ms vs 0.8ms per 500k)
-    best = complex_less(cur, val)
+    best = is_less(cur, val)
     # temporal input: a NaT poisons the rest of its group (numpy carries it
     # through the running maximum) - the comparison alone would order NaT as
     # the smallest tick and let the next value win; a NaT is the value not
@@ -162,7 +162,7 @@ def _cummax_update_nan(st: CumExtremaState, ri: int, i: int, val: float, fill_va
     cur = st.running[ri]
     # the comparison is resolved into a local before the select expression -
     # reaching it as a call defeats the branchless form (2.5ms vs 0.8ms per 500k)
-    best = complex_less(cur, val)
+    best = is_less(cur, val)
     st.running[ri] = val if (valid & (first | best)) else cur
 
 
@@ -206,7 +206,7 @@ def _cummin_update(st: CumExtremaState, ri: int, i: int, val: float, fill_value:
     cur = st.running[ri]
     # the comparison is resolved into a local before the select expression -
     # reaching it as a call defeats the branchless form (2.5ms vs 0.8ms per 500k)
-    best = complex_less(val, cur)
+    best = is_less(val, cur)
     # the short circuit stays: without it this kernel is a third slower
     # (2.0ms vs 3.0ms per million values) - it saves the comparison branch of
     # a value that does not win the group
@@ -220,7 +220,7 @@ def _cummin_update_nan(st: CumExtremaState, ri: int, i: int, val: float, fill_va
     cur = st.running[ri]
     # the comparison is resolved into a local before the select expression -
     # reaching it as a call defeats the branchless form (2.5ms vs 0.8ms per 500k)
-    best = complex_less(val, cur)
+    best = is_less(val, cur)
     st.running[ri] = val if (valid & (first | best)) else cur
 
 

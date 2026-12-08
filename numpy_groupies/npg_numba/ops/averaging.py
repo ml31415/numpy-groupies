@@ -21,7 +21,7 @@ from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64, rule_real_float
 from numpy_groupies.npg_numba.kernel.temporal import TickKernel
-from numpy_groupies.npg_numba.ordering import complex_less
+from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.validation import (
     EXACT_FLOAT64_INTEGER_LIMIT,
@@ -240,10 +240,10 @@ def _mean_combine(acc: MeanState, other: MeanState, fill_value: float, extra: Ex
     # the extrema compare the way the kernel compares - min()/max() have no
     # meaning for complex values
     low: np.ndarray = acc.low
-    if complex_less(other.low[0], low[0]):
+    if is_less(other.low[0], low[0]):
         low[0] = other.low[0]
     high: np.ndarray = acc.high
-    if complex_less(high[0], other.high[0]):
+    if is_less(high[0], other.high[0]):
         high[0] = other.high[0]
 
 
@@ -575,9 +575,9 @@ def _moment_combine(acc: MomentState, other: MomentState, fill_value: float, ext
         else:
             # min()/max() have no meaning for complex values - compared the
             # way the kernel compares
-            if complex_less(other.low[0], acc.low[0]):
+            if is_less(other.low[0], acc.low[0]):
                 acc.low[0] = other.low[0]
-            if complex_less(acc.high[0], other.high[0]):
+            if is_less(acc.high[0], other.high[0]):
                 acc.high[0] = other.high[0]
 
 
@@ -875,10 +875,10 @@ def _std_combine_extrema(acc: StdState, other: StdState) -> None:
     """The extrema of two chunks folded into one - they feed the exactness
     gate."""
     low: np.ndarray = acc.low
-    if complex_less(other.low[0], low[0]):
+    if is_less(other.low[0], low[0]):
         low[0] = other.low[0]
     high: np.ndarray = acc.high
-    if complex_less(high[0], other.high[0]):
+    if is_less(high[0], other.high[0]):
         high[0] = other.high[0]
 
 

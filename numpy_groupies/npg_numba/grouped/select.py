@@ -10,7 +10,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.npg_numba.ordering import complex_less
+from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.temporal import NAT_TICK
 
 
@@ -89,13 +89,13 @@ _SELECT_NINTHER = 128
 @njit_stable
 def _middle_of_three(x: Any, y: Any, z: Any) -> Any:
     """The median of three values, with the ordering of the package."""
-    if complex_less(x, y):
+    if is_less(x, y):
         small, middle = x, y
     else:
         small, middle = y, x
-    if complex_less(middle, z):
+    if is_less(middle, z):
         return middle
-    if complex_less(small, z):
+    if is_less(small, z):
         return z
     return small
 
@@ -139,13 +139,13 @@ def _select_kth(
     Numba's ``np.partition`` would copy every block it is given and hand the
     copy back - the copy is not needed here, the block is a temporary.
 
-    The values compare with ``complex_less``, the lexicographic order numpy
+    The values compare with ``is_less``, the lexicographic order numpy
     uses for complex values; for the real dtypes the call is the plain
     comparison - the branch settles when the kernel is compiled.
     """
     is_ordered = True
     for i in range(lo + 1, hi):
-        if complex_less(arr[i], arr[i - 1]):
+        if is_less(arr[i], arr[i - 1]):
             is_ordered = False
             break
     if is_ordered:
@@ -160,7 +160,7 @@ def _select_kth(
         falls = 0
         probes = 0
         for i in range(lo + 1, hi, step):
-            falls += complex_less(arr[i], arr[i - 1])
+            falls += is_less(arr[i], arr[i - 1])
             probes += 1
         is_predictable = falls * 8 <= probes or falls * 8 >= probes * 7
     limit = _SELECT_PASSES
@@ -207,10 +207,10 @@ def _select_kth(
             j = hi
             while True:
                 i += 1
-                while complex_less(arr[i], pivot):
+                while is_less(arr[i], pivot):
                     i += 1
                 j -= 1
-                while complex_less(pivot, arr[j]):
+                while is_less(pivot, arr[j]):
                     j -= 1
                 if i >= j:
                     break
@@ -230,7 +230,7 @@ def _select_kth(
             v = arr[i]
             arr[i] = arr[store]
             arr[store] = v
-            store += complex_less(v, pivot)
+            store += is_less(v, pivot)
         if k < store:
             hi = store
             span = hi - lo
@@ -244,7 +244,7 @@ def _select_kth(
                 v = arr[i]
                 arr[i] = arr[store]
                 arr[store] = v
-                store += not complex_less(pivot, v)
+                store += not is_less(pivot, v)
             if k < store:
                 # the value of the block: one of the values equal to the pivot
                 equal: np.number = arr[k]
@@ -255,7 +255,7 @@ def _select_kth(
     for i in range(lo + 1, hi):
         v = arr[i]
         j = i - 1
-        while j >= lo and complex_less(v, arr[j]):
+        while j >= lo and is_less(v, arr[j]):
             arr[j + 1] = arr[j]
             j -= 1
         arr[j + 1] = v
@@ -268,7 +268,7 @@ def _select_kth(
 # the work one group of the placed values needs, at the module level - the
 # sequential driver of an order statistic and its parallel driver call the
 # ONE compiled body below.  Jitted, disk cached and shared by its callers,
-# like ``complex_less``: numba cannot resolve an uncached callee from cached
+# like ``is_less``: numba cannot resolve an uncached callee from cached
 # caller code.
 
 # the same helpers serve the median and the quantile - one compiled artifact

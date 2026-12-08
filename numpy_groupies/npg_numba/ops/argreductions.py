@@ -14,7 +14,7 @@ from numpy_groupies.npg_numba.kernel.build import build_custom_kernel
 from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_too_large_for_size
 from numpy_groupies.npg_numba.kernel.rules import rule_int64
 from numpy_groupies.npg_numba.mt import mt_thread_plan
-from numpy_groupies.npg_numba.ordering import complex_less
+from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.validation import NEGATIVE_INDICES
 
 # the scan state per chunk: the best index, the value, the pending groups -
@@ -77,9 +77,9 @@ def _arg_scan_factory(nans: bool, greater: bool) -> Callable[..., int]:
             # is the value that is not equal to itself.
             live = cur == cur
             if greater:
-                best = live and complex_less(cur, val)
+                best = live and is_less(cur, val)
             else:
-                best = live and complex_less(val, cur)
+                best = live and is_less(val, cur)
             if val != val:
                 if not nans:
                     pending[ri] = False
@@ -192,11 +192,11 @@ def _arg_mt_driver_factory(
                     # more
                     continue
                 if greater:
-                    if complex_less(acc_run[g], other_run[g]):
+                    if is_less(acc_run[g], other_run[g]):
                         acc_out[g] = other_out[g]
                         acc_run[g] = other_run[g]
                 else:
-                    if complex_less(other_run[g], acc_run[g]):
+                    if is_less(other_run[g], acc_run[g]):
                         acc_out[g] = other_out[g]
                         acc_run[g] = other_run[g]
         # the result is a copy of the first chunk's row - the chunk

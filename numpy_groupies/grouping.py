@@ -20,7 +20,7 @@ picks the ``nan...`` form of a function or the plain one, by name.
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Mapping, Sequence
-from typing import Any, Generic, NamedTuple, TypeVar, cast
+from typing import Any, Generic, NamedTuple, Self, TypeVar, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -115,16 +115,21 @@ def is_code_missing(codes: npt.NDArray[Any]) -> npt.NDArray[np.bool_]:
     return codes < 0
 
 
-class _SizeColumn(str):
-    """The name of the column the row count of the groups is answered in."""
+class SizeColumn(str):
+    """The name of the column the row count of the groups is answered in.
 
-    __slots__ = ()
+    It is the name "size" where a frame names its columns, and told from a
+    column of the caller that happens to be called so by its type.  ``column``
+    is the one column the groupby was narrowed to, where it was - pandas names
+    the row count after it.
+    """
 
+    column: Hashable | None
 
-# the row count of the groups as a column: named "size" where a frame names
-# its columns, and told from a column of the caller that happens to be called
-# so by being this very object
-SIZE_COLUMN = _SizeColumn("size")
+    def __new__(cls, column: Hashable | None = None) -> Self:
+        name = super().__new__(cls, "size")
+        name.column = column
+        return name
 
 
 def _find_missing(uniques: npt.NDArray[Any]) -> npt.NDArray[np.bool_] | None:
@@ -528,7 +533,8 @@ class GroupBy(Generic[TResult]):
         """The number of the rows of every group."""
         grouping = self.grouping
         counts = grouping.select(_aggregate(grouping.group_idx, grouping.group_idx, "len", grouping.size))
-        return self._frame.build_result(grouping, {SIZE_COLUMN: counts}, as_column=True)
+        selected = self._selection[0] if self._as_column and self._selection else None
+        return self._frame.build_result(grouping, {SizeColumn(selected): counts}, as_column=True)
 
     sum = _reduce_by_name("sum")
     prod = _reduce_by_name("prod")

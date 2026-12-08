@@ -17,7 +17,7 @@ from numpy_groupies.npg_numba.kernel.build import (
     build_custom_kernel,
 )
 from numpy_groupies.npg_numba.kernel.rules import rule_int64, rule_same
-from numpy_groupies.npg_numba.ordering import complex_less
+from numpy_groupies.npg_numba.ordering import is_less
 
 # the cost per value of the sequential kernels (see ``grouped.drivers``): the
 # distinct count and the mode count their values in a hash table, no ordering
@@ -214,7 +214,7 @@ def _mode_group(
             best_count = seen
             if v != best_value:
                 best_value = v
-        elif seen == best_count and complex_less(v, best_value):
+        elif seen == best_count and is_less(v, best_value):
             best_value = v
     if best_count > 0:
         out[g] = best_value

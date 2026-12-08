@@ -19,7 +19,7 @@ from numpy_groupies.npg_numba.kernel.build import (
 )
 from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
 from numpy_groupies.npg_numba.kernel.rules import rule_same
-from numpy_groupies.npg_numba.ordering import complex_less
+from numpy_groupies.npg_numba.ordering import is_less
 
 # the cost per value of the sequential kernels (see ``grouped.drivers``)
 NS_PER_VALUE_SORT = 68.0
@@ -270,7 +270,7 @@ def _rank_order(values: npt.NDArray[np.number], g: int, k: int, largest: int) ->
         while j >= 0:
             w = values[g, j]
             # the order of the package: the larger value comes first
-            before = complex_less(w, v) if largest != 0 else complex_less(v, w)
+            before = is_less(w, v) if largest != 0 else is_less(v, w)
             if not before:
                 break
             values[g, j + 1] = w
@@ -313,9 +313,9 @@ def _topk_group(
     for i in range(begin, begin + m):
         v = block[i]
         if largest != 0:
-            better = complex_less(border, v)
+            better = is_less(border, v)
         else:
-            better = complex_less(v, border)
+            better = is_less(v, border)
         if better:
             out[g, found] = v
             found += 1

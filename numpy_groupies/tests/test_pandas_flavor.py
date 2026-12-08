@@ -108,5 +108,13 @@ def test_groupby_keeps_name_of_column_called_size():
     """The row count of pandas has no name - a column called ``size`` has one."""
     data = pd.DataFrame({"k": [1, 1, 2], "size": [10, 20, 30]})
     assert data.npg.groupby("k")["size"].sum().name == "size"
-    assert data.npg.groupby("k").size().name is None
     pd.testing.assert_series_equal(data.npg.groupby("k")["size"].sum(), data.groupby("k")["size"].sum())
+
+
+def test_groupby_size_is_named_like_pandas_names_it():
+    """The row count has no name - but the one of the column the groupby was
+    narrowed to, where it was narrowed to one."""
+    data = pd.DataFrame({"k": [1, 1, 2], "x": [1.0, 2.0, 3.0], "size": [10, 20, 30]})
+    ours, theirs = data.npg.groupby("k"), data.groupby("k")
+    for narrow in (lambda g: g, lambda g: g["x"], lambda g: g["size"], lambda g: g[["x", "size"]]):
+        pd.testing.assert_series_equal(narrow(ours).size(), narrow(theirs).size())

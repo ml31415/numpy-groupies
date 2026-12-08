@@ -22,7 +22,7 @@ from numpy_groupies.npg_numba.kernel.rules import (
     rule_widen_int,
 )
 from numpy_groupies.npg_numba.mt import mt_thread_plan
-from numpy_groupies.npg_numba.ordering import complex_less
+from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.validation import NEGATIVE_INDICES
 
 
@@ -637,7 +637,7 @@ def _max_update(st: SelectionState, ri: int, i: int, val: float, fill_value: flo
     # under numba >= 0.66 as a separate njit call, and out[ri] must be read
     # into a local first (repeating the subscript keeps the slow codegen).
     # val != val is tested explicitly: a nan compares neither smaller nor
-    # greater, so complex_less alone would leave a group whose nan arrives
+    # greater, so is_less alone would leave a group whose nan arrives
     # late at the finite value, unlike np.max.  The nan variants run their
     # own twin body instead (see _max_update_nan).  The extra comparison is
     # the cheapest way: np.maximum (no numpy complex ordering) and the
@@ -648,7 +648,7 @@ def _max_update(st: SelectionState, ri: int, i: int, val: float, fill_value: flo
     cur = st.out[ri]
     # the comparison becomes a local before the select - a call defeats the
     # branchless form (2.5ms against 0.8ms per 500k values)
-    best = complex_less(cur, val)
+    best = is_less(cur, val)
     # temporal: NaT takes its group over (ordered as the smallest tick, kept
     # by the guard), and it is the value that is not equal to itself.  The
     # condition is built without a short circuit: a branch that a fifth of
@@ -665,7 +665,7 @@ def _max_update_nan(st: SelectionState, ri: int, i: int, val: float, fill_value:
     cur = st.out[ri]
     # the comparison becomes a local before the select - a call defeats the
     # branchless form (2.5ms against 0.8ms per 500k values)
-    best = complex_less(cur, val)
+    best = is_less(cur, val)
     st.out[ri] = val if (valid & (first | best)) else cur
 
 
@@ -687,7 +687,7 @@ def _max_combine(acc: SelectionState, other: SelectionState, fill_value: float, 
                 val = other_out[g]
                 # the temporal guard is dead code for the numeric dtypes - a
                 # NaT of the running value poisons its group like a nan does
-                if val != val or (out[g] == out[g] and complex_less(out[g], val)):
+                if val != val or (out[g] == out[g] and is_less(out[g], val)):
                     out[g] = val
 
 
@@ -703,7 +703,7 @@ def _max_combine_nan(acc: SelectionState, other: SelectionState, fill_value: flo
             if pending[g]:
                 out[g] = other_out[g]
                 pending[g] = False
-            elif complex_less(out[g], other_out[g]):
+            elif is_less(out[g], other_out[g]):
                 out[g] = other_out[g]
 
 
@@ -720,7 +720,7 @@ def _min_combine(acc: SelectionState, other: SelectionState, fill_value: float, 
                 pending[g] = False
             else:
                 val = other_out[g]
-                if val != val or complex_less(val, out[g]):
+                if val != val or is_less(val, out[g]):
                     out[g] = val
 
 
@@ -731,7 +731,7 @@ def _min_combine_nan(acc: SelectionState, other: SelectionState, fill_value: flo
             if acc.pending[g]:
                 acc.out[g] = other.out[g]
                 acc.pending[g] = False
-            elif complex_less(other.out[g], acc.out[g]):
+            elif is_less(other.out[g], acc.out[g]):
                 acc.out[g] = other.out[g]
 
 
@@ -769,7 +769,7 @@ def _min_update(st: SelectionState, ri: int, i: int, val: float, fill_value: flo
     cur = st.out[ri]
     # the comparison becomes a local before the select - a call defeats the
     # branchless form (2.5ms against 0.8ms per 500k values)
-    best = complex_less(val, cur)
+    best = is_less(val, cur)
     st.out[ri] = val if (first or val != val or best) else cur
 
 
@@ -781,7 +781,7 @@ def _min_update_nan(st: SelectionState, ri: int, i: int, val: float, fill_value:
     cur = st.out[ri]
     # the comparison becomes a local before the select - a call defeats the
     # branchless form (2.5ms against 0.8ms per 500k values)
-    best = complex_less(val, cur)
+    best = is_less(val, cur)
     st.out[ri] = val if (valid & (first | best)) else cur
 
 
