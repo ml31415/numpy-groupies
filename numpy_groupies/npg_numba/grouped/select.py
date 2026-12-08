@@ -1,5 +1,6 @@
-"""The selection inside a group of the placed values: the k-th value of a block
-without ordering it, and the scans for its missing values.
+"""The order inside a group of the placed values: the k-th value of a block
+without ordering it, the whole block in order, and the scans for its missing
+values.
 """
 
 import functools
@@ -72,18 +73,31 @@ def valid_nan_scan_factory(ticks: bool) -> Callable[..., int]:
     return valid_nan
 
 
-# partition passes per power of two of the block length, before the block is
-# ordered instead - the quickselect is O(n) on average, the fallback keeps
-# the worst case at O(n log n)
-_SELECT_PASSES = 8
+# The two ways a block is put into order: the selection of the k-th value
+# (the median, the quantile, the border of the topk) and the sort of all of
+# its values.  A quicksort is a quickselect that goes on into both halves
+# instead of one, so the two share their steps: the pivot, the partitions,
+# the test for a block that is in order already, the insertion of a short
+# range.  The values compare with ``is_less``, the lexicographic order numpy
+# uses for complex values - for the real dtypes the call is the plain
+# comparison, the branch settles when the kernel is compiled.
 
+# partition passes per power of two of the block length, before a range is
+# handed to the library sort instead - the quickselect is O(n) on average,
+# the quicksort O(n log n), and the fallback keeps the worst case of both at
+# O(n log n)
+_PASS_BUDGET = 8
 
 # the ranges up to this length are ordered by insertion instead of partitioned
-_SELECT_INSERTION = 24
+_INSERTION_SPAN = 24
 # the neighbours looked at to tell whether the values come in an order
-_SELECT_PROBES = 32
+_ORDER_PROBES = 32
 # from this length on the pivot is the median of three medians
-_SELECT_NINTHER = 128
+_NINTHER_SPAN = 128
+
+# the ranges a quicksort has open at most: the larger half waits, the smaller
+# one is worked on, so the waiting ranges are fewer than the bits of a length
+_SORT_STACK = 64
 
 
 @njit_stable
@@ -100,6 +114,158 @@ def _middle_of_three(x: Any, y: Any, z: Any) -> Any:
     return small
 
 
+@njit_stable
+def is_block_ordered(arr: npt.NDArray[Any], lo: int, hi: int) -> bool:
+    """Whether ``arr[lo:hi]`` is in order already - one pass, which ends at the
+    first pair out of order, a few values into a block in no order."""
+    for i in range(lo + 1, hi):
+        if is_less(arr[i], arr[i - 1]):
+            return False
+    return True
+
+
+@njit_stable
+def is_block_predictable(arr: npt.NDArray[Any], lo: int, hi: int) -> bool:
+    """Whether the values of the block come in an order - mostly rising or
+    mostly falling - by the share of a few neighbours that fall.
+
+    On values in no order the comparison with a pivot is a coin toss, and a
+    branch on it is predicted wrong every other time: there the partition
+    without a branch on the values pays (``partition_below``).  On values in
+    an order the comparison is predicted well, and the partition that swaps
+    only what stands on the wrong side (``partition_hoare``) leaves most of
+    them where they are.  Asked once for a block: the ranges it is cut into
+    are partitioned the same way.
+    """
+    span = hi - lo
+    if span <= 2 * _ORDER_PROBES:
+        return False
+    step = span // _ORDER_PROBES
+    falls = 0
+    probes = 0
+    for i in range(lo + 1, hi, step):
+        falls += is_less(arr[i], arr[i - 1])
+        probes += 1
+    return falls * 8 <= probes or falls * 8 >= probes * 7
+
+
+@njit_stable
+def count_pass_budget(span: int) -> int:
+    """The partition passes a block of ``span`` values gets before a range of
+    it is handed to the library sort."""
+    budget = _PASS_BUDGET
+    remaining = span
+    while remaining > 1:
+        remaining >>= 1
+        budget += 4
+    return budget
+
+
+@njit_stable
+def draw_pivot(arr: npt.NDArray[Any], lo: int, hi: int, draw: int) -> tuple[Any, int]:
+    """The pivot of a range and the next state of the draw.
+
+    The median of three values at places drawn anew for every pass, and of
+    three such medians in a long range: a pattern of the values (two rising
+    runs, a rise and a fall) cannot hand it the same bad pivot pass after
+    pass.  The draw is a linear congruential one, seeded by the caller with
+    the length of the block and nothing else, so the answer of a call is the
+    same every time.
+    """
+    span = hi - lo
+    draw = (draw * 1103515245 + 12345) & 0x7FFFFFFF
+    first = lo + draw % span
+    draw = (draw * 1103515245 + 12345) & 0x7FFFFFFF
+    second = lo + draw % span
+    draw = (draw * 1103515245 + 12345) & 0x7FFFFFFF
+    third = lo + draw % span
+    pivot = _middle_of_three(arr[first], arr[second], arr[third])
+    if span > _NINTHER_SPAN:
+        # two more medians of three, a third of the range and two thirds of it
+        # behind the drawn places: neighbours would be of the same rank where
+        # the values come in an order
+        third_of = span // 3
+        other = _middle_of_three(
+            arr[lo + (first - lo + third_of) % span],
+            arr[lo + (second - lo + third_of) % span],
+            arr[lo + (third - lo + third_of) % span],
+        )
+        another = _middle_of_three(
+            arr[lo + (first - lo + 2 * third_of) % span],
+            arr[lo + (second - lo + 2 * third_of) % span],
+            arr[lo + (third - lo + 2 * third_of) % span],
+        )
+        pivot = _middle_of_three(pivot, other, another)
+    return pivot, draw
+
+
+@njit_stable
+def partition_hoare(arr: npt.NDArray[Any], lo: int, hi: int, pivot: Any) -> int:
+    """Two pointers, swapping what stands on the wrong side of the pivot.
+
+    Afterwards ``arr[lo:j+1]`` is at most the pivot and ``arr[j+1:hi]`` at
+    least it; ``j`` is handed back.
+    """
+    i = lo - 1
+    j = hi
+    while True:
+        i += 1
+        while is_less(arr[i], pivot):
+            i += 1
+        j -= 1
+        while is_less(pivot, arr[j]):
+            j -= 1
+        if i >= j:
+            return j
+        arr[i], arr[j] = arr[j], arr[i]
+
+
+@njit_stable
+def partition_below(arr: npt.NDArray[Any], lo: int, hi: int, pivot: Any) -> int:
+    """The values below the pivot to the front, without a branch on them.
+
+    Every value is swapped to the border of the small ones, and the border
+    moves on by the outcome of the comparison (the Lomuto scheme) - 9ms
+    against 30ms over 2 million values in 1000 groups, where a branch on the
+    comparison is predicted wrong every other time.  Afterwards
+    ``arr[lo:store]`` is below the pivot and ``arr[store:hi]`` is not;
+    ``store`` is handed back.
+    """
+    store = lo
+    for i in range(lo, hi):
+        v = arr[i]
+        arr[i] = arr[store]
+        arr[store] = v
+        store += is_less(v, pivot)
+    return store
+
+
+@njit_stable
+def gather_equal(arr: npt.NDArray[Any], lo: int, hi: int, pivot: Any) -> int:
+    """The values equal to the pivot to the front of ``arr[lo:hi]``, which
+    holds none below it - they are in their place.  Where they are many, a
+    range would keep them pass after pass.  The end of them is handed back."""
+    store = lo
+    for i in range(lo, hi):
+        v = arr[i]
+        arr[i] = arr[store]
+        arr[store] = v
+        store += not is_less(pivot, v)
+    return store
+
+
+@njit_stable
+def order_by_insertion(arr: npt.NDArray[Any], lo: int, hi: int) -> None:
+    """A short range in order, by insertion."""
+    for i in range(lo + 1, hi):
+        v = arr[i]
+        j = i - 1
+        while j >= lo and is_less(v, arr[j]):
+            arr[j + 1] = arr[j]
+            j -= 1
+        arr[j + 1] = v
+
+
 def _select_kth(
     arr: npt.NDArray[np.number],
     lo: int,
@@ -113,155 +279,138 @@ def _select_kth(
     The block holds no nan and no NaT - the callers take them out before, and
     with one of them among the values the answer means nothing.
 
-    The partition is chosen by the values.  On values in no order the
-    comparison with the pivot is a coin toss, and a branch on it is predicted
-    wrong every other time: there every value is swapped to the border of the
-    small ones and the border moves on by the outcome of the comparison (the
-    Lomuto scheme without a branch on the values - 9ms against 30ms over 2
-    million values in 1000 groups).  On values that mostly rise or mostly fall
-    the comparison is predicted well, and the two pointers that swap only
-    what stands on the wrong side (the Hoare scheme) leave most values where
-    they are.  A few neighbours of the block tell the two apart, once for the
-    whole call: the ranges it narrows down to are partitioned the same way.
-
-    - A block that is ordered already is found in one pass, which ends at the
-      first pair out of order - a few values into a block in no order.
-    - The pivot is the median of three values at places drawn anew for every
-      pass, and of three such medians in a long range: a pattern of the values
-      (two rising runs, a rise and a fall) cannot hand it the same bad pivot
-      pass after pass.  The draw is seeded by the length of the block and
-      nothing else, so the answer of a call is the same every time.
+    - A block that is ordered already is found in one pass.
+    - A range is partitioned without a branch on its values, or with two
+      pointers where they come in an order (``is_block_predictable``).
     - Where few values are below the pivot, the ones equal to it are taken out
       in a pass of their own, so a block of many equal values ends.
-    - A short range is ordered by insertion, and a block past the pass limit
-      is ordered as a whole, so the worst case stays at O(n log n).
+    - A short range is ordered by insertion, and a block past its pass budget
+      is ordered by the library sort, so the worst case stays at O(n log n).
 
     Numba's ``np.partition`` would copy every block it is given and hand the
     copy back - the copy is not needed here, the block is a temporary.
-
-    The values compare with ``is_less``, the lexicographic order numpy
-    uses for complex values; for the real dtypes the call is the plain
-    comparison - the branch settles when the kernel is compiled.
     """
-    is_ordered = True
-    for i in range(lo + 1, hi):
-        if is_less(arr[i], arr[i - 1]):
-            is_ordered = False
-            break
-    if is_ordered:
+    if is_block_ordered(arr, lo, hi):
         # the value of the block
         in_place: np.number = arr[k]
         return in_place
-    span = hi - lo
-    # whether the values come in an order: the share of the neighbours that fall
-    is_predictable = False
-    if span > 2 * _SELECT_PROBES:
-        step = span // _SELECT_PROBES
-        falls = 0
-        probes = 0
-        for i in range(lo + 1, hi, step):
-            falls += is_less(arr[i], arr[i - 1])
-            probes += 1
-        is_predictable = falls * 8 <= probes or falls * 8 >= probes * 7
-    limit = _SELECT_PASSES
-    remaining = span
-    while remaining > 1:
-        remaining >>= 1
-        limit += 4
-    # the places of the pivot candidates: a linear congruential draw
-    draw = span & 0x7FFFFFFF
-    while span > _SELECT_INSERTION:
-        limit -= 1
-        if limit <= 0:
+    is_predictable = is_block_predictable(arr, lo, hi)
+    budget = count_pass_budget(hi - lo)
+    draw = (hi - lo) & 0x7FFFFFFF
+    while hi - lo > _INSERTION_SPAN:
+        budget -= 1
+        if budget <= 0:
             # the fallback: order the range, take the element from there
             arr[lo:hi].sort()
-            # the value of the block
             ordered: np.number = arr[k]
             return ordered
-        draw = (draw * 1103515245 + 12345) & 0x7FFFFFFF
-        first = lo + draw % span
-        draw = (draw * 1103515245 + 12345) & 0x7FFFFFFF
-        second = lo + draw % span
-        draw = (draw * 1103515245 + 12345) & 0x7FFFFFFF
-        third = lo + draw % span
-        pivot = _middle_of_three(arr[first], arr[second], arr[third])
-        if span > _SELECT_NINTHER:
-            # two more medians of three, a third of the range and two thirds
-            # of it behind the drawn places: neighbours would be of the same
-            # rank where the values come in an order
-            third_of = span // 3
-            other = _middle_of_three(
-                arr[lo + (first - lo + third_of) % span],
-                arr[lo + (second - lo + third_of) % span],
-                arr[lo + (third - lo + third_of) % span],
-            )
-            another = _middle_of_three(
-                arr[lo + (first - lo + 2 * third_of) % span],
-                arr[lo + (second - lo + 2 * third_of) % span],
-                arr[lo + (third - lo + 2 * third_of) % span],
-            )
-            pivot = _middle_of_three(pivot, other, another)
+        pivot, draw = draw_pivot(arr, lo, hi, draw)
         if is_predictable:
-            # two pointers, swapping what stands on the wrong side
-            i = lo - 1
-            j = hi
-            while True:
-                i += 1
-                while is_less(arr[i], pivot):
-                    i += 1
-                j -= 1
-                while is_less(pivot, arr[j]):
-                    j -= 1
-                if i >= j:
-                    break
-                arr[i], arr[j] = arr[j], arr[i]
             # arr[lo..j] is at most the pivot, arr[j+1..hi-1] at least it - the
             # wanted element is in one of the two halves
+            j = partition_hoare(arr, lo, hi, pivot)
             if k <= j:
                 hi = j + 1
             else:
                 lo = j + 1
-            span = hi - lo
             continue
-        # the values below the pivot to the front: arr[lo:store] is below it,
-        # arr[store:hi] is not
-        store = lo
-        for i in range(lo, hi):
-            v = arr[i]
-            arr[i] = arr[store]
-            arr[store] = v
-            store += is_less(v, pivot)
+        store = partition_below(arr, lo, hi, pivot)
         if k < store:
             hi = store
-            span = hi - lo
             continue
-        if store - lo < span >> 3:
-            # few values below the pivot: the ones equal to it may be many,
-            # and they would stay in the range pass after pass - to the front
-            # with them, they are in their place
-            lo = store
-            for i in range(lo, hi):
-                v = arr[i]
-                arr[i] = arr[store]
-                arr[store] = v
-                store += not is_less(pivot, v)
-            if k < store:
+        if store - lo < (hi - lo) >> 3:
+            # few values below the pivot: the ones equal to it may be many
+            equal_end = gather_equal(arr, store, hi, pivot)
+            if k < equal_end:
                 # the value of the block: one of the values equal to the pivot
                 equal: np.number = arr[k]
                 return equal
+            store = equal_end
         lo = store
-        span = hi - lo
-    # a short range: ordered by insertion
-    for i in range(lo + 1, hi):
-        v = arr[i]
-        j = i - 1
-        while j >= lo and is_less(v, arr[j]):
-            arr[j + 1] = arr[j]
-            j -= 1
-        arr[j + 1] = v
+    order_by_insertion(arr, lo, hi)
     # the value of the block
     element: np.number = arr[k]
     return element
+
+
+@njit_stable
+def sort_block(arr: npt.NDArray[Any], lo: int, hi: int) -> int:
+    """``arr[lo:hi]`` in ascending order, in place; the number of its values
+    that are no nan handed back.
+
+    The nans go to the end first - numpy orders them last, and with them out
+    of the way every comparison is a plain one.  The rest is a quicksort of
+    the steps the selection takes, going on into both halves: a block in
+    order is found in one pass, a range is partitioned without a branch on its
+    values or with two pointers where they come in an order, the values equal
+    to the pivot are taken out where they are many, a short range is ordered
+    by insertion and a range past its pass budget by the library sort.
+
+    The library sort of numba is a quicksort with a branch on every
+    comparison and a nan check in it: over blocks of 500 random values it
+    took 25ms per 500 000 values, this one 10 to 14ms.  Complex values are
+    not taken - numpy orders the ones with a nan among themselves, which the
+    callers leave to the library sort.
+    """
+    end = lo
+    for i in range(lo, hi):
+        v = arr[i]
+        arr[i] = arr[end]
+        arr[end] = v
+        end += v == v
+    hi = end
+    n_values = hi - lo
+    if n_values <= _INSERTION_SPAN:
+        # a short block: ordered where it is, without the tests and the stack
+        # a long one is worth
+        order_by_insertion(arr, lo, hi)
+        return n_values
+    if is_block_ordered(arr, lo, hi):
+        return n_values
+    is_predictable = is_block_predictable(arr, lo, hi)
+    draw = n_values & 0x7FFFFFFF
+    # the ranges that wait, with the pass budget they have left
+    stack = np.empty((_SORT_STACK, 3), np.int64)
+    stack[0, 0] = lo
+    stack[0, 1] = hi
+    stack[0, 2] = count_pass_budget(n_values)
+    top = 1
+    while top > 0:
+        top -= 1
+        lo = stack[top, 0]
+        hi = stack[top, 1]
+        budget = stack[top, 2]
+        while hi - lo > _INSERTION_SPAN:
+            budget -= 1
+            if budget <= 0:
+                arr[lo:hi].sort()
+                lo = hi
+                break
+            pivot, draw = draw_pivot(arr, lo, hi, draw)
+            if is_predictable:
+                left_end = partition_hoare(arr, lo, hi, pivot) + 1
+                right_start = left_end
+            else:
+                left_end = partition_below(arr, lo, hi, pivot)
+                right_start = left_end
+                if left_end - lo < (hi - lo) >> 3:
+                    # few values below the pivot: the ones equal to it may be
+                    # many, and they are in their place
+                    right_start = gather_equal(arr, left_end, hi, pivot)
+            # the larger half waits, the smaller one is worked on
+            if left_end - lo < hi - right_start:
+                stack[top, 0] = right_start
+                stack[top, 1] = hi
+                stack[top, 2] = budget
+                hi = left_end
+            else:
+                stack[top, 0] = lo
+                stack[top, 1] = left_end
+                stack[top, 2] = budget
+                lo = right_start
+            top += 1
+        order_by_insertion(arr, lo, hi)
+    return n_values
 
 
 # ---------------------------------------------------------------------------

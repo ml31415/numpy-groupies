@@ -1,7 +1,7 @@
-"""``sort`` orders the block of every group - by insertion sort while the block
-is small, by ``np.sort`` beyond that - and scatters the blocks back to the
-positions their group occupies in the input.  ``topk`` selects the k largest
-or smallest values of every group.
+"""``sort`` orders the block of every group - with the quicksort of
+``grouped.select``, which shares its steps with the selection - and scatters
+the blocks back to the positions their group occupies in the input.  ``topk``
+selects the k largest or smallest values of every group.
 """
 
 from collections.abc import Callable
@@ -12,7 +12,7 @@ import numpy.typing as npt
 
 from numpy_groupies.functions import nan
 from numpy_groupies.npg_numba.grouped.place import group_mt_setup, place_values
-from numpy_groupies.npg_numba.grouped.select import select_value
+from numpy_groupies.npg_numba.grouped.select import select_value, sort_block
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import (
     build_custom_kernel,
@@ -21,21 +21,20 @@ from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
 from numpy_groupies.npg_numba.kernel.rules import rule_same
 from numpy_groupies.npg_numba.ordering import is_less
 
-# the cost per value of the sequential kernels (see ``grouped.drivers``)
-NS_PER_VALUE_SORT = 68.0
+# the cost per value of the sequential kernels (see ``grouped.drivers``): the
+# sort measured 28 to 45ns a value on one thread, 100 000 to 2 million values
+# in 100 to 10 000 groups - the cautious side of that, the smaller one,
+# keeps a call sequential the longer
+NS_PER_VALUE_SORT = 40.0
 # the topk's selection, with the gathering of the values better than the
 # border: measured like the selection alone
 NS_PER_VALUE_TOPK = 8.0
 
 
-# blocks this small are ordered by insertion sort in the flat array, larger
-# ones by ``np.sort``: the array view ``arr.sort()`` builds per group costs
-# more than the ordering does once the groups are tiny.  Measured with numba
-# 0.68 on 500k float64 values ordered group by group: insertion sort is
-# eleven times faster at one value per group, five times at five, still a
-# tenth ahead at fifty; from a hundred values upwards the library sort wins,
-# by half at a hundred, six times at a thousand - the limit stays well below
-# that crossover
+# the blocks this short are ordered by insertion in the block of the flat
+# array, without the call of the sort of a long block: the groups of a sort
+# are mostly short ones, and at five values a group the call and its tests
+# cost more than the ordering (100 000 groups: 7ms against 10ms)
 _INSERTION_SORT_LIMIT = 32
 
 
@@ -43,21 +42,28 @@ _INSERTION_SORT_LIMIT = 32
 def _order_block(a_sorted: npt.NDArray[np.number], begin: int, size_g: int, reverse: bool) -> npt.NDArray[np.number]:
     """order one group-block of the flat array, descending if ``reverse``.
 
-    ``size_g`` is at least two.  Small blocks walk into place where they are,
-    beyond that ``np.sort`` of a view is the cheaper of the two (see
-    ``_INSERTION_SORT_LIMIT``).  Both passes order ascending and leave a nan
-    last: the library sort because that is what numpy does, the insertion pass
-    because it shifts a nan right and stops only in front of another nan,
-    keeping the nans in input order.  Complex values never take the insertion
-    pass - numpy compares them partially, a pass that has to decide every
-    pair cannot order that.
+    ``size_g`` is at least two.  The block is ordered ascending with a nan
+    last, as numpy orders it: a short one by insertion where it is, a long one
+    by ``sort_block``.  Complex values go to the
+    library sort instead: numpy orders the ones with a nan among themselves -
+    a nan in the real part behind one in the imaginary part - which the
+    library sort of numba does as well.
 
     ``reverse`` therefore cannot turn the whole block around - only the
-    ordered prefix is flipped, which keeps the descending order exact:
-    negation is not order reversing for the integral dtypes, which is why the
-    python twins invert bitwise or flip the group's run instead.
+    ordered values ahead of the nans are flipped, which keeps the descending
+    order exact: negation is not order reversing for the integral dtypes,
+    which is why the python twins invert bitwise or flip the group's run
+    instead.
     """
-    if size_g <= _INSERTION_SORT_LIMIT and not isinstance(a_sorted[begin], (complex, np.complex64)):
+    if isinstance(a_sorted[begin], (complex, np.complex64)):
+        a_sorted[begin : begin + size_g].sort()
+        m = size_g
+        while m > 0 and a_sorted[begin + m - 1] != a_sorted[begin + m - 1]:
+            m -= 1
+    elif size_g <= _INSERTION_SORT_LIMIT:
+        # most groups are short: ordered where they are, with the nan
+        # compared in place and no call per comparison - the nans shift right
+        # and stop only in front of another nan
         for i in range(1, size_g):
             v = a_sorted[begin + i]
             j = i - 1
@@ -74,12 +80,12 @@ def _order_block(a_sorted: npt.NDArray[np.number], begin: int, size_g: int, reve
                 a_sorted[begin + j + 1] = a_sorted[begin + j]
                 j -= 1
             a_sorted[begin + j + 1] = v
-    else:
-        a_sorted[begin : begin + size_g].sort()
-    if reverse:
         m = size_g
         while m > 0 and a_sorted[begin + m - 1] != a_sorted[begin + m - 1]:
             m -= 1
+    else:
+        m = sort_block(a_sorted, begin, begin + size_g)
+    if reverse:
         lo, hi = begin, begin + m - 1
         while lo < hi:
             v = a_sorted[lo]
@@ -242,40 +248,24 @@ def _compact_valid(block: npt.NDArray[np.number], begin: int, m: int) -> int:
 @njit_stable
 def _rank_order(values: npt.NDArray[np.number], g: int, k: int, largest: int) -> None:
     """The k values of the row in the order of their rank - largest first when
-    ``largest`` is true, smallest otherwise.  The few values are ordered in
-    place; a row of a hundred values and more goes through the library sort.
-    """
+    ``largest`` is true, smallest otherwise.  The row holds no missing value:
+    the selection took them out before.  Ordered in a buffer of their own,
+    with the sort of the blocks; the order of a complex row is the one of
+    ``is_less`` as well, which knows no nan to order."""
     if k < 2:
         return
-    if k > _INSERTION_SORT_LIMIT:
-        # the library sort of a matrix row is a sort of a copy - the slice of
-        # a two dimensional array is a copy in numba - so the values are
-        # sorted in a buffer of their own
-        row = np.empty(k, values.dtype)
-        row[:] = values[g, :k]
-        row.sort()
-        if largest != 0:
-            lo, hi = 0, k - 1
-            while lo < hi:
-                v = row[lo]
-                row[lo] = row[hi]
-                row[hi] = v
-                lo += 1
-                hi -= 1
-        values[g, :k] = row
-        return
-    for i in range(1, k):
-        v = values[g, i]
-        j = i - 1
-        while j >= 0:
-            w = values[g, j]
-            # the order of the package: the larger value comes first
-            before = is_less(w, v) if largest != 0 else is_less(v, w)
-            if not before:
-                break
-            values[g, j + 1] = w
-            j -= 1
-        values[g, j + 1] = v
+    row = np.empty(k, values.dtype)
+    row[:] = values[g, :k]
+    sort_block(row, 0, k)
+    if largest != 0:
+        lo, hi = 0, k - 1
+        while lo < hi:
+            v = row[lo]
+            row[lo] = row[hi]
+            row[hi] = v
+            lo += 1
+            hi -= 1
+    values[g, :k] = row
 
 
 @njit_stable
