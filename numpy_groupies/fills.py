@@ -20,16 +20,19 @@ from numpy_groupies.functions import (
 from numpy_groupies.registry import FuncName, fill_value_key
 from numpy_groupies.validation import (
     FILL_NONE_NOT_HELD,
+    FILL_NOT_A_STRING,
     FILL_NOT_A_VALUE_OF_THESE,
     FILL_NOT_BOOLEAN,
     FILL_NOT_CONVERTIBLE,
     FILL_NOT_INTEGER,
+    FILL_STRING_TOO_LONG,
     KIND_WORDS,
     KNOWN_KINDS,
     NONE_RESULT_FUNCTIONS,
     holds_nan,
     is_complex_dtype,
     is_integer_dtype,
+    is_string_dtype,
     temporal_kind,
 )
 
@@ -89,6 +92,10 @@ def resolve_fill_value(
         dtype is None or key in forced_float_types or key in forced_real_float_types or holds_nan(dtype)
     )
     value = default_fill_values.get(key)
+    if is_string_dtype(dtype) and (value is None or value != value):
+        # no value of a group of strings: the string of nothing, which a
+        # result of strings holds where it holds no nan
+        return ""
     if value is None:
         # a custom callable has no function specific default
         value = nan if fits else 0
@@ -203,6 +210,15 @@ def check_fill_value_for_dtype(fill_value: AFillValue, dtype: npt.DTypeLike) -> 
     import numpy as np
 
     out_dtype: np.dtype = np.dtype(dtype)
+    if is_string_dtype(out_dtype) and not isinstance(fill_value, (list, tuple, np.ndarray)):
+        # numpy makes a string of anything, a nan as well - a fill that is
+        # none is refused, and one the result would cut short
+        if not isinstance(fill_value, str):
+            raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
+        width = out_dtype.itemsize // np.dtype("U1").itemsize
+        if len(fill_value) > width:
+            raise ValueError(FILL_STRING_TOO_LONG.format(fill=fill_value, width=width))
+        return cast("AScalar", np.str_(fill_value))
     if issubclass(out_dtype.type, np.bool_) and not isinstance(fill_value, (list, tuple, np.ndarray)):
         # a sequence fill (the sorting function) is no boolean and need not be one
         check_boolean(fill_value)

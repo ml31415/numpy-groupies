@@ -48,6 +48,7 @@ from numpy_groupies.validation import (
     check_complex_dtype,
     check_integer_variance_span_overflow,
     check_scalar_input,
+    check_string_function,
     check_topk_k,
     count_dimensions,
     is_integer_dtype,
@@ -72,6 +73,9 @@ def _a_dtype(a: Sequence[Any]) -> type:
     # complex64 is no subclass of complex
     dtype: type = int
     for v in a:
+        if isinstance(v, str):
+            # a string of numpy is a python one as well
+            return str
         kind = getattr(getattr(v, "dtype", None), "kind", None)
         if isinstance(v, complex) or kind == "c":
             return complex
@@ -241,6 +245,9 @@ def aggregate(
     # nan is only a sensible default where the output datatype can hold it;
     # the averaging functions answer floats, the squared sums stay exact
     result_dtype = _a_dtype(vals)
+    if result_dtype is str:
+        # strings are counted, ordered and handed out: nothing is computed with them
+        check_string_function(funcname)
     if (
         result_dtype is int
         and isinstance(funcname, str)

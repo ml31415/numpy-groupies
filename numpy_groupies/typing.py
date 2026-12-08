@@ -30,8 +30,9 @@ AResult: TypeAlias = npt.NDArray[np.generic]
 # a bool is an int, a np.bool_ is neither an int nor an np.number
 AScalar: TypeAlias = float | int | complex | np.number | np.bool_
 
-# a number, the default-fill marker, None, or a sequence for object results
-AFillValue: TypeAlias = "AScalar | None | Sequence[AScalar] | DefaultFillMarker"
+# a number, a string for a result of strings, the default-fill marker, None,
+# or a sequence for object results
+AFillValue: TypeAlias = "AScalar | str | None | Sequence[AScalar] | DefaultFillMarker"
 
 # the memory layout of the output, as every signature spells it
 RavelOrder: TypeAlias = Literal["C", "F"]

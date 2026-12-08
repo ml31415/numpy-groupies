@@ -9,6 +9,7 @@ import numpy.typing as npt
 
 from numpy_groupies.npg_numpy.steps import group_order, sort_key
 from numpy_groupies.typing import AResult, AScalar
+from numpy_groupies.validation import is_string_dtype
 
 
 def topk_op(
@@ -77,7 +78,14 @@ def sort_op(
         # smallest value of a signed dtype survives negation as itself, a zero
         # of an unsigned one stays the smallest key) - the inexact dtypes
         # negate cleanly, a nan stays last either way
-        key = cast("npt.NDArray[np.integer]", ~a) if a.dtype.kind in "iub" else cast("npt.NDArray[np.floating]", -a)
+        key: npt.NDArray[Any]
+        if is_string_dtype(a.dtype):
+            # a string has no negative: its rank among the strings has one
+            key = -np.unique(a, return_inverse=True)[1]
+        elif a.dtype.kind in "iub":
+            key = cast("npt.NDArray[np.integer]", ~a)
+        else:
+            key = cast("npt.NDArray[np.floating]", -a)
     else:
         key = a
     sort_group_idx = sort_key(group_idx)

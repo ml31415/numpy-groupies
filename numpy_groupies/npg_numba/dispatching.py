@@ -70,6 +70,7 @@ from numpy_groupies.validation import (
     check_topk_k,
     check_topk_shape,
     is_scalar_input,
+    is_string_dtype,
 )
 
 # input dtypes whose 'sum' output dtype depends on the input length (the
@@ -232,7 +233,8 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             if check_extra is not None:
                 extra = check_extra(extra)
         if scalar_default_fill and fill_value is DEFAULT_FILL_VALUE:
-            fill_value = 0
+            # of the dtype the driver is compiled for: a number, or a string
+            fill_value = "" if is_string_dtype(getattr(a, "dtype", None)) else 0
         # numba has no float16: the values survive the widening cast to
         # float32 exactly, an inexact result is rounded back once, after the
         # kernel - the collecting function hands its values out themselves

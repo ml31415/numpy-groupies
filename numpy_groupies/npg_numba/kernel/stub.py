@@ -41,12 +41,15 @@ from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AResult, AScalar
 from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
+    FILL_NOT_A_STRING,
     FILL_NOT_CONVERTIBLE,
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
+    check_string_function,
     is_integer_dtype,
     is_numeric_dtype,
+    is_string_dtype,
 )
 
 # ---------------------------------------------------------------------------
@@ -75,6 +78,11 @@ _TypingCall = tuple[np.dtype, np.dtype, AScalar, str, bool, bool, int, int, floa
 _PythonPrologue = Callable[[Any, Any, int, AScalar | None], _PythonCall]
 _TypingPrologue = Callable[[Any, Any, Any], _TypingCall]
 _Kernel = tuple[Callable[..., Any], Callable[..., Any]]
+
+
+# the types numba knows a string by: the python one, its literal, and the
+# element of an array of strings
+_STRING_TYPES = (nb.types.UnicodeType, nb.types.StringLiteral, nb.types.UnicodeCharSeq)
 
 
 def _no_fill_value(fill_type: Any) -> bool:
@@ -117,6 +125,8 @@ def _python_prologue(
         group_idx, a = kernel_inputs(group_idx, a)
         if a.dtype.kind in TEMPORAL_KINDS:
             temporal_gate(stub_name, a.dtype)
+        elif is_string_dtype(a.dtype):
+            check_string_function(stub_name)
         # the kind question of the python half, the twin of the one the typing
         # function asks: no number of the values is a date and no duration,
         # and neither is a value of the other kind - asked before any
@@ -196,7 +206,14 @@ def _typing_prologue(
             # object array itself, before the typing of the call is asked for
             raise TypeError(OBJECT_COLUMN_NOT_FOR_NUMBA)
         temporal = a_dtype is not None and a_dtype.kind in TEMPORAL_KINDS
-        if not temporal and not is_numeric_dtype(a_dtype):
+        if is_string_dtype(a_dtype):
+            # strings are counted, ordered and handed out, by the kernels that
+            # compute nothing with their values
+            try:
+                check_string_function(stub_name)
+            except TypeError as err:
+                raise nb.TypingError(str(err)) from None
+        elif not temporal and not is_numeric_dtype(a_dtype):
             raise nb.TypingError(NUMERIC_VALUES)
         if temporal and a_dtype is not None:
             try:
@@ -219,6 +236,10 @@ def _typing_prologue(
         if reject_fill:
             if not _no_fill_value(fill_value):
                 raise nb.TypingError(NO_FILL_REFUSAL.format(name=stub_name))
+        elif is_string_dtype(out_dtype):
+            # a result of strings is filled with a string, or with its default
+            if not (_no_fill_value(fill_value) or isinstance(fill_value, _STRING_TYPES)):
+                raise nb.TypingError(FILL_NOT_A_STRING.format(fill=fill_value))
         elif not fill_type_ok(fill_value):
             raise nb.TypingError(FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__))
         default_fill = resolve_default_fill(fill_default, out_dtype)

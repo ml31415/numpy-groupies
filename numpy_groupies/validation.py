@@ -11,7 +11,7 @@ import operator
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from numpy_groupies.functions import complex_real_result
+from numpy_groupies.functions import FUNCTIONS, complex_real_result, takes_strings
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -86,6 +86,13 @@ OBJECT_COLUMN_NOT_FOR_NUMBA = (
     "and has none for an object column, the numpy implementation takes it"
 )
 
+# the strings of numpy: a column of them is counted, ordered and handed out by
+# the functions that compute nothing with their values
+STRING_KINDS = "U"
+STRINGS_NOT_TAKEN = "{func} is not defined for strings - they are counted, ordered and handed out, by: {known}"
+FILL_NOT_A_STRING = "the fill value of a result of strings is a string, not {fill!r}"
+FILL_STRING_TOO_LONG = "the fill value {fill!r} is longer than the strings of the result ({width} characters)"
+
 # the dtypes a call may have: the labels are integers, the values are numbers
 INTEGER_KINDS = "iu"
 NUMERIC_KINDS = "iufcb"
@@ -138,6 +145,22 @@ def count_dimensions(values: Any) -> int:
         depth += 1
         values = values[0]
     return depth
+
+
+def is_string_dtype(dtype: Any) -> bool:
+    """Whether the dtype is the one of the strings of numpy, or the python ``str``."""
+    return dtype is str or _dtype_kind(dtype) in tuple(STRING_KINDS)
+
+
+def check_string_function(func: Any) -> None:
+    """Refuse a function that computes with its values for a column of strings.
+
+    A callable of the caller is no function of the table and is not asked: it
+    gets the strings and says itself what it makes of them.
+    """
+    if isinstance(func, str) and not takes_strings(func):
+        known = ", ".join(name for name, spec in FUNCTIONS.items() if spec.strings)
+        raise TypeError(STRINGS_NOT_TAKEN.format(func=func, known=known))
 
 
 def is_numeric_dtype(dtype: Any) -> bool:

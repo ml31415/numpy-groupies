@@ -35,7 +35,13 @@ from numpy_groupies.registry import (
     resolve_name,
 )
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
-from numpy_groupies.validation import check_topk_input, check_topk_k, check_topk_shape, is_scalar_input
+from numpy_groupies.validation import (
+    check_topk_input,
+    check_topk_k,
+    check_topk_shape,
+    is_scalar_input,
+    is_string_dtype,
+)
 
 _alias_numpy: dict[str | Callable[..., object], str] = {
     np.add: "sum",
@@ -102,6 +108,9 @@ def _drop_nans(
     if answers_position(funcname) or answers_one_per_item(funcname):
         # the operation handles the nans itself: the positions are the ones
         # of the input as it was given, and a running value has every row
+        return a, group_idx
+    if is_string_dtype(getattr(a, "dtype", None)):
+        # a string is no missing value
         return a, group_idx
     if getattr(getattr(a, "dtype", None), "kind", None) == "O":
         # numpy's isnan knows no object dtype: the question is asked of every

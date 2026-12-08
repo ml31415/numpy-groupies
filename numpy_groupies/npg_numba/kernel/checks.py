@@ -25,6 +25,7 @@ from numpy_groupies.validation import (
     TOO_LARGE_SIZE_PREFIX,
     is_integer_dtype,
     is_numeric_dtype,
+    is_string_dtype,
 )
 
 
@@ -38,6 +39,9 @@ def resolve_default_fill(fill_default: AScalar, out_dtype: np.dtype) -> AScalar:
             return cast("AScalar", np.asarray(NAT_TICK).view(out_dtype)[()])
         return cast("AScalar", np.asarray(0, dtype=np.int64).view(out_dtype)[()])
     if fill_default != fill_default:  # nan
+        if is_string_dtype(out_dtype):
+            # a result of strings holds no nan: the string of nothing
+            return cast("AScalar", "")
         if out_dtype.kind == "c":
             return complex(fill_default, fill_default)
         if out_dtype.kind not in "fc":
@@ -98,7 +102,7 @@ def kernel_inputs(group_idx: Any, a: Any) -> tuple[Any, Any]:
         # - the complaint is the one of the package and not the TypingError
         # of the compiler behind it
         raise TypeError(OBJECT_COLUMN_NOT_FOR_NUMBA)
-    if not is_numeric_dtype(a.dtype) and a.dtype.kind not in TEMPORAL_KINDS:
+    if not is_numeric_dtype(a.dtype) and not is_string_dtype(a.dtype) and a.dtype.kind not in TEMPORAL_KINDS:
         raise ValueError(f"{NUMERIC_VALUES}, not {a.dtype}")
     return group_idx, a
 
@@ -214,11 +218,13 @@ def require_fittable(
     boolean output takes the two booleans, an integer output an exact number
     of its own range, the inexact ones anything, and a temporal output the
     temporal value it is handed - a NaT is the fill a NaT result asks for, no
-    bound of a number holds it.  The bounds and the complaint are resolved by
+    bound of a number holds it - and a result of strings a string.  The bounds and the complaint are resolved by
     the typing function once per compiled signature (``_typing_prologue``) -
     jitted code cannot ask numpy.
     """
-    if isinstance(fill_value, (np.datetime64, np.timedelta64)):
+    if isinstance(fill_value, (np.datetime64, np.timedelta64, str)):
+        # no bound of a number holds a date, a duration or a string: the typing
+        # function has asked whether the output takes one
         return
     if is_bool and fill_value != 0 and fill_value != 1:
         raise ValueError(FILL_NOT_BOOLEAN)

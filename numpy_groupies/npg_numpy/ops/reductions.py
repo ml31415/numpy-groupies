@@ -17,7 +17,7 @@ from numpy_groupies.dtypes import (
 from numpy_groupies.fills import check_boolean
 from numpy_groupies.functions import nan
 from numpy_groupies.typing import AScalar
-from numpy_groupies.validation import is_scalar_input
+from numpy_groupies.validation import is_scalar_input, is_string_dtype
 
 
 def sum_op(
@@ -163,7 +163,7 @@ def object_extreme(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[Any],
     size: int,
-    fill_value: AScalar,
+    fill_value: AScalar | str,
     is_min: bool,
 ) -> npt.NDArray[Any]:
     """The extreme of every group of an object column.
@@ -188,13 +188,39 @@ def object_extreme(
     return ret
 
 
+def string_extreme(
+    group_idx: npt.NDArray[np.integer],
+    a: npt.NDArray[np.str_],
+    size: int,
+    fill_value: AScalar | str,
+    is_min: bool,
+) -> npt.NDArray[np.str_]:
+    """The first or the last string of every group, in the order of the strings.
+
+    numpy has no minimum of two strings to reduce with, so the values are
+    ordered inside their groups and the ends of the groups are the answer.
+    """
+    order = np.lexsort((a, group_idx))
+    groups = group_idx[order]
+    is_start = np.empty(groups.size, dtype=bool)
+    is_start[:1] = True
+    is_start[1:] = groups[1:] != groups[:-1]
+    starts = np.flatnonzero(is_start)
+    picked = starts if is_min else np.append(starts[1:], groups.size) - 1
+    ret = np.full(size, fill_value, dtype=a.dtype)
+    ret[groups[picked]] = a[order[picked]]
+    return ret
+
+
 def min_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
-    fill_value: AScalar,
+    fill_value: AScalar | str,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.number]:
+    if is_string_dtype(a.dtype):
+        return cast("npt.NDArray[np.number]", string_extreme(group_idx, cast(Any, a), size, fill_value, is_min=True))
     dtype = minimum_dtype(fill_value, dtype or a.dtype)
     if a.dtype.kind == "O":
         # the values of an object column have no dtype of their own: the seed
@@ -215,9 +241,11 @@ def max_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
-    fill_value: AScalar,
+    fill_value: AScalar | str,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.number]:
+    if is_string_dtype(a.dtype):
+        return cast("npt.NDArray[np.number]", string_extreme(group_idx, cast(Any, a), size, fill_value, is_min=False))
     dtype = minimum_dtype(fill_value, dtype or a.dtype)
     if a.dtype.kind == "O":
         # the values of an object column have no dtype of their own: the seed
