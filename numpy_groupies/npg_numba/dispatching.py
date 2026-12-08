@@ -29,7 +29,7 @@ from numpy_groupies.fills import (
     resolve_fill_value,
 )
 from numpy_groupies.functions import QUANTILE_METHODS, ExtraValues, func_extras
-from numpy_groupies.inputs import input_validation, shape_answer
+from numpy_groupies.inputs import input_validation, position_marker, shape_answer
 from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS, round_float16
@@ -334,7 +334,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             flat_size,
             dtype,
             _aux_dtype(handle, a_key, dtype),
-            _driver_fill(handle, fill_value),
+            _driver_fill(handle, position_marker(validated, fill_value)),
             extra,
         )
         if handle.post is not None:

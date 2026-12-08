@@ -42,6 +42,25 @@ def check_nton_shape(
         )
 
 
+def position_marker(validated: ValidatedInput, fill_value: AFillValue) -> AFillValue:
+    """What marks the absent groups of an operation whose positions are
+    unraveled afterwards: the fill value itself, unless it could be a position.
+
+    The positions an arg reduction finds along an axis are positions in the
+    raveled values, and ``shape_answer`` unravels all of them but the ones of
+    the absent groups - which it can only tell apart by their value.  A fill
+    value that is a position somewhere (a five, where the values have six
+    places) would be taken for the answer of an absent group, so the operation
+    marks its absent groups with -1 then, which is no position, and the fill
+    value is written behind the unraveling.
+    """
+    if validated.unravel_shape is None:
+        return fill_value
+    if isinstance(fill_value, (int, np.integer)) and not isinstance(fill_value, (bool, np.bool_)) and fill_value >= 0:
+        return -1
+    return fill_value
+
+
 def shape_answer(
     ret: AResult,
     validated: ValidatedInput,
@@ -55,13 +74,14 @@ def shape_answer(
     An answer of one dimension is the flat one.  One of more is reshaped to
     the size of the call, and the positions an arg reduction found along an
     axis are positions in the raveled values first: they are unraveled to the
-    ones along the axis, the fill value of the absent groups set aside.
+    ones along the axis, the absent groups set aside - the operation was called
+    with ``position_marker`` as its fill value, which is how they are told.
     """
     if validated.ndim_idx <= 1:
         return ret
     if validated.unravel_shape is not None:
-        # a negative fill_value cannot, and should not, be unraveled
-        mask = ret == fill_value
+        # the mark of an absent group cannot, and should not, be unraveled
+        mask = ret == position_marker(validated, fill_value)
         ret[mask] = 0
         # the axis is not None whenever the shape to unravel to is known
         assert axis is not None
@@ -226,6 +246,13 @@ def _validate_along_axis(
         raise ValueError("a.shape[axis] doesn't match length of group_idx.")
     if size is not None and not np.isscalar(size):
         raise NotImplementedError("when using axis arg, size must be None or scalar.")
+    if size is not None:
+        # asked of every backend: a label beyond the size of its own row
+        # would be a group of the next one, where no kernel can tell it from
+        # a label that belongs there
+        scalar_size = cast("int | float | np.number", size)
+        if np.any(group_idx > scalar_size - 1):
+            raise ValueError(TOO_LARGE_FOR_SIZE.format(size=scalar_size))
     is_form_3 = ndim_a > 1
     orig_shape = a.shape if is_form_3 else group_idx.shape
     unravel_shape = orig_shape if answers_position(func_name) else None

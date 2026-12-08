@@ -27,7 +27,7 @@ from numpy_groupies.fills import (
     resolve_fill_value,
 )
 from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
-from numpy_groupies.inputs import input_validation, shape_answer
+from numpy_groupies.inputs import input_validation, position_marker, shape_answer
 from numpy_groupies.registry import (
     Registry,
     get_aliasing,
@@ -170,16 +170,21 @@ def aggregate_with(
     # temporal dtypes run on their int64 ticks; only the package's own
     # functions go through the temporal op, not a caller's callable
     if temporal_op is not None and is_temporal_input(a):
-        ret, fill_value = temporal_op(
+        marker = position_marker(validated, fill_value)
+        ret, answered_fill = temporal_op(
             group_idx,
             a,
             flat_size,
-            fill_value,
+            marker,
             dtype,
             order=order,
             axis=axis,
             **kwargs,
         )
+        if marker is fill_value:
+            # the fill value as the temporal operation read it - where the
+            # mark of the positions stood in for it, it stays the caller's
+            fill_value = answered_fill
     elif not isinstance(funcname, str):
         # a caller's callable: the requested dtype is the one it gets; the
         # fill assumes a floating result without one, so a nan default does
@@ -199,7 +204,7 @@ def aggregate_with(
         check_fill_kind(fill_value, getattr(a, "dtype", None))
         fill_value = resolve_fill_value(funcname, fill_value, dtype)
         check_fill_value(fill_value, dtype, func=funcname)
-        ret = op(group_idx, a, flat_size, fill_value=fill_value, dtype=dtype, **kwargs)
+        ret = op(group_idx, a, flat_size, fill_value=position_marker(validated, fill_value), dtype=dtype, **kwargs)
 
     if ndim_idx <= 1 and funcname == "topk":
         # shape is (size, k), not one-out-per-in
