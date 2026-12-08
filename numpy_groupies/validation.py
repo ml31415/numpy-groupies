@@ -183,6 +183,18 @@ def is_complex_dtype(dtype: Any) -> bool:
     )
 
 
+# a single value stands for a column of it only where the answer needs no
+# more than the number of the rows
+SCALAR_INPUT_FUNCS = ("sum", "prod", "len")
+SCALAR_INPUT_REFUSED = "scalar inputs are supported only for 'sum', 'prod' and 'len'"
+
+
+def check_scalar_input(func: Any) -> None:
+    """Refuse a single value as the input of a function that needs the values."""
+    if func not in SCALAR_INPUT_FUNCS:
+        raise ValueError(SCALAR_INPUT_REFUSED)
+
+
 def is_scalar_input(a: Any) -> bool:
     """Whether the aggregated data is a single value instead of a sequence.
 

@@ -47,6 +47,7 @@ from numpy_groupies.validation import (
     TOPK_NEEDS_FLAT_GROUP_IDX,
     check_complex_dtype,
     check_integer_variance_span_overflow,
+    check_scalar_input,
     check_topk_k,
     count_dimensions,
     is_integer_dtype,
@@ -224,8 +225,7 @@ def aggregate(
                 raise ValueError(TOO_LARGE_FOR_SIZE.format(size=size))
 
     if is_scalar_input(vals):
-        if funcname not in ("sum", "prod", "len"):
-            raise ValueError("scalar inputs are supported only for 'sum', 'prod' and 'len'")
+        check_scalar_input(funcname)
         # [()] is the dtype preserving way to get the value out of a 0d array
         vals = [cast(Any, vals)[()] if hasattr(vals, "shape") else vals] * len(idx)
     elif len(idx) != len(vals):
