@@ -22,16 +22,26 @@ parallel run writes into, and the tree of the package holds the files of that
 run.
 """
 
+import importlib
+import inspect
 import os
+import pkgutil
+import re
 import subprocess
 import sys
 from collections.abc import Sequence
 from inspect import signature
 from pathlib import Path
+from threading import Thread
+from types import ModuleType
 
+import numba as nb
 from numba.core.caching import NullCache
+from numba.core.dispatcher import Dispatcher
+from numba.core.serialize import dumps
 
 import numpy_groupies
+from numpy_groupies import npg_numba
 from numpy_groupies.cache import (
     numba_cache_dir,
     package_dir,
@@ -39,8 +49,8 @@ from numpy_groupies.cache import (
     sweep_old_revisions,
     sweep_old_revisions_once,
 )
-from numpy_groupies.npg_numba.jit import cache_revision
-from numpy_groupies.tests.test_numba import _walk_dispatchers
+from numpy_groupies.npg_numba.jit import _OVERLOADS, _ProcessSafeCacheFile, cache_revision, njit_stable
+from numpy_groupies.npg_numba.ops import averaging
 from numpy_groupies.tests.test_purepy import _BLOCKER
 
 PACKAGE = package_dir()
@@ -263,3 +273,261 @@ def test_cache_revision_is_revision_of_file_names():
         assert f"-r{revision}-" in cache._impl.filename_base
         checked += 1
     assert checked > 0
+
+
+# The on-disk cache is shared by the workers of a parallel test run: numba
+# writes the index of a cache file before the data file it announces, so
+# concurrent writers of one cache can leave an index naming the machine code of
+# another signature.  ``_ProcessSafeCacheFile`` excludes those writers from each
+# other, which is only observable under contention - so this is the one place
+# the suite writes one cache from several flows of control at once.  Threads
+# rather than processes: ``flock`` excludes separate open file descriptions,
+# which is what a writer holds, and a pytest worker is not safe to fork.
+
+_workers = min(4, os.cpu_count())
+
+
+_per_worker = 25
+
+
+def _write(worker, count, cache_path):
+    """Save ``count`` distinct signatures of one cache file, from one flow."""
+    cache_file = _ProcessSafeCacheFile(
+        cache_path=cache_path,
+        filename_base="probe",
+        source_stamp="stamp",
+    )
+    for index in range(count):
+        cache_file.save(f"key-{worker}-{index}", (worker, index))
+
+
+def test_every_key_of_contended_cache_names_machine(tmp_path):
+    """No key of a raced cache may name another writer's machine code."""
+    cache_path = str(tmp_path)
+    threads = [Thread(target=_write, args=(worker, _per_worker, cache_path)) for worker in range(_workers)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    cache_file = _ProcessSafeCacheFile(cache_path=cache_path, filename_base="probe", source_stamp="stamp")
+    assert len(cache_file._load_index()) == _workers * _per_worker
+    for worker in range(_workers):
+        for index in range(_per_worker):
+            assert cache_file.load(f"key-{worker}-{index}") == (worker, index)
+
+
+# ---------------------------------------------------------------------------
+# The identity of the on-disk cache.  Numba keys its cache index by the
+# signature, the machine and two hashes: of the bytecode and of the
+# cloudpickled closure of the compiled function.  A dispatcher that reaches
+# into such a closure with a uuid drawn fresh in every process moves the key
+# of an already cached signature in every process - the cache gains one
+# duplicate per signature and parallel kernel per run, without bound.
+# What pins the uuid is ``njit_stable``; the tests below keep the pinning
+# from decaying one module at a time.
+
+_uuid4 = re.compile(rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+_pinned = re.compile(r"\A[0-9a-f]{16}\Z")
+
+
+def _walk_dispatchers():
+    """Every dispatcher of the numba backend, the ones only reachable
+    through a closure included - the pickle of a closure descends into all
+    of them and every one of them needs its uuid pinned."""
+    seen: set[int] = set()
+    found: list[Dispatcher] = []
+
+    def push(obj):
+        # tuples of dispatchers (the pass structures) and dispatchers kept
+        # in dicts count as reachable, the pickle of a cell follows them
+        if isinstance(obj, Dispatcher):
+            if id(obj) not in seen:
+                seen.add(id(obj))
+                found.append(obj)
+        elif isinstance(obj, (tuple, list, set, frozenset)):
+            for item in obj:
+                push(item)
+        elif isinstance(obj, dict):
+            for item in obj.values():
+                push(item)
+
+    queue = [npg_numba] + [
+        importlib.import_module(f"numpy_groupies.npg_numba.{name}")
+        for _, name, _ in sorted(pkgutil.walk_packages(npg_numba.__path__))
+    ]
+    while queue:
+        item = queue.pop(0)
+        if isinstance(item, ModuleType):
+            # only the modules of this backend - the names a module imports
+            # are followed as values, they are not walked as namespaces
+            if not item.__name__.startswith("numpy_groupies.npg_numba"):
+                continue
+            queue.extend(value for _, value in sorted(vars(item).items()))
+            continue
+        push(item)
+        if isinstance(item, Dispatcher):
+            for cell in item.py_func.__closure__ or ():
+                try:
+                    push(cell.cell_contents)
+                except ValueError:  # pragma: no cover - empty cell
+                    pass
+    return found
+
+
+def _cell_contents(disp):
+    """The contents of the non-empty closure cells of one dispatcher."""
+    cells = []
+    for cell in disp.py_func.__closure__ or ():
+        try:
+            cells.append(cell.cell_contents)
+        except ValueError:  # pragma: no cover - empty cell
+            pass
+    return tuple(cells)
+
+
+def test_jitted_callables_of_backend_are_pinned():
+    """Every dispatcher of the backend carries the 16 hex digits of a pinned
+    uuid - the 36 of a ``uuid4`` say it was drawn fresh in this process."""
+    unpinned = sorted(
+        f"{d.py_func.__module__}.{d.py_func.__qualname__}"
+        for d in _walk_dispatchers()
+        if not _pinned.match(str(d._uuid))
+    )
+    assert unpinned == []
+
+
+def test_no_process_local_uuid_reaches_index_key_of_cache():
+    """The cloudpickled closure of every cached dispatcher - the bytes the
+    second hash of the index key covers - is free of a uuid of the draw."""
+    leaks = sorted(
+        f"{d.py_func.__module__}.{d.py_func.__qualname__}"
+        for d in _walk_dispatchers()
+        if d.py_func.__closure__ is not None
+        and type(d._cache).__name__ != "NullCache"
+        and _uuid4.search(dumps(_cell_contents(d)))
+    )
+    assert leaks == []
+
+
+def test_dispatcher_without_pin_would_be_caught():
+    """The two checks above are not vacuous: a dispatcher jitted without
+    ``njit_stable`` right here leaks its draw into both of them."""
+
+    @nb.njit
+    def inner(x):
+        return x + 1
+
+    outer = njit_stable(lambda x: inner(x), name="probe_outer")
+    assert not _pinned.match(str(inner._uuid))
+    assert _uuid4.search(dumps(_cell_contents(outer))) is not None
+    assert outer._uuid != str(inner._uuid)
+
+
+def test_identity_of_dispatcher_is_same_in_every_process(tmp_path):
+    """The identity of a dispatcher decides the name of its cache file.
+
+    The identity covers the contents of the closure of the dispatcher, and
+    its description has to be the same in every process: a python function
+    carries its memory address, which differs from process to process - the
+    cache file would get a new name in every run, the cache would never hit.
+
+    The dispatcher is built from a file, in this process and in another one:
+    the fingerprint covers the source of the function as well, and the
+    source of a function given on the command line cannot be read.
+    """
+    script = tmp_path / "probe_identity.py"
+    script.write_text(
+        "from numpy_groupies.npg_numba.jit import njit_stable\n"
+        "\n"
+        "def build():\n"
+        "    def helper(x):\n"
+        "        return x + 1\n"
+        "\n"
+        "    def caller(x):\n"
+        "        return helper(x)\n"
+        "\n"
+        "    return njit_stable(caller, name='probe_stable')\n"
+    )
+    sys.path.insert(0, str(tmp_path))
+    try:
+        module = importlib.import_module("probe_identity")
+        here = str(module.build()._uuid)
+    finally:
+        sys.path.remove(str(tmp_path))
+        sys.modules.pop("probe_identity", None)
+    # the module is imported in the other process as well: the name of the
+    # module is part of the identity, and a script run as __main__ carries
+    # that name instead
+    there = subprocess.run(
+        [sys.executable, "-c", "import probe_identity; print(probe_identity.build()._uuid)"],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=str(tmp_path),
+    ).stdout.strip()
+    assert here == there
+
+
+# The identity of a dispatcher - and with it the key of its on-disk cache -
+# has to cover the body of the overload implementation it reaches.  Numba
+# compiles the implementation into the caller, and the source of the caller
+# says nothing about it: a change of the implementation alone would leave the
+# key untouched, and the stale artifact would be served - a correctly typed,
+# silently wrong kernel.
+
+
+def test_overload_implementations_are_registered():
+    """Every overload of the backend is remembered by the package.
+
+    The registry is what lets the identity of a dispatcher cover the body of
+    the implementation it reaches.
+    """
+
+    for stub in (averaging._track_extrema, averaging._mean_limit_check, averaging._span_limit_check):
+        assert stub in _OVERLOADS, stub
+    assert averaging._combine_std_states in _OVERLOADS
+
+
+def test_dispatcher_identity_covers_overload_body(monkeypatch):
+    """The body of an overload implementation is part of the identity.
+
+    The fold of the dispersion is reached by the dispatcher of its caller -
+    and the caller says nothing of the body of the implementation in its own
+    source, so the identity has to cover it separately.
+    """
+    plain = njit_stable(averaging._std_combine)._uuid
+    original = inspect.getsource
+
+    def changed(func):
+        source = original(func)
+        if func is averaging._combine_std_states_overload:
+            return source + "\n# a change of the body\n"
+        return source
+
+    monkeypatch.setattr(inspect, "getsource", changed)
+    assert njit_stable(averaging._std_combine)._uuid != plain
+
+
+def test_identity_of_dispatcher_covers_nested_overload(monkeypatch):
+    """The body of an overload behind an overload is part of the identity.
+
+    The accumulate of the dispersion reaches the extrema through the
+    overload of ``_accumulate_std`` - and numba inlines that implementation
+    into the caller, with the body of ``_track_extrema`` in it.  The update
+    itself says nothing of either body in its own source, so the walk of the
+    identity has to follow the implementations it finds.
+    """
+    plain = njit_stable(averaging._std_update)._uuid
+    original = inspect.getsource
+
+    def changed(func):
+        source = original(func)
+        if func is averaging._track_extrema_overload:
+            return source + "\n# a change of the body\n"
+        return source
+
+    monkeypatch.setattr(inspect, "getsource", changed)
+    assert njit_stable(averaging._std_update)._uuid != plain

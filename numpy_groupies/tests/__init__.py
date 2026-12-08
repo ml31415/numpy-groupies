@@ -6,10 +6,16 @@ each of them.  So are :mod:`.test_api` (the calling contract),
 :mod:`.test_dtypes` (the dtype and precision policy), :mod:`.test_nan` (what
 nans do to their group), :mod:`.test_funcs` (the value of each function),
 :mod:`.test_axis` (axis aggregation and multi-dimensional labels),
-:mod:`.test_complex` (complex input), :mod:`.test_groups`, :mod:`.test_steps`
-and :mod:`.test_gather` (the exported helper functions).  :mod:`.test_purepy`,
-:mod:`.test_numba`, :mod:`.test_numba_kernels` and :mod:`.test_mt_kernels`
-cover what only one implementation has.
+:mod:`.test_complex` (complex input), :mod:`.test_steps` and
+:mod:`.test_gather` (the exported helper functions).
+
+What only the numba backend has is sorted by its subject as well: the
+packages :mod:`.kernels` (the kernels as functions of their own: signature,
+refusals, answers) and :mod:`.mt` (the plan of the threads, the team of a
+call, the parallel paths), and the modules :mod:`.test_fast_path`,
+:mod:`.test_out`, :mod:`.test_callable` and :mod:`.test_cache`.
+:mod:`.labeling` holds the tests of the labelling, :mod:`.test_purepy` what
+the pure python backend alone promises.
 
 Their yardstick is :mod:`.reference`, ``aggregate`` spelled out as a group loop:
 a backend is measured against it, never against itself.  A backend that

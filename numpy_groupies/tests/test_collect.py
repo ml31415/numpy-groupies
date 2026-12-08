@@ -14,6 +14,7 @@ import itertools
 import numpy as np
 import pytest
 
+from numpy_groupies.npg_numba import aggregate
 from numpy_groupies.tests.helpers import assert_same_result
 from numpy_groupies.tests.reference import aggregate_ref
 
@@ -132,3 +133,10 @@ def test_negative_labels_are_refused(impl):
     a = np.arange(3.0)
     with pytest.raises(ValueError, match="negative"):
         impl.aggregate(group_idx - 1, a, func="array")
+
+
+def test_collecting_refuses_index_beyond_size():
+    group_idx = np.array([0, 1, 1])
+    a = np.arange(3.0)
+    with pytest.raises(ValueError, match="too large"):
+        aggregate(group_idx, a, func="array", size=1)

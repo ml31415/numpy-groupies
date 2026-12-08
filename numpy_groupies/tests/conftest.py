@@ -290,7 +290,9 @@ def _group_of(item, params):
     once in the whole suite and not once per worker.  A test that asks for
     no function at all is grouped by its module.
     """
-    module = item.module.__name__.rsplit(".", 1)[-1]
+    # the module by its path below the suite: two packages of it may each
+    # hold a module of one name
+    module = item.module.__name__.removeprefix(__package__ + ".")
     for name in _FUNCTION_PARAMS:
         value = params.get(name)
         if isinstance(value, str):

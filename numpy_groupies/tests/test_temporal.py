@@ -12,7 +12,7 @@ skipped here.
 
 The exact arithmetic of the ticks has a module of its own
 (:mod:`.test_temporal_ticks`), and the bare kernels of the numba backend
-another (:mod:`.test_temporal_kernels`).
+another (:mod:`.kernels.test_temporal`).
 """
 
 import numpy as np

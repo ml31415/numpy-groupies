@@ -20,6 +20,8 @@ import numpy_groupies
 import numpy_groupies as npg
 from numpy_groupies import functions, validation
 from numpy_groupies.driver import aliasing
+from numpy_groupies.npg_numba import aggregate
+from numpy_groupies.npg_numba.dispatching import dispatch
 from numpy_groupies.npg_numpy.dispatching import _op_dict
 from numpy_groupies.registry import (
     FuncName,
@@ -373,3 +375,28 @@ def test_every_alias_answers_like_named_function(impl, alias):
     got = impl.aggregate(group_idx, a, func=alias, size=2)
     want = impl.aggregate(group_idx, a, func=canonical, size=2)
     assert_same_result(got, want, canonical)
+
+
+def test_every_known_function_is_implemented():
+    """A function the aliasing knows and this backend does not have.
+
+    The dispatch table holds such a name too, with no implementation behind it,
+    so the answer is about a function that is not available here rather than
+    about a func that named nothing at all.  This backend knows them all - the
+    collecting function included, which has no compiled kernel but a python
+    implementation of its own.
+    """
+    missing = sorted({resolved.funcname for resolved in dispatch.values() if resolved.op is None})
+    assert missing == []
+
+
+def test_func_named_nothing():
+    """A func that is no key of the dispatch table at all.
+
+    It is neither a function anybody knows nor a callable of the caller's own,
+    so it says so - the error of a callable is a different one.
+    """
+    group_idx = np.array([0, 0, 1, 1])
+    a = np.array([1.0, 3.0, 7.0, 2.0])
+    with pytest.raises(ValueError, match="neither a valid function string"):
+        aggregate(group_idx, a, func="no_such_function", size=2)

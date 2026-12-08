@@ -7,9 +7,11 @@ they all answer the same.
 
 import numpy as np
 import pytest
+from numba.core.dispatcher import Dispatcher
 
 from numpy_groupies import npg_numba
 from numpy_groupies.npg_numba import gather, mt
+from numpy_groupies.npg_numba.gather import _gather_1d
 from numpy_groupies.tests.helpers import is_purepy, random_values
 
 
@@ -91,3 +93,12 @@ def test_parallelism_follows_model(rng):
     out = np.empty(1000)
     gather.unpack_into(group_idx, vals, out)
     np.testing.assert_array_equal(out, vals[group_idx])
+
+
+def test_gather_is_jitted():
+    """The gather of the results must stay jitted.
+
+    A plain python loop needs 220ms for a million values, the jitted one
+    0.8ms - and the docstring of ``unpack_into`` promises the latter.
+    """
+    assert isinstance(_gather_1d, Dispatcher)
