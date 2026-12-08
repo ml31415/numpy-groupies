@@ -5,11 +5,12 @@ of the value that just arrived - one pass in input order, hence order-sensitive
 (unlike the reductions).
 """
 
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.rules import rule_same, rule_widen_int
 from numpy_groupies.npg_numba.ordering import complex_less
@@ -35,11 +36,11 @@ def _cumsum_init(
     return CumulativeState(np.zeros(size, out_dtype), np.full(n_input, fill_value, out_dtype))
 
 
-def _cumsum_update(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _cumsum_update(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     st.running[ri] += val
 
 
-def _cumsum_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _cumsum_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # select-form twin of _cumsum_update - a nan leaves the running value
     # unchanged, the position still records it; integer input has no nan and
     # keeps the plain path (a literal 0 would unify uint64 and int64 into float64)
@@ -79,11 +80,11 @@ def _cumprod_init(
     return CumulativeState(np.ones(size, out_dtype), np.full(n_input, fill_value, out_dtype))
 
 
-def _cumprod_update(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _cumprod_update(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     st.running[ri] *= val
 
 
-def _cumprod_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _cumprod_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     if isinstance(val, (float, complex, np.float32, np.complex64)):
         st.running[ri] *= val if val == val else 1.0
     else:
@@ -136,7 +137,7 @@ def _cummax_init(
     )
 
 
-def _cummax_update(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _cummax_update(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # select-form on purpose, see reductions._max_update
     first = st.pending[ri]
     st.pending[ri] = False
@@ -153,7 +154,7 @@ def _cummax_update(st: CumExtremaState, ri: int, i: int, val: float, fill_value:
     st.running[ri] = val if (first | (val != val) | (best & (cur == cur))) else cur
 
 
-def _cummax_update_nan(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _cummax_update_nan(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # select-form twin of _cummax_update - nans neither win nor clear pending
     valid = val == val
     first = st.pending[ri]
@@ -198,7 +199,7 @@ def _cummin_init(
     )
 
 
-def _cummin_update(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _cummin_update(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # select-form on purpose, see reductions._min_update
     first = st.pending[ri]
     st.pending[ri] = False
@@ -212,7 +213,7 @@ def _cummin_update(st: CumExtremaState, ri: int, i: int, val: float, fill_value:
     st.running[ri] = val if (first or val != val or best) else cur
 
 
-def _cummin_update_nan(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _cummin_update_nan(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     valid = val == val
     first = st.pending[ri]
     st.pending[ri] = first & (val != val)

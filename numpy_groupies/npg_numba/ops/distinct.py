@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.functions import nan
+from numpy_groupies.functions import ExtraSlot, nan
 from numpy_groupies.npg_numba.grouped.drivers import group_factories
 from numpy_groupies.npg_numba.hashing import hash_value
 from numpy_groupies.npg_numba.jit import njit_stable
@@ -86,7 +86,7 @@ def _nunique_group(nans: bool) -> Callable[..., None]:
         out: npt.NDArray[np.integer],
         fill_value: Any,
         table: tuple[npt.NDArray[np.number], npt.NDArray[np.int32]],
-        extra: Any,
+        extra: ExtraSlot,
     ) -> None:
         n = counts[g]
         if n == 0:
@@ -164,7 +164,7 @@ def _mode_group(
     out: npt.NDArray[np.number],
     fill_value: Any,
     table: tuple[npt.NDArray[np.number], npt.NDArray[np.int32], npt.NDArray[np.int64]],
-    extra: Any,
+    extra: ExtraSlot,
 ) -> None:
     """The most frequent value of one group of the placed values, into row ``g``.
 

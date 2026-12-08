@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeAlias
 
 if TYPE_CHECKING:
     from numpy_groupies.typing import AFillValue
@@ -27,6 +27,28 @@ nan = float("nan")  # nan is just this float
 # for them - like np.var answers a real dtype
 FLOAT = "float"
 REAL_FLOAT = "real float"
+
+
+# the value of an argument a function has of its own: a number, a flag or a name
+ExtraValue: TypeAlias = "bool | int | float | str"
+
+
+class Extra(NamedTuple):
+    """An argument a function has of its own beyond size and fill value: its
+    name, its annotation in the signatures built from it, and its default."""
+
+    name: str
+    annotation: str
+    default: ExtraValue
+
+
+# the arguments of one function, in the order of its signature - and their
+# values in a call, in the same order
+Extras: TypeAlias = tuple[Extra, ...]
+ExtraValues: TypeAlias = tuple[ExtraValue, ...]
+# the one slot the passes of a kernel carry the arguments in: the value of the
+# only argument, the tuple of several, the zero of none
+ExtraSlot: TypeAlias = "ExtraValue | ExtraValues"
 
 
 class FunctionSpec(NamedTuple):
@@ -50,13 +72,13 @@ class FunctionSpec(NamedTuple):
 
     fill: AFillValue
     result: str | type | None = None
-    extras: tuple[tuple[str, str, Any], ...] = ()
+    extras: Extras = ()
     nan_variant: bool = True
     one_per_item: bool = False
     position: bool = False
 
 
-_DDOF = (("ddof", "int", 0),)
+_DDOF = (Extra("ddof", "int", 0),)
 
 # the functions of the package, in the order they are listed in - the one
 # place that says what a function is, so that the implementations can ask for
@@ -70,10 +92,10 @@ FUNCTIONS: dict[str, FunctionSpec] = {
     "nunique": FunctionSpec(0, int),
     "mean": FunctionSpec(nan, FLOAT),
     "median": FunctionSpec(nan, FLOAT),
-    "quantile": FunctionSpec(nan, FLOAT, (("q", "float", 0.5), ("method", "str", "linear"))),
-    "percentile": FunctionSpec(nan, FLOAT, (("q", "float", 50.0), ("method", "str", "linear"))),
+    "quantile": FunctionSpec(nan, FLOAT, (Extra("q", "float", 0.5), Extra("method", "str", "linear"))),
+    "percentile": FunctionSpec(nan, FLOAT, (Extra("q", "float", 50.0), Extra("method", "str", "linear"))),
     # an empty domain has a zero integral, just like a single sample does
-    "trapezoid": FunctionSpec(0, FLOAT, (("dx", "float", 1.0),)),
+    "trapezoid": FunctionSpec(0, FLOAT, (Extra("dx", "float", 1.0),)),
     "var": FunctionSpec(nan, REAL_FLOAT, _DDOF),
     "std": FunctionSpec(nan, REAL_FLOAT, _DDOF),
     "skew": FunctionSpec(nan, FLOAT),
@@ -86,12 +108,12 @@ FUNCTIONS: dict[str, FunctionSpec] = {
     "min": FunctionSpec(nan),
     "argmax": FunctionSpec(-1, int, position=True),
     "argmin": FunctionSpec(-1, int, position=True),
-    "sort": FunctionSpec([], None, (("reverse", "bool", False),), nan_variant=False, one_per_item=True),
+    "sort": FunctionSpec([], None, (Extra("reverse", "bool", False),), nan_variant=False, one_per_item=True),
     # a fresh list per call so callers cannot alias each other's results
     "array": FunctionSpec([], object, nan_variant=False),
     # how many values per group, largest or smallest; fills with the dtype
     # default: nan where the output can hold one, else 0
-    "topk": FunctionSpec(nan, None, (("k", "int", 5), ("largest", "bool", True)), nan_variant=False),
+    "topk": FunctionSpec(nan, None, (Extra("k", "int", 5), Extra("largest", "bool", True)), nan_variant=False),
     # a group never seen, or holding only missing values, has no mode
     "mode": FunctionSpec(nan, nan_variant=False),
     "sumofsquares": FunctionSpec(0, REAL_FLOAT),
@@ -159,7 +181,7 @@ complex_real_result = frozenset(fixed_result_types) | forced_real_float_types
 
 # a function's own arguments beyond size and fill value: name, annotation,
 # default.  The njit kernels and the python entry points read them from here.
-FUNC_EXTRAS: dict[str, tuple[tuple[str, str, Any], ...]] = {
+FUNC_EXTRAS: dict[str, Extras] = {
     **{name: spec.extras for name, spec in FUNCTIONS.items() if spec.extras},
     # the bare temporal kernels on the int64 ticks - no package functions,
     # but they take the arguments of the topk and of the quantile the same way
@@ -173,12 +195,12 @@ FUNC_EXTRAS: dict[str, tuple[tuple[str, str, Any], ...]] = {
 QUANTILE_METHODS = frozenset({"linear", "lower", "higher", "midpoint", "nearest"})
 
 
-def func_extras(name: str) -> tuple[tuple[str, str, Any], ...]:
+def func_extras(name: str) -> Extras:
     """The function's own arguments; nan variants share the plain form's."""
     return FUNC_EXTRAS.get(name.removeprefix("nan"), ())
 
 
-def func_argument_default(func: str, argument: str) -> Any:
+def func_argument_default(func: str, argument: str) -> ExtraValue:
     """The default of one of the function's own arguments, from the table
     that is the single place knowing them."""
     for name, _annotation, default in func_extras(func):

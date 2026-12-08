@@ -6,7 +6,6 @@ or smallest values of every group.
 
 import functools
 from collections.abc import Callable
-from typing import Any
 
 import numba as nb
 import numpy as np
@@ -401,7 +400,7 @@ def _topk_mt_factory(
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
-        extra: Any,
+        extra: tuple[int, bool],
         n_threads: int,
         cache_limit: int = 0,
         state_bytes: int = 8,

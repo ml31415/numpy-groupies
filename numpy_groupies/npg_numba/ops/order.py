@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.grouped.drivers import block_scratch, group_factories, no_scratch
 from numpy_groupies.npg_numba.grouped.select import holds_nat_tick, select_value, valid_nan, valid_nan_scan, valid_plain
 from numpy_groupies.npg_numba.jit import njit_stable
@@ -118,7 +119,7 @@ def _median_group(ticks: bool, nans: bool) -> Callable[..., None]:
         out: npt.NDArray[np.number],
         fill_value: Any,
         buf: npt.NDArray[np.number],
-        extra: Any,
+        extra: ExtraSlot,
     ) -> None:
         if counts[g] == 0:
             return  # untouched group, keeps the fill value
@@ -260,7 +261,7 @@ def _quantile_group(nans: bool, scale: float) -> Callable[..., None]:
         out: npt.NDArray[np.number],
         fill_value: float,
         buf: npt.NDArray[np.number],
-        extra: Any,
+        extra: tuple[float, str],
     ) -> None:
         if counts[g] == 0:
             return  # untouched group, keeps the fill value
@@ -299,7 +300,7 @@ def _tick_quantile_group(nans: bool) -> Callable[..., None]:
         out: npt.NDArray[np.int64],
         fill_value: int,
         buf: npt.NDArray[np.int64],
-        extra: Any,
+        extra: tuple[float, str],
     ) -> None:
         if counts[g] == 0:
             return  # untouched group, keeps the fill value
