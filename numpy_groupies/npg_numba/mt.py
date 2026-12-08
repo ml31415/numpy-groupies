@@ -18,6 +18,11 @@ less than a large one.  The constants are fitted to measurements of two
 machines with six cores (see below) and sit on the cautious side, and the
 ``MT_MAX_RATIO`` margin adds to that: where the model is unsure, the call
 stays sequential.  Nothing is measured at run time.
+
+The other parallel paths have gates of their own further down: the operations
+that cut the groups into ranges (``should_use_group_mt``), the gather and the
+labelling.  All of them take their threads from ``mt_thread_count`` and run
+in a team of that size (``team_limit``, ``run_in_team``).
 """
 
 import contextlib
@@ -119,36 +124,33 @@ _THREAD_SLACK = 0.07
 _REGION_US = 10.0
 _REGION_US_PER_THREAD = 2.0
 
-# below this many values the parallel path cannot pay for itself, whatever the
-# number of groups: its fixed cost alone is a few percent of the sequential time
+# below this many values the parallel path is not tried, whatever the number
+# of groups: its fixed cost alone is a quarter to a third of the sequential
+# time of the cheapest operation there
 MT_MIN_VALUES = 100_000
 
 # the parallel path must be this much faster before it is used - the margin
 # absorbs the error of model and measurement, in the conservative direction
 MT_MAX_RATIO = 0.8
 
-# the chunks of the gather per thread.  The reductions take one chunk and one
-# state per thread of their plan.  More chunks than threads were meant to let
-# the threads that are done take the chunks of a core that is busy elsewhere -
-# the threading layer of numba hands the chunks of a region out once, each
-# thread its share, and none takes over another's (measured with OpenMP, with
-# two to thirty-two chunks a thread, and with ``numba.set_parallel_chunksize``
-# as well).  What keeps a call from waiting for a busy core is a team that
-# does not need every cpu, see ``team_limit``; the two here are kept as they
-# were, they cost the gather nothing.
+# the chunks of the gather per thread; the reductions take one chunk and one
+# state per thread of their plan.  More chunks than threads do not keep a
+# call from waiting for a busy core (see ``team_limit``) - the two are kept
+# as they were, they cost the gather nothing.
 MT_CHUNKS_PER_THREAD = 2
 
 
 # --- the operations that parallelize over the GROUPS instead of the values ---
 #
-# The order statistics (median, quantile, sort, distinct count) cannot be
-# reduced in chunks: a group's values have to be together where they are
-# worked on.  The counting sort that places the values runs over the threads
-# where a counter per group and thread is small beside the values (see
-# ``grouped.place.place_values_mt``) and single threaded otherwise, and the group
-# loop - the expensive part - is cut into ranges of one thread per group:
-# nothing folded, no partial matrix, the sequential result bit for bit.  That shape is not the one the constants above were fitted on, so it is
-# not described by ``should_use_mt`` but by ``should_use_group_mt`` below.
+# The order statistics, the sort, the topk, the distinct count and the mode
+# cannot be reduced in chunks: a group's values have to be together where they
+# are worked on.  The counting sort that places the values runs over the
+# threads where a counter per group and thread is small beside the values (see
+# ``grouped.place.place_values_mt``) and single threaded otherwise, and the
+# group loop - the expensive part - is cut into ranges of groups, every group
+# in one of them: nothing folded, no state per thread, the sequential result
+# bit for bit.  That shape is not the one the constants above were fitted on,
+# so it has a model of its own, ``should_use_group_mt`` below.
 
 # what one thread beyond the first brings to these operations and the share of
 # them the parallel path cannot take, measured on the benchmarks machine with
@@ -175,15 +177,13 @@ _GROUP_SERIAL_SHARE = 0.15
 _GROUP_OVERHEAD_US = 50.0
 
 # below this many values a group loop is not worth a parallel region.  These
-# operations cost orders of magnitude more per value than the sum kernel, so
-# the same overhead of a few microseconds is a far smaller share of their time:
-# the measured break even sits far below ``MT_MIN_VALUES``, which would keep
-# them single threaded long past the point where the region pays handsomely.
-# Fitted on the *warm* cost of the path (see ``_GROUP_OVERHEAD_US``); the cold one
-# puts the break even higher, and the floor is the conservative side of both.
+# operations cost ten to a hundred times the sum kernel per value, so the
+# overhead of the path is a far smaller share of their time and the break
+# even sits below ``MT_MIN_VALUES``.  Fitted on the *warm* cost of the path
+# (see ``_GROUP_OVERHEAD_US``); the cold one puts the break even higher.
 GROUP_MT_MIN_VALUES = 20_000
 
-
+# the ranges of the groups per thread, see ``group_chunk_count``
 GROUP_MT_CHUNKS_PER_THREAD = 2
 
 
@@ -191,8 +191,9 @@ GROUP_MT_CHUNKS_PER_THREAD = 2
 #
 # The gather has no groups and no state: every value writes its own position,
 # the value loop is cut into chunks and the threads copy into their own - the
-# sequential result bit for bit.  Memory bound, so the model above fits it
-# (bandwidth plus the fixed cost of the region; the partial matrix drops out).
+# sequential result bit for bit.  Memory bound, so the model of the chunked
+# path fits it (bandwidth plus the fixed cost of the region; the term of the
+# states drops out).
 # Measured with ``python -m numpy_groupies.benchmarks.mt``, threads asleep (a
 # single call) and awake (a workload in a loop): the region pays for itself
 # from about the size of the warm chunked reductions, a few times above it
@@ -244,10 +245,8 @@ def group_chunk_count(n_threads: int, n_groups: int) -> int:
     """The number of the ranges the groups are cut into.
 
     More than the threads: the ranges are the unit the balance is struck in,
-    cut by the number of the values and not of the groups.  They do not
-    protect the call from a core that is busy elsewhere - every thread keeps
-    the ranges it was handed, see ``team_limit`` for what does.  Never more
-    than there are groups, and a single thread is not split at all.
+    cut by the number of the values and not of the groups.  Never more than
+    there are groups, and a single thread is not split at all.
     """
     if n_threads < 2:
         return 1
@@ -352,13 +351,9 @@ DEFAULT_CACHE_SIZE = 8 << 20
 def cache_size_bytes() -> int:
     """The size of the last-level cache of the machine, in bytes.
 
-    Read from the sysfs of the processor - the cache levels are named there,
-    and the last-level one is the cache the state of a kernel lives in.  The
-    limit of the model depends on it, so it is read from the machine rather
-    than assumed: the number the model was fitted with belongs to the machine
-    of the fit, while the state of a kernel is measured against the cache of
-    the machine it runs on - a machine with a large cache holds the state
-    where another one does not.
+    Read from the sysfs of the processor: the largest cache of level 3, the
+    one the states of a kernel are measured against.  A machine that names
+    none there is taken for ``DEFAULT_CACHE_SIZE``.
     """
     try:
         base = Path("/sys/devices/system/cpu/cpu0/cache")
@@ -418,10 +413,8 @@ def mt_thread_plan(
     The candidates end at the physical cores of the machine.  A thread beyond
     them shares a core with another one: it brought the cheap operations
     nothing (12 threads against 6 on six cores: between 0.85 and 1.4 times
-    the time), and a team of all the hardware threads has no core left for
-    anything else that runs - with one other process busy on the machine such
-    a team took up to 160 times the *sequential* time, where a team of the
-    physical cores was not held up.
+    the time), and a team of all the hardware threads is held up by whatever
+    else runs (see ``mt_thread_count``).
 
     Over the candidates ``estimate_thread_ratio`` decides, and the fewest
     threads within ``_THREAD_SLACK`` of the best estimate are taken: a thread
@@ -504,7 +497,8 @@ _physical_cores: int | None = None
 
 def mt_thread_count() -> int:
     """The most threads a parallel path may use: the threads of the pool of
-    numba, and no more than the physical cores of the machine.
+    numba, and of a pool nobody chose no more than ``TEAM_LIMIT`` - the
+    physical cores of the machine, and never all of its hardware threads.
 
     The pool - ``NUMBA_NUM_THREADS`` at process start,
     ``numba.set_num_threads`` at any time - is read per call, since a number
@@ -520,9 +514,9 @@ def mt_thread_count() -> int:
     six cores and twelve threads, a team of twelve took up to 160 times the
     sequential time over 100 000 values and still 1.7 times over ten million,
     whether two of its threads had work or six; a team of six took 0.4 to 0.9
-    times.  So no path asks for more than the physical
-    cores by itself, and every parallel call of the package narrows the pool to the
-    threads it asks for, for as long as it runs (``run_in_team``).
+    times.  So no path asks for more than the team limit by itself, and every
+    parallel call of the package narrows the pool to the threads it asks for,
+    for as long as it runs (``run_in_team``).
 
     The limit is for the pool nobody chose.  A caller who sets the size of the
     pool by hand (``is_pool_set_by_hand``) gets the threads asked for, the
