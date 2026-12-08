@@ -18,9 +18,9 @@ another (:mod:`.kernels.test_temporal`).
 import numpy as np
 import pytest
 
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.temporal import _temporal_fill_tick, _temporal_fill_value
 from numpy_groupies.tests.helpers import impl_name
-from numpy_groupies.tests.reference import aggregate_ref
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
 

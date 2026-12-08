@@ -10,8 +10,8 @@ computes one group at a time.
 import numpy as np
 import pytest
 
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values
-from numpy_groupies.tests.reference import aggregate_ref
 
 _QUANTILES = (0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0)
 _METHODS = ("linear", "lower", "higher", "midpoint", "nearest")

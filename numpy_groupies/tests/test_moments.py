@@ -7,15 +7,15 @@ normal distribution.  The correction for the size of the group is the one
 pandas applies, so that the estimators are unbiased for a normal
 distribution.
 
-The tests compare against the group loop of :mod:`.reference`, which computes
+The tests compare against the group loop of :mod:`numpy_groupies.reference`, which computes
 the moments one group at a time.
 """
 
 import numpy as np
 import pytest
 
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values
-from numpy_groupies.tests.reference import aggregate_ref
 
 
 def _compare(impl, group_idx, a, func, size=None):

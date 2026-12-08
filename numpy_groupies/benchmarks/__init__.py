@@ -28,10 +28,10 @@ from numpy_groupies import npg_numpy, npg_purepy
 from numpy_groupies.benchmarks import _ufunc
 from numpy_groupies.dtypes import TEMPORAL_KINDS
 from numpy_groupies.npg_numba import mt as npg_mt
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.registry import (
     funcs_collecting,
 )
-from numpy_groupies.tests.reference import aggregate_ref
 
 # ---------------------------------------------------------------------------
 # the cleanup of the tools: an interrupt ends the run without the shutdown

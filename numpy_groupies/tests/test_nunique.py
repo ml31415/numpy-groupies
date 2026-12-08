@@ -7,7 +7,7 @@ are one value among themselves - a nan in either part of a complex value is a
 nan - and the plain function counts them, while its nan variant leaves them
 out.
 
-The tests compare against the group loop of :mod:`.reference`, which counts
+The tests compare against the group loop of :mod:`numpy_groupies.reference`, which counts
 the distinct values one group at a time.
 """
 

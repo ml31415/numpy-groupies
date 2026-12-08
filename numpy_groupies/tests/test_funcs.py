@@ -3,7 +3,7 @@
 The reductions that need more than one pass over a group (a mean, a variance,
 a median, a trapezoid), the cumulative ones and the sort - each against the
 reference result of the numpy function of the same name, or against the
-group loop of :mod:`.reference` where a numpy function is not the definition.
+group loop of :mod:`numpy_groupies.reference` where a numpy function is not the definition.
 The collecting function, whose result is a sequence per group rather than one
 number, has a module of its own: :mod:`.test_collect`.
 """
@@ -13,10 +13,10 @@ import itertools
 import numpy as np
 import pytest
 
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
     random_values,
 )
-from numpy_groupies.tests.reference import aggregate_ref
 
 
 @pytest.mark.parametrize("group_size", [1, 5, 7])

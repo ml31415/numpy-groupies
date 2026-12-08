@@ -112,9 +112,18 @@ ignore = [
 
 [tool.setuptools.packages.find]
 include = ["numpy_groupies*"]
+# the tests are part of the source distribution and of a checkout, not of an
+# installed package - the benchmarks are, and so is the reference they measure
+# against
+exclude = ["numpy_groupies.tests*"]
 
 [tool.setuptools.package-data]
 numpy_groupies = ["py.typed"]
+
+# the files of the tests are tracked files below a package of the wheel, and
+# would come along as its data
+[tool.setuptools.exclude-package-data]
+numpy_groupies = ["tests/*", "tests/**/*"]
 
 [tool.setuptools_scm]
 write_to = "numpy_groupies/_version.py"

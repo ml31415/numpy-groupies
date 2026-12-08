@@ -102,7 +102,7 @@ def rng_mod(request):
 @pytest.fixture(scope="session")
 def block(request):
     """A small block of values, the awkward groups included - the comparisons
-    against the group loop of :mod:`.reference` need cases, not statistics.
+    against the group loop of :mod:`numpy_groupies.reference` need cases, not statistics.
 
     Twelve groups of uneven length carry them; labels 12 and 13 name no value
     at all.  Groups 0 to 3 are the nan cases: nothing but nans, a single clean

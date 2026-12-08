@@ -16,12 +16,12 @@ import numpy as np
 import pytest
 
 from numpy_groupies.driver import aliasing
+from numpy_groupies.reference import aggregate_ref, reference_names
 from numpy_groupies.registry import (
     aliasing_py,
     funcs_collecting,
     function_names,
 )
-from numpy_groupies.tests.reference import aggregate_ref, reference_names
 
 
 def impl_name(impl):
@@ -180,7 +180,7 @@ def assert_matches_the_group_loop(impl, func, block, values, rtol=10**-10, atol=
     """Compare the result of a backend against the group loop.
 
     The yardstick of the suite: a backend is measured against the group loop
-    of :mod:`.reference`, never against itself.  The values are the ones of
+    of :mod:`numpy_groupies.reference`, never against itself.  The values are the ones of
     the block - the plain ones, the ones with nans in them or the complex
     ones.
     """
