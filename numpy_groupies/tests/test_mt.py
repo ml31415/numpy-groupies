@@ -10,6 +10,7 @@ import pytest
 from numpy_groupies.npg_numba import mt
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.ops import averaging, order, reductions
+from numpy_groupies.tests.thread_plan import is_planned_parallel
 
 # The machine the cases below are built for: a last-level cache of sixteen
 # megabytes and six physical cores with twelve hardware threads - one of the
@@ -178,7 +179,7 @@ _CHUNKED_CASES = [
 
 @pytest.mark.parametrize(("n_groups", "n_threads", "n_values", "expected"), _CHUNKED_CASES)
 def test_chunked_path_is_decided_by_model(n_groups, n_threads, n_values, expected):
-    assert mt.should_use_mt(n_groups, n_threads, n_values, 1, _BYTES_PER_GROUP, _CACHE) is expected
+    assert is_planned_parallel(n_groups, n_threads, n_values, 1, _BYTES_PER_GROUP, _CACHE) is expected
 
 
 def test_pool_is_narrowed_for_the_call_and_widened_again():
@@ -440,8 +441,8 @@ def test_cache_size_is_read_from_the_machine():
 
 def test_decision_does_not_depend_on_machine():
     # nothing is measured at run time - the answer is the same every time
-    first = mt.should_use_mt(1000, 4, 10**6, 1, 8, mt.MACHINE.cache_size)
-    second = mt.should_use_mt(1000, 4, 10**6, 1, 8, mt.MACHINE.cache_size)
+    first = is_planned_parallel(1000, 4, 10**6, 1, 8, mt.MACHINE.cache_size)
+    second = is_planned_parallel(1000, 4, 10**6, 1, 8, mt.MACHINE.cache_size)
     assert first == second
 
 
@@ -518,7 +519,7 @@ def test_group_path_needs_fewer_values_than_chunked_one():
     # magnitude more per value than the sum: the fixed cost of a parallel
     # region is a far smaller share of their time, so they parallelize where
     # the reductions still run single threaded
-    assert not mt.should_use_mt(1000, 4, mt.GROUP_MT_MIN_VALUES, 1, 8, mt.MACHINE.cache_size)
+    assert not is_planned_parallel(1000, 4, mt.GROUP_MT_MIN_VALUES, 1, 8, mt.MACHINE.cache_size)
     assert mt.should_use_group_mt(1000, 4, mt.GROUP_MT_MIN_VALUES, 18.0)
 
 

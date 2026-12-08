@@ -36,6 +36,17 @@ def impl_name(impl):
     return impl.__name__.rsplit(".", 1)[-1].removeprefix("npg_")
 
 
+def write_protect(*arrays):
+    """Write protect the arrays a fixture shares between tests, and hand them back.
+
+    A test that writes into one of them fails at that place rather than in
+    whatever test reads the data next.
+    """
+    for array in arrays:
+        array.setflags(write=False)
+    return arrays
+
+
 def random_group_idx(rng, size, n_groups):
     """Random group labels in ``[0, n_groups)`` with the given shape.
 

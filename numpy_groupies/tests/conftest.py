@@ -1,6 +1,7 @@
 """fixtures and collection hooks shared by the test modules"""
 
 import typing
+import zlib
 
 import numpy as np
 import numpy.typing as npt
@@ -64,14 +65,38 @@ def skip_purepy(impl):
         pytest.skip("the pure python backend knows no datetime64 or timedelta64 values")
 
 
-@pytest.fixture(scope="module")
-def rng(request):
-    """Module-wide seeded random number generator.
+def _seeded_generator(request, name: str) -> np.random.Generator:
+    """A generator seeded with ``--seed`` and the name of what asks for it.
 
-    Data is generated once per module, reproducible for the ``--seed``
-    and independent of the execution order of modules.
+    The name makes the draws of one test, or of one module, their own: they
+    do not depend on which tests ran before, and a test run alone draws what
+    it draws in the whole suite.
     """
-    return np.random.default_rng(request.config.getoption("--seed"))
+    return np.random.default_rng([request.config.getoption("--seed"), zlib.crc32(name.encode())])
+
+
+@pytest.fixture
+def rng(request):
+    """The random number generator of one test.
+
+    Seeded with ``--seed`` and the id of the test, so the data of a test is
+    reproducible and independent of the tests around it.
+    """
+    return _seeded_generator(request, request.node.nodeid)
+
+
+@pytest.fixture(scope="module")
+def rng_mod(request):
+    """The random number generator of a module, for the fixtures that are built
+    once per module.
+
+    Seeded with ``--seed`` and the name of the module.  The fixtures built
+    from it are shared by the tests of the module: they hand out write
+    protected arrays (``helpers.write_protect``), so a test that writes into
+    one fails at that place.  There is no generator of the session - what is
+    shared by the whole suite is drawn in its fixture (see ``block``).
+    """
+    return _seeded_generator(request, request.module.__name__)
 
 
 @pytest.fixture(scope="session")

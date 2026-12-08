@@ -54,9 +54,9 @@ def compose_frame(rng, rows=500):
 
 
 @pytest.fixture(scope="module")
-def frame(rng):
+def frame(rng_mod):
     """The frame of the module, drawn once from the generator of the suite."""
-    return compose_frame(rng)
+    return compose_frame(rng_mod)
 
 
 KEYS = ["name", "num", "fkey", "cat", "day", "inull", "flag", ["name", "num"], ["cat", "inull", "flag"]]
