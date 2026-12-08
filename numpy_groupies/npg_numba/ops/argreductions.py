@@ -19,7 +19,7 @@ from numpy_groupies.validation import NEGATIVE_INDICES
 
 # the scan state per chunk: the best index, the value, the pending groups -
 # three arrays of the size of the groups, counted against the sum's two
-_MT_STATE_SIZE = 2
+_ARG_MT_STATE_SIZE = 2
 
 
 # The scan and the driver of the argmax and the argmin: neither body reaches
@@ -32,7 +32,7 @@ _MT_STATE_SIZE = 2
 
 
 @functools.lru_cache(maxsize=4)
-def _arg_scan(nans: bool, greater: bool) -> Callable[..., int]:
+def _arg_scan_factory(nans: bool, greater: bool) -> Callable[..., int]:
     """The scan that finds the best value of every group; ``nans`` left out
     or poisoning, ``greater`` the direction.
 
@@ -113,7 +113,7 @@ def _arg_driver_factory(nans: bool, greater: bool) -> Callable[..., npt.NDArray[
     """The compiled driver of the argmax (the greater one) and the argmin:
     allocates the state, runs the scan, raises the fault complaint the
     parallel path cannot raise itself."""
-    scan = _arg_scan(nans, greater)
+    scan = _arg_scan_factory(nans, greater)
     name = "argmax" if greater else "argmin"
 
     def driver(
@@ -145,137 +145,137 @@ def _arg_driver_factory(nans: bool, greater: bool) -> Callable[..., npt.NDArray[
 # so the result is the sequential one bit for bit
 
 
-def _arg_mt_factory(greater: bool) -> Callable[[bool, Callable[..., Any]], Any]:
+def _arg_mt_driver_factory(
+    nans: bool,
+    driver: Callable[..., npt.NDArray[np.int64]],
+    greater: bool,
+) -> Callable[..., npt.NDArray[np.int64]]:
     """The parallel passes of the argmax (the greater one) and the argmin."""
+    scan = _arg_scan_factory(nans, greater)
+    name = "argmax" if greater else "argmin"
 
-    def factory(nans: bool, driver: Callable[..., npt.NDArray[np.int64]]) -> Callable[..., npt.NDArray[np.int64]]:
-        scan = _arg_scan(nans, greater)
-        name = "argmax" if greater else "argmin"
-
-        @njit_stable(name=f"{'nan' if nans else ''}{name}_fold")
-        def fold(
-            outs: npt.NDArray[np.int64],
-            runs: npt.NDArray[np.number],
-            pends: npt.NDArray[np.bool_],
-        ) -> npt.NDArray[np.int64]:
-            """The chunk states, folded in index order: the better value
-            wins, a tie the earlier chunk; a nan says the group is poisoned -
-            the fill value it wrote stands, nothing wins it any more."""
-            acc_out: npt.NDArray[np.intp] = outs[0]
-            acc_run = runs[0]
-            acc_pend = pends[0]
-            for c in range(1, outs.shape[0]):
-                other_out = outs[c]
-                other_run = runs[c]
-                other_pend = pends[c]
-                for g in range(acc_out.size):
-                    if other_pend[g]:
-                        # the other chunk has no value for this group
-                        continue
-                    if acc_pend[g]:
-                        # the accumulator has no value yet: the other
-                        # chunk's value is the group's
+    @njit_stable(name=f"{'nan' if nans else ''}{name}_combine")
+    def combine(
+        outs: npt.NDArray[np.int64],
+        runs: npt.NDArray[np.number],
+        pends: npt.NDArray[np.bool_],
+    ) -> npt.NDArray[np.int64]:
+        """The chunk states, folded in index order: the better value
+        wins, a tie the earlier chunk; a nan says the group is poisoned -
+        the fill value it wrote stands, nothing wins it any more."""
+        acc_out: npt.NDArray[np.intp] = outs[0]
+        acc_run = runs[0]
+        acc_pend = pends[0]
+        for c in range(1, outs.shape[0]):
+            other_out = outs[c]
+            other_run = runs[c]
+            other_pend = pends[c]
+            for g in range(acc_out.size):
+                if other_pend[g]:
+                    # the other chunk has no value for this group
+                    continue
+                if acc_pend[g]:
+                    # the accumulator has no value yet: the other
+                    # chunk's value is the group's
+                    acc_out[g] = other_out[g]
+                    acc_run[g] = other_run[g]
+                    acc_pend[g] = False
+                    continue
+                if other_run[g] != other_run[g]:
+                    # a nan of the other chunk poisons the group - its
+                    # fill value stands
+                    acc_out[g] = other_out[g]
+                    acc_run[g] = other_run[g]
+                    continue
+                if acc_run[g] != acc_run[g]:
+                    # the group is poisoned already: nothing wins it any
+                    # more
+                    continue
+                if greater:
+                    if complex_less(acc_run[g], other_run[g]):
                         acc_out[g] = other_out[g]
                         acc_run[g] = other_run[g]
-                        acc_pend[g] = False
-                        continue
-                    if other_run[g] != other_run[g]:
-                        # a nan of the other chunk poisons the group - its
-                        # fill value stands
+                else:
+                    if complex_less(other_run[g], acc_run[g]):
                         acc_out[g] = other_out[g]
                         acc_run[g] = other_run[g]
-                        continue
-                    if acc_run[g] != acc_run[g]:
-                        # the group is poisoned already: nothing wins it any
-                        # more
-                        continue
-                    if greater:
-                        if complex_less(acc_run[g], other_run[g]):
-                            acc_out[g] = other_out[g]
-                            acc_run[g] = other_run[g]
-                    else:
-                        if complex_less(other_run[g], acc_run[g]):
-                            acc_out[g] = other_out[g]
-                            acc_run[g] = other_run[g]
-            # the result is a copy of the first chunk's row - the chunk
-            # states are released with the array they live in
-            return acc_out.copy()
+        # the result is a copy of the first chunk's row - the chunk
+        # states are released with the array they live in
+        return acc_out.copy()
 
-        def mt_passes(
-            group_idx: npt.NDArray[np.integer],
-            a: npt.NDArray[np.number],
-            size_arg: int,
-            out_dtype: np.dtype,
-            aux_dtype: np.dtype,
-            fill_value: float,
-            extra: ExtraSlot,
-            n_threads: int,
-            machine: Any = None,
-            state_bytes: int = 8,
-        ) -> npt.NDArray[np.int64]:
-            # the scan for the largest index is written out here and not asked of
-            # ``checked_max_groups``: in this parallel function the compiler
-            # spreads it over the threads (5 million indices: 0.5 ms against
-            # 1.5 ms), and the sequential driver behind it is not asked to scan
-            # a second time
-            size = np.max(group_idx) + 1
-            if size_arg >= 0:
-                # an explicit size may be larger than the largest index, never smaller
-                if size > size_arg:
-                    raise_too_large_for_size(size_arg)
-                size = size_arg
-            n_values = group_idx.shape[0]
-            threads = mt_thread_plan(size, n_threads, n_values, _MT_STATE_SIZE, state_bytes, machine)
-            if threads < 2:
-                # not worth it, or one thread only: the scan of the sequential
-                # driver over the whole input, with its result bit for bit -
-                # and without its pass for the size, which is known here
-                out = np.full(size, fill_value, out_dtype)
-                running = np.empty(size, a.dtype)
-                pending = np.ones(size, np.bool_)
-                if scan(group_idx, a, out, running, pending, fill_value, 0):
-                    raise ValueError(NEGATIVE_INDICES)
-                return out
-            # one chunk per thread the plan asks for: the states of the
-            # chunks are the rows of the arrays below, and the threads of the
-            # pool beyond the plan idle
-            n_chunks = threads
-            chunk = (n_values + n_chunks - 1) // n_chunks
-            # the chunk states are the rows of four arrays, not a list of
-            # arrays - a list inside the parallel region costs more than the
-            # region saves (160us against 96us per 200k values on four threads)
-            outs = np.full((n_chunks, size), fill_value, out_dtype)
-            runs = np.empty((n_chunks, size), a.dtype)
-            pends = np.ones((n_chunks, size), np.bool_)
-            # the fault of the indices of every chunk
-            faults = np.zeros(n_chunks, np.int64)
-            for c in nb.prange(n_chunks):
-                start = c * chunk
-                # np.minimum and not min: the module global 'min' is the min
-                # kernel, not the builtin
-                stop = np.minimum(start + chunk, n_values)
-                faults[c] = scan(
-                    group_idx[start:stop],
-                    a[start:stop],
-                    outs[c],
-                    runs[c],
-                    pends[c],
-                    fill_value,
-                    start,
-                )
-            if faults.any():
+    def mt_passes(
+        group_idx: npt.NDArray[np.integer],
+        a: npt.NDArray[np.number],
+        size_arg: int,
+        out_dtype: np.dtype,
+        aux_dtype: np.dtype,
+        fill_value: float,
+        extra: ExtraSlot,
+        n_threads: int,
+        machine: Any = None,
+        state_bytes: int = 8,
+    ) -> npt.NDArray[np.int64]:
+        # the scan for the largest index is written out here and not asked of
+        # ``checked_max_groups``: in this parallel function the compiler
+        # spreads it over the threads (5 million indices: 0.5 ms against
+        # 1.5 ms), and the sequential driver behind it is not asked to scan
+        # a second time
+        size = np.max(group_idx) + 1
+        if size_arg >= 0:
+            # an explicit size may be larger than the largest index, never smaller
+            if size > size_arg:
+                raise_too_large_for_size(size_arg)
+            size = size_arg
+        n_values = group_idx.shape[0]
+        threads = mt_thread_plan(size, n_threads, n_values, _ARG_MT_STATE_SIZE, state_bytes, machine)
+        if threads < 2:
+            # not worth it, or one thread only: the scan of the sequential
+            # driver over the whole input, with its result bit for bit -
+            # and without its pass for the size, which is known here
+            out = np.full(size, fill_value, out_dtype)
+            running = np.empty(size, a.dtype)
+            pending = np.ones(size, np.bool_)
+            if scan(group_idx, a, out, running, pending, fill_value, 0):
                 raise ValueError(NEGATIVE_INDICES)
-            return fold(outs, runs, pends)
+            return out
+        # one chunk per thread the plan asks for: the states of the
+        # chunks are the rows of the arrays below, and the threads of the
+        # pool beyond the plan idle
+        n_chunks = threads
+        chunk = (n_values + n_chunks - 1) // n_chunks
+        # the chunk states are the rows of four arrays, not a list of
+        # arrays - a list inside the parallel region costs more than the
+        # region saves (160us against 96us per 200k values on four threads)
+        outs = np.full((n_chunks, size), fill_value, out_dtype)
+        runs = np.empty((n_chunks, size), a.dtype)
+        pends = np.ones((n_chunks, size), np.bool_)
+        # the fault of the indices of every chunk
+        faults = np.zeros(n_chunks, np.int64)
+        for c in nb.prange(n_chunks):
+            start = c * chunk
+            # np.minimum and not min: the module global 'min' is the min
+            # kernel, not the builtin
+            stop = np.minimum(start + chunk, n_values)
+            faults[c] = scan(
+                group_idx[start:stop],
+                a[start:stop],
+                outs[c],
+                runs[c],
+                pends[c],
+                fill_value,
+                start,
+            )
+        if faults.any():
+            raise ValueError(NEGATIVE_INDICES)
+        return combine(outs, runs, pends)
 
-        return njit_stable(mt_passes, name=f"{'nan' if nans else ''}{name}_mt_passes", parallel=True)
-
-    return factory
+    return njit_stable(mt_passes, name=f"{'nan' if nans else ''}{name}_mt_passes", parallel=True)
 
 
 argmax = build_custom_kernel(
     "argmax",
     driver_factory=functools.partial(_arg_driver_factory, greater=True),
-    mt_driver_factory=_arg_mt_factory(True),
+    mt_driver_factory=functools.partial(_arg_mt_driver_factory, greater=True),
     plans_threads=True,
     rule=rule_int64,
     fill_default=-1,
@@ -286,7 +286,7 @@ argmax = build_custom_kernel(
 argmin = build_custom_kernel(
     "argmin",
     driver_factory=functools.partial(_arg_driver_factory, greater=False),
-    mt_driver_factory=_arg_mt_factory(False),
+    mt_driver_factory=functools.partial(_arg_mt_driver_factory, greater=False),
     plans_threads=True,
     rule=rule_int64,
     fill_default=-1,

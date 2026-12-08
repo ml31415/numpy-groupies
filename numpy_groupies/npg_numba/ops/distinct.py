@@ -10,7 +10,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot, nan
-from numpy_groupies.npg_numba.grouped.drivers import group_factories
+from numpy_groupies.npg_numba.grouped.drivers import group_driver_factories
 from numpy_groupies.npg_numba.hashing import hash_value
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import (
@@ -67,7 +67,7 @@ def _count_distinct(
 
 
 @functools.lru_cache(maxsize=2)
-def _nunique_group(nans: bool) -> Callable[..., None]:
+def _nunique_group_factory(nans: bool) -> Callable[..., None]:
     """the number of the distinct values of one group of the placed values.
 
     ``table`` - the slots and their generations - is the hash table of the
@@ -119,7 +119,7 @@ def _table_capacity(n: int) -> int:
 _table_capacity = njit_stable(_table_capacity)
 
 
-def _distinct_table(largest: int, dtype: np.dtype) -> tuple[npt.NDArray[np.number], npt.NDArray[np.int32]]:
+def _nunique_scratch(largest: int, dtype: np.dtype) -> tuple[npt.NDArray[np.number], npt.NDArray[np.int32]]:
     """the hash table of the distinct count, for blocks of up to ``largest``
     values: the slots of the values and the generation that says which group
     wrote a slot - scratch that every group clears by its generation."""
@@ -127,17 +127,17 @@ def _distinct_table(largest: int, dtype: np.dtype) -> tuple[npt.NDArray[np.numbe
     return np.empty(capacity, dtype), np.full(capacity, -1, np.int32)
 
 
-_distinct_table = njit_stable(_distinct_table)
+_nunique_scratch = njit_stable(_nunique_scratch)
 
-_nunique_driver, _nunique_mt = group_factories(
-    "nunique", _nunique_group, lambda nans: _distinct_table, NS_PER_VALUE_NUNIQUE
+_nunique_driver_factory, _nunique_mt_driver_factory = group_driver_factories(
+    "nunique", _nunique_group_factory, lambda nans: _nunique_scratch, NS_PER_VALUE_NUNIQUE
 )
 
 
 nunique = build_custom_kernel(
     "nunique",
-    driver_factory=_nunique_driver,
-    mt_driver_factory=_nunique_mt,
+    driver_factory=_nunique_driver_factory,
+    mt_driver_factory=_nunique_mt_driver_factory,
     rule=rule_int64,
     fill_default=0,
     doc="Number of distinct values of every group",
@@ -220,7 +220,7 @@ def _mode_group(
         out[g] = best_value
 
 
-def _mode_table(
+def _mode_scratch(
     largest: int, dtype: np.dtype
 ) -> tuple[npt.NDArray[np.number], npt.NDArray[np.int32], npt.NDArray[np.int64]]:
     """the hash table of the mode: the one of the distinct count, with the
@@ -229,16 +229,18 @@ def _mode_table(
     return np.empty(capacity, dtype), np.full(capacity, -1, np.int32), np.empty(capacity, np.int64)
 
 
-_mode_table = njit_stable(_mode_table)
+_mode_scratch = njit_stable(_mode_scratch)
 
 # the mode has no nan variant: the missing values are in no selection
-_mode_driver, _mode_mt = group_factories("mode", lambda nans: _mode_group, lambda nans: _mode_table, NS_PER_VALUE_MODE)
+_mode_driver_factory, _mode_mt_driver_factory = group_driver_factories(
+    "mode", lambda nans: _mode_group, lambda nans: _mode_scratch, NS_PER_VALUE_MODE
+)
 
 
 mode = build_custom_kernel(
     "mode",
-    driver_factory=_mode_driver,
-    mt_driver_factory=_mode_mt,
+    driver_factory=_mode_driver_factory,
+    mt_driver_factory=_mode_mt_driver_factory,
     rule=rule_same,
     fill_default=nan,
     nans=False,

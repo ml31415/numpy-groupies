@@ -48,7 +48,7 @@ def _placeable(dtype: np.dtype | None) -> bool:
     return dtype in _PLACEABLE
 
 
-def _array_driver_factory(nan_variant: bool) -> Callable[..., list[npt.NDArray[np.generic]]]:
+def _array_driver_factory(nans: bool) -> Callable[..., list[npt.NDArray[np.generic]]]:
     """The compiled driver of the collecting function.
 
     A group's values are placed in a contiguous block, in input order, so the
@@ -83,7 +83,7 @@ def _array_driver_factory(nan_variant: bool) -> Callable[..., list[npt.NDArray[n
     # the name carries the variant: numba mangles the symbol from module,
     # qualname and signature, so the plain and nan variants of one operation
     # must not share it (see kernel.build.build_kernel)
-    return njit_stable(driver, name=f"{'nan' if nan_variant else ''}array_driver")
+    return njit_stable(driver, name=f"{'nan' if nans else ''}array_driver")
 
 
 def _collect_with_numpy(

@@ -151,7 +151,7 @@ def _sort_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
     return njit_stable(driver, name=f"{'nan' if nans else ''}sort_driver")
 
 
-def _sort_mt_factory(
+def _sort_mt_driver_factory(
     nans: bool, driver: Callable[..., npt.NDArray[np.number]]
 ) -> Callable[..., npt.NDArray[np.number]]:
     """The parallel passes of the sort: the blocks cut into ranges.
@@ -205,7 +205,7 @@ def _sort_mt_factory(
 sort = build_custom_kernel(
     "sort",
     driver_factory=_sort_driver_factory,
-    mt_driver_factory=_sort_mt_factory,
+    mt_driver_factory=_sort_mt_driver_factory,
     rule=rule_same,
     nans=False,
     nton=True,
@@ -226,7 +226,7 @@ sort = build_custom_kernel(
 
 
 @functools.lru_cache(maxsize=2)
-def _compact_valid_of(ticks: bool) -> Callable[..., int]:
+def _compact_valid_factory(ticks: bool) -> Callable[..., int]:
     """The values of the block that are no missing value, pushed to its front;
     their number handed back.  The write index never runs ahead of the read
     index, so no unread value is overwritten.
@@ -356,7 +356,7 @@ def _topk_driver_factory(ticks: bool) -> Callable[..., npt.NDArray[np.number]]:
     missing values pushed to the block's end, the k wanted ones selected out
     of what is left."""
 
-    compact = _compact_valid_of(ticks)
+    compact = _compact_valid_factory(ticks)
 
     def driver(
         group_idx: npt.NDArray[np.integer],
@@ -384,14 +384,14 @@ def _topk_driver_factory(ticks: bool) -> Callable[..., npt.NDArray[np.number]]:
     return njit_stable(driver, name=f"{'tick_' if ticks else ''}topk_driver")
 
 
-def _topk_mt_factory(
+def _topk_mt_driver_factory(
     ticks: bool, driver: Callable[..., npt.NDArray[np.number]]
 ) -> Callable[..., npt.NDArray[np.number]]:
     """The parallel passes of the topk: the blocks cut into ranges, one group
     per range - no fold, no lock, the answer of the sequential path bit for
     bit."""
 
-    compact = _compact_valid_of(ticks)
+    compact = _compact_valid_factory(ticks)
 
     def mt_passes(
         group_idx: npt.NDArray[np.integer],
@@ -436,7 +436,7 @@ def _topk_mt_factory(
 topk = build_custom_kernel(
     "topk",
     driver_factory=lambda nans: _topk_driver_factory(False),
-    mt_driver_factory=lambda nans, driver: _topk_mt_factory(False, driver),
+    mt_driver_factory=lambda nans, driver: _topk_mt_driver_factory(False, driver),
     rule=rule_same,
     fill_default=nan,
     nans=False,
@@ -448,7 +448,7 @@ topk = build_custom_kernel(
 tick_topk = build_custom_kernel(
     "tick_topk",
     driver_factory=lambda nans: _topk_driver_factory(True),
-    mt_driver_factory=lambda nans, driver: _topk_mt_factory(True, driver),
+    mt_driver_factory=lambda nans, driver: _topk_mt_driver_factory(True, driver),
     rule=rule_int64,
     fill_default=0,
     nans=False,
