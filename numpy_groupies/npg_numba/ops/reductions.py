@@ -8,6 +8,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import StateLayout, build_custom_kernel, build_kernel
 from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, fill_differs, raise_too_large_for_size
@@ -125,13 +126,13 @@ def _untouched(st: ReductionState) -> npt.NDArray[np.bool_]:
     return st.untouched
 
 
-def _sum_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _sum_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     if st.track:
         st.untouched[ri] = False
     st.out[ri] += val
 
 
-def _sum_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _sum_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # branchless select-form twin of _sum_update - nans contribute nothing
     # and do not ready their group for a custom fill value; the guarded
     # equivalent turns the loop scalar and compiles ~3x slower.  The 32 bit
@@ -161,7 +162,7 @@ def _combine_untouched(acc: ReductionState, other: ReductionState) -> None:
         untouched &= other.untouched
 
 
-def _sum_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: Any) -> None:
+def _sum_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
     """Two chunk states folded into one: the sums add up."""
     out: np.ndarray = acc.out
     out += other.out
@@ -183,13 +184,13 @@ sum = build_kernel(
 )
 
 
-def _prod_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _prod_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     if st.track:
         st.untouched[ri] = False
     st.out[ri] *= val
 
 
-def _prod_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _prod_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     valid = val == val
     if st.track:
         st.untouched[ri] = st.untouched[ri] & (val != val)
@@ -200,7 +201,7 @@ def _prod_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value
         st.out[ri] *= val
 
 
-def _prod_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: Any) -> None:
+def _prod_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
     """Two chunk states folded into one: the products multiply."""
     out: np.ndarray = acc.out
     out *= other.out
@@ -222,20 +223,20 @@ prod = build_kernel(
 )
 
 
-def _len_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _len_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     if st.track:
         st.untouched[ri] = False
     st.out[ri] += 1
 
 
-def _len_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _len_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     valid = val == val
     if st.track:
         st.untouched[ri] = st.untouched[ri] & (val != val)
     st.out[ri] += 1 if valid else 0
 
 
-def _len_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: Any) -> None:
+def _len_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
     """Two chunk states folded into one: the counts add up."""
     out: np.ndarray = acc.out
     out += other.out
@@ -257,19 +258,19 @@ len = build_kernel(
 )
 
 
-def _all_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _all_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     if st.track:
         st.untouched[ri] = False
     st.out[ri] &= bool(val)
 
 
-def _all_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _all_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     if st.track:
         st.untouched[ri] = st.untouched[ri] & (val != val)
     st.out[ri] &= (val != val) | bool(val)
 
 
-def _all_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: Any) -> None:
+def _all_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
     """Two chunk states folded into one: a group is true only if it is true
     in both chunks."""
     out: np.ndarray = acc.out
@@ -292,20 +293,20 @@ all = build_kernel(
 )
 
 
-def _any_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _any_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     if st.track:
         st.untouched[ri] = False
     st.out[ri] |= bool(val)
 
 
-def _any_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _any_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     valid = val == val
     if st.track:
         st.untouched[ri] = st.untouched[ri] & (val != val)
     st.out[ri] |= bool(val) & valid
 
 
-def _any_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: Any) -> None:
+def _any_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
     """Two chunk states folded into one: a group is true if it is true in one
     of the chunks."""
     out: np.ndarray = acc.out
@@ -484,7 +485,7 @@ def _ordered_mt_factory(last: bool) -> Callable[[bool, Callable[..., Any]], Any]
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
-            extra: Any,
+            extra: ExtraSlot,
             n_threads: int,
             machine: Any = None,
             state_bytes: int = 8,
@@ -560,13 +561,13 @@ first = build_custom_kernel(
 )
 
 
-def _allnan_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _allnan_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     if st.track:
         st.untouched[ri] = False
     st.out[ri] &= val != val
 
 
-def _allnan_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: Any) -> None:
+def _allnan_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
     """Two chunk states folded into one: a group is all-nan only if both
     chunks say so."""
     out: np.ndarray = acc.out
@@ -589,13 +590,13 @@ allnan = build_kernel(
 )
 
 
-def _anynan_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _anynan_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     if st.track:
         st.untouched[ri] = False
     st.out[ri] |= val != val
 
 
-def _anynan_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: Any) -> None:
+def _anynan_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
     """Two chunk states folded into one: a group holds a nan if one of the
     chunks holds one."""
     out: np.ndarray = acc.out
@@ -630,7 +631,7 @@ def _max_init(
     return SelectionState(np.full(size, fill_value, out_dtype), np.ones(size, np.bool_))
 
 
-def _max_update(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _max_update(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # select-form on purpose: the branchy equivalent compiles ~15x slower
     # under numba >= 0.66 as a separate njit call, and out[ri] must be read
     # into a local first (repeating the subscript keeps the slow codegen).
@@ -654,7 +655,7 @@ def _max_update(st: SelectionState, ri: int, i: int, val: float, fill_value: flo
     st.out[ri] = val if (first | (val != val) | (best & (cur == cur))) else cur
 
 
-def _max_update_nan(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _max_update_nan(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # select-form twin of _max_update - nans neither win nor clear the
     # pending flag
     valid = val == val
@@ -667,7 +668,7 @@ def _max_update_nan(st: SelectionState, ri: int, i: int, val: float, fill_value:
     st.out[ri] = val if (valid & (first | best)) else cur
 
 
-def _max_combine(acc: SelectionState, other: SelectionState, fill_value: float, extra: Any) -> None:
+def _max_combine(acc: SelectionState, other: SelectionState, fill_value: float, extra: ExtraSlot) -> None:
     """The states of two chunks, folded in the order of the data - the result
     of the sequential kernel, bit for bit.  The body repeats the select of
     ``_max_update`` instead of calling it: a call defeats the branchless
@@ -689,7 +690,7 @@ def _max_combine(acc: SelectionState, other: SelectionState, fill_value: float, 
                     out[g] = val
 
 
-def _max_combine_nan(acc: SelectionState, other: SelectionState, fill_value: float, extra: Any) -> None:
+def _max_combine_nan(acc: SelectionState, other: SelectionState, fill_value: float, extra: ExtraSlot) -> None:
     """The twin of ``_max_combine`` for the nan variant - nans neither win nor
     clear the pending flag."""
     out: np.ndarray = acc.out
@@ -705,7 +706,7 @@ def _max_combine_nan(acc: SelectionState, other: SelectionState, fill_value: flo
                 out[g] = other_out[g]
 
 
-def _min_combine(acc: SelectionState, other: SelectionState, fill_value: float, extra: Any) -> None:
+def _min_combine(acc: SelectionState, other: SelectionState, fill_value: float, extra: ExtraSlot) -> None:
     """The twin of ``_max_combine`` for the minimum."""
     out: np.ndarray = acc.out
     pending = acc.pending
@@ -722,7 +723,7 @@ def _min_combine(acc: SelectionState, other: SelectionState, fill_value: float, 
                     out[g] = val
 
 
-def _min_combine_nan(acc: SelectionState, other: SelectionState, fill_value: float, extra: Any) -> None:
+def _min_combine_nan(acc: SelectionState, other: SelectionState, fill_value: float, extra: ExtraSlot) -> None:
     """The twin of ``_max_combine_nan`` for the minimum."""
     for g in range(acc.out.size):
         if not other.pending[g]:
@@ -759,7 +760,7 @@ def _min_init(
     return SelectionState(np.full(size, fill_value, out_dtype), np.ones(size, np.bool_))
 
 
-def _min_update(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _min_update(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # select-form on purpose, see _max_update (why val != val is part of the
     # condition and what it costs)
     first = st.pending[ri]
@@ -771,7 +772,7 @@ def _min_update(st: SelectionState, ri: int, i: int, val: float, fill_value: flo
     st.out[ri] = val if (first or val != val or best) else cur
 
 
-def _min_update_nan(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _min_update_nan(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # select-form twin of _min_update, see _max_update_nan
     valid = val == val
     first = st.pending[ri]
@@ -797,7 +798,7 @@ min = build_kernel(
 )
 
 
-def _sumofsquares_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _sumofsquares_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     if st.track:
         st.untouched[ri] = False
     # squared magnitude - real for complex like np.var; bool keeps the plain
@@ -808,7 +809,9 @@ def _sumofsquares_update(st: ReductionState, ri: int, i: int, val: float, fill_v
         st.out[ri] += val.real * val.real + val.imag * val.imag
 
 
-def _sumofsquares_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _sumofsquares_update_nan(
+    st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot
+) -> None:
     valid = val == val
     if st.track:
         st.untouched[ri] = st.untouched[ri] & (val != val)
@@ -821,7 +824,7 @@ def _sumofsquares_update_nan(st: ReductionState, ri: int, i: int, val: float, fi
         st.out[ri] += val.real * val.real + val.imag * val.imag
 
 
-def _sumofsquares_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: Any) -> None:
+def _sumofsquares_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
     """Two chunk states folded into one: the sums of the squared magnitudes
     add up."""
     out: np.ndarray = acc.out

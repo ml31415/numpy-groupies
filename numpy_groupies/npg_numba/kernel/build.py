@@ -9,6 +9,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.checks import fill_differs, raise_too_large_for_size, resolve_max_groups
 from numpy_groupies.npg_numba.kernel.stub import make_stub
@@ -101,7 +102,7 @@ def build_driver(
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
-            extra: Any = 0,
+            extra: ExtraSlot = 0,
             machine: Any = None,
             state_bytes: int = 8,
         ) -> AResult | list[AResult]:
@@ -119,7 +120,7 @@ def build_driver(
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
-        extra: Any = 0,
+        extra: ExtraSlot = 0,
     ) -> AResult | list[AResult]:
         result: AResult | list[AResult] = passes(
             group_idx, a, resolve_max_groups(group_idx, size_arg), out_dtype, aux_dtype, fill_value, extra
@@ -328,7 +329,7 @@ def build_kernel(
     def _gate_none(st: Any, n_values: int) -> None:
         pass
 
-    def _finish_none(st: Any, g: int, fill_value: float, extra: Any) -> np.generic:
+    def _finish_none(st: Any, g: int, fill_value: float, extra: ExtraSlot) -> np.generic:
         # the element of the array - the stubs of numpy know no type for it
         value: np.generic = st.out[g]
         return value
@@ -363,7 +364,7 @@ def build_kernel(
     fill_untouched = njit_stable(fill_untouched, name=f"{name}_fill_untouched")
 
     @njit_stable(name=f"{name}_finish_pass")
-    def finish_pass(st: Any, size: int, n_values: int, fill_value: float, extra: Any) -> AResult:
+    def finish_pass(st: Any, size: int, n_values: int, fill_value: float, extra: ExtraSlot) -> AResult:
         """The gate, the per-group finishing pass and the fill of the untouched
         groups - the same last third of an aggregation's work in the sequential
         and the parallel path."""
@@ -392,7 +393,7 @@ def build_kernel(
                     i: int,
                     val: float,
                     fill_value: float,
-                    extra: Any,
+                    extra: ExtraSlot,
                 ) -> None:
                     if val == val:
                         update_c(st, ri, i, val, fill_value, extra)
@@ -406,7 +407,7 @@ def build_kernel(
             a: npt.NDArray[np.number],
             st: Any,
             fill_value: float,
-            extra: Any,
+            extra: ExtraSlot,
             size: int,
         ) -> int:
             # a function of its own on purpose: arrays living in the caller's
@@ -458,7 +459,7 @@ def build_kernel(
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
-            extra: Any,
+            extra: ExtraSlot,
         ) -> AResult | list[AResult]:
             st = init_c(n_groups, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
             seed_c(st, a)
@@ -490,7 +491,7 @@ def build_kernel(
                 out_dtype: np.dtype,
                 aux_dtype: np.dtype,
                 fill_value: float,
-                extra: Any,
+                extra: ExtraSlot,
                 n_threads: int,
                 machine: Any,
                 state_bytes: int,

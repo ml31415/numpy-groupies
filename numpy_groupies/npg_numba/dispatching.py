@@ -28,7 +28,7 @@ from numpy_groupies.fills import (
     check_fill_value,
     resolve_fill_value,
 )
-from numpy_groupies.functions import QUANTILE_METHODS, func_extras
+from numpy_groupies.functions import QUANTILE_METHODS, ExtraValues, func_extras
 from numpy_groupies.inputs import input_validation, shape_answer
 from numpy_groupies.npg_numba import mt as npg_mt
 from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair, StateLayout
@@ -212,7 +212,7 @@ def _driver_call(handle: KernelHandle, n_extras: int) -> Callable[..., Any]:
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: AScalar,
-        extra: tuple[Any, ...],
+        extra: ExtraValues,
     ) -> AResult | list[AResult]:
         if mt_driver is not None and group_idx.size >= min_values:
             # the thread count is asked of every call, see above
@@ -245,11 +245,11 @@ def _driver_call(handle: KernelHandle, n_extras: int) -> Callable[..., Any]:
     return call
 
 
-def _check_quantile(limit: float) -> Callable[[tuple[Any, ...]], tuple[Any, ...]]:
+def _check_quantile(limit: float) -> Callable[[tuple[Any, ...]], ExtraValues]:
     """The check of the quantile and of its method - the quantile a fraction,
     the percentile a percentage, whose kernel scales the argument down itself."""
 
-    def check(extra: tuple[Any, ...]) -> tuple[Any, ...]:
+    def check(extra: tuple[Any, ...]) -> ExtraValues:
         q, method = extra
         if not 0.0 <= q <= limit:
             raise ValueError(f"Quantiles must be in the range [0, {round(limit)}]")
@@ -260,7 +260,7 @@ def _check_quantile(limit: float) -> Callable[[tuple[Any, ...]], tuple[Any, ...]
     return check
 
 
-def _check_topk(extra: tuple[Any, ...]) -> tuple[Any, ...]:
+def _check_topk(extra: tuple[Any, ...]) -> ExtraValues:
     """The check of the number of the values of the topk: a fraction or a
     negative k would fail to type inside the compiled driver, saying nothing a
     caller can act on."""
@@ -270,7 +270,9 @@ def _check_topk(extra: tuple[Any, ...]) -> tuple[Any, ...]:
 
 # the checks of the arguments an operation has of its own, by the name of the
 # function - asked once per call, before the driver is reached
-_EXTRA_CHECKS: dict[str, Callable[[tuple[Any, ...]], tuple[Any, ...]]] = {
+# what a caller hands over is whatever the caller wrote: the check takes it
+# as it is, and answers the values the driver is called with
+_EXTRA_CHECKS: dict[str, Callable[[tuple[Any, ...]], ExtraValues]] = {
     "quantile": _check_quantile(1.0),
     "percentile": _check_quantile(100.0),
     "topk": _check_topk,
@@ -438,7 +440,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
 
         if ndim_idx <= 1 and func == "topk":
             # the topk answers (size, k)
-            check_topk_shape(ret, flat_size, extra[0])
+            check_topk_shape(ret, flat_size, int(extra[0]))
         ret = shape_answer(ret, validated, fill_value, order, axis, func)
         if is16 and user_dtype is None:
             ret = cast(AResult, round_float16(ret))

@@ -15,7 +15,7 @@ from numpy_groupies.dtypes import (
     is_temporal_input,
 )
 from numpy_groupies.fills import check_fill_kind, check_fill_value_for_dtype, fill_kind_refusal
-from numpy_groupies.functions import func_extras, nan
+from numpy_groupies.functions import Extras, ExtraValue, func_extras, nan
 from numpy_groupies.npg_numba.jit import register_overload
 from numpy_groupies.npg_numba.kernel.checks import (
     FLAT_INPUT,
@@ -56,7 +56,7 @@ from numpy_groupies.validation import (
 # (``numpy_groupies.functions.FUNC_EXTRAS``) - except the trapezoid ``dx``,
 # carried as the integer 1: a float in the driver slot compiles the trapezoid
 # kernel a few percent slower (the nan variant measured ~3% slower).
-KERNEL_ARGUMENT_DEFAULTS: dict[str, Any] = {"dx": 1}
+KERNEL_ARGUMENT_DEFAULTS: dict[str, ExtraValue] = {"dx": 1}
 
 # what the python half of a kernel call hands the driver: the two checked
 # arrays, the resolved dtype pair and the resolved fill value
@@ -297,7 +297,7 @@ def _call_kernel_stub(
     a: Any,
     size: int,
     fill_value: AScalar | None,
-    *extra_args: Any,
+    *extra_args: ExtraValue,
 ) -> AResult | list[AResult]:
     """The python half of a call of a kernel: the two arrays, the size, the two
     dtypes and the fill value - plus, for an operation that has them, the
@@ -374,7 +374,7 @@ def build(name, driver, resolve, prepare, tick):
 
 
 @functools.cache
-def _kernel_builder(extras: tuple[tuple[str, str, Any], ...]) -> Callable[..., _Kernel]:
+def _kernel_builder(extras: Extras) -> Callable[..., _Kernel]:
     """The builder of the two functions of a kernel - the python entry point
     and the typing function of the overload - for the operations that take
     ``extras`` as the arguments of their own.

@@ -15,6 +15,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.build import StateLayout, TickKernel, build_kernel, make_tick_call
 from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64, rule_real_float
@@ -206,7 +207,7 @@ def _mean_seed(st: MeanState, a: npt.NDArray[np.number]) -> None:
         st.high[0] = a[0]
 
 
-def _mean_update(st: MeanState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _mean_update(st: MeanState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     st.counts[ri] += 1
     st.out[ri] += val
     _track_extrema(val, st.low, st.high)
@@ -216,7 +217,7 @@ def _mean_gate(st: MeanState, n_values: int) -> None:
     _mean_limit_check(st.low[0], st.high[0], n_values)
 
 
-def _mean_finish(st: MeanState, g: int, fill_value: float, extra: Any) -> float:
+def _mean_finish(st: MeanState, g: int, fill_value: float, extra: ExtraSlot) -> float:
     # the mean takes nothing of its own, so the driver reaches this with the
     # zero of an operation without an argument and the test is the plain one of
     # a group that received a value at all
@@ -227,7 +228,7 @@ def _mean_finish(st: MeanState, g: int, fill_value: float, extra: Any) -> float:
     return fill_value
 
 
-def _mean_combine(acc: MeanState, other: MeanState, fill_value: float, extra: Any) -> None:
+def _mean_combine(acc: MeanState, other: MeanState, fill_value: float, extra: ExtraSlot) -> None:
     """The states of two chunks of the data, folded into one: the sums and
     the counts add up, the extrema are the ones of both chunks."""
     out: np.ndarray = acc.out
@@ -299,7 +300,7 @@ def _make_tick_mean_update(nan: bool) -> Callable[..., None]:
     costs a fifth of the kernel even on clean data.
     """
 
-    def _tick_mean_update(st: TickMeanState, ri: int, i: int, val: int, fill_value: int, extra: Any) -> None:
+    def _tick_mean_update(st: TickMeanState, ri: int, i: int, val: int, fill_value: int, extra: ExtraSlot) -> None:
         if nan and val == INT64_MIN:
             return
         if val == INT64_MIN:
@@ -321,7 +322,7 @@ _tick_mean_update = _make_tick_mean_update(False)
 _tick_mean_update_nan = _make_tick_mean_update(True)
 
 
-def _tick_mean_finish(st: TickMeanState, g: int, fill_value: int, extra: Any) -> int:
+def _tick_mean_finish(st: TickMeanState, g: int, fill_value: int, extra: ExtraSlot) -> int:
     """The mean of the ticks of a group, rounded half to even - the exact
     deviation sum makes quotient and remainder exact."""
     if st.poisoned[g]:
@@ -349,7 +350,7 @@ def _tick_mean_finish(st: TickMeanState, g: int, fill_value: int, extra: Any) ->
     return fill_value
 
 
-def _tick_mean_combine(acc: TickMeanState, other: TickMeanState, fill_value: int, extra: Any) -> None:
+def _tick_mean_combine(acc: TickMeanState, other: TickMeanState, fill_value: int, extra: ExtraSlot) -> None:
     """The states of two chunks of the data, folded into one.
 
     The deviations of the other chunk are moved to this one's origin by the
@@ -471,7 +472,7 @@ def _moment_seed(st: MomentState, a: npt.NDArray[np.number]) -> None:
         st.high[0] = a[0]
 
 
-def _moment_update(st: MomentState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _moment_update(st: MomentState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     """Accumulate one value into the running central moments - Welford, so a
     large offset cannot erase the small deviations the higher moments are
     made of."""
@@ -493,7 +494,7 @@ def _moment_update(st: MomentState, ri: int, i: int, val: float, fill_value: flo
     _track_extrema(val, st.low, st.high)
 
 
-def _moment_update_nan(st: MomentState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _moment_update_nan(st: MomentState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     """The same accumulation, with the nans left out - a copy on purpose: a
     call would make the nan loop ten times slower than the plain one."""
     if val != val:
@@ -518,7 +519,7 @@ def _moment_gate(st: MomentState, n_values: int) -> None:
     _mean_limit_check(st.low[0], st.high[0], n_values)
 
 
-def _moment_combine(acc: MomentState, other: MomentState, fill_value: float, extra: Any) -> None:
+def _moment_combine(acc: MomentState, other: MomentState, fill_value: float, extra: ExtraSlot) -> None:
     """The states of two chunks of the data, folded into one.
 
     The Welford moments are about their own chunk's mean, so the merge of
@@ -581,7 +582,7 @@ def _moment_combine(acc: MomentState, other: MomentState, fill_value: float, ext
                 acc.high[0] = other.high[0]
 
 
-def _skew_finish(st: MomentState, g: int, fill_value: float, extra: Any) -> float:
+def _skew_finish(st: MomentState, g: int, fill_value: float, extra: ExtraSlot) -> float:
     n = st.counts[g]
     if n == 0:
         return fill_value
@@ -595,7 +596,7 @@ def _skew_finish(st: MomentState, g: int, fill_value: float, extra: Any) -> floa
     return skew
 
 
-def _kurt_finish(st: MomentState, g: int, fill_value: float, extra: Any) -> float:
+def _kurt_finish(st: MomentState, g: int, fill_value: float, extra: ExtraSlot) -> float:
     n = st.counts[g]
     if n == 0:
         return fill_value
@@ -750,7 +751,7 @@ def _std_seed(st: StdState, a: npt.NDArray[np.number]) -> None:
         st.high[0] = a[0]
 
 
-def _std_update(st: StdState, ri: int, i: int, val: float, fill_value: float, extra: Any) -> None:
+def _std_update(st: StdState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     st.counts[ri] += 1
     if isinstance(val, bool):
         st.dev[ri] += val
@@ -764,7 +765,7 @@ def _std_gate(st: StdState, n_values: int) -> None:
     _span_limit_check(st.low[0], st.high[0], n_values)
 
 
-def _std_combine(acc: StdState, other: StdState, fill_value: float, extra: Any) -> None:
+def _std_combine(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
     """The states of two chunks of the data, folded into one, with the anchor
     correction of the centered input.  The overload has to replace a function
     that is *called* - an overload of this function itself would never run.
@@ -772,13 +773,13 @@ def _std_combine(acc: StdState, other: StdState, fill_value: float, extra: Any) 
     _fold_std(acc, other, fill_value, extra)
 
 
-def _fold_std(acc: StdState, other: StdState, fill_value: float, extra: Any) -> None:
+def _fold_std(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
     """The fold of the two states - the integer and the inexact input differ."""
     raise NotImplementedError  # replaced by the overload below
 
 
 @register_overload(_fold_std)
-def _fold_std_overload(acc: StdState, other: StdState, fill_value: float, extra: Any) -> Callable[..., None]:
+def _fold_std_overload(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> Callable[..., None]:
     # the dtype of the anchor field (the fourth) tells the cases apart - the
     # fields are reached through their types in the typing of the overload,
     # and the argument annotations must match the implementation's (numba
@@ -788,7 +789,7 @@ def _fold_std_overload(acc: StdState, other: StdState, fill_value: float, extra:
     acc_type: Any = acc
     if isinstance(acc_type.types[3].dtype, nb.types.Integer):
 
-        def _impl_integer(acc: StdState, other: StdState, fill_value: float, extra: Any) -> None:
+        def _impl_integer(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
             # every chunk is centered on its own first value - the deviations
             # and squares are corrected for the anchor difference:
             #   sum(v - a)     = sum(v - b) + (b - a) * n
@@ -817,7 +818,7 @@ def _fold_std_overload(acc: StdState, other: StdState, fill_value: float, extra:
 
     if isinstance(acc_type.types[3].dtype, nb.types.Complex):
 
-        def _impl_complex(acc: StdState, other: StdState, fill_value: float, extra: Any) -> None:
+        def _impl_complex(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
             # the squared magnitudes are corrected with the conjugate of the
             # anchor difference:
             #   sum(v - a)    = sum(v - b) + (b - a) * n
@@ -842,7 +843,7 @@ def _fold_std_overload(acc: StdState, other: StdState, fill_value: float, extra:
 
         return _impl_complex
 
-    def _impl_inexact(acc: StdState, other: StdState, fill_value: float, extra: Any) -> None:
+    def _impl_inexact(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
         # every chunk is centered on its own first value - the deviations
         # and squares are corrected for the anchor difference:
         #   sum(v - a)     = sum(v - b) + (b - a) * n

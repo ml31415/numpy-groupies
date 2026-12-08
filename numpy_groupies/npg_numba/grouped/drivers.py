@@ -11,7 +11,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.functions import func_extras
+from numpy_groupies.functions import ExtraSlot, func_extras
 from numpy_groupies.npg_numba.grouped.place import group_mt_setup, place_values
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
@@ -72,7 +72,7 @@ def _group_drivers(
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
-        extra: Any,
+        extra: ExtraSlot,
     ) -> npt.NDArray[np.number]:
         out = np.full(n_groups, fill_value, out_dtype)
         counts, starts, a_sorted = place_values(group_idx, a, n_groups)
@@ -93,7 +93,7 @@ def _group_drivers(
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
-        extra: Any,
+        extra: ExtraSlot,
         n_threads: int,
         cache_limit: int = 0,
         state_bytes: int = 8,
