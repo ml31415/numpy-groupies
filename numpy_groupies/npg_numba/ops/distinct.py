@@ -16,8 +16,12 @@ from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import (
     build_custom_kernel,
 )
+from numpy_groupies.npg_numba.kernel.checks import is_compiled_for
 from numpy_groupies.npg_numba.kernel.rules import rule_int64, rule_same
 from numpy_groupies.npg_numba.ordering import is_less
+from numpy_groupies.npg_numpy import aggregate as aggregate_np
+from numpy_groupies.registry import FuncName
+from numpy_groupies.typing import AResult
 
 # the cost per value of the sequential kernels (see ``grouped.drivers``): the
 # distinct count and the mode count their values in a hash table, no ordering
@@ -134,8 +138,29 @@ _nunique_driver_factory, _nunique_mt_driver_factory = group_driver_factories(
 )
 
 
+def _answer_with_numpy(
+    group_idx: npt.NDArray[np.integer],
+    a: npt.NDArray[Any],
+    func: FuncName,
+    size: Any,
+    fill_value: Any,
+    order: Any,
+    dtype: Any,
+    axis: Any,
+    **kwargs: Any,
+) -> AResult:
+    """A column of strings: the hash of this module is compiled for numbers,
+    so the numpy implementation counts the distinct strings and finds the
+    most frequent one."""
+    return aggregate_np(
+        group_idx, a, func, size=size, fill_value=fill_value, order=order, dtype=dtype, axis=axis, **kwargs
+    )
+
+
 nunique_k = build_custom_kernel(
     "nunique",
+    fallback=_answer_with_numpy,
+    placeable=is_compiled_for,
     driver_factory=_nunique_driver_factory,
     mt_driver_factory=_nunique_mt_driver_factory,
     rule=rule_int64,
@@ -239,6 +264,8 @@ _mode_driver_factory, _mode_mt_driver_factory = group_driver_factories(
 
 mode_k = build_custom_kernel(
     "mode",
+    fallback=_answer_with_numpy,
+    placeable=is_compiled_for,
     driver_factory=_mode_driver_factory,
     mt_driver_factory=_mode_mt_driver_factory,
     rule=rule_same,

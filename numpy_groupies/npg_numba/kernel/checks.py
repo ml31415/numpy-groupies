@@ -22,7 +22,9 @@ from numpy_groupies.validation import (
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
+    STRINGS_NOT_COMPILED,
     TOO_LARGE_SIZE_PREFIX,
+    check_string_function,
     is_integer_dtype,
     is_numeric_dtype,
     is_string_dtype,
@@ -50,7 +52,8 @@ def resolve_default_fill(fill_default: AScalar, out_dtype: np.dtype) -> AFillSca
 
 
 # What the drivers of this package are written for: two flat 1d arrays, of
-# integer labels and of numeric values, of the same length and not empty.
+# integer labels and of values - numbers, dates, durations or strings - of the
+# same length and not empty.
 # Shape and dtype are what a type knows - jitted code is answered by the
 # typing function of the kernel, a python call by its body, and the two value
 # checks go into both entry points (see ``make_stub``).  ``aggregate()`` is
@@ -190,6 +193,24 @@ def fill_differs(fill_value: Any, forced_fill: float) -> bool:
             return True
         return bool(np.int64(fill_value) != np.int64(int(forced_fill)))
     return bool(fill_value != forced_fill)
+
+
+# the kernels that hash their values: no hash of a string is compiled, and
+# ``aggregate()`` hands a column of them to the numpy implementation
+KERNELS_WITHOUT_STRINGS = ("nunique", "mode")
+
+
+def check_string_kernel(name: str) -> None:
+    """Refuse a kernel that does not take a column of strings: the functions
+    that compute with their values, and the ones not compiled for strings."""
+    check_string_function(name)
+    if name.removeprefix("nan") in KERNELS_WITHOUT_STRINGS:
+        raise TypeError(STRINGS_NOT_COMPILED.format(func=name))
+
+
+def is_compiled_for(dtype: np.dtype | None) -> bool:
+    """Whether the kernels of ``KERNELS_WITHOUT_STRINGS`` take the dtype."""
+    return not is_string_dtype(dtype)
 
 
 @njit_stable

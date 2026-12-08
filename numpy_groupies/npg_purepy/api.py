@@ -20,6 +20,7 @@ from numpy_groupies.functions import (
     forced_float_types,
     forced_real_float_types,
     func_argument_default,
+    hands_out_values,
 )
 from numpy_groupies.npg_purepy.compose import answer_groups
 from numpy_groupies.npg_purepy.ops import (
@@ -35,7 +36,9 @@ from numpy_groupies.registry import (
     resolve_name,
 )
 from numpy_groupies.validation import (
+    BYTES_NOT_TAKEN,
     EMPTY_GROUP_IDX,
+    FILL_NOT_A_STRING,
     GROUP_IDX_TOO_MANY_DIMS,
     LENGTH_MISMATCH,
     NEGATIVE_INDICES,
@@ -245,9 +248,22 @@ def aggregate(
     # nan is only a sensible default where the output datatype can hold it;
     # the averaging functions answer floats, the squared sums stay exact
     result_dtype = _a_dtype(vals)
-    if result_dtype is str:
-        # strings are counted, ordered and handed out: nothing is computed with them
-        check_string_function(funcname)
+    # the values of an object column are whatever they are: its strings are
+    # ordered as python orders them, and no rule of a column of strings holds
+    is_object_column = getattr(values_dtype, "kind", None) == "O"
+    if isinstance(funcname, str) and not is_object_column:
+        if result_dtype is str:
+            # strings are counted, ordered and handed out: nothing is computed with them
+            check_string_function(funcname)
+            if (
+                hands_out_values(funcname)
+                and fill_value is not DEFAULT_FILL_VALUE
+                and fill_value is not None
+                and not isinstance(fill_value, str)
+            ):
+                raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
+        elif result_dtype is int and any(isinstance(value, bytes) for value in vals):
+            raise TypeError(BYTES_NOT_TAKEN)
     if (
         result_dtype is int
         and isinstance(funcname, str)

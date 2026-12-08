@@ -92,9 +92,11 @@ def resolve_fill_value(
         dtype is None or key in forced_float_types or key in forced_real_float_types or holds_nan(dtype)
     )
     value = default_fill_values.get(key)
-    if is_string_dtype(dtype) and (value is None or value != value):
+    if is_string_dtype(dtype) and value is not None and value != value:
         # no value of a group of strings: the string of nothing, which a
-        # result of strings holds where it holds no nan
+        # result of strings holds where it holds no nan.  A callable of the
+        # caller keeps the fill of every other column: what it answers for
+        # strings is its own business
         return ""
     if value is None:
         # a custom callable has no function specific default
@@ -210,6 +212,9 @@ def check_fill_value_for_dtype(fill_value: AFillValue, dtype: npt.DTypeLike) -> 
     import numpy as np
 
     out_dtype: np.dtype = np.dtype(dtype)
+    if is_string_dtype(out_dtype) and isinstance(fill_value, (list, tuple, np.ndarray)) and len(fill_value):
+        # numpy would make the one string of the whole sequence
+        raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
     if is_string_dtype(out_dtype) and not isinstance(fill_value, (list, tuple, np.ndarray)):
         # numpy makes a string of anything, a nan as well - a fill that is
         # none is refused, and one the result would cut short

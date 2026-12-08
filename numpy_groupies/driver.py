@@ -19,7 +19,7 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import check_dtype, is_temporal_input, object_nan_mask, widen_strings_for_fill
+from numpy_groupies.dtypes import check_dtype, is_temporal_input, object_nan_mask, widen_strings
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_fill_kind,
@@ -205,7 +205,7 @@ def aggregate_with(
         if funcname.startswith("nan"):
             a, group_idx = _drop_nans(funcname, a, group_idx, len_counts_values)
 
-        a = widen_strings_for_fill(a, fill_value)
+        a = widen_strings(a, funcname, fill_value, dtype)
         # the overflow guess needs the (nan-filtered) input length;
         # flat_size counts output groups and can be much smaller
         dtype = check_dtype(dtype, funcname, a, len(group_idx))
