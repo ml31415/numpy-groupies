@@ -13,7 +13,6 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import nan
-from numpy_groupies.npg_numba.comparators import complex_less
 from numpy_groupies.npg_numba.grouped.place import group_mt_setup, place_values
 from numpy_groupies.npg_numba.grouped.select import select_value
 from numpy_groupies.npg_numba.jit import njit_stable
@@ -22,6 +21,7 @@ from numpy_groupies.npg_numba.kernel.build import (
 )
 from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
 from numpy_groupies.npg_numba.kernel.rules import rule_int64, rule_same
+from numpy_groupies.npg_numba.ordering import complex_less
 from numpy_groupies.temporal import NAT_TICK
 
 # the cost per value of the sequential kernels (see ``grouped.drivers``)

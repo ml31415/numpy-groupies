@@ -8,12 +8,12 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.npg_numba.comparators import complex_less
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import build_custom_kernel
 from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_too_large_for_size
 from numpy_groupies.npg_numba.kernel.rules import rule_int64
 from numpy_groupies.npg_numba.mt import mt_thread_plan
+from numpy_groupies.npg_numba.ordering import complex_less
 from numpy_groupies.validation import NEGATIVE_INDICES
 
 # the scan state per chunk: the best index, the value, the pending groups -
