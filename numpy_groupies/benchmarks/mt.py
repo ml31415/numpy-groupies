@@ -103,7 +103,6 @@ import argparse
 import contextlib
 import math
 import os
-import platform
 import signal
 import statistics
 import subprocess
@@ -114,7 +113,7 @@ import numba as nb
 import numpy as np
 
 from numpy_groupies import npg_numba
-from numpy_groupies.benchmarks import _release_numba_resources
+from numpy_groupies.benchmarks import _release_numba_resources, read_cpu_model
 from numpy_groupies.functions import func_extras
 from numpy_groupies.npg_numba import mt as package_mt
 from numpy_groupies.npg_numba.jit import njit_stable
@@ -217,17 +216,6 @@ def empty_parallel(group_idx):
 # the machine
 
 
-def _cpu_model() -> str:
-    try:
-        with open("/proc/cpuinfo") as info:
-            for line in info:
-                if line.startswith("model name"):
-                    return line.split(":", 1)[1].strip()
-    except OSError:
-        pass
-    return platform.processor() or "unknown"
-
-
 def _l3_bytes() -> int:
     try:
         out = subprocess.run(["lscpu"], capture_output=True, text=True, timeout=10, check=False).stdout
@@ -260,7 +248,7 @@ def _cgroup_quota() -> str:
 
 def machine_info() -> dict:
     return {
-        "cpu_model": _cpu_model(),
+        "cpu_model": read_cpu_model(),
         "physical_cores": physical_core_count(),
         "hardware_threads": logical_core_count(),
         "cgroup_quota": _cgroup_quota(),

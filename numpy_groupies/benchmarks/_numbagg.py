@@ -4,6 +4,9 @@ optional dependency (part of the dev extras), an ImportError on this module
 means it is not installed."""
 
 import numbagg
+import numpy as np
+
+from numpy_groupies.benchmarks._shared import name_function
 
 # numbagg compiles its grouped reductions to parallel-target gufuncs and
 # decides under its own hood what to do with the threads of the machine: the
@@ -14,24 +17,14 @@ import numbagg
 # where it runs.  The benchmark does not hold numbagg at one thread and does
 # not measure it twice: that is a decision of numbagg, and a second column
 # would only show the same numbers twice.
+#
+# numbagg 0.9 ships nan-guarded grouped reductions only: every one of them
+# leaves the nans out, which is the ``nan...`` function of this package and
+# not the plain one - that one answers a group that holds a nan with the nan.
+# So the nan functions are the column of numbagg, and the plain ones are
+# there only where numbagg answers them on values that hold no nan by their
+# making (see ``aggregate``).
 funcs = {
-    "sum": numbagg.group_nansum,
-    "prod": numbagg.group_nanprod,
-    "sumofsquares": numbagg.group_nansum_of_squares,
-    "len": numbagg.group_nancount,
-    "all": numbagg.group_nanall,
-    "any": numbagg.group_nanany,
-    "min": numbagg.group_nanmin,
-    "max": numbagg.group_nanmax,
-    "mean": numbagg.group_nanmean,
-    "std": numbagg.group_nanstd,
-    "var": numbagg.group_nanvar,
-    "first": numbagg.group_nanfirst,
-    "last": numbagg.group_nanlast,
-    "argmin": numbagg.group_nanargmin,
-    "argmax": numbagg.group_nanargmax,
-    "anynan": numbagg.group_nanany,
-    "allnan": numbagg.group_nanall,
     "nansum": numbagg.group_nansum,
     "nanprod": numbagg.group_nanprod,
     "nansumofsquares": numbagg.group_nansum_of_squares,
@@ -48,20 +41,21 @@ funcs = {
     "nanargmin": numbagg.group_nanargmin,
     "nanargmax": numbagg.group_nanargmax,
 }
-ddof_funcs = frozenset(("std", "var", "nanstd", "nanvar"))
+ddof_funcs = frozenset(("nanstd", "nanvar"))
 
 
-def aggregate(group_idx, a, func="sum", size=None, fill_value=None, order="C", dtype=None, axis=None, ddof=0):
+def aggregate(group_idx, a, func="sum", ddof=0):
     """numbagg grouped reductions as a benchmark participant.
 
-    numbagg 0.9 ships nan-guarded grouped reductions only, so the plain
-    funcs run through their nan twins - the benchmark's plain data is
-    nan-free, where the results coincide.  ``ddof`` defaults to 0 like in
-    the rest of this package (numbagg's own default is 1).  Operations
-    without a numbagg counterpart raise NotImplementedError and are
-    reported as "----".  ``size``/``fill_value`` are accepted but ignored:
-    numbagg infers the group count and fills empty groups itself (the
-    benchmark data leaves no group empty).
+    The ``nan...`` functions are the reductions of numbagg.  A plain function
+    is answered where numbagg has the means for the answer of this package:
+    the truth of the values and the flags of the nans hold no nan, and
+    neither do the labels, whose count is the number of the rows of a group.
+    The other plain functions have no counterpart - a sum that answers a nan
+    with the nan is none numbagg has - and raise NotImplementedError like
+    every operation numbagg does not have, reported as "----".  ``ddof``
+    defaults to 0 like in the rest of this package (numbagg's own default is
+    1).  numbagg finds the number of the groups itself.
 
     The threads of the machine are numbagg's own business: it compiles its
     grouped reductions to parallel targets and uses the pool where there is
@@ -69,7 +63,27 @@ def aggregate(group_idx, a, func="sum", size=None, fill_value=None, order="C", d
     the whole array being the core of the kernel.  The benchmark does not
     hold it at one thread and does not measure it a second time.
     """
-    name = func if isinstance(func, str) else getattr(func, "__name__", None)
+    name = name_function(func)
+    if name in ("anynan", "allnan"):
+        # the truth of the flags of the nans
+        flags = np.isnan(a)
+        return (numbagg.group_nanany if name == "anynan" else numbagg.group_nanall)(flags, group_idx).astype(bool)
+    if name in ("any", "all"):
+        # the truth of the values: a nan is no zero, so it is true
+        truth = a != 0
+        return (numbagg.group_nanany if name == "any" else numbagg.group_nanall)(truth, group_idx).astype(bool)
+    if name == "len":
+        # the rows of a group: the count of its labels, of which none is a nan
+        return numbagg.group_nancount(group_idx, group_idx)
+    if name == "nanall":
+        # no truth of a group of nans alone: numbagg answers the truth of
+        # nothing for it, and counts what there is
+        return (numbagg.group_nanall(a, group_idx) != 0) & (numbagg.group_nancount(a, group_idx) > 0)
+    if name in ("nanargmin", "nanargmax"):
+        # a group of nans alone has no position: a nan to numbagg, the fill
+        # value to the package
+        positions = funcs[name](a, group_idx)
+        return np.where(np.isnan(positions), -1, positions).astype(np.int64)
     fn = funcs.get(name)
     if fn is None:
         raise NotImplementedError(f"numbagg has no grouped '{name}'")

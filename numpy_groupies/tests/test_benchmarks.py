@@ -17,17 +17,24 @@ import time
 import numpy as np
 import pytest
 
+from numpy_groupies import aggregate
 from numpy_groupies.benchmarks import (
     COLUMN_ORDER,
+    _assert_same_result,
     _byte_snapshot,
     _numbagg,
     _restore,
+    _versions_line,
+    benchmark_data,
+    compose_threads_note,
     func_list,
     mt,
+    read_cpu_model,
     select_funcs,
     select_temporal_funcs,
     temporal_benchmark_data,
 )
+from numpy_groupies.benchmarks._shared import scatter_groups
 from numpy_groupies.npg_numba import mt as package_mt
 
 
@@ -116,6 +123,81 @@ def test_numbagg_column_exists_in_numbagg():
     # and the second column is gone
     assert not hasattr(_numbagg, "aggregate_mt")
     assert "numbagg-mt" not in COLUMN_ORDER
+
+
+# what a participant has to answer the way the package does: a group without
+# a nan, one with a nan in front, one of nans alone, one with a nan behind,
+# and a last group of nans alone, which a library may leave out of its answer
+PARTICIPANT_LABELS = np.array([0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5])
+PARTICIPANT_CLEAN = np.array([3.0, 0.0, 3.0, 6.0, 2.0, 5.0, 7.0, 7.0, 4.0, 1.0, 0.0, 2.0, 9.0, 9.0, 1.0, 5.0, 8.0, 6.0])
+PARTICIPANT_MIXED = PARTICIPANT_CLEAN.copy()
+PARTICIPANT_MIXED[[3, 6, 7, 10, 16, 17]] = np.nan
+
+
+@pytest.mark.parametrize("values", [PARTICIPANT_CLEAN, PARTICIPANT_MIXED], ids=["clean", "mixed"])
+@pytest.mark.parametrize("func", func_list, ids=lambda func: getattr(func, "__name__", func))
+@pytest.mark.parametrize("participant", ["_pandas", "_polars", "_numbagg", "_ufunc"])
+def test_participant_answers_what_package_answers(participant, func, values):
+    """A number measured on another answer says nothing: a plain function
+    answers a group that holds a nan with the nan, a nan function leaves the
+    nans out, a group of nans alone is a group without values - or the
+    participant says that it has no such function."""
+    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}")
+    func_name = getattr(func, "__name__", func)
+    want = aggregate(PARTICIPANT_LABELS, values, func=func)
+    try:
+        got = module.aggregate(PARTICIPANT_LABELS, values, func=func)
+    except NotImplementedError:
+        return
+    _assert_same_result(got, want, func_name)
+
+
+@pytest.mark.skipif(_numbagg is None, reason="numbagg is not installed")
+def test_numbagg_column_has_no_plain_reductions():
+    """numbagg has nan functions alone: a plain function that would answer a
+    nan with the nan is none of it, whatever the values hold."""
+    labels, values = np.array([0, 0, 1]), np.array([1.0, 3.0, 2.0])
+    for func in ("sum", "min", "mean", "std", "first", "argmax"):
+        with pytest.raises(NotImplementedError):
+            _numbagg.aggregate(labels, values, func=func)
+    np.testing.assert_array_equal(_numbagg.aggregate(labels, values, func="nansum"), [4.0, 2.0])
+    # the plain functions numbagg answers by its own means
+    np.testing.assert_array_equal(_numbagg.aggregate(labels, values, func="len"), [2, 1])
+    np.testing.assert_array_equal(_numbagg.aggregate(labels, values, func="all"), [True, True])
+
+
+def test_benchmark_data_holds_group_of_nans_and_group_without():
+    a, nana, group_idx = benchmark_data(size=50_000, groups=100)
+    assert np.isnan(nana[group_idx == 0]).all()
+    assert not np.isnan(nana[group_idx == 1]).any()
+    assert not np.isnan(a).any()
+    # few groups are large ones: a group of nans alone would be a share of
+    # the values the nan functions are not measured on
+    benchmark_data(size=5000, groups=10)
+
+
+def test_versions_line_names_machine_and_threads_of_participants():
+    """The numbers of a table say little without the machine and the threads
+    the participants worked with: the team of the numba backend, the pool of
+    polars."""
+    pytest.importorskip("polars")
+    line = _versions_line([("numpy", None), ("numba", None), ("polars", None)])
+    assert read_cpu_model() in line
+    assert f"{package_mt.physical_core_count()} cores" in line
+    assert compose_threads_note(["numpy", "numba", "polars"]) in line
+    assert compose_threads_note(["numpy"]) == ""
+    assert compose_threads_note(["numba"]).startswith("numba ")
+
+
+def test_groups_are_scattered_by_their_labels():
+    got = scatter_groups(np.array([3, 0]), np.array([1.5, 2.5]), "min")
+    np.testing.assert_array_equal(got, [2.5, np.nan, np.nan, 1.5])
+    # a position that is not there, a count of nothing
+    np.testing.assert_array_equal(scatter_groups(np.array([2]), np.array([7]), "argmax"), [-1, -1, 7])
+    np.testing.assert_array_equal(scatter_groups(np.array([2]), np.array([7]), "len"), [0, 0, 7])
+    # a row per group, and a group the library left out of its answer
+    got = scatter_groups(np.array([1]), np.array([[1.0, 2.0]]), "topk", size=3)
+    np.testing.assert_array_equal(got, [[np.nan, np.nan], [1.0, 2.0], [np.nan, np.nan]])
 
 
 @pytest.mark.skipif(_numbagg is None, reason="numbagg is not installed")

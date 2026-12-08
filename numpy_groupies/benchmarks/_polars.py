@@ -1,93 +1,137 @@
 """The polars participant of the benchmark: its group_by machinery.
 
-Like the pandas one, this is a reference implementation for the benchmark, not
-a backend of the package: it exists to have something to compare the numbers
-of the real implementations with.
+A reference for the numbers of the implementations of this package, not a
+backend of it: the wrapper turns one call of ``aggregate`` into the query of
+polars that answers the same, and the answer back into an array.
 """
 
-from collections.abc import Callable, Sequence
-from functools import partial
+from collections.abc import Callable
 from typing import Any, Literal, cast
 
 import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from numpy_groupies import aggregate_np
-from numpy_groupies.driver import (
-    aggregate_with,
-    aliasing,
-)
-from numpy_groupies.dtypes import (
-    check_dtype,
-    is_complex_input,
-)
-from numpy_groupies.fills import DEFAULT_FILL_VALUE
-from numpy_groupies.functions import aggregate_common_doc
-from numpy_groupies.registry import (
-    Registry,
-    Resolved,
-    custom_callable,
-    funcs_no_separate_nan,
-)
-from numpy_groupies.typing import AFillValue, AResult, AScalar, RavelOrder
+from numpy_groupies.benchmarks._shared import name_function, scatter_groups
 
 # the engines of a lazy query, the ones polars knows since 1.29
 Engine = Literal["in-memory", "streaming"]
 
-# the expressions of the group_by machinery, per function name
+# the values of a group, and the ones of them that are no nan
+_VALUES = pl.col("a")
+_KEPT = pl.col("a").drop_nans()
+
+
+def _reduce_position(descending: bool) -> pl.Expr:
+    """The position of the extreme in the input, not in the group: the
+    position is a column of its own, ordered by the values with the ties in
+    the order of the input, and its first is the first position of the
+    extreme - as the package answers it.  The nans are no values to the
+    extremes of polars; they go last here as well.
+
+    ``arg_min`` and ``arg_max`` are quicker (2.8 ms against 4.3 ms), but name
+    any of the positions of a tie since polars 2.2, and the data holds many
+    zeros.  The rows that hold the extreme, filtered and the first of them
+    taken, order nothing and still took twice the time (10.5 ms against
+    5.6 ms, measured in turns).
+    """
+    return (
+        pl.col("i").sort_by(_VALUES.fill_nan(None), descending=descending, nulls_last=True, maintain_order=True).first()
+    )
+
+
+def _reduce_kept_position(descending: bool) -> pl.Expr:
+    """The position of the extreme of the values that are no nan - a group of
+    nans alone has none, and answers the fill value."""
+    return pl.when(_VALUES.is_not_nan().any()).then(_reduce_position(descending)).otherwise(-1)
+
+
+# the expressions of the plain functions: a nan is a value to them.  It goes
+# through the arithmetic of polars as it goes through the one of numpy; where
+# polars leaves it out or orders it - the median, the quantile, the moments
+# - the group that holds one is answered with the nan afterwards (see
+# ``_POISONED_BY_NAN``)
 _EXPRESSIONS: dict[str, Callable[[], pl.Expr]] = {
-    "sum": lambda: pl.col("a").sum(),
-    "prod": lambda: pl.col("a").product(),
-    "min": lambda: pl.col("a").min(),
-    "max": lambda: pl.col("a").max(),
-    "mean": lambda: pl.col("a").mean(),
-    "median": lambda: pl.col("a").median(),
+    "sum": lambda: _VALUES.sum(),
+    "prod": lambda: _VALUES.product(),
+    "sumofsquares": lambda: (_VALUES * _VALUES).sum(),
+    # the mean of every pair of neighbours: the first value of a group has
+    # none before it, and the null of that pair is no part of the sum
+    "trapezoid": lambda: ((_VALUES + _VALUES.shift(1)) / 2).sum(),
+    # the values of a group in their order, a row per value like the
+    # cumulations; a nan is the largest value to polars and goes last
+    "sort": lambda: _VALUES.sort(),
+    # the values of a group as they stand
+    "array": lambda: _VALUES,
+    # the extremes that answer a nan where there is one
+    "min": lambda: _VALUES.nan_min(),
+    "max": lambda: _VALUES.nan_max(),
+    "mean": lambda: _VALUES.mean(),
+    "median": lambda: _VALUES.median(),
     # polars interpolates the quantile to the nearest value by default, while
     # numpy - and the package - interpolate it linearly
-    "quantile": lambda: pl.col("a").quantile(0.5, interpolation="linear"),
-    "var": lambda: pl.col("a").var(),
-    "std": lambda: pl.col("a").std(),
+    "quantile": lambda: _VALUES.quantile(0.5, interpolation="linear"),
     # the moments of the deviations from the mean: polars computes the
     # biased ones (the moments of the population), the package - like pandas
     # - the corrected ones, so the correction is applied further down
-    "skew": lambda: pl.col("a").skew(),
-    "kurt": lambda: pl.col("a").kurtosis(),
-    "first": lambda: pl.col("a").first(),
-    "last": lambda: pl.col("a").last(),
-    "cumsum": lambda: pl.col("a").cum_sum(),
-    "cumprod": lambda: pl.col("a").cum_prod(),
-    "cummax": lambda: pl.col("a").cum_max(),
-    "cummin": lambda: pl.col("a").cum_min(),
-    "all": lambda: pl.col("a").all(),
-    "any": lambda: pl.col("a").any(),
+    "skew": lambda: _VALUES.skew(),
+    "kurt": lambda: _VALUES.kurtosis(),
+    "first": lambda: _VALUES.first(),
+    "last": lambda: _VALUES.last(),
+    "cumsum": lambda: _VALUES.cum_sum(),
+    "cumprod": lambda: _VALUES.cum_prod(),
+    "cummax": lambda: _VALUES.cum_max(),
+    "cummin": lambda: _VALUES.cum_min(),
+    # a nan is no zero, so it is true
+    "all": lambda: (_VALUES != 0).all(),
+    "any": lambda: (_VALUES != 0).any(),
     # the length of a group is the number of its rows
-    "len": lambda: pl.col("a").len(),
-    # the number of the distinct values of a group - polars counts the nans
-    # as a value of their own, like the package does
-    "nunique": lambda: pl.col("a").n_unique(),
-    # polars has no nan-aware reductions: the nans are values there, so the
-    # nan-functions ask the mask of them
-    "anynan": lambda: pl.col("a").is_nan().any(),
-    "allnan": lambda: pl.col("a").is_nan().all(),
-    # the position of the extreme in the input, not in the group: the position
-    # is a column of its own, ordered by the values with the ties in the
-    # order of the input, and its first is the first position of the extreme
-    # - as the package answers it.  ``arg_min`` and ``arg_max`` are quicker
-    # (2.8 ms against 4.3 ms), but name any of the positions of a tie since
-    # polars 2.2, and the data holds many zeros.  The nans are no values to
-    # polars' extremes; they go last here as well
-    "argmax": lambda: (
-        pl.col("i").sort_by(pl.col("a").fill_nan(None), descending=True, nulls_last=True, maintain_order=True).first()
-    ),
-    "argmin": lambda: pl.col("i").sort_by(pl.col("a").fill_nan(None), nulls_last=True, maintain_order=True).first(),
+    "len": lambda: _VALUES.len(),
+    # polars counts the nans as a value of their own, like the package does
+    "nunique": lambda: _VALUES.n_unique(),
+    "anynan": lambda: _VALUES.is_nan().any(),
+    "allnan": lambda: _VALUES.is_nan().all(),
+    "argmax": lambda: _reduce_position(descending=True),
+    "argmin": lambda: _reduce_position(descending=False),
 }
 
-# the functions whose result polars reports per group, and that the group
-# holding a nan poisons: polars skips the nans in the extremes and in the
-# median, while the package counts a nan as a value that makes the whole group
-# answer with the nan
-_POISONED_BY_NAN = frozenset(["min", "max", "median", "quantile", "percentile", "argmax", "argmin", "skew", "kurt"])
+# the expressions of the ``nan...`` functions: the values without their nans.
+# A group of nans alone is an empty one to them, and polars answers it with a
+# null - the nan of the floating answers, the fill value of the others
+_NAN_EXPRESSIONS: dict[str, Callable[[], pl.Expr]] = {
+    "sum": lambda: _KEPT.sum(),
+    "prod": lambda: _KEPT.product(),
+    "sumofsquares": lambda: (_KEPT * _KEPT).sum(),
+    "trapezoid": lambda: ((_KEPT + _KEPT.shift(1)) / 2).sum(),
+    "min": lambda: _KEPT.min(),
+    "max": lambda: _KEPT.max(),
+    "mean": lambda: _KEPT.mean(),
+    "median": lambda: _KEPT.median(),
+    "quantile": lambda: _KEPT.quantile(0.5, interpolation="linear"),
+    "skew": lambda: _KEPT.skew(),
+    "kurt": lambda: _KEPT.kurtosis(),
+    "first": lambda: _KEPT.first(),
+    "last": lambda: _KEPT.last(),
+    # no truth of a group of nans alone
+    "all": lambda: (_KEPT != 0).all() & _VALUES.is_not_nan().any(),
+    "any": lambda: (_KEPT != 0).any(),
+    "len": lambda: _VALUES.is_not_nan().sum(),
+    "nunique": lambda: _KEPT.n_unique(),
+    "argmax": lambda: _reduce_kept_position(descending=True),
+    "argmin": lambda: _reduce_kept_position(descending=False),
+}
+
+# the functions that know no nan variant and leave the nans out all the same:
+# the most frequent of the values - the smallest of them where several share
+# the count - and the largest of them, in their order
+_TOPK = 5
+_EXPRESSIONS["mode"] = lambda: _KEPT.mode().min()
+_EXPRESSIONS["topk"] = lambda: _KEPT.top_k(_TOPK).sort(descending=True)
+
+# the plain functions polars answers without the nan a group holds, while the
+# package answers such a group with the nan: the median and the quantile order
+# the nan as the largest value, the moments and the positions leave it out
+_POISONED_BY_NAN = frozenset(["median", "quantile", "argmax", "argmin", "skew", "kurt"])
 
 # the reductions whose aggregation is faster in the in-memory engine than in
 # the streaming one: the product multiplies over the whole group and the
@@ -152,52 +196,66 @@ def _collect(query: pl.LazyFrame, engine: Engine) -> pl.DataFrame:
         return cast("pl.DataFrame", collect())
 
 
-def _expression(funcname: str, ddof: int) -> pl.Expr:
+def _expression(plain: str, is_nan_version: bool, ddof: int) -> pl.Expr:
     """The expression of the group_by machinery for one function.
 
     The dispersion functions take the degrees of freedom, the others do not.
     """
-    if funcname == "var":
-        return pl.col("a").var(ddof=ddof)
-    if funcname == "std":
-        return pl.col("a").std(ddof=ddof)
-    return _EXPRESSIONS[funcname]()
+    values = _KEPT if is_nan_version else _VALUES
+    if plain == "var":
+        return values.var(ddof=ddof)
+    if plain == "std":
+        return values.std(ddof=ddof)
+    expressions = _NAN_EXPRESSIONS if is_nan_version else _EXPRESSIONS
+    if plain not in expressions:
+        raise NotImplementedError(f"the polars participant has no '{'nan' * is_nan_version}{plain}'")
+    return expressions[plain]()
 
 
-def _wrapper(
+def _correct_moment(plain: str, values: npt.NDArray[Any], counts: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    """The correction for the size of the group that pandas applies, and that
+    polars does not: the biased moments of the population become the unbiased
+    ones of the sample."""
+    n = counts.astype(np.float64)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        if plain == "skew":
+            return cast("npt.NDArray[Any]", values * np.sqrt(n * (n - 1)) / (n - 2))
+        return cast(
+            "npt.NDArray[Any]",
+            (n + 1) * (n - 1) * (values + 3) / ((n - 2) * (n - 3)) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3)),
+        )
+
+
+def aggregate(
     group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.number],
-    size: int | tuple[int, ...] | None,
-    fill_value: float,
-    func: str | Callable[..., AScalar] = "sum",
-    dtype: np.dtype | None = None,
+    a: npt.NDArray[Any],
+    func: str | Callable[..., Any] = "sum",
     ddof: int = 0,
-    **kwargs: Any,
-) -> npt.NDArray[np.number]:
-    if len(group_idx) == 0:
-        raise ValueError("group_idx must not be empty")
-    # scalar input needs broadcasting before anything group-based can run
-    a = a if np.ndim(a) else np.broadcast_to(a, len(group_idx))
-    funcname = func.__name__ if callable(func) else func
-    if funcname == "nancumsum":
+) -> npt.NDArray[Any]:
+    """The group_by of polars as a participant of the benchmark.
+
+    Answers what ``numpy_groupies.aggregate`` answers for flat labels and flat
+    values: a plain function answers a group that holds a nan with the nan,
+    a ``nan...`` function leaves the nans out.  ``ddof`` defaults to 0 like in
+    the rest of this package (the default of polars is 1).  A function the
+    wrapper has no expression for raises NotImplementedError and is reported
+    as "----".
+    """
+    name = name_function(func)
+    is_nan_version = name is not None and name.startswith("nan")
+    plain = "" if name is None else name.removeprefix("nan")
+    if name == "nancumsum":
         # the nans count as zero in the nan-version, while the plain version
         # propagates them (issues #79 and #91)
         a = np.where(np.isnan(a), 0, a)
-        func = "cumsum"
-        funcname = "cumsum"
-    # the nan-version of a function is the plain one over the values without
-    # their nans - the filter of the aggregate takes care of that, except
-    # for the arg-reductions, which mask the nans instead of dropping them
-    is_nan_version = funcname.startswith("nan")
-    plain = funcname[3:] if is_nan_version else funcname
-
-    if callable(func):
+        plain, is_nan_version = "cumsum", False
+    if name is None:
         # the callable gets the whole group, not its elements: implode() makes
         # a list of them, and the return type has to be told, since polars
         # cannot infer it from the callable
-        expression = pl.col("a").implode().map_elements(func, return_dtype=pl.Float64)
+        expression = _VALUES.implode().map_elements(func, return_dtype=pl.Float64)
     else:
-        expression = _expression(plain, ddof)
+        expression = _expression(plain, is_nan_version, ddof)
     # the columns of the query: the labels and the values, and the position of
     # every value in the input - only the arg-reductions name it, so only they
     # get the column.  A sum does not read positions, and the 4MB of them
@@ -210,160 +268,52 @@ def _wrapper(
     if plain.startswith("arg"):
         columns["i"] = pl.Series("i", _positions(len(group_idx)))
     query = pl.LazyFrame(columns)
-    if plain.startswith("cum"):
-        # the cumulative functions emit one value per input item, so they are
-        # a window over the labels and not an aggregation of them - the window
-        # keeps the order of the input
+    if plain.startswith("cum") or plain == "sort":
+        # the cumulative functions and the sort emit one value per input
+        # item, so they are a window over the labels and not an aggregation of
+        # them - the window keeps the rows of a group where they are
+        if plain in ("cummax", "cummin"):
+            # the running extremes of polars leave a nan behind them, while it
+            # stays for the rest of its group in the package
+            expression = pl.when(_VALUES.is_nan().cum_sum() > 0).then(float("nan")).otherwise(expression)
         window = query.with_columns(expression.over("g").alias("v"))
         # the in-memory engine, which keeps the order of the rows
         return _collect(window, "in-memory")["v"].to_numpy()
-    # the groups holding a nan have no extreme in the package, where the nan is
-    # a value that makes the whole group answer with the nan - polars asks for
-    # the flag of the group in the same aggregation, which is cheaper than a
-    # pass over the whole input in numpy (0.4ms of a cell of 4.6ms)
-    poisoned = plain in _POISONED_BY_NAN and not is_nan_version and a.dtype.kind in "fc"
-    # the moments are corrected for the size of their group, so it comes with
-    # them - it is free, the aggregation counts the rows anyway
+    # the groups a nan poisons are asked for in the same aggregation, which
+    # is cheaper than a pass over the whole input in numpy (0.4ms of a cell
+    # of 4.6ms)
+    poisoned = plain in _POISONED_BY_NAN and not is_nan_version
+    # the moments are corrected for the number of the values they are made
+    # of, so it comes with them, out of the same aggregation
     corrected = plain in ("skew", "kurt")
     # the groups come in no order of their own: the result is scattered into
     # the output by the labels, so the order of the groups does not matter -
     # and not keeping it is faster (2.2ms against 3.1ms for a sum)
     grouped = query.group_by("g", maintain_order=False)
-    # the columns of the aggregation: the moment itself, the flag of the
-    # groups a nan poisons, and the size of every group - the last two are
-    # only asked for when they are needed, and both come out of the same
-    # aggregation
     columns_of_agg: list[pl.Expr] = [expression.alias("v")]
     if poisoned:
-        columns_of_agg.append(pl.col("a").is_nan().any().alias("n"))
+        columns_of_agg.append(_VALUES.is_nan().any().alias("n"))
     if corrected:
-        columns_of_agg.append(pl.len().alias("c"))
-    aggregated = grouped.agg(columns_of_agg)
-    result = _collect(aggregated, _engine(plain))
+        columns_of_agg.append((_VALUES.is_not_nan().sum() if is_nan_version else pl.len()).alias("c"))
+    result = _collect(grouped.agg(columns_of_agg), _engine(plain))
 
-    # the dtype of the output: the base has resolved it for the known functions
-    # already, only a callable of the caller's own comes without one
-    if dtype is None:
-        dtype = check_dtype(dtype, plain, a, len(group_idx))
-    ret = np.full(size, fill_value, dtype=dtype)
     labels = result["g"].to_numpy()
+    if plain == "array":
+        # a list per group: an array of arrays, as the package hands them out
+        ret = np.empty(int(labels.max()) + 1, dtype=object)
+        ret[labels] = [values.to_numpy() for values in result["v"]]
+        return ret
+    if plain == "topk":
+        # a row per group, the largest value first; a group of fewer values
+        # has nulls behind them, the nan of the matrix
+        columns_of_k = [pl.col("v").list.get(k, null_on_oob=True).alias(str(k)) for k in range(_TOPK)]
+        return scatter_groups(labels, result.select(columns_of_k).to_numpy(), name)
     values = result["v"].to_numpy()
     if corrected:
-        # the correction for the size of the group that pandas applies, and
-        # that polars does not: the biased moments of the population become
-        # the unbiased ones of the sample
-        n = result["c"].to_numpy().astype(np.float64)
-        if plain == "skew":
-            values = values * np.sqrt(n * (n - 1)) / (n - 2)
-        else:
-            values = (n + 1) * (n - 1) * (values + 3) / ((n - 2) * (n - 3)) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
-    ret[labels] = values
+        values = _correct_moment(plain, values, result["c"].to_numpy())
+    ret = scatter_groups(labels, values, name)
     if poisoned:
-        # the groups holding a nan: polars skips the nans in the extremes, the
-        # package does not, so such a group has no extreme at all
-        bad = labels[result["n"].to_numpy()]
-        if plain in ("argmax", "argmin"):
-            # the position of an extreme that does not exist
-            ret[bad] = fill_value
-        else:
-            ret[bad] = np.nan
+        # the group that holds a nan has no position of an extreme, and the
+        # nan for every other answer
+        ret[labels[result["n"].to_numpy()]] = -1 if plain.startswith("arg") else np.nan
     return ret
-
-
-_supported_funcs = [
-    "sum",
-    "prod",
-    "all",
-    "any",
-    "min",
-    "max",
-    "mean",
-    "median",
-    "quantile",
-    "var",
-    "std",
-    "skew",
-    "kurt",
-    "first",
-    "last",
-    "cumsum",
-    "cumprod",
-    "cummax",
-    "cummin",
-    "len",
-    "nunique",
-    "anynan",
-    "allnan",
-    "argmax",
-    "argmin",
-]
-_op_dict: dict[str, Callable[..., AResult]] = {fn: partial(_wrapper, func=fn) for fn in _supported_funcs}
-_op_dict.update(
-    ("nan" + fn, partial(_wrapper, func="nan" + fn)) for fn in _supported_funcs if fn not in funcs_no_separate_nan
-)
-# the nan-versions of the extremes are the plain ones over the values without
-# their nans - the filter of the aggregate takes care of that
-_op_dict["nancumsum"] = partial(_wrapper, func="nancumsum")
-
-
-def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
-    """The operation of a callable of the caller's own.
-
-    polars' group_by machinery takes any callable, so the wrapper of this
-    backend runs it.
-    """
-    callable_ = custom_callable(func)
-    return Resolved(callable_, partial(_wrapper, func=callable_))
-
-
-dispatch = Registry(_op_dict, aliasing, _custom_operation)
-
-
-def aggregate(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.number],
-    func: str | Callable[..., AScalar] = "sum",
-    size: int | Sequence[int] | None = None,
-    fill_value: AFillValue = DEFAULT_FILL_VALUE,
-    order: RavelOrder = "C",
-    dtype: npt.DTypeLike = None,
-    axis: int | None = None,
-    **kwargs: Any,
-) -> Any:
-    if is_complex_input(a):
-        # polars' group_by kernels have no signatures for complex dtypes - the
-        # numpy implementation handles complex values, scalars included
-        return aggregate_np(
-            group_idx,
-            a,
-            func=func,
-            size=size,
-            fill_value=fill_value,
-            order=order,
-            dtype=dtype,
-            axis=axis,
-            **kwargs,
-        )
-    return aggregate_with(
-        dispatch,
-        group_idx,
-        a,
-        func,
-        size=size,
-        fill_value=fill_value,
-        order=order,
-        dtype=dtype,
-        axis=axis,
-        len_counts_values=True,
-        **kwargs,
-    )
-
-
-aggregate.__doc__ = (
-    """
-    This is the polars implementation of aggregate. It makes use of
-    `polars`' group_by machinery and is mainly used for reference
-    and benchmarking.
-    """
-    + aggregate_common_doc
-)

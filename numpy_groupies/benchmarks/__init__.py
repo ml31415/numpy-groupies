@@ -247,6 +247,13 @@ def benchmark_data(size=5e5, seed=100, groups=1000):
     a[a > 0.8] = 0
     nana = a.copy()
     nana[(nana < 0.2) & (nana != 0)] = np.nan
+    if groups >= 100:
+        # a group of nans alone and a group without one: what a participant
+        # answers for the two tells a function that leaves the nans out from
+        # one that does something else with them.  Not with a handful of
+        # groups, where one of them is a share of the values that counts
+        nana[group_idx == 0] = np.nan
+        nana[group_idx == 1] = a[group_idx == 1]
     nan_share = np.mean(np.isnan(nana))
     assert 0.15 < nan_share < 0.25, f"{nan_share * 100:3f}% nans"
     return a, nana, group_idx
@@ -564,6 +571,32 @@ def _version_of(package):
     return getattr(package, "__version__", "unknown")
 
 
+def read_cpu_model() -> str:
+    """The name the processor of the machine goes by."""
+    try:
+        with open("/proc/cpuinfo") as info:
+            for line in info:
+                if line.startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or "unknown"
+
+
+def compose_threads_note(implementation_names: list[str]) -> str:
+    """The threads the participants of a run worked with, as far as they
+    have a pool: the team a call of the numba backend takes of its pool, the
+    pool of polars.  The other columns work on one thread."""
+    notes = []
+    if "numba" in implementation_names:
+        pool = numba.get_num_threads()
+        team = npg_mt.mt_thread_count()
+        notes.append(f"numba {team} threads" if team == pool else f"numba up to {team} of {pool} threads")
+    if "polars" in implementation_names:
+        notes.append(f"polars {polars.thread_pool_size()} threads")
+    return ", ".join(notes)
+
+
 def _versions_line(implementations):
     """The setup of this run as an italic Markdown paragraph."""
     implementation_names = [name for name, _ in implementations]
@@ -576,20 +609,12 @@ def _versions_line(implementations):
         postfix += f", Pandas {_version_of(pandas)}"
     if "polars" in implementation_names:
         postfix += f", Polars {_version_of(polars)}"
-    # the threads the implementations had at their disposal
-    threads: list[tuple[str, int]] = []
-    if "numba" in implementation_names:
-        threads.append(("numba", numba.get_num_threads()))
-    if "polars" in implementation_names:
-        threads.append(("polars", polars.thread_pool_size()))
+    threads = compose_threads_note(implementation_names)
     if threads:
-        counts = [count for _, count in threads]
-        if len(set(counts)) == 1:
-            postfix += f" ({counts[0]} threads max)"
-        else:
-            postfix += " (" + ", ".join(f"{name} {count}" for name, count in threads) + " threads max)"
+        postfix += f"; {threads}"
     return (
-        f"*{platform.system()}({platform.machine()}), Python {sys.version.split()[0]}, "
+        f"*{read_cpu_model()}, {npg_mt.physical_core_count()} cores, {npg_mt.logical_core_count()} hardware threads; "
+        f"{platform.system()}({platform.machine()}), Python {sys.version.split()[0]}, "
         f"Numpy {np.version.version}{postfix}*"
     )
 
@@ -821,7 +846,7 @@ def temporal_benchmark(
     implementations, *, repeat=5, size=5e5, seed=100, groups=1000, raise_errors=False, runs=1, funcs=None
 ):
     """Measure the temporal functions of ``TEMPORAL_TABLE``, one block of rows
-    per dtype: the datetime64 questions on the ticks of the year 2020, the
+    per dtype: the datetime64 questions on ticks one day after the epoch, the
     timedelta64 ones on the durations below a millisecond - ``funcs`` narrows
     both blocks by name, the way ``--funcs`` names them.
 
@@ -919,9 +944,10 @@ has no such function, and a line naming the versions it was measured with.  A
 single run prints its rows as they are measured; a repeated run replaces them
 with a counter and prints the fastest measurement of all runs once at the end.
 
-numbagg ships nan-guarded reductions only, so its numbers for the plain
-functions are those of the nan twins - on the nan-free data of this benchmark
-the two coincide.  The threads of the machine are numbagg's own business: it
+Every participant answers what this package answers: a plain function answers
+a group that holds a nan with the nan, a nan function leaves the nans out.
+numbagg ships nan-guarded reductions only: its column is the nan functions,
+and of the plain ones the few it answers by its own means.  The threads of the machine are numbagg's own business: it
 compiles its grouped reductions to parallel targets and uses the pool where
 there is anything to split - and on a one-dimensional input there is
 nothing, the whole array being the core of the kernel.""",
