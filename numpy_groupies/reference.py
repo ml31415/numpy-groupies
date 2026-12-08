@@ -50,7 +50,8 @@ def trapezoid_ref(*args: Any, **kwargs: Any) -> Any:
 
 def _not_nan(values: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
     """the values a nan function may see: for a complex one, a nan in either part is a nan"""
-    return values[~np.isnan(values)]
+    kept: npt.NDArray[np.floating] = values[~np.isnan(values)]
+    return kept
 
 
 def _of(numpy_function: Callable[..., Any]) -> Callable[[np.ndarray, np.ndarray], Any]:
