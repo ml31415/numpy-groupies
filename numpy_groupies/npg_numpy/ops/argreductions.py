@@ -15,6 +15,11 @@ from numpy_groupies.dtypes import (
 from numpy_groupies.functions import nan
 from numpy_groupies.npg_numpy.ops.reductions import max_op, min_op, object_extreme
 from numpy_groupies.typing import AScalar
+from numpy_groupies.validation import is_string_dtype
+
+# what the extreme of a group of strings is seeded with - every row has a
+# group that holds a value, so no row is compared with it
+_NO_EXTREME_STRING = ""
 
 
 def _object_arg_extreme(
@@ -64,7 +69,7 @@ def argmax_op(
     # complex dtype (see minval/maxval); integer input has no nans, and
     # replacing there could promote uint64 to float64
     a_ = np.where(np.isnan(a), minval(fill_value, a.dtype), a) if skip_nans and a.dtype.kind in "fc" else a
-    group_max = max_op(group_idx, a_, size, np.nan)
+    group_max = max_op(group_idx, a_, size, _NO_EXTREME_STRING if is_string_dtype(a.dtype) else np.nan)
     # nan should never be maximum, so use a and not a_
     is_max = a == group_max[group_idx]
     ret = np.full(size, fill_value, dtype=dtype)
@@ -90,7 +95,7 @@ def argmin_op(
     # complex dtype (see minval/maxval); integer input has no nans, and
     # replacing there could promote uint64 to float64
     a_ = np.where(np.isnan(a), maxval(fill_value, a.dtype), a) if skip_nans and a.dtype.kind in "fc" else a
-    group_min = min_op(group_idx, a_, size, np.nan)
+    group_min = min_op(group_idx, a_, size, _NO_EXTREME_STRING if is_string_dtype(a.dtype) else np.nan)
     # nan should never be minimum, so use a and not a_
     is_min = a == group_min[group_idx]
     ret = np.full(size, fill_value, dtype=dtype)

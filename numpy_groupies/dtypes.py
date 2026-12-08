@@ -12,7 +12,14 @@ import numpy.typing as npt
 
 from numpy_groupies.functions import forced_float_types, forced_real_float_types
 from numpy_groupies.typing import AFillValue, AScalar, AValue
-from numpy_groupies.validation import TEMPORAL_KINDS, check_complex_dtype, check_scalar_input, is_scalar_input
+from numpy_groupies.validation import (
+    TEMPORAL_KINDS,
+    check_complex_dtype,
+    check_scalar_input,
+    check_string_function,
+    is_scalar_input,
+    is_string_dtype,
+)
 
 _next_int_dtype = {
     # the sign of the input stays (numpy sums into int64/uint64 likewise); no
@@ -201,6 +208,10 @@ def resolve_output_dtype(
     """The dtype resolution of ``check_dtype`` given the input dtype directly
     (``n`` is the number of values, needed by the ``sum`` overflow guesses).
     """
+    if is_string_dtype(a_dtype):
+        # strings are counted, ordered and handed out, and nothing is computed
+        # with them: the functions that do are refused by name
+        check_string_function(func_str)
     if dtype is not None:
         # dtype set by the user (careful: np.bool != np.bool_)
         if np.issubdtype(dtype, np.bool_) and not (
@@ -284,6 +295,21 @@ def resolve_output_dtype(
     if a_dtype != np.dtype(np.uint64) and np.issubdtype(a_dtype, np.integer):
         return np.dtype(np.int64)
     return a_dtype
+
+
+def widen_strings_for_fill(a: Any, fill_value: Any) -> Any:
+    """The strings in a dtype wide enough for the fill value.
+
+    The width of a dtype of strings is the one of the longest of them - a fact
+    of the data, and no bound a caller chose for the fill of a group without a
+    value.  The result has the dtype of the values, so the values are widened:
+    compiled code writes no string into an array of another width.
+    """
+    dtype = getattr(a, "dtype", None)
+    if dtype is None or not is_string_dtype(dtype) or not isinstance(fill_value, str):
+        return a
+    width = dtype.itemsize // np.dtype("U1").itemsize
+    return a if len(fill_value) <= width else a.astype(f"U{len(fill_value)}")
 
 
 def is_duck_array(value: object) -> bool:

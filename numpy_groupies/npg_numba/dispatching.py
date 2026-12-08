@@ -21,6 +21,7 @@ from numpy_groupies.dtypes import (
     check_dtype,
     resolve_output_dtype,
     scalar_dtype,
+    widen_strings_for_fill,
 )
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
@@ -63,13 +64,14 @@ from numpy_groupies.registry import (
     resolve_name,
 )
 from numpy_groupies.temporal import build_temporal_op
-from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
+from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
     check_scalar_input,
     check_topk_input,
     check_topk_k,
     check_topk_shape,
     is_scalar_input,
+    is_string_dtype,
 )
 
 # input dtypes whose 'sum' output dtype depends on the input length (the
@@ -85,7 +87,7 @@ _N_DEPENDENT_FUNCS = frozenset(("sum", "nansum", "cumsum", "nancumsum"))
 # the dtypes and fill values that can be a key of the dtype plan cache:
 # the hashable ones (a list is not, the cache raises a TypeError for it)
 _KeyedDType: TypeAlias = str | type | np.dtype | None
-_HashableFillValue: TypeAlias = AScalar | None | tuple[AScalar, ...] | DefaultFillMarker
+_HashableFillValue: TypeAlias = AFillScalar | None | tuple[AScalar, ...] | DefaultFillMarker
 
 
 # the cost per value of a callable of the caller's own is unknown - the
@@ -151,11 +153,11 @@ def _needs_fallback(handle: KernelHandle, a: AValue) -> bool:
     return getattr(getattr(a, "dtype", None), "kind", "") == "c"
 
 
-def _driver_fill(handle: KernelHandle, fill_value: AFillValue) -> AScalar:
+def _driver_fill(handle: KernelHandle, fill_value: AFillValue) -> AFillScalar:
     """The fill value the driver takes - an assembling driver gets a
     placeholder instead, the fill value is the business of its post hook."""
     # only the collecting function fills with a sequence, and it assembles
-    return 0.0 if handle.assembles else cast("AScalar", fill_value)
+    return 0.0 if handle.assembles else cast("AFillScalar", fill_value)
 
 
 def _check_quantile(limit: float) -> Callable[[tuple[Any, ...]], ExtraValues]:
@@ -232,7 +234,9 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             if check_extra is not None:
                 extra = check_extra(extra)
         if scalar_default_fill and fill_value is DEFAULT_FILL_VALUE:
-            fill_value = 0
+            # of the dtype the driver is compiled for: a number, or a string
+            fill_value = "" if is_string_dtype(getattr(a, "dtype", None)) else 0
+        a = widen_strings_for_fill(a, fill_value)
         # numba has no float16: the values survive the widening cast to
         # float32 exactly, an inexact result is rounded back once, after the
         # kernel - the collecting function hands its values out themselves

@@ -68,6 +68,9 @@ class FunctionSpec(NamedTuple):
     ``nan_variant`` whether there is a ``nan...`` form that leaves the nans out
     ``one_per_item`` the answer has a value per input item, not one per group
     ``position``    the answer is a position in the input
+    ``strings``     the function takes strings as its values: it counts,
+                    orders or hands out the values and computes nothing
+                    with them
     """
 
     fill: AFillValue
@@ -76,6 +79,7 @@ class FunctionSpec(NamedTuple):
     nan_variant: bool = True
     one_per_item: bool = False
     position: bool = False
+    strings: bool = False
 
 
 _DDOF = (Extra("ddof", "int", 0),)
@@ -86,9 +90,9 @@ _DDOF = (Extra("ddof", "int", 0),)
 FUNCTIONS: dict[str, FunctionSpec] = {
     "sum": FunctionSpec(0),
     "prod": FunctionSpec(1),
-    "first": FunctionSpec(nan),
-    "last": FunctionSpec(nan),
-    "len": FunctionSpec(0, int),
+    "first": FunctionSpec(nan, strings=True),
+    "last": FunctionSpec(nan, strings=True),
+    "len": FunctionSpec(0, int, strings=True),
     "nunique": FunctionSpec(0, int),
     "mean": FunctionSpec(nan, FLOAT),
     "median": FunctionSpec(nan, FLOAT),
@@ -104,13 +108,15 @@ FUNCTIONS: dict[str, FunctionSpec] = {
     "any": FunctionSpec(False, bool),
     "allnan": FunctionSpec(False, bool, nan_variant=False),
     "anynan": FunctionSpec(False, bool, nan_variant=False),
-    "max": FunctionSpec(nan),
-    "min": FunctionSpec(nan),
-    "argmax": FunctionSpec(-1, int, position=True),
-    "argmin": FunctionSpec(-1, int, position=True),
-    "sort": FunctionSpec([], None, (Extra("reverse", "bool", False),), nan_variant=False, one_per_item=True),
+    "max": FunctionSpec(nan, strings=True),
+    "min": FunctionSpec(nan, strings=True),
+    "argmax": FunctionSpec(-1, int, position=True, strings=True),
+    "argmin": FunctionSpec(-1, int, position=True, strings=True),
+    "sort": FunctionSpec(
+        [], None, (Extra("reverse", "bool", False),), nan_variant=False, one_per_item=True, strings=True
+    ),
     # a fresh list per call so callers cannot alias each other's results
-    "array": FunctionSpec([], object, nan_variant=False),
+    "array": FunctionSpec([], object, nan_variant=False, strings=True),
     # how many values per group, largest or smallest; fills with the dtype
     # default: nan where the output can hold one, else 0
     "topk": FunctionSpec(nan, None, (Extra("k", "int", 5), Extra("largest", "bool", True)), nan_variant=False),
@@ -137,6 +143,12 @@ def answers_position(name: object) -> bool:
     """Whether the function answers positions in the input (the arg reductions)."""
     spec = function_spec(name)
     return spec is not None and spec.position
+
+
+def takes_strings(name: object) -> bool:
+    """Whether the function takes strings as its values."""
+    spec = function_spec(name)
+    return spec is not None and spec.strings
 
 
 def answers_one_per_item(name: object) -> bool:

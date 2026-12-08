@@ -171,7 +171,8 @@ _STRICT_ONLY = [
     (GROUP_IDX, np.tile(FLOAT_A, (2, 1)), "flat one-dimensional", -1, ValueError),
     (GROUP_IDX.astype(np.float64), FLOAT_A, "group_idx must be of integer type", -1, TypeError),
     (GROUP_IDX.astype(bool), FLOAT_A, "group_idx must be of integer type", -1, TypeError),
-    (GROUP_IDX, FLOAT_A.astype(np.str_), "numeric values", -1, ValueError),
+    # bytes are neither numbers nor the strings the kernels order and hand out
+    (GROUP_IDX, FLOAT_A.astype(np.bytes_), "numeric values", -1, ValueError),
 ]
 
 

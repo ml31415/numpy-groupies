@@ -249,6 +249,25 @@ Complex input is supported wherever the result is well defined, following NumPy'
 - **Not supported:** `skew` and `kurt` raise a `TypeError` on a complex input — the third and the fourth moment of the deviations from the mean have no meaning for a complex value.
 - **Order statistics** `min`, `max`, `argmin`, `argmax` and their `nan` counterparts follow the same lexicographic ordering everywhere — the real part decides, the imaginary part only breaks ties — including the Numba implementation, which compares the two parts itself since neither Python nor Numba orders complex numbers. As in NumPy, a value with a NaN in either part compares neither smaller nor greater.
 
+## Strings
+
+A column of strings - NumPy's `str` dtype (`<U...`), or Python strings for the pure Python implementation - is counted, ordered and handed out, and nothing is computed with it:
+
+```python
+group_idx = np.array([0, 0, 1, 1, 3])
+a = np.array(["pear", "apple", "fig", "kiwi", "date"])
+npg.aggregate(group_idx, a, func="min")      # ['apple', 'fig', '', 'date']
+npg.aggregate(group_idx, a, func="first")    # ['pear', 'fig', '', 'date']
+npg.aggregate(group_idx, a, func="argmax")   # [0, 3, -1, 4]
+npg.aggregate(group_idx, a, func="len")      # [2, 2, 0, 1]
+```
+
+- **The functions that take strings** are `len`, `first`, `last`, `min`, `max`, `argmin`, `argmax`, `sort` and `array`, with their `nan` forms - a string is no missing value, so they answer what the plain ones do. Every other function raises a `TypeError` that names them.
+- **The order** is the one of the code points, as Python and NumPy order strings: capitals before small letters, and no locale.
+- **A group without items** holds the empty string `""`: a result of strings has no `nan`. A `fill_value` of a result of strings is a string; a count and a position are numbers and filled with one.
+- **The result has the dtype of the values**, in every implementation - widened where the fill value is longer than the longest of them, at the price of a copy of the values. The kernels of the Numba implementation take strings from compiled code as they take numbers; a type is all compiled code knows of the result, so a longer fill value is cut to the width of the values there.
+- **Bytes** (`S...`) are not taken, and the strings of an `object` column are the business of the next section.
+
 ## Object columns
 
 An `object` column holds whatever it is given: the numbers of a mixed column, the strings of a text column, the `nan` of a float column wrapped in objects. Its dtype says nothing about the values, so the package asks the values themselves.
