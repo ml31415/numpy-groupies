@@ -11,8 +11,9 @@ own - the plain functions on clean values, the nan ones with a fifth of them
 NaT - one block per dtype in the same table.
 
 ``python -m numpy_groupies.benchmarks.mt`` is a tool of its own: it
-measures the parallel variant of the numba kernels against the sequential
-one and fits the cost model that decides between them.
+measures the parallel paths of the numba kernels against the sequential
+ones and holds the measurements against the cost models that decide between
+them.
 """
 
 import argparse

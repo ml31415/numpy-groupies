@@ -105,25 +105,38 @@ The kernels of the temporal rows are the ones of the numeric table working on th
 
 ## The calibration of the parallel path
 
-Which calls of the numba kernels take the parallel path and which do not is
-decided by a cost model, and the model is fitted on the machine it runs on:
+Which calls of the numba kernels take the parallel path, and with how many
+threads, is decided by cost models with constants that were set by hand on
+the cautious side of what several machines measured. What a machine makes of
+them is measured by a tool of its own:
 
 ```sh
 python -m numpy_groupies.benchmarks.mt
 ```
 
-The tool measures the parallel kernels against the sequential ones over a
-grid of sizes, group counts and thread counts - the chunked path (the sum),
-the group path (the median, the quantile, the sort, the topk, the mode and
-the number of the distinct values) and the gather - fits the constants of a model to the
-measurements and prints them together with the crossovers, the sizes from
-which the parallel path is faster. For the chunked path that model is the
-tool's own and not the one of the package, see below. It writes no file: its output is the
-result.
+The tool measures the parallel paths against the sequential ones over a grid
+of sizes, group counts and thread counts - the chunked path (the sum, the
+count, the minimum, the mean and the std), the group path (the median, the
+sort, the topk, the mode and the number of the distinct values) and the
+gather - and holds the measurements against the models of the package. It
+writes no file: its output is the result.
 
-The number of the threads of the chunked path is a question the tool does
-not ask - it compares the parallel path with the sequential one. That one is
-answered by the table of the thread counts, which forces every count in turn:
+For the chunked path every case is called sequentially, with every thread
+count forced, and the way the package calls it by itself. The report shows
+
+- the measured time beside the one the model expects, by thread count and by
+  regime - the values in the caches or beyond them, the states of the threads
+  small, in the cache or beyond it. These are the regimes the constants of the
+  model stand for, so a regime the model is off in names the constant;
+- what the plan of the package took by itself, against the sequential path and
+  against the best of the forced thread counts;
+- the decisions of the package the measurements disagree with.
+
+For the group path it fits the constants of the model to the measurements and
+prints them beside the ones the package carries.
+
+The table of the thread counts of the benchmark suite shows the same forced
+counts for the sum alone, in the format of the other tables:
 
 ```sh
 python -m numpy_groupies.benchmarks --mt
