@@ -64,7 +64,7 @@ from numpy_groupies.registry import (
     resolve_name,
 )
 from numpy_groupies.temporal import build_temporal_op
-from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
+from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
     check_scalar_input,
     check_topk_input,
@@ -87,7 +87,7 @@ _N_DEPENDENT_FUNCS = frozenset(("sum", "nansum", "cumsum", "nancumsum"))
 # the dtypes and fill values that can be a key of the dtype plan cache:
 # the hashable ones (a list is not, the cache raises a TypeError for it)
 _KeyedDType: TypeAlias = str | type | np.dtype | None
-_HashableFillValue: TypeAlias = AScalar | None | tuple[AScalar, ...] | DefaultFillMarker
+_HashableFillValue: TypeAlias = AFillScalar | None | tuple[AScalar, ...] | DefaultFillMarker
 
 
 # the cost per value of a callable of the caller's own is unknown - the
@@ -153,11 +153,11 @@ def _needs_fallback(handle: KernelHandle, a: AValue) -> bool:
     return getattr(getattr(a, "dtype", None), "kind", "") == "c"
 
 
-def _driver_fill(handle: KernelHandle, fill_value: AFillValue) -> AScalar:
+def _driver_fill(handle: KernelHandle, fill_value: AFillValue) -> AFillScalar:
     """The fill value the driver takes - an assembling driver gets a
     placeholder instead, the fill value is the business of its post hook."""
     # only the collecting function fills with a sequence, and it assembles
-    return 0.0 if handle.assembles else cast("AScalar", fill_value)
+    return 0.0 if handle.assembles else cast("AFillScalar", fill_value)
 
 
 def _check_quantile(limit: float) -> Callable[[tuple[Any, ...]], ExtraValues]:

@@ -16,7 +16,7 @@ from numpy_groupies.dtypes import (
 )
 from numpy_groupies.fills import check_boolean
 from numpy_groupies.functions import nan
-from numpy_groupies.typing import AScalar
+from numpy_groupies.typing import AFillScalar, AResult, AScalar
 from numpy_groupies.validation import is_scalar_input, is_string_dtype
 
 
@@ -96,11 +96,11 @@ def len_op(
 
 def last_op(
     group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.number],
+    a: AResult,
     size: int,
-    fill_value: AScalar,
+    fill_value: AFillScalar,
     dtype: npt.DTypeLike | None = None,
-) -> npt.NDArray[np.number]:
+) -> AResult:
     dtype = minimum_dtype(fill_value, dtype or a.dtype)
     ret = np.full(size, fill_value, dtype=dtype)
     # repeated indexing leaves behind the last value (numpy tutorial,
@@ -111,11 +111,11 @@ def last_op(
 
 def first_op(
     group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.number],
+    a: AResult,
     size: int,
-    fill_value: AScalar,
+    fill_value: AFillScalar,
     dtype: npt.DTypeLike | None = None,
-) -> npt.NDArray[np.number]:
+) -> AResult:
     dtype = minimum_dtype(fill_value, dtype or a.dtype)
     ret = np.full(size, fill_value, dtype=dtype)
     ret[group_idx[::-1]] = a[::-1]  # same trick as last_op, but in reverse
@@ -163,7 +163,7 @@ def object_extreme(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[Any],
     size: int,
-    fill_value: AScalar | str,
+    fill_value: AFillScalar,
     is_min: bool,
 ) -> npt.NDArray[Any]:
     """The extreme of every group of an object column.
@@ -192,7 +192,7 @@ def string_extreme(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.str_],
     size: int,
-    fill_value: AScalar | str,
+    fill_value: AFillScalar,
     is_min: bool,
 ) -> npt.NDArray[np.str_]:
     """The first or the last string of every group, in the order of the strings.
@@ -214,19 +214,19 @@ def string_extreme(
 
 def min_op(
     group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.number],
+    a: AResult,
     size: int,
-    fill_value: AScalar | str,
+    fill_value: AFillScalar,
     dtype: npt.DTypeLike | None = None,
-) -> npt.NDArray[np.number]:
+) -> AResult:
     if is_string_dtype(a.dtype):
-        return cast("npt.NDArray[np.number]", string_extreme(group_idx, cast(Any, a), size, fill_value, is_min=True))
+        return string_extreme(group_idx, cast(Any, a), size, fill_value, is_min=True)
     dtype = minimum_dtype(fill_value, dtype or a.dtype)
     if a.dtype.kind == "O":
         # the values of an object column have no dtype of their own: the seed
         # of the reduction would be a finfo of a dtype that is not there
         ret = object_extreme(group_idx, a, size, fill_value, is_min=True)
-        return cast("npt.NDArray[np.number]", ret if dtype.kind == "O" else ret.astype(dtype))
+        return cast(AResult, ret if dtype.kind == "O" else ret.astype(dtype))
     dmax = maxval(fill_value, dtype)
     with np.errstate(invalid="ignore"):
         ret = np.full(size, fill_value, dtype=dtype)
@@ -239,19 +239,19 @@ def min_op(
 
 def max_op(
     group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.number],
+    a: AResult,
     size: int,
-    fill_value: AScalar | str,
+    fill_value: AFillScalar,
     dtype: npt.DTypeLike | None = None,
-) -> npt.NDArray[np.number]:
+) -> AResult:
     if is_string_dtype(a.dtype):
-        return cast("npt.NDArray[np.number]", string_extreme(group_idx, cast(Any, a), size, fill_value, is_min=False))
+        return string_extreme(group_idx, cast(Any, a), size, fill_value, is_min=False)
     dtype = minimum_dtype(fill_value, dtype or a.dtype)
     if a.dtype.kind == "O":
         # the values of an object column have no dtype of their own: the seed
         # of the reduction would be a finfo of a dtype that is not there
         ret = object_extreme(group_idx, a, size, fill_value, is_min=False)
-        return cast("npt.NDArray[np.number]", ret if dtype.kind == "O" else ret.astype(dtype))
+        return cast(AResult, ret if dtype.kind == "O" else ret.astype(dtype))
     dmin = minval(fill_value, dtype)
     with np.errstate(invalid="ignore"):
         ret = np.full(size, fill_value, dtype=dtype)

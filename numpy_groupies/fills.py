@@ -39,7 +39,7 @@ from numpy_groupies.validation import (
 if TYPE_CHECKING:
     import numpy.typing as npt
 
-    from numpy_groupies.typing import AFillValue, AScalar
+    from numpy_groupies.typing import AFillScalar, AFillValue, AScalar
 
 
 class DefaultFillMarker:
@@ -201,7 +201,7 @@ def check_fill_value_for_type(fill_value: AFillValue, target: type) -> None:
             raise ValueError(FILL_NOT_INTEGER)
 
 
-def check_fill_value_for_dtype(fill_value: AFillValue, dtype: npt.DTypeLike) -> AScalar:
+def check_fill_value_for_dtype(fill_value: AFillValue, dtype: npt.DTypeLike) -> AFillScalar:
     """The fill value as the output dtype holds it - a kernel's check, without
     the function-specific part (a nan does not fit an integer output).
     """
@@ -218,13 +218,13 @@ def check_fill_value_for_dtype(fill_value: AFillValue, dtype: npt.DTypeLike) -> 
         width = out_dtype.itemsize // np.dtype("U1").itemsize
         if len(fill_value) > width:
             raise ValueError(FILL_STRING_TOO_LONG.format(fill=fill_value, width=width))
-        return cast("AScalar", np.str_(fill_value))
+        return str(fill_value)
     if issubclass(out_dtype.type, np.bool_) and not isinstance(fill_value, (list, tuple, np.ndarray)):
         # a sequence fill (the sorting function) is no boolean and need not be one
         check_boolean(fill_value)
         return np.bool_(fill_value)
     try:
-        return cast("AScalar", out_dtype.type(fill_value))
+        return cast("AFillScalar", out_dtype.type(fill_value))
     except (ValueError, TypeError, OverflowError) as err:
         raise ValueError(FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__)) from err
 

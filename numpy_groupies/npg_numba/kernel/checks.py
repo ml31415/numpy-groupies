@@ -15,7 +15,7 @@ from numpy_groupies.dtypes import (
 )
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
-from numpy_groupies.typing import AScalar
+from numpy_groupies.typing import AFillScalar, AScalar
 from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
     FILL_NOT_BOOLEAN,
@@ -29,7 +29,7 @@ from numpy_groupies.validation import (
 )
 
 
-def resolve_default_fill(fill_default: AScalar, out_dtype: np.dtype) -> AScalar:
+def resolve_default_fill(fill_default: AScalar, out_dtype: np.dtype) -> AFillScalar:
     """The njit-kernel twin of the DEFAULT_FILL_VALUE resolution: a nan default
     only fits inexact outputs (a complex output needs the nan in both parts),
     a temporal output takes its unit's zero or NaT as the scalar (an int cannot
@@ -41,7 +41,7 @@ def resolve_default_fill(fill_default: AScalar, out_dtype: np.dtype) -> AScalar:
     if fill_default != fill_default:  # nan
         if is_string_dtype(out_dtype):
             # a result of strings holds no nan: the string of nothing
-            return cast("AScalar", "")
+            return ""
         if out_dtype.kind == "c":
             return complex(fill_default, fill_default)
         if out_dtype.kind not in "fc":

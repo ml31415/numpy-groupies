@@ -38,7 +38,7 @@ from numpy_groupies.npg_numba.kernel.temporal import (
     tick_fill,
 )
 from numpy_groupies.temporal import NAT_TICK
-from numpy_groupies.typing import AResult, AScalar
+from numpy_groupies.typing import AFillScalar, AResult, AScalar
 from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
     FILL_NOT_A_STRING,
@@ -67,15 +67,15 @@ KERNEL_ARGUMENT_DEFAULTS: dict[str, ExtraValue] = {"dx": 1}
 
 # what the python half of a kernel call hands the driver: the two checked
 # arrays, the resolved dtype pair and the resolved fill value
-_PythonCall = tuple[Any, Any, np.dtype, np.dtype, AScalar]
+_PythonCall = tuple[Any, Any, np.dtype, np.dtype, AFillScalar]
 
 # what the typing function of a kernel resolves once per compiled signature:
 # the dtype pair, the default fill value, the fill-fit complaint and rules
-_TypingCall = tuple[np.dtype, np.dtype, AScalar, str, bool, bool, int, int, float]
+_TypingCall = tuple[np.dtype, np.dtype, AFillScalar, str, bool, bool, int, int, float]
 
 # the two halves of a kernel call; one kernel of an operation is the pair of
 # the python entry point and the typing function of the overload
-_PythonPrologue = Callable[[Any, Any, int, AScalar | None], _PythonCall]
+_PythonPrologue = Callable[[Any, Any, int, AFillScalar | None], _PythonCall]
 _TypingPrologue = Callable[[Any, Any, Any], _TypingCall]
 _Kernel = tuple[Callable[..., Any], Callable[..., Any]]
 
@@ -121,7 +121,7 @@ def _python_prologue(
     disagree.
     """
 
-    def resolve(group_idx: Any, a: Any, size: int, fill_value: AScalar | None) -> _PythonCall:
+    def resolve(group_idx: Any, a: Any, size: int, fill_value: AFillScalar | None) -> _PythonCall:
         group_idx, a = kernel_inputs(group_idx, a)
         if a.dtype.kind in TEMPORAL_KINDS:
             temporal_gate(stub_name, a.dtype)

@@ -1,5 +1,7 @@
 """``trapezoid`` integrates the consecutive sample pairs of every group."""
 
+from typing import cast
+
 import numpy as np
 import numpy.typing as npt
 
@@ -33,8 +35,9 @@ def trapezoid_op(
     # the helpers answer in the dtype of their own signature - the policy
     # above decides between the complex dtype of the samples and float64
     total = sum_op(group_idx, a, size, 0, dtype=dtype)
-    first = first_op(group_idx, a, size, 0, dtype=dtype)
-    last = last_op(group_idx, a, size, 0, dtype=dtype)
+    # the ends of the groups of numbers are numbers
+    first = cast("npt.NDArray[np.number]", first_op(group_idx, a, size, 0, dtype=dtype))
+    last = cast("npt.NDArray[np.number]", last_op(group_idx, a, size, 0, dtype=dtype))
     ret = (total - 0.5 * (first + last)) * dx
 
     counts = np.bincount(group_idx, minlength=size)
