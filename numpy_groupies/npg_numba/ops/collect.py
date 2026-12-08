@@ -10,13 +10,13 @@ from collections.abc import Callable, Sequence
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.groups import blocks_to_object_array
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import build_custom_kernel
 from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
 from numpy_groupies.npg_numba.kernel.rules import rule_object
 from numpy_groupies.npg_numba.steps import group_count, group_place, group_starts
 from numpy_groupies.npg_numpy import aggregate as aggregate_np
+from numpy_groupies.npg_numpy.ops.collect import blocks_to_object_array
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
 
 # the dtypes the compiled driver can place: the other operations let numba

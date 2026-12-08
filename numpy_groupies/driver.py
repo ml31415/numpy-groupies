@@ -22,6 +22,8 @@ import numpy.typing as npt
 from numpy_groupies.dtypes import check_dtype, is_temporal_input, object_nan_mask
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
+    check_fill_kind,
+    check_fill_value,
     resolve_fill_value,
 )
 from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
@@ -33,14 +35,7 @@ from numpy_groupies.registry import (
     resolve_name,
 )
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
-from numpy_groupies.validation import (
-    check_fill_kind,
-    check_fill_value,
-    check_topk_input,
-    check_topk_k,
-    check_topk_shape,
-    is_scalar_input,
-)
+from numpy_groupies.validation import check_topk_input, check_topk_k, check_topk_shape, is_scalar_input
 
 _alias_numpy: dict[str | Callable[..., object], str] = {
     np.add: "sum",

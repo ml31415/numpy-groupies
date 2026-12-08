@@ -1,10 +1,6 @@
-"""The tools of the groups: the ways to lay them out and to carry their values.
+"""The mean of integers where float64 would round it: the sums of the groups as
+python integers, shared by the backends and the temporal operations."""
 
-The numbering of the groups - the labelling of the values into the group labels
-the aggregations take - lives in :mod:`numpy_groupies.npg_numpy.labeling`.
-"""
-
-from collections.abc import Iterable, Sequence
 from typing import Any, SupportsFloat, cast
 
 import numpy as np
@@ -13,24 +9,6 @@ import numpy.typing as npt
 from numpy_groupies.fills import DefaultFillMarker
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import EXACT_FLOAT64_INTEGER_LIMIT
-
-
-def multi_arange(n: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
-    """Concatenated ``arange``s, e.g. ``n = [0, 0, 3, 0, 2, 2, 1]`` gives
-    ``[0, 1, 2, 0, 1, 0, 1, 0]``. Faster than ``hstack((arange(n_i) for n_i in n))``.
-    """
-    if n.ndim != 1:
-        raise ValueError("n is supposed to be 1d array.")
-    if n.size == 0:
-        # no group, no value
-        return np.zeros(0, dtype=np.intp)
-
-    n_mask = n.astype(bool)
-    n_cumsum = np.cumsum(n)
-    ret = np.ones(n_cumsum[-1] + 1, dtype=int)
-    ret[n_cumsum[n_mask]] -= n[n_mask]
-    ret[0] -= 1
-    return cast("npt.NDArray[np.intp]", np.cumsum(ret)[:-1])
 
 
 def exact_integer_group_mean(
@@ -108,36 +86,4 @@ def exact_integer_group_mean(
         return ret
     if fill is not None and fill != 0:
         ret[~present] = fill
-    return ret
-
-
-def fill_untouched(idx: npt.NDArray[np.integer], ret: npt.NDArray[np.generic], fill_value: AScalar) -> None:
-    """any elements of ret not indexed by idx are set to fill_value."""
-    untouched = np.ones_like(ret, dtype=bool)
-    untouched[idx] = False
-    ret[untouched] = fill_value
-
-
-def blocks_to_object_array(
-    blocks: Iterable[npt.NDArray[np.generic]],
-    group_idx: npt.NDArray[np.integer],
-    fill_value: AScalar | Sequence[AScalar] | None,
-) -> npt.NDArray[np.object_]:
-    """The blocks of the groups as an object array, one sequence per group.
-
-    Built element by element - ``np.asanyarray`` would collapse equal-length
-    groups into a regular array, losing the sequences. Empty groups take the
-    fill value. Lives here so both backends can use it without importing
-    each other.
-    """
-    if fill_value is not None and not (
-        np.isscalar(fill_value) or (isinstance(fill_value, Sequence) and len(fill_value) == 0)
-    ):
-        raise ValueError("fill_value must be None, a scalar or an empty sequence")
-    blocks = list(blocks)
-    ret = np.empty(len(blocks), dtype=object)
-    for g, block in enumerate(blocks):
-        ret[g] = block
-    if fill_value is None or np.isscalar(fill_value):
-        fill_untouched(group_idx, ret, cast("AScalar", fill_value))
     return ret

@@ -27,13 +27,10 @@ import numpy.typing as npt
 
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
+    check_fill_value,
     default_fill_value,
 )
-from numpy_groupies.validation import (
-    GROUP_IDX_TOO_MANY_DIMS,
-    check_fill_value,
-    check_topk_k,
-)
+from numpy_groupies.validation import GROUP_IDX_TOO_MANY_DIMS, check_topk_k
 
 
 def trapezoid_ref(*args: Any, **kwargs: Any) -> Any:

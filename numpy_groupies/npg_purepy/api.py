@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
+    check_fill_kind,
+    check_fixed_fill_value,
     resolve_fill_value,
 )
 from numpy_groupies.functions import (
@@ -44,8 +46,6 @@ from numpy_groupies.validation import (
     TOO_LARGE_FOR_SIZE,
     TOPK_NEEDS_FLAT_GROUP_IDX,
     check_complex_dtype,
-    check_fill_kind,
-    check_fixed_fill_value,
     check_integer_variance_span_overflow,
     check_topk_k,
     count_dimensions,

@@ -14,7 +14,7 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.groups import exact_integer_group_mean
+from numpy_groupies.exact import exact_integer_group_mean
 from numpy_groupies.npg_numpy.ops.order import _temporal_median, _temporal_quantile
 from numpy_groupies.npg_numpy.ops.reductions import _all, _any
 from numpy_groupies.registry import function_names
