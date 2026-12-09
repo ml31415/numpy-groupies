@@ -310,6 +310,7 @@ Best of ten passes, every cell measured ten times in a row and the fastest of th
 | `nanstd`        |   5.862 |   0.833 |   1.900 |   3.998 |   7.838 |
 | `cumsum`        |  14.551 |   0.546 |    ---- |   7.360 |   6.478 |
 | custom callable | 133.908 |   3.068 |    ---- |  77.878 |  17.107 |
+
 The complete table and the benchmark setup are in [docs/benchmarks.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/benchmarks.md). To run it yourself, from the repository root — `--help` explains which columns to ask for:
 
 ```sh
