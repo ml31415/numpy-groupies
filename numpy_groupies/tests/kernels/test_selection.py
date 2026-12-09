@@ -125,7 +125,7 @@ def test_select_orders_block_past_pass_limit(rng, shape, monkeypatch):
     No block of a test runs out of them by itself, so the budget is taken away -
     from the function as python runs it, which asks for the budget at the call.
     """
-    monkeypatch.setattr(select, "count_pass_budget", lambda span: 0)
+    monkeypatch.setattr(select, "_count_pass_budget", lambda span: 0)
     block = compose_block(rng, shape, 200)
     ordered = np.sort(block)
     for k in (0, 77, 199):
@@ -175,16 +175,26 @@ def test_sort_block_orders_strings(rng):
 
 
 @pytest.mark.parametrize("shape", ["no order", "rising then falling", "few values"])
-def test_sort_block_orders_range_past_pass_limit(rng, shape, monkeypatch):
+@pytest.mark.parametrize("budget", [1, 3], ids=["whole block", "ranges"])
+def test_sort_block_orders_range_past_pass_limit(rng, shape, budget, monkeypatch):
     """The net below the partitions of the sort: a range that runs out of
-    passes is handed to the library sort - asked of the function as python
-    runs it, which asks for the budget at the call."""
-    monkeypatch.setattr(select, "count_pass_budget", lambda span: 1)
-    block = compose_block(rng, shape, 300)
+    passes is handed to the library sort - the whole block where it has no
+    pass at all, the ranges it was cut into where it has a few.  Asked of the
+    function as python runs it, which asks for the budget at the call."""
+    monkeypatch.setattr(select, "_count_pass_budget", lambda span: budget)
+    block = compose_block(rng, shape, 2000)
     block[::7] = np.nan
     work = block.copy()
-    select.sort_block.py_func(work, 0, 300)
+    assert select._sort_block(work, 0, 2000) == np.count_nonzero(block == block)
     np.testing.assert_array_equal(work, np.sort(block))
+
+
+def test_sort_block_answers_same_every_call(rng):
+    block = compose_block(rng, "no order", 5000)
+    first, second = block.copy(), block.copy()
+    select.sort_block(first, 0, 5000)
+    select.sort_block(second, 0, 5000)
+    np.testing.assert_array_equal(first, second)
 
 
 @pytest.mark.mt

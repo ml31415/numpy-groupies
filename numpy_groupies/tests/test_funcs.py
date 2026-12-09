@@ -212,17 +212,17 @@ def test_sort_reverse_descends(impl, a, ref):
     np.testing.assert_array_equal(np.asarray(res), ref)
 
 
-@pytest.mark.parametrize("size", [1, 2, 3, 8, 16, 31, 32, 33, 40])
+@pytest.mark.parametrize("size", [1, 2, 3, 8, 16, 31, 32, 33, 40, 500, 5000])
 @pytest.mark.parametrize(
     "dtype",
     [np.float64, np.float32, np.float16, np.int64, np.uint8, np.bool_],
     ids=["float64", "float32", "float16", "int64", "uint8", "bool"],
 )
-def test_sort_of_small_group_matches_reference(impl, rng, size, dtype):
+def test_sort_of_group_matches_reference(impl, rng, size, dtype):
     # a block of a few dozen values is ordered by insertion sort in the flat
-    # array instead of a library sort of a view - the values, the nan at their
-    # end and the descending order of them all have to come out the same, and
-    # the sizes here straddle the limit that switches the two passes.  The
+    # array, a long one by the quicksort of the package - the values, the nan
+    # at their end and the descending order of them all have to come out the
+    # same, and the sizes here straddle the limit that switches the two.  The
     # reference is the group loop, so even the numpy backend is compared
     # against something it does not share a sort with
     if dtype is np.bool_:

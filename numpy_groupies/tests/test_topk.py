@@ -302,3 +302,21 @@ def test_group_index_of_more_than_one_dimension_is_refused(impl):
     a = np.array([[1.0, 2.0], [3.0, 4.0]])
     with pytest.raises(ValueError):
         impl.aggregate(group_idx, a, func="topk", k=1)
+
+
+@pytest.mark.parametrize("largest", [True, False])
+@pytest.mark.parametrize("dtype", [np.float64, np.int64, np.complex128])
+def test_long_rows_match_reference(impl, rng, largest, dtype):
+    """Rows longer than the few values the insertion orders: the numba
+    backend orders them with the sort of its blocks."""
+    group_idx = rng.integers(0, 4, 400)
+    a = rng.integers(0, 50, 400).astype(dtype)
+    if np.dtype(dtype).kind == "c":
+        a = a + 1j * rng.integers(0, 3, 400)
+    if is_purepy(impl):
+        if np.dtype(dtype).kind == "c":
+            pytest.skip("python orders no complex values")
+        group_idx, a = group_idx.tolist(), a.tolist()
+    got = impl.aggregate(group_idx, a, func="topk", k=40, largest=largest)
+    want = aggregate_ref(np.asarray(group_idx), np.asarray(a), func="topk", k=40, largest=largest)
+    np.testing.assert_array_equal(np.asarray(got), want)

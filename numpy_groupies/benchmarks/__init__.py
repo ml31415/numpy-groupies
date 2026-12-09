@@ -597,6 +597,15 @@ def compose_threads_note(implementation_names: list[str]) -> str:
     return ", ".join(notes)
 
 
+def compose_machine_note() -> str:
+    """The machine of a run and the software every run has: the processor,
+    its cores and hardware threads, the system, Python and NumPy."""
+    return (
+        f"{read_cpu_model()}, {npg_mt.physical_core_count()} cores, {npg_mt.logical_core_count()} hardware threads; "
+        f"{platform.system()}({platform.machine()}), Python {sys.version.split()[0]}, Numpy {np.version.version}"
+    )
+
+
 def _versions_line(implementations):
     """The setup of this run as an italic Markdown paragraph."""
     implementation_names = [name for name, _ in implementations]
@@ -612,11 +621,7 @@ def _versions_line(implementations):
     threads = compose_threads_note(implementation_names)
     if threads:
         postfix += f"; {threads}"
-    return (
-        f"*{read_cpu_model()}, {npg_mt.physical_core_count()} cores, {npg_mt.logical_core_count()} hardware threads; "
-        f"{platform.system()}({platform.machine()}), Python {sys.version.split()[0]}, "
-        f"Numpy {np.version.version}{postfix}*"
-    )
+    return f"*{compose_machine_note()}{postfix}*"
 
 
 def select_funcs(names: str | None) -> tuple[Any, ...]:
@@ -836,10 +841,7 @@ def mt_benchmark(aggregate: Any, *, repeat: int = 5, seed: int = 100, max_thread
         print(_table_row(label, cells, label_width), flush=True)
         gc.collect()
 
-    print(
-        f"*{platform.system()}({platform.machine()}), Python {sys.version.split()[0]}, "
-        f"Numpy {np.version.version}, Numba {numba.__version__} ({max_threads} threads max)*"
-    )
+    print(f"*{compose_machine_note()}, Numba {numba.__version__}; the thread counts forced, up to {max_threads}*")
 
 
 def temporal_benchmark(
@@ -947,10 +949,8 @@ with a counter and prints the fastest measurement of all runs once at the end.
 Every participant answers what this package answers: a plain function answers
 a group that holds a nan with the nan, a nan function leaves the nans out.
 numbagg ships nan-guarded reductions only: its column is the nan functions,
-and of the plain ones the few it answers by its own means.  The threads of the machine are numbagg's own business: it
-compiles its grouped reductions to parallel targets and uses the pool where
-there is anything to split - and on a one-dimensional input there is
-nothing, the whole array being the core of the kernel.""",
+and of the plain ones the few it answers by its own means.  Its grouped
+reductions have nothing to split over the threads on flat values.""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--all", action="store_true", help="include every optional column listed below")

@@ -12,7 +12,14 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from numpy_groupies.benchmarks._shared import name_function, scatter_groups
+from numpy_groupies.benchmarks._shared import (
+    NO_POSITION,
+    TOPK,
+    collect_blocks,
+    name_function,
+    refuse_temporal,
+    scatter_groups,
+)
 
 # the engines of a lazy query, the ones polars knows since 1.29
 Engine = Literal["in-memory", "streaming"]
@@ -43,7 +50,7 @@ def _reduce_position(descending: bool) -> pl.Expr:
 def _reduce_kept_position(descending: bool) -> pl.Expr:
     """The position of the extreme of the values that are no nan - a group of
     nans alone has none, and answers the fill value."""
-    return pl.when(_VALUES.is_not_nan().any()).then(_reduce_position(descending)).otherwise(-1)
+    return pl.when(_VALUES.is_not_nan().any()).then(_reduce_position(descending)).otherwise(NO_POSITION)
 
 
 # the expressions of the plain functions: a nan is a value to them.  It goes
@@ -93,6 +100,11 @@ _EXPRESSIONS: dict[str, Callable[[], pl.Expr]] = {
     "allnan": lambda: _VALUES.is_nan().all(),
     "argmax": lambda: _reduce_position(descending=True),
     "argmin": lambda: _reduce_position(descending=False),
+    # the functions that know no nan variant and leave the nans out all the
+    # same: the most frequent of the values - the smallest of them where
+    # several share the count - and the largest of them, in their order
+    "mode": lambda: _KEPT.mode().min(),
+    "topk": lambda: _KEPT.top_k(TOPK).sort(descending=True),
 }
 
 # the expressions of the ``nan...`` functions: the values without their nans.
@@ -121,12 +133,6 @@ _NAN_EXPRESSIONS: dict[str, Callable[[], pl.Expr]] = {
     "argmin": lambda: _reduce_kept_position(descending=False),
 }
 
-# the functions that know no nan variant and leave the nans out all the same:
-# the most frequent of the values - the smallest of them where several share
-# the count - and the largest of them, in their order
-_TOPK = 5
-_EXPRESSIONS["mode"] = lambda: _KEPT.mode().min()
-_EXPRESSIONS["topk"] = lambda: _KEPT.top_k(_TOPK).sort(descending=True)
 
 # the plain functions polars answers without the nan a group holds, while the
 # package answers such a group with the nan: the median and the quantile order
@@ -138,7 +144,7 @@ _POISONED_BY_NAN = frozenset(["median", "quantile", "argmax", "argmin", "skew", 
 # median sorts it, and the streaming engine keeps neither in one piece
 # (measured 6.5ms against 4.8ms for the product, 4.4ms against 4.0ms for the
 # median, of 500k values in 1000 groups)
-_IN_MEMORY = frozenset(["prod", "median", "quantile", "percentile"])
+_IN_MEMORY = frozenset(["prod", "median", "quantile"])
 
 # the positions of the values in the input, per length: the arg-reductions
 # name them, and building them anew for every call costs 4MB of memory and
@@ -241,6 +247,7 @@ def aggregate(
     wrapper has no expression for raises NotImplementedError and is reported
     as "----".
     """
+    refuse_temporal(a)
     name = name_function(func)
     is_nan_version = name is not None and name.startswith("nan")
     plain = "" if name is None else name.removeprefix("nan")
@@ -300,13 +307,12 @@ def aggregate(
     labels = result["g"].to_numpy()
     if plain == "array":
         # a list per group: an array of arrays, as the package hands them out
-        ret = np.empty(int(labels.max()) + 1, dtype=object)
-        ret[labels] = [values.to_numpy() for values in result["v"]]
-        return ret
+        blocks = (values.to_numpy() for values in result["v"])
+        return collect_blocks(labels, blocks, int(group_idx.max()) + 1, a.dtype)
     if plain == "topk":
         # a row per group, the largest value first; a group of fewer values
         # has nulls behind them, the nan of the matrix
-        columns_of_k = [pl.col("v").list.get(k, null_on_oob=True).alias(str(k)) for k in range(_TOPK)]
+        columns_of_k = [pl.col("v").list.get(k, null_on_oob=True).alias(str(k)) for k in range(TOPK)]
         return scatter_groups(labels, result.select(columns_of_k).to_numpy(), name)
     values = result["v"].to_numpy()
     if corrected:
@@ -315,5 +321,5 @@ def aggregate(
     if poisoned:
         # the group that holds a nan has no position of an extreme, and the
         # nan for every other answer
-        ret[labels[result["n"].to_numpy()]] = -1 if plain.startswith("arg") else np.nan
+        ret[labels[result["n"].to_numpy()]] = NO_POSITION if plain.startswith("arg") else np.nan
     return ret
