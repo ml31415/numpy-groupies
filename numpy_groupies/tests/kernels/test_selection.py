@@ -1,9 +1,11 @@
-"""The selection and the placement the order statistics of the numba backend are built on.
+"""The selection, the sort of a block and the placement the order statistics
+of the numba backend are built on.
 
-``select_value`` finds the k-th smallest value of a block and ``place_values_mt``
-puts the values of every group into a block, over the threads.  The median,
-the quantile, the topk, the sort, the nunique and the mode answer through
-them, so their shapes of data are asked here once, below the functions.
+``select_value`` finds the k-th smallest value of a block, ``sort_block`` puts
+a block in order with the same steps, and ``place_values_mt`` puts the values
+of every group into a block, over the threads.  The median, the quantile, the
+topk, the sort, the nunique and the mode answer through them, so their shapes
+of data are asked here once, below the functions.
 """
 
 from __future__ import annotations
@@ -120,18 +122,94 @@ def test_select_answers_same_every_call(rng):
 def test_select_orders_block_past_pass_limit(rng, shape, monkeypatch):
     """The net below the partitions: a block that runs out of passes is ordered as a whole.
 
-    No block of a test runs out of them by itself, so the limit is taken away -
-    from the function as python runs it, which reads the limit at the call.
+    No block of a test runs out of them by itself, so the budget is taken away -
+    from the function as python runs it, which asks for the budget at the call.
     """
-    monkeypatch.setattr(select, "_SELECT_PASSES", -1000)
+    monkeypatch.setattr(select, "_count_pass_budget", lambda span: 0)
     block = compose_block(rng, shape, 200)
     ordered = np.sort(block)
     for k in (0, 77, 199):
         work = np.concatenate([[9.0] * 5, block, [-9.0] * 5])
-        assert select._select_kth(work, 5, 205, k + 5) == ordered[k]
+        assert select.select_value.py_func(work, 5, 205, k + 5) == ordered[k]
         np.testing.assert_array_equal(work[5:205], ordered)
         np.testing.assert_array_equal(work[:5], [9.0] * 5)
         np.testing.assert_array_equal(work[-5:], [-9.0] * 5)
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("shape", SHAPES)
+def test_sort_block_orders_like_numpy(rng, shape, size):
+    block = compose_block(rng, shape, size)
+    before, behind = (10**6, -(10**6)) if block.dtype.kind == "i" else (np.inf, -np.inf)
+    work = np.concatenate([[before], block, [behind]]).astype(block.dtype)
+    assert select.sort_block(work, 1, size + 1) == size
+    np.testing.assert_array_equal(work[1 : size + 1], np.sort(block))
+    # nothing written beside the block
+    assert work[0] == before
+    assert work[-1] == behind
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_sort_block_puts_nans_last(rng, size, dtype):
+    block = compose_block(rng, "few values", size).astype(dtype)
+    block[rng.random(size) < 0.3] = np.nan
+    n_values = int(np.count_nonzero(block == block))
+    work = block.copy()
+    assert select.sort_block(work, 0, size) == n_values
+    np.testing.assert_array_equal(work, np.sort(block))
+
+
+def test_sort_block_of_nans_alone():
+    work = np.full(40, np.nan)
+    assert select.sort_block(work, 0, 40) == 0
+    assert np.isnan(work).all()
+
+
+def test_sort_block_orders_strings(rng):
+    words = np.array(["pear", "apple", "fig", "kiwi", "date", "", "Zebra", "Äpfel"])
+    block = words[rng.integers(0, words.size, 300)]
+    work = block.copy()
+    assert select.sort_block(work, 0, 300) == 300
+    np.testing.assert_array_equal(work, np.sort(block))
+
+
+@pytest.mark.parametrize("shape", ["no order", "rising then falling", "few values"])
+@pytest.mark.parametrize("budget", [1, 3], ids=["whole block", "ranges"])
+def test_sort_block_orders_range_past_pass_limit(rng, shape, budget, monkeypatch):
+    """The net below the partitions of the sort: a range that runs out of
+    passes is handed to the library sort - the whole block where it has no
+    pass at all, the ranges it was cut into where it has a few.  Asked of the
+    function as python runs it, which asks for the budget at the call."""
+    monkeypatch.setattr(select, "_count_pass_budget", lambda span: budget)
+    block = compose_block(rng, shape, 2000)
+    block[::7] = np.nan
+    work = block.copy()
+    assert select.sort_block.py_func(work, 0, 2000) == np.count_nonzero(block == block)
+    np.testing.assert_array_equal(work, np.sort(block))
+
+
+@pytest.mark.parametrize("shape", ["no order", "few values", "rising then falling"])
+def test_sort_block_fits_its_stack(rng, shape, monkeypatch):
+    """The larger half waits, the smaller one is worked on: the waiting ranges
+    are fewer than the doublings of the length.  numba checks no bound of the
+    stack, so the python body runs with a stack of just that size, where a
+    range too many raises."""
+    size = 2000
+    depth = 2 + int(np.ceil(np.log2(size / select._INSERTION_SPAN)))
+    monkeypatch.setattr(select, "_SORT_STACK", depth)
+    block = compose_block(rng, shape, size)
+    work = block.copy()
+    assert select.sort_block.py_func(work, 0, size) == size
+    np.testing.assert_array_equal(work, np.sort(block))
+
+
+def test_sort_block_answers_same_every_call(rng):
+    block = compose_block(rng, "no order", 5000)
+    first, second = block.copy(), block.copy()
+    select.sort_block(first, 0, 5000)
+    select.sort_block(second, 0, 5000)
+    np.testing.assert_array_equal(first, second)
 
 
 @pytest.mark.mt

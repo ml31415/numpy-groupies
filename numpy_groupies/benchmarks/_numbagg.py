@@ -6,7 +6,7 @@ means it is not installed."""
 import numbagg
 import numpy as np
 
-from numpy_groupies.benchmarks._shared import name_function
+from numpy_groupies.benchmarks._shared import NO_POSITION, name_function, refuse_temporal
 
 # numbagg compiles its grouped reductions to parallel-target gufuncs and
 # decides under its own hood what to do with the threads of the machine: the
@@ -57,12 +57,10 @@ def aggregate(group_idx, a, func="sum", ddof=0):
     defaults to 0 like in the rest of this package (numbagg's own default is
     1).  numbagg finds the number of the groups itself.
 
-    The threads of the machine are numbagg's own business: it compiles its
-    grouped reductions to parallel targets and uses the pool where there is
-    anything to split - and on a one-dimensional input there is nothing,
-    the whole array being the core of the kernel.  The benchmark does not
-    hold it at one thread and does not measure it a second time.
+    The threads of the machine are numbagg's own business - see the comment
+    at the head of the module.
     """
+    refuse_temporal(a)
     name = name_function(func)
     if name in ("anynan", "allnan"):
         # the truth of the flags of the nans
@@ -83,7 +81,7 @@ def aggregate(group_idx, a, func="sum", ddof=0):
         # a group of nans alone has no position: a nan to numbagg, the fill
         # value to the package
         positions = funcs[name](a, group_idx)
-        return np.where(np.isnan(positions), -1, positions).astype(np.int64)
+        return np.where(np.isnan(positions), NO_POSITION, positions).astype(np.int64)
     fn = funcs.get(name)
     if fn is None:
         raise NotImplementedError(f"numbagg has no grouped '{name}'")

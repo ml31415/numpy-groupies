@@ -5,7 +5,6 @@ backend of it: the wrapper turns one call of ``aggregate`` into the call of
 pandas that answers the same, and the answer back into an array.
 """
 
-import contextlib
 import functools
 from collections.abc import Callable
 from typing import Any, cast
@@ -14,17 +13,28 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from numpy_groupies.benchmarks._shared import name_function, scatter_groups
+from numpy_groupies.benchmarks._shared import (
+    NO_POSITION,
+    TOPK,
+    collect_blocks,
+    name_function,
+    refuse_temporal,
+    scatter_groups,
+)
+
+if int(pd.__version__.split(".")[0]) < 3:
+    # the median, the moments, first and last of a groupby take ``skipna``
+    # since pandas 3 - before, the participant could not ask them for the
+    # answer of the package
+    raise ImportError("the pandas participant of the benchmark needs pandas 3")
 
 # the reductions of pandas that take ``skipna``: with it they leave the nans
 # out, as the ``nan...`` functions of this package do, and without it a nan
 # is a value - the group that holds one answers with it
 _SKIPNA_REDUCTIONS = frozenset(
-    ["sum", "prod", "min", "max", "mean", "median", "var", "std", "skew", "kurt", "first", "last", "any"]
+    ["sum", "prod", "min", "max", "mean", "median", "skew", "kurt", "first", "last", "any", "all"]
 )
 _CUMULATIONS = frozenset(["cumsum", "cumprod", "cummax", "cummin"])
-# the values the topk of the benchmark asks for - the default of the package
-_TOPK = 5
 
 
 def _group(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> Any:
@@ -55,11 +65,15 @@ def _reduce_positions(
     is_nan = series.isna().to_numpy()
     kept = series[~is_nan]
     result = getattr(kept.groupby(group_idx[~is_nan], sort=False), method)()
-    ret = np.full(int(group_idx.max()) + 1, -1, dtype=np.int64)
+    ret = np.full(int(group_idx.max()) + 1, NO_POSITION, dtype=np.int64)
     ret[result.index.to_numpy()] = result.to_numpy()
     if not is_nan_version:
-        ret[group_idx[is_nan]] = -1
+        ret[group_idx[is_nan]] = NO_POSITION
     return ret
+
+
+# the callables the numba engine of pandas refused
+_NOT_COMPILED: set[Callable[..., Any]] = set()
 
 
 @functools.cache
@@ -85,12 +99,15 @@ def _compile_kernel(func: Callable[..., Any]) -> Callable[..., Any] | None:
 def _aggregate_callable(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any], func: Callable[..., Any]) -> Any:
     """A callable of the caller's own over the groups: compiled by the numba
     engine of pandas where it compiles (28ms against 103ms for the callable of
-    the benchmark), run by the interpreter where it does not."""
-    kernel = _compile_kernel(func)
+    the benchmark), run by the interpreter where it does not.  A callable the
+    compiler refused once is not handed to it again: a timed call would pay
+    for the refusal every time."""
+    kernel = None if func in _NOT_COMPILED else _compile_kernel(func)
     if kernel is not None:
-        # whatever the compiler says about a callable it does not take
-        with contextlib.suppress(Exception):
+        try:
             return _group(group_idx, a).aggregate(kernel, engine="numba")
+        except Exception:  # noqa: BLE001 - whatever the compiler says about a callable it does not take
+            _NOT_COMPILED.add(func)
     return _group(group_idx, a).aggregate(func)
 
 
@@ -122,8 +139,8 @@ def _topk(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArra
     ordered = pd.Series(a, copy=False).dropna().sort_values(ascending=False, kind="stable")
     labels = group_idx[ordered.index.to_numpy()]
     ranks = ordered.groupby(labels, sort=False).cumcount().to_numpy()
-    is_kept = ranks < _TOPK
-    ret = np.full((int(group_idx.max()) + 1, _TOPK), np.nan)
+    is_kept = ranks < TOPK
+    ret = np.full((int(group_idx.max()) + 1, TOPK), np.nan)
     ret[labels[is_kept], ranks[is_kept]] = ordered.to_numpy()[is_kept]
     return ret
 
@@ -141,7 +158,7 @@ def _reduce(
         truth = (a != 0).astype(np.float64)
         truth[np.isnan(a)] = np.nan
         return _group(group_idx, truth).min() == 1.0
-    if plain in _SKIPNA_REDUCTIONS or plain == "all":
+    if plain in _SKIPNA_REDUCTIONS:
         return getattr(_group(group_idx, a), plain)(skipna=is_nan_version)
     if plain == "len":
         grouped = _group(group_idx, a)
@@ -184,6 +201,7 @@ def aggregate(
     the rest of this package (the default of pandas is 1).  A function pandas
     has no counterpart of raises NotImplementedError and is reported as "----".
     """
+    refuse_temporal(a)
     name = name_function(func)
     if name is None:
         # a callable of the caller's own: the groupby machinery runs it
@@ -207,10 +225,8 @@ def aggregate(
         # are what the groupby knows, and the values are taken by them - the
         # walk over the groups themselves makes a Series of each (131ms
         # against 42ms for ten thousand groups)
-        ret = np.empty(int(group_idx.max()) + 1, dtype=object)
-        for label, rows in _group(group_idx, a).indices.items():
-            ret[label] = a[rows]
-        return ret
+        indices = _group(group_idx, a).indices
+        return collect_blocks(indices.keys(), (a[rows] for rows in indices.values()), int(group_idx.max()) + 1, a.dtype)
     if plain == "topk":
         return _topk(group_idx, a)
     if plain in ("argmax", "argmin"):

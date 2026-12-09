@@ -1,7 +1,7 @@
-"""``sort`` orders the block of every group - by insertion sort while the block
-is small, by ``np.sort`` beyond that - and scatters the blocks back to the
-positions their group occupies in the input.  ``topk`` selects the k largest
-or smallest values of every group.
+"""``sort`` orders the block of every group - with the quicksort of
+``grouped.select``, which shares its steps with the selection - and scatters
+the blocks back to the positions their group occupies in the input.  ``topk``
+selects the k largest or smallest values of every group.
 """
 
 from collections.abc import Callable
@@ -12,7 +12,7 @@ import numpy.typing as npt
 
 from numpy_groupies.functions import nan
 from numpy_groupies.npg_numba.grouped.place import group_mt_setup, place_values
-from numpy_groupies.npg_numba.grouped.select import select_value
+from numpy_groupies.npg_numba.grouped.select import select_value, sort_block
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import (
     build_custom_kernel,
@@ -21,65 +21,83 @@ from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
 from numpy_groupies.npg_numba.kernel.rules import rule_same
 from numpy_groupies.npg_numba.ordering import is_less
 
-# the cost per value of the sequential kernels (see ``grouped.drivers``)
-NS_PER_VALUE_SORT = 68.0
+# the cost per value of the sequential kernels (see ``grouped.drivers``): the
+# sort measured 28 to 45ns a value on one thread, 100 000 to 2 million values
+# in 100 to 10 000 groups.  The cautious side of that is the smaller cost: it
+# keeps a call sequential the longer
+NS_PER_VALUE_SORT = 30.0
 # the topk's selection, with the gathering of the values better than the
 # border: measured like the selection alone
 NS_PER_VALUE_TOPK = 8.0
 
 
-# blocks this small are ordered by insertion sort in the flat array, larger
-# ones by ``np.sort``: the array view ``arr.sort()`` builds per group costs
-# more than the ordering does once the groups are tiny.  Measured with numba
-# 0.68 on 500k float64 values ordered group by group: insertion sort is
-# eleven times faster at one value per group, five times at five, still a
-# tenth ahead at fifty; from a hundred values upwards the library sort wins,
-# by half at a hundred, six times at a thousand - the limit stays well below
-# that crossover
+# the blocks this short are ordered by insertion where they are, without the
+# call of ``sort_block``: the groups of a sort are mostly short ones, and at
+# five values a group the call and its tests cost more than the ordering
+# (100 000 groups: 7ms against 10ms).  The limit is the one of the block of a
+# group, measured as such; ``sort_block`` orders the ranges it cuts a long
+# block into by insertion from a shorter length on, the one of the selection
 _INSERTION_SORT_LIMIT = 32
+
+
+@njit_stable
+def _order_by_nan_insertion(a_sorted: npt.NDArray[np.number], begin: int, size_g: int) -> None:
+    """A short block in order where it is, the nans last: a nan shifts right
+    and stops only in front of another nan, so the nans keep the order of the
+    input.  The nan is compared in place - no pass of its own, no call per
+    comparison."""
+    for i in range(1, size_g):
+        v = a_sorted[begin + i]
+        j = i - 1
+        while j >= 0:
+            w = a_sorted[begin + j]
+            if v != v:
+                before = False
+            elif w != w:
+                before = True
+            else:
+                before = v < w
+            if not before:
+                break
+            a_sorted[begin + j + 1] = a_sorted[begin + j]
+            j -= 1
+        a_sorted[begin + j + 1] = v
+
+
+@njit_stable
+def _count_ahead_of_nans(a_sorted: npt.NDArray[np.number], begin: int, size_g: int) -> int:
+    """The values of an ordered block ahead of its nans."""
+    m = size_g
+    while m > 0 and a_sorted[begin + m - 1] != a_sorted[begin + m - 1]:
+        m -= 1
+    return m
 
 
 @njit_stable
 def _order_block(a_sorted: npt.NDArray[np.number], begin: int, size_g: int, reverse: bool) -> npt.NDArray[np.number]:
     """order one group-block of the flat array, descending if ``reverse``.
 
-    ``size_g`` is at least two.  Small blocks walk into place where they are,
-    beyond that ``np.sort`` of a view is the cheaper of the two (see
-    ``_INSERTION_SORT_LIMIT``).  Both passes order ascending and leave a nan
-    last: the library sort because that is what numpy does, the insertion pass
-    because it shifts a nan right and stops only in front of another nan,
-    keeping the nans in input order.  Complex values never take the insertion
-    pass - numpy compares them partially, a pass that has to decide every
-    pair cannot order that.
+    ``size_g`` is at least two.  The block is ordered ascending with a nan
+    last, as numpy orders it - a short one by insertion where it is, a long
+    one by ``sort_block``.  ``reverse`` therefore cannot turn the whole block
+    around: only the ordered values ahead of the nans are flipped, which keeps
+    the descending order exact - negation is not order reversing for the
+    integral dtypes, which is why the python twins invert bitwise or flip the
+    group's run instead.
 
-    ``reverse`` therefore cannot turn the whole block around - only the
-    ordered prefix is flipped, which keeps the descending order exact:
-    negation is not order reversing for the integral dtypes, which is why the
-    python twins invert bitwise or flip the group's run instead.
+    Complex values go to the library sort: numpy orders the ones with a nan
+    among themselves - a nan in the real part behind one in the imaginary
+    part - and so does the library sort of numba.
     """
-    if size_g <= _INSERTION_SORT_LIMIT and not isinstance(a_sorted[begin], (complex, np.complex64)):
-        for i in range(1, size_g):
-            v = a_sorted[begin + i]
-            j = i - 1
-            while j >= 0:
-                w = a_sorted[begin + j]
-                if v != v:
-                    before = False
-                elif w != w:
-                    before = True
-                else:
-                    before = v < w
-                if not before:
-                    break
-                a_sorted[begin + j + 1] = a_sorted[begin + j]
-                j -= 1
-            a_sorted[begin + j + 1] = v
-    else:
+    if isinstance(a_sorted[begin], (complex, np.complex64)):
         a_sorted[begin : begin + size_g].sort()
+        m = _count_ahead_of_nans(a_sorted, begin, size_g)
+    elif size_g <= _INSERTION_SORT_LIMIT:
+        _order_by_nan_insertion(a_sorted, begin, size_g)
+        m = _count_ahead_of_nans(a_sorted, begin, size_g)
+    else:
+        m = sort_block(a_sorted, begin, begin + size_g)
     if reverse:
-        m = size_g
-        while m > 0 and a_sorted[begin + m - 1] != a_sorted[begin + m - 1]:
-            m -= 1
         lo, hi = begin, begin + m - 1
         while lo < hi:
             v = a_sorted[lo]
@@ -242,18 +260,21 @@ def _compact_valid(block: npt.NDArray[np.number], begin: int, m: int) -> int:
 @njit_stable
 def _rank_order(values: npt.NDArray[np.number], g: int, k: int, largest: int) -> None:
     """The k values of the row in the order of their rank - largest first when
-    ``largest`` is true, smallest otherwise.  The few values are ordered in
-    place; a row of a hundred values and more goes through the library sort.
+    ``largest`` is true, smallest otherwise.  The row holds no missing value:
+    the selection took them out before.
+
+    The few values - the default is five - are ordered in place by insertion;
+    a row longer than ``_INSERTION_SORT_LIMIT`` goes through ``sort_block`` in
+    a buffer of its own, where a buffer and a call are worth it.  A complex
+    row is ordered by ``is_less`` on both ways, numpy's order of the values
+    that hold no nan.
     """
     if k < 2:
         return
     if k > _INSERTION_SORT_LIMIT:
-        # the library sort of a matrix row is a sort of a copy - the slice of
-        # a two dimensional array is a copy in numba - so the values are
-        # sorted in a buffer of their own
         row = np.empty(k, values.dtype)
         row[:] = values[g, :k]
-        row.sort()
+        sort_block(row, 0, k)
         if largest != 0:
             lo, hi = 0, k - 1
             while lo < hi:

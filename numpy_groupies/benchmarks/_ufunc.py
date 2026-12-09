@@ -1,220 +1,116 @@
-from collections.abc import Callable, Sequence
+"""The ufunc participant of the benchmark: numpy's own ``ufunc.at``.
+
+A reference for the numbers of the implementations of this package, not a
+backend of it: every function of the participant is one ``ufunc.at`` over the
+labels, into an array as long as there are groups, and it answers what the
+package answers for flat labels and flat values.  The participant calls numpy
+and nothing of this package in between.  It has the plain reductions ufuncs
+make; the nan functions, the order statistics and a callable of the caller's
+own are none of them and reported as "----".
+"""
+
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.driver import (
-    aggregate_with,
-    aliasing,
-)
-from numpy_groupies.dtypes import (
-    maxval,
-    minimum_dtype,
-    minimum_dtype_scalar,
-    minval,
-)
-from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_boolean
-from numpy_groupies.functions import aggregate_common_doc
-from numpy_groupies.registry import (
-    Registry,
-    Resolved,
-    custom_callable,
-)
-from numpy_groupies.typing import AFillValue, AScalar, RavelOrder
+from numpy_groupies.benchmarks._shared import name_function, refuse_temporal
 
 
-def _anynan(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.generic],
-    size: int | tuple[int, ...] | None,
-    fill_value: AFillValue,
-    dtype: np.dtype | None = None,
-) -> npt.NDArray[np.bool_]:
-    return _any(group_idx, np.isnan(a), size, fill_value=fill_value, dtype=dtype)
+def _count_groups(group_idx: npt.NDArray[np.integer]) -> int:
+    """The number of the groups: one more than the largest label."""
+    return int(group_idx.max()) + 1
 
 
-def _allnan(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.generic],
-    size: int | tuple[int, ...] | None,
-    fill_value: AFillValue,
-    dtype: np.dtype | None = None,
-) -> npt.NDArray[np.bool_]:
-    return _all(group_idx, np.isnan(a), size, fill_value=fill_value, dtype=dtype)
-
-
-def _any(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.bool_],
-    size: int | tuple[int, ...] | None,
-    fill_value: AFillValue,
-    dtype: np.dtype | None = None,
-) -> npt.NDArray[np.bool_]:
-    check_boolean(fill_value)
-    ret = np.full(size, fill_value, dtype=bool)
-    if fill_value:
-        ret[group_idx] = False  # any-test should start from False
-    # the truth of the values, and not the values: a cast inside of ``at``
-    # leaves its fast loop (32ms against 5ms for 500 000 values)
-    np.logical_or.at(ret, group_idx, a if a.dtype == bool else a != 0)
-    return ret
-
-
-def _all(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.bool_],
-    size: int | tuple[int, ...] | None,
-    fill_value: AFillValue,
-    dtype: np.dtype | None = None,
-) -> npt.NDArray[np.bool_]:
-    check_boolean(fill_value)
-    ret = np.full(size, fill_value, dtype=bool)
-    if not fill_value:
-        ret[group_idx] = True  # all-test should start from True
-    np.logical_and.at(ret, group_idx, a if a.dtype == bool else a != 0)
-    return ret
-
-
-def _sum(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.generic],
-    size: int | tuple[int, ...] | None,
-    fill_value: AFillValue,
-    dtype: np.dtype | None = None,
-) -> npt.NDArray[np.generic]:
-    dtype = minimum_dtype_scalar(fill_value, dtype, a)
-    ret = np.full(size, fill_value, dtype=dtype)
-    if fill_value != 0:
-        ret[group_idx] = 0  # sums should start at 0
+def _sum(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    ret = np.zeros(
+        _count_groups(group_idx), dtype=np.result_type(a.dtype, np.int64) if a.dtype.kind in "biu" else a.dtype
+    )
     np.add.at(ret, group_idx, a)
     return ret
 
 
-def _len(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.generic],
-    size: int | tuple[int, ...] | None,
-    fill_value: AFillValue,
-    dtype: np.dtype | None = None,
-) -> npt.NDArray[np.int64]:
-    return _sum(group_idx, 1, size, fill_value, dtype=int)
-
-
-def _prod(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.generic],
-    size: int | tuple[int, ...] | None,
-    fill_value: AFillValue,
-    dtype: np.dtype | None = None,
-) -> npt.NDArray[np.generic]:
-    """Same as the numpy implementation."""
-    dtype = minimum_dtype_scalar(fill_value, dtype, a)
-    ret = np.full(size, fill_value, dtype=dtype)
-    if fill_value != 1:
-        ret[group_idx] = 1  # product should start from 1
+def _prod(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    ret = np.ones(
+        _count_groups(group_idx), dtype=np.result_type(a.dtype, np.int64) if a.dtype.kind in "biu" else a.dtype
+    )
     np.multiply.at(ret, group_idx, a)
     return ret
 
 
-def _min(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.generic],
-    size: int | tuple[int, ...] | None,
-    fill_value: AFillValue,
-    dtype: np.dtype | None = None,
-) -> npt.NDArray[np.generic]:
-    """Same as the numpy implementation."""
-    dtype = minimum_dtype(fill_value, dtype or a.dtype)
-    dmax = maxval(fill_value, dtype)
-    with np.errstate(invalid="ignore"):
-        ret = np.full(size, fill_value, dtype=dtype)
-    if fill_value != dmax:
-        ret[group_idx] = dmax  # min starts from maximum
-    with np.errstate(invalid="ignore"):
-        np.minimum.at(ret, group_idx, a)
+def _len(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    ret = np.zeros(_count_groups(group_idx), dtype=np.int64)
+    np.add.at(ret, group_idx, 1)
     return ret
 
 
-def _max(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.generic],
-    size: int | tuple[int, ...] | None,
-    fill_value: AFillValue,
-    dtype: np.dtype | None = None,
-) -> npt.NDArray[np.generic]:
-    """Same as the numpy implementation."""
-    dtype = minimum_dtype(fill_value, dtype or a.dtype)
-    dmin = minval(fill_value, dtype)
+def _extreme(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any], ufunc: np.ufunc, start: Any) -> npt.NDArray[Any]:
+    """The smallest or the largest value of every group: ``minimum`` and
+    ``maximum`` hand a nan on, as the plain functions of the package do.  A
+    group without a value answers the nan of a floating result, the zero of
+    an integral one - the fill of the package."""
+    n_groups = _count_groups(group_idx)
+    ret = np.full(n_groups, start, dtype=a.dtype)
     with np.errstate(invalid="ignore"):
-        ret = np.full(size, fill_value, dtype=dtype)
-    if fill_value != dmin:
-        ret[group_idx] = dmin  # max starts from minimum
-    with np.errstate(invalid="ignore"):
-        np.maximum.at(ret, group_idx, a)
+        # a nan against a number is the nan, and no fault
+        ufunc.at(ret, group_idx, a)
+    is_present = np.zeros(n_groups, dtype=bool)
+    is_present[group_idx] = True
+    ret[~is_present] = np.nan if a.dtype.kind in "fc" else 0
     return ret
 
 
-_op_dict = {
-    "min": _min,
-    "max": _max,
+def _min(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    start = np.inf if a.dtype.kind in "fc" else np.iinfo(a.dtype).max if a.dtype.kind in "iu" else True
+    return _extreme(group_idx, a, np.minimum, start)
+
+
+def _max(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    start = -np.inf if a.dtype.kind in "fc" else np.iinfo(a.dtype).min if a.dtype.kind in "iu" else False
+    return _extreme(group_idx, a, np.maximum, start)
+
+
+def _all_of(group_idx: npt.NDArray[np.integer], truth: npt.NDArray[np.bool_]) -> npt.NDArray[np.bool_]:
+    """Whether every value of a group is true; a group without a value is not."""
+    ret = np.zeros(_count_groups(group_idx), dtype=bool)
+    ret[group_idx] = True
+    np.logical_and.at(ret, group_idx, truth)
+    return ret
+
+
+def _any_of(group_idx: npt.NDArray[np.integer], truth: npt.NDArray[np.bool_]) -> npt.NDArray[np.bool_]:
+    """Whether any value of a group is true."""
+    ret = np.zeros(_count_groups(group_idx), dtype=bool)
+    np.logical_or.at(ret, group_idx, truth)
+    return ret
+
+
+# the truth of the values, and not the values: a cast inside of ``at`` leaves
+# its fast loop (32ms against 5ms for 500 000 values) - a nan is no zero, so
+# it is true
+_OPERATIONS: dict[str, Callable[[npt.NDArray[np.integer], npt.NDArray[Any]], npt.NDArray[Any]]] = {
     "sum": _sum,
     "prod": _prod,
-    "all": _all,
-    "any": _any,
-    "allnan": _allnan,
-    "anynan": _anynan,
     "len": _len,
+    "min": _min,
+    "max": _max,
+    "all": lambda group_idx, a: _all_of(group_idx, a != 0),
+    "any": lambda group_idx, a: _any_of(group_idx, a != 0),
+    "allnan": lambda group_idx, a: _all_of(group_idx, np.isnan(a)),
+    "anynan": lambda group_idx, a: _any_of(group_idx, np.isnan(a)),
 }
-
-
-def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
-    """The ufunc backend has no operation for a callable of the caller's own.
-
-    A ufunc dispatch needs a function of numpy's own, so a callable of the
-    caller's own is nothing this backend can do - and a func that named
-    nothing at all says so first.
-    """
-    custom_callable(func)
-    raise NotImplementedError("No such ufunc available") from None
-
-
-dispatch = Registry(_op_dict, aliasing, _custom_operation)
 
 
 def aggregate(
     group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.number],
-    func: str | Callable[..., AScalar] = "sum",
-    size: int | Sequence[int] | None = None,
-    fill_value: AFillValue = DEFAULT_FILL_VALUE,
-    order: RavelOrder = "C",
-    dtype: npt.DTypeLike = None,
-    axis: int | None = None,
-    **kwargs: Any,
-) -> npt.NDArray[np.generic]:
-    return aggregate_with(
-        dispatch,
-        group_idx,
-        a,
-        func,
-        size=size,
-        fill_value=fill_value,
-        order=order,
-        dtype=dtype,
-        axis=axis,
-        **kwargs,
-    )
-
-
-aggregate.__doc__ = (
-    """
-    Unlike ``aggregate_np``, which in most cases does some custom
-    optimisations, this version simply uses ``numpy``'s ``ufunc.at``.
-
-    With numpy 1.25 the performance of ``ufunc.at`` improved substantially,
-    however this implementation remains incomplete and is intended to be
-    used in testing and benchmarking only.
-    """
-    + aggregate_common_doc
-)
+    a: npt.NDArray[Any],
+    func: str | Callable[..., Any] = "sum",
+) -> npt.NDArray[Any]:
+    """numpy's ``ufunc.at`` as a participant of the benchmark."""
+    refuse_temporal(a)
+    name = name_function(func)
+    operation = _OPERATIONS.get(name) if name is not None else None
+    if operation is None:
+        raise NotImplementedError(f"no ufunc for '{name}'")
+    return operation(group_idx, a)

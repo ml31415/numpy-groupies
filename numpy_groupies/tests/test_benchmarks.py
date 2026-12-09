@@ -17,7 +17,7 @@ import time
 import numpy as np
 import pytest
 
-from numpy_groupies import aggregate
+from numpy_groupies import aggregate, aggregate_np
 from numpy_groupies.benchmarks import (
     COLUMN_ORDER,
     _assert_same_result,
@@ -134,22 +134,76 @@ PARTICIPANT_MIXED = PARTICIPANT_CLEAN.copy()
 PARTICIPANT_MIXED[[3, 6, 7, 10, 16, 17]] = np.nan
 
 
+# the functions a participant has no counterpart of - the rest it answers
+_UFUNC_FUNCS = {"sum", "prod", "min", "max", "len", "all", "any", "anynan", "allnan"}
+_NUMBAGG_FUNCS = {"len", "all", "any", "anynan", "allnan", "nansum", "nanprod", "nansumofsquares", "nanmin", "nanmax"}
+_NUMBAGG_FUNCS |= {"nanlen", "nanall", "nanany", "nanmean", "nanvar", "nanstd", "nanfirst", "nanlast"}
+_NUMBAGG_FUNCS |= {"nanargmin", "nanargmax"}
+_ALL_FUNCS = {getattr(func, "__name__", func) for func in func_list}
+MISSING_FUNCS = {
+    "_pandas": {"trapezoid", "nantrapezoid"},
+    "_polars": set(),
+    "_numbagg": _ALL_FUNCS - _NUMBAGG_FUNCS,
+    "_ufunc": _ALL_FUNCS - _UFUNC_FUNCS,
+}
+
+
 @pytest.mark.parametrize("values", [PARTICIPANT_CLEAN, PARTICIPANT_MIXED], ids=["clean", "mixed"])
 @pytest.mark.parametrize("func", func_list, ids=lambda func: getattr(func, "__name__", func))
-@pytest.mark.parametrize("participant", ["_pandas", "_polars", "_numbagg", "_ufunc"])
+@pytest.mark.parametrize("participant", sorted(MISSING_FUNCS))
 def test_participant_answers_what_package_answers(participant, func, values):
     """A number measured on another answer says nothing: a plain function
     answers a group that holds a nan with the nan, a nan function leaves the
     nans out, a group of nans alone is a group without values - or the
-    participant says that it has no such function."""
+    participant says that it has no such function, where it has none.  The
+    answer is the one of the first column of the benchmark, the one every
+    answer is compared with: the numpy backend, or the numba one where numpy
+    has no such function."""
     module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}")
     func_name = getattr(func, "__name__", func)
-    want = aggregate(PARTICIPANT_LABELS, values, func=func)
-    try:
-        got = module.aggregate(PARTICIPANT_LABELS, values, func=func)
-    except NotImplementedError:
+    if func_name in MISSING_FUNCS[participant]:
+        with pytest.raises(NotImplementedError):
+            module.aggregate(PARTICIPANT_LABELS, values, func=func)
         return
-    _assert_same_result(got, want, func_name)
+    try:
+        want = aggregate_np(PARTICIPANT_LABELS, values, func=func)
+    except NotImplementedError:
+        # the running extremes and products the numpy backend has not: the
+        # numba column is the first one there
+        want = aggregate(PARTICIPANT_LABELS, values, func=func)
+    _assert_same_result(module.aggregate(PARTICIPANT_LABELS, values, func=func), want, func_name)
+
+
+@pytest.mark.parametrize("participant", sorted(MISSING_FUNCS))
+def test_participant_refuses_temporal_values(participant):
+    """The participants are measured on numbers: a temporal value is a
+    function they do not have, and its cell shows "----"."""
+    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}")
+    values = np.arange(4).astype("datetime64[ns]")
+    with pytest.raises(NotImplementedError):
+        module.aggregate(np.array([0, 0, 1, 1]), values, func="min")
+
+
+@pytest.mark.parametrize("participant", ["_pandas", "_polars"])
+def test_participant_answers_empty_array_for_group_without_value(participant):
+    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}")
+    got = module.aggregate(np.array([0, 2]), np.array([1.0, 2.0]), func="array")
+    _assert_same_result(got, aggregate_np(np.array([0, 2]), np.array([1.0, 2.0]), func="array"), "array")
+
+
+def _sum_of_distinct(values):
+    """A callable the numba engine of pandas does not compile: a dict of python."""
+    return float(sum(dict.fromkeys(values.tolist())))
+
+
+def test_pandas_callable_numba_refuses_runs_in_interpreter():
+    """A callable the numba engine refused once is not handed to it again: a
+    timed call would pay for the refusal every time."""
+    _pandas = pytest.importorskip("numpy_groupies.benchmarks._pandas")
+    labels, values = np.array([0, 0, 1]), np.array([1.0, 1.0, 2.0])
+    for _ in range(2):
+        np.testing.assert_array_equal(_pandas.aggregate(labels, values, func=_sum_of_distinct), [1.0, 2.0])
+    assert _sum_of_distinct in _pandas._NOT_COMPILED
 
 
 @pytest.mark.skipif(_numbagg is None, reason="numbagg is not installed")
@@ -173,7 +227,8 @@ def test_benchmark_data_holds_group_of_nans_and_group_without():
     assert not np.isnan(a).any()
     # few groups are large ones: a group of nans alone would be a share of
     # the values the nan functions are not measured on
-    benchmark_data(size=5000, groups=10)
+    _, nana, group_idx = benchmark_data(size=5000, groups=10)
+    assert not np.isnan(nana[group_idx == 0]).all()
 
 
 def test_versions_line_names_machine_and_threads_of_participants():
