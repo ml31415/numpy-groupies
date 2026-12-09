@@ -286,30 +286,30 @@ All implementations share the calling syntax and produce the same results up to 
 
 ## Performance
 
-Best of ten passes, every cell measured five times and the fastest of the five counts, in milliseconds, for 500,000 values in 1,000 groups (lower is better):
+Best of ten passes, every cell measured ten times in a row and the fastest of the ten counts, in milliseconds, for 500,000 values in 1,000 groups (lower is better):
 
 | function        |   numpy |   numba | numbagg |  polars |  pandas |
 | --------------- | ------: | ------: | ------: | ------: | ------: |
-| `sum`           |   0.904 |   0.304 |    ---- |   2.198 |   6.117 |
-| `sumofsquares`  |   1.032 |   0.293 |    ---- |   2.466 |   6.338 |
-| `min`           |   1.684 |   0.364 |    ---- |   2.385 |   5.603 |
-| `max`           |   1.667 |   0.349 |    ---- |   2.098 |   5.799 |
-| `nunique`       |  14.796 |   2.573 |    ---- |   9.512 |  34.663 |
-| `mean`          |   1.513 |   0.330 |    ---- |   2.053 |   6.482 |
-| `median`        |  11.670 |   1.489 |    ---- |   3.197 |  14.167 |
-| `quantile`      |  15.063 |   1.560 |    ---- |   3.541 |  22.343 |
-| `mode`          |  25.913 |   2.860 |    ---- |   8.365 | 147.965 |
-| `std`           |   3.090 |   0.474 |    ---- |   2.742 |   7.115 |
-| `skew`          |   7.878 |   1.100 |    ---- |   3.520 |   7.264 |
-| `kurt`          |   7.759 |   1.093 |    ---- |   3.647 |   8.473 |
-| `sort`          |  71.337 |   5.485 |    ---- |   8.297 | 148.664 |
-| `topk`          |  13.881 |   1.571 |    ---- |   9.657 |  78.645 |
-| `array`         |   7.086 |   1.897 |    ---- |   7.251 |  12.041 |
-| `nansum`        |   4.204 |   0.274 |   1.772 |   4.478 |   6.880 |
-| `nanmean`       |   4.648 |   0.612 |   1.749 |   4.245 |   7.414 |
-| `nanstd`        |   6.128 |   0.836 |   1.893 |   4.461 |   7.695 |
-| `cumsum`        |  14.568 |   0.544 |    ---- |   7.950 |   6.654 |
-| custom callable | 113.877 |   3.172 |    ---- |  77.532 |  17.562 |
+| `sum`           |   0.873 |   0.261 |    ---- |   2.118 |   6.167 |
+| `sumofsquares`  |   0.979 |   0.213 |    ---- |   2.328 |   6.378 |
+| `min`           |   1.617 |   0.281 |    ---- |   2.255 |   5.682 |
+| `max`           |   1.656 |   0.271 |    ---- |   2.208 |   5.844 |
+| `nunique`       |  14.563 |   2.601 |    ---- |   7.900 |  33.316 |
+| `mean`          |   1.474 |   0.277 |    ---- |   2.006 |   6.665 |
+| `median`        |  11.432 |   1.517 |    ---- |   3.257 |  13.583 |
+| `quantile`      |  14.394 |   1.608 |    ---- |   3.258 |  21.759 |
+| `mode`          |  25.710 |   2.847 |    ---- |   7.993 | 141.922 |
+| `std`           |   3.030 |   0.448 |    ---- |   2.083 |   6.678 |
+| `skew`          |   7.734 |   1.097 |    ---- |   2.827 |   7.149 |
+| `kurt`          |   7.629 |   1.054 |    ---- |   2.811 |   8.611 |
+| `sort`          |  69.542 |   5.381 |    ---- |   7.789 | 144.992 |
+| `topk`          |  13.409 |   1.513 |    ---- |   9.140 |  76.607 |
+| `array`         |   6.247 |   1.851 |    ---- |   6.710 |  11.725 |
+| `nansum`        |   4.105 |   0.199 |   1.746 |   3.356 |   7.007 |
+| `nanmean`       |   4.545 |   0.619 |   1.747 |   3.742 |   7.475 |
+| `nanstd`        |   5.862 |   0.833 |   1.900 |   3.998 |   7.838 |
+| `cumsum`        |  14.551 |   0.546 |    ---- |   7.360 |   6.478 |
+| custom callable | 133.908 |   3.068 |    ---- |  77.878 |  17.107 |
 
 The `numba` column is the backend of this package, optimized as far as we could get it: it uses the threads of the machine where that pays for itself. The operations that can be reduced in chunks - the sums, the products, the counts, the extremes, the mean, the moments (the skewness and the kurtosis), the first and the last value of a group and the index of its best value (the argmax and the argmin) - split their data into chunks that are reduced separately and folded afterwards. The operations that cannot - the order statistics (the median, the quantile, the sort, the topk, the mode, the number of the distinct values) and the callables of the caller - cut their *groups* into ranges instead and let the threads work on the ranges one after another; every group belongs to one range, so nothing is folded afterwards and the result is the one of the sequential kernel bit for bit. The operations that give an output per value (the cumulatives) stay single-threaded.
 

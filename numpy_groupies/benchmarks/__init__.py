@@ -462,17 +462,12 @@ def single_run(
                     # own, and None where their library refuses
                     cells.append("FAIL")
                 else:
-                    # An untimed call that wakes the threads of the pool up:
-                    # the threads of a parallel implementation spin for a
-                    # moment after their region and sleep afterwards, and the
-                    # first call after that pays for the waking up - which
-                    # would tell nothing about the work.  The timed calls
-                    # follow each other without a pause, so that the threads
-                    # stay awake, and the fastest of them is the one that
-                    # counts: a call that the scheduler moves to another core
-                    # or that pays for the waking of a pool is slower than
-                    # the work itself and says nothing about it.
-                    aggregate_fn(group_idx, used_a, func=func)
+                    # The timed calls follow each other without a pause, and
+                    # the fastest of them is the one that counts: a call that
+                    # wakes the threads of a pool, or that the scheduler moves
+                    # to another core, is slower than the work itself and
+                    # says nothing about it - and a parallel implementation
+                    # needs a few calls in a row before it runs at its speed
                     timer = timeit.Timer(lambda: aggregate_fn(group_idx, used_a, func=func))
                     number = min(repeat, MAX_REPEAT.get(name, repeat))
                     t0 = min(timer.repeat(repeat=number, number=1))
@@ -670,7 +665,7 @@ def select_temporal_funcs(names: str | None) -> dict[str, tuple[Any, ...]]:
     }
 
 
-def benchmark(implementations, repeat=5, size=5e5, seed=100, groups=1000, raise_errors=False, runs=1, funcs=None):
+def benchmark(implementations, repeat=10, size=5e5, seed=100, groups=1000, raise_errors=False, runs=1, funcs=None):
     _warm_up_allocator()
     a, nana, group_idx = benchmark_data(size=size, seed=seed, groups=groups)
     # the data as it is now: the participants must not write into it, and the
@@ -720,7 +715,7 @@ def benchmark(implementations, repeat=5, size=5e5, seed=100, groups=1000, raise_
 SORT_GROUPS = (100, 1_000, 10_000, 100_000)
 
 
-def sort_benchmark(implementations, *, repeat=5, size=5e5, seed=100, raise_errors=False, runs=1):
+def sort_benchmark(implementations, *, repeat=10, size=5e5, seed=100, raise_errors=False, runs=1):
     """Measure ``func='sort'`` alone, over the group counts of ``SORT_GROUPS``."""
     _warm_up_allocator()
     labels = [str(groups) for groups in SORT_GROUPS]
@@ -811,16 +806,15 @@ def _mt_case(
         # the threads are forced: the table measures what a number of threads
         # does, and not what the model of the cost decides about it
         with npg_mt.forced_threads(threads):
-            # an untimed call first: the threads of the pool wake up in the
-            # first one, and that would be measured instead of the work
-            aggregate(group_idx, a, func="sum")
+            # the fastest of the calls in a row counts, the waking of the
+            # pool in the first one is none of it
             timer = timeit.Timer(lambda: aggregate(group_idx, a, func="sum"))
             best = min(timer.repeat(repeat=repeat, number=1))
         cells.append(best * 1000)
     return cells
 
 
-def mt_benchmark(aggregate: Any, *, repeat: int = 5, seed: int = 100, max_threads: int | None = None) -> None:
+def mt_benchmark(aggregate: Any, *, repeat: int = 10, seed: int = 100, max_threads: int | None = None) -> None:
     """The table of the thread counts: the sum of every case over the counts.
 
     The sum is the kernel the table is about - it scatters every value into
@@ -851,7 +845,7 @@ def mt_benchmark(aggregate: Any, *, repeat: int = 5, seed: int = 100, max_thread
 
 
 def temporal_benchmark(
-    implementations, *, repeat=5, size=5e5, seed=100, groups=1000, raise_errors=False, runs=1, funcs=None
+    implementations, *, repeat=10, size=5e5, seed=100, groups=1000, raise_errors=False, runs=1, funcs=None
 ):
     """Measure the temporal functions of ``TEMPORAL_TABLE``, one block of rows
     per dtype: the datetime64 questions on ticks one day after the epoch, the
@@ -1011,11 +1005,11 @@ reductions have nothing to split over the threads on flat values.""",
     parser.add_argument(
         "--repeat",
         type=int,
-        default=5,
+        default=10,
         help=(
             "timed executions per cell, the fastest of them counts, "
             "except for the pure-Python and "
-            "the group-loop column (default: 5)"
+            "the group-loop column (default: 10)"
         ),
     )
     parser.add_argument("--size", type=float, default=5e5, help="number of values in the benchmark data (default: 5e5)")
