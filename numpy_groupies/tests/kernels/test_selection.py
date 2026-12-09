@@ -130,7 +130,7 @@ def test_select_orders_block_past_pass_limit(rng, shape, monkeypatch):
     ordered = np.sort(block)
     for k in (0, 77, 199):
         work = np.concatenate([[9.0] * 5, block, [-9.0] * 5])
-        assert select._select_kth(work, 5, 205, k + 5) == ordered[k]
+        assert select.select_value.py_func(work, 5, 205, k + 5) == ordered[k]
         np.testing.assert_array_equal(work[5:205], ordered)
         np.testing.assert_array_equal(work[:5], [9.0] * 5)
         np.testing.assert_array_equal(work[-5:], [-9.0] * 5)
@@ -185,7 +185,7 @@ def test_sort_block_orders_range_past_pass_limit(rng, shape, budget, monkeypatch
     block = compose_block(rng, shape, 2000)
     block[::7] = np.nan
     work = block.copy()
-    assert select._sort_block(work, 0, 2000) == np.count_nonzero(block == block)
+    assert select.sort_block.py_func(work, 0, 2000) == np.count_nonzero(block == block)
     np.testing.assert_array_equal(work, np.sort(block))
 
 
@@ -200,7 +200,7 @@ def test_sort_block_fits_its_stack(rng, shape, monkeypatch):
     monkeypatch.setattr(select, "_SORT_STACK", depth)
     block = compose_block(rng, shape, size)
     work = block.copy()
-    assert select._sort_block(work, 0, size) == size
+    assert select.sort_block.py_func(work, 0, size) == size
     np.testing.assert_array_equal(work, np.sort(block))
 
 

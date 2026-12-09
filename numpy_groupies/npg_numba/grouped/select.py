@@ -266,7 +266,8 @@ def _order_by_insertion(arr: npt.NDArray[Any], lo: int, hi: int) -> None:
         arr[j + 1] = v
 
 
-def _select_kth(
+@njit_stable
+def select_value(
     arr: npt.NDArray[np.number],
     lo: int,
     hi: int,
@@ -333,7 +334,8 @@ def _select_kth(
     return element
 
 
-def _sort_block(arr: npt.NDArray[Any], lo: int, hi: int) -> int:
+@njit_stable
+def sort_block(arr: npt.NDArray[Any], lo: int, hi: int) -> int:
     """``arr[lo:hi]`` in ascending order, in place; the number of its values
     that are no nan handed back.
 
@@ -441,8 +443,3 @@ def holds_nat_tick(a_sorted: npt.NDArray[np.number], begin: int, m: int) -> bool
 
 
 valid_nan = valid_nan_scan_factory(False)
-# the selection: one compiled artifact for the median, the quantile and both
-# of their variants
-select_value = njit_stable(_select_kth)
-# the sort of a block: one compiled artifact for the sort and the topk
-sort_block = njit_stable(_sort_block)
