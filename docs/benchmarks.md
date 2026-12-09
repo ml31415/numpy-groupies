@@ -256,6 +256,7 @@ python -m numpy_groupies.benchmarks.mt --scaling
 | cummax          |         ---- |        0.762 |         ---- |        9.340 |        6.321 |         ---- |
 | cummin          |         ---- |        0.740 |         ---- |        9.701 |        6.161 |         ---- |
 | arbitrary       |      133.908 |        3.068 |         ---- |       77.878 |       17.107 |         ---- |
+
 *AMD EPYC-Milan Processor, 3 cores, 6 hardware threads; Linux(x86_64), Python 3.14.7, Numpy 2.5.4, Numba 0.68.0, numbagg 0.9.6, Pandas 3.0.6, Polars 2.2.0; numba up to 3 of 6 threads, polars 6 threads*
 
 The `numba` column is the fastest of every row. The sort orders the values of a group with a quicksort of its own - the library sort of numba is a quicksort with a branch and a `nan` check in every comparison, and took twice the time over long groups.
@@ -319,6 +320,7 @@ The same table for four times the values - 2,000,000 in 1,000 groups, `--size 2e
 | cummax          |         ---- |        3.632 |         ---- |       41.108 |       25.376 |
 | cummin          |         ---- |        3.701 |         ---- |       38.649 |       25.804 |
 | arbitrary       |      549.073 |       15.211 |         ---- |      326.931 |       93.905 |
+
 *AMD EPYC-Milan Processor, 3 cores, 6 hardware threads; Linux(x86_64), Python 3.14.7, Numpy 2.5.4, Numba 0.68.0, numbagg 0.9.6, Pandas 3.0.6, Polars 2.2.0; numba up to 3 of 6 threads, polars 6 threads*
 
 ## The sort over the group counts
@@ -331,6 +333,7 @@ The same table for four times the values - 2,000,000 in 1,000 groups, `--size 2e
 | 1000   |       69.325 |        5.376 |        8.091 |      145.113 |
 | 10000  |       70.329 |        6.315 |       10.854 |      154.412 |
 | 100000 |      160.177 |        7.208 |       23.226 |      216.624 |
+
 *AMD EPYC-Milan Processor, 3 cores, 6 hardware threads; Linux(x86_64), Python 3.14.7, Numpy 2.5.4, Numba 0.68.0, Pandas 3.0.6, Polars 2.2.0; numba up to 3 of 6 threads, polars 6 threads*
 
 The `numba` column is ahead at every count: the long groups are ordered by the quicksort of the package, the short ones by insertion where they are.

@@ -622,7 +622,9 @@ def _versions_line(implementations):
     threads = compose_threads_note(implementation_names)
     if threads:
         postfix += f"; {threads}"
-    return f"*{compose_machine_note()}{postfix}*"
+    # a line of its own below the table: Markdown takes a line that follows a
+    # table without an empty one for a row of it
+    return f"\n*{compose_machine_note()}{postfix}*"
 
 
 def select_funcs(names: str | None) -> tuple[Any, ...]:
@@ -841,7 +843,7 @@ def mt_benchmark(aggregate: Any, *, repeat: int = 10, seed: int = 100, max_threa
         print(_table_row(label, cells, label_width), flush=True)
         gc.collect()
 
-    print(f"*{compose_machine_note()}, Numba {numba.__version__}; the thread counts forced, up to {max_threads}*")
+    print(f"\n*{compose_machine_note()}, Numba {numba.__version__}; the thread counts forced, up to {max_threads}*")
 
 
 def temporal_benchmark(
