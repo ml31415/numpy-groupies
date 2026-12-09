@@ -83,11 +83,9 @@ python -m numpy_groupies.benchmarks --ufunc --numbagg --pandas --polars --runs=1
 
 *AMD EPYC-Milan Processor, 3 cores, 6 hardware threads; Linux(x86_64), Python 3.14.7, Numpy 2.5.4, Numba 0.68.0, numbagg 0.9.6, Pandas 3.0.6, Polars 2.2.0; numba up to 3 of 6 threads, polars 6 threads*
 
-The `numba` column is the fastest of every row.
-
 ## Two million values
 
-The same table for 2,000,000 values in 1,000 groups (`--size 2e6 --runs=2`). The fixed cost of a call weighs less, and the threads have more to share:
+The same table for 2,000,000 values in 1,000 groups (`--size 2e6 --runs=2`):
 
 | function        |        numpy |        numba |      numbagg |       polars |       pandas |
 | --------------- | -----------: | -----------: | -----------: | -----------: | -----------: |
@@ -149,7 +147,7 @@ The same table for 2,000,000 values in 1,000 groups (`--size 2e6 --runs=2`). The
 
 ## The sort over the group counts
 
-`--sort` measures `sort` alone, for 500,000 values in 100 to 100,000 groups (`--sort --pandas --polars --runs=10`). Few groups are long ones and the time goes into ordering them; many groups are short ones and the time goes into placing the values:
+`--sort` measures `sort` alone, for 500,000 values in 100 to 100,000 groups (`--sort --pandas --polars --runs=10`):
 
 | groups |        numpy |        numba |       polars |       pandas |
 | ------ | -----------: | -----------: | -----------: | -----------: |
@@ -159,8 +157,6 @@ The same table for 2,000,000 values in 1,000 groups (`--size 2e6 --runs=2`). The
 | 100000 |      160.177 |        7.208 |       23.226 |      216.624 |
 
 *AMD EPYC-Milan Processor, 3 cores, 6 hardware threads; Linux(x86_64), Python 3.14.7, Numpy 2.5.4, Numba 0.68.0, Pandas 3.0.6, Polars 2.2.0; numba up to 3 of 6 threads, polars 6 threads*
-
-The `numba` column orders a long group with a quicksort of the package - numba's own sort checks for `nan` in every comparison and took twice the time - and a short group by insertion in place.
 
 ## The temporal table
 
@@ -238,24 +234,12 @@ The `numba` column orders a long group with a quicksort of the package - numba's
 | median timedelta64      |       40.019 |        1.552 |
 | nanmedian timedelta64   |       35.712 |        1.825 |
 
-The numba backend runs the temporal functions in the kernels of the numeric ones, on the values or their int64 ticks: the mean, the median and the quantile in exact integer arithmetic, `NaT` found like `nan`. The numpy backend computes the quantile of the ticks in Python, which is why it takes ten times its median.
-
 ## The calibration of the parallel path
 
-Which calls of the numba backend run in parallel, and with how many threads, is decided by cost models whose constants were set by hand, on the cautious side of measurements on several machines (see the comments of `numpy_groupies/npg_numba/mt.py`). What a machine makes of them is shown by
+How the parallel paths of the numba backend perform on a machine, against the sequential ones and against the thread counts the package chooses, is measured by
 
 ```sh
 python -m numpy_groupies.benchmarks.mt
 ```
 
-It measures the parallel paths against the sequential ones over sizes, group counts and thread counts - the chunked reductions, the group operations (`median`, `sort`, `topk`, `mode`, `nunique`) and the gather - and holds the measurements against the models: the measured time beside the expected one, what the package chose against the best forced thread count, and the decisions the measurements disagree with. `--scaling` adds how a call scales with the threads, one process per thread count. The machine has to be idle; the tool reports the spread of the calls, and a spread of two and more makes a run worth little.
-
-`python -m numpy_groupies.benchmarks --mt` shows the sum alone over forced thread counts, in the format of the tables above.
-
-What the model rests on:
-
-- A team never takes more threads than the physical cores, and never all hardware threads - a quarter stays free - unless the pool size is set by hand. A parallel region waits for its slowest thread: with one other busy process, a team of all six cpus of a six-core machine stalled a 0.4 ms region to 6 ms in one call of ten, a team of four was not held up.
-- Every thread holds a state per group. Where the states of the threads fit the cache, a byte of state costs about one and a half bytes of data; where they do not, more than two threads never helped.
-- Values far beyond the caches arrive at the bandwidth of the memory: ten million values of a cheap reduction reached 1.5 to 2.6 times the sequential speed with three or four threads, and no more with six.
-
-The model was fitted on six-core machines and checked on sixteen cores of an AMD EPYC 9655P; for larger machines a run of the tool is worth it.
+over sizes, group counts and thread counts; `--scaling` adds one process per thread count. The machine has to be idle - the tool reports the spread of the calls, and a spread of two and more makes a run worth little. `python -m numpy_groupies.benchmarks --mt` shows the sum alone over forced thread counts, in the format of the tables above.
