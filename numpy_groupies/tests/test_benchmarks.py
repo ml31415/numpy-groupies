@@ -191,6 +191,21 @@ def test_participant_answers_empty_array_for_group_without_value(participant):
     _assert_same_result(got, aggregate_np(np.array([0, 2]), np.array([1.0, 2.0]), func="array"), "array")
 
 
+def _sum_of_distinct(values):
+    """A callable the numba engine of pandas does not compile: a dict of python."""
+    return float(sum(dict.fromkeys(values.tolist())))
+
+
+def test_pandas_callable_numba_refuses_runs_in_interpreter():
+    """A callable the numba engine refused once is not handed to it again: a
+    timed call would pay for the refusal every time."""
+    _pandas = pytest.importorskip("numpy_groupies.benchmarks._pandas")
+    labels, values = np.array([0, 0, 1]), np.array([1.0, 1.0, 2.0])
+    for _ in range(2):
+        np.testing.assert_array_equal(_pandas.aggregate(labels, values, func=_sum_of_distinct), [1.0, 2.0])
+    assert _sum_of_distinct in _pandas._NOT_COMPILED
+
+
 @pytest.mark.skipif(_numbagg is None, reason="numbagg is not installed")
 def test_numbagg_column_has_no_plain_reductions():
     """numbagg has nan functions alone: a plain function that would answer a

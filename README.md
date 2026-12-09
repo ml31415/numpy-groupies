@@ -290,26 +290,26 @@ Best of ten passes, every cell measured five times and the fastest of the five c
 
 | function        |   numpy |   numba | numbagg |  polars |  pandas |
 | --------------- | ------: | ------: | ------: | ------: | ------: |
-| `sum`           |   0.877 |   0.270 |    ---- |   2.151 |   6.180 |
-| `sumofsquares`  |   1.038 |   0.261 |    ---- |   2.310 |   6.385 |
-| `min`           |   1.659 |   0.333 |    ---- |   2.229 |   5.732 |
-| `max`           |   1.636 |   0.302 |    ---- |   2.090 |   5.876 |
-| `nunique`       |  13.974 |   2.572 |    ---- |   8.607 |  34.129 |
-| `mean`          |   1.489 |   0.303 |    ---- |   2.034 |   6.673 |
-| `median`        |  11.714 |   1.508 |    ---- |   3.192 |  13.766 |
-| `quantile`      |  14.307 |   1.600 |    ---- |   3.293 |  21.967 |
-| `mode`          |  25.601 |   2.837 |    ---- |   7.973 | 145.036 |
-| `std`           |   3.031 |   0.445 |    ---- |   2.170 |   7.144 |
-| `skew`          |   8.006 |   1.101 |    ---- |   2.779 |   7.578 |
-| `kurt`          |   7.648 |   1.063 |    ---- |   2.994 |   8.544 |
-| `sort`          |  70.070 |   5.409 |    ---- |   8.222 | 145.019 |
-| `topk`          |  13.309 |   1.550 |    ---- |   9.996 |  76.962 |
-| `array`         |   6.319 |   1.916 |    ---- |   6.828 |  11.737 |
-| `nansum`        |   4.098 |   0.254 |   1.767 |   4.189 |   7.111 |
-| `nanmean`       |   4.597 |   0.616 |   1.761 |   4.006 |   7.461 |
-| `nanstd`        |   5.935 |   0.859 |   1.911 |   3.592 |   7.816 |
-| `cumsum`        |  14.705 |   0.515 |    ---- |   7.512 |   6.490 |
-| custom callable | 113.553 |   3.139 |    ---- |  76.331 |  16.814 |
+| `sum`           |   0.904 |   0.304 |    ---- |   2.198 |   6.117 |
+| `sumofsquares`  |   1.032 |   0.293 |    ---- |   2.466 |   6.338 |
+| `min`           |   1.684 |   0.364 |    ---- |   2.385 |   5.603 |
+| `max`           |   1.667 |   0.349 |    ---- |   2.098 |   5.799 |
+| `nunique`       |  14.796 |   2.573 |    ---- |   9.512 |  34.663 |
+| `mean`          |   1.513 |   0.330 |    ---- |   2.053 |   6.482 |
+| `median`        |  11.670 |   1.489 |    ---- |   3.197 |  14.167 |
+| `quantile`      |  15.063 |   1.560 |    ---- |   3.541 |  22.343 |
+| `mode`          |  25.913 |   2.860 |    ---- |   8.365 | 147.965 |
+| `std`           |   3.090 |   0.474 |    ---- |   2.742 |   7.115 |
+| `skew`          |   7.878 |   1.100 |    ---- |   3.520 |   7.264 |
+| `kurt`          |   7.759 |   1.093 |    ---- |   3.647 |   8.473 |
+| `sort`          |  71.337 |   5.485 |    ---- |   8.297 | 148.664 |
+| `topk`          |  13.881 |   1.571 |    ---- |   9.657 |  78.645 |
+| `array`         |   7.086 |   1.897 |    ---- |   7.251 |  12.041 |
+| `nansum`        |   4.204 |   0.274 |   1.772 |   4.478 |   6.880 |
+| `nanmean`       |   4.648 |   0.612 |   1.749 |   4.245 |   7.414 |
+| `nanstd`        |   6.128 |   0.836 |   1.893 |   4.461 |   7.695 |
+| `cumsum`        |  14.568 |   0.544 |    ---- |   7.950 |   6.654 |
+| custom callable | 113.877 |   3.172 |    ---- |  77.532 |  17.562 |
 
 The `numba` column is the backend of this package, optimized as far as we could get it: it uses the threads of the machine where that pays for itself. The operations that can be reduced in chunks - the sums, the products, the counts, the extremes, the mean, the moments (the skewness and the kurtosis), the first and the last value of a group and the index of its best value (the argmax and the argmin) - split their data into chunks that are reduced separately and folded afterwards. The operations that cannot - the order statistics (the median, the quantile, the sort, the topk, the mode, the number of the distinct values) and the callables of the caller - cut their *groups* into ranges instead and let the threads work on the ranges one after another; every group belongs to one range, so nothing is folded afterwards and the result is the one of the sequential kernel bit for bit. The operations that give an output per value (the cumulatives) stay single-threaded.
 

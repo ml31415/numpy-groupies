@@ -39,70 +39,70 @@ The result of a run on the machine of the numeric table (same conditions, `--run
 
 | function                |        numpy |        numba |
 | ----------------------- | -----------: | -----------: |
-| min datetime64          |        1.626 |        0.405 |
-| max datetime64          |        1.312 |        0.429 |
-| nanmin datetime64       |        4.988 |        0.504 |
-| nanmax datetime64       |        4.474 |        0.534 |
-| first datetime64        |        1.742 |        0.327 |
-| last datetime64         |        0.817 |        0.336 |
-| nanfirst datetime64     |        5.112 |        0.328 |
-| nanlast datetime64      |        4.439 |        0.320 |
-| argmin datetime64       |        4.899 |        0.498 |
-| argmax datetime64       |        2.909 |        0.472 |
-| nanargmin datetime64    |        8.313 |        0.736 |
-| nanargmax datetime64    |        6.373 |        0.705 |
-| len datetime64          |        0.789 |        0.266 |
-| nanlen datetime64       |        4.193 |        0.319 |
-| nunique datetime64      |       13.869 |        2.312 |
-| nannunique datetime64   |       16.477 |        2.203 |
-| all datetime64          |        1.800 |        0.898 |
-| any datetime64          |        2.776 |        0.825 |
-| allnan datetime64       |        2.243 |        0.405 |
-| anynan datetime64       |        1.031 |        0.349 |
-| mean datetime64         |        5.152 |        0.682 |
-| nanmean datetime64      |        7.765 |        0.875 |
-| quantile datetime64     |       41.961 |        1.600 |
-| nanquantile datetime64  |       38.058 |        1.864 |
-| mode datetime64         |       25.333 |        2.442 |
-| sort datetime64         |       53.314 |        5.098 |
-| array datetime64        |        7.351 |        6.868 |
-| topk datetime64         |       12.786 |        1.736 |
-| min timedelta64         |        1.640 |        0.433 |
-| max timedelta64         |        1.308 |        0.442 |
-| nanmin timedelta64      |        4.905 |        0.516 |
-| nanmax timedelta64      |        4.375 |        0.524 |
-| first timedelta64       |        1.749 |        0.345 |
-| last timedelta64        |        0.838 |        0.333 |
-| nanfirst timedelta64    |        4.923 |        0.318 |
-| nanlast timedelta64     |        4.248 |        0.334 |
-| argmin timedelta64      |        4.873 |        0.512 |
-| argmax timedelta64      |        2.845 |        0.520 |
-| nanargmin timedelta64   |        8.218 |        0.750 |
-| nanargmax timedelta64   |        6.182 |        0.766 |
-| len timedelta64         |        0.797 |        0.256 |
-| nanlen timedelta64      |        4.176 |        0.331 |
-| nunique timedelta64     |       14.101 |        2.222 |
-| nannunique timedelta64  |       15.787 |        2.386 |
-| all timedelta64         |        1.770 |        0.888 |
-| any timedelta64         |        2.750 |        0.850 |
-| allnan timedelta64      |        2.209 |        0.392 |
-| anynan timedelta64      |        0.990 |        0.343 |
-| mean timedelta64        |        4.996 |        0.750 |
-| nanmean timedelta64     |        7.461 |        0.840 |
-| quantile timedelta64    |       41.353 |        1.827 |
-| nanquantile timedelta64 |       37.590 |        1.929 |
-| mode timedelta64        |       25.252 |        2.591 |
-| sort timedelta64        |       52.367 |        5.385 |
-| array timedelta64       |        6.806 |        6.889 |
-| topk timedelta64        |       12.342 |        1.727 |
-| sum timedelta64         |        1.540 |        0.370 |
-| nansum timedelta64      |        4.653 |        0.316 |
-| cumsum timedelta64      |       12.583 |        0.721 |
-| nancumsum timedelta64   |       53.188 |        0.724 |
-| cummax timedelta64      |         ---- |        0.976 |
-| cummin timedelta64      |         ---- |        0.898 |
-| median timedelta64      |       39.831 |        1.705 |
-| nanmedian timedelta64   |       36.365 |        1.930 |
+| min datetime64          |        1.611 |        0.414 |
+| max datetime64          |        1.313 |        0.447 |
+| nanmin datetime64       |        4.883 |        0.487 |
+| nanmax datetime64       |        4.374 |        0.521 |
+| first datetime64        |        1.738 |        0.350 |
+| last datetime64         |        0.821 |        0.325 |
+| nanfirst datetime64     |        4.931 |        0.322 |
+| nanlast datetime64      |        4.252 |        0.300 |
+| argmin datetime64       |        4.781 |        0.467 |
+| argmax datetime64       |        2.798 |        0.500 |
+| nanargmin datetime64    |        8.069 |        0.719 |
+| nanargmax datetime64    |        6.203 |        0.714 |
+| len datetime64          |        0.781 |        0.241 |
+| nanlen datetime64       |        4.178 |        0.298 |
+| nunique datetime64      |       14.227 |        2.308 |
+| nannunique datetime64   |       16.048 |        2.231 |
+| all datetime64          |        1.800 |        0.851 |
+| any datetime64          |        2.769 |        0.779 |
+| allnan datetime64       |        2.205 |        0.394 |
+| anynan datetime64       |        1.005 |        0.311 |
+| mean datetime64         |        5.086 |        0.628 |
+| nanmean datetime64      |        7.578 |        0.848 |
+| quantile datetime64     |       40.850 |        1.642 |
+| nanquantile datetime64  |       37.387 |        1.875 |
+| mode datetime64         |       25.406 |        2.560 |
+| sort datetime64         |       52.320 |        5.102 |
+| array datetime64        |        7.090 |        7.008 |
+| topk datetime64         |       12.382 |        1.759 |
+| min timedelta64         |        1.630 |        0.411 |
+| max timedelta64         |        1.321 |        0.430 |
+| nanmin timedelta64      |        4.867 |        0.494 |
+| nanmax timedelta64      |        4.373 |        0.540 |
+| first timedelta64       |        1.733 |        0.345 |
+| last timedelta64        |        0.831 |        0.333 |
+| nanfirst timedelta64    |        4.991 |        0.317 |
+| nanlast timedelta64     |        4.244 |        0.321 |
+| argmin timedelta64      |        4.800 |        0.466 |
+| argmax timedelta64      |        2.844 |        0.488 |
+| nanargmin timedelta64   |        8.191 |        0.708 |
+| nanargmax timedelta64   |        6.282 |        0.709 |
+| len timedelta64         |        0.783 |        0.240 |
+| nanlen timedelta64      |        4.201 |        0.314 |
+| nunique timedelta64     |       14.184 |        2.297 |
+| nannunique timedelta64  |       15.608 |        2.214 |
+| all timedelta64         |        1.786 |        0.847 |
+| any timedelta64         |        2.755 |        0.779 |
+| allnan timedelta64      |        2.201 |        0.399 |
+| anynan timedelta64      |        0.999 |        0.334 |
+| mean timedelta64        |        4.995 |        0.604 |
+| nanmean timedelta64     |        7.321 |        0.822 |
+| quantile timedelta64    |       40.666 |        1.596 |
+| nanquantile timedelta64 |       36.980 |        1.881 |
+| mode timedelta64        |       24.747 |        2.590 |
+| sort timedelta64        |       52.700 |        5.070 |
+| array timedelta64       |        6.522 |        6.878 |
+| topk timedelta64        |       11.920 |        1.718 |
+| sum timedelta64         |        1.550 |        0.340 |
+| nansum timedelta64      |        4.582 |        0.342 |
+| cumsum timedelta64      |       12.632 |        0.684 |
+| nancumsum timedelta64   |       53.306 |        0.687 |
+| cummax timedelta64      |         ---- |        0.984 |
+| cummin timedelta64      |         ---- |        0.868 |
+| median timedelta64      |       39.757 |        1.564 |
+| nanmedian timedelta64   |       35.911 |        1.807 |
 
 The kernels of the temporal rows are the ones of the numeric table working on the values or their ticks: the selection of the extrema, the positions, the counts and the truth of the values orders them and finds their `NaT` as it finds a nan, the sums and the accumulations of the durations add in the compiled code, the mean and the median of the ticks answer in exact int64 arithmetic, the topk of the ticks selects the wanted ones out of the ticks of every group, and the quantile of the ticks interpolates the way numpy interpolates it - the difference of the two ticks it falls between is a duration, its product with the fraction is truncated towards zero, and the answer is a tick again. The numba backend compiles all of it: the quantile of the ticks runs in a kernel of its own, with the same counting sort and the same selection the median uses, and all five methods of numpy are in it. The numpy backend is the reference implementation and computes the quantile of the ticks in python - that is why its quantile takes ten times the time of the median. The nan variants sit at the level of their float counterparts: the check of the NaT costs what the check of the nan costs.
 
@@ -203,59 +203,59 @@ python -m numpy_groupies.benchmarks.mt --scaling
 
 | function        |        numpy |        numba |      numbagg |       polars |       pandas |        ufunc |
 | --------------- | -----------: | -----------: | -----------: | -----------: | -----------: | -----------: |
-| sum             |        0.877 |        0.270 |         ---- |        2.151 |        6.180 |        0.890 |
-| prod            |        0.850 |        0.226 |         ---- |        4.475 |        5.471 |        0.857 |
-| sumofsquares    |        1.038 |        0.261 |         ---- |        2.310 |        6.385 |         ---- |
-| min             |        1.659 |        0.333 |         ---- |        2.229 |        5.732 |        1.687 |
-| max             |        1.636 |        0.302 |         ---- |        2.090 |        5.876 |        1.669 |
-| len             |        0.774 |        0.184 |        0.342 |        2.079 |        5.040 |        0.917 |
-| nunique         |       13.974 |        2.572 |         ---- |        8.607 |       34.129 |         ---- |
-| all             |        1.738 |        0.328 |        1.302 |        2.327 |        6.297 |        7.633 |
-| any             |        2.434 |        0.286 |        1.373 |        2.196 |        6.303 |        5.119 |
-| anynan          |        0.809 |        0.239 |        1.289 |        2.249 |        5.991 |        5.140 |
-| allnan          |        1.995 |        0.311 |        1.367 |        2.191 |        5.926 |        7.399 |
-| mean            |        1.489 |        0.303 |         ---- |        2.034 |        6.673 |         ---- |
-| median          |       11.714 |        1.508 |         ---- |        3.192 |       13.766 |         ---- |
-| quantile        |       14.307 |        1.600 |         ---- |        3.293 |       21.967 |         ---- |
-| mode            |       25.601 |        2.837 |         ---- |        7.973 |      145.036 |         ---- |
-| trapezoid       |        3.727 |        0.593 |         ---- |        9.566 |         ---- |         ---- |
-| std             |        3.031 |        0.445 |         ---- |        2.170 |        7.144 |         ---- |
-| var             |        3.066 |        0.465 |         ---- |        2.452 |        7.158 |         ---- |
-| skew            |        8.006 |        1.101 |         ---- |        2.779 |        7.578 |         ---- |
-| kurt            |        7.648 |        1.063 |         ---- |        2.994 |        8.544 |         ---- |
-| first           |        1.748 |        0.228 |         ---- |        1.935 |        5.940 |         ---- |
-| last            |        0.840 |        0.247 |         ---- |        1.950 |        5.943 |         ---- |
-| argmax          |        2.554 |        0.389 |         ---- |        5.225 |        7.378 |         ---- |
-| argmin          |        4.818 |        0.320 |         ---- |        5.494 |        7.322 |         ---- |
-| sort            |       70.070 |        5.409 |         ---- |        8.222 |      145.019 |         ---- |
-| topk            |       13.309 |        1.550 |         ---- |        9.996 |       76.962 |         ---- |
-| array           |        6.319 |        1.916 |         ---- |        6.828 |       11.737 |         ---- |
-| nansum          |        4.098 |        0.254 |        1.767 |        4.189 |        7.111 |         ---- |
-| nanprod         |        4.131 |        0.254 |        1.765 |        5.256 |        6.211 |         ---- |
-| nansumofsquares |        4.268 |        0.237 |        1.754 |        7.447 |        7.341 |         ---- |
-| nanmin          |        4.759 |        0.368 |        1.954 |        4.120 |        6.665 |         ---- |
-| nanmax          |        4.820 |        0.412 |        2.092 |        4.340 |        6.676 |         ---- |
-| nanlen          |        2.416 |        0.233 |        1.714 |        2.044 |        5.325 |         ---- |
-| nannunique      |       15.978 |        2.518 |         ---- |        9.558 |       32.430 |         ---- |
-| nanall          |        4.858 |        0.399 |        5.018 |        5.040 |        8.881 |         ---- |
-| nanany          |        5.606 |        0.251 |        2.646 |        4.442 |        6.688 |         ---- |
-| nanmean         |        4.597 |        0.616 |        1.761 |        4.006 |        7.461 |         ---- |
-| nanmedian       |       13.925 |        1.967 |         ---- |        3.899 |       13.827 |         ---- |
-| nanquantile     |       16.661 |        2.026 |         ---- |        3.891 |       39.567 |         ---- |
-| nantrapezoid    |        6.407 |        1.830 |         ---- |        9.786 |         ---- |         ---- |
-| nanvar          |        6.023 |        0.842 |        1.918 |        4.100 |        7.848 |         ---- |
-| nanstd          |        5.935 |        0.859 |        1.911 |        3.592 |        7.816 |         ---- |
-| nanskew         |        9.979 |        1.258 |         ---- |        4.754 |        8.056 |         ---- |
-| nankurt         |        9.966 |        1.242 |         ---- |        4.782 |        9.037 |         ---- |
-| nanfirst        |        4.810 |        0.207 |        0.327 |        3.866 |        6.470 |         ---- |
-| nanlast         |        4.077 |        0.236 |        1.614 |        3.372 |        6.579 |         ---- |
-| nanargmin       |        5.992 |        0.679 |        1.954 |        6.350 |        8.537 |         ---- |
-| nanargmax       |        3.791 |        0.744 |        2.020 |        6.287 |        8.725 |         ---- |
-| cumsum          |       14.705 |        0.515 |         ---- |        7.512 |        6.490 |         ---- |
-| cumprod         |         ---- |        0.522 |         ---- |        7.910 |        6.317 |         ---- |
-| cummax          |         ---- |        0.744 |         ---- |        9.372 |        6.394 |         ---- |
-| cummin          |         ---- |        0.721 |         ---- |       10.259 |        6.233 |         ---- |
-| arbitrary       |      113.553 |        3.139 |         ---- |       76.331 |       16.814 |         ---- |
+| sum             |        0.904 |        0.304 |         ---- |        2.198 |        6.117 |        0.729 |
+| prod            |        0.873 |        0.260 |         ---- |        4.749 |        5.341 |        0.732 |
+| sumofsquares    |        1.032 |        0.293 |         ---- |        2.466 |        6.338 |         ---- |
+| min             |        1.684 |        0.364 |         ---- |        2.385 |        5.603 |        1.524 |
+| max             |        1.667 |        0.349 |         ---- |        2.098 |        5.799 |        1.530 |
+| len             |        0.806 |        0.225 |        0.353 |        2.202 |        4.960 |        0.770 |
+| nunique         |       14.796 |        2.573 |         ---- |        9.512 |       34.663 |         ---- |
+| all             |        1.765 |        0.355 |        1.330 |        2.209 |        6.089 |        7.452 |
+| any             |        2.445 |        0.294 |        1.387 |        2.237 |        6.115 |        5.019 |
+| anynan          |        0.845 |        0.291 |        1.292 |        2.165 |        5.925 |        5.000 |
+| allnan          |        2.039 |        0.355 |        1.374 |        2.025 |        5.924 |        7.354 |
+| mean            |        1.513 |        0.330 |         ---- |        2.053 |        6.482 |         ---- |
+| median          |       11.670 |        1.489 |         ---- |        3.197 |       14.167 |         ---- |
+| quantile        |       15.063 |        1.560 |         ---- |        3.541 |       22.343 |         ---- |
+| mode            |       25.913 |        2.860 |         ---- |        8.365 |      147.965 |         ---- |
+| trapezoid       |        3.780 |        0.591 |         ---- |        9.867 |         ---- |         ---- |
+| std             |        3.090 |        0.474 |         ---- |        2.742 |        7.115 |         ---- |
+| var             |        3.111 |        0.455 |         ---- |        2.194 |        7.012 |         ---- |
+| skew            |        7.878 |        1.100 |         ---- |        3.520 |        7.264 |         ---- |
+| kurt            |        7.759 |        1.093 |         ---- |        3.647 |        8.473 |         ---- |
+| first           |        1.717 |        0.233 |         ---- |        2.252 |        5.672 |         ---- |
+| last            |        0.831 |        0.254 |         ---- |        1.908 |        5.837 |         ---- |
+| argmax          |        2.605 |        0.381 |         ---- |        4.968 |        7.458 |         ---- |
+| argmin          |        4.886 |        0.305 |         ---- |        5.461 |        7.386 |         ---- |
+| sort            |       71.337 |        5.485 |         ---- |        8.297 |      148.664 |         ---- |
+| topk            |       13.881 |        1.571 |         ---- |        9.657 |       78.645 |         ---- |
+| array           |        7.086 |        1.897 |         ---- |        7.251 |       12.041 |         ---- |
+| nansum          |        4.204 |        0.274 |        1.772 |        4.478 |        6.880 |         ---- |
+| nanprod         |        4.150 |        0.269 |        1.775 |        5.044 |        6.104 |         ---- |
+| nansumofsquares |        4.249 |        0.276 |        1.749 |        7.598 |        7.043 |         ---- |
+| nanmin          |        4.773 |        0.397 |        1.947 |        4.100 |        6.450 |         ---- |
+| nanmax          |        4.813 |        0.470 |        2.071 |        4.078 |        6.540 |         ---- |
+| nanlen          |        2.421 |        0.306 |        1.706 |        2.205 |        5.223 |         ---- |
+| nannunique      |       15.955 |        2.556 |         ---- |        9.732 |       34.046 |         ---- |
+| nanall          |        4.877 |        0.390 |        5.033 |        4.659 |        8.645 |         ---- |
+| nanany          |        5.735 |        0.270 |        2.681 |        4.959 |        6.510 |         ---- |
+| nanmean         |        4.648 |        0.612 |        1.749 |        4.245 |        7.414 |         ---- |
+| nanmedian       |       14.508 |        1.979 |         ---- |        4.199 |       14.339 |         ---- |
+| nanquantile     |       16.559 |        2.037 |         ---- |        4.079 |       40.210 |         ---- |
+| nantrapezoid    |        6.585 |        1.842 |         ---- |       10.010 |         ---- |         ---- |
+| nanvar          |        6.107 |        0.864 |        1.916 |        4.571 |        7.765 |         ---- |
+| nanstd          |        6.128 |        0.836 |        1.893 |        4.461 |        7.695 |         ---- |
+| nanskew         |       10.074 |        1.262 |         ---- |        4.889 |        7.910 |         ---- |
+| nankurt         |        9.924 |        1.247 |         ---- |        4.706 |        8.875 |         ---- |
+| nanfirst        |        4.831 |        0.232 |        0.340 |        3.770 |        6.340 |         ---- |
+| nanlast         |        4.121 |        0.260 |        1.595 |        3.606 |        6.492 |         ---- |
+| nanargmin       |        6.182 |        0.698 |        1.972 |        6.672 |        8.501 |         ---- |
+| nanargmax       |        3.847 |        0.731 |        2.033 |        5.665 |        8.723 |         ---- |
+| cumsum          |       14.568 |        0.544 |         ---- |        7.950 |        6.654 |         ---- |
+| cumprod         |         ---- |        0.525 |         ---- |        7.628 |        6.412 |         ---- |
+| cummax          |         ---- |        0.772 |         ---- |       10.660 |        6.262 |         ---- |
+| cummin          |         ---- |        0.763 |         ---- |       10.273 |        6.218 |         ---- |
+| arbitrary       |      113.877 |        3.172 |         ---- |       77.532 |       17.562 |         ---- |
 *AMD EPYC-Milan Processor, 3 cores, 6 hardware threads; Linux(x86_64), Python 3.14.7, Numpy 2.5.4, Numba 0.68.0, numbagg 0.9.6, Pandas 3.0.6, Polars 2.2.0; numba up to 3 of 6 threads, polars 6 threads*
 
 The `numba` column is the fastest of every row. The sort orders the values of a group with a quicksort of its own - the library sort of numba is a quicksort with a branch and a `nan` check in every comparison, and took twice the time over long groups.
@@ -266,59 +266,59 @@ The same table for four times the values - 2,000,000 in 1,000 groups, `--size 2e
 
 | function        |        numpy |        numba |      numbagg |       polars |       pandas |
 | --------------- | -----------: | -----------: | -----------: | -----------: | -----------: |
-| sum             |        4.531 |        0.920 |         ---- |        6.203 |       25.436 |
-| prod            |        3.824 |        0.754 |         ---- |       16.743 |       23.066 |
-| sumofsquares    |        5.155 |        0.602 |         ---- |        6.085 |       36.685 |
-| min             |        6.788 |        1.119 |         ---- |        5.836 |       24.488 |
-| max             |        7.589 |        1.109 |         ---- |        5.980 |       25.381 |
-| len             |        3.277 |        0.654 |        1.434 |        5.039 |       22.775 |
-| nunique         |       94.490 |       12.041 |         ---- |       31.928 |      238.988 |
-| all             |        8.032 |        1.248 |        6.087 |        5.958 |       27.001 |
-| any             |       11.691 |        1.054 |        6.373 |        6.204 |       27.702 |
-| anynan          |        4.520 |        0.896 |        6.147 |        5.221 |       25.706 |
-| allnan          |       10.625 |        1.327 |        6.548 |        6.489 |       26.058 |
-| mean            |        6.367 |        0.956 |         ---- |        5.920 |       28.161 |
-| median          |       49.017 |        5.752 |         ---- |       12.077 |       62.086 |
-| quantile        |       55.578 |        6.032 |         ---- |       12.120 |      125.291 |
-| mode            |      108.967 |       12.037 |         ---- |       36.511 |      845.891 |
-| trapezoid       |       15.191 |        2.563 |         ---- |       43.109 |         ---- |
-| std             |       14.096 |        1.493 |         ---- |        5.844 |       29.248 |
-| var             |       14.192 |        1.442 |         ---- |        5.736 |       29.125 |
-| skew            |       38.468 |        3.965 |         ---- |        8.212 |       30.334 |
-| kurt            |       41.312 |        3.966 |         ---- |        8.845 |       34.651 |
-| first           |        7.430 |        0.905 |         ---- |        6.533 |       23.694 |
-| last            |        3.726 |        1.040 |         ---- |        5.868 |       24.010 |
-| argmax          |       11.303 |        1.143 |         ---- |       20.960 |       36.441 |
-| argmin          |       20.814 |        1.027 |         ---- |       23.649 |       36.649 |
-| sort            |      328.603 |       23.388 |         ---- |       40.319 |      840.474 |
-| topk            |       85.722 |        5.956 |         ---- |       37.706 |      419.139 |
-| array           |       32.944 |        6.768 |         ---- |       27.907 |       71.746 |
-| nansum          |       17.505 |        1.185 |        7.506 |       11.775 |       24.556 |
-| nanprod         |       17.475 |        0.770 |        7.836 |       24.974 |       22.204 |
-| nansumofsquares |       19.260 |        0.851 |        7.298 |       38.796 |       37.196 |
-| nanmin          |       20.475 |        1.347 |        8.131 |       11.574 |       26.711 |
-| nanmax          |       20.623 |        1.593 |        8.313 |        9.810 |       26.703 |
-| nanlen          |       11.057 |        0.912 |        7.092 |        4.918 |       21.660 |
-| nannunique      |       84.917 |       11.293 |         ---- |       50.349 |      234.496 |
-| nanall          |       24.046 |        1.503 |       22.296 |       21.436 |       46.335 |
-| nanany          |       25.652 |        1.079 |       11.037 |       20.063 |       28.023 |
-| nanmean         |       19.730 |        2.481 |        7.880 |       12.686 |       29.250 |
-| nanmedian       |       70.499 |        7.433 |         ---- |       19.910 |       64.604 |
-| nanquantile     |       74.123 |        8.063 |         ---- |       18.655 |      209.848 |
-| nantrapezoid    |       27.533 |        7.603 |         ---- |       51.435 |         ---- |
-| nanvar          |       28.080 |        3.420 |        8.706 |       11.857 |       29.256 |
-| nanstd          |       27.853 |        3.304 |        8.271 |       11.248 |       30.263 |
-| nanskew         |       48.290 |        6.307 |         ---- |       12.755 |       33.952 |
-| nankurt         |       49.910 |        4.634 |         ---- |       13.468 |       36.271 |
-| nanfirst        |       20.028 |        0.638 |        5.800 |       11.188 |       26.649 |
-| nanlast         |       17.643 |        0.768 |        7.728 |       11.265 |       28.194 |
-| nanargmin       |       26.934 |        2.583 |        8.325 |       29.930 |       48.060 |
-| nanargmax       |       17.135 |        2.549 |        8.764 |       27.725 |       47.575 |
-| cumsum          |       68.827 |        3.145 |         ---- |       36.135 |       22.301 |
-| cumprod         |         ---- |        3.127 |         ---- |       36.409 |       29.835 |
-| cummax          |         ---- |        3.932 |         ---- |       49.139 |       28.148 |
-| cummin          |         ---- |        4.565 |         ---- |       53.871 |       28.737 |
-| arbitrary       |      572.226 |       16.552 |         ---- |      326.357 |      110.367 |
+| sum             |        3.792 |        1.087 |         ---- |        5.514 |       27.097 |
+| prod            |        3.860 |        0.743 |         ---- |       19.127 |       24.193 |
+| sumofsquares    |        5.582 |        0.888 |         ---- |        5.868 |       35.232 |
+| min             |        7.002 |        1.417 |         ---- |        5.261 |       25.378 |
+| max             |        6.913 |        1.277 |         ---- |        5.871 |       25.631 |
+| len             |        3.292 |        0.753 |        1.421 |        5.158 |       22.941 |
+| nunique         |       97.341 |       11.375 |         ---- |       32.781 |      238.874 |
+| all             |        8.103 |        1.298 |        5.924 |        5.583 |       28.149 |
+| any             |       11.428 |        1.225 |        6.189 |        5.810 |       27.960 |
+| anynan          |        4.449 |        1.061 |        6.032 |        5.168 |       27.001 |
+| allnan          |       10.068 |        1.218 |        6.377 |        5.687 |       26.701 |
+| mean            |        6.367 |        1.017 |         ---- |        5.013 |       28.620 |
+| median          |       52.208 |        5.956 |         ---- |       12.045 |       63.762 |
+| quantile        |       53.540 |        6.031 |         ---- |       12.011 |      131.266 |
+| mode            |      107.743 |       12.390 |         ---- |       37.117 |      896.429 |
+| trapezoid       |       15.263 |        2.464 |         ---- |       43.428 |         ---- |
+| std             |       14.156 |        1.680 |         ---- |        4.973 |       30.251 |
+| var             |       14.762 |        1.573 |         ---- |        5.814 |       30.079 |
+| skew            |       39.675 |        3.880 |         ---- |        8.180 |       30.712 |
+| kurt            |       37.775 |        3.978 |         ---- |        8.103 |       35.684 |
+| first           |        7.317 |        0.798 |         ---- |        5.052 |       23.935 |
+| last            |        3.838 |        0.840 |         ---- |        5.843 |       24.488 |
+| argmax          |       11.560 |        1.133 |         ---- |       16.640 |       36.964 |
+| argmin          |       21.303 |        1.116 |         ---- |       18.093 |       36.361 |
+| sort            |      331.034 |       24.144 |         ---- |       38.547 |      844.803 |
+| topk            |       79.902 |        5.713 |         ---- |       32.855 |      418.011 |
+| array           |       32.541 |        6.656 |         ---- |       28.425 |       84.223 |
+| nansum          |       17.726 |        1.215 |        7.405 |       11.066 |       26.218 |
+| nanprod         |       17.567 |        0.785 |        7.228 |       22.103 |       23.444 |
+| nansumofsquares |       18.767 |        0.845 |        7.311 |       36.051 |       38.990 |
+| nanmin          |       20.707 |        1.342 |        8.432 |       10.204 |       30.002 |
+| nanmax          |       20.572 |        1.753 |        8.500 |        9.627 |       30.811 |
+| nanlen          |       11.166 |        1.135 |        7.108 |        5.300 |       22.694 |
+| nannunique      |       81.438 |       10.753 |         ---- |       37.400 |      194.674 |
+| nanall          |       22.564 |        1.520 |       20.592 |       15.435 |       45.645 |
+| nanany          |       24.013 |        0.972 |       10.987 |       15.362 |       27.913 |
+| nanmean         |       19.686 |        2.407 |        7.300 |        9.502 |       32.019 |
+| nanmedian       |       67.981 |        7.272 |         ---- |       15.406 |       63.712 |
+| nanquantile     |       71.542 |        8.182 |         ---- |       14.796 |      202.140 |
+| nantrapezoid    |       27.217 |        7.563 |         ---- |       46.314 |         ---- |
+| nanvar          |       26.146 |        3.213 |        7.942 |       12.270 |       29.264 |
+| nanstd          |       25.551 |        3.784 |        7.750 |       10.543 |       30.013 |
+| nanskew         |       49.933 |        4.929 |         ---- |       10.668 |       34.415 |
+| nankurt         |       49.157 |        4.634 |         ---- |       10.374 |       37.059 |
+| nanfirst        |       20.541 |        0.642 |        1.313 |       10.209 |       27.575 |
+| nanlast         |       17.672 |        1.067 |        6.602 |       10.391 |       28.150 |
+| nanargmin       |       26.862 |        2.703 |        8.062 |       22.561 |       49.581 |
+| nanargmax       |       17.221 |        2.647 |        8.175 |       22.916 |       50.025 |
+| cumsum          |       67.721 |        3.410 |         ---- |       35.074 |       26.089 |
+| cumprod         |         ---- |        3.308 |         ---- |       31.735 |       27.778 |
+| cummax          |         ---- |        3.879 |         ---- |       41.578 |       26.941 |
+| cummin          |         ---- |        4.017 |         ---- |       43.117 |       27.188 |
+| arbitrary       |      583.071 |       15.256 |         ---- |      333.918 |       96.012 |
 *AMD EPYC-Milan Processor, 3 cores, 6 hardware threads; Linux(x86_64), Python 3.14.7, Numpy 2.5.4, Numba 0.68.0, numbagg 0.9.6, Pandas 3.0.6, Polars 2.2.0; numba up to 3 of 6 threads, polars 6 threads*
 
 ## The sort over the group counts
@@ -327,10 +327,10 @@ The same table for four times the values - 2,000,000 in 1,000 groups, `--size 2e
 
 | groups |        numpy |        numba |       polars |       pandas |
 | ------ | -----------: | -----------: | -----------: | -----------: |
-| 100    |       66.881 |        5.798 |        9.088 |      133.328 |
-| 1000   |       69.454 |        5.403 |        7.765 |      146.019 |
-| 10000  |       69.756 |        6.290 |       11.141 |      151.939 |
-| 100000 |      160.448 |        7.082 |       25.641 |      218.890 |
+| 100    |       67.180 |        5.790 |        9.411 |      136.052 |
+| 1000   |       70.424 |        5.488 |        8.219 |      150.822 |
+| 10000  |       70.539 |        6.226 |       11.169 |      155.860 |
+| 100000 |      160.496 |        7.278 |       26.605 |      217.200 |
 *AMD EPYC-Milan Processor, 3 cores, 6 hardware threads; Linux(x86_64), Python 3.14.7, Numpy 2.5.4, Numba 0.68.0, Pandas 3.0.6, Polars 2.2.0; numba up to 3 of 6 threads, polars 6 threads*
 
 The `numba` column is ahead at every count: the long groups are ordered by the quicksort of the package, the short ones by insertion where they are.

@@ -305,12 +305,17 @@ def test_group_index_of_more_than_one_dimension_is_refused(impl):
 
 
 @pytest.mark.parametrize("largest", [True, False])
-@pytest.mark.parametrize("dtype", [np.float64, np.int64, np.complex128])
+@pytest.mark.parametrize("dtype", [np.float64, np.int64, np.complex128, "M8[ns]"])
 def test_long_rows_match_reference(impl, rng, largest, dtype):
     """Rows longer than the few values the insertion orders: the numba
     backend orders them with the sort of its blocks."""
     group_idx = rng.integers(0, 4, 400)
-    a = rng.integers(0, 50, 400).astype(dtype)
+    if np.dtype(dtype).kind == "M":
+        if is_purepy(impl):
+            pytest.skip("the pure python backend refuses temporal values")
+        a = rng.integers(0, 50, 400).view("M8[ns]")
+    else:
+        a = rng.integers(0, 50, 400).astype(dtype)
     if np.dtype(dtype).kind == "c":
         a = a + 1j * rng.integers(0, 3, 400)
     if is_purepy(impl):

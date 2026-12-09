@@ -189,6 +189,21 @@ def test_sort_block_orders_range_past_pass_limit(rng, shape, budget, monkeypatch
     np.testing.assert_array_equal(work, np.sort(block))
 
 
+@pytest.mark.parametrize("shape", ["no order", "few values", "rising then falling"])
+def test_sort_block_fits_its_stack(rng, shape, monkeypatch):
+    """The larger half waits, the smaller one is worked on: the waiting ranges
+    are fewer than the doublings of the length.  numba checks no bound of the
+    stack, so the python body runs with a stack of just that size, where a
+    range too many raises."""
+    size = 2000
+    depth = 2 + int(np.ceil(np.log2(size / select._INSERTION_SPAN)))
+    monkeypatch.setattr(select, "_SORT_STACK", depth)
+    block = compose_block(rng, shape, size)
+    work = block.copy()
+    assert select._sort_block(work, 0, size) == size
+    np.testing.assert_array_equal(work, np.sort(block))
+
+
 def test_sort_block_answers_same_every_call(rng):
     block = compose_block(rng, "no order", 5000)
     first, second = block.copy(), block.copy()

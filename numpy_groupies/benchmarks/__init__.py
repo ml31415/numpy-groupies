@@ -86,18 +86,24 @@ try:
     from numpy_groupies import npg_numba
 except ImportError:
     npg_numba = None
+# why an optional participant is not there: the library is missing, or it is
+# one the participant cannot answer the package with
+_MISSING_PARTICIPANTS: dict[str, str] = {}
 try:
     from numpy_groupies.benchmarks import _numbagg
-except ImportError:
+except ImportError as error:
     _numbagg = None
+    _MISSING_PARTICIPANTS["numbagg"] = str(error)
 try:
     from numpy_groupies.benchmarks import _pandas
-except ImportError:
+except ImportError as error:
     _pandas = None
+    _MISSING_PARTICIPANTS["pandas"] = str(error)
 try:
     from numpy_groupies.benchmarks import _polars
-except ImportError:
+except ImportError as error:
     _polars = None
+    _MISSING_PARTICIPANTS["polars"] = str(error)
 
 
 def arbitrary(iterator):
@@ -931,7 +937,8 @@ def _build_implementations(args):
             continue
         aggregate = aggregates[name]
         if aggregate is None:
-            raise SystemExit(f"--{name} needs the optional {name} package installed")
+            reason = _MISSING_PARTICIPANTS.get(name, f"the optional {name} package is not installed")
+            raise SystemExit(f"--{name} is not available: {reason}")
         impls.append((name, aggregate))
     return impls
 
