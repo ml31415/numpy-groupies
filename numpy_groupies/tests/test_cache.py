@@ -32,7 +32,8 @@ import pkgutil
 import re
 import subprocess
 import sys
-from collections.abc import Sequence
+import weakref
+from collections.abc import Callable, Sequence
 from inspect import signature
 from pathlib import Path
 from threading import Thread
@@ -513,7 +514,7 @@ def test_dispatcher_identity_covers_overload_body(monkeypatch):
 
     monkeypatch.setattr(inspect, "getsource", changed)
     # the sources read before are kept by the package
-    monkeypatch.setattr(jit, "_SOURCES", {})
+    monkeypatch.setattr(jit, "_SOURCES", weakref.WeakKeyDictionary())
     assert njit_stable(averaging._std_combine)._uuid != plain
 
 
@@ -537,7 +538,7 @@ def test_identity_of_dispatcher_covers_nested_overload(monkeypatch):
 
     monkeypatch.setattr(inspect, "getsource", changed)
     # the sources read before are kept by the package
-    monkeypatch.setattr(jit, "_SOURCES", {})
+    monkeypatch.setattr(jit, "_SOURCES", weakref.WeakKeyDictionary())
     assert njit_stable(averaging._std_update)._uuid != plain
 
 
@@ -556,12 +557,25 @@ def _probe_identity(tmp_path: Path, files: dict[str, str], caller: str = "caller
     (package / "__init__.py").write_text("")
     for name, source in files.items():
         (package / f"{name}.py").write_text(source)
+    return _import_probe(tmp_path, lambda module: str(njit_stable(getattr(module, caller))._uuid))
+
+
+def _import_probe(tmp_path: Path, answer: Callable[[ModuleType], str]) -> str:
+    """The answer about ``probe_pkg.main`` imported from the files as they are
+    now: without the bytecode of an import before (python tells a file by its
+    second and its size, a rewrite within the second with as many bytes would
+    load the old code) and without the hashes of the modules the package
+    keeps (by the nanosecond and the size)."""
     linecache.clearcache()
+    jit._MODULE_HASHES.clear()
+    importlib.invalidate_caches()
     sys.path.insert(0, str(tmp_path))
+    dont_write_bytecode = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
     try:
-        module = importlib.import_module("probe_pkg.main")
-        return str(njit_stable(getattr(module, caller))._uuid)
+        return answer(importlib.import_module("probe_pkg.main"))
     finally:
+        sys.dont_write_bytecode = dont_write_bytecode
         sys.path.remove(str(tmp_path))
         for name in [name for name in sys.modules if name.split(".")[0] == "probe_pkg"]:
             del sys.modules[name]
@@ -599,6 +613,14 @@ _MAIN = (
     "\n"
     "def through_module(x):\n"
     "    return helpers.pinned(x)\n"
+    "\n"
+    "def with_default(x, scale=helpers.SCALE):\n"
+    "    return x * scale\n"
+    "\n"
+    "HELPERS = (pinned, unpinned)\n"
+    "\n"
+    "def through_tuple(x):\n"
+    "    return HELPERS[0](x)\n"
 )
 
 
@@ -619,6 +641,16 @@ def test_identity_of_dispatcher_covers_what_it_reaches(tmp_path):
         assert changed != plain, change
     unreached = _HELPERS + "\ndef unreached(x):\n    return x\n"
     assert _probe_identity(tmp_path, {"helpers": unreached, "main": _MAIN}) == plain
+
+
+def test_identity_of_dispatcher_covers_defaults_and_tuples_of_helpers(tmp_path):
+    """A default numba freezes into the machine code, and the helpers in a tuple
+    the dispatcher reads, are part of its identity."""
+    files = {"helpers": _HELPERS, "main": _MAIN}
+    changed = {"helpers": _HELPERS.replace("SCALE = 2.0", "SCALE = 3.25"), "main": _MAIN}
+    assert _probe_identity(tmp_path, files, "with_default") != _probe_identity(tmp_path, changed, "with_default")
+    changed = {"helpers": _HELPERS.replace("return x * 3.0", "return x * 4.0"), "main": _MAIN}
+    assert _probe_identity(tmp_path, files, "through_tuple") != _probe_identity(tmp_path, changed, "through_tuple")
 
 
 def test_identity_of_dispatcher_covers_helper_reached_through_module(tmp_path):
@@ -653,14 +685,7 @@ def test_identity_of_dispatcher_covers_helper_defined_further_down(tmp_path):
         (package / "__init__.py").write_text("")
         (package / "helpers.py").write_text(helpers)
         (package / "main.py").write_text(main)
-        linecache.clearcache()
-        sys.path.insert(0, str(tmp_path))
-        try:
-            return str(importlib.import_module("probe_pkg.main").caller._uuid)
-        finally:
-            sys.path.remove(str(tmp_path))
-            for name in [name for name in sys.modules if name.split(".")[0] == "probe_pkg"]:
-                del sys.modules[name]
+        return _import_probe(tmp_path, lambda module: str(module.caller._uuid))
 
     plain = identity(_HELPERS, main)
     assert identity(_HELPERS.replace("return x + 1.0", "return x + 2.0"), main) != plain
@@ -722,3 +747,42 @@ def test_names_of_code_are_the_ones_dis_reads():
     ]
     assert len(codes) > 300
     assert [code for code in codes if jit._names_of_code(code) != read_by_dis(code)] == []
+
+
+def test_identities_are_the_same_with_every_seed_of_the_hashes(tmp_path):
+    """The identities do not depend on the order of a set of strings, which
+    differs per process (``PYTHONHASHSEED``): the walk of what a function
+    reaches goes through the names in a fixed order, and the closures of the
+    functions a factory made under one qualname are told apart by the way to
+    them.  The probe reaches two of those through the functions of the package
+    (the typing of mean and std), as a function of a user does."""
+    probe = tmp_path / "probe_seed.py"
+    probe.write_text(
+        "import numpy_groupies.npg_numba as npg_numba\n"
+        "\n"
+        "def zscore(group_idx, values):\n"
+        "    m = npg_numba.mean(group_idx, values)\n"
+        "    s = npg_numba.std(group_idx, values)\n"
+        "    return (values - m[group_idx]) / s[group_idx]\n"
+    )
+    script = (
+        "import gc, importlib.util, sys\n"
+        "import numba\n"
+        "spec = importlib.util.spec_from_file_location('numpy_groupies.probe_seed', sys.argv[1])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "sys.modules[spec.name] = module\n"
+        "spec.loader.exec_module(module)\n"
+        "from numpy_groupies.npg_numba.jit import njit_stable\n"
+        "uuids = [str(njit_stable(module.zscore)._uuid)]\n"
+        "uuids += sorted(str(o._uuid) for o in gc.get_objects() if isinstance(o, numba.core.registry.CPUDispatcher))\n"
+        "print(' '.join(uuids))\n"
+    )
+    answers = []
+    for seed in ("1", "2"):
+        environment = dict(os.environ, PYTHONHASHSEED=seed)
+        run = subprocess.run(
+            [sys.executable, "-c", script, str(probe)], capture_output=True, text=True, check=True, env=environment
+        )
+        answers.append(run.stdout.split())
+    assert len(answers[0]) > 100
+    assert answers[0] == answers[1]

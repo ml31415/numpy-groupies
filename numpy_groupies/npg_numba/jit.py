@@ -9,12 +9,14 @@ every process and the on-disk cache of the enclosing function never hits
 import builtins
 import contextlib
 import dis
+import functools
 import hashlib
 import inspect
 import os
 import pickle
 import re
 import sys
+import weakref
 from collections.abc import Callable, Generator
 from types import CodeType
 from typing import Any, TypeVar, overload
@@ -60,7 +62,7 @@ except ImportError:  # pragma: no cover - windows
 # with the first import of the new one
 # (``numpy_groupies.cache.sweep_old_revisions``), so a raise (with a release,
 # say) is what cleans up behind the changes.
-_cache_revision = "20"
+_cache_revision = "21"
 
 
 def cache_revision() -> int:
@@ -155,6 +157,9 @@ def _stable_content(content: Any) -> str:
     everything else its repr.
     """
 
+    if isinstance(content, (tuple, list)):
+        # (the repr of a tuple of functions carries their addresses)
+        return f"{type(content).__name__}({', '.join(_stable_content(item) for item in content)})"
     uuid = getattr(content, "_uuid", None)
     if isinstance(uuid, str):
         return uuid
@@ -175,8 +180,9 @@ def _stable_content(content: Any) -> str:
 _NAMES_OF_CODE: dict[CodeType, tuple[frozenset[str], frozenset[str]]] = {}
 
 # the sources of the functions and classes reached, by the object (a source is
-# read once per object; the objects live as long as the package)
-_SOURCES: dict[int, tuple[Any, str]] = {}
+# read once per object; held weakly - the functions of the kernels built on
+# demand, with what their closures hold, must not live on for it)
+_SOURCES: weakref.WeakKeyDictionary[Any, str] = weakref.WeakKeyDictionary()
 
 # the hashes of the sources of the modules, by name and the time and size of the
 # file - the fallback for a name a function loads that is not defined yet when
@@ -192,14 +198,22 @@ _CONSTANT_TYPES = (bool, int, float, complex, str, bytes, type(None), np.generic
 _EXTENDED_ARG = dis.opmap["EXTENDED_ARG"]
 _GLOBAL_LOADS = {dis.opmap["LOAD_GLOBAL"]: 1 if sys.version_info >= (3, 11) else 0, dis.opmap["LOAD_NAME"]: 0}
 _ATTRIBUTE_LOADS = {dis.opmap["LOAD_ATTR"]: 1 if sys.version_info >= (3, 12) else 0}
-if "LOAD_METHOD" in dis.opmap:  # (up to 3.11)
+if "LOAD_METHOD" in dis.opmap:  # (an opcode of 3.11, a pseudo-op never in the bytes after it)
     _ATTRIBUTE_LOADS[dis.opmap["LOAD_METHOD"]] = 0
 
 # the uuid of a dispatcher pinned by njit_stable
 _PINNED_UUID = re.compile(r"[0-9a-f]{16}")
 
 # the settings of numba that change the machine code and are in no key of its cache
-_NUMBA_SETTINGS = ("OPT", "BOUNDSCHECK", "FASTMATH", "DEBUGINFO_DEFAULT")
+_NUMBA_SETTINGS = (
+    "OPT",
+    "BOUNDSCHECK",
+    "LOOP_VECTORIZE",
+    "SLP_VECTORIZE",
+    "ENABLE_AVX",
+    "DEBUGINFO_DEFAULT",
+    "EXTEND_VARIABLE_LIFETIMES",
+)
 
 
 def _names_of_code(code: CodeType) -> tuple[frozenset[str], frozenset[str]]:
@@ -234,15 +248,19 @@ def _names_of_code(code: CodeType) -> tuple[frozenset[str], frozenset[str]]:
 
 def _source_of(obj: Any) -> str:
     """The source of a function or a class, "" where it cannot be read."""
-    known = _SOURCES.get(id(obj))
-    if known is not None and known[0] is obj:
-        return known[1]
+    try:
+        known = _SOURCES.get(obj)
+    except TypeError:  # (no weak reference to it)
+        known = None
+    if known is not None:
+        return known
     try:
         source = inspect.getsource(obj)
     except (OSError, TypeError):  # a source that cannot be read: generated or built in
         fields = getattr(obj, "_fields", None)
         source = repr(fields) if fields is not None else ""
-    _SOURCES[id(obj)] = (obj, source)
+    with contextlib.suppress(TypeError):
+        _SOURCES[obj] = source
     return source
 
 
@@ -272,6 +290,8 @@ def _describe_constant(value: Any) -> str | None:
         parts = [_describe_constant(part) for part in value]
         return None if any(part is None for part in parts) else f"({', '.join(parts)})"  # type: ignore[arg-type]
     if isinstance(value, np.ndarray):
+        if value.dtype.hasobject:  # (numba cannot freeze it, and its bytes are pointers)
+            return f"array {value.dtype} {value.shape}"
         digest = hashlib.sha256(np.ascontiguousarray(value).tobytes()).hexdigest()[:16]
         return f"array {value.dtype} {value.shape} {digest}"
     return None
@@ -307,21 +327,26 @@ def _reached_sources(func: Callable[..., Any]) -> list[str]:
     """
     package = func.__module__.split(".")[0]
     found: dict[str, str] = {}
-    pending: list[Any] = [func]
+    # the functions to walk, with the label of the way they were reached: a
+    # function made by a factory has the qualname of all the others the
+    # factory made, its closure is told apart by the way to it
+    pending: list[tuple[str, Any]] = [(f"{func.__module__}.{func.__qualname__}", func)]
     seen: set[int] = set()
 
     def is_of_package(obj: Any) -> bool:
         module = getattr(obj, "__module__", None)
         return isinstance(module, str) and module.split(".")[0] == package
 
-    def reach(label: str, obj: Any, attributes: frozenset[str]) -> None:
+    def reach(label: str, obj: Any, attributes: frozenset[str], modules: frozenset[str] = frozenset()) -> None:
         implementation = _OVERLOADS.get(obj) if _is_hashable(obj) else None
         if implementation is not None:
             # the body may reach an overload of its own - numba inlines it, so
             # it belongs to the identity too
             found[f"overload {label}"] = _source_of(implementation)
-            pending.append(implementation)
+            pending.append((label, implementation))
             return
+        # (a ufunc of numba keeps its dispatcher)
+        obj = getattr(obj, "_dispatcher", obj)
         uuid = getattr(obj, "_uuid", None)
         py_func = getattr(obj, "py_func", None)
         if py_func is not None:
@@ -329,27 +354,48 @@ def _reached_sources(func: Callable[..., Any]) -> list[str]:
             if isinstance(uuid, str) and _PINNED_UUID.fullmatch(uuid):
                 found[f"dispatcher {label}"] = uuid
             else:
-                found[f"dispatcher {label}"] = _source_of(py_func)
-                pending.append(py_func)
+                options = getattr(obj, "targetoptions", None)
+                found[f"dispatcher {label}"] = f"{_source_of(py_func)}\n{sorted(options.items()) if options else ''}"
+                pending.append((label, py_func))
             return
         if inspect.ismodule(obj):
-            if obj.__name__.split(".")[0] == package:
-                for attribute in attributes:
+            # (the modules on the way stop a cycle of modules that import each other)
+            if obj.__name__.split(".")[0] == package and obj.__name__ not in modules:
+                for attribute in sorted(attributes):
                     if attribute in vars(obj):
-                        reach(f"{obj.__name__}.{attribute}", vars(obj)[attribute], attributes)
+                        reach(f"{obj.__name__}.{attribute}", vars(obj)[attribute], attributes, modules | {obj.__name__})
+            return
+        if isinstance(obj, functools.partial):
+            reach(f"{label}.func", obj.func, attributes, modules)
+            for position, argument in enumerate((*obj.args, *obj.keywords.values())):
+                reach(f"{label}.{position}", argument, attributes, modules)
             return
         if inspect.isfunction(obj) or isinstance(obj, type):
             if is_of_package(obj):
                 found[f"source {label}"] = _source_of(obj)
                 if inspect.isfunction(obj):
-                    pending.append(obj)
+                    pending.append((label, obj))
+                else:
+                    # the classes it derives from, of the package (the methods
+                    # are in the source)
+                    for base in obj.__mro__[1:]:
+                        if is_of_package(base):
+                            found[f"source {label}.{base.__qualname__}"] = _source_of(base)
+            return
+        if isinstance(obj, (tuple, list)) and _describe_constant(obj) is None:
+            # a tuple of functions or of dispatchers (a list as well, which
+            # numba reads as a reflected list)
+            for position, item in enumerate(obj):
+                reach(f"{label}[{position}]", item, attributes, modules)
             return
         constant = _describe_constant(obj)
         if constant is not None:
             found[f"constant {label}"] = constant
 
+    # (in an order that is the same in every process: the names sorted, not in
+    # the order of a set of strings, which differs per process)
     while pending:
-        current = pending.pop()
+        path, current = pending.pop()
         if id(current) in seen:
             continue
         seen.add(id(current))
@@ -359,7 +405,7 @@ def _reached_sources(func: Callable[..., Any]) -> list[str]:
         loaded, attributes = _names_of_code(code)
         globals_ = getattr(current, "__globals__", {})
         module = getattr(current, "__module__", None) or ""
-        for name in loaded:
+        for name in sorted(loaded):
             if name in globals_:
                 reach(f"{module}.{name}", globals_[name], attributes)
             elif not hasattr(builtins, name) and f"module {module}" not in found:
@@ -374,12 +420,17 @@ def _reached_sources(func: Callable[..., Any]) -> list[str]:
                             found[f"module {imported.__name__}"] = _hash_of_module(imported.__name__)
                     elif is_of_package(imported) and getattr(imported, "__module__", None) != module:
                         reach(f"{module}.{imported_name}", imported, frozenset())
+        # the values of the defaults: numba freezes an omitted argument
+        for position, default in enumerate(getattr(current, "__defaults__", None) or ()):
+            reach(f"{path} default {position}", default, attributes)
+        for keyword, default in sorted((getattr(current, "__kwdefaults__", None) or {}).items()):
+            reach(f"{path} default {keyword}", default, attributes)
         for name, cell in zip(code.co_freevars, current.__closure__ or ()):
             try:
                 content = cell.cell_contents
             except ValueError:  # pragma: no cover - empty cell
                 continue
-            reach(f"{module}.{getattr(current, '__qualname__', '')}.{name}", content, attributes)
+            reach(f"{path}.{name}", content, attributes)
     return [f"{label}: {found[label]}" for label in sorted(found)]
 
 
