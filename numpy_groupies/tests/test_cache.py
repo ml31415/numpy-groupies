@@ -22,9 +22,12 @@ parallel run writes into, and the tree of the package holds the files of that
 run.
 """
 
+import dis
 import importlib
 import inspect
+import linecache
 import os
+import pickle
 import pkgutil
 import re
 import subprocess
@@ -33,7 +36,7 @@ from collections.abc import Sequence
 from inspect import signature
 from pathlib import Path
 from threading import Thread
-from types import ModuleType
+from types import CodeType, ModuleType
 
 import numba as nb
 from numba.core.caching import NullCache
@@ -49,6 +52,7 @@ from numpy_groupies.cache import (
     sweep_old_revisions,
     sweep_old_revisions_once,
 )
+from numpy_groupies.npg_numba import jit
 from numpy_groupies.npg_numba.jit import _OVERLOADS, _ProcessSafeCacheFile, cache_revision, njit_stable
 from numpy_groupies.npg_numba.ops import averaging
 from numpy_groupies.tests.helpers import compose_import_blocker
@@ -508,6 +512,8 @@ def test_dispatcher_identity_covers_overload_body(monkeypatch):
         return source
 
     monkeypatch.setattr(inspect, "getsource", changed)
+    # the sources read before are kept by the package
+    monkeypatch.setattr(jit, "_SOURCES", {})
     assert njit_stable(averaging._std_combine)._uuid != plain
 
 
@@ -530,4 +536,189 @@ def test_identity_of_dispatcher_covers_nested_overload(monkeypatch):
         return source
 
     monkeypatch.setattr(inspect, "getsource", changed)
+    # the sources read before are kept by the package
+    monkeypatch.setattr(jit, "_SOURCES", {})
     assert njit_stable(averaging._std_update)._uuid != plain
+
+
+# The identity of a dispatcher covers what numba compiles into its machine code
+# beyond its own source: the helpers it calls, the classes of its states, the
+# constants it reads - a change of any of them alone would otherwise serve the
+# stale machine code of the callers.  The probes are packages of their own,
+# written to files: the identity reads the sources, and a change is a new file.
+
+
+def _probe_identity(tmp_path: Path, files: dict[str, str], caller: str = "caller") -> str:
+    """The identity of the dispatcher of ``caller`` in the module ``probe_pkg.main``
+    of a package made of the files (module name -> source)."""
+    package = tmp_path / "probe_pkg"
+    package.mkdir(exist_ok=True)
+    (package / "__init__.py").write_text("")
+    for name, source in files.items():
+        (package / f"{name}.py").write_text(source)
+    linecache.clearcache()
+    sys.path.insert(0, str(tmp_path))
+    try:
+        module = importlib.import_module("probe_pkg.main")
+        return str(njit_stable(getattr(module, caller))._uuid)
+    finally:
+        sys.path.remove(str(tmp_path))
+        for name in [name for name in sys.modules if name.split(".")[0] == "probe_pkg"]:
+            del sys.modules[name]
+
+
+_HELPERS = (
+    "from typing import NamedTuple\n"
+    "\n"
+    "from numpy_groupies.npg_numba.jit import njit_stable\n"
+    "\n"
+    "SCALE = 2.0\n"
+    "\n"
+    "class State(NamedTuple):\n"
+    "    total: float\n"
+    "\n"
+    "@njit_stable\n"
+    "def pinned(x):\n"
+    "    return x + 1.0\n"
+    "\n"
+    "def plain(x):\n"
+    "    return x * 3.0\n"
+)
+
+_MAIN = (
+    "import numba as nb\n"
+    "import numpy as np\n"
+    "\n"
+    "from probe_pkg import helpers\n"
+    "from probe_pkg.helpers import SCALE, State, pinned\n"
+    "\n"
+    "unpinned = nb.njit(helpers.plain)\n"
+    "\n"
+    "def caller(x):\n"
+    "    return State(np.sqrt(pinned(x) * SCALE) + unpinned(x)).total\n"
+    "\n"
+    "def through_module(x):\n"
+    "    return helpers.pinned(x)\n"
+)
+
+
+def test_identity_of_dispatcher_covers_what_it_reaches(tmp_path):
+    """A change of a helper the dispatcher calls - pinned or not -, of the class
+    of its state or of a constant it reads changes its identity; a change of a
+    function it does not reach does not."""
+    plain = _probe_identity(tmp_path, {"helpers": _HELPERS, "main": _MAIN})
+    assert _probe_identity(tmp_path, {"helpers": _HELPERS, "main": _MAIN}) == plain
+    changes = {
+        "pinned helper": ("return x + 1.0", "return x + 2.0"),
+        "unpinned helper": ("return x * 3.0", "return x * 4.0"),
+        "class of the state": ("total: float", "total: float  # the sum"),
+        "constant": ("SCALE = 2.0", "SCALE = 3.0"),
+    }
+    for change, (old, new) in changes.items():
+        changed = _probe_identity(tmp_path, {"helpers": _HELPERS.replace(old, new), "main": _MAIN})
+        assert changed != plain, change
+    unreached = _HELPERS + "\ndef unreached(x):\n    return x\n"
+    assert _probe_identity(tmp_path, {"helpers": unreached, "main": _MAIN}) == plain
+
+
+def test_identity_of_dispatcher_covers_helper_reached_through_module(tmp_path):
+    """``helpers.pinned(x)`` reaches the helper through the attribute of a module."""
+    files = {"helpers": _HELPERS, "main": _MAIN}
+    plain = _probe_identity(tmp_path, files, "through_module")
+    changed = {"helpers": _HELPERS.replace("return x + 1.0", "return x + 2.0"), "main": _MAIN}
+    assert _probe_identity(tmp_path, changed, "through_module") != plain
+
+
+def test_identity_of_dispatcher_covers_helper_defined_further_down(tmp_path):
+    """A helper defined below its caller is not there yet when the caller is
+    jitted at the import: the whole module stands for it, with what it imported
+    from the package - a change of either changes the identity."""
+    main = (
+        "from numpy_groupies.npg_numba.jit import njit_stable\n"
+        "\n"
+        "from probe_pkg.helpers import pinned\n"
+        "\n"
+        "@njit_stable\n"
+        "def caller(x):\n"
+        "    return below(x)\n"
+        "\n"
+        "@njit_stable\n"
+        "def below(x):\n"
+        "    return pinned(x)\n"
+    )
+
+    def identity(helpers: str, main: str) -> str:
+        package = tmp_path / "probe_pkg"
+        package.mkdir(exist_ok=True)
+        (package / "__init__.py").write_text("")
+        (package / "helpers.py").write_text(helpers)
+        (package / "main.py").write_text(main)
+        linecache.clearcache()
+        sys.path.insert(0, str(tmp_path))
+        try:
+            return str(importlib.import_module("probe_pkg.main").caller._uuid)
+        finally:
+            sys.path.remove(str(tmp_path))
+            for name in [name for name in sys.modules if name.split(".")[0] == "probe_pkg"]:
+                del sys.modules[name]
+
+    plain = identity(_HELPERS, main)
+    assert identity(_HELPERS.replace("return x + 1.0", "return x + 2.0"), main) != plain
+    assert identity(_HELPERS, main.replace("return pinned(x)", "return pinned(x) + 1")) != plain
+
+
+def test_identity_of_dispatcher_covers_settings_of_numba(monkeypatch):
+    """The level of the optimization of numba changes the machine code and is in
+    no key of its cache."""
+    plain = njit_stable(averaging._std_combine)._uuid
+    monkeypatch.setattr(nb.config, "OPT", 0)
+    assert njit_stable(averaging._std_combine)._uuid != plain
+
+
+def test_index_naming_what_is_gone_is_a_miss(tmp_path):
+    """An index whose pickle names a class that is gone (a rename) is read as an
+    empty one - numba unpickles it before it checks the source stamp, and the
+    error would break the call instead of compiling anew."""
+    (tmp_path / "probe_gone.py").write_text("class Gone:\n    pass\n")
+    sys.path.insert(0, str(tmp_path))
+    try:
+        gone = importlib.import_module("probe_gone")
+        payload = pickle.dumps(("stamp", {"key": gone.Gone()}))
+    finally:
+        sys.path.remove(str(tmp_path))
+        sys.modules.pop("probe_gone", None)
+    (tmp_path / "probe_gone.py").unlink()
+    cache_file = _ProcessSafeCacheFile(cache_path=str(tmp_path), filename_base="probe-index", source_stamp="stamp")
+    with open(cache_file._index_path, "wb") as handle:
+        pickle.dump(cache_file._version, handle, protocol=-1)
+        handle.write(payload)
+    assert cache_file._load_index() == {}
+
+
+def test_names_of_code_are_the_ones_dis_reads():
+    """The names the identity reads from the bytecode directly are the ones
+    ``dis`` tells, for every function of the package."""
+
+    def read_by_dis(code: CodeType) -> tuple[frozenset[str], frozenset[str]]:
+        loaded: set[str] = set()
+        attributes: set[str] = set()
+        pending = [code]
+        while pending:
+            current = pending.pop()
+            for instruction in dis.get_instructions(current):
+                if instruction.opname in ("LOAD_GLOBAL", "LOAD_NAME"):
+                    loaded.add(instruction.argval)
+                elif instruction.opname in ("LOAD_ATTR", "LOAD_METHOD"):
+                    attributes.add(instruction.argval)
+            pending.extend(const for const in current.co_consts if isinstance(const, CodeType))
+        return frozenset(loaded), frozenset(attributes)
+
+    codes = [
+        obj.__code__
+        for module in list(sys.modules.values())
+        if getattr(module, "__name__", "").startswith("numpy_groupies")
+        for obj in vars(module).values()
+        if inspect.isfunction(obj)
+    ]
+    assert len(codes) > 300
+    assert [code for code in codes if jit._names_of_code(code) != read_by_dis(code)] == []
