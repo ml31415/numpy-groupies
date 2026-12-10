@@ -23,6 +23,7 @@ run.
 """
 
 import dis
+import functools
 import importlib
 import inspect
 import linecache
@@ -774,15 +775,32 @@ def test_identities_are_the_same_with_every_seed_of_the_hashes(tmp_path):
         "spec.loader.exec_module(module)\n"
         "from numpy_groupies.npg_numba.jit import njit_stable\n"
         "uuids = [str(njit_stable(module.zscore)._uuid)]\n"
+        "gc.collect()\n"
         "uuids += sorted(str(o._uuid) for o in gc.get_objects() if isinstance(o, numba.core.registry.CPUDispatcher))\n"
         "print(' '.join(uuids))\n"
     )
     answers = []
-    for seed in ("1", "2"):
+    for seed in ("1", "2", "3"):
         environment = dict(os.environ, PYTHONHASHSEED=seed)
         run = subprocess.run(
-            [sys.executable, "-c", script, str(probe)], capture_output=True, text=True, check=True, env=environment
+            [sys.executable, "-c", script, str(probe)], check=False, capture_output=True, text=True, env=environment
         )
+        assert run.returncode == 0, run.stderr
         answers.append(run.stdout.split())
     assert len(answers[0]) > 100
-    assert answers[0] == answers[1]
+    assert answers[0] == answers[1] == answers[2]
+
+
+def test_stable_content_of_containers_partials_and_options_is_the_same_in_every_process():
+    """A closure cell holding a dict, a set or a partial of functions is described
+    without the addresses of the functions, and so are the options of a
+    dispatcher with a set of flags."""
+
+    def helper(x):
+        return x
+
+    for content in ({"b": helper, "a": helper}, {helper}, functools.partial(helper, 1, key=helper)):
+        assert " at 0x" not in jit._stable_content(content)
+    assert jit._describe_options({"fastmath": {"nnan", "ninf", "arcp"}}) == jit._describe_options(
+        {"fastmath": frozenset(["arcp", "ninf", "nnan"])}
+    ).replace("frozenset", "set")

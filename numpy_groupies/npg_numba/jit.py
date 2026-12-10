@@ -160,6 +160,14 @@ def _stable_content(content: Any) -> str:
     if isinstance(content, (tuple, list)):
         # (the repr of a tuple of functions carries their addresses)
         return f"{type(content).__name__}({', '.join(_stable_content(item) for item in content)})"
+    if isinstance(content, dict):
+        items = sorted((repr(key), _stable_content(value)) for key, value in content.items())
+        return f"dict({', '.join(f'{key}: {value}' for key, value in items)})"
+    if isinstance(content, (set, frozenset)):
+        return f"{type(content).__name__}({', '.join(sorted(_stable_content(item) for item in content))})"
+    if isinstance(content, functools.partial):
+        keywords = _stable_content(content.keywords)
+        return f"partial({_stable_content(content.func)}, {_stable_content(content.args)}, {keywords})"
     uuid = getattr(content, "_uuid", None)
     if isinstance(uuid, str):
         return uuid
@@ -355,7 +363,7 @@ def _reached_sources(func: Callable[..., Any]) -> list[str]:
                 found[f"dispatcher {label}"] = uuid
             else:
                 options = getattr(obj, "targetoptions", None)
-                found[f"dispatcher {label}"] = f"{_source_of(py_func)}\n{sorted(options.items()) if options else ''}"
+                found[f"dispatcher {label}"] = f"{_source_of(py_func)}\n{_describe_options(options or {})}"
                 pending.append((label, py_func))
             return
         if inspect.ismodule(obj):
@@ -384,7 +392,11 @@ def _reached_sources(func: Callable[..., Any]) -> list[str]:
             return
         if isinstance(obj, (tuple, list)) and _describe_constant(obj) is None:
             # a tuple of functions or of dispatchers (a list as well, which
-            # numba reads as a reflected list)
+            # numba reads as a reflected list); a container is walked once,
+            # one that holds itself does not spin the walk
+            if id(obj) in seen:
+                return
+            seen.add(id(obj))
             for position, item in enumerate(obj):
                 reach(f"{label}[{position}]", item, attributes, modules)
             return
@@ -432,6 +444,14 @@ def _reached_sources(func: Callable[..., Any]) -> list[str]:
                 continue
             reach(f"{path}.{name}", content, attributes)
     return [f"{label}: {found[label]}" for label in sorted(found)]
+
+
+def _describe_options(options: dict[str, Any]) -> str:
+    """The options of a dispatcher, the same in every process (a set of the
+    fast math flags is sorted - its repr follows the order of its hashes)."""
+    return repr(
+        sorted((key, sorted(value) if isinstance(value, (set, frozenset)) else value) for key, value in options.items())
+    )
 
 
 def _is_hashable(obj: Any) -> bool:
@@ -500,7 +520,7 @@ def njit_stable(
                     func.__module__,
                     func.__qualname__,
                     inspect.getsource(func),
-                    repr(sorted(options.items())),
+                    _describe_options(options),
                     repr(cells),
                     *_reached_sources(func),
                     # the numpy the kernels are compiled against (the version
