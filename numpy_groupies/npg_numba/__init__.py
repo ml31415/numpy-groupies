@@ -42,7 +42,7 @@ half to even.  What numpy refuses for a datetime64 alone - its sum and its
 median - the kernels refuse as well, like ``aggregate()``.
 """
 
-from numpy_groupies.cache import sweep_old_revisions_once
+from numpy_groupies.cache import sweep_old_revisions_once, sweep_unused_daily
 from numpy_groupies.npg_numba.api import aggregate
 from numpy_groupies.npg_numba.dispatching import state_bytes_per_group as state_bytes_per_group
 from numpy_groupies.npg_numba.gather import unpack, unpack_into
@@ -65,6 +65,10 @@ from numpy_groupies.npg_numba.steps import step_count, step_indices
 # the one of this package are never read again, and are removed here - once
 # per revision
 sweep_old_revisions_once(cache_revision())
+# within a revision, the compiles of an identity that is used no more - a numba
+# setting, a minor version of numpy, a state of the helpers - are removed a week
+# after their last use, once a day
+sweep_unused_daily(cache_revision())
 
 
 # ---------------------------------------------------------------------------
