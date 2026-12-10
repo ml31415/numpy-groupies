@@ -701,6 +701,17 @@ def test_identity_of_dispatcher_covers_settings_of_numba(monkeypatch):
     assert njit_stable(averaging._std_combine)._uuid != plain
 
 
+def test_identity_of_dispatcher_covers_minor_version_of_numpy_only(monkeypatch):
+    """Numba tells the versions of numpy apart by the major and the minor one: a
+    release of fixes keeps the identity, a minor release changes it."""
+    monkeypatch.setattr(jit.np, "__version__", "2.5.0")
+    plain = njit_stable(averaging._std_combine)._uuid
+    monkeypatch.setattr(jit.np, "__version__", "2.5.7")
+    assert njit_stable(averaging._std_combine)._uuid == plain
+    monkeypatch.setattr(jit.np, "__version__", "2.6.0")
+    assert njit_stable(averaging._std_combine)._uuid != plain
+
+
 def test_index_naming_what_is_gone_is_a_miss(tmp_path):
     """An index whose pickle names a class that is gone (a rename) is read as an
     empty one - numba unpickles it before it checks the source stamp, and the

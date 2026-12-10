@@ -49,8 +49,8 @@ except ImportError:  # pragma: no cover - windows
 # Cache revision, folded into the on-disk cache file names below.  The identity
 # of a dispatcher (its uuid, also in the names) covers what numba compiles into
 # its machine code: its source, its closure, the helpers, overloads, classes
-# and constants it reaches (see _reached_sources), the version of numpy and the
-# settings of numba; numba itself keys by its version and the machine.  An
+# and constants it reaches (see _reached_sources), the major and minor version
+# of numpy and the settings of numba; numba itself keys by its version and the machine.  An
 # index naming a class that is gone is read as a miss (_ProcessSafeCacheFile).
 # So a change of the sources makes new names by itself, and the revision is no
 # longer raised for that.
@@ -454,6 +454,13 @@ def _describe_options(options: dict[str, Any]) -> str:
     )
 
 
+def _numpy_feature_version() -> str:
+    """The major and minor version of numpy: numba tells the versions of numpy
+    apart by those two only (``numba.np.numpy_support.numpy_version``), so a
+    release of fixes compiles nothing anew."""
+    return ".".join(np.__version__.split(".")[:2])
+
+
 def _is_hashable(obj: Any) -> bool:
     try:
         hash(obj)
@@ -526,7 +533,7 @@ def njit_stable(
                     # the numpy the kernels are compiled against (the version
                     # of numba is in the key of its cache already), and the
                     # settings of numba that change the machine code
-                    f"numpy {np.__version__}",
+                    f"numpy {_numpy_feature_version()}",
                     repr([getattr(nb.config, setting, None) for setting in _NUMBA_SETTINGS]),
                 ]
             )
