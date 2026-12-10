@@ -221,7 +221,8 @@ def sweep_unused(revision: int, max_days: float, cache_dir: Path | None = None) 
     of its files end in the same uuid.  Its index is touched by a use, so its
     age is the time since the last use.  A variant in use beside the sweep
     holds its lock and is left alone; the data files of a variant whose index
-    is gone go by their own age.  The files of the other revisions are left to
+    is gone go by their own age.  The empty lock of a variant stays, until the
+    sweep of its revision.  The files of the other revisions are left to
     ``sweep_old_revisions`` and to a newer version of the package.
     """
     cache = numba_cache_dir() if cache_dir is None else Path(cache_dir)
@@ -250,14 +251,13 @@ def sweep_unused(revision: int, max_days: float, cache_dir: Path | None = None) 
         with _try_exclusive_lock(lock) as taken:
             if not taken:
                 continue
+            # the lock stays: a process waiting for it beside one that made it
+            # anew would write the index and the data of the variant unguarded
+            # (see ``_ProcessSafeCacheFile``); it is empty, and goes with the
+            # files of its revision
             for entry in files:
                 if entry.name != lock.name and _is_removed(Path(entry.path)):
                     removed += 1
-            # the lock last (the sweep may have made it): a process that opened
-            # it before is held back until the files are gone, one that opens
-            # it after finds them gone
-            if _is_removed(lock) and any(entry.name == lock.name for entry in files):
-                removed += 1
     return removed
 
 
