@@ -40,8 +40,9 @@ import weakref
 from collections.abc import Callable, Sequence
 from inspect import signature
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from types import CodeType, ModuleType
+from typing import Any
 
 import numba as nb
 from numba.core.caching import NullCache
@@ -49,6 +50,7 @@ from numba.core.dispatcher import Dispatcher
 from numba.core.serialize import dumps
 
 import numpy_groupies
+from numpy_groupies import cache as cache_module
 from numpy_groupies import npg_numba
 from numpy_groupies.cache import (
     numba_cache_dir,
@@ -285,8 +287,8 @@ def _age(paths: Sequence[Path], days: float) -> None:
 
 def test_sweep_unused_removes_variants_not_used_for_the_days(tmp_path):
     """A variant whose index was not touched for the days goes with all its
-    files, the lock in the second pass; a variant used since, and the files of
-    another revision, stay."""
+    files, the lock last; a variant used since, and the files of a later
+    revision, stay."""
     unused = _cached_files(tmp_path, _NOW.replace("0123456789abcdef", "aaaaaaaaaaaaaaaa"))
     used = _cached_files(tmp_path, _NOW)
     other_revision = _cached_files(tmp_path, _NEXT)
@@ -379,13 +381,22 @@ def test_cache_that_cannot_be_written_is_read(tmp_path):
         cache.chmod(0o700)
 
 
-def test_lock_removed_while_waited_for_is_opened_anew(tmp_path):
+def test_lock_removed_while_waited_for_is_opened_anew(tmp_path, monkeypatch):
     """A process that waited for a lock the sweep removed meanwhile locks the
     file under the path after it, the one every later process opens - not the
     removed one, which would leave two processes in the variant at once."""
     path = tmp_path / "probe.nbi.lock"
     path.write_text("")
     answers: list[bool] = []
+    opened = Event()
+    open_lock = jit._open_lock
+
+    def open_and_tell(*args: Any) -> Any:
+        handle = open_lock(*args)
+        opened.set()
+        return handle
+
+    monkeypatch.setattr(jit, "_open_lock", open_and_tell)
 
     def wait_for_lock() -> None:
         with jit._advisory_lock(str(path), shared=False), open(path, "a+") as other:
@@ -401,11 +412,27 @@ def test_lock_removed_while_waited_for_is_opened_anew(tmp_path):
         fcntl.flock(sweep.fileno(), fcntl.LOCK_EX)
         waiter = Thread(target=wait_for_lock)
         waiter.start()
-        time.sleep(0.2)  # (the waiter opened the file and waits for the lock)
+        # the waiter opened the file before it is removed, and waits for the lock
+        assert opened.wait(timeout=10)
         path.unlink()
         fcntl.flock(sweep.fileno(), fcntl.LOCK_UN)
     waiter.join(timeout=10)
     assert answers == [True]
+
+
+def test_sweep_reads_last_use_again_under_lock(tmp_path):
+    """A variant used between the first look of the sweep and its lock stays:
+    the time of the last use is read again under the lock."""
+    files = _cached_files(tmp_path, _NOW)
+    looks: list[float] = []
+
+    def is_unused_at_first_look(revision: int, last_use: float) -> bool:
+        looks.append(last_use)
+        return len(looks) == 1
+
+    assert cache_module._sweep_variants(tmp_path, is_unused_at_first_look) == 0
+    assert len(looks) == 2
+    assert all(path.exists() for path in files)
 
 
 def test_sweep_unused_daily_runs_once_a_day(tmp_path, monkeypatch):
@@ -419,6 +446,12 @@ def test_sweep_unused_daily_runs_once_a_day(tmp_path, monkeypatch):
     # a day later it sweeps again
     _age([tmp_path / ".swept-unused"], 1.5)
     assert sweep_unused_daily(13, tmp_path) == len(second)
+
+
+def test_days_without_use_that_are_no_number_are_the_default(monkeypatch):
+    for text in ("nan", "a week"):
+        monkeypatch.setenv("NUMPY_GROUPIES_CACHE_MAX_UNUSED_DAYS", text)
+        assert cache_module.max_unused_days() == cache_module.DEFAULT_MAX_UNUSED_DAYS
 
 
 def test_sweep_unused_daily_is_off_with_zero_days(tmp_path, monkeypatch):

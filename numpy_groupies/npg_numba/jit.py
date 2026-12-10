@@ -61,8 +61,8 @@ except ImportError:  # pragma: no cover - windows
 # What is left for the revision: a change that no identity sees - a kernel
 # generated from a string, a function handed in at run time, a change in numba
 # or numpy that keeps their versions.  The files of the older revisions are
-# removed with the first import of the new one
-# (``numpy_groupies.cache.sweep_old_revisions``).
+# removed with the first import of the new one, the ones in use then with the
+# daily sweep after (``numpy_groupies.cache.sweep_old_revisions``).
 _cache_revision = "21"
 
 
@@ -491,11 +491,10 @@ def _reached_sources(func: Callable[..., Any]) -> list[str]:
 
 
 def _describe_options(options: dict[str, Any]) -> str:
-    """The options of a dispatcher, the same in every process (a set of the
-    fast math flags is sorted - its repr follows the order of its hashes)."""
-    return repr(
-        sorted((key, sorted(value) if isinstance(value, (set, frozenset)) else value) for key, value in options.items())
-    )
+    """The options of a dispatcher, the same in every process: a value is
+    described as a closure cell is (a set of the fast math flags sorted - its
+    repr follows the order of its hashes -, a callable without its address)."""
+    return repr(sorted((key, _stable_content(value)) for key, value in options.items()))
 
 
 def _numpy_feature_version() -> str:

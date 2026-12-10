@@ -24,6 +24,7 @@ importable without numpy.
 """
 
 import contextlib
+import math
 import os
 import re
 import shutil
@@ -174,11 +175,13 @@ def sweep_old_revisions_once(revision: int, cache_dir: Path | None = None) -> in
 def max_unused_days() -> float:
     """The days a variant of a compile is kept without a use:
     ``NUMPY_GROUPIES_CACHE_MAX_UNUSED_DAYS`` if set, 7 otherwise; 0 or less
-    keeps every variant."""
+    keeps every variant, and so does ``inf``.  A value that is no number is
+    the default."""
     try:
-        return float(os.environ.get("NUMPY_GROUPIES_CACHE_MAX_UNUSED_DAYS", DEFAULT_MAX_UNUSED_DAYS))
+        days = float(os.environ.get("NUMPY_GROUPIES_CACHE_MAX_UNUSED_DAYS", DEFAULT_MAX_UNUSED_DAYS))
     except ValueError:
         return DEFAULT_MAX_UNUSED_DAYS
+    return DEFAULT_MAX_UNUSED_DAYS if math.isnan(days) else days
 
 
 def is_current_lock(handle: IO[str], path: str | Path) -> bool:
@@ -311,7 +314,8 @@ def _modified(entry: os.DirEntry[str]) -> float:
 
 
 def sweep_unused_daily(revision: int, cache_dir: Path | None = None) -> int:
-    """The sweep of the variants not used for ``max_unused_days()``, once a
+    """The sweep of the variants not used for ``max_unused_days()``, and of
+    the ones of the older revisions that were in use at their sweep, once a
     day per directory: the time of a marker file says when it ran.  Never
     raises - a directory that cannot be written is a cache that is not swept.
     """
