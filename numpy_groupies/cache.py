@@ -31,6 +31,7 @@ import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import IO
 
 try:
     from fcntl import LOCK_EX, LOCK_NB, LOCK_UN, flock
@@ -188,6 +189,20 @@ def max_unused_days() -> float:
         return DEFAULT_MAX_UNUSED_DAYS
 
 
+def is_current_lock(handle: IO[str], path: str | Path) -> bool:
+    """Whether the lock file a handle holds is still the one under its path.
+
+    The sweep removes the lock of a variant that has no files left: a process
+    that opened it before and was given the lock after holds a file no other
+    process opens any more, and has to open the path again.
+    """
+    try:
+        held, current = os.fstat(handle.fileno()), os.stat(path)
+    except OSError:
+        return False
+    return (held.st_dev, held.st_ino) == (current.st_dev, current.st_ino)
+
+
 @contextlib.contextmanager
 def _try_exclusive_lock(path: Path) -> Iterator[bool]:
     """The lock of a variant if no process holds it: whether it was taken.
@@ -207,7 +222,8 @@ def _try_exclusive_lock(path: Path) -> Iterator[bool]:
             yield False
             return
         try:
-            yield True
+            # (a lock another sweep removed meanwhile is none)
+            yield is_current_lock(handle, path)
         finally:
             flock(handle.fileno(), LOCK_UN)
 
@@ -221,8 +237,8 @@ def sweep_unused(revision: int, max_days: float, cache_dir: Path | None = None) 
     of its files end in the same uuid.  Its index is touched by a use, so its
     age is the time since the last use.  A variant in use beside the sweep
     holds its lock and is left alone; the data files of a variant whose index
-    is gone go by their own age.  The empty lock of a variant stays, until the
-    sweep of its revision.  The files of the other revisions are left to
+    is gone go by their own age.  A lock with no file of its variant left goes
+    in a second pass (``_sweep_lone_locks``).  The files of the other revisions are left to
     ``sweep_old_revisions`` and to a newer version of the package.
     """
     cache = numba_cache_dir() if cache_dir is None else Path(cache_dir)
@@ -251,14 +267,48 @@ def sweep_unused(revision: int, max_days: float, cache_dir: Path | None = None) 
         with _try_exclusive_lock(lock) as taken:
             if not taken:
                 continue
-            # the lock stays: a process waiting for it beside one that made it
-            # anew would write the index and the data of the variant unguarded
-            # (see ``_ProcessSafeCacheFile``); it is empty, and goes with the
-            # files of its revision
+            # the lock stays in this pass: the files of the variant may come
+            # back beside the sweep; the second pass takes the locks left alone
             for entry in files:
                 if entry.name != lock.name and _is_removed(Path(entry.path)):
                     removed += 1
+    return removed + _sweep_lone_locks(cache, revision)
+
+
+def _sweep_lone_locks(cache: Path, revision: int) -> int:
+    """Remove the locks of ``revision`` whose variant has no other file left.
+
+    The second pass of ``sweep_unused``: the lock is removed while it is held,
+    and a process that opened it before takes the lock after the sweep, finds
+    the file gone from its path and opens the path again
+    (``is_current_lock``) - so no two processes ever hold two locks of one
+    variant.  A variant whose files came back meanwhile keeps its lock.
+    """
+    try:
+        names = {entry.name for entry in os.scandir(cache)}
+    except OSError:  # pragma: no cover - the directory is gone
+        return 0
+    removed = 0
+    for name in sorted(names):
+        match = _FILE_VARIANT.match(name)
+        if match is None or int(match.group(2)) != revision or not name.endswith(".nbi.lock"):
+            continue
+        variant = match.group(1)
+        lock = cache / name
+        with _try_exclusive_lock(lock) as taken:
+            if not taken or _has_files(cache, variant, lock.name):
+                continue
+            if _is_removed(lock):
+                removed += 1
     return removed
+
+
+def _has_files(cache: Path, variant: str, lock_name: str) -> bool:
+    """Whether a variant has a file beside its lock, as the directory is now."""
+    try:
+        return any(entry.name != lock_name and entry.name.startswith(f"{variant}.") for entry in os.scandir(cache))
+    except OSError:  # pragma: no cover - the directory is gone
+        return True
 
 
 def _is_removed(path: Path) -> bool:

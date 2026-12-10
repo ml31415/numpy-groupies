@@ -26,7 +26,7 @@ import numba as nb
 import numpy as np
 from numba.core import caching
 
-from numpy_groupies.cache import numba_cache_dir
+from numpy_groupies.cache import is_current_lock, numba_cache_dir
 
 # Overload implementations, keyed by the function they overload.  Numba compiles
 # the implementation body into the caller, so a dispatcher's identity (and cache
@@ -78,13 +78,21 @@ def _advisory_lock(path: str, shared: bool) -> Generator[None, None, None]:
     if flock is None:  # pragma: no cover - windows
         yield
         return
-    # ``a+`` creates the lock file without truncating an existing one
-    with open(path, "a+") as handle:
-        flock(handle.fileno(), LOCK_SH if shared else LOCK_EX)
-        try:
-            yield
-        finally:
-            flock(handle.fileno(), LOCK_UN)
+    while True:
+        # ``a+`` creates the lock file without truncating an existing one
+        with open(path, "a+") as handle:
+            flock(handle.fileno(), LOCK_SH if shared else LOCK_EX)
+            if not is_current_lock(handle, path):
+                # the sweep removed the lock while this process waited for it
+                # (``numpy_groupies.cache.sweep_unused``): the processes after
+                # it open another file under the path, and so does this one
+                flock(handle.fileno(), LOCK_UN)
+                continue
+            try:
+                yield
+            finally:
+                flock(handle.fileno(), LOCK_UN)
+            return
 
 
 class _ProcessSafeCacheFile(caching.IndexDataCacheFile):

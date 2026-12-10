@@ -283,17 +283,17 @@ def _age(paths: Sequence[Path], days: float) -> None:
 
 
 def test_sweep_unused_removes_variants_not_used_for_the_days(tmp_path):
-    """A variant whose index was not touched for the days goes with its index
-    and its data, its lock stays (a process may wait for it); a variant used
-    since, and the files of another revision, stay."""
+    """A variant whose index was not touched for the days goes with all its
+    files, the lock in the second pass; a variant used since, and the files of
+    another revision, stay."""
     unused = _cached_files(tmp_path, _NOW.replace("0123456789abcdef", "aaaaaaaaaaaaaaaa"))
     used = _cached_files(tmp_path, _NOW)
     other_revision = _cached_files(tmp_path, _NEXT)
     _age(unused + other_revision, 8)
     _age(used[1:], 8)  # (the data of a variant used since is as old as it was compiled)
-    assert sweep_unused(13, 7, tmp_path) == 2
-    assert not any(path.exists() for path in unused[:2])
-    assert all(path.exists() for path in [unused[2], *used, *other_revision])
+    assert sweep_unused(13, 7, tmp_path) == len(unused)
+    assert not any(path.exists() for path in unused)
+    assert all(path.exists() for path in used + other_revision)
 
 
 def test_sweep_unused_removes_data_left_without_index(tmp_path):
@@ -303,9 +303,9 @@ def test_sweep_unused_removes_data_left_without_index(tmp_path):
     _age(old[1:], 8)
     young = _cached_files(tmp_path, _NOW.replace("0123456789abcdef", "bbbbbbbbbbbbbbbb"))
     young[0].unlink()
-    assert sweep_unused(13, 7, tmp_path) == 1
-    assert not old[1].exists()
-    assert all(path.exists() for path in [old[2], *young[1:]])
+    assert sweep_unused(13, 7, tmp_path) == 2
+    assert not any(path.exists() for path in old)
+    assert all(path.exists() for path in young[1:])
 
 
 def test_sweep_unused_leaves_variant_in_use_alone(tmp_path):
@@ -319,17 +319,60 @@ def test_sweep_unused_leaves_variant_in_use_alone(tmp_path):
     assert all(path.exists() for path in files)
 
 
+def test_sweep_unused_leaves_lone_lock_in_use_alone(tmp_path):
+    """A lock with no file of its variant left goes, unless a process holds it."""
+    lock = _cached_files(tmp_path, _NOW)[2]
+    for path in tmp_path.iterdir():
+        if path != lock:
+            path.unlink()
+    with open(lock, "a+") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
+        assert sweep_unused(13, 7, tmp_path) == 0
+    assert lock.exists()
+    assert sweep_unused(13, 7, tmp_path) == 1
+    assert not lock.exists()
+
+
+def test_lock_removed_while_waited_for_is_opened_anew(tmp_path):
+    """A process that waited for a lock the sweep removed meanwhile locks the
+    file under the path after it, the one every later process opens - not the
+    removed one, which would leave two processes in the variant at once."""
+    path = tmp_path / "probe.nbi.lock"
+    path.write_text("")
+    answers: list[bool] = []
+
+    def wait_for_lock() -> None:
+        with jit._advisory_lock(str(path), shared=False), open(path, "a+") as other:
+            # a later process cannot take the lock under the path beside it
+            try:
+                fcntl.flock(other.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                answers.append(True)
+            else:
+                answers.append(False)
+
+    with open(path, "a+") as sweep:
+        fcntl.flock(sweep.fileno(), fcntl.LOCK_EX)
+        waiter = Thread(target=wait_for_lock)
+        waiter.start()
+        time.sleep(0.2)  # (the waiter opened the file and waits for the lock)
+        path.unlink()
+        fcntl.flock(sweep.fileno(), fcntl.LOCK_UN)
+    waiter.join(timeout=10)
+    assert answers == [True]
+
+
 def test_sweep_unused_daily_runs_once_a_day(tmp_path, monkeypatch):
     monkeypatch.delenv("NUMPY_GROUPIES_CACHE_MAX_UNUSED_DAYS", raising=False)
     first = _cached_files(tmp_path, _NOW)
     _age(first, 8)
-    assert sweep_unused_daily(13, tmp_path) == 2
+    assert sweep_unused_daily(13, tmp_path) == len(first)
     second = _cached_files(tmp_path, _NOW)
     _age(second, 8)
     assert sweep_unused_daily(13, tmp_path) == 0
     # a day later it sweeps again
     _age([tmp_path / ".swept-unused"], 1.5)
-    assert sweep_unused_daily(13, tmp_path) == 2
+    assert sweep_unused_daily(13, tmp_path) == len(second)
 
 
 def test_sweep_unused_daily_is_off_with_zero_days(tmp_path, monkeypatch):
