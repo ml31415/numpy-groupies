@@ -32,6 +32,7 @@ import os
 import pickle
 import pkgutil
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -320,17 +321,62 @@ def test_sweep_unused_leaves_variant_in_use_alone(tmp_path):
 
 
 def test_sweep_unused_leaves_lone_lock_in_use_alone(tmp_path):
-    """A lock with no file of its variant left goes, unless a process holds it."""
+    """A lock with no file of its variant left goes by its own age, unless a
+    process holds it."""
     lock = _cached_files(tmp_path, _NOW)[2]
     for path in tmp_path.iterdir():
         if path != lock:
             path.unlink()
+    assert sweep_unused(13, 7, tmp_path) == 0
+    _age([lock], 8)
     with open(lock, "a+") as handle:
         fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
         assert sweep_unused(13, 7, tmp_path) == 0
     assert lock.exists()
     assert sweep_unused(13, 7, tmp_path) == 1
     assert not lock.exists()
+
+
+def test_sweep_old_revisions_leaves_variant_in_use_to_daily_sweep(tmp_path):
+    """A variant of an older revision that a process of an older version holds
+    stays, and goes with the daily sweep after - whatever its age."""
+    old = _cached_files(tmp_path, _OLD)
+    with open(old[2], "a+") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
+        assert sweep_old_revisions(13, tmp_path) == 0
+    assert all(path.exists() for path in old)
+    assert sweep_unused(13, 7, tmp_path) == len(old)
+    assert not any(path.exists() for path in old)
+
+
+def test_purged_cache_is_a_miss_beside_a_call(tmp_path):
+    """A directory purged beside a call makes the load a miss and the save a
+    compile not cached - not an error of the call."""
+    cache_file = _ProcessSafeCacheFile(
+        cache_path=str(tmp_path / "cache"), filename_base="probe-purged", source_stamp="stamp"
+    )
+    cache_file.save("key", "compiled")
+    shutil.rmtree(tmp_path / "cache")
+    assert cache_file.load("key") is None
+    cache_file.flush()
+    (tmp_path / "cache").write_text("a file where the directory was")
+    cache_file.save("key", "compiled")
+    assert cache_file.load("key") is None
+
+
+def test_cache_that_cannot_be_written_is_read(tmp_path):
+    """A reader takes an existing lock for reading: a cache directory that
+    cannot be written still hits."""
+    cache = tmp_path / "cache"
+    cache_file = _ProcessSafeCacheFile(cache_path=str(cache), filename_base="probe-read-only", source_stamp="stamp")
+    cache_file.save("key", "compiled")
+    cache.chmod(0o500)
+    try:
+        lock = Path(cache_file._lock_path())
+        lock.chmod(0o400)
+        assert cache_file.load("key") == "compiled"
+    finally:
+        cache.chmod(0o700)
 
 
 def test_lock_removed_while_waited_for_is_opened_anew(tmp_path):

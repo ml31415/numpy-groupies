@@ -20,7 +20,7 @@ import time
 import weakref
 from collections.abc import Callable, Generator
 from types import CodeType
-from typing import Any, TypeVar, overload
+from typing import IO, Any, TypeVar, overload
 
 import numba as nb
 import numpy as np
@@ -79,8 +79,10 @@ def _advisory_lock(path: str, shared: bool) -> Generator[None, None, None]:
         yield
         return
     while True:
-        # ``a+`` creates the lock file without truncating an existing one
-        with open(path, "a+") as handle:
+        # ``a+`` creates the lock file without truncating an existing one; a
+        # reader takes an existing one for reading, so a cache that cannot be
+        # written is still read
+        with _open_lock(path, shared) as handle:
             flock(handle.fileno(), LOCK_SH if shared else LOCK_EX)
             if not is_current_lock(handle, path):
                 # the sweep removed the lock while this process waited for it
@@ -93,6 +95,14 @@ def _advisory_lock(path: str, shared: bool) -> Generator[None, None, None]:
             finally:
                 flock(handle.fileno(), LOCK_UN)
             return
+
+
+def _open_lock(path: str, shared: bool) -> IO[str]:
+    """The lock file under the path, opened for a reader or a writer."""
+    if shared:
+        with contextlib.suppress(FileNotFoundError):
+            return open(path)
+    return open(path, "a+")
 
 
 class _ProcessSafeCacheFile(caching.IndexDataCacheFile):
@@ -125,20 +135,28 @@ class _ProcessSafeCacheFile(caching.IndexDataCacheFile):
     def save(self, key: Any, data: Any) -> None:
         # the cache dir may be gone: ``purge_cache()`` removes it while another
         # process is still compiling into it
-        os.makedirs(self._cache_path, exist_ok=True)
-        with _advisory_lock(self._lock_path(), shared=False):
-            # numba's caching is not annotated: the call is made for its effect
-            super().save(key, data)
+        # - and the lock or a file of the save may go with it, or the directory
+        # cannot be written: the compile is not cached then, and the call goes on
+        with contextlib.suppress(OSError):
+            os.makedirs(self._cache_path, exist_ok=True)
+            with _advisory_lock(self._lock_path(), shared=False):
+                # numba's caching is not annotated: the call is made for its effect
+                super().save(key, data)
 
     def load(self, key: Any) -> Any:
-        with _advisory_lock(self._lock_path(), shared=True):
-            data = super().load(key)
+        try:
+            with _advisory_lock(self._lock_path(), shared=True):
+                data = super().load(key)
+        except OSError:
+            # a lock that cannot be opened (the directory purged beside the
+            # call, or one that cannot be written) is a miss
+            return None
         if data is not None:
             _touch_used(self._index_path)
         return data
 
     def flush(self) -> None:
-        with _advisory_lock(self._lock_path(), shared=False):
+        with contextlib.suppress(OSError), _advisory_lock(self._lock_path(), shared=False):
             # the caching of numba is not annotated - see the save above
             super().flush()
 
