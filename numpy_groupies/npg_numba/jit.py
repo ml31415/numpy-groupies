@@ -16,6 +16,7 @@ import os
 import pickle
 import re
 import sys
+import time
 import weakref
 from collections.abc import Callable, Generator
 from types import CodeType
@@ -50,18 +51,18 @@ except ImportError:  # pragma: no cover - windows
 # of a dispatcher (its uuid, also in the names) covers what numba compiles into
 # its machine code: its source, its closure, the helpers, overloads, classes
 # and constants it reaches (see _reached_sources), the major and minor version
-# of numpy and the settings of numba; numba itself keys by its version and the machine.  An
-# index naming a class that is gone is read as a miss (_ProcessSafeCacheFile).
-# So a change of the sources makes new names by itself, and the revision is no
-# longer raised for that.
+# of numpy and the settings of numba; numba itself keys by its version and the
+# machine.  An index naming a class that is gone is read as a miss
+# (_ProcessSafeCacheFile).  So a change of the sources makes new names by
+# itself, and the revision is no longer raised for that.  The files of the
+# names before are removed a week after their last use
+# (``numpy_groupies.cache.sweep_unused``).
 #
-# What is left for it: a change that no identity sees - a kernel generated from
-# a string, a function handed in at run time, a change in numba or numpy that
-# keeps their versions - and the clean-up.  The compiles of the names before a
-# change are never read again; the files of the older revisions are removed
-# with the first import of the new one
-# (``numpy_groupies.cache.sweep_old_revisions``), so a raise (with a release,
-# say) is what cleans up behind the changes.
+# What is left for the revision: a change that no identity sees - a kernel
+# generated from a string, a function handed in at run time, a change in numba
+# or numpy that keeps their versions.  The files of the older revisions are
+# removed with the first import of the new one
+# (``numpy_groupies.cache.sweep_old_revisions``).
 _cache_revision = "21"
 
 
@@ -123,12 +124,29 @@ class _ProcessSafeCacheFile(caching.IndexDataCacheFile):
 
     def load(self, key: Any) -> Any:
         with _advisory_lock(self._lock_path(), shared=True):
-            return super().load(key)
+            data = super().load(key)
+        if data is not None:
+            _touch_used(self._index_path)
+        return data
 
     def flush(self) -> None:
         with _advisory_lock(self._lock_path(), shared=False):
             # the caching of numba is not annotated - see the save above
             super().flush()
+
+
+def _touch_used(index_path: str) -> None:
+    """Mark the index of a compile as used, once a day at most: the sweep of
+    the compiles not used for a while (``numpy_groupies.cache.sweep_unused``)
+    goes by its time.  A cache that cannot be written is not swept either."""
+    with contextlib.suppress(OSError):
+        if time.time() - os.stat(index_path).st_mtime > _TOUCH_INTERVAL:
+            os.utime(index_path)
+
+
+# the time between two marks of a use of a compile: a day, far below the time a
+# compile is kept without a use
+_TOUCH_INTERVAL = 24 * 60 * 60.0
 
 
 def register_overload(func: Any) -> Callable[[Any], Any]:

@@ -13,15 +13,29 @@ whenever the files of the revision before must not be read any more.
 ``sweep_old_revisions`` removes the files of the revisions before the running
 one, and the numba backend asks for it once per revision.
 
+Within a revision, a compile is named by the identity of its function as
+well: a change of a numba setting, of the minor version of numpy or of a
+helper makes new names, and the files of the names before are read no more
+unless that setting or that numpy comes back.  ``sweep_unused`` removes the
+ones not used for a week, and the numba backend asks for it once a day.
+
 The module imports nothing but the standard library: the package has to be
 importable without numpy.
 """
 
+import contextlib
 import os
 import re
 import shutil
 import sys
+import time
+from collections.abc import Iterator
 from pathlib import Path
+
+try:
+    from fcntl import LOCK_EX, LOCK_NB, LOCK_UN, flock
+except ImportError:  # pragma: no cover - windows
+    flock = None  # type: ignore[assignment]
 
 
 def numba_cache_dir() -> Path:
@@ -97,6 +111,18 @@ _FILE_REVISION = re.compile(r"-r(\d+)-[0-9a-f]{16}\.")
 # the marker of a directory that was swept for a revision, the revision behind it
 _SWEEP_MARKER = ".swept-r"
 
+# the variant of a function a cache file belongs to: the name up to the uuid,
+# which the index, the data files and the lock of one variant share
+_FILE_VARIANT = re.compile(r"^(.*-r(\d+)-[0-9a-f]{16})\.")
+
+# the marker of the daily sweep of the variants not used for a while
+_UNUSED_MARKER = ".swept-unused"
+
+# the days a variant is kept without a use; the index of a variant is touched
+# by a hit of it (``npg_numba.jit``) once a day at most
+DEFAULT_MAX_UNUSED_DAYS = 7.0
+_DAY = 24 * 60 * 60.0
+
 
 def sweep_old_revisions(revision: int, cache_dir: Path | None = None) -> int:
     """Remove the cached compiles of the cache revisions before ``revision``.
@@ -150,3 +176,128 @@ def sweep_old_revisions_once(revision: int, cache_dir: Path | None = None) -> in
     except OSError:
         return 0
     return sweep_old_revisions(revision, cache)
+
+
+def max_unused_days() -> float:
+    """The days a variant of a compile is kept without a use:
+    ``NUMPY_GROUPIES_CACHE_MAX_UNUSED_DAYS`` if set, 7 otherwise; 0 or less
+    keeps every variant."""
+    try:
+        return float(os.environ.get("NUMPY_GROUPIES_CACHE_MAX_UNUSED_DAYS", DEFAULT_MAX_UNUSED_DAYS))
+    except ValueError:
+        return DEFAULT_MAX_UNUSED_DAYS
+
+
+@contextlib.contextmanager
+def _try_exclusive_lock(path: Path) -> Iterator[bool]:
+    """The lock of a variant if no process holds it: whether it was taken.
+    Without ``fcntl`` (windows) a removal of a file in use fails by itself."""
+    if flock is None:  # pragma: no cover - windows
+        yield True
+        return
+    try:
+        handle = open(path, "a+")  # noqa: SIM115 - held across the yield
+    except OSError:
+        yield False
+        return
+    with handle:
+        try:
+            flock(handle.fileno(), LOCK_EX | LOCK_NB)
+        except OSError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            flock(handle.fileno(), LOCK_UN)
+
+
+def sweep_unused(revision: int, max_days: float, cache_dir: Path | None = None) -> int:
+    """Remove the variants of the compiles of ``revision`` not used for
+    ``max_days``.  Returns the number of the files removed.
+
+    A variant is the compile of one function with one identity - one numba
+    setting, one minor version of numpy, one state of the helpers: the names
+    of its files end in the same uuid.  Its index is touched by a use, so its
+    age is the time since the last use.  A variant in use beside the sweep
+    holds its lock and is left alone; the data files of a variant whose index
+    is gone go by their own age.  The files of the other revisions are left to
+    ``sweep_old_revisions`` and to a newer version of the package.
+    """
+    cache = numba_cache_dir() if cache_dir is None else Path(cache_dir)
+    try:
+        entries = list(os.scandir(cache))
+    except OSError:
+        # no directory, nothing cached
+        return 0
+    variants: dict[str, list[os.DirEntry[str]]] = {}
+    for entry in entries:
+        match = _FILE_VARIANT.match(entry.name)
+        if match is not None and int(match.group(2)) == revision:
+            variants.setdefault(match.group(1), []).append(entry)
+    limit = time.time() - max_days * _DAY
+    removed = 0
+    for variant, files in sorted(variants.items()):
+        index = cache / f"{variant}.nbi"
+        try:
+            last_use = index.stat().st_mtime
+        except OSError:
+            # no index: a data file left behind, old by its own age
+            last_use = max(_modified(entry) for entry in files)
+        if last_use >= limit:
+            continue
+        lock = cache / f"{variant}.nbi.lock"
+        with _try_exclusive_lock(lock) as taken:
+            if not taken:
+                continue
+            for entry in files:
+                if entry.name != lock.name and _is_removed(Path(entry.path)):
+                    removed += 1
+            # the lock last (the sweep may have made it): a process that opened
+            # it before is held back until the files are gone, one that opens
+            # it after finds them gone
+            if _is_removed(lock) and any(entry.name == lock.name for entry in files):
+                removed += 1
+    return removed
+
+
+def _is_removed(path: Path) -> bool:
+    """Remove a file, whether it was removed."""
+    try:
+        path.unlink()
+    except OSError:  # pragma: no cover - the file is gone, or in use (windows)
+        return False
+    return True
+
+
+def _modified(entry: os.DirEntry[str]) -> float:
+    """The time a file was written last, 0 for one that is gone."""
+    try:
+        return entry.stat().st_mtime
+    except OSError:  # pragma: no cover - removed beside the sweep
+        return 0.0
+
+
+def sweep_unused_daily(revision: int, cache_dir: Path | None = None) -> int:
+    """The sweep of the variants not used for ``max_unused_days()``, once a
+    day per directory: the time of a marker file says when it ran.  Never
+    raises - a directory that cannot be written is a cache that is not swept.
+    """
+    max_days = max_unused_days()
+    if max_days <= 0:
+        return 0
+    cache = numba_cache_dir() if cache_dir is None else Path(cache_dir)
+    marker = cache / _UNUSED_MARKER
+    try:
+        if time.time() - marker.stat().st_mtime < _DAY:
+            return 0
+    except OSError:
+        pass  # never swept
+    try:
+        cache.mkdir(parents=True, exist_ok=True)
+        # the marker first: the processes that start beside this one find it
+        # and leave the sweep to this one
+        marker.touch()
+    except OSError:
+        return 0
+    return sweep_unused(revision, max_days, cache)

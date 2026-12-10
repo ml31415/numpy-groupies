@@ -23,6 +23,7 @@ run.
 """
 
 import dis
+import fcntl
 import functools
 import importlib
 import inspect
@@ -33,6 +34,7 @@ import pkgutil
 import re
 import subprocess
 import sys
+import time
 import weakref
 from collections.abc import Callable, Sequence
 from inspect import signature
@@ -53,6 +55,8 @@ from numpy_groupies.cache import (
     purge_cache,
     sweep_old_revisions,
     sweep_old_revisions_once,
+    sweep_unused,
+    sweep_unused_daily,
 )
 from numpy_groupies.npg_numba import jit
 from numpy_groupies.npg_numba.jit import _OVERLOADS, _ProcessSafeCacheFile, cache_revision, njit_stable
@@ -266,6 +270,93 @@ def test_sweep_old_revisions_once_runs_once_per_revision(tmp_path):
     # the next revision sweeps again, and takes the marker of this one along
     assert sweep_old_revisions_once(14, tmp_path) == len(second)
     assert [path.name for path in tmp_path.glob(".swept-r*")] == [".swept-r14"]
+
+
+_DAY = 24 * 60 * 60
+
+
+def _age(paths: Sequence[Path], days: float) -> None:
+    """Date the files back by the days."""
+    when = time.time() - days * _DAY
+    for path in paths:
+        os.utime(path, (when, when))
+
+
+def test_sweep_unused_removes_variants_not_used_for_the_days(tmp_path):
+    """A variant whose index was not touched for the days goes with all its
+    files; a variant used since, and the files of another revision, stay."""
+    unused = _cached_files(tmp_path, _NOW.replace("0123456789abcdef", "aaaaaaaaaaaaaaaa"))
+    used = _cached_files(tmp_path, _NOW)
+    other_revision = _cached_files(tmp_path, _NEXT)
+    _age(unused + other_revision, 8)
+    _age(used[1:], 8)  # (the data of a variant used since is as old as it was compiled)
+    assert sweep_unused(13, 7, tmp_path) == len(unused)
+    assert not any(path.exists() for path in unused)
+    assert all(path.exists() for path in used + other_revision)
+
+
+def test_sweep_unused_removes_data_left_without_index(tmp_path):
+    """The data files of a variant whose index is gone go by their own age."""
+    old = _cached_files(tmp_path, _NOW)
+    old[0].unlink()
+    _age(old[1:], 8)
+    young = _cached_files(tmp_path, _NOW.replace("0123456789abcdef", "bbbbbbbbbbbbbbbb"))
+    young[0].unlink()
+    assert sweep_unused(13, 7, tmp_path) == 2
+    assert not any(path.exists() for path in old)
+    assert all(path.exists() for path in young[1:])
+
+
+def test_sweep_unused_leaves_variant_in_use_alone(tmp_path):
+    """A variant whose lock another process holds is read or written beside
+    the sweep, and stays."""
+    files = _cached_files(tmp_path, _NOW)
+    _age(files, 8)
+    with open(files[2], "a+") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
+        assert sweep_unused(13, 7, tmp_path) == 0
+    assert all(path.exists() for path in files)
+
+
+def test_sweep_unused_daily_runs_once_a_day(tmp_path, monkeypatch):
+    monkeypatch.delenv("NUMPY_GROUPIES_CACHE_MAX_UNUSED_DAYS", raising=False)
+    first = _cached_files(tmp_path, _NOW)
+    _age(first, 8)
+    assert sweep_unused_daily(13, tmp_path) == len(first)
+    second = _cached_files(tmp_path, _NOW)
+    _age(second, 8)
+    assert sweep_unused_daily(13, tmp_path) == 0
+    # a day later it sweeps again
+    _age([tmp_path / ".swept-unused"], 1.5)
+    assert sweep_unused_daily(13, tmp_path) == len(second)
+
+
+def test_sweep_unused_daily_is_off_with_zero_days(tmp_path, monkeypatch):
+    monkeypatch.setenv("NUMPY_GROUPIES_CACHE_MAX_UNUSED_DAYS", "0")
+    files = _cached_files(tmp_path, _NOW)
+    _age(files, 800)
+    assert sweep_unused_daily(13, tmp_path) == 0
+    assert all(path.exists() for path in files)
+
+
+def test_hit_of_cache_marks_index_as_used(tmp_path):
+    """A hit touches the index of the compile, the time the sweep goes by;
+    within a day of the last touch, a hit writes nothing."""
+    cache_file = _ProcessSafeCacheFile(cache_path=str(tmp_path), filename_base="probe-hit", source_stamp="stamp")
+    cache_file.save("key", "compiled")
+    index = Path(cache_file._index_path)
+    _age([index], 3)
+    assert cache_file.load("key") == "compiled"
+    assert time.time() - index.stat().st_mtime < _DAY
+    _age([index], 0.5)
+    before = index.stat().st_mtime
+    assert cache_file.load("key") == "compiled"
+    assert index.stat().st_mtime == before
+    # a miss marks nothing
+    _age([index], 3)
+    before = index.stat().st_mtime
+    assert cache_file.load("other") is None
+    assert index.stat().st_mtime == before
 
 
 def test_cache_revision_is_revision_of_file_names():
