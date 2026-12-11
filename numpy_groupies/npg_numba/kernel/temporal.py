@@ -201,7 +201,7 @@ def make_tick_call(name: str, handle: KernelHandle) -> Callable[..., Any]:
 
     @njit_stable(name=name)
     def call(group_idx: Any, ticks: Any, size: int, fill: int) -> AResult | list[AResult]:
-        return driver(group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill)
+        return driver(group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill, False)
 
     return call
 
@@ -217,6 +217,6 @@ def make_tick_call_q(name: str, handle: KernelHandle, scale: float = 1.0) -> Cal
 
     @njit_stable(name=name)
     def call(group_idx: Any, ticks: Any, q: float, method: str, size: int, fill: int) -> AResult | list[AResult]:
-        return driver(group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill, q * scale, method)
+        return driver(group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill, False, q * scale, method)
 
     return call

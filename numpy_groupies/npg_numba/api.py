@@ -12,13 +12,21 @@ from numpy_groupies.dtypes import is_temporal_input
 from numpy_groupies.exact import exact_integer_group_mean
 from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_kind
 from numpy_groupies.functions import aggregate_common_doc
+from numpy_groupies.inputs import (
+    drop_skipped_rows,
+    position_marker,
+    restore_skipped_rows,
+    shape_answer,
+    skipped_rows_marker,
+    validate_input,
+)
 from numpy_groupies.npg_numba.dispatching import dispatch
 from numpy_groupies.registry import (
     FuncName,
     missing_impl_error,
 )
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
-from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA
+from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA, is_skipping_negative
 
 
 def _into_out(ret: AResult, out: AResult | None) -> AResult:
@@ -33,6 +41,50 @@ def _into_out(ret: AResult, out: AResult | None) -> AResult:
     return out
 
 
+def _temporal_skipping(
+    temporal_op: Callable[..., tuple[AResult, AFillValue]],
+    funcname: str | Callable[..., AScalar],
+    group_idx: npt.NDArray[np.integer],
+    a: AValue,
+    size: int | Sequence[int] | None,
+    fill_value: AFillValue,
+    order: RavelOrder,
+    dtype: npt.DTypeLike | None,
+    axis: int | None,
+    kwargs: dict[str, Any],
+) -> AResult:
+    """The temporal answer where a negative label is skipped.
+
+    The temporal engine asks numpy about the NaT of the groups, which takes
+    no negative label: the rows of one are taken out of the call and given
+    back to the answer after, as the numpy backend does it.
+    """
+    validated = validate_input(
+        group_idx,
+        a,
+        size=size,
+        order=order,
+        axis=axis,
+        func_name=funcname if isinstance(funcname, str) else None,
+        skip_negative=True,
+    )
+    flat_idx, flat_a, keep = drop_skipped_rows(validated.group_idx, validated.a)
+    marker = position_marker(validated, fill_value)
+    ret, answered_fill = temporal_op(
+        flat_idx,
+        flat_a,
+        int(validated.flat_size),
+        marker if keep is None else skipped_rows_marker(funcname, marker),
+        dtype,
+        **kwargs,
+    )
+    if marker is fill_value:
+        fill_value = answered_fill
+    # the mark of an absent group, of the fill value the operation resolved
+    ret = restore_skipped_rows(ret, keep, funcname, fill_value, position_marker(validated, fill_value))
+    return shape_answer(ret, validated, fill_value, order, axis, funcname)
+
+
 def aggregate(
     group_idx: npt.NDArray[np.integer],
     a: AValue,
@@ -43,8 +95,10 @@ def aggregate(
     dtype: npt.DTypeLike | None = None,
     axis: int | None = None,
     out: AResult | None = None,
+    negative_idx: str = "raise",
     **kwargs: Any,
 ) -> AResult:
+    skip_negative = is_skipping_negative(negative_idx)
     try:
         funcname, op, temporal_op = dispatch[func]
     except TypeError:
@@ -74,6 +128,9 @@ def aggregate(
         raise TypeError(OBJECT_COLUMN_NOT_FOR_NUMBA)
 
     if temporal_op is not None and is_temporal_input(a):
+        if skip_negative:
+            ret = _temporal_skipping(temporal_op, funcname, group_idx, a, size, fill_value, order, dtype, axis, kwargs)
+            return _into_out(ret, out)
         if size is None:
             if not group_idx.size:
                 # the kernels of the operations refuse an empty input as well
@@ -98,7 +155,9 @@ def aggregate(
         # loop memoized in the bounded LRU of this backend
         if out is not None:
             raise NotImplementedError("out= is only supported for named functions") from None
-        return cast("AResult", op(group_idx, a, size, fill_value, order, dtype, axis, **kwargs))
+        return cast(
+            "AResult", op(group_idx, a, size, fill_value, order, dtype, axis, negative_idx=negative_idx, **kwargs)
+        )
 
     if funcname in ("mean", "nanmean") and isinstance(a, np.ndarray) and a.dtype.kind in "iu" and a.size:
         # these integer sums can leave the window float64 represents exactly,
@@ -106,9 +165,14 @@ def aggregate(
         # own accumulation pass) - the exact answer comes from the limb sums,
         # like the numpy backend computes it
         try:
-            ret = cast(AResult, op(group_idx, a, size, fill_value, order, dtype, axis, **kwargs))
+            ret = cast(
+                AResult, op(group_idx, a, size, fill_value, order, dtype, axis, negative_idx=negative_idx, **kwargs)
+            )
         except OverflowError:
-            n = int(group_idx.max()) + 1 if size is None else cast("int", size)
+            n = max(int(group_idx.max()), -1) + 1 if size is None else cast("int", size)
+            if skip_negative:
+                # the limb sums of numpy take no negative label
+                group_idx, a, _ = drop_skipped_rows(group_idx, a)
             out_dtype = np.dtype(dtype) if dtype is not None else np.dtype(np.float64)
             ret = cast(
                 AResult,
@@ -122,7 +186,8 @@ def aggregate(
             )
         return _into_out(ret, out)
 
-    return _into_out(cast(AResult, op(group_idx, a, size, fill_value, order, dtype, axis, **kwargs)), out)
+    ret = op(group_idx, a, size, fill_value, order, dtype, axis, negative_idx=negative_idx, **kwargs)
+    return _into_out(cast(AResult, ret), out)
 
 
 aggregate.__doc__ = (

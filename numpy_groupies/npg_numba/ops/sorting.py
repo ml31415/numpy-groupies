@@ -5,6 +5,7 @@ selects the k largest or smallest values of every group.
 """
 
 from collections.abc import Callable
+from typing import Any
 
 import numba as nb
 import numpy as np
@@ -13,7 +14,7 @@ import numpy.typing as npt
 from numpy_groupies.functions import nan
 from numpy_groupies.npg_numba.grouped.place import group_mt_setup, place_values
 from numpy_groupies.npg_numba.grouped.select import select_value, sort_block
-from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.build import (
     build_custom_kernel,
 )
@@ -125,17 +126,48 @@ def _sort_blocks(
             _order_block(a_sorted, starts[g], counts[g], reverse)
 
 
+def _fill_row(out: npt.NDArray[Any], i: int, fill_value: Any) -> None:
+    """Write the fill value into the row of a skipped negative index."""
+    out[i] = fill_value
+
+
+@register_overload(_fill_row)
+def _fill_row_overload(out: Any, i: Any, fill_value: Any) -> Any:
+    """The fill of a row of the sort, of the dtype of the answer: a column of
+    strings takes an empty string where the fill is a number - the default
+    fill of a kernel called from jitted code, which no string row is filled
+    with (the kernel called by its name refuses a negative index)."""
+    if isinstance(out.dtype, nb.types.UnicodeCharSeq) and not isinstance(
+        fill_value, (nb.types.UnicodeType, nb.types.UnicodeCharSeq, nb.types.StringLiteral)
+    ):
+
+        def fill_string(out: Any, i: Any, fill_value: Any) -> None:
+            out[i] = ""
+
+        return fill_string
+
+    def fill(out: Any, i: Any, fill_value: Any) -> None:
+        out[i] = fill_value
+
+    return fill
+
+
 def _sort_scatter(
     group_idx: npt.NDArray[np.integer],
     a_sorted: npt.NDArray[np.number],
     starts: npt.NDArray[np.int64],
     out: npt.NDArray[np.number],
+    fill_value: Any,
 ) -> None:
     """write the ordered blocks back to the positions their group occupies in
-    the input - the j-th value of a group goes to its j-th appearance"""
+    the input - the j-th value of a group goes to its j-th appearance, the
+    fill value to the position of a skipped negative index"""
     cursor = starts.copy()
     for i in range(len(group_idx)):
         g = group_idx[i]
+        if g < 0:
+            _fill_row(out, i, fill_value)
+            continue
         out[i] = a_sorted[cursor[g]]
         cursor[g] += 1
 
@@ -153,15 +185,17 @@ def _sort_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        skip_negative: bool,
         reverse: bool,
     ) -> npt.NDArray[np.number]:
-        # sort emits one value per input item, so neither the group count nor
-        # the fill value is of any use here
+        # sort emits one value per input item, so the group count is of no
+        # use here, and the fill value only to the rows of a skipped negative
+        # index
         size = resolve_max_groups(group_idx, size_arg)
-        counts, starts, a_sorted = place_values(group_idx, a, size)
+        counts, starts, a_sorted = place_values(group_idx, a, size, skip_negative)
         _blocks(a_sorted, counts, starts, reverse)
         out = np.empty(group_idx.size, out_dtype)
-        _scatter(group_idx, a_sorted, starts, out)
+        _scatter(group_idx, a_sorted, starts, out, fill_value)
         return out
 
     return njit_stable(driver, name=f"{'nan' if nans else ''}sort_driver")
@@ -189,6 +223,7 @@ def _sort_mt_driver_factory(
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        skip_negative: bool,
         reverse: bool,
         n_threads: int,
         cache_limit: int = 0,
@@ -200,9 +235,9 @@ def _sort_mt_driver_factory(
         # ``resolve_max_groups``: in this parallel function the compiler spreads
         # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
         n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
-        setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_SORT, n_threads)
+        setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_SORT, n_threads, skip_negative)
         if setup is None:
-            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, reverse)
+            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative, reverse)
         # unpacked before the prange - see the note in _group_drivers
         counts, starts, a_sorted, edges, _ = setup
         for c in nb.prange(edges.size - 1):
@@ -212,7 +247,7 @@ def _sort_mt_driver_factory(
                 if counts[g] > 1:
                     _order_block(a_sorted, starts[g], counts[g], reverse)
         out = np.empty(group_idx.size, out_dtype)
-        _scatter(group_idx, a_sorted, starts, out)
+        _scatter(group_idx, a_sorted, starts, out, fill_value)
         return out
 
     return njit_stable(mt_passes, name=f"{'nan' if nans else ''}sort_mt_passes", parallel=True)
@@ -362,11 +397,12 @@ def _topk_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        skip_negative: bool,
         k: int,
         largest: bool,
     ) -> npt.NDArray[np.number]:
         size = resolve_max_groups(group_idx, size_arg)
-        counts, starts, a_sorted = place_values(group_idx, a, size)
+        counts, starts, a_sorted = place_values(group_idx, a, size, skip_negative)
         out = np.full((size, k), fill_value, out_dtype)
         if k == 0:
             # no value is wanted: the answer is a matrix of no columns
@@ -397,6 +433,7 @@ def _topk_mt_driver_factory(
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        skip_negative: bool,
         extra: tuple[int, bool],
         n_threads: int,
         cache_limit: int = 0,
@@ -409,9 +446,9 @@ def _topk_mt_driver_factory(
         # ``resolve_max_groups``: in this parallel function the compiler spreads
         # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
         n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
-        setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_TOPK, n_threads)
+        setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_TOPK, n_threads, skip_negative)
         if setup is None:
-            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, k, largest)
+            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative, k, largest)
         # unpacked before the prange - see the note in _group_drivers
         counts, starts, a_sorted, edges, _ = setup
         out = np.full((counts.size, k), fill_value, out_dtype)

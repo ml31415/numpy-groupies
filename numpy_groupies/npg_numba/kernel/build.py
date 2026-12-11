@@ -57,10 +57,11 @@ def _proxy_state_bytes(state_size: int) -> Callable[..., int]:
 def build_driver(
     name: str, passes: Any, suffix: str, multi_threading: bool = False
 ) -> Callable[..., AResult | list[AResult]]:
-    """The driver of an operation: the two arrays, the size, the two dtypes and
-    the fill value - plus, for an operation that has one, its own argument as
-    the last one, with a default so that an operation without one hands the
-    driver nothing and the zero passes on.
+    """The driver of an operation: the two arrays, the size, the two dtypes,
+    the fill value and whether a negative index is skipped - plus, for an
+    operation that has one, its own argument as the last one, with a default
+    so that an operation without one hands the driver nothing and the zero
+    passes on.
 
     The parallel driver takes the number of the threads as its first argument:
     the pool's threads are read when the wrapper is built - a number read
@@ -77,12 +78,23 @@ def build_driver(
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
+            skip_negative: bool,
             extra: ExtraSlot = 0,
             machine: Any = None,
             state_bytes: int = 8,
         ) -> AResult | list[AResult]:
             result: AResult | list[AResult] = passes(
-                group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, extra, n_threads, machine, state_bytes
+                group_idx,
+                a,
+                size_arg,
+                out_dtype,
+                aux_dtype,
+                fill_value,
+                skip_negative,
+                extra,
+                n_threads,
+                machine,
+                state_bytes,
             )
             return result
 
@@ -95,10 +107,18 @@ def build_driver(
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        skip_negative: bool,
         extra: ExtraSlot = 0,
     ) -> AResult | list[AResult]:
         result: AResult | list[AResult] = passes(
-            group_idx, a, resolve_max_groups(group_idx, size_arg), out_dtype, aux_dtype, fill_value, extra
+            group_idx,
+            a,
+            resolve_max_groups(group_idx, size_arg),
+            out_dtype,
+            aux_dtype,
+            fill_value,
+            skip_negative,
+            extra,
         )
         return result
 
@@ -383,10 +403,12 @@ def build_kernel(
 
         kernel = njit_stable(kernel, name=f"{op_name}_kernel")
 
-        def _raise_fault(fault: int, n_groups: int) -> None:
+        def _raise_fault(fault: int, n_groups: int, skip_negative: bool) -> None:
             # the indices complaint, in the words of the validation module -
-            # the kernel could not raise it itself
-            if fault & 1:
+            # the kernel could not raise it itself.  A negative index the
+            # kernel skipped in any case: the call decides whether that is
+            # what it asked for
+            if fault & 1 and not skip_negative:
                 raise ValueError(NEGATIVE_INDICES)
             if fault & 2:
                 raise_too_large_for_size(n_groups)
@@ -405,12 +427,13 @@ def build_kernel(
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
+            skip_negative: bool,
             extra: ExtraSlot,
         ) -> AResult | list[AResult]:
             st = init_c(n_groups, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
             seed_c(st, a)
             fault = kernel(group_idx, a, st, fill_value, extra, n_groups)
-            _raise_fault(fault, n_groups)
+            _raise_fault(fault, n_groups, skip_negative)
             return finish_pass(st, n_groups, len(group_idx), fill_value, extra)
 
         passes = njit_stable(passes, name=f"{op_name}_passes")
@@ -437,6 +460,7 @@ def build_kernel(
                 out_dtype: np.dtype,
                 aux_dtype: np.dtype,
                 fill_value: float,
+                skip_negative: bool,
                 extra: ExtraSlot,
                 n_threads: int,
                 machine: Any,
@@ -451,7 +475,7 @@ def build_kernel(
                 if threads < 2:
                     # not worth it, or only one thread: the sequential path,
                     # with its result bit for bit
-                    return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra)
+                    return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative, extra)
                 # one chunk and one state per thread the plan asks for: the
                 # state of a chunk is the state of the chunk, so no two
                 # threads ever write into the same one - no lock, and the
@@ -479,7 +503,7 @@ def build_kernel(
                 fault = faults[0]
                 for c in range(1, n_chunks):
                     fault |= faults[c]
-                _raise_fault(fault, n_groups)
+                _raise_fault(fault, n_groups, skip_negative)
                 return finish_pass(acc, n_groups, n_values, fill_value, extra)
 
             mt_passes = njit_stable(mt_passes, name=f"{op_name}_mt_passes", parallel=True)

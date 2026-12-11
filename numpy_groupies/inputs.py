@@ -10,6 +10,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import is_duck_array
+from numpy_groupies.fills import DefaultFillMarker
 from numpy_groupies.functions import answers_one_per_item, answers_position
 from numpy_groupies.typing import AFillValue, AResult, AScalar, RavelOrder, ValidatedInput
 from numpy_groupies.validation import (
@@ -59,6 +60,71 @@ def position_marker(validated: ValidatedInput, fill_value: AFillValue) -> AFillV
     if isinstance(fill_value, (int, np.integer)) and not isinstance(fill_value, (bool, np.bool_)) and fill_value >= 0:
         return -1
     return fill_value
+
+
+def drop_skipped_rows(
+    group_idx: npt.NDArray[np.integer], a: Any
+) -> tuple[npt.NDArray[np.integer], Any, npt.NDArray[np.bool_] | None]:
+    """The rows of the flat labels that are in a group, the values of them,
+    and the mask of them - None where every row is in a group.
+
+    For the operations that cannot skip a negative label in their own loop:
+    the ones of numpy (``np.bincount`` refuses one) and the numpy parts of the
+    temporal engine.  The rows of a skipped label are in no group, so the
+    operation is asked about the others alone; ``restore_skipped_rows`` gives
+    the answer the rows of the input back.
+    """
+    keep = group_idx >= 0
+    if keep.all():
+        return group_idx, a, None
+    if is_duck_array(a) and getattr(a, "ndim", 0) > 0:
+        a = a[keep]
+    return group_idx[keep], a, keep
+
+
+def skipped_rows_marker(func_name: str | Callable[..., AScalar] | None, fill_value: AFillValue) -> AFillValue:
+    """The fill value an operation is asked with where rows were dropped: a
+    position is one of the rows that are left, and has to tell an absent
+    group apart from every position - so -1 marks them; the others take the
+    fill value as it is."""
+    if isinstance(func_name, str) and answers_position(func_name):
+        return -1
+    return fill_value
+
+
+def restore_skipped_rows(
+    ret: AResult,
+    keep: npt.NDArray[np.bool_] | None,
+    func_name: str | Callable[..., AScalar] | None,
+    fill_value: AFillValue,
+    absent: AFillValue,
+) -> AResult:
+    """The answer of an operation asked about the rows ``drop_skipped_rows``
+    left, for the rows of the input.
+
+    A position is one among the rows that were left: it becomes the one of
+    the input, and an absent group - marked with -1 - takes ``absent``.  An
+    answer per row has no value for a dropped row: it takes the fill value.
+    Every other answer is one per group, the same with the rows or without.
+    """
+    if keep is None or not isinstance(func_name, str):
+        return ret
+    if answers_position(func_name):
+        positions = cast("npt.NDArray[np.integer]", ret)
+        found = positions >= 0
+        positions[found] = np.flatnonzero(keep)[positions[found]]
+        positions[~found] = cast("int", absent)
+        return ret
+    if answers_one_per_item(func_name):
+        row_fill: Any = fill_value
+        if not np.isscalar(row_fill) or isinstance(row_fill, DefaultFillMarker):
+            # the sort fills no hole of its own, and resolves no scalar fill:
+            # an empty string, the NaT of a date, the zero of a number
+            row_fill = "" if ret.dtype.kind in "US" else np.array("NaT", ret.dtype)[()] if ret.dtype.kind in "mM" else 0
+        full = np.full(keep.shape[0], row_fill, dtype=ret.dtype)
+        full[keep] = ret
+        return cast("AResult", full)
+    return ret
 
 
 def shape_answer(
@@ -111,11 +177,17 @@ def _ravel_group_idx(
     size: Any,
     order: RavelOrder,
     method: str = "ravel",
+    skip_negative: bool = False,
 ) -> tuple[Any, Any]:
     ndim_a = a.ndim
     # broadcast-ready multidimensional indexing - purely a convenience
-    size_in = int(np.max(group_idx)) + 1 if size is None else size
+    size_in = int(_count_of_labels(group_idx)) if size is None else size
     group_idx_in = group_idx
+    # the cells of a skipped negative label: they stay a negative index after
+    # the raveling, which would make a label of another row of them
+    skipped = _skipped_cells(group_idx, a.shape, axis) if skip_negative else None
+    if skipped is not None:
+        group_idx_in = np.where(group_idx_in < 0, 0, group_idx_in)
     # the labels are collected per input dimension before ravel_multi_index folds them
     labels: list[npt.NDArray[np.integer]] = []
     size = []
@@ -142,7 +214,34 @@ def _ravel_group_idx(
         group_idx = np.ravel_multi_index(labels, size, order=order, mode="raise")
     elif method == "offset":
         group_idx = _offset_labels(group_idx_in, a.shape, axis, order, size_in)
+    if skipped is not None:
+        group_idx = np.where(skipped, -1, group_idx)
     return group_idx, size
+
+
+def _count_of_labels(group_idx: npt.NDArray[np.integer], axis: int | None = None) -> Any:
+    """One past the largest label - no label where all of them are negative
+    (skipped, or refused by the kernel after)."""
+    largest = np.max(group_idx, axis=axis)
+    if group_idx.dtype.kind == "u":
+        # (an unsigned label is never negative, and may be beyond int64)
+        return int(largest) + 1 if axis is None else largest.astype(int) + 1
+    return np.maximum(largest, -1).astype(int) + 1
+
+
+def _skipped_cells(
+    group_idx: npt.NDArray[np.integer], shape: tuple[int, ...], axis: int
+) -> npt.NDArray[np.bool_] | None:
+    """The cells of the values whose label along the axis is negative, None where none is."""
+    negative = group_idx < 0
+    if not negative.any():
+        return None
+    if negative.ndim == 1:
+        # the labels of the axis, the same for every cell across it
+        cells = [1] * len(shape)
+        cells[axis] = negative.shape[0]
+        negative = negative.reshape(cells)
+    return np.broadcast_to(negative, shape)
 
 
 def _offset_labels(
@@ -173,12 +272,18 @@ def validate_input(
     axis: int | None = None,
     check_bounds: bool = True,
     func_name: str | None = None,
+    skip_negative: bool = False,
 ) -> ValidatedInput:
     """Extensive checking of group_idx and a; convert ndim-indexing to 1d.
 
     ``func_name`` is the resolved name of the function - ``arg``-reductions
     and the one-out-per-item answers (``cumulative``, ``sort``) are special-cased;
     no name (a custom callable) is neither.
+
+    ``skip_negative`` lets a negative label through: its row is in no group.
+    The flat labels hold a negative index for it - a row of labels per
+    dimension does where any of its labels is negative - and the size counts
+    the labels that are not.
     """
     if not isinstance(a, (int, float, complex)) and not is_duck_array(a):
         a = np.asanyarray(a)
@@ -207,12 +312,12 @@ def validate_input(
         raise TypeError(NON_INTEGER_GROUP_IDX)
 
     # This check works for multidimensional indexing as well
-    if check_bounds and np.any(group_idx < 0):
+    if check_bounds and not skip_negative and np.any(group_idx < 0):
         raise ValueError(NEGATIVE_INDICES)
 
     if axis is not None:
-        return _validate_along_axis(group_idx, a, size, order, axis, func_name)
-    return _validate_labels(group_idx, a, size, order, check_bounds)
+        return _validate_along_axis(group_idx, a, size, order, axis, func_name, skip_negative)
+    return _validate_labels(group_idx, a, size, order, check_bounds, skip_negative)
 
 
 def _validate_along_axis(
@@ -222,6 +327,7 @@ def _validate_along_axis(
     order: RavelOrder,
     axis: int,
     func_name: str | None,
+    skip_negative: bool = False,
 ) -> ValidatedInput:
     """The input of a call with an axis: the labels of one dimension become
     labels of every dimension of the values, the groups along the axis."""
@@ -258,7 +364,7 @@ def _validate_along_axis(
     unravel_shape = orig_shape if answers_position(func_name) else None
 
     method = "offset" if axis == ndim_a - 1 and order == "C" else "ravel"
-    group_idx, size = _ravel_group_idx(group_idx, a, axis, size, order, method=method)
+    group_idx, size = _ravel_group_idx(group_idx, a, axis, size, order, method=method, skip_negative=skip_negative)
     flat_size = np.prod(size)
     ndim_idx = ndim_a
     one_to_one = is_form_3 and answers_one_per_item(func_name)
@@ -280,6 +386,7 @@ def _validate_labels(
     size: Any,
     order: RavelOrder,
     check_bounds: bool,
+    skip_negative: bool = False,
 ) -> ValidatedInput:
     """The input of a call without an axis: flat labels, or a row of labels
     per dimension of the answer, raveled into flat ones."""
@@ -287,7 +394,7 @@ def _validate_labels(
     ndim_a = getattr(a, "ndim", 0)
     if ndim_idx == 1:
         if size is None:
-            size = int(np.max(group_idx)) + 1
+            size = int(_count_of_labels(group_idx))
         else:
             if not np.isscalar(size):
                 raise ValueError(OUTPUT_SIZE_NOT_SCALAR)
@@ -298,13 +405,21 @@ def _validate_labels(
         flat_size = size
     else:
         if size is None:
-            size = np.max(group_idx, axis=1).astype(int) + 1
+            size = _count_of_labels(group_idx, axis=1)
         else:
             if np.isscalar(size):
                 raise ValueError(f"output size must be of length {len(group_idx)}")
             if len(size) != len(group_idx):
                 raise ValueError(f"{len(size)} sizes given, but {len(group_idx)} output dimensions specified in index")
+        # a row whose label of any dimension is negative is in no group
+        skipped = (group_idx < 0).any(axis=0) if skip_negative else None
+        if skipped is not None and skipped.any():
+            group_idx = np.where(group_idx < 0, 0, group_idx)
+        else:
+            skipped = None
         group_idx = np.ravel_multi_index(group_idx, size, order=order, mode="raise")
+        if skipped is not None:
+            group_idx[skipped] = -1
         flat_size = np.prod(size)
 
     if not (ndim_a == 0 or len(a) == group_idx.size):

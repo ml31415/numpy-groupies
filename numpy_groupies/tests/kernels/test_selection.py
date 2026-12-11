@@ -220,8 +220,8 @@ def test_sort_block_answers_same_every_call(rng):
 def test_place_values_mt_matches_sequential(rng, n_values, size, n_chunks):
     group_idx = rng.integers(0, size, n_values)
     values = rng.random(n_values)
-    counts, starts, placed = place.place_values(group_idx, values, size)
-    mt_counts, mt_starts, mt_placed = place.place_values_mt(group_idx, values, size, n_chunks)
+    counts, starts, placed = place.place_values(group_idx, values, size, False)
+    mt_counts, mt_starts, mt_placed = place.place_values_mt(group_idx, values, size, n_chunks, False)
     np.testing.assert_array_equal(mt_counts, counts)
     np.testing.assert_array_equal(mt_starts, starts)
     # bit for bit: the values of a block keep the order of the input
@@ -229,8 +229,24 @@ def test_place_values_mt_matches_sequential(rng, n_values, size, n_chunks):
 
 
 @pytest.mark.mt
+@pytest.mark.parametrize("n_chunks", [1, 3, 7])
+def test_place_values_skips_negative_index(rng, n_chunks):
+    """A skipped negative index places its value in no block - the same in
+    the chunks of the threads as in the sequential pass."""
+    group_idx = rng.integers(-2, 50, 10_000)
+    values = rng.random(10_000)
+    counts, starts, placed = place.place_values(group_idx, values, 50, True)
+    mt_counts, mt_starts, mt_placed = place.place_values_mt(group_idx, values, 50, n_chunks, True)
+    np.testing.assert_array_equal(counts, np.bincount(group_idx[group_idx >= 0], minlength=50))
+    np.testing.assert_array_equal(mt_counts, counts)
+    np.testing.assert_array_equal(mt_starts, starts)
+    n_placed = counts.sum()
+    np.testing.assert_array_equal(mt_placed[:n_placed], placed[:n_placed])
+
+
+@pytest.mark.mt
 @pytest.mark.parametrize("bad, words", [(-1, "negative indices"), (3, "too large"), (40, "too large")])
 def test_place_values_mt_refuses_index_out_of_range(bad, words):
     group_idx = np.array([0, 1, bad, 2] * 10)
     with pytest.raises(ValueError, match=words):
-        place.place_values_mt(group_idx, np.ones(40), 3, 4)
+        place.place_values_mt(group_idx, np.ones(40), 3, 4, False)

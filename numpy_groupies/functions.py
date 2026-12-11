@@ -309,6 +309,18 @@ aggregate_common_doc = """
         (e.g. to use separate group labels for each row).  In either case the
         groups are broadcast out along the remaining axes of ``a``.  Not
         supported by the pure python implementation.
+    negative_idx: default='raise'
+        what a negative label in ``group_idx`` does: ``'raise'`` refuses it
+        with a ``ValueError``, ``'skip'`` skips its row - the row is in no
+        group, as if it had never been there, for every function alike (a
+        missing key, not a missing value: ``nan`` in ``a`` is the business of
+        the ``nan`` functions).  ``size=None`` then counts the labels that are
+        not negative.  The functions that answer per row (``cumsum``,
+        ``sort``, ...) give a skipped row the ``fill_value``; the positions of
+        ``argmax``/``argmin`` stay the ones of the input.  With a row of
+        labels per output dimension, a row is skipped where any of its labels
+        is negative.  The numba implementation skips them in its loops, the
+        numpy one takes them out of the call first.
     reverse: default=False
         only relevant for ``func='sort'`` - sorts the items within each group
         in descending order instead of ascending.

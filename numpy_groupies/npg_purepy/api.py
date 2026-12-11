@@ -56,6 +56,7 @@ from numpy_groupies.validation import (
     count_dimensions,
     is_integer_dtype,
     is_scalar_input,
+    is_skipping_negative,
 )
 
 if TYPE_CHECKING:
@@ -139,6 +140,7 @@ def aggregate(
     dtype: npt.DTypeLike | None = None,
     axis: int | None = None,
     out: AResult | None = None,
+    negative_idx: str = "raise",
     **kwargs: Any,
 ) -> list[Any]:
     # both arguments are read purely as sized iterables of values - an array
@@ -146,6 +148,7 @@ def aggregate(
     # ``a`` also admits is refused below
     idx: Sequence[Any] = cast(Sequence[Any], group_idx)
     vals: Sequence[Any] = cast(Sequence[Any], a)
+    skip_negative = is_skipping_negative(negative_idx)
     if axis is not None:
         raise NotImplementedError("axis arg not supported in purepy implementation.")
     if out is not None:
@@ -180,7 +183,8 @@ def aggregate(
     # Check for 2d group_idx
     if size is None:
         try:
-            size = 1 + int(max(idx))
+            # (no group where every label is a skipped negative one)
+            size = 1 + max(int(max(idx)), -1)
         except (TypeError, ValueError):
             if op is _topk:
                 # the matrix of the topk is a rule of every backend
@@ -224,6 +228,8 @@ def aggregate(
                 # a whole float names no group, it is not rounded
                 raise TypeError(NON_INTEGER_GROUP_IDX)
             if i < 0:
+                if skip_negative:
+                    continue
                 raise ValueError(NEGATIVE_INDICES)
             if i >= size:
                 raise ValueError(TOO_LARGE_FOR_SIZE.format(size=size))
@@ -234,6 +240,15 @@ def aggregate(
         vals = [cast(Any, vals)[()] if hasattr(vals, "shape") else vals] * len(idx)
     elif len(idx) != len(vals):
         raise ValueError(LENGTH_MISMATCH)
+
+    # the rows of a skipped negative label are in no group: the positions the
+    # others had in the input are kept, and the rows of an answer per row
+    n_rows = len(vals)
+    kept_rows: list[int] | None = None
+    if skip_negative and any(int(value) < 0 for value in idx):
+        kept_rows = [row for row, value in enumerate(idx) if int(value) >= 0]
+        idx = [idx[row] for row in kept_rows]
+        vals = [vals[row] for row in kept_rows]
 
     # dates and durations are no values this implementation computes with: it
     # reads its values as python objects and has no numpy to reach their ticks
@@ -285,7 +300,7 @@ def aggregate(
         check_complex_dtype(_a_dtype(vals), dtype, funcname)
 
     # the positions have to be taken before the nan filter shortens the input
-    pos: Sequence[int] = range(len(vals))
+    pos: Sequence[int] = range(len(vals)) if kept_rows is None else kept_rows
 
     # the nan variants of the running values leave the nan in place, so they
     # are not shortened
@@ -297,7 +312,7 @@ def aggregate(
         pos, idx, vals = zip(*kept)
     if op in (_var, _std):
         _check_integer_precision(vals)
-    return answer_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest)
+    return answer_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows)
 
 
 aggregate.__doc__ = (

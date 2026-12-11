@@ -27,7 +27,10 @@ NON_INTEGER_GROUP_IDX = "group_idx must be of integer type"
 # the shape of the labels: the groups of one dimension, or a row of labels per
 # dimension of the answer - a dimension beyond that names no group
 GROUP_IDX_TOO_MANY_DIMS = "group_idx must be 1-D, or 2-D with one row of labels per output dimension"
-NEGATIVE_INDICES = "negative indices not supported"
+NEGATIVE_INDICES = 'negative indices not supported - pass negative_idx="skip" to skip their rows'
+# what a call does with a negative index: refuse it, or skip its row - a row
+# that belongs to no group, as if it had never been there
+NEGATIVE_IDX_CHOICES = ("raise", "skip")
 TOO_LARGE = "one or more indices are too large"
 TOO_LARGE_FOR_SIZE = f"{TOO_LARGE} for size {{size}}"
 # the same sentence for the compiled code, which can only concatenate and call ``str()``
@@ -126,6 +129,16 @@ INT64_MIN = -(2**63)
 def _dtype_kind(dtype: Any) -> str | None:
     """The kind of a numpy dtype, or None for what is not one."""
     return getattr(dtype, "kind", None)
+
+
+def is_skipping_negative(negative_idx: Any) -> bool:
+    """Whether a call skips the rows of a negative index (``negative_idx="skip"``)
+    or refuses them (``"raise"``, the default)."""
+    if negative_idx == "raise":
+        return False
+    if negative_idx == "skip":
+        return True
+    raise ValueError(f"negative_idx must be one of {NEGATIVE_IDX_CHOICES}, got {negative_idx!r}")
 
 
 def is_integer_dtype(dtype: Any) -> bool:

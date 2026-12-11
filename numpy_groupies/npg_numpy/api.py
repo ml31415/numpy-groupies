@@ -30,6 +30,7 @@ def aggregate(
     dtype: npt.DTypeLike | None = None,
     axis: int | None = None,
     out: AResult | None = None,
+    negative_idx: str = "raise",
     **kwargs: Any,
 ) -> AResult:
     return aggregate_with(
@@ -43,6 +44,7 @@ def aggregate(
         dtype=dtype,
         axis=axis,
         out=out,
+        negative_idx=negative_idx,
         **kwargs,
     )
 

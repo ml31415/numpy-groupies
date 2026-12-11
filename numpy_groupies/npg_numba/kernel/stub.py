@@ -375,10 +375,10 @@ def build(name, driver, call, resolve, prepare, tick, tick_python):
         ) -> Any:
             require_inputs(group_idx, a)
             if fill_value is None:
-                return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill{arguments})
+                return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill, False{arguments})
             else:
                 require_fittable(fill_value, is_bool, is_exact, low, high, high_exclusive, message)
-                return driver(group_idx, a, size, out_dtype, aux_dtype, fill_value{arguments})
+                return driver(group_idx, a, size, out_dtype, aux_dtype, fill_value, False{arguments})
 
         _kernel_impl.__qualname__ = name + "_kernel_impl"
         return _kernel_impl
@@ -404,7 +404,8 @@ def _kernel_builder(extras: Extras) -> Callable[..., _Kernel]:
     )
     names = "".join(f"{extra}, " for extra, _annotation, _default in extras)
     # the driver takes the arguments of the operation one by one, behind the
-    # fill value
+    # fill value and the refusal of a negative index (a kernel called by its
+    # name refuses one)
     arguments = "".join(f", {extra}" for extra, _annotation, _default in extras)
     source = _KERNEL_SOURCE.format(parameters=parameters, names=names, arguments=arguments)
     filename = f"<{__name__} kernel({names.rstrip(', ')})>"

@@ -428,6 +428,7 @@ def _ordered_driver_factory(nans: bool, last: bool) -> Callable[..., npt.NDArray
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        skip_negative: bool,
     ) -> npt.NDArray[np.number]:
         size = checked_max_groups(group_idx, size_arg)
         out = np.full(size, fill_value, out_dtype)
@@ -436,7 +437,7 @@ def _ordered_driver_factory(nans: bool, last: bool) -> Callable[..., npt.NDArray
         # pointers around every store)
         seen = np.zeros(size, np.bool_)
         fault = scan(group_idx, a, out, seen)
-        if fault:
+        if fault and not skip_negative:
             raise ValueError(NEGATIVE_INDICES)
         return out
 
@@ -488,6 +489,7 @@ def _ordered_mt_driver_factory(
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        skip_negative: bool,
         extra: ExtraSlot,
         n_threads: int,
         machine: Any = None,
@@ -512,7 +514,7 @@ def _ordered_mt_driver_factory(
             # and without its pass for the size, which is known here
             out = np.full(size, fill_value, out_dtype)
             done = np.zeros(size, np.bool_)
-            if scan(group_idx, a, out, done):
+            if scan(group_idx, a, out, done) and not skip_negative:
                 raise ValueError(NEGATIVE_INDICES)
             return out
         # one chunk per thread the plan asks for: the states of the chunks
@@ -533,7 +535,7 @@ def _ordered_mt_driver_factory(
             # kernel, not the builtin
             stop = np.minimum(start + chunk, n_values)
             faults[c] = scan(group_idx[start:stop], a[start:stop], outs[c], seen[c])
-        if faults.any():
+        if faults.any() and not skip_negative:
             raise ValueError(NEGATIVE_INDICES)
         return combine(outs, seen)
 

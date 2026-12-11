@@ -2,12 +2,11 @@
 group, and the callable of the caller, which sees one group at a time."""
 
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.npg_numpy.ops.reductions import fill_untouched
 from numpy_groupies.npg_numpy.steps import sort_key
 from numpy_groupies.typing import AScalar
 
@@ -66,7 +65,11 @@ def blocks_to_object_array(
     for g, block in enumerate(blocks):
         ret[g] = block
     if fill_value is None or np.isscalar(fill_value):
-        fill_untouched(group_idx, ret, cast("AScalar", fill_value))
+        # an absent group is the one of an empty block - a row of a skipped
+        # negative label is in none of them
+        for g, block in enumerate(blocks):
+            if len(block) == 0:
+                ret[g] = fill_value
     return ret
 
 

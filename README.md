@@ -57,7 +57,7 @@ NumPy is the only declared dependency. Numba is optional and only the fastest im
 
 ## Quickstart
 
-**Counting, and other reductions.** The default function is `sum`; pass a scalar to count items per group (this is what `np.bincount` does under the hood in the NumPy implementation). Labels must be non-negative integers. For strings or other objects, map them first with `np.unique(labels, return_inverse=True)` and pass the inverse as `group_idx`. `a` are the values that you want to run your reductions on.
+**Counting, and other reductions.** The default function is `sum`; pass a scalar to count items per group (this is what `np.bincount` does under the hood in the NumPy implementation). Labels must be non-negative integers; `negative_idx="skip"` skips the rows of a negative one instead of refusing it - the row is in no group. For strings or other objects, map them first with `np.unique(labels, return_inverse=True)` and pass the inverse as `group_idx`. `a` are the values that you want to run your reductions on.
 
 ```python
 npg.aggregate(group_idx, 1)  # items per group
