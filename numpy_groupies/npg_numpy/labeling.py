@@ -61,7 +61,7 @@ class Factorization(NamedTuple):
     reconstruct the input.
     """
 
-    labels: npt.NDArray[np.intp]
+    labels: npt.NDArray[np.integer[Any]]
     uniques: npt.NDArray[Any]
 
     def inverse(self, labels: npt.ArrayLike | None = None) -> npt.NDArray[Any]:
@@ -78,7 +78,22 @@ class Factorization(NamedTuple):
         return cast("npt.NDArray[Any]", values)
 
 
-def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
+def label_dtype(dtype: npt.DTypeLike) -> np.dtype[np.integer[Any]]:
+    """The dtype of the labels asked for: an integer one, signed or not."""
+    resolved = np.dtype(dtype)
+    if resolved.kind not in "iu":
+        raise TypeError(f"the labels must be of an integer dtype, got {resolved!r}.")
+    return cast("np.dtype[np.integer[Any]]", resolved)
+
+
+def check_label_room(rows: int, dtype: np.dtype[np.integer[Any]]) -> None:
+    """Refuse a dtype of the labels too narrow for the rows: every row may be
+    a value of its own, and the labels count up to the rows less one."""
+    if rows - 1 > np.iinfo(dtype).max:
+        raise OverflowError(f"the labels of {rows} values do not fit into {dtype}.")
+
+
+def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = np.intp) -> Factorization:
     """Label the values densely, by their equality.
 
     The labels are the group labels the aggregations of the package take: they
@@ -108,10 +123,21 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
     python calls equal shares a label (``1``, ``1.0`` and ``True``), and a
     missing value is told by its identity - ``None`` and the one ``np.nan`` of
     numpy have a label each.  Only ``sort`` asks the objects to be comparable.
+
+    The labels are of the ``dtype`` asked for - ``intp``, the dtype of the
+    indices of numpy, unless another integer one is asked for: a narrower one
+    saves the memory where it is wide enough to label every value differently,
+    ``int32`` up to 2**31 values.  A dtype too narrow for the number of the
+    values is refused with an ``OverflowError``, one that is no integer one
+    with a ``TypeError``.  An unsigned one is taken as well; mind that numpy
+    turns a ``uint64`` and an ``int64`` into floats in arithmetic, and that a
+    difference of unsigned labels wraps around.
     """
     arr = np.asanyarray(values)
     if arr.ndim != 1:
         raise ValueError("the values must be a 1d array.")
+    labels_dtype = label_dtype(dtype)
+    check_label_room(arr.shape[0], labels_dtype)
     if arr.dtype.kind == "O":
         labels, first_index = _label_objects(arr)
     else:
@@ -133,7 +159,7 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
     uniques = arr[first_index]
     if sort:
         labels, uniques = sort_labels(labels, uniques)
-    return Factorization(labels=labels, uniques=uniques)
+    return Factorization(labels=labels.astype(labels_dtype, copy=False), uniques=uniques)
 
 
 def sort_labels(
@@ -194,14 +220,14 @@ def _pattern_sort_keys(values: npt.NDArray[np.generic]) -> npt.NDArray[np.generi
     return raw.reshape(-1).view(np.void(width))
 
 
-def factorize(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
+def factorize(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = np.intp) -> Factorization:
     """The labels of the values - :func:`to_labels` under the name of pandas.
 
     ``pandas.factorize`` labels the values the same way, the labels counting in
     the order of the first appearance; the name is kept for the pandas users,
     the function of the package is :func:`to_labels`.
     """
-    return to_labels(values, sort=sort)
+    return to_labels(values, sort=sort, dtype=dtype)
 
 
 def relabel_dense(strata: npt.ArrayLike) -> npt.NDArray[np.intp]:

@@ -301,7 +301,7 @@ Small tools around `aggregate`, all exported from the package root. They need Nu
 | `label_contiguous(X)`                   | Labels the contiguous blocks of equal (or truthy) values 1, 2, 3, …, leaving `0` or `False` as 0. |
 | `relabel_dense(values)`                      | Relabels the values densely, by their ascending order — the group labels without the gaps. |
 | `relabel_masked(group_idx, keep_group)`      | Drops the groups where `keep_group` is false and shifts the remaining ones down; the dropped items end up in group 0. |
-| `to_labels(values, *, sort=False)`           | Labels the values by their equality, the labels counting in the order of the first appearance (as `pandas.factorize` does) or, with `sort=True`, in the sorted order of the values. Answers the labels and the values of the labels. `factorize` is the same function under the name of pandas. |
+| `to_labels(values, *, sort=False, dtype=np.intp)` | Labels the values by their equality, the labels counting in the order of the first appearance (as `pandas.factorize` does) or, with `sort=True`, in the sorted order of the values. Answers the labels and the values of the labels, the labels in the integer `dtype` asked for. `factorize` is the same function under the name of pandas. |
 | `combine_labels(label_arrays)`               | Combines several label vectors into one, every distinct combination getting an id of its own (a mixed radix code over the columns). |
 | `label_periods(values, freq="day")`       | Groups the datetimes into the periods of a calendar — `year`, `quarter`, `month`, `week`, `day`, `hour`, `minute`, `second` and the smaller ones. Answers the labels and the starts of the periods. |
 | `default_fill_value(func, dtype=None)`       | The `fill_value` `aggregate` would use for empty groups, see [Fill values](#fill-values). `func` may be a name, an alias or a callable; pass the `dtype` of your real output to get the value that would actually be used. |
@@ -339,7 +339,7 @@ npg.to_labels(["b", "a", "b"], sort=True)
 # Factorization(labels=array([1, 0, 1]), uniques=array(['a', 'b'], dtype='<U1'))
 ```
 
-The labels count in the order the values appear first, as `pandas.factorize` counts them; the values of the labels follow the labels. The nan is a value like any other and gets a label of its own — the aggregations of the package know no sentinel for the missing values. `npg.factorize` is the same function under the name pandas gives it.
+The labels count in the order the values appear first, as `pandas.factorize` counts them; the values of the labels follow the labels. The nan is a value like any other and gets a label of its own — the aggregations of the package know no sentinel for the missing values. `npg.factorize` is the same function under the name pandas gives it. The labels are `intp` unless `dtype=` asks for another integer dtype — `np.int32` halves their memory, an unsigned one is taken as well. A dtype too narrow for the number of the values is refused with an `OverflowError`: every value might be one of its own.
 
 Every dtype is taken: the integers, the floats, the complex values, the dates and the durations, the fixed-width strings and the objects — the strings of a pandas column, most of all. The objects are told apart by their hash and their equality, as a `dict` tells them apart, so they have to be hashable but need not compare (a `None` among strings is fine); only `sort=True` asks them to compare.
 

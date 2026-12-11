@@ -9,6 +9,7 @@ same questions.
 from __future__ import annotations
 
 import numpy as np
+import numpy.typing as npt
 
 from numpy_groupies.npg_numba import mt
 
@@ -135,11 +136,14 @@ def shaped_key_columns(rng: np.random.Generator, shape: str, scale: str) -> dict
     return key_columns(rng, rows, groups)
 
 
-def assert_same_labelling(got: tuple[np.ndarray, np.ndarray], want: tuple[np.ndarray, np.ndarray]) -> None:
-    """The two labellings are the same one: the labels, and the values of the labels with their dtype."""
+def assert_same_labelling(
+    got: tuple[np.ndarray, np.ndarray], want: tuple[np.ndarray, np.ndarray], dtype: npt.DTypeLike = np.intp
+) -> None:
+    """The two labellings are the same one: the labels in the dtype asked for,
+    and the values of the labels with their dtype."""
     labels, uniques = got
     want_labels, want_uniques = want
-    assert labels.dtype == np.intp
+    assert labels.dtype == np.dtype(dtype)
     assert labels.tolist() == want_labels.tolist()
     assert uniques.dtype == want_uniques.dtype
     if want_uniques.dtype.kind == "O":
