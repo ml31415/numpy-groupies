@@ -95,7 +95,9 @@ if TYPE_CHECKING:
         implementation at import time).
         """
 
-        def __call__(self, values: npt.ArrayLike, *, sort: bool = False) -> Factorization: ...
+        def __call__(
+            self, values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = ...
+        ) -> Factorization: ...
 
     # tools needing a package the caller may not have: None where absent
     unpack_into: Callable[[npt.NDArray[np.integer], AResult, AResult], AResult] | None

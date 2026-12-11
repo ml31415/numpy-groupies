@@ -96,6 +96,39 @@ def test_to_labels_refuses_2d(impl):
 
 
 @_SORT
+@pytest.mark.parametrize("dtype", [np.int16, np.uint16, np.int32, np.uint32, np.int64, np.uint64])
+@pytest.mark.parametrize("column", SMALL_COLUMN_NAMES)
+def test_to_labels_of_dtype(impl, small_columns, small_column_labels, column, dtype, sort):
+    """The labels in the dtype asked for, signed or not, are the labels of the default one."""
+    for call in (impl.to_labels, impl.factorize):
+        assert_same_labelling(
+            call(small_columns[column], sort=sort, dtype=dtype), small_column_labels(column, sort), dtype
+        )
+
+
+def test_to_labels_dtype_is_intp_by_default(impl):
+    assert impl.to_labels(np.array(["b", "a"])).labels.dtype == np.intp
+    assert impl.factorize(np.array([2.0, 1.0]), sort=True).labels.dtype == np.intp
+
+
+def test_to_labels_refuses_dtype_too_narrow_for_values(impl):
+    """Every value may be one of its own: the dtype has to count up to the
+    number of the values, whatever the number of the distinct ones."""
+    assert impl.to_labels(np.zeros(128), dtype=np.int8).labels.dtype == np.int8
+    assert impl.to_labels(np.zeros(256), dtype=np.uint8).labels.dtype == np.uint8
+    with pytest.raises(OverflowError, match="do not fit into int8"):
+        impl.to_labels(np.zeros(129), dtype=np.int8)
+    with pytest.raises(OverflowError, match="do not fit into uint8"):
+        impl.factorize(np.zeros(257, dtype=object), dtype=np.uint8)
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.bool_, "U3"])
+def test_to_labels_refuses_dtype_that_is_no_integer_one(impl, dtype):
+    with pytest.raises(TypeError, match="integer dtype"):
+        impl.to_labels([1, 2], dtype=dtype)
+
+
+@_SORT
 def test_factorize_is_to_labels(impl, sort):
     values = np.array(["b", "a", "b", "c"])
     assert_same_labelling(impl.factorize(values, sort=sort), impl.to_labels(values, sort=sort))

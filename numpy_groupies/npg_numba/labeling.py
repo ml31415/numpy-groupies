@@ -56,7 +56,7 @@ import numpy.typing as npt
 from numpy_groupies.npg_numba import mt
 from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
-from numpy_groupies.npg_numpy.labeling import Factorization, sort_labels
+from numpy_groupies.npg_numpy.labeling import Factorization, check_label_room, label_dtype, sort_labels
 from numpy_groupies.npg_numpy.labeling import to_labels as to_labels_np
 
 __all__ = ["factorize", "to_labels"]
@@ -85,7 +85,7 @@ _NAN_BITS_64 = 9221120237041090560  # 0x7FF8000000000000
 _NAN_BITS_32 = 2143289344  # 0x7FC00000
 
 
-def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
+def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = np.intp) -> Factorization:
     """Label the values densely by equality, without sorting.
 
     The labels are the group labels of the aggregations of the package: every
@@ -103,53 +103,67 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
     Every dtype the numpy backend labels is labelled here, with the same
     labels: see the module docstring for the way each of them is told apart.
     From jitted code the function takes the dtypes numba has a type for.
+
+    The labels are of the ``dtype`` asked for, ``intp`` unless another
+    integer one is asked for - see
+    :func:`numpy_groupies.npg_numpy.labeling.to_labels`.  The kernels write the
+    labels in that dtype directly.  From jitted code the dtype is a numpy
+    integer type (``np.int32``) or a dtype of one.
     """
     arr = np.asanyarray(values)
     if arr.ndim != 1:
         raise ValueError("the values must be a 1d array.")
+    labels_dtype = label_dtype(dtype)
+    check_label_room(arr.shape[0], labels_dtype)
     kind = arr.dtype.kind
     width = arr.dtype.itemsize
     if kind in "iub":
-        labels, first_row, count = _label_key_column(arr.astype(np.int64, copy=False))
+        labels, first_row, count = _label_key_column(arr.astype(np.int64, copy=False), labels_dtype)
     elif kind in "mM":
-        labels, first_row, count = _label_key_column(arr.view(np.int64))
+        labels, first_row, count = _label_key_column(arr.view(np.int64), labels_dtype)
     elif kind == "f" and width == 8:
         bits = arr.view(np.int64).copy()
         _fold_floats(arr, bits, _NAN_BITS_64)
-        labels, first_row, count = _label_key_column(bits)
+        labels, first_row, count = _label_key_column(bits, labels_dtype)
     elif kind == "f" and width <= 4:
         # a float16 is widened: numba has no type for it, and every one of its
         # values is a float32 with the same equalities
         floats = arr.astype(np.float32, copy=False)
         bits = floats.view(np.int32).astype(np.int64)
         _fold_floats(floats, bits, _NAN_BITS_32)
-        labels, first_row, count = _label_key_column(bits)
+        labels, first_row, count = _label_key_column(bits, labels_dtype)
     elif kind == "c" and width == 16:
-        labels, first_row, count = _label_pattern_column(_complex_patterns(arr, np.float64, np.int64, _NAN_BITS_64))
+        patterns = _complex_patterns(arr, np.float64, np.int64, _NAN_BITS_64)
+        labels, first_row, count = _label_pattern_column(patterns, labels_dtype)
     elif kind == "c" and width == 8:
-        labels, first_row, count = _label_pattern_column(_complex_patterns(arr, np.float32, np.int32, _NAN_BITS_32))
+        patterns = _complex_patterns(arr, np.float32, np.int32, _NAN_BITS_32)
+        labels, first_row, count = _label_pattern_column(patterns, labels_dtype)
     elif kind in "SU":
-        labels, first_row, count = _label_pattern_column(_byte_patterns(arr, width))
+        labels, first_row, count = _label_pattern_column(_byte_patterns(arr, width), labels_dtype)
     else:
         # the objects, which numba cannot read and the numpy backend hashes,
         # and the dtypes without a numba type
-        return to_labels_np(arr, sort=sort)
+        return to_labels_np(arr, sort=sort, dtype=labels_dtype)
     # the value of every label is the value it appeared with first
     uniques = arr[first_row[:count]]
     if sort:
         labels, uniques = sort_labels(labels, uniques)
+        labels = labels.astype(labels_dtype, copy=False)
     return Factorization(labels=labels, uniques=uniques)
 
 
-def _label_key_column(keys: npt.NDArray[np.int64]) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], int]:
+def _label_key_column(
+    keys: npt.NDArray[np.int64], dtype: np.dtype[np.integer[Any]]
+) -> tuple[npt.NDArray[np.integer[Any]], npt.NDArray[np.int64], int]:
     """The labels of the keys of a column, in the chunks of the threads where that pays.
 
     The arrays of the answer are numpy's: numba takes its memory page by page,
     numpy a big array in huge pages, and the labels of five million rows cost
-    27 ms to touch for the first time in the one and 3 ms in the other.
+    27 ms to touch for the first time in the one and 3 ms in the other.  The
+    labels are of the dtype given.
     """
     rows = keys.shape[0]
-    labels = np.empty(rows, dtype=np.int64)
+    labels = np.empty(rows, dtype=dtype)
     n_threads = mt.mt_thread_count()
     if n_threads > 1 and rows >= mt.LABEL_MT_MIN_VALUES:
         merged = mt.run_in_team(n_threads, _label_keys_mt, keys, labels, n_threads)
@@ -161,7 +175,7 @@ def _label_key_column(keys: npt.NDArray[np.int64]) -> tuple[npt.NDArray[np.int64
 
 
 def _label_keys_mt(
-    keys: npt.NDArray[np.int64], labels: npt.NDArray[np.int64], n_chunks: int
+    keys: npt.NDArray[np.int64], labels: npt.NDArray[np.integer[Any]], n_chunks: int
 ) -> tuple[npt.NDArray[np.int64], int] | None:
     """The labels of the keys across the threads, or None where the keys are too many.
 
@@ -193,11 +207,11 @@ def _label_keys_mt(
 
 
 def _label_pattern_column(
-    patterns: npt.NDArray[np.uint8],
-) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], int]:
+    patterns: npt.NDArray[np.uint8], dtype: np.dtype[np.integer[Any]]
+) -> tuple[npt.NDArray[np.integer[Any]], npt.NDArray[np.int64], int]:
     """The labels of the patterns of a column, in arrays of numpy - see :func:`_label_key_column`."""
     rows = patterns.shape[0]
-    labels = np.empty(rows, dtype=np.int64)
+    labels = np.empty(rows, dtype=dtype)
     first_row = np.empty(rows, dtype=np.int64)
     return labels, first_row, _label_patterns_into(patterns, labels, first_row)
 
@@ -213,19 +227,19 @@ def _complex_patterns(
     return patterns
 
 
-def factorize(values: npt.ArrayLike, *, sort: bool = False) -> Factorization:
+def factorize(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = np.intp) -> Factorization:
     """Label the values by their equality - :func:`to_labels` under the name of pandas.
 
     ``pandas.factorize`` labels the values the same way, the labels counting in
     the order of the first appearance; the name is kept for the pandas users,
     the function of the package is :func:`to_labels`.
     """
-    return to_labels(values, sort=sort)
+    return to_labels(values, sort=sort, dtype=dtype)
 
 
 @register_overload(to_labels)
-def _to_labels_overload(values: Any, sort: bool = False) -> Callable[..., Factorization]:
-    """The jitted body of the labelling - one per dtype.
+def _to_labels_overload(values: Any, sort: bool = False, dtype: Any = None) -> Callable[..., Factorization]:
+    """The jitted body of the labelling - one per dtype of the values and of the labels.
 
     A jitted caller gets the labels without leaving the compiled code: the
     table is allocated there and the kernel runs there.  The answer is the one
@@ -233,76 +247,113 @@ def _to_labels_overload(values: Any, sort: bool = False) -> Callable[..., Factor
     """
     if not isinstance(values, nb.types.Array) or values.ndim != 1:
         raise nb.errors.TypingError("to_labels: the values must be a 1d array.")
-    dtype = nb.np.numpy_support.as_dtype(values.dtype)
-    kind = dtype.kind
-    width = dtype.itemsize
+    # the dtype of the labels is known at the compile: a numpy integer type or
+    # a dtype of one, intp where none is given
+    try:
+        labels_dtype = label_dtype(_numpy_dtype_of(dtype))
+    except TypeError as error:
+        raise nb.errors.TypingError(f"to_labels: {error}") from None
+    labels_type = labels_dtype.type
+    labels_max = int(np.iinfo(labels_dtype).max)
+    dtype_name = str(labels_dtype)
+    values_dtype = nb.np.numpy_support.as_dtype(values.dtype)
+    kind = values_dtype.kind
+    width = values_dtype.itemsize
     body: Callable[..., Factorization]
     if kind in "iub":
 
-        def body(values: Any, sort: bool = False) -> Factorization:
-            labels, first_row, count = _label_keys(values.astype(np.int64))
+        def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
+            labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
+            first_row, count = _label_keys(values.astype(np.int64), labels)
             return _answer(labels, values[first_row[:count]], sort)
 
     elif kind in "mM":
 
-        def body(values: Any, sort: bool = False) -> Factorization:
-            labels, first_row, count = _label_keys(values.view(np.int64))
+        def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
+            labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
+            first_row, count = _label_keys(values.view(np.int64), labels)
             uniques = values[first_row[:count]]
             if sort:
                 # numba does not order dates: the ticks do, with the NaT - the
                 # smallest tick - wrapped to the largest, so that it comes last
                 # as numpy sorts it
                 order = np.argsort(uniques.view(np.int64) - 1)
-                return Factorization(_rank_of(order)[labels], uniques[order])
+                return Factorization(_ranked(labels, order), uniques[order])
             return Factorization(labels, uniques)
 
     elif kind == "f" and width == 8:
 
-        def body(values: Any, sort: bool = False) -> Factorization:
-            labels, first_row, count = _label_keys(_float_bits64(values))
+        def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
+            labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
+            first_row, count = _label_keys(_float_bits64(values), labels)
             return _answer(labels, values[first_row[:count]], sort)
 
     elif kind == "f" and width == 4:
 
-        def body(values: Any, sort: bool = False) -> Factorization:
-            labels, first_row, count = _label_keys(_float_bits32(values))
+        def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
+            labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
+            first_row, count = _label_keys(_float_bits32(values), labels)
             return _answer(labels, values[first_row[:count]], sort)
 
     elif kind == "c" and width == 16:
 
-        def body(values: Any, sort: bool = False) -> Factorization:
-            labels, first_row, count = _label_patterns(_complex_patterns128(values))
+        def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
+            labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
+            first_row, count = _label_patterns(_complex_patterns128(values), labels)
             return _answer(labels, values[first_row[:count]], sort)
 
     elif kind == "c" and width == 8:
 
-        def body(values: Any, sort: bool = False) -> Factorization:
-            labels, first_row, count = _label_patterns(_complex_patterns64(values))
+        def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
+            labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
+            first_row, count = _label_patterns(_complex_patterns64(values), labels)
             return _answer(labels, values[first_row[:count]], sort)
 
     elif kind in "SU":
 
-        def body(values: Any, sort: bool = False) -> Factorization:
-            labels, first_row, count = _label_patterns(_byte_patterns(values, width))
+        def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
+            labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
+            first_row, count = _label_patterns(_byte_patterns(values, width), labels)
             return _answer(labels, values[first_row[:count]], sort)
 
     else:
-        raise nb.errors.TypingError(f"to_labels: no labelling of {dtype!r} values in jitted code.")
+        raise nb.errors.TypingError(f"to_labels: no labelling of {values_dtype!r} values in jitted code.")
     return body
 
 
+def _numpy_dtype_of(dtype: Any) -> Any:
+    """The numpy dtype a numba type of the ``dtype`` argument stands for:
+    ``np.int32`` (a number class), ``np.dtype("int32")`` or none."""
+    if dtype is None or isinstance(dtype, (nb.types.NoneType, nb.types.Omitted)):
+        return np.intp
+    if isinstance(dtype, nb.types.NumberClass):
+        return nb.np.numpy_support.as_dtype(dtype.instance_type)
+    if isinstance(dtype, nb.types.DType):
+        return nb.np.numpy_support.as_dtype(dtype.dtype)
+    raise nb.errors.TypingError(f"to_labels: the dtype of the labels must be a numpy integer type, got {dtype}.")
+
+
 @register_overload(factorize)
-def _factorize_overload(values: Any, sort: bool = False) -> Callable[..., Factorization]:
+def _factorize_overload(values: Any, sort: bool = False, dtype: Any = None) -> Callable[..., Factorization]:
     """The jitted body of the pandas name - the one of :func:`to_labels`."""
 
-    def body(values: Any, sort: bool = False) -> Factorization:
-        return to_labels(values, sort=sort)
+    def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
+        return to_labels(values, sort=sort, dtype=dtype)
 
     return body
 
 
 @njit_stable
-def _answer(labels: npt.NDArray[np.int64], uniques: npt.NDArray[np.generic], sort: bool) -> Factorization:
+def _new_labels(rows: int, labels_type: Any, labels_max: int, dtype_name: str) -> npt.NDArray[np.integer[Any]]:
+    """The labels of the rows to be written, refused where the dtype is too
+    narrow for them - see :func:`numpy_groupies.npg_numpy.labeling.check_label_room`."""
+    if rows - 1 > labels_max:
+        raise OverflowError("the labels of the values do not fit into " + dtype_name + ".")
+    return np.empty(rows, dtype=labels_type)
+
+
+@njit_stable
+def _answer(labels: npt.NDArray[np.integer[Any]], uniques: npt.NDArray[np.generic], sort: bool) -> Factorization:
     """The answer of the labelling to a jitted caller, in the order it asks for.
 
     The sorted order counts the labels in the sorted order of their values -
@@ -310,8 +361,18 @@ def _answer(labels: npt.NDArray[np.int64], uniques: npt.NDArray[np.generic], sor
     """
     if sort:
         order = np.argsort(uniques)
-        return Factorization(_rank_of(order)[labels], uniques[order])
+        return Factorization(_ranked(labels, order), uniques[order])
     return Factorization(labels, uniques)
+
+
+@njit_stable
+def _ranked(labels: npt.NDArray[np.integer[Any]], order: npt.NDArray[np.int64]) -> Any:
+    """The labels counted in the order given, in the dtype of the labels."""
+    rank = _rank_of(order)
+    ranked = np.empty_like(labels)
+    for i in range(labels.shape[0]):
+        ranked[i] = rank[labels[i]]
+    return ranked
 
 
 @njit_stable
@@ -324,30 +385,27 @@ def _rank_of(order: npt.NDArray[np.int64]) -> npt.NDArray[np.int64]:
 
 
 @njit_stable
-def _label_keys(keys: npt.NDArray[np.int64]) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], int]:
-    """The labels of the keys, the first row of every label and the number of the labels.
+def _label_keys(keys: npt.NDArray[np.int64], labels: npt.NDArray[np.integer[Any]]) -> tuple[npt.NDArray[np.int64], int]:
+    """Write the labels of the keys; the first row of every label and the number of the labels.
 
     The entry of the jitted callers, which have no arrays of numpy to bring:
     sequential, with the arrays of numba.
     """
     rows = keys.shape[0]
-    labels = np.empty(rows, dtype=np.int64)
     # the first row of every label: there are no more labels than rows
     first_row = np.empty(rows, dtype=np.int64)
     count = _label_keys_into(keys, labels, first_row, rows + 1, np.zeros(1, dtype=np.int64))
-    return labels, first_row, count
+    return first_row, count
 
 
 @njit_stable
 def _label_patterns(
-    patterns: npt.NDArray[np.uint8],
-) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], int]:
-    """The labels of the rows of the byte matrix, the first row of every label and their number."""
-    rows = patterns.shape[0]
-    labels = np.empty(rows, dtype=np.int64)
-    first_row = np.empty(rows, dtype=np.int64)
+    patterns: npt.NDArray[np.uint8], labels: npt.NDArray[np.integer[Any]]
+) -> tuple[npt.NDArray[np.int64], int]:
+    """Write the labels of the rows of the byte matrix; the first row of every label and their number."""
+    first_row = np.empty(patterns.shape[0], dtype=np.int64)
     count = _label_patterns_into(patterns, labels, first_row)
-    return labels, first_row, count
+    return first_row, count
 
 
 @njit_stable
@@ -361,7 +419,7 @@ def _grown(size: int) -> int:
 @njit_stable
 def _label_keys_into(
     keys: npt.NDArray[np.int64],
-    labels: npt.NDArray[np.int64],
+    labels: npt.NDArray[np.integer[Any]],
     first_row: npt.NDArray[np.int64],
     cap: int,
     gave_up: npt.NDArray[np.int64],
@@ -390,7 +448,7 @@ def _label_keys_into(
 
 @njit_stable
 def _label_patterns_into(
-    patterns: npt.NDArray[np.uint8], labels: npt.NDArray[np.int64], first_row: npt.NDArray[np.int64]
+    patterns: npt.NDArray[np.uint8], labels: npt.NDArray[np.integer[Any]], first_row: npt.NDArray[np.int64]
 ) -> int:
     """Label the rows of the byte matrix by their pattern, in a table that grows.
 
@@ -412,7 +470,7 @@ def _label_patterns_into(
 def _label_values(
     keys: npt.NDArray[np.int64],
     table: npt.NDArray[np.uint64],
-    labels: npt.NDArray[np.int64],
+    labels: npt.NDArray[np.integer[Any]],
     first_row: npt.NDArray[np.int64],
     state: npt.NDArray[np.int64],
     cap: int,
@@ -461,7 +519,7 @@ def _label_values(
 @njit_stable(parallel=True)
 def _label_chunks(
     keys: npt.NDArray[np.int64],
-    labels: npt.NDArray[np.int64],
+    labels: npt.NDArray[np.integer[Any]],
     first_rows: npt.NDArray[np.int64],
     counts: npt.NDArray[np.int64],
     gave_up: npt.NDArray[np.int64],
@@ -530,7 +588,7 @@ def _merge_chunks(
 
 
 @njit_stable(parallel=True)
-def _renumber_chunks(labels: npt.NDArray[np.int64], merged_labels: npt.NDArray[np.int64]) -> None:
+def _renumber_chunks(labels: npt.NDArray[np.integer[Any]], merged_labels: npt.NDArray[np.int64]) -> None:
     """Replace the labels of the chunks by the labels of the column, every thread in its chunk."""
     n_chunks = merged_labels.shape[0]
     rows = labels.shape[0]
@@ -544,7 +602,7 @@ def _renumber_chunks(labels: npt.NDArray[np.int64], merged_labels: npt.NDArray[n
 def _label_rows(
     patterns: npt.NDArray[np.uint8],
     table: npt.NDArray[np.uint64],
-    labels: npt.NDArray[np.int64],
+    labels: npt.NDArray[np.integer[Any]],
     first_row: npt.NDArray[np.int64],
     state: npt.NDArray[np.int64],
 ) -> int:

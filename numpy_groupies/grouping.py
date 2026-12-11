@@ -48,7 +48,8 @@ def _to_labels(values: npt.NDArray[Any], sort: bool) -> tuple[npt.NDArray[np.int
     # the groupby is there where numpy is, and so is the labelling
     assert to_labels is not None
     labels, uniques = to_labels(values, sort=sort)
-    return labels, uniques
+    # (the labels of the default dtype, intp)
+    return cast("npt.NDArray[np.intp]", labels), uniques
 
 
 def _aggregate(

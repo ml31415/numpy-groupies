@@ -38,6 +38,24 @@ def _factorize_jitted(values, sort=False):
     return result.labels, result.uniques
 
 
+@njit_stable
+def _labels_of_dtypes_jitted(values, sort=False):
+    """The labels in a numpy type, in a dtype and in the default one."""
+    unsigned = to_labels(values, sort=sort, dtype=np.uint16)
+    signed = factorize(values, sort=sort, dtype=np.dtype(np.int32))
+    return unsigned.labels, signed.labels, to_labels(values, sort=sort).labels
+
+
+@njit_stable
+def _labels_int8_jitted(values):
+    return to_labels(values, dtype=np.int8).labels
+
+
+@njit_stable
+def _labels_float_jitted(values):
+    return to_labels(values, dtype=np.float64).labels
+
+
 @pytest.fixture
 def threads(request):
     """The pool of numba with the number of threads the test asks for, and as it was afterwards."""
@@ -71,6 +89,34 @@ def test_jitted_table_growth(rng):
 def test_jitted_refuses_bad_input(values, words):
     with pytest.raises(nb.errors.TypingError, match=words):
         _to_labels_jitted(values)
+
+
+@pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
+@pytest.mark.parametrize("column", [name for name in SMALL_COLUMN_NAMES if name not in NO_NUMBA_TYPE])
+def test_jitted_labels_of_dtype(small_columns, column, sort):
+    """A jitted caller names the dtype of the labels by a numpy type or a dtype."""
+    unsigned, signed, plain = _labels_of_dtypes_jitted(small_columns[column], sort)
+    assert (unsigned.dtype, signed.dtype, plain.dtype) == (np.uint16, np.int32, np.intp)
+    assert unsigned.tolist() == plain.tolist() == signed.tolist()
+
+
+def test_jitted_refuses_dtype_of_labels():
+    assert _labels_int8_jitted(np.zeros(128)).dtype == np.int8
+    with pytest.raises(OverflowError, match="do not fit into int8"):
+        _labels_int8_jitted(np.zeros(129))
+    with pytest.raises(nb.errors.TypingError, match="integer dtype"):
+        _labels_float_jitted(np.zeros(2))
+
+
+@pytest.mark.mt
+@pytest.mark.parametrize("threads", [3], indirect=True)
+@pytest.mark.parametrize("dtype", [np.int32, np.uint32])
+def test_labels_of_dtype_across_threads(rng, threads, dtype):
+    """The chunks of the threads write the labels in the dtype asked for."""
+    values = rng.integers(0, 1000, 2 * mt.LABEL_MT_MIN_VALUES)
+    labels = to_labels(values, dtype=dtype).labels
+    assert labels.dtype == dtype
+    assert labels.tolist() == to_labels(values).labels.tolist()
 
 
 # ---------------------------------------------------------------------------
