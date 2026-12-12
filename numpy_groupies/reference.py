@@ -33,6 +33,8 @@ from numpy_groupies.fills import (
     default_fill_value,
 )
 from numpy_groupies.registry import FuncName
+
+# (the messages of a refusal are words, not policy: the loop refuses in the words of the package)
 from numpy_groupies.validation import GROUP_IDX_TOO_MANY_DIMS, NEGATIVE_INDICES, check_topk_k
 
 
@@ -448,7 +450,8 @@ _REF_ONE_PER_GROUP: dict[str, Callable[..., Any]] = {
 }
 
 # the functions that hand back one value per input item instead of one per
-# group, so they have nothing to fill an absent group with
+# group, so they have nothing to fill an absent group with - only the rows
+# of a skipped negative label
 _REF_ONE_PER_ITEM: dict[str, Callable[..., Any]] = {
     "cumsum": lambda v, pos: np.cumsum(v),
     "nancumsum": lambda v, pos: np.nancumsum(v),
@@ -527,9 +530,11 @@ def aggregate_ref(
     does not fit the result dtype is refused the same way the package refuses
     it.
 
-    A negative label is refused, or with ``skip_negative_idx=True`` its row -
-    a value of a negative label in any dimension - is in no group: the groups
-    gather the other rows alone, and an answer per row fills the skipped ones.
+    A negative label is refused, or with ``skip_negative_idx=True`` a row
+    whose label is negative in any dimension is in no group: the groups gather
+    the other rows alone, the largest of their labels sets the size where none
+    is given, a position stays the one in the input, and an answer per row
+    fills the skipped rows.
     """
     group_idx = np.asarray(group_idx)
     a = np.asarray(a)
@@ -542,15 +547,15 @@ def aggregate_ref(
         # labels as deep as these name no group; the package says so in its
         # own words, and the loop that measures it says so in the same ones
         raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
-    if group_idx.ndim > 1 and size is None:
-        raise NotImplementedError("aggregate_ref needs a size for multi-dimensional labels")
-
     # the rows of a label that is not negative in any dimension: the only ones
-    # the groups gather, the only ones that set or are checked against a size
+    # the groups gather, the only ones that set or are checked against a size.
+    # A negative label is refused first, in the words of the package
     in_group = (group_idx >= 0).all(axis=0) if group_idx.ndim > 1 else group_idx >= 0
     if not skip_negative_idx and not in_group.all():
         raise ValueError(NEGATIVE_INDICES)
     rows = np.flatnonzero(in_group)
+    if group_idx.ndim > 1 and size is None:
+        raise NotImplementedError("aggregate_ref needs a size for multi-dimensional labels")
 
     out_shape: tuple[int, ...]
     if size is None:
@@ -657,19 +662,28 @@ def aggregate_ref(
 
     if name in _REF_ONE_PER_ITEM:
         # the result holds one slot per input item, so a group that is not in
-        # the labels simply has no slot - nothing to fill, nothing that could
-        # be left uninitialized.  The cumulative functions follow numpy's own
+        # the labels simply has no slot - nothing to fill but the slots of the
+        # skipped rows, nothing that could be left uninitialized.  The cumulative functions follow numpy's own
         # promotion, the sort keeps the dtype of what it was given.
         # an input without a value has no group to ask for the dtype of the answer
         out_dtype = dtype or (np.asarray(next(iter(results.values()))).dtype if results else a.dtype)
         ret = np.empty(a.shape, dtype=out_dtype)
         if rows.size < a.size:
-            # the slots of the skipped rows take the fill - the sort fills no
-            # hole of its own, so by default the empty string, the NaT or the
-            # zero of its dtype
-            fill = default_fill_value(fill_name, out_dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
-            if not np.isscalar(fill):
-                fill = "" if out_dtype.kind in "US" else np.array("NaT", out_dtype)[()] if out_dtype.kind in "mM" else 0
+            # a skipped row has no value of its own: it takes the fill value
+            if fill_value is not DEFAULT_FILL_VALUE:
+                check_fill_value(fill_value, out_dtype, name)
+                fill = fill_value
+            elif name == "sort":
+                # the sorted values of a group fill no place of it, so a skipped
+                # row of them is nothing of its kind: no text, no date, nought
+                if out_dtype.kind in "US":
+                    fill = ""
+                elif out_dtype.kind in "mM":
+                    fill = np.array("NaT", dtype=out_dtype)[()]
+                else:
+                    fill = 0
+            else:
+                fill = default_fill_value(fill_name, out_dtype)
             ret[~in_group] = fill
         for group, values in results.items():
             ret[positions[group]] = values
@@ -704,6 +718,8 @@ def aggregate_ref_along_axis(
     groups, the other ones the slices beside it.  The functions that answer
     one value per input item keep the dimension of the axis as it is.  The
     topk answers a row per group, so it asks for a one-dimensional input.
+    With ``skip_negative_idx=True`` a negative label skips its slice of every
+    slice beside the axis, and sets no size.
     """
     labels = np.asarray(group_idx).ravel()
     a = np.asarray(a)
@@ -713,8 +729,8 @@ def aggregate_ref_along_axis(
     _refuse_a_topk_out_of_a_matrix(name, a.ndim + 1)
     axis = axis % a.ndim
     moved = np.moveaxis(a, axis, -1)
-    # a skipped negative label sets no size
-    n_groups = int(labels.max(initial=-1)) + 1 if size is None else int(size)
+    # a skipped negative label sets no size - every label negative, no group
+    n_groups = max(int(labels.max(initial=-1)) + 1, 0) if size is None else int(size)
     results = [
         aggregate_ref(labels, moved[index], func=func, size=n_groups, **kwargs)
         for index in np.ndindex(*moved.shape[:-1])

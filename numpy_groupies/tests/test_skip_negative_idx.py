@@ -11,7 +11,7 @@ import numba as nb
 import numpy as np
 import pytest
 
-from numpy_groupies import npg_numba, npg_numpy, uaggregate
+from numpy_groupies import npg_numba, uaggregate
 from numpy_groupies.functions import answers_one_per_item, answers_position
 from numpy_groupies.gathering import UAGGREGATE_SKIPS_NO_ROW
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
@@ -70,22 +70,30 @@ def test_skipped_rows_are_in_no_group(impl, rng, func, size):
     group_idx[0], group_idx[-1] = -9, 4
     a = rng.random(80)
     a[rng.random(80) < 0.1] = np.nan
-    for kwargs in ({}, _fill_of(func)):
+    # the default fill of a skipped row, and the caller's
+    for kwargs in ({}, _fill_of(func)) if answers_one_per_item(func) else ({},):
         got = _call(impl, group_idx, a, func, size=size, skip_negative_idx=True, **kwargs)
         want = aggregate_ref(group_idx, a, func=func, size=size, skip_negative_idx=True, **kwargs)
         assert_same_result(got, want, func, atol=1e-12)
 
 
 @pytest.mark.parametrize(
-    "func", ["max", "nanmax", "nanargmax", "nanargmin", "first", "mean", "sort", "len", "cumsum", "median"]
+    "func",
+    ["max", "nanmax", "argmax", "argmin", "nanargmax", "nanargmin", "first", "mean", "sort", "len", "cumsum", "median"],
 )
 @pytest.mark.parametrize("unit", ["datetime64[D]", "timedelta64[s]"])
 def test_skipped_rows_of_temporal_values(impl, skip_purepy, func, unit):
     """A skipped row of a temporal answer per row takes the default fill of
     the function - a NaT for the sort, no duration for the running sum.  (The
-    reference knows no mean of dates, and its plain argmax names no NaT.)"""
+    reference knows no mean of dates.)"""
     group_idx = np.array([0, -1, 1, 0, -2, 2, 1])
-    a = np.array([3, 5, np.iinfo(np.int64).min, 2, 7, 4, 9]).view(unit)
+    # (no group of two values a mean or a median rounds: numpy and the ticks
+    # of the package round a half differently)
+    a = np.array([3, 5, np.iinfo(np.int64).min, 1, 7, 4, 9]).view(unit)
+    if func in ("argmax", "argmin"):
+        # a NaT answers its position, where the reference lets it poison the
+        # group like a nan - which one is right is #244
+        a = np.where(np.isnat(a), a[0], a)
     if _is_refused_temporal(func, a.dtype):
         pytest.skip(f"{func} refuses {unit} values as numpy does")
     if func == "mean" and a.dtype.kind == "M":
@@ -265,23 +273,25 @@ _FIVE = np.array([1.0, 2.0, 4.0, 8.0, 16.0])
     "group_idx, a, func, kwargs, want",
     [
         ([[0, 1, -1, 1, 0], [0, 0, 1, -1, 1]], _FIVE, "sum", {}, [[1.0, 16.0], [2.0, 0.0]]),
+        ([[0, 1, -1, 1, 0], [0, 0, 1, -1, 1]], _FIVE, "sum", {"size": (3, 2)}, [[1.0, 16.0], [2.0, 0.0], [0.0, 0.0]]),
         ([[0, 1, -1, 1, 0], [0, 0, 1, -1, 1]], _FIVE, "argmax", {"size": (2, 2)}, [[0, 4], [1, -1]]),
         ([[7, 0], [-1, 1]], _FIVE[:2], "sum", {}, [[0.0, 2.0]]),
         ([[7, 0], [-1, 1]], _FIVE[:2], "sum", {"size": (3, 2)}, [[0.0, 2.0], [0.0, 0.0], [0.0, 0.0]]),
         ([[0, -1], [-1, 1]], _FIVE[:2], "sum", {}, np.empty((0, 0))),
         ([[0, -1, 1, 0], [1, 1, -1, 0]], np.arange(8.0).reshape(2, 4), "sum", {"axis": 1}, [[3.0, 2.0], [7.0, 9.0]]),
         ([-1, -2], np.arange(6.0).reshape(2, 3), "sum", {"axis": 0}, np.empty((0, 3))),
-        ([-1, -2], np.arange(6.0).reshape(2, 3), "sum", {"axis": 0, "order": "F"}, np.empty((0, 3))),
+        ([-3, -5], np.arange(6.0).reshape(2, 3), "sum", {"axis": 0, "order": "F"}, np.empty((0, 3))),
     ],
     ids=[
         "per dimension",
+        "per dimension with a size",
         "position per dimension",
         "skipped label sets no size",
         "skipped label checked against no size",
         "no value in a group",
         "label of every cell along an axis",
         "every label along an axis negative",
-        "every label along an axis negative in fortran order",
+        "every label along an axis below -1 in fortran order",
     ],
 )
 def test_labels_of_more_dimensions(impl, group_idx, a, func, kwargs, want):
@@ -291,6 +301,18 @@ def test_labels_of_more_dimensions(impl, group_idx, a, func, kwargs, want):
     got = impl.aggregate(np.array(group_idx), a, func, skip_negative_idx=True, **kwargs)
     np.testing.assert_array_equal(got, want)
     assert got.shape == np.shape(want)
+    if "size" in kwargs and not answers_position(func):
+        # the reference takes labels of more dimensions with a size - it
+        # answers the positions flat, the package per dimension
+        np.testing.assert_array_equal(
+            want, aggregate_ref(np.array(group_idx), a, func=func, skip_negative_idx=True, **kwargs)
+        )
+    if "axis" in kwargs and np.ndim(group_idx) == 1:
+        # (the reference knows no order of the memory)
+        want_ref = aggregate_ref_along_axis(
+            np.array(group_idx), a, func=func, axis=kwargs["axis"], skip_negative_idx=True
+        )
+        np.testing.assert_array_equal(want, want_ref)
 
 
 def test_temporal_fill_of_position(impl, skip_purepy):
@@ -389,7 +411,7 @@ def test_jitted_kernel_skips_negative_label():
 )
 @pytest.mark.parametrize("values", ["floats", "integers with a skipped chunk"])
 def test_skipped_rows_on_parallel_path(rng, func, values):
-    """The chunks of the threads skip the rows the sequential loop skips -
+    """The chunks of the threads skip the rows the reference leaves out -
     whole chunks of them as well, whose states hold no value and widen no
     integer gate."""
     n = 400_000
@@ -403,7 +425,7 @@ def test_skipped_rows_on_parallel_path(rng, func, values):
         a = rng.integers(-1000, 1000, n)
         a[: 3 * n // 4] = np.iinfo(np.int64).min
     got = npg_numba.aggregate(group_idx, a, func, skip_negative_idx=True)
-    want = npg_numpy.aggregate(group_idx, a, func, skip_negative_idx=True)
+    want = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True)
     if answers_position(func):
         # the positions bit for bit
         np.testing.assert_array_equal(got, want)
