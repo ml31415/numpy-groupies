@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from numpy_groupies.functions import QUANTILE_METHODS
+from numpy_groupies.interpolation import interpolate
 from numpy_groupies.registry import (
     Registry,
     Resolved,
@@ -70,11 +71,9 @@ def _median(x: Sequence[Any]) -> Any:
     mid = len(srt) // 2
     if len(srt) % 2 == 1:
         return srt[mid]
-    lo, hi = srt[mid - 1], srt[mid]
-    if isinstance(lo, (bool, int)) or getattr(getattr(lo, "dtype", None), "kind", None) in ("b", "i", "u"):
-        # np.median promotes to float before dividing; do the same
-        return (float(lo) + float(hi)) / 2
-    return (lo + hi) / 2
+    # the middle of the two middles, as the quantile takes it (exact for the
+    # integers, no overflow at the ends of the floats)
+    return interpolate(srt[mid - 1], srt[mid], 0.5)
 
 
 def _deviations(values: list[float]) -> list[float]:
@@ -317,11 +316,14 @@ def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
         return lower
     if method == "higher":
         return upper
-    if method == "midpoint":
-        return (lower + upper) / 2
     if lower_index == upper_index:
-        return lower
-    return lower + (upper - lower) * (pos - lower_index)
+        # the quantile is one of the values, as a float as the other backends
+        # answer it - the middle of it and itself would double it first,
+        # which overflows the largest float
+        return lower * 1.0
+    # the value between the two, exact for the integers (see
+    # ``numpy_groupies.interpolation``)
+    return interpolate(lower, upper, 0.5 if method == "midpoint" else pos - lower_index)
 
 
 def _percentile(x: Sequence[Any], q: float = 50.0, method: str = "linear") -> Any:

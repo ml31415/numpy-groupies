@@ -7,6 +7,7 @@ import numpy.typing as npt
 
 from numpy_groupies.fills import nan_of
 from numpy_groupies.functions import QUANTILE_METHODS
+from numpy_groupies.interpolation import interpolate
 from numpy_groupies.npg_numpy.steps import group_order
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AScalar
@@ -51,18 +52,15 @@ def median_op(
     # values lexicographically, so the dtype is kept); two kths nest the
     # selections, 10.1ms against 3.6ms for 1000 groups
     vals = np.empty(starts.size, dtype=np.result_type(a_srt, np.float64))
-    # the two middles add in float64 for integral input: their own dtype
-    # overflows (int8 100 + 100) and bool adds as or - np.median promotes first
-    promote = np.issubdtype(a_srt.dtype, np.integer) or np.issubdtype(a_srt.dtype, np.bool_)
     for grp in range(starts.size):
         start, mid = starts[grp], mids[grp]
         part = np.partition(a_srt[start : start + counts[grp]], mid)
         if odd[grp]:
             vals[grp] = part[mid]
-        elif promote:
-            vals[grp] = (part[:mid].max().astype(np.float64) + part[mid]) / 2
         else:
-            vals[grp] = (part[:mid].max() + part[mid]) / 2
+            # the middle of the two middles, as the quantile takes it (exact
+            # for the integers, no overflow at the ends of the floats)
+            vals[grp] = interpolate(part[:mid].max(), part[mid], 0.5)
     if np.issubdtype(a_srt.dtype, np.inexact):
         # like np.median, any nan poisons its whole group - partition does not
         # order nans, so a per-group reduction finds them, and the poison is
@@ -110,10 +108,6 @@ def quantile_op(
     starts, counts = order.starts, order.counts
 
     vals = np.empty(starts.size, dtype=np.result_type(a_srt, np.float64))
-    # the two middles add in float64 for integral input: their own dtype
-    # overflows (int8 100 + 100) and bool adds as or - np.quantile promotes
-    # first
-    promote = np.issubdtype(a_srt.dtype, np.integer) or np.issubdtype(a_srt.dtype, np.bool_)
     for grp in range(starts.size):
         start, count = starts[grp], counts[grp]
         # the virtual index of the quantile, in fractions of the way from
@@ -134,21 +128,20 @@ def quantile_op(
         part = np.partition(a_srt[start : start + count], upper_index)
         upper = part[upper_index]
         if lower_index == upper_index:
-            # the quantile is one of the values of the group
-            lower = upper
-        elif promote:
-            lower = part[:upper_index].max().astype(np.float64)
-        else:
-            lower = part[:upper_index].max()
+            # the quantile is one of the values of the group - the middle of
+            # it and itself would double it first, which wraps an integer,
+            # overflows the largest float and makes a True a half
+            vals[grp] = upper
+            continue
+        lower = part[:upper_index].max()
         if method == "lower":
             vals[grp] = lower
         elif method == "higher":
             vals[grp] = upper
-        elif method == "midpoint":
-            vals[grp] = (lower + upper) / 2
         else:
-            # the linear interpolation between the two neighbours
-            vals[grp] = lower + (upper - lower) * (pos - lower_index)
+            # the value between the two, exact for the integers (see
+            # ``numpy_groupies.interpolation``)
+            vals[grp] = interpolate(lower, upper, 0.5 if method == "midpoint" else pos - lower_index)
     if np.issubdtype(a_srt.dtype, np.inexact):
         # like np.quantile, any nan poisons its whole group - partition does
         # not order nans, so a per-group reduction finds them, and the poison
