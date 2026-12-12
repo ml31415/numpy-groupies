@@ -224,8 +224,12 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         order: RavelOrder = "C",
         dtype: npt.DTypeLike | None = None,
         axis: int | None = None,
+        skip_negative_idx: bool = False,
         **kwargs: Any,
     ) -> AResult:
+        # a negative index is skipped in the loops of the kernels themselves -
+        # they leave its row out in any case, and refuse it after unless asked
+        # to skip it
         # the defaults are a tuple that is there already: a call that names
         # none of the arguments pays nothing for them
         extra = extra_defaults
@@ -253,7 +257,19 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                 # the fallback (the numpy implementation) takes the arguments
                 # of the operation under their own names
                 own = dict(zip(extra_names, extra, strict=True))
-                return handle.fallback(group_idx, a, func, size, fill_value, order, dtype, axis, **own, **kwargs)
+                return handle.fallback(
+                    group_idx,
+                    a,
+                    func,
+                    size,
+                    fill_value,
+                    order,
+                    dtype,
+                    axis,
+                    skip_negative_idx=skip_negative_idx,
+                    **own,
+                    **kwargs,
+                )
             # the refusal is thrown while the call is still being prepared
             raise TypeError(handle.refusal)
         # fast path: plain 1d-in/1d-out - bounds check, size detection,
@@ -290,6 +306,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                     _aux_dtype(handle, a_key, plan_dtype),
                     _driver_fill(handle, plan_fill),
                     extra,
+                    skip_negative_idx,
                 )
                 if handle.post is not None:
                     ret = handle.post(ret, group_idx, plan_fill)
@@ -308,6 +325,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             axis=axis,
             check_bounds=False,
             func_name=resolve_name(func, aliasing),
+            skip_negative_idx=skip_negative_idx,
         )
         group_idx, a, flat_size, ndim_idx = validated[:4]
         if func == "topk":
@@ -346,6 +364,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             _aux_dtype(handle, a_key, dtype),
             _driver_fill(handle, position_marker(validated, fill_value)),
             extra,
+            skip_negative_idx,
         )
         if handle.post is not None:
             # the post hook makes what the driver assembled the result of the
@@ -382,13 +401,13 @@ def _compiled_group_loop(func: Callable[..., AScalar]) -> tuple[Callable[..., No
 
     @nb.njit
     def place_values(
-        group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int
+        group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int, skip_negative_idx: bool
     ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], npt.NDArray[np.number]]:
         """The counting sort that places the values of every group in a
         contiguous block, in input order (a stable argsort's order at a
         fraction of its cost: 1.3ms against 33ms per 500k values), handing
         back the counts and the block starts besides."""
-        counts = count(group_idx, size)
+        counts = count(group_idx, size, skip_negative_idx)
         starts = starts_of(counts)
         a_sorted = np.empty(a.size, a.dtype)
         place(group_idx, a, starts.copy(), a_sorted)
@@ -412,9 +431,14 @@ def _compiled_group_loop(func: Callable[..., AScalar]) -> tuple[Callable[..., No
                 ret[g] = nb_func(a_sorted[starts[g] : starts[g] + n])
 
     @nb.njit
-    def loop(group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], ret: npt.NDArray[np.number]) -> None:
+    def loop(
+        group_idx: npt.NDArray[np.integer],
+        a: npt.NDArray[np.number],
+        ret: npt.NDArray[np.number],
+        skip_negative_idx: bool,
+    ) -> None:
         size = len(ret)
-        counts, starts, a_sorted = place_values(group_idx, a, size)
+        counts, starts, a_sorted = place_values(group_idx, a, size, skip_negative_idx)
         apply_range(0, size, counts, starts, a_sorted, ret)
 
     @nb.njit(parallel=True)
@@ -423,9 +447,10 @@ def _compiled_group_loop(func: Callable[..., AScalar]) -> tuple[Callable[..., No
         a: npt.NDArray[np.number],
         ret: npt.NDArray[np.number],
         n_threads: int,
+        skip_negative_idx: bool,
     ) -> None:
         size = len(ret)
-        counts, starts, a_sorted = place_values(group_idx, a, size)
+        counts, starts, a_sorted = place_values(group_idx, a, size, skip_negative_idx)
         if not should_use_group_mt(size, n_threads, group_idx.shape[0], _NS_PER_VALUE_CUSTOM):
             # not worth it, or one thread only: the sequential loop, bit for
             # bit
@@ -462,10 +487,20 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         dtype: npt.DTypeLike | None = None,
         axis: int | None = None,
         ddof: float = 0,
+        skip_negative_idx: bool = False,
     ) -> AResult:
         # this loop runs only for funcs that are no key of the dispatch table:
         # no arg reduction, no one-to-one answer
-        validated = validate_input(group_idx, a, size=size, order=order, axis=axis, check_bounds=False, func_name=None)
+        validated = validate_input(
+            group_idx,
+            a,
+            size=size,
+            order=order,
+            axis=axis,
+            check_bounds=False,
+            func_name=None,
+            skip_negative_idx=skip_negative_idx,
+        )
         group_idx, a, flat_size = validated[:3]
 
         # without a dtype of the caller, the answer of a callable of the
@@ -484,9 +519,9 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         else:
             n_threads = 1
         if n_threads > 1:
-            run_in_team(n_threads, mt_jitfunc, group_idx, a, ret, n_threads)
+            run_in_team(n_threads, mt_jitfunc, group_idx, a, ret, n_threads, skip_negative_idx)
         else:
-            jitfunc(group_idx, a, ret)
+            jitfunc(group_idx, a, ret, skip_negative_idx)
 
         return shape_answer(ret, validated, fill_value, order, axis, func)
 

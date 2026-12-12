@@ -123,6 +123,7 @@ def _arg_driver_factory(nans: bool, greater: bool) -> Callable[..., npt.NDArray[
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        skip_negative_idx: bool,
     ) -> npt.NDArray[np.int64]:
         size = checked_max_groups(group_idx, size_arg)
         out = np.full(size, fill_value, out_dtype)
@@ -132,7 +133,7 @@ def _arg_driver_factory(nans: bool, greater: bool) -> Callable[..., npt.NDArray[
         running = np.empty(size, a.dtype)
         pending = np.ones(size, np.bool_)
         fault = scan(group_idx, a, out, running, pending, fill_value, 0)
-        if fault:
+        if fault and not skip_negative_idx:
             raise ValueError(NEGATIVE_INDICES)
         return out
 
@@ -210,6 +211,7 @@ def _arg_mt_driver_factory(
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        skip_negative_idx: bool,
         extra: ExtraSlot,
         n_threads: int,
         machine: Any = None,
@@ -220,7 +222,7 @@ def _arg_mt_driver_factory(
         # spreads it over the threads (5 million indices: 0.5 ms against
         # 1.5 ms), and the sequential driver behind it is not asked to scan
         # a second time
-        size = np.max(group_idx) + 1
+        size = np.maximum(np.max(group_idx) + 1, 0)
         if size_arg >= 0:
             # an explicit size may be larger than the largest index, never smaller
             if size > size_arg:
@@ -235,7 +237,7 @@ def _arg_mt_driver_factory(
             out = np.full(size, fill_value, out_dtype)
             running = np.empty(size, a.dtype)
             pending = np.ones(size, np.bool_)
-            if scan(group_idx, a, out, running, pending, fill_value, 0):
+            if scan(group_idx, a, out, running, pending, fill_value, 0) and not skip_negative_idx:
                 raise ValueError(NEGATIVE_INDICES)
             return out
         # one chunk per thread the plan asks for: the states of the
@@ -265,7 +267,7 @@ def _arg_mt_driver_factory(
                 fill_value,
                 start,
             )
-        if faults.any():
+        if faults.any() and not skip_negative_idx:
             raise ValueError(NEGATIVE_INDICES)
         return combine(outs, runs, pends)
 

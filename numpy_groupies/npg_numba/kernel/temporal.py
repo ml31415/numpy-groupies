@@ -177,14 +177,16 @@ def tick_python_call(tick: TickKernel | None, nans: bool) -> Callable[..., Any] 
     if func_extras(handle.name):
 
         def call_quantile(
-            group_idx: Any, ticks: Any, q: float, method: str, size: int, fill: int
+            group_idx: Any, ticks: Any, q: float, method: str, size: int, fill: int, skip_negative_idx: bool
         ) -> AResult | list[AResult]:
-            return call(group_idx, ticks, size, ticks_dtype, ticks_dtype, fill, (q * scale, method))
+            return call(group_idx, ticks, size, ticks_dtype, ticks_dtype, fill, (q * scale, method), skip_negative_idx)
 
         return call_quantile
 
-    def call_plain(group_idx: Any, ticks: Any, size: int, fill: int) -> AResult | list[AResult]:
-        return call(group_idx, ticks, size, ticks_dtype, ticks_dtype, fill, ())
+    def call_plain(
+        group_idx: Any, ticks: Any, size: int, fill: int, skip_negative_idx: bool
+    ) -> AResult | list[AResult]:
+        return call(group_idx, ticks, size, ticks_dtype, ticks_dtype, fill, (), skip_negative_idx)
 
     return call_plain
 
@@ -200,8 +202,8 @@ def make_tick_call(name: str, handle: KernelHandle) -> Callable[..., Any]:
     driver = handle.driver
 
     @njit_stable(name=name)
-    def call(group_idx: Any, ticks: Any, size: int, fill: int) -> AResult | list[AResult]:
-        return driver(group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill)
+    def call(group_idx: Any, ticks: Any, size: int, fill: int, skip_negative_idx: bool) -> AResult | list[AResult]:
+        return driver(group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill, skip_negative_idx)
 
     return call
 
@@ -216,7 +218,11 @@ def make_tick_call_q(name: str, handle: KernelHandle, scale: float = 1.0) -> Cal
     driver = handle.driver
 
     @njit_stable(name=name)
-    def call(group_idx: Any, ticks: Any, q: float, method: str, size: int, fill: int) -> AResult | list[AResult]:
-        return driver(group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill, q * scale, method)
+    def call(
+        group_idx: Any, ticks: Any, q: float, method: str, size: int, fill: int, skip_negative_idx: bool
+    ) -> AResult | list[AResult]:
+        return driver(
+            group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill, skip_negative_idx, q * scale, method
+        )
 
     return call

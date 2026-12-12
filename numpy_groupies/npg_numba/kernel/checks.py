@@ -288,7 +288,7 @@ def checked_max_groups(group_idx: npt.NDArray[np.integer], size_arg: int) -> int
     measured 0.04 ms per half a million values, this scan 0.06 ms, and a
     loop that checks would pay for both where no size is requested.
     """
-    n_groups: int = np.max(group_idx) + 1
+    n_groups: int = np.maximum(np.max(group_idx) + 1, 0)
     if size_arg >= 0:
         # an explicit size may be larger than the largest index, never smaller
         if n_groups > size_arg:
@@ -310,5 +310,6 @@ def resolve_max_groups(group_idx: npt.NDArray[np.integer], size_arg: int) -> int
     """
     if size_arg >= 0:
         return size_arg
-    n_groups: int = np.max(group_idx) + 1
+    # (no group where every index is negative - rows a skip leaves out)
+    n_groups: int = np.maximum(np.max(group_idx) + 1, 0)
     return n_groups

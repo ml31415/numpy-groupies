@@ -62,6 +62,7 @@ if TYPE_CHECKING:
             dtype: npt.DTypeLike | None = None,
             axis: int | None = None,
             out: npt.NDArray[np.number] | None = None,
+            skip_negative_idx: bool = False,
             **kwargs: Any,
         ) -> AResult: ...
 

@@ -27,7 +27,7 @@ NON_INTEGER_GROUP_IDX = "group_idx must be of integer type"
 # the shape of the labels: the groups of one dimension, or a row of labels per
 # dimension of the answer - a dimension beyond that names no group
 GROUP_IDX_TOO_MANY_DIMS = "group_idx must be 1-D, or 2-D with one row of labels per output dimension"
-NEGATIVE_INDICES = "negative indices not supported"
+NEGATIVE_INDICES = "negative indices not supported - skip_negative_idx=True skips their rows"
 TOO_LARGE = "one or more indices are too large"
 TOO_LARGE_FOR_SIZE = f"{TOO_LARGE} for size {{size}}"
 # the same sentence for the compiled code, which can only concatenate and call ``str()``

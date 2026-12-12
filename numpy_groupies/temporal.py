@@ -126,7 +126,8 @@ TEMPORAL_NAT_POISON = frozenset({"sum", "mean", "max", "median", "quantile", "pe
 # value functions whose default fill is NaT; the zero-filling ones fill with
 # 0 (the epoch, or no duration)
 TEMPORAL_NAT_FILL = frozenset(
-    {"min", "max", "mean", "median", "quantile", "percentile", "first", "last", "topk", "mode"}
+    # (the sort fills no group - only the row of a skipped negative label)
+    {"min", "max", "mean", "median", "quantile", "percentile", "first", "last", "topk", "mode", "sort"}
 )
 
 # the functions that answer a position in the group - a date and a duration
@@ -261,7 +262,8 @@ def _restore_sorted_nat(
     more.  The answer of a group is in the order of the sort, so they are the
     last of its largest ticks - the first, where the sort is reversed.
     """
-    positions = np.flatnonzero(ret == np.iinfo(np.int64).max)
+    # (a skipped row of a negative label is in no group, whatever it holds)
+    positions = np.flatnonzero((ret == np.iinfo(np.int64).max) & (group_idx >= 0))
     labels = group_idx[positions]
     n_nat = np.bincount(group_idx[nat], minlength=size)
     n_largest = np.bincount(labels, minlength=size)
@@ -509,12 +511,24 @@ class _Context:
     kwargs: dict[str, Any]
     order: RavelOrder
     axis: int | None
+    # the rows of a label that is not negative, where negative ones are
+    # skipped and there are any: the operations of the backend skip the others
+    # in their own loops, the engine asks numpy about these alone
+    in_group: npt.NDArray[np.bool_] | None = None
     ticks: npt.NDArray[np.int64] = field(init=False)  # the int64 the kernels work on
     empty_groups: npt.NDArray[np.bool_] | None = None  # groups holding only NaT
     patches: _Patches = field(default_factory=_Patches)
 
     def __post_init__(self) -> None:
         self.ticks = self.values.view(np.int64)
+
+    def in_groups(self, mask: npt.NDArray[np.bool_]) -> npt.NDArray[np.bool_]:
+        """The rows of a mask that are in a group."""
+        return mask if self.in_group is None else mask & self.in_group
+
+    def grouped(self, rows: npt.NDArray[Any]) -> npt.NDArray[Any]:
+        """The entries of the rows that are in a group: the labels, the ticks, a mask."""
+        return rows if self.in_group is None else rows[self.in_group]
 
     def call(
         self,
@@ -524,7 +538,10 @@ class _Context:
         dtype: npt.DTypeLike | None = None,
         **kwargs: Any,
     ) -> AResult:
-        """The call of an operation of the backend."""
+        """The call of an operation of the backend - which skips the rows of a
+        negative label itself, where they are skipped."""
+        if self.in_group is not None:
+            kwargs["skip_negative_idx"] = True
         return self.policy.call(
             op,
             self.group_idx,
@@ -605,9 +622,10 @@ def _swap_nat_rows(ctx: _Context) -> None:
     ctx.values = np.where(nat, np.int64(skip), ctx.values.view(np.int64)).view(ctx.a_dtype)
     # groups holding nothing but NaT keep the fill value, like a float group
     # holding nothing but nans
-    only_nat = _groups_holding(ctx.group_idx, nat, ctx.size)
-    counts = np.bincount(ctx.group_idx, minlength=ctx.size)
-    only_nat &= counts == np.bincount(ctx.group_idx, weights=nat, minlength=ctx.size)
+    only_nat = _groups_holding(ctx.group_idx, ctx.in_groups(nat), ctx.size)
+    labels = ctx.grouped(ctx.group_idx)
+    counts = np.bincount(labels, minlength=ctx.size)
+    only_nat &= counts == np.bincount(labels, weights=ctx.grouped(nat), minlength=ctx.size)
     ctx.empty_groups = only_nat
 
 
@@ -621,6 +639,8 @@ def _drop_nat_rows(ctx: _Context) -> None:
     good = ~nat
     ctx.values = ctx.values[good]
     ctx.group_idx = ctx.group_idx[good]
+    if ctx.in_group is not None:
+        ctx.in_group = ctx.in_group[good]
 
 
 def _flag_result(ctx: _Context) -> tuple[AResult, AFillValue]:
@@ -658,18 +678,25 @@ def _nan_patches(ctx: _Context) -> None:
     if not nat.any():
         return
     if policy.patch == "argmax":
-        patches.nat_groups, patches.nat_positions = _first_true_position_per_group(ctx.group_idx, nat, ctx.size)
+        patches.nat_groups, patches.nat_positions = _first_true_position_per_group(
+            ctx.group_idx, ctx.in_groups(nat), ctx.size
+        )
         return
     if policy.patch == "poison":
-        patches.nat_groups = _groups_holding(ctx.group_idx, nat, ctx.size)
+        patches.nat_groups = _groups_holding(ctx.group_idx, ctx.in_groups(nat), ctx.size)
         return
     if policy.patch == "sort":
         # the largest tick stands in for the NaT through the sort; the
         # answer turns it back into NaT
         ctx.ticks = np.where(nat, np.iinfo(np.int64).max, ctx.ticks)
-        patches.sort_nat = nat
+        patches.sort_nat = ctx.in_groups(nat)
         return
-    patches.running_nat = _per_group_running_mask(ctx.group_idx, nat)
+    if ctx.in_group is None:
+        patches.running_nat = _per_group_running_mask(ctx.group_idx, nat)
+    else:
+        # ranked within the rows of a group - a skipped row has no rank
+        patches.running_nat = np.zeros_like(nat)
+        patches.running_nat[ctx.in_group] = _per_group_running_mask(ctx.grouped(ctx.group_idx), ctx.grouped(nat))
 
 
 class _TickAnswer(NamedTuple):
@@ -701,15 +728,16 @@ def _mean_result(ctx: _Context) -> _TickAnswer:
     policy = ctx.policy
     fill_tick = _temporal_fill_tick(ctx.fill_value, ctx.a_dtype, True)
     if ctx.user_dtype is not None and ctx.user_dtype.kind == "f":
-        mean_idx, mean_ticks = ctx.group_idx, ctx.ticks
+        # the limb sums of numpy take the rows of a group alone
+        mean_idx, mean_ticks = ctx.grouped(ctx.group_idx), ctx.grouped(ctx.ticks)
         nat_groups_for_float = None
         if policy.funcname.startswith("nan"):
             # the NaT rows have no tick to average
-            good = ctx.ticks != NAT_TICK
+            good = ctx.in_groups(ctx.ticks != NAT_TICK)
             mean_idx, mean_ticks = ctx.group_idx[good], ctx.ticks[good]
         else:
             # a single NaT poisons its group
-            nat = np.isnat(ctx.values)
+            nat = ctx.in_groups(np.isnat(ctx.values))
             if nat.any():
                 nat_groups_for_float = _groups_holding(ctx.group_idx, nat, ctx.size)
         # the missing answer of a float is the nan - the tick of the NaT is the
@@ -738,7 +766,7 @@ def _mean_result(ctx: _Context) -> _TickAnswer:
         if policy.funcname.startswith("nan"):
             # the nan kernel never sums the NaT ticks, so the limb sums take
             # the values it would have averaged
-            good = ctx.ticks != NAT_TICK
+            good = ctx.in_groups(ctx.ticks != NAT_TICK)
             computed = cast(
                 "npt.NDArray[Any]",
                 exact_integer_group_mean(ctx.group_idx[good], ctx.ticks[good], ctx.size, fill_tick, np.dtype(np.int64)),
@@ -746,12 +774,14 @@ def _mean_result(ctx: _Context) -> _TickAnswer:
         else:
             # a NaT may be what broke the span of the deviations - the
             # poison comes back through the patch
-            nat = np.isnat(ctx.values)
+            nat = ctx.in_groups(np.isnat(ctx.values))
             if nat.any():
                 ctx.patches.nat_groups = _groups_holding(ctx.group_idx, nat, ctx.size)
             computed = cast(
                 "npt.NDArray[Any]",
-                exact_integer_group_mean(ctx.group_idx, ctx.ticks, ctx.size, fill_tick, np.dtype(np.int64)),
+                exact_integer_group_mean(
+                    ctx.grouped(ctx.group_idx), ctx.grouped(ctx.ticks), ctx.size, fill_tick, np.dtype(np.int64)
+                ),
             )
     return _TickAnswer(computed, is_final=False, is_temporal=True)
 
@@ -903,6 +933,10 @@ def _temporal_aggregation(
     temporal, in the unit of the input.  The policy is resolved when the
     operation is built.
     """
+    # what a negative label does is the business of the engine: it asks the
+    # operations of the backend to skip its rows, and numpy about the others
+    kwargs = dict(kwargs)
+    skip_negative_idx = bool(kwargs.pop("skip_negative_idx", False))
     values = np.asarray(a)
     if values.ndim == 0:
         # a single date or duration stands for a column of it where a single
@@ -921,6 +955,10 @@ def _temporal_aggregation(
         order=order,
         axis=axis,
     )
+    if skip_negative_idx:
+        in_group = np.asarray(group_idx) >= 0
+        if not in_group.all():
+            ctx.in_group = in_group
     _reject_unsupported(ctx)
 
     # a plain number names a tick, so the ticks answer it; a date or a

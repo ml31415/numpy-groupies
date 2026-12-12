@@ -366,8 +366,8 @@ def _group_callers(handle, group_idx, a, n_groups, out_dtype, aux_dtype, fill_va
     # slot for the parallel one
     extra = tuple(default for _name, _annotation, default in func_extras(handle.name))
     packed = 0 if not extra else extra[0] if len(extra) == 1 else extra
-    seq = lambda: handle.driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, *extra)
-    par = lambda: handle.mt_driver(n_threads, group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, packed)
+    seq = lambda: handle.driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, False, *extra)
+    par = lambda: handle.mt_driver(n_threads, group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, False, packed)
     return seq, par
 
 
