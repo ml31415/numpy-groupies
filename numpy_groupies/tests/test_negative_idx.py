@@ -6,6 +6,7 @@ the positions of the arg reductions counted in the input and the rows of an
 answer per row filled.
 """
 
+import numba as nb
 import numpy as np
 import pytest
 
@@ -305,10 +306,60 @@ def test_integer_mean_beyond_float_with_skip_from_list():
 
 
 def test_kernel_called_by_name_refuses_negative_label():
-    """The kernels of the numba backend, called by their name, take no
-    ``negative_idx``: a negative label is refused there as before."""
+    """The kernels of the numba backend, called by their name, refuse a
+    negative label by default, as before."""
     with pytest.raises(ValueError, match=NEGATIVE_INDICES):
         npg_numba.sum(np.array([0, -1]), np.array([1.0, 2.0]))
+
+
+def test_kernel_called_by_name_skips_negative_label():
+    group_idx = np.array([0, -1, 2, 0])
+    a = np.array([1.0, 10.0, 2.0, 3.0])
+    np.testing.assert_array_equal(npg_numba.sum(group_idx, a, negative_idx="skip"), [4.0, 0.0, 2.0])
+    np.testing.assert_array_equal(npg_numba.argmax(group_idx, a, negative_idx="skip"), [3, -1, 2])
+    np.testing.assert_array_equal(npg_numba.cumsum(group_idx, a, fill_value=-7.0, negative_idx="skip"), [1, -7, 2, 4])
+    np.testing.assert_array_equal(npg_numba.quantile(group_idx, a, 0.5, negative_idx="skip")[[0, 2]], [2.0, 2.0])
+    dates = np.array(["2021-01-03", "2021-01-09", "2021-01-02", "2021-01-05"], "datetime64[D]")
+    got = npg_numba.max(group_idx, dates, negative_idx="skip")
+    np.testing.assert_array_equal(got[[0, 2]], np.array(["2021-01-05", "2021-01-02"], "datetime64[D]"))
+    assert len(npg_numba.sum(np.array([-3, -5]), a[:2], negative_idx="skip")) == 0
+    with pytest.raises(ValueError, match="negative_idx must be one of"):
+        npg_numba.sum(group_idx, a, negative_idx="drop")
+
+
+@nb.njit
+def _jitted_kernels(group_idx, a, dates):
+    return (
+        npg_numba.sum(group_idx, a, negative_idx="skip"),
+        npg_numba.quantile(group_idx, a, 0.5, method="linear", negative_idx="skip"),
+        npg_numba.sort(group_idx, a, fill_value=-7.0, negative_idx="skip"),
+        npg_numba.max(group_idx, dates, negative_idx="skip"),
+        npg_numba.sum(group_idx[group_idx >= 0], a[group_idx >= 0]),
+    )
+
+
+@nb.njit
+def _jitted_kernel_refusing(group_idx, a, negative_idx):
+    return npg_numba.sum(group_idx, a, negative_idx=negative_idx)
+
+
+def test_jitted_kernel_skips_negative_label():
+    """A jitted caller of a kernel skips the rows of a negative label in the
+    same compiled loop - no python on the way."""
+    group_idx = np.array([0, -1, 2, 0])
+    a = np.array([1.0, 10.0, 2.0, 3.0])
+    dates = np.array(["2021-01-03", "2021-01-09", "2021-01-02", "2021-01-05"], "datetime64[D]")
+    total, median, ordered, latest, kept = _jitted_kernels(group_idx, a, dates)
+    np.testing.assert_array_equal(total, [4.0, 0.0, 2.0])
+    np.testing.assert_array_equal(total, kept)
+    np.testing.assert_array_equal(median[[0, 2]], [2.0, 2.0])
+    np.testing.assert_array_equal(ordered, [1.0, -7.0, 2.0, 3.0])
+    np.testing.assert_array_equal(latest[[0, 2]], np.array(["2021-01-05", "2021-01-02"], "datetime64[D]"))
+    assert len(_jitted_kernel_refusing(np.array([-3, -5]), a[:2], "skip")) == 0
+    with pytest.raises(ValueError, match=NEGATIVE_INDICES):
+        _jitted_kernel_refusing(group_idx, a, "raise")
+    with pytest.raises(ValueError, match="negative_idx must be one of"):
+        _jitted_kernel_refusing(group_idx, a, "drop")
 
 
 @pytest.mark.mt

@@ -31,6 +31,8 @@ NEGATIVE_INDICES = 'negative indices not supported - aggregate skips their rows 
 # what a call does with a negative index: refuse it, or skip its row - a row
 # that belongs to no group, as if it had never been there
 NEGATIVE_IDX_CHOICES = ("raise", "skip")
+# the complaint of another value - the compiled kernels name no value in it
+NEGATIVE_IDX_INVALID = f"negative_idx must be one of {NEGATIVE_IDX_CHOICES}"
 TOO_LARGE = "one or more indices are too large"
 TOO_LARGE_FOR_SIZE = f"{TOO_LARGE} for size {{size}}"
 # the same sentence for the compiled code, which can only concatenate and call ``str()``
@@ -138,7 +140,7 @@ def is_skipping_negative(negative_idx: Any) -> bool:
         return False
     if negative_idx == "skip":
         return True
-    raise ValueError(f"negative_idx must be one of {NEGATIVE_IDX_CHOICES}, got {negative_idx!r}")
+    raise ValueError(f"{NEGATIVE_IDX_INVALID}, got {negative_idx!r}")
 
 
 def is_integer_dtype(dtype: Any) -> bool:
