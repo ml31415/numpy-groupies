@@ -3,7 +3,6 @@ package, computed with python numbers and sequences - no numpy in sight."""
 
 from __future__ import annotations
 
-import cmath
 import itertools
 import math
 import numbers
@@ -12,6 +11,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from numpy_groupies.functions import QUANTILE_METHODS
+from numpy_groupies.interpolation import interpolate
 from numpy_groupies.registry import (
     Registry,
     Resolved,
@@ -71,11 +71,9 @@ def _median(x: Sequence[Any]) -> Any:
     mid = len(srt) // 2
     if len(srt) % 2 == 1:
         return srt[mid]
-    lo, hi = srt[mid - 1], srt[mid]
-    if isinstance(lo, (bool, int)) or getattr(getattr(lo, "dtype", None), "kind", None) in ("b", "i", "u"):
-        # np.median promotes to float before dividing; do the same
-        return (float(lo) + float(hi)) / 2
-    return (lo + hi) / 2
+    # the middle of the two middles, as the quantile takes it (exact for the
+    # integers, no overflow at the ends of the floats)
+    return interpolate(srt[mid - 1], srt[mid], 0.5)
 
 
 def _deviations(values: list[float]) -> list[float]:
@@ -289,35 +287,6 @@ def _sorted_values(x: Sequence[Any]) -> list[Any]:
     return sorted(x)
 
 
-def _unboxed(value: Any) -> Any:
-    """A number of numpy as the python number: an integer (or a bool) as the
-    python integer, whose sum and difference do not wrap, a float as the
-    python float, whose overflow warns of nothing; every other value as it is."""
-    kind = getattr(getattr(value, "dtype", None), "kind", None)
-    if kind in ("b", "i", "u"):
-        return int(value)
-    if kind == "f":
-        return float(value)
-    if kind == "c":
-        return complex(value)
-    return value
-
-
-def _interpolate(lower: Any, upper: Any, gamma: float) -> Any:
-    """The value a fraction ``gamma`` of the way from ``lower`` to ``upper``,
-    as numpy's ``_lerp`` takes it - the twin of ``_interpolate`` of the numpy
-    backend, in python numbers: two floats further apart than the largest
-    float, or an infinite one, overflow their difference, their weighted sum
-    does not (``cmath`` asks a complex value without its magnitude, which
-    overflows of its own)."""
-    diff = upper - lower
-    if not cmath.isfinite(diff):
-        return lower * (1.0 - gamma) + upper * gamma
-    if gamma < 0.5:
-        return lower + diff * gamma
-    return upper - diff * (1.0 - gamma)
-
-
 def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
     """The quantile of the values of one group, the way numpy computes it:
 
@@ -352,12 +321,9 @@ def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
         # answer it - the middle of it and itself would double it first,
         # which overflows the largest float
         return lower * 1.0
-    lower, upper = _unboxed(lower), _unboxed(upper)
-    gamma = 0.5 if method == "midpoint" else pos - lower_index
-    if isinstance(lower, int) and isinstance(upper, int) and gamma == 0.5:
-        # the middle of two integers: their exact sum, rounded once
-        return (lower + upper) / 2
-    return _interpolate(lower, upper, gamma)
+    # the value between the two, exact for the integers (see
+    # ``numpy_groupies.interpolation``)
+    return interpolate(lower, upper, 0.5 if method == "midpoint" else pos - lower_index)
 
 
 def _percentile(x: Sequence[Any], q: float = 50.0, method: str = "linear") -> Any:
