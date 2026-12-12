@@ -288,7 +288,7 @@ def _count_groups_overload(group_idx: Any) -> Callable[..., int]:
     """
 
     def count(group_idx: Any) -> int:
-        n_groups: int = np.maximum(np.max(group_idx) + 1, 0)
+        n_groups: int = max(np.max(group_idx) + 1, 0)
         return n_groups
 
     return count

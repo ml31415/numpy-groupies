@@ -138,8 +138,8 @@ def count_groups(group_idx: npt.NDArray[np.integer] | Sequence[int]) -> int:
     beyond int64 stays what it is.  An array is asked for its largest label
     by numpy, a sequence by python.
     """
-    largest = max(group_idx) if isinstance(group_idx, Sequence) else group_idx.max()
-    return max(int(largest), -1) + 1
+    largest = int(max(group_idx) if isinstance(group_idx, Sequence) else group_idx.max())
+    return max(largest + 1, 0)
 
 
 def is_integer_dtype(dtype: Any) -> bool:
