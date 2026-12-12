@@ -134,9 +134,11 @@ def quantile_op(
         part = np.partition(a_srt[start : start + count], upper_index)
         upper = part[upper_index]
         if lower_index == upper_index:
-            # the quantile is one of the values of the group
-            lower = upper
-        elif promote:
+            # An exact rank needs no interpolation. Doubling the selected
+            # value can wrap an integer or turn True into a midpoint of 0.5.
+            vals[grp] = upper
+            continue
+        if promote:
             lower = part[:upper_index].max().astype(np.float64)
         else:
             lower = part[:upper_index].max()
