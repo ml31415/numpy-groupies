@@ -85,9 +85,23 @@ def drop_skipped_rows(
 def skipped_rows_marker(func_name: str | Callable[..., AScalar] | None, fill_value: AFillValue) -> AFillValue:
     """The fill value an operation is asked with where rows were dropped: a
     position is one of the rows that are left, and has to tell an absent
-    group apart from every position - so -1 marks them; the others take the
-    fill value as it is."""
-    if isinstance(func_name, str) and answers_position(func_name):
+    group apart from every position - so -1 marks them where the fill could
+    be a position (the default, or a number that is not negative).  Every
+    other fill goes as it is, and is refused where the operation refuses it
+    (a date or a nan for a position)."""
+    if (
+        isinstance(func_name, str)
+        and answers_position(func_name)
+        and (
+            isinstance(fill_value, DefaultFillMarker)
+            or (
+                # (a float that is not negative reads as a position as well)
+                isinstance(fill_value, (int, float, np.integer, np.floating))
+                and not isinstance(fill_value, (bool, np.bool_))
+                and fill_value >= 0
+            )
+        )
+    ):
         return -1
     return fill_value
 
@@ -376,6 +390,11 @@ def _validate_along_axis(
         raise ValueError("a.shape[axis] doesn't match length of group_idx.")
     if size is not None and not np.isscalar(size):
         raise NotImplementedError("when using axis arg, size must be None or scalar.")
+    if not skip_negative and np.any(group_idx < 0):
+        # asked of every backend, as the one below: the labels of a row are
+        # offset into the groups of the row, and a negative one would be a
+        # group of the row before, where no kernel can tell it from one
+        raise ValueError(NEGATIVE_INDICES)
     if size is not None:
         # asked of every backend: a label beyond the size of its own row
         # would be a group of the next one, where no kernel can tell it from

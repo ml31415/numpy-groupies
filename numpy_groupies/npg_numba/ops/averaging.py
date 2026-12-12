@@ -191,8 +191,10 @@ def _mean_init(
     return MeanState(
         np.zeros(size, out_dtype),
         np.zeros(size, np.int64),
-        np.empty(1, in_dtype),
-        np.empty(1, in_dtype),
+        # the global extrema of the exactness gate: zero until seeded - a
+        # pass of no row in a group seeds nothing, and spans nothing
+        np.zeros(1, in_dtype),
+        np.zeros(1, in_dtype),
     )
 
 
@@ -452,8 +454,10 @@ def _moment_init(
         np.zeros(size, out_dtype),
         np.zeros(size, out_dtype),
         np.zeros(size, np.int64),
-        np.empty(1, in_dtype),
-        np.empty(1, in_dtype),
+        # the global extrema of the exactness gate: zero until seeded - a
+        # pass of no row in a group seeds nothing, and spans nothing
+        np.zeros(1, in_dtype),
+        np.zeros(1, in_dtype),
     )
 
 
@@ -730,8 +734,10 @@ def _std_init(
         np.zeros(size, np.int64),
         np.zeros(size, aux_dtype),
         np.empty(size, in_dtype),
-        np.empty(1, in_dtype),
-        np.empty(1, in_dtype),
+        # the global extrema of the exactness gate: zero until seeded - a
+        # pass of no row in a group seeds nothing, and spans nothing
+        np.zeros(1, in_dtype),
+        np.zeros(1, in_dtype),
     )
 
 

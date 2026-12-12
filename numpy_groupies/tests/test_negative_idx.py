@@ -191,9 +191,35 @@ def test_temporal_per_row_answer_fills_with_default_of_function(impl, skip_purep
     np.testing.assert_array_equal(got, np.array([1, 0, 4], "timedelta64[s]"))
 
 
-def test_every_temporal_label_negative(impl, skip_purepy):
-    a = np.array(["2021-01-03", "2021-01-05"], "datetime64[D]")
-    assert len(impl.aggregate(np.array([-1, -2]), a, "max", negative_idx="skip")) == 0
+@pytest.mark.parametrize(
+    "func", ["max", "argmax", "nanargmax", "mean", "nanmean", "sort", "first", "array", "topk", "len"]
+)
+def test_every_temporal_label_negative(impl, skip_purepy, func):
+    """No row in a group: no group without a size, the fill of every group with one."""
+    if not is_supported(impl, func):
+        pytest.skip(f"{func} is not implemented by this backend")
+    a = np.array(["2021-01-03", "NaT"], "datetime64[D]")
+    got = impl.aggregate(np.array([-1, -2]), a, func, negative_idx="skip")
+    assert len(got) == (2 if answers_one_per_item(func) else 0)
+    want = impl.aggregate(np.array([0, 0]), a, func, size=3)
+    got = impl.aggregate(np.array([-1, -2]), a, func, size=3, negative_idx="skip")
+    if not answers_one_per_item(func):
+        assert_same_result(list(got)[1:], list(want)[1:], func)
+
+
+def test_temporal_running_sum_of_no_row_in_group(impl, skip_purepy):
+    a = np.array([1, 2], "timedelta64[s]")
+    got = impl.aggregate(np.array([-1, -2]), a, "cumsum", negative_idx="skip")
+    np.testing.assert_array_equal(got, np.array([0, 0], "timedelta64[s]"))
+
+
+@pytest.mark.parametrize("fill_value", [np.datetime64("2021-01-01", "D")])
+def test_temporal_position_refuses_fill_with_skip(impl, skip_purepy, fill_value):
+    """A fill no position can be is refused whether rows are skipped or not."""
+    a = np.array(["2021-01-03", "2021-01-05", "2021-01-02"], "datetime64[D]")
+    for group_idx in (np.array([0, 1, 2]), np.array([0, -1, 2])):
+        with pytest.raises((TypeError, ValueError)):
+            impl.aggregate(group_idx, a, "argmax", size=4, fill_value=fill_value, negative_idx="skip")
 
 
 @pytest.mark.parametrize("func", ["max", "nanmax", "argmax", "nanargmin", "first", "mean", "sort", "len"])
@@ -278,6 +304,25 @@ def test_every_label_negative_keeps_dtype_of_values(impl):
     assert np.isnan(got).all()
 
 
+def test_labels_of_every_cell_refuse_negative_one_by_default(impl):
+    """A negative label of a row along an axis is refused - it is no group of
+    the row before."""
+    if is_purepy(impl):
+        pytest.skip("the pure python backend takes no axis")
+    with pytest.raises(ValueError, match=NEGATIVE_INDICES):
+        impl.aggregate(np.array([[0, 1], [-1, 0]]), np.arange(4.0).reshape(2, 2), "sum", axis=1)
+
+
+@pytest.mark.parametrize("func", ["mean", "var", "std", "skew"])
+def test_integers_of_no_row_in_group(func):
+    """No row in a group gives the exactness gates of the integer averages
+    nothing to refuse - every call alike."""
+    a = np.array([2**62, 5])
+    for _ in range(50):
+        got = npg_numba.aggregate(np.array([-1, -1]), a, func, size=2, negative_idx="skip")
+        assert np.isnan(got).all()
+
+
 def test_variance_of_integers_ignores_skipped_value():
     """The exactness gate of the integer variance starts at a value in a group,
     not at the one of a skipped row."""
@@ -303,6 +348,21 @@ def test_integer_mean_beyond_float_with_skip_from_list():
     big = 2**62
     got = npg_numba.aggregate([0, 0, -1], np.array([big, big + 2, 5]), "mean", negative_idx="skip")
     np.testing.assert_array_equal(got, [float(big + 1)])
+
+
+@pytest.mark.mt
+@pytest.mark.parametrize("func", ["mean", "var", "std", "sum"])
+def test_chunks_of_no_row_in_group_on_parallel_path(rng, func):
+    """Whole chunks of the threads of skipped rows: their states hold no value,
+    and the integer gates are not widened by them."""
+    n = 400_000
+    group_idx = rng.integers(0, 50, n)
+    group_idx[: 3 * n // 4] = -1
+    a = rng.integers(-1000, 1000, n)
+    a[: 3 * n // 4] = np.iinfo(np.int64).min
+    got = npg_numba.aggregate(group_idx, a, func, negative_idx="skip")
+    want = npg_numpy.aggregate(group_idx[3 * n // 4 :], a[3 * n // 4 :], func)
+    np.testing.assert_allclose(got, want)
 
 
 def test_kernel_called_by_name_refuses_negative_label():

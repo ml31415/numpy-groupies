@@ -318,8 +318,9 @@ aggregate_common_doc = """
         the ``nan`` functions).  With ``size=None`` the largest label that is
         not negative sets the size - no group where every label is negative.
         The functions that answer per row (``cumsum``, ``sort``, ...) give a
-        skipped row the ``fill_value``; the positions of ``argmax``/``argmin``
-        stay the ones of the input.  With a row of
+        skipped row the ``fill_value`` - the ``sort``, which fills no hole of
+        its own, a zero, an empty string or a ``NaT`` by default; the
+        positions of ``argmax``/``argmin`` stay the ones of the input.  With a row of
         labels per output dimension, a row is skipped where any of its labels
         is negative.  The numba implementation skips them in its loops, the
         numpy one takes them out of the call first.

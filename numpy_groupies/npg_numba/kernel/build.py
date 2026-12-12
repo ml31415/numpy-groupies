@@ -506,12 +506,19 @@ def build_kernel(
                     init_c(n_groups, n_values, out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
                     for _ in range(n_states)
                 ]
+                # a chunk with no row in a group is seeded with the first row
+                # of the input that is in one: a value of the data, which
+                # widens the extrema of the gates by nothing
+                first = first_in_group(group_idx)
                 for c in nb.prange(n_chunks):
                     start = c * chunk
                     stop = min(start + chunk, n_values)
                     if stop > start:
                         state = states[c]
-                        seed_c(state, a[start + first_in_group(group_idx[start:stop]) : stop])
+                        seed_from = start + first_in_group(group_idx[start:stop])
+                        if seed_from >= stop:
+                            seed_from = first
+                        seed_c(state, a[seed_from:])
                         faults[c] = kernel(group_idx[start:stop], a[start:stop], state, fill_value, extra, n_groups)
                 # the states, folded in the order of their index
                 acc = states[0]
