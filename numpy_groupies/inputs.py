@@ -282,8 +282,8 @@ def validate_input(
 
     ``skip_negative`` lets a negative label through: its row is in no group.
     The flat labels hold a negative index for it - a row of labels per
-    dimension does where any of its labels is negative - and the size counts
-    the labels that are not.
+    dimension does where any of its labels is negative - and a size that is
+    not given is set by the largest label that is not negative.
     """
     if not isinstance(a, (int, float, complex)) and not is_duck_array(a):
         a = np.asanyarray(a)
