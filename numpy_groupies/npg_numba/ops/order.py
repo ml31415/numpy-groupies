@@ -10,13 +10,13 @@ few places that read such an element state the type of the local instead.
 
 import functools
 from collections.abc import Callable
-from typing import Any
+from typing import TypeVar
 
 import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
-from numpy_groupies.npg_numba.grouped.drivers import block_scratch, group_driver_factories, no_scratch
+from numpy_groupies.npg_numba.grouped.drivers import ScratchFactory, block_scratch, group_driver_factories, no_scratch
 from numpy_groupies.npg_numba.grouped.select import (
     holds_nat_tick,
     select_value,
@@ -33,14 +33,18 @@ from numpy_groupies.npg_numba.kernel.temporal import TickKernel
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.temporal import NAT_TICK
 
+# the two neighbours of a median or a quantile are of one dtype - constrained,
+# so that a branch on the type of the one tells the type of the other as well
+_Neighbour = TypeVar("_Neighbour", np.int64, np.uint64, np.integer, np.floating, np.complexfloating)
 
-def _words(value: Any) -> tuple[np.int64, np.int64]:
+
+def _words(value: int | np.integer) -> tuple[np.int64, np.int64]:
     """The high and the low 32 bits of a 64-bit integer, as int64 - the value
     is ``high * 2**32 + low`` for a signed and an unsigned one alike."""
     return np.int64(value >> 32), np.int64(value & 0xFFFFFFFF)
 
 
-def _difference_of_words(lower: Any, upper: Any) -> float:
+def _difference_of_words(lower: int | np.integer, upper: int | np.integer) -> float:
     """``upper - lower`` of two 64-bit integers, rounded to a float once: the
     difference may leave int64 (the ends of int64 lie 2**64 - 1 apart), and
     a float of each of the two rounds twice before the subtraction.  The
@@ -52,7 +56,7 @@ def _difference_of_words(lower: Any, upper: Any) -> float:
     return np.float64(upper_high - lower_high) * 4294967296.0 + np.float64(upper_low - lower_low)
 
 
-def _middle_of_words(lower: Any, upper: Any) -> float:
+def _middle_of_words(lower: int | np.integer, upper: int | np.integer) -> float:
     """``(lower + upper) / 2`` of two 64-bit integers, rounded to a float once:
     the sum may leave the range of the integers - the halves of the sums of
     the words are exact floats, their sum rounds once."""
@@ -66,7 +70,7 @@ _difference_of_words = njit_stable(_difference_of_words)
 _middle_of_words = njit_stable(_middle_of_words)
 
 
-def _interpolate(lower: Any, upper: Any, gamma: float) -> np.number:
+def _interpolate(lower: _Neighbour, upper: _Neighbour, gamma: float) -> np.number:
     """The value a fraction ``gamma`` of the way from ``lower`` to ``upper``,
     the two neighbours of the position of a median or a quantile - the rule
     of ``numpy_groupies.interpolation``, compiled.
@@ -195,7 +199,7 @@ def _median_group_factory(ticks: bool, nans: bool) -> Callable[..., None]:
         counts: npt.NDArray[np.int64],
         starts: npt.NDArray[np.int64],
         out: npt.NDArray[np.number],
-        fill_value: Any,
+        fill_value: float,
         buf: npt.NDArray[np.number],
         extra: ExtraSlot,
     ) -> None:
@@ -412,7 +416,7 @@ def _tick_quantile_group_factory(nans: bool) -> Callable[..., None]:
 NS_PER_VALUE_SELECT = 8.0
 
 
-def _selection_scratch_factory(nans: bool) -> Callable[..., Any]:
+def _selection_scratch_factory(nans: bool) -> ScratchFactory:
     """the scratch of the selections: the nan variant filters the missing
     values out into a buffer of its own, the plain one needs none"""
     return block_scratch if nans else no_scratch
