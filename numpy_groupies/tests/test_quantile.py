@@ -10,6 +10,7 @@ computes one group at a time.
 import numpy as np
 import pytest
 
+from numpy_groupies import aggregate_nb, aggregate_np, aggregate_py
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values
 
@@ -19,7 +20,7 @@ _METHODS = ("linear", "lower", "higher", "midpoint", "nearest")
 
 def _compare(impl, block, func, **kwargs):
     """The result of the backend against the reference, group by group."""
-    assert_matches_the_group_loop_values(impl, block.group_idx, block.a, func, block.size, rtol=1e-12)
+    assert_matches_the_group_loop_values(impl, block.group_idx, block.a, func, block.size, rtol=1e-12, **kwargs)
 
 
 @pytest.mark.parametrize("q", _QUANTILES)
@@ -145,9 +146,69 @@ _FLOAT_MAX = np.finfo(np.float64).max
 )
 def test_interpolation_of_floats_at_end_of_range(impl, values, q, method, expected):
     """Two floats whose sum or difference leaves the range of a float still
-    interpolate to the value between them."""
+    interpolate to the value between them - up to the rounding of the
+    weighted sum."""
     got = impl.aggregate(np.array([0, 0]), np.array(values), func="quantile", q=q, method=method)
-    np.testing.assert_allclose(got, [expected])
+    np.testing.assert_allclose(got, [expected], rtol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "values, expected",
+    [([1.0, np.inf], np.inf), ([-np.inf, 1.0], -np.inf), ([np.inf, np.inf], np.inf), ([-np.inf, np.inf], np.nan)],
+)
+def test_interpolation_towards_infinity(impl, values, expected):
+    """Between a number and an infinity lies the infinity, as the median of the
+    two answers it; between the two infinities nothing."""
+    for method in ("linear", "midpoint"):
+        got = impl.aggregate(np.array([0, 0]), np.array(values), func="quantile", q=0.5, method=method)
+        np.testing.assert_array_equal(got, [expected])
+
+
+def test_float32_at_end_of_range(impl):
+    """The ends of float32 interpolate without overflowing as well.  The
+    backends interpolate float32 in float32 (numpy) or float64 (numba, pure
+    python), which may differ by a float32 rounding."""
+    top = np.finfo(np.float32).max
+    values = np.array([-top, top, top / 2, top], dtype=np.float32)
+    got = impl.aggregate(np.array([0, 0, 1, 1]), values, func="quantile", q=0.25, method="linear")
+    np.testing.assert_allclose(got, [-float(top) / 2, 0.625 * float(top)], rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "values, q, method",
+    [
+        ([2**53, 2**53 + 3], 0.3, "linear"),
+        ([2**53, 2**53 + 3], 0.7, "linear"),
+        ([3, 2**54 + 1], 0.5, "midpoint"),
+        ([3, 2**54 + 1], 0.5, "linear"),
+        ([-(2**62) - 7, 2**62 + 5], 0.1, "linear"),
+    ],
+)
+def test_wide_integers_round_alike_in_every_backend(values, q, method):
+    """Integers beyond the float mantissa are interpolated from their exact
+    difference and middle, rounded once - the same float in every backend."""
+    group_idx = np.array([0, 0])
+    for dtype in (np.int64, np.uint64) if min(values) >= 0 else (np.int64,):
+        a = np.array(values, dtype=dtype)
+        answers = [
+            np.asarray(aggregate(group_idx, a, func="quantile", q=q, method=method), dtype=np.float64)
+            for aggregate in (aggregate_np, aggregate_nb, aggregate_py)
+        ]
+        np.testing.assert_array_equal(answers[1], answers[0])
+        np.testing.assert_array_equal(answers[2], answers[0])
+
+
+@pytest.mark.parametrize("q", [0.1, 0.25, 0.5, 0.75, 0.9])
+def test_ticks_further_apart_than_int64_reaches(q):
+    """Two durations of a nanosecond unit centuries apart: their difference
+    leaves int64, and the quantile between them is the one of the numpy
+    backend in the numba one as well."""
+    a = np.array([-6 * 10**18, 6 * 10**18, -5, 7], dtype="timedelta64[ns]")
+    group_idx = np.array([0, 0, 1, 1])
+    for method in ("linear", "midpoint"):
+        want = aggregate_np(group_idx, a, func="quantile", q=q, method=method)
+        got = aggregate_nb(group_idx, a, func="quantile", q=q, method=method)
+        np.testing.assert_array_equal(got, want)
 
 
 @pytest.mark.parametrize("q", [0.25, 0.75])
@@ -160,6 +221,7 @@ def test_linear_interpolation_across_int64_range(impl, q):
 
 
 def test_midpoint_of_int16_and_uint64(impl):
+    """The middle of a narrow pair and of the widest unsigned one does not wrap."""
     group_idx = np.array([0, 0, 1, 1])
     got = impl.aggregate(group_idx, np.array([30000, 32000, 1, 3], dtype=np.int16), func="quantile", method="midpoint")
     np.testing.assert_array_equal(got, [31000.0, 2.0])
@@ -167,4 +229,4 @@ def test_midpoint_of_int16_and_uint64(impl):
     got = impl.aggregate(
         np.array([0, 0]), np.array([big - 3, big], dtype=np.uint64), func="quantile", method="midpoint"
     )
-    np.testing.assert_allclose(got, [float(big)], rtol=1e-15)
+    np.testing.assert_array_equal(got, [float(big)])

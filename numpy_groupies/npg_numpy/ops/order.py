@@ -77,17 +77,18 @@ def median_op(
     return ret
 
 
-def interpolate(lower: Any, upper: Any, gamma: float) -> Any:
+def _interpolate(lower: Any, upper: Any, gamma: float) -> Any:
     """The value a fraction ``gamma`` of the way from ``lower`` to ``upper``,
     the way numpy's own ``_lerp`` takes it: grown from the lower value below a
     half, shrunk from the upper one from a half on - so that the answer is the
-    upper value at a gamma of one.  Two finite floats further apart than the
-    largest float overflow their difference: their weighted sum does not.
-    The numba backend and the pure python one interpolate the same way."""
-    with np.errstate(over="ignore", invalid="ignore"):
-        # (the overflow of the difference is the case taken care of below)
-        diff = upper - lower
-    if not np.isfinite(diff) and np.isfinite(lower) and np.isfinite(upper):
+    upper value at a gamma of one.  Two floats further apart than the largest
+    float, or an infinite one, overflow their difference: their weighted sum
+    does not, and it is the infinite one where one is (numpy answers a nan for
+    the quantile between a number and an infinity).  The numba backend and the
+    pure python one interpolate the same way.  The caller ignores the overflow
+    of the difference, which is the case taken care of here."""
+    diff = upper - lower
+    if not np.isfinite(diff):
         return lower * (1.0 - gamma) + upper * gamma
     if gamma < 0.5:
         return lower + diff * gamma
@@ -133,46 +134,49 @@ def quantile_op(
     # sum and their difference are exact then, where their own dtype wraps
     # (int8 100 + 100, int64 max - min) and a bool adds as an or
     promote = np.issubdtype(a_srt.dtype, np.integer) or np.issubdtype(a_srt.dtype, np.bool_)
-    for grp in range(starts.size):
-        start, count = starts[grp], counts[grp]
-        # the virtual index of the quantile, in fractions of the way from
-        # 0 to n - 1 of the sorted group
-        pos = q * (count - 1)
-        if method == "nearest":
-            # numpy rounds the index to the nearest element, halves to even
-            # (np.round), and takes that element as it is
-            index = min(int(np.round(pos)), count - 1)
-            part = np.partition(a_srt[start : start + count], index)
-            vals[grp] = part[index]
-            continue
-        lower_index = int(np.floor(pos))
-        upper_index = int(np.ceil(pos))
-        # the element at upper_index lands sorted, the ones before it stay
-        # unsorted - their max is the one below (np.partition orders complex
-        # values lexicographically, so the dtype is kept)
-        part = np.partition(a_srt[start : start + count], upper_index)
-        upper = part[upper_index]
-        if lower_index == upper_index:
-            # the quantile is one of the values of the group - the middle of
-            # it and itself would double it first, which wraps an integer,
-            # overflows the largest float and makes a True a half
-            vals[grp] = upper
-            continue
-        if promote:
-            lower = int(part[:upper_index].max())
-            upper = int(upper)
-        else:
-            lower = part[:upper_index].max()
-        gamma = 0.5 if method == "midpoint" else pos - lower_index
-        if method == "lower":
-            vals[grp] = lower
-        elif method == "higher":
-            vals[grp] = upper
-        elif promote and gamma == 0.5:
-            # the middle of two integers: their exact sum, rounded once
-            vals[grp] = (lower + upper) / 2
-        else:
-            vals[grp] = interpolate(lower, upper, gamma)
+    # the difference of two neighbours may overflow - the interpolation takes
+    # care of it, once per call and not once per group
+    with np.errstate(over="ignore", invalid="ignore"):
+        for grp in range(starts.size):
+            start, count = starts[grp], counts[grp]
+            # the virtual index of the quantile, in fractions of the way from
+            # 0 to n - 1 of the sorted group
+            pos = q * (count - 1)
+            if method == "nearest":
+                # numpy rounds the index to the nearest element, halves to even
+                # (np.round), and takes that element as it is
+                index = min(int(np.round(pos)), count - 1)
+                part = np.partition(a_srt[start : start + count], index)
+                vals[grp] = part[index]
+                continue
+            lower_index = int(np.floor(pos))
+            upper_index = int(np.ceil(pos))
+            # the element at upper_index lands sorted, the ones before it stay
+            # unsorted - their max is the one below (np.partition orders complex
+            # values lexicographically, so the dtype is kept)
+            part = np.partition(a_srt[start : start + count], upper_index)
+            upper = part[upper_index]
+            if lower_index == upper_index:
+                # the quantile is one of the values of the group - the middle of
+                # it and itself would double it first, which wraps an integer,
+                # overflows the largest float and makes a True a half
+                vals[grp] = upper
+                continue
+            if promote:
+                lower = int(part[:upper_index].max())
+                upper = int(upper)
+            else:
+                lower = part[:upper_index].max()
+            gamma = 0.5 if method == "midpoint" else pos - lower_index
+            if method == "lower":
+                vals[grp] = lower
+            elif method == "higher":
+                vals[grp] = upper
+            elif promote and gamma == 0.5:
+                # the middle of two integers: their exact sum, rounded once
+                vals[grp] = (lower + upper) / 2
+            else:
+                vals[grp] = _interpolate(lower, upper, gamma)
     if np.issubdtype(a_srt.dtype, np.inexact):
         # like np.quantile, any nan poisons its whole group - partition does
         # not order nans, so a per-group reduction finds them, and the poison

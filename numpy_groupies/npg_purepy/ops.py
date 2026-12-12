@@ -3,6 +3,7 @@ package, computed with python numbers and sequences - no numpy in sight."""
 
 from __future__ import annotations
 
+import cmath
 import itertools
 import math
 import numbers
@@ -304,11 +305,13 @@ def _unboxed(value: Any) -> Any:
 
 def _interpolate(lower: Any, upper: Any, gamma: float) -> Any:
     """The value a fraction ``gamma`` of the way from ``lower`` to ``upper``,
-    as numpy's ``_lerp`` takes it - the twin of ``interpolate`` of the numpy
-    backend, in python numbers: two finite floats further apart than the
-    largest float overflow their difference, their weighted sum does not."""
+    as numpy's ``_lerp`` takes it - the twin of ``_interpolate`` of the numpy
+    backend, in python numbers: two floats further apart than the largest
+    float, or an infinite one, overflow their difference, their weighted sum
+    does not (``cmath`` asks a complex value without its magnitude, which
+    overflows of its own)."""
     diff = upper - lower
-    if math.isinf(abs(diff)) and not math.isinf(abs(lower)) and not math.isinf(abs(upper)):
+    if not cmath.isfinite(diff):
         return lower * (1.0 - gamma) + upper * gamma
     if gamma < 0.5:
         return lower + diff * gamma
@@ -345,9 +348,10 @@ def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
     if method == "higher":
         return upper
     if lower_index == upper_index:
-        # the quantile is one of the values - the middle of it and itself
-        # would double it first, which overflows the largest float
-        return lower * 1.0 if method == "midpoint" else lower
+        # the quantile is one of the values, as a float as the other backends
+        # answer it - the middle of it and itself would double it first,
+        # which overflows the largest float
+        return lower * 1.0
     lower, upper = _unboxed(lower), _unboxed(upper)
     gamma = 0.5 if method == "midpoint" else pos - lower_index
     if isinstance(lower, int) and isinstance(upper, int) and gamma == 0.5:
