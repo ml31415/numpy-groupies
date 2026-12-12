@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from numpy_groupies.functions import FUNCTIONS, complex_real_result, takes_strings
 
 if TYPE_CHECKING:
+    import numpy as np
     import numpy.typing as npt
 
     from numpy_groupies.typing import AScalar
@@ -27,7 +28,7 @@ NON_INTEGER_GROUP_IDX = "group_idx must be of integer type"
 # the shape of the labels: the groups of one dimension, or a row of labels per
 # dimension of the answer - a dimension beyond that names no group
 GROUP_IDX_TOO_MANY_DIMS = "group_idx must be 1-D, or 2-D with one row of labels per output dimension"
-NEGATIVE_INDICES = "negative indices not supported"
+NEGATIVE_INDICES = "negative indices not supported - skip_negative_idx=True skips their rows"
 TOO_LARGE = "one or more indices are too large"
 TOO_LARGE_FOR_SIZE = f"{TOO_LARGE} for size {{size}}"
 # the same sentence for the compiled code, which can only concatenate and call ``str()``
@@ -126,6 +127,19 @@ INT64_MIN = -(2**63)
 def _dtype_kind(dtype: Any) -> str | None:
     """The kind of a numpy dtype, or None for what is not one."""
     return getattr(dtype, "kind", None)
+
+
+def count_groups(group_idx: npt.NDArray[np.integer] | Sequence[int]) -> int:
+    """The number of the groups the labels name, where no size is given: one
+    past the largest label - none where every label is negative (skipped, or
+    refused by the kernel after).
+
+    A python integer, whatever the dtype of the labels: an unsigned label
+    beyond int64 stays what it is.  An array is asked for its largest label
+    by numpy, a sequence by python.
+    """
+    largest = int(max(group_idx) if isinstance(group_idx, Sequence) else group_idx.max())
+    return max(largest + 1, 0)
 
 
 def is_integer_dtype(dtype: Any) -> bool:

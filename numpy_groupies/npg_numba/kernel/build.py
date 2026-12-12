@@ -12,7 +12,11 @@ import numpy.typing as npt
 from numpy_groupies.functions import ExtraSlot, func_extras
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.call import StateLayout, build_driver_call
-from numpy_groupies.npg_numba.kernel.checks import fill_differs, raise_too_large_for_size, resolve_max_groups
+from numpy_groupies.npg_numba.kernel.checks import (
+    fill_differs,
+    raise_too_large_for_size,
+    resolve_max_groups,
+)
 from numpy_groupies.npg_numba.kernel.stub import make_stub
 from numpy_groupies.npg_numba.kernel.temporal import TickKernel, tick_call, tick_handle, tick_python_call
 from numpy_groupies.npg_numba.mt import (
@@ -23,6 +27,7 @@ from numpy_groupies.npg_numba.mt import (
 from numpy_groupies.typing import AResult, AScalar
 from numpy_groupies.validation import (
     NEGATIVE_INDICES,
+    count_groups,
 )
 
 # ---------------------------------------------------------------------------
@@ -57,10 +62,11 @@ def _proxy_state_bytes(state_size: int) -> Callable[..., int]:
 def build_driver(
     name: str, passes: Any, suffix: str, multi_threading: bool = False
 ) -> Callable[..., AResult | list[AResult]]:
-    """The driver of an operation: the two arrays, the size, the two dtypes and
-    the fill value - plus, for an operation that has one, its own argument as
-    the last one, with a default so that an operation without one hands the
-    driver nothing and the zero passes on.
+    """The driver of an operation: the two arrays, the size, the two dtypes,
+    the fill value and whether a negative index is skipped - plus, for an
+    operation that has one, its own argument as the last one, with a default
+    so that an operation without one hands the driver nothing and the zero
+    passes on.
 
     The parallel driver takes the number of the threads as its first argument:
     the pool's threads are read when the wrapper is built - a number read
@@ -77,12 +83,23 @@ def build_driver(
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
+            skip_negative_idx: bool,
             extra: ExtraSlot = 0,
             machine: Any = None,
             state_bytes: int = 8,
         ) -> AResult | list[AResult]:
             result: AResult | list[AResult] = passes(
-                group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, extra, n_threads, machine, state_bytes
+                group_idx,
+                a,
+                size_arg,
+                out_dtype,
+                aux_dtype,
+                fill_value,
+                skip_negative_idx,
+                extra,
+                n_threads,
+                machine,
+                state_bytes,
             )
             return result
 
@@ -95,14 +112,39 @@ def build_driver(
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        skip_negative_idx: bool,
         extra: ExtraSlot = 0,
     ) -> AResult | list[AResult]:
         result: AResult | list[AResult] = passes(
-            group_idx, a, resolve_max_groups(group_idx, size_arg), out_dtype, aux_dtype, fill_value, extra
+            group_idx,
+            a,
+            resolve_max_groups(group_idx, size_arg),
+            out_dtype,
+            aux_dtype,
+            fill_value,
+            skip_negative_idx,
+            extra,
         )
         return result
 
     return njit_stable(driver, name=f"{name}{suffix}")
+
+
+@njit_stable
+def first_in_group(group_idx: npt.NDArray[np.integer]) -> int:
+    """The first row that is in a group - the length where none is.
+
+    The state of an operation is seeded with the first value it will see (the
+    exactness gates of the integer averages start their extrema there), and a
+    row of a skipped negative index is no value of any group: a value it
+    holds must not widen the extrema the gates refuse on.  Almost always the
+    answer of the first row.
+    """
+    for i in range(group_idx.shape[0]):
+        if group_idx[i] >= 0:
+            return i
+    n_rows: int = group_idx.shape[0]
+    return n_rows
 
 
 class KernelHandle(NamedTuple):
@@ -383,10 +425,12 @@ def build_kernel(
 
         kernel = njit_stable(kernel, name=f"{op_name}_kernel")
 
-        def _raise_fault(fault: int, n_groups: int) -> None:
+        def _raise_fault(fault: int, n_groups: int, skip_negative_idx: bool) -> None:
             # the indices complaint, in the words of the validation module -
-            # the kernel could not raise it itself
-            if fault & 1:
+            # the kernel could not raise it itself.  A negative index the
+            # kernel skipped in any case: the call decides whether that is
+            # what it asked for
+            if fault & 1 and not skip_negative_idx:
                 raise ValueError(NEGATIVE_INDICES)
             if fault & 2:
                 raise_too_large_for_size(n_groups)
@@ -405,12 +449,13 @@ def build_kernel(
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
+            skip_negative_idx: bool,
             extra: ExtraSlot,
         ) -> AResult | list[AResult]:
             st = init_c(n_groups, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
-            seed_c(st, a)
+            seed_c(st, a[first_in_group(group_idx) :])
             fault = kernel(group_idx, a, st, fill_value, extra, n_groups)
-            _raise_fault(fault, n_groups)
+            _raise_fault(fault, n_groups, skip_negative_idx)
             return finish_pass(st, n_groups, len(group_idx), fill_value, extra)
 
         passes = njit_stable(passes, name=f"{op_name}_passes")
@@ -437,21 +482,22 @@ def build_kernel(
                 out_dtype: np.dtype,
                 aux_dtype: np.dtype,
                 fill_value: float,
+                skip_negative_idx: bool,
                 extra: ExtraSlot,
                 n_threads: int,
                 machine: Any,
                 state_bytes: int,
             ) -> AResult | list[AResult]:
-                # the scan for the largest index is written out here and not asked of
-                # ``resolve_max_groups``: in this parallel function the compiler spreads
-                # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
-                n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
+                # the count of the groups is inlined (``count_groups``): in this
+                # parallel function the compiler spreads its scan over the threads
+                # (5 million indices: 0.5 ms against 1.5 ms)
+                n_groups = size_arg if size_arg >= 0 else count_groups(group_idx)
                 n_values = len(group_idx)
                 threads = mt_thread_plan(n_groups, n_threads, n_values, state_size, state_bytes, machine)
                 if threads < 2:
                     # not worth it, or only one thread: the sequential path,
                     # with its result bit for bit
-                    return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra)
+                    return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, extra)
                 # one chunk and one state per thread the plan asks for: the
                 # state of a chunk is the state of the chunk, so no two
                 # threads ever write into the same one - no lock, and the
@@ -465,12 +511,19 @@ def build_kernel(
                     init_c(n_groups, n_values, out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
                     for _ in range(n_states)
                 ]
+                # a chunk with no row in a group is seeded with the first row
+                # of the input that is in one: a value of the data, which
+                # widens the extrema of the gates by nothing
+                first = first_in_group(group_idx)
                 for c in nb.prange(n_chunks):
                     start = c * chunk
                     stop = min(start + chunk, n_values)
                     if stop > start:
                         state = states[c]
-                        seed_c(state, a[start:stop])
+                        seed_from = start + first_in_group(group_idx[start:stop])
+                        if seed_from >= stop:
+                            seed_from = first
+                        seed_c(state, a[seed_from:])
                         faults[c] = kernel(group_idx[start:stop], a[start:stop], state, fill_value, extra, n_groups)
                 # the states, folded in the order of their index
                 acc = states[0]
@@ -479,7 +532,7 @@ def build_kernel(
                 fault = faults[0]
                 for c in range(1, n_chunks):
                     fault |= faults[c]
-                _raise_fault(fault, n_groups)
+                _raise_fault(fault, n_groups, skip_negative_idx)
                 return finish_pass(acc, n_groups, n_values, fill_value, extra)
 
             mt_passes = njit_stable(mt_passes, name=f"{op_name}_mt_passes", parallel=True)

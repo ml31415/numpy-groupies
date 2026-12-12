@@ -12,7 +12,11 @@ from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import build_custom_kernel, build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
-from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, fill_differs, raise_too_large_for_size
+from numpy_groupies.npg_numba.kernel.checks import (
+    checked_max_groups,
+    fill_differs,
+    raise_too_large_for_size,
+)
 from numpy_groupies.npg_numba.kernel.rules import (
     rule_bool,
     rule_int64,
@@ -23,7 +27,7 @@ from numpy_groupies.npg_numba.kernel.rules import (
 )
 from numpy_groupies.npg_numba.mt import mt_thread_plan
 from numpy_groupies.npg_numba.ordering import is_less
-from numpy_groupies.validation import NEGATIVE_INDICES
+from numpy_groupies.validation import NEGATIVE_INDICES, count_groups
 
 
 class ReductionState(NamedTuple):
@@ -428,6 +432,7 @@ def _ordered_driver_factory(nans: bool, last: bool) -> Callable[..., npt.NDArray
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        skip_negative_idx: bool,
     ) -> npt.NDArray[np.number]:
         size = checked_max_groups(group_idx, size_arg)
         out = np.full(size, fill_value, out_dtype)
@@ -436,7 +441,7 @@ def _ordered_driver_factory(nans: bool, last: bool) -> Callable[..., npt.NDArray
         # pointers around every store)
         seen = np.zeros(size, np.bool_)
         fault = scan(group_idx, a, out, seen)
-        if fault:
+        if fault and not skip_negative_idx:
             raise ValueError(NEGATIVE_INDICES)
         return out
 
@@ -488,17 +493,17 @@ def _ordered_mt_driver_factory(
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        skip_negative_idx: bool,
         extra: ExtraSlot,
         n_threads: int,
         machine: Any = None,
         state_bytes: int = 8,
     ) -> npt.NDArray[np.number]:
-        # the scan for the largest index is written out here and not asked of
-        # ``checked_max_groups``: in this parallel function the compiler
-        # spreads it over the threads (5 million indices: 0.5 ms against
-        # 1.5 ms), and the sequential driver behind it is not asked to scan
-        # a second time
-        size = np.max(group_idx) + 1
+        # the count of the groups is inlined (``count_groups``): in this parallel
+        # function the compiler spreads its scan over the threads (5 million
+        # indices: 0.5 ms against 1.5 ms), and the sequential driver behind it
+        # is not asked to scan a second time
+        size = count_groups(group_idx)
         if size_arg >= 0:
             # an explicit size may be larger than the largest index, never smaller
             if size > size_arg:
@@ -512,7 +517,7 @@ def _ordered_mt_driver_factory(
             # and without its pass for the size, which is known here
             out = np.full(size, fill_value, out_dtype)
             done = np.zeros(size, np.bool_)
-            if scan(group_idx, a, out, done):
+            if scan(group_idx, a, out, done) and not skip_negative_idx:
                 raise ValueError(NEGATIVE_INDICES)
             return out
         # one chunk per thread the plan asks for: the states of the chunks
@@ -533,7 +538,7 @@ def _ordered_mt_driver_factory(
             # kernel, not the builtin
             stop = np.minimum(start + chunk, n_values)
             faults[c] = scan(group_idx[start:stop], a[start:stop], outs[c], seen[c])
-        if faults.any():
+        if faults.any() and not skip_negative_idx:
             raise ValueError(NEGATIVE_INDICES)
         return combine(outs, seen)
 

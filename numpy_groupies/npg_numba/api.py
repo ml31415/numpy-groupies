@@ -12,13 +12,16 @@ from numpy_groupies.dtypes import is_temporal_input
 from numpy_groupies.exact import exact_integer_group_mean
 from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_kind
 from numpy_groupies.functions import aggregate_common_doc
+from numpy_groupies.inputs import (
+    drop_skipped_rows,
+)
 from numpy_groupies.npg_numba.dispatching import dispatch
 from numpy_groupies.registry import (
     FuncName,
     missing_impl_error,
 )
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
-from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA
+from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA, count_groups
 
 
 def _into_out(ret: AResult, out: AResult | None) -> AResult:
@@ -43,6 +46,7 @@ def aggregate(
     dtype: npt.DTypeLike | None = None,
     axis: int | None = None,
     out: AResult | None = None,
+    skip_negative_idx: bool = False,
     **kwargs: Any,
 ) -> AResult:
     try:
@@ -80,7 +84,9 @@ def aggregate(
                 raise ValueError(EMPTY_GROUP_IDX)
             # the NaT rows the nan variants drop would shrink the detected
             # group count - pin it before the filter
-            size = int(group_idx.max()) + 1
+            size = count_groups(group_idx)
+        # the engine skips the rows of a negative label in the loops of the
+        # kernels, and leaves them out where it asks numpy itself
         ret, _ = temporal_op(
             group_idx,
             a,
@@ -89,6 +95,7 @@ def aggregate(
             dtype,
             order=order,
             axis=axis,
+            skip_negative_idx=skip_negative_idx,
             **kwargs,
         )
         return _into_out(ret, out)
@@ -98,7 +105,10 @@ def aggregate(
         # loop memoized in the bounded LRU of this backend
         if out is not None:
             raise NotImplementedError("out= is only supported for named functions") from None
-        return cast("AResult", op(group_idx, a, size, fill_value, order, dtype, axis, **kwargs))
+        return cast(
+            "AResult",
+            op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs),
+        )
 
     if funcname in ("mean", "nanmean") and isinstance(a, np.ndarray) and a.dtype.kind in "iu" and a.size:
         # these integer sums can leave the window float64 represents exactly,
@@ -106,9 +116,17 @@ def aggregate(
         # own accumulation pass) - the exact answer comes from the limb sums,
         # like the numpy backend computes it
         try:
-            ret = cast(AResult, op(group_idx, a, size, fill_value, order, dtype, axis, **kwargs))
+            ret = cast(
+                AResult,
+                op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs),
+            )
         except OverflowError:
-            n = int(group_idx.max()) + 1 if size is None else cast("int", size)
+            # (the labels as the caller gave them - a list is one, too)
+            group_idx = np.asarray(group_idx)
+            n = count_groups(group_idx) if size is None else cast("int", size)
+            if skip_negative_idx:
+                # the limb sums of numpy take no negative label
+                group_idx, a, _ = drop_skipped_rows(group_idx, a)
             out_dtype = np.dtype(dtype) if dtype is not None else np.dtype(np.float64)
             ret = cast(
                 AResult,
@@ -122,7 +140,8 @@ def aggregate(
             )
         return _into_out(ret, out)
 
-    return _into_out(cast(AResult, op(group_idx, a, size, fill_value, order, dtype, axis, **kwargs)), out)
+    ret = op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs)
+    return _into_out(cast(AResult, ret), out)
 
 
 aggregate.__doc__ = (

@@ -13,6 +13,13 @@ if TYPE_CHECKING:
     from numpy_groupies.typing import AResult, AValue
 
 
+# the gather answers every item by its group: a skipped item has none
+UAGGREGATE_SKIPS_NO_ROW = (
+    "uaggregate answers every item by its group and takes no skip_negative_idx=True - "
+    "an item of a skipped negative label has no group"
+)
+
+
 class UAggregate(Protocol):
     """The signature of ``uaggregate``."""
 
@@ -60,7 +67,13 @@ def bind_uaggregate(
         supports this, the others raise ``NotImplementedError``.
 
         See also ``aggregate``, ``unpack``, ``unpack_into``.
+
+        Every item is answered by its group, so ``skip_negative_idx=True`` is
+        refused: the item of a skipped negative label has no group to be
+        answered by.
         """
+        if kwargs.get("skip_negative_idx"):
+            raise ValueError(UAGGREGATE_SKIPS_NO_ROW)
         ret = aggregate(group_idx, a, **kwargs)
         if out is None:
             return unpack(group_idx, ret)  # type: ignore[no-any-return]

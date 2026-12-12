@@ -15,6 +15,7 @@ from numpy_groupies.functions import ExtraSlot, func_extras
 from numpy_groupies.npg_numba.grouped.place import group_mt_setup, place_values
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
+from numpy_groupies.validation import count_groups
 
 # Every operation of the group path names the cost per value of its
 # sequential kernel (``NS_PER_VALUE_*`` in the modules of the operations),
@@ -72,10 +73,11 @@ def _group_drivers(
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        skip_negative_idx: bool,
         extra: ExtraSlot,
     ) -> npt.NDArray[np.number]:
         out = np.full(n_groups, fill_value, out_dtype)
-        counts, starts, a_sorted = place_values(group_idx, a, n_groups)
+        counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
         largest = 0
         for g in range(n_groups):
             largest = max(largest, counts[g])
@@ -93,21 +95,21 @@ def _group_drivers(
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        skip_negative_idx: bool,
         extra: ExtraSlot,
         n_threads: int,
         cache_limit: int = 0,
         state_bytes: int = 8,
     ) -> npt.NDArray[np.number]:
         # the number of the groups, resolved once for the setup and for the
-        # sequential passes behind it.  The scan for the largest index is
-        # written out here and not asked of ``resolve_max_groups``: in this
-        # parallel function the compiler spreads it over the threads (5
+        # sequential passes behind it - inlined (``count_groups``): in this
+        # parallel function the compiler spreads its scan over the threads (5
         # million indices: 0.5 ms against 1.5 ms)
-        n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
-        setup = group_mt_setup(group_idx, a, n_groups, ns_per_value, n_threads)
+        n_groups = size_arg if size_arg >= 0 else count_groups(group_idx)
+        setup = group_mt_setup(group_idx, a, n_groups, ns_per_value, n_threads, skip_negative_idx)
         if setup is None:
             # not worth a parallel region: the sequential passes, bit for bit
-            return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, extra)
+            return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, extra)
         # unpacked before the prange - a tuple that crosses the parallel
         # border trips numba's gufunc creation (parfor_lowering reads a .loc
         # of it that is not there)
@@ -137,8 +139,10 @@ def _group_drivers(
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
+            skip_negative_idx: bool,
         ) -> npt.NDArray[np.number]:
-            return passes(group_idx, a, resolve_max_groups(group_idx, size_arg), out_dtype, aux_dtype, fill_value, 0)
+            n_groups = resolve_max_groups(group_idx, size_arg)
+            return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, 0)
 
     elif n_extras == 2:
 
@@ -149,11 +153,12 @@ def _group_drivers(
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
+            skip_negative_idx: bool,
             first: Any,
             second: Any,
         ) -> npt.NDArray[np.number]:
             n_groups = resolve_max_groups(group_idx, size_arg)
-            return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, (first, second))
+            return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, (first, second))
 
     else:  # pragma: no cover - no operation of this shape takes another number of them
         raise NotImplementedError(f"no driver for the {n_extras} arguments of {name}")

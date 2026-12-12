@@ -27,7 +27,15 @@ from numpy_groupies.fills import (
     resolve_fill_value,
 )
 from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
-from numpy_groupies.inputs import position_marker, shape_answer, validate_input
+from numpy_groupies.inputs import (
+    drop_skipped_rows,
+    fill_after_skipping,
+    position_marker,
+    restore_skipped_rows,
+    shape_answer,
+    skipped_rows_marker,
+    validate_input,
+)
 from numpy_groupies.registry import (
     Registry,
     get_aliasing,
@@ -137,9 +145,15 @@ def aggregate_with(
     dtype: npt.DTypeLike | None = None,
     axis: int | None = None,
     out: AResult | None = None,
+    skip_negative_idx: bool = False,
     **kwargs: Any,
 ) -> AResult:
-    """The answer of one call of a numpy based backend."""
+    """The answer of one call of a numpy based backend.
+
+    The operations of numpy cannot skip a negative label in a loop of their
+    own: the rows of one are taken out of the call before, and the answer is
+    given the rows back after (``inputs.drop_skipped_rows``).
+    """
     # taken only so every backend's signature is the same; there is no
     # compiled loop here to write into
     if out is not None:
@@ -153,8 +167,13 @@ def aggregate_with(
         order=order,
         axis=axis,
         func_name=resolve_name(func, aliasing),
+        skip_negative_idx=skip_negative_idx,
     )
     group_idx, a, flat_size, ndim_idx = validated[:4]
+    # the rows of a skipped negative label: in no group, and out of the call
+    keep = None
+    if skip_negative_idx:
+        group_idx, a, keep = drop_skipped_rows(group_idx, a)
 
     if group_idx.dtype == np.dtype("uint64"):
         # Force conversion to signed int, to avoid issues with bincount etc later
@@ -184,7 +203,7 @@ def aggregate_with(
             group_idx,
             a,
             flat_size,
-            marker,
+            marker if keep is None else skipped_rows_marker(funcname, marker),
             dtype,
             order=order,
             axis=axis,
@@ -193,7 +212,9 @@ def aggregate_with(
         if marker is fill_value:
             # the fill value as the temporal operation read it - where the
             # mark of the positions stood in for it, it stays the caller's
-            fill_value = answered_fill
+            fill_value = fill_after_skipping(funcname, fill_value, answered_fill, keep)
+        # the mark of an absent group, of the fill value the operation resolved
+        ret = restore_skipped_rows(ret, keep, funcname, fill_value, position_marker(validated, fill_value))
     elif not isinstance(funcname, str):
         # a caller's callable: the requested dtype is the one it gets; the
         # fill assumes a floating result without one, so a nan default does
@@ -214,7 +235,10 @@ def aggregate_with(
         check_fill_kind(fill_value, getattr(a, "dtype", None))
         fill_value = resolve_fill_value(funcname, fill_value, dtype)
         check_fill_value(fill_value, dtype, func=funcname)
-        ret = op(group_idx, a, flat_size, fill_value=position_marker(validated, fill_value), dtype=dtype, **kwargs)
+        marker = position_marker(validated, fill_value)
+        op_fill = marker if keep is None else skipped_rows_marker(funcname, marker)
+        ret = op(group_idx, a, flat_size, fill_value=op_fill, dtype=dtype, **kwargs)
+        ret = restore_skipped_rows(ret, keep, funcname, fill_value, marker)
 
     if ndim_idx <= 1 and funcname == "topk":
         # shape is (size, k), not one-out-per-in
