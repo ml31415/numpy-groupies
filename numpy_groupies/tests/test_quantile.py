@@ -97,6 +97,7 @@ def test_complex_group_keeps_complex_dtype(impl, block):
         (np.array([100, 102, 104, 110, 114], dtype=np.int8), [102.0, 112.0]),
         (np.array([240, 242, 244, 250, 254], dtype=np.uint8), [242.0, 252.0]),
     ],
+    ids=["int8", "int8 beyond its sum", "uint8 beyond its sum"],
 )
 def test_integer_values_answer_float(impl, a, expected, method):
     """The quantile of integers is a float, as it is in numpy - the value

@@ -67,7 +67,8 @@ def _median(x: Sequence[Any]) -> Any:
         # any nan poisons the whole group, shaped like the values (x[0] * nan
         # answers a complex group with a complex nan, as np.median does)
         return x[0] * math.nan
-    srt = sorted(x)
+    # (the complex values in numpy's lexicographic order, as the quantile orders them)
+    srt = _sorted_values(x)
     mid = len(srt) // 2
     if len(srt) % 2 == 1:
         return srt[mid]

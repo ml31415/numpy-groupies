@@ -185,6 +185,7 @@ _FLOAT_MAX = np.finfo(np.float64).max
         (np.array([_FLOAT_MAX / 2, _FLOAT_MAX]), 0.75 * _FLOAT_MAX),
         (np.array([1.0, np.inf]), np.inf),
         (np.array([-np.inf, np.inf]), np.nan),
+        (np.array([1 + 2j, 3 - 1j]), 2 + 0.5j),
     ],
     ids=[
         "bool",
@@ -202,6 +203,7 @@ _FLOAT_MAX = np.finfo(np.float64).max
         "float sum",
         "infinity",
         "infinities",
+        "complex",
     ],
 )
 def test_middle_of_even_group(impl, func, kwargs, a, expected):

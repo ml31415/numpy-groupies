@@ -25,13 +25,15 @@ from typing import Any
 def as_python_number(value: Any) -> Any:
     """A number of numpy as the python number of its kind - an integer or a
     bool as the python integer, a float as the python float, a complex value
-    as the python complex one; every other value as it is."""
-    kind = getattr(getattr(value, "dtype", None), "kind", None)
+    as the python complex one; every other value as it is, and so is a float
+    wider than the python one (a long double), whose bits it would cut."""
+    dtype: Any = getattr(value, "dtype", None)
+    kind = getattr(dtype, "kind", None)
     if kind in ("b", "i", "u"):
         return int(value)
-    if kind == "f":
+    if kind == "f" and dtype.itemsize <= 8:
         return float(value)
-    if kind == "c":
+    if kind == "c" and dtype.itemsize <= 16:
         return complex(value)
     return value
 

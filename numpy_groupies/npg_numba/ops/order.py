@@ -120,8 +120,9 @@ def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
     (``_interpolate``, a float - summing in their own dtype overflows, int64
     2**62 + 2**62, and adds bool as a logical or), the ticks keep an exact
     int64 mean, rounded half to even (``_tick_pair_average``), where a pair
-    around the epoch carries more bits than the 53 of a float64 mantissa.  The flag is a constant of the closure, so the
-    branch that does not belong to the call is not even typed.
+    around the epoch carries more bits than the 53 of a float64 mantissa.
+    The flag is a constant of the closure, so the branch that does not
+    belong to the call is not even typed.
     """
 
     @njit_stable(name=f"{'tick_' if ticks else ''}median_middle")
@@ -145,9 +146,6 @@ def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
         return average
 
     return middle
-
-
-_middle = _middle_factory(False)
 
 
 def _tick_pair_average(lower: int, upper: int) -> int:
