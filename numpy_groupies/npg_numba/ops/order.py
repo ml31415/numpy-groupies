@@ -194,9 +194,16 @@ def _quantile_at(a_sorted: npt.NDArray[np.number], begin: int, m: int, q: float,
     else:
         gamma = pos - lower_index
     if isinstance(a_sorted[begin], np.int64) and gamma == 0.5:
-        # Sum the halves before conversion. The endpoints can differ by
-        # nearly 2**64 even when their midpoint is exactly representable.
-        return (lower // 2 + upper // 2) + 0.5 * (lower % 2 + upper % 2)
+        # the middle of two int64, of the halves: the two may lie almost 2**64
+        # apart, which their sum leaves, and a float of each loses the half
+        # the middle may be (the floor division and its remainder are exact)
+        middle: np.number = (lower // 2 + upper // 2) + 0.5 * (lower % 2 + upper % 2)  # type: ignore[operator]
+        return middle
+    if not np.isfinite(diff) and np.isfinite(lower * 1.0) and np.isfinite(upper * 1.0):
+        # two finite floats further apart than the largest float: the
+        # difference overflows, the weighted sum of the two does not
+        weighted: np.number = lower * (1.0 - gamma) + upper * gamma
+        return weighted
     if gamma < 0.5:
         # the quantile, interpolated from the lower neighbour
         interpolated: np.number = lower * 1.0 + diff * gamma

@@ -128,3 +128,43 @@ def test_halfway_across_int64_range(impl, method):
     values = np.array([limits.min, limits.max], dtype=np.int64)
     got = impl.aggregate(np.array([0, 0]), values, func="quantile", q=0.5, method=method)
     np.testing.assert_array_equal(got, [-0.5])
+
+
+_FLOAT_MAX = np.finfo(np.float64).max
+
+
+@pytest.mark.parametrize(
+    "values, q, method, expected",
+    [
+        ([_FLOAT_MAX, _FLOAT_MAX], 0.5, "midpoint", _FLOAT_MAX),
+        ([_FLOAT_MAX / 2, _FLOAT_MAX], 0.5, "midpoint", 0.75 * _FLOAT_MAX),
+        ([-_FLOAT_MAX, _FLOAT_MAX], 0.5, "linear", 0.0),
+        ([-_FLOAT_MAX, _FLOAT_MAX], 0.25, "linear", -_FLOAT_MAX / 2),
+        ([-_FLOAT_MAX, _FLOAT_MAX], 0.5, "midpoint", 0.0),
+    ],
+)
+def test_interpolation_of_floats_at_end_of_range(impl, values, q, method, expected):
+    """Two floats whose sum or difference leaves the range of a float still
+    interpolate to the value between them."""
+    got = impl.aggregate(np.array([0, 0]), np.array(values), func="quantile", q=q, method=method)
+    np.testing.assert_allclose(got, [expected])
+
+
+@pytest.mark.parametrize("q", [0.25, 0.75])
+def test_linear_interpolation_across_int64_range(impl, q):
+    """The difference of the ends of int64 leaves int64 - a quarter of the way is still found."""
+    limits = np.iinfo(np.int64)
+    values = np.array([limits.min, limits.max], dtype=np.int64)
+    got = impl.aggregate(np.array([0, 0]), values, func="quantile", q=q, method="linear")
+    np.testing.assert_allclose(got, [(q - 0.5) * 2.0**64], rtol=1e-15)
+
+
+def test_midpoint_of_int16_and_uint64(impl):
+    group_idx = np.array([0, 0, 1, 1])
+    got = impl.aggregate(group_idx, np.array([30000, 32000, 1, 3], dtype=np.int16), func="quantile", method="midpoint")
+    np.testing.assert_array_equal(got, [31000.0, 2.0])
+    big = np.iinfo(np.uint64).max
+    got = impl.aggregate(
+        np.array([0, 0]), np.array([big - 3, big], dtype=np.uint64), func="quantile", method="midpoint"
+    )
+    np.testing.assert_allclose(got, [float(big)], rtol=1e-15)
