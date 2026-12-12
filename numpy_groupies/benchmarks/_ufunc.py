@@ -16,16 +16,12 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.benchmarks._shared import name_function, refuse_temporal
-
-
-def _count_groups(group_idx: npt.NDArray[np.integer]) -> int:
-    """The number of the groups: one more than the largest label."""
-    return int(group_idx.max()) + 1
+from numpy_groupies.validation import count_groups
 
 
 def _sum(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray[Any]:
     ret = np.zeros(
-        _count_groups(group_idx), dtype=np.result_type(a.dtype, np.int64) if a.dtype.kind in "biu" else a.dtype
+        count_groups(group_idx), dtype=np.result_type(a.dtype, np.int64) if a.dtype.kind in "biu" else a.dtype
     )
     np.add.at(ret, group_idx, a)
     return ret
@@ -33,14 +29,14 @@ def _sum(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray
 
 def _prod(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray[Any]:
     ret = np.ones(
-        _count_groups(group_idx), dtype=np.result_type(a.dtype, np.int64) if a.dtype.kind in "biu" else a.dtype
+        count_groups(group_idx), dtype=np.result_type(a.dtype, np.int64) if a.dtype.kind in "biu" else a.dtype
     )
     np.multiply.at(ret, group_idx, a)
     return ret
 
 
 def _len(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray[Any]:
-    ret = np.zeros(_count_groups(group_idx), dtype=np.int64)
+    ret = np.zeros(count_groups(group_idx), dtype=np.int64)
     np.add.at(ret, group_idx, 1)
     return ret
 
@@ -50,7 +46,7 @@ def _extreme(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any], ufunc: np.
     ``maximum`` hand a nan on, as the plain functions of the package do.  A
     group without a value answers the nan of a floating result, the zero of
     an integral one - the fill of the package."""
-    n_groups = _count_groups(group_idx)
+    n_groups = count_groups(group_idx)
     ret = np.full(n_groups, start, dtype=a.dtype)
     with np.errstate(invalid="ignore"):
         # a nan against a number is the nan, and no fault
@@ -73,7 +69,7 @@ def _max(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray
 
 def _all_of(group_idx: npt.NDArray[np.integer], truth: npt.NDArray[np.bool_]) -> npt.NDArray[np.bool_]:
     """Whether every value of a group is true; a group without a value is not."""
-    ret = np.zeros(_count_groups(group_idx), dtype=bool)
+    ret = np.zeros(count_groups(group_idx), dtype=bool)
     ret[group_idx] = True
     np.logical_and.at(ret, group_idx, truth)
     return ret
@@ -81,7 +77,7 @@ def _all_of(group_idx: npt.NDArray[np.integer], truth: npt.NDArray[np.bool_]) ->
 
 def _any_of(group_idx: npt.NDArray[np.integer], truth: npt.NDArray[np.bool_]) -> npt.NDArray[np.bool_]:
     """Whether any value of a group is true."""
-    ret = np.zeros(_count_groups(group_idx), dtype=bool)
+    ret = np.zeros(count_groups(group_idx), dtype=bool)
     np.logical_or.at(ret, group_idx, truth)
     return ret
 
