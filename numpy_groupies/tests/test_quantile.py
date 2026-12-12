@@ -119,3 +119,12 @@ def test_linear_interpolation_across_int8_range(impl):
     values = np.array([-100, 100], dtype=np.int8)
     got = impl.aggregate(group_idx, values, func="percentile", q=25, method="linear")
     np.testing.assert_array_equal(got, [-50.0])
+
+
+@pytest.mark.parametrize("method", ["linear", "midpoint"])
+def test_halfway_across_int64_range(impl, method):
+    """Converting the endpoints to float before adding would lose half a unit."""
+    limits = np.iinfo(np.int64)
+    values = np.array([limits.min, limits.max], dtype=np.int64)
+    got = impl.aggregate(np.array([0, 0]), values, func="quantile", q=0.5, method=method)
+    np.testing.assert_array_equal(got, [-0.5])

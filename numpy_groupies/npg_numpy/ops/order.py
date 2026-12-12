@@ -110,9 +110,7 @@ def quantile_op(
     starts, counts = order.starts, order.counts
 
     vals = np.empty(starts.size, dtype=np.result_type(a_srt, np.float64))
-    # the two middles add in float64 for integral input: their own dtype
-    # overflows (int8 100 + 100) and bool adds as or - np.quantile promotes
-    # first
+    # Python integers keep both the sum and the difference exact even for int64.
     promote = np.issubdtype(a_srt.dtype, np.integer) or np.issubdtype(a_srt.dtype, np.bool_)
     for grp in range(starts.size):
         start, count = starts[grp], counts[grp]
@@ -139,14 +137,15 @@ def quantile_op(
             vals[grp] = upper
             continue
         if promote:
-            lower = part[:upper_index].max().astype(np.float64)
+            lower = int(part[:upper_index].max())
+            upper = int(upper)
         else:
             lower = part[:upper_index].max()
         if method == "lower":
             vals[grp] = lower
         elif method == "higher":
             vals[grp] = upper
-        elif method == "midpoint":
+        elif method == "midpoint" or (promote and pos - lower_index == 0.5):
             vals[grp] = (lower + upper) / 2
         else:
             # the linear interpolation between the two neighbours

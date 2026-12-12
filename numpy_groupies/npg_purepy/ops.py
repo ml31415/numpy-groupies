@@ -325,7 +325,7 @@ def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
     if method == "higher":
         return upper
     lower, upper = _unbox_integer(lower), _unbox_integer(upper)
-    if method == "midpoint":
+    if method == "midpoint" or (isinstance(lower, int) and pos - lower_index == 0.5):
         return (lower + upper) / 2
     if lower_index == upper_index:
         return lower

@@ -193,6 +193,10 @@ def _quantile_at(a_sorted: npt.NDArray[np.number], begin: int, m: int, q: float,
         gamma = 0.5
     else:
         gamma = pos - lower_index
+    if isinstance(a_sorted[begin], np.int64) and gamma == 0.5:
+        # Sum the halves before conversion. The endpoints can differ by
+        # nearly 2**64 even when their midpoint is exactly representable.
+        return (lower // 2 + upper // 2) + 0.5 * (lower % 2 + upper % 2)
     if gamma < 0.5:
         # the quantile, interpolated from the lower neighbour
         interpolated: np.number = lower * 1.0 + diff * gamma
