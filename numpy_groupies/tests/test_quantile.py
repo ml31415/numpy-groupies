@@ -96,3 +96,26 @@ def test_integer_values_answer_float(impl):
     got = np.asarray(impl.aggregate(group_idx, a, func="quantile", q=0.5, size=2))
     assert got.dtype == np.float64
     np.testing.assert_allclose(got, [2.0, 4.5])
+
+
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        (np.array([100, 102, 104, 110, 100, 104], dtype=np.int8), [102, 110, 102]),
+        (np.array([240, 242, 244, 250, 240, 244], dtype=np.uint8), [242, 250, 242]),
+        (np.array([False, True, True, True, True, True]), [1, 1, 1]),
+    ],
+)
+def test_midpoint_integral_groups(impl, values, expected):
+    """Odd, singleton and even groups must all average without wrapping."""
+    group_idx = np.array([0, 0, 0, 1, 2, 2])
+    got = impl.aggregate(group_idx, values, func="quantile", q=0.5, method="midpoint")
+    np.testing.assert_array_equal(got, expected)
+
+
+def test_linear_interpolation_across_int8_range(impl):
+    """The gap between neighbours can be wider than the input dtype."""
+    group_idx = np.array([0, 0])
+    values = np.array([-100, 100], dtype=np.int8)
+    got = impl.aggregate(group_idx, values, func="percentile", q=25, method="linear")
+    np.testing.assert_array_equal(got, [-50.0])

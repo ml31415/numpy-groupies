@@ -288,6 +288,13 @@ def _sorted_values(x: Sequence[Any]) -> list[Any]:
     return sorted(x)
 
 
+def _unbox_integer(value: Any) -> Any:
+    """Use Python integers for interpolation so numpy scalars cannot wrap."""
+    if getattr(getattr(value, "dtype", None), "kind", None) in ("b", "i", "u"):
+        return int(value)
+    return value
+
+
 def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
     """The quantile of the values of one group, the way numpy computes it:
 
@@ -317,6 +324,7 @@ def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
         return lower
     if method == "higher":
         return upper
+    lower, upper = _unbox_integer(lower), _unbox_integer(upper)
     if method == "midpoint":
         return (lower + upper) / 2
     if lower_index == upper_index:
