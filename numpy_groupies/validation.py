@@ -27,7 +27,7 @@ NON_INTEGER_GROUP_IDX = "group_idx must be of integer type"
 # the shape of the labels: the groups of one dimension, or a row of labels per
 # dimension of the answer - a dimension beyond that names no group
 GROUP_IDX_TOO_MANY_DIMS = "group_idx must be 1-D, or 2-D with one row of labels per output dimension"
-NEGATIVE_INDICES = 'negative indices not supported - pass negative_idx="skip" to skip their rows'
+NEGATIVE_INDICES = 'negative indices not supported - aggregate skips their rows with negative_idx="skip"'
 # what a call does with a negative index: refuse it, or skip its row - a row
 # that belongs to no group, as if it had never been there
 NEGATIVE_IDX_CHOICES = ("raise", "skip")

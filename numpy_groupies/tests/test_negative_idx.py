@@ -22,6 +22,9 @@ _ROW_FILL = -7.0
 def _labels_and_values(rng, n=80):
     """Labels with negative ones among them, and values with nans."""
     group_idx = rng.integers(-3, 5, n)
+    # one label skipped and one not, whatever the draw
+    group_idx[0] = -1
+    group_idx[-1] = 2
     a = rng.random(n)
     a[rng.random(n) < 0.1] = np.nan
     return group_idx, a
@@ -88,11 +91,31 @@ def test_negative_idx_is_raise_or_skip(impl):
         _call(impl, np.array([0, 1]), np.array([1.0, 2.0]), "sum", negative_idx="drop")
 
 
-def test_every_label_negative_leaves_every_group_absent(impl):
-    group_idx = np.array([-1, -2])
+@pytest.mark.parametrize("func", ["sum", "max", "argmax", "first", "median", "sort", "cumsum", "array", "topk"])
+@pytest.mark.parametrize("labels", [[-1, -2], [-3, -5]], ids=["largest -1", "largest below -1"])
+def test_every_label_negative_leaves_every_group_absent(impl, func, labels):
+    if not is_supported(impl, func):
+        pytest.skip(f"{func} is not implemented by this backend")
+    group_idx = np.array(labels)
     a = np.array([1.0, 2.0])
-    assert list(_call(impl, group_idx, a, "sum", negative_idx="skip")) == []
-    assert list(_call(impl, group_idx, a, "sum", size=3, negative_idx="skip")) == [0.0, 0.0, 0.0]
+    fill_value = _ROW_FILL if answers_one_per_item(func) else None
+    kwargs = {} if fill_value is None else {"fill_value": fill_value}
+    got = _call(impl, group_idx, a, func, negative_idx="skip", **kwargs)
+    if answers_one_per_item(func):
+        assert list(got) == [_ROW_FILL, _ROW_FILL]
+        return
+    assert len(got) == 0
+    got = _call(impl, group_idx, a, func, size=3, negative_idx="skip", **kwargs)
+    # every group absent: the fill of each, as the reference fills an absent one
+    want = aggregate_ref(np.array([0]), np.array([1.0]), func=func, size=3, **kwargs)
+    assert len(got) == 3
+    assert_same_result(list(got)[1:], list(want)[1:], func)
+
+
+def test_size_too_small_is_refused_with_skip(impl):
+    """A skipped negative label leaves the refusal of a label beyond the size as it is."""
+    with pytest.raises(ValueError, match="too large"):
+        _call(impl, np.array([0, 5, -1]), np.array([1.0, 2.0, 3.0]), "sum", size=3, negative_idx="skip")
 
 
 def test_unsigned_labels_have_nothing_to_skip(impl):
@@ -151,6 +174,27 @@ def test_labels_of_every_cell_along_axis(impl):
     np.testing.assert_array_equal(got, [[3.0, 2.0], [7.0, 9.0]])
 
 
+def test_temporal_position_keeps_fill_of_caller(impl, skip_purepy):
+    """The fill of an absent group of a position is the caller's, also where rows were skipped."""
+    group_idx = np.array([0, -1, 2])
+    a = np.array(["2021-01-03", "2021-01-05", "2021-01-02"], "datetime64[D]")
+    got = impl.aggregate(group_idx, a, "argmax", size=4, fill_value=7, negative_idx="skip")
+    np.testing.assert_array_equal(got, [0, 7, 2, 7])
+
+
+def test_temporal_per_row_answer_fills_with_default_of_function(impl, skip_purepy):
+    """A skipped row of a running sum of durations takes the default fill of the cumsum, zero."""
+    group_idx = np.array([0, -1, 0])
+    a = np.array([1, 2, 3], "timedelta64[s]")
+    got = impl.aggregate(group_idx, a, "cumsum", negative_idx="skip")
+    np.testing.assert_array_equal(got, np.array([1, 0, 4], "timedelta64[s]"))
+
+
+def test_every_temporal_label_negative(impl, skip_purepy):
+    a = np.array(["2021-01-03", "2021-01-05"], "datetime64[D]")
+    assert len(impl.aggregate(np.array([-1, -2]), a, "max", negative_idx="skip")) == 0
+
+
 @pytest.mark.parametrize("func", ["max", "nanmax", "argmax", "nanargmin", "first", "mean", "sort", "len"])
 def test_skipped_rows_of_temporal_values(impl, skip_purepy, func):
     group_idx = np.array([0, -1, 1, 0, -2, 2, 1])
@@ -176,6 +220,90 @@ def test_skipped_rows_of_callable(impl):
     np.testing.assert_allclose(got, [8.0, 4.0])
 
 
+def test_skipped_row_of_two_dimensional_labels_sets_no_size(impl):
+    """A value of a negative label in one dimension is in no group: its label
+    of the other dimension neither sets the size nor is checked against one."""
+    if is_purepy(impl):
+        pytest.skip("the pure python backend takes no labels of more dimensions")
+    group_idx = np.array([[7, 0], [-1, 1]])
+    a = np.array([1.0, 2.0])
+    np.testing.assert_array_equal(impl.aggregate(group_idx, a, "sum", negative_idx="skip"), [[0.0, 2.0]])
+    got = impl.aggregate(group_idx, a, "sum", size=(3, 2), negative_idx="skip")
+    np.testing.assert_array_equal(got, [[0.0, 2.0], [0.0, 0.0], [0.0, 0.0]])
+    assert impl.aggregate(np.array([[0, -1], [-1, 1]]), a, "sum", negative_idx="skip").size == 0
+
+
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_every_label_along_axis_negative(impl, order):
+    if is_purepy(impl):
+        pytest.skip("the pure python backend takes no axis")
+    a = np.arange(6.0).reshape(2, 3)
+    got = impl.aggregate(np.array([-1, -2]), a, "sum", axis=0, order=order, negative_idx="skip")
+    assert got.shape == (0, 3)
+
+
+def test_skipped_labels_along_axis_in_fortran_order(impl, rng):
+    if is_purepy(impl):
+        pytest.skip("the pure python backend takes no axis")
+    a = rng.random((4, 5))
+    group_idx = np.array([1, -1, 0, 1])
+    got = impl.aggregate(group_idx, a, "sum", axis=0, order="F", negative_idx="skip")
+    np.testing.assert_allclose(got, impl.aggregate(group_idx[[0, 2, 3]], a[[0, 2, 3]], "sum", axis=0, order="F"))
+
+
+def test_position_of_float_dtype(impl):
+    """A position asked of in a float dtype is the one of the input."""
+    if is_purepy(impl):
+        pytest.skip("the pure python backend takes no dtype")
+    got = impl.aggregate(np.array([0, -1, 0]), np.array([1.0, 9.0, 3.0]), "argmax", dtype=float, negative_idx="skip")
+    np.testing.assert_array_equal(got, [2.0])
+
+
+def test_scalar_value_with_skip(impl):
+    got = impl.aggregate(np.array([0, -1, 1, 0]), 1, "sum", negative_idx="skip")
+    assert list(got) == [2, 1]
+
+
+def test_strings_with_skip(impl):
+    group_idx = np.array([0, -1, 1, 0])
+    a = np.array(["b", "zz", "a", "a"])
+    assert list(_call(impl, group_idx, a, "max", negative_idx="skip")) == ["b", "a"]
+    assert list(_call(impl, group_idx, a, "sort", negative_idx="skip")) == ["a", "", "a", "b"]
+
+
+def test_every_label_negative_keeps_dtype_of_values(impl):
+    """The values of skipped rows still say the dtype: the max of floats fills with nan."""
+    got = _call(impl, np.array([-1, -1]), np.array([1.5, 2.5]), "max", size=2, negative_idx="skip")
+    assert np.isnan(got).all()
+
+
+def test_variance_of_integers_ignores_skipped_value():
+    """The exactness gate of the integer variance starts at a value in a group,
+    not at the one of a skipped row."""
+    a = np.array([np.iinfo(np.int64).min, 5, 7])
+    got = npg_numba.aggregate(np.array([-1, 0, 0]), a, "var", negative_idx="skip")
+    np.testing.assert_allclose(got, [1.0])
+
+
+def test_out_with_skip():
+    out = np.empty(2)
+    got = npg_numba.aggregate(np.array([0, -1, 1]), np.array([1.0, 2.0, 3.0]), "sum", out=out, negative_idx="skip")
+    assert got is out
+    np.testing.assert_array_equal(out, [1.0, 3.0])
+
+
+def test_uaggregate_refuses_skip(impl):
+    with pytest.raises(ValueError, match="uaggregate answers every item"):
+        impl.uaggregate(np.array([0, -1]), np.array([1.0, 2.0]), func="sum", negative_idx="skip")
+
+
+def test_integer_mean_beyond_float_with_skip_from_list():
+    """The exact mean of the integers float64 cannot hold, of labels given as a list."""
+    big = 2**62
+    got = npg_numba.aggregate([0, 0, -1], np.array([big, big + 2, 5]), "mean", negative_idx="skip")
+    np.testing.assert_array_equal(got, [float(big + 1)])
+
+
 def test_kernel_called_by_name_refuses_negative_label():
     """The kernels of the numba backend, called by their name, take no
     ``negative_idx``: a negative label is refused there as before."""
@@ -185,13 +313,35 @@ def test_kernel_called_by_name_refuses_negative_label():
 
 @pytest.mark.mt
 @pytest.mark.parametrize(
-    "func", ["sum", "mean", "first", "last", "argmax", "median", "sort", "cumsum", "nunique", "topk"]
+    "func",
+    [
+        "sum",
+        "mean",
+        "first",
+        "last",
+        "argmax",
+        "median",
+        "sort",
+        "cumsum",
+        "nunique",
+        "topk",
+        "nansum",
+        "nanmean",
+        "nanfirst",
+        "nanargmax",
+        "nanlen",
+    ],
 )
 def test_skipped_rows_on_parallel_path(rng, func):
     """The chunks of the threads skip the rows the sequential loop skips."""
     n = 400_000
     group_idx = rng.integers(-3, 50, n)
     a = rng.random(n)
+    a[rng.random(n) < 0.05] = np.nan
     got = npg_numba.aggregate(group_idx, a, func, negative_idx="skip")
     want = npg_numpy.aggregate(group_idx, a, func, negative_idx="skip")
-    np.testing.assert_allclose(got, want)
+    if answers_position(func):
+        # the positions bit for bit
+        np.testing.assert_array_equal(got, want)
+    else:
+        np.testing.assert_allclose(got, want)

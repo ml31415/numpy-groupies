@@ -222,7 +222,7 @@ def _arg_mt_driver_factory(
         # spreads it over the threads (5 million indices: 0.5 ms against
         # 1.5 ms), and the sequential driver behind it is not asked to scan
         # a second time
-        size = np.max(group_idx) + 1
+        size = np.maximum(np.max(group_idx) + 1, 0)
         if size_arg >= 0:
             # an explicit size may be larger than the largest index, never smaller
             if size > size_arg:

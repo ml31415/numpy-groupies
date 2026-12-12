@@ -21,7 +21,11 @@ def array_op(
     """groups a into separate arrays, keeping the order intact."""
     order_group_idx = np.argsort(sort_key(group_idx), kind="stable")
     counts = np.bincount(group_idx, minlength=size)
-    blocks = np.split(a[order_group_idx], np.cumsum(counts)[:-1])
+    # a block per group - none where there is no group (``np.split`` would
+    # answer the one empty block of no split)
+    ends = np.cumsum(counts)
+    ordered = a[order_group_idx]
+    blocks = [ordered[end - count : end] for end, count in zip(ends, counts)]
     return blocks_to_object_array(blocks, group_idx, fill_value)
 
 

@@ -10,7 +10,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import is_duck_array
-from numpy_groupies.fills import DefaultFillMarker
+from numpy_groupies.fills import DefaultFillMarker, resolve_fill_value
 from numpy_groupies.functions import answers_one_per_item, answers_position
 from numpy_groupies.typing import AFillValue, AResult, AScalar, RavelOrder, ValidatedInput
 from numpy_groupies.validation import (
@@ -92,6 +92,23 @@ def skipped_rows_marker(func_name: str | Callable[..., AScalar] | None, fill_val
     return fill_value
 
 
+def fill_after_skipping(
+    func_name: str | Callable[..., AScalar] | None,
+    fill_value: AFillValue,
+    answered_fill: AFillValue,
+    keep: npt.NDArray[np.bool_] | None,
+) -> AFillValue:
+    """The fill value of a temporal answer, as the temporal operation read it.
+
+    Where rows were dropped, a position was asked with the mark -1 instead of
+    the fill value (``skipped_rows_marker``), and the operation read that
+    mark: the fill is the one of the caller then, its default resolved.
+    """
+    if keep is not None and isinstance(func_name, str) and answers_position(func_name):
+        return resolve_fill_value(func_name, fill_value, np.dtype(np.intp))
+    return answered_fill
+
+
 def restore_skipped_rows(
     ret: AResult,
     keep: npt.NDArray[np.bool_] | None,
@@ -112,11 +129,15 @@ def restore_skipped_rows(
     if answers_position(func_name):
         positions = cast("npt.NDArray[np.integer]", ret)
         found = positions >= 0
-        positions[found] = np.flatnonzero(keep)[positions[found]]
+        # (a position may be asked of in a float dtype)
+        positions[found] = np.flatnonzero(keep)[positions[found].astype(np.intp)]
         positions[~found] = cast("int", absent)
         return ret
     if answers_one_per_item(func_name):
         row_fill: Any = fill_value
+        if isinstance(row_fill, DefaultFillMarker):
+            # (the default of a temporal answer, which the operation keeps unresolved)
+            row_fill = resolve_fill_value(func_name, row_fill, ret.dtype)
         if not np.isscalar(row_fill) or isinstance(row_fill, DefaultFillMarker):
             # the sort fills no hole of its own, and resolves no scalar fill:
             # an empty string, the NaT of a date, the zero of a number
@@ -210,7 +231,10 @@ def _ravel_group_idx(
             labels.append(ii_idx)
         size.append(size_in if ii == axis else s)
     # ravel or offset the labels, and return
-    if ravel:
+    if ravel and skipped is not None and size_in == 0:
+        # every label is skipped: there is no group to ravel into
+        group_idx = np.full(a.shape, -1, dtype=np.intp)
+    elif ravel:
         group_idx = np.ravel_multi_index(labels, size, order=order, mode="raise")
     elif method == "offset":
         group_idx = _offset_labels(group_idx_in, a.shape, axis, order, size_in)
@@ -404,6 +428,13 @@ def _validate_labels(
                 raise ValueError(TOO_LARGE_FOR_SIZE.format(size=scalar_size))
         flat_size = size
     else:
+        # a value whose label of any dimension is negative is in no group:
+        # none of its labels sets a size, nor is checked against one
+        skipped = (group_idx < 0).any(axis=0) if skip_negative else None
+        if skipped is not None and not skipped.any():
+            skipped = None
+        if skipped is not None:
+            group_idx = np.where(skipped, -1, group_idx)
         if size is None:
             size = _count_of_labels(group_idx, axis=1)
         else:
@@ -411,14 +442,13 @@ def _validate_labels(
                 raise ValueError(f"output size must be of length {len(group_idx)}")
             if len(size) != len(group_idx):
                 raise ValueError(f"{len(size)} sizes given, but {len(group_idx)} output dimensions specified in index")
-        # a row whose label of any dimension is negative is in no group
-        skipped = (group_idx < 0).any(axis=0) if skip_negative else None
-        if skipped is not None and skipped.any():
-            group_idx = np.where(group_idx < 0, 0, group_idx)
+        if skipped is None:
+            group_idx = np.ravel_multi_index(group_idx, size, order=order, mode="raise")
+        elif skipped.all():
+            # (no value is left to ravel - and a dimension of no group, too)
+            group_idx = np.full(group_idx.shape[1], -1, dtype=np.intp)
         else:
-            skipped = None
-        group_idx = np.ravel_multi_index(group_idx, size, order=order, mode="raise")
-        if skipped is not None:
+            group_idx = np.ravel_multi_index(np.where(skipped, 0, group_idx), size, order=order, mode="raise")
             group_idx[skipped] = -1
         flat_size = np.prod(size)
 

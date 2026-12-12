@@ -125,6 +125,23 @@ def build_driver(
     return njit_stable(driver, name=f"{name}{suffix}")
 
 
+@njit_stable
+def first_in_group(group_idx: npt.NDArray[np.integer]) -> int:
+    """The first row that is in a group - the length where none is.
+
+    The state of an operation is seeded with the first value it will see (the
+    exactness gates of the integer averages start their extrema there), and a
+    row of a skipped negative index is no value of any group: a value it
+    holds must not widen the extrema the gates refuse on.  Almost always the
+    answer of the first row.
+    """
+    for i in range(group_idx.shape[0]):
+        if group_idx[i] >= 0:
+            return i
+    n_rows: int = group_idx.shape[0]
+    return n_rows
+
+
 class KernelHandle(NamedTuple):
     """The compiled artifact of one operation variant.
 
@@ -431,7 +448,7 @@ def build_kernel(
             extra: ExtraSlot,
         ) -> AResult | list[AResult]:
             st = init_c(n_groups, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
-            seed_c(st, a)
+            seed_c(st, a[first_in_group(group_idx) :])
             fault = kernel(group_idx, a, st, fill_value, extra, n_groups)
             _raise_fault(fault, n_groups, skip_negative)
             return finish_pass(st, n_groups, len(group_idx), fill_value, extra)
@@ -469,7 +486,7 @@ def build_kernel(
                 # the scan for the largest index is written out here and not asked of
                 # ``resolve_max_groups``: in this parallel function the compiler spreads
                 # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
-                n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
+                n_groups = size_arg if size_arg >= 0 else np.maximum(np.max(group_idx) + 1, 0)
                 n_values = len(group_idx)
                 threads = mt_thread_plan(n_groups, n_threads, n_values, state_size, state_bytes, machine)
                 if threads < 2:
@@ -494,7 +511,7 @@ def build_kernel(
                     stop = min(start + chunk, n_values)
                     if stop > start:
                         state = states[c]
-                        seed_c(state, a[start:stop])
+                        seed_c(state, a[start + first_in_group(group_idx[start:stop]) : stop])
                         faults[c] = kernel(group_idx[start:stop], a[start:stop], state, fill_value, extra, n_groups)
                 # the states, folded in the order of their index
                 acc = states[0]

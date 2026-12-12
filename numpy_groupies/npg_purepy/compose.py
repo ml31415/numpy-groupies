@@ -39,7 +39,7 @@ def answer_groups(
         ordered = cast("list[Any]", _sort(idx, vals, reverse=kwargs.get("reverse", False)))
         if n_rows == len(pos):
             return ordered
-        sort_ret = [0 if fill_value is None or isinstance(fill_value, list) else fill_value] * n_rows
+        sort_ret = [fill_value] * n_rows
         for p, value in zip(pos, ordered):
             sort_ret[p] = value
         return sort_ret

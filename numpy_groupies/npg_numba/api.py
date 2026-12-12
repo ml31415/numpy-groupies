@@ -14,6 +14,7 @@ from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_kind
 from numpy_groupies.functions import aggregate_common_doc
 from numpy_groupies.inputs import (
     drop_skipped_rows,
+    fill_after_skipping,
     position_marker,
     restore_skipped_rows,
     shape_answer,
@@ -21,6 +22,7 @@ from numpy_groupies.inputs import (
     validate_input,
 )
 from numpy_groupies.npg_numba.dispatching import dispatch
+from numpy_groupies.npg_numpy.api import aggregate as aggregate_np
 from numpy_groupies.registry import (
     FuncName,
     missing_impl_error,
@@ -69,6 +71,24 @@ def _temporal_skipping(
         skip_negative=True,
     )
     flat_idx, flat_a, keep = drop_skipped_rows(validated.group_idx, validated.a)
+    if keep is not None and not keep.any():
+        # no row is left: the operations of this backend refuse labels of no
+        # row, the ones of numpy answer the groups of none
+        return cast(
+            "AResult",
+            aggregate_np(
+                group_idx,
+                a,
+                cast("FuncName", funcname),
+                size=size,
+                fill_value=fill_value,
+                order=order,
+                dtype=dtype,
+                axis=axis,
+                negative_idx="skip",
+                **kwargs,
+            ),
+        )
     marker = position_marker(validated, fill_value)
     ret, answered_fill = temporal_op(
         flat_idx,
@@ -79,7 +99,7 @@ def _temporal_skipping(
         **kwargs,
     )
     if marker is fill_value:
-        fill_value = answered_fill
+        fill_value = fill_after_skipping(funcname, fill_value, answered_fill, keep)
     # the mark of an absent group, of the fill value the operation resolved
     ret = restore_skipped_rows(ret, keep, funcname, fill_value, position_marker(validated, fill_value))
     return shape_answer(ret, validated, fill_value, order, axis, funcname)
@@ -169,6 +189,8 @@ def aggregate(
                 AResult, op(group_idx, a, size, fill_value, order, dtype, axis, negative_idx=negative_idx, **kwargs)
             )
         except OverflowError:
+            # (the labels as the caller gave them - a list is one, too)
+            group_idx = np.asarray(group_idx)
             n = max(int(group_idx.max()), -1) + 1 if size is None else cast("int", size)
             if skip_negative:
                 # the limb sums of numpy take no negative label

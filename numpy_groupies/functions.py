@@ -239,7 +239,8 @@ aggregate_common_doc = """
 
     group_idx:
         this is an array of non-negative integers, to be used as the "labels"
-        with which to group the values in ``a``. Although we have so far
+        with which to group the values in ``a`` (a negative one only with
+        ``negative_idx='skip'``, which skips its row). Although we have so far
         assumed that ``group_idx`` is one-dimensional, and the same length as
         ``a``, it can in fact be two-dimensional (or some form of nested
         sequences that can be converted to 2D).  When ``group_idx`` is 2D, the

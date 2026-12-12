@@ -234,7 +234,7 @@ def _sort_mt_driver_factory(
         # the scan for the largest index is written out here and not asked of
         # ``resolve_max_groups``: in this parallel function the compiler spreads
         # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
-        n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
+        n_groups = size_arg if size_arg >= 0 else np.maximum(np.max(group_idx) + 1, 0)
         setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_SORT, n_threads, skip_negative)
         if setup is None:
             return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative, reverse)
@@ -445,7 +445,7 @@ def _topk_mt_driver_factory(
         # the scan for the largest index is written out here and not asked of
         # ``resolve_max_groups``: in this parallel function the compiler spreads
         # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
-        n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
+        n_groups = size_arg if size_arg >= 0 else np.maximum(np.max(group_idx) + 1, 0)
         setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_TOPK, n_threads, skip_negative)
         if setup is None:
             return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative, k, largest)

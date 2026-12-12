@@ -29,6 +29,7 @@ from numpy_groupies.fills import (
 from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
 from numpy_groupies.inputs import (
     drop_skipped_rows,
+    fill_after_skipping,
     position_marker,
     restore_skipped_rows,
     shape_answer,
@@ -154,13 +155,13 @@ def aggregate_with(
     own: the rows of one are taken out of the call before, and the answer is
     given the rows back after (``inputs.drop_skipped_rows``).
     """
+    skip_negative = is_skipping_negative(negative_idx)
     # taken only so every backend's signature is the same; there is no
     # compiled loop here to write into
     if out is not None:
         raise NotImplementedError("out= is only supported by the numba implementation")
 
     # the name the function resolves to; the aliases are the ones of numpy
-    skip_negative = is_skipping_negative(negative_idx)
     validated = validate_input(
         group_idx,
         a,
@@ -213,7 +214,7 @@ def aggregate_with(
         if marker is fill_value:
             # the fill value as the temporal operation read it - where the
             # mark of the positions stood in for it, it stays the caller's
-            fill_value = answered_fill
+            fill_value = fill_after_skipping(funcname, fill_value, answered_fill, keep)
         # the mark of an absent group, of the fill value the operation resolved
         ret = restore_skipped_rows(ret, keep, funcname, fill_value, position_marker(validated, fill_value))
     elif not isinstance(funcname, str):

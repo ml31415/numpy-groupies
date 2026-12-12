@@ -25,6 +25,7 @@ from numpy_groupies.functions import (
 from numpy_groupies.npg_purepy.compose import answer_groups
 from numpy_groupies.npg_purepy.ops import (
     _ONE_PER_ITEM,
+    _sort,
     _std,
     _topk,
     _var,
@@ -241,15 +242,6 @@ def aggregate(
     elif len(idx) != len(vals):
         raise ValueError(LENGTH_MISMATCH)
 
-    # the rows of a skipped negative label are in no group: the positions the
-    # others had in the input are kept, and the rows of an answer per row
-    n_rows = len(vals)
-    kept_rows: list[int] | None = None
-    if skip_negative and any(int(value) < 0 for value in idx):
-        kept_rows = [row for row, value in enumerate(idx) if int(value) >= 0]
-        idx = [idx[row] for row in kept_rows]
-        vals = [vals[row] for row in kept_rows]
-
     # dates and durations are no values this implementation computes with: it
     # reads its values as python objects and has no numpy to reach their ticks
     values_dtype = _values_dtype(vals)
@@ -298,6 +290,20 @@ def aggregate(
     if dtype is not None and isinstance(funcname, str):
         # the one place where this implementation has to reject a non-complex dtype
         check_complex_dtype(_a_dtype(vals), dtype, funcname)
+
+    # the rows of a skipped negative label are in no group - taken out after
+    # the dtypes and the checks are asked of all of the values: the positions
+    # the others had in the input are kept, and the rows of an answer per row
+    n_rows = len(vals)
+    kept_rows: list[int] | None = None
+    if skip_negative and any(int(value) < 0 for value in idx):
+        kept_rows = [row for row, value in enumerate(idx) if int(value) >= 0]
+        idx = [idx[row] for row in kept_rows]
+        vals = [vals[row] for row in kept_rows]
+        if op is _sort and (fill_value is None or isinstance(fill_value, list)):
+            # the sort fills no hole of its own: a skipped row of strings is
+            # an empty one, of numbers a zero
+            fill_value = "" if result_dtype is str else 0
 
     # the positions have to be taken before the nan filter shortens the input
     pos: Sequence[int] = range(len(vals)) if kept_rows is None else kept_rows

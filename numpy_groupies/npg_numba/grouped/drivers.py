@@ -105,7 +105,7 @@ def _group_drivers(
         # written out here and not asked of ``resolve_max_groups``: in this
         # parallel function the compiler spreads it over the threads (5
         # million indices: 0.5 ms against 1.5 ms)
-        n_groups = size_arg if size_arg >= 0 else np.max(group_idx) + 1
+        n_groups = size_arg if size_arg >= 0 else np.maximum(np.max(group_idx) + 1, 0)
         setup = group_mt_setup(group_idx, a, n_groups, ns_per_value, n_threads, skip_negative)
         if setup is None:
             # not worth a parallel region: the sequential passes, bit for bit
