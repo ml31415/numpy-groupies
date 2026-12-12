@@ -33,7 +33,7 @@ from numpy_groupies.fills import (
     default_fill_value,
 )
 from numpy_groupies.registry import FuncName
-from numpy_groupies.validation import GROUP_IDX_TOO_MANY_DIMS, check_topk_k
+from numpy_groupies.validation import GROUP_IDX_TOO_MANY_DIMS, NEGATIVE_INDICES, check_topk_k
 
 
 def trapezoid_ref(*args: Any, **kwargs: Any) -> Any:
@@ -513,6 +513,7 @@ def aggregate_ref(
     size: int | tuple[int, ...] | None = None,
     fill_value: Any = DEFAULT_FILL_VALUE,
     dtype: np.dtype | None = None,
+    skip_negative_idx: bool = False,
     **kwargs: Any,
 ) -> npt.NDArray[np.number]:
     """``aggregate(group_idx, a, func=func, ...)`` computed one group at a time.
@@ -525,6 +526,10 @@ def aggregate_ref(
     function default that ``numpy_groupies`` itself uses, and a fill value that
     does not fit the result dtype is refused the same way the package refuses
     it.
+
+    A negative label is refused, or with ``skip_negative_idx=True`` its row -
+    a value of a negative label in any dimension - is in no group: the groups
+    gather the other rows alone, and an answer per row fills the skipped ones.
     """
     group_idx = np.asarray(group_idx)
     a = np.asarray(a)
@@ -540,9 +545,16 @@ def aggregate_ref(
     if group_idx.ndim > 1 and size is None:
         raise NotImplementedError("aggregate_ref needs a size for multi-dimensional labels")
 
+    # the rows of a label that is not negative in any dimension: the only ones
+    # the groups gather, the only ones that set or are checked against a size
+    in_group = (group_idx >= 0).all(axis=0) if group_idx.ndim > 1 else group_idx >= 0
+    if not skip_negative_idx and not in_group.all():
+        raise ValueError(NEGATIVE_INDICES)
+    rows = np.flatnonzero(in_group)
+
     out_shape: tuple[int, ...]
     if size is None:
-        n_groups = int(group_idx.max()) + 1 if group_idx.size else 0
+        n_groups = int(group_idx[rows].max()) + 1 if rows.size else 0
         out_shape = (n_groups,)
     elif isinstance(size, (int, np.integer)):
         n_groups = int(size)
@@ -550,7 +562,7 @@ def aggregate_ref(
     else:
         out_shape = tuple(int(dim) for dim in size)
         n_groups = int(np.prod(out_shape))
-    labels = group_idx if group_idx.ndim <= 1 else np.ravel_multi_index(group_idx, out_shape)
+    labels = group_idx[rows] if group_idx.ndim <= 1 else np.ravel_multi_index(group_idx[:, rows], out_shape)
     if labels.size and int(labels.max()) >= n_groups:
         raise ValueError("a group index is too large for the requested size")
 
@@ -586,7 +598,7 @@ def aggregate_ref(
 
     # one stable argsort gathers the groups, each of them in the order its
     # values had in the input - the arg reductions report an input position
-    order = np.argsort(labels, kind="stable")
+    order = rows[np.argsort(labels, kind="stable")]
     bounds = np.r_[0, np.cumsum(np.bincount(labels, minlength=n_groups))]
     positions = {}
     results = {}
@@ -651,6 +663,14 @@ def aggregate_ref(
         # an input without a value has no group to ask for the dtype of the answer
         out_dtype = dtype or (np.asarray(next(iter(results.values()))).dtype if results else a.dtype)
         ret = np.empty(a.shape, dtype=out_dtype)
+        if rows.size < a.size:
+            # the slots of the skipped rows take the fill - the sort fills no
+            # hole of its own, so by default the empty string, the NaT or the
+            # zero of its dtype
+            fill = default_fill_value(fill_name, out_dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
+            if not np.isscalar(fill):
+                fill = "" if out_dtype.kind in "US" else np.array("NaT", out_dtype)[()] if out_dtype.kind in "mM" else 0
+            ret[~in_group] = fill
         for group, values in results.items():
             ret[positions[group]] = values
         return ret
@@ -693,7 +713,8 @@ def aggregate_ref_along_axis(
     _refuse_a_topk_out_of_a_matrix(name, a.ndim + 1)
     axis = axis % a.ndim
     moved = np.moveaxis(a, axis, -1)
-    n_groups = int(labels.max()) + 1 if size is None else int(size)
+    # a skipped negative label sets no size
+    n_groups = int(labels.max(initial=-1)) + 1 if size is None else int(size)
     results = [
         aggregate_ref(labels, moved[index], func=func, size=n_groups, **kwargs)
         for index in np.ndindex(*moved.shape[:-1])

@@ -1,9 +1,8 @@
 """``skip_negative_idx``: a negative label refused, or its row skipped.
 
 A skipped row is in no group, as if it had never been there - the yardstick
-is the group loop of the reference asked about the rows that are left, with
-the positions of the arg reductions counted in the input and the rows of an
-answer per row filled.
+is the group loop of the reference, which leaves the row out of its groups
+the same way.
 """
 
 import re
@@ -15,7 +14,7 @@ import pytest
 from numpy_groupies import npg_numba, npg_numpy, uaggregate
 from numpy_groupies.functions import answers_one_per_item, answers_position
 from numpy_groupies.gathering import UAGGREGATE_SKIPS_NO_ROW
-from numpy_groupies.reference import aggregate_ref
+from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
 from numpy_groupies.tests.helpers import assert_same_result, func_list, is_numba, is_purepy, is_supported
 from numpy_groupies.validation import NEGATIVE_INDICES
@@ -56,21 +55,6 @@ def _call(impl, group_idx, a, func, **kwargs):
     return impl.aggregate(group_idx, a, func, **kwargs)
 
 
-def _given_back(want, keep, func, row_fill):
-    """The answer about the rows that are in a group, given the rows of the
-    input back: a position counted in the input, the fill for a skipped row of
-    an answer per row."""
-    if answers_position(func):
-        want = np.asarray(want)
-        found = want >= 0
-        want[found] = np.flatnonzero(keep)[want[found]]
-    elif answers_one_per_item(func):
-        full = np.full(len(keep), row_fill, dtype=np.asarray(want).dtype)
-        full[keep] = want
-        want = full
-    return want
-
-
 # ---------------------------------------------------------------------------
 # every function, against the reference about the rows that are left
 
@@ -86,27 +70,28 @@ def test_skipped_rows_are_in_no_group(impl, rng, func, size):
     group_idx[0], group_idx[-1] = -9, 4
     a = rng.random(80)
     a[rng.random(80) < 0.1] = np.nan
-    keep = group_idx >= 0
-    got = _call(impl, group_idx, a, func, size=size, skip_negative_idx=True, **_fill_of(func))
-    want = aggregate_ref(group_idx[keep], a[keep], func=func, size=size, **_fill_of(func))
-    assert_same_result(got, _given_back(want, keep, func, _ROW_FILL), func, atol=1e-12)
+    for kwargs in ({}, _fill_of(func)):
+        got = _call(impl, group_idx, a, func, size=size, skip_negative_idx=True, **kwargs)
+        want = aggregate_ref(group_idx, a, func=func, size=size, skip_negative_idx=True, **kwargs)
+        assert_same_result(got, want, func, atol=1e-12)
 
 
 @pytest.mark.parametrize(
-    "func", ["max", "nanmax", "argmax", "nanargmin", "first", "mean", "sort", "len", "cumsum", "median"]
+    "func", ["max", "nanmax", "nanargmax", "nanargmin", "first", "mean", "sort", "len", "cumsum", "median"]
 )
 @pytest.mark.parametrize("unit", ["datetime64[D]", "timedelta64[s]"])
 def test_skipped_rows_of_temporal_values(impl, skip_purepy, func, unit):
     """A skipped row of a temporal answer per row takes the default fill of
-    the function - a NaT for the sort, no duration for the running sum."""
+    the function - a NaT for the sort, no duration for the running sum.  (The
+    reference knows no mean of dates, and its plain argmax names no NaT.)"""
     group_idx = np.array([0, -1, 1, 0, -2, 2, 1])
     a = np.array([3, 5, np.iinfo(np.int64).min, 2, 7, 4, 9]).view(unit)
     if _is_refused_temporal(func, a.dtype):
         pytest.skip(f"{func} refuses {unit} values as numpy does")
-    keep = group_idx >= 0
-    want = npg_numpy.aggregate(group_idx[keep], a[keep], func)
+    if func == "mean" and a.dtype.kind == "M":
+        pytest.skip("the reference knows no mean of dates")
     got = impl.aggregate(group_idx, a, func, skip_negative_idx=True)
-    np.testing.assert_array_equal(got, _given_back(want, keep, func, _temporal_row_fill(func, a.dtype)))
+    np.testing.assert_array_equal(got, aggregate_ref(group_idx, a, func=func, skip_negative_idx=True))
 
 
 # ---------------------------------------------------------------------------
@@ -151,18 +136,17 @@ def test_every_label_negative(impl, func, a, labels):
         return
     assert len(_call(impl, group_idx, a, func, skip_negative_idx=True)) == 0
     got = _call(impl, group_idx, a, func, size=3, skip_negative_idx=True)
-    # one row in group 2 says the fill of the groups 0 and 1 of none; the
-    # reference fills a temporal group with a number, so there the backend
-    # asked without skipping is the yardstick
-    if is_temporal:
-        want = impl.aggregate(np.array([2]), a[:1], func, size=3)
-        if func != "array":
-            # (the groups of the collecting function compare as groups)
-            np.testing.assert_array_equal(np.asarray(got)[:2], np.asarray(want)[:2])
-            return
+    if not is_temporal:
+        assert_same_result(got, aggregate_ref(group_idx, a, func=func, size=3, skip_negative_idx=True), func)
+        return
+    # the reference fills a temporal group with a number: the yardstick is the
+    # backend, whose one row in group 2 says the fill of the groups 0 and 1
+    want = impl.aggregate(np.array([2]), a[:1], func, size=3)
+    if func == "array":
+        # (the groups of the collecting function compare as groups)
+        assert_same_result(list(got)[:2], list(want)[:2], func)
     else:
-        want = aggregate_ref(np.array([2]), a[:1], func=func, size=3)
-    assert_same_result(list(got)[:2], list(want)[:2], func)
+        np.testing.assert_array_equal(np.asarray(got)[:2], np.asarray(want)[:2])
 
 
 # ---------------------------------------------------------------------------
@@ -267,18 +251,10 @@ def test_skipped_labels_along_axis(impl, rng, func, axis, order):
     a = rng.random((5, 6))
     group_idx = rng.integers(-2, 3, a.shape[axis])
     group_idx[0], group_idx[-1] = -1, 2
-    keep = group_idx >= 0
-    kwargs = dict(axis=axis, size=3, order=order, **_fill_of(func))
-    got = impl.aggregate(group_idx, a, func, skip_negative_idx=True, **kwargs)
-    want = npg_numpy.aggregate(group_idx[keep], np.compress(keep, a, axis=axis), func, **kwargs)
-    if answers_position(func):
-        want = np.where(want >= 0, np.flatnonzero(keep)[np.maximum(want, 0)], want)
-    elif answers_one_per_item(func):
-        full = np.full(a.shape, _ROW_FILL)
-        index = [slice(None)] * a.ndim
-        index[axis] = keep
-        full[tuple(index)] = want
-        want = full
+    got = impl.aggregate(group_idx, a, func, axis=axis, size=3, order=order, skip_negative_idx=True, **_fill_of(func))
+    want = aggregate_ref_along_axis(
+        group_idx, a, func=func, axis=axis, size=3, skip_negative_idx=True, **_fill_of(func)
+    )
     np.testing.assert_allclose(got, want)
 
 
