@@ -57,7 +57,6 @@ from numpy_groupies.validation import (
     count_dimensions,
     is_integer_dtype,
     is_scalar_input,
-    is_skipping_negative,
 )
 
 if TYPE_CHECKING:
@@ -141,7 +140,7 @@ def aggregate(
     dtype: npt.DTypeLike | None = None,
     axis: int | None = None,
     out: AResult | None = None,
-    negative_idx: str = "raise",
+    skip_negative_idx: bool = False,
     **kwargs: Any,
 ) -> list[Any]:
     # both arguments are read purely as sized iterables of values - an array
@@ -149,7 +148,6 @@ def aggregate(
     # ``a`` also admits is refused below
     idx: Sequence[Any] = cast(Sequence[Any], group_idx)
     vals: Sequence[Any] = cast(Sequence[Any], a)
-    skip_negative = is_skipping_negative(negative_idx)
     if axis is not None:
         raise NotImplementedError("axis arg not supported in purepy implementation.")
     if out is not None:
@@ -229,7 +227,7 @@ def aggregate(
                 # a whole float names no group, it is not rounded
                 raise TypeError(NON_INTEGER_GROUP_IDX)
             if i < 0:
-                if skip_negative:
+                if skip_negative_idx:
                     continue
                 raise ValueError(NEGATIVE_INDICES)
             if i >= size:
@@ -296,7 +294,7 @@ def aggregate(
     # the others had in the input are kept, and the rows of an answer per row
     n_rows = len(vals)
     kept_rows: list[int] | None = None
-    if skip_negative and any(int(value) < 0 for value in idx):
+    if skip_negative_idx and any(int(value) < 0 for value in idx):
         kept_rows = [row for row, value in enumerate(idx) if int(value) >= 0]
         idx = [idx[row] for row in kept_rows]
         vals = [vals[row] for row in kept_rows]

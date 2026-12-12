@@ -240,7 +240,7 @@ aggregate_common_doc = """
     group_idx:
         this is an array of non-negative integers, to be used as the "labels"
         with which to group the values in ``a`` (a negative one only with
-        ``negative_idx='skip'``, which skips its row). Although we have so far
+        ``skip_negative_idx=True``, which skips its row). Although we have so far
         assumed that ``group_idx`` is one-dimensional, and the same length as
         ``a``, it can in fact be two-dimensional (or some form of nested
         sequences that can be converted to 2D).  When ``group_idx`` is 2D, the
@@ -310,19 +310,19 @@ aggregate_common_doc = """
         (e.g. to use separate group labels for each row).  In either case the
         groups are broadcast out along the remaining axes of ``a``.  Not
         supported by the pure python implementation.
-    negative_idx: default='raise'
-        what a negative label in ``group_idx`` does: ``'raise'`` refuses it
-        with a ``ValueError``, ``'skip'`` skips its row - the row is in no
-        group, as if it had never been there, for every function alike (a
-        missing key, not a missing value: ``nan`` in ``a`` is the business of
-        the ``nan`` functions).  With ``size=None`` the largest label that is
+    skip_negative_idx: default=False
+        what a negative label in ``group_idx`` does: refused with a
+        ``ValueError`` by default, its row is skipped with ``True`` - the row
+        is in no group, as if it had never been there, for every function
+        alike (a missing key, not a missing value: ``nan`` in ``a`` is the
+        business of the ``nan`` functions).  With ``size=None`` the largest label that is
         not negative sets the size - no group where every label is negative.
         The functions that answer per row (``cumsum``, ``sort``, ...) give a
         skipped row the ``fill_value`` - the ``sort``, which fills no hole of
         its own, a zero, an empty string or a ``NaT`` by default; the
-        positions of ``argmax``/``argmin`` stay the ones of the input.  With a row of
-        labels per output dimension, a row is skipped where any of its labels
-        is negative.  The numba implementation skips them in its loops, the
+        positions of ``argmax``/``argmin`` stay the ones of the input.  With a
+        row of labels per output dimension, a row is skipped where any of its
+        labels is negative.  The numba implementation skips them in its loops, the
         numpy one takes them out of the call first.
     reverse: default=False
         only relevant for ``func='sort'`` - sorts the items within each group

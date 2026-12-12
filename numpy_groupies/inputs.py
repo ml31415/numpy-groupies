@@ -212,7 +212,7 @@ def _ravel_group_idx(
     size: Any,
     order: RavelOrder,
     method: str = "ravel",
-    skip_negative: bool = False,
+    skip_negative_idx: bool = False,
 ) -> tuple[Any, Any]:
     ndim_a = a.ndim
     # broadcast-ready multidimensional indexing - purely a convenience
@@ -220,7 +220,7 @@ def _ravel_group_idx(
     group_idx_in = group_idx
     # the cells of a skipped negative label: they stay a negative index after
     # the raveling, which would make a label of another row of them
-    skipped = _skipped_cells(group_idx, a.shape, axis) if skip_negative else None
+    skipped = _skipped_cells(group_idx, a.shape, axis) if skip_negative_idx else None
     if skipped is not None:
         group_idx_in = np.where(group_idx_in < 0, 0, group_idx_in)
     # the labels are collected per input dimension before ravel_multi_index folds them
@@ -310,7 +310,7 @@ def validate_input(
     axis: int | None = None,
     check_bounds: bool = True,
     func_name: str | None = None,
-    skip_negative: bool = False,
+    skip_negative_idx: bool = False,
 ) -> ValidatedInput:
     """Extensive checking of group_idx and a; convert ndim-indexing to 1d.
 
@@ -318,7 +318,7 @@ def validate_input(
     and the one-out-per-item answers (``cumulative``, ``sort``) are special-cased;
     no name (a custom callable) is neither.
 
-    ``skip_negative`` lets a negative label through: its row is in no group.
+    ``skip_negative_idx`` lets a negative label through: its row is in no group.
     The flat labels hold a negative index for it - a row of labels per
     dimension does where any of its labels is negative - and a size that is
     not given is set by the largest label that is not negative.
@@ -350,12 +350,12 @@ def validate_input(
         raise TypeError(NON_INTEGER_GROUP_IDX)
 
     # This check works for multidimensional indexing as well
-    if check_bounds and not skip_negative and np.any(group_idx < 0):
+    if check_bounds and not skip_negative_idx and np.any(group_idx < 0):
         raise ValueError(NEGATIVE_INDICES)
 
     if axis is not None:
-        return _validate_along_axis(group_idx, a, size, order, axis, func_name, skip_negative)
-    return _validate_labels(group_idx, a, size, order, check_bounds, skip_negative)
+        return _validate_along_axis(group_idx, a, size, order, axis, func_name, skip_negative_idx)
+    return _validate_labels(group_idx, a, size, order, check_bounds, skip_negative_idx)
 
 
 def _validate_along_axis(
@@ -365,7 +365,7 @@ def _validate_along_axis(
     order: RavelOrder,
     axis: int,
     func_name: str | None,
-    skip_negative: bool = False,
+    skip_negative_idx: bool = False,
 ) -> ValidatedInput:
     """The input of a call with an axis: the labels of one dimension become
     labels of every dimension of the values, the groups along the axis."""
@@ -390,7 +390,7 @@ def _validate_along_axis(
         raise ValueError("a.shape[axis] doesn't match length of group_idx.")
     if size is not None and not np.isscalar(size):
         raise NotImplementedError("when using axis arg, size must be None or scalar.")
-    if not skip_negative and np.any(group_idx < 0):
+    if not skip_negative_idx and np.any(group_idx < 0):
         # asked of every backend, as the one below: the labels of a row are
         # offset into the groups of the row, and a negative one would be a
         # group of the row before, where no kernel can tell it from one
@@ -407,7 +407,9 @@ def _validate_along_axis(
     unravel_shape = orig_shape if answers_position(func_name) else None
 
     method = "offset" if axis == ndim_a - 1 and order == "C" else "ravel"
-    group_idx, size = _ravel_group_idx(group_idx, a, axis, size, order, method=method, skip_negative=skip_negative)
+    group_idx, size = _ravel_group_idx(
+        group_idx, a, axis, size, order, method=method, skip_negative_idx=skip_negative_idx
+    )
     flat_size = np.prod(size)
     ndim_idx = ndim_a
     one_to_one = is_form_3 and answers_one_per_item(func_name)
@@ -429,7 +431,7 @@ def _validate_labels(
     size: Any,
     order: RavelOrder,
     check_bounds: bool,
-    skip_negative: bool = False,
+    skip_negative_idx: bool = False,
 ) -> ValidatedInput:
     """The input of a call without an axis: flat labels, or a row of labels
     per dimension of the answer, raveled into flat ones."""
@@ -449,7 +451,7 @@ def _validate_labels(
     else:
         # a value whose label of any dimension is negative is in no group:
         # none of its labels sets a size, nor is checked against one
-        skipped = (group_idx < 0).any(axis=0) if skip_negative else None
+        skipped = (group_idx < 0).any(axis=0) if skip_negative_idx else None
         if skipped is not None and not skipped.any():
             skipped = None
         if skipped is not None:

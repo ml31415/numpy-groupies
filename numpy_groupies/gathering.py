@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 # the gather answers every item by its group: a skipped item has none
 UAGGREGATE_SKIPS_NO_ROW = (
-    'uaggregate answers every item by its group and takes no negative_idx="skip" - '
+    "uaggregate answers every item by its group and takes no skip_negative_idx=True - "
     "an item of a skipped negative label has no group"
 )
 
@@ -68,11 +68,11 @@ def bind_uaggregate(
 
         See also ``aggregate``, ``unpack``, ``unpack_into``.
 
-        Every item is answered by its group, so ``negative_idx="skip"`` is
+        Every item is answered by its group, so ``skip_negative_idx=True`` is
         refused: the item of a skipped negative label has no group to be
         answered by.
         """
-        if kwargs.get("negative_idx") == "skip":
+        if kwargs.get("skip_negative_idx"):
             raise ValueError(UAGGREGATE_SKIPS_NO_ROW)
         ret = aggregate(group_idx, a, **kwargs)
         if out is None:

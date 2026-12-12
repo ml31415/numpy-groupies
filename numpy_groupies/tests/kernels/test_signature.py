@@ -55,7 +55,7 @@ def test_python_and_jitted_signature_of_kernel_are_one():
 def test_kernel_carries_arguments_of_function_and_no_others():
     for name, typing_function in kernel_stub._TYPING_FUNCTIONS.items():
         extras = [extra for extra, _annotation, _default in func_extras(name)]
-        expected = ["group_idx", "a", *extras, "size", "fill_value", "negative_idx"]
+        expected = ["group_idx", "a", *extras, "size", "fill_value", "skip_negative_idx"]
         assert list(signature(typing_function).parameters) == expected, name
 
 

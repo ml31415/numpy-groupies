@@ -48,7 +48,6 @@ from numpy_groupies.validation import (
     check_topk_k,
     check_topk_shape,
     is_scalar_input,
-    is_skipping_negative,
     is_string_dtype,
 )
 
@@ -146,7 +145,7 @@ def aggregate_with(
     dtype: npt.DTypeLike | None = None,
     axis: int | None = None,
     out: AResult | None = None,
-    negative_idx: str = "raise",
+    skip_negative_idx: bool = False,
     **kwargs: Any,
 ) -> AResult:
     """The answer of one call of a numpy based backend.
@@ -155,7 +154,6 @@ def aggregate_with(
     own: the rows of one are taken out of the call before, and the answer is
     given the rows back after (``inputs.drop_skipped_rows``).
     """
-    skip_negative = is_skipping_negative(negative_idx)
     # taken only so every backend's signature is the same; there is no
     # compiled loop here to write into
     if out is not None:
@@ -169,12 +167,12 @@ def aggregate_with(
         order=order,
         axis=axis,
         func_name=resolve_name(func, aliasing),
-        skip_negative=skip_negative,
+        skip_negative_idx=skip_negative_idx,
     )
     group_idx, a, flat_size, ndim_idx = validated[:4]
     # the rows of a skipped negative label: in no group, and out of the call
     keep = None
-    if skip_negative:
+    if skip_negative_idx:
         group_idx, a, keep = drop_skipped_rows(group_idx, a)
 
     if group_idx.dtype == np.dtype("uint64"):

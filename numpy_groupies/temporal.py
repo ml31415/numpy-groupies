@@ -28,7 +28,7 @@ from numpy_groupies.fills import (
 from numpy_groupies.functions import answers_position, fixed_result_types
 from numpy_groupies.registry import function_names, missing_impl_error
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
-from numpy_groupies.validation import check_scalar_input, is_skipping_negative
+from numpy_groupies.validation import check_scalar_input
 
 # ---------------------------------------------------------------------------
 # datetime64 and timedelta64 support
@@ -541,7 +541,7 @@ class _Context:
         """The call of an operation of the backend - which skips the rows of a
         negative label itself, where they are skipped."""
         if self.in_group is not None:
-            kwargs["negative_idx"] = "skip"
+            kwargs["skip_negative_idx"] = True
         return self.policy.call(
             op,
             self.group_idx,
@@ -936,7 +936,7 @@ def _temporal_aggregation(
     # what a negative label does is the business of the engine: it asks the
     # operations of the backend to skip its rows, and numpy about the others
     kwargs = dict(kwargs)
-    skip_negative = is_skipping_negative(kwargs.pop("negative_idx", "raise"))
+    skip_negative_idx = bool(kwargs.pop("skip_negative_idx", False))
     values = np.asarray(a)
     if values.ndim == 0:
         # a single date or duration stands for a column of it where a single
@@ -955,7 +955,7 @@ def _temporal_aggregation(
         order=order,
         axis=axis,
     )
-    if skip_negative:
+    if skip_negative_idx:
         in_group = np.asarray(group_idx) >= 0
         if not in_group.all():
             ctx.in_group = in_group

@@ -30,7 +30,7 @@ _ranges = njit_stable(group_ranges)
 
 @njit_stable
 def place_values(
-    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int, skip_negative: bool
+    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int, skip_negative_idx: bool
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], npt.NDArray[np.number]]:
     """The counting sort that places the values of every group in a block: the
     counts, the block starts, and the values in input order (a stable
@@ -39,7 +39,7 @@ def place_values(
     operation that uses them - and this one, the only place where they are
     put together.
     """
-    counts = _count(group_idx, size, skip_negative)
+    counts = _count(group_idx, size, skip_negative_idx)
     starts = _starts(counts)
     a_sorted = np.empty(group_idx.size, a.dtype)
     _place(group_idx, a, starts.copy(), a_sorted)
@@ -56,7 +56,7 @@ _PLACE_PADDING = 16
 
 
 def place_values_mt(
-    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int, n_chunks: int, skip_negative: bool
+    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int, n_chunks: int, skip_negative_idx: bool
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], npt.NDArray[np.number]]:
     """The counting sort of ``place_values`` over the threads, with its answer bit for bit.
 
@@ -88,7 +88,7 @@ def place_values_mt(
     fault = 0
     for c in range(n_chunks):
         fault |= faults[c]
-    if fault & 1 and not skip_negative:
+    if fault & 1 and not skip_negative_idx:
         raise ValueError(NEGATIVE_INDICES)
     if fault & 2:
         raise_too_large_for_size(size)
@@ -136,7 +136,7 @@ def group_mt_setup(
     size_arg: int,
     ns_per_value: float,
     n_threads: int,
-    skip_negative: bool,
+    skip_negative_idx: bool,
 ) -> GroupMTSetup | None:
     """the shared setup of the parallel passes that cut the GROUPS into ranges.
 
@@ -154,12 +154,12 @@ def group_mt_setup(
     if not should_use_group_mt(size, n_threads, n_values, ns_per_value):
         return None
     if size * n_threads * _PLACE_VALUES_PER_COUNTER <= n_values:
-        counts, starts, a_sorted = place_values_mt(group_idx, a, size, n_threads, skip_negative)
+        counts, starts, a_sorted = place_values_mt(group_idx, a, size, n_threads, skip_negative_idx)
     else:
         # too many groups for a counter per group and thread: their memory
         # would come close to the one of the values, and the pass over them
         # to the work of the counting it saves
-        counts, starts, a_sorted = place_values(group_idx, a, size, skip_negative)
+        counts, starts, a_sorted = place_values(group_idx, a, size, skip_negative_idx)
     n_ranges = group_chunk_count(n_threads, size)
     edges, largest = _ranges(counts, n_ranges)
     return GroupMTSetup(counts, starts, a_sorted, edges, largest)

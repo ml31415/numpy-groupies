@@ -21,7 +21,7 @@ from numpy_groupies.registry import (
     missing_impl_error,
 )
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
-from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA, is_skipping_negative
+from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA
 
 
 def _into_out(ret: AResult, out: AResult | None) -> AResult:
@@ -46,10 +46,9 @@ def aggregate(
     dtype: npt.DTypeLike | None = None,
     axis: int | None = None,
     out: AResult | None = None,
-    negative_idx: str = "raise",
+    skip_negative_idx: bool = False,
     **kwargs: Any,
 ) -> AResult:
-    skip_negative = is_skipping_negative(negative_idx)
     try:
         funcname, op, temporal_op = dispatch[func]
     except TypeError:
@@ -97,7 +96,7 @@ def aggregate(
             dtype,
             order=order,
             axis=axis,
-            negative_idx=negative_idx,
+            skip_negative_idx=skip_negative_idx,
             **kwargs,
         )
         return _into_out(ret, out)
@@ -108,7 +107,8 @@ def aggregate(
         if out is not None:
             raise NotImplementedError("out= is only supported for named functions") from None
         return cast(
-            "AResult", op(group_idx, a, size, fill_value, order, dtype, axis, negative_idx=negative_idx, **kwargs)
+            "AResult",
+            op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs),
         )
 
     if funcname in ("mean", "nanmean") and isinstance(a, np.ndarray) and a.dtype.kind in "iu" and a.size:
@@ -118,13 +118,14 @@ def aggregate(
         # like the numpy backend computes it
         try:
             ret = cast(
-                AResult, op(group_idx, a, size, fill_value, order, dtype, axis, negative_idx=negative_idx, **kwargs)
+                AResult,
+                op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs),
             )
         except OverflowError:
             # (the labels as the caller gave them - a list is one, too)
             group_idx = np.asarray(group_idx)
             n = max(int(group_idx.max()), -1) + 1 if size is None else cast("int", size)
-            if skip_negative:
+            if skip_negative_idx:
                 # the limb sums of numpy take no negative label
                 group_idx, a, _ = drop_skipped_rows(group_idx, a)
             out_dtype = np.dtype(dtype) if dtype is not None else np.dtype(np.float64)
@@ -140,7 +141,7 @@ def aggregate(
             )
         return _into_out(ret, out)
 
-    ret = op(group_idx, a, size, fill_value, order, dtype, axis, negative_idx=negative_idx, **kwargs)
+    ret = op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs)
     return _into_out(cast(AResult, ret), out)
 
 

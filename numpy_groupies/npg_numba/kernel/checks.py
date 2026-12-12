@@ -20,7 +20,6 @@ from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
     FILL_NOT_BOOLEAN,
     LENGTH_MISMATCH,
-    NEGATIVE_IDX_INVALID,
     NON_INTEGER_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
     STRINGS_NOT_COMPILED,
@@ -264,18 +263,6 @@ def array_type(dtype: np.dtype) -> nb.types.Type:
     microseconds, more than the whole call of a small kernel.
     """
     return cast("nb.types.Type", nb.typeof(np.empty(0, dtype=dtype)))
-
-
-@njit_stable
-def is_skipping_negative_jit(negative_idx: str) -> bool:
-    """``validation.is_skipping_negative`` for a jitted caller of a kernel:
-    whether ``negative_idx`` skips the rows of a negative index or refuses
-    them - asked once per call, the flag the drivers take."""
-    if negative_idx == "skip":
-        return True
-    if negative_idx != "raise":
-        raise ValueError(NEGATIVE_IDX_INVALID)
-    return False
 
 
 @njit_stable

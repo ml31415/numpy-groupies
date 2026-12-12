@@ -78,7 +78,7 @@ def build_driver(
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
-            skip_negative: bool,
+            skip_negative_idx: bool,
             extra: ExtraSlot = 0,
             machine: Any = None,
             state_bytes: int = 8,
@@ -90,7 +90,7 @@ def build_driver(
                 out_dtype,
                 aux_dtype,
                 fill_value,
-                skip_negative,
+                skip_negative_idx,
                 extra,
                 n_threads,
                 machine,
@@ -107,7 +107,7 @@ def build_driver(
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
-        skip_negative: bool,
+        skip_negative_idx: bool,
         extra: ExtraSlot = 0,
     ) -> AResult | list[AResult]:
         result: AResult | list[AResult] = passes(
@@ -117,7 +117,7 @@ def build_driver(
             out_dtype,
             aux_dtype,
             fill_value,
-            skip_negative,
+            skip_negative_idx,
             extra,
         )
         return result
@@ -420,12 +420,12 @@ def build_kernel(
 
         kernel = njit_stable(kernel, name=f"{op_name}_kernel")
 
-        def _raise_fault(fault: int, n_groups: int, skip_negative: bool) -> None:
+        def _raise_fault(fault: int, n_groups: int, skip_negative_idx: bool) -> None:
             # the indices complaint, in the words of the validation module -
             # the kernel could not raise it itself.  A negative index the
             # kernel skipped in any case: the call decides whether that is
             # what it asked for
-            if fault & 1 and not skip_negative:
+            if fault & 1 and not skip_negative_idx:
                 raise ValueError(NEGATIVE_INDICES)
             if fault & 2:
                 raise_too_large_for_size(n_groups)
@@ -444,13 +444,13 @@ def build_kernel(
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
-            skip_negative: bool,
+            skip_negative_idx: bool,
             extra: ExtraSlot,
         ) -> AResult | list[AResult]:
             st = init_c(n_groups, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
             seed_c(st, a[first_in_group(group_idx) :])
             fault = kernel(group_idx, a, st, fill_value, extra, n_groups)
-            _raise_fault(fault, n_groups, skip_negative)
+            _raise_fault(fault, n_groups, skip_negative_idx)
             return finish_pass(st, n_groups, len(group_idx), fill_value, extra)
 
         passes = njit_stable(passes, name=f"{op_name}_passes")
@@ -477,7 +477,7 @@ def build_kernel(
                 out_dtype: np.dtype,
                 aux_dtype: np.dtype,
                 fill_value: float,
-                skip_negative: bool,
+                skip_negative_idx: bool,
                 extra: ExtraSlot,
                 n_threads: int,
                 machine: Any,
@@ -492,7 +492,7 @@ def build_kernel(
                 if threads < 2:
                     # not worth it, or only one thread: the sequential path,
                     # with its result bit for bit
-                    return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative, extra)
+                    return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, extra)
                 # one chunk and one state per thread the plan asks for: the
                 # state of a chunk is the state of the chunk, so no two
                 # threads ever write into the same one - no lock, and the
@@ -527,7 +527,7 @@ def build_kernel(
                 fault = faults[0]
                 for c in range(1, n_chunks):
                     fault |= faults[c]
-                _raise_fault(fault, n_groups, skip_negative)
+                _raise_fault(fault, n_groups, skip_negative_idx)
                 return finish_pass(acc, n_groups, n_values, fill_value, extra)
 
             mt_passes = njit_stable(mt_passes, name=f"{op_name}_mt_passes", parallel=True)

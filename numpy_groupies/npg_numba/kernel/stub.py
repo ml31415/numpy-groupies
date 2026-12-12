@@ -25,7 +25,6 @@ from numpy_groupies.npg_numba.kernel.checks import (
     array_type,
     check_string_kernel,
     fill_type_ok,
-    is_skipping_negative_jit,
     kernel_inputs,
     numpy_dtype,
     require_fittable,
@@ -52,7 +51,6 @@ from numpy_groupies.validation import (
     OBJECT_COLUMN_NOT_FOR_NUMBA,
     is_integer_dtype,
     is_numeric_dtype,
-    is_skipping_negative,
     is_string_dtype,
 )
 
@@ -313,7 +311,7 @@ def _call_kernel_stub(
     a: Any,
     size: int,
     fill_value: AScalar | None,
-    negative_idx: str,
+    skip_negative_idx: bool,
     *extra_args: ExtraValue,
 ) -> AResult | list[AResult]:
     """The python half of a call of a kernel: the two arrays, the size, the two
@@ -331,9 +329,8 @@ def _call_kernel_stub(
     is16 = getattr(a, "dtype", None) == np.float16
     if is16:
         a = a.astype(np.float32)
-    skip_negative = is_skipping_negative(negative_idx)
     group_idx, a, out_dtype, aux_dtype, fill = resolve(group_idx, a, size, fill_value)
-    ret = call(group_idx, a, size, out_dtype, aux_dtype, fill, extra_args, skip_negative)
+    ret = call(group_idx, a, size, out_dtype, aux_dtype, fill, extra_args, skip_negative_idx)
     return round_float16(ret) if is16 else ret
 
 
@@ -348,21 +345,20 @@ def _call_kernel_stub(
 _KERNEL_SOURCE = """
 def build(name, driver, call, resolve, prepare, tick, tick_python):
     def stub(
-        group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None, negative_idx: str = "raise"
+        group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None, skip_negative_idx: bool = False
     ) -> Any:
         if tick is not None and is_temporal_input(a):
             # the temporal input is handed to the kernel of the ticks, the
             # answer viewed back into the unit
-            skip_negative = is_skipping_negative(negative_idx)
             group_idx, a = _kernel_checks(group_idx, a)
             temporal_gate(name, a.dtype)
             ticks = a.view(np.int64)
             fill = tick_fill(fill_value, a.dtype)
-            return tick_python(group_idx, ticks, {names}size, fill, skip_negative).view(a.dtype)
-        return _call_kernel_stub(call, resolve, group_idx, a, size, fill_value, negative_idx{arguments})
+            return tick_python(group_idx, ticks, {names}size, fill, skip_negative_idx).view(a.dtype)
+        return _call_kernel_stub(call, resolve, group_idx, a, size, fill_value, skip_negative_idx{arguments})
 
     def typing(
-        group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None, negative_idx: str = "raise"
+        group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None, skip_negative_idx: bool = False
     ) -> Any:
         out_dtype, aux_dtype, default_fill, message, is_bool, is_exact, low, high, high_exclusive = prepare(
             group_idx, a, fill_value
@@ -374,13 +370,12 @@ def build(name, driver, call, resolve, prepare, tick, tick_python):
                 a: Any,
                 {parameters}size: int = -1,
                 fill_value: float | None = None,
-                negative_idx: str = "raise",
+                skip_negative_idx: bool = False,
             ) -> Any:
-                skip_negative = is_skipping_negative_jit(negative_idx)
                 require_inputs(group_idx, a)
                 ticks = a.view(np.int64)
                 fill = NAT_TICK if fill_value is None else np.int64(fill_value)
-                return tick(group_idx, ticks, {names}size, fill, skip_negative).view(a.dtype)
+                return tick(group_idx, ticks, {names}size, fill, skip_negative_idx).view(a.dtype)
 
             _temporal_impl.__qualname__ = name + "_temporal_impl"
             return _temporal_impl
@@ -390,15 +385,14 @@ def build(name, driver, call, resolve, prepare, tick, tick_python):
             a: Any,
             {parameters}size: int = -1,
             fill_value: float | None = None,
-            negative_idx: str = "raise",
+            skip_negative_idx: bool = False,
         ) -> Any:
-            skip_negative = is_skipping_negative_jit(negative_idx)
             require_inputs(group_idx, a)
             if fill_value is None:
-                return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill, skip_negative{arguments})
+                return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill, skip_negative_idx{arguments})
             else:
                 require_fittable(fill_value, is_bool, is_exact, low, high, high_exclusive, message)
-                return driver(group_idx, a, size, out_dtype, aux_dtype, fill_value, skip_negative{arguments})
+                return driver(group_idx, a, size, out_dtype, aux_dtype, fill_value, skip_negative_idx{arguments})
 
         _kernel_impl.__qualname__ = name + "_kernel_impl"
         return _kernel_impl
@@ -444,8 +438,6 @@ def _kernel_builder(extras: Extras) -> Callable[..., _Kernel]:
         "_kernel_checks": _kernel_checks,
         "require_fittable": require_fittable,
         "require_inputs": require_inputs,
-        "is_skipping_negative": is_skipping_negative,
-        "is_skipping_negative_jit": is_skipping_negative_jit,
         "tick_fill": tick_fill,
     }
     namespace: dict[str, Any] = {}

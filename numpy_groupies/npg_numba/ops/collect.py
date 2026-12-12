@@ -70,12 +70,12 @@ def _array_driver_factory(nans: bool) -> Callable[..., list[npt.NDArray[np.gener
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
-        skip_negative: bool,
+        skip_negative_idx: bool,
     ) -> list[npt.NDArray[np.generic]]:
         # the fill value and the dtypes are of no use - the sequences carry the
         # dtype of the values
         size = resolve_max_groups(group_idx, size_arg)
-        counts = _count(group_idx, size, skip_negative)
+        counts = _count(group_idx, size, skip_negative_idx)
         starts = _starts(counts)
         values = np.empty(group_idx.shape[0], a.dtype)
         _place(group_idx, a, starts.copy(), values)
@@ -96,7 +96,7 @@ def _collect_with_numpy(
     order: RavelOrder,
     dtype: npt.DTypeLike | None,
     axis: int | None,
-    negative_idx: str = "raise",
+    skip_negative_idx: bool = False,
 ) -> AResult:
     """The values of a dtype numba has none for - a float16, an object, a
     float128 - collected by the numpy implementation: the one call of this
@@ -110,7 +110,7 @@ def _collect_with_numpy(
         order=order,
         dtype=dtype,
         axis=axis,
-        negative_idx=negative_idx,
+        skip_negative_idx=skip_negative_idx,
     )
 
 

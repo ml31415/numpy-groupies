@@ -51,14 +51,14 @@ def step_indices(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
 # note in ``kernel.build.build_kernel``).
 
 
-def group_count(group_idx: npt.NDArray[np.integer], size: int, skip_negative: bool) -> npt.NDArray[np.int64]:
+def group_count(group_idx: npt.NDArray[np.integer], size: int, skip_negative_idx: bool) -> npt.NDArray[np.int64]:
     """bounds-checked per-group element counts; a negative index counts in no
     group where it is skipped, and is refused otherwise"""
     counts = np.zeros(size, np.int64)
     for i in range(len(group_idx)):
         g = group_idx[i]
         if g < 0:
-            if skip_negative:
+            if skip_negative_idx:
                 continue
             raise ValueError(NEGATIVE_INDICES)
         if g >= size:

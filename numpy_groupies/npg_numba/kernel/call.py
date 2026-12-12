@@ -46,7 +46,7 @@ def build_driver_call(
     parallel one cannot be cached on disk, and the pool cannot be narrowed
     from inside of one.
 
-    ``skip_negative`` says whether a negative index is skipped - a row that
+    ``skip_negative_idx`` says whether a negative index is skipped - a row that
     belongs to no group - or refused; it travels behind the fill value.
 
     The arguments the operation has of its own arrive as one tuple, in the
@@ -100,7 +100,7 @@ def build_driver_call(
         aux_dtype: np.dtype,
         fill_value: AScalar,
         extra: ExtraValues,
-        skip_negative: bool = False,
+        skip_negative_idx: bool = False,
     ) -> AResult | list[AResult]:
         # strings stay sequential: the compiler does not build the parallel
         # loops over an array of them (its rewrite of the array constructors
@@ -123,7 +123,7 @@ def build_driver_call(
                         out_dtype,
                         aux_dtype,
                         fill_value,
-                        skip_negative,
+                        skip_negative_idx,
                         0 if n_extras == 0 else extra[0] if n_extras == 1 else extra,
                         machine,
                         state_bytes,
@@ -131,7 +131,7 @@ def build_driver_call(
         if n_extras == 0:
             # most operations have no argument of their own, and the plain
             # call is the quicker one
-            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, skip_negative)
-        return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, skip_negative, *extra)
+            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, skip_negative_idx)
+        return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, skip_negative_idx, *extra)
 
     return call
