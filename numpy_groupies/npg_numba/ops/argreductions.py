@@ -15,7 +15,7 @@ from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_too
 from numpy_groupies.npg_numba.kernel.rules import rule_int64
 from numpy_groupies.npg_numba.mt import mt_thread_plan
 from numpy_groupies.npg_numba.ordering import is_less
-from numpy_groupies.validation import NEGATIVE_INDICES
+from numpy_groupies.validation import NEGATIVE_INDICES, count_groups
 
 # the scan state per chunk: the best index, the value, the pending groups -
 # three arrays of the size of the groups, counted against the sum's two
@@ -217,12 +217,11 @@ def _arg_mt_driver_factory(
         machine: Any = None,
         state_bytes: int = 8,
     ) -> npt.NDArray[np.int64]:
-        # the scan for the largest index is written out here and not asked of
-        # ``checked_max_groups``: in this parallel function the compiler
-        # spreads it over the threads (5 million indices: 0.5 ms against
-        # 1.5 ms), and the sequential driver behind it is not asked to scan
-        # a second time
-        size = np.maximum(np.max(group_idx) + 1, 0)
+        # the count of the groups is inlined (``count_groups``): in this parallel
+        # function the compiler spreads its scan over the threads (5 million
+        # indices: 0.5 ms against 1.5 ms), and the sequential driver behind it
+        # is not asked to scan a second time
+        size = count_groups(group_idx)
         if size_arg >= 0:
             # an explicit size may be larger than the largest index, never smaller
             if size > size_arg:

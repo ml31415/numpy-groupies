@@ -25,6 +25,7 @@ from numpy_groupies.validation import (
     STRINGS_NOT_COMPILED,
     TOO_LARGE_SIZE_PREFIX,
     check_string_function,
+    count_groups,
     is_integer_dtype,
     is_numeric_dtype,
     is_string_dtype,
@@ -276,6 +277,23 @@ def raise_too_large_for_size(size_arg: int) -> None:
     raise ValueError(TOO_LARGE_SIZE_PREFIX + str(size_arg))
 
 
+@register_overload(count_groups, inline="always")
+def _count_groups_overload(group_idx: Any) -> Callable[..., int]:
+    """``validation.count_groups`` in compiled code, where the labels are an
+    array: one past the largest label, none where every label is negative.
+
+    Inlined into its caller: in a parallel function the compiler spreads the
+    scan of the labels over the threads (5 million labels: 0.5 ms against
+    1.5 ms), which a call of a function of its own would keep sequential.
+    """
+
+    def count(group_idx: Any) -> int:
+        n_groups: int = np.maximum(np.max(group_idx) + 1, 0)
+        return n_groups
+
+    return count
+
+
 @njit_stable
 def checked_max_groups(group_idx: npt.NDArray[np.integer], size_arg: int) -> int:
     """The number of the groups of one aggregation, with every index known to
@@ -288,7 +306,7 @@ def checked_max_groups(group_idx: npt.NDArray[np.integer], size_arg: int) -> int
     measured 0.04 ms per half a million values, this scan 0.06 ms, and a
     loop that checks would pay for both where no size is requested.
     """
-    n_groups: int = np.maximum(np.max(group_idx) + 1, 0)
+    n_groups: int = count_groups(group_idx)
     if size_arg >= 0:
         # an explicit size may be larger than the largest index, never smaller
         if n_groups > size_arg:
@@ -310,6 +328,5 @@ def resolve_max_groups(group_idx: npt.NDArray[np.integer], size_arg: int) -> int
     """
     if size_arg >= 0:
         return size_arg
-    # (no group where every index is negative - rows a skip leaves out)
-    n_groups: int = np.maximum(np.max(group_idx) + 1, 0)
+    n_groups: int = count_groups(group_idx)
     return n_groups

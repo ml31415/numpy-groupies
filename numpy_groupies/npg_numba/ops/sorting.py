@@ -21,6 +21,7 @@ from numpy_groupies.npg_numba.kernel.build import (
 from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
 from numpy_groupies.npg_numba.kernel.rules import rule_same
 from numpy_groupies.npg_numba.ordering import is_less
+from numpy_groupies.validation import count_groups
 
 # the cost per value of the sequential kernels (see ``grouped.drivers``): the
 # sort measured 28 to 45ns a value on one thread, 100 000 to 2 million values
@@ -231,10 +232,10 @@ def _sort_mt_driver_factory(
     ) -> npt.NDArray[np.number]:
         # the number of the groups, resolved once for the setup and for the
         # sequential driver behind it
-        # the scan for the largest index is written out here and not asked of
-        # ``resolve_max_groups``: in this parallel function the compiler spreads
-        # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
-        n_groups = size_arg if size_arg >= 0 else np.maximum(np.max(group_idx) + 1, 0)
+        # the count of the groups is inlined (``count_groups``): in this
+        # parallel function the compiler spreads its scan over the threads (5
+        # million indices: 0.5 ms against 1.5 ms)
+        n_groups = size_arg if size_arg >= 0 else count_groups(group_idx)
         setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_SORT, n_threads, skip_negative_idx)
         if setup is None:
             return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, reverse)
@@ -442,10 +443,10 @@ def _topk_mt_driver_factory(
         k, largest = extra
         # the number of the groups, resolved once for the setup and for the
         # sequential driver behind it
-        # the scan for the largest index is written out here and not asked of
-        # ``resolve_max_groups``: in this parallel function the compiler spreads
-        # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
-        n_groups = size_arg if size_arg >= 0 else np.maximum(np.max(group_idx) + 1, 0)
+        # the count of the groups is inlined (``count_groups``): in this
+        # parallel function the compiler spreads its scan over the threads (5
+        # million indices: 0.5 ms against 1.5 ms)
+        n_groups = size_arg if size_arg >= 0 else count_groups(group_idx)
         setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_TOPK, n_threads, skip_negative_idx)
         if setup is None:
             return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, k, largest)

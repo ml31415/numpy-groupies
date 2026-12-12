@@ -12,7 +12,11 @@ import numpy.typing as npt
 from numpy_groupies.functions import ExtraSlot, func_extras
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.call import StateLayout, build_driver_call
-from numpy_groupies.npg_numba.kernel.checks import fill_differs, raise_too_large_for_size, resolve_max_groups
+from numpy_groupies.npg_numba.kernel.checks import (
+    fill_differs,
+    raise_too_large_for_size,
+    resolve_max_groups,
+)
 from numpy_groupies.npg_numba.kernel.stub import make_stub
 from numpy_groupies.npg_numba.kernel.temporal import TickKernel, tick_call, tick_handle, tick_python_call
 from numpy_groupies.npg_numba.mt import (
@@ -23,6 +27,7 @@ from numpy_groupies.npg_numba.mt import (
 from numpy_groupies.typing import AResult, AScalar
 from numpy_groupies.validation import (
     NEGATIVE_INDICES,
+    count_groups,
 )
 
 # ---------------------------------------------------------------------------
@@ -483,10 +488,10 @@ def build_kernel(
                 machine: Any,
                 state_bytes: int,
             ) -> AResult | list[AResult]:
-                # the scan for the largest index is written out here and not asked of
-                # ``resolve_max_groups``: in this parallel function the compiler spreads
-                # it over the threads (5 million indices: 0.5 ms against 1.5 ms)
-                n_groups = size_arg if size_arg >= 0 else np.maximum(np.max(group_idx) + 1, 0)
+                # the count of the groups is inlined (``count_groups``): in this
+                # parallel function the compiler spreads its scan over the threads
+                # (5 million indices: 0.5 ms against 1.5 ms)
+                n_groups = size_arg if size_arg >= 0 else count_groups(group_idx)
                 n_values = len(group_idx)
                 threads = mt_thread_plan(n_groups, n_threads, n_values, state_size, state_bytes, machine)
                 if threads < 2:

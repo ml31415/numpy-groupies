@@ -15,6 +15,7 @@ from numpy_groupies.functions import ExtraSlot, func_extras
 from numpy_groupies.npg_numba.grouped.place import group_mt_setup, place_values
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
+from numpy_groupies.validation import count_groups
 
 # Every operation of the group path names the cost per value of its
 # sequential kernel (``NS_PER_VALUE_*`` in the modules of the operations),
@@ -101,11 +102,10 @@ def _group_drivers(
         state_bytes: int = 8,
     ) -> npt.NDArray[np.number]:
         # the number of the groups, resolved once for the setup and for the
-        # sequential passes behind it.  The scan for the largest index is
-        # written out here and not asked of ``resolve_max_groups``: in this
-        # parallel function the compiler spreads it over the threads (5
+        # sequential passes behind it - inlined (``count_groups``): in this
+        # parallel function the compiler spreads its scan over the threads (5
         # million indices: 0.5 ms against 1.5 ms)
-        n_groups = size_arg if size_arg >= 0 else np.maximum(np.max(group_idx) + 1, 0)
+        n_groups = size_arg if size_arg >= 0 else count_groups(group_idx)
         setup = group_mt_setup(group_idx, a, n_groups, ns_per_value, n_threads, skip_negative_idx)
         if setup is None:
             # not worth a parallel region: the sequential passes, bit for bit

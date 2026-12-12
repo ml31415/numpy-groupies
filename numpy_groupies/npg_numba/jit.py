@@ -175,18 +175,19 @@ def _touch_used(index_path: str) -> None:
 _TOUCH_INTERVAL = 24 * 60 * 60.0
 
 
-def register_overload(func: Any) -> Callable[[Any], Any]:
+def register_overload(func: Any, **options: Any) -> Callable[[Any], Any]:
     """``nb.extending.overload``, with the implementation remembered.
 
-    The registration itself is numba's; the package keeps the implementation so
-    the identity of the dispatchers that may reach it covers its body - without
-    that, a change of the implementation alone leaves the cache key untouched
-    and the stale artifact is served (see :data:`_OVERLOADS`).
+    The registration itself is numba's, with its options (``inline``); the
+    package keeps the implementation so the identity of the dispatchers that
+    may reach it covers its body - without that, a change of the
+    implementation alone leaves the cache key untouched and the stale artifact
+    is served (see :data:`_OVERLOADS`).
     """
 
     def register(implementation: Any) -> Any:
         _OVERLOADS[func] = implementation
-        return nb.extending.overload(func)(implementation)
+        return nb.extending.overload(func, **options)(implementation)
 
     return register
 
