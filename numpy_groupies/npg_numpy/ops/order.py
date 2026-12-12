@@ -2,6 +2,8 @@
 ``percentile``, and their exact forms on the ticks of temporal values.
 """
 
+from typing import Any
+
 import numpy as np
 import numpy.typing as npt
 
@@ -75,6 +77,23 @@ def median_op(
     return ret
 
 
+def interpolate(lower: Any, upper: Any, gamma: float) -> Any:
+    """The value a fraction ``gamma`` of the way from ``lower`` to ``upper``,
+    the way numpy's own ``_lerp`` takes it: grown from the lower value below a
+    half, shrunk from the upper one from a half on - so that the answer is the
+    upper value at a gamma of one.  Two finite floats further apart than the
+    largest float overflow their difference: their weighted sum does not.
+    The numba backend and the pure python one interpolate the same way."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        # (the overflow of the difference is the case taken care of below)
+        diff = upper - lower
+    if not np.isfinite(diff) and np.isfinite(lower) and np.isfinite(upper):
+        return lower * (1.0 - gamma) + upper * gamma
+    if gamma < 0.5:
+        return lower + diff * gamma
+    return upper - diff * (1.0 - gamma)
+
+
 def quantile_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
@@ -110,7 +129,9 @@ def quantile_op(
     starts, counts = order.starts, order.counts
 
     vals = np.empty(starts.size, dtype=np.result_type(a_srt, np.float64))
-    # Python integers keep both the sum and the difference exact even for int64.
+    # the two neighbours of integral input are taken as python integers: their
+    # sum and their difference are exact then, where their own dtype wraps
+    # (int8 100 + 100, int64 max - min) and a bool adds as an or
     promote = np.issubdtype(a_srt.dtype, np.integer) or np.issubdtype(a_srt.dtype, np.bool_)
     for grp in range(starts.size):
         start, count = starts[grp], counts[grp]
@@ -132,8 +153,9 @@ def quantile_op(
         part = np.partition(a_srt[start : start + count], upper_index)
         upper = part[upper_index]
         if lower_index == upper_index:
-            # An exact rank needs no interpolation. Doubling the selected
-            # value can wrap an integer or turn True into a midpoint of 0.5.
+            # the quantile is one of the values of the group - the middle of
+            # it and itself would double it first, which wraps an integer,
+            # overflows the largest float and makes a True a half
             vals[grp] = upper
             continue
         if promote:
@@ -141,15 +163,16 @@ def quantile_op(
             upper = int(upper)
         else:
             lower = part[:upper_index].max()
+        gamma = 0.5 if method == "midpoint" else pos - lower_index
         if method == "lower":
             vals[grp] = lower
         elif method == "higher":
             vals[grp] = upper
-        elif method == "midpoint" or (promote and pos - lower_index == 0.5):
+        elif promote and gamma == 0.5:
+            # the middle of two integers: their exact sum, rounded once
             vals[grp] = (lower + upper) / 2
         else:
-            # the linear interpolation between the two neighbours
-            vals[grp] = lower + (upper - lower) * (pos - lower_index)
+            vals[grp] = interpolate(lower, upper, gamma)
     if np.issubdtype(a_srt.dtype, np.inexact):
         # like np.quantile, any nan poisons its whole group - partition does
         # not order nans, so a per-group reduction finds them, and the poison

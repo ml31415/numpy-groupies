@@ -288,11 +288,31 @@ def _sorted_values(x: Sequence[Any]) -> list[Any]:
     return sorted(x)
 
 
-def _unbox_integer(value: Any) -> Any:
-    """Use Python integers for interpolation so numpy scalars cannot wrap."""
-    if getattr(getattr(value, "dtype", None), "kind", None) in ("b", "i", "u"):
+def _unboxed(value: Any) -> Any:
+    """A number of numpy as the python number: an integer (or a bool) as the
+    python integer, whose sum and difference do not wrap, a float as the
+    python float, whose overflow warns of nothing; every other value as it is."""
+    kind = getattr(getattr(value, "dtype", None), "kind", None)
+    if kind in ("b", "i", "u"):
         return int(value)
+    if kind == "f":
+        return float(value)
+    if kind == "c":
+        return complex(value)
     return value
+
+
+def _interpolate(lower: Any, upper: Any, gamma: float) -> Any:
+    """The value a fraction ``gamma`` of the way from ``lower`` to ``upper``,
+    as numpy's ``_lerp`` takes it - the twin of ``interpolate`` of the numpy
+    backend, in python numbers: two finite floats further apart than the
+    largest float overflow their difference, their weighted sum does not."""
+    diff = upper - lower
+    if math.isinf(abs(diff)) and not math.isinf(abs(lower)) and not math.isinf(abs(upper)):
+        return lower * (1.0 - gamma) + upper * gamma
+    if gamma < 0.5:
+        return lower + diff * gamma
+    return upper - diff * (1.0 - gamma)
 
 
 def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
@@ -324,12 +344,16 @@ def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
         return lower
     if method == "higher":
         return upper
-    lower, upper = _unbox_integer(lower), _unbox_integer(upper)
-    if method == "midpoint" or (isinstance(lower, int) and pos - lower_index == 0.5):
-        return (lower + upper) / 2
     if lower_index == upper_index:
-        return lower
-    return lower + (upper - lower) * (pos - lower_index)
+        # the quantile is one of the values - the middle of it and itself
+        # would double it first, which overflows the largest float
+        return lower * 1.0 if method == "midpoint" else lower
+    lower, upper = _unboxed(lower), _unboxed(upper)
+    gamma = 0.5 if method == "midpoint" else pos - lower_index
+    if isinstance(lower, int) and isinstance(upper, int) and gamma == 0.5:
+        # the middle of two integers: their exact sum, rounded once
+        return (lower + upper) / 2
+    return _interpolate(lower, upper, gamma)
 
 
 def _percentile(x: Sequence[Any], q: float = 50.0, method: str = "linear") -> Any:
