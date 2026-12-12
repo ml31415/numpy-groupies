@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from numpy_groupies.functions import FUNCTIONS, complex_real_result, takes_strings
 
 if TYPE_CHECKING:
+    import numpy as np
     import numpy.typing as npt
 
     from numpy_groupies.typing import AScalar
@@ -126,6 +127,19 @@ INT64_MIN = -(2**63)
 def _dtype_kind(dtype: Any) -> str | None:
     """The kind of a numpy dtype, or None for what is not one."""
     return getattr(dtype, "kind", None)
+
+
+def count_groups(group_idx: npt.NDArray[np.integer] | Sequence[int]) -> int:
+    """The number of the groups the labels name, where no size is given: one
+    past the largest label - none where every label is negative (skipped, or
+    refused by the kernel after).
+
+    A python integer, whatever the dtype of the labels: an unsigned label
+    beyond int64 stays what it is.  An array is asked for its largest label
+    by numpy, a sequence by python.
+    """
+    largest = max(group_idx) if isinstance(group_idx, Sequence) else group_idx.max()
+    return max(int(largest), -1) + 1
 
 
 def is_integer_dtype(dtype: Any) -> bool:

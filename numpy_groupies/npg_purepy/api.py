@@ -55,6 +55,7 @@ from numpy_groupies.validation import (
     check_string_function,
     check_topk_k,
     count_dimensions,
+    count_groups,
     is_integer_dtype,
     is_scalar_input,
 )
@@ -182,8 +183,7 @@ def aggregate(
     # Check for 2d group_idx
     if size is None:
         try:
-            # (no group where every label is a skipped negative one)
-            size = 1 + max(int(max(idx)), -1)
+            size = count_groups(idx)
         except (TypeError, ValueError):
             if op is _topk:
                 # the matrix of the topk is a rule of every backend

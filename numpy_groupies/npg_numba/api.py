@@ -21,7 +21,7 @@ from numpy_groupies.registry import (
     missing_impl_error,
 )
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
-from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA
+from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA, count_groups
 
 
 def _into_out(ret: AResult, out: AResult | None) -> AResult:
@@ -83,9 +83,8 @@ def aggregate(
                 # the kernels of the operations refuse an empty input as well
                 raise ValueError(EMPTY_GROUP_IDX)
             # the NaT rows the nan variants drop would shrink the detected
-            # group count - pin it before the filter (no group where every
-            # label is a skipped negative one)
-            size = max(int(group_idx.max()), -1) + 1
+            # group count - pin it before the filter
+            size = count_groups(group_idx)
         # the engine skips the rows of a negative label in the loops of the
         # kernels, and leaves them out where it asks numpy itself
         ret, _ = temporal_op(
@@ -124,7 +123,7 @@ def aggregate(
         except OverflowError:
             # (the labels as the caller gave them - a list is one, too)
             group_idx = np.asarray(group_idx)
-            n = max(int(group_idx.max()), -1) + 1 if size is None else cast("int", size)
+            n = count_groups(group_idx) if size is None else cast("int", size)
             if skip_negative_idx:
                 # the limb sums of numpy take no negative label
                 group_idx, a, _ = drop_skipped_rows(group_idx, a)

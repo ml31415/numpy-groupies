@@ -21,6 +21,7 @@ from numpy_groupies.validation import (
     NON_INTEGER_GROUP_IDX,
     OUTPUT_SIZE_NOT_SCALAR,
     TOO_LARGE_FOR_SIZE,
+    count_groups,
     is_integer_dtype,
 )
 
@@ -216,7 +217,7 @@ def _ravel_group_idx(
 ) -> tuple[Any, Any]:
     ndim_a = a.ndim
     # broadcast-ready multidimensional indexing - purely a convenience
-    size_in = int(_count_of_labels(group_idx)) if size is None else size
+    size_in = count_groups(group_idx) if size is None else size
     group_idx_in = group_idx
     # the cells of a skipped negative label: they stay a negative index after
     # the raveling, which would make a label of another row of them
@@ -257,14 +258,14 @@ def _ravel_group_idx(
     return group_idx, size
 
 
-def _count_of_labels(group_idx: npt.NDArray[np.integer], axis: int | None = None) -> Any:
-    """One past the largest label - no label where all of them are negative
-    (skipped, or refused by the kernel after)."""
-    largest = np.max(group_idx, axis=axis)
-    if group_idx.dtype.kind == "u":
-        # (an unsigned label is never negative, and may be beyond int64)
-        return int(largest) + 1 if axis is None else largest.astype(int) + 1
-    return np.maximum(largest, -1).astype(int) + 1
+def _count_groups_per_row(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
+    """``validation.count_groups`` of every row of labels - the size of every
+    dimension of the answer of a row of labels per dimension."""
+    largest = np.max(group_idx, axis=1)
+    if group_idx.dtype.kind != "u":
+        # (an unsigned label is never negative)
+        largest = np.maximum(largest, -1)
+    return cast("npt.NDArray[np.intp]", largest.astype(np.intp) + 1)
 
 
 def _skipped_cells(
@@ -439,7 +440,7 @@ def _validate_labels(
     ndim_a = getattr(a, "ndim", 0)
     if ndim_idx == 1:
         if size is None:
-            size = int(_count_of_labels(group_idx))
+            size = count_groups(group_idx)
         else:
             if not np.isscalar(size):
                 raise ValueError(OUTPUT_SIZE_NOT_SCALAR)
@@ -457,7 +458,7 @@ def _validate_labels(
         if skipped is not None:
             group_idx = np.where(skipped, -1, group_idx)
         if size is None:
-            size = _count_of_labels(group_idx, axis=1)
+            size = _count_groups_per_row(group_idx)
         else:
             if np.isscalar(size):
                 raise ValueError(f"output size must be of length {len(group_idx)}")
