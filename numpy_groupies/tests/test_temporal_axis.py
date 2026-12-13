@@ -86,7 +86,7 @@ def _assert_same_answer(actual, expected):
 @pytest.mark.parametrize("call", CALLS)
 @pytest.mark.parametrize("func", [f for f in function_names() if f != "topk"])
 def test_along_axis_answers_as_slices(impl, func, call):
-    for kind in ("M8[D]", "m8[s]"):
+    for kind in ("M8[s]", "m8[s]"):
         a = _values(kind)
         for group_idx, axis, size in AXES:
             kwargs = _kwargs(func, call)
@@ -105,7 +105,7 @@ def test_labels_of_more_dimensions_answer_as_combined_labels(impl, func, call):
     # same as one row of the cells' flat numbers, reshaped
     labels = np.array([[0, 1, 1, 0, 2, 2, 0], [0, 0, 1, 1, 0, 1, 1]])
     combined = np.ravel_multi_index(labels, (3, 2))
-    for kind in ("M8[D]", "m8[s]"):
+    for kind in ("M8[s]", "m8[s]"):
         a = _values(kind).ravel()[:7]
         kwargs = _kwargs(func, call)
         if func == "topk":
