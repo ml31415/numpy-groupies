@@ -44,6 +44,21 @@ def check_nton_shape(
         )
 
 
+def reads_as_position(fill_value: AFillValue) -> bool:
+    """Whether a fill value equals some position: an integer that is not
+    negative - a bool as well, ``True == 1`` (a float a position refuses,
+    ``fills.check_position_fill``).  Where a position and the fill of an
+    absent group come out of the same operation, only a value that is no
+    position tells them apart.  A duration is no integer here, though numpy
+    counts it among them: the temporal operation refuses it as the fill of a
+    position, and it has to reach it as it is."""
+    return (
+        isinstance(fill_value, (int, np.integer, np.bool_))
+        and not isinstance(fill_value, np.timedelta64)
+        and bool(fill_value >= 0)
+    )
+
+
 def position_marker(validated: ValidatedInput, fill_value: AFillValue) -> AFillValue:
     """What marks the absent groups of an operation whose positions are
     unraveled afterwards: the fill value itself, unless it could be a position.
@@ -52,13 +67,12 @@ def position_marker(validated: ValidatedInput, fill_value: AFillValue) -> AFillV
     raveled values, and ``shape_answer`` unravels all of them but the ones of
     the absent groups - which it can only tell apart by their value.  A fill
     value that is a position somewhere (a five, where the values have six
-    places) would be taken for the answer of an absent group, so the operation
+    places, or a bool equal to one - ``reads_as_position``) would
+    be taken for the answer of an absent group, so the operation
     marks its absent groups with -1 then, which is no position, and the fill
     value is written behind the unraveling.
     """
-    if validated.unravel_shape is None:
-        return fill_value
-    if isinstance(fill_value, (int, np.integer)) and not isinstance(fill_value, (bool, np.bool_)) and fill_value >= 0:
+    if validated.unravel_shape is not None and reads_as_position(fill_value):
         return -1
     return fill_value
 
@@ -87,21 +101,14 @@ def skipped_rows_marker(func_name: str | Callable[..., AScalar] | None, fill_val
     """The fill value an operation is asked with where rows were dropped: a
     position is one of the rows that are left, and has to tell an absent
     group apart from every position - so -1 marks them where the fill could
-    be a position (the default, or a number that is not negative).  Every
-    other fill goes as it is, and is refused where the operation refuses it
-    (a date or a nan for a position)."""
+    be a position (the default, or a fill that ``reads_as_position`` - a
+    bool equal to one as well).  Every other fill goes as it is, and is
+    refused where the operation refuses it (a date or a duration for a
+    position)."""
     if (
         isinstance(func_name, str)
         and answers_position(func_name)
-        and (
-            isinstance(fill_value, DefaultFillMarker)
-            or (
-                # (a float that is not negative reads as a position as well)
-                isinstance(fill_value, (int, float, np.integer, np.floating))
-                and not isinstance(fill_value, (bool, np.bool_))
-                and fill_value >= 0
-            )
-        )
+        and (isinstance(fill_value, DefaultFillMarker) or reads_as_position(fill_value))
     ):
         return -1
     return fill_value
@@ -405,7 +412,10 @@ def _validate_along_axis(
             raise ValueError(TOO_LARGE_FOR_SIZE.format(size=scalar_size))
     is_form_3 = ndim_a > 1
     orig_shape = a.shape if is_form_3 else group_idx.shape
-    unravel_shape = orig_shape if answers_position(func_name) else None
+    # one-dimensional values have nothing to unravel: a position in the raveled
+    # values is the one along the axis, and ``shape_answer`` returns before it
+    # writes the fill value behind the mark of an absent group (#241)
+    unravel_shape = orig_shape if answers_position(func_name) and is_form_3 else None
 
     method = "offset" if axis == ndim_a - 1 and order == "C" else "ravel"
     group_idx, size = _ravel_group_idx(

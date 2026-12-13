@@ -7,7 +7,10 @@ the pure python implementation loads before numpy is known to be available.
 
 from __future__ import annotations
 
+import functools
+import sys
 from collections.abc import Callable, Mapping, Sequence
+from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypeAlias, cast
 
 from numpy_groupies.functions import FUNCTIONS, default_fill_values
@@ -143,6 +146,76 @@ _alias_builtin: dict[str | Callable[..., object], str] = {
     slice: "array",
     list: "array",
 }
+
+
+# the functions of numpy that are functions of the package, by their names in
+# numpy - ``np.sum`` is the sum.  Named and not held: this module imports no
+# numpy, and an implementation takes them of the numpy it has
+_NUMPY_ALIASES: dict[str, str] = {
+    "add": "sum",
+    "sum": "sum",
+    "any": "any",
+    "all": "all",
+    "multiply": "prod",
+    "prod": "prod",
+    "amin": "min",
+    "min": "min",
+    "minimum": "min",
+    "amax": "max",
+    "max": "max",
+    "maximum": "max",
+    "argmax": "argmax",
+    "argmin": "argmin",
+    "mean": "mean",
+    "median": "median",
+    "quantile": "quantile",
+    "percentile": "percentile",
+    "std": "std",
+    "var": "var",
+    "array": "array",
+    "asarray": "array",
+    "sort": "sort",
+    "cumsum": "cumsum",
+    "cumprod": "cumprod",
+    "nansum": "nansum",
+    "nanprod": "nanprod",
+    "nanmean": "nanmean",
+    "nanmedian": "nanmedian",
+    "nanquantile": "nanquantile",
+    "nanpercentile": "nanpercentile",
+    "nanvar": "nanvar",
+    "nanmax": "nanmax",
+    "nanmin": "nanmin",
+    "nanstd": "nanstd",
+    "nanargmax": "nanargmax",
+    "nanargmin": "nanargmin",
+    "nancumsum": "nancumsum",
+    "trapezoid": "trapezoid",
+}
+
+
+def get_numpy_aliasing(numpy_module: ModuleType) -> dict[str | Callable[..., object], str]:
+    """The functions of ``numpy_module`` that name a function of the package
+    (``np.trapezoid`` only where numpy has it, 2.0 on)."""
+    return {getattr(numpy_module, attr): name for attr, name in _NUMPY_ALIASES.items() if hasattr(numpy_module, attr)}
+
+
+@functools.cache
+def _numpy_aliasing_of(numpy_module: ModuleType) -> dict[str | Callable[..., object], str]:
+    """``get_numpy_aliasing`` of one numpy, built once."""
+    return get_numpy_aliasing(numpy_module)
+
+
+def resolve_numpy_function(func: object) -> str | None:
+    """The name of the function of the package a function of numpy stands
+    for, or None - asked of the numpy the caller imported, so that the pure
+    python implementation answers ``np.argmax`` as the argmax, as every other
+    implementation does, without a numpy of its own: a caller who hands in a
+    function of numpy has numpy loaded."""
+    numpy_module = sys.modules.get("numpy")
+    if numpy_module is None or not can_name_a_function(func):
+        return None
+    return _numpy_aliasing_of(numpy_module).get(cast("Callable[..., object]", func))
 
 
 def get_aliasing(*extra: dict[str | Callable[..., object], str]) -> dict[str | Callable[..., object], str]:

@@ -7,6 +7,7 @@ single value instead of a column) behaves like it does in numpy.
 """
 
 from dataclasses import dataclass
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -246,6 +247,23 @@ def test_fill_value(impl, func, fill_value):
         fill_value=fill_value,
     )
     assert res[1] == fill_value
+
+
+@pytest.mark.parametrize("fills", [(5, 5 + 0j), (5 + 0j, 5)], ids=["int then complex", "complex then int"])
+def test_fill_value_is_its_own_whatever_was_asked_before(impl, fills):
+    """A fill value is asked as it is, after an equal one of another type as
+    well - ``5 == 5 + 0j``, and a count takes the one and refuses the other.
+    The numba backend once handed the fill of a call to the next one from a
+    cache: what matters is the int first, the other order asks the refusal
+    and the answer of every backend alone."""
+    group_idx = np.array([0, 2])
+    for fill_value in fills:
+        if isinstance(fill_value, complex):
+            with pytest.raises(ValueError):
+                impl.aggregate(group_idx, np.array([1.0, 2.0]), func="len", fill_value=fill_value)
+        else:
+            got = impl.aggregate(group_idx, np.array([1.0, 2.0]), func="len", fill_value=fill_value)
+            np.testing.assert_array_equal(got, [1, fill_value, 1])
 
 
 @pytest.mark.parametrize("value", scalar_input_values)
@@ -658,8 +676,10 @@ def test_fill_value_matches_group_loop(impl, func, fill_value, block):
     kwargs = {"func": func, "size": block.size, "fill_value": fill_value}
     try:
         want = aggregate_ref(labels, a, **kwargs)
-    except ValueError:
-        with pytest.raises(ValueError):
+    except (TypeError, ValueError) as refusal:
+        # (a nan is no position at all - TypeError - and no count a count
+        # can hold - ValueError)
+        with pytest.raises(type(refusal)):
             impl.aggregate(labels, a, **kwargs)
     else:
         assert_same_result(impl.aggregate(labels, a, **kwargs), want, func)
@@ -708,6 +728,51 @@ def test_arg_reductions_name_position_in_input(impl):
     ):
         got = np.asarray(impl.aggregate(group_idx, a, func=func, size=3))
         np.testing.assert_array_equal(got, expected, err_msg=func)
+
+
+_POSITION_FILLS = [
+    (5, True),
+    (np.int32(5), True),
+    (np.uint8(5), True),
+    (-1, True),
+    (True, True),
+    (np.bool_(True), True),
+    (5.0, False),
+    (np.nan, False),
+    (1.5, False),
+    (np.float32(2), False),
+    (5 + 0j, False),
+    ("x", False),
+    ([1], False),
+    ((1,), False),
+    (np.array(5), False),
+    (np.array([1]), False),
+    (Fraction(5), False),
+    (np.timedelta64(5, "s"), False),
+]
+
+
+@pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax", np.argmax])
+@pytest.mark.parametrize("dtype", ["float64", "datetime64[D]"])
+@pytest.mark.parametrize(("fill_value", "is_taken"), _POSITION_FILLS, ids=[repr(f) for f, _ in _POSITION_FILLS])
+def test_position_takes_an_integer_fill_alone(impl, func, dtype, fill_value, is_taken):
+    """The position of a row is an integer, and so is the fill of a group
+    without one: an integer of python or numpy and a bool fill it, every
+    other fill is refused by every backend - a float even where it is whole,
+    a sequence and an array of numpy even where they hold one integer, a
+    fraction and a duration (which numpy counts among its integers), in one
+    sentence where the kind of a temporal fill has none of its own.  The values are numbers or dates alike: the fill is a
+    position, not a value of them."""
+    group_idx = np.array([0, 2])
+    a = np.array([1, 2]).astype(dtype)
+    if not is_taken:
+        # (a duration is refused by the rules of its kind, in their words)
+        words = None if isinstance(fill_value, np.timedelta64) else "answers the position of a row - fill_value must be"
+        with pytest.raises(TypeError, match=words):
+            impl.aggregate(group_idx, a, func=func, fill_value=fill_value)
+        return
+    got = impl.aggregate(group_idx, a, func=func, fill_value=fill_value)
+    np.testing.assert_array_equal(got, [0, int(fill_value), 1])
 
 
 @pytest.mark.parametrize("func", ["sum", "mean", "all", "len", "argmax", "min", "sort"])

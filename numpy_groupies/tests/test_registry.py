@@ -33,10 +33,10 @@ from numpy_groupies.registry import (
     funcs_common,
     funcs_no_separate_nan,
     function_names,
+    get_numpy_aliasing,
     resolve_name,
 )
 from numpy_groupies.tests.helpers import (
-    aliasing_of,
     assert_same_result,
     impl_name,
     is_supported,
@@ -358,18 +358,37 @@ def test_entry_point_signature_names_arguments_of_function(name, kwargs, prefix)
     assert "func" not in parameters
 
 
-@pytest.mark.parametrize("alias", sorted(alias for alias in aliasing if isinstance(alias, str)))
+# every key of the table: the names, the functions of numpy and the builtins -
+# taken of the table, not told by their module, which numpy names differently
+# from version to version
+_NUMPY_FUNCTIONS = get_numpy_aliasing(np)
+_ALIASES = sorted(alias for alias in aliasing if isinstance(alias, str)) + sorted(
+    (alias for alias in aliasing if not isinstance(alias, str)),
+    key=lambda alias: (alias in _NUMPY_FUNCTIONS, alias.__name__),
+)
+
+
+@pytest.mark.parametrize(
+    "alias",
+    _ALIASES,
+    ids=[
+        alias if isinstance(alias, str) else f"{'np.' if alias in _NUMPY_FUNCTIONS else ''}{alias.__name__}"
+        for alias in _ALIASES
+    ],
+)
 def test_every_alias_answers_like_named_function(impl, alias):
-    """Every alias of the package is another name of the function it names.
+    """Every alias of the package is another name of the function it names,
+    in every implementation alike.
 
     The aliases are the names numpy knows - ``add`` for the sum, ``amin``
-    for the minimum, ``count`` for the length - and a caller who writes one
-    of them expects the answer of the function behind it.
+    for the minimum, ``count`` for the length - and the functions of numpy
+    themselves: a caller who writes one of them expects the answer of the
+    function behind it, ``np.argmax`` the position in the input and not the
+    one in the group it would be called with.  The pure python
+    implementation takes the functions of the numpy the caller has.  So are
+    the builtins (``len``, ``sorted``, ``max``).
     """
-    table = aliasing_of(impl)
-    if alias not in table:
-        pytest.skip("the backend does not know the alias")
-    canonical = table[alias]
+    canonical = aliasing[alias]
     group_idx = np.array([0, 0, 1, 1, 1])
     a = np.array([1.0, 3.0, 5.0, 7.0, 9.0])
     got = impl.aggregate(group_idx, a, func=alias, size=2)

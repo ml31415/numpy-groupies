@@ -251,17 +251,25 @@ def test_forms_of_input(impl, case):
 
 
 @pytest.mark.parametrize("order", ["C", "F"])
-@pytest.mark.parametrize("func", ["sum", "argmax", "cumsum", "max"])
-@pytest.mark.parametrize("axis", [0, 1])
-def test_skipped_labels_along_axis(impl, rng, func, axis, order):
-    """The rows skipped along an axis, in either order of the memory."""
+@pytest.mark.parametrize(
+    ("func", "fill_value"),
+    # (the cumsum answers per row, and fills the skipped rows)
+    [("sum", 3), ("max", 3), ("cumsum", _ROW_FILL), ("argmax", 3), ("argmax", True)],
+)
+@pytest.mark.parametrize(("shape", "axis"), [((5, 6), 0), ((5, 6), 1), ((6,), 0), ((6,), -1)])
+def test_skipped_labels_along_axis(impl, rng, func, fill_value, shape, axis, order):
+    """The rows skipped along an axis, in either order of the memory.  Group 3
+    has no row, and its fill is a position in the values - of the positions an
+    int and a bool equal to one (#241)."""
     _skip_unless(impl, func, axis=True)
-    a = rng.random((5, 6))
+    a = rng.random(shape)
     group_idx = rng.integers(-2, 3, a.shape[axis])
     group_idx[0], group_idx[-1] = -1, 2
-    got = impl.aggregate(group_idx, a, func, axis=axis, size=3, order=order, skip_negative_idx=True, **_fill_of(func))
+    got = impl.aggregate(
+        group_idx, a, func, axis=axis, size=4, order=order, skip_negative_idx=True, fill_value=fill_value
+    )
     want = aggregate_ref_along_axis(
-        group_idx, a, func=func, axis=axis, size=3, skip_negative_idx=True, **_fill_of(func)
+        group_idx, a, func=func, axis=axis, size=4, skip_negative_idx=True, fill_value=fill_value
     )
     np.testing.assert_allclose(got, want)
 

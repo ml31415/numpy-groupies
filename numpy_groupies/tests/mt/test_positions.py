@@ -109,11 +109,12 @@ def test_one_thread_gives_sequential_result_of_arguments(func, data):
 def test_arguments_keep_fill_value_of_empty_groups(func, rng):
     group_idx = rng.integers(0, 10, 200_000)
     values = rng.random(200_000)
-    for fill in (DEFAULT_FILL_VALUE, -7.0):
+    # (the fill of a position is an integer - a float is refused)
+    for fill in (DEFAULT_FILL_VALUE, -7):
         parallel, sequential = run_both_ways(group_idx, values, func, size=100, fill_value=fill)
         assert_same(parallel, sequential, 0)
         if fill != DEFAULT_FILL_VALUE:
-            assert (parallel[10:] == -7.0).all()
+            assert (parallel[10:] == -7).all()
 
 
 @pytest.mark.parametrize("func", ARGUMENTS)

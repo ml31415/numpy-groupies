@@ -88,6 +88,11 @@ _N_DEPENDENT_FUNCS = frozenset(("sum", "nansum", "cumsum", "nancumsum"))
 # the hashable ones (a list is not, the cache raises a TypeError for it)
 _KeyedDType: TypeAlias = str | type | np.dtype | None
 _HashableFillValue: TypeAlias = AFillScalar | None | tuple[AScalar, ...] | DefaultFillMarker
+# the types of a fill value, beside it in the key: ``5 == 5 + 0j`` and
+# ``1 == True`` hash alike, and the cache would hand the fill of the one, with
+# its checks passed, to a call of the other - a position takes the int and
+# refuses the complex number
+_FillTypes: TypeAlias = type | tuple[type, ...]
 
 
 # the cost per value of a callable of the caller's own is unknown - the
@@ -102,6 +107,7 @@ def _dtype_fill_plan_cached(
     a_dtype: np.dtype,
     dtype: _KeyedDType,
     fill_value: _HashableFillValue,
+    fill_types: _FillTypes,
     n: int,
     scalar: bool,
 ) -> tuple[np.dtype, AFillValue]:
@@ -132,8 +138,9 @@ def _dtype_fill_plan(
     dtype guesses; unhashable arguments fail the cache lookup with a
     TypeError, which the caller answers with the uncached resolution.
     """
+    fill_types: _FillTypes = tuple(map(type, fill_value)) if isinstance(fill_value, tuple) else type(fill_value)
     return _dtype_fill_plan_cached(
-        func, a_dtype, cast("_KeyedDType", dtype), cast("_HashableFillValue", fill_value), n, scalar
+        func, a_dtype, cast("_KeyedDType", dtype), cast("_HashableFillValue", fill_value), fill_types, n, scalar
     )
 
 

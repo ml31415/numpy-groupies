@@ -24,6 +24,7 @@ from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_fill_kind,
     check_fill_value,
+    check_position_fill,
     resolve_fill_value,
 )
 from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
@@ -39,6 +40,7 @@ from numpy_groupies.inputs import (
 from numpy_groupies.registry import (
     Registry,
     get_aliasing,
+    get_numpy_aliasing,
     missing_impl_error,
     resolve_name,
 )
@@ -51,54 +53,9 @@ from numpy_groupies.validation import (
     is_string_dtype,
 )
 
-_alias_numpy: dict[str | Callable[..., object], str] = {
-    np.add: "sum",
-    np.sum: "sum",
-    np.any: "any",
-    np.all: "all",
-    np.multiply: "prod",
-    np.prod: "prod",
-    np.amin: "min",
-    np.min: "min",
-    np.minimum: "min",
-    np.amax: "max",
-    np.max: "max",
-    np.maximum: "max",
-    np.argmax: "argmax",
-    np.argmin: "argmin",
-    np.mean: "mean",
-    np.median: "median",
-    np.quantile: "quantile",
-    np.percentile: "percentile",
-    np.std: "std",
-    np.var: "var",
-    np.array: "array",
-    np.asarray: "array",
-    np.sort: "sort",
-    np.cumsum: "cumsum",
-    np.cumprod: "cumprod",
-    np.nansum: "nansum",
-    np.nanprod: "nanprod",
-    np.nanmean: "nanmean",
-    np.nanmedian: "nanmedian",
-    np.nanquantile: "nanquantile",
-    np.nanpercentile: "nanpercentile",
-    np.nanvar: "nanvar",
-    np.nanmax: "nanmax",
-    np.nanmin: "nanmin",
-    np.nanstd: "nanstd",
-    np.nanargmax: "nanargmax",
-    np.nanargmin: "nanargmin",
-    np.nancumsum: "nancumsum",
-}
-
-if hasattr(np, "trapezoid"):
-    # np.trapezoid replaced np.trapz in numpy 2.0
-    _alias_numpy[np.trapezoid] = "trapezoid"
-
 # the aliases with the numpy functions in it: they name the functions of
 # the package as well - np.sum is the sum
-aliasing = get_aliasing(_alias_numpy)
+aliasing = get_aliasing(get_numpy_aliasing(np))
 
 
 def _drop_nans(
@@ -194,6 +151,9 @@ def aggregate_with(
         # before other complaints, and the temporal path matches the numeric one
         kwargs["k"] = check_topk_k(kwargs.get("k", func_argument_default("topk", "k")))
         check_topk_input(ndim_idx)
+
+    # the fill of a position, for numbers and for temporal values alike
+    check_position_fill(funcname, fill_value)
 
     # temporal dtypes run on their int64 ticks; only the package's own
     # functions go through the temporal op, not a caller's callable
