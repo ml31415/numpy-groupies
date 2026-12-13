@@ -25,19 +25,17 @@ from numpy_groupies.validation import count_groups
 # a smaller share of a call the more a value costs.
 
 
+@njit_stable
 def no_scratch(largest: int, dtype: np.dtype) -> npt.NDArray[np.number]:
     """the scratch of a group function that needs none"""
     return np.empty(0, dtype)
 
 
+@njit_stable
 def block_scratch(largest: int, dtype: np.dtype) -> npt.NDArray[np.number]:
     """a buffer for the values of the largest block - the scratch of the nan
     variants, which filter the missing values out of a block into it"""
     return np.empty(largest, dtype)
-
-
-no_scratch = njit_stable(no_scratch)
-block_scratch = njit_stable(block_scratch)
 
 
 def _group_drivers(
@@ -66,6 +64,7 @@ def _group_drivers(
     more than the sequential path holds.
     """
 
+    @njit_stable(name=f"{name}_passes")
     def passes(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
@@ -85,8 +84,6 @@ def _group_drivers(
         for g in range(n_groups):
             group(g, a_sorted, counts, starts, out, fill_value, room, extra)
         return out
-
-    passes = njit_stable(passes, name=f"{name}_passes")
 
     def mt_passes(
         group_idx: npt.NDArray[np.integer],

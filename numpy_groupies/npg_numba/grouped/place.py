@@ -55,6 +55,7 @@ _PLACE_VALUES_PER_COUNTER = 2
 _PLACE_PADDING = 16
 
 
+@njit_stable(parallel=True)
 def place_values_mt(
     group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int, n_chunks: int, skip_negative_idx: bool
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], npt.NDArray[np.number]]:
@@ -115,9 +116,6 @@ def place_values_mt(
     return counts, starts, a_sorted
 
 
-place_values_mt = njit_stable(place_values_mt, parallel=True)
-
-
 class GroupMTSetup(NamedTuple):
     """The shared setup of the parallel passes that cut the GROUPS into ranges -
     numba compiles the named tuple to the native struct a plain tuple becomes,
@@ -130,6 +128,7 @@ class GroupMTSetup(NamedTuple):
     largest: npt.NDArray[np.int64]  # the largest block of every range
 
 
+@njit_stable
 def group_mt_setup(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
@@ -163,6 +162,3 @@ def group_mt_setup(
     n_ranges = group_chunk_count(n_threads, size)
     edges, largest = _ranges(counts, n_ranges)
     return GroupMTSetup(counts, starts, a_sorted, edges, largest)
-
-
-group_mt_setup = njit_stable(group_mt_setup)

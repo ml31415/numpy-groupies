@@ -390,6 +390,7 @@ def build_kernel(
         else:
             update_ = update_c
 
+        @njit_stable(name=f"{op_name}_kernel")
         def kernel(
             group_idx: npt.NDArray[np.integer],
             a: npt.NDArray[np.number],
@@ -423,8 +424,7 @@ def build_kernel(
                 record_c(st, ri, i)
             return fault
 
-        kernel = njit_stable(kernel, name=f"{op_name}_kernel")
-
+        @njit_stable(name=f"{op_name}_raise_fault")
         def _raise_fault(fault: int, n_groups: int, skip_negative_idx: bool) -> None:
             # the indices complaint, in the words of the validation module -
             # the kernel could not raise it itself.  A negative index the
@@ -435,13 +435,12 @@ def build_kernel(
             if fault & 2:
                 raise_too_large_for_size(n_groups)
 
-        _raise_fault = njit_stable(_raise_fault, name=f"{op_name}_raise_fault")
-
         # the pass structure of the operation, behind the driver that
         # ``build_driver`` below builds around it: ``extra`` is the operation's
         # own argument - the ddof, the dx, or the zero of one that has nothing
         # of its own.  One call of a call, like the building blocks it runs -
         # a driver is reached once per aggregation.
+        @njit_stable(name=f"{op_name}_passes")
         def passes(
             group_idx: npt.NDArray[np.integer],
             a: npt.NDArray[np.number],
@@ -458,7 +457,6 @@ def build_kernel(
             _raise_fault(fault, n_groups, skip_negative_idx)
             return finish_pass(st, n_groups, len(group_idx), fill_value, extra)
 
-        passes = njit_stable(passes, name=f"{op_name}_passes")
         driver = build_driver(op_name, passes, "_driver")
 
         mt_driver = None
@@ -475,6 +473,7 @@ def build_kernel(
                 name=f"{op_name}_combine",
             )
 
+            @njit_stable(name=f"{op_name}_mt_passes", parallel=True)
             def mt_passes(
                 group_idx: npt.NDArray[np.integer],
                 a: npt.NDArray[np.number],
@@ -535,7 +534,6 @@ def build_kernel(
                 _raise_fault(fault, n_groups, skip_negative_idx)
                 return finish_pass(acc, n_groups, n_values, fill_value, extra)
 
-            mt_passes = njit_stable(mt_passes, name=f"{op_name}_mt_passes", parallel=True)
             mt_driver = build_driver(op_name, mt_passes, "_mt_driver", multi_threading=True)
 
         call = build_driver_call(
