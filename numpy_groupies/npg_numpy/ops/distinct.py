@@ -43,8 +43,13 @@ def nunique_op(
             vals[grp] = 1 + np.count_nonzero(block[1:] != block[:-1])
         ret[group_idx_srt[starts]] = vals
     if nans.any():
-        # the nans are one value of their own, in every group that holds one
-        ret += np.bincount(group_idx[nans], minlength=size) > 0
+        # the nans are one value of their own, in every group that holds one -
+        # added to the count of the others, and the only value of a group of
+        # nothing but them, whose place still holds the fill value
+        has_nan = np.bincount(group_idx[nans], minlength=size) > 0
+        has_other = np.bincount(group_idx[good], minlength=size) > 0
+        ret[has_nan & has_other] += 1
+        ret[has_nan & ~has_other] = 1
     return ret
 
 

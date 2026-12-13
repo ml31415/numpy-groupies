@@ -106,6 +106,10 @@ def _nunique_group_factory(nans: bool) -> Callable[..., None]:
         if has_nan and not nans:
             # the plain variant counts the nans of the group as one value
             distinct += 1
+        elif distinct == 0:
+            # nothing but nans, which the nan variant leaves out: no value is
+            # left, and the group keeps the fill value as an absent one does
+            return
         out[g] = distinct
 
     return group
