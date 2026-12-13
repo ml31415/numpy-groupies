@@ -13,8 +13,10 @@ import itertools
 import numpy as np
 import pytest
 
+from numpy_groupies.dtypes import resolve_output_dtype
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
+    assert_result_dtype,
     random_values,
 )
 
@@ -163,6 +165,44 @@ def test_cummax(impl):
 
     res = impl.aggregate(group_idx, a, func="cummax")
     np.testing.assert_array_equal(res, ref)
+
+
+# the running values of a group, over values of every kind: a nan at the start
+# of a group and inside one, so that the nan forms fill the rows before the
+# first value, and the infinities of both signs, so that a product meets
+# inf * -inf
+_RUNNING_LABELS = np.array([0, 1, 0, 2, 1, 0, 2, 2, 1, 0, 3, 3])
+_RUNNING_FLOATS = np.array([np.nan, 2.5, -1.5, np.inf, np.nan, 3.0, -np.inf, 0.5, 4.0, np.nan, np.nan, -2.0])
+_RUNNING_INTS = np.array([3, -2, 5, 1, 0, -4, 2, 6, -1, 2, 7, 3])
+_RUNNING_VALUES = {
+    "float64": _RUNNING_FLOATS,
+    "float16": _RUNNING_FLOATS.astype(np.float16),
+    "int64": _RUNNING_INTS,
+    "int8": _RUNNING_INTS.astype(np.int8),
+    "uint8": np.abs(_RUNNING_INTS).astype(np.uint8),
+    "bool": _RUNNING_INTS > 0,
+}
+
+
+@pytest.mark.parametrize(
+    "call",
+    [{}, {"fill_value": 1}, {"dtype": np.float64}, {"skip_negative_idx": True}],
+    ids=["default", "fill", "dtype", "skip"],
+)
+@pytest.mark.parametrize("values", list(_RUNNING_VALUES))
+@pytest.mark.parametrize("func", ["cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"])
+def test_running_functions_match_reference(impl, func, values, call):
+    # the running product and extremes of every group against the group loop,
+    # in the dtype the package resolves for them: the wide accumulator of the
+    # input's sign for the product, the dtype of the values for the extremes
+    group_idx = _RUNNING_LABELS.copy()
+    if call.get("skip_negative_idx"):
+        group_idx[[4, 10]] = -1
+    a = _RUNNING_VALUES[values]
+    res = impl.aggregate(group_idx, a, func=func, **call)
+    ref = aggregate_ref(group_idx, a, func=func, **call)
+    np.testing.assert_allclose(np.asarray(res, dtype=np.float64), ref.astype(np.float64), equal_nan=True)
+    assert_result_dtype(impl, res, resolve_output_dtype(call.get("dtype"), func, a.dtype, a.size))
 
 
 def test_trapezoid(impl):

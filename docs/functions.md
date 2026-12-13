@@ -181,7 +181,7 @@ The nan-variants are supported wherever the plain function is.
 | `sumofsquares`                 |  x    |  x    |      x      |
 | `trapezoid`                    |  x    |  x    |      x      |
 | `cumsum`                       |  x    |  x    |      x      |
-| `cumprod`, `cummin`, `cummax`  |  -    |  x    |      x      |
+| `cumprod`, `cummin`, `cummax`  |  x    |  x    |      x      |
 | `sort`                         |  x    |  x    |      x      |
 | `array`                        |  x    |  x    |      x      |
 | `topk`                         |  x    |  x    |      x      |
@@ -192,7 +192,7 @@ The nan-variants are supported wherever the plain function is.
 ¹ For the same functions as in the plain row. The `topk` and the `mode` have no nan-variant: the missing values are in no selection of theirs, the way the `sort` of a group puts them last.
 ² Numba jit-compiles custom functions, so they must consist of numeric, Numba-compatible code, and the speed-up is modest. Anything else — for instance building strings with `dtype=object` — fails; use the NumPy implementation (`numpy_groupies.npg_numpy`) instead.
 
-Which implementation you get by default is explained in the [README](../README.md#implementations). When numba is installed, call the NumPy or the pure Python implementation for the functions the default implementation lacks.
+Which implementation you get by default is explained in the [README](../README.md#implementations).
 
 ## Fill values
 
@@ -245,7 +245,7 @@ npg.aggregate(gi, td, func="len", fill_value=np.timedelta64(5, "s"))   # TypeErr
 
 Complex input is supported wherever the result is well defined, following NumPy's conventions.
 
-- **Keep the complex dtype:** `sum`, `prod`, `mean`, `median`, `quantile`, `percentile`, `trapezoid`, `sort`, `topk`, `mode`, `first`, `last`, `array` and the `cumsum` functions. `median`, `quantile`, `sort`, `topk` and `mode` use NumPy's lexicographic ordering (real part first, then imaginary part) - the Numba implementation compares the two parts itself, since neither Python nor Numba orders complex numbers. (NumPy's own `np.quantile` takes real values only; the quantile of a complex group is the one of this package.)
+- **Keep the complex dtype:** `sum`, `prod`, `mean`, `median`, `quantile`, `percentile`, `trapezoid`, `sort`, `topk`, `mode`, `first`, `last`, `array` and the `cumsum` and `cumprod` functions. `median`, `quantile`, `sort`, `topk` and `mode` use NumPy's lexicographic ordering (real part first, then imaginary part) - the Numba implementation compares the two parts itself, since neither Python nor Numba orders complex numbers. (NumPy's own `np.quantile` takes real values only; the quantile of a complex group is the one of this package.)
 - **Return a real dtype:** `var`, `std` and `sumofsquares` measure squared magnitudes, like `np.var` on complex input.
 - **Not supported:** `skew` and `kurt` raise a `TypeError` on a complex input — the third and the fourth moment of the deviations from the mean have no meaning for a complex value.
 - **Order statistics** `min`, `max`, `argmin`, `argmax` and their `nan` counterparts follow the same lexicographic ordering everywhere — the real part decides, the imaginary part only breaks ties — including the Numba implementation, which compares the two parts itself since neither Python nor Numba orders complex numbers. As in NumPy, a value with a NaN in either part compares neither smaller nor greater.

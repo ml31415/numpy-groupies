@@ -436,13 +436,10 @@ def test_datetime_sort_puts_nat_last(impl):
     np.testing.assert_array_equal(res, np.array(["2011-01-01", "2011-01-03", "NaT", "NaT"], dtype="M8[s]"))
 
 
-def test_timedelta_cummax_implemented_or_skipped(impl):
+def test_timedelta_cummax_carries_nat(impl):
     group_idx = np.array([0, 0, 0, 0])
     a = np.array([5, "NaT", 1, 7], dtype="m8[s]")
-    try:
-        res = impl.aggregate(group_idx, a, func="cummax", size=1)
-    except NotImplementedError:
-        pytest.skip("this backend has no cummax")
+    res = impl.aggregate(group_idx, a, func="cummax", size=1)
     np.testing.assert_array_equal(res, np.array([5, "NaT", "NaT", "NaT"], dtype=a.dtype))
 
 
@@ -715,15 +712,8 @@ def test_datetime_refusals(impl, func):
     kwargs = {"q": 0.5} if func in ("quantile", "percentile") else {}
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-01", "2011-03-01"], dtype="M8[s]")
-    ops = getattr(impl, "dispatching", None)
-    if ops is not None and ops._op_dict.get(func) is None:
-        # a function the backend does not implement is one it cannot refuse
-        # for a dtype either - the missing implementation is the answer
-        with pytest.raises(NotImplementedError):
-            impl.aggregate(group_idx, a, func=func, size=1, **kwargs)
-    else:
-        with pytest.raises(TypeError, match="not supported"):
-            impl.aggregate(group_idx, a, func=func, size=1, **kwargs)
+    with pytest.raises(TypeError, match="not supported"):
+        impl.aggregate(group_idx, a, func=func, size=1, **kwargs)
 
 
 @pytest.mark.parametrize(
@@ -742,15 +732,8 @@ def test_datetime_refusals(impl, func):
 def test_timedelta_refusals(impl, func):
     group_idx = np.array([0, 0])
     a = np.array([1, 3], dtype="m8[s]")
-    ops = getattr(impl, "dispatching", None)
-    if ops is not None and ops._op_dict.get(func) is None:
-        # a function the backend does not implement is one it cannot refuse
-        # for a dtype either - the missing implementation is the answer
-        with pytest.raises(NotImplementedError):
-            impl.aggregate(group_idx, a, func=func, size=1)
-    else:
-        with pytest.raises(TypeError, match="not supported"):
-            impl.aggregate(group_idx, a, func=func, size=1)
+    with pytest.raises(TypeError, match="not supported"):
+        impl.aggregate(group_idx, a, func=func, size=1)
 
 
 def test_custom_callable_sees_values(impl):

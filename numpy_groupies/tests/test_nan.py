@@ -11,7 +11,9 @@ import warnings
 import numpy as np
 import pytest
 
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
+    impl_name,
     random_values,
 )
 
@@ -145,18 +147,27 @@ def test_nancumsum(impl):
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
-@pytest.mark.parametrize("func", ["cumsum", "nancumsum"])
+@pytest.mark.parametrize(
+    "func", ["cumsum", "nancumsum", "cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"]
+)
 @pytest.mark.parametrize("large", [2.0**60, np.inf, -np.inf, np.nan])
-def test_cumsum_groups_are_independent(impl, dtype, func, large):
+def test_running_groups_are_independent(impl, request, dtype, func, large):
+    # a value that dwarfs the others, an infinity or a nan in one group leaves
+    # the running value of every other group alone - no running value is
+    # taken of all groups at once and told apart by offsets afterwards
+    if (
+        impl_name(impl) == "purepy"
+        and func in ("cumprod", "nancumprod")
+        and np.issubdtype(dtype, np.complexfloating)
+        and np.isinf(large)
+    ):
+        request.applymarker(pytest.mark.xfail(strict=True, reason="#259: purepy multiplies a complex inf into 1"))
     group_idx = np.array([0, 1, 0, 1, 2, 2])
     a = np.array([large, 1, large, 2, 3, 4], dtype=dtype)
     if np.issubdtype(dtype, np.complexfloating):
         a.imag = [large, 2, large, 3, 4, 5]
     original = a.copy()
-    expected = np.empty_like(a)
-    for group in range(3):
-        positions = np.flatnonzero(group_idx == group)
-        expected[positions] = getattr(np, func)(a[positions])
+    expected = aggregate_ref(group_idx, a, func=func, dtype=np.dtype(dtype))
     result = impl.aggregate(group_idx, a, func=func, dtype=np.dtype(dtype))
     np.testing.assert_array_equal(result, expected)
     np.testing.assert_array_equal(a, original)
