@@ -111,6 +111,7 @@ def _nunique_group_factory(nans: bool) -> Callable[..., None]:
     return group
 
 
+@njit_stable
 def _table_capacity(n: int) -> int:
     """the slots for a block of ``n`` values - two per value, so the table is
     never more than half full and the probing stays short."""
@@ -120,9 +121,7 @@ def _table_capacity(n: int) -> int:
     return capacity
 
 
-_table_capacity = njit_stable(_table_capacity)
-
-
+@njit_stable
 def _nunique_scratch(largest: int, dtype: np.dtype) -> tuple[npt.NDArray[np.number], npt.NDArray[np.int32]]:
     """the hash table of the distinct count, for blocks of up to ``largest``
     values: the slots of the values and the generation that says which group
@@ -130,8 +129,6 @@ def _nunique_scratch(largest: int, dtype: np.dtype) -> tuple[npt.NDArray[np.numb
     capacity = _table_capacity(largest)
     return np.empty(capacity, dtype), np.full(capacity, -1, np.int32)
 
-
-_nunique_scratch = njit_stable(_nunique_scratch)
 
 _nunique_driver_factory, _nunique_mt_driver_factory = group_driver_factories(
     "nunique", _nunique_group_factory, lambda nans: _nunique_scratch, NS_PER_VALUE_NUNIQUE
@@ -245,6 +242,7 @@ def _mode_group(
         out[g] = best_value
 
 
+@njit_stable
 def _mode_scratch(
     largest: int, dtype: np.dtype
 ) -> tuple[npt.NDArray[np.number], npt.NDArray[np.int32], npt.NDArray[np.int64]]:
@@ -253,8 +251,6 @@ def _mode_scratch(
     capacity = _table_capacity(largest)
     return np.empty(capacity, dtype), np.full(capacity, -1, np.int32), np.empty(capacity, np.int64)
 
-
-_mode_scratch = njit_stable(_mode_scratch)
 
 # the mode has no nan variant: the missing values are in no selection
 _mode_driver_factory, _mode_mt_driver_factory = group_driver_factories(
