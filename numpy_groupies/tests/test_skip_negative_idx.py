@@ -82,10 +82,12 @@ def test_skipped_rows_are_in_no_group(impl, rng, func, size):
     ["max", "nanmax", "argmax", "argmin", "nanargmax", "nanargmin", "first", "mean", "sort", "len", "cumsum", "median"],
 )
 @pytest.mark.parametrize("unit", ["datetime64[D]", "timedelta64[s]"])
-def test_skipped_rows_of_temporal_values(impl, skip_purepy, func, unit):
+@pytest.mark.parametrize("dtype", [None, np.dtype(np.int64)], ids=["temporal", "ticks"])
+def test_skipped_rows_of_temporal_values(impl, skip_purepy, func, unit, dtype):
     """A skipped row of a temporal answer per row takes the default fill of
-    the function - a NaT for the sort, no duration for the running sum.  (The
-    reference knows no mean of dates.)"""
+    the function - a NaT for the sort, no duration for the running sum - and
+    the tick of it where the ticks are asked for: the one of the NaT, and not
+    a zero (#254).  (The reference knows no mean of dates.)"""
     group_idx = np.array([0, -1, 1, 0, -2, 2, 1])
     # (no group of two values a mean or a median rounds: numpy and the ticks
     # of the package round a half differently)
@@ -94,8 +96,36 @@ def test_skipped_rows_of_temporal_values(impl, skip_purepy, func, unit):
         pytest.skip(f"{func} refuses {unit} values as numpy does")
     if func == "mean" and a.dtype.kind == "M":
         pytest.skip("the reference knows no mean of dates")
-    got = impl.aggregate(group_idx, a, func, skip_negative_idx=True)
-    np.testing.assert_array_equal(got, aggregate_ref(group_idx, a, func=func, skip_negative_idx=True))
+    if dtype is not None and not answers_one_per_item(func):
+        pytest.skip("the reference writes no single date or duration into ticks")
+    got = impl.aggregate(group_idx, a, func, skip_negative_idx=True, dtype=dtype)
+    want = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True, dtype=dtype)
+    assert np.asarray(got).dtype == want.dtype
+    np.testing.assert_array_equal(got, want)
+
+
+@pytest.mark.parametrize("func", ["sort", "cumsum", "nancumsum", "cummax", "cummin", "nancummax", "nancummin"])
+@pytest.mark.parametrize("dtype", ["int64", "uint64", "int32", "float64", "bool", "another unit"])
+def test_skipped_rows_of_temporal_values_in_a_dtype(impl, skip_purepy, func, dtype):
+    """A temporal answer per row asked for in a dtype is the temporal answer
+    as numpy casts it there - the skipped rows as well: the fill of them is
+    read as a value of the input, the default one and the caller's, a number
+    as a tick of the unit of the input (#254)."""
+    _skip_unless(impl, func)
+    group_idx = np.array([0, -1, 1, 0, -2, 2, 1])
+    for unit in ("datetime64[s]", "timedelta64[s]"):
+        a = np.array([3, 5, np.iinfo(np.int64).min, 1, 7, 4, 9]).view(unit)
+        if _is_refused_temporal(func, a.dtype):
+            continue
+        out_dtype = np.dtype(unit.replace("[s]", "[ms]") if dtype == "another unit" else dtype)
+        # a date or a duration, in the unit of the values and in a finer one
+        in_unit, in_ms = np.array(7).astype(unit)[()], np.array(7000).astype(unit.replace("[s]", "[ms]"))[()]
+        fills = [{}, {"fill_value": 7}, {"fill_value": -3}, {"fill_value": in_unit}, {"fill_value": in_ms}]
+        for fill in fills:
+            temporal = np.asarray(impl.aggregate(group_idx, a, func, skip_negative_idx=True, **fill))
+            got = np.asarray(impl.aggregate(group_idx, a, func, skip_negative_idx=True, dtype=out_dtype, **fill))
+            assert got.dtype == out_dtype
+            np.testing.assert_array_equal(got, temporal.astype(out_dtype), err_msg=f"{unit} {fill}")
 
 
 # ---------------------------------------------------------------------------

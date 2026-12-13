@@ -143,8 +143,10 @@ def restore_skipped_rows(
 
     A position is one among the rows that were left: it becomes the one of
     the input, and an absent group - marked with -1 - takes ``absent``.  An
-    answer per row has no value for a dropped row: it takes the fill value.
-    Every other answer is one per group, the same with the rows or without.
+    answer per row has no value for a dropped row: it takes the fill value -
+    of a temporal answer the one the temporal operation answered, the tick of
+    the fill cast as the ticks of the answer.  Every other answer is one per
+    group, the same with the rows or without.
     """
     if keep is None or not isinstance(func_name, str):
         return ret
@@ -157,13 +159,10 @@ def restore_skipped_rows(
         return ret
     if answers_one_per_item(func_name):
         row_fill: Any = fill_value
-        if isinstance(row_fill, DefaultFillMarker):
-            # (the default of a temporal answer, which the operation keeps unresolved)
-            row_fill = resolve_fill_value(func_name, row_fill, ret.dtype)
-        if not np.isscalar(row_fill) or isinstance(row_fill, DefaultFillMarker):
+        if not np.isscalar(row_fill):
             # the sort fills no hole of its own, and resolves no scalar fill:
-            # an empty string, the NaT of a date, the zero of a number
-            row_fill = "" if ret.dtype.kind in "US" else np.array("NaT", ret.dtype)[()] if ret.dtype.kind in "mM" else 0
+            # an empty string, the zero of a number
+            row_fill = "" if ret.dtype.kind in "US" else 0
         full = np.full(keep.shape[0], row_fill, dtype=ret.dtype)
         full[keep] = ret
         return cast("AResult", full)

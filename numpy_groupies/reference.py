@@ -706,9 +706,14 @@ def aggregate_ref(
                 fill = fill_value
             elif name == "sort":
                 # the sorted values of a group fill no place of it, so a skipped
-                # row of them is nothing of its kind: no text, no date, nought
+                # row of them is nothing of its kind: no text, no date, nought.
+                # The NaT of dates or durations asked for in another dtype -
+                # their ticks - is the NaT as numpy casts it there, the way it
+                # casts the sorted values
                 if out_dtype.kind in "US":
                     fill = ""
+                elif a.dtype.kind in "mM":
+                    fill = np.array("NaT", dtype=a.dtype).astype(out_dtype)[()]
                 elif out_dtype.kind in "mM":
                     fill = np.array("NaT", dtype=out_dtype)[()]
                 else:
