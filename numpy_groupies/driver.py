@@ -24,6 +24,7 @@ from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_fill_kind,
     check_fill_value,
+    check_position_fill,
     resolve_fill_value,
 )
 from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
@@ -194,6 +195,9 @@ def aggregate_with(
         # before other complaints, and the temporal path matches the numeric one
         kwargs["k"] = check_topk_k(kwargs.get("k", func_argument_default("topk", "k")))
         check_topk_input(ndim_idx)
+
+    # the fill of a position, for numbers and for temporal values alike
+    check_position_fill(funcname, fill_value)
 
     # temporal dtypes run on their int64 ticks; only the package's own
     # functions go through the temporal op, not a caller's callable

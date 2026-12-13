@@ -10,7 +10,7 @@ import numpy.typing as npt
 
 from numpy_groupies.dtypes import is_temporal_input
 from numpy_groupies.exact import exact_integer_group_mean
-from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_kind
+from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_kind, check_position_fill
 from numpy_groupies.functions import aggregate_common_doc
 from numpy_groupies.inputs import (
     drop_skipped_rows,
@@ -69,6 +69,7 @@ def aggregate(
     # no count, no position and no tick of another kind is a date, and the
     # kernels behind this call would answer the compiler's TypingError instead
     check_fill_kind(fill_value, getattr(a, "dtype", None))
+    check_position_fill(funcname, fill_value)
 
     a_dtype = getattr(a, "dtype", None)
     if a_dtype is not None and a_dtype.kind == "O" and funcname != "array":

@@ -365,7 +365,7 @@ def test_axis_refuses_label_beyond_size(impl, group_idx):
 
 
 @pytest.mark.parametrize("func", ["argmax", "argmin", "nanargmax", "nanargmin"])
-@pytest.mark.parametrize("fill_value", [-1, 0, 2, 5, 5.0, True])
+@pytest.mark.parametrize("fill_value", [-1, 0, 2, 5, True])
 @pytest.mark.parametrize(
     ("shape", "axis"),
     [((2, 3), 1), ((2, 3), -1), ((3,), 0), ((3,), -1)],
@@ -375,16 +375,9 @@ def test_axis_refuses_label_beyond_size(impl, group_idx):
 def test_axis_position_is_not_taken_for_fill_value(impl, request, func, fill_value, shape, axis, dtype):
     """A fill value that is a position in the raveled values fills the absent
     groups and no other: the position found there is the one along the axis -
-    a float or a bool equal to a position as well, of temporal values as of
-    numbers.  One-dimensional values answer the fill value as they do without
+    a bool equal to a position as well, of temporal values as of numbers.  One-dimensional values answer the fill value as they do without
     an axis (#241)."""
-    if (
-        dtype.startswith("datetime")
-        and is_numba(impl)
-        and func.startswith("nan")
-        and len(shape) > 1
-        and not isinstance(fill_value, float)
-    ):
+    if dtype.startswith("datetime") and is_numba(impl) and func.startswith("nan") and len(shape) > 1:
         # the temporal values reach the swap of the NaT rows unraveled, beside
         # the labels of the axis
         request.applymarker(

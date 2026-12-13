@@ -7,10 +7,12 @@ before numpy is known to be available, and has to work without it.
 
 from __future__ import annotations
 
+import numbers
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, SupportsInt, cast
 
 from numpy_groupies.functions import (
+    answers_position,
     default_fill_values,
     fixed_result_types,
     forced_float_types,
@@ -25,6 +27,7 @@ from numpy_groupies.validation import (
     FILL_NOT_BOOLEAN,
     FILL_NOT_CONVERTIBLE,
     FILL_NOT_INTEGER,
+    FILL_NOT_POSITION,
     FILL_STRING_TOO_LONG,
     KIND_WORDS,
     KNOWN_KINDS,
@@ -188,6 +191,29 @@ def check_fill_kind(fill_value: AFillValue, a_dtype: Any) -> None:
     if kind not in KNOWN_KINDS or kind == fill_kind:
         return
     raise fill_kind_refusal(f"fill_value {fill_value!r}", fill_kind, a_dtype, kind)
+
+
+def check_position_fill(func_name: object, fill_value: AFillValue) -> None:
+    """Refuse a fill an arg reduction answers no position with, in every
+    backend alike: the position of a row is an integer, and so is the fill of
+    a group without one.  A float names no row - ``5.0`` no more than a nan
+    or ``1.5``, which the backends took apart each in a way of its own - and
+    neither does a sequence, a string or a complex number.  A bool is the
+    integer it is; the default is the package's own, ``None`` is refused where
+    nothing can hold it, and a date and a duration by the rules of their kind.
+    """
+    if not answers_position(func_name) or fill_value is None or isinstance(fill_value, DefaultFillMarker):
+        return
+    if temporal_kind(fill_value) is not None:
+        return
+    # (an integer of numpy is an Integral; a bool of numpy tells its kind by
+    # its dtype, and has no length - an array has one, even of no dimension,
+    # and is no scalar the compiled backend could take)
+    if isinstance(fill_value, numbers.Integral):
+        return
+    if getattr(getattr(fill_value, "dtype", None), "kind", None) == "b" and not hasattr(fill_value, "__len__"):
+        return
+    raise TypeError(FILL_NOT_POSITION.format(func=func_name, fill=fill_value))
 
 
 def check_fill_value_for_type(fill_value: AFillValue, target: type) -> None:

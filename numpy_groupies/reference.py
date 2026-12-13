@@ -35,7 +35,7 @@ from numpy_groupies.fills import (
 from numpy_groupies.registry import FuncName
 
 # (the messages of a refusal are words, not policy: the loop refuses in the words of the package)
-from numpy_groupies.validation import GROUP_IDX_TOO_MANY_DIMS, NEGATIVE_INDICES, check_topk_k
+from numpy_groupies.validation import FILL_NOT_POSITION, GROUP_IDX_TOO_MANY_DIMS, NEGATIVE_INDICES, check_topk_k
 
 
 def trapezoid_ref(*args: Any, **kwargs: Any) -> Any:
@@ -582,6 +582,18 @@ def aggregate_ref(
     # policy it judges
     if name in _REF_TOPK:
         k = check_topk_k(kwargs.get("k", 5))
+
+    # the fill of a group without a position is a position as well: an
+    # integer, of python or of numpy, or a bool - a float is none even where
+    # it is whole, and neither is anything else; said in the words of the
+    # package (``None`` is the business of the fill check below)
+    if (
+        name in ("argmin", "argmax", "nanargmin", "nanargmax")
+        and fill_value is not DEFAULT_FILL_VALUE
+        and fill_value is not None
+        and not isinstance(fill_value, (int, np.integer, np.bool_))
+    ):
+        raise TypeError(FILL_NOT_POSITION.format(func=name, fill=fill_value))
 
     call = _REF_FUNCS[name]
 

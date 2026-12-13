@@ -254,13 +254,13 @@ def test_forms_of_input(impl, case):
 @pytest.mark.parametrize(
     ("func", "fill_value"),
     # (the cumsum answers per row, and fills with the fill of the skipped rows)
-    [("sum", 3), ("max", 3), ("cumsum", None), ("argmax", 3), ("argmax", 3.0), ("argmax", True)],
+    [("sum", 3), ("max", 3), ("cumsum", None), ("argmax", 3), ("argmax", True)],
 )
 @pytest.mark.parametrize(("shape", "axis"), [((5, 6), 0), ((5, 6), 1), ((6,), 0), ((6,), -1)])
 def test_skipped_labels_along_axis(impl, rng, func, fill_value, shape, axis, order):
     """The rows skipped along an axis, in either order of the memory.  Group 3
     has no row, and its fill is a position in the values - of the positions an
-    int, a float and a bool equal to one (#241).  The fill of the per-row
+    int and a bool equal to one (#241).  The fill of the per-row
     answer is the one of the skipped rows."""
     _skip_unless(impl, func, axis=True)
     a = rng.random(shape)

@@ -45,11 +45,12 @@ def check_nton_shape(
 
 
 def reads_as_position(fill_value: AFillValue) -> bool:
-    """Whether a fill value equals some position: a number that is not
-    negative - a float and a bool as well, ``5.0 == 5`` and ``True == 1``.
-    Where a position and the fill of an absent group come out of the same
-    operation, only a value that is no position tells them apart."""
-    return isinstance(fill_value, (int, float, np.integer, np.floating, np.bool_)) and bool(fill_value >= 0)
+    """Whether a fill value equals some position: an integer that is not
+    negative - a bool as well, ``True == 1`` (a float a position refuses,
+    ``fills.check_position_fill``).  Where a position and the fill of an
+    absent group come out of the same operation, only a value that is no
+    position tells them apart."""
+    return isinstance(fill_value, (int, np.integer, np.bool_)) and bool(fill_value >= 0)
 
 
 def position_marker(validated: ValidatedInput, fill_value: AFillValue) -> AFillValue:
@@ -60,7 +61,7 @@ def position_marker(validated: ValidatedInput, fill_value: AFillValue) -> AFillV
     raveled values, and ``shape_answer`` unravels all of them but the ones of
     the absent groups - which it can only tell apart by their value.  A fill
     value that is a position somewhere (a five, where the values have six
-    places, or a float or a bool equal to one - ``reads_as_position``) would
+    places, or a bool equal to one - ``reads_as_position``) would
     be taken for the answer of an absent group, so the operation
     marks its absent groups with -1 then, which is no position, and the fill
     value is written behind the unraveling.
@@ -95,7 +96,7 @@ def skipped_rows_marker(func_name: str | Callable[..., AScalar] | None, fill_val
     position is one of the rows that are left, and has to tell an absent
     group apart from every position - so -1 marks them where the fill could
     be a position (the default, or a fill that ``reads_as_position`` -
-    a float or a bool equal to one as well).  Every
+    a bool equal to one as well).  Every
     other fill goes as it is, and is refused where the operation refuses it
     (a date or a nan for a position)."""
     if (
