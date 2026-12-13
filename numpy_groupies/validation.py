@@ -64,8 +64,10 @@ FILL_NOT_BOOLEAN = "Value not boolean"
 FILL_NOT_CONVERTIBLE = "fill_value must be convertible into {dtype}"
 MOMENTS_NOT_FOR_COMPLEX = "the skewness and the kurtosis are not defined for complex values"
 FILL_NOT_INTEGER = "fill_value must be convertible into an integer"
-# the fill of a position: an integer, as the position of a row is one
+# the fill of a position and of a count: an integer, as the position of a row
+# and the number of rows are one
 FILL_NOT_POSITION = "{func} answers the position of a row - fill_value must be an integer, not {fill!r}"
+FILL_NOT_COUNT = "{func} answers a count of rows - fill_value must be an integer, not {fill!r}"
 # a date and a duration are values of a kind of their own: no number, flag,
 # position or count is one, and the one kind is no value of the other
 FILL_NOT_A_VALUE_OF_THESE = (

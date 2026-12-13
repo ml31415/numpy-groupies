@@ -11,6 +11,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, SupportsInt, cast
 
 from numpy_groupies.functions import (
+    answers_count,
     answers_position,
     default_fill_values,
     fixed_result_types,
@@ -25,6 +26,7 @@ from numpy_groupies.validation import (
     FILL_NOT_A_VALUE_OF_THESE,
     FILL_NOT_BOOLEAN,
     FILL_NOT_CONVERTIBLE,
+    FILL_NOT_COUNT,
     FILL_NOT_INTEGER,
     FILL_NOT_POSITION,
     FILL_STRING_TOO_LONG,
@@ -192,16 +194,23 @@ def check_fill_kind(fill_value: AFillValue, a_dtype: Any) -> None:
     raise fill_kind_refusal(f"fill_value {fill_value!r}", fill_kind, a_dtype, kind)
 
 
-def check_position_fill(func_name: object, fill_value: AFillValue) -> None:
-    """Refuse a fill an arg reduction answers no position with, in every
-    backend alike: the position of a row is an integer, and so is the fill of
-    a group without one.  A float names no row - ``5.0`` no more than a nan
-    or ``1.5``, which the backends took apart each in a way of its own - and
-    neither does a sequence, a string or a complex number.  A bool is the
-    integer it is; the default is the package's own, ``None`` is refused where
-    nothing can hold it, and a date and a duration by the rules of their kind.
+def check_position_or_count_fill(func_name: object, fill_value: AFillValue) -> None:
+    """Refuse a fill an arg reduction answers no position with, or a count no
+    count, in every backend alike: the position of a row and the number of
+    rows are integers, and so is the fill of a group without one.  A float
+    names neither - ``5.0`` no more than a nan or ``1.5``, which the backends
+    took apart each in a way of its own - and neither does a sequence, a
+    string or a complex number.  A bool is the integer it is; the default is
+    the package's own, ``None`` is refused where nothing can hold it, and a
+    date and a duration by the rules of their kind.
     """
-    if not answers_position(func_name) or fill_value is None or isinstance(fill_value, DefaultFillMarker):
+    if fill_value is None or isinstance(fill_value, DefaultFillMarker):
+        return
+    if answers_position(func_name):
+        refusal = FILL_NOT_POSITION
+    elif answers_count(func_name):
+        refusal = FILL_NOT_COUNT
+    else:
         return
     if temporal_kind(fill_value) is not None:
         return
@@ -214,12 +223,13 @@ def check_position_fill(func_name: object, fill_value: AFillValue) -> None:
     kind = getattr(getattr(fill_value, "dtype", None), "kind", None)
     if kind in ("b", "i", "u") and not hasattr(fill_value, "__len__"):
         return
-    raise TypeError(FILL_NOT_POSITION.format(func=func_name, fill=fill_value))
+    raise TypeError(refusal.format(func=func_name, fill=fill_value))
 
 
 def check_fill_value_for_type(fill_value: AFillValue, target: type) -> None:
     """Refuse a ``fill_value`` the result type cannot hold, told without numpy:
-    booleans fill with 0 or 1, counts and positions with anything int()-able.
+    booleans fill with 0 or 1, counts and positions with anything int()-able
+    (an integer by then: ``check_position_or_count_fill`` refused the rest).
     """
     if target is bool:
         check_boolean(fill_value)

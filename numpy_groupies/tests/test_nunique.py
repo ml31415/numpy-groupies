@@ -96,5 +96,5 @@ def test_unconvertible_fill_value_is_refused(impl):
     """A count cannot hold a nan, and the fill value says so."""
     group_idx = np.array([0, 0])
     a = np.array([1.0, 2.0])
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError, match="answers a count of rows"):
         impl.aggregate(group_idx, a, func="nunique", size=3, fill_value=np.nan)

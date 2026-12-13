@@ -182,7 +182,7 @@ def test_fill_value_widens_no_result_of_numbers_or_arrays(impl):
         pytest.skip("a list of python has no width")
     blocks = impl.aggregate(np.array([0, 2]), np.array(["a", "b"]), func="array", fill_value="none")
     assert blocks[0].dtype == np.dtype("U1")
-    with pytest.raises(ValueError, match="fill_value"):
+    with pytest.raises(TypeError, match="answers a count of rows - fill_value"):
         impl.aggregate(GROUP_IDX, VALUES, func="len", fill_value="none")
 
 

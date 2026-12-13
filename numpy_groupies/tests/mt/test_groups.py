@@ -78,7 +78,8 @@ def test_untouched_groups_of_group_path_keep_fill_value(func, group_data):
     # its answer is a matrix with a row per group
     per_group = func != "sort"
     columns = 5 if func == "topk" else 0
-    for fill in (DEFAULT_FILL_VALUE, -7.0):
+    # (an integer fill, which a count takes as the values do)
+    for fill in (DEFAULT_FILL_VALUE, -7):
         parallel, sequential = run_both_ways(group_idx, values, func, size=500, fill_value=fill)
         assert_same(parallel, sequential, 0)
         if per_group:
@@ -87,7 +88,7 @@ def test_untouched_groups_of_group_path_keep_fill_value(func, group_data):
             assert parallel.shape == values.shape
         if fill != DEFAULT_FILL_VALUE and per_group:
             # the fill value has to reach the groups of both paths alike
-            assert (parallel[N_GROUPS:] == -7.0).all()
+            assert (parallel[N_GROUPS:] == -7).all()
 
 
 @pytest.mark.parametrize("q", [0.0, 0.25, 0.5, 0.75, 1.0])

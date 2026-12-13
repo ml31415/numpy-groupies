@@ -37,6 +37,7 @@ from numpy_groupies.registry import FuncName
 # (the messages of a refusal are words, not policy: the loop refuses in the words of the package)
 from numpy_groupies.validation import (
     FILL_NONE_NOT_HELD,
+    FILL_NOT_COUNT,
     FILL_NOT_POSITION,
     GROUP_IDX_TOO_MANY_DIMS,
     NEGATIVE_INDICES,
@@ -594,16 +595,21 @@ def aggregate_ref(
     # of the package
     if fill_value is None and name != "array":
         raise TypeError(FILL_NONE_NOT_HELD)
-    # the fill of a group without a position is a position as well: an
-    # integer, of python or of numpy, or a bool - a float is none even where
-    # it is whole, a date or a duration is none, and neither is anything
-    # else; said in the words of the package
+    # the fill of a group without a position is a position as well, and the
+    # fill of a group without rows to count a count: an integer, of python or
+    # of numpy, or a bool - a float is none even where it is whole, a date or
+    # a duration is none, and neither is anything else; said in the words of
+    # the package
+    refusal = {
+        **dict.fromkeys(("argmin", "argmax", "nanargmin", "nanargmax"), FILL_NOT_POSITION),
+        **dict.fromkeys(("len", "nanlen", "nunique", "nannunique"), FILL_NOT_COUNT),
+    }.get(name)
     if (
-        name in ("argmin", "argmax", "nanargmin", "nanargmax")
+        refusal is not None
         and fill_value is not DEFAULT_FILL_VALUE
         and (not isinstance(fill_value, (int, np.integer, np.bool_)) or isinstance(fill_value, np.timedelta64))
     ):
-        raise TypeError(FILL_NOT_POSITION.format(func=name, fill=fill_value))
+        raise TypeError(refusal.format(func=name, fill=fill_value))
 
     call = _REF_FUNCS[name]
 

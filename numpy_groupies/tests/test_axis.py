@@ -12,6 +12,7 @@ import itertools
 import numpy as np
 import pytest
 
+from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.reference import (
     aggregate_ref,
     aggregate_ref_along_axis,
@@ -19,8 +20,6 @@ from numpy_groupies.reference import (
 from numpy_groupies.tests.helpers import (
     assert_same_result,
     func_list,
-    impl_name,
-    is_numba,
     random_group_idx,
     random_values,
 )
@@ -360,32 +359,27 @@ def test_axis_refuses_label_beyond_size(impl, group_idx):
 
 
 @pytest.mark.parametrize("func", ["argmax", "argmin", "nanargmax", "nanargmin"])
-@pytest.mark.parametrize("fill_value", [-1, 0, 2, 5, True])
+@pytest.mark.parametrize("fill_value", [DEFAULT_FILL_VALUE, -1, 0, 2, 5, True])
 @pytest.mark.parametrize(
     ("shape", "axis"),
     [((2, 3), 1), ((2, 3), -1), ((3,), 0), ((3,), -1)],
     ids=["2d-ax1", "2d-ax-1", "1d-ax0", "1d-ax-1"],
 )
 @pytest.mark.parametrize("dtype", ["float64", "datetime64[D]"])
-def test_axis_position_is_not_taken_for_fill_value(impl, request, func, fill_value, shape, axis, dtype):
+@pytest.mark.parametrize("out_dtype", [None, np.int32])
+def test_axis_position_is_not_taken_for_fill_value(impl, func, fill_value, shape, axis, dtype, out_dtype):
     """A fill value that is a position in the raveled values fills the absent
     groups and no other: the position found there is the one along the axis -
     a bool equal to a position as well, of temporal values as of numbers.
     One-dimensional values answer the fill value as they do without an axis
-    (#241)."""
-    if dtype.startswith("datetime") and is_numba(impl) and func.startswith("nan") and len(shape) > 1:
-        # the temporal values reach the swap of the NaT rows unraveled, beside
-        # the labels of the axis
-        request.applymarker(
-            pytest.mark.xfail(strict=True, reason="numba: the NaT swap of temporal values along an axis fails")
-        )
-    if dtype.startswith("datetime") and impl_name(impl) == "numpy" and len(shape) == 1 and isinstance(fill_value, bool):
-        # the answer takes the dtype of the fill: a bool fill answers the
-        # positions as bools
-        request.applymarker(pytest.mark.xfail(strict=True, reason="#240: numpy answers the positions as bools"))
+    (#241), and the default is the position of none (#240) - in the dtype
+    asked for as well."""
     a = np.arange(6)[: np.prod(shape)].reshape(shape)
     if "min" in func:
         a = -a
     a = a.astype(dtype)
-    got = impl.aggregate(np.array([0, 0, 1]), a, func=func, axis=axis, size=3, fill_value=fill_value)
-    np.testing.assert_array_equal(got, np.broadcast_to([1, 2, fill_value], shape[:-1] + (3,)))
+    got = impl.aggregate(np.array([0, 0, 1]), a, func=func, axis=axis, size=3, fill_value=fill_value, dtype=out_dtype)
+    fill = -1 if fill_value is DEFAULT_FILL_VALUE else fill_value
+    want = np.broadcast_to(np.array([1, 2, fill], dtype=out_dtype or np.intp), shape[:-1] + (3,))
+    # (a bool fill is the integer it is, and turns no position into a bool)
+    np.testing.assert_array_equal(got, want, strict=True)

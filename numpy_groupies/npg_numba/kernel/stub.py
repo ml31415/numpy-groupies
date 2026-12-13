@@ -15,7 +15,12 @@ from numpy_groupies.dtypes import (
     is_temporal_input,
     widen_strings,
 )
-from numpy_groupies.fills import check_fill_kind, check_fill_value_for_dtype, check_position_fill, fill_kind_refusal
+from numpy_groupies.fills import (
+    check_fill_kind,
+    check_fill_value_for_dtype,
+    check_position_or_count_fill,
+    fill_kind_refusal,
+)
 from numpy_groupies.functions import Extras, ExtraValue, func_extras, nan
 from numpy_groupies.npg_numba.jit import register_overload
 from numpy_groupies.npg_numba.kernel.checks import (
@@ -139,7 +144,7 @@ def _python_prologue(
         # and neither is a value of the other kind - asked before any
         # conversion, which reads the one as the ticks of the other
         check_fill_kind(fill_value, a.dtype)
-        check_position_fill(stub_name, fill_value)
+        check_position_or_count_fill(stub_name, fill_value)
         if reject_fill and fill_value is not None:
             # this driver cannot place a fill value - saying so beats ignoring
             # the argument silently

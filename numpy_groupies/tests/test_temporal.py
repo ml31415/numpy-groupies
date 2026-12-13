@@ -20,7 +20,7 @@ import pytest
 
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.temporal import _temporal_fill_tick, _temporal_fill_value
-from numpy_groupies.tests.helpers import impl_name, is_numba
+from numpy_groupies.tests.helpers import impl_name
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
 
@@ -621,7 +621,7 @@ def test_fill_of_other_temporal_kind_is_refused(impl, func, dtype, fill, other):
 
 @pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax", "len", "nunique"])
 @pytest.mark.parametrize("form", ["plain", "along an axis", "skipping rows"])
-def test_position_or_count_refuses_temporal_fill(impl, request, func, form):
+def test_position_or_count_refuses_temporal_fill(impl, func, form):
     # duration names no position and no count - writing its tick into int64
     # answer, or bending answer into dtype of fill, would swallow explicit fill.
     # Along an axis of two dimensions and with skipped rows as well, where the
@@ -635,10 +635,6 @@ def test_position_or_count_refuses_temporal_fill(impl, request, func, form):
         group_idx, kwargs = np.array([0, -1, 2]), {"skip_negative_idx": True}
     with pytest.raises(TypeError, match="names no"):
         impl.aggregate(group_idx, a, func=func, size=3, fill_value=np.timedelta64(5, "s"), **kwargs)
-    if form == "along an axis" and is_numba(impl) and func.startswith("nanarg"):
-        # the temporal values reach the swap of the NaT rows unraveled, beside
-        # the labels of the axis
-        request.applymarker(pytest.mark.xfail(strict=True, reason="#240: the NaT swap along an axis fails"))
     # plain numbers these answers do take still name ticks
     assert (np.asarray(impl.aggregate(group_idx, a, func=func, size=3, fill_value=7, **kwargs))[..., 1] == 7).all()
 
