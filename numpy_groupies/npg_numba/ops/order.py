@@ -33,9 +33,11 @@ from numpy_groupies.npg_numba.kernel.temporal import TickKernel
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.temporal import NAT_TICK
 
-# the two neighbours of a median or a quantile are of one dtype - constrained,
-# so that a branch on the type of the one tells the type of the other as well
-_Neighbour = TypeVar("_Neighbour", np.int64, np.uint64, np.integer, np.floating, np.complexfloating)
+# the two neighbours of a median or a quantile are of one dtype, a type of the
+# values that reach the selections: constrained, the interpolation is checked
+# once per type, and where the branch on the 64-bit integers narrows the
+# lower one, the upper one is an integer of the same constraint
+_Neighbour = TypeVar("_Neighbour", np.bool_, np.int64, np.uint64, np.integer, np.floating, np.complexfloating)
 
 
 def _words(value: int | np.integer) -> tuple[np.int64, np.int64]:
@@ -82,30 +84,24 @@ def _interpolate(lower: _Neighbour, upper: _Neighbour, gamma: float) -> np.numbe
         if gamma == 0.5:
             middle: np.number = np.float64(_middle_of_words(lower, upper))
             return middle
-        difference = _difference_of_words(lower, upper)
-        if gamma < 0.5:
-            grown: np.number = lower * 1.0 + difference * gamma
-            return grown
-        shrunk: np.number = upper * 1.0 - difference * (1 - gamma)
-        return shrunk
+        diff: float | np.number = _difference_of_words(lower, upper)
+    else:
+        # the 1.0 promotes the narrower integers to float64, like np.quantile
+        # promotes - the subtraction in their own dtype overflows (int8
+        # 100 - (-100)), in float64 it is exact
+        diff = upper * 1.0 - lower * 1.0
+        if not np.isfinite(diff):
+            # two floats further apart than the largest float, or an infinite
+            # one: the difference overflows, the weighted sum of the two does
+            # not - and it is the infinite one where one is
+            weighted: np.number = lower * (1.0 - gamma) + upper * gamma
+            return weighted
     # numpy's own ``_lerp`` branches: below a half the answer grows from the
-    # lower value, from a half on it shrinks from the upper one.  The 1.0
-    # promotes the narrower integers to float64, like np.quantile promotes -
-    # the subtraction in their own dtype overflows (int8 100 - (-100)), in
-    # float64 it is exact
-    diff = upper * 1.0 - lower * 1.0
-    if not np.isfinite(diff):
-        # two floats further apart than the largest float, or an infinite
-        # one: the difference overflows, the weighted sum of the two does not
-        # - and it is the infinite one where one is
-        weighted: np.number = lower * (1.0 - gamma) + upper * gamma
-        return weighted
+    # lower value, from a half on it shrinks from the upper one
     if gamma < 0.5:
-        # the quantile, interpolated from the lower neighbour
         interpolated: np.number = lower * 1.0 + diff * gamma
         return interpolated
-    # the quantile, interpolated from the upper one
-    extrapolated: np.number = upper - diff * (1 - gamma)
+    extrapolated: np.number = upper * 1.0 - diff * (1 - gamma)
     return extrapolated
 
 
@@ -272,14 +268,14 @@ _quantile_at = njit_stable(_quantile_at, name="quantile_quantile_at")
 
 def _stepped_tick(tick: int, step: float, direction: int) -> int:
     """The tick a step away from a tick, the step truncated towards zero like
-    numpy's duration times float.  The step may reach 2**64 (two ticks of a
-    nanosecond unit centuries apart), which no int64 holds: it is taken in
-    strides of 2**62 then, four at most - every tick on the way lies between
-    the two ticks, and so does the answer, and a stride off a float that large
-    is exact."""
-    stride = 4611686018427387904.0
+    numpy's duration times float.  The step may reach 2**63 (half the
+    difference of two ticks of a nanosecond unit centuries apart), which no
+    int64 holds: it is taken in strides of 2**62 then, two at most - every
+    tick on the way lies between the two ticks, and so does the answer, and a
+    stride off a float that large is exact."""
+    stride = 4611686018427387904
     while step >= stride:
-        tick = tick + direction * 4611686018427387904
+        tick = tick + direction * stride
         step = step - stride
     return tick + direction * int(step)
 

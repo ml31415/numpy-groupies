@@ -282,14 +282,14 @@ def test_bare_tick_mean_poisons_nat_of_group():
     np.testing.assert_array_equal(nan, np.array([10, 4], dtype=np.int64))
 
 
-@pytest.mark.parametrize("method", ["linear", "midpoint"])
-@pytest.mark.parametrize("q", [0.1, 0.25, 0.5, 0.75, 0.9])
+@pytest.mark.parametrize(
+    "method, q",
+    [("linear", 0.1), ("linear", 0.25), ("linear", 0.5), ("linear", 0.75), ("linear", 0.9), ("midpoint", 0.5)],
+)
 def test_quantile_of_ticks_further_apart_than_int64_reaches(impl, q, method):
     """Two durations of a nanosecond unit centuries apart: their difference
     leaves int64, and the quantile between them is the one of the exact
     difference, truncated towards zero like numpy's duration times float."""
-    if impl_name(impl) == "purepy":
-        pytest.skip("the pure python backend knows no temporal values")
     lower, upper = -6 * 10**18, 6 * 10**18
     a = np.array([lower, upper], dtype="timedelta64[ns]")
     got = impl.aggregate(np.array([0, 0]), a, func="quantile", q=q, method=method)

@@ -11,7 +11,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.functions import ExtraSlot, func_extras
+from numpy_groupies.functions import ExtraSlot, ExtraValue, func_extras
 from numpy_groupies.npg_numba.grouped.place import group_mt_setup, place_values
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
@@ -159,8 +159,8 @@ def _group_drivers(
             aux_dtype: np.dtype,
             fill_value: float,
             skip_negative_idx: bool,
-            first: Any,
-            second: Any,
+            first: ExtraValue,
+            second: ExtraValue,
         ) -> npt.NDArray[np.number]:
             n_groups = resolve_max_groups(group_idx, size_arg)
             return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, (first, second))

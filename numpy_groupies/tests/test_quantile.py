@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values
+from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, assert_matches_the_group_loop_values
 
 _QUANTILES = (0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0)
 _METHODS = ("linear", "lower", "higher", "midpoint", "nearest")
@@ -109,8 +109,6 @@ def test_integer_values_answer_float(impl, a, expected, method):
     np.testing.assert_array_equal(got, expected)
 
 
-_INT64 = np.iinfo(np.int64)
-_FLOAT_MAX = np.finfo(np.float64).max
 _FLOAT32_MAX = float(np.finfo(np.float32).max)
 
 
@@ -119,14 +117,14 @@ _FLOAT32_MAX = float(np.finfo(np.float32).max)
     [
         # the difference of the two in their own dtype wraps, np.quantile -114
         (np.array([-100, 100], dtype=np.int8), 0.25, -50.0, 0),
-        (np.array([_INT64.min, _INT64.max]), 0.25, -(2.0**62), 0),
-        (np.array([_INT64.min, _INT64.max]), 0.75, 2.0**62, 1e-15),
+        (np.array([INT64.min, INT64.max]), 0.25, -(2.0**62), 0),
+        (np.array([INT64.min, INT64.max]), 0.75, 2.0**62, 1e-15),
         # beyond the mantissa: the exact difference, rounded once
         (np.array([2**53, 2**53 + 3]), 0.3, 2.0**53, 0),
         # (shrunk from the upper value, which is a float of 2**53 + 4 itself, as in np.quantile)
         (np.array([2**53, 2**53 + 3], dtype=np.uint64), 0.7, 2.0**53 + 4, 0),
         # the difference leaves the range of a float, the weighted sum does not
-        (np.array([-_FLOAT_MAX, _FLOAT_MAX]), 0.25, -_FLOAT_MAX / 2, 1e-15),
+        (np.array([-FLOAT_MAX, FLOAT_MAX]), 0.25, -FLOAT_MAX / 2, 1e-15),
         (np.array([-_FLOAT32_MAX, _FLOAT32_MAX], dtype=np.float32), 0.25, -_FLOAT32_MAX / 2, 1e-6),
     ],
     ids=["int8", "int64 quarter", "int64 three quarters", "int64 wide", "uint64 wide", "float64", "float32"],

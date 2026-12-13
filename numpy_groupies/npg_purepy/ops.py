@@ -310,17 +310,18 @@ def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
     upper_index = math.ceil(pos)
     lower = values[lower_index]
     upper = values[upper_index]
+    # an element of the group is answered as a float, as the other backends
+    # answer it
     if method == "nearest":
         # numpy rounds to the nearest element, halves to even
-        return values[min(round(pos), count - 1)]
+        return values[min(round(pos), count - 1)] * 1.0
     if method == "lower":
-        return lower
+        return lower * 1.0
     if method == "higher":
-        return upper
+        return upper * 1.0
     if lower_index == upper_index:
-        # the quantile is one of the values, as a float as the other backends
-        # answer it - the middle of it and itself would double it first,
-        # which overflows the largest float
+        # the quantile is one of the values - the middle of it and itself
+        # would double it first, which overflows the largest float
         return lower * 1.0
     # the value between the two, exact for the integers (see
     # ``numpy_groupies.interpolation``)

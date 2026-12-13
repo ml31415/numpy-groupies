@@ -271,3 +271,7 @@ def assert_matches_the_group_loop_values(impl, group_idx, a, func, size=None, rt
 # the parallel one with the very same test - the backends that have no
 # threads answer the same at both sizes.
 SWEEP_SIZES = {"small": 1_000, "large": 200_000}
+
+# the ends of the ranges the interpolation of the order statistics is asked at
+INT64 = np.iinfo(np.int64)
+FLOAT_MAX = np.finfo(np.float64).max
