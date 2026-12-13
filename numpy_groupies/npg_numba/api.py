@@ -175,7 +175,6 @@ def aggregate(
             fill_value,
             dtype,
             order=order,
-            axis=axis,
             skip_negative_idx=skip_negative_idx,
             **kwargs,
         )

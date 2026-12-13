@@ -56,7 +56,7 @@ def test_backend_carrying_nat_policy_hands_rows_over():
         seen.append(np.asarray(a))
         return np.zeros(size, dtype=np.int64)
 
-    def call(op, group_idx, values, size, fill_value, dtype, order, axis, **kwargs):
+    def call(op, group_idx, values, size, fill_value, dtype, order, **kwargs):
         return op(group_idx, values, size, fill_value=fill_value, dtype=dtype, **kwargs)
 
     a = np.array([1, "NaT", 3], dtype="m8[s]")
@@ -100,7 +100,7 @@ def test_temporal_operation_built_from_function(impl):
     def op(group_idx, a, size, fill_value=None, dtype=None, **kwargs):
         return np.zeros(size, dtype=np.int64)
 
-    def call(op, group_idx, values, size, fill_value, dtype, order, axis, **kwargs):
+    def call(op, group_idx, values, size, fill_value, dtype, order, **kwargs):
         return op(group_idx, values, size, fill_value=fill_value, dtype=dtype, **kwargs)
 
     temporal_op = build_temporal_op("mean", op, call)

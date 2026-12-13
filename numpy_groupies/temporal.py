@@ -224,22 +224,6 @@ def _groups_holding(
     return np.bincount(group_idx[positions], minlength=size) > 0
 
 
-def _groups_holding_along_axis(
-    group_idx: npt.NDArray[np.integer], mask: npt.NDArray[np.bool_], size: int, axis: int
-) -> npt.NDArray[np.bool_]:
-    """Which groups of every slice beside ``axis`` hold a true value of
-    ``mask``, in the shape of an answer along the axis: the labels name the
-    positions along the axis, the groups take their place.  A negative label
-    is in no group."""
-    axis = axis % mask.ndim
-    rows = np.moveaxis(mask, axis, -1).reshape(-1, mask.shape[axis])
-    slices, positions = np.nonzero(rows & (group_idx >= 0))
-    held = np.zeros((rows.shape[0], size), dtype=bool)
-    held[slices, group_idx[positions]] = True
-    shape = tuple(np.delete(mask.shape, axis)) + (size,)
-    return np.moveaxis(held.reshape(shape), -1, axis)
-
-
 def _restore_sorted_nat(
     ret: npt.NDArray[Any],
     group_idx: npt.NDArray[np.integer],
@@ -296,7 +280,10 @@ def _per_group_running_mask(group_idx: npt.NDArray[np.integer], nat: npt.NDArray
 #
 # A backend states how its operations are called:
 #
-#     call(op, group_idx, values, size, fill_value, dtype, order, axis, **kwargs)
+#     call(op, group_idx, values, size, fill_value, dtype, order, **kwargs)
+#
+# The values are flat: a call along an axis is flattened by the backend before
+# it reaches the engine, and shaped after.
 #
 # There is no default: a backend that does not say how it calls its
 # operations does not get any.
@@ -468,10 +455,9 @@ def build_temporal_op(
         fill_value: AFillValue = DEFAULT_FILL_VALUE,
         dtype: npt.DTypeLike | None = None,
         order: RavelOrder = "C",
-        axis: int | None = None,
         **kwargs: Any,
     ) -> tuple[AResult, AFillValue]:
-        return _temporal_aggregation(policy, group_idx, a, size, fill_value, dtype, kwargs, order, axis)
+        return _temporal_aggregation(policy, group_idx, a, size, fill_value, dtype, kwargs, order)
 
     temporal_op.__name__ = f"temporal_{funcname}"
     temporal_op.__qualname__ = f"temporal_{funcname}"
@@ -513,7 +499,6 @@ class _Context:
     user_dtype: np.dtype | None
     kwargs: dict[str, Any]
     order: RavelOrder
-    axis: int | None
     # the rows of a label that is not negative, where negative ones are
     # skipped and there are any: the operations of the backend skip the others
     # in their own loops, the engine asks numpy about these alone
@@ -553,7 +538,6 @@ class _Context:
             fill_value,
             dtype,
             self.order,
-            self.axis,
             **kwargs,
         )
 
@@ -683,11 +667,7 @@ def _nan_patches(ctx: _Context) -> None:
     if policy.patch == "arg":
         # a group holding a NaT has no extreme to name: it takes the fill
         # value, like a group without any item
-        if ctx.values.ndim > 1 and ctx.axis is not None:
-            # the backend answers along the axis itself: a group of every slice
-            ctx.empty_groups = _groups_holding_along_axis(ctx.group_idx, nat, ctx.size, ctx.axis)
-        else:
-            ctx.empty_groups = _groups_holding(ctx.group_idx, ctx.in_groups(nat), ctx.size)
+        ctx.empty_groups = _groups_holding(ctx.group_idx, ctx.in_groups(nat), ctx.size)
         return
     if policy.patch == "poison":
         patches.nat_groups = _groups_holding(ctx.group_idx, ctx.in_groups(nat), ctx.size)
@@ -947,7 +927,6 @@ def _temporal_aggregation(
     dtype: npt.DTypeLike | None,
     kwargs: dict[str, Any],
     order: RavelOrder = "C",
-    axis: int | None = None,
 ) -> tuple[AResult, AFillValue]:
     """The answer of a temporal aggregation, and the fill it used.
 
@@ -977,7 +956,6 @@ def _temporal_aggregation(
         user_dtype=np.dtype(dtype) if dtype is not None else None,
         kwargs=kwargs,
         order=order,
-        axis=axis,
     )
     if skip_negative_idx:
         in_group = np.asarray(group_idx) >= 0

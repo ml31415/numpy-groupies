@@ -171,7 +171,6 @@ def aggregate_with(
             marker if keep is None else skipped_rows_marker(funcname, marker),
             dtype,
             order=order,
-            axis=axis,
             **kwargs,
         )
         if marker is fill_value:
