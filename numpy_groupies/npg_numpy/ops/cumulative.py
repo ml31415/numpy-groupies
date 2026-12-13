@@ -2,7 +2,6 @@
 product, minimum and maximum of every group, and their nan-skipping variants."""
 
 from collections.abc import Callable
-from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -13,10 +12,12 @@ from numpy_groupies.typing import AScalar
 # the running value of an array along an axis, in the signature of np.cumsum:
 # (values, axis=..., dtype=..., out=...) - np.cumsum, np.cumprod and the
 # accumulate of a ufunc
-Accumulate = Callable[..., npt.NDArray[Any]]
+Accumulate = Callable[..., npt.NDArray[np.number]]
 
 
-def _accumulate_sorted(order: GroupOrder, accumulate: Accumulate, dtype: npt.DTypeLike | None) -> npt.NDArray[Any]:
+def _accumulate_sorted(
+    order: GroupOrder, accumulate: Accumulate, dtype: npt.DTypeLike | None
+) -> npt.NDArray[np.number]:
     """The running value within each contiguous group of the sorted values,
     with an independent accumulator per group - subtracting offsets from a
     global cumsum loses small increments after large groups, and nonfinite
@@ -45,10 +46,10 @@ def _accumulate_sorted(order: GroupOrder, accumulate: Accumulate, dtype: npt.DTy
 
 def _group_accumulate(
     group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[Any],
+    a: npt.NDArray[np.number],
     accumulate: Accumulate,
     dtype: npt.DTypeLike | None,
-) -> npt.NDArray[Any]:
+) -> npt.NDArray[np.number]:
     """The running value of every group, at the positions of the input."""
     order = group_order(group_idx, a)
     ret_srt = _accumulate_sorted(order, accumulate, dtype)
@@ -59,11 +60,11 @@ def _group_accumulate(
 
 def _group_running_extreme_skipping_nans(
     group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[Any],
+    a: npt.NDArray[np.number],
     accumulate: Accumulate,
-    fill_value: AScalar | None,
+    fill_value: AScalar,
     dtype: npt.DTypeLike | None,
-) -> npt.NDArray[Any]:
+) -> npt.NDArray[np.number]:
     """The running extreme of every group, the nans left out by ``np.fmax`` or
     ``np.fmin``: a nan neither wins nor resets it, and the rows before the
     first value of a group hold the fill value.
@@ -71,12 +72,16 @@ def _group_running_extreme_skipping_nans(
     The extreme has no identity to put in for a nan, so the nan stays in the
     values: the accumulation keeps the dtype of the input, where the running
     extreme of nothing but nans is still a nan, and that marks the rows before
-    the first value - the dtype of the answer is taken after.
+    the first value - the dtype of the answer is taken after.  Integers and
+    bools hold no nan; numpy's isnan refuses objects, as for the nancumsum.
     """
     ret = _group_accumulate(group_idx, a, accumulate, None)
-    leading = np.isnan(ret) if a.dtype.kind in "fc" else None
+    leading = np.isnan(ret) if a.dtype.kind not in "iub" else None
     if dtype is not None:
-        ret = ret.astype(dtype, copy=False)
+        # the only nans left are the marks of the leading rows, which take
+        # the fill value right after: their cast to an integer is no loss
+        with np.errstate(invalid="ignore"):
+            ret = ret.astype(dtype, copy=False)
     if leading is not None:
         ret[leading] = fill_value
     return ret
@@ -135,8 +140,10 @@ def nancumprod_op(
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.number]:
     """The running product of every group, the nans left out: a nan counts as
-    the identity, so its row holds the product of the values before it."""
-    if a.dtype.kind in "fc":
+    the identity, so its row holds the product of the values before it.
+    Integers and bools hold no nan; numpy's isnan refuses objects, as for the
+    nancumsum."""
+    if a.dtype.kind not in "iub":
         a = np.where(np.isnan(a), 1, a)
     return _group_accumulate(group_idx, a, np.cumprod, dtype)
 
@@ -157,9 +164,11 @@ def nancummax_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
-    fill_value: AScalar | None = None,
+    fill_value: AScalar = 0,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.number]:
+    """The running maximum of every group, the nans left out: the rows before
+    the first value of a group hold the fill value."""
     return _group_running_extreme_skipping_nans(group_idx, a, np.fmax.accumulate, fill_value, dtype)
 
 
@@ -179,9 +188,11 @@ def nancummin_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
-    fill_value: AScalar | None = None,
+    fill_value: AScalar = 0,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.number]:
+    """The running minimum of every group, the nans left out: the rows before
+    the first value of a group hold the fill value."""
     return _group_running_extreme_skipping_nans(group_idx, a, np.fmin.accumulate, fill_value, dtype)
 
 

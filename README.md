@@ -271,7 +271,7 @@ The modules had their names before as well, and the package still carries them: 
 from numpy_groupies import aggregate_numpy as npg  # the same as npg_numpy
 ```
 
-All implementations share the calling syntax and produce the same results up to floating-point error, but some support only a subset of functions and raise `NotImplementedError` otherwise.
+All implementations share the calling syntax, support every function and produce the same results up to floating-point error. An input or an argument an implementation does not take raises `NotImplementedError` - `out=` outside the Numba implementation, and temporal values, `axis` and labels of more dimensions in the pure Python one.
 
 | Implementation | Needs        | Notes |
 | -------------- | ------------ | ----- |

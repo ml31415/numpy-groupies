@@ -170,7 +170,9 @@ def test_cummax(impl):
 # the running values of a group, over values of every kind: a nan at the start
 # of a group and inside one, so that the nan forms fill the rows before the
 # first value, and the infinities of both signs, so that a product meets
-# inf * -inf
+# inf * -inf.  Every product of the values is exact in float16 as well, so the
+# float16 product of numba (rounded once, from float32) and the one of numpy
+# and the reference (rounded at every step) are the same here
 _RUNNING_LABELS = np.array([0, 1, 0, 2, 1, 0, 2, 2, 1, 0, 3, 3])
 _RUNNING_FLOATS = np.array([np.nan, 2.5, -1.5, np.inf, np.nan, 3.0, -np.inf, 0.5, 4.0, np.nan, np.nan, -2.0])
 _RUNNING_INTS = np.array([3, -2, 5, 1, 0, -4, 2, 6, -1, 2, 7, 3])

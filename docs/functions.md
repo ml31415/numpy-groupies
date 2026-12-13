@@ -145,7 +145,7 @@ Always return booleans. Their treatment of NaN differs from the above.
 
 ### Cumulative and sorting
 
-These do not reduce the data; the output has the size of the input. There are no empty groups in the output, so `fill_value` has no effect on them.
+These do not reduce the data; the output has the size of the input. There are no empty groups in the output, so `fill_value` has no effect on them - but for `nancummin` and `nancummax`, whose running extreme starts at the fill value: the rows before the first value of a group that is not NaN hold it.
 
 | Function | Result |
 | -------- | ------ |
@@ -163,7 +163,7 @@ The NumPy and the Numba implementation hand out an object array whose entries ar
 
 ## Function × implementation matrix
 
-`x` = supported, `-` = raises `NotImplementedError` (checked by calling each implementation).
+`x` = supported (checked by calling each implementation).
 The nan-variants are supported wherever the plain function is.
 
 | Function                       | numpy | numba | pure python |
@@ -213,7 +213,7 @@ Groups without any item are filled with `fill_value`. By default this matches wh
 | `mode`                                                 | `nan` for floating or object input, `0` where the output is an integer type, which cannot hold `nan` |
 | a custom `func`                                        | `nan` for floating input, `0` otherwise |
 
-The cumulative functions and `sort` return one value per input item, so no group is ever empty in their output and `fill_value` has no effect.
+The cumulative functions and `sort` return one value per input item, so no group is ever empty in their output and `fill_value` has no effect - but for `nancummin` and `nancummax`, whose rows before the first value of a group that is not NaN hold the fill value (default `0`).
 
 Query a default without repeating this table:
 
@@ -245,7 +245,7 @@ npg.aggregate(gi, td, func="len", fill_value=np.timedelta64(5, "s"))   # TypeErr
 
 Complex input is supported wherever the result is well defined, following NumPy's conventions.
 
-- **Keep the complex dtype:** `sum`, `prod`, `mean`, `median`, `quantile`, `percentile`, `trapezoid`, `sort`, `topk`, `mode`, `first`, `last`, `array` and the `cumsum` and `cumprod` functions. `median`, `quantile`, `sort`, `topk` and `mode` use NumPy's lexicographic ordering (real part first, then imaginary part) - the Numba implementation compares the two parts itself, since neither Python nor Numba orders complex numbers. (NumPy's own `np.quantile` takes real values only; the quantile of a complex group is the one of this package.)
+- **Keep the complex dtype:** `sum`, `prod`, `mean`, `median`, `quantile`, `percentile`, `trapezoid`, `sort`, `topk`, `mode`, `first`, `last`, `array` and the `cumsum`, `cumprod`, `cummin` and `cummax` functions. `median`, `quantile`, `sort`, `topk` and `mode` use NumPy's lexicographic ordering (real part first, then imaginary part) - the Numba implementation compares the two parts itself, since neither Python nor Numba orders complex numbers. (NumPy's own `np.quantile` takes real values only; the quantile of a complex group is the one of this package.)
 - **Return a real dtype:** `var`, `std` and `sumofsquares` measure squared magnitudes, like `np.var` on complex input.
 - **Not supported:** `skew` and `kurt` raise a `TypeError` on a complex input — the third and the fourth moment of the deviations from the mean have no meaning for a complex value.
 - **Order statistics** `min`, `max`, `argmin`, `argmax` and their `nan` counterparts follow the same lexicographic ordering everywhere — the real part decides, the imaginary part only breaks ties — including the Numba implementation, which compares the two parts itself since neither Python nor Numba orders complex numbers. As in NumPy, a value with a NaN in either part compares neither smaller nor greater.
