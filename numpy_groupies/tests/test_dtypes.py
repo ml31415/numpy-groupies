@@ -23,7 +23,7 @@ from numpy_groupies.dtypes import (
     resolve_output_dtype,
 )
 from numpy_groupies.inputs import check_nton_shape
-from numpy_groupies.tests.helpers import is_purepy
+from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, is_purepy
 
 float_funcs = [np.std, np.var, np.mean, np.median, np.nanmedian]
 if hasattr(np, "trapezoid"):
@@ -152,24 +152,68 @@ def test_float_enforcement(impl, floatfunc):
     assert np.all(np.array(res) > 0)
 
 
-@pytest.mark.parametrize("func", ["median", "nanmedian"])
+@pytest.mark.parametrize(
+    "func, kwargs",
+    [
+        ("median", {}),
+        ("nanmedian", {}),
+        ("quantile", {}),
+        ("quantile", {"method": "midpoint"}),
+        ("nanquantile", {}),
+    ],
+    ids=["median", "nanmedian", "quantile", "quantile midpoint", "nanquantile"],
+)
 @pytest.mark.parametrize(
     ("a", "expected"),
     [
         (np.array([True, True]), 1.0),
         (np.array([False, False]), 0.0),
+        (np.array([False, True]), 0.5),
         (np.array([100, 100], dtype=np.int8), 100.0),
+        (np.array([100, 104], dtype=np.int8), 102.0),
         (np.array([200, 200], dtype=np.uint8), 200.0),
-        (np.array([30000, 30000], dtype=np.int16), 30000.0),
+        (np.array([30000, 32000], dtype=np.int16), 31000.0),
         (np.array([np.int64(2**62), np.int64(2**62)]), 2.0**62),
+        (np.array([INT64.min, INT64.max]), -0.5),
+        (np.array([3, 2**54 + 1]), 2.0**53 + 2),
+        (np.array([2**64 - 4, 2**64 - 1], dtype=np.uint64), 2.0**64),
+        (np.array([FLOAT_MAX, FLOAT_MAX]), FLOAT_MAX),
+        (np.array([FLOAT_MAX / 2, FLOAT_MAX]), 0.75 * FLOAT_MAX),
+        (np.array([1.0, np.inf]), np.inf),
+        (np.array([-np.inf, np.inf]), np.nan),
+        (np.array([np.inf, np.inf]), np.inf),
+        (np.array([-np.inf, -np.inf]), -np.inf),
+        (np.array([1 + 2j, 3 - 1j]), 2 + 0.5j),
     ],
-    ids=["bool", "bool_zero", "int8", "uint8", "int16", "int64"],
+    ids=[
+        "bool",
+        "bool zero",
+        "bool half",
+        "int8",
+        "int8 sum",
+        "uint8",
+        "int16",
+        "int64",
+        "int64 ends",
+        "int64 wide",
+        "uint64 wide",
+        "float ends",
+        "float sum",
+        "infinity",
+        "infinities",
+        "one infinity twice",
+        "one negative infinity twice",
+        "complex",
+    ],
 )
-def test_median_even_group_promotes_integral_middles(impl, func, a, expected):
-    # the two middles may not be summed in the dtype of the input, which
-    # overflows for narrow integers and makes bool addition a logical or
+def test_middle_of_even_group(impl, func, kwargs, a, expected):
+    """The middle of the two values of an even group: not summed in the dtype
+    of the values, which overflows for narrow integers and makes bool
+    addition a logical or; exact for the integers beyond the float mantissa,
+    rounded once; no overflow at the ends of the floats - the same middle for
+    the median and the quantile at a half, in every backend."""
     group_idx = np.array([0, 0])
-    np.testing.assert_allclose(impl.aggregate(group_idx, a, func, size=1), [expected])
+    np.testing.assert_array_equal(impl.aggregate(group_idx, a, func, size=1, **kwargs), [expected])
 
 
 @pytest.mark.parametrize("func", ["median", "nanmedian"])

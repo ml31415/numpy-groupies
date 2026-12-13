@@ -10,13 +10,13 @@ few places that read such an element state the type of the local instead.
 
 import functools
 from collections.abc import Callable
-from typing import Any
+from typing import TypeVar
 
 import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
-from numpy_groupies.npg_numba.grouped.drivers import block_scratch, group_driver_factories, no_scratch
+from numpy_groupies.npg_numba.grouped.drivers import ScratchFactory, block_scratch, group_driver_factories, no_scratch
 from numpy_groupies.npg_numba.grouped.select import (
     holds_nat_tick,
     select_value,
@@ -33,6 +33,76 @@ from numpy_groupies.npg_numba.kernel.temporal import TickKernel
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.temporal import NAT_TICK
 
+# the two neighbours of a median or a quantile are of one dtype, a type of the
+# values that reach the selections: constrained, the interpolation is checked
+# once per type, and where the branch on the 64-bit integers narrows the
+# lower one, the upper one is an integer of the same constraint
+_Neighbour = TypeVar("_Neighbour", np.bool_, np.int64, np.uint64, np.integer, np.floating, np.complexfloating)
+
+
+@njit_stable
+def _words(value: int | np.integer) -> tuple[np.int64, np.int64]:
+    """The high and the low 32 bits of a 64-bit integer, as int64 - the value
+    is ``high * 2**32 + low`` for a signed and an unsigned one alike."""
+    return np.int64(value >> 32), np.int64(value & 0xFFFFFFFF)
+
+
+@njit_stable
+def _difference_of_words(lower: int | np.integer, upper: int | np.integer) -> float:
+    """``upper - lower`` of two 64-bit integers, rounded to a float once: the
+    difference may leave int64 (the ends of int64 lie 2**64 - 1 apart), and
+    a float of each of the two rounds twice before the subtraction.  The
+    difference of the high words times 2**32 and the one of the low words
+    are both exact floats, so their sum rounds once - the float the numpy
+    backend takes of the exact difference of two python integers."""
+    lower_high, lower_low = _words(lower)
+    upper_high, upper_low = _words(upper)
+    return np.float64(upper_high - lower_high) * 4294967296.0 + np.float64(upper_low - lower_low)
+
+
+@njit_stable
+def _middle_of_words(lower: int | np.integer, upper: int | np.integer) -> float:
+    """``(lower + upper) / 2`` of two 64-bit integers, rounded to a float once:
+    the sum may leave the range of the integers - the halves of the sums of
+    the words are exact floats, their sum rounds once."""
+    lower_high, lower_low = _words(lower)
+    upper_high, upper_low = _words(upper)
+    return np.float64(lower_high + upper_high) * 2147483648.0 + np.float64(lower_low + upper_low) * 0.5
+
+
+@njit_stable(name="interpolate")
+def _interpolate(lower: _Neighbour, upper: _Neighbour, gamma: float) -> np.number:
+    """The value a fraction ``gamma`` of the way from ``lower`` to ``upper``,
+    the two neighbours of the position of a median or a quantile - the rule
+    of ``numpy_groupies.interpolation``, compiled.
+    """
+    if isinstance(lower, np.int64) or isinstance(lower, np.uint64):  # noqa: SIM101 - the two calls numba resolves
+        # the 64-bit integers, as exact as the python integers of the numpy
+        # backend: the middle and the difference of the two rounded once
+        # (a type the compiler knows, so the other dtypes do not see this)
+        if gamma == 0.5:
+            middle: np.number = np.float64(_middle_of_words(lower, upper))
+            return middle
+        diff: float | np.number = _difference_of_words(lower, upper)
+    else:
+        # the 1.0 promotes the narrower integers to float64, like np.quantile
+        # promotes - the subtraction in their own dtype overflows (int8
+        # 100 - (-100)), in float64 it is exact
+        diff = upper * 1.0 - lower * 1.0
+        if not np.isfinite(diff):
+            # two floats further apart than the largest float, or an infinite
+            # one: the difference overflows, the weighted sum of the two does
+            # not - and it is the infinite one where one is
+            weighted: np.number = lower * (1.0 - gamma) + upper * gamma
+            return weighted
+    # numpy's own ``_lerp`` branches: below a half the answer grows from the
+    # lower value, from a half on it shrinks from the upper one
+    if gamma < 0.5:
+        interpolated: np.number = lower * 1.0 + diff * gamma
+        return interpolated
+    extrapolated: np.number = upper * 1.0 - diff * (1 - gamma)
+    return extrapolated
+
 
 @functools.lru_cache(maxsize=2)
 def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
@@ -42,12 +112,13 @@ def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
     care about the order the selection leaves.
 
     An even group takes the mean of the two middles, and the two flavours
-    differ in it: the numbers promote to float64, like np.median promotes
-    before averaging (summing in their own dtype overflows - int64
-    2**62 + 2**62 - and adds bool as a logical or), the ticks keep an exact
-    int64 mean, where a pair around the epoch carries more bits than the 53
-    of a float64 mantissa.  The flag is a constant of the closure, so the
-    branch that does not belong to the call is not even typed.
+    differ in it: the numbers take the middle the quantile takes
+    (``_interpolate``, a float - summing in their own dtype overflows, int64
+    2**62 + 2**62, and adds bool as a logical or), the ticks keep an exact
+    int64 mean, rounded half to even (``_tick_pair_average``), where a pair
+    around the epoch carries more bits than the 53 of a float64 mantissa.
+    The flag is a constant of the closure, so the branch that does not
+    belong to the call is not even typed.
     """
 
     @njit_stable(name=f"{'tick_' if ticks else ''}median_middle")
@@ -65,18 +136,18 @@ def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
         if ticks:
             # the ticks are integers - the exact mean of two of them is one
             return _tick_pair_average(int(lower), int(upper))
-        # the mean of the two middles, in float64
-        average: np.number = (lower * 1.0 + upper) / 2
+        # the middle of the two middles, as the quantile takes it - exact for
+        # the 64-bit integers, no overflow at the ends of the floats
+        average: np.number = _interpolate(lower, upper, 0.5)
         return average
 
     return middle
 
 
-_middle = _middle_factory(False)
-
-
+@njit_stable(name="tick_pair_average")
 def _tick_pair_average(lower: int, upper: int) -> int:
-    """The exact mean of two ticks, rounded half to even.
+    """The exact mean of two ticks, rounded half to even - a tick; the middle
+    of two numbers is a float, taken of their words (``_middle_of_words``).
 
     No plain sum: two ticks of one end of the int64 range sum past it, the
     wraparound would answer a tick of no value of the group.  From the bits
@@ -94,9 +165,6 @@ def _tick_pair_average(lower: int, upper: int) -> int:
     if (lower ^ upper) & 1 and q & 1:
         q += 1
     return q
-
-
-_tick_pair_average = njit_stable(_tick_pair_average, name="tick_pair_average")
 
 
 @functools.lru_cache(maxsize=4)
@@ -121,7 +189,7 @@ def _median_group_factory(ticks: bool, nans: bool) -> Callable[..., None]:
         counts: npt.NDArray[np.int64],
         starts: npt.NDArray[np.int64],
         out: npt.NDArray[np.number],
-        fill_value: Any,
+        fill_value: float,
         buf: npt.NDArray[np.number],
         extra: ExtraSlot,
     ) -> None:
@@ -156,6 +224,7 @@ def _median_group_factory(ticks: bool, nans: bool) -> Callable[..., None]:
     return group
 
 
+@njit_stable(name="quantile_quantile_at")
 def _quantile_at(a_sorted: npt.NDArray[np.number], begin: int, m: int, q: float, method: str) -> np.number:
     """the quantile q of the block at ``a_sorted[begin:begin+m]``.
 
@@ -184,27 +253,27 @@ def _quantile_at(a_sorted: npt.NDArray[np.number], begin: int, m: int, q: float,
     for i in range(begin + 1, begin + lower_index + 1):
         if is_less(lower, a_sorted[i]):
             lower = a_sorted[i]
-    # numpy's own ``_lerp`` branches: below a half the answer grows from the
-    # lower value, from a half on it shrinks from the upper one.  The 1.0
-    # promotes integral input to float64, like np.quantile promotes - the
-    # subtraction in its own dtype overflows (int8 100 - (-100))
-    diff = upper * 1.0 - lower * 1.0
-    if method == "midpoint":
-        gamma = 0.5
-    else:
-        gamma = pos - lower_index
-    if gamma < 0.5:
-        # the quantile, interpolated from the lower neighbour
-        interpolated: np.number = lower * 1.0 + diff * gamma
-        return interpolated
-    # the quantile, interpolated from the upper one
-    extrapolated: np.number = upper - diff * (1 - gamma)
-    return extrapolated
+    # the value between the two, the rule of every backend
+    between: np.number = _interpolate(lower, upper, 0.5 if method == "midpoint" else pos - lower_index)
+    return between
 
 
-_quantile_at = njit_stable(_quantile_at, name="quantile_quantile_at")
+@njit_stable
+def _stepped_tick(tick: int, step: float, direction: int) -> int:
+    """The tick a step away from a tick, the step truncated towards zero like
+    numpy's duration times float.  The step may reach 2**63 (half the
+    difference of two ticks of a nanosecond unit centuries apart), which no
+    int64 holds: it is taken in strides of 2**62 then, two at most - every
+    tick on the way lies between the two ticks, and so does the answer, and a
+    stride off a float that large is exact."""
+    stride = 4611686018427387904
+    while step >= stride:
+        tick = tick + direction * stride
+        step = step - stride
+    return tick + direction * int(step)
 
 
+@njit_stable(name="tick_quantile_at")
 def _quantile_at_ticks(a_sorted: npt.NDArray[np.int64], begin: int, m: int, q: float, method: str) -> int:
     """The quantile q of the ticks of the block at ``a_sorted[begin:begin+m]``.
 
@@ -236,14 +305,13 @@ def _quantile_at_ticks(a_sorted: npt.NDArray[np.int64], begin: int, m: int, q: f
     lower = int(a_sorted[begin])
     for i in range(begin + 1, begin + lower_index + 1):
         lower = max(lower, int(a_sorted[i]))
-    difference = upper - lower
+    # the difference of the ticks, rounded to a float once: the ticks may lie
+    # further apart than int64 reaches
+    difference = _difference_of_words(lower, upper)
     gamma = 0.5 if method == "midpoint" else pos - lower_index
     if gamma < 0.5:
-        return lower + int(np.float64(difference) * np.float64(gamma))
-    return upper - int(np.float64(difference) * np.float64(1 - gamma))
-
-
-_quantile_at_ticks = njit_stable(_quantile_at_ticks, name="tick_quantile_at")
+        return _stepped_tick(lower, difference * np.float64(gamma), 1)
+    return _stepped_tick(upper, difference * np.float64(1 - gamma), -1)
 
 
 @functools.lru_cache(maxsize=4)
@@ -332,7 +400,7 @@ def _tick_quantile_group_factory(nans: bool) -> Callable[..., None]:
 NS_PER_VALUE_SELECT = 8.0
 
 
-def _selection_scratch_factory(nans: bool) -> Callable[..., Any]:
+def _selection_scratch_factory(nans: bool) -> ScratchFactory:
     """the scratch of the selections: the nan variant filters the missing
     values out into a buffer of its own, the plain one needs none"""
     return block_scratch if nans else no_scratch

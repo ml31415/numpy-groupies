@@ -252,15 +252,16 @@ def aliasing_of(impl):
     return aliasing
 
 
-def assert_matches_the_group_loop_values(impl, group_idx, a, func, size=None, rtol=10**-10):
+def assert_matches_the_group_loop_values(impl, group_idx, a, func, size=None, rtol=10**-10, **kwargs):
     """The result of a backend against the group loop, for the values of the
-    caller.
+    caller - the arguments of the function (the quantile and its method) go
+    to both.
 
     The counts compare exactly - an integer count has no tolerance - and the
     moments and the quantiles with the tolerance of their own.
     """
-    got = impl.aggregate(group_idx, a, func=func, size=size)
-    want = aggregate_ref(group_idx, a, func=func, size=size)
+    got = impl.aggregate(group_idx, a, func=func, size=size, **kwargs)
+    want = aggregate_ref(group_idx, a, func=func, size=size, **kwargs)
     np.testing.assert_allclose(got, want, rtol=rtol, equal_nan=True)
 
 
@@ -270,3 +271,7 @@ def assert_matches_the_group_loop_values(impl, group_idx, a, func, size=None, rt
 # the parallel one with the very same test - the backends that have no
 # threads answer the same at both sizes.
 SWEEP_SIZES = {"small": 1_000, "large": 200_000}
+
+# the ends of the ranges the interpolation of the order statistics is asked at
+INT64 = np.iinfo(np.int64)
+FLOAT_MAX = np.finfo(np.float64).max

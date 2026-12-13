@@ -5,13 +5,13 @@ into ranges for the threads.
 
 import functools
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeAlias
 
 import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.functions import ExtraSlot, func_extras
+from numpy_groupies.functions import ExtraSlot, ExtraValue, func_extras
 from numpy_groupies.npg_numba.grouped.place import group_mt_setup, place_values
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
@@ -23,6 +23,11 @@ from numpy_groupies.validation import count_groups
 # more than the sum the cost model of the reductions was fitted on.  The value
 # enters the gate through the fixed cost of the parallel path alone, which is
 # a smaller share of a call the more a value costs.
+
+# the scratch of a group function, by the size of the largest block and the
+# dtype of the values: a buffer, or a few of them
+Scratch: TypeAlias = npt.NDArray[np.number] | tuple[npt.NDArray[np.number], ...]
+ScratchFactory: TypeAlias = Callable[[int, np.dtype], Scratch]
 
 
 def no_scratch(largest: int, dtype: np.dtype) -> npt.NDArray[np.number]:
@@ -43,7 +48,7 @@ block_scratch = njit_stable(block_scratch)
 def _group_drivers(
     name: str,
     group: Callable[..., None],
-    scratch: Callable[..., Any],
+    scratch: ScratchFactory,
     ns_per_value: float,
 ) -> tuple[Callable[..., Any], Callable[..., Any]]:
     """The compiled driver and the parallel passes of an operation that
@@ -154,8 +159,8 @@ def _group_drivers(
             aux_dtype: np.dtype,
             fill_value: float,
             skip_negative_idx: bool,
-            first: Any,
-            second: Any,
+            first: ExtraValue,
+            second: ExtraValue,
         ) -> npt.NDArray[np.number]:
             n_groups = resolve_max_groups(group_idx, size_arg)
             return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, (first, second))
@@ -172,7 +177,7 @@ def _group_drivers(
 def group_driver_factories(
     name: str,
     group_factory: Callable[[bool], Callable[..., None]],
-    scratch_factory: Callable[[bool], Callable[..., Any]],
+    scratch_factory: Callable[[bool], ScratchFactory],
     ns_per_value: float,
 ) -> tuple[Callable[[bool], Any], Callable[[bool, Any], Any]]:
     """The two factories ``build_custom_kernel`` asks for - the one of the
