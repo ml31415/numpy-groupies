@@ -11,9 +11,10 @@ import numba as nb
 import numpy as np
 import pytest
 
-from numpy_groupies import npg_numba, uaggregate
+from numpy_groupies import npg_numba, npg_numpy, uaggregate
 from numpy_groupies.functions import answers_one_per_item, answers_position
 from numpy_groupies.gathering import UAGGREGATE_SKIPS_NO_ROW
+from numpy_groupies.npg_numpy import dispatching as numpy_dispatching
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
 from numpy_groupies.tests.helpers import assert_same_result, func_list, is_numba, is_purepy, is_supported
@@ -110,7 +111,9 @@ def test_skipped_rows_of_temporal_values_in_a_dtype(impl, skip_purepy, func, dty
     """A temporal answer per row asked for in a dtype is the temporal answer
     as numpy casts it there - the skipped rows as well: the fill of them is
     read as a value of the input, the default one and the caller's, a number
-    as a tick of the unit of the input (#254)."""
+    as a tick of the unit of the input (#254).  The numba backend answers what
+    the numpy one answers, where that has the function, and the ticks are the
+    ones of the reference, where it reads the fill the same way."""
     _skip_unless(impl, func)
     group_idx = np.array([0, -1, 1, 0, -2, 2, 1])
     for unit in ("datetime64[s]", "timedelta64[s]"):
@@ -122,10 +125,22 @@ def test_skipped_rows_of_temporal_values_in_a_dtype(impl, skip_purepy, func, dty
         in_unit, in_ms = np.array(7).astype(unit)[()], np.array(7000).astype(unit.replace("[s]", "[ms]"))[()]
         fills = [{}, {"fill_value": 7}, {"fill_value": -3}, {"fill_value": in_unit}, {"fill_value": in_ms}]
         for fill in fills:
-            temporal = np.asarray(impl.aggregate(group_idx, a, func, skip_negative_idx=True, **fill))
-            got = np.asarray(impl.aggregate(group_idx, a, func, skip_negative_idx=True, dtype=out_dtype, **fill))
+            kwargs = {"skip_negative_idx": True, **fill}
+            temporal = np.asarray(impl.aggregate(group_idx, a, func, **kwargs))
+            got = np.asarray(impl.aggregate(group_idx, a, func, dtype=out_dtype, **kwargs))
             assert got.dtype == out_dtype
             np.testing.assert_array_equal(got, temporal.astype(out_dtype), err_msg=f"{unit} {fill}")
+            # (the dispatch table of the numpy backend says which functions it has)
+            if is_numba(impl) and is_supported(numpy_dispatching, func):
+                want = np.asarray(npg_numpy.aggregate(group_idx, a, func, dtype=out_dtype, **kwargs))
+                np.testing.assert_array_equal(got, want, err_msg=f"numpy: {unit} {fill}")
+            # the reference reads a fill in the dtype of the answer (#263), so
+            # the ticks alone, and a fill in the unit of the values; it seeds the
+            # running extremes of the nan forms with a date or a duration alone (#264)
+            in_reference = out_dtype == np.int64 and fill.get("fill_value") is not in_ms
+            if in_reference and (func not in ("nancummax", "nancummin") or fill.get("fill_value") is in_unit):
+                want = aggregate_ref(group_idx, a, func=func, dtype=out_dtype, **kwargs)
+                np.testing.assert_array_equal(got, want, err_msg=f"reference: {unit} {fill}")
 
 
 # ---------------------------------------------------------------------------

@@ -144,9 +144,9 @@ def restore_skipped_rows(
     A position is one among the rows that were left: it becomes the one of
     the input, and an absent group - marked with -1 - takes ``absent``.  An
     answer per row has no value for a dropped row: it takes the fill value -
-    of a temporal answer the one the temporal operation answered, the tick of
-    the fill cast as the ticks of the answer.  Every other answer is one per
-    group, the same with the rows or without.
+    of a temporal answer the one the temporal operation answered, the fill as
+    the answer holds it (its tick, where the ticks are asked for).  Every other
+    answer is one per group, the same with the rows or without.
     """
     if keep is None or not isinstance(func_name, str):
         return ret
