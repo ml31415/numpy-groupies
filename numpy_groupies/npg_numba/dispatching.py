@@ -649,13 +649,13 @@ def _call_operation(
     fill_value: AFillValue,
     dtype: npt.DTypeLike | None,
     order: RavelOrder,
-    axis: int | None,
     **kwargs: Any,
 ) -> AResult:
-    """The call of an operation of this backend: the flattening order and the
-    axis travel between the fill value and the dtype, where the temporal
-    policy of the package does not have to know them."""
-    return op(group_idx, values, size, fill_value, order, dtype, axis, **kwargs)
+    """The call of an operation of this backend: the flattening order travels
+    between the fill value and the dtype, where the temporal policy of the
+    package does not have to know it - and the values are flat, along no
+    axis."""
+    return op(group_idx, values, size, fill_value, order, dtype, None, **kwargs)
 
 
 def get_temporal_ops(

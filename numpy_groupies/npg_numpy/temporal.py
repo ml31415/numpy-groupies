@@ -30,7 +30,6 @@ def _call_by_keyword(
     fill_value: AFillValue,
     dtype: npt.DTypeLike | None,
     order: RavelOrder,
-    axis: int | None,
     **kwargs: Any,
 ) -> AResult:
     """The call of an operation of this backend: the arguments behind the
