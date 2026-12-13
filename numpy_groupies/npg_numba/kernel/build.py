@@ -147,6 +147,23 @@ def first_in_group(group_idx: npt.NDArray[np.integer]) -> int:
     return n_rows
 
 
+@njit_stable
+def _raise_fault(fault: int, n_groups: int, skip_negative_idx: bool) -> None:
+    """The complaint about the indices a kernel of ``build_kernel`` returned,
+    in the words of the validation module - the kernel could not raise it
+    itself.  A negative index the kernel skipped in any case: the call decides
+    whether that is what it asked for.
+
+    One function for every operation and variant: nothing in it is the
+    operation's, so its symbol, cache entry and specialization are shared
+    like the ones of the unnamed no-ops of ``build_kernel``.
+    """
+    if fault & 1 and not skip_negative_idx:
+        raise ValueError(NEGATIVE_INDICES)
+    if fault & 2:
+        raise_too_large_for_size(n_groups)
+
+
 class KernelHandle(NamedTuple):
     """The compiled artifact of one operation variant.
 
@@ -423,17 +440,6 @@ def build_kernel(
                 update_(st, ri, i, a[i], fill_value, extra)
                 record_c(st, ri, i)
             return fault
-
-        @njit_stable(name=f"{op_name}_raise_fault")
-        def _raise_fault(fault: int, n_groups: int, skip_negative_idx: bool) -> None:
-            # the indices complaint, in the words of the validation module -
-            # the kernel could not raise it itself.  A negative index the
-            # kernel skipped in any case: the call decides whether that is
-            # what it asked for
-            if fault & 1 and not skip_negative_idx:
-                raise ValueError(NEGATIVE_INDICES)
-            if fault & 2:
-                raise_too_large_for_size(n_groups)
 
         # the pass structure of the operation, behind the driver that
         # ``build_driver`` below builds around it: ``extra`` is the operation's
