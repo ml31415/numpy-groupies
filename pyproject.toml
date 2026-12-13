@@ -94,7 +94,9 @@ omit = ["numpy_groupies/benchmarks/*"]
 # -n 0 runs single tests in the controlling process again (pdb, -s)
 # the workers are given the tests of one function together (loadgroup), so that
 # the kernel of a function is compiled once and not once per worker
-addopts = "-n auto --dist loadgroup"
+# the fixes of the memory numba and llvmlite keep while compiling are patched in
+# before anything compiles, in every worker
+addopts = "-n auto --dist loadgroup -p numpy_groupies.tests.numba_patches"
 # a plain run selects nothing by marker and runs the whole suite; the ci
 # splits it in two jobs, -m mt and -m "not mt", whose kernels differ
 markers = [
