@@ -40,12 +40,14 @@ from numpy_groupies.temporal import NAT_TICK
 _Neighbour = TypeVar("_Neighbour", np.bool_, np.int64, np.uint64, np.integer, np.floating, np.complexfloating)
 
 
+@njit_stable
 def _words(value: int | np.integer) -> tuple[np.int64, np.int64]:
     """The high and the low 32 bits of a 64-bit integer, as int64 - the value
     is ``high * 2**32 + low`` for a signed and an unsigned one alike."""
     return np.int64(value >> 32), np.int64(value & 0xFFFFFFFF)
 
 
+@njit_stable
 def _difference_of_words(lower: int | np.integer, upper: int | np.integer) -> float:
     """``upper - lower`` of two 64-bit integers, rounded to a float once: the
     difference may leave int64 (the ends of int64 lie 2**64 - 1 apart), and
@@ -58,6 +60,7 @@ def _difference_of_words(lower: int | np.integer, upper: int | np.integer) -> fl
     return np.float64(upper_high - lower_high) * 4294967296.0 + np.float64(upper_low - lower_low)
 
 
+@njit_stable
 def _middle_of_words(lower: int | np.integer, upper: int | np.integer) -> float:
     """``(lower + upper) / 2`` of two 64-bit integers, rounded to a float once:
     the sum may leave the range of the integers - the halves of the sums of
@@ -67,11 +70,7 @@ def _middle_of_words(lower: int | np.integer, upper: int | np.integer) -> float:
     return np.float64(lower_high + upper_high) * 2147483648.0 + np.float64(lower_low + upper_low) * 0.5
 
 
-_words = njit_stable(_words)
-_difference_of_words = njit_stable(_difference_of_words)
-_middle_of_words = njit_stable(_middle_of_words)
-
-
+@njit_stable(name="interpolate")
 def _interpolate(lower: _Neighbour, upper: _Neighbour, gamma: float) -> np.number:
     """The value a fraction ``gamma`` of the way from ``lower`` to ``upper``,
     the two neighbours of the position of a median or a quantile - the rule
@@ -103,9 +102,6 @@ def _interpolate(lower: _Neighbour, upper: _Neighbour, gamma: float) -> np.numbe
         return interpolated
     extrapolated: np.number = upper * 1.0 - diff * (1 - gamma)
     return extrapolated
-
-
-_interpolate = njit_stable(_interpolate, name="interpolate")
 
 
 @functools.lru_cache(maxsize=2)
@@ -148,6 +144,7 @@ def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
     return middle
 
 
+@njit_stable(name="tick_pair_average")
 def _tick_pair_average(lower: int, upper: int) -> int:
     """The exact mean of two ticks, rounded half to even - a tick; the middle
     of two numbers is a float, taken of their words (``_middle_of_words``).
@@ -168,9 +165,6 @@ def _tick_pair_average(lower: int, upper: int) -> int:
     if (lower ^ upper) & 1 and q & 1:
         q += 1
     return q
-
-
-_tick_pair_average = njit_stable(_tick_pair_average, name="tick_pair_average")
 
 
 @functools.lru_cache(maxsize=4)
@@ -230,6 +224,7 @@ def _median_group_factory(ticks: bool, nans: bool) -> Callable[..., None]:
     return group
 
 
+@njit_stable(name="quantile_quantile_at")
 def _quantile_at(a_sorted: npt.NDArray[np.number], begin: int, m: int, q: float, method: str) -> np.number:
     """the quantile q of the block at ``a_sorted[begin:begin+m]``.
 
@@ -263,9 +258,7 @@ def _quantile_at(a_sorted: npt.NDArray[np.number], begin: int, m: int, q: float,
     return between
 
 
-_quantile_at = njit_stable(_quantile_at, name="quantile_quantile_at")
-
-
+@njit_stable
 def _stepped_tick(tick: int, step: float, direction: int) -> int:
     """The tick a step away from a tick, the step truncated towards zero like
     numpy's duration times float.  The step may reach 2**63 (half the
@@ -280,9 +273,7 @@ def _stepped_tick(tick: int, step: float, direction: int) -> int:
     return tick + direction * int(step)
 
 
-_stepped_tick = njit_stable(_stepped_tick)
-
-
+@njit_stable(name="tick_quantile_at")
 def _quantile_at_ticks(a_sorted: npt.NDArray[np.int64], begin: int, m: int, q: float, method: str) -> int:
     """The quantile q of the ticks of the block at ``a_sorted[begin:begin+m]``.
 
@@ -321,9 +312,6 @@ def _quantile_at_ticks(a_sorted: npt.NDArray[np.int64], begin: int, m: int, q: f
     if gamma < 0.5:
         return _stepped_tick(lower, difference * np.float64(gamma), 1)
     return _stepped_tick(upper, difference * np.float64(1 - gamma), -1)
-
-
-_quantile_at_ticks = njit_stable(_quantile_at_ticks, name="tick_quantile_at")
 
 
 @functools.lru_cache(maxsize=4)
