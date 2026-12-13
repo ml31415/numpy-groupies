@@ -226,28 +226,6 @@ def _groups_holding(
     return np.bincount(group_idx[positions], minlength=size) > 0
 
 
-def _first_true_position_per_group(
-    group_idx: npt.NDArray[np.integer], mask: npt.NDArray[np.bool_], size: int
-) -> tuple[npt.NDArray[np.bool_], npt.NDArray[np.integer]]:
-    """Which groups hold a true value of ``mask``, and the first masked
-    position of each (-1 for none).
-
-    numpy answers the position of the first NaT for both argmin and argmax
-    of a group holding one; argmin on the ticks delivers it on its own
-    (NaT is the smallest tick), argmax is corrected with this.
-    """
-    positions = np.flatnonzero(mask)
-    labels = group_idx[positions]
-    # a stable sort keeps the positions of each group ascending, so the
-    # first of each run is the first NaT of the group
-    order = np.argsort(labels, kind="stable")
-    labels, positions = labels[order], positions[order]
-    starts = np.concatenate(([True], labels[1:] != labels[:-1]))
-    first = np.full(size, -1, np.intp)
-    first[labels[starts]] = positions[starts]
-    return first >= 0, first
-
-
 def _restore_sorted_nat(
     ret: npt.NDArray[Any],
     group_idx: npt.NDArray[np.integer],
@@ -412,15 +390,16 @@ def build_temporal_op(
             or base in ("topk", "mode")
         )
     )
-    # what the NaT does to the answer: the plain argmin finds the NaT on its
-    # own (its tick is the smallest), the plain argmax never picks it and
-    # needs the position of the first NaT of the group.  A single NaT
+    # what the NaT does to the answer: a group holding one has no minimum or
+    # maximum to name, so the plain argmin and argmax answer the fill value
+    # for it, like a group holding a nan (unlike numpy, which names the
+    # position of the first NaT, gh-14717, and of the first nan).  A single NaT
     # poisons the sum, the maximum and the middles of its group.  The sort
     # puts NaT to the end although it compares as the smallest value
     # (numpy/numpy#12629), and the accumulation carries it through to the
     # end of its group, nancumsum included.
     if base in ("argmin", "argmax"):
-        patch = "argmax" if base == "argmax" else None
+        patch = "arg"
     elif base in TEMPORAL_NAT_POISON and not is_nan and not handles_nat:
         patch = "poison"
     elif base == "sort":
@@ -492,7 +471,6 @@ class _Patches:
     so that answering and repairing stay apart."""
 
     nat_groups: npt.NDArray[np.bool_] | None = None  # groups a NaT poisons
-    nat_positions: npt.NDArray[np.integer] | None = None  # first NaT per group
     running_nat: npt.NDArray[np.bool_] | None = None  # from first NaT on
     sort_nat: npt.NDArray[np.bool_] | None = None  # rows the largest tick stood in for while sorting
 
@@ -516,7 +494,7 @@ class _Context:
     # in their own loops, the engine asks numpy about these alone
     in_group: npt.NDArray[np.bool_] | None = None
     ticks: npt.NDArray[np.int64] = field(init=False)  # the int64 the kernels work on
-    empty_groups: npt.NDArray[np.bool_] | None = None  # groups holding only NaT
+    empty_groups: npt.NDArray[np.bool_] | None = None  # groups that answer the fill value
     patches: _Patches = field(default_factory=_Patches)
 
     def __post_init__(self) -> None:
@@ -672,15 +650,15 @@ def _nan_patches(ctx: _Context) -> None:
     """Gather the patches the NaT of the values puts on the kernel answers."""
     policy = ctx.policy
     patches = ctx.patches
-    if policy.patch not in ("argmax", "poison", "sort", "running"):
+    if policy.patch not in ("arg", "poison", "sort", "running"):
         return
     nat = np.isnat(ctx.values)
     if not nat.any():
         return
-    if policy.patch == "argmax":
-        patches.nat_groups, patches.nat_positions = _first_true_position_per_group(
-            ctx.group_idx, ctx.in_groups(nat), ctx.size
-        )
+    if policy.patch == "arg":
+        # a group holding a NaT has no extreme to name: it takes the fill
+        # value, like a group without any item
+        ctx.empty_groups = _groups_holding(ctx.group_idx, ctx.in_groups(nat), ctx.size)
         return
     if policy.patch == "poison":
         patches.nat_groups = _groups_holding(ctx.group_idx, ctx.in_groups(nat), ctx.size)
@@ -876,8 +854,8 @@ def _kernel_result(ctx: _Context, computed: npt.NDArray[Any] | None, value_resul
 
 def _patch_result(ctx: _Context, ret: AResult) -> AResult:
     """Repair the kernel answer by the NaT patches: running NaT, the sort's
-    sentinel back to NaT, poisoned groups to NaT, argmax to the first NaT
-    position, empty groups to their fill value."""
+    sentinel back to NaT, poisoned groups to NaT, the groups without an
+    extreme to name to their fill value."""
     patches = ctx.patches
     if patches.running_nat is not None:
         ret = np.asarray(ret)
@@ -887,12 +865,10 @@ def _patch_result(ctx: _Context, ret: AResult) -> AResult:
         _restore_sorted_nat(ret, ctx.group_idx, patches.sort_nat, ctx.size, bool(ctx.kwargs.get("reverse", False)))
     if patches.nat_groups is not None:
         ret = np.asarray(ret)
-        if patches.nat_positions is not None:
-            ret[patches.nat_groups] = patches.nat_positions[patches.nat_groups]
-        else:
-            ret[patches.nat_groups] = NAT_TICK
+        ret[patches.nat_groups] = NAT_TICK
     if ctx.empty_groups is not None:
-        # groups holding nothing but the missing value keep their fill value
+        # groups without an extreme to name - holding a NaT for the plain arg
+        # reductions, nothing but NaT for the nan ones - keep their fill value
         ret = np.asarray(ret)
         empty_fill = resolve_fill_value(ctx.policy.funcname, ctx.fill_value, np.dtype(np.int64))
         ret[ctx.empty_groups] = cast("int", empty_fill if empty_fill is not None else -1)

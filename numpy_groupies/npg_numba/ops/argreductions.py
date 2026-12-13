@@ -72,9 +72,8 @@ def _arg_scan_factory(nans: bool, greater: bool) -> Callable[..., int]:
             cur = running[ri]
             # resolved into a local before the branch, computed before it -
             # a call costs more than the loop around it (872us against 1004us
-            # per million values).  NaT in the running value poisons its
-            # group (numpy answers no position behind the first NaT), and it
-            # is the value that is not equal to itself.
+            # per million values).  A nan or NaT in the running value poisons
+            # its group, and it is the value that is not equal to itself.
             live = cur == cur
             if greater:
                 best = live and is_less(cur, val)
@@ -84,15 +83,10 @@ def _arg_scan_factory(nans: bool, greater: bool) -> Callable[..., int]:
                 if not nans:
                     pending[ri] = False
                     running[ri] = val
-                    if isinstance(val, (np.datetime64, np.timedelta64)):
-                        # temporal: NaT is a value, not missing - numpy
-                        # answers the position of its first occurrence, and
-                        # no tick beats the smallest
-                        out[ri] = start + i
-                    else:
-                        # a nan poisons its group: it wins, the result
-                        # falls back to the fill value
-                        out[ri] = fill_value
+                    # a nan or a NaT poisons its group: it wins, the result
+                    # falls back to the fill value (numpy names the position
+                    # of the first one instead, gh-14717)
+                    out[ri] = fill_value
                 # the nan variant skips the NaT too, deliberately unlike
                 # np.nanargmin/nanargmax, which answer the NaT position where
                 # np.nanmin/nanmax skip it (numpy/numpy#5222, #14717, now

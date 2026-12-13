@@ -54,13 +54,15 @@ def test_bare_kernel_aggregates_datetime_values(func, expected):
 @pytest.mark.parametrize(
     "func, expected",
     [
-        ("argmin", [1, 4]),
-        ("argmax", [1, 4]),
+        ("argmin", [-1, -1]),
+        ("argmax", [-1, -1]),
         ("nanargmin", [2, 3]),
         ("nanargmax", [0, 5]),
     ],
 )
-def test_bare_kernel_names_nat_position(func, expected):
+def test_bare_kernel_fills_group_holding_nat(func, expected):
+    """A NaT leaves the plain forms nothing to name, like a nan (#244); the
+    nan forms skip it."""
     group_idx = np.array([0, 0, 0, 1, 1, 1])
     a = np.array(
         ["2011-01-03", "NaT", "2011-01-01", "2011-02-01", "NaT", "2011-05-01"],
