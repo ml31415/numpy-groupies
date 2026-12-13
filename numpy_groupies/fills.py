@@ -7,7 +7,8 @@ before numpy is known to be available, and has to work without it.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import functools
+from collections.abc import Callable, Hashable
 from typing import TYPE_CHECKING, Any, SupportsInt, cast
 
 from numpy_groupies.functions import (
@@ -295,8 +296,8 @@ def resolve_integer_range(dtype: Any) -> tuple[int, int] | None:
 def check_fill_of_result(fill_value: AFillValue, dtype: Any, requested: bool) -> None:
     """Refuse a fill a result of numbers or flags does not hold, in every
     backend alike: a fill of another type with a ``TypeError`` - a float for
-    integers, a complex number for floats, a float for a flag, a string for any
-    of them - and a fill of an integer or a flag outside its range with a
+    integers, a complex number for floats, a float for a flag, a string or a
+    byte string for any of them - and a fill of an integer or a flag outside its range with a
     ``ValueError``.
 
     Where the caller asked for no dtype (``requested`` false), the result of
@@ -322,15 +323,14 @@ def check_fill_of_result(fill_value: AFillValue, dtype: Any, requested: bool) ->
         raise ValueError(FILL_OUT_OF_RANGE.format(low=bounds[0], high=bounds[1], **words))
 
 
-def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: Any) -> None:
+def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None) -> None:
     """Refuse a fill the requested dtype does not hold, and one of a flag that
     is no flag - the two results whose dtype is no derivation, and that are
     known before the input is.  The default fill of the function is the one
-    of that dtype."""
-    if not isinstance(func_name, str):
-        return
+    of that dtype, and the one of a flag a flag.  A callable of the caller is
+    held to the dtype it asks for like a function of the package."""
     target = dtype if dtype is not None else (bool if answers_flag(func_name) else None)
-    if target is None:
+    if target is None or (dtype is None and fill_value is DEFAULT_FILL_VALUE):
         return
     if not (isinstance(target, type) and target in PYTHON_KINDS) and resolve_dtype_kind(target) in NUMERIC_KINDS:
         # the default of a numpy dtype is resolved against the dtype itself:
@@ -339,10 +339,13 @@ def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: Any) 
         import numpy as np
 
         target = np.dtype(target)
-    check_fill_of_result(resolve_fill_value(func_name, fill_value, target), target, requested=True)
+    key = cast("str | Callable[..., AScalar]", func_name)
+    check_fill_of_result(resolve_fill_value(key, fill_value, target), target, requested=True)
 
 
-def check_fill_and_dtype(func_name: object, fill_value: AFillValue, dtype: Any, values_dtype: Any) -> None:
+def check_fill_and_dtype(
+    func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None
+) -> None:
     """The fill value and the dtype of a call, checked before its input in
     every backend - the compiled one refuses a fill of the wrong type at
     typing, before it sees any data, so the others do so too.
@@ -352,7 +355,36 @@ def check_fill_and_dtype(func_name: object, fill_value: AFillValue, dtype: Any, 
     it), the integer rule of a position and of a count, the kind of the
     requested dtype against the answer of the function, and the fill against
     the requested dtype - and ``None`` first, where the result holds none.
+
+    Every call asks it, the plain one of the compiled backend too, so the
+    answer is memoized for the hashable arguments (a refusal is not, and is
+    raised anew); the type of the fill is part of the key, as ``5 == 5.0``.
     """
+    key = (func_name, fill_value, type(fill_value), dtype, values_dtype)
+    try:
+        hash(key)
+    except TypeError:
+        # a sequence of a fill, a dtype of a list: asked without the memo
+        _check_fill_and_dtype(func_name, fill_value, dtype, values_dtype)
+        return
+    _check_fill_and_dtype_cached(*cast("tuple[Hashable, ...]", key))
+
+
+@functools.lru_cache(maxsize=256)
+def _check_fill_and_dtype_cached(
+    func_name: Hashable, fill_value: Hashable, fill_type: Hashable, dtype: Hashable, values_dtype: Hashable
+) -> None:
+    _check_fill_and_dtype(
+        func_name,
+        cast("AFillValue", fill_value),
+        cast("npt.DTypeLike | None", dtype),
+        cast("npt.DTypeLike | None", values_dtype),
+    )
+
+
+def _check_fill_and_dtype(
+    func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None
+) -> None:
     if fill_value is None:
         check_filling_with_none(fill_value_key(cast("str | Callable[..., AScalar]", func_name)))
     if values_dtype is not None:
@@ -366,7 +398,8 @@ def check_fill_value(
     fill_value: AFillValue,
     dtype: npt.DTypeLike,
     func: str | Callable[..., AScalar] | None = None,
-    requested: bool = False,
+    *,
+    requested: bool,
 ) -> AFillValue | None:
     """The fill value as the result holds it, refused where it holds none of it
     (``check_fill_of_result``) - ``requested`` says the dtype is the caller's.

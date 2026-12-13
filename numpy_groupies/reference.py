@@ -577,8 +577,8 @@ def _refuse_a_dtype_of_another_answer(name: str, dtype: Any, values: npt.NDArray
 def _refuse_a_fill_the_result_does_not_hold(fill: Any, dtype: Any) -> None:
     """The fill of a result of numbers or of flags whose dtype is known before
     the values are: a value of a type the result holds - no float among
-    integers or flags, no complex number among floats, no string among any of
-    them - and of an integer or a flag one inside its range."""
+    integers or flags, no complex number among floats, no string and no byte
+    string among any of them - and of an integer or a flag one inside its range."""
     kind = np.dtype(dtype).kind
     if kind not in "biufc" or isinstance(fill, (np.datetime64, np.timedelta64)):
         return
@@ -592,6 +592,8 @@ def _refuse_a_fill_the_result_does_not_hold(fill: Any, dtype: Any) -> None:
         fill_kind = "c"
     elif isinstance(fill, str):
         fill_kind = "U"
+    elif isinstance(fill, bytes):
+        fill_kind = "S"
     else:
         return
     # what every kind of result holds: the flags the two flags, as the
@@ -769,7 +771,7 @@ def aggregate_ref(
         if fill_value is DEFAULT_FILL_VALUE:
             fill = default_fill_value(fill_name, out_dtype)
         else:
-            check_fill_value(fill_value, out_dtype, name)
+            check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
             fill = fill_value
         ret = np.empty(out_shape, dtype=object)
         flat = ret.reshape(-1)
@@ -787,7 +789,7 @@ def aggregate_ref(
         if fill_value is DEFAULT_FILL_VALUE:
             fill = default_fill_value(fill_name, out_dtype)
         else:
-            check_fill_value(fill_value, out_dtype, name)
+            check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
             fill = fill_value
         ret = np.full((n_groups, k), fill, dtype=out_dtype)
         for group, value in results.items():
@@ -805,7 +807,7 @@ def aggregate_ref(
         if rows.size < a.size:
             # a skipped row has no value of its own: it takes the fill value
             if fill_value is not DEFAULT_FILL_VALUE:
-                check_fill_value(fill_value, out_dtype, name)
+                check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
                 fill = fill_value
             elif name == "sort":
                 # the sorted values of a group fill no place of it, so a skipped
@@ -832,7 +834,7 @@ def aggregate_ref(
     if fill_value is DEFAULT_FILL_VALUE:
         fill = default_fill_value(fill_name, out_dtype)
     else:
-        check_fill_value(fill_value, out_dtype, name)
+        check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
         fill = fill_value
     ret = np.full(out_shape, fill, dtype=out_dtype)
     for group, value in results.items():

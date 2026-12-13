@@ -140,7 +140,10 @@ def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value
     the dtype numpy derives for these values - a fill a result of int8 does not
     hold, a nan among integers, are refused as the numpy based backends refuse
     them.  Python numbers have no dtype to derive one from without numpy: where
-    numpy is missing, the result holds whatever python numbers hold.
+    numpy is missing, the result holds whatever python numbers hold.  ``n`` is
+    the number of the values the sums climb their ladder with: the rows of
+    the groups, as the numpy backend counts them (a nan is no value of the
+    integers whose ladder it is).
     """
     try:
         # imported here, not at the top: this implementation has to work
@@ -153,7 +156,7 @@ def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value
     values_dtype = np.asarray(vals).dtype
     if values_dtype.kind not in "biufc":
         return
-    check_fill_value(fill_value, resolve_output_dtype(None, funcname, values_dtype, n), func=funcname)
+    check_fill_value(fill_value, resolve_output_dtype(None, funcname, values_dtype, n), func=funcname, requested=False)
 
 
 def aggregate(
@@ -320,14 +323,17 @@ def aggregate(
     # nan, and the fill of a group without values is one - the guess of the
     # element types would say otherwise
     fill_dtype = values_dtype if getattr(values_dtype, "kind", None) == "O" else result_dtype
+    # (the default of a function is one of every result it derives)
+    is_default_fill = fill_value is DEFAULT_FILL_VALUE
     fill_value = resolve_fill_value(funcname, fill_value, fill_dtype)
     if dtype is not None and isinstance(funcname, str):
         # the rules of the values, asked again of a sequence of python values;
         # the one place where this implementation has to reject a non-complex dtype
         check_requested_dtype(funcname, dtype, values_dtype if values_dtype is not None else _a_dtype(vals))
         check_complex_dtype(_a_dtype(vals), dtype, funcname)
-    elif isinstance(funcname, str) and not is_object_column:
-        _check_fill_of_derived_result(funcname, vals, fill_value, len(idx))
+    elif isinstance(funcname, str) and not is_object_column and not is_default_fill:
+        n_in_groups = sum(1 for value in idx if int(value) >= 0) if skip_negative_idx else len(idx)
+        _check_fill_of_derived_result(funcname, vals, fill_value, n_in_groups)
 
     # the rows of a skipped negative label are in no group - taken out after
     # the dtypes and the checks are asked of all of the values: the positions

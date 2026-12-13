@@ -82,6 +82,7 @@ FILL_WORDS = {
     "f": "a float",
     "c": "a complex number",
     "U": "a string",
+    "S": "a byte string",
 }
 FILL_NOT_CONVERTIBLE = "fill_value must be convertible into {dtype}"
 MOMENTS_NOT_FOR_COMPLEX = "the skewness and the kurtosis are not defined for complex values"
@@ -327,7 +328,7 @@ def temporal_kind(value: Any) -> str | None:
 PYTHON_KINDS = {bool: "b", int: "i", float: "f", complex: "c"}
 
 
-def resolve_dtype_kind(dtype: Any) -> str:
+def resolve_dtype_kind(dtype: npt.DTypeLike) -> str:
     """The kind of a dtype as numpy spells it - of a numpy dtype, of a python
     type, and of the name or the scalar type numpy reads a dtype from."""
     kind = _dtype_kind(dtype)
@@ -358,7 +359,8 @@ def resolve_fill_kind(value: Any) -> str | None:
     kind = temporal_kind(value)
     if kind is not None:
         return kind
-    for python_type, python_kind in ((bool, "b"), (int, "i"), (float, "f"), (complex, "c"), (str, "U")):
+    python_kinds = ((bool, "b"), (int, "i"), (float, "f"), (complex, "c"), (str, "U"), (bytes, "S"))
+    for python_type, python_kind in python_kinds:
         if isinstance(value, python_type):
             return python_kind
     numpy_kind = getattr(getattr(value, "dtype", None), "kind", None)
@@ -367,7 +369,7 @@ def resolve_fill_kind(value: Any) -> str | None:
     return None
 
 
-def name_dtype(dtype: Any) -> str:
+def name_dtype(dtype: npt.DTypeLike) -> str:
     """The dtype as a complaint names it: a numpy dtype by its string, a type by
     its name, anything else as it was written."""
     if _dtype_kind(dtype) is not None:
@@ -454,7 +456,7 @@ def check_complex_dtype(
         )
 
 
-def check_requested_dtype(func: object, dtype: Any, values_dtype: Any = None) -> None:
+def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None = None) -> None:
     """Refuse a ``dtype`` of another kind than the answer of the function,
     before anything is computed: a position and a count are integers, a flag
     is a bool, a date and a duration are answered by a function that answers a

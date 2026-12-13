@@ -312,7 +312,7 @@ def test_every_kernel_says_whether_temporal_values_are_taken(kernel_name, style)
 
 
 # the fill value of a call has to fit the output it fills - the same rule the
-# python-level call applies (numpy_groupies.dtypes.check_fill_value), in the same words:
+# python-level call applies (numpy_groupies.fills.check_fill_value), in the same words:
 # a nan does not fit an integer output, a boolean output takes the two
 # booleans, and a value that is no number at all fits nothing.  A kernel reads
 # the fill of a flag by its value; ``aggregate()`` refuses a float there by its

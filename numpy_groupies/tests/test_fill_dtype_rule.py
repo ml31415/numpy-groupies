@@ -17,10 +17,10 @@ import re
 import numpy as np
 import pytest
 
-from numpy_groupies import npg_numpy
+from numpy_groupies import npg_numba, npg_numpy
 from numpy_groupies.functions import QUANTILE_METHODS
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import is_purepy
+from numpy_groupies.tests.helpers import is_numba, is_purepy
 from numpy_groupies.validation import (
     DTYPE_BOOL_NOT_HELD,
     DTYPE_NOT_COUNT,
@@ -183,6 +183,30 @@ _REFUSALS = {
         _held(0.5, "a float", "bool"),
     ),
     "a string for floats": (FLOATS, {"func": "max", "fill_value": "x"}, TypeError, _held("x", "a string", "float64")),
+    "a byte string for floats": (
+        FLOATS,
+        {"func": "max", "fill_value": b"1.5"},
+        TypeError,
+        _held(b"1.5", "a byte string", "float64"),
+    ),
+    "a count of the nan form as a float": (
+        INTS,
+        {"func": "nanlen", "dtype": np.float32},
+        TypeError,
+        DTYPE_NOT_COUNT.format(func="nanlen", dtype="float32"),
+    ),
+    "a flag of the nan form as an integer": (
+        INTS,
+        {"func": "nanany", "dtype": np.int8},
+        TypeError,
+        DTYPE_NOT_FLAG.format(func="nanany", dtype="int8"),
+    ),
+    "300 for int8 of the nan form": (
+        INTS,
+        {"func": "nansum", "fill_value": 300, "dtype": np.int8},
+        ValueError,
+        _out_of_range(300, "int8", -128, 127),
+    ),
 }
 
 # the refusals of temporal values: the reference knows numbers alone
@@ -319,23 +343,94 @@ _WRONG_TWICE = {
         QUANTILE_METHOD_UNKNOWN.format(method="cubic", known=sorted(QUANTILE_METHODS)),
     ),
     "topk k, lengths": (GROUP_IDX, FLOATS[:2], {"func": "topk", "k": -1}, ValueError, TOPK_K_NEGATIVE.format(k=-1)),
+    "position fill, lengths, skipping": (
+        GROUP_IDX,
+        FLOATS[:2],
+        {"func": "argmax", "fill_value": 2.0, "skip_negative_idx": True},
+        TypeError,
+        _POSITION_FILL,
+    ),
+    "position fill, labels of two dimensions with a negative one": (
+        np.array([[0, -1, 1], [0, 0, 1]]),
+        FLOATS,
+        {"func": "argmax", "fill_value": 2.0, "size": (2, 2)},
+        TypeError,
+        _POSITION_FILL,
+    ),
+    "position fill, a list of values of another length": (
+        GROUP_IDX,
+        [1.0, 2.0],
+        {"func": "argmax", "fill_value": 2.0},
+        TypeError,
+        _POSITION_FILL,
+    ),
+    "callable with a dtype, lengths": (
+        GROUP_IDX,
+        FLOATS[:2],
+        {"func": np.ptp, "fill_value": 1.5, "dtype": np.int64},
+        TypeError,
+        _held(1.5, "a float", "int64"),
+    ),
+}
+
+# the same along an axis: the reference answers an axis by its own function
+_WRONG_TWICE_ALONG_AXIS = {
+    "position fill, an axis of another length": (
+        GROUP_IDX,
+        np.ones((2, 4)),
+        {"func": "argmax", "fill_value": 2.0, "axis": 1},
+        TypeError,
+        _POSITION_FILL,
+    ),
+    "dtype, an axis of another length": (
+        GROUP_IDX,
+        np.ones((4, 2)),
+        {"func": "len", "dtype": np.float64, "axis": 0},
+        TypeError,
+        DTYPE_NOT_COUNT.format(func="len", dtype="float64"),
+    ),
 }
 
 
-@pytest.mark.parametrize("case", list(_WRONG_TWICE), ids=list(_WRONG_TWICE))
+_ALL_WRONG_TWICE = {**_WRONG_TWICE, **_WRONG_TWICE_ALONG_AXIS}
+
+
+@pytest.mark.parametrize("case", list(_ALL_WRONG_TWICE), ids=list(_ALL_WRONG_TWICE))
 def test_call_wrong_twice_refused_for_its_fill_first(impl, case):
     """A call whose fill, dtype or argument is wrong and whose input is wrong
     as well is refused for the first in every backend - the order the
     compiled backend has to keep, since it refuses the type of a fill at
-    typing, before it sees any data."""
-    group_idx, values, kwargs, error, message = _WRONG_TWICE[case]
+    typing, before it sees any data.  Labels of two dimensions, an axis, the
+    skipping of negative labels and a list of values change nothing about it
+    (the pure python backend takes no axis at all, and says so first; its
+    labels of two dimensions it refuses after the fill)."""
+    group_idx, values, kwargs, error, message = _ALL_WRONG_TWICE[case]
     _refused_alike(lambda: impl.aggregate(group_idx, values, **kwargs), error, message)
 
 
-@pytest.mark.parametrize("case", [case for case in _WRONG_TWICE if "quantile" not in case and "percentile" not in case])
+def test_list_of_values_asks_the_kind_of_the_fill_after_its_validation(impl):
+    """A list of values has no dtype to ask the kind of a fill of before its
+    validation: a date for a list of numbers is refused after it in every
+    backend, and a list of another length for its length first."""
+    date = np.datetime64(1, "D")
+    _refused_alike(
+        lambda: impl.aggregate(GROUP_IDX, [1.0, 2.0], func="sum", fill_value=date),
+        ValueError,
+        "group_idx and a must be of the same length, or a can be scalar",
+    )
+    _refused_alike(
+        lambda: impl.aggregate(GROUP_IDX, [1.0, 2.0, 3.0], func="sum", fill_value=date),
+        TypeError,
+        f"fill_value {date!r} is a date, the values are numbers",
+    )
+
+
+@pytest.mark.parametrize(
+    "case", [case for case in _WRONG_TWICE if not any(word in case for word in ("quantile", "percentile", "callable"))]
+)
 def test_reference_refuses_wrong_twice_for_its_fill_first(case):
     """The group loop of the reference keeps the order of the package (its
-    quantile asks numpy, which knows no such words)."""
+    quantile asks numpy, which knows no such words, and it knows no callable)."""
     group_idx, values, kwargs, error, message = _WRONG_TWICE[case]
     _refused_alike(lambda: aggregate_ref(group_idx, values, **kwargs), error, message)
 
@@ -385,16 +480,40 @@ def test_derived_dtype_widens_for_fill_alike(impl, func, values, fill_value):
     every backend, as the numpy backend has always done - the numba backend
     used to cut it to an integer.  A whole float and an integer leave the
     dtype as it is."""
-    want_dtype = None
-    if not is_purepy(impl):
-        want = npg_numpy.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value)
-        want_dtype = want.dtype
+    want = npg_numpy.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value)
     got = impl.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value)
     assert got[1] == fill_value
-    if want_dtype is not None:
-        assert np.asarray(got).dtype == want_dtype
-        if isinstance(fill_value, float) and not fill_value.is_integer():
-            assert want_dtype == np.float64
+    np.testing.assert_array_equal(np.asarray(got, dtype=want.dtype), want)
+    if not is_purepy(impl):
+        assert np.asarray(got).dtype == want.dtype
+    if isinstance(fill_value, float) and not fill_value.is_integer():
+        assert want.dtype == np.float64
+
+
+def test_widened_answer_into_out():
+    """The widened answer of the numba backend is the one its ``out=`` takes."""
+    out = np.empty(3)
+    got = npg_numba.aggregate(GROUP_IDX, INTS, func="sum", fill_value=1.5, out=out)
+    assert got is out
+    np.testing.assert_array_equal(out, [3.0, 1.5, 3.0])
+
+
+@pytest.mark.parametrize("fill_value", [100, 200])
+def test_derived_dtype_counts_the_rows_in_groups(impl, fill_value):
+    """The sum of flags climbs its ladder with the number of the rows in
+    groups - the skipped ones are in none - and refuses a fill the dtype it
+    climbed to does not hold: 120 rows hold in int8, 130 would not."""
+    if is_numba(impl) and fill_value > 127:
+        pytest.xfail("numba counts the skipped rows for the ladder (#274)")
+    group_idx = np.r_[np.zeros(120, int), -np.ones(10, int)]
+    values = np.ones(130, bool)
+    kwargs = {"func": "sum", "size": 2, "skip_negative_idx": True, "fill_value": fill_value}
+    if fill_value <= 127:
+        assert list(impl.aggregate(group_idx, values, **kwargs)) == [120, fill_value]
+        return
+    _refused_alike(
+        lambda: impl.aggregate(group_idx, values, **kwargs), ValueError, _out_of_range(fill_value, "int8", -128, 127)
+    )
 
 
 @pytest.mark.parametrize(
