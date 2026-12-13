@@ -106,7 +106,8 @@ def test_skipped_rows_of_temporal_values(impl, skip_purepy, func, unit, dtype):
 
 
 @pytest.mark.parametrize("func", ["sort", "cumsum", "nancumsum", "cummax", "cummin", "nancummax", "nancummin"])
-@pytest.mark.parametrize("dtype", ["int64", "uint64", "int32", "float64", "bool", "another unit"])
+# (no bool: a value of the input is no flag, and #249 refuses that dtype for it)
+@pytest.mark.parametrize("dtype", ["int64", "uint64", "int32", "float64", "another unit"])
 def test_skipped_rows_of_temporal_values_in_a_dtype(impl, skip_purepy, func, dtype):
     """A temporal answer per row asked for in a dtype is the temporal answer
     as numpy casts it there - the skipped rows as well: the fill of them is
@@ -125,6 +126,9 @@ def test_skipped_rows_of_temporal_values_in_a_dtype(impl, skip_purepy, func, dty
         in_unit, in_ms = np.array(7).astype(unit)[()], np.array(7000).astype(unit.replace("[s]", "[ms]"))[()]
         fills = [{}, {"fill_value": 7}, {"fill_value": -3}, {"fill_value": in_unit}, {"fill_value": in_ms}]
         for fill in fills:
+            if out_dtype.kind == "u" and fill.get("fill_value") == -3:
+                # a negative tick is out of the range of an unsigned answer (#249)
+                continue
             kwargs = {"skip_negative_idx": True, **fill}
             temporal = np.asarray(impl.aggregate(group_idx, a, func, **kwargs))
             got = np.asarray(impl.aggregate(group_idx, a, func, dtype=out_dtype, **kwargs))
