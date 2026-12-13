@@ -58,16 +58,22 @@ def test_distinct_values_of_integers_and_booleans(impl):
 
 
 @pytest.mark.parametrize(
-    "a", [[np.nan, np.nan, np.nan, 1.0], [np.nan + 0j, complex(1, np.nan), np.nan, 1 + 0j]], ids=["float", "complex"]
+    "a",
+    [
+        [np.nan, np.nan, np.nan, 1.0, np.nan, 1.0],
+        [np.nan + 0j, complex(1, np.nan), np.nan, 1 + 0j, complex(np.nan, 1), 1 + 0j],
+    ],
+    ids=["float", "complex"],
 )
 def test_group_of_nans_is_one_value(impl, a):
     """The plain function counts the nans of a group as one value, the nan
     variant leaves them out - and a group of nothing but nans keeps the fill
-    value, which is no count of the group (the default fill is one, zero)."""
-    group_idx = np.array([0, 0, 0, 1])
+    value there, as the group the labels never name does.  The fill is no
+    count: the default fill of zero hid what a group of nans answered."""
+    group_idx = np.array([0, 0, 0, 1, 2, 2])
     a = np.array(a)
-    _compare(impl, group_idx, a, "nunique", fill_value=7)
-    _compare(impl, group_idx, a, "nannunique", fill_value=7)
+    _compare(impl, group_idx, a, "nunique", size=4, fill_value=7)
+    _compare(impl, group_idx, a, "nannunique", size=4, fill_value=7)
 
 
 def test_result_is_count(impl):

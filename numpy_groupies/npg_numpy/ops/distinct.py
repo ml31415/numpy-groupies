@@ -29,6 +29,8 @@ def nunique_op(
         nans = np.zeros(a.size, dtype=bool)
     good = ~nans
     ret = np.full(size, fill_value, dtype=dtype or np.intp)
+    # the groups that hold a value besides the nans
+    has_other = np.zeros(size, dtype=bool)
     if good.any():
         # the values of every group in one row, the nans left out
         order = group_order(group_idx, a, good)
@@ -42,12 +44,12 @@ def nunique_op(
             block = np.sort(a_srt[start : start + count])
             vals[grp] = 1 + np.count_nonzero(block[1:] != block[:-1])
         ret[group_idx_srt[starts]] = vals
+        has_other[group_idx_srt[starts]] = True
     if nans.any():
         # the nans are one value of their own, in every group that holds one -
         # added to the count of the others, and the only value of a group of
         # nothing but them, whose place still holds the fill value
         has_nan = np.bincount(group_idx[nans], minlength=size) > 0
-        has_other = np.bincount(group_idx[good], minlength=size) > 0
         ret[has_nan & has_other] += 1
         ret[has_nan & ~has_other] = 1
     return ret
