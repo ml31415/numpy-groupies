@@ -49,8 +49,14 @@ def reads_as_position(fill_value: AFillValue) -> bool:
     negative - a bool as well, ``True == 1`` (a float a position refuses,
     ``fills.check_position_fill``).  Where a position and the fill of an
     absent group come out of the same operation, only a value that is no
-    position tells them apart."""
-    return isinstance(fill_value, (int, np.integer, np.bool_)) and bool(fill_value >= 0)
+    position tells them apart.  A duration is no integer here, though numpy
+    counts it among them: the temporal operation refuses it as the fill of a
+    position, and it has to reach it as it is."""
+    return (
+        isinstance(fill_value, (int, np.integer, np.bool_))
+        and not isinstance(fill_value, np.timedelta64)
+        and bool(fill_value >= 0)
+    )
 
 
 def position_marker(validated: ValidatedInput, fill_value: AFillValue) -> AFillValue:
@@ -95,10 +101,10 @@ def skipped_rows_marker(func_name: str | Callable[..., AScalar] | None, fill_val
     """The fill value an operation is asked with where rows were dropped: a
     position is one of the rows that are left, and has to tell an absent
     group apart from every position - so -1 marks them where the fill could
-    be a position (the default, or a fill that ``reads_as_position`` -
-    a bool equal to one as well).  Every
-    other fill goes as it is, and is refused where the operation refuses it
-    (a date or a nan for a position)."""
+    be a position (the default, or a fill that ``reads_as_position`` - a
+    bool equal to one as well).  Every other fill goes as it is, and is
+    refused where the operation refuses it (a date or a duration for a
+    position)."""
     if (
         isinstance(func_name, str)
         and answers_position(func_name)

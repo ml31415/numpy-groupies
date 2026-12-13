@@ -7,6 +7,7 @@ single value instead of a column) behaves like it does in numpy.
 """
 
 from dataclasses import dataclass
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -746,6 +747,8 @@ _POSITION_FILLS = [
     ((1,), False),
     (np.array(5), False),
     (np.array([1]), False),
+    (Fraction(5), False),
+    (np.timedelta64(5, "s"), False),
 ]
 
 
@@ -755,14 +758,17 @@ _POSITION_FILLS = [
 def test_position_takes_an_integer_fill_alone(impl, func, dtype, fill_value, is_taken):
     """The position of a row is an integer, and so is the fill of a group
     without one: an integer of python or numpy and a bool fill it, every
-    other fill is refused in one sentence by every backend - a float even
-    where it is whole, a sequence and an array of numpy even where they hold
-    one integer.  The values are numbers or dates alike: the fill is a
+    other fill is refused by every backend - a float even where it is whole,
+    a sequence and an array of numpy even where they hold one integer, a
+    fraction and a duration (which numpy counts among its integers), in one
+    sentence where the kind of a temporal fill has none of its own.  The values are numbers or dates alike: the fill is a
     position, not a value of them."""
     group_idx = np.array([0, 2])
     a = np.array([1, 2]).astype(dtype)
     if not is_taken:
-        with pytest.raises(TypeError, match="answers the position of a row - fill_value must be an integer"):
+        # (a duration is refused by the rules of its kind, in their words)
+        words = None if isinstance(fill_value, np.timedelta64) else "answers the position of a row - fill_value must be"
+        with pytest.raises(TypeError, match=words):
             impl.aggregate(group_idx, a, func=func, fill_value=fill_value)
         return
     got = impl.aggregate(group_idx, a, func=func, fill_value=fill_value)

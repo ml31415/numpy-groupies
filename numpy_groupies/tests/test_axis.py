@@ -19,6 +19,7 @@ from numpy_groupies.reference import (
 from numpy_groupies.tests.helpers import (
     assert_same_result,
     func_list,
+    impl_name,
     is_numba,
     random_group_idx,
     random_values,
@@ -369,16 +370,18 @@ def test_axis_refuses_label_beyond_size(impl, group_idx):
 def test_axis_position_is_not_taken_for_fill_value(impl, request, func, fill_value, shape, axis, dtype):
     """A fill value that is a position in the raveled values fills the absent
     groups and no other: the position found there is the one along the axis -
-    a bool equal to a position as well, of temporal values as of numbers.  One-dimensional values answer the fill value as they do without
-    an axis (#241)."""
+    a bool equal to a position as well, of temporal values as of numbers.
+    One-dimensional values answer the fill value as they do without an axis
+    (#241)."""
     if dtype.startswith("datetime") and is_numba(impl) and func.startswith("nan") and len(shape) > 1:
         # the temporal values reach the swap of the NaT rows unraveled, beside
         # the labels of the axis
         request.applymarker(
             pytest.mark.xfail(strict=True, reason="numba: the NaT swap of temporal values along an axis fails")
         )
-    if dtype.startswith("datetime") and not is_numba(impl) and len(shape) == 1 and isinstance(fill_value, bool):
-        # the answer takes the dtype of the fill, as it widens to a float one
+    if dtype.startswith("datetime") and impl_name(impl) == "numpy" and len(shape) == 1 and isinstance(fill_value, bool):
+        # the answer takes the dtype of the fill: a bool fill answers the
+        # positions as bools
         request.applymarker(pytest.mark.xfail(strict=True, reason="#240: numpy answers the positions as bools"))
     a = np.arange(6)[: np.prod(shape)].reshape(shape)
     if "min" in func:

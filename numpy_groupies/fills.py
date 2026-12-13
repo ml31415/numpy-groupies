@@ -7,7 +7,6 @@ before numpy is known to be available, and has to work without it.
 
 from __future__ import annotations
 
-import numbers
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, SupportsInt, cast
 
@@ -206,12 +205,14 @@ def check_position_fill(func_name: object, fill_value: AFillValue) -> None:
         return
     if temporal_kind(fill_value) is not None:
         return
-    # (an integer of numpy is an Integral; a bool of numpy tells its kind by
-    # its dtype, and has no length - an array has one, even of no dimension,
-    # and is no scalar the compiled backend could take)
-    if isinstance(fill_value, numbers.Integral):
+    # (a python int is one, a bool among them; a scalar of numpy tells its
+    # kind by its dtype and has no length - an array has one, even of no
+    # dimension, and is no scalar the compiled backend could take.  Another
+    # Integral of python is no integer numpy or the compiler know)
+    if isinstance(fill_value, int):
         return
-    if getattr(getattr(fill_value, "dtype", None), "kind", None) == "b" and not hasattr(fill_value, "__len__"):
+    kind = getattr(getattr(fill_value, "dtype", None), "kind", None)
+    if kind in ("b", "i", "u") and not hasattr(fill_value, "__len__"):
         return
     raise TypeError(FILL_NOT_POSITION.format(func=func_name, fill=fill_value))
 

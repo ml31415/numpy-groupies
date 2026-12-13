@@ -35,7 +35,13 @@ from numpy_groupies.fills import (
 from numpy_groupies.registry import FuncName
 
 # (the messages of a refusal are words, not policy: the loop refuses in the words of the package)
-from numpy_groupies.validation import FILL_NOT_POSITION, GROUP_IDX_TOO_MANY_DIMS, NEGATIVE_INDICES, check_topk_k
+from numpy_groupies.validation import (
+    FILL_NONE_NOT_HELD,
+    FILL_NOT_POSITION,
+    GROUP_IDX_TOO_MANY_DIMS,
+    NEGATIVE_INDICES,
+    check_topk_k,
+)
 
 
 def trapezoid_ref(*args: Any, **kwargs: Any) -> Any:
@@ -583,15 +589,19 @@ def aggregate_ref(
     if name in _REF_TOPK:
         k = check_topk_k(kwargs.get("k", 5))
 
+    # ``None`` fills the groups of the collecting function alone, which hands
+    # out sequences; every other answer holds no ``None`` - said in the words
+    # of the package
+    if fill_value is None and name != "array":
+        raise TypeError(FILL_NONE_NOT_HELD)
     # the fill of a group without a position is a position as well: an
     # integer, of python or of numpy, or a bool - a float is none even where
-    # it is whole, and neither is anything else; said in the words of the
-    # package (``None`` is the business of the fill check below)
+    # it is whole, a date or a duration is none, and neither is anything
+    # else; said in the words of the package
     if (
         name in ("argmin", "argmax", "nanargmin", "nanargmax")
         and fill_value is not DEFAULT_FILL_VALUE
-        and fill_value is not None
-        and not isinstance(fill_value, (int, np.integer, np.bool_))
+        and (not isinstance(fill_value, (int, np.integer, np.bool_)) or isinstance(fill_value, np.timedelta64))
     ):
         raise TypeError(FILL_NOT_POSITION.format(func=name, fill=fill_value))
 
