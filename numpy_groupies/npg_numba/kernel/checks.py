@@ -148,6 +148,19 @@ def fill_type_ok(fill_type: Any) -> bool:
     return False
 
 
+def fill_type_is_integer(fill_type: Any) -> bool:
+    """Whether the type of the fill value is an integer or a bool, or asks for
+    the default - the fill of a position and of a count, as compiled code sees
+    it.  A date and a duration are no integers here (numba keeps them apart)."""
+    if fill_type is None or isinstance(fill_type, (nb.types.NoneType, nb.types.Integer, nb.types.Boolean)):
+        return True
+    if isinstance(fill_type, nb.types.Omitted):
+        return fill_type.value is None
+    if isinstance(fill_type, nb.types.Optional):
+        return isinstance(fill_type.type, (nb.types.Integer, nb.types.Boolean))
+    return False
+
+
 def _fill_fits(fill_value: Any, low: Any, high: Any, high_exclusive: Any) -> bool:
     """Whether the fill value fits the output it fills.
 

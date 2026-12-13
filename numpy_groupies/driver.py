@@ -24,7 +24,7 @@ from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_fill_kind,
     check_fill_value,
-    check_position_fill,
+    check_position_or_count_fill,
     resolve_fill_value,
 )
 from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
@@ -152,12 +152,17 @@ def aggregate_with(
         kwargs["k"] = check_topk_k(kwargs.get("k", func_argument_default("topk", "k")))
         check_topk_input(ndim_idx)
 
-    # the fill of a position, for numbers and for temporal values alike
-    check_position_fill(funcname, fill_value)
+    # the fill of a position or a count, for numbers and for temporal values alike
+    check_position_or_count_fill(funcname, fill_value)
 
     # temporal dtypes run on their int64 ticks; only the package's own
     # functions go through the temporal op, not a caller's callable
     if temporal_op is not None and is_temporal_input(a):
+        if answers_position(funcname):
+            # the default of a position is no value of the input: resolved
+            # here, it marks the absent groups as it does for numbers, and
+            # the unraveling of the positions along an axis tells them apart
+            fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
         marker = position_marker(validated, fill_value)
         ret, answered_fill = temporal_op(
             group_idx,

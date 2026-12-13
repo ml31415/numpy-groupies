@@ -90,8 +90,8 @@ _KeyedDType: TypeAlias = str | type | np.dtype | None
 _HashableFillValue: TypeAlias = AFillScalar | None | tuple[AScalar, ...] | DefaultFillMarker
 # the types of a fill value, beside it in the key: ``5 == 5 + 0j`` and
 # ``1 == True`` hash alike, and the cache would hand the fill of the one, with
-# its checks passed, to a call of the other - a position takes the int and
-# refuses the complex number
+# its checks passed, to a call of the other - a sum of floats takes the int
+# and refuses the complex number (a position and a count refuse it before)
 _FillTypes: TypeAlias = type | tuple[type, ...]
 
 

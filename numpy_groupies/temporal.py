@@ -25,7 +25,7 @@ from numpy_groupies.fills import (
     fill_kind_refusal,
     resolve_fill_value,
 )
-from numpy_groupies.functions import answers_position, fixed_result_types
+from numpy_groupies.functions import answers_count, answers_position
 from numpy_groupies.registry import function_names, missing_impl_error
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
 from numpy_groupies.validation import check_scalar_input
@@ -135,9 +135,7 @@ TEMPORAL_NAT_FILL = frozenset(
 TEMPORAL_POSITION_FUNCS = frozenset(name for name in function_names() if answers_position(name))
 # the functions that answer a count of the group - the same answer no date and
 # no duration names
-TEMPORAL_COUNT_FUNCS = frozenset(name for name in function_names() if fixed_result_types.get(name) is int) - (
-    TEMPORAL_POSITION_FUNCS
-)
+TEMPORAL_COUNT_FUNCS = frozenset(name for name in function_names() if answers_count(name))
 
 
 def _refuse_other_kind(fill_value: Any, a_dtype: np.dtype) -> TypeError:
@@ -862,12 +860,14 @@ def _kernel_result(ctx: _Context, computed: npt.NDArray[Any] | None, value_resul
     if answer is not None and is_temporal_scalar(ctx.fill_value):
         raise _refuse_temporal_fill(policy, ctx.fill_value, answer)
     # the flags are answered before the kernel is asked (``_flag_result``)
+    # (the answer is of the integers whatever the fill: a bool fill is the
+    # integer it is, and turns no position into a bool)
     out_dtype = ctx.user_dtype if ctx.user_dtype is not None else np.dtype(np.intp)
     return ctx.call(
         policy.op,
         ctx.ticks,
         resolve_fill_value(policy.funcname, ctx.fill_value, out_dtype),
-        dtype=ctx.user_dtype,
+        dtype=out_dtype,
         **ctx.kwargs,
     )
 
@@ -963,12 +963,15 @@ def _temporal_aggregation(
     # temporal scalars first).  Both paths owe the caller the fill of the
     # groups they never touched - the numba kernels by fill_differs, which
     # compares a temporal fill by its tick.
-    plain_fill = is_tick_number(fill_value)
-    if policy.is_native and ctx.user_dtype is None and not plain_fill:
+    # a position or a count is no value of the input: its fill names no tick
+    # and its dtype no unit, so the kernel that takes the values as they are
+    # answers it whatever the fill and the dtype
+    answers_no_value = _answers_no_temporal_value(policy) is not None
+    if policy.is_native and (answers_no_value or (ctx.user_dtype is None and not is_tick_number(fill_value))):
         # the kernel takes temporal values as they are: it finds NaT, its
         # position and the empty groups on its own, in one pass
         fill = _native_fill_value(ctx)
-        ret = ctx.call(policy.op, ctx.values, fill, **kwargs)
+        ret = ctx.call(policy.op, ctx.values, fill, ctx.user_dtype, **kwargs)
         return ret, fill_value
 
     if policy.swaps_nat:

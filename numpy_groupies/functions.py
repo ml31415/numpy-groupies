@@ -147,6 +147,13 @@ def answers_position(name: object) -> bool:
     return spec is not None and spec.position
 
 
+def answers_count(name: object) -> bool:
+    """Whether the function answers a count of rows (the length, the number of
+    distinct values) - an integer, and no position."""
+    spec = function_spec(name)
+    return spec is not None and spec.result is int and not spec.position
+
+
 def takes_strings(name: object) -> bool:
     """Whether the function takes strings as its values."""
     spec = function_spec(name)

@@ -47,7 +47,7 @@ def check_nton_shape(
 def reads_as_position(fill_value: AFillValue) -> bool:
     """Whether a fill value equals some position: an integer that is not
     negative - a bool as well, ``True == 1`` (a float a position refuses,
-    ``fills.check_position_fill``).  Where a position and the fill of an
+    ``fills.check_position_or_count_fill``).  Where a position and the fill of an
     absent group come out of the same operation, only a value that is no
     position tells them apart.  A duration is no integer here, though numpy
     counts it among them: the temporal operation refuses it as the fill of a
@@ -194,9 +194,12 @@ def shape_answer(
         ret[mask] = 0
         # the axis is not None whenever the shape to unravel to is known
         assert axis is not None
+        # (in the dtype the operation answered in - the unraveling answers intp)
         ret = cast(
             "AResult",
-            np.unravel_index(cast("npt.NDArray[np.integer]", ret), validated.unravel_shape)[axis],
+            np.unravel_index(cast("npt.NDArray[np.integer]", ret), validated.unravel_shape)[axis].astype(
+                ret.dtype, copy=False
+            ),
         )
         ret[mask] = cast("AScalar", fill_value)
     check_nton_shape(ret, validated.size, func)

@@ -15,7 +15,13 @@ from numpy_groupies.dtypes import (
     is_temporal_input,
     widen_strings,
 )
-from numpy_groupies.fills import check_fill_kind, check_fill_value_for_dtype, check_position_fill, fill_kind_refusal
+from numpy_groupies.fills import (
+    check_fill_kind,
+    check_fill_value_for_dtype,
+    check_position_or_count_fill,
+    fill_kind_refusal,
+    position_or_count_refusal,
+)
 from numpy_groupies.functions import Extras, ExtraValue, func_extras, nan
 from numpy_groupies.npg_numba.jit import register_overload
 from numpy_groupies.npg_numba.kernel.checks import (
@@ -24,6 +30,7 @@ from numpy_groupies.npg_numba.kernel.checks import (
     NUMERIC_VALUES,
     array_type,
     check_string_kernel,
+    fill_type_is_integer,
     fill_type_ok,
     kernel_inputs,
     numpy_dtype,
@@ -139,7 +146,9 @@ def _python_prologue(
         # and neither is a value of the other kind - asked before any
         # conversion, which reads the one as the ticks of the other
         check_fill_kind(fill_value, a.dtype)
-        check_position_fill(stub_name, fill_value)
+        # (no temporal operation stands before a kernel to refuse a date or a
+        # duration as a position or a count - it is refused here)
+        check_position_or_count_fill(stub_name, fill_value, refuses_temporal=True)
         if reject_fill and fill_value is not None:
             # this driver cannot place a fill value - saying so beats ignoring
             # the argument silently
@@ -241,6 +250,11 @@ def _typing_prologue(
         fill_kind = temporal_fill_kind(fill_value)
         if fill_kind is not None and (a_dtype is None or a_dtype.kind != fill_kind):
             raise fill_kind_refusal("the fill value", fill_kind, a_dtype)
+        # the fill of a position and of a count is an integer, as the python
+        # half asks of the value - here a type, in the same words
+        refusal = position_or_count_refusal(stub_name)
+        if refusal is not None and not fill_type_is_integer(fill_value):
+            raise nb.TypingError(refusal.format(func=stub_name, fill=fill_value))
         if reject_fill:
             if not _no_fill_value(fill_value):
                 raise nb.TypingError(NO_FILL_REFUSAL.format(name=stub_name))

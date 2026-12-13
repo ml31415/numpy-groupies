@@ -13,7 +13,7 @@ from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_fill_kind,
     check_fixed_fill_value,
-    check_position_fill,
+    check_position_or_count_fill,
     resolve_fill_value,
 )
 from numpy_groupies.functions import (
@@ -255,7 +255,7 @@ def aggregate(
     # the kind rule of the package, of the values and before the fill is
     # resolved: no number is a date and no number a duration
     check_fill_kind(fill_value, values_dtype if values_dtype is not None else _a_dtype(vals))
-    check_position_fill(funcname, fill_value)
+    check_position_or_count_fill(funcname, fill_value)
 
     # nan is only a sensible default where the output datatype can hold it;
     # the averaging functions answer floats, the squared sums stay exact
