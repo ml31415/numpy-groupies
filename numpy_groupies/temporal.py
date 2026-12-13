@@ -397,7 +397,11 @@ def build_temporal_op(
         False
         if handles_nat
         else (
-            (is_nan and base not in ("cumsum", "mean") and not (base == "median" and tick_op is not None))
+            (
+                is_nan
+                and base not in ("cumsum", "cummax", "cummin", "mean")
+                and not (base == "median" and tick_op is not None)
+            )
             # the topk and the mode have no nan variant, and the missing value
             # is in no selection of theirs - the rows of the NaT are dropped
             # where the engine answers on the ticks
@@ -411,15 +415,21 @@ def build_temporal_op(
     # poisons the sum, the maximum and the middles of its group.  The sort
     # puts NaT to the end although it compares as the smallest value
     # (numpy/numpy#12629), and the accumulation carries it through to the
-    # end of its group, nancumsum included.
+    # end of its group, nancumsum included.  The running extreme of the nan
+    # forms keeps every row and leaves the NaT out: the rows of a group before
+    # its first value hold the fill, as the nans do for numbers.  The native
+    # kernels do all of that on their own; the patches are for the answers of
+    # the ticks, in every backend.
     if base in ("argmin", "argmax") and not is_nan:
         patch = "arg"
     elif base in TEMPORAL_NAT_POISON and not is_nan and not handles_nat:
         patch = "poison"
     elif base == "sort":
         patch = "sort"
-    elif base in ("cumsum", "cummax", "cummin") and not is_native:
-        patch = "running"  # the native backend carries NaT on its own
+    elif base in ("cummax", "cummin") and is_nan:
+        patch = "skip_running"
+    elif base in ("cumsum", "cummax", "cummin"):
+        patch = "running"
     else:
         patch = None
     # the missing-value flags are the plain any and all of the NaT mask
@@ -486,6 +496,7 @@ class _Patches:
 
     nat_groups: npt.NDArray[np.bool_] | None = None  # groups a NaT poisons
     running_nat: npt.NDArray[np.bool_] | None = None  # from first NaT on
+    leading_nat: npt.NDArray[np.bool_] | None = None  # before the first value that is no NaT
     sort_nat: npt.NDArray[np.bool_] | None = None  # rows the largest tick stood in for while sorting
 
 
@@ -664,7 +675,7 @@ def _nan_patches(ctx: _Context) -> None:
     """Gather the patches the NaT of the values puts on the kernel answers."""
     policy = ctx.policy
     patches = ctx.patches
-    if policy.patch not in ("arg", "poison", "sort", "running"):
+    if policy.patch not in ("arg", "poison", "sort", "running", "skip_running"):
         return
     nat = np.isnat(ctx.values)
     if not nat.any():
@@ -686,6 +697,18 @@ def _nan_patches(ctx: _Context) -> None:
         # answer turns it back into NaT
         ctx.ticks = np.where(nat, np.iinfo(np.int64).max, ctx.ticks)
         patches.sort_nat = ctx.in_groups(nat)
+        return
+    if policy.patch == "skip_running":
+        # the NaT stands in as the tick no other tick loses to, the smallest
+        # one for the maximum (which it is), the largest for the minimum
+        if policy.base == "cummin":
+            ctx.ticks = np.where(nat, np.iinfo(np.int64).max, ctx.ticks)
+        # the rows before the first value of their group have no extreme yet
+        if ctx.in_group is None:
+            patches.leading_nat = ~_per_group_running_mask(ctx.group_idx, ~nat)
+        else:
+            patches.leading_nat = np.zeros_like(nat)
+            patches.leading_nat[ctx.in_group] = ~_per_group_running_mask(ctx.grouped(ctx.group_idx), ctx.grouped(~nat))
         return
     if ctx.in_group is None:
         patches.running_nat = _per_group_running_mask(ctx.group_idx, nat)
@@ -873,13 +896,18 @@ def _kernel_result(ctx: _Context, computed: npt.NDArray[Any] | None, value_resul
 
 
 def _patch_result(ctx: _Context, ret: AResult) -> AResult:
-    """Repair the kernel answer by the NaT patches: running NaT, the sort's
+    """Repair the kernel answer by the NaT patches: running NaT, the fill of the
+    rows before the first value of a running extreme of the nan forms, the sort's
     sentinel back to NaT, poisoned groups to NaT, the groups without an
     extreme to name to their fill value."""
     patches = ctx.patches
     if patches.running_nat is not None:
         ret = np.asarray(ret)
         ret[patches.running_nat] = NAT_TICK
+    if patches.leading_nat is not None:
+        # the running extreme starts at the fill value, as for numbers
+        ret = np.asarray(ret)
+        ret[patches.leading_nat] = _temporal_fill_tick(ctx.fill_value, ctx.a_dtype, ctx.policy.fill_is_nat)
     if patches.sort_nat is not None:
         ret = np.asarray(ret)
         _restore_sorted_nat(ret, ctx.group_idx, patches.sort_nat, ctx.size, bool(ctx.kwargs.get("reverse", False)))

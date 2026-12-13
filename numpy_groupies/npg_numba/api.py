@@ -8,20 +8,25 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.driver import aliasing
 from numpy_groupies.dtypes import is_temporal_input
 from numpy_groupies.exact import exact_integer_group_mean
-from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_kind, check_position_or_count_fill
-from numpy_groupies.functions import aggregate_common_doc
+from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_kind, check_position_or_count_fill, resolve_fill_value
+from numpy_groupies.functions import aggregate_common_doc, answers_position
 from numpy_groupies.inputs import (
     drop_skipped_rows,
+    position_marker,
+    shape_answer,
+    validate_input,
 )
 from numpy_groupies.npg_numba.dispatching import dispatch
 from numpy_groupies.registry import (
     FuncName,
     missing_impl_error,
+    resolve_name,
 )
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
-from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA, count_groups
+from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA, check_topk_input, count_groups
 
 
 def _into_out(ret: AResult, out: AResult | None) -> AResult:
@@ -34,6 +39,64 @@ def _into_out(ret: AResult, out: AResult | None) -> AResult:
         )
     out[...] = ret
     return out
+
+
+def _flat_temporal_answer(
+    temporal_op: Callable[..., tuple[AResult, AFillValue]],
+    funcname: str | Callable[..., AScalar],
+    group_idx: npt.NDArray[np.integer],
+    a: AValue,
+    size: int | Sequence[int] | None,
+    fill_value: AFillValue,
+    order: RavelOrder,
+    dtype: npt.DTypeLike | None,
+    axis: int | None,
+    skip_negative_idx: bool,
+    kwargs: dict[str, Any],
+) -> AResult:
+    """The answer of temporal values along an axis or of labels of more
+    dimensions: asked of the flat labels and values, and shaped after.
+
+    The engine of the temporal values knows one row of labels beside one row
+    of values - its corrections of the NaT and the ticks are made on them -
+    so the call is flattened before it, the way the numpy backend flattens
+    every call.  The rows of a skipped negative label keep the label -1 and
+    are skipped in the loops of the kernels.
+    """
+    validated = validate_input(
+        group_idx,
+        a,
+        size=size,
+        order=order,
+        axis=axis,
+        func_name=resolve_name(funcname, aliasing),
+        skip_negative_idx=skip_negative_idx,
+    )
+    flat_idx, flat_a, flat_size, ndim_idx = validated[:4]
+    if funcname == "topk":
+        # a group index of more dimensions is refused, as in the numpy backend
+        check_topk_input(ndim_idx)
+    if isinstance(funcname, str) and answers_position(funcname):
+        # the default of a position is no value of the input: resolved here,
+        # it marks the absent groups, and the unraveling of the positions
+        # along an axis tells them apart, as in the numpy backend
+        fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
+    marker = position_marker(validated, fill_value)
+    ret, answered_fill = temporal_op(
+        flat_idx,
+        flat_a,
+        flat_size,
+        marker,
+        dtype,
+        order=order,
+        skip_negative_idx=skip_negative_idx,
+        **kwargs,
+    )
+    if marker is fill_value:
+        # the fill value as the temporal operation read it - where the mark
+        # of the positions stood in for it, it stays the caller's
+        fill_value = answered_fill
+    return shape_answer(ret, validated, fill_value, order, axis, funcname)
 
 
 def aggregate(
@@ -79,6 +142,23 @@ def aggregate(
         raise TypeError(OBJECT_COLUMN_NOT_FOR_NUMBA)
 
     if temporal_op is not None and is_temporal_input(a):
+        if axis is not None or np.ndim(a) > 1 or np.ndim(group_idx) > 1:
+            return _into_out(
+                _flat_temporal_answer(
+                    temporal_op,
+                    funcname,
+                    group_idx,
+                    a,
+                    size,
+                    fill_value,
+                    order,
+                    dtype,
+                    axis,
+                    skip_negative_idx,
+                    kwargs,
+                ),
+                out,
+            )
         if size is None:
             if not group_idx.size:
                 # the kernels of the operations refuse an empty input as well
