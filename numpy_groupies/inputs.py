@@ -94,7 +94,8 @@ def skipped_rows_marker(func_name: str | Callable[..., AScalar] | None, fill_val
     """The fill value an operation is asked with where rows were dropped: a
     position is one of the rows that are left, and has to tell an absent
     group apart from every position - so -1 marks them where the fill could
-    be a position (the default, or a number that is not negative).  Every
+    be a position (the default, or a fill that ``reads_as_position`` -
+    a float or a bool equal to one as well).  Every
     other fill goes as it is, and is refused where the operation refuses it
     (a date or a nan for a position)."""
     if (
