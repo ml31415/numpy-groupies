@@ -252,8 +252,9 @@ def test_fill_value(impl, func, fill_value):
 def test_fill_value_is_its_own_whatever_was_asked_before(impl, fills):
     """A fill value is asked as it is, after an equal one of another type as
     well - ``5 == 5 + 0j``, and a position takes the one and refuses the
-    other (the numba backend once handed the fill of the first call to the
-    second from a cache)."""
+    other.  The numba backend once handed the fill of a call to the next one
+    from a cache: what matters is the int first, the other order asks the
+    refusal and the answer of every backend alone."""
     group_idx = np.array([0, 2])
     for fill_value in fills:
         if isinstance(fill_value, complex):

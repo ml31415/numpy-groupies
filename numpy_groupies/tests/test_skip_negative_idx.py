@@ -253,6 +253,7 @@ def test_forms_of_input(impl, case):
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize(
     ("func", "fill_value"),
+    # (the cumsum answers per row, and fills with the fill of the skipped rows)
     [("sum", 3), ("max", 3), ("cumsum", None), ("argmax", 3), ("argmax", 3.0), ("argmax", True)],
 )
 @pytest.mark.parametrize(("shape", "axis"), [((5, 6), 0), ((5, 6), 1), ((6,), 0), ((6,), -1)])

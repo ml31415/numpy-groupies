@@ -200,7 +200,7 @@ def check_fill_value_for_type(fill_value: AFillValue, target: type) -> None:
         try:
             int(cast("SupportsInt", fill_value))
         except (TypeError, ValueError):
-            # (a complex number, too, which int() refuses with a TypeError)
+            # (int() refuses a complex number with a TypeError)
             raise ValueError(FILL_NOT_INTEGER)
 
 

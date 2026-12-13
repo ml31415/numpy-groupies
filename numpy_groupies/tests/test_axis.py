@@ -116,8 +116,10 @@ def test_along_axis(impl, rng, request, func, size, axis):
         )
 
     fill_value = 5
-    if func in ("any", "all", "nanany", "nanall", "anynan", "allnan"):
+    if func in ("any", "all", "nanany", "nanall"):
         a = a > 0.5
+    if func in ("any", "all", "nanany", "nanall", "anynan", "allnan"):
+        # (anynan and allnan keep their values with the nans, and answer a bool)
         fill_value = True
 
     actual = impl.aggregate(group_idx, a, axis=axis, func=func, fill_value=fill_value)
@@ -369,13 +371,31 @@ def test_axis_refuses_label_beyond_size(impl, group_idx):
     [((2, 3), 1), ((2, 3), -1), ((3,), 0), ((3,), -1)],
     ids=["2d-ax1", "2d-ax-1", "1d-ax0", "1d-ax-1"],
 )
-def test_axis_position_is_not_taken_for_fill_value(impl, func, fill_value, shape, axis):
+@pytest.mark.parametrize("dtype", ["float64", "datetime64[D]"])
+def test_axis_position_is_not_taken_for_fill_value(impl, request, func, fill_value, shape, axis, dtype):
     """A fill value that is a position in the raveled values fills the absent
     groups and no other: the position found there is the one along the axis -
-    a float or a bool equal to a position as well.  One-dimensional values
-    answer the fill value as they do without an axis (#241)."""
-    a = np.arange(6.0)[: np.prod(shape)].reshape(shape)
+    a float or a bool equal to a position as well, of temporal values as of
+    numbers.  One-dimensional values answer the fill value as they do without
+    an axis (#241)."""
+    if (
+        dtype.startswith("datetime")
+        and is_numba(impl)
+        and func.startswith("nan")
+        and len(shape) > 1
+        and not isinstance(fill_value, float)
+    ):
+        # the temporal values reach the swap of the NaT rows unraveled, beside
+        # the labels of the axis
+        request.applymarker(
+            pytest.mark.xfail(strict=True, reason="numba: the NaT swap of temporal values along an axis fails")
+        )
+    if dtype.startswith("datetime") and not is_numba(impl) and len(shape) == 1 and isinstance(fill_value, bool):
+        # the answer takes the dtype of the fill, as it widens to a float one
+        request.applymarker(pytest.mark.xfail(strict=True, reason="#240: numpy answers the positions as bools"))
+    a = np.arange(6)[: np.prod(shape)].reshape(shape)
     if "min" in func:
         a = -a
+    a = a.astype(dtype)
     got = impl.aggregate(np.array([0, 0, 1]), a, func=func, axis=axis, size=3, fill_value=fill_value)
     np.testing.assert_array_equal(got, np.broadcast_to([1, 2, fill_value], shape[:-1] + (3,)))

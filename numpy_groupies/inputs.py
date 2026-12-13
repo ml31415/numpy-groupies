@@ -60,7 +60,8 @@ def position_marker(validated: ValidatedInput, fill_value: AFillValue) -> AFillV
     raveled values, and ``shape_answer`` unravels all of them but the ones of
     the absent groups - which it can only tell apart by their value.  A fill
     value that is a position somewhere (a five, where the values have six
-    places) would be taken for the answer of an absent group, so the operation
+    places, or a float or a bool equal to one - ``reads_as_position``) would
+    be taken for the answer of an absent group, so the operation
     marks its absent groups with -1 then, which is no position, and the fill
     value is written behind the unraveling.
     """
