@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING, Any, SupportsInt, cast
 
 from numpy_groupies.functions import (
     answers_count,
+    answers_flag,
     answers_position,
     default_fill_values,
-    fixed_result_types,
     forced_float_types,
     forced_real_float_types,
     nan,
@@ -27,16 +27,26 @@ from numpy_groupies.validation import (
     FILL_NOT_BOOLEAN,
     FILL_NOT_CONVERTIBLE,
     FILL_NOT_COUNT,
-    FILL_NOT_INTEGER,
+    FILL_NOT_HELD,
     FILL_NOT_POSITION,
+    FILL_OUT_OF_RANGE,
     FILL_STRING_TOO_LONG,
+    FILL_WORDS,
+    INTEGER_KINDS,
     KIND_WORDS,
     KNOWN_KINDS,
     NONE_RESULT_FUNCTIONS,
+    NUMERIC_KINDS,
+    PYTHON_KINDS,
+    TEMPORAL_KINDS,
+    check_requested_dtype,
     holds_nan,
     is_complex_dtype,
     is_integer_dtype,
     is_string_dtype,
+    name_dtype,
+    resolve_dtype_kind,
+    resolve_fill_kind,
     temporal_kind,
 )
 
@@ -165,11 +175,6 @@ def fill_kind_refusal(fill: str, fill_kind: str, a_dtype: Any, a_kind: str | Non
     )
 
 
-# what a plain python sequence of numbers is made of, as a kind of the
-# table above: the sequence has no dtype, its values tell what it holds
-PYTHON_KINDS = {bool: "b", int: "i", float: "f", complex: "c"}
-
-
 def check_fill_kind(fill_value: AFillValue, a_dtype: Any) -> None:
     """Refuse a date and a duration as the fill of values that hold neither.
 
@@ -236,21 +241,6 @@ def check_position_or_count_fill(func_name: object, fill_value: AFillValue, refu
     raise TypeError(refusal.format(func=func_name, fill=fill_value))
 
 
-def check_fill_value_for_type(fill_value: AFillValue, target: type) -> None:
-    """Refuse a ``fill_value`` the result type cannot hold, told without numpy:
-    booleans fill with 0 or 1, counts and positions with anything int()-able
-    (an integer by then: ``check_position_or_count_fill`` refused the rest).
-    """
-    if target is bool:
-        check_boolean(fill_value)
-    elif target is int:
-        try:
-            int(cast("SupportsInt", fill_value))
-        except (TypeError, ValueError):
-            # (int() refuses a complex number with a TypeError)
-            raise ValueError(FILL_NOT_INTEGER)
-
-
 def check_fill_value_for_dtype(fill_value: AFillValue, dtype: npt.DTypeLike) -> AFillScalar:
     """The fill value as the output dtype holds it - a kernel's check, without
     the function-specific part (a nan does not fit an integer output).
@@ -282,17 +272,107 @@ def check_fill_value_for_dtype(fill_value: AFillValue, dtype: npt.DTypeLike) -> 
         raise ValueError(FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__)) from err
 
 
-def check_fill_value(
-    fill_value: AFillValue, dtype: npt.DTypeLike, func: str | Callable[..., AScalar] | None = None
-) -> AFillValue | None:
-    if func in ("all", "any", "allnan", "anynan"):
-        check_boolean(fill_value)
+# the kinds of the fill a result of numbers or flags holds - an integer one
+# only inside its range, a flag only the two of them
+HELD_FILL_KINDS = {"b": "biu", "i": "biu", "u": "biu", "f": "biuf", "c": "biufc"}
+
+
+def resolve_integer_range(dtype: Any) -> tuple[int, int] | None:
+    """The smallest and the largest value of an integer dtype - ``None`` for the
+    integers of python without numpy, which have no range."""
+    if resolve_dtype_kind(dtype) == "b":
+        return 0, 1
+    try:
+        # numpy imported here, not at the top: the module must be importable
+        # without numpy, but the range of an integer dtype is numpy's
+        import numpy as np
+    except ImportError:
         return None
+    info = np.iinfo(np.dtype(dtype))
+    return int(info.min), int(info.max)
+
+
+def check_fill_of_result(fill_value: AFillValue, dtype: Any, requested: bool) -> None:
+    """Refuse a fill a result of numbers or flags does not hold, in every
+    backend alike: a fill of another type with a ``TypeError`` - a float for
+    integers, a complex number for floats, a float for a flag, a string for any
+    of them - and a fill of an integer or a flag outside its range with a
+    ``ValueError``.
+
+    Where the caller asked for no dtype (``requested`` false), the result of
+    integers is derived from the values and the fill: a float takes it to
+    floats where the operation widens (``dtypes.widen_for_fill``), and is
+    refused where it is no number of the integers (a nan, an infinity).  A
+    sequence, a date, a duration and a result of another kind have rules of
+    their own.
+    """
+    fill_kind = resolve_fill_kind(fill_value)
+    result_kind = resolve_dtype_kind(dtype)
+    if fill_kind is None or fill_kind in TEMPORAL_KINDS or result_kind not in NUMERIC_KINDS:
+        return
+    if fill_kind == "f" and result_kind in INTEGER_KINDS and not requested:
+        return
+    words = {"fill": fill_value, "dtype": name_dtype(dtype)}
+    if fill_kind not in HELD_FILL_KINDS[result_kind]:
+        raise TypeError(FILL_NOT_HELD.format(fill_word=FILL_WORDS.get(fill_kind, "a value"), **words))
+    if result_kind not in "b" + INTEGER_KINDS:
+        return
+    bounds = resolve_integer_range(dtype)
+    if bounds is not None and not bounds[0] <= int(cast("SupportsInt", fill_value)) <= bounds[1]:
+        raise ValueError(FILL_OUT_OF_RANGE.format(low=bounds[0], high=bounds[1], **words))
+
+
+def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: Any) -> None:
+    """Refuse a fill the requested dtype does not hold, and one of a flag that
+    is no flag - the two results whose dtype is no derivation, and that are
+    known before the input is.  The default fill of the function is the one
+    of that dtype."""
+    if not isinstance(func_name, str):
+        return
+    target = dtype if dtype is not None else (bool if answers_flag(func_name) else None)
+    if target is None:
+        return
+    if not (isinstance(target, type) and target in PYTHON_KINDS) and resolve_dtype_kind(target) in NUMERIC_KINDS:
+        # the default of a numpy dtype is resolved against the dtype itself:
+        # its name and its scalar type tell no integer from a float to the
+        # resolution, which knows the dtypes and the types of python
+        import numpy as np
+
+        target = np.dtype(target)
+    check_fill_of_result(resolve_fill_value(func_name, fill_value, target), target, requested=True)
+
+
+def check_fill_and_dtype(func_name: object, fill_value: AFillValue, dtype: Any, values_dtype: Any) -> None:
+    """The fill value and the dtype of a call, checked before its input in
+    every backend - the compiled one refuses a fill of the wrong type at
+    typing, before it sees any data, so the others do so too.
+
+    The kind of the fill is asked of the values where they have a dtype
+    already (a sequence has none before its validation, and is asked after
+    it), the integer rule of a position and of a count, the kind of the
+    requested dtype against the answer of the function, and the fill against
+    the requested dtype - and ``None`` first, where the result holds none.
+    """
+    if fill_value is None:
+        check_filling_with_none(fill_value_key(cast("str | Callable[..., AScalar]", func_name)))
+    if values_dtype is not None:
+        check_fill_kind(fill_value, values_dtype)
+    check_position_or_count_fill(func_name, fill_value)
+    check_requested_dtype(func_name, dtype, values_dtype)
+    check_requested_fill(func_name, fill_value, dtype)
+
+
+def check_fill_value(
+    fill_value: AFillValue,
+    dtype: npt.DTypeLike,
+    func: str | Callable[..., AScalar] | None = None,
+    requested: bool = False,
+) -> AFillValue | None:
+    """The fill value as the result holds it, refused where it holds none of it
+    (``check_fill_of_result``) - ``requested`` says the dtype is the caller's.
+    A flag holds a flag, whatever the dtype."""
+    if answers_flag(func):
+        check_fill_of_result(fill_value, bool, requested=True)
+        return None
+    check_fill_of_result(fill_value, dtype, requested)
     return check_fill_value_for_dtype(fill_value, dtype)
-
-
-def check_fixed_fill_value(func: str | Callable[..., AScalar], fill_value: AFillValue) -> None:
-    """Refuse a ``fill_value`` the fixed result type of ``func`` cannot hold."""
-    target = fixed_result_types.get(fill_value_key(func))
-    if target is not None:
-        check_fill_value_for_type(fill_value, target)

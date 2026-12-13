@@ -253,16 +253,15 @@ def test_fill_value(impl, func, fill_value):
 def test_fill_value_is_its_own_whatever_was_asked_before(impl, fills):
     """A fill value is asked as it is, after an equal one of another type as
     well - ``5 == 5 + 0j``, and a sum of floats takes the one and refuses the
-    other (a count refuses both now, before any cache is asked).
+    other by its type, in every backend (a count refuses both now, before any
+    cache is asked).
     The numba backend once handed the fill of a call to the next one from a
     cache: what matters is the int first, the other order asks the refusal
     and the answer of every backend alone."""
-    if is_purepy(impl):
-        pytest.skip("a list of python holds a complex fill beside floats")
     group_idx = np.array([0, 2])
     for fill_value in fills:
         if isinstance(fill_value, complex):
-            with pytest.raises(ValueError):
+            with pytest.raises(TypeError, match="is a complex number, which a result of float64 does not hold"):
                 impl.aggregate(group_idx, np.array([1.0, 2.0]), func="sum", fill_value=fill_value)
         else:
             got = impl.aggregate(group_idx, np.array([1.0, 2.0]), func="sum", fill_value=fill_value)

@@ -18,18 +18,20 @@ import numpy.typing as npt
 
 from numpy_groupies.driver import aliasing
 from numpy_groupies.dtypes import (
-    check_dtype,
+    resolve_held_fill,
     resolve_output_dtype,
     scalar_dtype,
+    widen_for_fill,
     widen_strings,
 )
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     DefaultFillMarker,
+    check_fill_kind,
     check_fill_value,
     resolve_fill_value,
 )
-from numpy_groupies.functions import QUANTILE_METHODS, ExtraValues, func_extras
+from numpy_groupies.functions import ExtraValues, func_extras
 from numpy_groupies.inputs import position_marker, shape_answer, validate_input
 from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
 from numpy_groupies.npg_numba.kernel.call import StateLayout
@@ -66,6 +68,7 @@ from numpy_groupies.registry import (
 from numpy_groupies.temporal import build_temporal_op
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
+    check_quantile_arguments,
     check_scalar_input,
     check_topk_input,
     check_topk_k,
@@ -101,6 +104,34 @@ _FillTypes: TypeAlias = type | tuple[type, ...]
 _NS_PER_VALUE_CUSTOM = 18.0
 
 
+def _resolve_dtype_fill_plan(
+    func: str,
+    a_dtype: np.dtype,
+    dtype: npt.DTypeLike | None,
+    fill_value: AFillValue,
+    n: int,
+    scalar: bool,
+) -> tuple[np.dtype, AFillValue]:
+    """The output dtype and the fill value of a call: the dtype the caller
+    asked for, or the one derived from the values and widened for the fill as
+    the numpy backend widens it (``dtypes.widen_for_fill``)."""
+    if scalar:
+        check_scalar_input(func)
+    out_dtype = resolve_output_dtype(dtype, func, a_dtype, n)
+    requested = dtype is not None
+    if func in ("sort", "topk"):
+        # sort and topk hand out the values themselves - the input dtype,
+        # whatever was requested (the numpy and the pure python twins do the
+        # same, and the kernel's ``rule_same`` says so)
+        out_dtype = a_dtype
+        requested = False
+    resolved = resolve_fill_value(func, fill_value, out_dtype)
+    check_fill_value(resolved, out_dtype, func=func, requested=requested)
+    if not requested:
+        out_dtype = widen_for_fill(func, out_dtype, resolved)
+    return out_dtype, resolve_held_fill(out_dtype, resolved)
+
+
 @functools.lru_cache(maxsize=256)
 def _dtype_fill_plan_cached(
     func: str,
@@ -111,17 +142,7 @@ def _dtype_fill_plan_cached(
     n: int,
     scalar: bool,
 ) -> tuple[np.dtype, AFillValue]:
-    if scalar:
-        check_scalar_input(func)
-    out_dtype = resolve_output_dtype(dtype, func, a_dtype, n)
-    if func in ("sort", "topk"):
-        # sort and topk hand out the values themselves - the input dtype,
-        # whatever was requested (the numpy and the pure python twins do the
-        # same, and the kernel's ``rule_same`` says so)
-        out_dtype = a_dtype
-    resolved = resolve_fill_value(func, fill_value, out_dtype)
-    check_fill_value(resolved, out_dtype, func=func)
-    return out_dtype, resolved
+    return _resolve_dtype_fill_plan(func, a_dtype, dtype, fill_value, n, scalar)
 
 
 def _dtype_fill_plan(
@@ -167,16 +188,13 @@ def _driver_fill(handle: KernelHandle, fill_value: AFillValue) -> AFillScalar:
     return 0.0 if handle.assembles else cast("AFillScalar", fill_value)
 
 
-def _check_quantile(limit: float) -> Callable[[tuple[Any, ...]], ExtraValues]:
+def _check_quantile(func: str) -> Callable[[tuple[Any, ...]], ExtraValues]:
     """The check of the quantile and of its method - the quantile a fraction,
     the percentile a percentage, whose kernel scales the argument down itself."""
 
     def check(extra: tuple[Any, ...]) -> ExtraValues:
         q, method = extra
-        if not 0.0 <= q <= limit:
-            raise ValueError(f"Quantiles must be in the range [0, {round(limit)}]")
-        if method not in QUANTILE_METHODS:
-            raise ValueError(f"unknown interpolation method '{method}' - use one of {sorted(QUANTILE_METHODS)}")
+        check_quantile_arguments(func, q, method)
         return extra
 
     return check
@@ -195,8 +213,8 @@ def _check_topk(extra: tuple[Any, ...]) -> ExtraValues:
 # what a caller hands over is whatever the caller wrote: the check takes it
 # as it is, and answers the values the driver is called with
 _EXTRA_CHECKS: dict[str, Callable[[tuple[Any, ...]], ExtraValues]] = {
-    "quantile": _check_quantile(1.0),
-    "percentile": _check_quantile(100.0),
+    "quantile": _check_quantile("quantile"),
+    "percentile": _check_quantile("percentile"),
     "topk": _check_topk,
 }
 
@@ -348,14 +366,15 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         # value, so its dtype is all that is left to resolve the plan from
         a_key = scalar_dtype(a) if scalar else cast("npt.NDArray[np.generic]", a).dtype
         n_key = len(group_idx) if (func in _N_DEPENDENT_FUNCS and a_key in _N_DEPENDENT_ADTYPES) else 0
+        # the kind of the fill, asked again of a sequence that had no dtype
+        # to ask before its validation
+        check_fill_kind(fill_value, a_key)
         try:
             # a dtype that is no key of the cache raises there, which is caught
             dtype, fill_value = _dtype_fill_plan(func, a_key, dtype, fill_value, n_key, scalar)
         except TypeError:
             # unhashable dtype/fill_value - resolve without the cache
-            dtype = check_dtype(dtype, func, a, len(group_idx))
-            fill_value = resolve_fill_value(func, fill_value, dtype)
-            check_fill_value(fill_value, dtype, func=func)
+            dtype, fill_value = _resolve_dtype_fill_plan(func, a_key, dtype, fill_value, n_key, scalar)
         if scalar:
             # scalar input is sum/prod/len only (the plan raises otherwise) -
             # materialize it for the jitted driver
@@ -512,9 +531,10 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
 
         # without a dtype of the caller, the answer of a callable of the
         # caller is read as a float - what the numpy based backends answer in
-        dtype = np.dtype(dtype) if dtype is not None else np.dtype(np.float64)
+        requested = dtype is not None
+        dtype = np.dtype(dtype) if requested else np.dtype(np.float64)
         fill_value = resolve_fill_value(func, fill_value, dtype)
-        check_fill_value(fill_value, dtype, func=func)
+        check_fill_value(fill_value, dtype, func=func, requested=requested)
         ret = np.full(flat_size, fill_value, dtype=dtype)
         group_idx = np.ascontiguousarray(group_idx)
 

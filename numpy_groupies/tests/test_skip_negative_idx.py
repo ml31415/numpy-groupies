@@ -259,7 +259,8 @@ def test_refused(impl, case):
             "func": lambda v: np.sum(v) * 2,
             "want": [8, 4],
         },
-        {"group_idx": [0, -1, 0], "a": [1.0, 9.0, 3.0], "func": "argmax", "dtype": float, "want": [2.0]},
+        # a position is an integer: in the narrower integer dtype asked for, a float dtype is refused (#249)
+        {"group_idx": [0, -1, 0], "a": [1.0, 9.0, 3.0], "func": "argmax", "dtype": np.int32, "want": [2]},
         # float64 rounds 2**62 + 513 to 2**62 + 1024: a mean of the rounded values says 512
         {"group_idx": [0, 0, -1], "a": [2**62 + 513, -(2**62), 5], "func": "mean", "want": [256.5]},
         {"group_idx": [0, -1, 1], "a": [1.0, 2.0, 3.0], "func": "sum", "out": True, "want": [1.0, 3.0]},
@@ -270,18 +271,16 @@ def test_refused(impl, case):
         "strings",
         "sort of strings",
         "callable",
-        "position as float",
+        "position as int32",
         "exact mean",
         "out",
     ],
 )
 def test_forms_of_input(impl, case):
     """A single value, unsigned labels (nothing to skip, skipping or not),
-    strings, a callable, a position in a float dtype, the exact mean of
+    strings, a callable, a position in a narrow integer dtype, the exact mean of
     integers float64 cannot hold, an array of the caller - the labels given as
     a list where not said otherwise."""
-    if "dtype" in case and is_purepy(impl):
-        pytest.skip("the pure python backend takes no dtype")
     a = case["a"] if np.isscalar(case["a"]) else np.asarray(case["a"])
     kwargs = {"dtype": case["dtype"]} if "dtype" in case else {}
     if case.get("out"):

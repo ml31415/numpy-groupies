@@ -19,12 +19,19 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import check_dtype, is_temporal_input, object_nan_mask, widen_strings
+from numpy_groupies.dtypes import (
+    check_dtype,
+    is_temporal_input,
+    object_nan_mask,
+    resolve_held_fill,
+    widen_for_fill,
+    widen_strings,
+)
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
+    check_fill_and_dtype,
     check_fill_kind,
     check_fill_value,
-    check_position_or_count_fill,
     resolve_fill_value,
 )
 from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
@@ -46,6 +53,7 @@ from numpy_groupies.registry import (
 )
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
+    check_function_arguments,
     check_topk_input,
     check_topk_k,
     check_topk_shape,
@@ -116,6 +124,26 @@ def aggregate_with(
     if out is not None:
         raise NotImplementedError("out= is only supported by the numba implementation")
 
+    try:
+        funcname, op, temporal_op = dispatch[func]
+    except TypeError:
+        # unhashable func: no known name, so answer it as a custom callable
+        funcname, op, temporal_op = dispatch.custom(func)
+
+    if op is None:
+        # known but not implemented by this backend
+        raise missing_impl_error(funcname)
+
+    # the fill value, the dtype and the function's own arguments come before
+    # the input, in every backend alike - the kind of the fill is asked of
+    # values of a dtype here, of a sequence after its validation below
+    check_fill_and_dtype(funcname, fill_value, dtype, getattr(a, "dtype", None))
+    check_function_arguments(funcname, kwargs)
+    if funcname == "topk":
+        kwargs["k"] = check_topk_k(kwargs.get("k", func_argument_default("topk", "k")))
+    # the caller's dtype is the dtype of the answer, a derived one holds the fill
+    requested = dtype is not None
+
     # the name the function resolves to; the aliases are the ones of numpy
     validated = validate_input(
         group_idx,
@@ -136,24 +164,10 @@ def aggregate_with(
         # Force conversion to signed int, to avoid issues with bincount etc later
         group_idx = group_idx.astype(int)
 
-    try:
-        funcname, op, temporal_op = dispatch[func]
-    except TypeError:
-        # unhashable func: no known name, so answer it as a custom callable
-        funcname, op, temporal_op = dispatch.custom(func)
-
-    if op is None:
-        # known but not implemented by this backend
-        raise missing_impl_error(funcname)
-
     if funcname == "topk":
         # checked before the operation runs, so an unanswerable call says so
         # before other complaints, and the temporal path matches the numeric one
-        kwargs["k"] = check_topk_k(kwargs.get("k", func_argument_default("topk", "k")))
         check_topk_input(ndim_idx)
-
-    # the fill of a position or a count, for numbers and for temporal values alike
-    check_position_or_count_fill(funcname, fill_value)
 
     # temporal dtypes run on their int64 ticks; only the package's own
     # functions go through the temporal op, not a caller's callable
@@ -198,7 +212,10 @@ def aggregate_with(
         # answer: no count, no position and no tick of another kind is a date
         check_fill_kind(fill_value, getattr(a, "dtype", None))
         fill_value = resolve_fill_value(funcname, fill_value, dtype)
-        check_fill_value(fill_value, dtype, func=funcname)
+        check_fill_value(fill_value, dtype, func=funcname, requested=requested)
+        if not requested:
+            dtype = widen_for_fill(funcname, dtype, fill_value)
+        fill_value = resolve_held_fill(dtype, fill_value)
         marker = position_marker(validated, fill_value)
         op_fill = marker if keep is None else skipped_rows_marker(funcname, marker)
         ret = op(group_idx, a, flat_size, fill_value=op_fill, dtype=dtype, **kwargs)

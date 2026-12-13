@@ -11,7 +11,17 @@ import operator
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from numpy_groupies.functions import FUNCTIONS, complex_real_result, takes_strings
+from numpy_groupies.functions import (
+    FUNCTIONS,
+    QUANTILE_METHODS,
+    answers_count,
+    answers_flag,
+    answers_position,
+    complex_real_result,
+    func_argument_default,
+    function_spec,
+    takes_strings,
+)
 
 if TYPE_CHECKING:
     import numpy as np
@@ -61,9 +71,20 @@ KIND_WORDS = {
 
 # the fill value of a call
 FILL_NOT_BOOLEAN = "Value not boolean"
+# the fill of a result of numbers or flags: a value of a type the result holds
+# (a TypeError), and of an integer result one inside its range (a ValueError)
+FILL_NOT_HELD = "fill_value {fill!r} is {fill_word}, which a result of {dtype} does not hold"
+FILL_OUT_OF_RANGE = "fill_value {fill!r} is out of the range of {dtype}, {low} to {high}"
+FILL_WORDS = {
+    "b": "a flag",
+    "i": "an integer",
+    "u": "an integer",
+    "f": "a float",
+    "c": "a complex number",
+    "U": "a string",
+}
 FILL_NOT_CONVERTIBLE = "fill_value must be convertible into {dtype}"
 MOMENTS_NOT_FOR_COMPLEX = "the skewness and the kurtosis are not defined for complex values"
-FILL_NOT_INTEGER = "fill_value must be convertible into an integer"
 # the fill of a position and of a count: an integer, as the position of a row
 # and the number of rows are one
 FILL_NOT_POSITION = "{func} answers the position of a row - fill_value must be an integer, not {fill!r}"
@@ -73,6 +94,24 @@ FILL_NOT_COUNT = "{func} answers a count of rows - fill_value must be an integer
 FILL_NOT_A_VALUE_OF_THESE = (
     "{fill} is a {fill_kind}, the values are {value_word}s ({dtype}) - a {fill_kind} is no {value_word}"
 )
+# the dtype a call asks for is one of the kind of answer its function gives -
+# a caller who wants another one casts the answer
+DTYPE_NOT_POSITION = "{func} answers the position of a row - dtype must be an integer dtype, not {dtype}"
+DTYPE_NOT_COUNT = "{func} answers a count of rows - dtype must be an integer dtype, not {dtype}"
+DTYPE_NOT_FLAG = "{func} answers a flag - dtype must be bool, not {dtype}"
+DTYPE_BOOL_NOT_HELD = "function {func} requires a more complex datatype than bool"
+DTYPE_TEMPORAL_NOT_ANSWERED = (
+    "{func} of {values} values answers no {kind_word} - dtype {dtype} is the dtype of a function "
+    "that answers a value of temporal values of its kind"
+)
+DTYPE_STRING_NOT_ANSWERED = (
+    "{func} of {values} values answers no string - dtype {dtype} is the dtype of a function that hands out strings"
+)
+# the arguments of the quantile: a fraction, a percentage for the percentile,
+# and one of numpy's methods of interpolation
+QUANTILE_OUT_OF_RANGE = "Quantiles must be in the range [0, 1]"
+PERCENTILE_OUT_OF_RANGE = "Percentiles must be in the range [0, 100]"
+QUANTILE_METHOD_UNKNOWN = "unknown interpolation method '{method}' - use one of {known}"
 # a size that is no number of groups; only topk's flat rule refuses it otherwise
 OUTPUT_SIZE_NOT_SCALAR = "output size must be scalar or None"
 # topk answers a matrix with a row per group
@@ -283,6 +322,59 @@ def temporal_kind(value: Any) -> str | None:
     return None
 
 
+# what a plain python sequence of numbers is made of, as a kind of numpy: the
+# sequence has no dtype, its values tell what it holds
+PYTHON_KINDS = {bool: "b", int: "i", float: "f", complex: "c"}
+
+
+def resolve_dtype_kind(dtype: Any) -> str:
+    """The kind of a dtype as numpy spells it - of a numpy dtype, of a python
+    type, and of the name or the scalar type numpy reads a dtype from."""
+    kind = _dtype_kind(dtype)
+    if isinstance(kind, str):
+        return kind
+    if isinstance(dtype, type) and not dtype.__module__.startswith("numpy"):
+        if dtype in PYTHON_KINDS:
+            return PYTHON_KINDS[dtype]
+        if issubclass(dtype, str):
+            return "U"
+        if issubclass(dtype, bytes):
+            return "S"
+        return "O"
+    # (a dtype named by a string or by a scalar type of numpy is numpy's to
+    # read: the module itself must not import numpy, a caller who names one has it)
+    import numpy as np  # noqa: PLC0415 - numpy is optional to this module
+
+    return str(np.dtype(dtype).kind)
+
+
+def resolve_fill_kind(value: Any) -> str | None:
+    """The kind of a scalar fill value as numpy spells it, or ``None`` for one
+    that is no scalar (a sequence, an array, ``None``, an object).
+
+    A python number is of its own type, a scalar of numpy of its dtype - a
+    date and a duration among them, which numpy counts among the integers.
+    """
+    kind = temporal_kind(value)
+    if kind is not None:
+        return kind
+    for python_type, python_kind in ((bool, "b"), (int, "i"), (float, "f"), (complex, "c"), (str, "U")):
+        if isinstance(value, python_type):
+            return python_kind
+    numpy_kind = getattr(getattr(value, "dtype", None), "kind", None)
+    if isinstance(numpy_kind, str) and not hasattr(value, "__len__"):
+        return numpy_kind
+    return None
+
+
+def name_dtype(dtype: Any) -> str:
+    """The dtype as a complaint names it: a numpy dtype by its string, a type by
+    its name, anything else as it was written."""
+    if _dtype_kind(dtype) is not None:
+        return str(dtype)
+    return str(getattr(dtype, "__name__", dtype))
+
+
 # ---------------------------------------------------------------------------
 # the checks of the exactness of the reductions
 #
@@ -360,6 +452,77 @@ def check_complex_dtype(
             f"function {func_str} cannot aggregate complex values into the non-complex dtype "
             f"{dtype} - pass a complex dtype to keep the imaginary part"
         )
+
+
+def check_requested_dtype(func: object, dtype: Any, values_dtype: Any = None) -> None:
+    """Refuse a ``dtype`` of another kind than the answer of the function,
+    before anything is computed: a position and a count are integers, a flag
+    is a bool, a date and a duration are answered by a function that answers a
+    value of temporal values of that kind, and strings where strings come out.
+
+    ``values_dtype`` is the dtype of the values, or the python type of them;
+    where it is not known yet (a sequence before its validation), the rules
+    of the values are asked again once it is.  A callable of the caller gets
+    the dtype it asks for, and the collecting function has an object answer
+    of its own.
+    """
+    spec = function_spec(func)
+    if dtype is None or spec is None or spec.result is object:
+        return
+    kind = resolve_dtype_kind(dtype)
+    words = {"func": func, "dtype": name_dtype(dtype)}
+    if answers_position(func) or answers_count(func):
+        if kind not in INTEGER_KINDS:
+            raise TypeError((DTYPE_NOT_POSITION if answers_position(func) else DTYPE_NOT_COUNT).format(**words))
+        return
+    if answers_flag(func):
+        if kind != "b":
+            raise TypeError(DTYPE_NOT_FLAG.format(**words))
+        return
+    if kind == "b":
+        raise TypeError(DTYPE_BOOL_NOT_HELD.format(**words))
+    if values_dtype is None:
+        return
+    values_kind = resolve_dtype_kind(values_dtype)
+    if values_kind == "O":
+        # an object column says nothing of what it holds
+        return
+    values = name_dtype(values_dtype)
+    if kind in TEMPORAL_KINDS and values_kind != kind:
+        raise TypeError(DTYPE_TEMPORAL_NOT_ANSWERED.format(kind_word=KIND_WORDS[kind], values=values, **words))
+    if kind in STRING_KINDS + BYTES_KINDS and values_kind not in STRING_KINDS:
+        raise TypeError(DTYPE_STRING_NOT_ANSWERED.format(values=values, **words))
+
+
+# ---------------------------------------------------------------------------
+# the arguments a function has of its own
+#
+# checked before the input in every backend, the way the compiled backend
+# checks them before its driver runs
+
+
+def check_quantile_arguments(func: str, q: Any, method: Any) -> None:
+    """The quantile is a fraction, the percentile a percentage, and the method
+    one of numpy's."""
+    is_percentile = func.removeprefix("nan") == "percentile"
+    if not 0.0 <= q <= (100.0 if is_percentile else 1.0):
+        raise ValueError(PERCENTILE_OUT_OF_RANGE if is_percentile else QUANTILE_OUT_OF_RANGE)
+    if method not in QUANTILE_METHODS:
+        raise ValueError(QUANTILE_METHOD_UNKNOWN.format(method=method, known=sorted(QUANTILE_METHODS)))
+
+
+def check_function_arguments(func: object, kwargs: dict[str, Any]) -> None:
+    """The arguments the function has of its own, as the call names them: the
+    quantile and its method, and the ``k`` of the topk."""
+    base = func.removeprefix("nan") if isinstance(func, str) else None
+    if base in ("quantile", "percentile"):
+        check_quantile_arguments(
+            base,
+            kwargs.get("q", func_argument_default(base, "q")),
+            kwargs.get("method", func_argument_default(base, "method")),
+        )
+    elif base == "topk":
+        check_topk_k(kwargs.get("k", func_argument_default("topk", "k")))
 
 
 # ---------------------------------------------------------------------------

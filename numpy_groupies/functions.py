@@ -154,6 +154,13 @@ def answers_count(name: object) -> bool:
     return spec is not None and spec.result is int and not spec.position
 
 
+def answers_flag(name: object) -> bool:
+    """Whether the function answers a flag of every group (``all``, ``any``,
+    ``allnan``, ``anynan``) - a bool, and nothing else."""
+    spec = function_spec(name)
+    return spec is not None and spec.result is bool
+
+
 def takes_strings(name: object) -> bool:
     """Whether the function takes strings as its values."""
     spec = function_spec(name)
@@ -288,10 +295,12 @@ aggregate_common_doc = """
         ``npg.default_fill_value(func, dtype)`` to query the value, or pass
         your own.  ``None`` is a value and not a request: it fills the object
         result of ``array`` and is refused for every other function, since the
-        request for a default is made with ``DEFAULT_FILL_VALUE``.  Note that
-        there are some subtle interactions between what is
-        permitted for ``fill_value`` and the input/output ``dtype`` - exceptions
-        should be raised in most cases to alert the programmer if issues arise.
+        request for a default is made with ``DEFAULT_FILL_VALUE``.  Without a
+        ``dtype`` a fraction takes a sum, a product or a value handed out of
+        integers to floats; with one, the fill is a value of it - a fill of
+        another type raises a ``TypeError``, one out of its range a
+        ``ValueError``.  The flags take ``True``, ``False``, ``1`` or ``0``.
+        The fill is checked before the input.
     order: default='C'
         this is relevant only for multidimensional output.  It controls the
         layout of the output array in memory, can be ``'F'`` for fortran-style.
@@ -308,7 +317,10 @@ aggregate_common_doc = """
         lexicographic ordering - the real part decides, the imaginary part only
         breaks a tie - in every implementation, including numba, which compares
         the two parts itself because neither python nor numba orders complex
-        numbers.
+        numbers.  A ``dtype`` of another kind than the answer is refused
+        before anything is computed: the positions and the counts take an
+        integer dtype, the flags ``bool``, a temporal dtype is the one of a
+        value of temporal values, a dtype of strings the one of strings.
     axis: default=None
         allows aggregation to be performed along a single axis of a
         multi-dimensional array ``a``.  In that case ``group_idx`` must be 1D

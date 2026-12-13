@@ -18,11 +18,13 @@ from numpy_groupies.validation import (
     STRING_DTYPE_TOO_NARROW,
     TEMPORAL_KINDS,
     check_complex_dtype,
+    check_requested_dtype,
     check_scalar_input,
     check_string_function,
     is_bytes_dtype,
     is_scalar_input,
     is_string_dtype,
+    resolve_fill_kind,
 )
 
 _next_int_dtype = {
@@ -226,19 +228,9 @@ def resolve_output_dtype(
     elif is_bytes_dtype(a_dtype) and isinstance(func_str, str):
         raise TypeError(BYTES_NOT_TAKEN)
     if dtype is not None:
-        # dtype set by the user (careful: np.bool != np.bool_)
-        if np.issubdtype(dtype, np.bool_) and not (
-            isinstance(func_str, str) and ("all" in func_str or "any" in func_str)
-        ):
-            raise TypeError(f"function {func_str} requires a more complex datatype than bool")
-        if (
-            not np.issubdtype(dtype, np.integer)
-            and isinstance(func_str, str)
-            and func_str in ("len", "nanlen", "nunique", "nannunique")
-        ):
-            raise TypeError(f"function {func_str} requires an integer datatype")
+        # dtype set by the user: one of the kind of answer the function gives
+        check_requested_dtype(func_str, dtype, a_dtype)
         check_complex_dtype(a_dtype, dtype, func_str)
-        # TODO: Maybe have some more checks here
         return np.dtype(dtype)
 
     try:
@@ -308,6 +300,37 @@ def resolve_output_dtype(
     if a_dtype != np.dtype(np.uint64) and np.issubdtype(a_dtype, np.integer):
         return np.dtype(np.int64)
     return a_dtype
+
+
+# the functions whose result numpy widens to hold the fill value of a group
+# without values, where the dtype is derived: a fraction takes the integers
+# of the sum or of the first value to floats, as ``minimum_dtype`` climbs
+_fill_widened = frozenset(
+    variant for name in ("sum", "prod", "first", "last", "min", "max") for variant in (name, "nan" + name)
+)
+
+
+def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.dtype:
+    """The derived dtype of the result, widened to hold the fill value where
+    the function's result is widened for it - the formula the numpy
+    operations apply, and the dtype every backend answers with.  Asked only
+    of a dtype no caller requested: a requested one holds the fill, or the
+    fill is refused (``fills.check_fill_of_result``).
+    """
+    if func not in _fill_widened or dtype.kind not in "biufc" or resolve_fill_kind(fill_value) is None:
+        return dtype
+    return minimum_dtype(fill_value, dtype)
+
+
+def resolve_held_fill(dtype: np.dtype, fill_value: AFillValue) -> AFillValue:
+    """The fill value as a result of floats or complex numbers holds it: a
+    python integer is the float it fills in with - the compiled driver types
+    one as an integer of 64 bits and refuses a larger one, and the numpy
+    operations ask a nan of it.  Every other fill is handed on as it is.
+    """
+    if dtype.kind in "fc" and isinstance(fill_value, int) and not isinstance(fill_value, bool):
+        return cast("AFillValue", dtype.type(fill_value))
+    return fill_value
 
 
 def string_width(dtype: np.dtype) -> int:
