@@ -19,6 +19,7 @@ from numpy_groupies.reference import (
 from numpy_groupies.tests.helpers import (
     assert_same_result,
     func_list,
+    is_numba,
     random_group_idx,
     random_values,
 )
@@ -69,10 +70,11 @@ def test_arg_alias_axis_coordinates(impl, rng, func, axis, order):
 
 
 # The axis of the aggregation is what the case is about, not the function: the
-# labels of a one-dimensional array and of the last axis of a two-dimensional
-# one are asked for every function, those of the first axis for a
-# representative set.  The expected answer comes from the group loop of the
-# reference, applied to the slices of the axis - not from a hand-written list.
+# labels of a one-dimensional array (by its axis counted from either end) and of
+# the last axis of a two-dimensional one are asked for every function, those of
+# the first axis for a representative set.  The expected answer comes from the
+# group loop of the reference, applied to the slices of the axis - not from a
+# hand-written list.
 # The topk answers a row per group: flat labels leave the answer a matrix, so
 # it is among the cases of one-dimensional values; along an axis of more
 # dimensions both package and reference refuse it, so it is among the cases
@@ -81,20 +83,25 @@ _AXIS_FUNCS_NO_TOPK = tuple(fn for fn in func_list if fn != "topk")
 
 _AXIS_CASES = (
     [pytest.param((12,), 0, func, id=f"{func}-(12,)-ax0") for func in func_list]
+    + [pytest.param((12,), -1, func, id=f"{func}-(12,)-ax-1") for func in func_list]
     + [pytest.param((12, 5), 1, func, id=f"{func}-(12,5)-ax1") for func in _AXIS_FUNCS_NO_TOPK]
     + [pytest.param((12, 5), 0, func, id=f"{func}-(12,5)-ax0") for func in _AXIS_FUNCS_NO_TOPK]
 )
 
 
 @pytest.mark.parametrize(("size", "axis", "func"), _AXIS_CASES)
-def test_along_axis(impl, rng, func, size, axis):
+def test_along_axis(impl, rng, request, func, size, axis):
     """The labels of the axis address the groups of every slice beside it.
 
     The expected answer comes from the group loop of the reference, applied to
     the slices of the axis - so the answer of a slice is the one the group
     loop gives for the labels of the axis, for every function of the package.
+    Group 2 has no item, and its fill is a position in the values: what marks
+    an absent group on its way through the backend has to come out as the fill
+    of the call (#241).
     """
-    group_idx = np.zeros(size[axis], dtype=int)
+    group_idx = np.arange(size[axis]) % 4
+    group_idx[group_idx == 2] = 3
     a = random_values(rng, size)
 
     # add some NaNs to test out nan-skipping
@@ -102,16 +109,23 @@ def test_along_axis(impl, rng, func, size, axis):
         a[[1, 4, 5], ...] = np.nan
     elif "nanarg" in func and a.ndim > 1:
         a[[1, 4, 5], 1] = np.nan
-    if func in ("any", "all", "nanany", "nanall"):
-        a = a > 0.5
+    if func == "nannunique" and is_numba(impl) and a.ndim > 1 and axis == 1:
+        # the rows of nans above are groups of nothing but nans along this axis
+        request.applymarker(
+            pytest.mark.xfail(strict=True, reason="numba counts a group of nothing but nans as 0, not the fill value")
+        )
 
-    # no fill_value needed - the function specific defaults match numpy
-    actual = impl.aggregate(group_idx, a, axis=axis, func=func)
+    fill_value = 5
+    if func in ("any", "all", "nanany", "nanall", "anynan", "allnan"):
+        a = a > 0.5
+        fill_value = True
+
+    actual = impl.aggregate(group_idx, a, axis=axis, func=func, fill_value=fill_value)
     # the topk adds the column of its values to the row of every group, the
     # rest answers one value per group, in the shape of the slices beside it
     assert actual.ndim == a.ndim + (1 if func == "topk" else 0)
 
-    expected = aggregate_ref_along_axis(group_idx, a, func=func, axis=axis)
+    expected = aggregate_ref_along_axis(group_idx, a, func=func, axis=axis, fill_value=fill_value)
     assert_same_result(actual, expected, func)
 
 
@@ -349,12 +363,19 @@ def test_axis_refuses_label_beyond_size(impl, group_idx):
 
 
 @pytest.mark.parametrize("func", ["argmax", "argmin", "nanargmax", "nanargmin"])
-@pytest.mark.parametrize("fill_value", [-1, 0, 5, 7])
-def test_axis_position_is_not_taken_for_fill_value(impl, func, fill_value):
+@pytest.mark.parametrize("fill_value", [-1, 0, 2, 5, 5.0, True])
+@pytest.mark.parametrize(
+    ("shape", "axis"),
+    [((2, 3), 1), ((2, 3), -1), ((3,), 0), ((3,), -1)],
+    ids=["2d-ax1", "2d-ax-1", "1d-ax0", "1d-ax-1"],
+)
+def test_axis_position_is_not_taken_for_fill_value(impl, func, fill_value, shape, axis):
     """A fill value that is a position in the raveled values fills the absent
-    groups and no other: the position found there is the one along the axis."""
-    a = np.arange(6.0).reshape(2, 3)
+    groups and no other: the position found there is the one along the axis -
+    a float or a bool equal to a position as well.  One-dimensional values
+    answer the fill value as they do without an axis (#241)."""
+    a = np.arange(6.0)[: np.prod(shape)].reshape(shape)
     if "min" in func:
         a = -a
-    got = impl.aggregate(np.array([0, 0, 1]), a, func=func, axis=1, size=3, fill_value=fill_value)
-    np.testing.assert_array_equal(got, [[1, 2, fill_value], [1, 2, fill_value]])
+    got = impl.aggregate(np.array([0, 0, 1]), a, func=func, axis=axis, size=3, fill_value=fill_value)
+    np.testing.assert_array_equal(got, np.broadcast_to([1, 2, fill_value], shape[:-1] + (3,)))

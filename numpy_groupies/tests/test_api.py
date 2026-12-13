@@ -248,6 +248,22 @@ def test_fill_value(impl, func, fill_value):
     assert res[1] == fill_value
 
 
+@pytest.mark.parametrize("fills", [(5, 5 + 0j), (5 + 0j, 5)], ids=["int then complex", "complex then int"])
+def test_fill_value_is_its_own_whatever_was_asked_before(impl, fills):
+    """A fill value is asked as it is, after an equal one of another type as
+    well - ``5 == 5 + 0j``, and a position takes the one and refuses the
+    other (the numba backend once handed the fill of the first call to the
+    second from a cache)."""
+    group_idx = np.array([0, 2])
+    for fill_value in fills:
+        if isinstance(fill_value, complex):
+            with pytest.raises(ValueError):
+                impl.aggregate(group_idx, np.array([1.0, 2.0]), func="argmax", fill_value=fill_value)
+        else:
+            got = impl.aggregate(group_idx, np.array([1.0, 2.0]), func="argmax", fill_value=fill_value)
+            np.testing.assert_array_equal(got, [0, fill_value, 1])
+
+
 @pytest.mark.parametrize("value", scalar_input_values)
 @pytest.mark.parametrize("func", ["sum", "prod", "mean"])
 def test_scalar_input(impl, func, value):
