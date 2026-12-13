@@ -14,7 +14,7 @@ import pytest
 
 from numpy_groupies import npg_purepy
 from numpy_groupies.fills import default_fill_value
-from numpy_groupies.functions import default_fill_values
+from numpy_groupies.functions import answers_position, default_fill_values
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.registry import fill_value_key, function_names
 from numpy_groupies.tests.helpers import (
@@ -680,8 +680,7 @@ def test_fill_value_matches_group_loop(impl, func, fill_value, block):
     try:
         want = aggregate_ref(labels, a, **kwargs)
     except (TypeError, ValueError) as refusal:
-        # (a nan is no position at all - TypeError - and no count a count
-        # can hold - ValueError)
+        # (a nan is no position and no count - a TypeError for both)
         with pytest.raises(type(refusal)):
             impl.aggregate(labels, a, **kwargs)
     else:
@@ -770,7 +769,7 @@ def test_position_or_count_takes_an_integer_fill_alone(impl, func, dtype, fill_v
     its own.  The values are numbers or dates alike: the fill is a position or
     a count, not a value of them (#240)."""
     name = func if isinstance(func, str) else {np.argmax: "argmax", len: "len"}[func]
-    is_position = "arg" in name
+    is_position = answers_position(name)
     group_idx = np.array([0, 2])
     a = np.array([1, 2]).astype(dtype)
     if not is_taken:
@@ -784,6 +783,22 @@ def test_position_or_count_takes_an_integer_fill_alone(impl, func, dtype, fill_v
     # (an integer answer whatever the fill - a bool fill turns none into bools)
     want = np.array([0 if is_position else 1, int(fill_value), 1], dtype=np.intp)
     np.testing.assert_array_equal(got, want, strict=True)
+
+
+@pytest.mark.parametrize("func", ["argmax", "nanargmin", "len", "nannunique"])
+@pytest.mark.parametrize("dtype", ["float64", "datetime64[D]"])
+@pytest.mark.parametrize(("fill_value", "is_taken"), _POSITION_FILLS, ids=[repr(f) for f, _ in _POSITION_FILLS])
+def test_reference_takes_an_integer_fill_alone(func, dtype, fill_value, is_taken):
+    """The reference refuses the fill of a position or a count that is no
+    integer as the package does - the same sentence, said in its own code."""
+    group_idx = np.array([0, 2])
+    a = np.array([1, 2]).astype(dtype)
+    if is_taken:
+        aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
+        return
+    answer = "the position of a row" if answers_position(func) else "a count of rows"
+    with pytest.raises(TypeError, match=f"answers {answer} - fill_value must be"):
+        aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
 
 
 @pytest.mark.parametrize("func", ["sum", "mean", "all", "len", "argmax", "min", "sort"])

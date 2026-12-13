@@ -152,7 +152,7 @@ def aggregate_with(
         kwargs["k"] = check_topk_k(kwargs.get("k", func_argument_default("topk", "k")))
         check_topk_input(ndim_idx)
 
-    # the fill of a position, for numbers and for temporal values alike
+    # the fill of a position or a count, for numbers and for temporal values alike
     check_position_or_count_fill(funcname, fill_value)
 
     # temporal dtypes run on their int64 ticks; only the package's own

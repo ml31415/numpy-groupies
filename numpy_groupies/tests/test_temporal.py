@@ -18,9 +18,10 @@ another (:mod:`.kernels.test_temporal`).
 import numpy as np
 import pytest
 
+import numpy_groupies as npg
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.temporal import _temporal_fill_tick, _temporal_fill_value
-from numpy_groupies.tests.helpers import impl_name
+from numpy_groupies.tests.helpers import impl_name, is_numba
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
 
@@ -800,3 +801,27 @@ def test_sort_keeps_largest_tick_beside_nat(impl, reverse):
     else:
         expected = [5, largest, 0, nat, largest, largest, nat]
     np.testing.assert_array_equal(got, expected)
+
+
+@pytest.mark.parametrize(
+    "func", ["argmin", "argmax", "nanargmin", "nanargmax", "len", "nanlen", "nunique", "nannunique"]
+)
+@pytest.mark.parametrize("kwargs", [{}, {"fill_value": 7}, {"dtype": np.int32}, {"fill_value": 7, "dtype": np.int32}])
+@pytest.mark.parametrize("skip_negative_idx", [False, True])
+def test_positions_and_counts_of_dates_alike_in_both_backends(impl, func, kwargs, skip_negative_idx):
+    """The positions and the counts of temporal values are answered by the kernel
+    that takes them as they are in the numba backend, whatever the fill and the
+    dtype (#240) - the answer of the numpy backend, which takes their ticks: a
+    NaT, a group of nothing but NaT, an absent group and a skipped row.  A
+    group holding a NaT answers the fill of the plain forms, as for a nan
+    (#244)."""
+    if not is_numba(impl):
+        pytest.skip("the numba backend is measured against the numpy one")
+
+    group_idx = np.array([0, 0, 0, 1, 1, 3, -1, 0])
+    a = np.array(["2021-01-03", "NaT", "2021-01-05", "NaT", "NaT", "2021-01-02", "2021-01-09", "2021-01-01"], "M8[D]")
+    if not skip_negative_idx:
+        group_idx, a = group_idx[group_idx >= 0], a[group_idx >= 0]
+    got = impl.aggregate(group_idx, a, func, size=4, skip_negative_idx=skip_negative_idx, **kwargs)
+    want = npg.aggregate_np(group_idx, a, func, size=4, skip_negative_idx=skip_negative_idx, **kwargs)
+    np.testing.assert_array_equal(got, want, strict=True)

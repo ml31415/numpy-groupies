@@ -194,25 +194,35 @@ def check_fill_kind(fill_value: AFillValue, a_dtype: Any) -> None:
     raise fill_kind_refusal(f"fill_value {fill_value!r}", fill_kind, a_dtype, kind)
 
 
-def check_position_or_count_fill(func_name: object, fill_value: AFillValue) -> None:
+def position_or_count_refusal(func_name: object) -> str | None:
+    """The words a function refuses a fill with that is no integer: the ones of
+    a position or of a count, ``None`` for every other function."""
+    if answers_position(func_name):
+        return FILL_NOT_POSITION
+    if answers_count(func_name):
+        return FILL_NOT_COUNT
+    return None
+
+
+def check_position_or_count_fill(func_name: object, fill_value: AFillValue, refuses_temporal: bool = False) -> None:
     """Refuse a fill an arg reduction answers no position with, or a count no
     count, in every backend alike: the position of a row and the number of
     rows are integers, and so is the fill of a group without one.  A float
     names neither - ``5.0`` no more than a nan or ``1.5``, which the backends
     took apart each in a way of its own - and neither does a sequence, a
     string or a complex number.  A bool is the integer it is; the default is
-    the package's own, ``None`` is refused where nothing can hold it, and a
-    date and a duration by the rules of their kind.
+    the package's own, ``None`` is refused where nothing can hold it.
+
+    A date and a duration are refused by the rules of their kind, in the
+    words of the temporal operation - unless ``refuses_temporal``: a kernel
+    called on its own has no such operation, and would read the tick.
     """
     if fill_value is None or isinstance(fill_value, DefaultFillMarker):
         return
-    if answers_position(func_name):
-        refusal = FILL_NOT_POSITION
-    elif answers_count(func_name):
-        refusal = FILL_NOT_COUNT
-    else:
+    refusal = position_or_count_refusal(func_name)
+    if refusal is None:
         return
-    if temporal_kind(fill_value) is not None:
+    if temporal_kind(fill_value) is not None and not refuses_temporal:
         return
     # (a python int is one, a bool among them; a scalar of numpy tells its
     # kind by its dtype and has no length - an array has one, even of no

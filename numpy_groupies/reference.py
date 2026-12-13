@@ -474,6 +474,12 @@ _REF_ONE_PER_ITEM: dict[str, Callable[..., Any]] = {
 # the functions whose answer depends on the fill value: the running extreme
 # starts at it, so the places before the first value of a group hold it
 _REF_SEEDED_BY_FILL = frozenset({"nancummin", "nancummax"})
+# the functions whose fill is an integer - the positions and the counts - and
+# the words they refuse another fill with
+_REF_INTEGER_FILL_REFUSALS = {
+    **dict.fromkeys(("argmin", "argmax", "nanargmin", "nanargmax"), FILL_NOT_POSITION),
+    **dict.fromkeys(("len", "nanlen", "nunique", "nannunique"), FILL_NOT_COUNT),
+}
 
 # the functions that keep k values of every group: their result is a matrix
 # with a row per group
@@ -600,10 +606,7 @@ def aggregate_ref(
     # of numpy, or a bool - a float is none even where it is whole, a date or
     # a duration is none, and neither is anything else; said in the words of
     # the package
-    refusal = {
-        **dict.fromkeys(("argmin", "argmax", "nanargmin", "nanargmax"), FILL_NOT_POSITION),
-        **dict.fromkeys(("len", "nanlen", "nunique", "nannunique"), FILL_NOT_COUNT),
-    }.get(name)
+    refusal = _REF_INTEGER_FILL_REFUSALS.get(name)
     if (
         refusal is not None
         and fill_value is not DEFAULT_FILL_VALUE

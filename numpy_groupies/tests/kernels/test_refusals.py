@@ -355,6 +355,45 @@ def test_every_call_refuses_fill_value_output_cannot_hold(kernel_name, style, va
         call()
 
 
+@cache
+def _fill_caller(kernel_name):
+    """A jitted caller of the kernel of ``kernel_name`` that hands the fill on,
+    one per kernel (see ``_make_jitted_caller``)."""
+    kernel = getattr(npg_numba, kernel_name)
+
+    def caller(group_idx, values, fill):
+        return kernel(group_idx, values, -1, fill)
+
+    caller.__qualname__ = caller.__name__ = f"fill_caller_{kernel_name}"
+    return njit_stable(caller)
+
+
+@pytest.mark.parametrize("style", [0, 1], ids=["python", "jitted"])
+@pytest.mark.parametrize(
+    ("kernel_name", "answer"),
+    [("argmax", "the position of a row"), ("nanargmin", "the position of a row"), ("len", "a count of rows")],
+)
+@pytest.mark.parametrize(
+    ("values", "fill_value"),
+    [(FLOAT_A, 2.0), (FLOAT_A, np.nan), (FLOAT_A.astype("m8[s]"), np.timedelta64(5, "s"))],
+    ids=["whole float", "nan", "duration"],
+)
+def test_kernel_takes_an_integer_fill_of_position_or_count_alone(kernel_name, answer, style, values, fill_value):
+    """A kernel called on its own refuses the fill of a position or a count
+    that is no integer, as ``aggregate()`` does - a python call by its value,
+    compiled code by its type.  A duration too: no temporal operation stands
+    before a kernel, and its tick would be read as the fill."""
+    if style == 0:
+        with pytest.raises(TypeError, match=f"answers {answer} - fill_value must be an integer"):
+            getattr(npg_numba, kernel_name)(GROUP_IDX, values, -1, fill_value)
+    else:
+        with pytest.raises(nb.TypingError, match=f"answers {answer} - fill_value must be an integer"):
+            _fill_caller(kernel_name)(GROUP_IDX, values, fill_value)
+    # an integer and a bool it takes
+    assert _fill_caller(kernel_name)(GROUP_IDX, values, 7)[2] == 7
+    assert _fill_caller(kernel_name)(GROUP_IDX, values, True)[2] == 1
+
+
 def test_jitted_call_refuses_nonnumeric_fill_value():
     """The one check the jitted world can make before anything runs.
 

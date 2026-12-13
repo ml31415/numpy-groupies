@@ -149,7 +149,7 @@ def answers_position(name: object) -> bool:
 
 def answers_count(name: object) -> bool:
     """Whether the function answers a count of rows (the length, the number of
-    distinct values) - an integer as a position is one."""
+    distinct values) - an integer, and no position."""
     spec = function_spec(name)
     return spec is not None and spec.result is int and not spec.position
 

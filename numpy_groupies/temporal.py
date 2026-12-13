@@ -963,7 +963,7 @@ def _temporal_aggregation(
     # temporal scalars first).  Both paths owe the caller the fill of the
     # groups they never touched - the numba kernels by fill_differs, which
     # compares a temporal fill by its tick.
-    # A position or a count is no value of the input: its fill names no tick
+    # a position or a count is no value of the input: its fill names no tick
     # and its dtype no unit, so the kernel that takes the values as they are
     # answers it whatever the fill and the dtype
     answers_no_value = _answers_no_temporal_value(policy) is not None
