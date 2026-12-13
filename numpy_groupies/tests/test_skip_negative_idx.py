@@ -90,10 +90,6 @@ def test_skipped_rows_of_temporal_values(impl, skip_purepy, func, unit):
     # (no group of two values a mean or a median rounds: numpy and the ticks
     # of the package round a half differently)
     a = np.array([3, 5, np.iinfo(np.int64).min, 1, 7, 4, 9]).view(unit)
-    if func in ("argmax", "argmin"):
-        # a NaT answers its position, where the reference lets it poison the
-        # group like a nan - which one is right is #244
-        a = np.where(np.isnat(a), a[0], a)
     if _is_refused_temporal(func, a.dtype):
         pytest.skip(f"{func} refuses {unit} values as numpy does")
     if func == "mean" and a.dtype.kind == "M":

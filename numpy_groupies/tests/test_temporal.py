@@ -99,35 +99,53 @@ def test_mode_of_temporal_input_can_be_asked_for_in_ticks(impl):
 
 
 @pytest.mark.parametrize("unit", ["s", "ns"])
-def test_argmin_and_argmax_name_nat_position(impl, unit):
-    # numpy answers the position of the first NaT of a group for both
-    # argreductions - as the smallest tick for argmin, and through the plan
-    # for argmax - and the nan variants skip it
+def test_argmin_and_argmax_fill_group_holding_nat(impl, unit):
+    # a group holding a NaT has no minimum or maximum to name, so the plain
+    # argreductions answer the fill value for it, like for a nan - and the
+    # nan variants skip it (#244)
     group_idx = np.array([0, 0, 0, 1, 1])
     a = np.array(["2011-01-03", "NaT", "2011-01-01", "NaT", "2011-02-01"], dtype=f"M8[{unit}]")
-    assert list(impl.aggregate(group_idx, a, func="argmin", size=2)) == [1, 3]
-    assert list(impl.aggregate(group_idx, a, func="argmax", size=2)) == [1, 3]
+    assert list(impl.aggregate(group_idx, a, func="argmin", size=2)) == [-1, -1]
+    assert list(impl.aggregate(group_idx, a, func="argmax", size=2)) == [-1, -1]
+    assert list(impl.aggregate(group_idx, a, func="argmax", size=2, fill_value=7)) == [7, 7]
     assert list(impl.aggregate(group_idx, a, func="nanargmin", size=2)) == [2, 4]
     assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == [0, 4]
 
 
-def test_plain_argreductions_of_temporal_group_follow_numpy(impl):
-    # numpy answers the position of the first NaT of a group for both
-    # argreductions - the group holding one has no minimum or maximum to
-    # name, and the NaT is the value it names.  The package follows that,
-    # like it follows numpy everywhere else.
-    group_idx = np.array([0, 0, 0, 1, 1, 1, 2, 2])
-    a = np.array(
-        ["2020-03-15", "NaT", "2020-01-01", "2020-05-05", "2020-02-02", "2020-04-04", "2020-06-06", "NaT"],
-        dtype="datetime64[s]",
-    )
-    # the NaT of the group 0 sits at the position 1, the one of the group 2 at
-    # the position 7 - and the group 1 holds none, so it answers the position
-    # of its own minimum and maximum
-    for func in ("argmin", "argmax"):
-        ours = list(impl.aggregate(group_idx, a, func=func, size=3))
-        numpy = [int(getattr(np, func)(a[group_idx == g])) + int(np.flatnonzero(group_idx == g)[0]) for g in range(3)]
-        assert ours == numpy
+@pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
+@pytest.mark.parametrize("func", ["argmin", "argmax"])
+def test_plain_argreductions_take_nat_like_nan(impl, func, kind):
+    # a NaT and a nan answer the same: the group holding one takes the fill
+    # value, the others the position of their extreme - wherever the missing
+    # value sits in its group, first, last or between (#244)
+    group_idx = np.array([0, 0, 0, 1, 1, 1, 2, 2, 3, 4, 4, 4])
+    ticks = np.array([15, -1, 1, 5, 2, 4, 6, -1, -1, -1, 3, 2])
+    missing = ticks == -1
+    floats = np.where(missing, np.nan, ticks.astype(float))
+    temporal = np.where(missing, np.iinfo(np.int64).min, ticks).view(kind)
+    # the default fill reaches the kernel that takes temporal values as they
+    # are, a number the ticks, and a dtype of the caller the ticks as well
+    for kwargs in ({}, {"fill_value": -1}, {"fill_value": 9}, {"fill_value": 9, "dtype": np.int32}):
+        expected = impl.aggregate(group_idx, floats, func=func, size=6, **kwargs)
+        actual = impl.aggregate(group_idx, temporal, func=func, size=6, **kwargs)
+        np.testing.assert_array_equal(actual, expected)
+        assert actual.dtype == expected.dtype
+        np.testing.assert_array_equal(actual, aggregate_ref(group_idx, temporal, func=func, size=6, **kwargs))
+
+
+@pytest.mark.parametrize("fill_value", [-1, 9])
+@pytest.mark.parametrize("func", ["argmin", "argmax"])
+def test_plain_argreductions_take_nat_like_nan_along_axis(impl, func, fill_value):
+    # every slice beside the axis has groups of its own: a NaT poisons the
+    # group of its slice and no other (#244)
+    group_idx = np.array([0, 0, 1, 2])
+    ticks = np.array([[1, 5, 3, 2], [4, -1, 6, -1], [-1, 7, 8, 9]])
+    missing = ticks == -1
+    floats = np.where(missing, np.nan, ticks.astype(float))
+    temporal = np.where(missing, np.iinfo(np.int64).min, ticks).view("M8[s]")
+    expected = impl.aggregate(group_idx, floats, func=func, axis=1, size=4, fill_value=fill_value)
+    actual = impl.aggregate(group_idx, temporal, func=func, axis=1, size=4, fill_value=fill_value)
+    np.testing.assert_array_equal(actual, expected)
 
 
 def test_nan_argreductions_of_temporal_group_skip_nat(impl):
@@ -167,8 +185,10 @@ def test_nan_argreductions_of_temporal_group_differ_from_numpy(impl):
     # the package skips it in both - the nanarg form names the smallest of
     # the values that are left, the position 2
     assert list(impl.aggregate(group_idx, a, func="nanargmin", size=1)) == [2]
-    # the plain form follows numpy and names the NaT
-    assert list(impl.aggregate(group_idx, a, func="argmin", size=1)) == [1]
+    # the plain form deviates as well: numpy names the NaT, the package has
+    # no minimum to name and answers the fill value, as for a nan (#244)
+    assert np.argmin(a) == 1
+    assert list(impl.aggregate(group_idx, a, func="argmin", size=1)) == [-1]
 
 
 @pytest.mark.parametrize("trial", range(25))

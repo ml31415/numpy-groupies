@@ -28,7 +28,7 @@ _ARG_MT_STATE_SIZE = 2
 # its own with the state arrays passed in - allocating them inside measures
 # ~25% slower, numba reloads the data pointers around every store.  ONE scan
 # serves both paths, so the tie-break (first of two equal values wins) and
-# the nan poisoning are written down once.
+# the poisoning by a nan or a NaT are written down once.
 
 
 @functools.lru_cache(maxsize=4)
@@ -57,7 +57,7 @@ def _arg_scan_factory(nans: bool, greater: bool) -> Callable[..., int]:
 
         ``out`` is in whole-input coordinates (``start`` is the chunk
         offset), ``running`` carries the value, ``pending`` marks the unseen
-        groups.  A nan-poisoned group says so in ``running`` - the nan
+        groups.  A group poisoned by a nan or a NaT says so in ``running`` - it
         compares neither way, so nothing wins it any more, no fourth flag
         array needed.  The fault travels as a number: an exception cannot
         leave the parallel region, the complaint is made after it.
@@ -72,9 +72,8 @@ def _arg_scan_factory(nans: bool, greater: bool) -> Callable[..., int]:
             cur = running[ri]
             # resolved into a local before the branch, computed before it -
             # a call costs more than the loop around it (872us against 1004us
-            # per million values).  NaT in the running value poisons its
-            # group (numpy answers no position behind the first NaT), and it
-            # is the value that is not equal to itself.
+            # per million values).  A nan or NaT in the running value poisons
+            # its group, and it is the value that is not equal to itself.
             live = cur == cur
             if greater:
                 best = live and is_less(cur, val)
@@ -84,15 +83,10 @@ def _arg_scan_factory(nans: bool, greater: bool) -> Callable[..., int]:
                 if not nans:
                     pending[ri] = False
                     running[ri] = val
-                    if isinstance(val, (np.datetime64, np.timedelta64)):
-                        # temporal: NaT is a value, not missing - numpy
-                        # answers the position of its first occurrence, and
-                        # no tick beats the smallest
-                        out[ri] = start + i
-                    else:
-                        # a nan poisons its group: it wins, the result
-                        # falls back to the fill value
-                        out[ri] = fill_value
+                    # a nan or a NaT poisons its group: it wins, the result
+                    # falls back to the fill value (numpy names the position
+                    # of the first one instead, gh-14717)
+                    out[ri] = fill_value
                 # the nan variant skips the NaT too, deliberately unlike
                 # np.nanargmin/nanargmax, which answer the NaT position where
                 # np.nanmin/nanmax skip it (numpy/numpy#5222, #14717, now
@@ -162,7 +156,7 @@ def _arg_mt_driver_factory(
         pends: npt.NDArray[np.bool_],
     ) -> npt.NDArray[np.int64]:
         """The chunk states, folded in index order: the better value
-        wins, a tie the earlier chunk; a nan says the group is poisoned -
+        wins, a tie the earlier chunk; a nan or a NaT says the group is poisoned -
         the fill value it wrote stands, nothing wins it any more."""
         acc_out: npt.NDArray[np.intp] = outs[0]
         acc_run = runs[0]
@@ -183,7 +177,7 @@ def _arg_mt_driver_factory(
                     acc_pend[g] = False
                     continue
                 if other_run[g] != other_run[g]:
-                    # a nan of the other chunk poisons the group - its
+                    # a nan or a NaT of the other chunk poisons the group - its
                     # fill value stands
                     acc_out[g] = other_out[g]
                     acc_run[g] = other_run[g]
