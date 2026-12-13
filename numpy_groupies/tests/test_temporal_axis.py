@@ -12,8 +12,10 @@ they are the ones the rest of the suite pins.
 import numpy as np
 import pytest
 
+import numpy_groupies as npg
 from numpy_groupies.functions import answers_one_per_item
 from numpy_groupies.registry import function_names
+from numpy_groupies.tests.helpers import is_numba
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
 
@@ -57,25 +59,32 @@ def _kwargs(func, call):
 
 
 def _answer(call, *args, **kwargs):
-    """The answer of a call, or the type of its refusal."""
+    """The answer of a call, or its refusal."""
     try:
         return np.asarray(call(*args, **kwargs))
-    except Exception as err:  # noqa: BLE001 - the refusal is what is compared
-        return type(err)
+    except Exception as err:  # noqa: BLE001 - the refusal is what is compared, in its words
+        return err
 
 
 def _by_slices(impl, group_idx, a, axis, **kwargs):
     """The answer along the axis, made of the one-dimensional answers of the
     slices beside it."""
     moved = np.moveaxis(a, axis, -1)
-    rows = [np.asarray(impl.aggregate(group_idx, moved[index], **kwargs)) for index in np.ndindex(moved.shape[:-1])]
+    # (contiguous slices, as the flat call hands its kernels - a strided view
+    # compiles a kernel of its own)
+    rows = [
+        np.asarray(impl.aggregate(group_idx, np.ascontiguousarray(moved[index]), **kwargs))
+        for index in np.ndindex(moved.shape[:-1])
+    ]
     stacked = np.stack(rows).reshape(moved.shape[:-1] + rows[0].shape)
     return np.moveaxis(stacked, -1, axis)
 
 
 def _assert_same_answer(actual, expected):
-    if isinstance(expected, type) or isinstance(actual, type):
-        assert actual is expected
+    if isinstance(expected, Exception) or isinstance(actual, Exception):
+        # the same refusal, in the same words
+        assert type(actual) is type(expected), (actual, expected)
+        assert str(actual) == str(expected)
         return
     assert actual.dtype == expected.dtype
     assert actual.shape == expected.shape
@@ -100,53 +109,102 @@ def test_along_axis_answers_as_slices(impl, func, call):
 
 @pytest.mark.parametrize("call", CALLS)
 @pytest.mark.parametrize("func", function_names())
-def test_labels_of_more_dimensions_answer_as_combined_labels(impl, func, call):
+@pytest.mark.parametrize("order", ["C", "F"])
+@pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
+def test_labels_of_more_dimensions_answer_as_combined_labels(impl, func, call, order, skip):
     # a row of labels per output dimension names the cell of the answer: the
-    # same as one row of the cells' flat numbers, reshaped
+    # same as one row of the cells' flat numbers, reshaped - in either order
+    # of the memory, and a row with a negative label in no cell
     labels = np.array([[0, 1, 1, 0, 2, 2, 0], [0, 0, 1, 1, 0, 1, 1]])
-    combined = np.ravel_multi_index(labels, (3, 2))
+    if skip:
+        labels[1, 3] = -1
+    in_cells = (labels >= 0).all(axis=0)
+    combined = np.where(in_cells, np.ravel_multi_index(np.maximum(labels, 0), (3, 2), order=order), -1)
     for kind in ("M8[s]", "m8[s]"):
         a = _values(kind).ravel()[:7]
         kwargs = _kwargs(func, call)
+        kwargs["skip_negative_idx"] = skip
+        actual = _answer(impl.aggregate, labels, a, func=func, size=(3, 2), order=order, **kwargs)
         if func == "topk":
             # refused in every backend: a matrix of groups has no place for its k
-            actual = _answer(impl.aggregate, labels, a, func=func, size=(3, 2), **kwargs)
-            assert actual is ValueError
+            assert isinstance(actual, ValueError)
             continue
-        actual = _answer(impl.aggregate, labels, a, func=func, size=(3, 2), **kwargs)
         flat = _answer(impl.aggregate, combined, a, func=func, size=6, **kwargs)
         if answers_one_per_item(func):
             # an answer per value has no place in a matrix of groups: refused
             # as for numbers, where the number of the values is not the one
             # of the cells - unless the values are refused before
-            numbers = _answer(impl.aggregate, labels, np.arange(7.0), func=func, size=(3, 2))
-            assert actual is (flat if isinstance(flat, type) else numbers)
+            numbers = _answer(impl.aggregate, labels, np.arange(7.0), func=func, size=(3, 2), order=order, **kwargs)
+            _assert_same_answer(actual, flat if isinstance(flat, Exception) else numbers)
             continue
-        if not isinstance(flat, type):
-            flat = flat.reshape(3, 2, *flat.shape[1:])
+        if not isinstance(flat, Exception):
+            flat = flat.reshape(3, 2, *flat.shape[1:], order=order)
         _assert_same_answer(actual, flat)
 
 
 @pytest.mark.parametrize("call", [c for c in CALLS if c.values[0]])
 @pytest.mark.parametrize("func", ["cumsum", "nancumsum", "cummax", "cummin", "nancummax", "nancummin"])
-def test_running_answers_of_ticks_match_native_kernel(impl, func, call):
+@pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped labels"])
+def test_running_answers_of_ticks_match_native_kernel(impl, func, call, skip):
     # the running answers of the ticks carry the NaT like the kernels that take
     # the temporal values as they are: the plain ones and the running sums
     # from the first NaT of the group on, the running extremes of the nan
-    # forms past it, the fill before the first value of the group - one row
-    # per value, none dropped
+    # forms past it, the fill before the first value of the group and in the
+    # rows of a skipped label - one row per value, none dropped.  The kernel
+    # is asked with the fill as a date or a duration, which it takes as it is
     group_idx = np.array([0, 0, 0, 0, 1, 1, 1, 2])
+    if skip:
+        group_idx[[1, 5]] = -1
     ticks = np.array([NAT, 30, NAT, 10, 50, NAT, 20, NAT])
     for kind in ("M8[s]", "m8[s]"):
         a = ticks.view(kind)
-        expected = _answer(impl.aggregate, group_idx, a, func=func)
-        actual = _answer(impl.aggregate, group_idx, a, func=func, **call)
-        if isinstance(expected, type):
-            assert actual is expected
+        native = {"skip_negative_idx": skip}
+        if "fill_value" in call:
+            native["fill_value"] = np.array(call["fill_value"]).astype(kind)[()]
+        expected = _answer(impl.aggregate, group_idx, a, func=func, **native)
+        actual = _answer(impl.aggregate, group_idx, a, func=func, skip_negative_idx=skip, **call)
+        if isinstance(expected, Exception) or isinstance(actual, Exception):
+            _assert_same_answer(actual, expected)
             continue
-        expected = expected.view(np.int64)
-        if call.get("fill_value"):
-            # the fill of the rows before the first value of a nan form
-            expected = np.where(expected == 0, 5, expected) if func in ("nancummax", "nancummin") else expected
         assert actual.shape == group_idx.shape
-        np.testing.assert_array_equal(actual.view(np.int64), expected)
+        np.testing.assert_array_equal(actual.view(np.int64), expected.view(np.int64))
+
+
+@pytest.mark.parametrize("call", CALLS)
+@pytest.mark.parametrize("func", function_names())
+def test_along_axis_answers_as_numpy_backend(impl, request, func, call):
+    # the numba backend answers what the numpy backend answers, or refuses in
+    # its words - along an axis of values of two dimensions and of one; a
+    # function the numpy backend has no operation for is left out
+    if not is_numba(impl):
+        pytest.skip("the numba backend is measured against the numpy one")
+    if func == "sort" and "dtype" in call:
+        # the skipped row of the ticks: the numpy backend restores it as a zero
+        request.applymarker(pytest.mark.xfail(strict=True, reason="#254: numpy fills a skipped row of ticks with 0"))
+    for kind in ("M8[s]", "m8[s]"):
+        for a, (group_idx, axis, size) in [(_values(kind), axes) for axes in AXES] + [
+            (_values(kind)[0], (np.array([0, -1, 2, 2]), 0, 3)),
+            (_values(kind)[1], (np.array([1, 1, 0, 0]), -1, 2)),
+        ]:
+            kwargs = _kwargs(func, call)
+            kwargs["skip_negative_idx"] = bool((group_idx < 0).any())
+            if not answers_one_per_item(func):
+                kwargs["size"] = size
+            expected = _answer(npg.aggregate_np, group_idx, a, func=func, axis=axis, **kwargs)
+            if isinstance(expected, NotImplementedError):
+                continue
+            actual = _answer(impl.aggregate, group_idx, a, func=func, axis=axis, **kwargs)
+            _assert_same_answer(actual, expected)
+
+
+def test_along_axis_answers_into_out(impl):
+    # the answer of the flat call is written into the array the caller hands
+    if not is_numba(impl):
+        pytest.skip("out= is an argument of the numba backend")
+    a = _values("M8[s]")
+    out = np.empty((3, 3), dtype=np.int64)
+    got = impl.aggregate(np.array([0, 0, 1, 1]), a, func="nanmax", axis=1, size=3, dtype=np.int64, out=out)
+    assert got is out
+    np.testing.assert_array_equal(
+        out, impl.aggregate(np.array([0, 0, 1, 1]), a, func="nanmax", axis=1, size=3, dtype=np.int64)
+    )

@@ -844,10 +844,12 @@ def _array_result(ctx: _Context) -> tuple[AResult, AFillValue]:
     empty = resolve_fill_value(policy.funcname, ctx.fill_value, np.dtype(object))
     ret = ctx.call(policy.op, ctx.ticks, empty, **ctx.kwargs)
     groups = ret if isinstance(ret, np.ndarray) else np.asarray(ret, dtype=object)
-    return (
-        cast("AResult", np.array([np.asarray(one).view(ctx.a_dtype) for one in groups], dtype=object)),
-        ctx.fill_value,
-    )
+    # one array per group - filled in one by one, since np.array would stack
+    # groups of one length into a matrix
+    answer = np.empty(len(groups), dtype=object)
+    for index, one in enumerate(groups):
+        answer[index] = np.asarray(one).view(ctx.a_dtype)
+    return cast("AResult", answer), ctx.fill_value
 
 
 def _kernel_result(ctx: _Context, computed: npt.NDArray[Any] | None, value_result: bool) -> AResult:
