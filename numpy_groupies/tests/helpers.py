@@ -15,10 +15,8 @@ from functools import wraps
 import numpy as np
 import pytest
 
-from numpy_groupies.driver import aliasing
 from numpy_groupies.reference import aggregate_ref, reference_names
 from numpy_groupies.registry import (
-    aliasing_py,
     funcs_collecting,
     function_names,
 )
@@ -238,18 +236,6 @@ def is_numba(impl):
     implementation, where the other two only call what they are handed.
     """
     return impl_name(impl) == "numba"
-
-
-def aliasing_of(impl):
-    """The alias table of the backend under test.
-
-    The pure python backend knows fewer aliases than the numpy based ones -
-    it has no numpy to take them from - so the table belongs to the backend
-    and not to the package.
-    """
-    if impl_name(impl) == "purepy":
-        return aliasing_py
-    return aliasing
 
 
 def assert_matches_the_group_loop_values(impl, group_idx, a, func, size=None, rtol=10**-10, **kwargs):

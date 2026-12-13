@@ -759,8 +759,6 @@ def test_position_takes_an_integer_fill_alone(impl, func, dtype, fill_value, is_
     where it is whole, a sequence and an array of numpy even where they hold
     one integer.  The values are numbers or dates alike: the fill is a
     position, not a value of them."""
-    if callable(func) and is_purepy(impl):
-        pytest.skip("the pure python backend calls a numpy function as the callable it is, no alias")
     group_idx = np.array([0, 2])
     a = np.array([1, 2]).astype(dtype)
     if not is_taken:

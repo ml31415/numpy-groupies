@@ -36,6 +36,7 @@ from numpy_groupies.registry import (
     FuncName,
     missing_impl_error,
     resolve_name,
+    resolve_numpy_function,
 )
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
@@ -172,7 +173,11 @@ def aggregate(
 
     # the func is resolved before anything is measured of the labels or the
     # sizes, so a refused call speaks in the words of the package, not of
-    # what this implementation happened to measure first
+    # what this implementation happened to measure first.  A function of
+    # numpy is the function of the package it names, as in every other
+    # implementation - np.argmax answers a position in the input, not in the
+    # group it would be called with
+    func = cast("FuncName | Callable[..., AScalar]", resolve_numpy_function(func) or func)
     try:
         funcname, op, _temporal_op = dispatch[func]
     except TypeError:

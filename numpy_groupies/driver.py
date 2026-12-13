@@ -40,6 +40,7 @@ from numpy_groupies.inputs import (
 from numpy_groupies.registry import (
     Registry,
     get_aliasing,
+    get_numpy_aliasing,
     missing_impl_error,
     resolve_name,
 )
@@ -52,54 +53,9 @@ from numpy_groupies.validation import (
     is_string_dtype,
 )
 
-_alias_numpy: dict[str | Callable[..., object], str] = {
-    np.add: "sum",
-    np.sum: "sum",
-    np.any: "any",
-    np.all: "all",
-    np.multiply: "prod",
-    np.prod: "prod",
-    np.amin: "min",
-    np.min: "min",
-    np.minimum: "min",
-    np.amax: "max",
-    np.max: "max",
-    np.maximum: "max",
-    np.argmax: "argmax",
-    np.argmin: "argmin",
-    np.mean: "mean",
-    np.median: "median",
-    np.quantile: "quantile",
-    np.percentile: "percentile",
-    np.std: "std",
-    np.var: "var",
-    np.array: "array",
-    np.asarray: "array",
-    np.sort: "sort",
-    np.cumsum: "cumsum",
-    np.cumprod: "cumprod",
-    np.nansum: "nansum",
-    np.nanprod: "nanprod",
-    np.nanmean: "nanmean",
-    np.nanmedian: "nanmedian",
-    np.nanquantile: "nanquantile",
-    np.nanpercentile: "nanpercentile",
-    np.nanvar: "nanvar",
-    np.nanmax: "nanmax",
-    np.nanmin: "nanmin",
-    np.nanstd: "nanstd",
-    np.nanargmax: "nanargmax",
-    np.nanargmin: "nanargmin",
-    np.nancumsum: "nancumsum",
-}
-
-if hasattr(np, "trapezoid"):
-    # np.trapezoid replaced np.trapz in numpy 2.0
-    _alias_numpy[np.trapezoid] = "trapezoid"
-
 # the aliases with the numpy functions in it: they name the functions of
 # the package as well - np.sum is the sum
-aliasing = get_aliasing(_alias_numpy)
+aliasing = get_aliasing(get_numpy_aliasing(np))
 
 
 def _drop_nans(
