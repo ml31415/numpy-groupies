@@ -90,7 +90,7 @@ _AXIS_CASES = (
 
 
 @pytest.mark.parametrize(("size", "axis", "func"), _AXIS_CASES)
-def test_along_axis(impl, rng, request, func, size, axis):
+def test_along_axis(impl, rng, func, size, axis):
     """The labels of the axis address the groups of every slice beside it.
 
     The expected answer comes from the group loop of the reference, applied to
@@ -109,12 +109,6 @@ def test_along_axis(impl, rng, request, func, size, axis):
         a[[1, 4, 5], ...] = np.nan
     elif "nanarg" in func and a.ndim > 1:
         a[[1, 4, 5], 1] = np.nan
-    if func == "nannunique" and is_numba(impl) and a.ndim > 1 and axis == 1:
-        # the rows of nans above are groups of nothing but nans along this axis
-        request.applymarker(
-            pytest.mark.xfail(strict=True, reason="numba counts a group of nothing but nans as 0, not the fill value")
-        )
-
     fill_value = 5
     if func in ("any", "all", "nanany", "nanall"):
         a = a > 0.5
