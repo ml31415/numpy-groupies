@@ -226,6 +226,22 @@ def _groups_holding(
     return np.bincount(group_idx[positions], minlength=size) > 0
 
 
+def _groups_holding_along_axis(
+    group_idx: npt.NDArray[np.integer], mask: npt.NDArray[np.bool_], size: int, axis: int
+) -> npt.NDArray[np.bool_]:
+    """Which groups of every slice beside ``axis`` hold a true value of
+    ``mask``, in the shape of an answer along the axis: the labels name the
+    positions along the axis, the groups take their place.  A negative label
+    is in no group."""
+    axis = axis % mask.ndim
+    rows = np.moveaxis(mask, axis, -1).reshape(-1, mask.shape[axis])
+    slices, positions = np.nonzero(rows & (group_idx >= 0))
+    held = np.zeros((rows.shape[0], size), dtype=bool)
+    held[slices, group_idx[positions]] = True
+    shape = tuple(np.delete(mask.shape, axis)) + (size,)
+    return np.moveaxis(held.reshape(shape), -1, axis)
+
+
 def _restore_sorted_nat(
     ret: npt.NDArray[Any],
     group_idx: npt.NDArray[np.integer],
@@ -398,7 +414,7 @@ def build_temporal_op(
     # puts NaT to the end although it compares as the smallest value
     # (numpy/numpy#12629), and the accumulation carries it through to the
     # end of its group, nancumsum included.
-    if base in ("argmin", "argmax"):
+    if base in ("argmin", "argmax") and not is_nan:
         patch = "arg"
     elif base in TEMPORAL_NAT_POISON and not is_nan and not handles_nat:
         patch = "poison"
@@ -658,7 +674,11 @@ def _nan_patches(ctx: _Context) -> None:
     if policy.patch == "arg":
         # a group holding a NaT has no extreme to name: it takes the fill
         # value, like a group without any item
-        ctx.empty_groups = _groups_holding(ctx.group_idx, ctx.in_groups(nat), ctx.size)
+        if ctx.values.ndim > 1 and ctx.axis is not None:
+            # the backend answers along the axis itself: a group of every slice
+            ctx.empty_groups = _groups_holding_along_axis(ctx.group_idx, nat, ctx.size, ctx.axis)
+        else:
+            ctx.empty_groups = _groups_holding(ctx.group_idx, ctx.in_groups(nat), ctx.size)
         return
     if policy.patch == "poison":
         patches.nat_groups = _groups_holding(ctx.group_idx, ctx.in_groups(nat), ctx.size)

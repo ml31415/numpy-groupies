@@ -118,18 +118,34 @@ def test_plain_argreductions_take_nat_like_nan(impl, func, kind):
     # a NaT and a nan answer the same: the group holding one takes the fill
     # value, the others the position of their extreme - wherever the missing
     # value sits in its group, first, last or between (#244)
-    group_idx = np.array([0, 0, 0, 1, 1, 1, 2, 2, 3])
-    ticks = np.array([15, -1, 1, 5, 2, 4, 6, -1, -1])
+    group_idx = np.array([0, 0, 0, 1, 1, 1, 2, 2, 3, 4, 4, 4])
+    ticks = np.array([15, -1, 1, 5, 2, 4, 6, -1, -1, -1, 3, 2])
     missing = ticks == -1
     floats = np.where(missing, np.nan, ticks.astype(float))
     temporal = np.where(missing, np.iinfo(np.int64).min, ticks).view(kind)
-    for fill_value in (-1, 9):
-        expected = impl.aggregate(group_idx, floats, func=func, size=5, fill_value=fill_value)
-        actual = impl.aggregate(group_idx, temporal, func=func, size=5, fill_value=fill_value)
+    # the default fill reaches the kernel that takes temporal values as they
+    # are, a number the ticks, and a dtype of the caller the ticks as well
+    for kwargs in ({}, {"fill_value": -1}, {"fill_value": 9}, {"fill_value": 9, "dtype": np.int32}):
+        expected = impl.aggregate(group_idx, floats, func=func, size=6, **kwargs)
+        actual = impl.aggregate(group_idx, temporal, func=func, size=6, **kwargs)
         np.testing.assert_array_equal(actual, expected)
-        np.testing.assert_array_equal(
-            actual, aggregate_ref(group_idx, temporal, func=func, size=5, fill_value=fill_value)
-        )
+        assert actual.dtype == expected.dtype
+        np.testing.assert_array_equal(actual, aggregate_ref(group_idx, temporal, func=func, size=6, **kwargs))
+
+
+@pytest.mark.parametrize("fill_value", [-1, 9])
+@pytest.mark.parametrize("func", ["argmin", "argmax"])
+def test_plain_argreductions_take_nat_like_nan_along_axis(impl, func, fill_value):
+    # every slice beside the axis has groups of its own: a NaT poisons the
+    # group of its slice and no other (#244)
+    group_idx = np.array([0, 0, 1, 2])
+    ticks = np.array([[1, 5, 3, 2], [4, -1, 6, -1], [-1, 7, 8, 9]])
+    missing = ticks == -1
+    floats = np.where(missing, np.nan, ticks.astype(float))
+    temporal = np.where(missing, np.iinfo(np.int64).min, ticks).view("M8[s]")
+    expected = impl.aggregate(group_idx, floats, func=func, axis=1, size=4, fill_value=fill_value)
+    actual = impl.aggregate(group_idx, temporal, func=func, axis=1, size=4, fill_value=fill_value)
+    np.testing.assert_array_equal(actual, expected)
 
 
 def test_nan_argreductions_of_temporal_group_skip_nat(impl):

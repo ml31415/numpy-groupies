@@ -127,3 +127,17 @@ def test_arguments_complain_about_fault_of_indices(func, data):
     nb.set_num_threads(2)
     with pytest.raises(ValueError, match="negative indices"):
         aggregate(group_idx, values, func=func)
+
+
+@pytest.mark.parametrize("kind", ["M8[ns]", "m8[ns]"])
+@pytest.mark.parametrize("func", ARGUMENTS)
+def test_arguments_of_temporal_values_answer_as_floats(func, kind, group_data):
+    # the NaT stands where the nan stood: it poisons the group of the plain
+    # forms in every chunk and in the fold of the chunks, and the nan forms
+    # leave it out - the answer is the one of the floats (#244)
+    group_idx, floats = group_data
+    ticks = np.where(np.isnan(floats), np.iinfo(np.int64).min, floats).astype(np.int64)
+    temporal = ticks.view(kind)
+    parallel, sequential = run_both_ways(group_idx, temporal, func)
+    assert_same(parallel, sequential, 0)
+    assert_same(parallel, _reference_arg(group_idx, floats, func, N_GROUPS), 0)
