@@ -17,9 +17,9 @@ import pytest
 from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values
 
 
-def _compare(impl, group_idx, a, func, size=None):
+def _compare(impl, group_idx, a, func, size=None, **kwargs):
     """The result of the backend against the reference, group by group."""
-    assert_matches_the_group_loop_values(impl, group_idx, a, func, size)
+    assert_matches_the_group_loop_values(impl, group_idx, a, func, size, **kwargs)
 
 
 def test_distinct_values_of_every_group(impl, block):
@@ -57,12 +57,23 @@ def test_distinct_values_of_integers_and_booleans(impl):
     _compare(impl, group_idx, a, "nunique")
 
 
-def test_group_of_nans_is_one_value(impl):
-    """The plain function counts the nans of a group as one value, the nan variant leaves them out."""
-    group_idx = np.zeros(3, dtype=int)
-    a = np.array([np.nan, np.nan, np.nan])
-    _compare(impl, group_idx, a, "nunique")
-    _compare(impl, group_idx, a, "nannunique")
+@pytest.mark.parametrize(
+    "a",
+    [
+        [np.nan, np.nan, np.nan, 1.0, np.nan, 1.0],
+        [np.nan + 0j, complex(1, np.nan), np.nan, 1 + 0j, complex(np.nan, 1), 1 + 0j],
+    ],
+    ids=["float", "complex"],
+)
+def test_group_of_nans_is_one_value(impl, a):
+    """The plain function counts the nans of a group as one value, the nan
+    variant leaves them out - and a group of nothing but nans keeps the fill
+    value there, as the group the labels never name does.  The fill is no
+    count: the default fill of zero hid what a group of nans answered."""
+    group_idx = np.array([0, 0, 0, 1, 2, 2])
+    a = np.array(a)
+    _compare(impl, group_idx, a, "nunique", size=4, fill_value=7)
+    _compare(impl, group_idx, a, "nannunique", size=4, fill_value=7)
 
 
 def test_result_is_count(impl):
