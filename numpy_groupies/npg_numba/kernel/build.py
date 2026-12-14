@@ -55,10 +55,10 @@ from numpy_groupies.validation import (
 # there: the stub, ``kernel.call`` and the tick kernels call it so.  A driver
 # of ``build_kernel`` has the one slot ``extra=0`` for them - no composed
 # operation has more than one, and the zero is the one of an operation that
-# has none.  It is the only default a driver has.  One by one
-# is what a small call from python can afford - the dispatcher of numba types
-# a tuple that holds a string in python, 12 us a call of the quantile, several
-# times what the rest of the call takes.
+# has none.  It is the only default a driver has.  One by one is what a small
+# call from python can afford - the dispatcher of numba types a tuple that
+# holds a string in python, 12 us a call of the quantile, several times what
+# the rest of the call takes.
 #
 # The parallel driver, ``mt_driver`` in python and ``{op}_mt_driver`` compiled:
 #

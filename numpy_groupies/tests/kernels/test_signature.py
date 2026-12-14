@@ -21,6 +21,7 @@ from numpy_groupies.tests.kernels.helpers import (
     GROUP_IDX,
     INT_A,
     all_kernel_handles,
+    driver_arguments,
     kernel_result,
     layer2_result,
     python_kernel_result,
@@ -202,12 +203,6 @@ def test_plain_and_nan_variant_of_one_operation_are_distinct():
         assert drivers[f"nan{name}"].py_func.__qualname__ == f"nan{name}_driver"
 
 
-def _driver_arguments(name):
-    """The arguments of its own a sequential driver takes one by one, at their
-    defaults, in the order of the table of the package."""
-    return tuple(default for _arg, _annotation, default in func_extras(name))
-
-
 # the ticks of the kernels of the ticks: every group mean is a whole tick, with
 # and without the row a test skips - the tick mean rounds half to even where
 # numpy's mean of the durations truncates
@@ -225,7 +220,7 @@ def _call_sequential_driver(name, group_idx, size, skip_negative_idx):
     stub resolves for the values and a zero fill of the dtype of the answer."""
     handle = _HANDLES[name]
     values = _values_of(name)[: len(group_idx)]
-    extra = _driver_arguments(name)
+    extra = driver_arguments(name)
     # (the collecting function hands out the list of its groups, of the
     # object dtype of its rule)
     answer = handle.stub(GROUP_IDX, _values_of(name), *extra)

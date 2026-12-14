@@ -11,13 +11,12 @@ value, the same up to the order of the additions where chunks are summed.
 import numpy as np
 import pytest
 
-from numpy_groupies.functions import func_extras
 from numpy_groupies.npg_numba import mt
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.ops.distinct import NS_PER_VALUE_MODE, NS_PER_VALUE_NUNIQUE
 from numpy_groupies.npg_numba.ops.order import NS_PER_VALUE_SELECT
 from numpy_groupies.npg_numba.ops.sorting import NS_PER_VALUE_SORT, NS_PER_VALUE_TOPK
-from numpy_groupies.tests.kernels.helpers import all_kernel_handles
+from numpy_groupies.tests.kernels.helpers import all_kernel_handles, driver_arguments
 from numpy_groupies.tests.mt.helpers import N_GROUPS, N_VALUES, assert_same
 
 # the parallel paths compile kernels of their own: the shard of the threads
@@ -52,7 +51,7 @@ def _calls(name, group_idx, values):
         # no product of a chunk overflows - an infinite chunk times a zero one
         # is a nan the sequential product never meets
         values = values / 1024
-    extra = tuple(default for _arg, _annotation, default in func_extras(name))
+    extra = driver_arguments(name)
     slot = 0 if not extra else extra[0] if len(extra) == 1 else extra
     out_dtype = handle.stub(group_idx[:10], values[:10], *extra).dtype
     fill = out_dtype.type(0)
@@ -72,12 +71,16 @@ def _calls(name, group_idx, values):
 @pytest.mark.parametrize("size", [-1, N_GROUPS + 2], ids=["scanned", "given"])
 @pytest.mark.parametrize("name", sorted(_HANDLES))
 def test_parallel_driver_on_one_thread_is_sequential_driver(name, size, group_data):
-    """One thread is the sequential path, bit for bit."""
+    """One thread is the sequential path, bit for bit - and the parallel
+    driver calls the sequential one the way the stub does, so the fallback
+    compiles no second signature of it."""
     sequential, parallel = _calls(name, *group_data)
     want = sequential(size)
+    signatures = set(_HANDLES[name].driver.signatures)
     got = parallel(1, size, mt.machine_limits())
     assert got.dtype == want.dtype
     assert got.tobytes() == want.tobytes()
+    assert set(_HANDLES[name].driver.signatures) == signatures
 
 
 @pytest.mark.parametrize("n_threads", [2, 4])
