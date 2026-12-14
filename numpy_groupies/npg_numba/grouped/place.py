@@ -117,7 +117,7 @@ def place_values_mt(
 
 
 class GroupMTSetup(NamedTuple):
-    """The shared setup of the parallel passes that cut the GROUPS into ranges -
+    """The shared setup of the parallel drivers that cut the GROUPS into ranges -
     numba compiles the named tuple to the native struct a plain tuple becomes,
     the field access resolves when the caller is compiled."""
 
@@ -137,7 +137,7 @@ def group_mt_setup(
     n_threads: int,
     skip_negative_idx: bool,
 ) -> GroupMTSetup | None:
-    """the shared setup of the parallel passes that cut the GROUPS into ranges.
+    """the shared setup of the parallel drivers that cut the GROUPS into ranges.
 
     Cost-model gate, counting sort and range cut in one body for every
     operation of this shape; None keeps the call on the sequential path.

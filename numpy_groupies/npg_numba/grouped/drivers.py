@@ -15,6 +15,7 @@ from numpy_groupies.functions import ExtraSlot, ExtraValue, func_extras
 from numpy_groupies.npg_numba.grouped.place import group_mt_setup, place_values
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
+from numpy_groupies.npg_numba.mt import MachineLimits
 from numpy_groupies.validation import count_groups
 
 # Every operation of the group path names the cost per value of its
@@ -49,18 +50,20 @@ def _group_drivers(
     scratch: ScratchFactory,
     ns_per_value: float,
 ) -> tuple[Callable[..., Any], Callable[..., Any]]:
-    """The compiled driver and the parallel passes of an operation that
-    answers one value per group out of the block of its values.
+    """The sequential and the parallel driver of an operation that answers
+    one value per group out of the block of its values, under the contract
+    of ``kernel.build``.
 
     A counting sort places the values of every group in a contiguous block
     (the order within a block is arbitrary), and ``group(g, a_sorted, counts,
     starts, out, fill_value, scratch, extra)`` writes the answer of one block
-    into ``out[g]`` - ``extra`` the arguments the operation has of its own
-    as a tuple, the zero of an operation that has none.  ``scratch(largest, dtype)`` allocates what
-    a group function needs beside the block, sized for the largest block it
-    is going to see.
+    into ``out[g]`` - ``extra`` the arguments the operation has of its own in
+    the one slot of the parallel driver: the tuple of them, the zero of an
+    operation that has none.  ``scratch(largest, dtype)`` allocates what a
+    group function needs beside the block, sized for the largest block it is
+    going to see.
 
-    The parallel passes cut the *groups* into ranges: gate, counting sort and
+    The parallel driver cuts the *groups* into ranges: gate, counting sort and
     range cut are the shared setup of ``group_mt_setup``.  Every group
     belongs to exactly one range and every range has a scratch of its own, so
     no two threads touch one block, nothing is folded afterwards and the
@@ -68,18 +71,24 @@ def _group_drivers(
     sized after the largest block of that range - summed over the ranges no
     more than the sequential path holds.
     """
+    n_extras = len(func_extras(name))
 
-    @njit_stable(name=f"{name}_passes")
-    def passes(
+    # the work of the sequential driver, inlined into it by numba before the
+    # typing - one body for the drivers of every number of arguments, and no
+    # level of compiled calls of its own: such a level is a library numba
+    # optimizes and compiles to machine code once more, with every callee
+    # linked in.  ``size_arg`` is resolved here (see ``kernel.build``)
+    @njit_stable(name=f"{name}_answer_groups", inline="always")
+    def answer_groups(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        n_groups: int,
+        size_arg: int,
         out_dtype: np.dtype,
-        aux_dtype: np.dtype,
         fill_value: float,
         skip_negative_idx: bool,
         extra: ExtraSlot,
     ) -> npt.NDArray[np.number]:
+        n_groups = resolve_max_groups(group_idx, size_arg)
         out = np.full(n_groups, fill_value, out_dtype)
         counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
         largest = 0
@@ -90,48 +99,8 @@ def _group_drivers(
             group(g, a_sorted, counts, starts, out, fill_value, room, extra)
         return out
 
-    def mt_passes(
-        group_idx: npt.NDArray[np.integer],
-        a: npt.NDArray[np.number],
-        size_arg: int,
-        out_dtype: np.dtype,
-        aux_dtype: np.dtype,
-        fill_value: float,
-        skip_negative_idx: bool,
-        extra: ExtraSlot,
-        n_threads: int,
-        cache_limit: int = 0,
-        state_bytes: int = 8,
-    ) -> npt.NDArray[np.number]:
-        # the number of the groups, resolved once for the setup and for the
-        # sequential passes behind it - inlined (``count_groups``): in this
-        # parallel function the compiler spreads its scan over the threads (5
-        # million indices: 0.5 ms against 1.5 ms)
-        n_groups = size_arg if size_arg >= 0 else count_groups(group_idx)
-        setup = group_mt_setup(group_idx, a, n_groups, ns_per_value, n_threads, skip_negative_idx)
-        if setup is None:
-            # not worth a parallel region: the sequential passes, bit for bit
-            return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, extra)
-        # unpacked before the prange - a tuple that crosses the parallel
-        # border trips numba's gufunc creation (parfor_lowering reads a .loc
-        # of it that is not there)
-        counts, starts, a_sorted, edges, largest = setup
-        # the same seeding of the empty groups as the sequential passes give
-        # them
-        out = np.full(counts.size, fill_value, out_dtype)
-        rooms = [scratch(k, a.dtype) for k in largest]
-        for c in nb.prange(largest.size):
-            room = rooms[c]
-            for g in range(edges[c], edges[c + 1]):
-                group(g, a_sorted, counts, starts, out, fill_value, room, extra)
-        return out
-
-    # the driver takes the arguments of the operation one by one and by their
-    # number, and hands them on in the one slot of the passes: a ``*extra``
-    # would be the same line for every operation, and the dispatcher of numba
-    # types it as a tuple in python - 15 us a call where one of them is a
-    # string, three times what a small call of the quantile takes
-    n_extras = len(func_extras(name))
+    # the sequential driver takes the arguments of the operation one by one,
+    # by their number - its signature is the one thing that differs
     if n_extras == 0:
 
         def driver(
@@ -143,8 +112,7 @@ def _group_drivers(
             fill_value: float,
             skip_negative_idx: bool,
         ) -> npt.NDArray[np.number]:
-            n_groups = resolve_max_groups(group_idx, size_arg)
-            return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, 0)
+            return answer_groups(group_idx, a, size_arg, out_dtype, fill_value, skip_negative_idx, 0)
 
     elif n_extras == 2:
 
@@ -159,16 +127,56 @@ def _group_drivers(
             first: ExtraValue,
             second: ExtraValue,
         ) -> npt.NDArray[np.number]:
-            n_groups = resolve_max_groups(group_idx, size_arg)
-            return passes(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, (first, second))
+            return answer_groups(group_idx, a, size_arg, out_dtype, fill_value, skip_negative_idx, (first, second))
 
     else:  # pragma: no cover - no operation of this shape takes another number of them
         raise NotImplementedError(f"no driver for the {n_extras} arguments of {name}")
 
-    return (
-        njit_stable(driver, name=f"{name}_driver"),
-        njit_stable(mt_passes, name=f"{name}_mt_passes", parallel=True),
-    )
+    driver = njit_stable(driver, name=f"{name}_driver")
+
+    def mt_driver(
+        n_threads: int,
+        group_idx: npt.NDArray[np.integer],
+        a: npt.NDArray[np.number],
+        size_arg: int,
+        out_dtype: np.dtype,
+        aux_dtype: np.dtype,
+        fill_value: float,
+        skip_negative_idx: bool,
+        extra: ExtraSlot,
+        machine: MachineLimits,
+        state_bytes: int,
+    ) -> npt.NDArray[np.number]:
+        # the number of the groups, resolved once for the setup and for the
+        # sequential driver behind it - inlined (``count_groups``): in this
+        # parallel function the compiler spreads its scan over the threads (5
+        # million indices: 0.5 ms against 1.5 ms)
+        n_groups = size_arg if size_arg >= 0 else count_groups(group_idx)
+        setup = group_mt_setup(group_idx, a, n_groups, ns_per_value, n_threads, skip_negative_idx)
+        if setup is None:
+            # not worth a parallel region: the sequential driver, bit for
+            # bit - called as the stub calls it, with the arguments of the
+            # operation one by one out of their tuple (the branch is decided
+            # when the driver is compiled, the zero of an operation without
+            # one never reaches the unpacking)
+            if n_extras == 0:
+                return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx)
+            return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, *extra)  # type: ignore[misc]
+        # unpacked before the prange - a tuple that crosses the parallel
+        # border trips numba's gufunc creation (parfor_lowering reads a .loc
+        # of it that is not there)
+        counts, starts, a_sorted, edges, largest = setup
+        # the same seeding of the empty groups as the sequential driver gives
+        # them
+        out = np.full(counts.size, fill_value, out_dtype)
+        rooms = [scratch(k, a.dtype) for k in largest]
+        for c in nb.prange(largest.size):
+            room = rooms[c]
+            for g in range(edges[c], edges[c + 1]):
+                group(g, a_sorted, counts, starts, out, fill_value, room, extra)
+        return out
+
+    return driver, njit_stable(mt_driver, name=f"{name}_mt_driver", parallel=True)
 
 
 def group_driver_factories(
@@ -178,8 +186,9 @@ def group_driver_factories(
     ns_per_value: float,
 ) -> tuple[Callable[[bool], Any], Callable[[bool, Any], Any]]:
     """The two factories ``build_custom_kernel`` asks for - the one of the
-    driver and the one of the parallel passes, by the nan variant - out of the
-    group function and the scratch of an operation (see ``_group_drivers``)."""
+    sequential driver and the one of the parallel driver, by the nan variant -
+    out of the group function and the scratch of an operation (see
+    ``_group_drivers``)."""
 
     @functools.cache
     def drivers(nans: bool) -> tuple[Callable[..., Any], Callable[..., Any]]:

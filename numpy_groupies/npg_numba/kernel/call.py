@@ -50,14 +50,11 @@ def build_driver_call(
     belongs to no group - or refused; it travels behind the fill value.
 
     The arguments the operation has of its own arrive as one tuple, in the
-    order of ``functions.FUNC_EXTRAS``, and travel last: the sequential driver
-    takes them one by one, the parallel one in the one slot it has for them -
-    the value itself where it is one, the tuple where they are several, a zero
-    where the operation has none.  One by one is what a small call can afford:
-    the dispatcher of numba types a tuple that holds a string in python, at
-    15 us a call of the quantile - more than the whole call takes otherwise.
+    order of ``functions.FUNC_EXTRAS``, and travel as the contract of the
+    drivers says (``kernel.build``): one by one to the sequential driver, in
+    the one slot of the parallel one.
 
-    A parallel driver takes the thread count as its first argument, read of
+    The parallel driver takes the thread count as its first argument, read of
     every call: a number captured when the call was built would break numba's
     on-disk cache (a dynamic global) and freeze the ``numba.set_num_threads``
     knob - and it is read only where the call is big enough for the parallel

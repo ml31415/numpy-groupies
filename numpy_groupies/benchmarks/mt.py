@@ -363,11 +363,16 @@ def _group_callers(handle, group_idx, a, n_groups, out_dtype, aux_dtype, fill_va
     """
     # the arguments of the operation at their defaults, as the table of the
     # package names them: one by one for the sequential driver, in its one
-    # slot for the parallel one
+    # slot for the parallel one - with the limits of the machine and the bytes
+    # of the state behind it, as ``kernel.call`` hands them
     extra = tuple(default for _name, _annotation, default in func_extras(handle.name))
     packed = 0 if not extra else extra[0] if len(extra) == 1 else extra
+    machine = package_mt.machine_limits()
+    state_bytes = handle.state_bytes_per_group_of(StateLayout(out_dtype, aux_dtype, a.dtype))
     seq = lambda: handle.driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, False, *extra)
-    par = lambda: handle.mt_driver(n_threads, group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, False, packed)
+    par = lambda: handle.mt_driver(
+        n_threads, group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, False, packed, machine, state_bytes
+    )
     return seq, par
 
 

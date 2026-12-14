@@ -2,7 +2,6 @@
 
 import functools
 from collections.abc import Callable
-from typing import Any
 
 import numba as nb
 import numpy as np
@@ -13,7 +12,7 @@ from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import build_custom_kernel
 from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_too_large_for_size
 from numpy_groupies.npg_numba.kernel.rules import rule_int64
-from numpy_groupies.npg_numba.mt import mt_thread_plan
+from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.validation import NEGATIVE_INDICES, count_groups
 
@@ -145,7 +144,7 @@ def _arg_mt_driver_factory(
     driver: Callable[..., npt.NDArray[np.int64]],
     greater: bool,
 ) -> Callable[..., npt.NDArray[np.int64]]:
-    """The parallel passes of the argmax (the greater one) and the argmin."""
+    """The parallel driver of the argmax (the greater one) and the argmin."""
     scan = _arg_scan_factory(nans, greater)
     name = "argmax" if greater else "argmin"
 
@@ -198,7 +197,8 @@ def _arg_mt_driver_factory(
         # states are released with the array they live in
         return acc_out.copy()
 
-    def mt_passes(
+    def mt_driver(
+        n_threads: int,
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
         size_arg: int,
@@ -207,9 +207,8 @@ def _arg_mt_driver_factory(
         fill_value: float,
         skip_negative_idx: bool,
         extra: ExtraSlot,
-        n_threads: int,
-        machine: Any = None,
-        state_bytes: int = 8,
+        machine: MachineLimits,
+        state_bytes: int,
     ) -> npt.NDArray[np.int64]:
         # the count of the groups is inlined (``count_groups``): in this parallel
         # function the compiler spreads its scan over the threads (5 million
@@ -264,7 +263,7 @@ def _arg_mt_driver_factory(
             raise ValueError(NEGATIVE_INDICES)
         return combine(outs, runs, pends)
 
-    return njit_stable(mt_passes, name=f"{'nan' if nans else ''}{name}_mt_passes", parallel=True)
+    return njit_stable(mt_driver, name=f"{'nan' if nans else ''}{name}_mt_driver", parallel=True)
 
 
 argmax_k = build_custom_kernel(

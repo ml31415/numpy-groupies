@@ -2,7 +2,7 @@
 
 import functools
 from collections.abc import Callable
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 import numba as nb
 import numpy as np
@@ -25,7 +25,7 @@ from numpy_groupies.npg_numba.kernel.rules import (
     rule_sumofsquares,
     rule_widen_int,
 )
-from numpy_groupies.npg_numba.mt import mt_thread_plan
+from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.validation import NEGATIVE_INDICES, count_groups
 
@@ -453,9 +453,9 @@ def _ordered_mt_driver_factory(
     driver: Callable[..., npt.NDArray[np.number]],
     last: bool,
 ) -> Callable[..., npt.NDArray[np.number]]:
-    """The parallel passes of the first (or the last): the same scan per chunk
-    of the data, the chunk states folded in index order (first wins for
-    first, last for last)."""
+    """The parallel driver of the first (or the last): the same scan per
+    chunk of the data, the chunk states folded in index order (first wins
+    for first, last for last)."""
     scan = _ordered_scan_factory(nans, last)
     name = "last" if last else "first"
 
@@ -486,7 +486,8 @@ def _ordered_mt_driver_factory(
         # states are released with the array they live in
         return acc.copy()
 
-    def mt_passes(
+    def mt_driver(
+        n_threads: int,
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
         size_arg: int,
@@ -495,9 +496,8 @@ def _ordered_mt_driver_factory(
         fill_value: float,
         skip_negative_idx: bool,
         extra: ExtraSlot,
-        n_threads: int,
-        machine: Any = None,
-        state_bytes: int = 8,
+        machine: MachineLimits,
+        state_bytes: int,
     ) -> npt.NDArray[np.number]:
         # the count of the groups is inlined (``count_groups``): in this parallel
         # function the compiler spreads its scan over the threads (5 million
@@ -542,7 +542,7 @@ def _ordered_mt_driver_factory(
             raise ValueError(NEGATIVE_INDICES)
         return combine(outs, seen)
 
-    return njit_stable(mt_passes, name=f"{'nan' if nans else ''}{name}_mt_passes", parallel=True)
+    return njit_stable(mt_driver, name=f"{'nan' if nans else ''}{name}_mt_driver", parallel=True)
 
 
 last_k = build_custom_kernel(

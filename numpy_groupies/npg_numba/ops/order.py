@@ -426,9 +426,9 @@ _percentile_driver_factory, _percentile_mt_driver_factory = group_driver_factori
 
 tick_median_k = build_custom_kernel(
     "tick_median",
-    # the numeric median's driver and parallel passes with the tick bodies:
-    # the exact int64 middle, and the NaT tick as the missing value - the
-    # answer stays on the tick grid
+    # the numeric median's drivers with the tick bodies: the exact int64
+    # middle, and the NaT tick as the missing value - the answer stays on the
+    # tick grid
     driver_factory=_tick_median_driver_factory,
     mt_driver_factory=_tick_median_mt_driver_factory,
     rule=rule_int64,
@@ -476,8 +476,8 @@ quantile_k = build_custom_kernel(
 
 percentile_k = build_custom_kernel(
     "percentile",
-    # the driver and the parallel passes of the quantile, with the argument
-    # scaled down: the percentile is the quantile in percent
+    # the drivers of the quantile, with the argument scaled down: the
+    # percentile is the quantile in percent
     driver_factory=_percentile_driver_factory,
     mt_driver_factory=_percentile_mt_driver_factory,
     rule=rule_float,
