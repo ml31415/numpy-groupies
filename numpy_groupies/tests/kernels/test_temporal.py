@@ -17,7 +17,7 @@ from numpy_groupies import npg_numba
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.temporal import temporal_fill_scalar, tick_fill
-from numpy_groupies.temporal import temporal_fill_tick
+from numpy_groupies.temporal import resolve_temporal_fill_tick
 
 # ---------------------------------------------------------------------------
 # the bare numba kernels
@@ -191,7 +191,7 @@ def test_kernel_fills_read_fill_tick_of_aggregate(fill_value):
     # the kernels of the ticks and the ones that take the durations as they
     # are read a fill the one way the engine of aggregate() reads it (#266)
     a_dtype = np.dtype("m8[s]")
-    tick = temporal_fill_tick(fill_value, a_dtype, True)
+    tick = resolve_temporal_fill_tick(fill_value, a_dtype, True)
     assert tick_fill(fill_value, a_dtype) == tick
     assert int(np.asarray(temporal_fill_scalar(fill_value, a_dtype)).view(np.int64)) == tick
 

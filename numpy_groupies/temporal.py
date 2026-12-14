@@ -179,6 +179,15 @@ def _check_fill_kind(fill_value: Any, a_dtype: np.dtype) -> None:
         raise _refuse_other_kind(fill_value, a_dtype)
 
 
+def unwrap_scalar_fill(fill_value: AFillValue) -> AFillValue:
+    """The fill a 0-d array holds, as the scalar it is: numpy reads the one as
+    the other, and the questions of a temporal fill are asked of scalars -
+    ``np.array(5)`` names the tick 5 like ``5``, ``np.array(2.5)`` is a float."""
+    if isinstance(fill_value, np.ndarray) and fill_value.ndim == 0:
+        return cast("AFillValue", fill_value[()])
+    return fill_value
+
+
 def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype) -> None:
     """Refuse a fill of an answer of dates or durations that names none of them.
 
@@ -211,10 +220,10 @@ def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype) -> None:
     )
 
 
-def temporal_fill_tick(fill_value: AFillValue, a_dtype: np.dtype, default_is_nat: bool) -> int:
+def resolve_temporal_fill_tick(fill_value: AFillValue, a_dtype: np.dtype, default_is_nat: bool) -> int:
     """The tick of a fill that ``check_temporal_fill`` let through: the missing
     answer is NaT where the function fills with NaT and the zero of the unit
-    where it fills with zero, a plain number is a tick of the unit of the
+    where it fills with zero, a plain integer is a tick of the unit of the
     input, and a date or a duration of the caller is read in that unit.
     """
     if _is_missing_answer(fill_value):
@@ -531,7 +540,7 @@ class _Context:
         """The tick of the fill of an answer of values, read once for every
         stage that fills with it: the kernel, the patches, the mean, the
         middles, and the fill handed back for the skipped rows."""
-        return temporal_fill_tick(self.fill_value, self.a_dtype, self.policy.fill_is_nat)
+        return resolve_temporal_fill_tick(self.fill_value, self.a_dtype, self.policy.fill_is_nat)
 
     def in_groups(self, mask: npt.NDArray[np.bool_]) -> npt.NDArray[np.bool_]:
         """The rows of a mask that are in a group."""
@@ -969,6 +978,9 @@ def _temporal_aggregation(
     # operations of the backend to skip its rows, and numpy about the others
     kwargs = dict(kwargs)
     skip_negative_idx = bool(kwargs.pop("skip_negative_idx", False))
+    if policy.value_result:
+        # (the fill of a 0-d array is the scalar it holds, on every path)
+        fill_value = unwrap_scalar_fill(fill_value)
     values = np.asarray(a)
     if values.ndim == 0:
         # a single date or duration stands for a column of it where a single
@@ -996,7 +1008,7 @@ def _temporal_aggregation(
         # reads it - in the words of the package and not of the stage
         check_temporal_fill(fill_value, ctx.a_dtype)
 
-    # a plain number names a tick, so the ticks answer it; a date or a
+    # a plain integer names a tick, so the ticks answer it; a date or a
     # duration is answered by the kernel that takes temporal values as they
     # are (numpy counts a timedelta64 among the integers, so ask for the
     # temporal scalars first).  Both paths owe the caller the fill of the

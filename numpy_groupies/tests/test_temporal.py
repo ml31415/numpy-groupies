@@ -22,7 +22,7 @@ import numpy_groupies as npg
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.functions import answers_one_per_item
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.temporal import TEMPORAL_NAT_FILL, temporal_fill_tick
+from numpy_groupies.temporal import TEMPORAL_NAT_FILL, resolve_temporal_fill_tick
 from numpy_groupies.tests.helpers import impl_name, is_numba
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
@@ -640,7 +640,7 @@ def test_fill_of_other_temporal_kind_is_refused(impl, func, dtype, fill, other):
 NO_VALUE_FILL_FUNCS = ["cumsum", "sort", "max", "nanmax", "first", "mean", "nanmedian", "quantile", "argmax"]
 
 
-@pytest.mark.parametrize("fill_value", [2.5, -0.5, np.float32(1.5), np.inf, "5", [1]])
+@pytest.mark.parametrize("fill_value", [2.5, -0.5, np.float32(1.5), np.inf, np.array(2.5), "5", [1]])
 @pytest.mark.parametrize("func", NO_VALUE_FILL_FUNCS)
 @pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
@@ -671,6 +671,9 @@ def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_va
         assert f"which names no {word} of {np.dtype(kind).name}" in str(refusal.value)
         if isinstance(fill_value, list):
             assert "is a sequence" in str(refusal.value)
+        if isinstance(fill_value, np.ndarray):
+            # (a 0-d array is the float it holds)
+            assert "is a float" in str(refusal.value)
     if is_numba(impl):
         with pytest.raises(TypeError) as numpy_refusal:
             npg.aggregate_np(group_idx, a, func=func, **kwargs)
@@ -687,6 +690,8 @@ def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_va
         (True, 1),
         (np.nan, np.iinfo(np.int64).min),
         (np.float32("nan"), np.iinfo(np.int64).min),
+        (np.array(7), 7),
+        (np.array(np.nan), np.iinfo(np.int64).min),
         ("one second in ms", 1),
     ],
 )
@@ -752,7 +757,7 @@ def test_temporal_fill_of_numbers_is_refused(impl, func, dtype, fill):
 def test_fill_tick_reads_plain_number_as_tick(fill, default_is_nat):
     # a plain number names its tick whatever the default of the function -
     # the one reading of the fill every stage of the engine takes (#266)
-    assert temporal_fill_tick(fill, np.dtype("m8[s]"), default_is_nat) == int(fill)
+    assert resolve_temporal_fill_tick(fill, np.dtype("m8[s]"), default_is_nat) == int(fill)
 
 
 @pytest.mark.parametrize("fill", [None, np.nan, np.float32("nan"), DEFAULT_FILL_VALUE])
@@ -761,13 +766,13 @@ def test_fill_tick_of_missing_answer_is_default_of_function(fill, default_is_nat
     # the missing answer, unnamed or a nan, is the NaT of the functions that
     # fill with it and the zero of the others
     want = np.iinfo(np.int64).min if default_is_nat else 0
-    assert temporal_fill_tick(fill, np.dtype("M8[s]"), default_is_nat) == want
+    assert resolve_temporal_fill_tick(fill, np.dtype("M8[s]"), default_is_nat) == want
 
 
 def test_fill_tick_reads_temporal_fill_in_unit_of_values():
-    assert temporal_fill_tick(np.timedelta64(5, "s"), np.dtype("m8[ms]"), True) == 5000
-    assert temporal_fill_tick(np.datetime64("1970-01-02", "D"), np.dtype("M8[s]"), True) == 86400
-    assert temporal_fill_tick(np.timedelta64("NaT", "ms"), np.dtype("m8[s]"), False) == np.iinfo(np.int64).min
+    assert resolve_temporal_fill_tick(np.timedelta64(5, "s"), np.dtype("m8[ms]"), True) == 5000
+    assert resolve_temporal_fill_tick(np.datetime64("1970-01-02", "D"), np.dtype("M8[s]"), True) == 86400
+    assert resolve_temporal_fill_tick(np.timedelta64("NaT", "ms"), np.dtype("m8[s]"), False) == np.iinfo(np.int64).min
 
 
 def test_int64_dtype_answers_ticks(impl):

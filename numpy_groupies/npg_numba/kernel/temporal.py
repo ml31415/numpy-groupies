@@ -24,7 +24,8 @@ from numpy_groupies.temporal import (
     TEMPORAL_DATETIME_REJECTED,
     TEMPORAL_TIMEDELTA_REJECTED,
     check_temporal_fill,
-    temporal_fill_tick,
+    resolve_temporal_fill_tick,
+    unwrap_scalar_fill,
 )
 from numpy_groupies.typing import AResult, AScalar
 from numpy_groupies.validation import DEFAULT_FILL_VALUE, FILL_NOT_CONVERTIBLE
@@ -81,7 +82,7 @@ def _refuse_default_marker(fill_value: Any, a_dtype: np.dtype) -> None:
 def tick_fill(fill_value: Any, a_dtype: np.dtype) -> int:
     """The tick of the fill value of a temporal column, for its tick kernel.
 
-    Nothing given and a nan are the NaT of the unit, a plain number is a tick
+    Nothing given and a nan are the NaT of the unit, a plain integer is a tick
     of that unit, and a date or a duration of the column's own kind is read in
     that unit: ``np.int64()`` of it reads its value and forgets its unit, and of
     a date even answers its seconds since the epoch.  What names no value of
@@ -90,9 +91,10 @@ def tick_fill(fill_value: Any, a_dtype: np.dtype) -> int:
     stub answers a temporal column without ever reaching the python prologue
     that asks it for the other kernels.
     """
+    fill_value = unwrap_scalar_fill(fill_value)
     _refuse_default_marker(fill_value, a_dtype)
     check_temporal_fill(fill_value, a_dtype)
-    return temporal_fill_tick(fill_value, a_dtype, True)
+    return resolve_temporal_fill_tick(fill_value, a_dtype, True)
 
 
 def temporal_fill_scalar(fill_value: Any, out_dtype: np.dtype) -> AScalar:
@@ -100,12 +102,13 @@ def temporal_fill_scalar(fill_value: Any, out_dtype: np.dtype) -> AScalar:
     (and the averaging functions' default) is the unit's NaT, an integer the
     tick it names, and a temporal value is read in the unit - a fill that
     names no value of the output is refused as ``aggregate()`` refuses it."""
+    fill_value = unwrap_scalar_fill(fill_value)
     _refuse_default_marker(fill_value, out_dtype)
     check_temporal_fill(fill_value, out_dtype)
-    # a plain number names the tick of the unit, as it does for aggregate() -
+    # a plain integer names the tick of the unit, as it does for aggregate() -
     # the value plus the ticks since the NaT would make the zero of the unit
     # the end of time and answer it with a NaT
-    tick = temporal_fill_tick(fill_value, out_dtype, True)
+    tick = resolve_temporal_fill_tick(fill_value, out_dtype, True)
     return cast("AScalar", np.asarray(tick, dtype=np.int64).view(out_dtype)[()])
 
 
