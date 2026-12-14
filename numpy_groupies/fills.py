@@ -7,56 +7,45 @@ before numpy is known to be available, and has to work without it.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, SupportsInt, cast
+import functools
+from collections.abc import Callable, Hashable
+from typing import TYPE_CHECKING, cast
 
 from numpy_groupies.functions import (
-    answers_count,
-    answers_position,
+    answers_flag,
     default_fill_values,
-    fixed_result_types,
     forced_float_types,
     forced_real_float_types,
     nan,
 )
 from numpy_groupies.registry import FuncName, fill_value_key
 from numpy_groupies.validation import (
-    FILL_NONE_NOT_HELD,
+    DEFAULT_FILL_VALUE,
     FILL_NOT_A_STRING,
-    FILL_NOT_A_VALUE_OF_THESE,
     FILL_NOT_BOOLEAN,
     FILL_NOT_CONVERTIBLE,
-    FILL_NOT_COUNT,
-    FILL_NOT_INTEGER,
-    FILL_NOT_POSITION,
     FILL_STRING_TOO_LONG,
-    KIND_WORDS,
-    KNOWN_KINDS,
-    NONE_RESULT_FUNCTIONS,
+    NUMERIC_KINDS,
+    PYTHON_KINDS,
+    check_fill_kind,
+    check_fill_of_result,
+    check_filling_with_none,
+    check_position_or_count_fill,
+    check_requested_dtype,
+    # (the kernels of the numba backend ask the words of a fill of another kind here)
+    fill_kind_refusal,  # noqa: F401
     holds_nan,
     is_complex_dtype,
     is_integer_dtype,
     is_string_dtype,
-    temporal_kind,
+    position_or_count_refusal,  # noqa: F401
+    resolve_dtype_kind,
 )
 
 if TYPE_CHECKING:
     import numpy.typing as npt
 
     from numpy_groupies.typing import AFillScalar, AFillValue, AScalar
-
-
-class DefaultFillMarker:
-    """The type of the marker that asks for the default fill value of a
-    function, resolved against the dtype of the answer (see
-    ``resolve_fill_value``).
-    """
-
-    def __repr__(self) -> str:
-        return "DEFAULT_FILL_VALUE"
-
-
-DEFAULT_FILL_VALUE = DefaultFillMarker()
 
 
 def nan_of(dtype: npt.DTypeLike | None) -> AScalar:
@@ -133,124 +122,6 @@ def check_boolean(x: AFillValue) -> None:
         raise ValueError(FILL_NOT_BOOLEAN)
 
 
-def check_filling_with_none(key: str) -> None:
-    """Refuse ``None`` as fill where no result can hold it (``DEFAULT_FILL_VALUE``
-    asks for a function's default; ``None`` is only the fill of ``func='array'``).
-
-    ``key`` is the caller-resolved name in the fill value table.
-    """
-    if key not in NONE_RESULT_FUNCTIONS:
-        raise TypeError(FILL_NONE_NOT_HELD)
-
-
-def fill_kind_refusal(fill: str, fill_kind: str, a_dtype: Any, a_kind: str | None = None) -> TypeError:
-    """The complaint about a fill of one kind among values of another.
-
-    ``fill`` is the subject of the sentence, as far as the caller reaches the
-    value: the python call names it, the typing function of a kernel knows its
-    type only and says "the fill value".  ``a_kind`` is the kind of the values
-    where the caller had to look it up itself - of a python type, say, which
-    carries no dtype of its own.
-    """
-    fill_word = KIND_WORDS[fill_kind]
-    kind = a_kind if a_kind is not None else getattr(a_dtype, "kind", None)
-    value_word = KIND_WORDS.get(kind if isinstance(kind, str) else "?", "value")
-    return TypeError(
-        FILL_NOT_A_VALUE_OF_THESE.format(
-            fill=fill,
-            fill_kind=fill_word,
-            value_word=value_word,
-            dtype=getattr(a_dtype, "name", None) or getattr(a_dtype, "__name__", None) or "no dtype",
-        )
-    )
-
-
-# what a plain python sequence of numbers is made of, as a kind of the
-# table above: the sequence has no dtype, its values tell what it holds
-PYTHON_KINDS = {bool: "b", int: "i", float: "f", complex: "c"}
-
-
-def check_fill_kind(fill_value: AFillValue, a_dtype: Any) -> None:
-    """Refuse a date and a duration as the fill of values that hold neither.
-
-    Asked of the dtype of the *values* and not of the answer: the answer of a
-    function is often no temporal value (a count, a position, the ticks of a
-    duration) and takes a number, while the fill of a temporal column is a
-    value of that column's kind and unit.  NumPy casts the one into the other
-    anyway - five seconds into the number five, a date into its seconds since
-    the epoch - which fills no group with what the caller named.
-    """
-    fill_kind = temporal_kind(fill_value)
-    kind = getattr(a_dtype, "kind", None)
-    if not isinstance(kind, str):
-        # no dtype: the python type of the values, where one exists
-        a_type = a_dtype if isinstance(a_dtype, type) else None
-        kind = PYTHON_KINDS.get(a_type, "") if a_type is not None else ""
-    if fill_kind is None or not isinstance(kind, str):
-        # neither the fill a date and a duration, nor the dtype a kind
-        return
-    if kind not in KNOWN_KINDS or kind == fill_kind:
-        return
-    raise fill_kind_refusal(f"fill_value {fill_value!r}", fill_kind, a_dtype, kind)
-
-
-def position_or_count_refusal(func_name: object) -> str | None:
-    """The words a function refuses a fill with that is no integer: the ones of
-    a position or of a count, ``None`` for every other function."""
-    if answers_position(func_name):
-        return FILL_NOT_POSITION
-    if answers_count(func_name):
-        return FILL_NOT_COUNT
-    return None
-
-
-def check_position_or_count_fill(func_name: object, fill_value: AFillValue, refuses_temporal: bool = False) -> None:
-    """Refuse a fill an arg reduction answers no position with, or a count no
-    count, in every backend alike: the position of a row and the number of
-    rows are integers, and so is the fill of a group without one.  A float
-    names neither - ``5.0`` no more than a nan or ``1.5``, which the backends
-    took apart each in a way of its own - and neither does a sequence, a
-    string or a complex number.  A bool is the integer it is; the default is
-    the package's own, ``None`` is refused where nothing can hold it.
-
-    A date and a duration are refused by the rules of their kind, in the
-    words of the temporal operation - unless ``refuses_temporal``: a kernel
-    called on its own has no such operation, and would read the tick.
-    """
-    if fill_value is None or isinstance(fill_value, DefaultFillMarker):
-        return
-    refusal = position_or_count_refusal(func_name)
-    if refusal is None:
-        return
-    if temporal_kind(fill_value) is not None and not refuses_temporal:
-        return
-    # (a python int is one, a bool among them; a scalar of numpy tells its
-    # kind by its dtype and has no length - an array has one, even of no
-    # dimension, and is no scalar the compiled backend could take.  Another
-    # Integral of python is no integer numpy or the compiler know)
-    if isinstance(fill_value, int):
-        return
-    kind = getattr(getattr(fill_value, "dtype", None), "kind", None)
-    if kind in ("b", "i", "u") and not hasattr(fill_value, "__len__"):
-        return
-    raise TypeError(refusal.format(func=func_name, fill=fill_value))
-
-
-def check_fill_value_for_type(fill_value: AFillValue, target: type) -> None:
-    """Refuse a ``fill_value`` the result type cannot hold, told without numpy:
-    booleans fill with 0 or 1, counts and positions with anything int()-able
-    (an integer by then: ``check_position_or_count_fill`` refused the rest).
-    """
-    if target is bool:
-        check_boolean(fill_value)
-    elif target is int:
-        try:
-            int(cast("SupportsInt", fill_value))
-        except (TypeError, ValueError):
-            # (int() refuses a complex number with a TypeError)
-            raise ValueError(FILL_NOT_INTEGER)
-
-
 def check_fill_value_for_dtype(fill_value: AFillValue, dtype: npt.DTypeLike) -> AFillScalar:
     """The fill value as the output dtype holds it - a kernel's check, without
     the function-specific part (a nan does not fit an integer output).
@@ -282,17 +153,89 @@ def check_fill_value_for_dtype(fill_value: AFillValue, dtype: npt.DTypeLike) -> 
         raise ValueError(FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__)) from err
 
 
+def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None) -> None:
+    """Refuse a fill the requested dtype does not hold, and one of a flag that
+    is no flag - the two results whose dtype is no derivation, and that are
+    known before the input is.  The default fill of the function is the one
+    of that dtype, and the one of a flag a flag.  A callable of the caller is
+    held to the dtype it asks for like a function of the package."""
+    target = dtype if dtype is not None else (bool if answers_flag(func_name) else None)
+    if target is None or (dtype is None and fill_value is DEFAULT_FILL_VALUE):
+        return
+    if not (isinstance(target, type) and target in PYTHON_KINDS) and resolve_dtype_kind(target) in NUMERIC_KINDS:
+        # the default of a numpy dtype is resolved against the dtype itself:
+        # its name and its scalar type tell no integer from a float to the
+        # resolution, which knows the dtypes and the types of python
+        import numpy as np
+
+        target = np.dtype(target)
+    key = cast("str | Callable[..., AScalar]", func_name)
+    check_fill_of_result(resolve_fill_value(key, fill_value, target), target, requested=True)
+
+
+def check_fill_and_dtype(
+    func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None
+) -> None:
+    """The fill value and the dtype of a call, checked before its input in
+    every backend - the compiled one refuses a fill of the wrong type at
+    typing, before it sees any data, so the others do so too.
+
+    The kind of the fill is asked of the values where they have a dtype
+    already (a sequence has none before its validation, and is asked after
+    it), the integer rule of a position and of a count, the kind of the
+    requested dtype against the answer of the function, and the fill against
+    the requested dtype - and ``None`` first, where the result holds none.
+
+    Every call asks it, the plain one of the compiled backend too, so the
+    answer is memoized for the hashable arguments (a refusal is not, and is
+    raised anew); the type of the fill is part of the key, as ``5 == 5.0``.
+    """
+    key = (func_name, fill_value, type(fill_value), dtype, values_dtype)
+    try:
+        hash(key)
+    except TypeError:
+        # a sequence of a fill, a dtype of a list: asked without the memo
+        _check_fill_and_dtype(func_name, fill_value, dtype, values_dtype)
+        return
+    _check_fill_and_dtype_cached(*cast("tuple[Hashable, ...]", key))
+
+
+@functools.lru_cache(maxsize=256)
+def _check_fill_and_dtype_cached(
+    func_name: Hashable, fill_value: Hashable, fill_type: Hashable, dtype: Hashable, values_dtype: Hashable
+) -> None:
+    _check_fill_and_dtype(
+        func_name,
+        cast("AFillValue", fill_value),
+        cast("npt.DTypeLike | None", dtype),
+        cast("npt.DTypeLike | None", values_dtype),
+    )
+
+
+def _check_fill_and_dtype(
+    func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None
+) -> None:
+    if fill_value is None:
+        check_filling_with_none(fill_value_key(cast("str | Callable[..., AScalar]", func_name)))
+    if values_dtype is not None:
+        check_fill_kind(fill_value, values_dtype)
+    check_position_or_count_fill(func_name, fill_value)
+    check_requested_dtype(func_name, dtype, values_dtype)
+    check_requested_fill(func_name, fill_value, dtype)
+
+
 def check_fill_value(
-    fill_value: AFillValue, dtype: npt.DTypeLike, func: str | Callable[..., AScalar] | None = None
+    fill_value: AFillValue,
+    dtype: npt.DTypeLike,
+    func: str | Callable[..., AScalar] | None = None,
+    *,
+    requested: bool,
 ) -> AFillValue | None:
-    if func in ("all", "any", "allnan", "anynan"):
-        check_boolean(fill_value)
+    """The fill value as the result holds it, refused where it holds none of it
+    (``check_fill_of_result``) - ``requested`` says the dtype is the caller's.
+    A flag holds a flag, whatever the dtype."""
+    if answers_flag(func):
+        check_fill_of_result(fill_value, bool, requested=True)
         return None
+    check_fill_of_result(fill_value, dtype, requested)
     return check_fill_value_for_dtype(fill_value, dtype)
-
-
-def check_fixed_fill_value(func: str | Callable[..., AScalar], fill_value: AFillValue) -> None:
-    """Refuse a ``fill_value`` the fixed result type of ``func`` cannot hold."""
-    target = fixed_result_types.get(fill_value_key(func))
-    if target is not None:
-        check_fill_value_for_type(fill_value, target)

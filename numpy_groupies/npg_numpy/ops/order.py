@@ -6,15 +6,11 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.fills import nan_of
-from numpy_groupies.functions import QUANTILE_METHODS
 from numpy_groupies.interpolation import interpolate
 from numpy_groupies.npg_numpy.steps import group_order
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AScalar
-
-# the quantile interpolations between the two values it falls between, under
-# the names numpy uses for them
-_QUANTILE_METHODS = QUANTILE_METHODS
+from numpy_groupies.validation import check_quantile_arguments
 
 
 def median_op(
@@ -95,10 +91,7 @@ def quantile_op(
     quantile_op(group_idx, a, np.max(group_idx) + 1, q=0.5)
     >>> array([0. , 8. , 4.5, 3. , 0. , 0. , 0. , 7.5, 0. ])
     """
-    if method not in _QUANTILE_METHODS:
-        raise ValueError(f"unknown interpolation method '{method}' - use one of {sorted(_QUANTILE_METHODS)}")
-    if not 0.0 <= q <= 1.0:
-        raise ValueError("Quantiles must be in the range [0, 1]")
+    check_quantile_arguments("quantile", q, method)
     if group_idx.size == 0:
         return np.full(size, fill_value, dtype=dtype or np.result_type(a, np.float64))
     # every group's values in one contiguous block - any argsort kind works,
@@ -164,8 +157,7 @@ def percentile_op(
     method: str = "linear",
 ) -> npt.NDArray[np.inexact]:
     """The percentile of the values within each group - the quantile in percent."""
-    if not 0.0 <= q <= 100.0:
-        raise ValueError("Percentiles must be in the range [0, 100]")
+    check_quantile_arguments("percentile", q, method)
     return quantile_op(group_idx, a, size, fill_value, dtype=dtype, q=q / 100.0, method=method)
 
 
@@ -206,8 +198,7 @@ def _temporal_group_quantile(
     starts = np.zeros(size, dtype=np.intp)
     np.cumsum(counts[:-1], out=starts[1:])
     ret = np.full(size, NAT_TICK, dtype=np.int64)
-    if method not in _QUANTILE_METHODS:
-        raise ValueError(f"unknown interpolation method '{method}' - use one of {sorted(_QUANTILE_METHODS)}")
+    check_quantile_arguments("quantile", q, method)
     for grp in np.flatnonzero(counts):
         count = int(counts[grp])
         block = values[starts[grp] : starts[grp] + count]

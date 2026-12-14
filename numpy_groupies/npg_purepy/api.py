@@ -11,9 +11,9 @@ from typing import TYPE_CHECKING, Any, cast
 
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
+    check_fill_and_dtype,
     check_fill_kind,
-    check_fixed_fill_value,
-    check_position_or_count_fill,
+    check_fill_value,
     resolve_fill_value,
 )
 from numpy_groupies.functions import (
@@ -43,7 +43,7 @@ from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
     FILL_NOT_A_STRING,
     GROUP_IDX_TOO_MANY_DIMS,
-    LENGTH_MISMATCH,
+    LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
     NON_INTEGER_GROUP_IDX,
     OUTPUT_SIZE_NOT_SCALAR,
@@ -52,7 +52,9 @@ from numpy_groupies.validation import (
     TOO_LARGE_FOR_SIZE,
     TOPK_NEEDS_FLAT_GROUP_IDX,
     check_complex_dtype,
+    check_function_arguments,
     check_integer_variance_span_overflow,
+    check_requested_dtype,
     check_scalar_input,
     check_string_function,
     check_topk_k,
@@ -60,6 +62,7 @@ from numpy_groupies.validation import (
     count_groups,
     is_integer_dtype,
     is_scalar_input,
+    temporal_kind,
 )
 
 if TYPE_CHECKING:
@@ -133,6 +136,41 @@ def _is_flat(values: Sequence[Any]) -> bool:
     return not isinstance(first, (list, tuple)) and getattr(first, "ndim", 0) == 0
 
 
+def _dtype_of_values(vals: Sequence[Any]) -> Any:
+    """The dtype numpy makes of a sequence of values, the one the other
+    backends ask the rules of - the python type of the values where numpy is
+    not there."""
+    try:
+        import numpy as np  # noqa: PLC0415 - numpy is optional to this implementation
+    except ImportError:
+        return _a_dtype(vals)
+    return np.asarray(vals).dtype
+
+
+def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value: AFillValue, n: int) -> None:
+    """The fill of a result whose dtype no caller asked for, checked against
+    the dtype numpy derives for these values - a fill a result of int8 does not
+    hold, a nan among integers, are refused as the numpy based backends refuse
+    them.  Python numbers have no dtype to derive one from without numpy: where
+    numpy is missing, the result holds whatever python numbers hold.  ``n`` is
+    the number of the values the sums climb their ladder with: the rows of
+    the groups, as the numpy backend counts them (a nan is no value of the
+    integers whose ladder it is).
+    """
+    try:
+        # imported here, not at the top: this implementation has to work
+        # without numpy, and only asks it where it is there
+        import numpy as np  # noqa: PLC0415 - numpy is optional to this implementation
+
+        from numpy_groupies.dtypes import resolve_output_dtype  # noqa: PLC0415 - the dtypes are numpy's
+    except ImportError:
+        return
+    values_dtype = np.asarray(vals).dtype
+    if values_dtype.kind not in "biufc":
+        return
+    check_fill_value(fill_value, resolve_output_dtype(None, funcname, values_dtype, n), func=funcname, requested=False)
+
+
 def aggregate(
     group_idx: npt.NDArray[np.integer] | Sequence[Any],
     a: AValue | Sequence[Any],
@@ -155,21 +193,6 @@ def aggregate(
         raise NotImplementedError("axis arg not supported in purepy implementation.")
     if out is not None:
         raise NotImplementedError("out= is only supported by the numba implementation")
-    if len(idx) == 0:
-        raise ValueError(EMPTY_GROUP_IDX)
-    if not is_scalar_input(vals) and not _is_flat(vals):
-        raise ValueError("a must be scalar or 1 dimensional, use .ravel to flatten. Alternatively specify axis.")
-    # the shape of the labels is asked before what they are made of, as in every
-    # other path: labels of more than two dimensions name no group in any
-    # implementation, so this is the one complaint every backend says in the very
-    # same words, while the two-dimensional ones below are a gap of this
-    # implementation alone
-    if count_dimensions(idx) > 2:
-        raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
-    # a label that is no index is refused in the words of the package
-    labels_dtype = getattr(idx, "dtype", None)
-    if labels_dtype is not None and not is_integer_dtype(labels_dtype):
-        raise TypeError(NON_INTEGER_GROUP_IDX)
 
     # the func is resolved before anything is measured of the labels or the
     # sizes, so a refused call speaks in the words of the package, not of
@@ -185,6 +208,28 @@ def aggregate(
         funcname, op, _temporal_op = dispatch.custom(func)
     if op is None:
         raise missing_impl_error(funcname)
+
+    # the fill value, the dtype and the function's own arguments come before
+    # the input, in every backend alike - values of a dtype are asked of it
+    # here, a sequence of python values below
+    check_fill_and_dtype(funcname, fill_value, dtype, getattr(vals, "dtype", None))
+    check_function_arguments(funcname, kwargs)
+
+    if len(idx) == 0:
+        raise ValueError(EMPTY_GROUP_IDX)
+    if not is_scalar_input(vals) and not _is_flat(vals):
+        raise ValueError("a must be scalar or 1 dimensional, use .ravel to flatten. Alternatively specify axis.")
+    # the shape of the labels is asked before what they are made of, as in every
+    # other path: labels of more than two dimensions name no group in any
+    # implementation, so this is the one complaint every backend says in the very
+    # same words, while the two-dimensional ones below are a gap of this
+    # implementation alone
+    if count_dimensions(idx) > 2:
+        raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
+    # a label that is no index is refused in the words of the package
+    labels_dtype = getattr(idx, "dtype", None)
+    if labels_dtype is not None and not is_integer_dtype(labels_dtype):
+        raise TypeError(NON_INTEGER_GROUP_IDX)
 
     # Check for 2d group_idx
     if size is None:
@@ -244,7 +289,7 @@ def aggregate(
         # [()] is the dtype preserving way to get the value out of a 0d array
         vals = [cast(Any, vals)[()] if hasattr(vals, "shape") else vals] * len(idx)
     elif len(idx) != len(vals):
-        raise ValueError(LENGTH_MISMATCH)
+        raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
 
     # dates and durations are no values this implementation computes with: it
     # reads its values as python objects and has no numpy to reach their ticks
@@ -253,9 +298,13 @@ def aggregate(
     if isinstance(kind, str) and kind in TEMPORAL_KINDS:
         raise NotImplementedError(TEMPORAL_VALUES_NOT_SUPPORTED)
     # the kind rule of the package, of the values and before the fill is
-    # resolved: no number is a date and no number a duration
+    # resolved: no number is a date and no number a duration - asked again of
+    # a sequence of python values, which had no dtype to ask before
+    if values_dtype is None and temporal_kind(fill_value) is not None:
+        # a date or a duration is a scalar of numpy, and numpy is there to say
+        # what the values are made of, as it says it for the other backends
+        check_fill_kind(fill_value, _dtype_of_values(vals))
     check_fill_kind(fill_value, values_dtype if values_dtype is not None else _a_dtype(vals))
-    check_position_or_count_fill(funcname, fill_value)
 
     # nan is only a sensible default where the output datatype can hold it;
     # the averaging functions answer floats, the squared sums stay exact
@@ -290,11 +339,19 @@ def aggregate(
     # nan, and the fill of a group without values is one - the guess of the
     # element types would say otherwise
     fill_dtype = values_dtype if getattr(values_dtype, "kind", None) == "O" else result_dtype
+    # (the default of a function is one of every result it derives)
+    is_default_fill = fill_value is DEFAULT_FILL_VALUE
     fill_value = resolve_fill_value(funcname, fill_value, fill_dtype)
-    check_fixed_fill_value(funcname, fill_value)
     if dtype is not None and isinstance(funcname, str):
+        # the rules of the values, asked again of a sequence of python values;
         # the one place where this implementation has to reject a non-complex dtype
+        check_requested_dtype(funcname, dtype, values_dtype if values_dtype is not None else _dtype_of_values(vals))
         check_complex_dtype(_a_dtype(vals), dtype, funcname)
+    elif isinstance(funcname, str) and not is_object_column and not is_default_fill:
+        # (a pass over the labels and one over the values, paid only for a fill
+        # of the caller's own: the default fill fits every derived dtype)
+        n_in_groups = sum(1 for value in idx if int(value) >= 0) if skip_negative_idx else len(idx)
+        _check_fill_of_derived_result(funcname, vals, fill_value, n_in_groups)
 
     # the rows of a skipped negative label are in no group - taken out after
     # the dtypes and the checks are asked of all of the values: the positions

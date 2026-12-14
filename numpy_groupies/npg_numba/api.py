@@ -10,7 +10,7 @@ import numpy.typing as npt
 
 from numpy_groupies.dtypes import is_temporal_input
 from numpy_groupies.exact import exact_integer_group_mean
-from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_kind, check_position_or_count_fill, resolve_fill_value
+from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_and_dtype, resolve_fill_value
 from numpy_groupies.functions import aggregate_common_doc, answers_position
 from numpy_groupies.inputs import (
     drop_skipped_rows,
@@ -24,7 +24,13 @@ from numpy_groupies.registry import (
     missing_impl_error,
 )
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
-from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA, check_topk_input, count_groups
+from numpy_groupies.validation import (
+    EMPTY_GROUP_IDX,
+    OBJECT_COLUMN_NOT_FOR_NUMBA,
+    check_function_arguments,
+    check_topk_input,
+    count_groups,
+)
 
 
 def _into_out(ret: AResult, out: AResult | None) -> AResult:
@@ -129,11 +135,14 @@ def aggregate(
     # takes them apart, refuses what numpy refuses and answers a temporal
     # value - only the functions of the package go through it, and their
     # numpy aliases are the same functions, so np.mean gets its answer
-    # the kind of a fill value is asked of the values and not of the answer:
-    # no count, no position and no tick of another kind is a date, and the
-    # kernels behind this call would answer the compiler's TypingError instead
-    check_fill_kind(fill_value, getattr(a, "dtype", None))
-    check_position_or_count_fill(funcname, fill_value)
+    # the fill value, the dtype and the function's own arguments come before
+    # the input, in every backend alike: the kernels behind this call would
+    # answer the compiler's TypingError instead.  The kind of a fill value is
+    # asked of the values and not of the answer - no count, no position and no
+    # tick of another kind is a date - of values of a dtype here, of a
+    # sequence after its validation
+    check_fill_and_dtype(funcname, fill_value, dtype, getattr(a, "dtype", None))
+    check_function_arguments(funcname, kwargs)
 
     a_dtype = getattr(a, "dtype", None)
     if a_dtype is not None and a_dtype.kind == "O" and funcname != "array":

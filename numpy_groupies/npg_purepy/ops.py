@@ -10,7 +10,6 @@ import operator
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from numpy_groupies.functions import QUANTILE_METHODS
 from numpy_groupies.interpolation import interpolate
 from numpy_groupies.registry import (
     Registry,
@@ -21,7 +20,7 @@ from numpy_groupies.registry import (
 from numpy_groupies.registry import (
     aliasing_py as aliasing,
 )
-from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX
+from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX, check_quantile_arguments
 
 
 def _sum(x: Sequence[Any]) -> Any:
@@ -295,10 +294,7 @@ def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
     (linear, lower, higher, midpoint, nearest).  A nan poisons the whole
     group, like it poisons the median.
     """
-    if method not in QUANTILE_METHODS:
-        raise ValueError(f"unknown interpolation method '{method}' - use one of {sorted(QUANTILE_METHODS)}")
-    if not 0.0 <= q <= 1.0:
-        raise ValueError("Quantiles must be in the range [0, 1]")
+    check_quantile_arguments("quantile", q, method)
     if any(val != val for val in x):
         # any nan poisons the whole group, shaped like the values
         return x[0] * math.nan

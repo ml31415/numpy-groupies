@@ -6,9 +6,8 @@ from typing import Any, SupportsFloat, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.fills import DefaultFillMarker
 from numpy_groupies.typing import AScalar
-from numpy_groupies.validation import EXACT_FLOAT64_INTEGER_LIMIT
+from numpy_groupies.validation import EXACT_FLOAT64_INTEGER_LIMIT, DefaultFillMarker
 
 
 def exact_integer_group_mean(
