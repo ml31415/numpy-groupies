@@ -155,6 +155,10 @@ def aggregate_with(
         skip_negative_idx=skip_negative_idx,
     )
     group_idx, a, flat_size, ndim_idx = validated[:4]
+    # the rows of the call, skipped ones included: the dtype of a sum is
+    # derived from them, as in every backend - from the arguments, not from
+    # the labels
+    n_rows = len(group_idx)
     # the rows of a skipped negative label: in no group, and out of the call
     keep = None
     if skip_negative_idx:
@@ -205,9 +209,10 @@ def aggregate_with(
             a, group_idx = _drop_nans(funcname, a, group_idx)
 
         a = widen_strings(a, funcname, fill_value, dtype)
-        # the overflow guess needs the (nan-filtered) input length;
-        # flat_size counts output groups and can be much smaller
-        dtype = check_dtype(dtype, funcname, a, len(group_idx))
+        # the overflow guess counts the rows of the call - the values of its
+        # ladder hold no nan to filter; flat_size counts output groups and
+        # can be much smaller
+        dtype = check_dtype(dtype, funcname, a, n_rows)
         # the kind of a fill value is asked of the values and not of the
         # answer: no count, no position and no tick of another kind is a date
         check_fill_kind(fill_value, getattr(a, "dtype", None))

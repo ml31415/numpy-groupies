@@ -340,7 +340,8 @@ aggregate_common_doc = """
         ``ValueError`` by default, its row is skipped with ``True`` - the row
         is in no group, as if it had never been there, for every function
         alike (a missing key, not a missing value: ``nan`` in ``a`` is the
-        business of the ``nan`` functions).  With ``size=None`` the largest label that is
+        business of the ``nan`` functions) - but the derived dtype of a sum,
+        which counts the rows of the call, skipped ones included.  With ``size=None`` the largest label that is
         not negative sets the size - no group where every label is negative.
         The functions that answer per row (``cumsum``, ``sort``, ...) give a
         skipped row the ``fill_value`` - the ``sort``, which fills no hole of

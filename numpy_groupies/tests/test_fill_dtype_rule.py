@@ -433,28 +433,53 @@ def test_widened_answer_into_out():
     np.testing.assert_array_equal(out, aggregate_ref(GROUP_IDX, INTS, func="sum", fill_value=1.5))
 
 
+# the edges of a step of the ladder of the sums: the count of all rows of the
+# call decides, the skipped ones among them, on either side of the edge -
+# the values, the rows in groups, the rows skipped, the dtype of the sum
+_LADDER_EDGES = [
+    (np.bool_, 127, 0, np.int8),
+    (np.bool_, 117, 10, np.int8),
+    (np.bool_, 118, 10, np.int32),
+    # the call of #274: the dtype of 130 rows
+    (np.bool_, 120, 10, np.int32),
+    (np.bool_, 128, 0, np.int32),
+    (np.int8, 1, 0, np.int8),
+    (np.int8, 1, 1, np.int32),
+]
+
+
 @pytest.mark.parametrize("func", ["sum", "nansum", "cumsum", "nancumsum"])
 @pytest.mark.parametrize("fill_value", [DEFAULT_FILL_VALUE, 100, 200])
 @pytest.mark.parametrize("size", [None, 2])
-@pytest.mark.parametrize(("in_groups", "ladder_dtype"), [(120, np.int8), (300, np.int32)])
+@pytest.mark.parametrize(
+    ("values_dtype", "in_groups", "skipped", "ladder_dtype"),
+    _LADDER_EDGES,
+    ids=[f"{np.dtype(dtype)}-{rows}+{skipped}" for dtype, rows, skipped, _ in _LADDER_EDGES],
+)
 @pytest.mark.parametrize("labels_dtype", [np.int64, np.int32])
-def test_derived_dtype_counts_the_rows_in_groups(impl, func, fill_value, size, in_groups, ladder_dtype, labels_dtype):
-    """The dtype of a sum of flags is derived from the number of the rows in
-    groups - a skipped row is in none, in every backend (#274) - and widened
-    for a fill it does not hold.  120 rows in groups sum in int8 (130 would
-    not), 300 rows need int32 with the skipped ones or without.  The ladder
-    is the package's own, so the numpy backend is the measure here, not the
-    loop."""
-    group_idx = np.r_[np.zeros(in_groups, int), -np.ones(10, int)].astype(labels_dtype)
-    values = np.ones(in_groups + 10, bool)
+def test_derived_dtype_counts_all_rows_of_the_call(
+    impl, func, fill_value, size, values_dtype, in_groups, skipped, ladder_dtype, labels_dtype
+):
+    """The dtype of a sum of flags or narrow integers is derived from the
+    number of all rows of the call, the skipped ones included, in every
+    backend (#274) - from the arguments, no label is read for it - and
+    widened for a fill it does not hold.  118 flags in groups beside 10
+    skipped rows sum in int32, the dtype of 128 rows; with ``fill_value=200``
+    nothing widens there, int32 holds it.  The ladder is the package's own,
+    so the numpy backend is the measure here, not the loop, and the dtype is
+    pinned."""
+    group_idx = np.r_[np.zeros(in_groups, int), -np.ones(skipped, int)].astype(labels_dtype)
+    values = np.ones(in_groups + skipped, values_dtype)
     kwargs = {"func": func, "size": size, "skip_negative_idx": True, "fill_value": fill_value}
     _assert_does_what_the_reference_does(
         impl,
         lambda: npg_numpy.aggregate(group_idx, values, **kwargs),
         lambda: impl.aggregate(group_idx, values, **kwargs),
     )
-    if not is_purepy(impl) and fill_value != 200:
-        assert np.asarray(impl.aggregate(group_idx, values, **kwargs)).dtype == ladder_dtype
+    if not is_purepy(impl):
+        # (200 is no int8: a sum of int8 widens to int32 for it)
+        want = np.int32 if fill_value == 200 else ladder_dtype
+        assert np.asarray(impl.aggregate(group_idx, values, **kwargs)).dtype == want
 
 
 @pytest.mark.parametrize(
@@ -471,15 +496,15 @@ def test_derived_dtype_counts_the_rows_in_groups(impl, func, fill_value, size, i
     ],
     ids=["labels of two dimensions", "axis"],
 )
-def test_derived_dtype_counts_the_rows_in_groups_beyond_one_dimension(impl, skip_purepy, group_idx, values, kwargs):
-    """The dtype of the sum is derived from the rows in groups with labels of
-    more dimensions and along an axis as well: 120 of them sum in int8
-    (#274)."""
+def test_derived_dtype_counts_all_rows_of_the_call_beyond_one_dimension(impl, skip_purepy, group_idx, values, kwargs):
+    """The dtype of the sum is derived from all rows of the call with labels
+    of more dimensions and along an axis as well: 120 of them in groups and
+    10 or 20 skipped sum in int32, the dtype of 130 or 140 rows (#274)."""
     kwargs = {"func": "sum", "skip_negative_idx": True, **kwargs}
     got = impl.aggregate(group_idx, values, **kwargs)
     want = npg_numpy.aggregate(group_idx, values, **kwargs)
     np.testing.assert_array_equal(got, want)
-    assert got.dtype == want.dtype == np.int8
+    assert got.dtype == want.dtype == np.int32
 
 
 @pytest.mark.parametrize("func", ["sort", "topk"])

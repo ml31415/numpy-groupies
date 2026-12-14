@@ -20,7 +20,6 @@ from numpy_groupies.driver import aliasing
 from numpy_groupies.dtypes import (
     resolve_held_fill,
     resolve_output_dtype,
-    resolve_rows_settling_dtype,
     scalar_dtype,
     widen_for_fill,
     widen_strings,
@@ -33,7 +32,6 @@ from numpy_groupies.fills import (
 )
 from numpy_groupies.functions import ExtraValues, func_extras
 from numpy_groupies.inputs import position_marker, shape_answer, validate_input
-from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS, round_float16
@@ -160,70 +158,6 @@ def _dtype_fill_plan(
     return _dtype_fill_plan_cached(
         func, a_dtype, cast("_KeyedDType", dtype), cast("_HashableFillValue", fill_value), fill_types, n, scalar
     )
-
-
-# ``resolve_rows_settling_dtype``, memoized like the plan it is asked for:
-# per function, dtype of the values and number of rows
-_rows_settling_dtype = functools.lru_cache(maxsize=256)(resolve_rows_settling_dtype)
-
-
-@njit_stable
-def _count_rows_in_groups_up_to(group_idx: npt.NDArray[np.integer], enough: int) -> int:
-    """The number of the rows whose label is not negative, counted no further
-    than ``enough``.
-
-    From ``enough`` rows in groups on the dtype of the sum no longer changes,
-    so a call that skips few rows stops after reading about ``enough`` labels.
-    """
-    # label by label: as fast as the memory either way (0.33 ms per million
-    # labels, against 0.58 ms in blocks of 4096 counted at once)
-    counted = 0
-    for label in group_idx:
-        if label >= 0:
-            counted += 1
-            if counted == enough:
-                break
-    return counted
-
-
-def _count_rows_deciding_sum_dtype(
-    func: str,
-    a_dtype: np.dtype,
-    dtype: npt.DTypeLike | None,
-    group_idx: npt.NDArray[np.integer],
-    skip_negative_idx: bool,
-) -> int:
-    """The row count the dtype of the sum is derived from: the number of rows
-    in groups as the numpy backend counts them (a skipped row is in no group),
-    or ``n = len(group_idx)`` where that gives the same dtype.
-
-    - the dtype depends on no count (another function, values of floats, of
-      int64 or uint64, a dtype of the caller): 0, one plan for every length;
-    - nothing skipped (``skip_negative_idx=False``): ``n``, and no label is
-      read;
-    - rows may be skipped: the rows in groups are counted up to ``enough``,
-      the smallest count that gives the dtype of ``n`` rows.  Reached: ``n``,
-      since every count from ``enough`` to ``n`` gives that dtype.  Not
-      reached: the exact count, which gives a narrower dtype.
-
-    Example: the sum of a million flags is int32, and int32 starts at 128
-    rows.  A call that skips a few rows reads about 128 labels and answers
-    ``n``; one with 100 rows in groups reads them all and answers 100, a sum
-    of int8.
-    """
-    if dtype is not None or func not in _N_DEPENDENT_FUNCS or a_dtype not in _N_DEPENDENT_ADTYPES:
-        return 0
-    n = len(group_idx)
-    if not skip_negative_idx:
-        return n
-    enough = _rows_settling_dtype(func, a_dtype, n)
-    if enough == 0:
-        return n
-    # (an array of numpy itself: the slow path hands on what the validation
-    # made of the labels, a subclass of an array among them)
-    counted = int(_count_rows_in_groups_up_to(np.asarray(group_idx), enough))
-    # enough rows in groups: the dtype of n rows; fewer: their exact count
-    return n if counted >= enough else counted
 
 
 def _is_float16_fill(fill_value: AFillValue) -> bool:
@@ -384,7 +318,9 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             and a.shape[0] == group_idx.size
         ):
             a_key = a.dtype
-            n_key = _count_rows_deciding_sum_dtype(func, a_key, dtype, group_idx, skip_negative_idx)
+            # the rows of the call, skipped ones included: the dtype of a sum
+            # is derived from the arguments, and no label is read for it
+            n_key = len(group_idx) if (func in _N_DEPENDENT_FUNCS and a_key in _N_DEPENDENT_ADTYPES) else 0
             try:
                 # a dtype that is no key of the cache raises there, which is caught
                 plan_dtype, plan_fill = _dtype_fill_plan(func, a_key, dtype, fill_value, n_key, False)
@@ -434,7 +370,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         # a scalar reaches the compiled driver as a full column of that one
         # value, so its dtype is all that is left to resolve the plan from
         a_key = scalar_dtype(a) if scalar else cast("npt.NDArray[np.generic]", a).dtype
-        n_key = _count_rows_deciding_sum_dtype(func, a_key, dtype, group_idx, skip_negative_idx)
+        n_key = len(group_idx) if (func in _N_DEPENDENT_FUNCS and a_key in _N_DEPENDENT_ADTYPES) else 0
         # the kind of the fill, asked again of a sequence that had no dtype
         # to ask before its validation
         check_fill_kind(fill_value, a_key)

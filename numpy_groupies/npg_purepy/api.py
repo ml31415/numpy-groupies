@@ -155,8 +155,8 @@ def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value
     the numpy based backends refuse it.  Python numbers have no dtype to
     derive one from without numpy: where numpy is missing, the result holds
     whatever python numbers hold.  ``n`` is the number of the rows the dtype
-    of a sum is derived from: the rows of the groups, as the numpy backend
-    counts them (a nan is no value of the integers whose ladder it is).
+    of a sum is derived from: the rows of the call, skipped ones included, as
+    every backend counts them.
     """
     try:
         # imported here, not at the top: this implementation has to work
@@ -353,10 +353,9 @@ def aggregate(
         check_requested_dtype(funcname, dtype, values_dtype if values_dtype is not None else _dtype_of_values(vals))
         check_complex_dtype(_a_dtype(vals), dtype, funcname)
     elif isinstance(funcname, str) and not is_object_column and not is_default_fill:
-        # (a pass over the labels and one over the values, paid only for a fill
-        # of the caller's own: the default fill fits every derived dtype)
-        n_in_groups = sum(1 for value in idx if int(value) >= 0) if skip_negative_idx else len(idx)
-        _check_fill_of_derived_result(funcname, vals, fill_value, n_in_groups)
+        # (a pass over the values, paid only for a fill of the caller's own:
+        # the default fill fits every derived dtype)
+        _check_fill_of_derived_result(funcname, vals, fill_value, len(idx))
 
     # the rows of a skipped negative label are in no group - taken out after
     # the dtypes and the checks are asked of all of the values: the positions

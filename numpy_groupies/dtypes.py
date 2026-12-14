@@ -189,39 +189,6 @@ _forced_same_type = {
 }
 
 
-def _largest_summand(a_dtype: np.dtype) -> int:
-    """The largest value one row adds to a sum of integers or flags (1 for a
-    flag): the sum of ``n`` rows is at most ``n`` times it."""
-    return 1 if a_dtype.kind == "b" else int(np.iinfo(a_dtype).max)
-
-
-def resolve_rows_settling_dtype(func: str, a_dtype: np.dtype, n: int) -> int:
-    """The smallest number of rows whose sum has the dtype the sum of ``n``
-    rows has.
-
-    The dtype of a sum of integers or flags widens with the number of rows
-    added (``resolve_output_dtype``, a step of ``_next_int_dtype`` at a time),
-    so every number of rows from this one up to ``n`` gives that same dtype.
-    0 where the dtype does not depend on the number of rows (floats, int64,
-    uint64, another function), and where ``n`` rows give the dtype of no row.
-
-    Example: a sum of 1,000,000 flags is int32, and int32 starts at 128 rows
-    (127 is the largest sum int8 holds) - the answer is 128.
-    """
-    dtype = resolve_output_dtype(None, func, a_dtype, n)
-    # the dtypes the sum widens through, from the one of the values
-    steps = [a_dtype]
-    while steps[-1].name in _next_int_dtype:
-        steps.append(np.dtype(_next_int_dtype[steps[-1].name]))
-    # (beyond the widest integer, ``minimum_dtype`` answers float64)
-    steps.append(np.dtype(np.float64))
-    if a_dtype.kind not in "iub" or dtype not in steps[1:]:
-        return 0
-    # one row more than the dtype one step narrower holds the sum of
-    narrower = steps[steps.index(dtype) - 1]
-    return _largest_summand(narrower) // _largest_summand(a_dtype) + 1
-
-
 def check_dtype(
     dtype: npt.DTypeLike | None,
     func_str: str | Callable[..., AScalar],
@@ -295,10 +262,13 @@ def resolve_output_dtype(
         if a_dtype in (np.dtype(np.int64), np.dtype(np.uint64)):
             # already the widest (TODO: strictly speaking it might need float)
             return a_dtype
-        if a_dtype.kind in "iub":
+        if np.issubdtype(a_dtype, np.integer):
             # summing path arrives with a flat count, one-out-per-in never
             # reaches this branch
-            return minimum_dtype(_largest_summand(a_dtype) * cast("int", n), a_dtype)
+            maxval = np.iinfo(a_dtype).max * cast("int", n)
+            return minimum_dtype(maxval, a_dtype)
+        if np.issubdtype(a_dtype, np.bool_):
+            return minimum_dtype(n, a_dtype)
         # floating, inexact, whatever
         return a_dtype
 
