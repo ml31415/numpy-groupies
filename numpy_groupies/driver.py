@@ -173,6 +173,8 @@ def aggregate_with(
         # before other complaints, and the temporal path matches the numeric one
         check_topk_input(ndim_idx)
 
+    # the unsigned dtype of the positions found in intp (see below)
+    unsigned_positions_dtype: np.dtype | None = None
     # temporal dtypes run on their int64 ticks; only the package's own
     # functions go through the temporal op, not a caller's callable
     if temporal_op is not None and is_temporal_input(a):
@@ -223,10 +225,19 @@ def aggregate_with(
         fill_value = resolve_held_fill(dtype, fill_value)
         marker = position_marker(validated, fill_value)
         op_fill = marker if keep is None else skipped_rows_marker(funcname, marker)
-        ret = op(group_idx, a, flat_size, fill_value=op_fill, dtype=dtype, **kwargs)
+        op_dtype = dtype
+        if answers_position(funcname) and dtype.kind == "u":
+            # no unsigned dtype holds -1, the mark of an absent group beside
+            # the positions (``skipped_rows_marker``, ``position_marker``):
+            # the positions are found in intp and take the dtype once shaped
+            unsigned_positions_dtype, op_dtype = dtype, np.dtype(np.intp)
+        ret = op(group_idx, a, flat_size, fill_value=op_fill, dtype=op_dtype, **kwargs)
         ret = restore_skipped_rows(ret, keep, funcname, fill_value, marker)
 
     if ndim_idx <= 1 and funcname == "topk":
         # shape is (size, k), not one-out-per-in
         check_topk_shape(ret, flat_size, kwargs["k"])
-    return shape_answer(ret, validated, fill_value, order, axis, funcname)
+    ret = shape_answer(ret, validated, fill_value, order, axis, funcname)
+    if unsigned_positions_dtype is not None:
+        ret = cast("AResult", ret.astype(unsigned_positions_dtype))
+    return ret

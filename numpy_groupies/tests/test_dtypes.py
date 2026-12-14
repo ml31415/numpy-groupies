@@ -25,6 +25,7 @@ from numpy_groupies.dtypes import (
     widen_for_fill,
 )
 from numpy_groupies.inputs import check_nton_shape
+from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, is_purepy
 
 float_funcs = [np.std, np.var, np.mean, np.median, np.nanmedian]
@@ -106,6 +107,39 @@ def test_sum_bool_dtype_guess_ignores_empty_groups(impl):
     assert not values[1:].any()
     if not is_purepy(impl):
         assert res.dtype == np.int8
+
+
+# the rows of the call in groups and skipped, and the dtype of their sum
+_FLAG_SUMS = [
+    (0, 1, np.int8),
+    (1, 0, np.int8),
+    (1, 1, np.int8),
+    (2, 0, np.int8),
+    (127, 0, np.int8),
+    (126, 1, np.int8),
+    (128, 0, np.int32),
+    (127, 1, np.int32),
+]
+
+
+@pytest.mark.parametrize("func", ["sum", "nansum", "cumsum", "nancumsum"])
+@pytest.mark.parametrize(
+    ("in_groups", "skipped", "sum_dtype"),
+    _FLAG_SUMS,
+    ids=[f"{rows}+{skipped}" for rows, skipped, _ in _FLAG_SUMS],
+)
+def test_sum_of_flags_is_an_integer(impl, func, in_groups, skipped, sum_dtype):
+    """A sum of flags counts the true ones: an integer from the first step of
+    the ladder on, never a flag - int8 for up to 127 rows of the call, int32
+    from 128 on, the skipped rows counted among them (#274).  The sum of no
+    flag and of one used to answer a flag, as bool holds 0 and 1 (#302)."""
+    group_idx = np.r_[np.zeros(in_groups, int), -np.ones(skipped, int)]
+    values = np.ones(in_groups + skipped, bool)
+    kwargs = {"func": func, "size": 2, "skip_negative_idx": True}
+    got = impl.aggregate(group_idx, values, **kwargs)
+    np.testing.assert_array_equal(got, aggregate_ref(group_idx, values, **kwargs))
+    if not is_purepy(impl):
+        assert got.dtype == sum_dtype
 
 
 def test_integer_sums_wrap_in_accumulator(impl):
@@ -472,6 +506,53 @@ def test_float_answer_in_integer_dtype_cuts_towards_zero(impl, func, dtype):
     np.testing.assert_array_equal(actual, [int(value) for value in floats])
 
 
+# values whose sums leave the +/-2**53 window: every sum of them is a
+# float64 as well, so the loop of the reference rounds a mean once, as the
+# limb sums do
+_BEYOND_EXACT_WINDOW = np.array([2**62, 2**60, -(2**61), 2**58, 3 * 2**60])
+
+
+@pytest.mark.parametrize("func", ["mean", "nanmean"])
+@pytest.mark.parametrize(
+    ("group_idx", "values", "kwargs", "ref_kwargs"),
+    [
+        (np.array([[0, 0, 1, 1, 0], [0, 1, 1, 1, 0]]), _BEYOND_EXACT_WINDOW, {}, {"size": (2, 2)}),
+        (np.array([[0, 0, 1, 1, 0], [0, 1, 1, 1, 0]]), _BEYOND_EXACT_WINDOW, {"size": (2, 3)}, {}),
+        (np.array([0, 0, 2, 2, 0]), np.stack([_BEYOND_EXACT_WINDOW, _BEYOND_EXACT_WINDOW[::-1]]), {"axis": 1}, {}),
+        (
+            np.array([0, 0, 2, -1, 0]),
+            np.stack([_BEYOND_EXACT_WINDOW, _BEYOND_EXACT_WINDOW[::-1]], axis=1),
+            {"axis": 0, "skip_negative_idx": True, "fill_value": -1},
+            {},
+        ),
+    ],
+    ids=["labels of two dimensions", "a size of two dimensions", "axis", "axis with a skipped label"],
+)
+def test_integer_mean_beyond_exact_window_beyond_one_dimension(
+    impl, skip_purepy, func, group_idx, values, kwargs, ref_kwargs
+):
+    """The exact mean of integers beyond the +/-2**53 window with labels of
+    two dimensions, a size of two dimensions and along an axis: the numba
+    backend handed the labels and the size to the limb sums unraveled, which
+    refused them (#311)."""
+    got = impl.aggregate(group_idx, values, func=func, **kwargs)
+    if "axis" in kwargs:
+        want = aggregate_ref_along_axis(group_idx, values, func=func, **kwargs)
+    else:
+        want = aggregate_ref(group_idx, values, func=func, **kwargs, **ref_kwargs)
+    np.testing.assert_array_equal(got, want)
+    assert got.dtype == want.dtype == np.float64
+
+
+def test_integer_mean_half_to_even_beyond_exact_window(impl):
+    # an integer output rounds the exact quotient half to even: the sum of
+    # (2**53 + 1) and 2 is odd, the tie of (2**53 + 3) / 2 rounds up to the
+    # even neighbour - although the values themselves are not floats.
+    values = np.array([2**53 + 1, 2], dtype=np.int64)
+    actual = impl.aggregate(np.array([0, 0]), values, func="mean", size=1, dtype=np.int64)
+    np.testing.assert_array_equal(actual, [2**52 + 2])
+
+
 def test_integer_mean_gate_boundary(impl):
     # 2 * 2**52 == 2**53 stays inside the exact window and returns the exact
     # mean; a third value leaves it and the answer stays exact as well - the
@@ -504,23 +585,24 @@ INTEGER_DTYPES = ["bool", "int8", "int16", "int32", "int64", "uint8", "uint16", 
 
 
 @pytest.mark.parametrize("dtype", INTEGER_DTYPES)
-@pytest.mark.parametrize("n", [1, 2, 8, 1000, 10**6])
+@pytest.mark.parametrize("n", [0, 1, 2, 8, 1000, 10**6])
 def test_sum_of_integers_answers_with_integer(dtype, n):
     """The sum of integers answers with an integer, whatever the count.
 
     The ladder of the output dtype climbs with the number of the values
-    (bool -> int8 -> int32 -> int64, uint8 -> uint32 -> uint64) and keeps
-    the sign of the input: a signed input never lands in an unsigned dtype,
-    where a negative sum would read as a huge positive one, and an unsigned
-    one does not become signed.  numpy keeps the sign as well (it sums into
-    int64 or uint64), but it has no ladder at all - the sum overflows there.
+    (int8 -> int32 -> int64, uint8 -> uint32 -> uint64) and keeps the sign
+    of the input: a signed input never lands in an unsigned dtype, where a
+    negative sum would read as a huge positive one, and an unsigned one does
+    not become signed.  A sum of flags is a count of the true ones, signed
+    from int8 on, never a flag - not of no value and not of one (#302).
+    numpy keeps the sign as well (it sums into int64 or uint64), but it has
+    no ladder at all - the sum overflows there.
     """
     out = resolve_output_dtype(None, "sum", np.dtype(dtype), n)
-    assert out.kind in "iub", f"{dtype} at n={n} answers {out}"
     if dtype.startswith("u"):
-        assert out.kind in "ub", f"{dtype} at n={n} answers {out}"
+        assert out.kind == "u", f"{dtype} at n={n} answers {out}"
     else:
-        assert out.kind in "ib", f"{dtype} at n={n} answers {out}"
+        assert out.kind == "i", f"{dtype} at n={n} answers {out}"
 
 
 @pytest.mark.parametrize("dtype", ["bool", "int8", "int16", "int32", "uint8", "uint16", "uint32"])

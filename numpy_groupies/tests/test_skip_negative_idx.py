@@ -329,6 +329,32 @@ def test_skipped_labels_along_axis(impl, rng, func, fill_value, shape, axis, ord
     np.testing.assert_allclose(got, want)
 
 
+@pytest.mark.parametrize("func", ["argmax", "argmin", "nanargmax", "nanargmin"])
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.uint32, np.uint64])
+@pytest.mark.parametrize("axis", [None, 1], ids=["flat", "axis"])
+def test_positions_in_an_unsigned_dtype(impl, func, dtype, axis):
+    """The positions of an arg reduction in an unsigned dtype, where rows
+    are skipped and group 1 holds no row: no unsigned dtype holds the mark of
+    an absent group the operation is asked with, and the numpy backend used
+    to refuse the call with an OverflowError (#313)."""
+    group_idx = np.array([0, 0, 3, -1, 3, 0])
+    a = np.array([3.0, 1.0, 2.0, 5.0, 4.0, np.nan])
+    kwargs = {"func": func, "fill_value": 7, "dtype": dtype, "size": 4, "skip_negative_idx": True}
+    if axis is None:
+        got = _call(impl, group_idx, a, **kwargs)
+        want = aggregate_ref(group_idx, a, **kwargs)
+    else:
+        _skip_unless(impl, axis=True)
+        if is_numba(impl):
+            pytest.skip("numba writes the mark of an absent group into the unsigned answer along an axis (#315)")
+        a = np.stack([a, a[::-1]])
+        got = impl.aggregate(group_idx, a, axis=axis, **kwargs)
+        want = aggregate_ref_along_axis(group_idx, a, axis=axis, **kwargs)
+    np.testing.assert_array_equal(got, want)
+    if not is_purepy(impl):
+        assert got.dtype == want.dtype == dtype
+
+
 _FIVE = np.array([1.0, 2.0, 4.0, 8.0, 16.0])
 
 
