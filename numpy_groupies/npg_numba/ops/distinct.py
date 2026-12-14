@@ -139,7 +139,7 @@ _nunique_driver_factory, _nunique_mt_driver_factory = group_driver_factories(
 )
 
 
-def _answer_with_numpy(
+def _aggregate_with_numpy(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[Any],
     func: FuncName,
@@ -160,7 +160,7 @@ def _answer_with_numpy(
 
 nunique_k = build_custom_kernel(
     "nunique",
-    fallback=_answer_with_numpy,
+    fallback=_aggregate_with_numpy,
     placeable=is_compiled_for,
     driver_factory=_nunique_driver_factory,
     mt_driver_factory=_nunique_mt_driver_factory,
@@ -264,7 +264,7 @@ _mode_driver_factory, _mode_mt_driver_factory = group_driver_factories(
 
 mode_k = build_custom_kernel(
     "mode",
-    fallback=_answer_with_numpy,
+    fallback=_aggregate_with_numpy,
     placeable=is_compiled_for,
     driver_factory=_mode_driver_factory,
     mt_driver_factory=_mode_mt_driver_factory,

@@ -3,7 +3,7 @@
 Every operation is described by a ``State`` namedtuple - its named per-group
 scratch arrays - and a handful of tiny jitted building blocks:
 
-``init(size, n_input, out_dtype, aux_dtype, in_dtype, fill_value,
+``init(n_groups, n_input, out_dtype, aux_dtype, in_dtype, fill_value,
 forced_fill) -> state``
     allocates the scratch arrays, including the ``out`` result array.  The
     auxiliary dtype carries the widened accumulation dtype of the dispersion

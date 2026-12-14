@@ -34,7 +34,7 @@ class CumulativeState(NamedTuple):
 
 
 def _cumsum_init(
-    size: int,
+    n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
     aux_dtype: np.dtype,
@@ -47,7 +47,7 @@ def _cumsum_init(
     # so the first value of a group needs no pending flag; every position of
     # out is written in the same pass that fills running
     return CumulativeState(
-        -np.zeros(size, out_dtype),
+        -np.zeros(n_groups, out_dtype),
         np.full(n_input, fill_value, out_dtype),
         np.zeros(0, np.bool_),
     )
@@ -87,7 +87,7 @@ cumsum_k = build_kernel(
 
 
 def _cumprod_init(
-    size: int,
+    n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
     aux_dtype: np.dtype,
@@ -96,7 +96,9 @@ def _cumprod_init(
     forced_fill: float,
 ) -> CumulativeState:
     # the rows of the nan form before the first value of a group hold the 1
-    return CumulativeState(np.ones(size, out_dtype), np.full(n_input, fill_value, out_dtype), np.ones(size, np.bool_))
+    return CumulativeState(
+        np.ones(n_groups, out_dtype), np.full(n_input, fill_value, out_dtype), np.ones(n_groups, np.bool_)
+    )
 
 
 def _cumprod_update(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
@@ -154,7 +156,7 @@ cumprod_k = build_kernel(
 
 
 def _cummax_init(
-    size: int,
+    n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
     aux_dtype: np.dtype,
@@ -163,9 +165,9 @@ def _cummax_init(
     forced_fill: float,
 ) -> CumulativeState:
     return CumulativeState(
-        np.full(size, fill_value, out_dtype),
+        np.full(n_groups, fill_value, out_dtype),
         np.full(n_input, fill_value, out_dtype),
-        np.ones(size, np.bool_),
+        np.ones(n_groups, np.bool_),
     )
 
 
@@ -216,7 +218,7 @@ cummax_k = build_kernel(
 
 
 def _cummin_init(
-    size: int,
+    n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
     aux_dtype: np.dtype,
@@ -225,9 +227,9 @@ def _cummin_init(
     forced_fill: float,
 ) -> CumulativeState:
     return CumulativeState(
-        np.full(size, fill_value, out_dtype),
+        np.full(n_groups, fill_value, out_dtype),
         np.full(n_input, fill_value, out_dtype),
-        np.ones(size, np.bool_),
+        np.ones(n_groups, np.bool_),
     )
 
 

@@ -427,13 +427,13 @@ def _compiled_group_loop(func: Callable[..., AScalar]) -> tuple[Callable[..., No
 
     @nb.njit
     def place_values(
-        group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int, skip_negative_idx: bool
+        group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], n_groups: int, skip_negative_idx: bool
     ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], npt.NDArray[np.number]]:
         """The counting sort that places the values of every group in a
         contiguous block, in input order (a stable argsort's order at a
         fraction of its cost: 1.3ms against 33ms per 500k values), handing
         back the counts and the block starts besides."""
-        counts = count(group_idx, size, skip_negative_idx)
+        counts = count(group_idx, n_groups, skip_negative_idx)
         starts = starts_of(counts)
         a_sorted = np.empty(a.size, a.dtype)
         place(group_idx, a, starts.copy(), a_sorted)
@@ -463,9 +463,9 @@ def _compiled_group_loop(func: Callable[..., AScalar]) -> tuple[Callable[..., No
         ret: npt.NDArray[np.number],
         skip_negative_idx: bool,
     ) -> None:
-        size = len(ret)
-        counts, starts, a_sorted = place_values(group_idx, a, size, skip_negative_idx)
-        apply_range(0, size, counts, starts, a_sorted, ret)
+        n_groups = len(ret)
+        counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
+        apply_range(0, n_groups, counts, starts, a_sorted, ret)
 
     @nb.njit(parallel=True)
     def mt_loop(
@@ -475,17 +475,17 @@ def _compiled_group_loop(func: Callable[..., AScalar]) -> tuple[Callable[..., No
         n_threads: int,
         skip_negative_idx: bool,
     ) -> None:
-        size = len(ret)
-        counts, starts, a_sorted = place_values(group_idx, a, size, skip_negative_idx)
-        if not should_use_group_mt(size, n_threads, group_idx.shape[0], _NS_PER_VALUE_CUSTOM):
+        n_groups = len(ret)
+        counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
+        if not should_use_group_mt(n_groups, n_threads, group_idx.shape[0], _NS_PER_VALUE_CUSTOM):
             # not worth it, or one thread only: the sequential loop, bit for
             # bit
-            apply_range(0, size, counts, starts, a_sorted, ret)
+            apply_range(0, n_groups, counts, starts, a_sorted, ret)
             return
         # the groups are cut into ranges of about equal value count, every
         # group in exactly one - no two threads touch one group, nothing is
         # folded afterwards, the result is the sequential loop's bit for bit
-        n_ranges = group_chunk_count(n_threads, size)
+        n_ranges = group_chunk_count(n_threads, n_groups)
         # the largest block of every range is not needed here: the callable is
         # called on the block of the group itself
         edges, _largest = ranges(counts, n_ranges)

@@ -89,7 +89,7 @@ def _reduction_init_factory(seed: int, boolean: bool) -> Callable[..., Reduction
     if boolean:
 
         def init(
-            size: int,
+            n_groups: int,
             n_input: int,
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
@@ -98,13 +98,13 @@ def _reduction_init_factory(seed: int, boolean: bool) -> Callable[..., Reduction
             forced_fill: float,
         ) -> ReductionState:
             track = fill_differs(fill_value, forced_fill)
-            untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
-            return ReductionState(make(size, np.bool_), untouched, track)
+            untouched = np.ones(n_groups, np.bool_) if track else np.empty(0, np.bool_)
+            return ReductionState(make(n_groups, np.bool_), untouched, track)
 
     else:
 
         def init(
-            size: int,
+            n_groups: int,
             n_input: int,
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
@@ -113,8 +113,8 @@ def _reduction_init_factory(seed: int, boolean: bool) -> Callable[..., Reduction
             forced_fill: float,
         ) -> ReductionState:
             track = fill_differs(fill_value, forced_fill)
-            untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
-            return ReductionState(make(size, out_dtype), untouched, track)
+            untouched = np.ones(n_groups, np.bool_) if track else np.empty(0, np.bool_)
+            return ReductionState(make(n_groups, out_dtype), untouched, track)
 
     kind = ("true" if seed else "false") if boolean else ("ones" if seed else "zeros")
     init.__name__ = init.__qualname__ = f"reduction_init_{kind}"
@@ -193,7 +193,7 @@ sum_k = build_kernel(
 
 
 def _prod_init(
-    size: int,
+    n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
     aux_dtype: np.dtype,
@@ -206,8 +206,8 @@ def _prod_init(
     # of a complex product are known whatever the fill value, for the fold of
     # the parallel path (see _prod_combine)
     track = fill_differs(fill_value, forced_fill)
-    out = np.ones(size, out_dtype)
-    untouched = np.ones(size, np.bool_) if track or np.iscomplexobj(out) else np.empty(0, np.bool_)
+    out = np.ones(n_groups, out_dtype)
+    untouched = np.ones(n_groups, np.bool_) if track or np.iscomplexobj(out) else np.empty(0, np.bool_)
     return ReductionState(out, untouched, track)
 
 
@@ -679,7 +679,7 @@ anynan_k = build_kernel(
 
 
 def _max_init(
-    size: int,
+    n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
     aux_dtype: np.dtype,
@@ -687,7 +687,7 @@ def _max_init(
     fill_value: float,
     forced_fill: float,
 ) -> SelectionState:
-    return SelectionState(np.full(size, fill_value, out_dtype), np.ones(size, np.bool_))
+    return SelectionState(np.full(n_groups, fill_value, out_dtype), np.ones(n_groups, np.bool_))
 
 
 def _max_update(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
@@ -808,7 +808,7 @@ max_k = build_kernel(
 
 
 def _min_init(
-    size: int,
+    n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
     aux_dtype: np.dtype,
@@ -816,7 +816,7 @@ def _min_init(
     fill_value: float,
     forced_fill: float,
 ) -> SelectionState:
-    return SelectionState(np.full(size, fill_value, out_dtype), np.ones(size, np.bool_))
+    return SelectionState(np.full(n_groups, fill_value, out_dtype), np.ones(n_groups, np.bool_))
 
 
 def _min_update(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:

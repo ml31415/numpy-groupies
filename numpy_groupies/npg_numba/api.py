@@ -214,7 +214,7 @@ def aggregate(
         except OverflowError:
             # (the labels as the caller gave them - a list is one, too)
             group_idx = np.asarray(group_idx)
-            n = count_groups(group_idx) if size is None else cast("int", size)
+            n_groups = count_groups(group_idx) if size is None else cast("int", size)
             if skip_negative_idx:
                 # the limb sums of numpy take no negative label
                 group_idx, a, _ = drop_skipped_rows(group_idx, a)
@@ -224,7 +224,7 @@ def aggregate(
                 exact_integer_group_mean(
                     group_idx,
                     cast("npt.NDArray[np.integer]", a),
-                    n,
+                    n_groups,
                     cast("AScalar", fill_value),
                     out_dtype,
                 ),

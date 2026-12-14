@@ -180,7 +180,7 @@ class MeanState(NamedTuple):
 
 
 def _mean_init(
-    size: int,
+    n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
     aux_dtype: np.dtype,
@@ -189,8 +189,8 @@ def _mean_init(
     forced_fill: float,
 ) -> MeanState:
     return MeanState(
-        np.zeros(size, out_dtype),
-        np.zeros(size, np.int64),
+        np.zeros(n_groups, out_dtype),
+        np.zeros(n_groups, np.int64),
         # the global extrema of the exactness gate: zero until seeded - a
         # pass of no row in a group seeds nothing, and spans nothing
         np.zeros(1, in_dtype),
@@ -269,7 +269,7 @@ class TickMeanState(NamedTuple):
 
 
 def _tick_mean_init(
-    size: int,
+    n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
     aux_dtype: np.dtype,
@@ -278,12 +278,12 @@ def _tick_mean_init(
     forced_fill: int,
 ) -> TickMeanState:
     return TickMeanState(
-        np.zeros(size, np.int64),
-        np.zeros(size, np.int64),
-        np.zeros(size, np.int64),
-        np.full(size, np.iinfo(np.int64).max, np.int64),
-        np.full(size, INT64_MIN, np.int64),
-        np.zeros(size, np.bool_),
+        np.zeros(n_groups, np.int64),
+        np.zeros(n_groups, np.int64),
+        np.zeros(n_groups, np.int64),
+        np.full(n_groups, np.iinfo(np.int64).max, np.int64),
+        np.full(n_groups, INT64_MIN, np.int64),
+        np.zeros(n_groups, np.bool_),
     )
 
 
@@ -439,7 +439,7 @@ class MomentState(NamedTuple):
 
 
 def _moment_init(
-    size: int,
+    n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
     aux_dtype: np.dtype,
@@ -448,12 +448,12 @@ def _moment_init(
     forced_fill: float,
 ) -> MomentState:
     return MomentState(
-        np.zeros(size, out_dtype),
-        np.zeros(size, out_dtype),
-        np.zeros(size, out_dtype),
-        np.zeros(size, out_dtype),
-        np.zeros(size, out_dtype),
-        np.zeros(size, np.int64),
+        np.zeros(n_groups, out_dtype),
+        np.zeros(n_groups, out_dtype),
+        np.zeros(n_groups, out_dtype),
+        np.zeros(n_groups, out_dtype),
+        np.zeros(n_groups, out_dtype),
+        np.zeros(n_groups, np.int64),
         # the global extrema of the exactness gate: zero until seeded - a
         # pass of no row in a group seeds nothing, and spans nothing
         np.zeros(1, in_dtype),
@@ -721,7 +721,7 @@ def _accumulate_std_overload(val: float, st: StdState, ri: int) -> Callable[...,
 
 
 def _std_init(
-    size: int,
+    n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
     aux_dtype: np.dtype,
@@ -730,10 +730,10 @@ def _std_init(
     forced_fill: float,
 ) -> StdState:
     return StdState(
-        np.zeros(size, out_dtype),
-        np.zeros(size, np.int64),
-        np.zeros(size, aux_dtype),
-        np.empty(size, in_dtype),
+        np.zeros(n_groups, out_dtype),
+        np.zeros(n_groups, np.int64),
+        np.zeros(n_groups, aux_dtype),
+        np.empty(n_groups, in_dtype),
         # the global extrema of the exactness gate: zero until seeded - a
         # pass of no row in a group seeds nothing, and spans nothing
         np.zeros(1, in_dtype),
