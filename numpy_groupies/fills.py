@@ -43,9 +43,10 @@ from numpy_groupies.validation import (
 )
 
 if TYPE_CHECKING:
+    import numpy as np
     import numpy.typing as npt
 
-    from numpy_groupies.typing import AFillScalar, AFillValue, AScalar
+    from numpy_groupies.typing import AFillValue, AScalar
 
 
 def nan_of(dtype: npt.DTypeLike | None) -> AScalar:
@@ -122,9 +123,13 @@ def check_boolean(x: AFillValue) -> None:
         raise ValueError(FILL_NOT_BOOLEAN)
 
 
-def check_fill_value_for_dtype(fill_value: AFillValue, dtype: npt.DTypeLike) -> AFillScalar:
+def check_fill_value_for_dtype(
+    fill_value: AFillValue, dtype: npt.DTypeLike
+) -> AFillValue | np.generic | npt.NDArray[np.generic]:
     """The fill value as the output dtype holds it - a kernel's check, without
-    the function-specific part (a nan does not fit an integer output).
+    the function-specific part (a nan does not fit an integer output).  A
+    scalar fill is the scalar of the dtype - among objects the fill itself -
+    and a sequence the array of it.
     """
     # numpy imported here, not at the top: the module must be importable
     # without numpy, but a dtype is one of numpy's
@@ -148,9 +153,10 @@ def check_fill_value_for_dtype(fill_value: AFillValue, dtype: npt.DTypeLike) -> 
         check_boolean(fill_value)
         return np.bool_(fill_value)
     try:
-        return cast("AFillScalar", out_dtype.type(fill_value))
+        held: AFillValue | np.generic | npt.NDArray[np.generic] = out_dtype.type(fill_value)
     except (ValueError, TypeError, OverflowError) as err:
         raise ValueError(FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__)) from err
+    return held
 
 
 def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None) -> None:
@@ -230,7 +236,7 @@ def check_fill_value(
     func: str | Callable[..., AScalar] | None = None,
     *,
     requested: bool,
-) -> AFillValue | None:
+) -> AFillValue | np.generic | npt.NDArray[np.generic]:
     """The fill value as the result holds it, refused where it holds none of it
     (``check_fill_of_result``) - ``requested`` says the dtype is the caller's.
     A flag holds a flag, whatever the dtype."""

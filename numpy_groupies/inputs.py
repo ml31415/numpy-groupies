@@ -156,7 +156,7 @@ def restore_skipped_rows(
         found = positions >= 0
         # (a position may be asked of in a float dtype)
         positions[found] = np.flatnonzero(keep)[positions[found].astype(np.intp)]
-        positions[~found] = cast("int", absent)
+        positions[~found] = cast("int | np.integer | np.bool_", absent)
         return ret
     if answers_one_per_item(func_name):
         row_fill: Any = fill_value
@@ -201,7 +201,7 @@ def shape_answer(
                 ret.dtype, copy=False
             ),
         )
-        ret[mask] = cast("AScalar", fill_value)
+        ret[mask] = cast("int | np.integer | np.bool_", fill_value)
     check_nton_shape(ret, validated.size, func)
     # numpy takes the shape as an int, a sequence of ints or an array of them
     return cast("AResult", ret.reshape(validated.size, order=order))
