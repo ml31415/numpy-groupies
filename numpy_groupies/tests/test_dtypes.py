@@ -21,6 +21,7 @@ from numpy_groupies.dtypes import (
     check_dtype,
     minimum_dtype,
     resolve_output_dtype,
+    resolve_rung_start,
     widen_for_fill,
 )
 from numpy_groupies.inputs import check_nton_shape
@@ -685,3 +686,19 @@ def test_widen_for_fill(func, dtype, fill_value, widened):
     widened to hold the fill as well - a fill is never cut (#268, #274,
     #275): the policy of the package, which the reference does not copy."""
     assert widen_for_fill(func, np.dtype(dtype), fill_value) == np.dtype(widened)
+
+
+@pytest.mark.parametrize("func", ["sum", "cumsum"])
+@pytest.mark.parametrize("a_dtype", [np.bool_, np.int8, np.uint8, np.int16, np.uint16, np.int32, np.uint32, np.int64])
+@pytest.mark.parametrize("n", [0, 1, 2, 127, 128, 129, 65537, 65538, 65539, 2**24, 2**31, 2**33])
+def test_resolve_rung_start(func, a_dtype, n):
+    """The first count of the rung of ``n`` values is the count where the
+    ladder of the sums reaches the dtype of ``n`` values - one value less
+    climbs less far (#274)."""
+    a_dtype = np.dtype(a_dtype)
+    start = resolve_rung_start(func, a_dtype, n)
+    dtype = resolve_output_dtype(None, func, a_dtype, n)
+    assert 0 <= start <= n
+    assert resolve_output_dtype(None, func, a_dtype, start) == dtype
+    if start > 0:
+        assert resolve_output_dtype(None, func, a_dtype, start - 1) != dtype

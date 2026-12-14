@@ -130,6 +130,10 @@ _CALLS = [
         {"func": "min", "fill_value": np.inf, "dtype": np.float32},
     ),
     *_calls(INTS)({"func": "sum", "fill_value": 2**1100}, {"func": "mode", "fill_value": -(2**1100)}),
+    # a whole number out of the range of integers handed out: wider integers
+    *_calls(INTS8)({"func": "max", "fill_value": 300}, {"func": "topk", "k": 2, "fill_value": -200}),
+    *_calls(UINTS8)({"func": "first", "fill_value": -1}, {"func": "mode", "fill_value": 300}),
+    *_calls(FLOATS16)({"func": "nanmax", "fill_value": 1e30}),
     # sort and topk take no dtype, the one of the values neither (#269)
     *_calls(INTS)(
         {"func": "sort", "dtype": np.float32},
@@ -373,10 +377,8 @@ def test_derived_dtype_widens_for_fill_alike(impl, func, values, fill_value):
         assert np.asarray(got).dtype == npg_numpy.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value).dtype
 
 
-# the values and the fills out of the range of the dtype derived from them:
-# the derivation of the package climbs the ladder of the sums to the narrowest
-# dtype that holds both, the loop takes numpy's promotion of the two - the
-# dtypes differ where both hold the values and the fill
+# the values and the fills out of the range of the dtype derived from them -
+# a fill of 1e30 among float16 is held by float32 the way float32 holds it
 _OUT_OF_RANGE_FILLS = [
     (INTS8, 300),
     (INTS8, -200),
@@ -387,7 +389,12 @@ _OUT_OF_RANGE_FILLS = [
     (BOOLS, 200),
     (FLOATS16, 1e10),
     (FLOATS16, -70000),
+    (FLOATS16, 1e30),
 ]
+# the functions whose answer the loop derives from the dtype of the values as
+# the package does: the ones that hand a value out of a group - the sums and
+# the running functions of the loop compute in the accumulator of numpy
+_HANDING_OUT = frozenset({"first", "last", "min", "max", "mode", "topk", "nanfirst", "nanlast", "nanmin", "nanmax"})
 
 
 @pytest.mark.parametrize(("func", "group_idx", "kwargs"), _FILLING, ids=_named)
@@ -396,9 +403,11 @@ def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx,
     """Without ``dtype=`` a fill out of the range of the dtype derived from
     the values widens it, in every function and every backend - an integer
     out of the range of integers, a float beyond the range of a float (#268,
-    #274, #275).  The values are the ones of the group loop, which hold the
-    fill exactly; the dtype is the one of the numpy backend, whose derivation
-    the loop knows nothing of (``test_dtypes`` pins it)."""
+    #274, #275).  The values are the ones of the group loop; so is the dtype
+    of a value handed out of a group, which the loop derives from the dtype
+    of the values as the package does.  The sums climb the ladder of the
+    package, which the loop knows nothing of: their dtype is the one of the
+    numpy backend (``test_dtypes`` pins it)."""
     if values.dtype == bool and func not in _COMPUTING:
         pytest.skip("a flag handed out holds a flag")
     if values.dtype == bool and func == "nancumprod":
@@ -406,9 +415,12 @@ def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx,
     kwargs = {"func": func, "fill_value": fill_value, **kwargs}
     want = aggregate_ref(group_idx, values, **kwargs)
     got = impl.aggregate(group_idx, values, **kwargs)
-    np.testing.assert_array_equal(np.asarray(got, dtype=np.float64), want.astype(np.float64))
+    # (the python numbers of the pure python backend as the dtype of the loop holds them)
+    np.testing.assert_array_equal(np.asarray(got, dtype=want.dtype).astype(np.float64), want.astype(np.float64))
     if not is_purepy(impl):
         assert np.asarray(got).dtype == npg_numpy.aggregate(group_idx, values, **kwargs).dtype
+        if func in _HANDING_OUT:
+            assert np.asarray(got).dtype == want.dtype
 
 
 def test_widened_answer_into_out():
@@ -423,13 +435,14 @@ def test_widened_answer_into_out():
 @pytest.mark.parametrize("fill_value", [DEFAULT_FILL_VALUE, 100, 200])
 @pytest.mark.parametrize("size", [None, 2])
 @pytest.mark.parametrize(("in_groups", "ladder_dtype"), [(120, np.int8), (300, np.int32)])
-def test_derived_dtype_counts_the_rows_in_groups(impl, func, fill_value, size, in_groups, ladder_dtype):
+@pytest.mark.parametrize("labels_dtype", [np.int64, np.int32])
+def test_derived_dtype_counts_the_rows_in_groups(impl, func, fill_value, size, in_groups, ladder_dtype, labels_dtype):
     """The sums of flags climb their ladder with the number of the rows in
     groups - the skipped ones are in none, in every backend (#274): 120 rows
     hold in int8, 130 would not, 300 rows need int32 with the skipped ones or
     without - and widen it for a fill it does not hold.  The ladder is the
     package's own, so the numpy backend is the measure here, not the loop."""
-    group_idx = np.r_[np.zeros(in_groups, int), -np.ones(10, int)]
+    group_idx = np.r_[np.zeros(in_groups, int), -np.ones(10, int)].astype(labels_dtype)
     values = np.ones(in_groups + 10, bool)
     kwargs = {"func": func, "size": size, "skip_negative_idx": True, "fill_value": fill_value}
     _assert_does_what_the_reference_does(
@@ -439,3 +452,44 @@ def test_derived_dtype_counts_the_rows_in_groups(impl, func, fill_value, size, i
     )
     if not is_purepy(impl) and fill_value != 200:
         assert np.asarray(impl.aggregate(group_idx, values, **kwargs)).dtype == ladder_dtype
+
+
+@pytest.mark.parametrize(
+    ("group_idx", "values", "kwargs"),
+    [
+        # a row of labels per dimension: a row is skipped where any of them is negative
+        (
+            np.array([[0] * 125 + [-1] * 5, [0] * 120 + [-1] * 5 + [0] * 5]),
+            np.ones(130, bool),
+            {"size": (1, 1)},
+        ),
+        # along an axis: the skipped label skips its column of every row
+        (np.r_[np.zeros(60, int), -np.ones(10, int)], np.ones((2, 70), bool), {"axis": 1, "size": 1}),
+    ],
+    ids=["labels of two dimensions", "axis"],
+)
+def test_derived_dtype_counts_the_rows_in_groups_beyond_one_dimension(impl, skip_purepy, group_idx, values, kwargs):
+    """The rows in groups climb the ladder of the sums with labels of more
+    dimensions and along an axis as well: 120 of them hold in int8 (#274)."""
+    kwargs = {"func": "sum", "skip_negative_idx": True, **kwargs}
+    got = impl.aggregate(group_idx, values, **kwargs)
+    want = npg_numpy.aggregate(group_idx, values, **kwargs)
+    np.testing.assert_array_equal(got, want)
+    assert got.dtype == want.dtype == np.int8
+
+
+@pytest.mark.parametrize("func", ["sort", "topk"])
+@pytest.mark.parametrize("fill_value", [2**63, -(2**70)])
+def test_tick_fill_beyond_int64_is_refused_alike(impl, skip_purepy, func, fill_value):
+    """The sort and the topk of dates take no dtype, and their ticks widen
+    for no fill: a tick beyond int64 is refused as out of its range, in the
+    numba backend as in the numpy one.  (The loop reads no number as the fill
+    of dates (#263).)"""
+    kwargs = {"func": func, "fill_value": fill_value, "skip_negative_idx": True}
+    with pytest.raises(ValueError):
+        npg_numpy.aggregate(NEGATIVE, DATES, **kwargs)
+    _assert_does_what_the_reference_does(
+        impl,
+        lambda: npg_numpy.aggregate(NEGATIVE, DATES, **kwargs),
+        lambda: impl.aggregate(NEGATIVE, DATES, **kwargs),
+    )

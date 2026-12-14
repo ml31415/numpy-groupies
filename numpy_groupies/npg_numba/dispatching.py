@@ -174,8 +174,7 @@ def _count_ladder_rows(
     or the number of all rows, where the ones in groups climb as far.
 
     Zero where no ladder is climbed (another function, a dtype of the values
-    of no ladder, a dtype of the caller), so the plan of those is one for
-    every length.  Without ``skip_negative_idx`` every row is in a group, and
+    of no ladder, a dtype of the caller): one plan for every length there.  Without ``skip_negative_idx`` every row is in a group, and
     no label is looked at.  With it, the rows in groups climb as far as all
     rows once they are as many as the first count of the rung of all rows -
     a few of them for the flags and the narrow integers - so they are counted
@@ -193,7 +192,8 @@ def _count_ladder_rows(
     return n if counted >= least else counted
 
 
-# the first count of the rung of a sum, memoized like the plan it is asked for
+# the first count of the rung of a sum, memoized like the plan it is asked
+# for - by the length of the call, so it serves the calls of one length again
 _rung_start = functools.lru_cache(maxsize=256)(resolve_rung_start)
 
 

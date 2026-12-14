@@ -329,8 +329,11 @@ _FILL_CASES = [
 
 @pytest.mark.parametrize("style", [0, 1, 2], ids=["python", "jitted", "aggregate()"])
 @pytest.mark.parametrize("kernel_name, values, fill_value, message", _FILL_CASES)
-def test_every_call_refuses_fill_value_output_cannot_hold(kernel_name, style, values, fill_value, message):
-    """The fill value is checked like the python-level call checks it.
+def test_every_call_checks_fill_value_against_its_output(kernel_name, style, values, fill_value, message):
+    """The fill value is checked like the python-level call checks it.  The
+    output of a kernel is fixed when it is compiled, so the kernel refuses a
+    fill it does not hold; ``aggregate()`` derives its output from the fill as
+    well, and answers or refuses as the group loop does (#268).
 
     A nan in an integer output is not a number the output can hold: numba
     writes the integer garbage of a converted nan into the group, and the

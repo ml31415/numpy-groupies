@@ -335,25 +335,50 @@ def _holds(dtype: np.dtype, fill: Any) -> bool:
     return not any(_is_beyond(part, largest) for part in parts)
 
 
+# the wider dtypes an answer of numbers takes for a fill it does not hold, in
+# the order they are tried: integers of 32 and 64 bits - unsigned ones only
+# for unsigned values and a fill that is not negative - and the next widths of
+# a float of its kind
+_REF_WIDER_SIGNED = (np.dtype(np.int32), np.dtype(np.int64))
+_REF_WIDER_UNSIGNED = (np.dtype(np.uint32), np.dtype(np.uint64))
+_REF_WIDER_FLOATS = (np.dtype(np.float32), np.dtype(np.float64))
+_REF_WIDER_COMPLEX = (np.dtype(np.complex128),)
+
+
 def _holding_the_fill(dtype: np.dtype, fill: Any) -> np.dtype:
     """the dtype of an answer that holds its fill as well as its values, where
     no dtype is asked for - a fill is never cut.
 
-    A number the dtype of the answer of the values does not hold is promoted
-    with it the way numpy promotes the two as arrays: a fraction, a nan or a
-    number out of range of integers, a finite number beyond the largest float
-    of floats - an integer no array of numbers holds as a float.  A flag
-    holds a flag, and a fill of another kind (a complex number among real
-    values, a string, a date) widens nothing: the rule book refuses those.
+    A number the dtype of the answer of the values does not hold takes it to
+    the first wider dtype that holds every value of it and the fill:
+    integers to the integers of 32 and 64 bits (of their sign, signed ones
+    for a negative fill), and to float64 where none of those holds them, a
+    fraction, a nan or an infinity among them included; floats to the next
+    widths of their kind.  A flag holds a flag, and a fill of another kind
+    (a complex number among real values, a string, a date) widens nothing:
+    the rule book refuses those, as it refuses a number beyond the widest
+    float.
     """
     if dtype.kind not in "iufc" or np.ndim(fill) != 0 or isinstance(fill, (bool, np.bool_)):
         return dtype
-    fill_dtype = np.asarray(fill).dtype
-    if fill_dtype.kind == "O" and isinstance(fill, int):
-        fill_dtype = np.dtype(np.float64)
-    if fill_dtype.kind not in "biufc" or (fill_dtype.kind == "c" and dtype.kind != "c") or _holds(dtype, fill):
+    is_complex = isinstance(fill, (complex, np.complexfloating))
+    if not isinstance(fill, (int, float, complex, np.number)) or (is_complex and dtype.kind != "c"):
         return dtype
-    return np.result_type(dtype, fill_dtype)
+    if _holds(dtype, fill):
+        return dtype
+    wider: tuple[np.dtype, ...]
+    if dtype.kind in "iu":
+        # (a complex fill among integers returned above)
+        unsigned = dtype.kind == "u" and cast("float", fill) >= 0
+        wider = (*(_REF_WIDER_UNSIGNED if unsigned else _REF_WIDER_SIGNED), np.dtype(np.float64))
+    else:
+        wider = _REF_WIDER_COMPLEX if dtype.kind == "c" else _REF_WIDER_FLOATS
+    candidates = [candidate for candidate in wider if np.can_cast(dtype, candidate) and candidate != dtype]
+    for candidate in candidates:
+        if _holds(candidate, fill):
+            return candidate
+    # beyond the widest of them: the rule book refuses the fill there
+    return candidates[-1] if candidates else dtype
 
 
 def _nan_cum_extreme(kind: str) -> Callable[..., Any]:
@@ -423,7 +448,7 @@ def _topk_ref(
     largest: bool = True,
 ) -> Any:
     """one group, the k largest (or the k smallest) of its values - fewer where
-    it has fewer, the places of the others take the fill value.
+    it has fewer: the caller fills the places of the missing ones.
 
     The values that are missing are in no selection: a nan is neither the
     largest nor the smallest value of a group.
