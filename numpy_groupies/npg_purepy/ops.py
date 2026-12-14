@@ -3,6 +3,7 @@ package, computed with python numbers and sequences - no numpy in sight."""
 
 from __future__ import annotations
 
+import functools
 import itertools
 import math
 import numbers
@@ -161,10 +162,14 @@ def _prod(x: Sequence[Any]) -> Any:
         for xx in x:
             r *= int(xx)
         return r
-    r = x[0]
-    for xx in x[1:]:
-        r *= xx
-    return r
+    # numpy's product of a group starts at the identity 1+0j and multiplies
+    # every value into it, unlike its running product.  For a complex value
+    # multiplying the 1+0j in changes it - (1+0j) * (inf+infj) is nan+nanj,
+    # (1+0j) * (-0-2j) is 0-2j; for a real one it does not, and the first
+    # value keeps its type
+    if any(_is_complex(val) for val in x):
+        return functools.reduce(operator.mul, x, 1 + 0j)
+    return functools.reduce(operator.mul, x)
 
 
 def _anynan(x: Sequence[Any]) -> bool:

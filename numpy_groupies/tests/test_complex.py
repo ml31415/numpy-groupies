@@ -98,9 +98,10 @@ def test_running_functions_match_reference(impl, dtype, func):
     Which nan a poisoned group carries differs between the backends (numba
     keeps the latest, numpy the first; the product of a nan and a number is a
     nan in both parts in the one and not the other), so the nans are compared
-    as nans.
+    as nans.  Group 3 holds nothing but nans, group 4 a nan before and after
+    an infinity, interleaved with group 3.
     """
-    group_idx = np.array([0, 0, 0, 0, 1, 1, 1, 1, 0, 2, 2])
+    group_idx = np.array([0, 0, 0, 0, 1, 1, 1, 1, 0, 2, 2, 3, 4, 3, 4, 4, 4])
     a = np.array(
         [
             1 + 2j,
@@ -114,6 +115,12 @@ def test_running_functions_match_reference(impl, dtype, func):
             5 + 0j,
             complex(np.nan, np.nan),
             -1 + 1j,
+            complex(np.nan, np.nan),
+            complex(np.nan, 0),
+            complex(np.nan, 0),
+            complex(np.inf, np.inf),
+            complex(np.nan, 0),
+            1 + 0j,
         ],
         dtype=dtype,
     )
@@ -126,9 +133,10 @@ def test_running_functions_match_reference(impl, dtype, func):
 # to the end of its group even though numpy orders 3+0j after 2+nanj (#257);
 # the running product stores the first value of a group as it is - (1+0j) *
 # (inf+infj) is nan+nanj, where numpy's running product starts at inf+infj
-# (#259); and the products are numpy's plain formula on every python version,
+# (#259), and its nan form leaves a nan out instead of multiplying a 1 in for
+# it (#285); the products are numpy's plain formula on every python version,
 # not python's, which recovers an infinity from 3.14 on (#287) - numpy's
-# product of a group starts at 1, its running product at the first value
+# product of a group starts at 1 (#290), its running product at the first value
 _INF = complex(np.inf, np.inf)
 _PARTS_CASES = {
     "cummax-imaginary-nan": ("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),
@@ -140,32 +148,28 @@ _PARTS_CASES = {
     "cumprod-times-infinity": ("cumprod", [2 + 0j, _INF]),
     "cumprod-nan-times-infinity": ("cumprod", [complex(np.nan, 0.5), complex(-np.inf, -0.0)]),
     "nancumprod-nan-between": ("nancumprod", [complex(-np.inf, 0.5), complex(np.nan, 0), _INF, 1 + 0j]),
+    "nancumprod-infinity-then-nan": ("nancumprod", [_INF, complex(np.nan, 0)]),
+    "nancumprod-nan-then-negative-zero": ("nancumprod", [complex(np.nan, 0), complex(-0.0, -2.0)]),
     "prod-infinity": ("prod", [_INF]),
+    "prod-negative-zero": ("prod", [complex(-0.0, -2.0)]),
+    "prod-imaginary-nan": ("prod", [complex(-2, np.nan)]),
     "prod-times-infinity": ("prod", [2 + 0j, _INF]),
     "prod-nan-times-infinity": ("prod", [complex(np.nan, 0.5), complex(-np.inf, -0.0)]),
     "nanprod-negative-zero": ("nanprod", [complex(np.nan, 0), complex(-0.0, -2.0)]),
     "nanprod-infinity-then-nan": ("nanprod", [_INF, complex(np.nan, 0), 1 + 0j]),
-}
-
-
-# the cases an implementation is known to answer otherwise, by issue
-_PARTS_GAPS = {
-    ("purepy", "prod-infinity"): "#290: the pure python product starts at the first value",
-    ("numpy", "nancumprod-nan-between"): "#285: the numpy nancumprod multiplies the 1 it puts in for a nan",
+    "nanprod-infinity": ("nanprod", [_INF]),
 }
 
 
 @pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["all-rows", "skipped-row"])
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 @pytest.mark.parametrize("case", list(_PARTS_CASES))
-def test_products_and_running_functions_match_reference_in_both_parts(impl, request, dtype, case, skip_negative_idx):
+def test_products_and_running_functions_match_reference_in_both_parts(impl, dtype, case, skip_negative_idx):
     """Each part of the answer against the group loop - a nan in one part of
     a complex value is a nan of the whole value to numpy's testing, whatever
-    the other part holds.  A skipped row in front of the group leaves it
-    pending."""
-    gap = _PARTS_GAPS.get((impl_name(impl), case))
-    if gap is not None:
-        request.applymarker(pytest.mark.xfail(strict=True, reason=gap))
+    the other part holds, and a zero equals a negative zero, so the signs of
+    the zeros are compared on their own.  A skipped row in front of the group
+    leaves it pending."""
     func, values = _PARTS_CASES[case]
     group_idx = np.zeros(len(values), dtype=int)
     if skip_negative_idx:
@@ -174,16 +178,20 @@ def test_products_and_running_functions_match_reference_in_both_parts(impl, requ
     a = np.array(values, dtype=dtype)
     res = np.asarray(impl.aggregate(group_idx, a, func=func, skip_negative_idx=skip_negative_idx), dtype=dtype)
     ref = aggregate_ref(group_idx, a, func=func, skip_negative_idx=skip_negative_idx)
-    np.testing.assert_array_equal(res.real, ref.real)
-    np.testing.assert_array_equal(res.imag, ref.imag)
+    for res_part, ref_part in ((res.real, ref.real), (res.imag, ref.imag)):
+        np.testing.assert_array_equal(res_part, ref_part)
+        zeros = ref_part == 0
+        np.testing.assert_array_equal(np.signbit(res_part[zeros]), np.signbit(ref_part[zeros]))
 
 
 # real values of every kind, asked for in a complex dtype: the products cast
 # them to it first, as numpy's do.  The reference multiplies in the dtype of
 # the values and casts after (#294), so the numba products are measured
-# against the numpy ones
+# against the numpy ones; the nan forms leave a nan before an infinity out of
+# the complex product (#285)
 _REAL_VALUES_IN_A_COMPLEX_DTYPE = {
     "float64": np.array([np.inf, 2.0, -0.0, 3.0]),
+    "float64-nan": np.array([np.nan, np.inf, 2.0, -0.0]),
     "float32": np.array([2.5, -np.inf, 0.5, 4.0], dtype=np.float32),
     "int64": np.array([3, -2, 5, 1]),
     "bool": np.array([True, True, False, True]),
@@ -192,7 +200,7 @@ _REAL_VALUES_IN_A_COMPLEX_DTYPE = {
 
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 @pytest.mark.parametrize("values", list(_REAL_VALUES_IN_A_COMPLEX_DTYPE))
-@pytest.mark.parametrize("func", ["prod", "cumprod"])
+@pytest.mark.parametrize("func", ["prod", "cumprod", "nanprod", "nancumprod"])
 def test_products_of_real_values_in_a_complex_dtype(func, values, dtype):
     group_idx = np.array([0, 0, 1, 0])
     a = _REAL_VALUES_IN_A_COMPLEX_DTYPE[values]
