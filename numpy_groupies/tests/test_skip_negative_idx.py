@@ -14,7 +14,6 @@ import pytest
 from numpy_groupies import npg_numba, npg_numpy, uaggregate
 from numpy_groupies.functions import answers_one_per_item, answers_position
 from numpy_groupies.gathering import UAGGREGATE_SKIPS_NO_ROW
-from numpy_groupies.npg_numpy import dispatching as numpy_dispatching
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
 from numpy_groupies.tests.helpers import assert_same_result, func_list, is_numba, is_purepy, is_supported
@@ -134,8 +133,7 @@ def test_skipped_rows_of_temporal_values_in_a_dtype(impl, skip_purepy, func, dty
             got = np.asarray(impl.aggregate(group_idx, a, func, dtype=out_dtype, **kwargs))
             assert got.dtype == out_dtype
             np.testing.assert_array_equal(got, temporal.astype(out_dtype), err_msg=f"{unit} {fill}")
-            # (the dispatch table of the numpy backend says which functions it has)
-            if is_numba(impl) and is_supported(numpy_dispatching, func):
+            if is_numba(impl) and is_supported(npg_numpy, func):
                 want = np.asarray(npg_numpy.aggregate(group_idx, a, func, dtype=out_dtype, **kwargs))
                 np.testing.assert_array_equal(got, want, err_msg=f"numpy: {unit} {fill}")
             # the reference reads a fill in the dtype of the answer (#263), so

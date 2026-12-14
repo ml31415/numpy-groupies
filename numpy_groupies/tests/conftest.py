@@ -12,9 +12,9 @@ from numpy_groupies.tests.helpers import (
     SWEEP_SIZES,
     _BackendProxy,
     impl_name,
+    is_missing_function,
     is_numba,
     is_purepy,
-    is_supported,
 )
 
 # the backends the suite runs against - the module of every implementation
@@ -237,7 +237,8 @@ def pytest_collection_modifyitems(config, items):
 
     A parametrization of ``impl`` and ``func`` is dropped when the dispatch of
     that backend has no such function - a missing function is not a test waiting
-    to fail.  Everything else a backend cannot do signals with
+    to fail.  A name of no function of the package stays: the test asks for its
+    refusal.  Everything else a backend cannot do signals with
     ``NotImplementedError``, which the ``impl`` proxy turns into a skip at
     runtime.  The big sweep size is deselected for pure python: it walks the
     data in a python loop and has no threads anyway, so the big size would
@@ -256,7 +257,7 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         callspec = getattr(item, "callspec", None)
         params = callspec.params if callspec is not None else {}
-        if "impl" in params and "func" in params and not is_supported(params["impl"], params["func"]):
+        if "impl" in params and "func" in params and is_missing_function(params["impl"], params["func"]):
             removed.append(item)
             continue
         if (

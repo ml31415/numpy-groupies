@@ -15,8 +15,12 @@ from functools import wraps
 import numpy as np
 import pytest
 
+from numpy_groupies.npg_numba import dispatching as numba_dispatching
+from numpy_groupies.npg_numpy import dispatching as numpy_dispatching
+from numpy_groupies.npg_purepy import ops as purepy_ops
 from numpy_groupies.reference import aggregate_ref, reference_names
 from numpy_groupies.registry import (
+    Registry,
     funcs_collecting,
     function_names,
 )
@@ -80,33 +84,73 @@ def random_values(rng, size):
     return rng.standard_normal(size)
 
 
+# the module of every backend that holds its dispatch table, by the name of
+# the backend: the package of a backend hands out its functions, not the table
+_DISPATCHING_OF_BACKEND = {
+    "numpy": numpy_dispatching,
+    "numba": numba_dispatching,
+    "purepy": purepy_ops,
+}
+
+
+def resolve_dispatch(impl) -> Registry:
+    """The dispatch table of a backend.
+
+    Accepts a backend module or its ``_BackendProxy``.  A module that holds a
+    ``dispatch`` table of its own answers with it - the dispatching module of
+    a backend, or the stub backend of a test; the package of a backend holds
+    none, and its table is read from the module beside it that does.
+    """
+    if isinstance(impl, _BackendProxy):
+        impl = impl._module
+    table = getattr(impl, "dispatch", None)
+    if table is not None:
+        return table
+    return _DISPATCHING_OF_BACKEND[impl_name(impl)].dispatch
+
+
 def is_supported(impl, func):
     """True if the backend runs ``func``.
 
     The dispatch table of the backend answers it; the answer is a lookup and
     nothing else - asking the backend to run the function would make the numba
     backend compile a kernel per function in every worker of the parallel run,
-    which is where the minutes of a cold run went.  A func that names no
-    function of the package is the caller's own and is never deselected.
-    Accepts a backend module or its ``_BackendProxy``, and a function name
-    or callable.
+    which is where the minutes of a cold run went.  A name the table does not
+    hold, or holds without an operation, is not supported.  A callable that
+    is no alias of a function of the package is the caller's own, and runs.
+    Accepts a backend module or its ``_BackendProxy``, and a function name or
+    callable.
     """
-    if isinstance(impl, _BackendProxy):
-        impl = impl._module
-    if not isinstance(func, str):
-        # a func that cannot be a key of a dict cannot key the dispatch table
-        # either, and no func of one's own is ever deselected
-        func = getattr(func, "__name__", None)
-        if not isinstance(func, str):
-            return True
-    # every backend holds a dispatch table: a table of the aliases of the
-    # functions it knows and the implementation of its own behind every one
-    # of them - and one that has none knows no function at all
-    table = getattr(impl, "dispatch", None)
-    if table is None:
-        return True
-    resolved = table.get(func)
-    return resolved is not None and resolved.op is not None
+    resolved = _look_up_in_dispatch(impl, func)
+    if resolved is None:
+        # a name the table does not hold is no function of the backend, a
+        # callable it does not hold is the caller's own
+        return not isinstance(func, str)
+    return resolved.op is not None
+
+
+def is_missing_function(impl, func):
+    """True for a function of the package that the backend lacks.
+
+    The table of a backend holds every name of the package, the ones the
+    backend lacks without an operation.  A name the table does not hold is
+    no function of the package: a test that asks for it asks for its
+    refusal, and is no function the backend is missing.
+    """
+    resolved = _look_up_in_dispatch(impl, func)
+    return resolved is not None and resolved.op is None
+
+
+def _look_up_in_dispatch(impl, func):
+    """What the dispatch table of the backend holds for ``func``, or None."""
+    table = resolve_dispatch(impl)
+    try:
+        # a get, not a subscript: the subscript resolves every func the table
+        # does not hold as a callable of the caller
+        return table.get(func)
+    except TypeError:
+        # a func that cannot be a key of a dict is held by no table
+        return None
 
 
 def _wrap_notimplemented_skip(impl, name=None):
@@ -143,7 +187,7 @@ class _BackendProxy:
     @property
     def dispatch(self):
         """The dispatch table of the backend under test."""
-        return self._module.dispatch
+        return resolve_dispatch(self._module)
 
     def __getattr__(self, name):
         if name.startswith("_"):
