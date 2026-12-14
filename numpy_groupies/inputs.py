@@ -10,7 +10,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import is_duck_array
-from numpy_groupies.fills import DefaultFillMarker, resolve_fill_value
+from numpy_groupies.fills import resolve_fill_value
 from numpy_groupies.functions import answers_one_per_item, answers_position
 from numpy_groupies.typing import AFillValue, AResult, AScalar, RavelOrder, ValidatedInput
 from numpy_groupies.validation import (
@@ -21,6 +21,7 @@ from numpy_groupies.validation import (
     NON_INTEGER_GROUP_IDX,
     OUTPUT_SIZE_NOT_SCALAR,
     TOO_LARGE_FOR_SIZE,
+    DefaultFillMarker,
     count_groups,
     is_integer_dtype,
 )

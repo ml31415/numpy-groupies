@@ -53,6 +53,11 @@ _CALLS = [
         {"func": "sum", "fill_value": 100, "dtype": np.int8},
         {"func": "sum", "fill_value": 1, "dtype": np.float32},
         {"func": "max", "fill_value": -128, "dtype": np.int8},
+        # a dtype in another spelling is named as numpy names it
+        {"func": "sum", "fill_value": 300, "dtype": "i1"},
+        {"func": "sum", "fill_value": 1j, "dtype": "f4"},
+        # None fills the collecting function alone
+        {"func": "sum", "fill_value": None},
     ),
     *_calls(FLOATS)(
         {"func": "mean", "fill_value": 1j, "dtype": np.float32},
@@ -146,6 +151,8 @@ _CALLS = [
         {"func": "topk", "k": -1},
         {"func": "argmax", "fill_value": 2.0, "skip_negative_idx": True},
         {"func": np.ptp, "fill_value": 1.5, "dtype": np.int64},
+        {"func": lambda values: values.max(), "fill_value": 1.5, "dtype": np.int64},
+        {"func": "array", "fill_value": 1.5, "dtype": np.int64},
         # the input alone
         {"func": "sum"},
     ),
@@ -154,7 +161,10 @@ _CALLS = [
         {"func": "quantile", "method": "cubic"},
         {"func": "sum"},
     ),
-    *_calls(INTS, NEGATIVE)({"func": "sum", "fill_value": 300, "dtype": np.int8}),
+    *_calls(INTS, NEGATIVE)(
+        {"func": "sum", "fill_value": 300, "dtype": np.int8},
+        {"func": lambda values: values.max(), "fill_value": 1.5, "dtype": np.int8, "skip_negative_idx": True},
+    ),
     *_calls(FLOATS, np.array([0, 1, 5]))(
         {"func": "argmax", "fill_value": 2.0, "size": 3},
         {"func": "sum", "size": 3},
@@ -167,7 +177,11 @@ _CALLS = [
         {"func": "argmax", "fill_value": 2.0},
         {"func": "sum", "fill_value": np.datetime64(1, "D")},
     ),
-    *_calls([1.0, 2.0, 3.0])({"func": "sum", "fill_value": np.datetime64(1, "D")}),
+    *_calls([1.0, 2.0, 3.0])(
+        {"func": "sum", "fill_value": np.datetime64(1, "D")},
+        {"func": "argmax", "fill_value": np.datetime64(1, "D")},
+    ),
+    *_calls(["a", "bb", "c"])({"func": "first", "dtype": "U1"}),
 ]
 
 # the calls along an axis, measured against the loop of the slices
@@ -176,6 +190,13 @@ _CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((4, 2)), {"func": "len", "dtype": np.float64, "axis": 0}),
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "fill_value": 1.5, "axis": 1}),
 ]
+
+
+def _named(value):
+    """The id of a parameter: values by their dtype, a function by its name."""
+    if isinstance(value, np.ndarray):
+        return f"{value.dtype}{list(value.shape)}"
+    return str(getattr(value, "__name__", value))
 
 
 def _call_id(call):
@@ -195,11 +216,14 @@ def _outcome(call):
         return None, err
 
 
-def _assert_does_what_the_reference_does(impl, reference, backend):
-    want, want_error = _outcome(reference)
+def _assert_does_what_the_reference_does(impl, measure, backend):
+    """The backend refuses what ``measure`` refuses, in the same words, and
+    answers what it answers."""
+    want, want_error = _outcome(measure)
     if want_error is not None:
         with pytest.raises(type(want_error)) as raised:
             backend()
+        assert type(raised.value) is type(want_error)
         assert str(raised.value) == str(want_error)
         return
     got = backend()
@@ -240,7 +264,7 @@ def test_backend_along_an_axis_does_what_the_reference_does(impl, call):
         (INTS, {"func": "any", "fill_value": 2}, ValueError),
         (FLOATS[:2], {"func": "argmax", "fill_value": 2.0}, TypeError),
     ],
-    ids=str,
+    ids=_named,
 )
 def test_reference_refuses_at_all(values, kwargs, error):
     """The sweep measures against the loop: a loop that took every call would
@@ -259,7 +283,7 @@ _WIDENED_CALLS = [
 ]
 
 
-@pytest.mark.parametrize(("func", "values"), _WIDENED_CALLS, ids=str)
+@pytest.mark.parametrize(("func", "values"), _WIDENED_CALLS, ids=_named)
 @pytest.mark.parametrize("fill_value", [1.5, 0.1, 2.0, True, 7])
 def test_derived_dtype_widens_for_fill_alike(impl, func, values, fill_value):
     """Without ``dtype=`` a fraction takes a result of integers to floats in
@@ -282,14 +306,16 @@ def test_widened_answer_into_out():
 
 
 @pytest.mark.parametrize("fill_value", [100, 200])
-def test_derived_dtype_counts_the_rows_in_groups(impl, fill_value):
+def test_derived_dtype_counts_the_rows_in_groups(request, impl, fill_value):
     """The sum of flags climbs its ladder with the number of the rows in
     groups - the skipped ones are in none - and refuses a fill the dtype it
     climbed to does not hold, as the numpy backend does: 120 rows hold in
     int8, 130 would not.  The ladder is the package's own, so the numpy
     backend is the measure here, not the loop."""
     if is_numba(impl):
-        pytest.xfail("numba counts the skipped rows for the ladder (#274)")
+        request.applymarker(
+            pytest.mark.xfail(strict=True, reason="numba counts the skipped rows for the ladder (#274)")
+        )
     group_idx = np.r_[np.zeros(120, int), -np.ones(10, int)]
     values = np.ones(130, bool)
     kwargs = {"func": "sum", "size": 2, "skip_negative_idx": True, "fill_value": fill_value}

@@ -136,11 +136,14 @@ def _is_flat(values: Sequence[Any]) -> bool:
     return not isinstance(first, (list, tuple)) and getattr(first, "ndim", 0) == 0
 
 
-def _numpy_dtype(vals: Sequence[Any]) -> Any:
-    """The dtype numpy makes of the values - asked only where a value of
-    numpy shows numpy is there."""
-    import numpy as np  # noqa: PLC0415 - numpy is optional to this implementation
-
+def _dtype_of_values(vals: Sequence[Any]) -> Any:
+    """The dtype numpy makes of a sequence of values, the one the other
+    backends ask the rules of - the python type of the values where numpy is
+    not there."""
+    try:
+        import numpy as np  # noqa: PLC0415 - numpy is optional to this implementation
+    except ImportError:
+        return _a_dtype(vals)
     return np.asarray(vals).dtype
 
 
@@ -300,7 +303,7 @@ def aggregate(
     if values_dtype is None and temporal_kind(fill_value) is not None:
         # a date or a duration is a scalar of numpy, and numpy is there to say
         # what the values are made of, as it says it for the other backends
-        check_fill_kind(fill_value, _numpy_dtype(vals))
+        check_fill_kind(fill_value, _dtype_of_values(vals))
     check_fill_kind(fill_value, values_dtype if values_dtype is not None else _a_dtype(vals))
 
     # nan is only a sensible default where the output datatype can hold it;
@@ -342,9 +345,11 @@ def aggregate(
     if dtype is not None and isinstance(funcname, str):
         # the rules of the values, asked again of a sequence of python values;
         # the one place where this implementation has to reject a non-complex dtype
-        check_requested_dtype(funcname, dtype, values_dtype if values_dtype is not None else _a_dtype(vals))
+        check_requested_dtype(funcname, dtype, values_dtype if values_dtype is not None else _dtype_of_values(vals))
         check_complex_dtype(_a_dtype(vals), dtype, funcname)
     elif isinstance(funcname, str) and not is_object_column and not is_default_fill:
+        # (a pass over the labels and one over the values, paid only for a fill
+        # of the caller's own: the default fill fits every derived dtype)
         n_in_groups = sum(1 for value in idx if int(value) >= 0) if skip_negative_idx else len(idx)
         _check_fill_of_derived_result(funcname, vals, fill_value, n_in_groups)
 

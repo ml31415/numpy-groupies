@@ -18,7 +18,7 @@ import numpy as np
 import numpy.typing as npt
 
 if TYPE_CHECKING:
-    from numpy_groupies.fills import DefaultFillMarker
+    from numpy_groupies.validation import DefaultFillMarker
 
 # an array of any dtype, or the one python scalar standing for that value
 # repeated over every label

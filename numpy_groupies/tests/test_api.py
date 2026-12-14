@@ -12,7 +12,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from numpy_groupies import npg_purepy
+from numpy_groupies import npg_numpy, npg_purepy
 from numpy_groupies.fills import default_fill_value
 from numpy_groupies.functions import answers_position, default_fill_values
 from numpy_groupies.reference import aggregate_ref
@@ -799,9 +799,16 @@ def test_reference_takes_an_integer_fill_alone(func, dtype, fill_value, is_taken
     if is_taken:
         aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
         return
+    if isinstance(fill_value, np.timedelta64):
+        # a duration by the rules of its kind, in the words the backends say
+        with pytest.raises(TypeError) as want:
+            npg_numpy.aggregate(group_idx, a, func=func, fill_value=fill_value)
+        with pytest.raises(TypeError) as got:
+            aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
+        assert str(got.value) == str(want.value)
+        return
     answer = "the position of a row" if answers_position(func) else "a count of rows"
-    words = None if isinstance(fill_value, np.timedelta64) else f"answers {answer} - fill_value must be"
-    with pytest.raises(TypeError, match=words):
+    with pytest.raises(TypeError, match=f"answers {answer} - fill_value must be"):
         aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
 
 

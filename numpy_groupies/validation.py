@@ -169,6 +169,23 @@ INT64_DEVIATION_LIMIT = 2**63 - 1
 INT64_MIN = -(2**63)
 
 
+# the marker that asks for the default fill value of a function - the rules of
+# a fill leave it to the resolution of the default (``fills.resolve_fill_value``)
+
+
+class DefaultFillMarker:
+    """The type of the marker that asks for the default fill value of a
+    function, resolved against the dtype of the answer (see
+    ``fills.resolve_fill_value``).
+    """
+
+    def __repr__(self) -> str:
+        return "DEFAULT_FILL_VALUE"
+
+
+DEFAULT_FILL_VALUE = DefaultFillMarker()
+
+
 # ---------------------------------------------------------------------------
 # the predicates that go with the words
 #
@@ -454,6 +471,58 @@ def check_fill_kind(fill_value: AFillValue, a_dtype: Any) -> None:
     raise fill_kind_refusal(f"fill_value {fill_value!r}", fill_kind, a_dtype, kind)
 
 
+def check_filling_with_none(key: str) -> None:
+    """Refuse ``None`` as fill where no result can hold it (``DEFAULT_FILL_VALUE``
+    asks for a function's default; ``None`` is only the fill of ``func='array'``).
+
+    ``key`` is the caller-resolved name in the fill value table.
+    """
+    if key not in NONE_RESULT_FUNCTIONS:
+        raise TypeError(FILL_NONE_NOT_HELD)
+
+
+def position_or_count_refusal(func_name: object) -> str | None:
+    """The words a function refuses a fill with that is no integer: the ones of
+    a position or of a count, ``None`` for every other function."""
+    if answers_position(func_name):
+        return FILL_NOT_POSITION
+    if answers_count(func_name):
+        return FILL_NOT_COUNT
+    return None
+
+
+def check_position_or_count_fill(func_name: object, fill_value: AFillValue, refuses_temporal: bool = False) -> None:
+    """Refuse a fill an arg reduction answers no position with, or a count no
+    count, in every backend alike: the position of a row and the number of
+    rows are integers, and so is the fill of a group without one.  A float
+    names neither - ``5.0`` no more than a nan or ``1.5``, which the backends
+    took apart each in a way of its own - and neither does a sequence, a
+    string or a complex number.  A bool is the integer it is; the default is
+    the package's own, ``None`` is refused where nothing can hold it.
+
+    A date and a duration are refused by the rules of their kind, in the
+    words of the temporal operation - unless ``refuses_temporal``: a kernel
+    called on its own has no such operation, and would read the tick.
+    """
+    if fill_value is None or isinstance(fill_value, DefaultFillMarker):
+        return
+    refusal = position_or_count_refusal(func_name)
+    if refusal is None:
+        return
+    if temporal_kind(fill_value) is not None and not refuses_temporal:
+        return
+    # (a python int is one, a bool among them; a scalar of numpy tells its
+    # kind by its dtype and has no length - an array has one, even of no
+    # dimension, and is no scalar the compiled backend could take.  Another
+    # Integral of python is no integer numpy or the compiler know)
+    if isinstance(fill_value, int):
+        return
+    kind = getattr(getattr(fill_value, "dtype", None), "kind", None)
+    if kind in ("b", "i", "u") and not hasattr(fill_value, "__len__"):
+        return
+    raise TypeError(refusal.format(func=func_name, fill=fill_value))
+
+
 # the kinds of the fill a result of numbers or flags holds - an integer one
 # only inside its range, a flag only the two of them
 HELD_FILL_KINDS = {"b": "biu", "i": "biu", "u": "biu", "f": "biuf", "c": "biufc"}
@@ -486,7 +555,8 @@ def check_fill_of_result(fill_value: AFillValue, dtype: npt.DTypeLike, requested
     floats where the operation widens (``dtypes.widen_for_fill``), and is
     refused where it is no number of the integers (a nan, an infinity).  A
     sequence, a date, a duration and a result of another kind have rules of
-    their own.
+    their own.  The dtype is named as numpy names it, whatever spelling the
+    caller chose (``"i1"`` is ``int8``).
     """
     fill_kind = resolve_fill_kind(fill_value)
     result_kind = resolve_dtype_kind(dtype)
@@ -494,7 +564,7 @@ def check_fill_of_result(fill_value: AFillValue, dtype: npt.DTypeLike, requested
         return
     if fill_kind == "f" and result_kind in INTEGER_KINDS and not requested:
         return
-    words = {"fill": fill_value, "dtype": name_dtype(dtype)}
+    words = {"fill": fill_value, "dtype": name_numpy_dtype(dtype)}
     if fill_kind not in HELD_FILL_KINDS[result_kind]:
         raise TypeError(FILL_NOT_HELD.format(fill_word=FILL_WORDS.get(fill_kind, "a value"), **words))
     if result_kind not in "b" + INTEGER_KINDS:

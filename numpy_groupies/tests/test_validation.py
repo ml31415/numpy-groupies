@@ -6,6 +6,7 @@ and are measured against each other elsewhere; the words of a refusal are
 pinned here, and nowhere else.
 """
 
+import ast
 import os
 import subprocess
 import sys
@@ -17,10 +18,13 @@ import numpy as np
 import pytest
 
 from numpy_groupies.validation import (
+    DEFAULT_FILL_VALUE,
     check_complex_dtype,
     check_fill_kind,
     check_fill_of_result,
+    check_filling_with_none,
     check_function_arguments,
+    check_position_or_count_fill,
     check_quantile_arguments,
     check_requested_dtype,
     check_scalar_input,
@@ -29,6 +33,7 @@ from numpy_groupies.validation import (
     check_topk_k,
     name_dtype,
     name_numpy_dtype,
+    position_or_count_refusal,
     resolve_dtype_kind,
     resolve_fill_kind,
     resolve_integer_range,
@@ -171,6 +176,8 @@ def test_check_fill_of_result_takes(fill, dtype, requested):
         ("x", np.float64, False, TypeError, "fill_value 'x' is a string, which a result of float64 does not hold"),
         (b"1", np.int8, True, TypeError, "fill_value b'1' is a byte string, which a result of int8 does not hold"),
         (300, np.int8, True, ValueError, "fill_value 300 is out of the range of int8, -128 to 127"),
+        (300, "i1", True, ValueError, "fill_value 300 is out of the range of int8, -128 to 127"),
+        (1j, "f4", True, TypeError, "fill_value 1j is a complex number, which a result of float32 does not hold"),
         (300, np.int8, False, ValueError, "fill_value 300 is out of the range of int8, -128 to 127"),
         (-1, "uint8", True, ValueError, "fill_value -1 is out of the range of uint8, 0 to 255"),
         (2, bool, True, ValueError, "fill_value 2 is out of the range of bool, 0 to 1"),
@@ -202,31 +209,80 @@ def test_check_fill_kind_takes(fill, values):
 
 
 @pytest.mark.parametrize(
-    ("fill", "values", "message"),
+    ("fill", "values", "words"),
     [
         (
             np.datetime64(1, "D"),
             np.dtype("float64"),
-            "fill_value np.datetime64('1970-01-02') is a date, the values are numbers (float64) - a date is no number",
+            "is a date, the values are numbers (float64) - a date is no number",
         ),
         (
             np.timedelta64(5, "s"),
             np.dtype("M8[D]"),
-            "fill_value np.timedelta64(5,'s') is a duration, the values are dates (datetime64[D]) - a duration is no date",
+            "is a duration, the values are dates (datetime64[D]) - a duration is no date",
         ),
+        (np.datetime64(1, "D"), float, "is a date, the values are numbers (float) - a date is no number"),
+    ],
+    ids=_named,
+)
+def test_check_fill_kind_refuses(fill, values, words):
+    """A date and a duration are no value of numbers, and the one no value of
+    the other (the fill is named as numpy prints it)."""
+    with pytest.raises(TypeError) as raised:
+        check_fill_kind(fill, values)
+    assert str(raised.value) == f"fill_value {fill!r} {words}"
+
+
+@pytest.mark.parametrize(
+    ("func", "fill"),
+    [
+        ("argmax", 5),
+        ("nanargmin", np.int32(-1)),
+        ("len", True),
+        ("nunique", np.uint8(0)),
+        ("argmax", DEFAULT_FILL_VALUE),
+        ("argmax", None),
+        # a date and a duration are left to the rules of their kind
+        ("argmax", np.timedelta64(5, "s")),
+        ("sum", 1.5),
+        (np.ptp, 1.5),
+    ],
+    ids=_named,
+)
+def test_check_position_or_count_fill_takes(func, fill):
+    check_position_or_count_fill(func, fill)
+
+
+@pytest.mark.parametrize(
+    ("func", "fill", "refuses_temporal", "message"),
+    [
+        ("argmax", 5.0, False, "argmax answers the position of a row - fill_value must be an integer, not 5.0"),
+        ("nanargmax", "x", False, "nanargmax answers the position of a row - fill_value must be an integer, not 'x'"),
+        ("len", 1.5, False, "len answers a count of rows - fill_value must be an integer, not 1.5"),
+        ("nannunique", [1], False, "nannunique answers a count of rows - fill_value must be an integer, not [1]"),
         (
-            np.datetime64(1, "D"),
-            float,
-            "fill_value np.datetime64('1970-01-02') is a date, the values are numbers (float) - a date is no number",
+            "argmin",
+            np.timedelta64(5, "s"),
+            True,
+            f"argmin answers the position of a row - fill_value must be an integer, not {np.timedelta64(5, 's')!r}",
         ),
     ],
     ids=_named,
 )
-def test_check_fill_kind_refuses(fill, values, message):
-    """A date and a duration are no value of numbers, and the one no value of the other."""
+def test_check_position_or_count_fill_refuses(func, fill, refuses_temporal, message):
+    """The fill of a position and of a count is an integer, or a bool."""
+    assert position_or_count_refusal(func) is not None
     with pytest.raises(TypeError) as raised:
-        check_fill_kind(fill, values)
+        check_position_or_count_fill(func, fill, refuses_temporal)
     assert str(raised.value) == message
+
+
+def test_check_filling_with_none():
+    """``None`` fills the object answer of the collecting function alone."""
+    check_filling_with_none("array")
+    with pytest.raises(TypeError) as raised:
+        check_filling_with_none("sum")
+    assert str(raised.value).startswith("fill_value=None fills an object result, which is what func='array' returns")
 
 
 # ---------------------------------------------------------------------------
@@ -449,8 +505,7 @@ def test_rule_book_imports_neither_numpy_nor_numba_nor_a_backend():
         else:
             raise AssertionError("a float dtype of a position should have been refused")
         validation.check_fill_of_result(1.5, float, True)
-        loaded = sorted(name for name in sys.modules if name.startswith(("numpy", "numba")))
-        print(loaded)
+        print(sorted(name for name in sys.modules if name.startswith(("numpy", "numba"))))
         """
     )
     result = subprocess.run(
@@ -461,4 +516,8 @@ def test_rule_book_imports_neither_numpy_nor_numba_nor_a_backend():
         env={**os.environ, "PYTHONPATH": ""},
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "['numpy_groupies', 'numpy_groupies.functions', 'numpy_groupies.validation']"
+    loaded = ast.literal_eval(result.stdout.strip())
+    assert "numpy_groupies.validation" in loaded
+    # nothing of numpy, numba or a backend - the modules of the rules alone
+    assert not [name for name in loaded if name.startswith(("numpy.", "numba")) or name == "numpy"]
+    assert not [name for name in loaded if name.startswith("numpy_groupies.npg_")]

@@ -26,7 +26,6 @@ from numpy_groupies.dtypes import (
 )
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
-    DefaultFillMarker,
     check_fill_kind,
     check_fill_value,
     resolve_fill_value,
@@ -68,6 +67,7 @@ from numpy_groupies.registry import (
 from numpy_groupies.temporal import build_temporal_op
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
+    DefaultFillMarker,
     check_quantile_arguments,
     check_scalar_input,
     check_topk_input,
