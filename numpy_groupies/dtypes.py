@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import forced_float_types, forced_real_float_types, hands_out_values
-from numpy_groupies.typing import AFillValue, AScalar, AValue
+from numpy_groupies.typing import AFillValue, AScalar
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
     HELD_FILL_KINDS,
@@ -133,12 +133,6 @@ def minimum_dtype(x: AFillValue, dtype: npt.DTypeLike | None = np.bool_) -> np.d
     # last rung of the ladder: the value fits no integer type - float64, and
     # never float32 (24-bit mantissa is too coarse); numpy itself wraps here
     return type_loop(x, dtype, _next_int_dtype, default=np.float64)
-
-
-def minimum_dtype_scalar(x: AFillValue, dtype: npt.DTypeLike | None, a: AValue) -> np.dtype:
-    if dtype is None:
-        dtype = np.dtype(type(a)) if isinstance(a, (int, float, complex)) else a.dtype
-    return minimum_dtype(x, dtype)
 
 
 def scalar_dtype(a: Any) -> np.dtype:
@@ -437,11 +431,11 @@ def is_complex_input(x: Any) -> bool:
     return issubclass(type_, np.complexfloating)
 
 
-def minval(fill_value: AFillValue, dtype: np.dtype | None) -> AScalar:
-    """The smallest value the dtype of the answer holds (widened to hold the
-    fill value); the seed of a reduction and the stand-in of a nan.
+def minval(dtype: np.dtype) -> AScalar:
+    """The smallest value the dtype of the answer holds; the seed of a
+    reduction and the stand-in of a nan.  The dtype holds the fill already
+    (``widen_for_fill``).
     """
-    dtype = minimum_dtype(fill_value, dtype)
     if issubclass(dtype.type, np.bool_):
         # a bool has no nan, but the mask value must be one of the dtype
         return cast("AScalar", np.False_)
@@ -456,9 +450,8 @@ def minval(fill_value: AFillValue, dtype: np.dtype | None) -> AScalar:
     return cast("AScalar", np.finfo(dtype).min)
 
 
-def maxval(fill_value: AFillValue, dtype: np.dtype | None) -> AScalar:
+def maxval(dtype: np.dtype) -> AScalar:
     """The largest value the dtype of the answer holds - see ``minval``."""
-    dtype = minimum_dtype(fill_value, dtype)
     if issubclass(dtype.type, np.bool_):
         # see minval: the mask value has to be one of the dtype
         return cast("AScalar", np.True_)
