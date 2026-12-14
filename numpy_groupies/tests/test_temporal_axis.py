@@ -172,15 +172,12 @@ def test_running_answers_of_ticks_match_native_kernel(impl, func, call, skip):
 
 @pytest.mark.parametrize("call", CALLS)
 @pytest.mark.parametrize("func", function_names())
-def test_along_axis_answers_as_numpy_backend(impl, request, func, call):
+def test_along_axis_answers_as_numpy_backend(impl, func, call):
     # the numba backend answers what the numpy backend answers, or refuses in
     # its words - along an axis of values of two dimensions and of one; a
     # function the numpy backend has no operation for is left out
     if not is_numba(impl):
         pytest.skip("the numba backend is measured against the numpy one")
-    if func == "sort" and "dtype" in call:
-        # the skipped row of the ticks: the numpy backend restores it as a zero
-        request.applymarker(pytest.mark.xfail(strict=True, reason="#254: numpy fills a skipped row of ticks with 0"))
     for kind in ("M8[s]", "m8[s]"):
         for a, (group_idx, axis, size) in [(_values(kind), axes) for axes in AXES] + [
             (_values(kind)[0], (np.array([0, -1, 2, 2]), 0, 3)),

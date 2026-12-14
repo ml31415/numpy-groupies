@@ -930,7 +930,8 @@ def _temporal_aggregation(
     kwargs: dict[str, Any],
     order: RavelOrder = "C",
 ) -> tuple[AResult, AFillValue]:
-    """The answer of a temporal aggregation, and the fill it used.
+    """The answer of a temporal aggregation, and the fill it used - for an
+    answer of values of the input, the fill as the answer holds it.
 
     What numpy refuses, we refuse; plain reductions hand NaT on to their
     group and nan variants leave it out; mean, median and quantiles compute
@@ -1008,5 +1009,12 @@ def _temporal_aggregation(
     ret = _patch_result(ctx, ret)
 
     if computed.is_temporal:
-        return _view_result(ret, ctx.a_dtype, ctx.user_dtype), fill_value
+        # the tick of the fill, cast as every tick of the answer: what a row of
+        # a skipped label holds, which the numpy backend restores after the
+        # call (``inputs.restore_skipped_rows``) - the NaT tick of a sort asked
+        # for its ticks, and not the zero of an int64
+        fill_tick = np.asarray(_temporal_fill_tick(ctx.fill_value, ctx.a_dtype, policy.fill_is_nat), dtype=np.int64)
+        # (a scalar of the answer's dtype - a date or a duration among them)
+        answered_fill = cast("AFillValue", _view_result(fill_tick, ctx.a_dtype, ctx.user_dtype)[()])
+        return _view_result(ret, ctx.a_dtype, ctx.user_dtype), answered_fill
     return ret, fill_value
