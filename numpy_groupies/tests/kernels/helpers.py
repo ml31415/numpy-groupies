@@ -3,6 +3,7 @@ call one, the data.
 """
 
 from functools import cache
+from importlib import import_module
 
 import numpy as np
 
@@ -93,3 +94,30 @@ def python_kernel_result(name, values, **kwargs):
 def layer2_result(name, values, **kwargs):
     """The python-level aggregate of the same function and the same arguments."""
     return npg_numba.aggregate(GROUP_IDX, values, func=name, **kwargs)
+
+
+# the modules of the operations of the numba backend
+_OP_MODULES = (
+    "reductions",
+    "averaging",
+    "cumulative",
+    "argreductions",
+    "order",
+    "sorting",
+    "distinct",
+    "integration",
+    "collect",
+)
+
+
+def all_kernel_handles():
+    """``(operation name, handle)`` of every operation of the numba backend,
+    plain and nan variant, the kernels of the ticks with them."""
+    for module_name in _OP_MODULES:
+        module = import_module(f"numpy_groupies.npg_numba.ops.{module_name}")
+        for pair in vars(module).values():
+            if type(pair).__name__ != "KernelPair":
+                continue
+            for handle in (pair.plain, pair.nan_variant):
+                if handle is not None:
+                    yield handle.name, handle

@@ -3,8 +3,7 @@ the dtype of their answer, and the compiled identity of their drivers.
 """
 
 import re
-from importlib import import_module
-from inspect import signature
+from inspect import Parameter, signature
 
 import numpy as np
 import pytest
@@ -21,6 +20,7 @@ from numpy_groupies.tests.kernels.helpers import (
     FLOAT_A,
     GROUP_IDX,
     INT_A,
+    all_kernel_handles,
     kernel_result,
     layer2_result,
     python_kernel_result,
@@ -126,37 +126,11 @@ def test_layer1_layer2_share_driver():
     assert result.tobytes() == expected.tobytes()
 
 
-_OP_MODULES = (
-    "reductions",
-    "averaging",
-    "cumulative",
-    "argreductions",
-    "order",
-    "sorting",
-    "distinct",
-    "integration",
-    "collect",
-)
-
-
-def _all_handles():
-    """``(operation name, handle)`` of every operation of the numba backend,
-    plain and nan variant, the kernels of the ticks with them."""
-    for module_name in _OP_MODULES:
-        module = import_module(f"numpy_groupies.npg_numba.ops.{module_name}")
-        for pair in vars(module).values():
-            if type(pair).__name__ != "KernelPair":
-                continue
-            for handle in (pair.plain, pair.nan_variant):
-                if handle is not None:
-                    yield handle.name, handle
-
-
 def _all_drivers():
     """``(operation name, driver)`` of every operation of the numba backend -
     the parallel driver of an operation that has one under the name of the
     operation with " parallel" behind it."""
-    for name, handle in _all_handles():
+    for name, handle in all_kernel_handles():
         yield name, handle.driver
         if handle.mt_driver is not None:
             yield f"{name} parallel", handle.mt_driver
@@ -164,7 +138,7 @@ def _all_drivers():
 
 # every handle of the backend by its name, plain and nan variant - the kernels
 # of the ticks with them
-_HANDLES = {name: handle for name, handle in _all_handles()}
+_HANDLES = dict(all_kernel_handles())
 
 
 def _identity(function):
@@ -212,7 +186,10 @@ def test_drivers_follow_one_contract(name):
     assert len(own) == n_extras or (own == ["extra"] and n_extras <= 1)
     if handle.mt_driver is not None:
         assert handle.mt_driver.py_func.__qualname__ == f"{name}_mt_driver"
-        assert list(signature(handle.mt_driver.py_func).parameters) == _PARALLEL_PARAMETERS
+        parallel = signature(handle.mt_driver.py_func).parameters
+        assert list(parallel) == _PARALLEL_PARAMETERS
+        # no default: an omitted argument would be a signature of its own
+        assert all(parameter.default is Parameter.empty for parameter in parallel.values())
 
 
 def test_plain_and_nan_variant_of_one_operation_are_distinct():
@@ -275,6 +252,10 @@ def _reference(name, group_idx, size, skip_negative_idx):
             **kwargs,
         )
         return expected.view(np.int64)
+    if name == "array":
+        # the collecting function places no fill: a group without a value
+        # holds the empty sequence, the default of the reference
+        return aggregate_ref(group_idx, values, func=name, size=size, skip_negative_idx=skip_negative_idx)
     return aggregate_ref(
         group_idx, values, func=name, size=size, fill_value=0, skip_negative_idx=skip_negative_idx, **kwargs
     )
@@ -286,7 +267,9 @@ def _assert_answer(name, result, expected):
     if name == "array":
         assert len(result) == len(expected)
         for one, wanted in zip(result, expected):
-            np.testing.assert_array_equal(one, wanted)
+            # strict: an empty group is the empty sequence, not a scalar that
+            # an empty array would broadcast against
+            np.testing.assert_array_equal(one, np.asarray(wanted, dtype=one.dtype), strict=True)
         return
     np.testing.assert_allclose(result, expected, rtol=1e-12, equal_nan=True)
 

@@ -8,36 +8,33 @@ where the groups are cut into ranges or the chunks keep the first or the last
 value, the same up to the order of the additions where chunks are summed.
 """
 
-from importlib import import_module
-
 import numpy as np
 import pytest
 
 from numpy_groupies.functions import func_extras
 from numpy_groupies.npg_numba import mt
 from numpy_groupies.npg_numba.kernel.call import StateLayout
-from numpy_groupies.tests.mt.helpers import N_GROUPS, assert_same
+from numpy_groupies.npg_numba.ops.distinct import NS_PER_VALUE_MODE, NS_PER_VALUE_NUNIQUE
+from numpy_groupies.npg_numba.ops.order import NS_PER_VALUE_SELECT
+from numpy_groupies.npg_numba.ops.sorting import NS_PER_VALUE_SORT, NS_PER_VALUE_TOPK
+from numpy_groupies.tests.kernels.helpers import all_kernel_handles
+from numpy_groupies.tests.mt.helpers import N_GROUPS, N_VALUES, assert_same
 
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
 
-_OP_MODULES = ("reductions", "averaging", "argreductions", "order", "sorting", "distinct")
+# every operation that has a parallel driver, plain and nan variant, the
+# kernels of the ticks with them
+_HANDLES = {name: handle for name, handle in all_kernel_handles() if handle.mt_driver is not None}
 
-
-def _parallel_handles():
-    """``(operation name, handle)`` of every operation that has a parallel
-    driver, plain and nan variant, the kernels of the ticks with them."""
-    for module_name in _OP_MODULES:
-        module = import_module(f"numpy_groupies.npg_numba.ops.{module_name}")
-        for pair in vars(module).values():
-            if type(pair).__name__ != "KernelPair":
-                continue
-            for handle in (pair.plain, pair.nan_variant):
-                if handle is not None and handle.mt_driver is not None:
-                    yield handle.name, handle
-
-
-_HANDLES = dict(_parallel_handles())
+# the cost of a value of every operation that cuts its groups into ranges
+_GROUP_NS_PER_VALUE = [
+    NS_PER_VALUE_SELECT,
+    NS_PER_VALUE_SORT,
+    NS_PER_VALUE_TOPK,
+    NS_PER_VALUE_NUNIQUE,
+    NS_PER_VALUE_MODE,
+]
 
 
 def _calls(name, group_idx, values):
@@ -95,3 +92,14 @@ def test_parallel_driver_on_more_threads_gives_same_answer(name, size, n_threads
     got = parallel(n_threads, size, machine)
     assert got.dtype == want.dtype
     assert_same(got, want, rtol=1e-12)
+
+
+@pytest.mark.parametrize("n_threads", [2, 4])
+def test_data_of_more_threads_takes_parallel_path(n_threads):
+    """The comparison above is one of two paths: the shape of the data sends
+    every operation to its parallel region - the chunked ones by the forced
+    plan, the ones that cut their groups by the cost model itself."""
+    machine = mt.machine_limits()._replace(forced_threads=n_threads)
+    assert mt.mt_thread_plan(N_GROUPS + 2, n_threads, N_VALUES, 1, 8, machine) == n_threads
+    for ns_per_value in _GROUP_NS_PER_VALUE:
+        assert mt.should_use_group_mt(N_GROUPS + 2, n_threads, N_VALUES, ns_per_value), ns_per_value
