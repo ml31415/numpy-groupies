@@ -37,7 +37,7 @@ def test_module_shadows_no_name_of_package(package):
         assert getattr(package, info.name) is module, info.name
 
 
-@pytest.mark.parametrize("backend", [name for name in BACKENDS if name != "npg_purepy"])
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_families_name_functions_of_package(backend):
     """The table of a backend is the tables of its families: every name in it
     is a function of the package, and the numba backend has all of them."""

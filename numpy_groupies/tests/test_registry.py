@@ -42,7 +42,6 @@ from numpy_groupies.tests.helpers import (
     impl_name,
     is_missing_function,
     is_supported,
-    resolve_dispatch,
 )
 
 
@@ -239,7 +238,7 @@ def _compose_stub_backend(impl, without):
     """A stub of the backend: its name, and a dispatch table that holds the
     operations of the backend but the ones of ``without`` - those it holds
     without an operation, the way a backend marks a function it lacks."""
-    table = resolve_dispatch(impl)
+    table = impl.dispatch
     op_dict = {name: table[name].op for name in function_names() if name not in without}
     # the aliases of the backend's own table, the numpy functions for numpy and numba only
     aliasing_of_backend = {alias: resolved.funcname for alias, resolved in table.items()}

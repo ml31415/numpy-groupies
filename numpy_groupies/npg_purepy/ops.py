@@ -11,15 +11,6 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from numpy_groupies.interpolation import interpolate
-from numpy_groupies.registry import (
-    Registry,
-    Resolved,
-    custom_callable,
-    funcs_no_separate_nan,
-)
-from numpy_groupies.registry import (
-    aliasing_py as aliasing,
-)
 from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX, check_quantile_arguments
 
 
@@ -416,9 +407,10 @@ _nancummin = _cum_extreme("min", skip_nan=True)
 _nancummax = _cum_extreme("max", skip_nan=True)
 
 
-# the reductions hand out a scalar, the sorting and the collecting function a
-# sequence - hence Any
-_op_dict: dict[str, Callable[..., Any]] = {
+# the operations under the names of their functions, the table the dispatch is
+# built from; the reductions hand out a scalar, the sorting and the collecting
+# function a sequence - hence Any
+OPS: dict[str, Callable[..., Any]] = {
     "min": _propagate_nan(min),
     "max": _propagate_nan(max),
     "sum": _sum,
@@ -456,19 +448,6 @@ _op_dict: dict[str, Callable[..., Any]] = {
     "nunique": _nunique,
     "mode": _mode,
 }
-# nan variants are only generated for the functions without one of their own
-_op_dict.update(
-    ("nan" + k, v) for k, v in list(_op_dict.items()) if k not in funcs_no_separate_nan and ("nan" + k) not in _op_dict
-)
 
 # one value per input item, in the order of the input - not one per group
 _ONE_PER_ITEM = (_cumsum, _nancumsum, _cumprod, _nancumprod, _cummin, _cummax, _nancummin, _nancummax)
-
-
-def _custom_operation(func: Any) -> Resolved:
-    """The operation of a func that missed the table: a callable, run as it is."""
-    callable_ = custom_callable(func)
-    return Resolved(callable_, callable_)
-
-
-dispatch = Registry(_op_dict, aliasing, _custom_operation)

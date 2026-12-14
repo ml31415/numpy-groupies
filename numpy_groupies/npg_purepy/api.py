@@ -24,13 +24,13 @@ from numpy_groupies.functions import (
     hands_out_values,
 )
 from numpy_groupies.npg_purepy.compose import answer_groups
+from numpy_groupies.npg_purepy.dispatching import dispatch
 from numpy_groupies.npg_purepy.ops import (
     _ONE_PER_ITEM,
     _sort,
     _std,
     _topk,
     _var,
-    dispatch,
 )
 from numpy_groupies.registry import (
     FuncName,

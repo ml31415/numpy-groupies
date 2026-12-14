@@ -44,6 +44,7 @@ median - the kernels refuse as well, like ``aggregate()``.
 
 from numpy_groupies.cache import sweep_old_revisions_once, sweep_unused_daily
 from numpy_groupies.npg_numba.api import aggregate
+from numpy_groupies.npg_numba.dispatching import dispatch as dispatch
 from numpy_groupies.npg_numba.dispatching import state_bytes_per_group as state_bytes_per_group
 from numpy_groupies.npg_numba.gather import unpack, unpack_into
 from numpy_groupies.npg_numba.jit import cache_revision

@@ -15,12 +15,8 @@ from functools import wraps
 import numpy as np
 import pytest
 
-from numpy_groupies.npg_numba import dispatching as numba_dispatching
-from numpy_groupies.npg_numpy import dispatching as numpy_dispatching
-from numpy_groupies.npg_purepy import ops as purepy_ops
 from numpy_groupies.reference import aggregate_ref, reference_names
 from numpy_groupies.registry import (
-    Registry,
     funcs_collecting,
     function_names,
 )
@@ -84,31 +80,6 @@ def random_values(rng, size):
     return rng.standard_normal(size)
 
 
-# the module of every backend that holds its dispatch table, by the name of
-# the backend: the package of a backend hands out its functions, not the table
-_DISPATCHING_OF_BACKEND = {
-    "numpy": numpy_dispatching,
-    "numba": numba_dispatching,
-    "purepy": purepy_ops,
-}
-
-
-def resolve_dispatch(impl) -> Registry:
-    """The dispatch table of a backend.
-
-    Accepts a backend module or its ``_BackendProxy``.  A module that holds a
-    ``dispatch`` table of its own answers with it - the dispatching module of
-    a backend, or the stub backend of a test; the package of a backend holds
-    none, and its table is read from the module beside it that does.
-    """
-    if isinstance(impl, _BackendProxy):
-        impl = impl._module
-    table = getattr(impl, "dispatch", None)
-    if table is not None:
-        return table
-    return _DISPATCHING_OF_BACKEND[impl_name(impl)].dispatch
-
-
 def is_supported(impl, func):
     """True if the backend runs ``func``.
 
@@ -142,8 +113,12 @@ def is_missing_function(impl, func):
 
 
 def _look_up_in_dispatch(impl, func):
-    """What the dispatch table of the backend holds for ``func``, or None."""
-    table = resolve_dispatch(impl)
+    """What the dispatch table of the backend holds for ``func``, or None.
+
+    Every backend hands out its table as ``dispatch``, and so does the stub
+    backend of a test.
+    """
+    table = impl.dispatch
     try:
         # a get, not a subscript: the subscript resolves every func the table
         # does not hold as a callable of the caller
@@ -187,7 +162,7 @@ class _BackendProxy:
     @property
     def dispatch(self):
         """The dispatch table of the backend under test."""
-        return resolve_dispatch(self._module)
+        return self._module.dispatch
 
     def __getattr__(self, name):
         if name.startswith("_"):

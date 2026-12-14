@@ -2,7 +2,8 @@
 computed with python numbers, behind one dispatch.
 
 The entry point of the implementation is here - the operations themselves live
-in the module beside this one, and the composition of the groups in the other.
+in ``ops``, the table that dispatches a name to them in ``dispatching``, and
+the composition of the groups in ``compose``.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from typing import Any
 
 from numpy_groupies.functions import bind_functions
 from numpy_groupies.npg_purepy.api import aggregate, unpack
+from numpy_groupies.npg_purepy.dispatching import dispatch as dispatch
 from numpy_groupies.registry import function_names
 
 __all__ = ["aggregate", "unpack"]

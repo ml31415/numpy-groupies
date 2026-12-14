@@ -5,6 +5,7 @@ from typing import Any
 
 from numpy_groupies.functions import bind_functions
 from numpy_groupies.npg_numpy.api import aggregate
+from numpy_groupies.npg_numpy.dispatching import dispatch as dispatch
 from numpy_groupies.npg_numpy.gather import unpack
 from numpy_groupies.npg_numpy.labeling import factorize, to_labels
 from numpy_groupies.npg_numpy.ops.collect import blocks_to_object_array
