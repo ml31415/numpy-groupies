@@ -20,6 +20,7 @@ from numpy_groupies.npg_numba.kernel.build import (
 )
 from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
 from numpy_groupies.npg_numba.kernel.rules import rule_same
+from numpy_groupies.npg_numba.mt import MachineLimits
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.validation import count_groups
 
@@ -182,7 +183,7 @@ def _sort_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
     def driver(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        size_arg: int,
+        n_groups_requested: int,
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
@@ -192,8 +193,8 @@ def _sort_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
         # sort emits one value per input item, so the group count is of no
         # use here, and the fill value only to the rows of a skipped negative
         # index
-        size = resolve_max_groups(group_idx, size_arg)
-        counts, starts, a_sorted = place_values(group_idx, a, size, skip_negative_idx)
+        n_groups = resolve_max_groups(group_idx, n_groups_requested)
+        counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
         _blocks(a_sorted, counts, starts, reverse)
         out = np.empty(group_idx.size, out_dtype)
         _scatter(group_idx, a_sorted, starts, out, fill_value)
@@ -205,7 +206,7 @@ def _sort_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
 def _sort_mt_driver_factory(
     nans: bool, driver: Callable[..., npt.NDArray[np.number]]
 ) -> Callable[..., npt.NDArray[np.number]]:
-    """The parallel passes of the sort: the blocks cut into ranges.
+    """The parallel driver of the sort: the blocks cut into ranges.
 
     The ordering of the blocks is what the sort spends most of its time on,
     and the block of one group is nowhere near the block of the next one, so
@@ -217,25 +218,27 @@ def _sort_mt_driver_factory(
     """
     _scatter = njit_stable(_sort_scatter)
 
-    def mt_passes(
+    def mt_driver(
+        n_threads: int,
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        size_arg: int,
+        n_groups_requested: int,
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
         skip_negative_idx: bool,
-        reverse: bool,
-        n_threads: int,
-        cache_limit: int = 0,
-        state_bytes: int = 8,
+        extra: bool,
+        machine: MachineLimits,
+        state_bytes: int,
     ) -> npt.NDArray[np.number]:
+        # the one argument of the sort, in the slot of the parallel driver
+        reverse = extra
         # the number of the groups, resolved once for the setup and for the
         # sequential driver behind it
         # the count of the groups is inlined (``count_groups``): in this
         # parallel function the compiler spreads its scan over the threads (5
         # million indices: 0.5 ms against 1.5 ms)
-        n_groups = size_arg if size_arg >= 0 else count_groups(group_idx)
+        n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx)
         setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_SORT, n_threads, skip_negative_idx)
         if setup is None:
             return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, reverse)
@@ -251,7 +254,7 @@ def _sort_mt_driver_factory(
         _scatter(group_idx, a_sorted, starts, out, fill_value)
         return out
 
-    return njit_stable(mt_passes, name=f"{'nan' if nans else ''}sort_mt_passes", parallel=True)
+    return njit_stable(mt_driver, name=f"{'nan' if nans else ''}sort_mt_driver", parallel=True)
 
 
 sort_k = build_custom_kernel(
@@ -394,7 +397,7 @@ def _topk_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
     def driver(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        size_arg: int,
+        n_groups_requested: int,
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
@@ -402,13 +405,13 @@ def _topk_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
         k: int,
         largest: bool,
     ) -> npt.NDArray[np.number]:
-        size = resolve_max_groups(group_idx, size_arg)
-        counts, starts, a_sorted = place_values(group_idx, a, size, skip_negative_idx)
-        out = np.full((size, k), fill_value, out_dtype)
+        n_groups = resolve_max_groups(group_idx, n_groups_requested)
+        counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
+        out = np.full((n_groups, k), fill_value, out_dtype)
         if k == 0:
             # no value is wanted: the answer is a matrix of no columns
             return out
-        for g in range(size):
+        for g in range(n_groups):
             if counts[g] > 0:
                 m = compact(a_sorted, starts[g], counts[g])
                 if m > 0:
@@ -421,24 +424,24 @@ def _topk_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
 def _topk_mt_driver_factory(
     nans: bool, driver: Callable[..., npt.NDArray[np.number]]
 ) -> Callable[..., npt.NDArray[np.number]]:
-    """The parallel passes of the topk: the blocks cut into ranges, one group
+    """The parallel driver of the topk: the blocks cut into ranges, one group
     per range - no fold, no lock, the answer of the sequential path bit for
     bit."""
 
     compact = _compact_valid
 
-    def mt_passes(
+    def mt_driver(
+        n_threads: int,
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        size_arg: int,
+        n_groups_requested: int,
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
         skip_negative_idx: bool,
         extra: tuple[int, bool],
-        n_threads: int,
-        cache_limit: int = 0,
-        state_bytes: int = 8,
+        machine: MachineLimits,
+        state_bytes: int,
     ) -> npt.NDArray[np.number]:
         k, largest = extra
         # the number of the groups, resolved once for the setup and for the
@@ -446,7 +449,7 @@ def _topk_mt_driver_factory(
         # the count of the groups is inlined (``count_groups``): in this
         # parallel function the compiler spreads its scan over the threads (5
         # million indices: 0.5 ms against 1.5 ms)
-        n_groups = size_arg if size_arg >= 0 else count_groups(group_idx)
+        n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx)
         setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_TOPK, n_threads, skip_negative_idx)
         if setup is None:
             return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, k, largest)
@@ -465,7 +468,7 @@ def _topk_mt_driver_factory(
                         _topk_group(a_sorted, starts[g], m, out, g, k, largest)
         return out
 
-    return njit_stable(mt_passes, name="topk_mt_passes", parallel=True)
+    return njit_stable(mt_driver, name="topk_mt_driver", parallel=True)
 
 
 topk_k = build_custom_kernel(

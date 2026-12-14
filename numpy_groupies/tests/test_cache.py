@@ -561,7 +561,7 @@ def _walk_dispatchers():
     found: list[Dispatcher] = []
 
     def push(obj):
-        # tuples of dispatchers (the pass structures) and dispatchers kept
+        # tuples of dispatchers (the drivers of a factory) and dispatchers kept
         # in dicts count as reachable, the pickle of a cell follows them
         if isinstance(obj, Dispatcher):
             if id(obj) not in seen:

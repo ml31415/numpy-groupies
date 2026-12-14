@@ -2,8 +2,8 @@
 the dtype of their answer, and the compiled identity of their drivers.
 """
 
-from importlib import import_module
-from inspect import signature
+import re
+from inspect import Parameter, signature
 
 import numpy as np
 import pytest
@@ -15,14 +15,18 @@ from numpy_groupies.functions import (
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel import stub as kernel_stub
 from numpy_groupies.npg_numba.ops import averaging, order, sorting
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.kernels.helpers import (
     FLOAT_A,
     GROUP_IDX,
     INT_A,
+    all_kernel_handles,
+    driver_arguments,
     kernel_result,
     layer2_result,
     python_kernel_result,
 )
+from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_FOR_SIZE
 
 
 # The outward signature of a kernel is one: the python call and the jitted
@@ -123,29 +127,19 @@ def test_layer1_layer2_share_driver():
     assert result.tobytes() == expected.tobytes()
 
 
-_OP_MODULES = (
-    "reductions",
-    "averaging",
-    "cumulative",
-    "argreductions",
-    "order",
-    "sorting",
-    "distinct",
-    "integration",
-    "collect",
-)
-
-
 def _all_drivers():
-    """``(operation name, driver)`` of every operation of the numba backend."""
-    for module_name in _OP_MODULES:
-        module = import_module(f"numpy_groupies.npg_numba.ops.{module_name}")
-        for pair in vars(module).values():
-            if type(pair).__name__ != "KernelPair":
-                continue
-            for handle in (pair.plain, pair.nan_variant):
-                if handle is not None:
-                    yield handle.name, handle.driver
+    """``(operation name, driver)`` of every operation of the numba backend -
+    the parallel driver of an operation that has one under the name of the
+    operation with " parallel" behind it."""
+    for name, handle in all_kernel_handles():
+        yield name, handle.driver
+        if handle.mt_driver is not None:
+            yield f"{name} parallel", handle.mt_driver
+
+
+# every handle of the backend by its name, plain and nan variant - the kernels
+# of the ticks with them
+_HANDLES = dict(all_kernel_handles())
 
 
 def _identity(function):
@@ -168,6 +162,45 @@ def test_no_two_operations_share_compiled_identity():
     assert len(identities) > 24
 
 
+# the arguments every driver takes in front of the arguments of the operation,
+# and the ones of every parallel driver - one name for one slot everywhere
+_SEQUENTIAL_PARAMETERS = [
+    "group_idx",
+    "a",
+    "n_groups_requested",
+    "out_dtype",
+    "aux_dtype",
+    "fill_value",
+    "skip_negative_idx",
+]
+_PARALLEL_PARAMETERS = ["n_threads", *_SEQUENTIAL_PARAMETERS, "extra", "machine", "state_bytes"]
+
+
+@pytest.mark.parametrize("name", sorted(_HANDLES))
+def test_drivers_follow_one_contract(name):
+    """The drivers of every operation follow the contract of ``kernel.build``:
+    ``{op}_driver`` with the arguments of the operation one by one behind the
+    seven of every driver, ``{op}_mt_driver`` with the thread count in front
+    and the arguments of the operation in one slot - no other compiled level
+    around them."""
+    handle = _HANDLES[name]
+    assert handle.driver.py_func.__qualname__ == f"{name}_driver"
+    parameters = list(signature(handle.driver.py_func).parameters)
+    assert parameters[: len(_SEQUENTIAL_PARAMETERS)] == _SEQUENTIAL_PARAMETERS
+    # one parameter per argument of the operation - a composed driver has the
+    # one slot of its single argument, with the default of the operations
+    # that have none
+    own = parameters[len(_SEQUENTIAL_PARAMETERS) :]
+    n_extras = len(func_extras(name))
+    assert len(own) == n_extras or (own == ["extra"] and n_extras <= 1)
+    if handle.mt_driver is not None:
+        assert handle.mt_driver.py_func.__qualname__ == f"{name}_mt_driver"
+        parallel = signature(handle.mt_driver.py_func).parameters
+        assert list(parallel) == _PARALLEL_PARAMETERS
+        # no default: an omitted argument would be a signature of its own
+        assert all(parameter.default is Parameter.empty for parameter in parallel.values())
+
+
 def test_plain_and_nan_variant_of_one_operation_are_distinct():
     """The nan variant is a second compiled artifact of the same source block -
     the collision of ``last`` and ``nanlast`` came out of exactly that.
@@ -176,3 +209,107 @@ def test_plain_and_nan_variant_of_one_operation_are_distinct():
     for name in ("last", "first", "sum", "mean"):
         assert _identity(drivers[name].py_func) != _identity(drivers[f"nan{name}"].py_func)
         assert drivers[f"nan{name}"].py_func.__qualname__ == f"nan{name}_driver"
+
+
+# the ticks of the kernels of the ticks: every group mean is a whole tick, with
+# and without the row a test skips - the tick mean rounds half to even where
+# numpy's mean of the durations truncates
+_TICKS = np.array([3, 1, 6, 2, 4, 4], dtype=np.int64)
+
+
+def _values_of(name):
+    """The values a driver is called with - the int64 ticks for a kernel of
+    the ticks, the floats with a nan for every other one."""
+    return _TICKS if "tick_" in name else FLOAT_A
+
+
+def _call_sequential_driver(name, group_idx, n_groups_requested, skip_negative_idx):
+    """The sequential driver of ``name`` called directly, with the dtypes its
+    stub resolves for the values and a zero fill of the dtype of the answer."""
+    handle = _HANDLES[name]
+    values = _values_of(name)[: len(group_idx)]
+    extra = driver_arguments(name)
+    # (the collecting function hands out the list of its groups, of the
+    # object dtype of its rule)
+    answer = handle.stub(GROUP_IDX, _values_of(name), *extra)
+    out_dtype = answer.dtype if isinstance(answer, np.ndarray) else np.dtype(object)
+    fill = out_dtype.type(0)
+    return handle.driver(group_idx, values, n_groups_requested, out_dtype, out_dtype, fill, skip_negative_idx, *extra)
+
+
+def _reference(name, group_idx, n_groups_requested, skip_negative_idx):
+    """The answer of the reference to the call of the driver - for a kernel of
+    the ticks the answer to the durations of the ticks, in ticks."""
+    values = _values_of(name)[: len(group_idx)]
+    kwargs = {arg: default for arg, _annotation, default in func_extras(name)}
+    # the requested number of the groups is the size of the call, -1 none
+    size = None if n_groups_requested < 0 else n_groups_requested
+    if "tick_" in name:
+        durations = values.view("m8[ns]")
+        expected = aggregate_ref(
+            group_idx,
+            durations,
+            func=name.replace("tick_", ""),
+            size=size,
+            fill_value=np.timedelta64(0, "ns"),
+            skip_negative_idx=skip_negative_idx,
+            **kwargs,
+        )
+        return expected.view(np.int64)
+    if name == "array":
+        # the collecting function places no fill: a group without a value
+        # holds the empty sequence, the default of the reference
+        return aggregate_ref(group_idx, values, func=name, size=size, skip_negative_idx=skip_negative_idx)
+    return aggregate_ref(
+        group_idx, values, func=name, size=size, fill_value=0, skip_negative_idx=skip_negative_idx, **kwargs
+    )
+
+
+def _assert_answer(name, result, expected):
+    """The answer of a driver is the one of the reference - group by group for
+    the collecting function, whose driver hands out the list of the groups."""
+    if name == "array":
+        assert len(result) == len(expected)
+        for one, wanted in zip(result, expected):
+            # strict: an empty group is the empty sequence, not a scalar that
+            # an empty array would broadcast against
+            np.testing.assert_array_equal(one, np.asarray(wanted, dtype=one.dtype), strict=True)
+        return
+    np.testing.assert_allclose(result, expected, rtol=1e-12, equal_nan=True)
+
+
+@pytest.mark.parametrize("n_groups_requested", [-1, 4, 6], ids=["scanned", "resolved", "larger"])
+@pytest.mark.parametrize("name", sorted(_HANDLES))
+def test_sequential_driver_resolves_n_groups_itself(name, n_groups_requested):
+    """Every sequential driver resolves ``n_groups`` from the number of the
+    groups the call asks for - -1: none, so one past the largest index - or
+    from the one a parallel driver resolved already and hands on, which comes
+    back without a scan: the answer of the reference to both."""
+    result = _call_sequential_driver(name, GROUP_IDX, n_groups_requested, False)
+    _assert_answer(name, result, _reference(name, GROUP_IDX, n_groups_requested, False))
+
+
+@pytest.mark.parametrize(
+    "group_idx, n_groups_requested, message",
+    [
+        (np.array([0, -1, 1]), -1, NEGATIVE_INDICES),
+        (GROUP_IDX, 2, TOO_LARGE_FOR_SIZE.format(size=2)),
+    ],
+    ids=["negative", "too-large"],
+)
+@pytest.mark.parametrize("name", sorted(_HANDLES))
+def test_sequential_driver_complains_about_indices(name, group_idx, n_groups_requested, message):
+    """The complaint about the indices is the one of the validation module, out
+    of every sequential driver as well - the parallel driver falls back to it
+    with the number of the groups it resolved."""
+    with pytest.raises(ValueError, match=re.escape(message)):
+        _call_sequential_driver(name, group_idx, n_groups_requested, False)
+
+
+@pytest.mark.parametrize("name", sorted(_HANDLES))
+def test_sequential_driver_skips_negative_indices_on_request(name):
+    """A negative index the call asks to skip is no complaint: its row
+    belongs to no group - the answer of the reference."""
+    group_idx = np.where(np.arange(len(GROUP_IDX)) == 1, -1, GROUP_IDX)
+    result = _call_sequential_driver(name, group_idx, -1, True)
+    _assert_answer(name, result, _reference(name, group_idx, -1, True))

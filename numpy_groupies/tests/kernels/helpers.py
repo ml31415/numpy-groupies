@@ -3,6 +3,7 @@ call one, the data.
 """
 
 from functools import cache
+from importlib import import_module
 
 import numpy as np
 
@@ -11,6 +12,7 @@ from numpy_groupies.functions import (
     func_extras,
 )
 from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS
 
 GROUP_IDX = np.array([0, 0, 1, 1, 1, 3])  # group 2 stays empty
 
@@ -93,3 +95,38 @@ def python_kernel_result(name, values, **kwargs):
 def layer2_result(name, values, **kwargs):
     """The python-level aggregate of the same function and the same arguments."""
     return npg_numba.aggregate(GROUP_IDX, values, func=name, **kwargs)
+
+
+# the modules of the operations of the numba backend
+_OP_MODULES = (
+    "reductions",
+    "averaging",
+    "cumulative",
+    "argreductions",
+    "order",
+    "sorting",
+    "distinct",
+    "integration",
+    "collect",
+)
+
+
+def all_kernel_handles():
+    """``(operation name, handle)`` of every operation of the numba backend,
+    plain and nan variant, the kernels of the ticks with them."""
+    for module_name in _OP_MODULES:
+        module = import_module(f"numpy_groupies.npg_numba.ops.{module_name}")
+        for pair in vars(module).values():
+            if type(pair).__name__ != "KernelPair":
+                continue
+            for handle in (pair.plain, pair.nan_variant):
+                if handle is not None:
+                    yield handle.name, handle
+
+
+def driver_arguments(name):
+    """The arguments of its own a driver of ``name`` is called with, at the
+    defaults of its kernel, in the order of the table of the package - the
+    trapezoid ``dx`` as the integer the stub hands its driver, so that a test
+    compiles no signature the package does not."""
+    return tuple(KERNEL_ARGUMENT_DEFAULTS.get(arg, default) for arg, _annotation, default in func_extras(name))

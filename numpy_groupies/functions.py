@@ -46,8 +46,8 @@ class Extra(NamedTuple):
 # values in a call, in the same order
 Extras: TypeAlias = tuple[Extra, ...]
 ExtraValues: TypeAlias = tuple[ExtraValue, ...]
-# the one slot the passes of a kernel carry the arguments in: the value of the
-# only argument, the tuple of several, the zero of none
+# the one slot the parallel driver of a kernel carries the arguments in: the
+# value of the only argument, the tuple of several, the zero of none
 ExtraSlot: TypeAlias = "ExtraValue | ExtraValues"
 
 

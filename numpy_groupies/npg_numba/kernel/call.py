@@ -50,32 +50,32 @@ def build_driver_call(
     belongs to no group - or refused; it travels behind the fill value.
 
     The arguments the operation has of its own arrive as one tuple, in the
-    order of ``functions.FUNC_EXTRAS``, and travel last: the sequential driver
-    takes them one by one, the parallel one in the one slot it has for them -
-    the value itself where it is one, the tuple where they are several, a zero
-    where the operation has none.  One by one is what a small call can afford:
-    the dispatcher of numba types a tuple that holds a string in python, at
-    15 us a call of the quantile - more than the whole call takes otherwise.
+    order of ``functions.FUNC_EXTRAS``, and travel as the contract of the
+    drivers says (``kernel.build``): one by one to the sequential driver, in
+    the one slot of the parallel one.
 
-    A parallel driver takes the thread count as its first argument, read of
+    The parallel driver takes the thread count as its first argument, read of
     every call: a number captured when the call was built would break numba's
     on-disk cache (a dynamic global) and freeze the ``numba.set_num_threads``
     knob - and it is read only where the call is big enough for the parallel
     path at all (``min_values``).  Whether the parallel path pays off is the
-    cost model of ``npg_numba.mt``: asked here where the size of the output
-    is given (``plan_team``), and by the driver itself otherwise.
+    cost model of ``npg_numba.mt``: asked here where ``n_groups_requested``
+    is given (``plan_team``), and by the driver itself otherwise (-1).
     ``measure_state`` says the bytes the state of the operation holds per
     group - the model measures the state against the cache of the machine.
     """
 
-    def plan_team(n_threads: int, n_values: int, size_arg: int, state_bytes: int) -> tuple[int, npg_mt.MachineLimits]:
+    def plan_team(
+        n_threads: int, n_values: int, n_groups_requested: int, state_bytes: int
+    ) -> tuple[int, npg_mt.MachineLimits]:
         """The threads the call runs with - the team its pool is narrowed to - and the limits it is handed.
 
-        Where the size of the output is given, the chunked path is planned
+        Where ``n_groups_requested`` is given, the chunked path is planned
         here already: the plan of the driver would be the same one, and the
         team can be as small as the threads that work.  The plan goes into the
-        call as a forced one.  A size the indices have to be scanned for is
-        left to the driver, with a team of the threads it may plan with.
+        call as a forced one.  A number the indices have to be scanned for
+        (-1) is left to the driver, with a team of the threads it may plan
+        with.
 
         The limits of the machine are asked of every call, like the thread
         count: ``npg_mt.forced_threads`` replaces them for the calls inside it,
@@ -85,8 +85,8 @@ def build_driver_call(
         machine = npg_mt.machine_limits()
         if machine.forced_threads >= 2:
             return min(machine.forced_threads, n_threads), machine
-        if plans_threads and size_arg >= 0:
-            threads = int(mt_thread_plan(size_arg, n_threads, n_values, 1, state_bytes, machine))
+        if plans_threads and n_groups_requested >= 0:
+            threads = int(mt_thread_plan(n_groups_requested, n_threads, n_values, 1, state_bytes, machine))
             if threads > 1:
                 machine = machine._replace(forced_threads=threads)
             return threads, machine
@@ -95,7 +95,7 @@ def build_driver_call(
     def call(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        size_arg: int,
+        n_groups_requested: int,
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: AScalar,
@@ -111,7 +111,7 @@ def build_driver_call(
             if n_threads > 1:
                 # without a second thread the parallel region is pure overhead
                 state_bytes = measure_state(StateLayout(out_dtype, aux_dtype, a.dtype))
-                threads, machine = plan_team(n_threads, group_idx.size, size_arg, state_bytes)
+                threads, machine = plan_team(n_threads, group_idx.size, n_groups_requested, state_bytes)
                 if threads > 1:
                     return run_in_team(
                         threads,
@@ -119,7 +119,7 @@ def build_driver_call(
                         threads,
                         group_idx,
                         a,
-                        size_arg,
+                        n_groups_requested,
                         out_dtype,
                         aux_dtype,
                         fill_value,
@@ -131,7 +131,7 @@ def build_driver_call(
         if n_extras == 0:
             # most operations have no argument of their own, and the plain
             # call is the quicker one
-            return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, skip_negative_idx)
-        return driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value, skip_negative_idx, *extra)
+            return driver(group_idx, a, n_groups_requested, out_dtype, aux_dtype, fill_value, skip_negative_idx)
+        return driver(group_idx, a, n_groups_requested, out_dtype, aux_dtype, fill_value, skip_negative_idx, *extra)
 
     return call

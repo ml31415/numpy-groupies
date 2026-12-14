@@ -44,11 +44,13 @@ chunks than threads would not keep a call from waiting for a busy core: the
 threading layer hands every thread its share and none takes over another's
 (see ``mt.team_limit``).
 
-The factory assembles these into ONE compiled driver per operation that owns
-the group loop, bounds checks and pass structure, and exposes it as a function
-callable from jitted code and from python alike.  The driver hands the argument
-the operation has of its own on as the ``extra`` of the pass structure.  The
-python-level ``aggregate()`` calls the same driver with fully resolved
-arguments - exactly one compiled artifact per operation.  Unused building
+The factory assembles these into the compiled drivers of an operation (the
+contract is at the top of ``kernel.build``): the sequential driver does the
+work itself - the group loop, the bounds checks and the passes over the data -
+and is exposed as a function callable from jitted code and from python alike;
+the parallel driver beside it does the same in chunks.  The driver hands the
+argument the operation has of its own on to the building blocks as their
+``extra``.  The python-level ``aggregate()`` calls the same drivers with fully
+resolved arguments - one compiled artifact per operation and path.  Unused building
 blocks are replaced by synthesized no-ops, which LLVM folds away.
 """

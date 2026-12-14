@@ -168,7 +168,7 @@ def _tick_pair_average(lower: int, upper: int) -> int:
 
 
 @functools.lru_cache(maxsize=4)
-def _median_group_factory(ticks: bool, nans: bool) -> Callable[..., None]:
+def _median_reduce_group_factory(ticks: bool, nans: bool) -> Callable[..., None]:
     """the median of one group of the placed values.
 
     One body with two closure flags - the flavours (numbers/ticks) and the
@@ -176,14 +176,14 @@ def _median_group_factory(ticks: bool, nans: bool) -> Callable[..., None]:
     that do not belong to the call not even typed.  The flavours differ in
     the middle of the block and in the missing value, the variants in what a
     missing value does to the group.  The signature is the one of every
-    group function of ``_group_drivers``: ``buf`` is the scratch of the nan
+    ``reduce_group`` of ``_group_drivers``: ``buf`` is the scratch of the nan
     variant, and the median has no argument of its own to find in ``extra``.
     """
     middle = _middle_factory(ticks)
     valid_nan = valid_nan_scan_factory(ticks)
 
-    @njit_stable(name=f"{'nan' if nans else ''}{'tick_' if ticks else ''}median_group")
-    def group(
+    @njit_stable(name=f"{'nan' if nans else ''}{'tick_' if ticks else ''}median_reduce_group")
+    def reduce_group(
         g: int,
         a_sorted: npt.NDArray[np.number],
         counts: npt.NDArray[np.int64],
@@ -221,7 +221,7 @@ def _median_group_factory(ticks: bool, nans: bool) -> Callable[..., None]:
             else:
                 out[g] = middle(a_sorted, starts[g], m)
 
-    return group
+    return reduce_group
 
 
 @njit_stable(name="quantile_quantile_at")
@@ -315,7 +315,7 @@ def _quantile_at_ticks(a_sorted: npt.NDArray[np.int64], begin: int, m: int, q: f
 
 
 @functools.lru_cache(maxsize=4)
-def _quantile_group_factory(nans: bool, scale: float) -> Callable[..., None]:
+def _quantile_reduce_group_factory(nans: bool, scale: float) -> Callable[..., None]:
     """the quantile of one group of the placed values, the nan values of the
     group left out by the nan variant.
 
@@ -324,8 +324,8 @@ def _quantile_group_factory(nans: bool, scale: float) -> Callable[..., None]:
     """
     unit = "percentile" if scale != 1.0 else "quantile"
 
-    @njit_stable(name=f"{'nan' if nans else ''}{unit}_group")
-    def group(
+    @njit_stable(name=f"{'nan' if nans else ''}{unit}_reduce_group")
+    def reduce_group(
         g: int,
         a_sorted: npt.NDArray[np.number],
         counts: npt.NDArray[np.int64],
@@ -351,10 +351,10 @@ def _quantile_group_factory(nans: bool, scale: float) -> Callable[..., None]:
             else:
                 out[g] = _quantile_at(a_sorted, starts[g], m, q * scale, method)
 
-    return group
+    return reduce_group
 
 
-def _tick_quantile_group_factory(nans: bool) -> Callable[..., None]:
+def _tick_quantile_reduce_group_factory(nans: bool) -> Callable[..., None]:
     """The quantile of one group of the ticks, the way numpy computes it.
 
     The plain variant takes the group over like the plain variant of the
@@ -363,8 +363,8 @@ def _tick_quantile_group_factory(nans: bool) -> Callable[..., None]:
     """
     valid_nan = valid_nan_scan_factory(True)
 
-    @njit_stable(name=f"{'nan' if nans else ''}tick_quantile_group")
-    def group(
+    @njit_stable(name=f"{'nan' if nans else ''}tick_quantile_reduce_group")
+    def reduce_group(
         g: int,
         a_sorted: npt.NDArray[np.int64],
         counts: npt.NDArray[np.int64],
@@ -391,7 +391,7 @@ def _tick_quantile_group_factory(nans: bool) -> Callable[..., None]:
             else:
                 out[g] = _quantile_at_ticks(a_sorted, starts[g], counts[g], q, method)
 
-    return group
+    return reduce_group
 
 
 # the cost per value of the sequential selection (see ``grouped.drivers``):
@@ -407,28 +407,34 @@ def _selection_scratch_factory(nans: bool) -> ScratchFactory:
 
 
 _tick_median_driver_factory, _tick_median_mt_driver_factory = group_driver_factories(
-    "tick_median", lambda nans: _median_group_factory(True, nans), _selection_scratch_factory, NS_PER_VALUE_SELECT
+    "tick_median",
+    lambda nans: _median_reduce_group_factory(True, nans),
+    _selection_scratch_factory,
+    NS_PER_VALUE_SELECT,
 )
 _median_driver_factory, _median_mt_driver_factory = group_driver_factories(
-    "median", lambda nans: _median_group_factory(False, nans), _selection_scratch_factory, NS_PER_VALUE_SELECT
+    "median", lambda nans: _median_reduce_group_factory(False, nans), _selection_scratch_factory, NS_PER_VALUE_SELECT
 )
 _tick_quantile_driver_factory, _tick_quantile_mt_driver_factory = group_driver_factories(
-    "tick_quantile", _tick_quantile_group_factory, _selection_scratch_factory, NS_PER_VALUE_SELECT
+    "tick_quantile", _tick_quantile_reduce_group_factory, _selection_scratch_factory, NS_PER_VALUE_SELECT
 )
 _quantile_driver_factory, _quantile_mt_driver_factory = group_driver_factories(
-    "quantile", lambda nans: _quantile_group_factory(nans, 1.0), _selection_scratch_factory, NS_PER_VALUE_SELECT
+    "quantile", lambda nans: _quantile_reduce_group_factory(nans, 1.0), _selection_scratch_factory, NS_PER_VALUE_SELECT
 )
 # the percentile takes its argument in percent
 _percentile_driver_factory, _percentile_mt_driver_factory = group_driver_factories(
-    "percentile", lambda nans: _quantile_group_factory(nans, 0.01), _selection_scratch_factory, NS_PER_VALUE_SELECT
+    "percentile",
+    lambda nans: _quantile_reduce_group_factory(nans, 0.01),
+    _selection_scratch_factory,
+    NS_PER_VALUE_SELECT,
 )
 
 
 tick_median_k = build_custom_kernel(
     "tick_median",
-    # the numeric median's driver and parallel passes with the tick bodies:
-    # the exact int64 middle, and the NaT tick as the missing value - the
-    # answer stays on the tick grid
+    # the numeric median's drivers with the tick bodies: the exact int64
+    # middle, and the NaT tick as the missing value - the answer stays on the
+    # tick grid
     driver_factory=_tick_median_driver_factory,
     mt_driver_factory=_tick_median_mt_driver_factory,
     rule=rule_int64,
@@ -476,8 +482,8 @@ quantile_k = build_custom_kernel(
 
 percentile_k = build_custom_kernel(
     "percentile",
-    # the driver and the parallel passes of the quantile, with the argument
-    # scaled down: the percentile is the quantile in percent
+    # the drivers of the quantile, with the argument scaled down: the
+    # percentile is the quantile in percent
     driver_factory=_percentile_driver_factory,
     mt_driver_factory=_percentile_mt_driver_factory,
     rule=rule_float,

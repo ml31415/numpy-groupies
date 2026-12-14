@@ -2,7 +2,6 @@
 
 import functools
 from collections.abc import Callable
-from typing import Any
 
 import numba as nb
 import numpy as np
@@ -13,7 +12,7 @@ from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import build_custom_kernel
 from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_too_large_for_size
 from numpy_groupies.npg_numba.kernel.rules import rule_int64
-from numpy_groupies.npg_numba.mt import mt_thread_plan
+from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.validation import NEGATIVE_INDICES, count_groups
 
@@ -113,19 +112,19 @@ def _arg_driver_factory(nans: bool, greater: bool) -> Callable[..., npt.NDArray[
     def driver(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        size_arg: int,
+        n_groups_requested: int,
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
         skip_negative_idx: bool,
     ) -> npt.NDArray[np.int64]:
-        size = checked_max_groups(group_idx, size_arg)
-        out = np.full(size, fill_value, out_dtype)
+        n_groups = checked_max_groups(group_idx, n_groups_requested)
+        out = np.full(n_groups, fill_value, out_dtype)
         # the state is allocated here, not in the scan itself: inside the
         # looping function it measures ~25% slower (numba reloads the data
         # pointers around every store)
-        running = np.empty(size, a.dtype)
-        pending = np.ones(size, np.bool_)
+        running = np.empty(n_groups, a.dtype)
+        pending = np.ones(n_groups, np.bool_)
         fault = scan(group_idx, a, out, running, pending, fill_value, 0)
         if fault and not skip_negative_idx:
             raise ValueError(NEGATIVE_INDICES)
@@ -145,7 +144,7 @@ def _arg_mt_driver_factory(
     driver: Callable[..., npt.NDArray[np.int64]],
     greater: bool,
 ) -> Callable[..., npt.NDArray[np.int64]]:
-    """The parallel passes of the argmax (the greater one) and the argmin."""
+    """The parallel driver of the argmax (the greater one) and the argmin."""
     scan = _arg_scan_factory(nans, greater)
     name = "argmax" if greater else "argmin"
 
@@ -198,38 +197,40 @@ def _arg_mt_driver_factory(
         # states are released with the array they live in
         return acc_out.copy()
 
-    def mt_passes(
+    def mt_driver(
+        n_threads: int,
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        size_arg: int,
+        n_groups_requested: int,
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
         skip_negative_idx: bool,
         extra: ExtraSlot,
-        n_threads: int,
-        machine: Any = None,
-        state_bytes: int = 8,
+        machine: MachineLimits,
+        state_bytes: int,
     ) -> npt.NDArray[np.int64]:
         # the count of the groups is inlined (``count_groups``): in this parallel
         # function the compiler spreads its scan over the threads (5 million
         # indices: 0.5 ms against 1.5 ms), and the sequential driver behind it
         # is not asked to scan a second time
-        size = count_groups(group_idx)
-        if size_arg >= 0:
-            # an explicit size may be larger than the largest index, never smaller
-            if size > size_arg:
-                raise_too_large_for_size(size_arg)
-            size = size_arg
+        n_groups_counted = count_groups(group_idx)
+        if n_groups_requested < 0:
+            n_groups = n_groups_counted
+        else:
+            # a requested number may be larger than the largest index, never smaller
+            if n_groups_counted > n_groups_requested:
+                raise_too_large_for_size(n_groups_requested)
+            n_groups = n_groups_requested
         n_values = group_idx.shape[0]
-        threads = mt_thread_plan(size, n_threads, n_values, _ARG_MT_STATE_SIZE, state_bytes, machine)
+        threads = mt_thread_plan(n_groups, n_threads, n_values, _ARG_MT_STATE_SIZE, state_bytes, machine)
         if threads < 2:
             # not worth it, or one thread only: the scan of the sequential
             # driver over the whole input, with its result bit for bit -
-            # and without its pass for the size, which is known here
-            out = np.full(size, fill_value, out_dtype)
-            running = np.empty(size, a.dtype)
-            pending = np.ones(size, np.bool_)
+            # and without its pass for the number of the groups, which is known here
+            out = np.full(n_groups, fill_value, out_dtype)
+            running = np.empty(n_groups, a.dtype)
+            pending = np.ones(n_groups, np.bool_)
             if scan(group_idx, a, out, running, pending, fill_value, 0) and not skip_negative_idx:
                 raise ValueError(NEGATIVE_INDICES)
             return out
@@ -241,9 +242,9 @@ def _arg_mt_driver_factory(
         # the chunk states are the rows of four arrays, not a list of
         # arrays - a list inside the parallel region costs more than the
         # region saves (160us against 96us per 200k values on four threads)
-        outs = np.full((n_chunks, size), fill_value, out_dtype)
-        runs = np.empty((n_chunks, size), a.dtype)
-        pends = np.ones((n_chunks, size), np.bool_)
+        outs = np.full((n_chunks, n_groups), fill_value, out_dtype)
+        runs = np.empty((n_chunks, n_groups), a.dtype)
+        pends = np.ones((n_chunks, n_groups), np.bool_)
         # the fault of the indices of every chunk
         faults = np.zeros(n_chunks, np.int64)
         for c in nb.prange(n_chunks):
@@ -264,7 +265,7 @@ def _arg_mt_driver_factory(
             raise ValueError(NEGATIVE_INDICES)
         return combine(outs, runs, pends)
 
-    return njit_stable(mt_passes, name=f"{'nan' if nans else ''}{name}_mt_passes", parallel=True)
+    return njit_stable(mt_driver, name=f"{'nan' if nans else ''}{name}_mt_driver", parallel=True)
 
 
 argmax_k = build_custom_kernel(

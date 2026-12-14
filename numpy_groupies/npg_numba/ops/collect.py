@@ -66,7 +66,7 @@ def _array_driver_factory(nans: bool) -> Callable[..., list[npt.NDArray[np.gener
     def driver(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        size_arg: int,
+        n_groups_requested: int,
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
@@ -74,8 +74,8 @@ def _array_driver_factory(nans: bool) -> Callable[..., list[npt.NDArray[np.gener
     ) -> list[npt.NDArray[np.generic]]:
         # the fill value and the dtypes are of no use - the sequences carry the
         # dtype of the values
-        size = resolve_max_groups(group_idx, size_arg)
-        counts = _count(group_idx, size, skip_negative_idx)
+        n_groups = resolve_max_groups(group_idx, n_groups_requested)
+        counts = _count(group_idx, n_groups, skip_negative_idx)
         starts = _starts(counts)
         values = np.empty(group_idx.shape[0], a.dtype)
         _place(group_idx, a, starts.copy(), values)
