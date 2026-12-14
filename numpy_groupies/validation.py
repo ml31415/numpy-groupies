@@ -170,7 +170,7 @@ NUMERIC_KINDS = "iufcb"
 
 # the functions whose result holds a None: only the object array of ``array``
 NONE_RESULT_FUNCTIONS = frozenset({"array"})
-# the functions that answer in the dtype of the values, whatever is asked for
+# the functions that answer in the dtype of the values and refuse a dtype
 VALUES_DTYPE_FUNCTIONS = frozenset({"sort", "topk"})
 
 # bounds of exact reductions: integers beyond these magnitudes round silently
@@ -571,14 +571,13 @@ def resolve_float_range(dtype: npt.DTypeLike) -> tuple[np.floating, np.floating]
 
 
 def is_beyond_float_range(fill_value: AFillValue, dtype: npt.DTypeLike) -> bool:
-    """Whether a finite number is an infinity as a float of a float dtype - in
-    either part, of a complex number and of a complex dtype: beyond the
-    largest finite value by more than it rounds, which is no fill a caller
-    named.
+    """Whether a finite number turns into an infinity when it is cast to a
+    float dtype - in either part, for a complex number or a complex dtype.
+    Such a fill is out of the range of the dtype.
 
     A nan and an infinity are floats of every width, and a number that merely
-    rounds is one as well - ``0.1`` in ``float16``, and ``3.4028235e+38``,
-    which is how numpy writes the largest float32, in ``float32``.
+    rounds is held.  Example: in float32, ``1e300`` is beyond the range,
+    ``3.4028235e+38`` (how numpy writes the largest float32) rounds to it.
     """
     fill_kind = resolve_fill_kind(fill_value)
     if fill_kind is None or fill_kind not in "biufc":

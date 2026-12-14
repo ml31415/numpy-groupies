@@ -21,7 +21,7 @@ from numpy_groupies.dtypes import (
     check_dtype,
     minimum_dtype,
     resolve_output_dtype,
-    resolve_rung_start,
+    resolve_rows_settling_dtype,
     widen_for_fill,
 )
 from numpy_groupies.inputs import check_nton_shape
@@ -500,11 +500,11 @@ def test_sum_of_small_integers_answers_with_ladder_dtype(impl):
 @pytest.mark.parametrize("dtype", INTEGER_DTYPES)
 def test_dtype_policy_of_running_values_and_products(dtype):
     """The dtype policy of the answers that accumulate: the running sums
-    climb the ladder of the sums (the same rung for the same values), the
+    climb the ladder of the sums (the same step for the same values), the
     products land in the accumulator of the input's own sign, and the
     functions that hand the values of the group out keep the dtype of the
     values.  The ladder is numpy's accumulator (int64 for the signed values
-    and bool, uint64 for the unsigned ones) with a 32-bit rung in the
+    and bool, uint64 for the unsigned ones) with a 32-bit step in the
     middle, and the widening never crosses the sign: an unsigned input
     never lands in a signed dtype, where half of its range would read as
     negative.
@@ -515,7 +515,7 @@ def test_dtype_policy_of_running_values_and_products(dtype):
     # single group - their growth is linear, and the count is known
     for func in ("sum", "nansum", "cumsum", "nancumsum"):
         assert resolve_output_dtype(None, func, a_dtype, n) == resolve_output_dtype(None, "sum", a_dtype, n), func
-    # the products grow exponentially - no rung of the ladder can promise
+    # the products grow exponentially - no step of the ladder can promise
     # them anything, and the wide accumulator of the input's own sign is the
     # floor
     accumulator = np.promote_types(a_dtype, np.uint if a_dtype.kind == "u" else np.int_)
@@ -561,7 +561,7 @@ def test_narrow_integer_values_are_never_wrapped_in_their_own_dtype(impl, dtype,
     """No backend hands back a value that wrapped in the dtype of the input.
 
     The answers of the narrow integers are widened before they are computed -
-    the values of the answer are the exact ones the ladder's rung holds,
+    the values of the answer are the exact ones the step of the ladder holds,
     whatever backend computed them.  The pure python backend accumulates in
     python numbers and answers exact values of its own; the comparison here
     is the value of the answer, not its dtype.  The int64 and the uint64 are
@@ -581,7 +581,7 @@ def test_narrow_running_sums_are_never_wrapped_in_their_own_dtype(impl, dtype):
     """The running sum of the narrow integers is widened before it is computed.
 
     The last value of the running sum is the sum of the group, and it is the
-    exact one the ladder's rung holds.
+    exact one the step of the ladder holds.
     """
     _a_dtype, maximum, values = _the_narrow_values(dtype)
     group_idx = np.zeros(values.size, dtype=int)
@@ -644,8 +644,8 @@ def test_check_nton_shape_stays_quiet_for_agreeing_sizes():
         ("sum", np.int64, 1.5, np.float64),
         ("mode", np.int8, np.nan, np.float64),
         ("cumsum", np.int32, -np.inf, np.float64),
-        # a whole number out of their range climbs the ladder of the sums,
-        # to signed integers for a negative one among unsigned values
+        # a whole number out of their range: the next step of the ladder of
+        # the sums that holds it, signed for a negative one among unsigned values
         ("max", np.int8, 300, np.int32),
         ("max", np.int8, -200, np.int32),
         ("max", np.int8, 300.0, np.int32),
@@ -696,12 +696,12 @@ def test_widen_for_fill(func, dtype, fill_value, widened):
     "a_dtype", [np.bool_, np.int8, np.uint8, np.int16, np.uint16, np.int32, np.uint32, np.int64, np.uint64]
 )
 @pytest.mark.parametrize("n", [0, 1, 2, 127, 128, 129, 65537, 65538, 65539, 2**24, 2**31, 2**33])
-def test_resolve_rung_start(func, a_dtype, n):
-    """The first count of the rung of ``n`` values is the count where the
-    ladder of the sums reaches the dtype of ``n`` values - one value less
-    climbs less far (#274)."""
+def test_resolve_rows_settling_dtype(func, a_dtype, n):
+    """The smallest number of rows whose sum has the dtype of the sum of
+    ``n`` rows: that many rows give the dtype, one row less gives a narrower
+    one (#274)."""
     a_dtype = np.dtype(a_dtype)
-    start = resolve_rung_start(func, a_dtype, n)
+    start = resolve_rows_settling_dtype(func, a_dtype, n)
     dtype = resolve_output_dtype(None, func, a_dtype, n)
     assert 0 <= start <= n
     assert resolve_output_dtype(None, func, a_dtype, start) == dtype

@@ -154,8 +154,8 @@ def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value
     complex number among real values, a number beyond the widest float), as
     the numpy based backends refuse it.  Python numbers have no dtype to
     derive one from without numpy: where numpy is missing, the result holds
-    whatever python numbers hold.  ``n`` is the number of the values the sums
-    climb their ladder with: the rows of the groups, as the numpy backend
+    whatever python numbers hold.  ``n`` is the number of the rows the dtype
+    of a sum is derived from: the rows of the groups, as the numpy backend
     counts them (a nan is no value of the integers whose ladder it is).
     """
     try:

@@ -371,7 +371,7 @@ def test_derived_dtype_widens_for_fill_alike(impl, func, values, fill_value):
     """Without ``dtype=`` a fraction takes a result of integers to floats in
     every backend - the numba backend used to cut it to an integer.  The
     values are the ones of the group loop; the dtype is the one of the numpy
-    backend, which climbs the ladder of the sums the loop knows nothing of."""
+    backend, whose ladder of the sums the loop knows nothing of."""
     want = aggregate_ref(GROUP_IDX, values, func=func, fill_value=fill_value)
     got = impl.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value)
     np.testing.assert_array_equal(np.asarray(got, dtype=np.float64), want.astype(np.float64))
@@ -407,9 +407,9 @@ def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx,
     out of the range of integers, a float beyond the range of a float (#268,
     #274, #275).  The values are the ones of the group loop; so is the dtype
     of a value handed out of a group, which the loop derives from the dtype
-    of the values as the package does.  The sums climb the ladder of the
-    package, which the loop knows nothing of: their dtype is the one of the
-    numpy backend (``test_dtypes`` pins it)."""
+    of the values as the package does.  The sums take their dtype from the
+    ladder of the package, which the loop knows nothing of: their dtype is
+    the one of the numpy backend (``test_dtypes`` pins it)."""
     if values.dtype == bool and func not in _COMPUTING:
         pytest.skip("a flag handed out holds a flag")
     if values.dtype == bool and func == "nancumprod":
@@ -439,11 +439,12 @@ def test_widened_answer_into_out():
 @pytest.mark.parametrize(("in_groups", "ladder_dtype"), [(120, np.int8), (300, np.int32)])
 @pytest.mark.parametrize("labels_dtype", [np.int64, np.int32])
 def test_derived_dtype_counts_the_rows_in_groups(impl, func, fill_value, size, in_groups, ladder_dtype, labels_dtype):
-    """The sums of flags climb their ladder with the number of the rows in
-    groups - the skipped ones are in none, in every backend (#274): 120 rows
-    hold in int8, 130 would not, 300 rows need int32 with the skipped ones or
-    without - and widen it for a fill it does not hold.  The ladder is the
-    package's own, so the numpy backend is the measure here, not the loop."""
+    """The dtype of a sum of flags is derived from the number of the rows in
+    groups - a skipped row is in none, in every backend (#274) - and widened
+    for a fill it does not hold.  120 rows in groups sum in int8 (130 would
+    not), 300 rows need int32 with the skipped ones or without.  The ladder
+    is the package's own, so the numpy backend is the measure here, not the
+    loop."""
     group_idx = np.r_[np.zeros(in_groups, int), -np.ones(10, int)].astype(labels_dtype)
     values = np.ones(in_groups + 10, bool)
     kwargs = {"func": func, "size": size, "skip_negative_idx": True, "fill_value": fill_value}
@@ -471,8 +472,9 @@ def test_derived_dtype_counts_the_rows_in_groups(impl, func, fill_value, size, i
     ids=["labels of two dimensions", "axis"],
 )
 def test_derived_dtype_counts_the_rows_in_groups_beyond_one_dimension(impl, skip_purepy, group_idx, values, kwargs):
-    """The rows in groups climb the ladder of the sums with labels of more
-    dimensions and along an axis as well: 120 of them hold in int8 (#274)."""
+    """The dtype of the sum is derived from the rows in groups with labels of
+    more dimensions and along an axis as well: 120 of them sum in int8
+    (#274)."""
     kwargs = {"func": "sum", "skip_negative_idx": True, **kwargs}
     got = impl.aggregate(group_idx, values, **kwargs)
     want = npg_numpy.aggregate(group_idx, values, **kwargs)

@@ -30,9 +30,11 @@ from numpy_groupies.validation import (
     string_width,
 )
 
+# the ladder of the integer sums: the dtype a sum of integers or flags widens
+# to, one step at a time, when the one before cannot hold it - the more rows
+# are added, the wider.  The sign of the input stays (numpy sums into
+# int64/uint64 likewise); there are no 16-bit steps
 _next_int_dtype = {
-    # the sign of the input stays (numpy sums into int64/uint64 likewise); no
-    # 16-bit rungs
     "bool": np.int8,
     "uint8": np.uint32,
     "int8": np.int32,
@@ -130,7 +132,7 @@ def minimum_dtype(x: AFillValue, dtype: npt.DTypeLike | None = np.bool_) -> np.d
 
     if np.issubdtype(dtype, np.inexact):
         return type_loop(x, dtype, _next_float_dtype)
-    # last rung of the ladder: the value fits no integer type - float64, and
+    # the last step of the ladder: the value fits no integer type - float64, and
     # never float32 (24-bit mantissa is too coarse); numpy itself wraps here
     return type_loop(x, dtype, _next_int_dtype, default=np.float64)
 
@@ -188,26 +190,36 @@ _forced_same_type = {
 
 
 def _largest_summand(a_dtype: np.dtype) -> int:
-    """The largest value a row adds to a sum of integers or flags: the steps
-    of the ladder of the sums are counted in it."""
+    """The largest value one row adds to a sum of integers or flags (1 for a
+    flag): the sum of ``n`` rows is at most ``n`` times it."""
     return 1 if a_dtype.kind == "b" else int(np.iinfo(a_dtype).max)
 
 
-def resolve_rung_start(func: str, a_dtype: np.dtype, n: int) -> int:
-    """The smallest number of values that takes a sum of ``a_dtype`` values
-    up the ladder (``resolve_output_dtype``) as far as ``n`` values take it:
-    the first count of the rung of ``n`` - fewer values climb less far.  Zero
-    where the sum climbs no ladder, and on the first rung."""
+def resolve_rows_settling_dtype(func: str, a_dtype: np.dtype, n: int) -> int:
+    """The smallest number of rows whose sum has the dtype the sum of ``n``
+    rows has.
+
+    The dtype of a sum of integers or flags widens with the number of rows
+    added (``resolve_output_dtype``, a step of ``_next_int_dtype`` at a time),
+    so every number of rows from this one up to ``n`` gives that same dtype.
+    0 where the dtype does not depend on the number of rows (floats, int64,
+    uint64, another function), and where ``n`` rows give the dtype of no row.
+
+    Example: a sum of 1,000,000 flags is int32, and int32 starts at 128 rows
+    (127 is the largest sum int8 holds) - the answer is 128.
+    """
     dtype = resolve_output_dtype(None, func, a_dtype, n)
-    rungs = [a_dtype]
-    while rungs[-1].name in _next_int_dtype:
-        rungs.append(np.dtype(_next_int_dtype[rungs[-1].name]))
+    # the dtypes the sum widens through, from the one of the values
+    steps = [a_dtype]
+    while steps[-1].name in _next_int_dtype:
+        steps.append(np.dtype(_next_int_dtype[steps[-1].name]))
     # (beyond the widest integer, ``minimum_dtype`` answers float64)
-    rungs.append(np.dtype(np.float64))
-    if a_dtype.kind not in "iub" or dtype not in rungs[1:]:
+    steps.append(np.dtype(np.float64))
+    if a_dtype.kind not in "iub" or dtype not in steps[1:]:
         return 0
-    below = rungs[rungs.index(dtype) - 1]
-    return _largest_summand(below) // _largest_summand(a_dtype) + 1
+    # one row more than the dtype one step narrower holds the sum of
+    narrower = steps[steps.index(dtype) - 1]
+    return _largest_summand(narrower) // _largest_summand(a_dtype) + 1
 
 
 def check_dtype(
@@ -291,7 +303,7 @@ def resolve_output_dtype(
         return a_dtype
 
     if func_str in ("prod", "nanprod", "cumprod", "nancumprod"):
-        # no exact rung exists (products grow exponentially); the wide
+        # no step of the ladder is exact (products grow exponentially); the wide
         # accumulator of the input's own sign is the floor (numpy widens
         # likewise), and a duration keeps its unit
         if a_dtype.kind in TEMPORAL_KINDS:
@@ -316,8 +328,9 @@ def resolve_output_dtype(
     return a_dtype
 
 
-# the signed rung of the ladder that holds every value of an unsigned dtype
-# and a negative fill beside them - none holds the values of uint64
+# the narrowest signed step of the ladder that holds every value of an
+# unsigned dtype and a negative fill beside them - none holds the values of
+# uint64
 _signed_int_dtype = {"uint8": np.int32, "uint16": np.int32, "uint32": np.int64}
 
 # the next wider float of the same kind, for a fill beyond the range of a
@@ -326,23 +339,26 @@ _wider_float_dtype = {"float16": np.float32, "float32": np.float64, "complex64":
 
 
 def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.dtype:
-    """The derived dtype of the answer, widened to hold the fill value as well:
-    without a dtype of the caller, the answer is derived from the values and
-    the fill together, and a fill is never cut - the formula of every
-    backend, for every function, the rows a per-row answer fills included.
+    """The dtype derived for the answer, widened so that it holds the fill
+    value too - a fill is never cut.  The one formula of every backend, for
+    every function; asked only of a dtype no caller requested (a requested
+    one holds the fill, or the fill is refused).
 
-    Integers that do not hold the fill climb the ladder of the sums
-    (``minimum_dtype``): a whole number out of their range takes them to
-    wider integers - signed ones for a negative number among unsigned values -
-    and a fraction, a nan or an infinity to float64, as does a number no
-    integer holds together with the values.  A float fill beyond the range of
-    a float dtype takes it to a wider float of its kind; a fill that merely
-    rounds stays (``0.1`` in ``float16``).  A flag, a position, a count and
-    the collection answer in a dtype of their own kind, and a fill of another
-    kind (a complex number for real values, a string) widens nothing: those
-    are refused (``fills.check_fill_of_result``), as is a fill beyond the
-    widest float.  Asked only of a dtype no caller requested: a requested one
-    holds the fill, or the fill is refused.
+    - integers that do not hold the fill take the next step of the ladder of
+      the sums that does (``minimum_dtype``), signed for a negative number
+      among unsigned values; a fraction, a nan or an infinity, and a number
+      no integer holds together with the values, give float64;
+    - floats take the next wider float of their kind where the fill would be
+      an infinity in them; a fill that merely rounds stays (``0.1`` in
+      float16);
+    - unchanged: a flag, a position, a count and the collection, which
+      answer in a dtype of their own kind, and a fill of another kind (a
+      complex number among real values, a string) - those are refused
+      (``fills.check_fill_of_result``), as is a fill beyond the widest float.
+
+    Example: the max of int8 values with ``fill_value=300`` is int32,
+    with ``fill_value=1.5`` float64; float32 values with ``fill_value=1e300``
+    give float64.
     """
     fill_kind = resolve_fill_kind(fill_value)
     if (isinstance(func, str) and func in _forced_types) or dtype.kind not in "iufc" or fill_kind is None:
