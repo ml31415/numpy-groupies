@@ -6,9 +6,9 @@ The numpy backend orders them the way python orders them, the pure python one
 does the same, and the numba one has no dtype for them and says so in its own
 words.
 
-The tests below pin the answers of the order statistics, the nan of a group,
-the fill of a group without values and the refusal of the backend that cannot
-compile them.
+The tests below pin the answers of the order statistics and the running
+functions, the nan of a group, the fill of a group without values and the
+refusal of the backend that cannot compile them.
 """
 
 import numpy as np
