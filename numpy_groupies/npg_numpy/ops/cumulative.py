@@ -60,6 +60,38 @@ def _group_accumulate(
     return ret
 
 
+def _group_cumprod_leaving_nans_out(
+    group_idx: npt.NDArray[np.integer],
+    a: npt.NDArray[np.number],
+    nans: npt.NDArray[np.bool_],
+    dtype: npt.DTypeLike | None,
+) -> npt.NDArray[np.number]:
+    """The running product of every group over the values that are no nan:
+    the first of them starts it as it is, a nan row holds the product of the
+    rows before it, and the rows before the first value hold the 1.
+
+    The rows that are no nan form contiguous groups of their own within the
+    group order, accumulated on their own; every row takes the running
+    product of the latest of them up to it in its group - counted by a
+    cumsum of the rows that are no nan, the 1 where there is none.
+    """
+    order = group_order(group_idx, a)
+    kept_srt = ~nans[order.sortidx]
+    kept_counts = np.add.reduceat(kept_srt, order.starts, dtype=np.intp)
+    kept_starts = np.cumsum(kept_counts) - kept_counts
+    kept_order = GroupOrder(
+        order.sortidx[kept_srt], order.group_idx[kept_srt], order.values[kept_srt], kept_starts, kept_counts
+    )
+    kept_ret_srt = _accumulate_sorted(kept_order, np.cumprod, dtype)
+    # the position of the latest kept row up to each row in the products
+    # after a leading 1, which the rows before the first value of a group take
+    kept_through = np.cumsum(kept_srt)
+    position_srt = np.where(kept_through > np.repeat(kept_starts, order.counts), kept_through, 0)
+    position = np.empty_like(position_srt)
+    position[order.sortidx] = position_srt
+    return np.concatenate((np.ones(1, dtype=kept_ret_srt.dtype), kept_ret_srt))[position]
+
+
 def _mask_nans(a: npt.NDArray[np.number]) -> npt.NDArray[np.bool_] | None:
     """The nans of the values, None for integers and bools, which hold none -
     numpy's isnan knows no object dtype, an object is a nan when it is not
@@ -183,8 +215,7 @@ def nancumsum_op(
     nancumsum counts it."""
     nans = _mask_nans(a)
     a_nonans = a if nans is None else np.where(nans, 0, a)
-    group_idx_nonans = np.where(np.isnan(group_idx), np.nanmax(group_idx) + 1, group_idx)
-    return cumsum_op(group_idx_nonans, a_nonans, size, fill_value=fill_value, dtype=dtype)
+    return cumsum_op(group_idx, a_nonans, size, fill_value=fill_value, dtype=dtype)
 
 
 def cumprod_op(
@@ -206,13 +237,19 @@ def nancumprod_op(
     fill_value: AScalar | None = None,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.number]:
-    """The running product of every group, the nans left out: a nan counts as
-    the identity, so its row holds the product of the values before it.
-    Integers and bools hold no nan."""
+    """The running product of every group, the nans left out: a nan row holds
+    the product of the values before it.  Integers and bools hold no nan.
+
+    For a real value 1 is the identity, so it stands in for a nan.  For a
+    complex one it is not - (1+0j) * (inf+infj) is nan+nanj, and (1+0j) *
+    (-0-2j) loses the sign of the zero - and an object may hold a complex
+    value: there the nans are left out of the product instead."""
     nans = _mask_nans(a)
-    if nans is not None:
-        a = np.where(nans, 1, a)
-    return _group_accumulate(group_idx, a, np.cumprod, dtype)
+    if nans is None:
+        return _group_accumulate(group_idx, a, np.cumprod, dtype)
+    if a.dtype.kind in "cO":
+        return _group_cumprod_leaving_nans_out(group_idx, a, nans, dtype)
+    return _group_accumulate(group_idx, np.where(nans, 1, a), np.cumprod, dtype)
 
 
 def cummax_op(

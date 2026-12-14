@@ -151,18 +151,20 @@ def test_skipped_rows_of_temporal_values_in_a_dtype(impl, skip_purepy, func, dty
 
 @pytest.mark.parametrize(
     "func",
-    ["sum", "max", "argmax", "first", "median", "mean", "var", "std", "sort", "cumsum", "array", "topk", "len"]
-    + ["nanmax", "nanmean", "nanargmax"],
+    ["sum", "max", "argmax", "first", "median", "mean", "var", "std", "sort", "array", "topk", "len"]
+    + ["nanmax", "nanmean", "nanargmax"]
+    + ["cumsum", "nancumsum", "cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"],
 )
 @pytest.mark.parametrize(
     "a",
     [
         np.array([1.5, 2.5]),
         np.array([2**62, 5]),
+        np.array([1.5 + 2j, complex(np.nan, 1)]),
         np.array([3, 1], dtype="timedelta64[s]"),
         np.array(["2021-01-03", "NaT"], dtype="datetime64[D]"),
     ],
-    ids=["floats", "integers", "durations", "dates"],
+    ids=["floats", "integers", "complex", "durations", "dates"],
 )
 @pytest.mark.parametrize("labels", [[-1, -2], [-3, -5]], ids=["largest -1", "largest below -1"])
 def test_every_label_negative(impl, func, a, labels):
@@ -181,7 +183,10 @@ def test_every_label_negative(impl, func, a, labels):
         row_fill = a[0] if is_temporal else _ROW_FILL
         got = _call(impl, group_idx, a, func, fill_value=row_fill, skip_negative_idx=True)
         np.testing.assert_array_equal(got, np.full(2, row_fill).astype(np.asarray(got).dtype))
-        if is_temporal:
+        if not is_temporal:
+            want = aggregate_ref(group_idx, a, func=func, fill_value=row_fill, skip_negative_idx=True)
+            assert_same_result(got, want, func)
+        else:
             got = impl.aggregate(group_idx, a, func, skip_negative_idx=True)
             np.testing.assert_array_equal(got, np.full(2, _temporal_row_fill(func, a.dtype)))
         return
