@@ -9,6 +9,7 @@ known to be available.
 import ast
 import inspect
 import re
+import types
 from dataclasses import dataclass
 from pathlib import Path
 from typing import get_args
@@ -20,8 +21,7 @@ import numpy_groupies
 import numpy_groupies as npg
 from numpy_groupies import functions, validation
 from numpy_groupies.driver import aliasing
-from numpy_groupies.npg_numba import aggregate
-from numpy_groupies.npg_numba.dispatching import dispatch
+from numpy_groupies.npg_numba import aggregate, dispatch
 from numpy_groupies.npg_numpy.dispatching import _op_dict
 from numpy_groupies.registry import (
     FuncName,
@@ -39,7 +39,7 @@ from numpy_groupies.registry import (
 from numpy_groupies.tests.helpers import (
     assert_same_result,
     impl_name,
-    is_supported,
+    is_function_available,
 )
 
 
@@ -201,7 +201,10 @@ def _the_support_matrix_of_the_docs():
     columns = []
     rows = []
     for line in docs.read_text().splitlines():
-        match = re.match(r"\|\s*`([^`]+)`\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|", line)
+        # the first cell names one function or several, each in backticks;
+        # the rows of the nan-variants and of the custom callables name no
+        # function of their own, and their marks carry a footnote
+        match = re.match(r"\|\s*(`[^|]+`)\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|", line)
         if match is None:
             if not columns:
                 # the head of the table names the backends in its columns
@@ -210,13 +213,36 @@ def _the_support_matrix_of_the_docs():
                     columns = [name.strip() for name in head.group(1).split("|")]
             continue
         names, numpy, numba, purepy = match.groups()
-        if "…" in names or "variants" in names:
-            # the rows of the nan-variants and of the custom callables name
-            # no function of their own
-            continue
-        rows.append((tuple(n.strip() for n in names.split(",")), numpy, numba, purepy))
+        rows.append((tuple(n.strip().strip("`") for n in names.split(",")), numpy, numba, purepy))
     assert rows, "the table of the supported functions is not in the docs"
     return columns, rows
+
+
+def _check_support_matrix_against_backend(impl, columns, rows):
+    """Every function of the rows of the table is supported by the backend
+    exactly where the column of the backend marks it."""
+    # the columns of the table name the backends
+    columns_of_the_backends = {"numpy": "numpy", "numba": "numba", "purepy": "pure python"}
+    name_of_the_backend = impl_name(impl)
+    column = columns.index(columns_of_the_backends[name_of_the_backend])
+
+    for names, *marks in rows:
+        for name in names:
+            available = is_function_available(impl, name)
+            assert available == (marks[column] == "x"), f"{name} and the {name_of_the_backend} backend"
+
+
+def _compose_stub_backend(impl, without):
+    """A stub of the backend: its name, and a dispatch table that holds the
+    operations of the backend but the ones of ``without`` - those it holds
+    without an operation, the way a backend marks a function it lacks."""
+    table = impl.dispatch
+    op_dict = {name: table[name].op for name in function_names() if name not in without}
+    # the aliases of the backend's own table, the numpy functions for numpy and numba only
+    aliasing_of_backend = {alias: resolved.funcname for alias, resolved in table.items()}
+    return types.SimpleNamespace(
+        __name__=f"npg_{impl_name(impl)}", dispatch=Registry(op_dict, aliasing_of_backend, table.custom)
+    )
 
 
 def test_support_matrix_of_docs_agrees_with_backends(impl):
@@ -227,15 +253,45 @@ def test_support_matrix_of_docs_agrees_with_backends(impl):
     refuses the function.
     """
     columns, rows = _the_support_matrix_of_the_docs()
-    # the columns of the table name the backends
-    columns_of_the_backends = {"numpy": "numpy", "numba": "numba", "purepy": "pure python"}
-    name_of_the_backend = impl_name(impl)
-    column = columns.index(columns_of_the_backends[name_of_the_backend])
+    # every function of the package has its row, so none of them is left unchecked
+    assert {name for names, *_ in rows for name in names} == set(funcs_common)
+    _check_support_matrix_against_backend(impl, columns, rows)
 
-    for names, *marks in rows:
-        for name, mark in zip(names, marks):
-            supported = is_supported(impl, name)
-            assert supported == (marks[column] == "x"), f"{name} and the {name_of_the_backend} backend"
+
+@pytest.mark.parametrize("disagreement", ["function missing from the backend", "docs mark the function unsupported"])
+def test_support_matrix_check_fails_where_docs_and_backend_disagree(impl, disagreement):
+    """The check of the table of the docs reads the dispatch table of the
+    backend: it fails for a backend that lacks a function the docs mark, and
+    for docs that do not mark a function the backend has."""
+    columns, rows = _the_support_matrix_of_the_docs()
+    # the row of the sum, which every backend has
+    names, *marks = next(row for row in rows if "sum" in row[0])
+    if disagreement == "function missing from the backend":
+        impl = _compose_stub_backend(impl, without={"sum"})
+    else:
+        rows = [(names, *["-"] * len(marks)) if row[0] == names else row for row in rows]
+    with pytest.raises(AssertionError, match="^sum and the"):
+        _check_support_matrix_against_backend(impl, columns, rows)
+
+
+def test_is_function_available_answers_from_dispatch_table(impl):
+    """``is_function_available`` reads the dispatch table of the backend.
+
+    Every function of the package has an operation in the table of every
+    backend today.  A name that is no function of the package and a callable
+    of the caller are not the backend's to lack.
+    """
+    assert all(is_function_available(impl, name) for name in function_names())
+    assert is_function_available(impl, "nonexistent")
+    assert is_function_available(impl, lambda values: values[0])
+
+
+@pytest.mark.parametrize("missing", ["sum", "nanmean", "cummax", "topk"])
+def test_is_function_available_answers_false_for_function_backend_lacks(impl, missing):
+    """A stub of the backend that lacks one function lacks that one and no
+    other: the table holds it without an operation."""
+    stub = _compose_stub_backend(impl, without={missing})
+    assert {name for name in function_names() if not is_function_available(stub, name)} == {missing}
 
 
 def test_list_of_functions_names_every_function_of_package():

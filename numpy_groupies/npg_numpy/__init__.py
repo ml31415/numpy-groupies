@@ -1,10 +1,15 @@
 """The numpy implementation of aggregate: the vectorized operations, one per
-function, behind one dispatch shared with the other numpy based backend."""
+function, behind one dispatch shared with the other numpy based backend.
+
+``dispatch`` is the table of that dispatch, as in every backend: every name of
+a function and its aliases, with the operation of this backend behind it.
+"""
 
 from typing import Any
 
 from numpy_groupies.functions import bind_functions
 from numpy_groupies.npg_numpy.api import aggregate
+from numpy_groupies.npg_numpy.dispatching import dispatch as dispatch
 from numpy_groupies.npg_numpy.gather import unpack
 from numpy_groupies.npg_numpy.labeling import factorize, to_labels
 from numpy_groupies.npg_numpy.ops.collect import blocks_to_object_array

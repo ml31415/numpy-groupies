@@ -1,5 +1,7 @@
 """The numba implementation of aggregate: compiled per-dtype kernels behind
 one dispatch, with ``out=`` support and caching for custom callables.
+``dispatch`` is the table of that dispatch, as in every backend: every name of
+a function and its aliases, with the operation of this backend behind it.
 
 ``aggregate`` is the entry point; the modules beside it hold one kernel per
 function of the package, under that function's name.  A kernel is the compiled
@@ -44,6 +46,7 @@ median - the kernels refuse as well, like ``aggregate()``.
 
 from numpy_groupies.cache import sweep_old_revisions_once, sweep_unused_daily
 from numpy_groupies.npg_numba.api import aggregate
+from numpy_groupies.npg_numba.dispatching import dispatch as dispatch
 from numpy_groupies.npg_numba.dispatching import state_bytes_per_group as state_bytes_per_group
 from numpy_groupies.npg_numba.gather import unpack, unpack_into
 from numpy_groupies.npg_numba.jit import cache_revision

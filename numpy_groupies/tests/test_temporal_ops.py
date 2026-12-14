@@ -37,8 +37,6 @@ def test_temporal_operations_are_not_aliases(impl):
     are the other half of the operation of a function, and they are reached
     by their name."""
     dispatch = impl.dispatch
-    if dispatch is None:
-        pytest.skip("the pure python backend knows no temporal types")
     for name in function_names():
         temporal_op = dispatch[name].temporal_op
         assert temporal_op is not dispatch[name].op, name

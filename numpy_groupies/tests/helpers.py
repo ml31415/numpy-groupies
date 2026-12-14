@@ -80,33 +80,29 @@ def random_values(rng, size):
     return rng.standard_normal(size)
 
 
-def is_supported(impl, func):
-    """True if the backend runs ``func``.
+def is_function_available(impl, func):
+    """False only for a function of the package the backend has no operation for.
 
-    The dispatch table of the backend answers it; the answer is a lookup and
-    nothing else - asking the backend to run the function would make the numba
-    backend compile a kernel per function in every worker of the parallel run,
-    which is where the minutes of a cold run went.  A func that names no
-    function of the package is the caller's own and is never deselected.
-    Accepts a backend module or its ``_BackendProxy``, and a function name
-    or callable.
+    The dispatch table of the backend answers it - the one it hands out as
+    ``dispatch``, as the stub backend of a test does; the answer is a lookup
+    and nothing else - asking the backend to run the function would make the
+    numba backend compile a kernel per function in every worker of the
+    parallel run, which is where the minutes of a cold run went.  The table
+    holds every name of the package, the ones the backend lacks without an
+    operation.  A callable of the caller, and a name that is no function of
+    the package at all, are not the backend's to lack: a test that passes such
+    a name asks for its refusal, and is not deselected.  Accepts a backend
+    module or its ``_BackendProxy``, and a function name or callable.
     """
-    if isinstance(impl, _BackendProxy):
-        impl = impl._module
-    if not isinstance(func, str):
-        # a func that cannot be a key of a dict cannot key the dispatch table
-        # either, and no func of one's own is ever deselected
-        func = getattr(func, "__name__", None)
-        if not isinstance(func, str):
-            return True
-    # every backend holds a dispatch table: a table of the aliases of the
-    # functions it knows and the implementation of its own behind every one
-    # of them - and one that has none knows no function at all
-    table = getattr(impl, "dispatch", None)
-    if table is None:
+    table = impl.dispatch
+    try:
+        # a get, not a subscript: the subscript resolves every func the table
+        # does not hold as a callable of the caller
+        resolved = table.get(func)
+    except TypeError:
+        # a func that cannot be a key of a dict is the caller's own
         return True
-    resolved = table.get(func)
-    return resolved is not None and resolved.op is not None
+    return resolved is None or resolved.op is not None
 
 
 def _wrap_notimplemented_skip(impl, name=None):

@@ -24,8 +24,8 @@ from numpy_groupies.npg_numpy.temporal import build_temporal_ops
 from numpy_groupies.registry import (
     Registry,
     Resolved,
+    add_nan_forms,
     custom_callable,
-    funcs_no_separate_nan,
     merge_tables,
 )
 from numpy_groupies.typing import AResult, AScalar
@@ -35,13 +35,7 @@ from numpy_groupies.typing import AResult, AScalar
 # of them - a family that is not named here does not exist
 _FAMILIES = (reductions, argreductions, averaging, order, integration, cumulative, sorting, distinct, collect)
 
-_op_dict: dict[str, Callable[..., AResult]] = merge_tables(_FAMILIES, "OPS")
-# the nan form of a function is the operation itself, called under the name
-# that makes the driver leave the nans out - but for the ones that register a
-# nan form of their own
-for _name, _op in list(_op_dict.items()):
-    if _name not in funcs_no_separate_nan and not _name.startswith("nan"):
-        _op_dict.setdefault("nan" + _name, _op)
+_op_dict: dict[str, Callable[..., AResult]] = add_nan_forms(merge_tables(_FAMILIES, "OPS"))
 
 
 def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
