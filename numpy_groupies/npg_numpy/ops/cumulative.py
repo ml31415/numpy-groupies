@@ -79,6 +79,8 @@ def _group_cumprod_leaving_nans_out(
     kept_srt = ~nans[order.sortidx]
     kept_counts = np.add.reduceat(kept_srt, order.starts, dtype=np.intp)
     kept_starts = np.cumsum(kept_counts) - kept_counts
+    # the order of the kept rows alone; the accumulation reads its values and
+    # bounds, the positions and labels keep it a true order of those rows
     kept_order = GroupOrder(
         order.sortidx[kept_srt], order.group_idx[kept_srt], order.values[kept_srt], kept_starts, kept_counts
     )
@@ -240,14 +242,16 @@ def nancumprod_op(
     """The running product of every group, the nans left out: a nan row holds
     the product of the values before it.  Integers and bools hold no nan.
 
-    For a real value 1 is the identity, so it stands in for a nan.  For a
+    In a real product 1 is the identity, so it stands in for a nan.  In a
     complex one it is not - (1+0j) * (inf+infj) is nan+nanj, and (1+0j) *
-    (-0-2j) loses the sign of the zero - and an object may hold a complex
-    value: there the nans are left out of the product instead."""
+    (-0-2j) loses the sign of the zero - so where the product runs in a
+    complex dtype, the values' own or the one asked for, and for an object,
+    which may hold a complex value, the nans are left out of it instead."""
     nans = _mask_nans(a)
     if nans is None:
         return _group_accumulate(group_idx, a, np.cumprod, dtype)
-    if a.dtype.kind in "cO":
+    accumulation_dtype = a.dtype if dtype is None else np.dtype(dtype)
+    if a.dtype.kind == "O" or accumulation_dtype.kind == "c":
         return _group_cumprod_leaving_nans_out(group_idx, a, nans, dtype)
     return _group_accumulate(group_idx, np.where(nans, 1, a), np.cumprod, dtype)
 

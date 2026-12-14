@@ -98,9 +98,10 @@ def test_running_functions_match_reference(impl, dtype, func):
     Which nan a poisoned group carries differs between the backends (numba
     keeps the latest, numpy the first; the product of a nan and a number is a
     nan in both parts in the one and not the other), so the nans are compared
-    as nans.
+    as nans.  Group 3 holds nothing but nans, group 4 a nan before and after
+    an infinity, interleaved with group 3.
     """
-    group_idx = np.array([0, 0, 0, 0, 1, 1, 1, 1, 0, 2, 2])
+    group_idx = np.array([0, 0, 0, 0, 1, 1, 1, 1, 0, 2, 2, 3, 4, 3, 4, 4, 4])
     a = np.array(
         [
             1 + 2j,
@@ -114,6 +115,12 @@ def test_running_functions_match_reference(impl, dtype, func):
             5 + 0j,
             complex(np.nan, np.nan),
             -1 + 1j,
+            complex(np.nan, np.nan),
+            complex(np.nan, 0),
+            complex(np.nan, 0),
+            complex(np.inf, np.inf),
+            complex(np.nan, 0),
+            1 + 0j,
         ],
         dtype=dtype,
     )
@@ -180,9 +187,11 @@ def test_products_and_running_functions_match_reference_in_both_parts(impl, dtyp
 # real values of every kind, asked for in a complex dtype: the products cast
 # them to it first, as numpy's do.  The reference multiplies in the dtype of
 # the values and casts after (#294), so the numba products are measured
-# against the numpy ones
+# against the numpy ones; the nan forms leave a nan before an infinity out of
+# the complex product (#285)
 _REAL_VALUES_IN_A_COMPLEX_DTYPE = {
     "float64": np.array([np.inf, 2.0, -0.0, 3.0]),
+    "float64-nan": np.array([np.nan, np.inf, 2.0, -0.0]),
     "float32": np.array([2.5, -np.inf, 0.5, 4.0], dtype=np.float32),
     "int64": np.array([3, -2, 5, 1]),
     "bool": np.array([True, True, False, True]),
@@ -191,7 +200,7 @@ _REAL_VALUES_IN_A_COMPLEX_DTYPE = {
 
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 @pytest.mark.parametrize("values", list(_REAL_VALUES_IN_A_COMPLEX_DTYPE))
-@pytest.mark.parametrize("func", ["prod", "cumprod"])
+@pytest.mark.parametrize("func", ["prod", "cumprod", "nanprod", "nancumprod"])
 def test_products_of_real_values_in_a_complex_dtype(func, values, dtype):
     group_idx = np.array([0, 0, 1, 0])
     a = _REAL_VALUES_IN_A_COMPLEX_DTYPE[values]

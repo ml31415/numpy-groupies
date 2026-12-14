@@ -163,9 +163,10 @@ def _prod(x: Sequence[Any]) -> Any:
             r *= int(xx)
         return r
     # numpy's product of a group starts at the identity 1+0j and multiplies
-    # every value into it, unlike its running product: for a complex value
-    # that is no no-op - (1+0j) * (inf+infj) is nan+nanj, (1+0j) * (-0-2j) is
-    # 0-2j; for a real one it is, and the first value keeps its type
+    # every value into it, unlike its running product.  For a complex value
+    # multiplying the 1+0j in changes it - (1+0j) * (inf+infj) is nan+nanj,
+    # (1+0j) * (-0-2j) is 0-2j; for a real one it does not, and the first
+    # value keeps its type
     if any(_is_complex(val) for val in x):
         return functools.reduce(operator.mul, x, 1 + 0j)
     return functools.reduce(operator.mul, x)
