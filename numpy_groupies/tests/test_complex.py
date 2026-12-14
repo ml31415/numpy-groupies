@@ -155,7 +155,6 @@ _PARTS_GAPS = {
 }
 
 
-@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
 @pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["all-rows", "skipped-row"])
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 @pytest.mark.parametrize("case", list(_PARTS_CASES))
@@ -177,6 +176,31 @@ def test_products_and_running_functions_match_reference_in_both_parts(impl, requ
     ref = aggregate_ref(group_idx, a, func=func, skip_negative_idx=skip_negative_idx)
     np.testing.assert_array_equal(res.real, ref.real)
     np.testing.assert_array_equal(res.imag, ref.imag)
+
+
+# real values of every kind, asked for in a complex dtype: the products cast
+# them to it first, as numpy's do.  The reference multiplies in the dtype of
+# the values and casts after (#294), so the numba products are measured
+# against the numpy ones
+_REAL_VALUES_IN_A_COMPLEX_DTYPE = {
+    "float64": np.array([np.inf, 2.0, -0.0, 3.0]),
+    "float32": np.array([2.5, -np.inf, 0.5, 4.0], dtype=np.float32),
+    "int64": np.array([3, -2, 5, 1]),
+    "bool": np.array([True, True, False, True]),
+}
+
+
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize("values", list(_REAL_VALUES_IN_A_COMPLEX_DTYPE))
+@pytest.mark.parametrize("func", ["prod", "cumprod"])
+def test_products_of_real_values_in_a_complex_dtype(func, values, dtype):
+    group_idx = np.array([0, 0, 1, 0])
+    a = _REAL_VALUES_IN_A_COMPLEX_DTYPE[values]
+    res = npg_numba.aggregate(group_idx, a, func=func, dtype=dtype)
+    expected = npg_numpy.aggregate(group_idx, a, func=func, dtype=dtype)
+    assert res.dtype == expected.dtype
+    np.testing.assert_array_equal(res.real, expected.real)
+    np.testing.assert_array_equal(res.imag, expected.imag)
 
 
 @pytest.mark.parametrize("a_dtype", [np.complex64, np.complex128], ids=["complex64", "complex128"])

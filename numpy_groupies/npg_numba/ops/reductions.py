@@ -203,17 +203,22 @@ def _prod_init(
 ) -> ReductionState:
     # the product starts at 1, as numpy's product does - of complex values
     # too, where (1+0j) * (inf+infj) is nan+nanj; the groups without a value
-    # are known whatever the fill value, for the fold of the parallel path
-    # (see _prod_combine)
+    # of a complex product are known whatever the fill value, for the fold of
+    # the parallel path (see _prod_combine)
     track = fill_differs(fill_value, forced_fill)
-    return ReductionState(np.ones(size, out_dtype), np.ones(size, np.bool_), track)
+    out = np.ones(size, out_dtype)
+    untouched = np.ones(size, np.bool_) if track or np.iscomplexobj(out) else np.empty(0, np.bool_)
+    return ReductionState(out, untouched, track)
 
 
 def _prod_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    if isinstance(val, (complex, np.complex64)):
-        # numpy's product, not numba's (see multiply_c)
+    cur = st.out[ri]
+    if isinstance(cur, (complex, np.complex64)):
+        # numpy's product, not numba's (see multiply_c); the accumulator
+        # decides, a real value of a call that asks for a complex dtype
+        # included
         st.untouched[ri] = False
-        st.out[ri] = multiply_c(st.out[ri], val)
+        st.out[ri] = multiply_c(cur, val)
     else:
         if st.track:
             st.untouched[ri] = False
@@ -222,13 +227,13 @@ def _prod_update(st: ReductionState, ri: int, i: int, val: float, fill_value: fl
 
 def _prod_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     valid = val == val
-    if isinstance(val, (complex, np.complex64)):
+    cur = st.out[ri]
+    if isinstance(cur, (complex, np.complex64)):
         # select-form twin of _prod_update - a nan is in no product: it leaves
         # the product as it is, where times 1+0j an infinity would turn into
         # a nan and a negative zero into a positive one; the product resolved
         # into a local before the select
         st.untouched[ri] = st.untouched[ri] & (val != val)
-        cur = st.out[ri]
         product = multiply_c(cur, val)
         st.out[ri] = product if valid else cur
         return
@@ -247,16 +252,15 @@ def _prod_combine(acc: ReductionState, other: ReductionState, fill_value: float,
     without one holds is no identity of their product, and a group of one
     chunk answers what the sequential pass does."""
     out: np.ndarray = acc.out
-    untouched: np.ndarray = acc.untouched
-    for g in range(out.size):
-        cur = out[g]
-        if isinstance(cur, (complex, np.complex64)):
-            product = multiply_c(cur, other.out[g])
+    if np.iscomplexobj(out):
+        untouched: np.ndarray = acc.untouched
+        for g in range(out.size):
+            product = multiply_c(out[g], other.out[g])
             if not other.untouched[g]:
                 out[g] = other.out[g] if untouched[g] else product
                 untouched[g] = False
-        else:
-            out[g] = cur * other.out[g]
+    else:
+        out *= other.out
     _combine_untouched(acc, other)
 
 

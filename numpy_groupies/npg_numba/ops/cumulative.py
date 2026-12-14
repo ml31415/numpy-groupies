@@ -100,15 +100,17 @@ def _cumprod_init(
 
 
 def _cumprod_update(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    if isinstance(val, (complex, np.complex64)):
+    cur = st.running[ri]
+    if isinstance(cur, (complex, np.complex64)):
         # 1 is no identity of the complex product: (1+0j) * (inf+infj) is
         # nan+nanj, and (1+0j) * (-0-2j) loses the sign of the zero - the
         # first value of a group is stored as it is; select-form on purpose,
         # the pending flag of many small groups would mispredict a branch.
-        # The product is numpy's, resolved into a local before the select
+        # The product is numpy's, resolved into a local before the select;
+        # the accumulator decides, a real value of a call that asks for a
+        # complex dtype included
         first = st.pending[ri]
         st.pending[ri] = False
-        cur = st.running[ri]
         product = multiply_c(cur, val)
         st.running[ri] = val if first else product
     else:
@@ -120,11 +122,11 @@ def _cumprod_update(st: CumulativeState, ri: int, i: int, val: float, fill_value
 def _cumprod_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # select-form twin of _cumprod_update - a nan is in no product: it leaves
     # the running product as it is and the group pending
-    if isinstance(val, (complex, np.complex64)):
+    cur = st.running[ri]
+    if isinstance(cur, (complex, np.complex64)):
         valid = val == val
         first = st.pending[ri]
         st.pending[ri] = first & (val != val)
-        cur = st.running[ri]
         product = multiply_c(cur, val)
         st.running[ri] = (val if first else product) if valid else cur
     elif isinstance(val, (float, np.float32)):
