@@ -2,7 +2,6 @@
 same words from python and from jitted code.
 """
 
-import re
 from functools import cache
 
 import numba as nb
@@ -11,6 +10,7 @@ import pytest
 
 from numpy_groupies import aggregate, npg_numba
 from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.kernels.helpers import BOOL_A, FLOAT_A, GROUP_IDX, INT_A
 from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
@@ -315,21 +315,19 @@ def test_every_kernel_says_whether_temporal_values_are_taken(kernel_name, style)
 # python-level call applies (numpy_groupies.fills.check_fill_value), in the same words:
 # a nan does not fit an integer output, a boolean output takes the two
 # booleans, and a value that is no number at all fits nothing.  A kernel reads
-# the fill of a flag by its value; ``aggregate()`` refuses a float there by its
-# type, as it refuses a float for every result of flags (#249)
+# the fill of a flag by its value; ``aggregate()`` refuses what the group loop
+# of the reference refuses, a float for a flag by its type (#249)
 _FILL_CASES = [
-    ("sum", INT_A, np.nan, "fill_value must be convertible into int64", None),
-    ("sum", INT_A, 2.0**63, "fill_value must be convertible into int64", None),
-    ("all", BOOL_A, 2.0, "Value not boolean", "fill_value 2.0 is a float, which a result of bool does not hold"),
-    ("any", BOOL_A, 0.5, "Value not boolean", "fill_value 0.5 is a float, which a result of bool does not hold"),
+    ("sum", INT_A, np.nan, "fill_value must be convertible into int64"),
+    ("sum", INT_A, 2.0**63, "fill_value must be convertible into int64"),
+    ("all", BOOL_A, 2.0, "Value not boolean"),
+    ("any", BOOL_A, 0.5, "Value not boolean"),
 ]
 
 
 @pytest.mark.parametrize("style", [0, 1, 2], ids=["python", "jitted", "aggregate()"])
-@pytest.mark.parametrize("kernel_name, values, fill_value, message, type_message", _FILL_CASES)
-def test_every_call_refuses_fill_value_output_cannot_hold(
-    kernel_name, style, values, fill_value, message, type_message
-):
+@pytest.mark.parametrize("kernel_name, values, fill_value, message", _FILL_CASES)
+def test_every_call_refuses_fill_value_output_cannot_hold(kernel_name, style, values, fill_value, message):
     """The fill value is checked like the python-level call checks it.
 
     A nan in an integer output is not a number the output can hold: numba
@@ -337,12 +335,19 @@ def test_every_call_refuses_fill_value_output_cannot_hold(
     python-level call refuses the value before it reaches the driver.
     """
     kernel = getattr(npg_numba, kernel_name)
+    if style == 2:
+        with pytest.raises((TypeError, ValueError)) as want:
+            aggregate_ref(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
+        with pytest.raises(want.type) as got:
+            aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
+        assert str(got.value) == str(want.value)
+        return
     if style == 0:
 
         def call():
             return kernel(GROUP_IDX, values, -1, fill_value)
 
-    elif style == 1:
+    else:
 
         @njit_stable
         def call_jitted(group_idx, a, fill):
@@ -351,15 +356,6 @@ def test_every_call_refuses_fill_value_output_cannot_hold(
         def call():
             return call_jitted(GROUP_IDX, values, fill_value)
 
-    else:
-
-        def call():
-            return aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
-
-    if style == 2 and type_message is not None:
-        with pytest.raises(TypeError, match=re.escape(type_message)):
-            call()
-        return
     with pytest.raises(ValueError, match=message):
         call()
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable, Hashable
-from typing import TYPE_CHECKING, Any, SupportsInt, cast
+from typing import TYPE_CHECKING, cast
 
 from numpy_groupies.functions import (
     answers_count,
@@ -24,30 +24,24 @@ from numpy_groupies.registry import FuncName, fill_value_key
 from numpy_groupies.validation import (
     FILL_NONE_NOT_HELD,
     FILL_NOT_A_STRING,
-    FILL_NOT_A_VALUE_OF_THESE,
     FILL_NOT_BOOLEAN,
     FILL_NOT_CONVERTIBLE,
     FILL_NOT_COUNT,
-    FILL_NOT_HELD,
     FILL_NOT_POSITION,
-    FILL_OUT_OF_RANGE,
     FILL_STRING_TOO_LONG,
-    FILL_WORDS,
-    INTEGER_KINDS,
-    KIND_WORDS,
-    KNOWN_KINDS,
     NONE_RESULT_FUNCTIONS,
     NUMERIC_KINDS,
     PYTHON_KINDS,
-    TEMPORAL_KINDS,
+    check_fill_kind,
+    check_fill_of_result,
     check_requested_dtype,
+    # (the kernels of the numba backend ask the words of a fill of another kind here)
+    fill_kind_refusal,  # noqa: F401
     holds_nan,
     is_complex_dtype,
     is_integer_dtype,
     is_string_dtype,
-    name_dtype,
     resolve_dtype_kind,
-    resolve_fill_kind,
     temporal_kind,
 )
 
@@ -154,52 +148,6 @@ def check_filling_with_none(key: str) -> None:
         raise TypeError(FILL_NONE_NOT_HELD)
 
 
-def fill_kind_refusal(fill: str, fill_kind: str, a_dtype: Any, a_kind: str | None = None) -> TypeError:
-    """The complaint about a fill of one kind among values of another.
-
-    ``fill`` is the subject of the sentence, as far as the caller reaches the
-    value: the python call names it, the typing function of a kernel knows its
-    type only and says "the fill value".  ``a_kind`` is the kind of the values
-    where the caller had to look it up itself - of a python type, say, which
-    carries no dtype of its own.
-    """
-    fill_word = KIND_WORDS[fill_kind]
-    kind = a_kind if a_kind is not None else getattr(a_dtype, "kind", None)
-    value_word = KIND_WORDS.get(kind if isinstance(kind, str) else "?", "value")
-    return TypeError(
-        FILL_NOT_A_VALUE_OF_THESE.format(
-            fill=fill,
-            fill_kind=fill_word,
-            value_word=value_word,
-            dtype=getattr(a_dtype, "name", None) or getattr(a_dtype, "__name__", None) or "no dtype",
-        )
-    )
-
-
-def check_fill_kind(fill_value: AFillValue, a_dtype: Any) -> None:
-    """Refuse a date and a duration as the fill of values that hold neither.
-
-    Asked of the dtype of the *values* and not of the answer: the answer of a
-    function is often no temporal value (a count, a position, the ticks of a
-    duration) and takes a number, while the fill of a temporal column is a
-    value of that column's kind and unit.  NumPy casts the one into the other
-    anyway - five seconds into the number five, a date into its seconds since
-    the epoch - which fills no group with what the caller named.
-    """
-    fill_kind = temporal_kind(fill_value)
-    kind = getattr(a_dtype, "kind", None)
-    if not isinstance(kind, str):
-        # no dtype: the python type of the values, where one exists
-        a_type = a_dtype if isinstance(a_dtype, type) else None
-        kind = PYTHON_KINDS.get(a_type, "") if a_type is not None else ""
-    if fill_kind is None or not isinstance(kind, str):
-        # neither the fill a date and a duration, nor the dtype a kind
-        return
-    if kind not in KNOWN_KINDS or kind == fill_kind:
-        return
-    raise fill_kind_refusal(f"fill_value {fill_value!r}", fill_kind, a_dtype, kind)
-
-
 def position_or_count_refusal(func_name: object) -> str | None:
     """The words a function refuses a fill with that is no integer: the ones of
     a position or of a count, ``None`` for every other function."""
@@ -271,56 +219,6 @@ def check_fill_value_for_dtype(fill_value: AFillValue, dtype: npt.DTypeLike) -> 
         return cast("AFillScalar", out_dtype.type(fill_value))
     except (ValueError, TypeError, OverflowError) as err:
         raise ValueError(FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__)) from err
-
-
-# the kinds of the fill a result of numbers or flags holds - an integer one
-# only inside its range, a flag only the two of them
-HELD_FILL_KINDS = {"b": "biu", "i": "biu", "u": "biu", "f": "biuf", "c": "biufc"}
-
-
-def resolve_integer_range(dtype: Any) -> tuple[int, int] | None:
-    """The smallest and the largest value of an integer dtype - ``None`` for the
-    integers of python without numpy, which have no range."""
-    if resolve_dtype_kind(dtype) == "b":
-        return 0, 1
-    try:
-        # numpy imported here, not at the top: the module must be importable
-        # without numpy, but the range of an integer dtype is numpy's
-        import numpy as np
-    except ImportError:
-        return None
-    info = np.iinfo(np.dtype(dtype))
-    return int(info.min), int(info.max)
-
-
-def check_fill_of_result(fill_value: AFillValue, dtype: Any, requested: bool) -> None:
-    """Refuse a fill a result of numbers or flags does not hold, in every
-    backend alike: a fill of another type with a ``TypeError`` - a float for
-    integers, a complex number for floats, a float for a flag, a string or a
-    byte string for any of them - and a fill of an integer or a flag outside its range with a
-    ``ValueError``.
-
-    Where the caller asked for no dtype (``requested`` false), the result of
-    integers is derived from the values and the fill: a float takes it to
-    floats where the operation widens (``dtypes.widen_for_fill``), and is
-    refused where it is no number of the integers (a nan, an infinity).  A
-    sequence, a date, a duration and a result of another kind have rules of
-    their own.
-    """
-    fill_kind = resolve_fill_kind(fill_value)
-    result_kind = resolve_dtype_kind(dtype)
-    if fill_kind is None or fill_kind in TEMPORAL_KINDS or result_kind not in NUMERIC_KINDS:
-        return
-    if fill_kind == "f" and result_kind in INTEGER_KINDS and not requested:
-        return
-    words = {"fill": fill_value, "dtype": name_dtype(dtype)}
-    if fill_kind not in HELD_FILL_KINDS[result_kind]:
-        raise TypeError(FILL_NOT_HELD.format(fill_word=FILL_WORDS.get(fill_kind, "a value"), **words))
-    if result_kind not in "b" + INTEGER_KINDS:
-        return
-    bounds = resolve_integer_range(dtype)
-    if bounds is not None and not bounds[0] <= int(cast("SupportsInt", fill_value)) <= bounds[1]:
-        raise ValueError(FILL_OUT_OF_RANGE.format(low=bounds[0], high=bounds[1], **words))
 
 
 def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None) -> None:

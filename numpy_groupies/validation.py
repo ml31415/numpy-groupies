@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, SupportsInt, cast
 
 from numpy_groupies.functions import (
     FUNCTIONS,
@@ -20,6 +20,7 @@ from numpy_groupies.functions import (
     complex_real_result,
     func_argument_default,
     function_spec,
+    hands_out_values,
     takes_strings,
 )
 
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
     import numpy as np
     import numpy.typing as npt
 
-    from numpy_groupies.typing import AScalar
+    from numpy_groupies.typing import AFillValue, AScalar
 
 # ---------------------------------------------------------------------------
 # the words of the complaints - one spelling for every path of the package
@@ -90,6 +91,12 @@ MOMENTS_NOT_FOR_COMPLEX = "the skewness and the kurtosis are not defined for com
 # and the number of rows are one
 FILL_NOT_POSITION = "{func} answers the position of a row - fill_value must be an integer, not {fill!r}"
 FILL_NOT_COUNT = "{func} answers a count of rows - fill_value must be an integer, not {fill!r}"
+# a date or a duration of temporal values names neither the position of a row
+# nor a count of rows - refused by the temporal operation, in its own words
+FILL_TEMPORAL_NAMES_NO_ANSWER = (
+    "aggregate {func!r} answers the {answer} of every group, not a temporal value - "
+    "fill_value {fill!r} is a {what}, which names no {answer}"
+)
 # a date and a duration are values of a kind of their own: no number, flag,
 # position or count is one, and the one kind is no value of the other
 FILL_NOT_A_VALUE_OF_THESE = (
@@ -369,12 +376,132 @@ def resolve_fill_kind(value: Any) -> str | None:
     return None
 
 
+def name_numpy_dtype(dtype: npt.DTypeLike) -> str:
+    """The dtype as numpy names it (``<U3``, ``float64``) - a type of python by
+    its name where numpy is not there to name it."""
+    try:
+        import numpy as np  # noqa: PLC0415 - numpy is optional to this module
+    except ImportError:
+        return name_dtype(dtype)
+    return str(np.dtype(dtype))
+
+
+def string_width(dtype: npt.DTypeLike) -> int:
+    """The characters a string of a dtype of numpy's strings holds."""
+    import numpy as np  # noqa: PLC0415 - only numpy's strings have a width
+
+    return int(np.dtype(dtype).itemsize // np.dtype("U1").itemsize)
+
+
 def name_dtype(dtype: npt.DTypeLike) -> str:
     """The dtype as a complaint names it: a numpy dtype by its string, a type by
     its name, anything else as it was written."""
     if _dtype_kind(dtype) is not None:
         return str(dtype)
     return str(getattr(dtype, "__name__", dtype))
+
+
+# ---------------------------------------------------------------------------
+# the checks of the fill value of a call
+#
+# what a fill value is, against the values it fills a group of and against the
+# dtype of the answer - asked of the backends and of the reference alike
+
+
+def fill_kind_refusal(fill: str, fill_kind: str, a_dtype: Any, a_kind: str | None = None) -> TypeError:
+    """The complaint about a fill of one kind among values of another.
+
+    ``fill`` is the subject of the sentence, as far as the caller reaches the
+    value: the python call names it, the typing function of a kernel knows its
+    type only and says "the fill value".  ``a_kind`` is the kind of the values
+    where the caller had to look it up itself - of a python type, say, which
+    carries no dtype of its own.
+    """
+    fill_word = KIND_WORDS[fill_kind]
+    kind = a_kind if a_kind is not None else getattr(a_dtype, "kind", None)
+    value_word = KIND_WORDS.get(kind if isinstance(kind, str) else "?", "value")
+    return TypeError(
+        FILL_NOT_A_VALUE_OF_THESE.format(
+            fill=fill,
+            fill_kind=fill_word,
+            value_word=value_word,
+            dtype=getattr(a_dtype, "name", None) or getattr(a_dtype, "__name__", None) or "no dtype",
+        )
+    )
+
+
+def check_fill_kind(fill_value: AFillValue, a_dtype: Any) -> None:
+    """Refuse a date and a duration as the fill of values that hold neither.
+
+    Asked of the dtype of the *values* and not of the answer: the answer of a
+    function is often no temporal value (a count, a position, the ticks of a
+    duration) and takes a number, while the fill of a temporal column is a
+    value of that column's kind and unit.  NumPy casts the one into the other
+    anyway - five seconds into the number five, a date into its seconds since
+    the epoch - which fills no group with what the caller named.
+    """
+    fill_kind = temporal_kind(fill_value)
+    kind = getattr(a_dtype, "kind", None)
+    if not isinstance(kind, str):
+        # no dtype: the python type of the values, where one exists
+        a_type = a_dtype if isinstance(a_dtype, type) else None
+        kind = PYTHON_KINDS.get(a_type, "") if a_type is not None else ""
+    if fill_kind is None or not isinstance(kind, str):
+        # neither the fill a date and a duration, nor the dtype a kind
+        return
+    if kind not in KNOWN_KINDS or kind == fill_kind:
+        return
+    raise fill_kind_refusal(f"fill_value {fill_value!r}", fill_kind, a_dtype, kind)
+
+
+# the kinds of the fill a result of numbers or flags holds - an integer one
+# only inside its range, a flag only the two of them
+HELD_FILL_KINDS = {"b": "biu", "i": "biu", "u": "biu", "f": "biuf", "c": "biufc"}
+
+
+def resolve_integer_range(dtype: npt.DTypeLike) -> tuple[int, int] | None:
+    """The smallest and the largest value of an integer dtype - ``None`` for the
+    integers of python without numpy, which have no range."""
+    if resolve_dtype_kind(dtype) == "b":
+        return 0, 1
+    try:
+        # numpy imported here, not at the top: the module must be importable
+        # without numpy, but the range of an integer dtype is numpy's
+        import numpy as np  # noqa: PLC0415 - numpy is optional to this module
+    except ImportError:
+        return None
+    info = np.iinfo(np.dtype(dtype))
+    return int(info.min), int(info.max)
+
+
+def check_fill_of_result(fill_value: AFillValue, dtype: npt.DTypeLike, requested: bool) -> None:
+    """Refuse a fill a result of numbers or flags does not hold, in every
+    backend alike: a fill of another type with a ``TypeError`` - a float for
+    integers, a complex number for floats, a float for a flag, a string or a
+    byte string for any of them - and a fill of an integer or a flag outside
+    its range with a ``ValueError``.
+
+    Where the caller asked for no dtype (``requested`` false), the result of
+    integers is derived from the values and the fill: a float takes it to
+    floats where the operation widens (``dtypes.widen_for_fill``), and is
+    refused where it is no number of the integers (a nan, an infinity).  A
+    sequence, a date, a duration and a result of another kind have rules of
+    their own.
+    """
+    fill_kind = resolve_fill_kind(fill_value)
+    result_kind = resolve_dtype_kind(dtype)
+    if fill_kind is None or fill_kind in TEMPORAL_KINDS or result_kind not in NUMERIC_KINDS:
+        return
+    if fill_kind == "f" and result_kind in INTEGER_KINDS and not requested:
+        return
+    words = {"fill": fill_value, "dtype": name_dtype(dtype)}
+    if fill_kind not in HELD_FILL_KINDS[result_kind]:
+        raise TypeError(FILL_NOT_HELD.format(fill_word=FILL_WORDS.get(fill_kind, "a value"), **words))
+    if result_kind not in "b" + INTEGER_KINDS:
+        return
+    bounds = resolve_integer_range(dtype)
+    if bounds is not None and not bounds[0] <= int(cast("SupportsInt", fill_value)) <= bounds[1]:
+        raise ValueError(FILL_OUT_OF_RANGE.format(low=bounds[0], high=bounds[1], **words))
 
 
 # ---------------------------------------------------------------------------
@@ -466,7 +593,8 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
     where it is not known yet (a sequence before its validation), the rules
     of the values are asked again once it is.  A callable of the caller gets
     the dtype it asks for, and the collecting function has an object answer
-    of its own.
+    of its own.  A function that hands out strings answers in a dtype of
+    strings at least as wide as they are.
     """
     spec = function_spec(func)
     if dtype is None or spec is None or spec.result is object:
@@ -490,6 +618,15 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
         # an object column says nothing of what it holds
         return
     values = name_dtype(values_dtype)
+    if values_kind in STRING_KINDS and hands_out_values(func):
+        # a group is answered with one of its strings: a dtype of strings, as
+        # wide as the strings are - python strings have no width
+        if kind not in STRING_KINDS:
+            raise TypeError(STRING_DTYPE_NEEDED.format(dtype=name_numpy_dtype(dtype)))
+        if not isinstance(values_dtype, type) and string_width(dtype) < string_width(values_dtype):
+            raise TypeError(
+                STRING_DTYPE_TOO_NARROW.format(dtype=name_numpy_dtype(dtype), width=string_width(values_dtype))
+            )
     if kind in TEMPORAL_KINDS and values_kind != kind:
         raise TypeError(DTYPE_TEMPORAL_NOT_ANSWERED.format(kind_word=KIND_WORDS[kind], values=values, **words))
     if kind in STRING_KINDS + BYTES_KINDS and values_kind not in STRING_KINDS:

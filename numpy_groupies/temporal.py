@@ -22,13 +22,12 @@ from numpy_groupies.dtypes import TEMPORAL_KINDS, is_temporal_scalar, is_tick_nu
 from numpy_groupies.exact import exact_integer_group_mean
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
-    fill_kind_refusal,
     resolve_fill_value,
 )
 from numpy_groupies.functions import answers_count, answers_position
 from numpy_groupies.registry import function_names, missing_impl_error
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
-from numpy_groupies.validation import check_scalar_input
+from numpy_groupies.validation import FILL_TEMPORAL_NAMES_NO_ANSWER, check_scalar_input, fill_kind_refusal
 
 # ---------------------------------------------------------------------------
 # datetime64 and timedelta64 support
@@ -577,8 +576,7 @@ def _refuse_temporal_fill(policy: _Policy, fill_value: Any, answer: str) -> Type
     """
     what = "date" if fill_value.dtype.kind == "M" else "duration"
     return TypeError(
-        f"aggregate {policy.funcname!r} answers the {answer} of every group, not a temporal value - "
-        f"fill_value {fill_value!r} is a {what}, which names no {answer}"
+        FILL_TEMPORAL_NAMES_NO_ANSWER.format(func=policy.funcname, answer=answer, fill=fill_value, what=what)
     )
 
 

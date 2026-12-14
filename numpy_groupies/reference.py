@@ -13,6 +13,13 @@ policy, pinned by explicit expectations in the tests of the dtypes, and a refere
 that copied it would no longer be independent of the implementation.  The
 memory order of a multi-dimensional result is not part of it either.
 
+What it does share with the package is the rule book of a call
+(``numpy_groupies.validation``): which fill a result holds, which dtype an
+answer takes, which arguments a function takes, and the words of every
+refusal.  A refused call is refused for the same reason and in the same
+words as by the backends, so the refusals are measured against the loop as
+well as the answers.
+
 The module is no backend: the package does not export it, picks it for no
 call and promises nothing about its speed.  It is part of the package because
 the benchmarks measure against it (the ``grouploop`` column) and are installed
@@ -34,25 +41,23 @@ from numpy_groupies.fills import (
 )
 from numpy_groupies.registry import FuncName
 
-# (the messages of a refusal are words, not policy: the loop refuses in the words of the package)
+# the rule book of the package: the checks of a call and their words, which
+# the loop shares with the backends - what it computes it computes itself
 from numpy_groupies.validation import (
-    DTYPE_BOOL_NOT_HELD,
-    DTYPE_NOT_COUNT,
-    DTYPE_NOT_FLAG,
-    DTYPE_NOT_POSITION,
-    DTYPE_STRING_NOT_ANSWERED,
-    DTYPE_TEMPORAL_NOT_ANSWERED,
     FILL_NONE_NOT_HELD,
-    FILL_NOT_A_VALUE_OF_THESE,
     FILL_NOT_COUNT,
-    FILL_NOT_HELD,
     FILL_NOT_POSITION,
-    FILL_OUT_OF_RANGE,
-    FILL_WORDS,
+    FILL_TEMPORAL_NAMES_NO_ANSWER,
     GROUP_IDX_TOO_MANY_DIMS,
-    KIND_WORDS,
+    LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
+    TOO_LARGE_FOR_SIZE,
+    check_fill_kind,
+    check_fill_of_result,
+    check_function_arguments,
+    check_requested_dtype,
     check_topk_k,
+    temporal_kind,
 )
 
 
@@ -535,77 +540,62 @@ def _refuse_a_topk_out_of_a_matrix(name: str | None, ndim_answer: int) -> None:
 # the functions that answer a flag of every group - True or False, and no
 # other value
 _REF_FLAGS = frozenset({"all", "any", "nanall", "nanany", "allnan", "anynan"})
-# what a date and a duration are called, by the kind of their dtype
-_REF_TEMPORAL_WORDS = {"M": "date", "m": "duration"}
+# the functions whose answer of integers a fill that is no integer takes to
+# floats, where no dtype is asked for: they sum or hand out the values, and a
+# group without any holds the fill as it is
+_REF_WIDENED_FOR_FILL = frozenset(
+    variant for name in ("sum", "prod", "min", "max", "first", "last") for variant in (name, "nan" + name)
+)
 
 
-def _dtype_named(dtype: Any) -> str:
-    """the dtype as the caller wrote it: a dtype by its string, a type by its name"""
-    if isinstance(dtype, np.dtype):
-        return str(dtype)
-    return str(getattr(dtype, "__name__", dtype))
-
-
-def _refuse_a_dtype_of_another_answer(name: str, dtype: Any, values: npt.NDArray[Any]) -> None:
-    """A position and a count are integers, a flag is a bool, nothing else is
-    one; a date or a duration comes out of dates or durations alone, and a
-    string out of strings.  A dtype of another kind than the answer is
-    refused, before a single group is computed."""
-    if dtype is None or name in _REF_COLLECTING:
+def _refuse_a_fill_or_dtype(
+    func: str | Callable[..., Any],
+    name: str | None,
+    fill_value: Any,
+    dtype: npt.DTypeLike | None,
+    values_dtype: np.dtype | None,
+) -> None:
+    """The fill and the dtype of a call, refused before its labels and its
+    values are looked at: ``None`` where nothing holds it, a date or a
+    duration among values of another kind (where the values have a dtype -
+    a list is asked after it is one), a fill of a position or a count that is
+    no integer, a dtype of another kind than the answer, and a fill a dtype
+    asked for does not hold - or a flag that is none.  A callable is held to
+    the dtype it asks for as well.
+    """
+    if fill_value is None and name != "array":
+        raise TypeError(FILL_NONE_NOT_HELD)
+    if values_dtype is not None:
+        check_fill_kind(fill_value, values_dtype)
+    # the fill of a group without a position is a position as well, and the
+    # fill of a group without rows to count a count: an integer, of python or
+    # of numpy, or a bool - a float is none even where it is whole, a date or
+    # a duration is none, and neither is anything else
+    refusal = _REF_INTEGER_FILL_REFUSALS.get(name or "")
+    fill_kind = temporal_kind(fill_value)
+    if refusal is not None and fill_kind is not None and getattr(values_dtype, "kind", None) == fill_kind:
+        # a date of dates, a duration of durations: no position and no count
+        # either, refused in the words of the operation of temporal values
+        answer = "position" if refusal == FILL_NOT_POSITION else "count"
+        what = "date" if fill_kind == "M" else "duration"
+        raise TypeError(FILL_TEMPORAL_NAMES_NO_ANSWER.format(func=name, answer=answer, fill=fill_value, what=what))
+    if (
+        refusal is not None
+        and fill_value is not DEFAULT_FILL_VALUE
+        and (not isinstance(fill_value, (int, np.integer, np.bool_)) or isinstance(fill_value, np.timedelta64))
+    ):
+        raise TypeError(refusal.format(func=name, fill=fill_value))
+    check_requested_dtype(name, dtype, values_dtype)
+    # the dtype asked for holds the fill - its default, or the one of the
+    # caller - and a flag holds a flag whatever was asked for
+    held_dtype = dtype if dtype is not None else (bool if name in _REF_FLAGS else None)
+    if held_dtype is None or name in _REF_COLLECTING:
         return
-    kind = np.dtype(dtype).kind
-    words = {"func": name, "dtype": _dtype_named(dtype)}
-    if name in _REF_INTEGER_FILL_REFUSALS:
-        if kind not in "iu":
-            message = DTYPE_NOT_POSITION if _REF_INTEGER_FILL_REFUSALS[name] == FILL_NOT_POSITION else DTYPE_NOT_COUNT
-            raise TypeError(message.format(**words))
-        return
-    if name in _REF_FLAGS:
-        if kind != "b":
-            raise TypeError(DTYPE_NOT_FLAG.format(**words))
-        return
-    if kind == "b":
-        raise TypeError(DTYPE_BOOL_NOT_HELD.format(**words))
-    if kind in _REF_TEMPORAL_WORDS and values.dtype.kind != kind:
-        raise TypeError(
-            DTYPE_TEMPORAL_NOT_ANSWERED.format(kind_word=_REF_TEMPORAL_WORDS[kind], values=values.dtype, **words)
+    if fill_value is DEFAULT_FILL_VALUE:
+        fill_value = default_fill_value(
+            cast("FuncName", func), held_dtype if held_dtype is bool else np.dtype(held_dtype)
         )
-    if kind in "US" and values.dtype.kind != "U":
-        raise TypeError(DTYPE_STRING_NOT_ANSWERED.format(values=values.dtype, **words))
-
-
-def _refuse_a_fill_the_result_does_not_hold(fill: Any, dtype: Any) -> None:
-    """The fill of a result of numbers or of flags whose dtype is known before
-    the values are: a value of a type the result holds - no float among
-    integers or flags, no complex number among floats, no string and no byte
-    string among any of them - and of an integer or a flag one inside its range."""
-    kind = np.dtype(dtype).kind
-    if kind not in "biufc" or isinstance(fill, (np.datetime64, np.timedelta64)):
-        return
-    if isinstance(fill, (bool, np.bool_)):
-        fill_kind = "b"
-    elif isinstance(fill, (int, np.integer)):
-        fill_kind = "i"
-    elif isinstance(fill, (float, np.floating)):
-        fill_kind = "f"
-    elif isinstance(fill, (complex, np.complexfloating)):
-        fill_kind = "c"
-    elif isinstance(fill, str):
-        fill_kind = "U"
-    elif isinstance(fill, bytes):
-        fill_kind = "S"
-    else:
-        return
-    # what every kind of result holds: the flags the two flags, as the
-    # integers 0 and 1 as well
-    held = {"b": "bi", "i": "bi", "u": "bi", "f": "bif", "c": "bifc"}[kind]
-    words = {"fill": fill, "dtype": _dtype_named(dtype)}
-    if fill_kind not in held:
-        raise TypeError(FILL_NOT_HELD.format(fill_word=FILL_WORDS[fill_kind], **words))
-    if kind in "biu":
-        low, high = (0, 1) if kind == "b" else (int(np.iinfo(dtype).min), int(np.iinfo(dtype).max))
-        if not low <= int(fill) <= high:
-            raise ValueError(FILL_OUT_OF_RANGE.format(low=low, high=high, **words))
+    check_fill_of_result(fill_value, held_dtype, requested=True)
 
 
 def aggregate_ref(
@@ -636,55 +626,22 @@ def aggregate_ref(
     is given, a position stays the one in the input, and an answer per row
     fills the skipped rows.
     """
+    # a sequence of python values has no dtype to ask before it is one
+    values_dtype = getattr(a, "dtype", None)
     group_idx = np.asarray(group_idx)
     a = np.asarray(a)
     name = func if isinstance(func, str) else getattr(func, "__name__", None)
+    # the fill, the dtype and the arguments of the function come before the
+    # labels and the values, as in the package
+    _refuse_a_fill_or_dtype(func, name, fill_value, dtype, values_dtype)
+    check_function_arguments(name, kwargs)
     if name not in _REF_FUNCS:
         raise NotImplementedError(f"aggregate_ref does not know {func!r}")
     # a name of the table of the reference is a name of the package
     fill_name = cast("FuncName", name)
-    # ``None`` fills the groups of the collecting function alone, which hands
-    # out sequences; every other answer holds no ``None`` - said in the words
-    # of the package
-    if fill_value is None and name != "array":
-        raise TypeError(FILL_NONE_NOT_HELD)
-    # the fill of a group without a position is a position as well, and the
-    # fill of a group without rows to count a count: an integer, of python or
-    # of numpy, or a bool - a float is none even where it is whole, a date or
-    # a duration is none, and neither is anything else; said in the words of
-    # the package
-    refusal = _REF_INTEGER_FILL_REFUSALS.get(name)
-    if (
-        refusal is not None
-        and fill_value is not DEFAULT_FILL_VALUE
-        and (not isinstance(fill_value, (int, np.integer, np.bool_)) or isinstance(fill_value, np.timedelta64))
-    ):
-        raise TypeError(refusal.format(func=name, fill=fill_value))
-    # the dtype asked for is one of the kind of the answer, and holds the fill:
-    # its default, or the one of the caller - a flag holds a flag whatever was
-    # asked for.  The fill, the dtype and the arguments of the function come
-    # before the labels and the values, as in the package
-    if isinstance(fill_value, (np.datetime64, np.timedelta64)) and a.dtype.kind in "biufc":
-        # a date and a duration are no number - not of the values, and not of an answer of them
-        kind = fill_value.dtype.kind
-        raise TypeError(
-            FILL_NOT_A_VALUE_OF_THESE.format(
-                fill=f"fill_value {fill_value!r}",
-                fill_kind=KIND_WORDS[kind],
-                value_word=KIND_WORDS[a.dtype.kind],
-                dtype=a.dtype.name,
-            )
-        )
-    _refuse_a_dtype_of_another_answer(name, dtype, a)
-    held_dtype = dtype if dtype is not None else (np.dtype(bool) if name in _REF_FLAGS else None)
-    if held_dtype is not None and name not in _REF_COLLECTING:
-        held_fill = default_fill_value(fill_name, held_dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
-        _refuse_a_fill_the_result_does_not_hold(held_fill, held_dtype)
-    # the count of the values is a whole number, and none below zero - the
-    # rule of the package, said the way the package says it, and said before
-    # a single group is computed.  The default of k is written down here on
-    # purpose: the reference measures the package and must not import the
-    # policy it judges
+    # the count of the values is a whole number, and none below zero.  The
+    # default of k is written down here on purpose: the reference measures
+    # the package and must not import the defaults it judges
     if name in _REF_TOPK:
         k = check_topk_k(kwargs.get("k", 5))
     if group_idx.ndim > 2:
@@ -711,9 +668,17 @@ def aggregate_ref(
     else:
         out_shape = tuple(int(dim) for dim in size)
         n_groups = int(np.prod(out_shape))
+    if group_idx.ndim <= 1 and rows.size and int(group_idx[rows].max()) >= n_groups:
+        raise ValueError(TOO_LARGE_FOR_SIZE.format(size=n_groups))
+    if a.ndim == 1 and a.shape[0] != group_idx.shape[-1]:
+        raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
     labels = group_idx[rows] if group_idx.ndim <= 1 else np.ravel_multi_index(group_idx[:, rows], out_shape)
     if labels.size and int(labels.max()) >= n_groups:
         raise ValueError("a group index is too large for the requested size")
+    if values_dtype is None:
+        # the rules of the values, asked of a sequence once it is an array
+        check_requested_dtype(name, dtype, a.dtype)
+        check_fill_kind(fill_value, a.dtype)
 
     # the rows of the topk are the groups of one dimension, and the shape of
     # the answer adds the column of the k values to them
@@ -830,12 +795,16 @@ def aggregate_ref(
             ret[positions[group]] = values
         return ret
 
-    out_dtype = dtype or _result_dtype(call, a.dtype)
+    out_dtype = np.dtype(dtype) if dtype is not None else _result_dtype(call, a.dtype)
     if fill_value is DEFAULT_FILL_VALUE:
         fill = default_fill_value(fill_name, out_dtype)
     else:
         check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
         fill = fill_value
+        if dtype is None and name in _REF_WIDENED_FOR_FILL and out_dtype.kind in "biu" and fill != out_dtype.type(fill):
+            # a group without values holds the fill as it is: a fraction
+            # among integers makes floats of them all
+            out_dtype = np.dtype(np.float64)
     ret = np.full(out_shape, fill, dtype=out_dtype)
     for group, value in results.items():
         ret.flat[group] = value

@@ -25,6 +25,7 @@ from numpy_groupies.validation import (
     is_scalar_input,
     is_string_dtype,
     resolve_fill_kind,
+    string_width,
 )
 
 _next_int_dtype = {
@@ -220,10 +221,7 @@ def resolve_output_dtype(
         check_string_function(func_str)
         if dtype is not None and hands_out_values(func_str):
             # a group is answered with one of its strings (see ``widen_strings``)
-            if not is_string_dtype(np.dtype(dtype)):
-                raise TypeError(STRING_DTYPE_NEEDED.format(dtype=np.dtype(dtype)))
-            if string_width(np.dtype(dtype)) < string_width(a_dtype):
-                raise TypeError(STRING_DTYPE_TOO_NARROW.format(dtype=np.dtype(dtype), width=string_width(a_dtype)))
+            check_requested_dtype(func_str, dtype, a_dtype)
             return np.dtype(dtype)
     elif is_bytes_dtype(a_dtype) and isinstance(func_str, str):
         raise TypeError(BYTES_NOT_TAKEN)
@@ -331,11 +329,6 @@ def resolve_held_fill(dtype: np.dtype, fill_value: AFillValue) -> AFillValue:
     if dtype.kind in "fc" and isinstance(fill_value, int) and not isinstance(fill_value, bool):
         return cast("AFillValue", dtype.type(fill_value))
     return fill_value
-
-
-def string_width(dtype: np.dtype) -> int:
-    """The characters a string of the dtype holds."""
-    return int(dtype.itemsize // np.dtype("U1").itemsize)
 
 
 def widen_strings(a: Any, func: Any, fill_value: Any, dtype: npt.DTypeLike | None) -> Any:

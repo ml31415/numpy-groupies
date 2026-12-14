@@ -1,0 +1,457 @@
+"""The rule book of the package, ``numpy_groupies.validation``, on its own.
+
+The checks of a call and their words, asked directly - no backend, no group
+loop, nothing compiled.  The backends and the reference share these checks,
+and are measured against each other elsewhere; the words of a refusal are
+pinned here, and nowhere else.
+"""
+
+import os
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from numpy_groupies.validation import (
+    check_complex_dtype,
+    check_fill_kind,
+    check_fill_of_result,
+    check_function_arguments,
+    check_quantile_arguments,
+    check_requested_dtype,
+    check_scalar_input,
+    check_string_function,
+    check_topk_input,
+    check_topk_k,
+    name_dtype,
+    name_numpy_dtype,
+    resolve_dtype_kind,
+    resolve_fill_kind,
+    resolve_integer_range,
+    string_width,
+)
+
+
+@pytest.mark.parametrize(
+    ("dtype", "kind"),
+    [
+        (np.dtype("int8"), "i"),
+        (np.uint16, "u"),
+        ("float32", "f"),
+        ("m8[s]", "m"),
+        ("M8[D]", "M"),
+        ("U3", "U"),
+        (bool, "b"),
+        (int, "i"),
+        (float, "f"),
+        (complex, "c"),
+        (str, "U"),
+        (bytes, "S"),
+        (object, "O"),
+    ],
+    ids=str,
+)
+def test_resolve_dtype_kind(dtype, kind):
+    assert resolve_dtype_kind(dtype) == kind
+
+
+@pytest.mark.parametrize(
+    ("value", "kind"),
+    [
+        (True, "b"),
+        (np.True_, "b"),
+        (3, "i"),
+        (np.uint8(3), "u"),
+        (1.5, "f"),
+        (np.float32(1.5), "f"),
+        (1j, "c"),
+        (np.complex64(1j), "c"),
+        ("x", "U"),
+        (b"x", "S"),
+        (np.datetime64(1, "D"), "M"),
+        (np.timedelta64(1, "s"), "m"),
+        ([1, 2], None),
+        (np.array(5), None),
+        (None, None),
+        (object(), None),
+    ],
+    ids=repr,
+)
+def test_resolve_fill_kind(value, kind):
+    assert resolve_fill_kind(value) == kind
+
+
+@pytest.mark.parametrize(
+    ("dtype", "name", "numpy_name"),
+    [
+        (np.dtype("int8"), "int8", "int8"),
+        (np.float32, "float32", "float32"),
+        ("U3", "U3", "<U3"),
+        ("m8[s]", "m8[s]", "timedelta64[s]"),
+        (bool, "bool", "bool"),
+    ],
+    ids=str,
+)
+def test_names_of_a_dtype(dtype, name, numpy_name):
+    """A dtype is named as the caller wrote it, or as numpy names it."""
+    assert name_dtype(dtype) == name
+    assert name_numpy_dtype(dtype) == numpy_name
+
+
+@pytest.mark.parametrize(
+    ("dtype", "bounds"),
+    [(np.int8, (-128, 127)), ("uint8", (0, 255)), (bool, (0, 1)), (np.dtype("int64"), (-(2**63), 2**63 - 1))],
+    ids=str,
+)
+def test_resolve_integer_range(dtype, bounds):
+    assert resolve_integer_range(dtype) == bounds
+
+
+def test_string_width():
+    assert string_width("U3") == 3
+    assert string_width(np.dtype("<U11")) == 11
+
+
+# ---------------------------------------------------------------------------
+# the fill of a result
+
+
+@pytest.mark.parametrize(
+    ("fill", "dtype", "requested"),
+    [
+        (100, np.int8, True),
+        (-128, "int8", True),
+        (True, np.int64, True),
+        (np.uint8(7), np.int16, True),
+        (1, np.float32, True),
+        (2**70, np.float64, True),
+        (1.5, np.complex128, True),
+        (True, bool, True),
+        (0, bool, True),
+        (np.True_, np.dtype(bool), True),
+        # a fraction among integers no caller asked for: the derivation widens
+        (1.5, np.int64, False),
+        (np.nan, np.int32, False),
+        # dates, durations, sequences and results of other kinds have rules of their own
+        (np.datetime64(1, "D"), np.int64, True),
+        ([], np.int64, True),
+        (5, "U3", True),
+        (5, object, True),
+    ],
+    ids=repr,
+)
+def test_check_fill_of_result_takes(fill, dtype, requested):
+    check_fill_of_result(fill, dtype, requested)
+
+
+@pytest.mark.parametrize(
+    ("fill", "dtype", "requested", "error", "message"),
+    [
+        (1.5, np.int64, True, TypeError, "fill_value 1.5 is a float, which a result of int64 does not hold"),
+        (
+            5 + 0j,
+            np.float64,
+            False,
+            TypeError,
+            "fill_value (5+0j) is a complex number, which a result of float64 does not hold",
+        ),
+        (1j, "float32", True, TypeError, "fill_value 1j is a complex number, which a result of float32 does not hold"),
+        (2.0, bool, True, TypeError, "fill_value 2.0 is a float, which a result of bool does not hold"),
+        (1.0, bool, False, TypeError, "fill_value 1.0 is a float, which a result of bool does not hold"),
+        ("x", np.float64, False, TypeError, "fill_value 'x' is a string, which a result of float64 does not hold"),
+        (b"1", np.int8, True, TypeError, "fill_value b'1' is a byte string, which a result of int8 does not hold"),
+        (300, np.int8, True, ValueError, "fill_value 300 is out of the range of int8, -128 to 127"),
+        (300, np.int8, False, ValueError, "fill_value 300 is out of the range of int8, -128 to 127"),
+        (-1, "uint8", True, ValueError, "fill_value -1 is out of the range of uint8, 0 to 255"),
+        (2, bool, True, ValueError, "fill_value 2 is out of the range of bool, 0 to 1"),
+        (-1, np.dtype(bool), False, ValueError, "fill_value -1 is out of the range of bool, 0 to 1"),
+    ],
+    ids=repr,
+)
+def test_check_fill_of_result_refuses(fill, dtype, requested, error, message):
+    """A fill of another type than the result is a ``TypeError``, one out of
+    the range of an integer or a flag a ``ValueError``."""
+    with pytest.raises(error) as raised:
+        check_fill_of_result(fill, dtype, requested)
+    assert str(raised.value) == message
+
+
+@pytest.mark.parametrize(
+    ("fill", "values"),
+    [
+        (5, np.dtype("float64")),
+        (np.datetime64(1, "D"), np.dtype("M8[s]")),
+        (np.timedelta64(1, "s"), np.dtype("m8[ms]")),
+        (np.datetime64(1, "D"), np.dtype(object)),
+        (np.datetime64(1, "D"), np.dtype("U3")),
+    ],
+    ids=repr,
+)
+def test_check_fill_kind_takes(fill, values):
+    check_fill_kind(fill, values)
+
+
+@pytest.mark.parametrize(
+    ("fill", "values", "message"),
+    [
+        (
+            np.datetime64(1, "D"),
+            np.dtype("float64"),
+            "fill_value np.datetime64('1970-01-02') is a date, the values are numbers (float64) - a date is no number",
+        ),
+        (
+            np.timedelta64(5, "s"),
+            np.dtype("M8[D]"),
+            "fill_value np.timedelta64(5,'s') is a duration, the values are dates (datetime64[D]) - a duration is no date",
+        ),
+        (
+            np.datetime64(1, "D"),
+            float,
+            "fill_value np.datetime64('1970-01-02') is a date, the values are numbers (float) - a date is no number",
+        ),
+    ],
+    ids=repr,
+)
+def test_check_fill_kind_refuses(fill, values, message):
+    """A date and a duration are no value of numbers, and the one no value of the other."""
+    with pytest.raises(TypeError) as raised:
+        check_fill_kind(fill, values)
+    assert str(raised.value) == message
+
+
+# ---------------------------------------------------------------------------
+# the dtype asked for
+
+
+@pytest.mark.parametrize(
+    ("func", "dtype", "values"),
+    [
+        ("sum", None, np.dtype("int64")),
+        ("argmax", np.int32, np.dtype("float64")),
+        ("nanlen", "uint8", None),
+        ("any", bool, np.dtype("int64")),
+        ("max", np.float32, np.dtype("int64")),
+        ("max", "M8[s]", np.dtype("M8[D]")),
+        ("sum", "m8[ms]", np.dtype("m8[s]")),
+        ("first", "U5", np.dtype("U3")),
+        ("first", "U3", np.dtype("U3")),
+        ("first", np.float64, np.dtype(object)),
+        ("sum", "U3", None),
+        ("array", np.int64, np.dtype("float64")),
+        (np.ptp, np.int8, np.dtype("float64")),
+    ],
+    ids=str,
+)
+def test_check_requested_dtype_takes(func, dtype, values):
+    """A dtype of the kind of the answer, a callable of the caller's own with
+    any dtype, and the values' rules only where the values are known."""
+    check_requested_dtype(func, dtype, values)
+
+
+@pytest.mark.parametrize(
+    ("func", "dtype", "values", "message"),
+    [
+        (
+            "argmax",
+            np.float64,
+            None,
+            "argmax answers the position of a row - dtype must be an integer dtype, not float64",
+        ),
+        (
+            "nanargmin",
+            "m8[s]",
+            None,
+            "nanargmin answers the position of a row - dtype must be an integer dtype, not m8[s]",
+        ),
+        ("len", "M8[D]", None, "len answers a count of rows - dtype must be an integer dtype, not M8[D]"),
+        ("nunique", bool, None, "nunique answers a count of rows - dtype must be an integer dtype, not bool"),
+        ("any", np.int64, None, "any answers a flag - dtype must be bool, not int64"),
+        ("nanall", "float32", None, "nanall answers a flag - dtype must be bool, not float32"),
+        ("sum", bool, None, "function sum requires a more complex datatype than bool"),
+        (
+            "sum",
+            "M8[D]",
+            np.dtype("int64"),
+            (
+                "sum of int64 values answers no date - dtype M8[D] is the dtype of a function "
+                "that answers a value of temporal values of its kind"
+            ),
+        ),
+        (
+            "max",
+            "M8[s]",
+            np.dtype("m8[s]"),
+            (
+                "max of timedelta64[s] values answers no date - dtype M8[s] is the dtype of a function "
+                "that answers a value of temporal values of its kind"
+            ),
+        ),
+        (
+            "sum",
+            "U3",
+            np.dtype("float64"),
+            "sum of float64 values answers no string - dtype U3 is the dtype of a function that hands out strings",
+        ),
+        ("first", np.float64, np.dtype("U3"), "the dtype of a result of strings is one of strings, not float64"),
+        ("last", float, str, "the dtype of a result of strings is one of strings, not float64"),
+        (
+            "first",
+            "U1",
+            np.dtype("U3"),
+            "the dtype <U1 is narrower than the strings of the values (3 characters)",
+        ),
+    ],
+    ids=str,
+)
+def test_check_requested_dtype_refuses(func, dtype, values, message):
+    """A dtype of another kind than the answer is refused with a ``TypeError``."""
+    with pytest.raises(TypeError) as raised:
+        check_requested_dtype(func, dtype, values)
+    assert str(raised.value) == message
+
+
+@pytest.mark.parametrize(
+    ("func", "a_dtype", "dtype"),
+    [("sum", np.complex128, np.float64), ("mean", "complex64", "float32")],
+)
+def test_check_complex_dtype_refuses(func, a_dtype, dtype):
+    with pytest.raises(TypeError, match="cannot aggregate complex values into the non-complex dtype"):
+        check_complex_dtype(a_dtype, dtype, func)
+    # the squared magnitudes are real, and a complex dtype keeps the imaginary part
+    check_complex_dtype(a_dtype, dtype, "var")
+    check_complex_dtype(a_dtype, np.complex128, func)
+
+
+# ---------------------------------------------------------------------------
+# the arguments of a function, the scalar input, the strings, the topk
+
+
+@pytest.mark.parametrize(
+    ("func", "kwargs"),
+    [
+        ("quantile", {}),
+        ("quantile", {"q": 0.0, "method": "nearest"}),
+        ("nanpercentile", {"q": 100}),
+        ("topk", {"k": 0}),
+        ("topk", {"k": np.int64(3)}),
+        ("sum", {"q": 7, "k": -1}),
+        (np.ptp, {"q": 7}),
+    ],
+    ids=str,
+)
+def test_check_function_arguments_takes(func, kwargs):
+    check_function_arguments(func, kwargs)
+
+
+@pytest.mark.parametrize(
+    ("func", "kwargs", "error", "message"),
+    [
+        ("quantile", {"q": 2}, ValueError, "Quantiles must be in the range [0, 1]"),
+        ("nanquantile", {"q": -0.1}, ValueError, "Quantiles must be in the range [0, 1]"),
+        ("percentile", {"q": 200}, ValueError, "Percentiles must be in the range [0, 100]"),
+        (
+            "quantile",
+            {"method": "cubic"},
+            ValueError,
+            "unknown interpolation method 'cubic' - use one of ['higher', 'linear', 'lower', 'midpoint', 'nearest']",
+        ),
+        ("topk", {"k": -1}, ValueError, "k must not be negative, got -1"),
+        ("topk", {"k": 1.5}, TypeError, "k must be a whole number of values, got 1.5"),
+        ("topk", {"k": True}, TypeError, "k must be a whole number of values, got True"),
+    ],
+    ids=str,
+)
+def test_check_function_arguments_refuses(func, kwargs, error, message):
+    with pytest.raises(error) as raised:
+        check_function_arguments(func, kwargs)
+    assert str(raised.value) == message
+
+
+def test_check_quantile_arguments_checks_the_range_first():
+    """A call wrong in the quantile and in the method is refused for the quantile."""
+    with pytest.raises(ValueError) as raised:
+        check_quantile_arguments("percentile", 101, "cubic")
+    assert str(raised.value) == "Percentiles must be in the range [0, 100]"
+
+
+def test_check_topk_k_answers_the_whole_number():
+    assert check_topk_k(np.int8(4)) == 4
+
+
+def test_check_topk_input():
+    check_topk_input(1)
+    with pytest.raises(ValueError) as raised:
+        check_topk_input(2)
+    assert str(raised.value) == "the topk needs a flat group index, because its answer is a matrix with a row per group"
+
+
+def test_check_scalar_input():
+    for func in ("sum", "prod", "len"):
+        check_scalar_input(func)
+    with pytest.raises(ValueError) as raised:
+        check_scalar_input("mean")
+    assert str(raised.value) == "scalar inputs are supported only for 'sum', 'prod' and 'len'"
+
+
+def test_check_string_function():
+    check_string_function("first")
+    check_string_function(np.ptp)
+    with pytest.raises(TypeError) as raised:
+        check_string_function("sum")
+    assert str(raised.value).startswith(
+        "sum is not defined for strings - they are counted, ordered and handed out, by: "
+    )
+
+
+# ---------------------------------------------------------------------------
+# the rule book is light
+
+
+def test_rule_book_imports_neither_numpy_nor_numba_nor_a_backend():
+    """The rule book and what it imports load without numpy, numba and every
+    backend: a process imports it with numpy and numba blocked, past the
+    package's own ``__init__`` (which loads the backends there are), and
+    refuses a call by the rules that need no numpy."""
+    package = Path(__file__).parents[1]
+    script = textwrap.dedent(
+        f"""
+        import sys
+        import types
+
+        class _Blocked:
+            def find_spec(self, name, path=None, target=None):
+                if name.split(".")[0] in ("numpy", "numba"):
+                    raise ImportError(name + " is blocked")
+                return None
+
+        sys.meta_path.insert(0, _Blocked())
+        # the package without its __init__, which loads the backends
+        package = types.ModuleType("numpy_groupies")
+        package.__path__ = [{str(package)!r}]
+        sys.modules["numpy_groupies"] = package
+
+        from numpy_groupies import validation
+
+        try:
+            validation.check_requested_dtype("argmax", float, int)
+        except TypeError as err:
+            assert "dtype must be an integer dtype" in str(err)
+        else:
+            raise AssertionError("a float dtype of a position should have been refused")
+        validation.check_fill_of_result(1.5, float, True)
+        loaded = sorted(name for name in sys.modules if name.startswith(("numpy", "numba")))
+        print(loaded)
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,  # the returncode is asserted below, with stderr in the message
+        env={**os.environ, "PYTHONPATH": ""},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "['numpy_groupies', 'numpy_groupies.functions', 'numpy_groupies.validation']"

@@ -253,16 +253,19 @@ def test_fill_value(impl, func, fill_value):
 def test_fill_value_is_its_own_whatever_was_asked_before(impl, fills):
     """A fill value is asked as it is, after an equal one of another type as
     well - ``5 == 5 + 0j``, and a sum of floats takes the one and refuses the
-    other by its type, in every backend (a count refuses both now, before any
-    cache is asked).
+    other by its type, in every backend as in the group loop (a count refuses
+    both now, before any cache is asked).
     The numba backend once handed the fill of a call to the next one from a
     cache: what matters is the int first, the other order asks the refusal
     and the answer of every backend alone."""
     group_idx = np.array([0, 2])
     for fill_value in fills:
         if isinstance(fill_value, complex):
-            with pytest.raises(TypeError, match="is a complex number, which a result of float64 does not hold"):
+            with pytest.raises(TypeError) as want:
+                aggregate_ref(group_idx, np.array([1.0, 2.0]), func="sum", fill_value=fill_value)
+            with pytest.raises(TypeError) as got:
                 impl.aggregate(group_idx, np.array([1.0, 2.0]), func="sum", fill_value=fill_value)
+            assert str(got.value) == str(want.value)
         else:
             got = impl.aggregate(group_idx, np.array([1.0, 2.0]), func="sum", fill_value=fill_value)
             np.testing.assert_array_equal(got, [1, fill_value, 2])
@@ -789,14 +792,16 @@ def test_position_or_count_takes_an_integer_fill_alone(impl, func, dtype, fill_v
 @pytest.mark.parametrize(("fill_value", "is_taken"), _POSITION_FILLS, ids=[repr(f) for f, _ in _POSITION_FILLS])
 def test_reference_takes_an_integer_fill_alone(func, dtype, fill_value, is_taken):
     """The reference refuses the fill of a position or a count that is no
-    integer as the package does - the same sentence, said in its own code."""
+    integer as the package does - the same sentence, said in its own code; a
+    duration by the rules of its kind, in their words, as the backends."""
     group_idx = np.array([0, 2])
     a = np.array([1, 2]).astype(dtype)
     if is_taken:
         aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
         return
     answer = "the position of a row" if answers_position(func) else "a count of rows"
-    with pytest.raises(TypeError, match=f"answers {answer} - fill_value must be"):
+    words = None if isinstance(fill_value, np.timedelta64) else f"answers {answer} - fill_value must be"
+    with pytest.raises(TypeError, match=words):
         aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
 
 

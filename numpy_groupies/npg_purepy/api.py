@@ -62,6 +62,7 @@ from numpy_groupies.validation import (
     count_groups,
     is_integer_dtype,
     is_scalar_input,
+    temporal_kind,
 )
 
 if TYPE_CHECKING:
@@ -133,6 +134,14 @@ def _is_flat(values: Sequence[Any]) -> bool:
         return True
     first = values[0]
     return not isinstance(first, (list, tuple)) and getattr(first, "ndim", 0) == 0
+
+
+def _numpy_dtype(vals: Sequence[Any]) -> Any:
+    """The dtype numpy makes of the values - asked only where a value of
+    numpy shows numpy is there."""
+    import numpy as np  # noqa: PLC0415 - numpy is optional to this implementation
+
+    return np.asarray(vals).dtype
 
 
 def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value: AFillValue, n: int) -> None:
@@ -288,6 +297,10 @@ def aggregate(
     # the kind rule of the package, of the values and before the fill is
     # resolved: no number is a date and no number a duration - asked again of
     # a sequence of python values, which had no dtype to ask before
+    if values_dtype is None and temporal_kind(fill_value) is not None:
+        # a date or a duration is a scalar of numpy, and numpy is there to say
+        # what the values are made of, as it says it for the other backends
+        check_fill_kind(fill_value, _numpy_dtype(vals))
     check_fill_kind(fill_value, values_dtype if values_dtype is not None else _a_dtype(vals))
 
     # nan is only a sensible default where the output datatype can hold it;
