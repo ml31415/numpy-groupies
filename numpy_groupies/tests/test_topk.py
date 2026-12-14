@@ -234,11 +234,14 @@ def test_function_answers_same_as_call(impl):
     np.testing.assert_array_equal(impl.topk(group_idx, a, k=2), impl.aggregate(group_idx, a, func="topk", k=2))
 
 
-def test_temporal_input_can_be_asked_for_in_ticks(impl, skip_purepy):
-    """The ticks of the temporal values are the int64 of the moments."""
+def test_temporal_input_answers_its_ticks_as_a_view(impl, skip_purepy):
+    """The topk takes no dtype - the one of the ticks neither (#269): the
+    ticks of the temporal values are the int64 view of the answer."""
     group_idx = np.array([0, 0, 1])
     a = np.array(["2011-01-03", "2011-01-01", "2011-01-05"], dtype="datetime64[s]")
-    ticks = impl.aggregate(group_idx, a, func="topk", k=1, dtype=np.int64)
+    with pytest.raises(TypeError):
+        impl.aggregate(group_idx, a, func="topk", k=1, dtype=np.int64)
+    ticks = impl.aggregate(group_idx, a, func="topk", k=1).view(np.int64)
     np.testing.assert_array_equal(ticks, np.array([[1294012800], [1294185600]]))
 
 

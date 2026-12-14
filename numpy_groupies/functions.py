@@ -295,12 +295,15 @@ aggregate_common_doc = """
         ``npg.default_fill_value(func, dtype)`` to query the value, or pass
         your own.  ``None`` is a value and not a request: it fills the object
         result of ``array`` and is refused for every other function, since the
-        request for a default is made with ``DEFAULT_FILL_VALUE``.  Without a
-        ``dtype`` a fraction takes a sum, a product or a value handed out of
-        integers to floats; with one, the fill is a value of it - a fill of
-        another type raises a ``TypeError``, one out of its range a
-        ``ValueError``.  The flags take ``True``, ``False``, ``1`` or ``0``.
-        The fill is checked before the input.
+        request for a default is made with ``DEFAULT_FILL_VALUE``.  A fill is
+        never cut: without a ``dtype`` the answer is derived from the values
+        and the fill together, and widens for a fill the values do not hold -
+        a fraction takes integers to floats, a whole number out of their
+        range to wider integers, a float beyond the range of a float dtype to
+        a wider float; with a ``dtype`` nothing widens, and the fill is a
+        value of it - a fill of another type raises a ``TypeError``, one out
+        of its range a ``ValueError``.  The flags take ``True``, ``False``,
+        ``1`` or ``0``.  The fill is checked before the input.
     order: default='C'
         this is relevant only for multidimensional output.  It controls the
         layout of the output array in memory, can be ``'F'`` for fortran-style.
@@ -320,7 +323,10 @@ aggregate_common_doc = """
         numbers.  A ``dtype`` of another kind than the answer is refused
         before anything is computed: the positions and the counts take an
         integer dtype, the flags ``bool``, a temporal dtype is the one of a
-        value of temporal values, a dtype of strings the one of strings.
+        value of temporal values, a dtype of strings the one of strings, and
+        ``object`` the one of ``array`` and of a custom function alone.  The
+        ``sort`` and the ``topk`` answer in the dtype of the values and take
+        no ``dtype`` at all.
     axis: default=None
         allows aggregation to be performed along a single axis of a
         multi-dimensional array ``a``.  In that case ``group_idx`` must be 1D

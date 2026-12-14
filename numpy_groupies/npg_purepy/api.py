@@ -149,26 +149,31 @@ def _dtype_of_values(vals: Sequence[Any]) -> Any:
 
 def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value: AFillValue, n: int) -> None:
     """The fill of a result whose dtype no caller asked for, checked against
-    the dtype numpy derives for these values - a fill a result of int8 does not
-    hold, a nan among integers, are refused as the numpy based backends refuse
-    them.  Python numbers have no dtype to derive one from without numpy: where
-    numpy is missing, the result holds whatever python numbers hold.  ``n`` is
-    the number of the values the sums climb their ladder with: the rows of
-    the groups, as the numpy backend counts them (a nan is no value of the
-    integers whose ladder it is).
+    the dtype numpy derives for these values and the fill - widened for a fill
+    the values alone do not hold, and refused where no dtype holds it (a
+    complex number among real values, a number beyond the widest float), as
+    the numpy based backends refuse it.  Python numbers have no dtype to
+    derive one from without numpy: where numpy is missing, the result holds
+    whatever python numbers hold.  ``n`` is the number of the values the sums
+    climb their ladder with: the rows of the groups, as the numpy backend
+    counts them (a nan is no value of the integers whose ladder it is).
     """
     try:
         # imported here, not at the top: this implementation has to work
         # without numpy, and only asks it where it is there
         import numpy as np  # noqa: PLC0415 - numpy is optional to this implementation
 
-        from numpy_groupies.dtypes import resolve_output_dtype  # noqa: PLC0415 - the dtypes are numpy's
+        from numpy_groupies.dtypes import (  # noqa: PLC0415 - the dtypes are numpy's
+            resolve_output_dtype,
+            widen_for_fill,
+        )
     except ImportError:
         return
     values_dtype = np.asarray(vals).dtype
     if values_dtype.kind not in "biufc":
         return
-    check_fill_value(fill_value, resolve_output_dtype(None, funcname, values_dtype, n), func=funcname, requested=False)
+    derived = resolve_output_dtype(None, funcname, values_dtype, n)
+    check_fill_value(fill_value, widen_for_fill(funcname, derived, fill_value), func=funcname, requested=False)
 
 
 def aggregate(

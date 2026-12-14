@@ -1,5 +1,5 @@
-"""The rule of the fill value and the dtype, the same in every backend (#249),
-and the fill checked before the input (#256).
+"""The rule of the fill value and the dtype, the same in every backend (#249,
+#268, #269, #274, #275, #265), and the fill checked before the input (#256).
 
 Every call of the sweep is measured against the group loop of the reference:
 where the loop refuses it, every backend refuses it with the same exception in
@@ -9,27 +9,60 @@ The loop and the backends share the rule book of the package
 ``test_validation``, so no word of a refusal is written down here.
 
 Without ``dtype=`` the dtype of the answer is derived from the values and the
-fill: a fraction takes the integers of a sum or of a value handed out to
-floats.  With ``dtype=`` the fill is a value of that dtype, and the dtype one
-of the kind of the answer, refused before anything is computed.  The fill, the
-dtype and the arguments of a function of its own come before the input.
+fill together, and a fill is never cut: a fraction takes integers to floats, a
+whole number out of their range to wider integers, a float beyond the range of
+a float dtype to a wider float - in every function, the skipped rows of an
+answer per row included.  With ``dtype=`` the fill is a value of that dtype,
+and the dtype one of the kind of the answer, refused before anything is
+computed: the sort and the topk take none, and no function but the collecting
+one answers objects.  The fill, the dtype and the arguments of a function of
+its own come before the input.
 """
 
 import numpy as np
 import pytest
 
 from numpy_groupies import npg_numba, npg_numpy
+from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
-from numpy_groupies.tests.helpers import is_numba, is_purepy
+from numpy_groupies.tests.helpers import is_purepy
 
 GROUP_IDX = np.array([0, 0, 2])
 INTS = np.array([1, 2, 3])
 INTS8 = INTS.astype(np.int8)
+UINTS8 = INTS.astype(np.uint8)
+UINTS64 = INTS.astype(np.uint64)
+BOOLS = np.array([True, False, True])
 FLOATS = np.array([1.0, 2.0, 3.0])
+FLOATS16 = FLOATS.astype(np.float16)
+FLOATS32 = FLOATS.astype(np.float32)
 DATES = INTS.astype("M8[D]")
 DURATIONS = INTS.astype("m8[s]")
 STRINGS = np.array(["a", "bb", "c"])
 NEGATIVE = np.array([0, -1, 2])
+
+
+# every function of an answer of the values or of their sums, with the labels
+# and the arguments it fills under: a group without values, the places of a
+# group with fewer than k values, a skipped row of an answer per row
+_FILLING = [
+    *[
+        (func, GROUP_IDX, {})
+        for func in ("sum", "prod", "first", "last", "min", "max", "mode", "sumofsquares")
+        + ("nansum", "nanprod", "nanfirst", "nanlast", "nanmin", "nanmax", "nansumofsquares")
+    ],
+    ("topk", GROUP_IDX, {"k": 2}),
+    *[
+        (func, NEGATIVE, {"skip_negative_idx": True})
+        for func in ("sort", "cumsum", "cumprod", "cummax", "cummin")
+        + ("nancumsum", "nancumprod", "nancummax", "nancummin")
+    ],
+]
+# the ones that hand out no value, and answer a number of flags as well
+_COMPUTING = frozenset(
+    {"sum", "prod", "sumofsquares", "nansum", "nanprod", "nansumofsquares"}
+    | {"cumsum", "cumprod", "nancumsum", "nancumprod"}
+)
 
 
 def _calls(values, group_idx=GROUP_IDX, **common):
@@ -66,16 +99,55 @@ _CALLS = [
         {"func": "max", "fill_value": b"1.5"},
         {"func": "sum", "fill_value": 5 + 0j},
     ),
-    # the derived dtype: a nan holds no integer, 300 no int8, a fraction
-    # takes the integers to floats
-    *_calls(INTS)({"func": "sum", "fill_value": np.nan}),
-    *_calls(INTS8)({"func": "max", "fill_value": 300}),
+    # the derived dtype: a nan and a fraction take the integers to floats, in
+    # every function - a fill is never cut (#268)
+    *_calls(INTS)({"func": "sum", "fill_value": np.nan}, {"func": "mode", "fill_value": np.inf}),
     *[
-        (GROUP_IDX, values, {"func": func, "fill_value": fill_value})
-        for func in ("sum", "prod", "first", "last", "min", "max", "nansum", "nanmax")
+        (group_idx, values, {"func": func, "fill_value": fill_value, **kwargs})
+        for func, group_idx, kwargs in _FILLING
         for values in (INTS, INTS8)
         for fill_value in (1.5, 0.1)
     ],
+    # (an answer per row holds the fill where it fills no row, too)
+    *_calls(INTS)({"func": "cumsum", "fill_value": 1.5}, {"func": "sort", "fill_value": 1.5}),
+    # a finite fill beyond the range of a float dtype: a derived one widens,
+    # the one of the caller refuses it (#275) - beyond the widest float no
+    # dtype holds it, and a fill that rounds is held
+    *[
+        (group_idx, FLOATS32, {"func": func, "fill_value": 1e300, **kwargs})
+        for func, group_idx, kwargs in _FILLING
+        if func in ("first", "max", "sum", "mode", "topk", "cumsum")
+    ],
+    *_calls(FLOATS32)({"func": "mean", "fill_value": -1e300}, {"func": "var", "fill_value": 1e39}),
+    *_calls(FLOATS.astype(np.complex64))({"func": "first", "fill_value": 1e300j}),
+    *_calls(FLOATS)(
+        {"func": "first", "fill_value": 1e300, "dtype": np.float32},
+        {"func": "mean", "fill_value": -1e39, "dtype": "f4"},
+        {"func": "max", "fill_value": 1e5, "dtype": np.float16},
+        {"func": "sum", "fill_value": 1e300j, "dtype": np.complex64},
+        {"func": "first", "fill_value": 2**1100},
+        {"func": "max", "fill_value": 0.1, "dtype": np.float32},
+        {"func": "min", "fill_value": np.inf, "dtype": np.float32},
+    ),
+    *_calls(INTS)({"func": "sum", "fill_value": 2**1100}, {"func": "mode", "fill_value": -(2**1100)}),
+    # sort and topk take no dtype, the one of the values neither (#269)
+    *_calls(INTS)(
+        {"func": "sort", "dtype": np.float32},
+        {"func": "sort", "dtype": np.int64},
+        {"func": "topk", "k": 1, "dtype": np.float32},
+        {"func": "topk", "dtype": np.int64, "fill_value": 1.5},
+    ),
+    *_calls(DATES)({"func": "sort", "dtype": np.int64}, {"func": "topk", "dtype": "M8[D]"}),
+    *_calls(STRINGS)({"func": "sort", "dtype": "U5"}),
+    # an object answer is the collecting function's alone (#265)
+    *[
+        (GROUP_IDX, values, {"func": func, "dtype": dtype})
+        for func in ("sum", "max", "first", "mode", "mean", "argmax", "len", "any", "cumsum")
+        for values in (INTS, FLOATS)
+        for dtype in (object, "O")
+    ],
+    *_calls(DATES)({"func": "max", "dtype": object}, {"func": "nanlen", "dtype": object}),
+    *_calls(STRINGS)({"func": "first", "dtype": object}),
     # a python integer beyond 64 bits fills floats as the float it is
     *[(GROUP_IDX, FLOATS, {"func": func, "fill_value": 2**70}) for func in ("mean", "median", "var", "sum", "max")],
     # the dtype against the kind of the answer, and the default of a position
@@ -127,9 +199,8 @@ _CALLS = [
     ),
     # (the loop answers a group of dates without a value with the epoch where
     # the backends say NaT, and writes no tick of a date into a dtype of
-    # numbers (#278); it reads no number as the fill of dates (#263), seeds no
-    # running extreme of dates (#264) and holds no date in an object dtype
-    # (#265) - those calls are left out)
+    # numbers (#278); it reads no number as the fill of dates (#263) and seeds
+    # no running extreme of dates (#264) - those calls are left out)
     # strings: handed out in a dtype of strings as wide as they are
     *_calls(STRINGS)(
         {"func": "first", "fill_value": 0},
@@ -189,6 +260,11 @@ _CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 4)), {"func": "argmax", "fill_value": 2.0, "axis": 1}),
     (GROUP_IDX, np.ones((4, 2)), {"func": "len", "dtype": np.float64, "axis": 0}),
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "fill_value": 1.5, "axis": 1}),
+    (GROUP_IDX, np.ones((2, 3), int), {"func": "mode", "fill_value": 1.5, "axis": 1}),
+    (GROUP_IDX, np.ones((3, 2), int), {"func": "sumofsquares", "fill_value": 0.5, "axis": 0}),
+    (NEGATIVE, np.ones((2, 3), int), {"func": "cummax", "fill_value": 1.5, "axis": 1, "skip_negative_idx": True}),
+    (GROUP_IDX, np.ones((2, 3), np.float32), {"func": "max", "fill_value": 1e300, "axis": 1}),
+    (GROUP_IDX, np.ones((2, 3), int), {"func": "sort", "dtype": np.int64, "axis": 1}),
 ]
 
 
@@ -297,6 +373,44 @@ def test_derived_dtype_widens_for_fill_alike(impl, func, values, fill_value):
         assert np.asarray(got).dtype == npg_numpy.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value).dtype
 
 
+# the values and the fills out of the range of the dtype derived from them:
+# the derivation of the package climbs the ladder of the sums to the narrowest
+# dtype that holds both, the loop takes numpy's promotion of the two - the
+# dtypes differ where both hold the values and the fill
+_OUT_OF_RANGE_FILLS = [
+    (INTS8, 300),
+    (INTS8, -200),
+    (UINTS8, -1),
+    (UINTS8, 300),
+    (UINTS64, -1),
+    (INTS, 2**63),
+    (BOOLS, 200),
+    (FLOATS16, 1e10),
+    (FLOATS16, -70000),
+]
+
+
+@pytest.mark.parametrize(("func", "group_idx", "kwargs"), _FILLING, ids=_named)
+@pytest.mark.parametrize(("values", "fill_value"), _OUT_OF_RANGE_FILLS, ids=_named)
+def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx, kwargs, values, fill_value):
+    """Without ``dtype=`` a fill out of the range of the dtype derived from
+    the values widens it, in every function and every backend - an integer
+    out of the range of integers, a float beyond the range of a float (#268,
+    #274, #275).  The values are the ones of the group loop, which hold the
+    fill exactly; the dtype is the one of the numpy backend, whose derivation
+    the loop knows nothing of (``test_dtypes`` pins it)."""
+    if values.dtype == bool and func not in _COMPUTING:
+        pytest.skip("a flag handed out holds a flag")
+    if values.dtype == bool and func == "nancumprod":
+        pytest.skip("the loop answers the nan running product of flags in flags (#258)")
+    kwargs = {"func": func, "fill_value": fill_value, **kwargs}
+    want = aggregate_ref(group_idx, values, **kwargs)
+    got = impl.aggregate(group_idx, values, **kwargs)
+    np.testing.assert_array_equal(np.asarray(got, dtype=np.float64), want.astype(np.float64))
+    if not is_purepy(impl):
+        assert np.asarray(got).dtype == npg_numpy.aggregate(group_idx, values, **kwargs).dtype
+
+
 def test_widened_answer_into_out():
     """The widened answer of the numba backend is the one its ``out=`` takes."""
     out = np.empty(3)
@@ -305,22 +419,23 @@ def test_widened_answer_into_out():
     np.testing.assert_array_equal(out, aggregate_ref(GROUP_IDX, INTS, func="sum", fill_value=1.5))
 
 
-@pytest.mark.parametrize("fill_value", [100, 200])
-def test_derived_dtype_counts_the_rows_in_groups(request, impl, fill_value):
-    """The sum of flags climbs its ladder with the number of the rows in
-    groups - the skipped ones are in none - and refuses a fill the dtype it
-    climbed to does not hold, as the numpy backend does: 120 rows hold in
-    int8, 130 would not.  The ladder is the package's own, so the numpy
-    backend is the measure here, not the loop."""
-    if is_numba(impl):
-        request.applymarker(
-            pytest.mark.xfail(strict=True, reason="numba counts the skipped rows for the ladder (#274)")
-        )
-    group_idx = np.r_[np.zeros(120, int), -np.ones(10, int)]
-    values = np.ones(130, bool)
-    kwargs = {"func": "sum", "size": 2, "skip_negative_idx": True, "fill_value": fill_value}
+@pytest.mark.parametrize("func", ["sum", "nansum", "cumsum", "nancumsum"])
+@pytest.mark.parametrize("fill_value", [DEFAULT_FILL_VALUE, 100, 200])
+@pytest.mark.parametrize("size", [None, 2])
+@pytest.mark.parametrize(("in_groups", "ladder_dtype"), [(120, np.int8), (300, np.int32)])
+def test_derived_dtype_counts_the_rows_in_groups(impl, func, fill_value, size, in_groups, ladder_dtype):
+    """The sums of flags climb their ladder with the number of the rows in
+    groups - the skipped ones are in none, in every backend (#274): 120 rows
+    hold in int8, 130 would not, 300 rows need int32 with the skipped ones or
+    without - and widen it for a fill it does not hold.  The ladder is the
+    package's own, so the numpy backend is the measure here, not the loop."""
+    group_idx = np.r_[np.zeros(in_groups, int), -np.ones(10, int)]
+    values = np.ones(in_groups + 10, bool)
+    kwargs = {"func": func, "size": size, "skip_negative_idx": True, "fill_value": fill_value}
     _assert_does_what_the_reference_does(
         impl,
         lambda: npg_numpy.aggregate(group_idx, values, **kwargs),
         lambda: impl.aggregate(group_idx, values, **kwargs),
     )
+    if not is_purepy(impl) and fill_value != 200:
+        assert np.asarray(impl.aggregate(group_idx, values, **kwargs)).dtype == ladder_dtype

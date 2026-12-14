@@ -126,8 +126,9 @@ def test_labels_of_more_dimensions_answer_as_combined_labels(impl, func, call, o
         kwargs["skip_negative_idx"] = skip
         actual = _answer(impl.aggregate, labels, a, func=func, size=(3, 2), order=order, **kwargs)
         if func == "topk":
-            # refused in every backend: a matrix of groups has no place for its k
-            assert isinstance(actual, ValueError)
+            # refused in every backend: a matrix of groups has no place for its
+            # k - and a dtype, which it takes none of, before that (#269)
+            assert isinstance(actual, TypeError if "dtype" in kwargs else ValueError)
             continue
         flat = _answer(impl.aggregate, combined, a, func=func, size=6, **kwargs)
         if answers_one_per_item(func):

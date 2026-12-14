@@ -27,7 +27,12 @@ from numpy_groupies.fills import (
 from numpy_groupies.functions import answers_count, answers_position
 from numpy_groupies.registry import function_names, missing_impl_error
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
-from numpy_groupies.validation import FILL_TEMPORAL_NAMES_NO_ANSWER, check_scalar_input, fill_kind_refusal
+from numpy_groupies.validation import (
+    FILL_TEMPORAL_NAMES_NO_ANSWER,
+    VALUES_DTYPE_FUNCTIONS,
+    check_scalar_input,
+    fill_kind_refusal,
+)
 
 # ---------------------------------------------------------------------------
 # datetime64 and timedelta64 support
@@ -858,7 +863,9 @@ def _kernel_result(ctx: _Context, computed: npt.NDArray[Any] | None, value_resul
         return computed
     if value_result:
         fill_tick = _temporal_fill_tick(ctx.fill_value, ctx.a_dtype, policy.fill_is_nat)
-        return ctx.call(policy.op, ctx.ticks, fill_tick, dtype=np.dtype(np.int64), **ctx.kwargs)
+        # (the sort and the topk answer in the dtype of the ticks, and take none)
+        dtype = None if policy.funcname in VALUES_DTYPE_FUNCTIONS else np.dtype(np.int64)
+        return ctx.call(policy.op, ctx.ticks, fill_tick, dtype=dtype, **ctx.kwargs)
     answer = _answers_no_temporal_value(policy)
     if answer is not None and is_temporal_scalar(ctx.fill_value):
         raise _refuse_temporal_fill(policy, ctx.fill_value, answer)

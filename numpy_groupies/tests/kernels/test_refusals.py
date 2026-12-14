@@ -315,8 +315,10 @@ def test_every_kernel_says_whether_temporal_values_are_taken(kernel_name, style)
 # python-level call applies (numpy_groupies.fills.check_fill_value), in the same words:
 # a nan does not fit an integer output, a boolean output takes the two
 # booleans, and a value that is no number at all fits nothing.  A kernel reads
-# the fill of a flag by its value; ``aggregate()`` refuses what the group loop
-# of the reference refuses, a float for a flag by its type (#249)
+# the fill of a flag by its value; ``aggregate()`` does what the group loop of
+# the reference does: it refuses a float for a flag by its type (#249), and
+# derives an output of floats for a nan among integers (#268) - the output of
+# a kernel is fixed when it is compiled
 _FILL_CASES = [
     ("sum", INT_A, np.nan, "fill_value must be convertible into int64"),
     ("sum", INT_A, 2.0**63, "fill_value must be convertible into int64"),
@@ -336,11 +338,16 @@ def test_every_call_refuses_fill_value_output_cannot_hold(kernel_name, style, va
     """
     kernel = getattr(npg_numba, kernel_name)
     if style == 2:
-        with pytest.raises((TypeError, ValueError)) as want:
-            aggregate_ref(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
-        with pytest.raises(want.type) as got:
-            aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
-        assert str(got.value) == str(want.value)
+        try:
+            want = aggregate_ref(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
+        except (TypeError, ValueError) as refusal:
+            with pytest.raises(type(refusal)) as got:
+                aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
+            assert str(got.value) == str(refusal)
+            return
+        got = aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
+        assert got.dtype == want.dtype
+        np.testing.assert_array_equal(got, want)
         return
     if style == 0:
 

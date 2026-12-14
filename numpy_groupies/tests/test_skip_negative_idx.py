@@ -98,13 +98,21 @@ def test_skipped_rows_of_temporal_values(impl, skip_purepy, func, unit, dtype):
         pytest.skip("the reference knows no mean of dates")
     if dtype is not None and not answers_one_per_item(func):
         pytest.skip("the reference writes no single date or duration into ticks")
+    if dtype is not None and func == "sort":
+        # the sort takes no dtype (#269): its ticks are the view of its answer
+        with pytest.raises(TypeError):
+            impl.aggregate(group_idx, a, func, skip_negative_idx=True, dtype=dtype)
+        with pytest.raises(TypeError):
+            aggregate_ref(group_idx, a, func=func, skip_negative_idx=True, dtype=dtype)
+        return
     got = impl.aggregate(group_idx, a, func, skip_negative_idx=True, dtype=dtype)
     want = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True, dtype=dtype)
     assert np.asarray(got).dtype == want.dtype
     np.testing.assert_array_equal(got, want)
 
 
-@pytest.mark.parametrize("func", ["sort", "cumsum", "nancumsum", "cummax", "cummin", "nancummax", "nancummin"])
+# (no sort: it takes no dtype (#269))
+@pytest.mark.parametrize("func", ["cumsum", "nancumsum", "cummax", "cummin", "nancummax", "nancummin"])
 # (no bool: a value of the input is no flag, and #249 refuses that dtype for it)
 @pytest.mark.parametrize("dtype", ["int64", "uint64", "int32", "float64", "another unit"])
 def test_skipped_rows_of_temporal_values_in_a_dtype(impl, skip_purepy, func, dtype):

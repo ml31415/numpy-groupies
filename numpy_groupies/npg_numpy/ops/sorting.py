@@ -94,7 +94,9 @@ def sort_op(
     # scattering through the group-stable argsort is exactly the inverse
     # permutation, avoiding the classic argsort-of-argsort
     gsort = np.argsort(sort_group_idx, kind="stable")
-    ret = cast(AResult, np.empty_like(a))
+    # (the dtype of the values, or the one widened to hold the fill of a
+    # skipped row)
+    ret = cast(AResult, np.empty_like(a, dtype=dtype))
     ret[gsort] = a[sortidx]
     return ret
 

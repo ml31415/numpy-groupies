@@ -212,9 +212,9 @@ def aggregate_with(
         # answer: no count, no position and no tick of another kind is a date
         check_fill_kind(fill_value, getattr(a, "dtype", None))
         fill_value = resolve_fill_value(funcname, fill_value, dtype)
-        check_fill_value(fill_value, dtype, func=funcname, requested=requested)
         if not requested:
             dtype = widen_for_fill(funcname, dtype, fill_value)
+        check_fill_value(fill_value, dtype, func=funcname, requested=requested)
         fill_value = resolve_held_fill(dtype, fill_value)
         marker = position_marker(validated, fill_value)
         op_fill = marker if keep is None else skipped_rows_marker(funcname, marker)

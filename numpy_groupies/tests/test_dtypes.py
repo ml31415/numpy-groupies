@@ -21,6 +21,7 @@ from numpy_groupies.dtypes import (
     check_dtype,
     minimum_dtype,
     resolve_output_dtype,
+    widen_for_fill,
 )
 from numpy_groupies.inputs import check_nton_shape
 from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, is_purepy
@@ -633,3 +634,54 @@ def test_check_nton_shape_stays_quiet_for_agreeing_sizes():
     """No complaint when the output holds as many entries as the size asks for."""
     check_nton_shape(np.arange(3), 3, "sort")
     check_nton_shape(np.arange(6), (2, 3), "sort")
+
+
+@pytest.mark.parametrize(
+    ("func", "dtype", "fill_value", "widened"),
+    [
+        # a fraction, a nan and an infinity are no integers
+        ("sum", np.int64, 1.5, np.float64),
+        ("mode", np.int8, np.nan, np.float64),
+        ("cumsum", np.int32, -np.inf, np.float64),
+        # a whole number out of their range climbs the ladder of the sums,
+        # to signed integers for a negative one among unsigned values
+        ("max", np.int8, 300, np.int32),
+        ("max", np.int8, -200, np.int32),
+        ("max", np.int8, 300.0, np.int32),
+        ("sum", np.int8, 200, np.int32),
+        ("first", np.uint8, 300, np.uint32),
+        ("first", np.uint8, -1, np.int32),
+        ("sort", np.uint16, -1, np.int32),
+        ("topk", np.uint32, -1, np.int64),
+        ("first", np.uint64, -1, np.float64),
+        ("first", np.int64, 2**63, np.float64),
+        # a fill the integers hold
+        ("max", np.int8, 2.0, np.int8),
+        ("max", np.int8, True, np.int8),
+        ("sumofsquares", np.uint64, 2**64 - 1, np.uint64),
+        # a float beyond the range of a float dtype - one that rounds stays,
+        # and the widest float widens no further: the rule refuses the fill
+        ("first", np.float16, 1e10, np.float32),
+        ("mean", np.float32, 1e300, np.float64),
+        ("first", np.float16, 1e300, np.float64),
+        ("var", np.float32, 2**200, np.float64),
+        ("first", np.complex64, 1e300j, np.complex128),
+        ("first", np.float16, 0.1, np.float16),
+        ("first", np.float32, np.inf, np.float32),
+        ("first", np.float64, 2**1100, np.float64),
+        # a fill of another kind widens nothing: the rule refuses it
+        ("first", np.float64, 1j, np.float64),
+        ("first", np.int64, "x", np.int64),
+        # a flag, a position and a count answer in a dtype of their own kind
+        ("max", np.bool_, 2, np.bool_),
+        ("any", np.bool_, 2, np.bool_),
+        ("argmax", np.intp, 2**63, np.intp),
+        ("len", np.intp, 1.5, np.intp),
+    ],
+    ids=lambda value: str(getattr(value, "__name__", value)),
+)
+def test_widen_for_fill(func, dtype, fill_value, widened):
+    """Without a dtype of the caller, the dtype derived from the values is
+    widened to hold the fill as well - a fill is never cut (#268, #274,
+    #275): the policy of the package, which the reference does not copy."""
+    assert widen_for_fill(func, np.dtype(dtype), fill_value) == np.dtype(widened)
