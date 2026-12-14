@@ -57,42 +57,52 @@ def _calls(name, group_idx, values):
     fill = out_dtype.type(0)
     state_bytes = handle.state_bytes_per_group_of(StateLayout(out_dtype, out_dtype, values.dtype))
 
-    def sequential(n_groups):
-        return handle.driver(group_idx, values, n_groups, out_dtype, out_dtype, fill, False, *extra)
+    def sequential(n_groups_requested):
+        return handle.driver(group_idx, values, n_groups_requested, out_dtype, out_dtype, fill, False, *extra)
 
-    def parallel(n_threads, n_groups, machine):
+    def parallel(n_threads, n_groups_requested, machine):
         return handle.mt_driver(
-            n_threads, group_idx, values, n_groups, out_dtype, out_dtype, fill, False, slot, machine, state_bytes
+            n_threads,
+            group_idx,
+            values,
+            n_groups_requested,
+            out_dtype,
+            out_dtype,
+            fill,
+            False,
+            slot,
+            machine,
+            state_bytes,
         )
 
     return sequential, parallel
 
 
-@pytest.mark.parametrize("n_groups", [-1, N_GROUPS + 2], ids=["scanned", "given"])
+@pytest.mark.parametrize("n_groups_requested", [-1, N_GROUPS + 2], ids=["scanned", "given"])
 @pytest.mark.parametrize("name", sorted(_HANDLES))
-def test_parallel_driver_on_one_thread_is_sequential_driver(name, n_groups, group_data):
+def test_parallel_driver_on_one_thread_is_sequential_driver(name, n_groups_requested, group_data):
     """One thread is the sequential path, bit for bit - and the parallel
     driver calls the sequential one the way the stub does, so the fallback
     compiles no second signature of it."""
     sequential, parallel = _calls(name, *group_data)
-    want = sequential(n_groups)
+    want = sequential(n_groups_requested)
     signatures = set(_HANDLES[name].driver.signatures)
-    got = parallel(1, n_groups, mt.machine_limits())
+    got = parallel(1, n_groups_requested, mt.machine_limits())
     assert got.dtype == want.dtype
     assert got.tobytes() == want.tobytes()
     assert set(_HANDLES[name].driver.signatures) == signatures
 
 
 @pytest.mark.parametrize("n_threads", [2, 4])
-@pytest.mark.parametrize("n_groups", [-1, N_GROUPS + 2], ids=["scanned", "given"])
+@pytest.mark.parametrize("n_groups_requested", [-1, N_GROUPS + 2], ids=["scanned", "given"])
 @pytest.mark.parametrize("name", sorted(_HANDLES))
-def test_parallel_driver_on_more_threads_gives_same_answer(name, n_groups, n_threads, group_data):
+def test_parallel_driver_on_more_threads_gives_same_answer(name, n_groups_requested, n_threads, group_data):
     """More threads, forced past the cost model, give the same answer - up to
     the order of the additions of the chunks."""
     sequential, parallel = _calls(name, *group_data)
-    want = sequential(n_groups)
+    want = sequential(n_groups_requested)
     machine = mt.machine_limits()._replace(forced_threads=n_threads)
-    got = parallel(n_threads, n_groups, machine)
+    got = parallel(n_threads, n_groups_requested, machine)
     assert got.dtype == want.dtype
     assert_same(got, want, rtol=1e-12)
 

@@ -309,10 +309,11 @@ def _count_groups_overload(group_idx: Any) -> Callable[..., int]:
 
 
 @njit_stable
-def checked_max_groups(group_idx: npt.NDArray[np.integer], n_groups: int) -> int:
-    """The number of the groups of one aggregation, with every index known to
-    be below it: one past the largest index, or the explicitly requested
-    number (-1: none) where that is no smaller.
+def checked_max_groups(group_idx: npt.NDArray[np.integer], n_groups_requested: int) -> int:
+    """The number of the groups of one aggregation (``n_groups``), with every
+    index known to be below it: ``n_groups_counted``, one past the largest
+    index, or ``n_groups_requested`` where one is requested (-1: none) and it
+    is no smaller.
 
     The scan for the largest index is taken in any case.  It is for the scans
     that check no more than the sign of an index themselves - the first, the
@@ -320,19 +321,20 @@ def checked_max_groups(group_idx: npt.NDArray[np.integer], n_groups: int) -> int
     measured 0.04 ms per half a million values, this scan 0.06 ms, and a
     loop that checks would pay for both where no number is requested.
     """
-    n_indexed: int = count_groups(group_idx)
-    if n_groups < 0:
-        return n_indexed
-    # an explicit number may be larger than the largest index, never smaller
-    if n_indexed > n_groups:
-        raise_too_large_for_size(n_groups)
-    return n_groups
+    n_groups_counted: int = count_groups(group_idx)
+    if n_groups_requested < 0:
+        return n_groups_counted
+    # a requested number may be larger than the largest index, never smaller
+    if n_groups_counted > n_groups_requested:
+        raise_too_large_for_size(n_groups_requested)
+    return n_groups_requested
 
 
 @njit_stable
-def resolve_max_groups(group_idx: npt.NDArray[np.integer], n_groups: int) -> int:
-    """The number of the groups of one aggregation: the explicitly requested
-    number, or one past the largest group index where it is -1.
+def resolve_max_groups(group_idx: npt.NDArray[np.integer], n_groups_requested: int) -> int:
+    """The number of the groups of one aggregation (``n_groups``):
+    ``n_groups_requested``, or ``n_groups_counted`` - one past the largest
+    group index - where none is requested (-1).
 
     The scan of the indices for their largest is a pass over all of them
     (3ms per ten million indices), so it is only worth its price when the
@@ -340,7 +342,7 @@ def resolve_max_groups(group_idx: npt.NDArray[np.integer], n_groups: int) -> int
     complained about here: the kernel knows the number and keeps the bounds
     check of the indices - the complaint comes from there.
     """
-    if n_groups >= 0:
-        return n_groups
-    n_indexed: int = count_groups(group_idx)
-    return n_indexed
+    if n_groups_requested >= 0:
+        return n_groups_requested
+    n_groups_counted: int = count_groups(group_idx)
+    return n_groups_counted

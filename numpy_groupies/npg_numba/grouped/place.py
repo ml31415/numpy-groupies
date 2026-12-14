@@ -132,7 +132,7 @@ class GroupMTSetup(NamedTuple):
 def group_mt_setup(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
-    n_groups: int,
+    n_groups_requested: int,
     ns_per_value: float,
     n_threads: int,
     skip_negative_idx: bool,
@@ -148,7 +148,7 @@ def group_mt_setup(
     Jitted and disk cached like everything a compiled caller reaches into:
     numba cannot resolve an uncached callee from cached caller code.
     """
-    n_groups = resolve_max_groups(group_idx, n_groups)
+    n_groups = resolve_max_groups(group_idx, n_groups_requested)
     n_values = group_idx.size
     if not should_use_group_mt(n_groups, n_threads, n_values, ns_per_value):
         return None

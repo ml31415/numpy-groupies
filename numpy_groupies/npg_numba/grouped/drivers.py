@@ -78,19 +78,19 @@ def _group_drivers(
     # before the typing: one body for the drivers of every number of
     # arguments, and no level of compiled calls of its own - such a level is
     # a library numba optimizes and compiles to machine code once more, with
-    # every callee linked in.  ``n_groups`` is resolved here (see
-    # ``kernel.build``)
+    # every callee linked in.  ``n_groups`` is resolved here from
+    # ``n_groups_requested`` (see ``kernel.build``)
     @njit_stable(name=f"{name}_reduce_groups", inline="always")
     def reduce_groups(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        n_groups: int,
+        n_groups_requested: int,
         out_dtype: np.dtype,
         fill_value: float,
         skip_negative_idx: bool,
         extra: ExtraSlot,
     ) -> npt.NDArray[np.number]:
-        n_groups = resolve_max_groups(group_idx, n_groups)
+        n_groups = resolve_max_groups(group_idx, n_groups_requested)
         out = np.full(n_groups, fill_value, out_dtype)
         counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
         largest = 0
@@ -108,20 +108,20 @@ def _group_drivers(
         def driver(
             group_idx: npt.NDArray[np.integer],
             a: npt.NDArray[np.number],
-            n_groups: int,
+            n_groups_requested: int,
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
             skip_negative_idx: bool,
         ) -> npt.NDArray[np.number]:
-            return reduce_groups(group_idx, a, n_groups, out_dtype, fill_value, skip_negative_idx, 0)
+            return reduce_groups(group_idx, a, n_groups_requested, out_dtype, fill_value, skip_negative_idx, 0)
 
     elif n_extras == 2:
 
         def driver(  # type: ignore[misc]
             group_idx: npt.NDArray[np.integer],
             a: npt.NDArray[np.number],
-            n_groups: int,
+            n_groups_requested: int,
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
@@ -129,7 +129,9 @@ def _group_drivers(
             first: ExtraValue,
             second: ExtraValue,
         ) -> npt.NDArray[np.number]:
-            return reduce_groups(group_idx, a, n_groups, out_dtype, fill_value, skip_negative_idx, (first, second))
+            return reduce_groups(
+                group_idx, a, n_groups_requested, out_dtype, fill_value, skip_negative_idx, (first, second)
+            )
 
     else:  # pragma: no cover - no operation of this shape takes another number of them
         raise NotImplementedError(f"no driver for the {n_extras} arguments of {name}")
@@ -140,7 +142,7 @@ def _group_drivers(
         n_threads: int,
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        n_groups: int,
+        n_groups_requested: int,
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
@@ -153,7 +155,7 @@ def _group_drivers(
         # sequential driver behind it - inlined (``count_groups``): in this
         # parallel function the compiler spreads its scan over the threads (5
         # million indices: 0.5 ms against 1.5 ms)
-        n_groups = n_groups if n_groups >= 0 else count_groups(group_idx)
+        n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx)
         setup = group_mt_setup(group_idx, a, n_groups, ns_per_value, n_threads, skip_negative_idx)
         if setup is None:
             # not worth a parallel region: the sequential driver, bit for

@@ -44,14 +44,21 @@ from numpy_groupies.validation import (
 #
 # The sequential driver, ``driver`` in python and ``{op}_driver`` compiled:
 #
-#     driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value,
-#            skip_negative_idx, <the arguments of the operation>)
+#     driver(group_idx, a, n_groups_requested, out_dtype, aux_dtype,
+#            fill_value, skip_negative_idx, <the arguments of the operation>)
 #
-# ``n_groups``: the number of the groups, or -1 where it is not known yet and
-# the driver counts them (one past the largest index).  It is the number the
-# ``size`` of a call asks for, or the one a parallel driver counted already;
-# the driver resolves it into the same name, and ``resolve_max_groups`` hands
-# a known one back without a scan.
+# Three numbers of the groups, told apart by their suffix:
+#
+# - ``n_groups_requested``: the number the call asks for - the ``size`` of the
+#   call, or the number a parallel driver resolved already and hands on - and
+#   -1 where none is requested;
+# - ``n_groups_counted``: one past the largest index, counted from the labels
+#   (``count_groups``);
+# - ``n_groups``: the number the answer has, resolved from the two - the only
+#   one that sizes an array or bounds a loop.
+#
+# A driver reads ``n_groups = resolve_max_groups(group_idx,
+# n_groups_requested)``, which hands a requested number back without a scan.
 # The arguments of the operation follow one by one, in the order of
 # ``functions.FUNC_EXTRAS``, and an operation without one takes nothing
 # there: the stub, ``kernel.call`` and the tick kernels call it so.  A driver
@@ -64,8 +71,9 @@ from numpy_groupies.validation import (
 #
 # The parallel driver, ``mt_driver`` in python and ``{op}_mt_driver`` compiled:
 #
-#     mt_driver(n_threads, group_idx, a, n_groups, out_dtype, aux_dtype,
-#               fill_value, skip_negative_idx, extra, machine, state_bytes)
+#     mt_driver(n_threads, group_idx, a, n_groups_requested, out_dtype,
+#               aux_dtype, fill_value, skip_negative_idx, extra, machine,
+#               state_bytes)
 #
 # The thread count comes first, read of every call (``kernel.call``): a number
 # read inside the compiled code would keep the driver out of the on-disk cache
@@ -151,9 +159,10 @@ class KernelHandle(NamedTuple):
                     under, by name - the same call from python and jitted code
     ``driver``      the compiled sequential driver (see the contract at the
                     top of the module) - the stub, ``call`` and the tick
-                    kernels call it with fully resolved arguments, the
-                    number of the groups asked for (-1: from the indices) or
-                    counted already
+                    kernels call it with fully resolved arguments and
+                    ``n_groups_requested``: the number of the groups asked
+                    for (-1: none, counted from the indices) or resolved
+                    already
     ``forced_fill`` the seeding default of the output (None: seeded with the
                     fill value itself)
     ``aux_widen``   the auxiliary dtype is the input dtype widened with
@@ -439,14 +448,14 @@ def build_kernel(
         def driver(
             group_idx: npt.NDArray[np.integer],
             a: npt.NDArray[np.number],
-            n_groups: int,
+            n_groups_requested: int,
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
             skip_negative_idx: bool,
             extra: ExtraSlot = 0,
         ) -> AResult | list[AResult]:
-            n_groups = resolve_max_groups(group_idx, n_groups)
+            n_groups = resolve_max_groups(group_idx, n_groups_requested)
             st = init_c(n_groups, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
             seed_c(st, a[first_in_group(group_idx) :])
             fault = kernel(group_idx, a, st, fill_value, extra, n_groups)
@@ -472,7 +481,7 @@ def build_kernel(
                 n_threads: int,
                 group_idx: npt.NDArray[np.integer],
                 a: npt.NDArray[np.number],
-                n_groups: int,
+                n_groups_requested: int,
                 out_dtype: np.dtype,
                 aux_dtype: np.dtype,
                 fill_value: float,
@@ -484,7 +493,7 @@ def build_kernel(
                 # the count of the groups is inlined (``count_groups``): in this
                 # parallel function the compiler spreads its scan over the threads
                 # (5 million indices: 0.5 ms against 1.5 ms)
-                n_groups = n_groups if n_groups >= 0 else count_groups(group_idx)
+                n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx)
                 n_values = len(group_idx)
                 threads = mt_thread_plan(n_groups, n_threads, n_values, state_size, state_bytes, machine)
                 if threads < 2:

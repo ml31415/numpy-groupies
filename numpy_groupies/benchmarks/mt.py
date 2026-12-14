@@ -354,8 +354,9 @@ def _group_handles():
     return handles
 
 
-def _group_callers(handle, group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, n_threads):
-    """The sequential and the parallel call of one group kernel.
+def _group_callers(handle, group_idx, a, n_groups_requested, out_dtype, aux_dtype, fill_value, n_threads):
+    """The sequential and the parallel call of one group kernel, both asking
+    for ``n_groups_requested`` groups as the ``size`` of a call does.
 
     The two take the argument of their variant: the quantile its ``q``, the
     sort its ``reverse`` flag, the topk its ``k`` and its ``largest``, the
@@ -369,9 +370,19 @@ def _group_callers(handle, group_idx, a, n_groups, out_dtype, aux_dtype, fill_va
     packed = 0 if not extra else extra[0] if len(extra) == 1 else extra
     machine = package_mt.machine_limits()
     state_bytes = handle.state_bytes_per_group_of(StateLayout(out_dtype, aux_dtype, a.dtype))
-    seq = lambda: handle.driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, False, *extra)
+    seq = lambda: handle.driver(group_idx, a, n_groups_requested, out_dtype, aux_dtype, fill_value, False, *extra)
     par = lambda: handle.mt_driver(
-        n_threads, group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, False, packed, machine, state_bytes
+        n_threads,
+        group_idx,
+        a,
+        n_groups_requested,
+        out_dtype,
+        aux_dtype,
+        fill_value,
+        False,
+        packed,
+        machine,
+        state_bytes,
     )
     return seq, par
 

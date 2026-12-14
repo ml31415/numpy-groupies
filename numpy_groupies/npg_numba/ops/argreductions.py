@@ -112,13 +112,13 @@ def _arg_driver_factory(nans: bool, greater: bool) -> Callable[..., npt.NDArray[
     def driver(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        n_groups: int,
+        n_groups_requested: int,
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
         skip_negative_idx: bool,
     ) -> npt.NDArray[np.int64]:
-        n_groups = checked_max_groups(group_idx, n_groups)
+        n_groups = checked_max_groups(group_idx, n_groups_requested)
         out = np.full(n_groups, fill_value, out_dtype)
         # the state is allocated here, not in the scan itself: inside the
         # looping function it measures ~25% slower (numba reloads the data
@@ -201,7 +201,7 @@ def _arg_mt_driver_factory(
         n_threads: int,
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        n_groups: int,
+        n_groups_requested: int,
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
@@ -214,12 +214,14 @@ def _arg_mt_driver_factory(
         # function the compiler spreads its scan over the threads (5 million
         # indices: 0.5 ms against 1.5 ms), and the sequential driver behind it
         # is not asked to scan a second time
-        n_indexed = count_groups(group_idx)
-        if n_groups < 0:
-            n_groups = n_indexed
-        elif n_indexed > n_groups:
-            # an explicit number may be larger than the largest index, never smaller
-            raise_too_large_for_size(n_groups)
+        n_groups_counted = count_groups(group_idx)
+        if n_groups_requested < 0:
+            n_groups = n_groups_counted
+        else:
+            # a requested number may be larger than the largest index, never smaller
+            if n_groups_counted > n_groups_requested:
+                raise_too_large_for_size(n_groups_requested)
+            n_groups = n_groups_requested
         n_values = group_idx.shape[0]
         threads = mt_thread_plan(n_groups, n_threads, n_values, _ARG_MT_STATE_SIZE, state_bytes, machine)
         if threads < 2:
