@@ -320,53 +320,52 @@ def _percentile(x: Sequence[Any], q: float = 50.0, method: str = "linear") -> An
     return _quantile(x, q / 100.0, method=method)
 
 
+def _is_integer(value: Any) -> bool:
+    """Whether the value is an integer - a bool of numpy's as well, which is
+    no Integral and whose addition is a logical or."""
+    return isinstance(value, numbers.Integral) or getattr(getattr(value, "dtype", None), "kind", None) == "b"
+
+
 def _widened(x: Sequence[Any]) -> list[Any]:
-    """the values of a group, the integers as python numbers, which do not wrap."""
-    if all(isinstance(val, numbers.Integral) for val in x):
+    """the values of a group, the integers and bools as python integers, which
+    do not wrap and add up."""
+    if all(_is_integer(val) for val in x):
         return [int(val) for val in x]
     return list(x)
 
 
 def _cumsum(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
     """The running sum of the values of one group; a nan poisons from there on."""
-    out: list[Any] = []
-    running: Any = 0
-    for val in _widened(x):
-        # the addition carries the poison: a nan in one part of a complex
-        # value poisons that part alone, the way numpy's cumsum carries it
-        running = running + val
-        out.append(running)
-    return out
+    # the first value starts the sum as it is - 0 + -0.0 is 0.0; the addition
+    # carries the poison: a nan in one part of a complex value poisons that
+    # part alone, the way numpy's cumsum carries it
+    return list(itertools.accumulate(_widened(x)))
 
 
 def _nancumsum(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
-    """The running sum of the values of one group, the nans left out."""
-    out: list[Any] = []
-    running: Any = 0
-    for val in _widened(x):
-        if val == val:
-            running = running + val
-        out.append(running)
-    return out
+    """The running sum of the values of one group, a nan counted as 0 - as
+    numpy's nancumsum counts it."""
+    return list(itertools.accumulate(val if val == val else 0 for val in _widened(x)))
 
 
 def _cumprod(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
     """The running product of the values of one group."""
-    out: list[Any] = []
-    running: Any = 1
-    for val in _widened(x):
-        running = running * val
-        out.append(running)
-    return out
+    # the first value starts the product as it is - 1 is no identity of the
+    # complex product: (1+0j) * (inf+infj) is nan+nanj, and (1+0j) * (-0-2j)
+    # loses the sign of the zero
+    return list(itertools.accumulate(_widened(x), operator.mul))
 
 
 def _nancumprod(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
-    """The running product of the values of one group, the nans left out."""
+    """The running product of the values of one group, the nans left out: a
+    nan is in no product, the places before the first value hold the 1."""
     out: list[Any] = []
     running: Any = 1
+    seen = False
     for val in _widened(x):
         if val == val:
-            running = running * val
+            running = running * val if seen else val
+            seen = True
         out.append(running)
     return out
 
@@ -383,6 +382,12 @@ def _cum_extreme(kind: str, skip_nan: bool) -> Callable[..., list[Any]]:
         running: Any = fill_value
         seen = False
         for val in x:
+            if seen and running != running:
+                # a nan carries to the end of the group - the comparison
+                # alone would not keep it: numpy orders complex values by
+                # their real parts first, and 3+0j > 2+nanj
+                out.append(running)
+                continue
             if val != val:
                 if skip_nan:
                     out.append(running)

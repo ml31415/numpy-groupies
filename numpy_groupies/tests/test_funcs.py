@@ -192,11 +192,14 @@ _RUNNING_VALUES = {
     ids=["default", "fill", "dtype", "skip"],
 )
 @pytest.mark.parametrize("values", list(_RUNNING_VALUES))
-@pytest.mark.parametrize("func", ["cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"])
+@pytest.mark.parametrize(
+    "func", ["cumsum", "nancumsum", "cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"]
+)
 def test_running_functions_match_reference(impl, func, values, call):
-    # the running product and extremes of every group against the group loop,
-    # in the dtype the package resolves for them: the wide accumulator of the
-    # input's sign for the product, the dtype of the values for the extremes
+    # the running sum, product and extremes of every group against the group
+    # loop, in the dtype the package resolves for them: the ladder of the sum,
+    # the wide accumulator of the input's sign for the product, the dtype of
+    # the values for the extremes - a bool is counted, not or-ed
     group_idx = _RUNNING_LABELS.copy()
     if call.get("skip_negative_idx"):
         group_idx[[4, 10]] = -1
@@ -205,6 +208,28 @@ def test_running_functions_match_reference(impl, func, values, call):
     ref = aggregate_ref(group_idx, a, func=func, **call)
     np.testing.assert_allclose(np.asarray(res, dtype=np.float64), ref.astype(np.float64), equal_nan=True)
     assert_result_dtype(impl, res, resolve_output_dtype(call.get("dtype"), func, a.dtype, a.size))
+
+
+# a negative zero alone in its group: the running sum and product start at it,
+# 0 + -0.0 and (1+0j) * (-0-2j) would lose its sign (#259)
+_SIGNED_ZEROS = {
+    "float64": np.array([-0.0]),
+    "float32": np.array([-0.0], dtype=np.float32),
+    "complex128": np.array([complex(-0.0, -2.0)]),
+    "complex64": np.array([complex(-0.0, -0.0)], dtype=np.complex64),
+}
+
+
+@pytest.mark.parametrize("values", list(_SIGNED_ZEROS))
+@pytest.mark.parametrize("func", ["cumsum", "nancumsum", "cumprod", "nancumprod"])
+def test_running_value_keeps_the_sign_of_a_zero(impl, func, values):
+    a = _SIGNED_ZEROS[values]
+    group_idx = np.zeros(a.size, dtype=int)
+    res = np.asarray(impl.aggregate(group_idx, a, func=func), dtype=a.dtype)
+    ref = aggregate_ref(group_idx, a, func=func)
+    np.testing.assert_array_equal(res, ref)
+    for part in (np.real, np.imag):
+        np.testing.assert_array_equal(np.signbit(part(res)), np.signbit(part(ref)))
 
 
 def test_trapezoid(impl):
