@@ -42,8 +42,8 @@ def interpolate_ticks(lower: int, upper: int, gamma: float) -> int:
     the exact ``lower + (upper - lower) * gamma`` of the python integers and
     the float, its fraction of a tick cut towards zero - the rule of the mean
     and the median of temporal values, so the quantile at a half is the
-    middle of the median (``divide_towards_zero(lower + upper, 2)``) for
-    every pair of ticks.  A float is a dyadic fraction, so the product is an
+    median's middle, ``divide_towards_zero(lower + upper, 2)``, for every
+    pair of ticks.  A float is a dyadic fraction, so the product is an
     exact quotient of integers: no tick is lost to a float64 product, however
     far apart the two ticks lie.
     """

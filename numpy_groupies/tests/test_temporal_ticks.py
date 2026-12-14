@@ -142,8 +142,9 @@ def test_mean_and_median_of_durations_match_reference(impl, func, extra, skip):
     group_idx = np.repeat(np.arange(len(HALVES)), [len(group) for group in HALVES])
     ticks = np.concatenate([np.array(group, dtype=np.int64) for group in HALVES])
     if skip:
-        # a skipped row would turn the mean of the group 0 into a whole tick
-        group_idx, ticks = np.r_[-1, group_idx], np.r_[1, ticks]
+        # a skipped row counted into the group 0 by mistake would move its
+        # answer: 6 among [0, 3] makes its mean and its middle 3, not 1
+        group_idx, ticks = np.r_[-1, group_idx], np.r_[6, ticks]
     a = ticks.view("m8[s]")
     kwargs = {"size": len(HALVES) + 1, "skip_negative_idx": skip, **extra}
     got = impl.aggregate(group_idx, a, func=func, **kwargs)
@@ -520,6 +521,27 @@ def test_quantile_sweep_is_monotonic_without_jump_at_half(impl, pair, func, kind
     assert got == want
     assert got == sorted(got)
     assert got[qs.index(0.49)] == got[qs.index(0.5)] == _cut_towards_zero(Fraction(sum(pair), 2))
+
+
+@pytest.mark.parametrize(
+    ("func", "q"), [("quantile", 0.29), ("percentile", 29), ("quantile", 0.57), ("percentile", 58)]
+)
+@pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
+def test_quantile_is_exact_for_float_q_below_whole_index(impl, func, q, kind):
+    # the answer is exact for the float q: 0.29 * 100 is 28.999999999999996,
+    # a few ulp below the index 29, and the tick below it is the answer - as
+    # pandas answers it, where numpy anchors at the upper tick and answers
+    # 29 (#310 asks whether to snap such a position)
+    a = np.arange(101).astype(kind)
+    got = impl.aggregate(np.zeros(101, dtype=int), a, func=func, q=q)
+    fraction = q / 100 if func == "percentile" else q
+    position = fraction * 100
+    assert position < round(position)
+    assert int(np.asarray(got).view(np.int64)[0]) == int(np.floor(position))
+    np.testing.assert_array_equal(got, aggregate_ref(np.zeros(101, dtype=int), a, func=func, q=q))
+    if kind.startswith("m"):
+        pd = pytest.importorskip("pandas")
+        assert int(np.asarray(got).view(np.int64)[0]) == pd.Series(a).quantile(fraction).value // 10**9
 
 
 @pytest.mark.parametrize("nans", [False, True], ids=["plain", "nan forms"])
