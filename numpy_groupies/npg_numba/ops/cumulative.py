@@ -11,6 +11,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
+from numpy_groupies.npg_numba.arithmetic import multiply_c
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.rules import rule_same, rule_widen_int
 from numpy_groupies.npg_numba.ordering import is_less
@@ -103,11 +104,13 @@ def _cumprod_update(st: CumulativeState, ri: int, i: int, val: float, fill_value
         # 1 is no identity of the complex product: (1+0j) * (inf+infj) is
         # nan+nanj, and (1+0j) * (-0-2j) loses the sign of the zero - the
         # first value of a group is stored as it is; select-form on purpose,
-        # the pending flag of many small groups would mispredict a branch
+        # the pending flag of many small groups would mispredict a branch.
+        # The product is numpy's, resolved into a local before the select
         first = st.pending[ri]
         st.pending[ri] = False
         cur = st.running[ri]
-        st.running[ri] = val if first else cur * val
+        product = multiply_c(cur, val)
+        st.running[ri] = val if first else product
     else:
         # 1 times a real value is that value, the sign of a zero, an infinity
         # and a nan included
@@ -122,7 +125,8 @@ def _cumprod_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_v
         first = st.pending[ri]
         st.pending[ri] = first & (val != val)
         cur = st.running[ri]
-        st.running[ri] = (val if first else cur * val) if valid else cur
+        product = multiply_c(cur, val)
+        st.running[ri] = (val if first else product) if valid else cur
     elif isinstance(val, (float, np.float32)):
         st.running[ri] *= val if val == val else 1.0
     else:

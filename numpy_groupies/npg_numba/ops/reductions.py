@@ -9,6 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
+from numpy_groupies.npg_numba.arithmetic import multiply_c
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import build_custom_kernel, build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
@@ -35,7 +36,9 @@ class ReductionState(NamedTuple):
     as the result, ``untouched`` marks the groups without a value (a custom
     fill value is applied after the loop), and ``track`` says whether that
     bookkeeping runs - only a non-default fill needs it (the default saves a
-    store per element, ~0.1ms per 500k)."""
+    store per element, ~0.1ms per 500k).  The product of complex values keeps
+    it whatever the fill, for the fold of the parallel path (see
+    ``_prod_combine``)."""
 
     out: npt.NDArray[np.number]
     untouched: npt.NDArray[np.bool_]
@@ -118,10 +121,10 @@ def _reduction_init_factory(seed: int, boolean: bool) -> Callable[..., Reduction
     return init
 
 
-# the sums and the counts start at zero, the product at one; a group is all
-# of something until a value says otherwise, and any of it once one does
+# the sums and the counts start at zero (the product at one, see
+# _prod_init); a group is all of something until a value says otherwise, and
+# any of it once one does
 _init_zeros = _reduction_init_factory(0, False)
-_init_ones = _reduction_init_factory(1, False)
 _init_false = _reduction_init_factory(0, True)
 _init_true = _reduction_init_factory(1, True)
 
@@ -189,17 +192,49 @@ sum_k = build_kernel(
 )
 
 
+def _prod_init(
+    size: int,
+    n_input: int,
+    out_dtype: np.dtype,
+    aux_dtype: np.dtype,
+    in_dtype: np.dtype,
+    fill_value: float,
+    forced_fill: float,
+) -> ReductionState:
+    # the product starts at 1, as numpy's product does - of complex values
+    # too, where (1+0j) * (inf+infj) is nan+nanj; the groups without a value
+    # are known whatever the fill value, for the fold of the parallel path
+    # (see _prod_combine)
+    track = fill_differs(fill_value, forced_fill)
+    return ReductionState(np.ones(size, out_dtype), np.ones(size, np.bool_), track)
+
+
 def _prod_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    if st.track:
+    if isinstance(val, (complex, np.complex64)):
+        # numpy's product, not numba's (see multiply_c)
         st.untouched[ri] = False
-    st.out[ri] *= val
+        st.out[ri] = multiply_c(st.out[ri], val)
+    else:
+        if st.track:
+            st.untouched[ri] = False
+        st.out[ri] *= val
 
 
 def _prod_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     valid = val == val
+    if isinstance(val, (complex, np.complex64)):
+        # select-form twin of _prod_update - a nan is in no product: it leaves
+        # the product as it is, where times 1+0j an infinity would turn into
+        # a nan and a negative zero into a positive one; the product resolved
+        # into a local before the select
+        st.untouched[ri] = st.untouched[ri] & (val != val)
+        cur = st.out[ri]
+        product = multiply_c(cur, val)
+        st.out[ri] = product if valid else cur
+        return
     if st.track:
         st.untouched[ri] = st.untouched[ri] & (val != val)
-    if isinstance(val, (float, complex, np.float32, np.complex64)):
+    if isinstance(val, (float, np.float32)):
         st.out[ri] *= val if valid else 1.0
     else:
         # integer and bool input have no nan, see _sum_update_nan
@@ -207,15 +242,27 @@ def _prod_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value
 
 
 def _prod_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
-    """Two chunk states folded into one: the products multiply."""
+    """Two chunk states folded into one: the products multiply - of complex
+    values only where both chunks saw a value of the group: the 1 a chunk
+    without one holds is no identity of their product, and a group of one
+    chunk answers what the sequential pass does."""
     out: np.ndarray = acc.out
-    out *= other.out
+    untouched: np.ndarray = acc.untouched
+    for g in range(out.size):
+        cur = out[g]
+        if isinstance(cur, (complex, np.complex64)):
+            product = multiply_c(cur, other.out[g])
+            if not other.untouched[g]:
+                out[g] = other.out[g] if untouched[g] else product
+                untouched[g] = False
+        else:
+            out[g] = cur * other.out[g]
     _combine_untouched(acc, other)
 
 
 prod_k = build_kernel(
     "prod",
-    init=_init_ones,
+    init=_prod_init,
     update=_prod_update,
     update_nan=_prod_update_nan,
     combine=_prod_combine,

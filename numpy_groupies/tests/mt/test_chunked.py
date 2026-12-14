@@ -18,7 +18,7 @@ from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.npg_numba import aggregate, mt
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.ops import order
-from numpy_groupies.tests.mt.helpers import CHUNKABLE, assert_same, thread_counts
+from numpy_groupies.tests.mt.helpers import CHUNKABLE, assert_same, run_both_ways, thread_counts
 
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
@@ -138,6 +138,24 @@ def test_complex_input_gives_same_result(rng):
         nb.set_num_threads(1)
         sequential = aggregate(group_idx, values, func=func)
         np.testing.assert_allclose(parallel, sequential, rtol=1e-12, equal_nan=True)
+
+
+@pytest.mark.parametrize("func", ["prod", "nanprod"])
+def test_complex_products_give_same_result(rng, func):
+    # the product of complex values is numpy's formula in either path, and a
+    # chunk without a value of a group leaves it alone - times the 1 the chunk
+    # holds, inf+nanj of the group would turn into nan+nanj.  The values have
+    # a magnitude of one, so the product of a group neither under- nor
+    # overflows; group 100 sits in the first rows alone
+    group_idx = rng.integers(0, 100, 200_000)
+    values = np.exp(1j * rng.random(200_000))
+    values[::7] = np.nan
+    group_idx[:2] = 100
+    values[:2] = [complex(np.inf, 0), complex(np.nan, 0)]
+    parallel, sequential = run_both_ways(group_idx, values, func)
+    np.testing.assert_allclose(parallel, sequential, rtol=1e-12, equal_nan=True)
+    np.testing.assert_array_equal(parallel[100].real, sequential[100].real)
+    np.testing.assert_array_equal(parallel[100].imag, sequential[100].imag)
 
 
 def test_groups_without_value_keep_fill_value(rng):
