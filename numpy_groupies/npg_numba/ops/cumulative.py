@@ -17,10 +17,19 @@ from numpy_groupies.npg_numba.ordering import is_less
 
 
 class CumulativeState(NamedTuple):
-    """``running`` accumulates per group, ``out`` records it at every input position."""
+    """``running`` accumulates per group, ``out`` records it at every input
+    position, ``pending`` holds the groups that have not seen a value yet.
+
+    The first value of a pending group is stored as it is: a running extreme
+    has no seed to start from, and 1 is no identity of the complex product -
+    ``(1+0j) * (inf+infj)`` is ``nan+nanj``.  The sum needs no pending flag,
+    it starts at its identity.  The nan forms keep a group pending through
+    its nans, the rows before its first value hold the 1 or the fill value.
+    """
 
     running: npt.NDArray[np.number]
     out: npt.NDArray[np.number]
+    pending: npt.NDArray[np.bool_]
 
 
 def _cumsum_init(
@@ -32,8 +41,15 @@ def _cumsum_init(
     fill_value: float,
     forced_fill: float,
 ) -> CumulativeState:
-    # every position of out is written in the same pass that fills running
-    return CumulativeState(np.zeros(size, out_dtype), np.full(n_input, fill_value, out_dtype))
+    # the sum starts at -0.0, the identity of the addition: -0.0 plus a value
+    # is that value, the sign of a zero included, where 0.0 + -0.0 is 0.0 -
+    # so the first value of a group needs no pending flag; every position of
+    # out is written in the same pass that fills running
+    return CumulativeState(
+        -np.zeros(size, out_dtype),
+        np.full(n_input, fill_value, out_dtype),
+        np.zeros(0, np.bool_),
+    )
 
 
 def _cumsum_update(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
@@ -41,9 +57,10 @@ def _cumsum_update(st: CumulativeState, ri: int, i: int, val: float, fill_value:
 
 
 def _cumsum_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    # select-form twin of _cumsum_update - a nan leaves the running value
-    # unchanged, the position still records it; integer input has no nan and
-    # keeps the plain path (a literal 0 would unify uint64 and int64 into float64)
+    # select-form twin of _cumsum_update - a nan counts as 0, as in numpy's
+    # nancumsum, the position still records the sum; integer input has no nan
+    # and keeps the plain path (a literal 0 would unify uint64 and int64 into
+    # float64)
     if isinstance(val, (float, complex, np.float32, np.complex64)):
         st.running[ri] += val if val == val else 0.0
     else:
@@ -77,15 +94,36 @@ def _cumprod_init(
     fill_value: float,
     forced_fill: float,
 ) -> CumulativeState:
-    return CumulativeState(np.ones(size, out_dtype), np.full(n_input, fill_value, out_dtype))
+    # the rows of the nan form before the first value of a group hold the 1
+    return CumulativeState(np.ones(size, out_dtype), np.full(n_input, fill_value, out_dtype), np.ones(size, np.bool_))
 
 
 def _cumprod_update(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    st.running[ri] *= val
+    if isinstance(val, (complex, np.complex64)):
+        # 1 is no identity of the complex product: (1+0j) * (inf+infj) is
+        # nan+nanj, and (1+0j) * (-0-2j) loses the sign of the zero - the
+        # first value of a group is stored as it is; select-form on purpose,
+        # the pending flag of many small groups would mispredict a branch
+        first = st.pending[ri]
+        st.pending[ri] = False
+        cur = st.running[ri]
+        st.running[ri] = val if first else cur * val
+    else:
+        # 1 times a real value is that value, the sign of a zero, an infinity
+        # and a nan included
+        st.running[ri] *= val
 
 
 def _cumprod_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    if isinstance(val, (float, complex, np.float32, np.complex64)):
+    # select-form twin of _cumprod_update - a nan is in no product: it leaves
+    # the running product as it is and the group pending
+    if isinstance(val, (complex, np.complex64)):
+        valid = val == val
+        first = st.pending[ri]
+        st.pending[ri] = first & (val != val)
+        cur = st.running[ri]
+        st.running[ri] = (val if first else cur * val) if valid else cur
+    elif isinstance(val, (float, np.float32)):
         st.running[ri] *= val if val == val else 1.0
     else:
         # integer and bool input have no nan, see _sum_update_nan
@@ -109,18 +147,6 @@ cumprod_k = build_kernel(
 )
 
 
-class CumExtremaState(NamedTuple):
-    """The running extrema: ``running`` the best value seen so far per group,
-    ``out`` its record at every input position, ``pending`` the groups that have
-    not seen a value yet (their first value always wins, a nan poisons the
-    group).  Flat, not extending ``CumulativeState`` - numba cannot type
-    inherited NamedTuples."""
-
-    running: npt.NDArray[np.number]
-    out: npt.NDArray[np.number]
-    pending: npt.NDArray[np.bool_]
-
-
 def _cummax_init(
     size: int,
     n_input: int,
@@ -129,15 +155,15 @@ def _cummax_init(
     in_dtype: np.dtype,
     fill_value: float,
     forced_fill: float,
-) -> CumExtremaState:
-    return CumExtremaState(
+) -> CumulativeState:
+    return CumulativeState(
         np.full(size, fill_value, out_dtype),
         np.full(n_input, fill_value, out_dtype),
         np.ones(size, np.bool_),
     )
 
 
-def _cummax_update(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
+def _cummax_update(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # select-form on purpose, see reductions._max_update
     first = st.pending[ri]
     st.pending[ri] = False
@@ -154,7 +180,7 @@ def _cummax_update(st: CumExtremaState, ri: int, i: int, val: float, fill_value:
     st.running[ri] = val if (first | (val != val) | (best & (cur == cur))) else cur
 
 
-def _cummax_update_nan(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
+def _cummax_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # select-form twin of _cummax_update - nans neither win nor clear pending
     valid = val == val
     first = st.pending[ri]
@@ -166,7 +192,7 @@ def _cummax_update_nan(st: CumExtremaState, ri: int, i: int, val: float, fill_va
     st.running[ri] = val if (valid & (first | best)) else cur
 
 
-def _cummax_record(st: CumExtremaState, ri: int, i: int) -> None:
+def _cummax_record(st: CumulativeState, ri: int, i: int) -> None:
     st.out[i] = st.running[ri]
 
 
@@ -191,15 +217,15 @@ def _cummin_init(
     in_dtype: np.dtype,
     fill_value: float,
     forced_fill: float,
-) -> CumExtremaState:
-    return CumExtremaState(
+) -> CumulativeState:
+    return CumulativeState(
         np.full(size, fill_value, out_dtype),
         np.full(n_input, fill_value, out_dtype),
         np.ones(size, np.bool_),
     )
 
 
-def _cummin_update(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
+def _cummin_update(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # select-form on purpose, see reductions._min_update
     first = st.pending[ri]
     st.pending[ri] = False
@@ -213,7 +239,7 @@ def _cummin_update(st: CumExtremaState, ri: int, i: int, val: float, fill_value:
     st.running[ri] = val if (first or val != val or best) else cur
 
 
-def _cummin_update_nan(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
+def _cummin_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     valid = val == val
     first = st.pending[ri]
     st.pending[ri] = first & (val != val)
@@ -224,7 +250,7 @@ def _cummin_update_nan(st: CumExtremaState, ri: int, i: int, val: float, fill_va
     st.running[ri] = val if (valid & (first | best)) else cur
 
 
-def _cummin_record(st: CumExtremaState, ri: int, i: int) -> None:
+def _cummin_record(st: CumulativeState, ri: int, i: int) -> None:
     st.out[i] = st.running[ri]
 
 

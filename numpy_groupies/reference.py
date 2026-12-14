@@ -293,6 +293,24 @@ def _kurt_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> f
     return n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
 
 
+def _cum_extreme(accumulate: Callable[..., Any]) -> Callable[..., Any]:
+    """the running extreme of a group, a nan carried to the end of it.
+
+    numpy's extremes of numbers carry a nan on their own; its object maximum
+    and minimum let the next value replace it.  A nan of a group wins over
+    every value after it, as it wins in the extremes of the group.
+    """
+
+    def one_group(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> Any:
+        out = accumulate(values)
+        nans = np.flatnonzero(values != values)
+        if nans.size:
+            out[nans[0] :] = values[nans[0]]
+        return out
+
+    return one_group
+
+
 def _nan_cum_extreme(kind: str) -> Callable[..., Any]:
     """the running extreme of a group, the nans left out.
 
@@ -480,8 +498,8 @@ _REF_ONE_PER_ITEM: dict[str, Callable[..., Any]] = {
     "cumsum": lambda v, pos: np.cumsum(v),
     "nancumsum": lambda v, pos: np.nancumsum(v),
     "cumprod": lambda v, pos: np.cumprod(v),
-    "cummin": lambda v, pos: np.minimum.accumulate(v),
-    "cummax": lambda v, pos: np.maximum.accumulate(v),
+    "cummin": _cum_extreme(np.minimum.accumulate),
+    "cummax": _cum_extreme(np.maximum.accumulate),
     "nancumprod": _nan_cumprod,
     "nancummin": _nan_cum_extreme("min"),
     "nancummax": _nan_cum_extreme("max"),

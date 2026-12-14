@@ -13,7 +13,6 @@ import pytest
 
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
-    impl_name,
     is_purepy,
     random_values,
 )
@@ -163,18 +162,7 @@ def test_running_groups_are_independent(impl, dtype, func, large):
     original = a.copy()
     expected = aggregate_ref(group_idx, a, func=func, dtype=np.dtype(dtype))
     result = np.asarray(impl.aggregate(group_idx, a, func=func, dtype=np.dtype(dtype)))
-    rows = np.ones(group_idx.size, dtype=bool)
-    if (
-        impl_name(impl) in ("purepy", "numba")
-        and func in ("cumprod", "nancumprod")
-        and np.issubdtype(dtype, np.complexfloating)
-        and np.isinf(large)
-    ):
-        # the product of the group of the complex infinity starts at 1 there,
-        # and 1 times inf+infj is nan+nanj (#259) - in purepy always, in numba
-        # up to python 3.13; the other groups are the ones this test is about
-        rows = group_idx != 0
-    np.testing.assert_array_equal(result[rows], expected[rows])
+    np.testing.assert_array_equal(result, expected)
     np.testing.assert_array_equal(a, original)
 
 

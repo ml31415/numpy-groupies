@@ -207,6 +207,28 @@ def test_running_functions_match_reference(impl, func, values, call):
     assert_result_dtype(impl, res, resolve_output_dtype(call.get("dtype"), func, a.dtype, a.size))
 
 
+# a negative zero alone in its group: the running sum and product start at it,
+# 0 + -0.0 and (1+0j) * (-0-2j) would lose its sign (#259)
+_SIGNED_ZEROS = {
+    "float64": np.array([-0.0]),
+    "float32": np.array([-0.0], dtype=np.float32),
+    "complex128": np.array([complex(-0.0, -2.0)]),
+    "complex64": np.array([complex(-0.0, -0.0)], dtype=np.complex64),
+}
+
+
+@pytest.mark.parametrize("values", list(_SIGNED_ZEROS))
+@pytest.mark.parametrize("func", ["cumsum", "nancumsum", "cumprod", "nancumprod"])
+def test_running_value_keeps_the_sign_of_a_zero(impl, func, values):
+    a = _SIGNED_ZEROS[values]
+    group_idx = np.zeros(a.size, dtype=int)
+    res = np.asarray(impl.aggregate(group_idx, a, func=func), dtype=a.dtype)
+    ref = aggregate_ref(group_idx, a, func=func)
+    np.testing.assert_array_equal(res, ref)
+    for part in (np.real, np.imag):
+        np.testing.assert_array_equal(np.signbit(part(res)), np.signbit(part(ref)))
+
+
 def test_trapezoid(impl):
     # https://github.com/ml31415/numpy-groupies/issues/54 - the integral
     # follows the order the samples appear in, one sample integrates to zero

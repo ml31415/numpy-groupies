@@ -89,7 +89,7 @@ def test_cumsum_nan_components_stay_in_group(impl, dtype):
 
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 @pytest.mark.parametrize("func", ["cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"])
-def test_running_functions_match_reference(impl, request, dtype, func):
+def test_running_functions_match_reference(impl, dtype, func):
     """The running product and extremes of complex values: the extremes in
     numpy's lexicographic order, a nan in either part carried to the end of
     its group by the plain forms and left out by the nan forms - the rows
@@ -100,8 +100,6 @@ def test_running_functions_match_reference(impl, request, dtype, func):
     nan in both parts in the one and not the other), so the nans are compared
     as nans.
     """
-    if impl_name(impl) == "purepy" and func in ("cummax", "cummin"):
-        request.applymarker(pytest.mark.xfail(strict=True, reason="#257: purepy drops an imaginary nan"))
     group_idx = np.array([0, 0, 0, 0, 1, 1, 1, 1, 0, 2, 2])
     a = np.array(
         [
@@ -122,6 +120,35 @@ def test_running_functions_match_reference(impl, request, dtype, func):
     res = np.asarray(impl.aggregate(group_idx, a, func=func, fill_value=3))
     assert_result_dtype(impl, res, dtype)
     np.testing.assert_allclose(res, aggregate_ref(group_idx, a, func=func, fill_value=3), rtol=1e-6, equal_nan=True)
+
+
+# a group of the running functions where a part of a complex value decides:
+# an imaginary nan is carried to the end of its group even though numpy orders
+# 3+0j after 2+nanj (#257), and the first value of a group is stored as it is -
+# (1+0j) * (inf+infj) is nan+nanj, where the product of the group is inf+infj
+# (#259)
+_RUNNING_PARTS_CASES = {
+    "cummax-imaginary-nan": ("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),
+    "cummin-imaginary-nan": ("cummin", [3 + 0j, complex(2, np.nan), 1 + 0j]),
+    "nancummax-imaginary-nan": ("nancummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),
+    "cumprod-infinity": ("cumprod", [complex(np.inf, np.inf)] * 2),
+    "nancumprod-infinity": ("nancumprod", [complex(np.inf, np.inf)] * 2),
+}
+
+
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize(("func", "values"), list(_RUNNING_PARTS_CASES.values()), ids=list(_RUNNING_PARTS_CASES))
+def test_running_functions_match_reference_in_both_parts(impl, dtype, func, values):
+    """Each part of the running value against the group loop - a nan in one
+    part of a complex value is a nan of the whole value to numpy's testing,
+    whatever the other part holds."""
+    group_idx = np.zeros(len(values), dtype=int)
+    a = np.array(values, dtype=dtype)
+    res = np.asarray(impl.aggregate(group_idx, a, func=func), dtype=dtype)
+    ref = aggregate_ref(group_idx, a, func=func)
+    np.testing.assert_array_equal(res.real, ref.real)
+    np.testing.assert_array_equal(res.imag, ref.imag)
 
 
 @pytest.mark.parametrize("a_dtype", [np.complex64, np.complex128], ids=["complex64", "complex128"])
