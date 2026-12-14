@@ -27,6 +27,7 @@ from numpy_groupies.temporal import (
     temporal_fill_tick,
 )
 from numpy_groupies.typing import AResult, AScalar
+from numpy_groupies.validation import DEFAULT_FILL_VALUE, FILL_NOT_CONVERTIBLE
 
 if TYPE_CHECKING:
     from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
@@ -68,6 +69,15 @@ def temporal_gate(stub_name: str, a_dtype: np.dtype) -> None:
         raise TypeError(_temporal_refusal(stub_name, a_dtype))
 
 
+def _refuse_default_marker(fill_value: Any, a_dtype: np.dtype) -> None:
+    """Refuse ``DEFAULT_FILL_VALUE`` as the fill of a bare kernel, as the
+    kernels of numbers refuse it: the default of a kernel is spelled ``None``,
+    and the marker of ``aggregate()`` would read as the NaT here, where the
+    sum of durations fills with the zero."""
+    if fill_value is DEFAULT_FILL_VALUE:
+        raise ValueError(FILL_NOT_CONVERTIBLE.format(dtype=a_dtype.type.__name__))
+
+
 def tick_fill(fill_value: Any, a_dtype: np.dtype) -> int:
     """The tick of the fill value of a temporal column, for its tick kernel.
 
@@ -80,6 +90,7 @@ def tick_fill(fill_value: Any, a_dtype: np.dtype) -> int:
     stub answers a temporal column without ever reaching the python prologue
     that asks it for the other kernels.
     """
+    _refuse_default_marker(fill_value, a_dtype)
     check_temporal_fill(fill_value, a_dtype)
     return temporal_fill_tick(fill_value, a_dtype, True)
 
@@ -89,6 +100,7 @@ def temporal_fill_scalar(fill_value: Any, out_dtype: np.dtype) -> AScalar:
     (and the averaging functions' default) is the unit's NaT, an integer the
     tick it names, and a temporal value is read in the unit - a fill that
     names no value of the output is refused as ``aggregate()`` refuses it."""
+    _refuse_default_marker(fill_value, out_dtype)
     check_temporal_fill(fill_value, out_dtype)
     # a plain number names the tick of the unit, as it does for aggregate() -
     # the value plus the ticks since the NaT would make the zero of the unit

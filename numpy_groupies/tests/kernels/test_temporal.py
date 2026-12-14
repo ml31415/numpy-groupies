@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from numpy_groupies import npg_numba
+from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.temporal import temporal_fill_scalar, tick_fill
 from numpy_groupies.temporal import temporal_fill_tick
@@ -193,6 +194,20 @@ def test_kernel_fills_read_fill_tick_of_aggregate(fill_value):
     tick = temporal_fill_tick(fill_value, a_dtype, True)
     assert tick_fill(fill_value, a_dtype) == tick
     assert int(np.asarray(temporal_fill_scalar(fill_value, a_dtype)).view(np.int64)) == tick
+
+
+@pytest.mark.parametrize("func", ["sum", "max", "mean", "cumsum"])
+def test_bare_kernel_refuses_default_marker_like_kernel_of_numbers(func):
+    # the default of a bare kernel is spelled None: DEFAULT_FILL_VALUE is
+    # refused as the kernels of numbers refuse it, and not read as the NaT
+    # where the sum of durations fills with the zero
+    group_idx = np.array([0, 0])
+    a = np.array([1, 2], dtype="m8[s]")
+    kwargs = {} if func == "cumsum" else {"size": 3}
+    with pytest.raises(ValueError, match="fill_value must be convertible into timedelta64"):
+        getattr(npg_numba, func)(group_idx, a, fill_value=DEFAULT_FILL_VALUE, **kwargs)
+    with pytest.raises(ValueError, match="fill_value must be convertible into float64"):
+        getattr(npg_numba, func)(group_idx, a.view(np.int64).astype(float), fill_value=DEFAULT_FILL_VALUE, **kwargs)
 
 
 def test_jitted_kernel_answers_temporal_input():

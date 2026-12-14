@@ -154,7 +154,8 @@ def _refuse_other_kind(fill_value: Any, a_dtype: np.dtype) -> TypeError:
     A conversion across the kinds re-reads the ticks: five seconds become the
     fifth of January 1970.  That neither fills a group nor converts a value, so
     the mix is refused before either of the two is attempted - the kernels of
-    the numba backend refuse it the same way (_temporal_fill_scalar).
+    the numba backend refuse it the same way (``check_temporal_fill`` in
+    ``tick_fill`` and ``temporal_fill_scalar``).
     """
     return fill_kind_refusal(f"fill_value {fill_value!r}", fill_value.dtype.kind, a_dtype)
 
@@ -194,12 +195,17 @@ def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype) -> None:
     if is_temporal_scalar(fill_value) or is_tick_number(fill_value) or _is_missing_answer(fill_value):
         return
     fill_kind = resolve_fill_kind(fill_value)
-    value_word = KIND_WORDS[a_dtype.kind]
+    if fill_kind is not None:
+        fill_word = FILL_WORDS.get(fill_kind, "a value")
+    else:
+        # no scalar: a sequence or an array names a value per place, and no
+        # place of the answer
+        fill_word = "a sequence" if hasattr(fill_value, "__len__") else "a value"
     raise TypeError(
         FILL_NOT_A_TEMPORAL_VALUE.format(
             fill=fill_value,
-            fill_word=FILL_WORDS.get(fill_kind, "a value") if fill_kind is not None else "a value",
-            value_word=value_word,
+            fill_word=fill_word,
+            value_word=KIND_WORDS[a_dtype.kind],
             dtype=a_dtype.name,
         )
     )

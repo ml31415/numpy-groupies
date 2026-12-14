@@ -669,6 +669,8 @@ def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_va
     else:
         word = "date" if kind.startswith("M") else "duration"
         assert f"which names no {word} of {np.dtype(kind).name}" in str(refusal.value)
+        if isinstance(fill_value, list):
+            assert "is a sequence" in str(refusal.value)
     if is_numba(impl):
         with pytest.raises(TypeError) as numpy_refusal:
             npg.aggregate_np(group_idx, a, func=func, **kwargs)

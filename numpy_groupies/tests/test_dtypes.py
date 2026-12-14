@@ -445,7 +445,7 @@ def test_integer_mean_in_integer_dtype_cuts_beyond_exact_window(impl, func, valu
         assert want == np.mean(a, dtype=np.int64)
 
 
-@pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian", "quantile", "percentile"])
+@pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian", "quantile", "percentile", "var", "std"])
 @pytest.mark.parametrize("dtype", [np.int64, np.int32, np.uint8])
 def test_float_answer_in_integer_dtype_cuts_towards_zero(impl, func, dtype):
     # a float answer asked for in an integer dtype cuts its fraction towards
@@ -465,6 +465,8 @@ def test_float_answer_in_integer_dtype_cuts_towards_zero(impl, func, dtype):
         floats = [np.median(group) for group in groups]
     elif func.endswith("mean"):
         floats = [np.mean(group) for group in groups]
+    elif func in ("var", "std"):
+        floats = [getattr(np, func)(group) for group in groups]
     else:
         floats = [np.quantile(group, 0.3) for group in groups]
     np.testing.assert_array_equal(actual, [int(value) for value in floats])

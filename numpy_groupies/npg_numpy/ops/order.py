@@ -238,7 +238,8 @@ def _temporal_group_median(
     """The median of the ticks of every group, exact: the two middles of an
     even group add up as python integers, so even ticks at the edges of int64
     cannot wrap the sum, and their half is cut towards zero like numpy's
-    median of durations - the middle the quantile at ``q=0.5`` takes.
+    median of durations - one tick below the quantile at ``q=0.5`` where that
+    half is positive, as in numpy.
     """
     order = np.argsort(group_idx, kind="stable")
     values = ticks[order]
