@@ -174,8 +174,7 @@ def test_running_answers_of_ticks_match_native_kernel(impl, func, call, skip):
 @pytest.mark.parametrize("func", function_names())
 def test_along_axis_answers_as_numpy_backend(impl, func, call):
     # the numba backend answers what the numpy backend answers, or refuses in
-    # its words - along an axis of values of two dimensions and of one; a
-    # function the numpy backend has no operation for is left out
+    # its words - along an axis of values of two dimensions and of one
     if not is_numba(impl):
         pytest.skip("the numba backend is measured against the numpy one")
     for kind in ("M8[s]", "m8[s]"):
@@ -188,8 +187,6 @@ def test_along_axis_answers_as_numpy_backend(impl, func, call):
             if not answers_one_per_item(func):
                 kwargs["size"] = size
             expected = _answer(npg.aggregate_np, group_idx, a, func=func, axis=axis, **kwargs)
-            if isinstance(expected, NotImplementedError):
-                continue
             actual = _answer(impl.aggregate, group_idx, a, func=func, axis=axis, **kwargs)
             _assert_same_answer(actual, expected)
 

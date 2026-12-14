@@ -249,9 +249,6 @@ def test_list_of_functions_names_every_function_of_package():
     names = set(funcs_common)
     for name in _op_dict:
         assert name in names or name.removeprefix("nan") in names, name
-    # the functions that are implemented by the numba backend alone are named
-    # as well - they are functions of the package, too
-    assert {"cumprod", "cummax", "cummin"} <= names
 
 
 def test_package_carries_functions_of_best_implementation(impl):

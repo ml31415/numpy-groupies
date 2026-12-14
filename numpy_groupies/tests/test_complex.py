@@ -87,6 +87,43 @@ def test_cumsum_nan_components_stay_in_group(impl, dtype):
     np.testing.assert_array_equal(a, original)
 
 
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize("func", ["cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"])
+def test_running_functions_match_reference(impl, request, dtype, func):
+    """The running product and extremes of complex values: the extremes in
+    numpy's lexicographic order, a nan in either part carried to the end of
+    its group by the plain forms and left out by the nan forms - the rows
+    before the first value of a group hold the fill value.
+
+    Which nan a poisoned group carries differs between the backends (numba
+    keeps the latest, numpy the first; the product of a nan and a number is a
+    nan in both parts in the one and not the other), so the nans are compared
+    as nans.
+    """
+    if impl_name(impl) == "purepy" and func in ("cummax", "cummin"):
+        request.applymarker(pytest.mark.xfail(strict=True, reason="#257: purepy drops an imaginary nan"))
+    group_idx = np.array([0, 0, 0, 0, 1, 1, 1, 1, 0, 2, 2])
+    a = np.array(
+        [
+            1 + 2j,
+            1 - 3j,
+            complex(np.nan, 1),
+            4 + 5j,
+            complex(1, np.nan),
+            6 + 7j,
+            6 - 8j,
+            0 + 9j,
+            5 + 0j,
+            complex(np.nan, np.nan),
+            -1 + 1j,
+        ],
+        dtype=dtype,
+    )
+    res = np.asarray(impl.aggregate(group_idx, a, func=func, fill_value=3))
+    assert_result_dtype(impl, res, dtype)
+    np.testing.assert_allclose(res, aggregate_ref(group_idx, a, func=func, fill_value=3), rtol=1e-6, equal_nan=True)
+
+
 @pytest.mark.parametrize("a_dtype", [np.complex64, np.complex128], ids=["complex64", "complex128"])
 @pytest.mark.parametrize("func", complex_funcs, ids=str)
 def test_matches_reference(impl, func, a_dtype):

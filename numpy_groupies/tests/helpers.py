@@ -158,8 +158,7 @@ class _BackendProxy:
 # The functions the sweeps of the suite ask for: every function the package
 # knows whose value the group loop of the reference computes as well.  The
 # list is derived from the registry of the package, so a function that is
-# added there is asked for from the start - the three nan variants of the
-# cumulative functions are the ones the loop does not know yet.
+# added there is asked for from the start.
 func_list = tuple(name for name in function_names() if name in set(reference_names()))
 
 

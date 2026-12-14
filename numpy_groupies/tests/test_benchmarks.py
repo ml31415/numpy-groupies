@@ -17,7 +17,7 @@ import time
 import numpy as np
 import pytest
 
-from numpy_groupies import aggregate, aggregate_np
+from numpy_groupies import aggregate_np
 from numpy_groupies.benchmarks import (
     COLUMN_ORDER,
     _assert_same_result,
@@ -157,20 +157,14 @@ def test_participant_answers_what_package_answers(participant, func, values):
     nans out, a group of nans alone is a group without values - or the
     participant says that it has no such function, where it has none.  The
     answer is the one of the first column of the benchmark, the one every
-    answer is compared with: the numpy backend, or the numba one where numpy
-    has no such function."""
+    answer is compared with: the numpy backend."""
     module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}")
     func_name = getattr(func, "__name__", func)
     if func_name in MISSING_FUNCS[participant]:
         with pytest.raises(NotImplementedError):
             module.aggregate(PARTICIPANT_LABELS, values, func=func)
         return
-    try:
-        want = aggregate_np(PARTICIPANT_LABELS, values, func=func)
-    except NotImplementedError:
-        # the running extremes and products the numpy backend has not: the
-        # numba column is the first one there
-        want = aggregate(PARTICIPANT_LABELS, values, func=func)
+    want = aggregate_np(PARTICIPANT_LABELS, values, func=func)
     _assert_same_result(module.aggregate(PARTICIPANT_LABELS, values, func=func), want, func_name)
 
 

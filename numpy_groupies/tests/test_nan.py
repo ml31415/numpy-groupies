@@ -11,7 +11,10 @@ import warnings
 import numpy as np
 import pytest
 
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
+    impl_name,
+    is_purepy,
     random_values,
 )
 
@@ -145,21 +148,49 @@ def test_nancumsum(impl):
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
-@pytest.mark.parametrize("func", ["cumsum", "nancumsum"])
+@pytest.mark.parametrize(
+    "func", ["cumsum", "nancumsum", "cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"]
+)
 @pytest.mark.parametrize("large", [2.0**60, np.inf, -np.inf, np.nan])
-def test_cumsum_groups_are_independent(impl, dtype, func, large):
+def test_running_groups_are_independent(impl, dtype, func, large):
+    # a value that dwarfs the others, an infinity or a nan in one group leaves
+    # the running value of every other group alone - no running value is
+    # taken of all groups at once and told apart by offsets afterwards
     group_idx = np.array([0, 1, 0, 1, 2, 2])
     a = np.array([large, 1, large, 2, 3, 4], dtype=dtype)
     if np.issubdtype(dtype, np.complexfloating):
         a.imag = [large, 2, large, 3, 4, 5]
     original = a.copy()
-    expected = np.empty_like(a)
-    for group in range(3):
-        positions = np.flatnonzero(group_idx == group)
-        expected[positions] = getattr(np, func)(a[positions])
-    result = impl.aggregate(group_idx, a, func=func, dtype=np.dtype(dtype))
-    np.testing.assert_array_equal(result, expected)
+    expected = aggregate_ref(group_idx, a, func=func, dtype=np.dtype(dtype))
+    result = np.asarray(impl.aggregate(group_idx, a, func=func, dtype=np.dtype(dtype)))
+    rows = np.ones(group_idx.size, dtype=bool)
+    if (
+        impl_name(impl) in ("purepy", "numba")
+        and func in ("cumprod", "nancumprod")
+        and np.issubdtype(dtype, np.complexfloating)
+        and np.isinf(large)
+    ):
+        # the product of the group of the complex infinity starts at 1 there,
+        # and 1 times inf+infj is nan+nanj (#259) - in purepy always, in numba
+        # up to python 3.13; the other groups are the ones this test is about
+        rows = group_idx != 0
+    np.testing.assert_array_equal(result[rows], expected[rows])
     np.testing.assert_array_equal(a, original)
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("func", ["nancummax", "nancummin"])
+def test_nan_running_extreme_into_integers(impl, func):
+    # the rows before the first value of a group hold the fill value, in the
+    # integer dtype the caller asks for - no nan is cast on the way there
+    if is_purepy(impl):
+        pytest.skip("the pure python implementation does not honour a dtype")
+    group_idx = np.array([0, 0, 1, 0, 1])
+    a = np.array([np.nan, 2.5, np.nan, 7.9, -1.2])
+    res = impl.aggregate(group_idx, a, func=func, dtype=np.int64, fill_value=-3)
+    ref = aggregate_ref(group_idx, a, func=func, dtype=np.dtype(np.int64), fill_value=-3)
+    np.testing.assert_array_equal(res, ref)
+    assert res.dtype == np.int64
 
 
 def test_median_nan(impl):
