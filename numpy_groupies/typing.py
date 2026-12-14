@@ -30,9 +30,9 @@ AResult: TypeAlias = npt.NDArray[np.generic]
 # a bool is an int, a np.bool_ is neither an int nor an np.number
 AScalar: TypeAlias = float | int | complex | np.number | np.bool_
 
-# what a group without a value is filled with: a number, or a string for a
-# result of strings
-AFillScalar: TypeAlias = AScalar | str
+# what a group without a value is filled with: a number, a date or a duration
+# (which numpy types as no number), or a string for a result of strings
+AFillScalar: TypeAlias = AScalar | np.datetime64 | np.timedelta64 | str
 
 # a scalar fill, the default-fill marker, None, or a sequence for object results
 AFillValue: TypeAlias = "AFillScalar | None | Sequence[AScalar] | DefaultFillMarker"

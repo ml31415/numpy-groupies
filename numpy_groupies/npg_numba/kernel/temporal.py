@@ -10,7 +10,7 @@ from there.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numba as nb
 import numpy as np
@@ -27,7 +27,7 @@ from numpy_groupies.temporal import (
     resolve_temporal_fill_tick,
     unwrap_scalar_fill,
 )
-from numpy_groupies.typing import AResult, AScalar
+from numpy_groupies.typing import AResult
 from numpy_groupies.validation import DEFAULT_FILL_VALUE, FILL_NOT_CONVERTIBLE
 
 if TYPE_CHECKING:
@@ -97,7 +97,7 @@ def tick_fill(fill_value: Any, a_dtype: np.dtype) -> int:
     return resolve_temporal_fill_tick(fill_value, a_dtype, True)
 
 
-def temporal_fill_scalar(fill_value: Any, out_dtype: np.dtype) -> AScalar:
+def temporal_fill_scalar(fill_value: Any, out_dtype: np.dtype) -> np.datetime64 | np.timedelta64:
     """The fill value of a temporal output, as the scalar of its dtype: a nan
     (and the averaging functions' default) is the unit's NaT, an integer the
     tick it names, and a temporal value is read in the unit - a fill that
@@ -109,7 +109,8 @@ def temporal_fill_scalar(fill_value: Any, out_dtype: np.dtype) -> AScalar:
     # the value plus the ticks since the NaT would make the zero of the unit
     # the end of time and answer it with a NaT
     tick = resolve_temporal_fill_tick(fill_value, out_dtype, True)
-    return cast("AScalar", np.asarray(tick, dtype=np.int64).view(out_dtype)[()])
+    scalar: np.datetime64 | np.timedelta64 = np.int64(tick).view(out_dtype)
+    return scalar
 
 
 # the integer answer of the tick mean and of the middle of two ticks: the
