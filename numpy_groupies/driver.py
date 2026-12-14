@@ -173,8 +173,16 @@ def aggregate_with(
         # before other complaints, and the temporal path matches the numeric one
         check_topk_input(ndim_idx)
 
-    # the unsigned dtype of the positions found in intp (see below)
-    unsigned_positions_dtype: np.dtype | None = None
+    # no unsigned dtype holds -1, the mark of an absent group beside the
+    # positions (``skipped_rows_marker``, ``position_marker``), and intp holds
+    # no fill beyond int64: the positions are found in intp with -1 for every
+    # absent group, and take the dtype and the fill of the caller once shaped
+    # (the fill was checked against the dtype above)
+    unsigned_positions: tuple[np.dtype, AFillValue] | None = None
+    if dtype is not None and answers_position(funcname) and np.dtype(dtype).kind == "u":
+        unsigned_positions = (np.dtype(dtype), fill_value)
+        dtype, fill_value = np.dtype(np.intp), -1
+
     # temporal dtypes run on their int64 ticks; only the package's own
     # functions go through the temporal op, not a caller's callable
     if temporal_op is not None and is_temporal_input(a):
@@ -225,19 +233,17 @@ def aggregate_with(
         fill_value = resolve_held_fill(dtype, fill_value)
         marker = position_marker(validated, fill_value)
         op_fill = marker if keep is None else skipped_rows_marker(funcname, marker)
-        op_dtype = dtype
-        if answers_position(funcname) and dtype.kind == "u":
-            # no unsigned dtype holds -1, the mark of an absent group beside
-            # the positions (``skipped_rows_marker``, ``position_marker``):
-            # the positions are found in intp and take the dtype once shaped
-            unsigned_positions_dtype, op_dtype = dtype, np.dtype(np.intp)
-        ret = op(group_idx, a, flat_size, fill_value=op_fill, dtype=op_dtype, **kwargs)
+        ret = op(group_idx, a, flat_size, fill_value=op_fill, dtype=dtype, **kwargs)
         ret = restore_skipped_rows(ret, keep, funcname, fill_value, marker)
 
     if ndim_idx <= 1 and funcname == "topk":
         # shape is (size, k), not one-out-per-in
         check_topk_shape(ret, flat_size, kwargs["k"])
     ret = shape_answer(ret, validated, fill_value, order, axis, funcname)
-    if unsigned_positions_dtype is not None:
-        ret = cast("AResult", ret.astype(unsigned_positions_dtype))
+    if unsigned_positions is None:
+        return ret
+    positions_dtype, positions_fill = unsigned_positions
+    absent = cast("npt.NDArray[np.intp]", ret) < 0
+    ret = cast("AResult", ret.astype(positions_dtype))
+    ret[absent] = cast("AScalar", positions_fill)
     return ret

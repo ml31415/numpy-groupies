@@ -434,6 +434,8 @@ def test_sum_of_one_flag_widens_for_fill_as_of_two(impl, func, fill_value, widen
     answered a flag, and refused a fill a flag does not hold (#302)."""
     group_idx = np.zeros(n_flags, int)
     values = np.ones(n_flags, bool)
+    # (an absent group of the sums takes the fill; the running sums answer
+    # per row, and their dtype holds the fill all the same)
     kwargs = {"func": func, "size": 2, "fill_value": fill_value}
     got = impl.aggregate(group_idx, values, **kwargs)
     want = aggregate_ref(group_idx, values, **kwargs)

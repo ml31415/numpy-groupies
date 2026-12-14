@@ -329,17 +329,36 @@ def test_skipped_labels_along_axis(impl, rng, func, fill_value, shape, axis, ord
     np.testing.assert_allclose(got, want)
 
 
+# the values of the positions in an unsigned dtype: numbers, and dates that
+# the temporal operation answers
+_POSITIONED = {
+    "floats": np.array([3.0, 1.0, 2.0, 5.0, 4.0, np.nan]),
+    "dates": np.array(["2020-01-04", "2020-01-02", "2020-01-03", "2020-01-06", "2020-01-05", "NaT"], "datetime64[D]"),
+}
+
+
 @pytest.mark.parametrize("func", ["argmax", "argmin", "nanargmax", "nanargmin"])
 @pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.uint32, np.uint64])
+@pytest.mark.parametrize("fill", ["7", "largest"])
+@pytest.mark.parametrize("skipped", [True, False], ids=["skipped", "none skipped"])
+@pytest.mark.parametrize("values", list(_POSITIONED))
 @pytest.mark.parametrize("axis", [None, 1], ids=["flat", "axis"])
-def test_positions_in_an_unsigned_dtype(impl, func, dtype, axis):
-    """The positions of an arg reduction in an unsigned dtype, where rows
-    are skipped and group 1 holds no row: no unsigned dtype holds the mark of
-    an absent group the operation is asked with, and the numpy backend used
-    to refuse the call with an OverflowError (#313)."""
-    group_idx = np.array([0, 0, 3, -1, 3, 0])
-    a = np.array([3.0, 1.0, 2.0, 5.0, 4.0, np.nan])
-    kwargs = {"func": func, "fill_value": 7, "dtype": dtype, "size": 4, "skip_negative_idx": True}
+def test_positions_in_an_unsigned_dtype(impl, func, dtype, fill, skipped, values, axis):
+    """The positions of an arg reduction in an unsigned dtype, where groups 1
+    and 2 hold no row: no unsigned dtype holds the mark of an absent group
+    the operation is asked with where rows are skipped or the positions are
+    unraveled along an axis, and the numpy backend used to refuse the call
+    with an OverflowError (#313).  The fill is written after the positions
+    are found, so that the largest of the dtype is held as well, beyond the
+    int64 in uint64."""
+    group_idx = np.array([0, 0, 3, -1 if skipped else 3, 3, 0])
+    a = _POSITIONED[values]
+    fill_value = 7 if fill == "7" else int(np.iinfo(dtype).max)
+    kwargs = {"func": func, "fill_value": fill_value, "dtype": dtype, "size": 4, "skip_negative_idx": skipped}
+    if values == "dates" and is_purepy(impl):
+        pytest.skip("the pure python backend takes no dates")
+    if is_numba(impl) and fill_value > np.iinfo(np.int64).max:
+        pytest.skip("numba refuses a fill beyond int64 after one of the same call within it (#317)")
     if axis is None:
         got = _call(impl, group_idx, a, **kwargs)
         want = aggregate_ref(group_idx, a, **kwargs)

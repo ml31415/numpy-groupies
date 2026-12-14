@@ -135,6 +135,7 @@ def test_sum_of_flags_is_an_integer(impl, func, in_groups, skipped, sum_dtype):
     flag and of one used to answer a flag, as bool holds 0 and 1 (#302)."""
     group_idx = np.r_[np.zeros(in_groups, int), -np.ones(skipped, int)]
     values = np.ones(in_groups + skipped, bool)
+    # (the size shapes the sums; the running sums answer per row)
     kwargs = {"func": func, "size": 2, "skip_negative_idx": True}
     got = impl.aggregate(group_idx, values, **kwargs)
     np.testing.assert_array_equal(got, aggregate_ref(group_idx, values, **kwargs))
