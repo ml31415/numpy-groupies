@@ -204,7 +204,10 @@ def _the_support_matrix_of_the_docs():
     columns = []
     rows = []
     for line in docs.read_text().splitlines():
-        match = re.match(r"\|\s*`([^`]+)`\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|", line)
+        # the first cell names one function or several, each in backticks;
+        # the rows of the nan-variants and of the custom callables name no
+        # function of their own, and their marks carry a footnote
+        match = re.match(r"\|\s*(`[^|]+`)\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|", line)
         if match is None:
             if not columns:
                 # the head of the table names the backends in its columns
@@ -213,11 +216,7 @@ def _the_support_matrix_of_the_docs():
                     columns = [name.strip() for name in head.group(1).split("|")]
             continue
         names, numpy, numba, purepy = match.groups()
-        if "…" in names or "variants" in names:
-            # the rows of the nan-variants and of the custom callables name
-            # no function of their own
-            continue
-        rows.append((tuple(n.strip() for n in names.split(",")), numpy, numba, purepy))
+        rows.append((tuple(n.strip().strip("`") for n in names.split(",")), numpy, numba, purepy))
     assert rows, "the table of the supported functions is not in the docs"
     return columns, rows
 
@@ -242,7 +241,11 @@ def _compose_stub_backend(impl, without):
     without an operation, the way a backend marks a function it lacks."""
     table = resolve_dispatch(impl)
     op_dict = {name: table[name].op for name in function_names() if name not in without}
-    return types.SimpleNamespace(__name__=f"npg_{impl_name(impl)}", dispatch=Registry(op_dict, aliasing, table.custom))
+    # the aliases of the backend's own table, the numpy functions for numpy and numba only
+    aliasing_of_backend = {alias: resolved.funcname for alias, resolved in table.items()}
+    return types.SimpleNamespace(
+        __name__=f"npg_{impl_name(impl)}", dispatch=Registry(op_dict, aliasing_of_backend, table.custom)
+    )
 
 
 def test_support_matrix_of_docs_agrees_with_backends(impl):
@@ -253,10 +256,12 @@ def test_support_matrix_of_docs_agrees_with_backends(impl):
     refuses the function.
     """
     columns, rows = _the_support_matrix_of_the_docs()
+    # every function of the package has its row, so none of them is left unchecked
+    assert {name for names, *_ in rows for name in names} == set(funcs_common)
     _check_support_matrix_against_backend(impl, columns, rows)
 
 
-@pytest.mark.parametrize("disagreement", ["function missing from the backend", "mark missing from the docs"])
+@pytest.mark.parametrize("disagreement", ["function missing from the backend", "docs mark the function unsupported"])
 def test_support_matrix_check_fails_where_docs_and_backend_disagree(impl, disagreement):
     """The check of the table of the docs reads the dispatch table of the
     backend: it fails for a backend that lacks a function the docs mark, and
