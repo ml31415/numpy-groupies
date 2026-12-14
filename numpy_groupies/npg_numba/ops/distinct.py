@@ -71,7 +71,7 @@ def _count_distinct(
 
 
 @functools.lru_cache(maxsize=2)
-def _nunique_group_factory(nans: bool) -> Callable[..., None]:
+def _nunique_reduce_group_factory(nans: bool) -> Callable[..., None]:
     """the number of the distinct values of one group of the placed values.
 
     ``table`` - the slots and their generations - is the hash table of the
@@ -81,8 +81,8 @@ def _nunique_group_factory(nans: bool) -> Callable[..., None]:
     nan variant leaves them out.
     """
 
-    @njit_stable(name=f"{'nan' if nans else ''}nunique_group")
-    def group(
+    @njit_stable(name=f"{'nan' if nans else ''}nunique_reduce_group")
+    def reduce_group(
         g: int,
         a_sorted: npt.NDArray[np.number],
         counts: npt.NDArray[np.int64],
@@ -112,7 +112,7 @@ def _nunique_group_factory(nans: bool) -> Callable[..., None]:
             return
         out[g] = distinct
 
-    return group
+    return reduce_group
 
 
 @njit_stable
@@ -135,7 +135,7 @@ def _nunique_scratch(largest: int, dtype: np.dtype) -> tuple[npt.NDArray[np.numb
 
 
 _nunique_driver_factory, _nunique_mt_driver_factory = group_driver_factories(
-    "nunique", _nunique_group_factory, lambda nans: _nunique_scratch, NS_PER_VALUE_NUNIQUE
+    "nunique", _nunique_reduce_group_factory, lambda nans: _nunique_scratch, NS_PER_VALUE_NUNIQUE
 )
 
 
@@ -182,7 +182,7 @@ nunique_k = build_custom_kernel(
 
 
 @njit_stable
-def _mode_group(
+def _mode_reduce_group(
     g: int,
     a_sorted: npt.NDArray[np.number],
     counts: npt.NDArray[np.int64],
@@ -258,7 +258,7 @@ def _mode_scratch(
 
 # the mode has no nan variant: the missing values are in no selection
 _mode_driver_factory, _mode_mt_driver_factory = group_driver_factories(
-    "mode", lambda nans: _mode_group, lambda nans: _mode_scratch, NS_PER_VALUE_MODE
+    "mode", lambda nans: _mode_reduce_group, lambda nans: _mode_scratch, NS_PER_VALUE_MODE
 )
 
 

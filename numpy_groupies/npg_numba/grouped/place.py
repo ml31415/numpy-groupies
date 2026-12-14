@@ -30,7 +30,7 @@ _ranges = njit_stable(group_ranges)
 
 @njit_stable
 def place_values(
-    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int, skip_negative_idx: bool
+    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], n_groups: int, skip_negative_idx: bool
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], npt.NDArray[np.number]]:
     """The counting sort that places the values of every group in a block: the
     counts, the block starts, and the values in input order (a stable
@@ -39,7 +39,7 @@ def place_values(
     operation that uses them - and this one, the only place where they are
     put together.
     """
-    counts = _count(group_idx, size, skip_negative_idx)
+    counts = _count(group_idx, n_groups, skip_negative_idx)
     starts = _starts(counts)
     a_sorted = np.empty(group_idx.size, a.dtype)
     _place(group_idx, a, starts.copy(), a_sorted)
@@ -57,7 +57,7 @@ _PLACE_PADDING = 16
 
 @njit_stable(parallel=True)
 def place_values_mt(
-    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int, n_chunks: int, skip_negative_idx: bool
+    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], n_groups: int, n_chunks: int, skip_negative_idx: bool
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], npt.NDArray[np.number]]:
     """The counting sort of ``place_values`` over the threads, with its answer bit for bit.
 
@@ -68,11 +68,11 @@ def place_values_mt(
     input - and every chunk scatters its values from there.  No two chunks
     write into the same place.
 
-    The counters are ``n_chunks * size`` cells of eight bytes beside the
+    The counters are ``n_chunks * n_groups`` cells of eight bytes beside the
     values, which is what the caller weighs before it comes here.
     """
     n_values = group_idx.size
-    counters = np.zeros((n_chunks, size + _PLACE_PADDING), np.int64)
+    counters = np.zeros((n_chunks, n_groups + _PLACE_PADDING), np.int64)
     faults = np.zeros(n_chunks, np.int64)
     for c in nb.prange(n_chunks):
         counter = counters[c]
@@ -81,7 +81,7 @@ def place_values_mt(
             g = group_idx[i]
             if g < 0:
                 fault |= 1
-            elif g >= size:
+            elif g >= n_groups:
                 fault |= 2
             else:
                 counter[g] += 1
@@ -92,11 +92,11 @@ def place_values_mt(
     if fault & 1 and not skip_negative_idx:
         raise ValueError(NEGATIVE_INDICES)
     if fault & 2:
-        raise_too_large_for_size(size)
-    counts = np.zeros(size, np.int64)
-    starts = np.empty(size, np.int64)
+        raise_too_large_for_size(n_groups)
+    counts = np.zeros(n_groups, np.int64)
+    starts = np.empty(n_groups, np.int64)
     total = 0
-    for g in range(size):
+    for g in range(n_groups):
         starts[g] = total
         for c in range(n_chunks):
             in_chunk = counters[c, g]
@@ -132,7 +132,7 @@ class GroupMTSetup(NamedTuple):
 def group_mt_setup(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
-    size_arg: int,
+    n_groups: int,
     ns_per_value: float,
     n_threads: int,
     skip_negative_idx: bool,
@@ -148,17 +148,17 @@ def group_mt_setup(
     Jitted and disk cached like everything a compiled caller reaches into:
     numba cannot resolve an uncached callee from cached caller code.
     """
-    size = resolve_max_groups(group_idx, size_arg)
+    n_groups = resolve_max_groups(group_idx, n_groups)
     n_values = group_idx.size
-    if not should_use_group_mt(size, n_threads, n_values, ns_per_value):
+    if not should_use_group_mt(n_groups, n_threads, n_values, ns_per_value):
         return None
-    if size * n_threads * _PLACE_VALUES_PER_COUNTER <= n_values:
-        counts, starts, a_sorted = place_values_mt(group_idx, a, size, n_threads, skip_negative_idx)
+    if n_groups * n_threads * _PLACE_VALUES_PER_COUNTER <= n_values:
+        counts, starts, a_sorted = place_values_mt(group_idx, a, n_groups, n_threads, skip_negative_idx)
     else:
         # too many groups for a counter per group and thread: their memory
         # would come close to the one of the values, and the pass over them
         # to the work of the counting it saves
-        counts, starts, a_sorted = place_values(group_idx, a, size, skip_negative_idx)
-    n_ranges = group_chunk_count(n_threads, size)
+        counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
+    n_ranges = group_chunk_count(n_threads, n_groups)
     edges, largest = _ranges(counts, n_ranges)
     return GroupMTSetup(counts, starts, a_sorted, edges, largest)

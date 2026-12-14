@@ -164,7 +164,7 @@ def test_no_two_operations_share_compiled_identity():
 
 # the arguments every driver takes in front of the arguments of the operation,
 # and the ones of every parallel driver - one name for one slot everywhere
-_SEQUENTIAL_PARAMETERS = ["group_idx", "a", "size_arg", "out_dtype", "aux_dtype", "fill_value", "skip_negative_idx"]
+_SEQUENTIAL_PARAMETERS = ["group_idx", "a", "n_groups", "out_dtype", "aux_dtype", "fill_value", "skip_negative_idx"]
 _PARALLEL_PARAMETERS = ["n_threads", *_SEQUENTIAL_PARAMETERS, "extra", "machine", "state_bytes"]
 
 
@@ -215,7 +215,7 @@ def _values_of(name):
     return _TICKS if "tick_" in name else FLOAT_A
 
 
-def _call_sequential_driver(name, group_idx, size, skip_negative_idx):
+def _call_sequential_driver(name, group_idx, n_groups, skip_negative_idx):
     """The sequential driver of ``name`` called directly, with the dtypes its
     stub resolves for the values and a zero fill of the dtype of the answer."""
     handle = _HANDLES[name]
@@ -226,15 +226,16 @@ def _call_sequential_driver(name, group_idx, size, skip_negative_idx):
     answer = handle.stub(GROUP_IDX, _values_of(name), *extra)
     out_dtype = answer.dtype if isinstance(answer, np.ndarray) else np.dtype(object)
     fill = out_dtype.type(0)
-    return handle.driver(group_idx, values, size, out_dtype, out_dtype, fill, skip_negative_idx, *extra)
+    return handle.driver(group_idx, values, n_groups, out_dtype, out_dtype, fill, skip_negative_idx, *extra)
 
 
-def _reference(name, group_idx, size, skip_negative_idx):
+def _reference(name, group_idx, n_groups, skip_negative_idx):
     """The answer of the reference to the call of the driver - for a kernel of
     the ticks the answer to the durations of the ticks, in ticks."""
     values = _values_of(name)[: len(group_idx)]
     kwargs = {arg: default for arg, _annotation, default in func_extras(name)}
-    size = None if size < 0 else size
+    # the number of the groups is the size of the call, -1 none
+    size = None if n_groups < 0 else n_groups
     if "tick_" in name:
         durations = values.view("m8[ns]")
         expected = aggregate_ref(
@@ -269,19 +270,19 @@ def _assert_answer(name, result, expected):
     np.testing.assert_allclose(result, expected, rtol=1e-12, equal_nan=True)
 
 
-@pytest.mark.parametrize("size", [-1, 4, 6], ids=["scanned", "resolved", "larger"])
+@pytest.mark.parametrize("n_groups", [-1, 4, 6], ids=["scanned", "resolved", "larger"])
 @pytest.mark.parametrize("name", sorted(_HANDLES))
-def test_sequential_driver_resolves_size_itself(name, size):
-    """Every sequential driver takes the size the call asks for (-1: one past
-    the largest index) and the number of the groups the parallel driver
-    resolved already, which is handed back without a scan - the answer of the
+def test_sequential_driver_resolves_n_groups_itself(name, n_groups):
+    """Every sequential driver takes the number of the groups the call asks
+    for (-1: one past the largest index), or the one the parallel driver
+    counted already, which is handed back without a scan - the answer of the
     reference to both."""
-    result = _call_sequential_driver(name, GROUP_IDX, size, False)
-    _assert_answer(name, result, _reference(name, GROUP_IDX, size, False))
+    result = _call_sequential_driver(name, GROUP_IDX, n_groups, False)
+    _assert_answer(name, result, _reference(name, GROUP_IDX, n_groups, False))
 
 
 @pytest.mark.parametrize(
-    "group_idx, size, message",
+    "group_idx, n_groups, message",
     [
         (np.array([0, -1, 1]), -1, NEGATIVE_INDICES),
         (GROUP_IDX, 2, TOO_LARGE_FOR_SIZE.format(size=2)),
@@ -289,12 +290,12 @@ def test_sequential_driver_resolves_size_itself(name, size):
     ids=["negative", "too-large"],
 )
 @pytest.mark.parametrize("name", sorted(_HANDLES))
-def test_sequential_driver_complains_about_indices(name, group_idx, size, message):
+def test_sequential_driver_complains_about_indices(name, group_idx, n_groups, message):
     """The complaint about the indices is the one of the validation module, out
     of every sequential driver as well - the parallel driver falls back to it
-    with the size it resolved."""
+    with the number of the groups it resolved."""
     with pytest.raises(ValueError, match=re.escape(message)):
-        _call_sequential_driver(name, group_idx, size, False)
+        _call_sequential_driver(name, group_idx, n_groups, False)
 
 
 @pytest.mark.parametrize("name", sorted(_HANDLES))

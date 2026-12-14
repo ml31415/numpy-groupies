@@ -1,6 +1,6 @@
 """The drivers of the group path: the values are placed group by group, and one
-function answers every group from its block - sequential, or the groups cut
-into ranges for the threads.
+function reduces the block of every group to its value - sequential, or the
+groups cut into ranges for the threads.
 """
 
 import functools
@@ -25,7 +25,7 @@ from numpy_groupies.validation import count_groups
 # enters the gate through the fixed cost of the parallel path alone, which is
 # a smaller share of a call the more a value costs.
 
-# the scratch of a group function, by the size of the largest block and the
+# the scratch of a ``reduce_group``, by the size of the largest block and the
 # dtype of the values: a buffer, or a few of them
 Scratch: TypeAlias = npt.NDArray[np.number] | tuple[npt.NDArray[np.number], ...]
 ScratchFactory: TypeAlias = Callable[[int, np.dtype], Scratch]
@@ -33,7 +33,7 @@ ScratchFactory: TypeAlias = Callable[[int, np.dtype], Scratch]
 
 @njit_stable
 def no_scratch(largest: int, dtype: np.dtype) -> npt.NDArray[np.number]:
-    """the scratch of a group function that needs none"""
+    """the scratch of a ``reduce_group`` that needs none"""
     return np.empty(0, dtype)
 
 
@@ -46,21 +46,21 @@ def block_scratch(largest: int, dtype: np.dtype) -> npt.NDArray[np.number]:
 
 def _group_drivers(
     name: str,
-    group: Callable[..., None],
+    reduce_group: Callable[..., None],
     scratch: ScratchFactory,
     ns_per_value: float,
 ) -> tuple[Callable[..., Any], Callable[..., Any]]:
-    """The sequential and the parallel driver of an operation that answers
-    one value per group out of the block of its values, under the contract
-    of ``kernel.build``.
+    """The sequential and the parallel driver of an operation that reduces the
+    block of the values of every group to one value, under the contract of
+    ``kernel.build``.
 
     A counting sort places the values of every group in a contiguous block
-    (the order within a block is arbitrary), and ``group(g, a_sorted, counts,
-    starts, out, fill_value, scratch, extra)`` writes the answer of one block
-    into ``out[g]`` - ``extra`` the arguments the operation has of its own in
-    the one slot of the parallel driver: the tuple of them, the zero of an
-    operation that has none.  ``scratch(largest, dtype)`` allocates what a
-    group function needs beside the block, sized for the largest block it is
+    (the order within a block is arbitrary), and ``reduce_group(g, a_sorted,
+    counts, starts, out, fill_value, scratch, extra)`` reduces one block into
+    ``out[g]`` - ``extra`` the arguments the operation has of its own in the
+    one slot of the parallel driver: the tuple of them, the zero of an
+    operation that has none.  ``scratch(largest, dtype)`` allocates what
+    ``reduce_group`` needs beside the block, sized for the largest block it is
     going to see.
 
     The parallel driver cuts the *groups* into ranges: gate, counting sort and
@@ -73,22 +73,24 @@ def _group_drivers(
     """
     n_extras = len(func_extras(name))
 
-    # the work of the sequential driver, inlined into it by numba before the
-    # typing - one body for the drivers of every number of arguments, and no
-    # level of compiled calls of its own: such a level is a library numba
-    # optimizes and compiles to machine code once more, with every callee
-    # linked in.  ``size_arg`` is resolved here (see ``kernel.build``)
-    @njit_stable(name=f"{name}_answer_groups", inline="always")
-    def answer_groups(
+    # the work of the sequential driver - the values placed in one block per
+    # group, and ``reduce_group`` for every block - inlined into it by numba
+    # before the typing: one body for the drivers of every number of
+    # arguments, and no level of compiled calls of its own - such a level is
+    # a library numba optimizes and compiles to machine code once more, with
+    # every callee linked in.  ``n_groups`` is resolved here (see
+    # ``kernel.build``)
+    @njit_stable(name=f"{name}_reduce_groups", inline="always")
+    def reduce_groups(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        size_arg: int,
+        n_groups: int,
         out_dtype: np.dtype,
         fill_value: float,
         skip_negative_idx: bool,
         extra: ExtraSlot,
     ) -> npt.NDArray[np.number]:
-        n_groups = resolve_max_groups(group_idx, size_arg)
+        n_groups = resolve_max_groups(group_idx, n_groups)
         out = np.full(n_groups, fill_value, out_dtype)
         counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
         largest = 0
@@ -96,7 +98,7 @@ def _group_drivers(
             largest = max(largest, counts[g])
         room = scratch(largest, a.dtype)
         for g in range(n_groups):
-            group(g, a_sorted, counts, starts, out, fill_value, room, extra)
+            reduce_group(g, a_sorted, counts, starts, out, fill_value, room, extra)
         return out
 
     # the sequential driver takes the arguments of the operation one by one,
@@ -106,20 +108,20 @@ def _group_drivers(
         def driver(
             group_idx: npt.NDArray[np.integer],
             a: npt.NDArray[np.number],
-            size_arg: int,
+            n_groups: int,
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
             skip_negative_idx: bool,
         ) -> npt.NDArray[np.number]:
-            return answer_groups(group_idx, a, size_arg, out_dtype, fill_value, skip_negative_idx, 0)
+            return reduce_groups(group_idx, a, n_groups, out_dtype, fill_value, skip_negative_idx, 0)
 
     elif n_extras == 2:
 
         def driver(  # type: ignore[misc]
             group_idx: npt.NDArray[np.integer],
             a: npt.NDArray[np.number],
-            size_arg: int,
+            n_groups: int,
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
@@ -127,7 +129,7 @@ def _group_drivers(
             first: ExtraValue,
             second: ExtraValue,
         ) -> npt.NDArray[np.number]:
-            return answer_groups(group_idx, a, size_arg, out_dtype, fill_value, skip_negative_idx, (first, second))
+            return reduce_groups(group_idx, a, n_groups, out_dtype, fill_value, skip_negative_idx, (first, second))
 
     else:  # pragma: no cover - no operation of this shape takes another number of them
         raise NotImplementedError(f"no driver for the {n_extras} arguments of {name}")
@@ -138,7 +140,7 @@ def _group_drivers(
         n_threads: int,
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        size_arg: int,
+        n_groups: int,
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
@@ -151,7 +153,7 @@ def _group_drivers(
         # sequential driver behind it - inlined (``count_groups``): in this
         # parallel function the compiler spreads its scan over the threads (5
         # million indices: 0.5 ms against 1.5 ms)
-        n_groups = size_arg if size_arg >= 0 else count_groups(group_idx)
+        n_groups = n_groups if n_groups >= 0 else count_groups(group_idx)
         setup = group_mt_setup(group_idx, a, n_groups, ns_per_value, n_threads, skip_negative_idx)
         if setup is None:
             # not worth a parallel region: the sequential driver, bit for
@@ -173,7 +175,7 @@ def _group_drivers(
         for c in nb.prange(largest.size):
             room = rooms[c]
             for g in range(edges[c], edges[c + 1]):
-                group(g, a_sorted, counts, starts, out, fill_value, room, extra)
+                reduce_group(g, a_sorted, counts, starts, out, fill_value, room, extra)
         return out
 
     return driver, njit_stable(mt_driver, name=f"{name}_mt_driver", parallel=True)
@@ -181,17 +183,19 @@ def _group_drivers(
 
 def group_driver_factories(
     name: str,
-    group_factory: Callable[[bool], Callable[..., None]],
+    reduce_group_factory: Callable[[bool], Callable[..., None]],
     scratch_factory: Callable[[bool], ScratchFactory],
     ns_per_value: float,
 ) -> tuple[Callable[[bool], Any], Callable[[bool, Any], Any]]:
     """The two factories ``build_custom_kernel`` asks for - the one of the
     sequential driver and the one of the parallel driver, by the nan variant -
-    out of the group function and the scratch of an operation (see
+    out of the ``reduce_group`` and the scratch of an operation (see
     ``_group_drivers``)."""
 
     @functools.cache
     def drivers(nans: bool) -> tuple[Callable[..., Any], Callable[..., Any]]:
-        return _group_drivers(("nan" if nans else "") + name, group_factory(nans), scratch_factory(nans), ns_per_value)
+        return _group_drivers(
+            ("nan" if nans else "") + name, reduce_group_factory(nans), scratch_factory(nans), ns_per_value
+        )
 
     return (lambda nans: drivers(nans)[0]), (lambda nans, driver: drivers(nans)[1])

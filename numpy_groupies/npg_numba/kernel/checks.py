@@ -280,14 +280,15 @@ def array_type(dtype: np.dtype) -> nb.types.Type:
 
 
 @njit_stable
-def raise_too_large_for_size(size_arg: int) -> None:
-    """The complaint of an explicit size that is too small.
+def raise_too_large_for_size(n_groups: int) -> None:
+    """The complaint of an explicit number of the groups (the ``size`` of the
+    call) that is too small.
 
     Built in a function of its own: the numba string machinery inlined into
     the caller cost the hot loops of every operation ~15% - more than the
     size in the message is worth.
     """
-    raise ValueError(TOO_LARGE_SIZE_PREFIX + str(size_arg))
+    raise ValueError(TOO_LARGE_SIZE_PREFIX + str(n_groups))
 
 
 @register_overload(count_groups, inline="always")
@@ -308,38 +309,38 @@ def _count_groups_overload(group_idx: Any) -> Callable[..., int]:
 
 
 @njit_stable
-def checked_max_groups(group_idx: npt.NDArray[np.integer], size_arg: int) -> int:
+def checked_max_groups(group_idx: npt.NDArray[np.integer], n_groups: int) -> int:
     """The number of the groups of one aggregation, with every index known to
-    be below it: one past the largest index, or the explicitly requested size
-    where that is no smaller.
+    be below it: one past the largest index, or the explicitly requested
+    number (-1: none) where that is no smaller.
 
     The scan for the largest index is taken in any case.  It is for the scans
     that check no more than the sign of an index themselves - the first, the
     last and the arg-reductions: a check of the upper end in their loop
     measured 0.04 ms per half a million values, this scan 0.06 ms, and a
-    loop that checks would pay for both where no size is requested.
+    loop that checks would pay for both where no number is requested.
     """
-    n_groups: int = count_groups(group_idx)
-    if size_arg >= 0:
-        # an explicit size may be larger than the largest index, never smaller
-        if n_groups > size_arg:
-            raise_too_large_for_size(size_arg)
-        n_groups = size_arg
+    n_indexed: int = count_groups(group_idx)
+    if n_groups < 0:
+        return n_indexed
+    # an explicit number may be larger than the largest index, never smaller
+    if n_indexed > n_groups:
+        raise_too_large_for_size(n_groups)
     return n_groups
 
 
 @njit_stable
-def resolve_max_groups(group_idx: npt.NDArray[np.integer], size_arg: int) -> int:
+def resolve_max_groups(group_idx: npt.NDArray[np.integer], n_groups: int) -> int:
     """The number of the groups of one aggregation: the explicitly requested
-    size, or one past the largest group index if there is none.
+    number, or one past the largest group index where it is -1.
 
     The scan of the indices for their largest is a pass over all of them
     (3ms per ten million indices), so it is only worth its price when the
-    number is not known yet.  A requested size that is too small is not
+    number is not known yet.  A requested number that is too small is not
     complained about here: the kernel knows the number and keeps the bounds
     check of the indices - the complaint comes from there.
     """
-    if size_arg >= 0:
-        return size_arg
-    n_groups: int = count_groups(group_idx)
-    return n_groups
+    if n_groups >= 0:
+        return n_groups
+    n_indexed: int = count_groups(group_idx)
+    return n_indexed

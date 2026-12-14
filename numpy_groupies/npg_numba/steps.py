@@ -51,18 +51,18 @@ def step_indices(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
 # note in ``kernel.build.build_kernel``).
 
 
-def group_count(group_idx: npt.NDArray[np.integer], size: int, skip_negative_idx: bool) -> npt.NDArray[np.int64]:
+def group_count(group_idx: npt.NDArray[np.integer], n_groups: int, skip_negative_idx: bool) -> npt.NDArray[np.int64]:
     """bounds-checked per-group element counts; a negative index counts in no
     group where it is skipped, and is refused otherwise"""
-    counts = np.zeros(size, np.int64)
+    counts = np.zeros(n_groups, np.int64)
     for i in range(len(group_idx)):
         g = group_idx[i]
         if g < 0:
             if skip_negative_idx:
                 continue
             raise ValueError(NEGATIVE_INDICES)
-        if g >= size:
-            raise ValueError(TOO_LARGE_SIZE_PREFIX + str(size))
+        if g >= n_groups:
+            raise ValueError(TOO_LARGE_SIZE_PREFIX + str(n_groups))
         counts[g] += 1
     return counts
 
@@ -106,14 +106,14 @@ def group_ranges(
     summed they stay within the values, so the parallel path holds no more
     scratch than the sequential one.
     """
-    size = counts.size
+    n_groups = counts.size
     edges = np.zeros(n_ranges + 1, np.intp)
     largest = np.zeros(n_ranges, np.int64)
     total = int(counts.sum())
     target = max(total // n_ranges, 1)
     seen = 0
     part = 1
-    for g in range(size):
+    for g in range(n_groups):
         seen += counts[g]
         while part < n_ranges and seen > part * target:
             # the group that passed the target still belongs to the range before
@@ -123,8 +123,8 @@ def group_ranges(
     # hold no groups at all
     for part in range(1, n_ranges):
         if edges[part] == 0:
-            edges[part] = size
-    edges[n_ranges] = size
+            edges[part] = n_groups
+    edges[n_ranges] = n_groups
     for part in range(n_ranges):
         for g in range(edges[part], edges[part + 1]):
             largest[part] = max(largest[part], counts[g])

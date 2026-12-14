@@ -44,12 +44,14 @@ from numpy_groupies.validation import (
 #
 # The sequential driver, ``driver`` in python and ``{op}_driver`` compiled:
 #
-#     driver(group_idx, a, size_arg, out_dtype, aux_dtype, fill_value,
+#     driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value,
 #            skip_negative_idx, <the arguments of the operation>)
 #
-# ``size_arg`` is the size the call asks for (-1: one past the largest index)
-# or the number of the groups resolved already, and the driver resolves it
-# itself - ``resolve_max_groups`` hands a resolved one back without a scan.
+# ``n_groups``: the number of the groups, or -1 where it is not known yet and
+# the driver counts them (one past the largest index).  It is the number the
+# ``size`` of a call asks for, or the one a parallel driver counted already;
+# the driver resolves it into the same name, and ``resolve_max_groups`` hands
+# a known one back without a scan.
 # The arguments of the operation follow one by one, in the order of
 # ``functions.FUNC_EXTRAS``, and an operation without one takes nothing
 # there: the stub, ``kernel.call`` and the tick kernels call it so.  A driver
@@ -62,7 +64,7 @@ from numpy_groupies.validation import (
 #
 # The parallel driver, ``mt_driver`` in python and ``{op}_mt_driver`` compiled:
 #
-#     mt_driver(n_threads, group_idx, a, size_arg, out_dtype, aux_dtype,
+#     mt_driver(n_threads, group_idx, a, n_groups, out_dtype, aux_dtype,
 #               fill_value, skip_negative_idx, extra, machine, state_bytes)
 #
 # The thread count comes first, read of every call (``kernel.call``): a number
@@ -149,9 +151,9 @@ class KernelHandle(NamedTuple):
                     under, by name - the same call from python and jitted code
     ``driver``      the compiled sequential driver (see the contract at the
                     top of the module) - the stub, ``call`` and the tick
-                    kernels call it with fully resolved arguments, the size
-                    the one asked for (-1: from the indices) or the number of
-                    the groups resolved already
+                    kernels call it with fully resolved arguments, the
+                    number of the groups asked for (-1: from the indices) or
+                    counted already
     ``forced_fill`` the seeding default of the output (None: seeded with the
                     fill value itself)
     ``aux_widen``   the auxiliary dtype is the input dtype widened with
@@ -338,24 +340,24 @@ def build_kernel(
     if untouched is not None:
         untouched_c = njit_stable(untouched)
 
-        def fill_untouched(st: Any, size: int, fill_value: float) -> None:
+        def fill_untouched(st: Any, n_groups: int, fill_value: float) -> None:
             # a custom fill value also belongs to the untouched groups, whose
             # output was seeded with the forced default of the operation
             if forced_fill is not None and fill_differs(fill_value, forced_fill):
                 un = untouched_c(st)
-                for g in range(size):
+                for g in range(n_groups):
                     if un[g]:
                         st.out[g] = fill_value
 
     else:
 
-        def fill_untouched(st: Any, size: int, fill_value: float) -> None:
+        def fill_untouched(st: Any, n_groups: int, fill_value: float) -> None:
             pass
 
     fill_untouched = njit_stable(fill_untouched, name=f"{name}_fill_untouched")
 
     @njit_stable(name=f"{name}_finish_pass")
-    def finish_pass(st: Any, size: int, n_values: int, fill_value: float, extra: ExtraSlot) -> AResult:
+    def finish_pass(st: Any, n_groups: int, n_values: int, fill_value: float, extra: ExtraSlot) -> AResult:
         """The gate, the per-group finishing pass and the fill of the untouched
         groups - the same last third of an aggregation's work in the sequential
         and the parallel path."""
@@ -363,9 +365,9 @@ def build_kernel(
         # the state array is bound to a local: a write through the field of a
         # state that came out of a list lands in a copy of it and is lost
         out: AResult = st.out
-        for g in range(size):
+        for g in range(n_groups):
             out[g] = finish_c(st, g, fill_value, extra)
-        fill_untouched(st, size, fill_value)
+        fill_untouched(st, n_groups, fill_value)
         return out
 
     def build(nan_variant: bool) -> KernelHandle:
@@ -400,7 +402,7 @@ def build_kernel(
             st: Any,
             fill_value: float,
             extra: ExtraSlot,
-            size: int,
+            n_groups: int,
         ) -> int:
             # a function of its own on purpose: arrays living in the caller's
             # frame (allocated there, reached through the state) measure the
@@ -420,7 +422,7 @@ def build_kernel(
                 if ri < 0:
                     fault |= 1
                     continue
-                if ri >= size:
+                if ri >= n_groups:
                     fault |= 2
                     continue
                 update_(st, ri, i, a[i], fill_value, extra)
@@ -437,14 +439,14 @@ def build_kernel(
         def driver(
             group_idx: npt.NDArray[np.integer],
             a: npt.NDArray[np.number],
-            size_arg: int,
+            n_groups: int,
             out_dtype: np.dtype,
             aux_dtype: np.dtype,
             fill_value: float,
             skip_negative_idx: bool,
             extra: ExtraSlot = 0,
         ) -> AResult | list[AResult]:
-            n_groups = resolve_max_groups(group_idx, size_arg)
+            n_groups = resolve_max_groups(group_idx, n_groups)
             st = init_c(n_groups, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
             seed_c(st, a[first_in_group(group_idx) :])
             fault = kernel(group_idx, a, st, fill_value, extra, n_groups)
@@ -470,7 +472,7 @@ def build_kernel(
                 n_threads: int,
                 group_idx: npt.NDArray[np.integer],
                 a: npt.NDArray[np.number],
-                size_arg: int,
+                n_groups: int,
                 out_dtype: np.dtype,
                 aux_dtype: np.dtype,
                 fill_value: float,
@@ -482,7 +484,7 @@ def build_kernel(
                 # the count of the groups is inlined (``count_groups``): in this
                 # parallel function the compiler spreads its scan over the threads
                 # (5 million indices: 0.5 ms against 1.5 ms)
-                n_groups = size_arg if size_arg >= 0 else count_groups(group_idx)
+                n_groups = n_groups if n_groups >= 0 else count_groups(group_idx)
                 n_values = len(group_idx)
                 threads = mt_thread_plan(n_groups, n_threads, n_values, state_size, state_bytes, machine)
                 if threads < 2:
@@ -599,9 +601,9 @@ def build_custom_kernel(
     """Compose the kernels of an operation with a hand-written driver.
 
     ``driver_factory(nans)`` returns the compiled sequential driver, under the
-    contract at the top of the module.  For the pass structures that do not
-    fit the accumulate/finish pattern (median groups the data with a counting
-    sort before selecting, sort before ordering).
+    contract at the top of the module.  For the operations whose passes over
+    the data do not fit the accumulate/finish pattern (median groups the data
+    with a counting sort before selecting, sort before ordering).
 
     ``reject_fill`` says the driver cannot place a fill value: the kernel
     refuses one instead of ignoring it silently - a typing error to jitted
