@@ -192,11 +192,14 @@ _RUNNING_VALUES = {
     ids=["default", "fill", "dtype", "skip"],
 )
 @pytest.mark.parametrize("values", list(_RUNNING_VALUES))
-@pytest.mark.parametrize("func", ["cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"])
+@pytest.mark.parametrize(
+    "func", ["cumsum", "nancumsum", "cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"]
+)
 def test_running_functions_match_reference(impl, func, values, call):
-    # the running product and extremes of every group against the group loop,
-    # in the dtype the package resolves for them: the wide accumulator of the
-    # input's sign for the product, the dtype of the values for the extremes
+    # the running sum, product and extremes of every group against the group
+    # loop, in the dtype the package resolves for them: the ladder of the sum,
+    # the wide accumulator of the input's sign for the product, the dtype of
+    # the values for the extremes - a bool is counted, not or-ed
     group_idx = _RUNNING_LABELS.copy()
     if call.get("skip_negative_idx"):
         group_idx[[4, 10]] = -1

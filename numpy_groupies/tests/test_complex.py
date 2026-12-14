@@ -131,22 +131,28 @@ _RUNNING_PARTS_CASES = {
     "cummax-imaginary-nan": ("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),
     "cummin-imaginary-nan": ("cummin", [3 + 0j, complex(2, np.nan), 1 + 0j]),
     "nancummax-imaginary-nan": ("nancummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),
+    "nancummin-imaginary-nan": ("nancummin", [3 + 0j, complex(2, np.nan), 1 + 0j]),
     "cumprod-infinity": ("cumprod", [complex(np.inf, np.inf)] * 2),
     "nancumprod-infinity": ("nancumprod", [complex(np.inf, np.inf)] * 2),
 }
 
 
 @pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+@pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["all-rows", "skipped-row"])
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 @pytest.mark.parametrize(("func", "values"), list(_RUNNING_PARTS_CASES.values()), ids=list(_RUNNING_PARTS_CASES))
-def test_running_functions_match_reference_in_both_parts(impl, dtype, func, values):
+def test_running_functions_match_reference_in_both_parts(impl, dtype, func, values, skip_negative_idx):
     """Each part of the running value against the group loop - a nan in one
     part of a complex value is a nan of the whole value to numpy's testing,
-    whatever the other part holds."""
+    whatever the other part holds.  A skipped row in front of the group
+    leaves it pending."""
     group_idx = np.zeros(len(values), dtype=int)
+    if skip_negative_idx:
+        group_idx = np.r_[-1, group_idx]
+        values = [complex(5, 5), *values]
     a = np.array(values, dtype=dtype)
-    res = np.asarray(impl.aggregate(group_idx, a, func=func), dtype=dtype)
-    ref = aggregate_ref(group_idx, a, func=func)
+    res = np.asarray(impl.aggregate(group_idx, a, func=func, skip_negative_idx=skip_negative_idx), dtype=dtype)
+    ref = aggregate_ref(group_idx, a, func=func, skip_negative_idx=skip_negative_idx)
     np.testing.assert_array_equal(res.real, ref.real)
     np.testing.assert_array_equal(res.imag, ref.imag)
 

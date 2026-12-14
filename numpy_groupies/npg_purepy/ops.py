@@ -320,9 +320,16 @@ def _percentile(x: Sequence[Any], q: float = 50.0, method: str = "linear") -> An
     return _quantile(x, q / 100.0, method=method)
 
 
+def _is_integer(value: Any) -> bool:
+    """Whether the value is an integer - a bool of numpy's as well, which is
+    no Integral and whose addition is a logical or."""
+    return isinstance(value, numbers.Integral) or getattr(getattr(value, "dtype", None), "kind", None) == "b"
+
+
 def _widened(x: Sequence[Any]) -> list[Any]:
-    """the values of a group, the integers as python numbers, which do not wrap."""
-    if all(isinstance(val, numbers.Integral) for val in x):
+    """the values of a group, the integers and bools as python integers, which
+    do not wrap and add up."""
+    if all(_is_integer(val) for val in x):
         return [int(val) for val in x]
     return list(x)
 
