@@ -21,8 +21,7 @@ import numpy_groupies
 import numpy_groupies as npg
 from numpy_groupies import functions, validation
 from numpy_groupies.driver import aliasing
-from numpy_groupies.npg_numba import aggregate
-from numpy_groupies.npg_numba.dispatching import dispatch
+from numpy_groupies.npg_numba import aggregate, dispatch
 from numpy_groupies.npg_numpy.dispatching import _op_dict
 from numpy_groupies.registry import (
     FuncName,
@@ -266,12 +265,13 @@ def test_support_matrix_check_fails_where_docs_and_backend_disagree(impl, disagr
     backend: it fails for a backend that lacks a function the docs mark, and
     for docs that do not mark a function the backend has."""
     columns, rows = _the_support_matrix_of_the_docs()
-    names, *marks = rows[0]
+    # the row of the sum, which every backend has
+    names, *marks = next(row for row in rows if "sum" in row[0])
     if disagreement == "function missing from the backend":
-        impl = _compose_stub_backend(impl, without={names[0]})
+        impl = _compose_stub_backend(impl, without={"sum"})
     else:
-        rows = [(names, *["-"] * len(marks)), *rows[1:]]
-    with pytest.raises(AssertionError, match=names[0]):
+        rows = [(names, *["-"] * len(marks)) if row[0] == names else row for row in rows]
+    with pytest.raises(AssertionError, match="^sum and the"):
         _check_support_matrix_against_backend(impl, columns, rows)
 
 

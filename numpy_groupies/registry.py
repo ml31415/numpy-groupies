@@ -292,6 +292,20 @@ def merge_tables(families: Sequence[Any], table: str) -> dict[str, Any]:
     return merged
 
 
+def add_nan_forms(op_dict: Mapping[str, Callable[..., Any]]) -> dict[str, Callable[..., Any]]:
+    """The table of a backend with the nan form of every function beside it.
+
+    The nan form of a function is the operation itself, called under the name
+    that makes the driver leave the nans out - but for the functions without a
+    nan form, and the ones that register a nan form of their own.
+    """
+    table = dict(op_dict)
+    for name, op in op_dict.items():
+        if name not in funcs_no_separate_nan and not name.startswith("nan"):
+            table.setdefault("nan" + name, op)
+    return table
+
+
 def missing_impl_error(name: str | Callable[..., AScalar]) -> Exception:
     """The error for a function that is known but not implemented by this backend."""
     if isinstance(name, str) and name.startswith("nan") and name[3:] in funcs_no_separate_nan:

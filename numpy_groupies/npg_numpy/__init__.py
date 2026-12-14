@@ -1,5 +1,9 @@
 """The numpy implementation of aggregate: the vectorized operations, one per
-function, behind one dispatch shared with the other numpy based backend."""
+function, behind one dispatch shared with the other numpy based backend.
+
+``dispatch`` is the table of that dispatch, as in every backend: every name of
+a function and its aliases, with the operation of this backend behind it.
+"""
 
 from typing import Any
 

@@ -3,7 +3,9 @@ computed with python numbers, behind one dispatch.
 
 The entry point of the implementation is here - the operations themselves live
 in ``ops``, the table that dispatches a name to them in ``dispatching``, and
-the composition of the groups in ``compose``.
+the composition of the groups in ``compose``.  ``dispatch`` is the table of
+that dispatch, as in every backend: every name of a function and its aliases,
+with the operation of this backend behind it.
 """
 
 from __future__ import annotations

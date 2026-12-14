@@ -1,5 +1,7 @@
 """The numba implementation of aggregate: compiled per-dtype kernels behind
 one dispatch, with ``out=`` support and caching for custom callables.
+``dispatch`` is the table of that dispatch, as in every backend: every name of
+a function and its aliases, with the operation of this backend behind it.
 
 ``aggregate`` is the entry point; the modules beside it hold one kernel per
 function of the package, under that function's name.  A kernel is the compiled
