@@ -162,36 +162,6 @@ def _dtype_fill_plan(
     )
 
 
-def _count_ladder_rows(
-    func: str,
-    a_dtype: np.dtype,
-    dtype: npt.DTypeLike | None,
-    group_idx: npt.NDArray[np.integer],
-    skip_negative_idx: bool,
-) -> int:
-    """The number of the values the ladder of the sums climbs with: the rows
-    in groups, as the numpy backend counts them - a skipped row is in none -
-    or the number of all rows, where the ones in groups climb as far.
-
-    Zero where no ladder is climbed (another function, a dtype of the values
-    of no ladder, a dtype of the caller): one plan for every length there.  Without ``skip_negative_idx`` every row is in a group, and
-    no label is looked at.  With it, the rows in groups climb as far as all
-    rows once they are as many as the first count of the rung of all rows -
-    a few of them for the flags and the narrow integers - so they are counted
-    until they are: a call that skips few rows reads a few labels.
-    """
-    if dtype is not None or func not in _N_DEPENDENT_FUNCS or a_dtype not in _N_DEPENDENT_ADTYPES:
-        return 0
-    n = len(group_idx)
-    if not skip_negative_idx:
-        return n
-    least = _rung_start(func, a_dtype, n)
-    if least == 0:
-        return n
-    counted = int(_count_rows_in_groups(group_idx, least))
-    return n if counted >= least else counted
-
-
 # the first count of the rung of a sum, memoized like the plan it is asked
 # for - by the length of the call, so it serves the calls of one length again
 _rung_start = functools.lru_cache(maxsize=256)(resolve_rung_start)
@@ -212,6 +182,40 @@ def _count_rows_in_groups(group_idx: npt.NDArray[np.integer], least: int) -> int
             if counted == least:
                 break
     return counted
+
+
+def _count_ladder_rows(
+    func: str,
+    a_dtype: np.dtype,
+    dtype: npt.DTypeLike | None,
+    group_idx: npt.NDArray[np.integer],
+    skip_negative_idx: bool,
+) -> int:
+    """The number of the values the ladder of the sums climbs with: the rows
+    in groups, as the numpy backend counts them - a skipped row is in none -
+    or the number of all rows, where the ones in groups climb as far.
+
+    Zero where no ladder is climbed (another function, a dtype of the values
+    of no ladder, a dtype of the caller): one plan for every length there.
+
+    Without ``skip_negative_idx`` every row is in a group, and no label is
+    looked at.  With it, the rows in groups climb as far as all rows once
+    they are as many as the first count of the rung of all rows - a few of
+    them for the flags and the narrow integers - so they are counted until
+    they are: a call that skips few rows reads a few labels.
+    """
+    if dtype is not None or func not in _N_DEPENDENT_FUNCS or a_dtype not in _N_DEPENDENT_ADTYPES:
+        return 0
+    n = len(group_idx)
+    if not skip_negative_idx:
+        return n
+    least = _rung_start(func, a_dtype, n)
+    if least == 0:
+        return n
+    # (an array of numpy itself: the slow path hands on what the validation
+    # made of the labels, a subclass of an array among them)
+    counted = int(_count_rows_in_groups(np.asarray(group_idx), least))
+    return n if counted >= least else counted
 
 
 def _is_float16_fill(fill_value: AFillValue) -> bool:

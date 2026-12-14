@@ -571,30 +571,38 @@ def resolve_float_range(dtype: npt.DTypeLike) -> tuple[np.floating, np.floating]
 
 
 def is_beyond_float_range(fill_value: AFillValue, dtype: npt.DTypeLike) -> bool:
-    """Whether a number is finite and larger than the largest finite value of
-    a float dtype - in either part, of a complex number and of a complex dtype.
+    """Whether a finite number is an infinity as a float of a float dtype - in
+    either part, of a complex number and of a complex dtype: beyond the
+    largest finite value by more than it rounds, which is no fill a caller
+    named.
 
-    A float of the dtype would be an infinity, which is no fill a caller named.
     A nan and an infinity are floats of every width, and a number that merely
-    rounds is one as well (``0.1`` in ``float16``).
+    rounds is one as well - ``0.1`` in ``float16``, and ``3.4028235e+38``,
+    which is how numpy writes the largest float32, in ``float32``.
     """
     fill_kind = resolve_fill_kind(fill_value)
-    bounds = resolve_float_range(dtype)
-    if bounds is None or fill_kind is None or fill_kind not in "biufc":
+    if fill_kind is None or fill_kind not in "biufc":
         return False
-    largest = float(bounds[1])
+    try:
+        # numpy imported here, not at the top: the floats of a dtype are numpy's
+        import numpy as np  # noqa: PLC0415 - numpy is optional to this module
+    except ImportError:
+        return False
+    # (the float of a part: of a complex dtype, the float of its width)
+    part_type = np.finfo(np.dtype(dtype)).dtype.type
     number = cast("complex", fill_value)
     parts = (number.real, number.imag) if fill_kind == "c" else (number,)
     for part in parts:
-        if resolve_fill_kind(part) in ("b", "i", "u"):
-            # an integer of python is compared as it is: as a float it could
-            # be too large to be one
-            beyond = abs(int(cast("SupportsInt", part))) > largest
-        else:
+        try:
             value = float(cast("float", part))
-            beyond = value == value and abs(value) != float("inf") and abs(value) > largest
-        if beyond:
+        except OverflowError:
+            # an integer of python beyond every float of python, float64
             return True
+        if value != value or abs(value) == float("inf"):
+            continue
+        with np.errstate(over="ignore"):
+            if np.isinf(part_type(value)):
+                return True
     return False
 
 

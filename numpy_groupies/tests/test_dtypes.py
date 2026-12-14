@@ -668,6 +668,9 @@ def test_check_nton_shape_stays_quiet_for_agreeing_sizes():
         ("var", np.float32, 2**200, np.float64),
         ("first", np.complex64, 1e300j, np.complex128),
         ("first", np.float16, 0.1, np.float16),
+        ("first", np.float16, 65519.0, np.float16),
+        ("first", np.float16, 65520.0, np.float32),
+        ("first", np.float32, 3.4028235e38, np.float32),
         ("first", np.float32, np.inf, np.float32),
         ("first", np.float64, 2**1100, np.float64),
         # a fill of another kind widens nothing: the rule refuses it
@@ -689,7 +692,9 @@ def test_widen_for_fill(func, dtype, fill_value, widened):
 
 
 @pytest.mark.parametrize("func", ["sum", "cumsum"])
-@pytest.mark.parametrize("a_dtype", [np.bool_, np.int8, np.uint8, np.int16, np.uint16, np.int32, np.uint32, np.int64])
+@pytest.mark.parametrize(
+    "a_dtype", [np.bool_, np.int8, np.uint8, np.int16, np.uint16, np.int32, np.uint32, np.int64, np.uint64]
+)
 @pytest.mark.parametrize("n", [0, 1, 2, 127, 128, 129, 65537, 65538, 65539, 2**24, 2**31, 2**33])
 def test_resolve_rung_start(func, a_dtype, n):
     """The first count of the rung of ``n`` values is the count where the

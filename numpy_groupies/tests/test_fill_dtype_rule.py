@@ -127,13 +127,15 @@ _CALLS = [
         {"func": "sum", "fill_value": 1e300j, "dtype": np.complex64},
         {"func": "first", "fill_value": 2**1100},
         {"func": "max", "fill_value": 0.1, "dtype": np.float32},
+        {"func": "first", "fill_value": 3.4028235e38, "dtype": np.float32},
+        {"func": "mean", "fill_value": -65520.0, "dtype": np.float16},
         {"func": "min", "fill_value": np.inf, "dtype": np.float32},
     ),
     *_calls(INTS)({"func": "sum", "fill_value": 2**1100}, {"func": "mode", "fill_value": -(2**1100)}),
     # a whole number out of the range of integers handed out: wider integers
     *_calls(INTS8)({"func": "max", "fill_value": 300}, {"func": "topk", "k": 2, "fill_value": -200}),
     *_calls(UINTS8)({"func": "first", "fill_value": -1}, {"func": "mode", "fill_value": 300}),
-    *_calls(FLOATS16)({"func": "nanmax", "fill_value": 1e30}),
+    *_calls(FLOATS16)({"func": "nanmax", "fill_value": 1e30}, {"func": "first", "fill_value": 65519.0}),
     # sort and topk take no dtype, the one of the values neither (#269)
     *_calls(INTS)(
         {"func": "sort", "dtype": np.float32},

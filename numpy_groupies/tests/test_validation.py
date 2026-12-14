@@ -152,6 +152,10 @@ def test_string_width():
         (2**70, np.float32, True),
         (np.float64(1e300), np.float64, False),
         (1e38 + 1e38j, np.complex64, True),
+        # the largest float as numpy writes it, and a number that rounds to it
+        (3.4028235e38, np.float32, True),
+        (-65519.0, np.float16, True),
+        (65519, "float16", True),
         # a float among integers no caller asked for: the derivation widened
         # them for one that is no whole number of their range
         (1.5, np.int64, False),
@@ -208,6 +212,14 @@ def test_check_fill_of_result_takes(fill, dtype, requested):
             "fill_value -10000000000.0 is out of the range of float16, -6.55e+04 to 6.55e+04",
         ),
         (70000, np.float16, True, ValueError, "fill_value 70000 is out of the range of float16, -6.55e+04 to 6.55e+04"),
+        # half the spacing beyond the largest float16 rounds to an infinity
+        (
+            65520.0,
+            np.float16,
+            True,
+            ValueError,
+            "fill_value 65520.0 is out of the range of float16, -6.55e+04 to 6.55e+04",
+        ),
         (
             2**1100,
             np.float64,

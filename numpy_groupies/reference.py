@@ -311,28 +311,30 @@ def _cum_extreme(accumulate: Callable[..., Any]) -> Callable[..., Any]:
     return one_group
 
 
-def _is_beyond(number: Any, largest: float) -> bool:
-    """whether a real number is finite and larger than ``largest`` - an
-    integer of python compared as it is, since no float may hold it"""
-    if isinstance(number, (int, np.integer)):
-        return abs(int(number)) > largest
-    value = float(number)
-    return bool(np.isfinite(value)) and abs(value) > largest
+def _rounds_to_infinity(number: Any, dtype: np.dtype) -> bool:
+    """whether a finite real number is an infinity as a float of ``dtype`` (of
+    the width of the parts of a complex one) - an integer of python too large
+    for any float of python is one of every float"""
+    try:
+        value = float(number)
+    except OverflowError:
+        return True
+    with np.errstate(over="ignore"):
+        return bool(np.isfinite(value)) and bool(np.isinf(np.finfo(dtype).dtype.type(value)))
 
 
 def _holds(dtype: np.dtype, fill: Any) -> bool:
     """whether an answer of numbers of ``dtype`` holds the number ``fill`` as it
-    is: integers a whole number of their range, floats any number up to their
-    largest finite one (a nan and an infinity are floats, a number that
+    is: integers a whole number of their range, floats any number that is no
+    infinity as one of them (a nan and an infinity are floats, a number that
     rounds is held)"""
     if dtype.kind in "iu":
         if isinstance(fill, (float, np.floating)) and not (np.isfinite(fill) and float(fill).is_integer()):
             return False
         info = np.iinfo(dtype)
         return int(info.min) <= int(fill) <= int(info.max)
-    largest = float(np.finfo(dtype).max)
     parts = (fill.real, fill.imag) if isinstance(fill, (complex, np.complexfloating)) else (fill,)
-    return not any(_is_beyond(part, largest) for part in parts)
+    return not any(_rounds_to_infinity(part, dtype) for part in parts)
 
 
 # the wider dtypes an answer of numbers takes for a fill it does not hold, in
