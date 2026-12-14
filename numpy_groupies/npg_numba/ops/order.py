@@ -33,6 +33,7 @@ from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64
 from numpy_groupies.npg_numba.kernel.temporal import TickKernel, cut_towards_zero_c
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.temporal import NAT_TICK
+from numpy_groupies.validation import INTERPOLATION_FRACTION_OUT_OF_RANGE
 
 # the two neighbours of a median or a quantile are of one dtype, a type of the
 # values that reach the selections: constrained, the interpolation is checked
@@ -156,7 +157,8 @@ def _tick_pair_average(lower: int, upper: int) -> int:
     instead - ``a & b`` are the shared bits (in the mean once), ``a ^ b`` the
     differing ones (halved, and the shift of a negative number floors like
     the mean asks) - so ``q = (a & b) + ((a ^ b) >> 1)`` is
-    ``floor((a + b) / 2)`` over the whole int64 range.  An odd sum leaves a
+    ``floor((a + b) / 2)`` over the whole int64 range, in either order of the
+    two (the bits do not tell them apart).  An odd sum leaves a
     half (the low bit of ``a ^ b`` is the sum's parity), which the cut takes
     back towards zero (``exact.cut_towards_zero``).  Measured against a python
     ``Fraction`` over the corners of int64 and the halves (test_temporal, the
@@ -258,11 +260,43 @@ def _quantile_at(a_sorted: npt.NDArray[np.number], begin: int, m: int, q: float,
     return between
 
 
+# the sign bit of an int64, as the uint64 it is: the offset that takes the ticks
+# into the order of the uint64 (``_bias_tick``)
+_SIGN_BIT = np.uint64(9223372036854775808)
+
+
+@njit_stable(name="bias_tick")
+def _bias_tick(tick: int) -> np.uint64:
+    """The tick as a uint64 of the same order: ``tick + 2**63``, which takes
+    the smallest tick to zero and the largest to 2**64 - 1, so the difference
+    of two of them is their exact distance.  Spelled out in two halves, each
+    inside the range of its own arithmetic - not as a cast of the int64,
+    which keeps the bits in compiled code and is refused by numpy for a
+    negative number, and whose order is not the one of the ticks."""
+    if tick >= 0:
+        return np.uint64(tick) + _SIGN_BIT
+    # (tick + 2**63 - 1 + 1: the first sum is -1 at the least, the second 0)
+    return np.uint64(tick + 9223372036854775807 + 1)
+
+
+@njit_stable(name="unbias_tick")
+def _unbias_tick(biased: np.uint64) -> int:
+    """The tick a uint64 of ``_bias_tick`` stands for, ``biased - 2**63`` -
+    below the sign bit the distance to it is 1 to 2**63, one more than an
+    int64 holds at the far end, so it is taken one short and the one added
+    after."""
+    if biased >= _SIGN_BIT:
+        return int(np.int64(biased - _SIGN_BIT))
+    return -int(np.int64(_SIGN_BIT - biased - np.uint64(1))) - 1
+
+
 @njit_stable(name="multiply_words")
 def _multiply_words(a: np.uint64, b: np.uint64) -> tuple[np.uint64, np.uint64]:
-    """The 128-bit product of two uint64, as its high and its low 64 bits -
-    from the four products of their 32-bit words, each exact in a uint64,
-    and the carries of the middle words."""
+    """The 128-bit product of two uint64 - any two, every bit a digit - as
+    its high and its low 64 bits: from the four products of their 32-bit
+    words, each exact in a uint64, and the carries of the middle words (their
+    sum stays below 3 * 2**32, the high word below 2**64 as the product does).
+    The shifts out of the low word drop their high bits on purpose."""
     word = np.uint64(32)
     mask = np.uint64(0xFFFFFFFF)
     a_high, a_low = a >> word, a & mask
@@ -282,39 +316,56 @@ def _interpolate_ticks(lower: int, upper: int, gamma: float) -> int:
     the exact ``lower + (upper - lower) * gamma`` with its fraction of a tick
     cut towards zero - the compiled twin of ``exact.interpolate_ticks``.
 
-    Exact for every pair of int64 ticks and every float ``gamma`` in [0, 1):
-    the float is ``mantissa * 2**-shift`` with a mantissa of 53 bits, the
-    span of the two ticks is exact as a uint64 (up to 2**64 - 1), so their
-    product is an integer of at most 117 bits, held in two words, and the
-    shift splits it into the whole ticks and whether a fraction is left.
-    The whole ticks lie between the two neighbours, so their sum with the
-    lower one is a tick again, wraparound or not.  The middle is the one of
-    the median, bit for bit (``_tick_pair_average``).
+    Exact for every pair of int64 ticks, in either order, and every float
+    ``gamma`` in [0, 1]; a ``gamma`` outside, or a nan, is refused with the
+    ``ValueError`` of the python twin.  The ends answer the two ticks, the
+    middle the one of the median, bit for bit (``_tick_pair_average``).  In
+    between the float is ``mantissa * 2**-shift`` with a mantissa of 53 bits,
+    the distance of the two ticks is exact as a uint64 (up to 2**64 - 1), so
+    their product is an integer of at most 117 bits, held in two words, and
+    the shift splits it into the whole ticks and whether a fraction is left.
+    The whole ticks lie between the two neighbours, so the tick they lead to
+    is one again.  No step casts a signed tick into the unsigned words or
+    wraps around: the arithmetic answers the same on numpy's scalars of fixed
+    width where nothing is compiled (``NUMBA_DISABLE_JIT=1``).
     """
-    if gamma == 0.5:
-        return _tick_pair_average(lower, upper)
+    if not 0.0 <= gamma <= 1.0:
+        raise ValueError(INTERPOLATION_FRACTION_OUT_OF_RANGE)
     if gamma == 0.0:
         return lower
+    if gamma == 1.0:
+        return upper
+    if gamma == 0.5:
+        return _tick_pair_average(lower, upper)
+    # a gamma strictly between 0 and 1 has a fraction in [0.5, 1) and an
+    # exponent of zero or less: the mantissa is an integer below 2**53, exact
+    # in a float, and the shift 53 at least
     fraction, exponent = math.frexp(gamma)
-    # (a gamma below one has an exponent of zero or less: the shift is 53 at
-    # least, and the mantissa an integer below 2**53, exact in a float)
     mantissa = np.uint64(fraction * 9007199254740992.0)
     shift = 53 - exponent
-    span = np.uint64(upper) - np.uint64(lower)
-    high, low = _multiply_words(span, mantissa)
+    biased_lower, biased_upper = _bias_tick(lower), _bias_tick(upper)
+    descending = biased_upper < biased_lower
+    distance = biased_lower - biased_upper if descending else biased_upper - biased_lower
+    high, low = _multiply_words(distance, mantissa)
+    zero = np.uint64(0)
     one = np.uint64(1)
     if shift >= 128:
-        whole = np.uint64(0)
-        has_remainder = (high | low) != np.uint64(0)
+        whole = zero
+        has_remainder = (high | low) != zero
     elif shift >= 64:
         cut = np.uint64(shift - 64)
         whole = high >> cut
-        has_remainder = low != np.uint64(0) or (high & ((one << cut) - one)) != np.uint64(0)
+        has_remainder = low != zero or (high & ((one << cut) - one)) != zero
     else:
         cut = np.uint64(shift)
         whole = (low >> cut) | (high << (np.uint64(64) - cut))
-        has_remainder = (low & ((one << cut) - one)) != np.uint64(0)
-    floor = int(np.int64(np.uint64(lower) + whole))
+        has_remainder = (low & ((one << cut) - one)) != zero
+    if descending:
+        # down from the lower tick: the floor lies one further down where a
+        # fraction is left - and not below the upper tick
+        floor = _unbias_tick(biased_lower - whole - (one if has_remainder else zero))
+    else:
+        floor = _unbias_tick(biased_lower + whole)
     interpolated: int = cut_towards_zero_c(floor, has_remainder)
     return interpolated
 

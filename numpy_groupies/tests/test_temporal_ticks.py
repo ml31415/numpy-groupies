@@ -14,6 +14,10 @@ total, its fraction cut towards zero - the way numpy's mean and median of
 durations cut it (#282).
 """
 
+import os
+import re
+import subprocess
+import sys
 from fractions import Fraction
 
 import numpy as np
@@ -25,6 +29,7 @@ from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.ops.order import _interpolate_ticks, _tick_pair_average
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.tests.helpers import impl_name
+from numpy_groupies.validation import INTERPOLATION_FRACTION_OUT_OF_RANGE
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
 
@@ -595,15 +600,16 @@ def test_middle_and_mean_of_durations_answer_like_pandas(impl, rng):
 def test_interpolation_of_ticks_is_exact_over_whole_int64_range(rng, interpolate):
     # the tick a fraction of the way between two ticks is the exact value of
     # the python integers and the float of the fraction, cut towards zero -
-    # over the corners of int64, fractions of every size down to the
-    # smallest float, and twenty thousand random pairs; the middle is the
-    # one of the median, bit for bit
+    # over the corners of int64, both signs and spans beyond int64, the two
+    # ticks in either order, fractions of every size down to the smallest
+    # float and the two ends, and twenty thousand random pairs; the middle is
+    # the one of the median, bit for bit
     kernel = interpolate_ticks if interpolate == "python" else _interpolate_ticks
     lo = NAT
     corners = [lo, lo + 1, -(2**62) - 5, -3, -1, 0, 1, 3, 2**53 + 1, 2**62, INT64_MAX - 1, INT64_MAX]
-    gammas = [0.0, 0.5, 0.25, 0.75, 1 / 3, 0.1, 0.9, 0.49, 0.51, 2.0**-60, 1 - 2.0**-53, 5e-324]
-    pairs = [(a, b) for a in corners for b in corners if a <= b]
-    drawn = np.sort(rng.integers(lo, INT64_MAX, (20_000, 2), dtype=np.int64), axis=1)
+    gammas = [0.0, 1.0, 0.5, 0.25, 0.75, 1 / 3, 0.1, 0.9, 0.49, 0.51, 2.0**-60, 1 - 2.0**-53, 5e-324]
+    pairs = [(a, b) for a in corners for b in corners]
+    drawn = rng.integers(lo, INT64_MAX, (20_000, 2), dtype=np.int64, endpoint=True)
     pairs += [(int(a), int(b)) for a, b in drawn]
     fractions = rng.random(len(pairs))
     for (a, b), drawn_gamma in zip(pairs, fractions):
@@ -613,6 +619,61 @@ def test_interpolation_of_ticks_is_exact_over_whole_int64_range(rng, interpolate
             assert int(got) == want, (a, b, gamma)
         middle = kernel(a, b, 0.5) if interpolate == "python" else kernel(np.int64(a), np.int64(b), 0.5)
         assert int(middle) == int(_tick_pair_average(np.int64(a), np.int64(b)))
+
+
+@pytest.mark.parametrize("gamma", [-0.1, 1.5, -(2.0**-1074), 1 + 2.0**-52, np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize("interpolate", ["python", "compiled"])
+def test_interpolation_of_ticks_refuses_fraction_outside_unit_interval(interpolate, gamma):
+    # the fraction of the way between two ticks is in [0, 1]: one outside, a
+    # nan or an infinity, would extrapolate or answer garbage - both twins
+    # refuse it in the same words, the compiled one in compiled code too
+    kernel = interpolate_ticks if interpolate == "python" else _interpolate_ticks
+    with pytest.raises(ValueError, match=re.escape(INTERPOLATION_FRACTION_OUT_OF_RANGE)):
+        kernel(0, 10, gamma)
+
+
+@pytest.mark.parametrize("pair", [(0, 10), (10, 0), (NAT, INT64_MAX), (INT64_MAX, NAT), (-3, -3)], ids=str)
+@pytest.mark.parametrize("interpolate", ["python", "compiled"])
+def test_interpolation_of_ticks_answers_its_ends(interpolate, pair):
+    # a fraction of zero is the first tick, one of one the second - in either
+    # order, and for two ticks at the two ends of int64
+    kernel = interpolate_ticks if interpolate == "python" else _interpolate_ticks
+    lower, upper = pair
+    assert int(kernel(lower, upper, 0.0)) == lower
+    assert int(kernel(lower, upper, 1.0)) == upper
+
+
+def test_interpolation_of_ticks_answers_alike_uncompiled():
+    # the compiled twin runs on numpy's scalars of fixed width, so it answers
+    # the same where numba compiles nothing - no cast of a negative int64 into
+    # uint64 that only compiled code would take (numpy refuses it), no sum
+    # that wraps.  Run in a process of its own, with the warnings of numpy's
+    # scalar arithmetic as errors
+    script = """
+import warnings
+warnings.simplefilter("error")
+from fractions import Fraction
+from numpy_groupies.npg_numba.ops.order import _interpolate_ticks
+assert not hasattr(_interpolate_ticks, "py_func"), "compiled"
+lo, hi = -(2**63), 2**63 - 1
+values = [lo, lo + 1, -(2**62) - 5, -3, 0, 3, 2**62, hi - 1, hi]
+for a in values:
+    for b in values:
+        for gamma in (0.0, 1.0, 0.5, 0.25, 0.75, 1 / 3, 2.0**-60, 1 - 2.0**-53, 5e-324):
+            want = int(a + (b - a) * Fraction(gamma))
+            assert int(_interpolate_ticks(a, b, gamma)) == want, (a, b, gamma)
+try:
+    _interpolate_ticks(0, 10, float("nan"))
+except ValueError:
+    pass
+else:
+    raise AssertionError("a nan passed")
+"""
+    env = {**os.environ, "NUMBA_DISABLE_JIT": "1"}
+    done = subprocess.run(
+        [sys.executable, "-c", script], check=False, env=env, capture_output=True, text=True, timeout=600
+    )
+    assert done.returncode == 0, done.stderr
 
 
 def test_jitted_tick_quantile_answers_middle_of_median():
