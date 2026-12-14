@@ -1,6 +1,7 @@
 """The mean of integers where float64 would round it: the sums of the groups as
 python integers, shared by the backends and the temporal operations - and the
-one cut of an exact quotient into an integer, towards zero like numpy."""
+one cut of an exact quotient into an integer, towards zero like numpy's mean,
+which the mean, the median and the quantile of temporal values all take."""
 
 from typing import Any, SupportsFloat, TypeVar, cast
 
@@ -34,6 +35,21 @@ def divide_towards_zero(total: int, count: int) -> int:
     """The exact quotient of two python integers, cut towards zero."""
     quotient, remainder = divmod(total, count)
     return cut_towards_zero(quotient, remainder != 0)
+
+
+def interpolate_ticks(lower: int, upper: int, gamma: float) -> int:
+    """The tick a fraction ``gamma`` of the way from ``lower`` to ``upper``:
+    the exact ``lower + (upper - lower) * gamma`` of the python integers and
+    the float, its fraction of a tick cut towards zero - the rule of the mean
+    and the median of temporal values, so the quantile at a half is the
+    middle of the median (``divide_towards_zero(lower + upper, 2)``) for
+    every pair of ticks.  A float is a dyadic fraction, so the product is an
+    exact quotient of integers: no tick is lost to a float64 product, however
+    far apart the two ticks lie.
+    """
+    numerator, denominator = gamma.as_integer_ratio()
+    quotient, remainder = divmod((upper - lower) * numerator, denominator)
+    return cut_towards_zero(lower + quotient, remainder != 0)
 
 
 def exact_integer_group_mean(

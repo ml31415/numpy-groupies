@@ -15,6 +15,8 @@ The exact arithmetic of the ticks has a module of its own
 another (:mod:`.kernels.test_temporal`).
 """
 
+from fractions import Fraction
+
 import numpy as np
 import pytest
 
@@ -350,31 +352,30 @@ def test_timedelta_median_nat_poisons(impl):
     )
 
 
-@pytest.mark.parametrize("q, want", [(0.0, 31), (0.25, 45), (0.5, 59), (0.75, 90), (1.0, 120)])
+@pytest.mark.parametrize("q, want", [(0.0, 31), (0.25, 45), (0.5, 59), (0.75, 89), (1.0, 120)])
 def test_timedelta_quantile_linear(impl, q, want):
-    # numpy's linear method on the sorted group [31, 59, 120]: the quantile
-    # of 0.75 falls between the 59 and the 120, and numpy takes the upper
-    # one minus the half of the difference - 120 - 30 = 90
+    # the linear method on the sorted group [31, 59, 120]: the quantile of
+    # 0.75 falls half way between the 59 and the 120, 89.5, cut towards zero
+    # to 89 like the mean and the median - numpy answers 90 there, the upper
+    # one minus the cut half of the difference (numpy/numpy#33692)
     group_idx = np.array([0, 0, 0])
     a = np.array([120, 31, 59], dtype="m8[s]")
     res = impl.aggregate(group_idx, a, func="quantile", q=q, size=1)
     assert int(np.asarray(res).view(np.int64)[0]) == want
-    assert int(np.asarray(res).view(np.int64)[0]) == int(np.quantile(a, q).view("m8[s]").astype(np.int64))
     res_pct = impl.aggregate(group_idx, a, func="percentile", q=100 * q, size=1)
     assert int(np.asarray(res_pct).view(np.int64)[0]) == want
 
 
 @pytest.mark.parametrize("method", ["linear", "lower", "higher", "nearest", "midpoint"])
 @pytest.mark.parametrize("q", [0.0, 0.1, 0.25, 1 / 3, 0.5, 0.6, 0.75, 0.9, 1.0])
-def test_temporal_quantile_answers_like_numpy(impl, rng, method, q):
-    # numpy computes the quantile of a temporal value (numpy/numpy#11620,
-    # closed with numpy/numpy#11627): it interpolates between the two ticks
-    # the quantile falls between, in the arithmetic of the ticks - the
-    # difference of the two is a duration, its product with the fraction is
-    # truncated towards zero, and the answer is a tick again.  The two
-    # backends answer the same as numpy does, tick for tick, over values of
-    # every size - the ticks of a nanosecond timestamp are around 1.6e18,
-    # far beyond the window a float64 holds exactly.
+def test_temporal_quantile_is_exact_value_cut_towards_zero(impl, rng, method, q):
+    # the quantile of temporal values interpolates between the two ticks it
+    # falls between, exactly, and cuts the fraction of a tick towards zero -
+    # the rule of the mean and the median, measured against the python
+    # integers over values of every size (the ticks of a nanosecond timestamp
+    # are around 1.6e18, far beyond the window a float64 holds exactly).
+    # numpy's own quantile differs by a tick where it anchors at the upper
+    # tick (numpy/numpy#33692); the methods that pick a tick are numpy's
     group_idx = rng.integers(0, 3, 24)
     scale = 10**18
     ticks = rng.integers(-scale, scale, 24).astype(np.int64)
@@ -385,21 +386,29 @@ def test_temporal_quantile_answers_like_numpy(impl, rng, method, q):
             mask = group_idx == g
             if not mask.any():
                 continue
-            want = np.quantile(a[mask], q, method=method)
-            assert res[g] == want, (unit, method, q, g)
+            ordered = sorted(int(tick) for tick in ticks[mask])
+            position = q * (len(ordered) - 1)
+            low, high = int(np.floor(position)), min(int(np.ceil(position)), len(ordered) - 1)
+            if method in ("lower", "higher", "nearest") or low == high:
+                want = int(np.quantile(a[mask], q, method=method).view(np.int64))
+            else:
+                fraction = Fraction(1, 2) if method == "midpoint" else Fraction(position - low)
+                want = int(ordered[low] + (ordered[high] - ordered[low]) * fraction)
+            assert int(np.asarray(res).view(np.int64)[g]) == want, (unit, method, q, g)
 
 
 @pytest.mark.parametrize("method", ["linear", "lower", "higher", "nearest", "midpoint"])
-def test_temporal_percentile_answers_like_numpy(impl, method):
-    # the percentile is the quantile of the fraction of a hundred
+def test_temporal_percentile_answers_like_reference(impl, method):
+    # the percentile is the quantile of the fraction of a hundred, the
+    # quantile the reference spells out on the python integers
     group_idx = np.array([0, 0, 0, 1, 1])
     a = np.array(["2020-01-01", "2020-05-01", "2020-03-01", "2020-02-01", "2020-06-01"], dtype="M8[s]")
     for q in (0.0, 25.0, 50.0, 75.0, 100.0):
         res = impl.aggregate(group_idx, a, func="percentile", q=q, method=method, size=2)
         for g in range(2):
             mask = group_idx == g
-            want = np.percentile(a[mask], q, method=method)
-            assert res[g] == want, (method, q, g)
+            want = aggregate_ref(np.zeros(int(mask.sum()), dtype=int), a[mask], func="percentile", q=q, method=method)
+            assert res[g] == want[0], (method, q, g)
 
 
 def test_datetime_quantile_propagates_nat(impl):

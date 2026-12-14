@@ -5,7 +5,7 @@
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.exact import divide_towards_zero
+from numpy_groupies.exact import divide_towards_zero, interpolate_ticks
 from numpy_groupies.fills import nan_of
 from numpy_groupies.interpolation import interpolate
 from numpy_groupies.npg_numpy.steps import group_order
@@ -179,11 +179,14 @@ def _temporal_group_quantile(
     q: float,
     method: str = "linear",
 ) -> npt.NDArray[np.int64]:
-    """The quantile of the ticks of every group, tick for tick like numpy:
-    the difference of the two neighbours scaled by the fraction, the product
-    truncated towards zero like numpy's multiplication of a duration and a
-    float (the two branches of its ``_lerp``) - below a half the answer grows
-    from the lower neighbour, from a half on it shrinks from the upper one.
+    """The quantile of the ticks of every group: the exact value between the
+    two neighbours on the ticks, its fraction cut towards zero
+    (``exact.interpolate_ticks``) - the rule of the mean and the median of
+    temporal values, so the quantile at a half is the median.  numpy's own
+    quantile of durations anchors at the upper neighbour from a half on and
+    truncates a float product there (numpy/numpy#33692); the package does not
+    follow it.  ``lower``, ``higher`` and ``nearest`` pick a tick as numpy
+    picks it.
     """
     order = np.argsort(group_idx, kind="stable")
     values = ticks[order]
@@ -210,7 +213,7 @@ def _temporal_group_quantile(
             ret[grp] = np.partition(block, high)[high]
             continue
         # the two neighbours it falls between: the midpoint takes their mean,
-        # the fraction of a half in numpy's interpolation
+        # the fraction of a half
         gamma = 0.5 if method == "midpoint" else position - low
         if low == high:
             ret[grp] = np.partition(block, high)[high]
@@ -218,13 +221,7 @@ def _temporal_group_quantile(
         # the element at the upper index lands sorted, the ones before it
         # stay unsorted - their largest is the one below
         part = np.partition(block, high)
-        difference = int(part[high]) - int(part[:high].max())
-        if gamma < 0.5:
-            # the product truncates towards zero, like numpy's duration
-            # times float
-            ret[grp] = int(part[:high].max()) + int(np.float64(difference) * np.float64(gamma))
-        else:
-            ret[grp] = int(part[high]) - int(np.float64(difference) * np.float64(1 - gamma))
+        ret[grp] = interpolate_ticks(int(part[:high].max()), int(part[high]), float(gamma))
     ret[counts == 0] = fill_tick
     return ret
 
@@ -238,8 +235,7 @@ def _temporal_group_median(
     """The median of the ticks of every group, exact: the two middles of an
     even group add up as python integers, so even ticks at the edges of int64
     cannot wrap the sum, and their half is cut towards zero like numpy's
-    median of durations - one tick below the quantile at ``q=0.5`` where that
-    half is positive, as in numpy.
+    median of durations - the middle the quantile at ``q=0.5`` takes as well.
     """
     order = np.argsort(group_idx, kind="stable")
     values = ticks[order]
@@ -290,8 +286,7 @@ def temporal_quantile(
 ) -> npt.NDArray[np.int64]:
     """The quantile of the ticks, behind the signature the temporal wrapper
     calls with - the interpolation scales a tick difference by a fraction, a
-    product no int64 arithmetic holds, the way numpy runs it on the durations
-    of the values.
+    product no int64 arithmetic holds, exact in python integers.
     """
     return _temporal_group_quantile(group_idx, ticks, size, fill_tick, fraction, method)
 

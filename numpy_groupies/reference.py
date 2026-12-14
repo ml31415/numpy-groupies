@@ -29,6 +29,7 @@ sorted.
 """
 
 from collections.abc import Callable
+from fractions import Fraction
 from typing import Any, cast
 
 import numpy as np
@@ -101,8 +102,39 @@ def _at_a_position(numpy_function: Callable[..., Any]) -> Callable[[np.ndarray, 
     return one_group
 
 
+def _temporal_quantile_ref(values: npt.NDArray[np.generic], q: float, method: str) -> Any:
+    """the quantile of one group of dates or durations: the exact value on the
+    ticks between the two neighbours, its fraction of a tick cut towards zero.
+
+    The rule of the mean and the median of temporal values, so the quantile
+    at a half is the median.  numpy's own quantile of durations does not keep
+    it - it anchors at the upper neighbour from a half on and truncates a
+    float product there (numpy/numpy#33692) - so it is spelled out here on the
+    python integers instead.  A NaT among the values is the answer.
+    """
+    if np.isnat(values).any():
+        return np.array("NaT", dtype=values.dtype)[()]
+    ticks = sorted(int(tick) for tick in values.view(np.int64))
+    pos = q * (len(ticks) - 1)
+    lower = int(np.floor(pos))
+    upper = min(int(np.ceil(pos)), len(ticks) - 1)
+    if method == "nearest":
+        index = min(int(np.round(pos)), len(ticks) - 1)
+    elif method == "lower" or lower == upper:
+        index = lower
+    elif method == "higher":
+        index = upper
+    else:
+        fraction = Fraction(1, 2) if method == "midpoint" else Fraction(pos - lower)
+        # int() of a fraction cuts it towards zero
+        tick = int(ticks[lower] + (ticks[upper] - ticks[lower]) * fraction)
+        return np.array(tick, dtype=np.int64).view(values.dtype)[()]
+    return np.array(ticks[index], dtype=np.int64).view(values.dtype)[()]
+
+
 def _quantile_ref(values: npt.NDArray[np.number], q: float = 0.5, method: str = "linear") -> Any:
-    """the quantile of one group, the way numpy computes it.
+    """the quantile of one group, the way numpy computes it - but for dates
+    and durations, whose rule is spelled out in ``_temporal_quantile_ref``.
 
     numpy's own quantile takes real values only, so a group of complex values
     is ordered the way numpy orders complex values in its median - the real
@@ -110,6 +142,8 @@ def _quantile_ref(values: npt.NDArray[np.number], q: float = 0.5, method: str = 
     interpolates between the two values it falls between as it does for the
     real ones.
     """
+    if values.dtype.kind in "mM":
+        return _temporal_quantile_ref(values, q, method)
     if values.dtype.kind != "c":
         # the method is one of the names numpy knows - numpy says so where it is not
         quantile: Callable[..., Any] = np.quantile
