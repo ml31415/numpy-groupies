@@ -1,0 +1,97 @@
+"""The parallel drivers called directly, under the contract of ``kernel.build``:
+the thread count in front, the arguments of the operation in one slot, the
+limits of the machine and the bytes of the state behind them.
+
+With one thread a parallel driver runs the sequential one, and its answer is
+the same bytes; with more of them it is the same answer - the same bytes again
+where the groups are cut into ranges or the chunks keep the first or the last
+value, the same up to the order of the additions where chunks are summed.
+"""
+
+from importlib import import_module
+
+import numpy as np
+import pytest
+
+from numpy_groupies.functions import func_extras
+from numpy_groupies.npg_numba import mt
+from numpy_groupies.npg_numba.kernel.call import StateLayout
+from numpy_groupies.tests.mt.helpers import N_GROUPS, assert_same
+
+# the parallel paths compile kernels of their own: the shard of the threads
+pytestmark = pytest.mark.mt
+
+_OP_MODULES = ("reductions", "averaging", "argreductions", "order", "sorting", "distinct")
+
+
+def _parallel_handles():
+    """``(operation name, handle)`` of every operation that has a parallel
+    driver, plain and nan variant, the kernels of the ticks with them."""
+    for module_name in _OP_MODULES:
+        module = import_module(f"numpy_groupies.npg_numba.ops.{module_name}")
+        for pair in vars(module).values():
+            if type(pair).__name__ != "KernelPair":
+                continue
+            for handle in (pair.plain, pair.nan_variant):
+                if handle is not None and handle.mt_driver is not None:
+                    yield handle.name, handle
+
+
+_HANDLES = dict(_parallel_handles())
+
+
+def _calls(name, group_idx, values):
+    """The sequential and the parallel driver of ``name``, called as
+    ``kernel.call`` calls them: the dtypes the stub resolves, a zero fill of
+    the dtype of the answer, the arguments of the operation at their defaults
+    - one by one for the sequential driver, in the one slot of the parallel
+    one."""
+    handle = _HANDLES[name]
+    if "tick_" in name:
+        # the kernels of the ticks take int64 ticks
+        values = np.nan_to_num(values).astype(np.int64)
+    else:
+        # below one in magnitude, by a power of two: the sums stay exact, and
+        # no product of a chunk overflows - an infinite chunk times a zero one
+        # is a nan the sequential product never meets
+        values = values / 1024
+    extra = tuple(default for _arg, _annotation, default in func_extras(name))
+    slot = 0 if not extra else extra[0] if len(extra) == 1 else extra
+    out_dtype = handle.stub(group_idx[:10], values[:10], *extra).dtype
+    fill = out_dtype.type(0)
+    state_bytes = handle.state_bytes_per_group_of(StateLayout(out_dtype, out_dtype, values.dtype))
+
+    def sequential(size):
+        return handle.driver(group_idx, values, size, out_dtype, out_dtype, fill, False, *extra)
+
+    def parallel(n_threads, size, machine):
+        return handle.mt_driver(
+            n_threads, group_idx, values, size, out_dtype, out_dtype, fill, False, slot, machine, state_bytes
+        )
+
+    return sequential, parallel
+
+
+@pytest.mark.parametrize("size", [-1, N_GROUPS + 2], ids=["scanned", "given"])
+@pytest.mark.parametrize("name", sorted(_HANDLES))
+def test_parallel_driver_on_one_thread_is_sequential_driver(name, size, group_data):
+    """One thread is the sequential path, bit for bit."""
+    sequential, parallel = _calls(name, *group_data)
+    want = sequential(size)
+    got = parallel(1, size, mt.machine_limits())
+    assert got.dtype == want.dtype
+    assert got.tobytes() == want.tobytes()
+
+
+@pytest.mark.parametrize("n_threads", [2, 4])
+@pytest.mark.parametrize("size", [-1, N_GROUPS + 2], ids=["scanned", "given"])
+@pytest.mark.parametrize("name", sorted(_HANDLES))
+def test_parallel_driver_on_more_threads_gives_same_answer(name, size, n_threads, group_data):
+    """More threads, forced past the cost model, give the same answer - up to
+    the order of the additions of the chunks."""
+    sequential, parallel = _calls(name, *group_data)
+    want = sequential(size)
+    machine = mt.machine_limits()._replace(forced_threads=n_threads)
+    got = parallel(n_threads, size, machine)
+    assert got.dtype == want.dtype
+    assert_same(got, want, rtol=1e-12)
