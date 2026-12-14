@@ -80,52 +80,29 @@ def random_values(rng, size):
     return rng.standard_normal(size)
 
 
-def is_supported(impl, func):
-    """True if the backend runs ``func``.
+def is_function_available(impl, func):
+    """False only for a function of the package the backend has no operation for.
 
-    The dispatch table of the backend answers it; the answer is a lookup and
-    nothing else - asking the backend to run the function would make the numba
-    backend compile a kernel per function in every worker of the parallel run,
-    which is where the minutes of a cold run went.  A name the table does not
-    hold, or holds without an operation, is not supported.  A callable that
-    is no alias of a function of the package is the caller's own, and runs.
-    Accepts a backend module or its ``_BackendProxy``, and a function name or
-    callable.
-    """
-    resolved = _look_up_in_dispatch(impl, func)
-    if resolved is None:
-        # a name the table does not hold is no function of the backend, a
-        # callable it does not hold is the caller's own
-        return not isinstance(func, str)
-    return resolved.op is not None
-
-
-def is_missing_function(impl, func):
-    """True for a function of the package that the backend lacks.
-
-    The table of a backend holds every name of the package, the ones the
-    backend lacks without an operation.  A name the table does not hold is
-    no function of the package: a test that asks for it asks for its
-    refusal, and is no function the backend is missing.
-    """
-    resolved = _look_up_in_dispatch(impl, func)
-    return resolved is not None and resolved.op is None
-
-
-def _look_up_in_dispatch(impl, func):
-    """What the dispatch table of the backend holds for ``func``, or None.
-
-    Every backend hands out its table as ``dispatch``, and so does the stub
-    backend of a test.
+    The dispatch table of the backend answers it - the one it hands out as
+    ``dispatch``, as the stub backend of a test does; the answer is a lookup
+    and nothing else - asking the backend to run the function would make the
+    numba backend compile a kernel per function in every worker of the
+    parallel run, which is where the minutes of a cold run went.  The table
+    holds every name of the package, the ones the backend lacks without an
+    operation.  A callable of the caller, and a name that is no function of
+    the package at all, are not the backend's to lack: a test that passes such
+    a name asks for its refusal, and is not deselected.  Accepts a backend
+    module or its ``_BackendProxy``, and a function name or callable.
     """
     table = impl.dispatch
     try:
         # a get, not a subscript: the subscript resolves every func the table
         # does not hold as a callable of the caller
-        return table.get(func)
+        resolved = table.get(func)
     except TypeError:
-        # a func that cannot be a key of a dict is held by no table
-        return None
+        # a func that cannot be a key of a dict is the caller's own
+        return True
+    return resolved is None or resolved.op is not None
 
 
 def _wrap_notimplemented_skip(impl, name=None):

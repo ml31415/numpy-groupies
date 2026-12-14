@@ -39,8 +39,7 @@ from numpy_groupies.registry import (
 from numpy_groupies.tests.helpers import (
     assert_same_result,
     impl_name,
-    is_missing_function,
-    is_supported,
+    is_function_available,
 )
 
 
@@ -229,8 +228,8 @@ def _check_support_matrix_against_backend(impl, columns, rows):
 
     for names, *marks in rows:
         for name in names:
-            supported = is_supported(impl, name)
-            assert supported == (marks[column] == "x"), f"{name} and the {name_of_the_backend} backend"
+            available = is_function_available(impl, name)
+            assert available == (marks[column] == "x"), f"{name} and the {name_of_the_backend} backend"
 
 
 def _compose_stub_backend(impl, without):
@@ -275,27 +274,24 @@ def test_support_matrix_check_fails_where_docs_and_backend_disagree(impl, disagr
         _check_support_matrix_against_backend(impl, columns, rows)
 
 
-def test_is_supported_answers_from_dispatch_table(impl):
-    """``is_supported`` reads the dispatch table of the backend.
+def test_is_function_available_answers_from_dispatch_table(impl):
+    """``is_function_available`` reads the dispatch table of the backend.
 
-    Every function of the package is in the table of every backend today, a
-    name the table does not hold is no function of the backend - nor one it
-    is missing - and a callable of the caller is the caller's own.
+    Every function of the package has an operation in the table of every
+    backend today.  A name that is no function of the package and a callable
+    of the caller are not the backend's to lack.
     """
-    assert all(is_supported(impl, name) for name in function_names())
-    assert not any(is_missing_function(impl, name) for name in function_names())
-    assert not is_supported(impl, "nonexistent")
-    assert not is_missing_function(impl, "nonexistent")
-    assert is_supported(impl, lambda values: values[0])
+    assert all(is_function_available(impl, name) for name in function_names())
+    assert is_function_available(impl, "nonexistent")
+    assert is_function_available(impl, lambda values: values[0])
 
 
 @pytest.mark.parametrize("missing", ["sum", "nanmean", "cummax", "topk"])
-def test_is_supported_answers_false_for_function_backend_lacks(impl, missing):
+def test_is_function_available_answers_false_for_function_backend_lacks(impl, missing):
     """A stub of the backend that lacks one function lacks that one and no
     other: the table holds it without an operation."""
     stub = _compose_stub_backend(impl, without={missing})
-    assert {name for name in function_names() if not is_supported(stub, name)} == {missing}
-    assert {name for name in function_names() if is_missing_function(stub, name)} == {missing}
+    assert {name for name in function_names() if not is_function_available(stub, name)} == {missing}
 
 
 def test_list_of_functions_names_every_function_of_package():

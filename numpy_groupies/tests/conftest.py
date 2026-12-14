@@ -12,7 +12,7 @@ from numpy_groupies.tests.helpers import (
     SWEEP_SIZES,
     _BackendProxy,
     impl_name,
-    is_missing_function,
+    is_function_available,
     is_numba,
     is_purepy,
 )
@@ -257,7 +257,7 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         callspec = getattr(item, "callspec", None)
         params = callspec.params if callspec is not None else {}
-        if "impl" in params and "func" in params and is_missing_function(params["impl"], params["func"]):
+        if "impl" in params and "func" in params and not is_function_available(params["impl"], params["func"]):
             removed.append(item)
             continue
         if (
