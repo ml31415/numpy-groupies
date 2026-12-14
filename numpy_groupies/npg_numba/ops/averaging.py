@@ -20,7 +20,7 @@ from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64, rule_real_float
-from numpy_groupies.npg_numba.kernel.temporal import TickKernel
+from numpy_groupies.npg_numba.kernel.temporal import TickKernel, cut_towards_zero_c
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.validation import (
@@ -75,7 +75,7 @@ _span_message: Callable[[str, int], str] = njit_stable(
 
 
 @njit_stable
-def _tick_mean_overflow_message(count: int, span: int) -> str:
+def _tick_mean_overflow_message(count: int, span: np.uint64) -> str:
     """The complaint about a mean of ticks whose sum would overflow int64."""
     return (
         "cannot compute an exact mean of "
@@ -327,29 +327,30 @@ _tick_mean_update_nan = _tick_mean_update_factory(True)
 
 
 def _tick_mean_finish(st: TickMeanState, g: int, fill_value: int, extra: ExtraSlot) -> int:
-    """The mean of the ticks of a group, rounded half to even - the exact
-    deviation sum makes quotient and remainder exact."""
+    """The mean of the ticks of a group, cut towards zero like numpy's mean
+    of durations - the exact deviation sum makes quotient and remainder
+    exact."""
     if st.poisoned[g]:
         # a single NaT poisons the mean of its whole group
         return NAT_TICK
     if st.counts[g] > extra:
         count = st.counts[g]
         # the deviation sum stays inside int64 while the span times the
-        # count does - beyond it the sum would wrap around silently
-        span = st.high[g] - st.low[g]
-        if span > INT64_DEVIATION_LIMIT // count:
+        # count does - beyond it the sum would wrap around silently.  The span
+        # of two ticks reaches 2**64 - 1, past every int64: the difference of
+        # their bit patterns as uint64 is exact, where the one of the int64
+        # wraps into a negative span that passes the bound (#295)
+        span = np.uint64(st.high[g]) - np.uint64(st.low[g])
+        if span > np.uint64(INT64_DEVIATION_LIMIT // count):
             raise OverflowError(_tick_mean_overflow_message(count, span))
-        # total = origin * count + the sum of the deviations - the quotient
-        # is the origin plus the quotient of the deviations
+        # total = origin * count + the sum of the deviations - the floor of
+        # the mean is the origin plus the floor of the deviations' quotient
+        # (the total itself does not fit into an int64), a tick between the
+        # extrema of the group
         quotient = st.out[g] // count
         remainder = st.out[g] - quotient * count
-        # half to even looks at the parity of the total - the origin and the
-        # quotient added up (the total itself does not fit into an int64)
-        odd = (st.origin[g] & 1) + (quotient & 1)
-        if 2 * remainder > count or (2 * remainder == count and odd % 2 == 1):
-            quotient += 1
-        # the mean of the ticks, rounded half to even
-        mean: int = st.origin[g] + quotient
+        # the mean of the ticks, its fraction cut towards zero
+        mean: int = cut_towards_zero_c(st.origin[g] + quotient, remainder != 0)
         return mean
     return fill_value
 
@@ -395,7 +396,7 @@ tick_mean_k = build_kernel(
     rule=rule_int64,
     fill_default=0,
     forced_fill=0,
-    doc="Mean of the ticks of every group, rounded half to even - the tick of a NaT poisons its group, and the nan form leaves it out",
+    doc="Mean of the ticks of every group, cut towards zero - the tick of a NaT poisons its group, and the nan form leaves it out",
     state_bytes=_tick_mean_state_bytes,
 )
 

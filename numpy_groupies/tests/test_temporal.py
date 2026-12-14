@@ -19,8 +19,10 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
+from numpy_groupies.fills import DEFAULT_FILL_VALUE
+from numpy_groupies.functions import answers_one_per_item
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.temporal import _temporal_fill_tick, _temporal_fill_value
+from numpy_groupies.temporal import TEMPORAL_NAT_FILL, temporal_fill_tick
 from numpy_groupies.tests.helpers import impl_name, is_numba
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
@@ -277,13 +279,29 @@ def test_allnan_and_anynan_read_nat(impl, unit):
     assert list(impl.aggregate(group_idx, a, func="anynan", size=3)) == [True, False, True]
 
 
-@pytest.mark.parametrize("unit", ["s", "ns"])
-def test_all_and_any_treat_nat_as_falsy(impl, unit):
-    group_idx = np.array([0, 0, 1, 2])
-    a = np.array(["2011-01-01", "NaT", "NaT", "2011-02-01"], dtype=f"M8[{unit}]")
-    # NaT compares above zero as a tick, but it is no value at all
-    assert list(impl.aggregate(group_idx, a, func="any", size=3)) == [True, False, True]
-    assert list(impl.aggregate(group_idx, a, func="all", size=3)) == [False, False, True]
+@pytest.mark.parametrize("kind", DTYPES)
+@pytest.mark.parametrize("func", ["all", "any", "nanall", "nanany"])
+@pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
+def test_all_and_any_take_nat_as_truthy_like_nan(impl, func, kind, skip):
+    # a NaT is true like the nan of floats, and like numpy reads it - the zero
+    # duration and the epoch are the false values - and the nan forms leave
+    # it out as they leave a nan out (#281).  The floats with a nan in the
+    # place of the NaT, and the reference, which asks numpy, are the measure
+    nat = np.iinfo(np.int64).min
+    group_idx = np.array([0, 0, 1, 1, 2, 3, 3, 4, 4, 5])
+    ticks = np.array([nat, 9, nat, 0, nat, 0, 0, 5, 7, 0])
+    if skip:
+        # (a skipped row in no group, whatever it holds)
+        group_idx[-1] = -1
+    temporal = ticks.view(kind)
+    floats = np.where(ticks == nat, np.nan, ticks.astype(float))
+    kwargs = {"size": 6, "skip_negative_idx": skip}
+    got = impl.aggregate(group_idx, temporal, func=func, **kwargs)
+    np.testing.assert_array_equal(got, impl.aggregate(group_idx, floats, func=func, **kwargs))
+    np.testing.assert_array_equal(got, aggregate_ref(group_idx, temporal, func=func, **kwargs))
+    if func in ("all", "any"):
+        # the plain forms: [NaT, 9s] all true, [NaT, 0s] one true, [NaT] true
+        assert list(got[:3]) == ([True, False, True] if func == "all" else [True, True, True])
 
 
 @pytest.mark.parametrize("unit", ["s", "ns"])
@@ -311,14 +329,14 @@ def test_timedelta_median(impl):
     a = np.array([120, 31, 59, 1, 2], dtype="m8[s]")
     res = impl.aggregate(group_idx, a, func="median", size=2)
     assert res.dtype == a.dtype
-    np.testing.assert_array_equal(res, np.array([59, 2], dtype=a.dtype))
-    # an even group averages its middles exactly, half to even - the tie of
-    # (1 + 4) / 2 rounds down to the even neighbour
-    res_even = impl.aggregate(np.array([0, 0]), np.array([1, 4], dtype="m8[s]"), func="median", size=1)
-    assert int(np.asarray(res_even).view(np.int64)[0]) == 2
-    # and the tie the other way round rounds up to the even neighbour
-    res_even = impl.aggregate(np.array([0, 0]), np.array([2, 5], dtype="m8[s]"), func="median", size=1)
-    assert int(np.asarray(res_even).view(np.int64)[0]) == 4
+    np.testing.assert_array_equal(res, np.array([59, 1], dtype=a.dtype))
+    # an even group averages its middles exactly and cuts the half towards
+    # zero, as np.median does (#282): (1 + 4) / 2 is 2, (2 + 5) / 2 is 3, and
+    # (-5 + -2) / 2 is -3
+    for pair, middle in (([1, 4], 2), ([2, 5], 3), ([-5, -2], -3)):
+        values = np.array(pair, dtype="m8[s]")
+        res_even = impl.aggregate(np.array([0, 0]), values, func="median", size=1)
+        assert int(np.asarray(res_even).view(np.int64)[0]) == middle == int(np.median(values).view(np.int64))
 
 
 def test_timedelta_median_nat_poisons(impl):
@@ -617,6 +635,83 @@ def test_fill_of_other_temporal_kind_is_refused(impl, func, dtype, fill, other):
         impl.aggregate(group_idx, a, func=func, size=2, fill_value=fill)
 
 
+# a value per row, the values of a group handed out, one answered by the kernel
+# that takes the values as they are, ones answered on the ticks, and a position
+NO_VALUE_FILL_FUNCS = ["cumsum", "sort", "max", "nanmax", "first", "mean", "nanmedian", "quantile", "argmax"]
+
+
+@pytest.mark.parametrize("fill_value", [2.5, -0.5, np.float32(1.5), np.inf, "5", [1]])
+@pytest.mark.parametrize("func", NO_VALUE_FILL_FUNCS)
+@pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
+@pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
+def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_value, skip):
+    # a fraction of a tick, a string or a sequence is no date and no duration:
+    # refused with the TypeError of a fill of the wrong type, before any stage
+    # reads it, in the same words in both backends and for every function -
+    # numpy's words and a ValueError before, depending on backend and function
+    # (#262).  A position refuses it as no integer, and what numpy refuses for
+    # dates is refused for that first
+    group_idx = np.array([0, 1, 0, 1])
+    if skip:
+        group_idx[1] = -1
+    a = np.array([3, 5, 1, 2]).astype(kind)
+    kwargs = {"skip_negative_idx": skip, "fill_value": fill_value}
+    if not answers_one_per_item(func):
+        kwargs["size"] = 3
+    if func == "quantile":
+        kwargs["q"] = 0.5
+    with pytest.raises(TypeError) as refusal:
+        impl.aggregate(group_idx, a, func=func, **kwargs)
+    if func == "argmax":
+        assert "answers the position of a row" in str(refusal.value)
+    elif kind.startswith("M") and func in ("cumsum", "nanmedian"):
+        assert "is not supported" in str(refusal.value)
+    else:
+        word = "date" if kind.startswith("M") else "duration"
+        assert f"which names no {word} of {np.dtype(kind).name}" in str(refusal.value)
+    if is_numba(impl):
+        with pytest.raises(TypeError) as numpy_refusal:
+            npg.aggregate_np(group_idx, a, func=func, **kwargs)
+        assert str(refusal.value) == str(numpy_refusal.value)
+
+
+@pytest.mark.parametrize("func", [func for func in NO_VALUE_FILL_FUNCS if func != "argmax"])
+@pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
+@pytest.mark.parametrize(
+    ("fill_value", "tick"),
+    [
+        (7, 7),
+        (np.int32(7), 7),
+        (True, 1),
+        (np.nan, np.iinfo(np.int64).min),
+        (np.float32("nan"), np.iinfo(np.int64).min),
+        ("one second in ms", 1),
+    ],
+)
+def test_fill_naming_temporal_value_is_taken(impl, func, kind, fill_value, tick):
+    # what is a value of the input is taken: a whole number of ticks, a value
+    # of the same kind in another unit, and the missing value as a nan - the
+    # empty group holds it, a row of a skipped label of the answers per row
+    if kind.startswith("M") and func in ("cumsum", "nanmedian"):
+        pytest.skip("numpy refuses it for dates")
+    if fill_value == "one second in ms":
+        fill_value = np.array(1000).astype(kind.replace("[s]", "[ms]"))[()]
+    group_idx = np.array([0, 2, 0, -1])
+    a = np.array([3, 5, 1, 2]).astype(kind)
+    kwargs = {"fill_value": fill_value, "skip_negative_idx": True}
+    if not answers_one_per_item(func):
+        kwargs["size"] = 3
+    if func == "quantile":
+        kwargs["q"] = 0.5
+    res = np.asarray(impl.aggregate(group_idx, a, func=func, **kwargs))
+    assert res.dtype == a.dtype
+    filled = res[3] if answers_one_per_item(func) else res[1]
+    if fill_value != fill_value and func.removeprefix("nan") not in TEMPORAL_NAT_FILL:
+        # the missing answer of a function that fills with the zero of the unit
+        tick = 0
+    assert int(filled.view(np.int64)) == tick
+
+
 @pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax", "len", "nunique"])
 @pytest.mark.parametrize("form", ["plain", "along an axis", "skipping rows"])
 def test_position_or_count_refuses_temporal_fill(impl, func, form):
@@ -650,15 +745,27 @@ def test_temporal_fill_of_numbers_is_refused(impl, func, dtype, fill):
         impl.aggregate(group_idx, a, func=func, size=3, fill_value=fill)
 
 
-@pytest.mark.parametrize("fill", [0, 1, 7, True])
-@pytest.mark.parametrize("base", ["sum", "min"])
-def test_both_paths_read_plain_number_as_tick(fill, base):
-    # native path is reached with temporal fill only, but the number question
-    # it may be asked has the one answer of the tick path
-    dtype = np.dtype("m8[s]")
-    value = _temporal_fill_value(fill, dtype, base)
-    tick = _temporal_fill_tick(fill, dtype, base == "min")
-    assert int(np.asarray(value).view(np.int64)) == tick == int(fill)
+@pytest.mark.parametrize("fill", [0, 1, 7, True, np.int32(7)])
+@pytest.mark.parametrize("default_is_nat", [False, True], ids=["zero default", "NaT default"])
+def test_fill_tick_reads_plain_number_as_tick(fill, default_is_nat):
+    # a plain number names its tick whatever the default of the function -
+    # the one reading of the fill every stage of the engine takes (#266)
+    assert temporal_fill_tick(fill, np.dtype("m8[s]"), default_is_nat) == int(fill)
+
+
+@pytest.mark.parametrize("fill", [None, np.nan, np.float32("nan"), DEFAULT_FILL_VALUE])
+@pytest.mark.parametrize("default_is_nat", [False, True], ids=["zero default", "NaT default"])
+def test_fill_tick_of_missing_answer_is_default_of_function(fill, default_is_nat):
+    # the missing answer, unnamed or a nan, is the NaT of the functions that
+    # fill with it and the zero of the others
+    want = np.iinfo(np.int64).min if default_is_nat else 0
+    assert temporal_fill_tick(fill, np.dtype("M8[s]"), default_is_nat) == want
+
+
+def test_fill_tick_reads_temporal_fill_in_unit_of_values():
+    assert temporal_fill_tick(np.timedelta64(5, "s"), np.dtype("m8[ms]"), True) == 5000
+    assert temporal_fill_tick(np.datetime64("1970-01-02", "D"), np.dtype("M8[s]"), True) == 86400
+    assert temporal_fill_tick(np.timedelta64("NaT", "ms"), np.dtype("m8[s]"), False) == np.iinfo(np.int64).min
 
 
 def test_int64_dtype_answers_ticks(impl):

@@ -5,6 +5,7 @@
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.exact import divide_towards_zero
 from numpy_groupies.fills import nan_of
 from numpy_groupies.interpolation import interpolate
 from numpy_groupies.npg_numpy.steps import group_order
@@ -170,14 +171,6 @@ def percentile_op(
 # a fraction - a product no int64 arithmetic holds
 
 
-def _round_half_even(total: int, count: int) -> int:
-    """The exact integer division of ``total`` by ``count``, half to even."""
-    q, r = divmod(total, count)
-    if 2 * r > count or (2 * r == count and q % 2 == 1):
-        q += 1
-    return q
-
-
 def _temporal_group_quantile(
     group_idx: npt.NDArray[np.integer],
     ticks: npt.NDArray[np.int64],
@@ -243,8 +236,9 @@ def _temporal_group_median(
     fill_tick: int,
 ) -> npt.NDArray[np.int64]:
     """The median of the ticks of every group, exact: the two middles of an
-    even group add up as python integers and round half to even, so even
-    ticks at the edges of int64 cannot wrap the sum.
+    even group add up as python integers, so even ticks at the edges of int64
+    cannot wrap the sum, and their half is cut towards zero like numpy's
+    median of durations - the middle the quantile at ``q=0.5`` takes.
     """
     order = np.argsort(group_idx, kind="stable")
     values = ticks[order]
@@ -258,7 +252,7 @@ def _temporal_group_median(
         if count % 2 == 1:
             ret[grp] = part[count // 2]
         else:
-            ret[grp] = _round_half_even(int(part[: count // 2].max()) + int(part[count // 2]), 2)
+            ret[grp] = divide_towards_zero(int(part[: count // 2].max()) + int(part[count // 2]), 2)
     ret[counts == 0] = fill_tick
     return ret
 

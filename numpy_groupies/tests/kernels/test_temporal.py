@@ -15,6 +15,8 @@ import pytest
 
 from numpy_groupies import npg_numba
 from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.npg_numba.kernel.temporal import temporal_fill_scalar, tick_fill
+from numpy_groupies.temporal import temporal_fill_tick
 
 # ---------------------------------------------------------------------------
 # the bare numba kernels
@@ -118,9 +120,9 @@ def test_bare_kernel_refuses_uncomputable_input(func):
 @pytest.mark.parametrize(
     "func,args,expected",
     [
-        # the mean of the ticks, rounded half to even - the mean of the
-        # values themselves would be the business of a division of durations,
-        # which numba truncates
+        # the mean of the ticks, cut towards zero like numpy - the mean of
+        # the values themselves would be the business of a sum of durations,
+        # which wraps in int64 where the deviations of the ticks stay exact
         ("mean", (2,), "2011-01-02T00:00:00"),
         ("nanmean", (2,), "2011-01-02T00:00:00"),
         ("quantile", (0.5, "linear", 2), "2011-01-02T00:00:00"),
@@ -150,20 +152,47 @@ def test_bare_kernel_answers_median_of_durations_on_ticks(func):
     a = np.array([1, 4], dtype="m8[s]")
     res = getattr(npg_numba, func)(group_idx, a, 2)
     assert res.dtype == a.dtype
-    # the middle of the ticks 1 and 4 is 2.5 - rounded half to even, that is 2
+    # the middle of the ticks 1 and 4 is 2.5 - cut towards zero like
+    # np.median, that is 2
     np.testing.assert_array_equal(res, np.array([2, "NaT"], dtype="m8[s]"))
 
 
-def test_bare_kernel_answers_mean_of_durations_on_ticks():
-    # numba's division of durations truncates, and the package rounds the
-    # mean of a duration half to even - the kernel of the mean answers the
-    # durations on their ticks, where the rounding is the one of numpy
+@pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian"])
+def test_bare_kernel_cuts_mean_of_durations_towards_zero(func):
+    # the kernel of the mean answers the durations on their ticks, and cuts
+    # the half of a tick towards zero, positive and negative, like np.mean
+    # and np.median of the durations (#282)
+    group_idx = np.array([0, 0, 1, 1])
+    a = np.array([1, 2, -2, -1], dtype="m8[s]")
+    res = getattr(npg_numba, func)(group_idx, a, 3)
+    assert res.dtype == a.dtype
+    np.testing.assert_array_equal(res, np.array([np.mean(a[:2]), np.mean(a[2:]), "NaT"], dtype="m8[s]"))
+    np.testing.assert_array_equal(res, np.array([1, -1, "NaT"], dtype="m8[s]"))
+
+
+@pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian", "max", "first", "sum", "cumsum"])
+@pytest.mark.parametrize("fill_value", [2.5, "5"])
+def test_bare_kernel_refuses_fill_naming_no_duration(func, fill_value):
+    # a fraction of a tick is no value of the durations: refused in the words
+    # of aggregate() (#262) - by the kernels of the ticks, which cut its
+    # fraction off silently before, and by the ones that take the durations
+    # as they are, which refused it with a ValueError
     group_idx = np.array([0, 0])
     a = np.array([1, 2], dtype="m8[s]")
-    res = npg_numba.mean(group_idx, a, 2)
-    assert res.dtype == a.dtype
-    # the mean of the ticks 1 and 2 is 1.5 - rounded half to even, that is 2
-    np.testing.assert_array_equal(res, np.array([2, "NaT"], dtype="m8[s]"))
+    with pytest.raises(TypeError, match="names no duration of timedelta64"):
+        getattr(npg_numba, func)(group_idx, a, 2, fill_value=fill_value)
+
+
+@pytest.mark.parametrize(
+    "fill_value", [0, 7, True, np.int32(7), np.nan, np.timedelta64(5000, "ms"), np.timedelta64("NaT", "s")]
+)
+def test_kernel_fills_read_fill_tick_of_aggregate(fill_value):
+    # the kernels of the ticks and the ones that take the durations as they
+    # are read a fill the one way the engine of aggregate() reads it (#266)
+    a_dtype = np.dtype("m8[s]")
+    tick = temporal_fill_tick(fill_value, a_dtype, True)
+    assert tick_fill(fill_value, a_dtype) == tick
+    assert int(np.asarray(temporal_fill_scalar(fill_value, a_dtype)).view(np.int64)) == tick
 
 
 def test_jitted_kernel_answers_temporal_input():

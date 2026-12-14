@@ -103,6 +103,13 @@ FILL_TEMPORAL_NAMES_NO_ANSWER = (
 FILL_NOT_A_VALUE_OF_THESE = (
     "{fill} is a {fill_kind}, the values are {value_word}s ({dtype}) - a {fill_kind} is no {value_word}"
 )
+# the fill of an answer of dates or durations: a value of their kind, a whole
+# number that names a tick of their unit, or the missing value - a fraction of
+# a tick, a string or a sequence names none of them
+FILL_NOT_A_TEMPORAL_VALUE = (
+    "fill_value {fill!r} is {fill_word}, which names no {value_word} of {dtype} - "
+    "the fill of {value_word}s is a {value_word}, an integer tick of their unit or a nan"
+)
 # the dtype a call asks for is one of the kind of answer its function gives -
 # a caller who wants another one casts the answer
 DTYPE_NOT_POSITION = "{func} answers the position of a row - dtype must be an integer dtype, not {dtype}"

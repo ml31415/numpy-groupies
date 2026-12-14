@@ -89,9 +89,9 @@ def test_skipped_rows_of_temporal_values(impl, skip_purepy, func, unit, dtype):
     the tick of it where the ticks are asked for: the one of the NaT, and not
     a zero (#254).  (The reference knows no mean of dates.)"""
     group_idx = np.array([0, -1, 1, 0, -2, 2, 1])
-    # (no group of two values a mean or a median rounds: numpy and the ticks
-    # of the package round a half differently)
-    a = np.array([3, 5, np.iinfo(np.int64).min, 1, 7, 4, 9]).view(unit)
+    # (the mean and the median of the group 0 leave a half of a tick, cut
+    # towards zero by numpy and the package alike - #282)
+    a = np.array([3, 5, np.iinfo(np.int64).min, 2, 7, 4, 9]).view(unit)
     if _is_refused_temporal(func, a.dtype):
         pytest.skip(f"{func} refuses {unit} values as numpy does")
     if func == "mean" and a.dtype.kind == "M":

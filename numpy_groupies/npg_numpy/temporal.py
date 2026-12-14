@@ -46,10 +46,10 @@ def _tick_mean(
     nan: bool = False,
     **kwargs: Any,
 ) -> AResult:
-    """The mean of the ticks of every group, rounded half to even - the ticks
-    are numbers around 1.6e18 for a nanosecond datetime64, their sums leave
-    the exact float64 window, so they are exact (see
-    ``numpy_groupies.exact_integer_group_mean``).
+    """The mean of the ticks of every group, cut towards zero like numpy's
+    mean of durations - the ticks are numbers around 1.6e18 for a nanosecond
+    datetime64, their sums leave the exact float64 window, so they are exact
+    (see ``numpy_groupies.exact.exact_integer_group_mean``).
     """
     if nan:
         # the NaT tick is the smallest one - left out, or the sums count it

@@ -15,14 +15,18 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 import numba as nb
 import numpy as np
 
-from numpy_groupies.dtypes import TEMPORAL_KINDS, is_temporal_scalar
-from numpy_groupies.fills import check_fill_kind
+from numpy_groupies.dtypes import TEMPORAL_KINDS
+from numpy_groupies.exact import cut_towards_zero
 from numpy_groupies.functions import func_extras
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.checks import numpy_dtype
-from numpy_groupies.temporal import NAT_TICK, TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
+from numpy_groupies.temporal import (
+    TEMPORAL_DATETIME_REJECTED,
+    TEMPORAL_TIMEDELTA_REJECTED,
+    check_temporal_fill,
+    temporal_fill_tick,
+)
 from numpy_groupies.typing import AResult, AScalar
-from numpy_groupies.validation import FILL_NOT_CONVERTIBLE
 
 if TYPE_CHECKING:
     from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
@@ -70,34 +74,34 @@ def tick_fill(fill_value: Any, a_dtype: np.dtype) -> int:
     Nothing given and a nan are the NaT of the unit, a plain number is a tick
     of that unit, and a date or a duration of the column's own kind is read in
     that unit: ``np.int64()`` of it reads its value and forgets its unit, and of
-    a date even answers its seconds since the epoch.  The kind of the fill is
-    asked here too - the tick stub answers a temporal column without ever
-    reaching the python prologue that asks it for the other kernels.
+    a date even answers its seconds since the epoch.  What names no value of
+    the column - a fraction of a tick, a value of the other kind - is refused
+    as ``aggregate()`` refuses it (``temporal.check_temporal_fill``): the tick
+    stub answers a temporal column without ever reaching the python prologue
+    that asks it for the other kernels.
     """
-    check_fill_kind(fill_value, a_dtype)
-    if fill_value is None or (isinstance(fill_value, float) and fill_value != fill_value):
-        return NAT_TICK
-    if is_temporal_scalar(fill_value):
-        return int(np.asarray(fill_value, dtype=a_dtype).view(np.int64))
-    return int(fill_value)
+    check_temporal_fill(fill_value, a_dtype)
+    return temporal_fill_tick(fill_value, a_dtype, True)
 
 
 def temporal_fill_scalar(fill_value: Any, out_dtype: np.dtype) -> AScalar:
     """The fill value of a temporal output, as the scalar of its dtype: a nan
     (and the averaging functions' default) is the unit's NaT, an integer the
-    tick it names, and a temporal value passes through."""
-    if isinstance(fill_value, (float, np.floating)) and fill_value != fill_value:
-        return cast("AScalar", np.asarray(NAT_TICK).view(out_dtype)[()])
-    if isinstance(fill_value, (np.datetime64, np.timedelta64)):
-        if np.asarray(fill_value).dtype.kind == out_dtype.kind:
-            return cast("AScalar", np.asarray(fill_value).astype(out_dtype)[()])
-        raise ValueError(FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__))
-    if isinstance(fill_value, (bool, np.bool_, int, np.integer)):
-        # a plain number names the tick of the unit, as it does for
-        # aggregate() - the value plus the ticks since the NaT would make
-        # the zero of the unit the end of time and answer it with a NaT
-        return cast("AScalar", np.asarray(int(fill_value), dtype=np.int64).view(out_dtype)[()])
-    raise ValueError(FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__))
+    tick it names, and a temporal value is read in the unit - a fill that
+    names no value of the output is refused as ``aggregate()`` refuses it."""
+    check_temporal_fill(fill_value, out_dtype)
+    # a plain number names the tick of the unit, as it does for aggregate() -
+    # the value plus the ticks since the NaT would make the zero of the unit
+    # the end of time and answer it with a NaT
+    tick = temporal_fill_tick(fill_value, out_dtype, True)
+    return cast("AScalar", np.asarray(tick, dtype=np.int64).view(out_dtype)[()])
+
+
+# the integer answer of the tick mean and of the middle of two ticks: the
+# compiled twin of the cut of an exact quotient towards zero, the one the limb
+# sums and the numpy backend take (``exact.cut_towards_zero``) - numba cannot
+# call a python function, but it can compile one
+cut_towards_zero_c: Callable[[int, bool], int] = njit_stable(cut_towards_zero, name="cut_towards_zero")
 
 
 # the two temporal types of numba, by the kind letter they answer with

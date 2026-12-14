@@ -29,7 +29,7 @@ from numpy_groupies.npg_numba.kernel.build import (
     build_custom_kernel,
 )
 from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64
-from numpy_groupies.npg_numba.kernel.temporal import TickKernel
+from numpy_groupies.npg_numba.kernel.temporal import TickKernel, cut_towards_zero_c
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.temporal import NAT_TICK
 
@@ -115,7 +115,7 @@ def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
     differ in it: the numbers take the middle the quantile takes
     (``_interpolate``, a float - summing in their own dtype overflows, int64
     2**62 + 2**62, and adds bool as a logical or), the ticks keep an exact
-    int64 mean, rounded half to even (``_tick_pair_average``), where a pair
+    int64 mean, cut towards zero (``_tick_pair_average``), where a pair
     around the epoch carries more bits than the 53 of a float64 mantissa.
     The flag is a constant of the closure, so the branch that does not
     belong to the call is not even typed.
@@ -146,8 +146,9 @@ def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
 
 @njit_stable(name="tick_pair_average")
 def _tick_pair_average(lower: int, upper: int) -> int:
-    """The exact mean of two ticks, rounded half to even - a tick; the middle
-    of two numbers is a float, taken of their words (``_middle_of_words``).
+    """The exact mean of two ticks, cut towards zero like numpy's median of
+    durations - a tick; the middle of two numbers is a float, taken of their
+    words (``_middle_of_words``).
 
     No plain sum: two ticks of one end of the int64 range sum past it, the
     wraparound would answer a tick of no value of the group.  From the bits
@@ -155,16 +156,14 @@ def _tick_pair_average(lower: int, upper: int) -> int:
     differing ones (halved, and the shift of a negative number floors like
     the mean asks) - so ``q = (a & b) + ((a ^ b) >> 1)`` is
     ``floor((a + b) / 2)`` over the whole int64 range.  An odd sum leaves a
-    half, and half to even takes the even neighbour: the low bit of ``a ^ b``
-    is the sum's parity, the low bit of ``q`` the floor's - when both are
-    set, the floor is odd and the neighbour above is taken.  Measured against
-    a python ``Fraction`` over the corners of int64 and the ties
-    (test_temporal, the bare kernel of the tick median).
+    half (the low bit of ``a ^ b`` is the sum's parity), which the cut takes
+    back towards zero (``exact.cut_towards_zero``).  Measured against a python
+    ``Fraction`` over the corners of int64 and the halves (test_temporal, the
+    bare kernel of the tick median).
     """
     q = (lower & upper) + ((lower ^ upper) >> 1)
-    if (lower ^ upper) & 1 and q & 1:
-        q += 1
-    return q
+    cut: int = cut_towards_zero_c(q, (lower ^ upper) & 1 != 0)
+    return cut
 
 
 @functools.lru_cache(maxsize=4)
