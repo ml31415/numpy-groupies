@@ -16,12 +16,12 @@ from numpy_groupies.npg_purepy.ops import (
 )
 
 
-def answer_groups(
+def apply_to_groups(
     pos: Sequence[int],
     idx: Sequence[Any],
     vals: Sequence[Any],
     op: Any,
-    size: int,
+    n_groups: int,
     fill_value: Any,
     kwargs: dict[str, Any],
     k: int,
@@ -56,14 +56,14 @@ def answer_groups(
         return ret
     if op is _topk:
         # k values per group, a list per group - there are no arrays here
-        topk_ret: list[Any] = [[fill_value] * k for _ in range(size)]
+        topk_ret: list[Any] = [[fill_value] * k for _ in range(n_groups)]
         topk_data = sorted(zip(idx, vals), key=operator.itemgetter(0))
         for ix, group in itertools.groupby(topk_data, key=operator.itemgetter(0)):
             topk_ret[ix] = _topk([val for _, val in group], k, largest, fill_value)
         return topk_ret
 
     # sort data and evaluate function on groups
-    ret = [fill_value] * size
+    ret = [fill_value] * n_groups
     if op not in _TAKES_INDEX_FIRST:
         data = sorted(zip(idx, vals), key=operator.itemgetter(0))
         for ix, values_of_group in itertools.groupby(data, key=operator.itemgetter(0)):

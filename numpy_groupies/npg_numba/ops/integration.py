@@ -34,7 +34,7 @@ class TrapezoidState(NamedTuple):
 
 
 def _trapezoid_init(
-    size: int,
+    n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
     aux_dtype: np.dtype,
@@ -43,11 +43,11 @@ def _trapezoid_init(
     forced_fill: float,
 ) -> TrapezoidState:
     track = fill_differs(fill_value, forced_fill)
-    untouched = np.ones(size, np.bool_) if track else np.empty(0, np.bool_)
+    untouched = np.ones(n_groups, np.bool_) if track else np.empty(0, np.bool_)
     return TrapezoidState(
-        np.zeros(size, out_dtype),
-        np.empty(size, in_dtype),
-        np.ones(size, np.bool_),
+        np.zeros(n_groups, out_dtype),
+        np.empty(n_groups, in_dtype),
+        np.ones(n_groups, np.bool_),
         untouched,
         track,
     )

@@ -23,7 +23,7 @@ from numpy_groupies.functions import (
     func_argument_default,
     hands_out_values,
 )
-from numpy_groupies.npg_purepy.compose import answer_groups
+from numpy_groupies.npg_purepy.compose import apply_to_groups
 from numpy_groupies.npg_purepy.dispatching import dispatch
 from numpy_groupies.npg_purepy.ops import (
     _ONE_PER_ITEM,
@@ -380,7 +380,7 @@ def aggregate(
         pos, idx, vals = zip(*kept)
     if op in (_var, _std):
         _check_integer_precision(vals)
-    return answer_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows)
+    return apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows)
 
 
 aggregate.__doc__ = (
