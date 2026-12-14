@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import textwrap
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +36,12 @@ from numpy_groupies.validation import (
 )
 
 
+def _named(value):
+    """The id of a parameter: a function or a type by its name, anything else
+    as it prints - the same in every worker of a parallel run."""
+    return str(getattr(value, "__name__", value))
+
+
 @pytest.mark.parametrize(
     ("dtype", "kind"),
     [
@@ -52,7 +59,7 @@ from numpy_groupies.validation import (
         (bytes, "S"),
         (object, "O"),
     ],
-    ids=str,
+    ids=_named,
 )
 def test_resolve_dtype_kind(dtype, kind):
     assert resolve_dtype_kind(dtype) == kind
@@ -76,9 +83,9 @@ def test_resolve_dtype_kind(dtype, kind):
         ([1, 2], None),
         (np.array(5), None),
         (None, None),
-        (object(), None),
+        (Fraction(1, 3), None),
     ],
-    ids=repr,
+    ids=_named,
 )
 def test_resolve_fill_kind(value, kind):
     assert resolve_fill_kind(value) == kind
@@ -93,7 +100,7 @@ def test_resolve_fill_kind(value, kind):
         ("m8[s]", "m8[s]", "timedelta64[s]"),
         (bool, "bool", "bool"),
     ],
-    ids=str,
+    ids=_named,
 )
 def test_names_of_a_dtype(dtype, name, numpy_name):
     """A dtype is named as the caller wrote it, or as numpy names it."""
@@ -104,7 +111,7 @@ def test_names_of_a_dtype(dtype, name, numpy_name):
 @pytest.mark.parametrize(
     ("dtype", "bounds"),
     [(np.int8, (-128, 127)), ("uint8", (0, 255)), (bool, (0, 1)), (np.dtype("int64"), (-(2**63), 2**63 - 1))],
-    ids=str,
+    ids=_named,
 )
 def test_resolve_integer_range(dtype, bounds):
     assert resolve_integer_range(dtype) == bounds
@@ -141,7 +148,7 @@ def test_string_width():
         (5, "U3", True),
         (5, object, True),
     ],
-    ids=repr,
+    ids=_named,
 )
 def test_check_fill_of_result_takes(fill, dtype, requested):
     check_fill_of_result(fill, dtype, requested)
@@ -169,7 +176,7 @@ def test_check_fill_of_result_takes(fill, dtype, requested):
         (2, bool, True, ValueError, "fill_value 2 is out of the range of bool, 0 to 1"),
         (-1, np.dtype(bool), False, ValueError, "fill_value -1 is out of the range of bool, 0 to 1"),
     ],
-    ids=repr,
+    ids=_named,
 )
 def test_check_fill_of_result_refuses(fill, dtype, requested, error, message):
     """A fill of another type than the result is a ``TypeError``, one out of
@@ -188,7 +195,7 @@ def test_check_fill_of_result_refuses(fill, dtype, requested, error, message):
         (np.datetime64(1, "D"), np.dtype(object)),
         (np.datetime64(1, "D"), np.dtype("U3")),
     ],
-    ids=repr,
+    ids=_named,
 )
 def test_check_fill_kind_takes(fill, values):
     check_fill_kind(fill, values)
@@ -213,7 +220,7 @@ def test_check_fill_kind_takes(fill, values):
             "fill_value np.datetime64('1970-01-02') is a date, the values are numbers (float) - a date is no number",
         ),
     ],
-    ids=repr,
+    ids=_named,
 )
 def test_check_fill_kind_refuses(fill, values, message):
     """A date and a duration are no value of numbers, and the one no value of the other."""
@@ -243,7 +250,7 @@ def test_check_fill_kind_refuses(fill, values, message):
         ("array", np.int64, np.dtype("float64")),
         (np.ptp, np.int8, np.dtype("float64")),
     ],
-    ids=str,
+    ids=_named,
 )
 def test_check_requested_dtype_takes(func, dtype, values):
     """A dtype of the kind of the answer, a callable of the caller's own with
@@ -304,7 +311,7 @@ def test_check_requested_dtype_takes(func, dtype, values):
             "the dtype <U1 is narrower than the strings of the values (3 characters)",
         ),
     ],
-    ids=str,
+    ids=_named,
 )
 def test_check_requested_dtype_refuses(func, dtype, values, message):
     """A dtype of another kind than the answer is refused with a ``TypeError``."""
@@ -340,7 +347,7 @@ def test_check_complex_dtype_refuses(func, a_dtype, dtype):
         ("sum", {"q": 7, "k": -1}),
         (np.ptp, {"q": 7}),
     ],
-    ids=str,
+    ids=_named,
 )
 def test_check_function_arguments_takes(func, kwargs):
     check_function_arguments(func, kwargs)
@@ -362,7 +369,7 @@ def test_check_function_arguments_takes(func, kwargs):
         ("topk", {"k": 1.5}, TypeError, "k must be a whole number of values, got 1.5"),
         ("topk", {"k": True}, TypeError, "k must be a whole number of values, got True"),
     ],
-    ids=str,
+    ids=_named,
 )
 def test_check_function_arguments_refuses(func, kwargs, error, message):
     with pytest.raises(error) as raised:
