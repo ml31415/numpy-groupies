@@ -250,7 +250,14 @@ def _resolve_fill_plan(
     if not requested:
         out_dtype = widen_for_fill(func, out_dtype, resolved)
     check_fill_value(resolved, out_dtype, func=func, requested=requested)
-    return out_dtype, resolve_held_fill(out_dtype, resolved)
+    held = resolve_held_fill(out_dtype, resolved)
+    if type(held) is int and held > INT64_MAX:
+        # numba types a python integer by its size, and converts one beyond
+        # int64 to the int64 of a signature compiled for a smaller fill before,
+        # which it cannot (#317): it is handed over as the uint64 it is, the
+        # one dtype whose answer holds it
+        return out_dtype, np.uint64(held)
+    return out_dtype, held
 
 
 def plan_fill(fill_type: Any, out_dtype: np.dtype) -> tuple[np.dtype, Callable[..., Any], tuple[Any, ...]]:

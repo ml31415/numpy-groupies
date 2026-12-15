@@ -17,6 +17,11 @@ from numpy_groupies.tests.helpers import (
     random_values,
 )
 
+# a nan or an infinity the arithmetic of a group makes is its answer: no
+# implementation warns about it (#291) - the reference does, and is asked
+# under np.errstate
+pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
+
 
 @pytest.mark.parametrize("groups", [2, 100])
 @pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64], ids=["float16", "float32", "float64"])
@@ -160,7 +165,8 @@ def test_running_groups_are_independent(impl, dtype, func, large):
     if np.issubdtype(dtype, np.complexfloating):
         a.imag = [large, 2, large, 3, 4, 5]
     original = a.copy()
-    expected = aggregate_ref(group_idx, a, func=func, dtype=np.dtype(dtype))
+    with np.errstate(all="ignore"):
+        expected = aggregate_ref(group_idx, a, func=func, dtype=np.dtype(dtype))
     result = np.asarray(impl.aggregate(group_idx, a, func=func, dtype=np.dtype(dtype)))
     np.testing.assert_array_equal(result, expected)
     np.testing.assert_array_equal(a, original)

@@ -52,8 +52,8 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | "Exactly" is asked where the answer is an integer or a flag. A float fill of a float answer is rounded to its precision and checked for the range only. | #275 | in force |
 | Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `ValueError`. | #344 | decided (today a `TypeError` for any float) |
 | A complex fill with a zero imaginary part is the real number it holds. | #344 | decided |
-| A 0-d array as fill is the scalar it holds. | #304 | decided |
-| A string fill longer than the strings widens the answer, for `sort` as for `topk` and `first`. | #268, #325 | in force but for `sort` (decided) |
+| A 0-d array as fill is the scalar it holds. | #304 | in force |
+| A string fill longer than the strings widens the answer, for `sort` as for `topk` and `first`. | #268, #325 | in force |
 | An answer widened for a fill is computed in its widened dtype (one rule with "a wider dtype is computed in"). | #305 | in force for numpy and numba; the reference follows (decided) |
 
 ## Dates and durations
@@ -75,8 +75,8 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 |---|---|---|
 | The running functions seed with the first value of a group, and a NaN carries. | #257, #259 | in force |
 | Which of `0.0` and `-0.0` an extreme answers on a tie is unspecified. | #288 | in force |
-| No implementation warns about a nan or an infinity the arithmetic of a group produces: it is the answer, not a fault of the call. | #291 | decided |
-| Complex products use numpy's plain formula in every implementation, on every Python version. | #287, #306 | in force for numpy and numba; pure Python decided |
+| No implementation warns about a nan or an infinity the arithmetic of a group produces: it is the answer, not a fault of the call. | #291 | in force |
+| Complex products use numpy's plain formula in every implementation, on every Python version. | #287, #306 | in force |
 
 ## The kernels of the Numba implementation
 

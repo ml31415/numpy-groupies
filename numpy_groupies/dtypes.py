@@ -371,10 +371,11 @@ def widen_strings(a: Any, func: Any, fill_value: Any, dtype: npt.DTypeLike | Non
     its strings, so the result has their dtype: a dtype the caller asks for,
     or a fill value that is longer than the strings, widens the values, since
     compiled code writes no string into an array of another width.  A function
-    that answers numbers - a count, a position - has nothing to widen, and the
-    sort and the topk fill no group.
+    that answers numbers - a count, a position - has nothing to widen; the
+    sort hands out the strings as well, and fills the rows of a skipped label
+    (#325).
     """
-    if not hands_out_values(func):
+    if not (hands_out_values(func) or func == "sort"):
         return a
     if isinstance(a, (list, tuple)) and (isinstance(fill_value, str) or dtype is not None):
         # a sequence of python has no width yet

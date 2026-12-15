@@ -10,6 +10,11 @@ from numpy_groupies.tests.helpers import (
     impl_name,
 )
 
+# a nan or an infinity the arithmetic of a group makes is its answer: no
+# implementation warns about it (#291) - the reference does, and is asked
+# under np.errstate
+pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
+
 # The functions with a well-defined complex result, following numpy semantics -
 # the order statistics included, as numpy orders complex values lexicographically.
 # median is the one order statistic missing: over incomparable values numpy's own
@@ -126,7 +131,9 @@ def test_running_functions_match_reference(impl, dtype, func):
     )
     res = np.asarray(impl.aggregate(group_idx, a, func=func, fill_value=3))
     assert_result_dtype(impl, res, dtype)
-    np.testing.assert_allclose(res, aggregate_ref(group_idx, a, func=func, fill_value=3), rtol=1e-6, equal_nan=True)
+    with np.errstate(all="ignore"):
+        desired = aggregate_ref(group_idx, a, func=func, fill_value=3)
+    np.testing.assert_allclose(res, desired, rtol=1e-6, equal_nan=True)
 
 
 # a group where a part of a complex value decides: an imaginary nan is carried
@@ -163,21 +170,30 @@ _PARTS_CASES = {
 
 @pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["all-rows", "skipped-row"])
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
-@pytest.mark.parametrize("case", list(_PARTS_CASES))
-def test_products_and_running_functions_match_reference_in_both_parts(impl, dtype, case, skip_negative_idx):
+@pytest.mark.parametrize(
+    ("case", "form"),
+    [(case, "array") for case in _PARTS_CASES]
+    + [(case, "list") for case, (func, _values) in _PARTS_CASES.items() if func.endswith("prod")],
+)
+def test_products_and_running_functions_match_reference_in_both_parts(impl, dtype, case, skip_negative_idx, form):
     """Each part of the answer against the group loop - a nan in one part of
     a complex value is a nan of the whole value to numpy's testing, whatever
     the other part holds, and a zero equals a negative zero, so the signs of
     the zeros are compared on their own.  A skipped row in front of the group
-    leaves it pending."""
+    leaves it pending.  The values of the products as a list are python's
+    complex numbers, which the pure python implementation multiplies by
+    numpy's formula as well (#306)."""
     func, values = _PARTS_CASES[case]
     group_idx = np.zeros(len(values), dtype=int)
     if skip_negative_idx:
         group_idx = np.r_[-1, group_idx]
         values = [complex(5, 5), *values]
     a = np.array(values, dtype=dtype)
-    res = np.asarray(impl.aggregate(group_idx, a, func=func, skip_negative_idx=skip_negative_idx), dtype=dtype)
-    ref = aggregate_ref(group_idx, a, func=func, skip_negative_idx=skip_negative_idx)
+    if form == "list":
+        a = a.tolist()
+    with np.errstate(all="ignore"):
+        ref = aggregate_ref(group_idx, a, func=func, skip_negative_idx=skip_negative_idx)
+    res = np.asarray(impl.aggregate(group_idx, a, func=func, skip_negative_idx=skip_negative_idx), dtype=ref.dtype)
     for res_part, ref_part in ((res.real, ref.real), (res.imag, ref.imag)):
         np.testing.assert_array_equal(res_part, ref_part)
         zeros = ref_part == 0

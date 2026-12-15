@@ -68,6 +68,26 @@ def default_fill_value(func: FuncName | Callable[..., AScalar], dtype: npt.DType
     return resolve_fill_value(func, DEFAULT_FILL_VALUE, float if dtype is None else dtype)
 
 
+def unwrap_scalar_fill(fill_value: AFillValue) -> AFillValue:
+    """The fill value as the scalar a 0-d array holds - ``np.array(300)`` is
+    the ``300`` of the dtype of the array, and widens an answer or is refused
+    as that one is (#304).  Every other fill is handed back as it is.
+
+    Asked once at the entry of every implementation, before the fill is
+    checked.
+    """
+    # a scalar of numpy has no dimension either, and keeps its type
+    if getattr(fill_value, "ndim", None) != 0:
+        return fill_value
+    # numpy imported here, not at the top: an array of no dimension is one
+    # of numpy's, so numpy is there
+    import numpy as np
+
+    if isinstance(fill_value, np.ndarray):
+        return cast("AFillValue", fill_value[()])
+    return fill_value
+
+
 def resolve_fill_value(
     func: str | Callable[..., AScalar], fill_value: AFillValue, dtype: npt.DTypeLike | None
 ) -> AFillValue:

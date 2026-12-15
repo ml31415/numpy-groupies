@@ -20,6 +20,11 @@ from numpy_groupies.tests.helpers import (
     random_values,
 )
 
+# a nan or an infinity the arithmetic of a group makes is its answer: no
+# implementation warns about it (#291) - the reference does, and is asked
+# under np.errstate
+pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
+
 
 @pytest.mark.parametrize("group_size", [1, 5, 7])
 def test_len(impl, group_size):
@@ -205,7 +210,8 @@ def test_running_functions_match_reference(impl, func, values, call):
         group_idx[[4, 10]] = -1
     a = _RUNNING_VALUES[values]
     res = impl.aggregate(group_idx, a, func=func, **call)
-    ref = aggregate_ref(group_idx, a, func=func, **call)
+    with np.errstate(all="ignore"):
+        ref = aggregate_ref(group_idx, a, func=func, **call)
     np.testing.assert_allclose(np.asarray(res, dtype=np.float64), ref.astype(np.float64), equal_nan=True)
     assert_result_dtype(impl, res, resolve_output_dtype(call.get("dtype"), func, a.dtype, a.size))
 

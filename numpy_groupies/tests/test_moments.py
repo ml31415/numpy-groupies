@@ -17,6 +17,11 @@ import pytest
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values
 
+# a nan or an infinity the arithmetic of a group makes is its answer: no
+# implementation warns about it (#291) - the reference does, and is asked
+# under np.errstate
+pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
+
 
 def _compare(impl, group_idx, a, func, size=None):
     """The result of the backend against the reference, group by group."""

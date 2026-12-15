@@ -26,7 +26,7 @@ import pytest
 from numpy_groupies import npg_numba, npg_numpy
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
-from numpy_groupies.tests.helpers import assert_refuses_alike, assert_requested_dtype, is_purepy
+from numpy_groupies.tests.helpers import assert_refuses_alike, assert_requested_dtype, is_purepy, numba_only
 
 GROUP_IDX = np.array([0, 0, 2])
 INTS = np.array([1, 2, 3])
@@ -175,6 +175,8 @@ _REFUSED_CALLS = [
     *_calls(DATES)({"func": "max", "fill_value": np.datetime64(36, "h")}),
     # byte strings are no values: they are decoded into strings first
     *_calls(np.array([b"a", b"bb", b"c"]))({"func": "topk", "k": 2}, {"func": "first"}),
+    # strings are counted, ordered and handed out, nothing is computed of them (#341)
+    *_calls(STRINGS)({"func": "sum"}, {"func": "anynan"}),
     # a tick beyond int64, which the ticks of dates and durations widen for
     # no fill
     *_calls(DATES, NEGATIVE, skip_negative_idx=True)(
@@ -276,8 +278,13 @@ _ANSWERED_CALLS = [
         {"func": "first", "fill_value": 3.4028235e38, "dtype": np.float32},
         {"func": "min", "fill_value": np.inf, "dtype": np.float32},
     ),
-    # a whole number out of the range of integers handed out: wider integers
-    *_calls(INTS8)({"func": "max", "fill_value": 300}, {"func": "topk", "k": 2, "fill_value": -200}),
+    # a whole number out of the range of integers handed out: wider integers -
+    # a 0-d array is the scalar it holds (#304)
+    *_calls(INTS8)(
+        {"func": "max", "fill_value": 300},
+        {"func": "topk", "k": 2, "fill_value": -200},
+        {"func": "max", "fill_value": np.array(300)},
+    ),
     *_calls(UINTS8)({"func": "first", "fill_value": -1}, {"func": "mode", "fill_value": 300}),
     *_calls(FLOATS16)({"func": "nanmax", "fill_value": 1e30}, {"func": "first", "fill_value": 65519.0}),
     # a python integer beyond 64 bits fills floats as the float it is
@@ -318,13 +325,15 @@ _ANSWERED_CALLS = [
     # ticks (#333)
     *_calls(INTS.astype("m8"))({"func": "max", "fill_value": np.timedelta64(5, "s")}),
     # strings: handed out in a dtype of strings as wide as they are, ordered,
-    # and widened for a longer fill (#279)
+    # and widened for a longer fill (#279), the one of the skipped rows of the
+    # sort too (#325)
     *_calls(STRINGS)(
         {"func": "first", "dtype": "U5", "fill_value": "zz"},
         {"func": "max", "fill_value": "long string"},
         {"func": "nanmin"},
         {"func": "topk", "k": 2, "fill_value": "long string"},
     ),
+    *_calls(STRINGS, NEGATIVE, skip_negative_idx=True)({"func": "sort", "fill_value": "long string"}),
     # the running product of flags is one of integers, like numpy's (#258)
     *_calls(BOOLS)({"func": "nancumprod"}),
 ]
@@ -489,6 +498,33 @@ def test_widened_answer_into_out():
     got = npg_numba.aggregate(GROUP_IDX, INTS, func="sum", fill_value=1.5, out=out)
     assert got is out
     np.testing.assert_array_equal(out, aggregate_ref(GROUP_IDX, INTS, func="sum", fill_value=1.5))
+
+
+# a uint64 fill beyond int64, from aggregate() and from the python call of a
+# kernel: the values, the keywords and whether the kernel is called
+_FILLS_BEYOND_INT64 = [
+    (FLOATS, {"func": "argmax", "dtype": np.uint64}, False),
+    (UINTS64, {"func": "max"}, False),
+    (UINTS64, {"func": "max"}, True),
+]
+
+
+@numba_only
+@pytest.mark.parametrize(
+    ("values", "kwargs", "through_kernel"), _FILLS_BEYOND_INT64, ids=["argmax-in-uint64", "max", "max-kernel"]
+)
+def test_fill_beyond_int64_after_a_smaller_one(impl, values, kwargs, through_kernel):
+    """A uint64 fill beyond int64 is answered after a call with a smaller
+    fill as well - numba typed the large python integer as the int64 of the
+    signature the smaller one compiled before, and refused it (#317)."""
+    for fill_value in (7, 2**64 - 1):
+        if through_kernel:
+            actual = getattr(impl, kwargs["func"])(GROUP_IDX, values, 3, fill_value)
+        else:
+            actual = impl.aggregate(GROUP_IDX, values, fill_value=fill_value, **kwargs)
+        desired = aggregate_ref(GROUP_IDX, values, fill_value=fill_value, **kwargs)
+        np.testing.assert_array_equal(actual, desired)
+        assert actual.dtype == desired.dtype
 
 
 # the edges of a step of the ladder of the sums: the count of all rows of the

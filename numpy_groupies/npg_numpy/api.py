@@ -33,20 +33,23 @@ def aggregate(
     skip_negative_idx: bool = False,
     **kwargs: Any,
 ) -> AResult:
-    return aggregate_with(
-        dispatch,
-        group_idx,
-        a,
-        func,
-        size=size,
-        fill_value=fill_value,
-        order=order,
-        dtype=dtype,
-        axis=axis,
-        out=out,
-        skip_negative_idx=skip_negative_idx,
-        **kwargs,
-    )
+    # a nan or an infinity the arithmetic of a group makes is its answer, and
+    # no fault of the call: no implementation warns about it (#291)
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        return aggregate_with(
+            dispatch,
+            group_idx,
+            a,
+            func,
+            size=size,
+            fill_value=fill_value,
+            order=order,
+            dtype=dtype,
+            axis=axis,
+            out=out,
+            skip_negative_idx=skip_negative_idx,
+            **kwargs,
+        )
 
 
 aggregate.__doc__ = (

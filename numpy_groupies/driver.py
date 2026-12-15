@@ -33,12 +33,15 @@ from numpy_groupies.fills import (
     check_fill_kind,
     check_fill_value,
     resolve_fill_value,
+    unwrap_scalar_fill,
 )
 from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
 from numpy_groupies.inputs import (
+    cast_unsigned_positions,
     drop_skipped_rows,
     fill_after_skipping,
     position_marker,
+    resolve_positions_dtype,
     restore_skipped_rows,
     shape_answer,
     skipped_rows_marker,
@@ -135,6 +138,8 @@ def aggregate_with(
         # known but not implemented by this backend
         raise missing_impl_error(funcname)
 
+    # (a fill of no dimension is the scalar it holds)
+    fill_value = unwrap_scalar_fill(fill_value)
     # the fill value, the dtype and the function's own arguments come before
     # the input, in every backend alike - the kind of the fill is asked of
     # values of a dtype here, of a sequence after its validation below
@@ -174,15 +179,9 @@ def aggregate_with(
         # before other complaints, and the temporal path matches the numeric one
         check_topk_input(ndim_idx)
 
-    # no unsigned dtype holds -1, the mark of an absent group beside the
-    # positions (``skipped_rows_marker``, ``position_marker``), and intp holds
-    # no fill beyond int64: the positions are found in intp with -1 for every
-    # absent group, and take the dtype and the fill of the caller once shaped
-    # (the fill was checked against the dtype above)
-    unsigned_positions: tuple[np.dtype, AFillValue] | None = None
-    if dtype is not None and answers_position(funcname) and np.dtype(dtype).kind == "u":
-        unsigned_positions = (np.dtype(dtype), fill_value)
-        dtype, fill_value = np.dtype(np.intp), -1
+    # the positions of an unsigned dtype are found in intp, and take the dtype
+    # and the fill of the caller once shaped
+    dtype, fill_value, unsigned_positions = resolve_positions_dtype(funcname, dtype, fill_value)
 
     # temporal dtypes run on their int64 ticks; only the package's own
     # functions go through the temporal op, not a caller's callable
@@ -242,10 +241,4 @@ def aggregate_with(
         # shape is (size, k), not one-out-per-in
         check_topk_shape(ret, flat_size, kwargs["k"])
     ret = shape_answer(ret, validated, fill_value, order, axis, funcname)
-    if unsigned_positions is None:
-        return ret
-    positions_dtype, positions_fill = unsigned_positions
-    absent = cast("npt.NDArray[np.intp]", ret) < 0
-    ret = cast("AResult", ret.astype(positions_dtype))
-    ret[absent] = cast("AScalar", positions_fill)
-    return ret
+    return cast_unsigned_positions(ret, unsigned_positions)
