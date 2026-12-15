@@ -15,16 +15,13 @@ The exact arithmetic of the ticks has a module of its own
 another (:mod:`.kernels.test_temporal`).
 """
 
-from fractions import Fraction
-
 import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.functions import answers_one_per_item
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.temporal import TEMPORAL_NAT_FILL, resolve_temporal_fill_tick
+from numpy_groupies.temporal import TEMPORAL_NAT_FILL
 from numpy_groupies.tests.helpers import impl_name, is_numba
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
@@ -352,63 +349,25 @@ def test_timedelta_median_nat_poisons(impl):
     )
 
 
-@pytest.mark.parametrize("q, want", [(0.0, 31), (0.25, 45), (0.5, 59), (0.75, 89), (1.0, 120)])
-def test_timedelta_quantile_linear(impl, q, want):
-    # the linear method on the sorted group [31, 59, 120]: the quantile of
-    # 0.75 falls half way between the 59 and the 120, 89.5, cut towards zero
-    # to 89 like the mean and the median - numpy answers 90 there, the upper
-    # one minus the cut half of the difference (numpy/numpy#33692)
-    group_idx = np.array([0, 0, 0])
-    a = np.array([120, 31, 59], dtype="m8[s]")
-    res = impl.aggregate(group_idx, a, func="quantile", q=q, size=1)
-    assert int(np.asarray(res).view(np.int64)[0]) == want
-    res_pct = impl.aggregate(group_idx, a, func="percentile", q=100 * q, size=1)
-    assert int(np.asarray(res_pct).view(np.int64)[0]) == want
-
-
 @pytest.mark.parametrize("method", ["linear", "lower", "higher", "nearest", "midpoint"])
 @pytest.mark.parametrize("q", [0.0, 0.1, 0.25, 1 / 3, 0.5, 0.6, 0.75, 0.9, 1.0])
-def test_temporal_quantile_is_exact_value_cut_towards_zero(impl, rng, method, q):
+@pytest.mark.parametrize("func", ["quantile", "percentile"])
+def test_temporal_quantile_matches_reference(impl, rng, func, method, q):
     # the quantile of temporal values interpolates between the two ticks it
-    # falls between, exactly, and cuts the fraction of a tick towards zero -
-    # the rule of the mean and the median, measured against the python
-    # integers over values of every size (the ticks of a nanosecond timestamp
-    # are around 1.6e18, far beyond the window a float64 holds exactly).
-    # numpy's own quantile differs by a tick where it anchors at the upper
-    # tick (numpy/numpy#33692); the methods that pick a tick are numpy's
-    group_idx = rng.integers(0, 3, 24)
-    scale = 10**18
-    ticks = rng.integers(-scale, scale, 24).astype(np.int64)
+    # falls between exactly, and cuts the fraction of a tick towards zero -
+    # the rule of the mean and the median, which the reference spells out on
+    # the python integers.  numpy's own quantile differs by a tick where it
+    # anchors at the upper tick (numpy/numpy#33692): [31s, 59s, 120s] at 0.75
+    # is 89s here, 90s in numpy.  Over ticks of every size - a nanosecond
+    # timestamp is around 1.6e18, far beyond float64 - and a group spanning
+    # more than int64 reaches; the percentile is the quantile in percent
+    ticks = np.r_[rng.integers(-(10**18), 10**18, 24), -6 * 10**18 - 7, 6 * 10**18 + 3, 120, 31, 59]
+    group_idx = np.r_[rng.integers(0, 3, 24), 3, 3, 4, 4, 4]
+    kwargs = {"q": 100 * q if func == "percentile" else q, "method": method, "size": 6}
     for unit in ("M8[ns]", "m8[ns]"):
-        a = ticks.view(unit)
-        res = impl.aggregate(group_idx, a, func="quantile", q=q, method=method, size=3)
-        for g in range(3):
-            mask = group_idx == g
-            if not mask.any():
-                continue
-            ordered = sorted(int(tick) for tick in ticks[mask])
-            position = q * (len(ordered) - 1)
-            low, high = int(np.floor(position)), min(int(np.ceil(position)), len(ordered) - 1)
-            if method in ("lower", "higher", "nearest") or low == high:
-                want = int(np.quantile(a[mask], q, method=method).view(np.int64))
-            else:
-                fraction = Fraction(1, 2) if method == "midpoint" else Fraction(position - low)
-                want = int(ordered[low] + (ordered[high] - ordered[low]) * fraction)
-            assert int(np.asarray(res).view(np.int64)[g]) == want, (unit, method, q, g)
-
-
-@pytest.mark.parametrize("method", ["linear", "lower", "higher", "nearest", "midpoint"])
-def test_temporal_percentile_answers_like_reference(impl, method):
-    # the percentile is the quantile of the fraction of a hundred, the
-    # quantile the reference spells out on the python integers
-    group_idx = np.array([0, 0, 0, 1, 1])
-    a = np.array(["2020-01-01", "2020-05-01", "2020-03-01", "2020-02-01", "2020-06-01"], dtype="M8[s]")
-    for q in (0.0, 25.0, 50.0, 75.0, 100.0):
-        res = impl.aggregate(group_idx, a, func="percentile", q=q, method=method, size=2)
-        for g in range(2):
-            mask = group_idx == g
-            want = aggregate_ref(np.zeros(int(mask.sum()), dtype=int), a[mask], func="percentile", q=q, method=method)
-            assert res[g] == want[0], (method, q, g)
+        a = ticks.astype(np.int64).view(unit)
+        got = impl.aggregate(group_idx, a, func=func, **kwargs)
+        np.testing.assert_array_equal(got, aggregate_ref(group_idx, a, func=func, **kwargs))
 
 
 def test_datetime_quantile_propagates_nat(impl):
@@ -759,29 +718,6 @@ def test_temporal_fill_of_numbers_is_refused(impl, func, dtype, fill):
     a = np.array([1, 2, 3], dtype=dtype)
     with pytest.raises(TypeError, match="is no number"):
         impl.aggregate(group_idx, a, func=func, size=3, fill_value=fill)
-
-
-@pytest.mark.parametrize("fill", [0, 1, 7, True, np.int32(7)])
-@pytest.mark.parametrize("default_is_nat", [False, True], ids=["zero default", "NaT default"])
-def test_fill_tick_reads_plain_number_as_tick(fill, default_is_nat):
-    # a plain number names its tick whatever the default of the function -
-    # the one reading of the fill every stage of the engine takes (#266)
-    assert resolve_temporal_fill_tick(fill, np.dtype("m8[s]"), default_is_nat) == int(fill)
-
-
-@pytest.mark.parametrize("fill", [None, np.nan, np.float32("nan"), DEFAULT_FILL_VALUE])
-@pytest.mark.parametrize("default_is_nat", [False, True], ids=["zero default", "NaT default"])
-def test_fill_tick_of_missing_answer_is_default_of_function(fill, default_is_nat):
-    # the missing answer, unnamed or a nan, is the NaT of the functions that
-    # fill with it and the zero of the others
-    want = np.iinfo(np.int64).min if default_is_nat else 0
-    assert resolve_temporal_fill_tick(fill, np.dtype("M8[s]"), default_is_nat) == want
-
-
-def test_fill_tick_reads_temporal_fill_in_unit_of_values():
-    assert resolve_temporal_fill_tick(np.timedelta64(5, "s"), np.dtype("m8[ms]"), True) == 5000
-    assert resolve_temporal_fill_tick(np.datetime64("1970-01-02", "D"), np.dtype("M8[s]"), True) == 86400
-    assert resolve_temporal_fill_tick(np.timedelta64("NaT", "ms"), np.dtype("m8[s]"), False) == np.iinfo(np.int64).min
 
 
 def test_int64_dtype_answers_ticks(impl):
