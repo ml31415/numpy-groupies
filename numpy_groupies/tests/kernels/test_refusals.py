@@ -417,7 +417,7 @@ _FILL_REFUSALS = [
     ("mean", _DURATION_A, 2.5, True),
     ("max", _DURATION_A, 2.5, True),
     ("sum", _DURATION_A, "5", True),
-    ("max", _DATE_A, np.uint64(2**63), False),
+    ("max", _DATE_A, np.uint64(2**63), True),
 ]
 
 
