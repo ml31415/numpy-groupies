@@ -773,8 +773,9 @@ def _mean_result(ctx: _Context) -> _TickAnswer:
             "npt.NDArray[Any]",
             exact_integer_group_mean(mean_idx, mean_ticks, ctx.size, float_fill, ctx.user_dtype),
         )
+        # (the exact mean is a float64, held in the width of float asked for)
+        computed = np.asarray(computed).astype(ctx.user_dtype, copy=False)
         if nat_groups_for_float is not None:
-            computed = cast("npt.NDArray[Any]", np.asarray(computed))
             computed[nat_groups_for_float] = np.nan
         return _TickAnswer(computed, is_final=True, is_temporal=False)
 

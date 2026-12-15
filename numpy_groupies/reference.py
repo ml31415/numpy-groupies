@@ -63,6 +63,7 @@ from numpy_groupies.validation import (
     check_function_arguments,
     check_position_or_count_fill,
     check_requested_dtype,
+    check_string_function,
     check_topk_k,
     position_or_count_refusal,
     temporal_fill_refusal,
@@ -770,8 +771,10 @@ _REF_TEMPORAL_VALUES = frozenset(
     {"sort", "topk", "mode"}
     | {
         variant
-        for name in ("min", "max", "sum", "mean", "median", "quantile", "percentile", "first", "last")
-        + ("cumsum", "cummax", "cummin")
+        for name in (
+            *("min", "max", "sum", "mean", "median", "quantile", "percentile"),
+            *("first", "last", "cumsum", "cummax", "cummin"),
+        )
         for variant in (name, "nan" + name)
     }
 )
@@ -806,9 +809,6 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
     epoch, no duration) where it starts from nothing: the sums and the
     running extremes.  Anything else names no date and no duration.
     """
-    if isinstance(fill_value, np.ndarray) and fill_value.ndim == 0:
-        # numpy reads a fill of no dimension as the scalar it holds
-        fill_value = fill_value[()]
     if _is_missing_fill(fill_value):
         default = default_fill_value(cast("FuncName", name), np.dtype(np.float64))
         is_nat = name == "sort" or default != default
@@ -921,6 +921,10 @@ def aggregate_ref(
         # byte strings are no values of a function of the package: the
         # caller decodes them into strings
         raise TypeError(BYTES_NOT_TAKEN)
+    if a.dtype.kind == "U":
+        # strings are counted, ordered and handed out: a function that
+        # computes with its values is refused for them by name
+        check_string_function(func)
     # a name of the table of the reference is a name of the package
     fill_name = cast("FuncName", name)
     # the count of the values is a whole number, and none below zero.  The
@@ -976,6 +980,10 @@ def aggregate_ref(
     if a.dtype.kind in TEMPORAL_KINDS:
         _refuse_what_numpy_refuses_of_temporal(name, a.dtype)
         if name in _REF_TEMPORAL_VALUES:
+            if isinstance(fill_value, np.ndarray) and fill_value.ndim == 0:
+                # numpy reads a fill of no dimension as the scalar it holds -
+                # a nan of no dimension is the missing fill as well
+                fill_value = fill_value[()]
             is_missing = _is_missing_fill(fill_value)
             fill_value = _temporal_fill_ref(name, fill_value, a.dtype)
             if name in ("mean", "nanmean") and dtype is not None and np.dtype(dtype).kind == "f":
