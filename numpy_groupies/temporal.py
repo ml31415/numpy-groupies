@@ -193,16 +193,22 @@ def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype) -> None:
     """Refuse a fill of an answer of dates or durations that names none of them.
 
     A date or a duration of the same kind is one, in any unit; a plain integer
-    names a tick of the unit of the values; the missing answer - unnamed, or a
-    nan - is the default of the function.  Anything else, a fraction of a tick
-    (``2.5``), a string or a sequence, is refused once and before any stage,
-    with the ``TypeError`` of a fill of the wrong type: numpy would refuse it
-    in words of its own or cut the fraction off, depending on the stage that
-    reads it first.  A fill of the other kind is refused in the words of the
-    kinds.
+    names a tick of the unit of the values, one an int64 holds; the missing
+    answer - unnamed, or a nan - is the default of the function.  Anything
+    else, a fraction of a tick (``2.5``), a string or a sequence, is refused
+    once and before any stage, with the ``TypeError`` of a fill of the wrong
+    type: numpy would refuse it in words of its own or cut the fraction off,
+    depending on the stage that reads it first.  A fill of the other kind is
+    refused in the words of the kinds, a tick beyond int64 as out of its
+    range.
     """
     _check_fill_kind(fill_value, a_dtype)
-    if is_temporal_scalar(fill_value) or is_tick_number(fill_value) or _is_missing_answer(fill_value):
+    if is_tick_number(fill_value):
+        # the ticks are int64 and widen for no fill: a tick beyond them is
+        # out of their range, in every backend and every function
+        check_fill_of_result(fill_value, np.int64, requested=True)
+        return
+    if is_temporal_scalar(fill_value) or _is_missing_answer(fill_value):
         return
     fill_kind = resolve_fill_kind(fill_value)
     if fill_kind is not None:
@@ -899,8 +905,7 @@ def _kernel_result(ctx: _Context, computed: npt.NDArray[Any] | None, value_resul
     if value_result:
         if policy.funcname in VALUES_DTYPE_FUNCTIONS:
             # the sort and the topk answer in the dtype of the ticks and take
-            # none: the ticks hold the fill tick, which widens them to nothing
-            check_fill_of_result(ctx.fill_tick, np.int64, requested=True)
+            # none (``check_temporal_fill`` has held the fill tick to them)
             return ctx.call(policy.op, ctx.ticks, ctx.fill_tick, **ctx.kwargs)
         return ctx.call(policy.op, ctx.ticks, ctx.fill_tick, dtype=np.dtype(np.int64), **ctx.kwargs)
     answer = _answers_no_temporal_value(policy)
