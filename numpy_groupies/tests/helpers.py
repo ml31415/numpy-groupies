@@ -203,6 +203,10 @@ def assert_same_result(got, want, func, rtol=10**-10, atol=0.0):
     """
     if func in funcs_collecting:
         _assert_same_groups(got, want)
+    elif np.asarray(want).dtype.kind in "mM":
+        # dates and durations are ticks of a unit: no tolerance, the same unit
+        assert np.asarray(got).dtype == want.dtype
+        np.testing.assert_array_equal(got, want)
     else:
         np.testing.assert_allclose(got, want, rtol=rtol, atol=atol)
 

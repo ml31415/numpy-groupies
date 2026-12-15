@@ -2,11 +2,11 @@
 
 The engine of the temporal values knows one row of labels beside one row of
 values: its corrections of the NaT and of the ticks are made on them.  A call
-along an axis, or with a row of labels per output dimension, has to answer what
-the one-dimensional calls answer - slice by slice, or on the labels combined
-into one row - for every function, with the fill and the dtype that send it to
-the ticks as well as without them.  The one-dimensional calls are the measure:
-they are the ones the rest of the suite pins.
+along an axis answers what the group loop of the reference answers slice by
+slice (#277), and a call with a row of labels per output dimension what the
+one-dimensional call answers on the labels combined into one row - for every
+function, with the fill and the dtype that send it to the ticks as well as
+without them.
 
 The calls the rule refuses and the calls that answer are parted once, at the
 collection, by the tables of the package (``_is_refused``), and each kind is
@@ -19,8 +19,8 @@ from functools import partial
 import numpy as np
 import pytest
 
-import numpy_groupies as npg
 from numpy_groupies.functions import answers_flag, answers_one_per_item
+from numpy_groupies.reference import aggregate_ref_along_axis
 from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
 from numpy_groupies.tests.helpers import assert_refuses_alike, numba_only
@@ -80,7 +80,7 @@ def _sweep(funcs, calls=tuple(CALLS)):
 
 
 # the rows of the sweep of every function, parted once: the labels of more
-# dimensions and the comparison with the numpy backend ask for all of them
+# dimensions and the comparison with the reference ask for all of them
 _REFUSED_BY_RULE, _ANSWERED_BY_RULE = _sweep(function_names())
 
 
@@ -121,45 +121,12 @@ def _calls_along_axis(func, call, kind, dims="2-D"):
         yield values, group_idx, axis, kwargs
 
 
-def _by_slices(impl, group_idx, a, axis, **kwargs):
-    """The answer along the axis, made of the one-dimensional answers of the
-    slices beside it."""
-    moved = np.moveaxis(a, axis, -1)
-    # (contiguous slices, as the flat call hands its kernels - a strided view
-    # compiles a kernel of its own)
-    rows = [
-        np.asarray(impl.aggregate(group_idx, np.ascontiguousarray(moved[index]), **kwargs))
-        for index in np.ndindex(moved.shape[:-1])
-    ]
-    stacked = np.stack(rows).reshape(moved.shape[:-1] + rows[0].shape)
-    return np.moveaxis(stacked, -1, axis)
-
-
 def _assert_same_answer(actual, expected):
     actual, expected = np.asarray(actual), np.asarray(expected)
     assert actual.dtype == expected.dtype
     assert actual.shape == expected.shape
     # (the answers of 'array' are arrays themselves)
     assert repr(actual.tolist()) == repr(expected.tolist())
-
-
-_REFUSED_ALONG_AXIS, _ANSWERED_ALONG_AXIS = _sweep([f for f in function_names() if f != "topk"])
-
-
-@pytest.mark.parametrize(("func", "call", "kind"), _ANSWERED_ALONG_AXIS)
-def test_along_axis_answers_as_slices(impl, func, call, kind):
-    for a, group_idx, axis, kwargs in _calls_along_axis(func, call, kind):
-        actual = impl.aggregate(group_idx, a, func=func, axis=axis, **kwargs)
-        _assert_same_answer(actual, _by_slices(impl, group_idx, a, axis, func=func, **kwargs))
-
-
-@pytest.mark.parametrize(("func", "call", "kind"), _REFUSED_ALONG_AXIS)
-def test_along_axis_refuses_as_slices(impl, func, call, kind):
-    for a, group_idx, axis, kwargs in _calls_along_axis(func, call, kind):
-        assert_refuses_alike(
-            partial(impl.aggregate, group_idx, a, func=func, axis=axis, **kwargs),
-            partial(_by_slices, impl, group_idx, a, axis, func=func, **kwargs),
-        )
 
 
 def _labels(order, skip):
@@ -278,39 +245,32 @@ def test_running_refusals_of_ticks_match_native_kernel(impl, func, call, kind, s
     )
 
 
-# the numba backend against the numpy one, along an axis of values of two
-# dimensions and of one
+# every backend against the reference, along an axis of values of two
+# dimensions and of one (#277) - the topk needs a flat group index, which an
+# axis of values of two dimensions does not make (refused in ``test_topk``)
 _DIMS = ("2-D", "1-D")
-_ANSWERED_AS_NUMPY_BACKEND = [
+_ANSWERED_AS_REFERENCE = [
     (*row, dims) for row in _ANSWERED_BY_RULE for dims in _DIMS if row[0] != "topk" or dims == "1-D"
 ]
-_REFUSED_AS_NUMPY_BACKEND = [
-    # what the rule refuses, along an axis of values of any dimensions
-    *[(*row, dims) for row in _REFUSED_BY_RULE for dims in _DIMS],
-    # the topk needs a flat group index, which an axis of values of two
-    # dimensions does not make
-    *[(*row, "2-D") for row in _ANSWERED_BY_RULE if row[0] == "topk"],
-]
+_REFUSED_AS_REFERENCE = [(*row, dims) for row in _REFUSED_BY_RULE for dims in _DIMS]
 
 
-@numba_only
-@pytest.mark.parametrize(("func", "call", "kind", "dims"), _ANSWERED_AS_NUMPY_BACKEND)
-def test_along_axis_answers_as_numpy_backend(impl, func, call, kind, dims):
-    # the numba backend answers what the numpy backend answers, along an axis
-    # of values of two dimensions and of one
+@pytest.mark.parametrize(("func", "call", "kind", "dims"), _ANSWERED_AS_REFERENCE)
+def test_along_axis_answers_as_reference(impl, func, call, kind, dims):
+    # every backend answers what the group loop answers slice by slice, along
+    # an axis of values of two dimensions and of one
     for a, group_idx, axis, kwargs in _calls_along_axis(func, call, kind, dims):
-        expected = npg.aggregate_np(group_idx, a, func=func, axis=axis, **kwargs)
+        expected = aggregate_ref_along_axis(group_idx, a, func=func, axis=axis, **kwargs)
         _assert_same_answer(impl.aggregate(group_idx, a, func=func, axis=axis, **kwargs), expected)
 
 
-@numba_only
-@pytest.mark.parametrize(("func", "call", "kind", "dims"), _REFUSED_AS_NUMPY_BACKEND)
-def test_along_axis_refuses_as_numpy_backend(impl, func, call, kind, dims):
-    # the numba backend refuses what the numpy backend refuses, in its words
+@pytest.mark.parametrize(("func", "call", "kind", "dims"), _REFUSED_AS_REFERENCE)
+def test_along_axis_refuses_as_reference(impl, func, call, kind, dims):
+    # every backend refuses what the group loop refuses, in its words
     for a, group_idx, axis, kwargs in _calls_along_axis(func, call, kind, dims):
         assert_refuses_alike(
             partial(impl.aggregate, group_idx, a, func=func, axis=axis, **kwargs),
-            partial(npg.aggregate_np, group_idx, a, func=func, axis=axis, **kwargs),
+            partial(aggregate_ref_along_axis, group_idx, a, func=func, axis=axis, **kwargs),
         )
 
 

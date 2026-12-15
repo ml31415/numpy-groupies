@@ -110,6 +110,11 @@ FILL_NOT_A_TEMPORAL_VALUE = (
     "fill_value {fill!r} is {fill_word}, which names no {value_word} of {dtype} - "
     "the fill of {value_word}s is a {value_word}, an integer tick of their unit or a nan"
 )
+# what numpy refuses to compute of dates or of durations is refused for them,
+# the nan form of the function too
+TEMPORAL_FUNCTION_REFUSED = (
+    "aggregate {func!r} is not supported for {dtype} input - numpy refuses {base} of {kind} values as well"
+)
 # the dtype a call asks for is one of the kind of answer its function gives -
 # a caller who wants another one casts the answer
 DTYPE_NOT_POSITION = "{func} answers the position of a row - dtype must be an integer dtype, not {dtype}"
@@ -446,6 +451,23 @@ def name_dtype(dtype: npt.DTypeLike) -> str:
 #
 # what a fill value is, against the values it fills a group of and against the
 # dtype of the answer - asked of the backends and of the reference alike
+
+
+def temporal_fill_refusal(fill_value: Any, a_dtype: Any) -> TypeError:
+    """The complaint about a fill of dates or durations that names none of
+    them - a fraction of a tick, a string, a sequence - in the words of the
+    kind of the fill: a sequence or an array names a value per place, and no
+    place of the answer."""
+    fill_kind = resolve_fill_kind(fill_value)
+    if fill_kind is not None:
+        fill_word = FILL_WORDS.get(fill_kind, "a value")
+    else:
+        fill_word = "a sequence" if hasattr(fill_value, "__len__") else "a value"
+    return TypeError(
+        FILL_NOT_A_TEMPORAL_VALUE.format(
+            fill=fill_value, fill_word=fill_word, value_word=KIND_WORDS[a_dtype.kind], dtype=a_dtype.name
+        )
+    )
 
 
 def fill_kind_refusal(fill: str, fill_kind: str, a_dtype: Any, a_kind: str | None = None) -> TypeError:

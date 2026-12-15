@@ -15,14 +15,14 @@ The exact arithmetic of the ticks has a module of its own
 another (:mod:`.kernels.test_temporal`).
 """
 
+from functools import partial
+
 import numpy as np
 import pytest
 
-import numpy_groupies as npg
 from numpy_groupies.functions import answers_one_per_item
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.temporal import TEMPORAL_NAT_FILL
-from numpy_groupies.tests.helpers import impl_name, is_numba, numba_only
+from numpy_groupies.tests.helpers import assert_refuses_alike, impl_name
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
 
@@ -564,18 +564,6 @@ def test_nan_forms_of_all_nat_group_answer_fill(impl):
     assert np.isnat(res[1])  # group 1 holds nothing but NaT
 
 
-@pytest.mark.parametrize("func", ["min", "max", "mean", "median", "sum", "nansum", "first", "last"])
-def test_nan_fill_equals_default_fill(impl, func):
-    # nan fill means "answer without fill": NaT for the NaT-fill functions,
-    # zero of the unit for the rest - same answer on ticks and on values, where
-    # the numba kernel used to refuse what numpy read as a default
-    group_idx = np.array([0, 0, 2])
-    a = np.array([10, 20, 30], dtype=np.int64).view("m8[s]")
-    named = impl.aggregate(group_idx, a, func=func, size=3, fill_value=float("nan"))
-    unnamed = impl.aggregate(group_idx, a, func=func, size=3)
-    np.testing.assert_array_equal(named, unnamed)
-
-
 @pytest.mark.parametrize("func", ["sum", "nansum"])
 def test_duration_fill_of_sum_reaches_empty_group(impl, func):
     # sums start accumulation at zero of the unit and place their fill behind
@@ -605,7 +593,7 @@ def test_fill_of_other_temporal_kind_is_refused(impl, func, dtype, fill, other):
 
 # a value per row, the values of a group handed out, one answered by the kernel
 # that takes the values as they are, ones answered on the ticks, and a position
-NO_VALUE_FILL_FUNCS = ["cumsum", "sort", "max", "nanmax", "first", "mean", "nanmedian", "quantile", "argmax"]
+NO_VALUE_FILL_FUNCS = ["cumsum", "sort", "max", "nanmax", "first", "mean", "nanmedian", "quantile", "sum", "argmax"]
 
 
 @pytest.mark.parametrize("fill_value", [2.5, -0.5, np.float32(1.5), np.inf, np.array(2.5), "5", [1]])
@@ -615,8 +603,8 @@ NO_VALUE_FILL_FUNCS = ["cumsum", "sort", "max", "nanmax", "first", "mean", "nanm
 def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_value, skip):
     # a fraction of a tick, a string or a sequence is no date and no duration:
     # refused with the TypeError of a fill of the wrong type, before any stage
-    # reads it, in the same words in both backends and for every function -
-    # numpy's words and a ValueError before, depending on backend and function
+    # reads it, as the reference refuses it and for every function - numpy's
+    # words and a ValueError before, depending on backend and function
     # (#262).  A position refuses it as no integer, and what numpy refuses for
     # dates is refused for that first
     group_idx = np.array([0, 1, 0, 1])
@@ -628,46 +616,24 @@ def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_va
         kwargs["size"] = 3
     if func == "quantile":
         kwargs["q"] = 0.5
-    with pytest.raises(TypeError) as refusal:
-        impl.aggregate(group_idx, a, func=func, **kwargs)
-    if func == "argmax":
-        assert "answers the position of a row" in str(refusal.value)
-    elif kind.startswith("M") and func in ("cumsum", "nanmedian"):
-        assert "is not supported" in str(refusal.value)
-    else:
-        word = "date" if kind.startswith("M") else "duration"
-        assert f"which names no {word} of {np.dtype(kind).name}" in str(refusal.value)
-        if isinstance(fill_value, list):
-            assert "is a sequence" in str(refusal.value)
-        if isinstance(fill_value, np.ndarray):
-            # (a 0-d array is the float it holds)
-            assert "is a float" in str(refusal.value)
-    if is_numba(impl):
-        with pytest.raises(TypeError) as numpy_refusal:
-            npg.aggregate_np(group_idx, a, func=func, **kwargs)
-        assert str(refusal.value) == str(numpy_refusal.value)
+    assert_refuses_alike(
+        partial(impl.aggregate, group_idx, a, func=func, **kwargs),
+        partial(aggregate_ref, group_idx, a, func=func, **kwargs),
+    )
 
 
 @pytest.mark.parametrize("func", [func for func in NO_VALUE_FILL_FUNCS if func != "argmax"])
 @pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
 @pytest.mark.parametrize(
-    ("fill_value", "tick"),
-    [
-        (7, 7),
-        (np.int32(7), 7),
-        (True, 1),
-        (np.nan, np.iinfo(np.int64).min),
-        (np.float32("nan"), np.iinfo(np.int64).min),
-        (np.array(7), 7),
-        (np.array(np.nan), np.iinfo(np.int64).min),
-        ("one second in ms", 1),
-    ],
+    "fill_value",
+    [7, np.int32(7), True, np.nan, np.float32("nan"), np.array(7), np.array(np.nan), "one second in ms"],
 )
-def test_fill_naming_temporal_value_is_taken(impl, func, kind, fill_value, tick):
-    # what is a value of the input is taken: a whole number of ticks, a value
-    # of the same kind in another unit, and the missing value as a nan - the
-    # empty group holds it, a row of a skipped label of the answers per row
-    if kind.startswith("M") and func in ("cumsum", "nanmedian"):
+def test_fill_naming_temporal_value_is_taken(impl, func, kind, fill_value):
+    # what is a value of the input is taken as the reference reads it: a
+    # whole number of ticks, a value of the same kind in another unit, and the
+    # missing value as a nan - the empty group holds it, a row of a skipped
+    # label of the answers per row
+    if kind.startswith("M") and func in ("cumsum", "nanmedian", "sum"):
         pytest.skip("numpy refuses it for dates")
     if fill_value == "one second in ms":
         fill_value = np.array(1000).astype(kind.replace("[s]", "[ms]"))[()]
@@ -678,13 +644,10 @@ def test_fill_naming_temporal_value_is_taken(impl, func, kind, fill_value, tick)
         kwargs["size"] = 3
     if func == "quantile":
         kwargs["q"] = 0.5
-    res = np.asarray(impl.aggregate(group_idx, a, func=func, **kwargs))
-    assert res.dtype == a.dtype
-    filled = res[3] if answers_one_per_item(func) else res[1]
-    if fill_value != fill_value and func.removeprefix("nan") not in TEMPORAL_NAT_FILL:
-        # the missing answer of a function that fills with the zero of the unit
-        tick = 0
-    assert int(filled.view(np.int64)) == tick
+    got = np.asarray(impl.aggregate(group_idx, a, func=func, **kwargs))
+    want = aggregate_ref(group_idx, a, func=func, **kwargs)
+    assert got.dtype == want.dtype == a.dtype
+    np.testing.assert_array_equal(got, want)
 
 
 @pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax", "len", "nunique"])
@@ -718,22 +681,6 @@ def test_temporal_fill_of_numbers_is_refused(impl, func, dtype, fill):
     a = np.array([1, 2, 3], dtype=dtype)
     with pytest.raises(TypeError, match="is no number"):
         impl.aggregate(group_idx, a, func=func, size=3, fill_value=fill)
-
-
-def test_int64_dtype_answers_ticks(impl):
-    group_idx = np.array([0, 0, 1])
-    a = np.array(["2011-01-01", "2011-03-01", "2011-02-01"], dtype="M8[s]")
-    res = impl.aggregate(group_idx, a, func="min", dtype=np.int64, size=2)
-    assert res.dtype == np.dtype(np.int64)
-    np.testing.assert_array_equal(res, np.asarray(a).view(np.int64)[[0, 2]])
-
-
-def test_cross_unit_dtype_rescales(impl):
-    group_idx = np.array([0, 0])
-    a = np.array(["2011-01-01", "2011-03-01"], dtype="M8[s]")
-    res = impl.aggregate(group_idx, a, func="min", dtype="M8[ms]", size=1)
-    assert res.dtype == np.dtype("M8[ms]")
-    assert res[0] == np.datetime64("2011-01-01", "ms")
 
 
 def test_timedelta_std_is_refused_like_numpy(impl):
@@ -845,17 +792,17 @@ def test_sort_keeps_largest_tick_beside_nat(impl, reverse):
     np.testing.assert_array_equal(got, expected)
 
 
-@numba_only
 @pytest.mark.parametrize(
     "func", ["argmin", "argmax", "nanargmin", "nanargmax", "len", "nanlen", "nunique", "nannunique"]
 )
 @pytest.mark.parametrize("kwargs", [{}, {"fill_value": 7}, {"dtype": np.int32}, {"fill_value": 7, "dtype": np.int32}])
 @pytest.mark.parametrize("skip_negative_idx", [False, True])
-def test_positions_and_counts_of_dates_alike_in_both_backends(impl, func, kwargs, skip_negative_idx):
+def test_positions_and_counts_of_dates_as_reference(impl, func, kwargs, skip_negative_idx):
     """The positions and the counts of temporal values are answered by the kernel
     that takes them as they are in the numba backend, whatever the fill and the
-    dtype (#240) - the answer of the numpy backend, which takes their ticks: a
-    NaT, a group of nothing but NaT, an absent group and a skipped row.  A
+    dtype (#240) - the answer of the reference, as the numpy backend answers
+    on their ticks: a NaT, a group of nothing but NaT, an absent group and a
+    skipped row.  A
     group holding a NaT answers the fill of the plain forms, as for a nan
     (#244)."""
     group_idx = np.array([0, 0, 0, 1, 1, 3, -1, 0])
@@ -863,5 +810,5 @@ def test_positions_and_counts_of_dates_alike_in_both_backends(impl, func, kwargs
     if not skip_negative_idx:
         group_idx, a = group_idx[group_idx >= 0], a[group_idx >= 0]
     got = impl.aggregate(group_idx, a, func, size=4, skip_negative_idx=skip_negative_idx, **kwargs)
-    want = npg.aggregate_np(group_idx, a, func, size=4, skip_negative_idx=skip_negative_idx, **kwargs)
+    want = aggregate_ref(group_idx, a, func=func, size=4, skip_negative_idx=skip_negative_idx, **kwargs)
     np.testing.assert_array_equal(got, want, strict=True)

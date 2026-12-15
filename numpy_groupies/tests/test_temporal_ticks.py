@@ -107,14 +107,14 @@ def test_cut_of_durations_matches_reference(impl, func, extra, form):
 
 @pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian"])
 @pytest.mark.parametrize("kind", ["M8[ns]", "m8[ns]"])
-def test_mean_and_median_beyond_reference_are_exact(impl, rng, func, kind):
-    # ticks where the sums of numpy wrap or leave float64, so the python
-    # integers are the yardstick: the ends of int64, random ns timestamps
-    # around 2**62 and before 1970 (the limb sums, corrected by the count of
-    # the negatives), groups spanning more than int64 reaches (the kernel
-    # refuses its deviations and the limb sums answer), the mean of dates,
-    # which the reference does not know (#278) - and the half of a tick cut
-    # towards zero on both sides of it.  The nan forms leave the NaT out
+def test_mean_and_median_of_extreme_ticks_are_exact(impl, rng, func, kind):
+    # ticks where the sums of numpy wrap or leave float64, measured against
+    # the reference, which sums the python integers: the ends of int64,
+    # random ns timestamps around 2**62 and before 1970 (the limb sums,
+    # corrected by the count of the negatives), groups spanning more than
+    # int64 reaches (the kernel refuses its deviations and the limb sums
+    # answer), the mean of dates (#278) - and the half of a tick cut towards
+    # zero on both sides of it.  The nan forms leave the NaT out
     if kind.startswith("M") and "median" in func:
         pytest.skip("numpy refuses the median of dates")
     groups = [
@@ -139,18 +139,8 @@ def test_mean_and_median_beyond_reference_are_exact(impl, rng, func, kind):
         got = int(
             np.asarray(impl.aggregate(np.zeros(len(group), dtype=int), ticks.view(kind), func=func)).view(np.int64)[0]
         )
-        if NAT in group and not func.startswith("nan"):
-            assert got == NAT
-            continue
-        values = sorted(value for value in group if value != NAT)
-        middle = len(values) // 2
-        if func.endswith("mean"):
-            want = _cut_towards_zero(Fraction(sum(values), len(values)))
-        elif len(values) % 2:
-            want = values[middle]
-        else:
-            want = _cut_towards_zero(Fraction(values[middle - 1] + values[middle], 2))
-        assert got == want, (group, func)
+        want = aggregate_ref(np.zeros(len(group), dtype=int), ticks.view(kind), func=func)
+        assert got == int(want.view(np.int64)[0]), (group, func)
 
 
 @pytest.mark.parametrize("pair", [[0, 3], [-3, 0]], ids=str)

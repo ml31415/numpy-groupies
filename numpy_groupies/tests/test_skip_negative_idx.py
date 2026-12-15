@@ -11,7 +11,7 @@ import numba as nb
 import numpy as np
 import pytest
 
-from numpy_groupies import npg_numba, npg_numpy, uaggregate
+from numpy_groupies import npg_numba, uaggregate
 from numpy_groupies.functions import answers_one_per_item, answers_position
 from numpy_groupies.gathering import UAGGREGATE_SKIPS_NO_ROW
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
@@ -41,12 +41,6 @@ def _is_refused_temporal(func, dtype):
     TypeError passes for a refusal."""
     refused = TEMPORAL_DATETIME_REJECTED if dtype.kind == "M" else TEMPORAL_TIMEDELTA_REJECTED
     return func.removeprefix("nan") in refused
-
-
-def _temporal_row_fill(func, dtype):
-    """The default fill of a skipped row of a temporal answer per row: a NaT
-    for the sort, no duration for the running sum."""
-    return np.array("NaT" if func == "sort" else 0, dtype)
 
 
 def _call(impl, group_idx, a, func, **kwargs):
@@ -87,17 +81,13 @@ def test_skipped_rows_of_temporal_values(impl, skip_purepy, func, unit, dtype):
     """A skipped row of a temporal answer per row takes the default fill of
     the function - a NaT for the sort, no duration for the running sum - and
     the tick of it where the ticks are asked for: the one of the NaT, and not
-    a zero (#254).  (The reference knows no mean of dates.)"""
+    a zero (#254)."""
     group_idx = np.array([0, -1, 1, 0, -2, 2, 1])
     # (the mean and the median of the group 0 leave a half of a tick, cut
     # towards zero by numpy and the package alike - #282)
     a = np.array([3, 5, np.iinfo(np.int64).min, 2, 7, 4, 9]).view(unit)
     if _is_refused_temporal(func, a.dtype):
         pytest.skip(f"{func} refuses {unit} values as numpy does")
-    if func == "mean" and a.dtype.kind == "M":
-        pytest.skip("the reference knows no mean of dates")
-    if dtype is not None and not answers_one_per_item(func):
-        pytest.skip("the reference writes no single date or duration into ticks")
     if dtype is not None and func == "sort":
         # the sort takes no dtype (#269): its ticks are the view of its answer
         with pytest.raises(TypeError):
@@ -119,9 +109,8 @@ def test_skipped_rows_of_temporal_values_in_a_dtype(impl, skip_purepy, func, dty
     """A temporal answer per row asked for in a dtype is the temporal answer
     as numpy casts it there - the skipped rows as well: the fill of them is
     read as a value of the input, the default one and the caller's, a number
-    as a tick of the unit of the input (#254).  The numba backend answers what
-    the numpy one answers, where that has the function, and the ticks are the
-    ones of the reference, where it reads the fill the same way."""
+    as a tick of the unit of the input (#254) - as the reference reads it
+    (#263, #264, #278)."""
     _skip_unless(impl, func)
     group_idx = np.array([0, -1, 1, 0, -2, 2, 1])
     for unit in ("datetime64[s]", "timedelta64[s]"):
@@ -137,20 +126,10 @@ def test_skipped_rows_of_temporal_values_in_a_dtype(impl, skip_purepy, func, dty
                 # a negative tick is out of the range of an unsigned answer (#249)
                 continue
             kwargs = {"skip_negative_idx": True, **fill}
-            temporal = np.asarray(impl.aggregate(group_idx, a, func, **kwargs))
             got = np.asarray(impl.aggregate(group_idx, a, func, dtype=out_dtype, **kwargs))
-            assert got.dtype == out_dtype
-            np.testing.assert_array_equal(got, temporal.astype(out_dtype), err_msg=f"{unit} {fill}")
-            if is_numba(impl) and is_function_available(npg_numpy, func):
-                want = np.asarray(npg_numpy.aggregate(group_idx, a, func, dtype=out_dtype, **kwargs))
-                np.testing.assert_array_equal(got, want, err_msg=f"numpy: {unit} {fill}")
-            # the reference reads a fill in the dtype of the answer (#263), so
-            # the ticks alone, and a fill in the unit of the values; it seeds the
-            # running extremes of the nan forms with a date or a duration alone (#264)
-            in_reference = out_dtype == np.int64 and fill.get("fill_value") is not in_ms
-            if in_reference and (func not in ("nancummax", "nancummin") or fill.get("fill_value") is in_unit):
-                want = aggregate_ref(group_idx, a, func=func, dtype=out_dtype, **kwargs)
-                np.testing.assert_array_equal(got, want, err_msg=f"reference: {unit} {fill}")
+            want = aggregate_ref(group_idx, a, func=func, dtype=out_dtype, **kwargs)
+            assert got.dtype == want.dtype == out_dtype
+            np.testing.assert_array_equal(got, want, err_msg=f"{unit} {fill}")
 
 
 # ---------------------------------------------------------------------------
@@ -178,8 +157,8 @@ def test_skipped_rows_of_temporal_values_in_a_dtype(impl, skip_purepy, func, dty
 def test_every_label_negative(impl, func, a, labels):
     """No group without a size, and with one the fill of every group as the
     reference fills a group of no row, in the dtype the values say.  An
-    answer per row fills every row: with the caller's fill, or for temporal
-    values the default one of the function."""
+    answer per row fills every row: with the caller's fill, and with the
+    default one of the function."""
     _skip_unless(impl, func)
     is_temporal = a.dtype.kind in "mM"
     if is_temporal and is_purepy(impl):
@@ -189,28 +168,14 @@ def test_every_label_negative(impl, func, a, labels):
     group_idx = np.array(labels)
     if answers_one_per_item(func):
         row_fill = a[0] if is_temporal else _ROW_FILL
-        got = _call(impl, group_idx, a, func, fill_value=row_fill, skip_negative_idx=True)
-        np.testing.assert_array_equal(got, np.full(2, row_fill).astype(np.asarray(got).dtype))
-        if not is_temporal:
-            want = aggregate_ref(group_idx, a, func=func, fill_value=row_fill, skip_negative_idx=True)
+        for kwargs in ({"fill_value": row_fill}, {}):
+            got = _call(impl, group_idx, a, func, skip_negative_idx=True, **kwargs)
+            want = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True, **kwargs)
             assert_same_result(got, want, func)
-        else:
-            got = impl.aggregate(group_idx, a, func, skip_negative_idx=True)
-            np.testing.assert_array_equal(got, np.full(2, _temporal_row_fill(func, a.dtype)))
         return
     assert len(_call(impl, group_idx, a, func, skip_negative_idx=True)) == 0
     got = _call(impl, group_idx, a, func, size=3, skip_negative_idx=True)
-    if not is_temporal:
-        assert_same_result(got, aggregate_ref(group_idx, a, func=func, size=3, skip_negative_idx=True), func)
-        return
-    # the reference fills a temporal group with a number: the yardstick is the
-    # backend, whose one row in group 2 says the fill of the groups 0 and 1
-    want = impl.aggregate(np.array([2]), a[:1], func, size=3)
-    if func == "array":
-        # (the groups of the collecting function compare as groups)
-        assert_same_result(list(got)[:2], list(want)[:2], func)
-    else:
-        np.testing.assert_array_equal(np.asarray(got)[:2], np.asarray(want)[:2])
+    assert_same_result(got, aggregate_ref(group_idx, a, func=func, size=3, skip_negative_idx=True), func)
 
 
 # ---------------------------------------------------------------------------
