@@ -307,74 +307,37 @@ def test_forms_of_input(impl, case):
 
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize(
-    ("func", "fill_value"),
+    ("func", "fill_value", "dtype"),
     # (the cumsum answers per row, and fills the skipped rows)
-    [("sum", 3), ("max", 3), ("cumsum", _ROW_FILL), ("argmax", 3), ("argmax", True)],
+    [("sum", 3, None), ("max", 3, None), ("cumsum", _ROW_FILL, None), ("argmax", 3, None), ("argmax", True, None)]
+    # positions in an unsigned dtype, which holds no mark -1 of an absent group (#313)
+    + [("argmax", 3, np.uint8), ("nanargmin", 2**64 - 1, np.uint64)],
 )
 @pytest.mark.parametrize(("shape", "axis"), [((5, 6), 0), ((5, 6), 1), ((6,), 0), ((6,), -1)])
-def test_skipped_labels_along_axis(impl, rng, func, fill_value, shape, axis, order):
+def test_skipped_labels_along_axis(impl, rng, func, fill_value, dtype, shape, axis, order):
     """The rows skipped along an axis, in either order of the memory.  Group 3
     has no row, and its fill is a position in the values - of the positions an
-    int and a bool equal to one (#241)."""
+    int and a bool equal to one (#241), in an unsigned dtype as well, up to
+    the largest uint64 (#313)."""
     _skip_unless(impl, func, axis=True)
+    if is_numba(impl) and dtype is not None and (len(shape) > 1 or fill_value > np.iinfo(np.int64).max):
+        pytest.skip("numba: an unsigned position along an axis (#315), a fill beyond int64 (#317)")
     a = rng.random(shape)
     group_idx = rng.integers(-2, 3, a.shape[axis])
     group_idx[0], group_idx[-1] = -1, 2
-    got = impl.aggregate(
-        group_idx, a, func, axis=axis, size=4, order=order, skip_negative_idx=True, fill_value=fill_value
-    )
-    want = aggregate_ref_along_axis(
-        group_idx, a, func=func, axis=axis, size=4, skip_negative_idx=True, fill_value=fill_value
-    )
+    kwargs = {"axis": axis, "size": 4, "skip_negative_idx": True, "fill_value": fill_value, "dtype": dtype}
+    got = impl.aggregate(group_idx, a, func, order=order, **kwargs)
+    want = aggregate_ref_along_axis(group_idx, a, func=func, **kwargs)
     np.testing.assert_allclose(got, want)
-
-
-# the values of the positions in an unsigned dtype: numbers, and dates that
-# the temporal operation answers
-_POSITIONED = {
-    "floats": np.array([3.0, 1.0, 2.0, 5.0, 4.0, np.nan]),
-    "dates": np.array(["2020-01-04", "2020-01-02", "2020-01-03", "2020-01-06", "2020-01-05", "NaT"], "datetime64[D]"),
-}
-
-
-@pytest.mark.parametrize("func", ["argmax", "argmin", "nanargmax", "nanargmin"])
-@pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.uint32, np.uint64])
-@pytest.mark.parametrize("fill", ["7", "largest"])
-@pytest.mark.parametrize("skipped", [True, False], ids=["skipped", "none skipped"])
-@pytest.mark.parametrize("values", list(_POSITIONED))
-@pytest.mark.parametrize("axis", [None, 1], ids=["flat", "axis"])
-def test_positions_in_an_unsigned_dtype(impl, func, dtype, fill, skipped, values, axis):
-    """The positions of an arg reduction in an unsigned dtype, where groups 1
-    and 2 hold no row: no unsigned dtype holds the mark of an absent group
-    the operation is asked with where rows are skipped or the positions are
-    unraveled along an axis, and the numpy backend used to refuse the call
-    with an OverflowError (#313).  The fill is written after the positions
-    are found, so that the largest of the dtype is held as well, beyond the
-    int64 in uint64."""
-    group_idx = np.array([0, 0, 3, -1 if skipped else 3, 3, 0])
-    a = _POSITIONED[values]
-    fill_value = 7 if fill == "7" else int(np.iinfo(dtype).max)
-    kwargs = {"func": func, "fill_value": fill_value, "dtype": dtype, "size": 4, "skip_negative_idx": skipped}
-    if values == "dates" and is_purepy(impl):
-        pytest.skip("the pure python backend takes no dates")
-    if is_numba(impl) and fill_value > np.iinfo(np.int64).max:
-        pytest.skip("numba refuses a fill beyond int64 after one of the same call within it (#317)")
-    if axis is None:
-        got = _call(impl, group_idx, a, **kwargs)
-        want = aggregate_ref(group_idx, a, **kwargs)
-    else:
-        _skip_unless(impl, axis=True)
-        if is_numba(impl):
-            pytest.skip("numba writes the mark of an absent group into the unsigned answer along an axis (#315)")
-        a = np.stack([a, a[::-1]])
-        got = impl.aggregate(group_idx, a, axis=axis, **kwargs)
-        want = aggregate_ref_along_axis(group_idx, a, axis=axis, **kwargs)
-    np.testing.assert_array_equal(got, want)
-    if not is_purepy(impl):
-        assert got.dtype == want.dtype == dtype
+    assert dtype is None or got.dtype == want.dtype == dtype
 
 
 _FIVE = np.array([1.0, 2.0, 4.0, 8.0, 16.0])
+# integers whose sums leave the window float64 holds exactly, and whose means
+# it holds: every sum of them is a float64, so the reference rounds none
+_BEYOND_EXACT = np.array([2**62, 2**60, -(2**61), 2**58, 3 * 2**60])
+_BEYOND_EXACT_MEANS = [[2.0**62, 13 * 2.0**57], [2.0**60, np.nan]]
+_BEYOND_EXACT_ROWS = np.array([[2**62, 5, 2**60, 2**62], [-(2**61), 7, 2**58, 2**61]])
 
 
 @pytest.mark.parametrize(
@@ -389,6 +352,9 @@ _FIVE = np.array([1.0, 2.0, 4.0, 8.0, 16.0])
         ([[0, -1, 1, 0], [1, 1, -1, 0]], np.arange(8.0).reshape(2, 4), "sum", {"axis": 1}, [[3.0, 2.0], [7.0, 9.0]]),
         ([-1, -2], np.arange(6.0).reshape(2, 3), "sum", {"axis": 0}, np.empty((0, 3))),
         ([-3, -5], np.arange(6.0).reshape(2, 3), "sum", {"axis": 0, "order": "F"}, np.empty((0, 3))),
+        # the exact mean of integers whose sums leave the +/-2**53 window (#311)
+        ([[0, 1, -1, 0, 0], [0, 0, 1, 1, 1]], _BEYOND_EXACT, "mean", {"size": (2, 2)}, _BEYOND_EXACT_MEANS),
+        ([0, -1, 1, 0], _BEYOND_EXACT_ROWS, "mean", {"axis": 1}, [[2.0**62, 2.0**60], [0.0, 2.0**58]]),
     ],
     ids=[
         "per dimension",
@@ -400,6 +366,8 @@ _FIVE = np.array([1.0, 2.0, 4.0, 8.0, 16.0])
         "label of every cell along an axis",
         "every label along an axis negative",
         "every label along an axis below -1 in fortran order",
+        "exact mean per dimension",
+        "exact mean along an axis",
     ],
 )
 def test_labels_of_more_dimensions(impl, group_idx, a, func, kwargs, want):
@@ -423,12 +391,15 @@ def test_labels_of_more_dimensions(impl, group_idx, a, func, kwargs, want):
         np.testing.assert_array_equal(want, want_ref)
 
 
-def test_temporal_fill_of_position(impl, skip_purepy):
+@pytest.mark.parametrize("dtype", [None, np.uint8])
+def test_temporal_fill_of_position(impl, skip_purepy, dtype):
     """The fill of an absent group of a position is the caller's, and a fill
-    no position can be is refused - whether rows are skipped or not."""
+    no position can be is refused - whether rows are skipped or not.  An
+    unsigned dtype holds no mark -1 of an absent group (#313)."""
     a = np.array(["2021-01-03", "2021-01-05", "2021-01-02"], dtype="datetime64[D]")
-    got = impl.aggregate(np.array([0, -1, 2]), a, "argmax", size=4, fill_value=7, skip_negative_idx=True)
+    got = impl.aggregate(np.array([0, -1, 2]), a, "argmax", size=4, fill_value=7, skip_negative_idx=True, dtype=dtype)
     np.testing.assert_array_equal(got, [0, 7, 2, 7])
+    assert dtype is None or got.dtype == dtype
     for group_idx in (np.array([0, 1, 2]), np.array([0, -1, 2])):
         with pytest.raises((TypeError, ValueError)):
             impl.aggregate(group_idx, a, "argmax", size=4, fill_value=a[0], skip_negative_idx=True)

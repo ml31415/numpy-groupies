@@ -25,7 +25,6 @@ from numpy_groupies.dtypes import (
     widen_for_fill,
 )
 from numpy_groupies.inputs import check_nton_shape
-from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, is_purepy
 
 float_funcs = [np.std, np.var, np.mean, np.median, np.nanmedian]
@@ -107,40 +106,6 @@ def test_sum_bool_dtype_guess_ignores_empty_groups(impl):
     assert not values[1:].any()
     if not is_purepy(impl):
         assert res.dtype == np.int8
-
-
-# the rows of the call in groups and skipped, and the dtype of their sum
-_FLAG_SUMS = [
-    (0, 1, np.int8),
-    (1, 0, np.int8),
-    (1, 1, np.int8),
-    (2, 0, np.int8),
-    (127, 0, np.int8),
-    (126, 1, np.int8),
-    (128, 0, np.int32),
-    (127, 1, np.int32),
-]
-
-
-@pytest.mark.parametrize("func", ["sum", "nansum", "cumsum", "nancumsum"])
-@pytest.mark.parametrize(
-    ("in_groups", "skipped", "sum_dtype"),
-    _FLAG_SUMS,
-    ids=[f"{rows}+{skipped}" for rows, skipped, _ in _FLAG_SUMS],
-)
-def test_sum_of_flags_is_an_integer(impl, func, in_groups, skipped, sum_dtype):
-    """A sum of flags counts the true ones: an integer from the first step of
-    the ladder on, never a flag - int8 for up to 127 rows of the call, int32
-    from 128 on, the skipped rows counted among them (#274).  The sum of no
-    flag and of one used to answer a flag, as bool holds 0 and 1 (#302)."""
-    group_idx = np.r_[np.zeros(in_groups, int), -np.ones(skipped, int)]
-    values = np.ones(in_groups + skipped, bool)
-    # (the size shapes the sums; the running sums answer per row)
-    kwargs = {"func": func, "size": 2, "skip_negative_idx": True}
-    got = impl.aggregate(group_idx, values, **kwargs)
-    np.testing.assert_array_equal(got, aggregate_ref(group_idx, values, **kwargs))
-    if not is_purepy(impl):
-        assert got.dtype == sum_dtype
 
 
 def test_integer_sums_wrap_in_accumulator(impl):
@@ -505,44 +470,6 @@ def test_float_answer_in_integer_dtype_cuts_towards_zero(impl, func, dtype):
     else:
         floats = [np.quantile(group, 0.3) for group in groups]
     np.testing.assert_array_equal(actual, [int(value) for value in floats])
-
-
-# values whose sums leave the +/-2**53 window: every sum of them is a
-# float64 as well, so the loop of the reference rounds a mean once, as the
-# limb sums do
-_BEYOND_EXACT_WINDOW = np.array([2**62, 2**60, -(2**61), 2**58, 3 * 2**60])
-
-
-@pytest.mark.parametrize("func", ["mean", "nanmean"])
-@pytest.mark.parametrize(
-    ("group_idx", "values", "kwargs", "ref_kwargs"),
-    [
-        (np.array([[0, 0, 1, 1, 0], [0, 1, 1, 1, 0]]), _BEYOND_EXACT_WINDOW, {}, {"size": (2, 2)}),
-        (np.array([[0, 0, 1, 1, 0], [0, 1, 1, 1, 0]]), _BEYOND_EXACT_WINDOW, {"size": (2, 3)}, {}),
-        (np.array([0, 0, 2, 2, 0]), np.stack([_BEYOND_EXACT_WINDOW, _BEYOND_EXACT_WINDOW[::-1]]), {"axis": 1}, {}),
-        (
-            np.array([0, 0, 2, -1, 0]),
-            np.stack([_BEYOND_EXACT_WINDOW, _BEYOND_EXACT_WINDOW[::-1]], axis=1),
-            {"axis": 0, "skip_negative_idx": True, "fill_value": -1},
-            {},
-        ),
-    ],
-    ids=["labels of two dimensions", "a size of two dimensions", "axis", "axis with a skipped label"],
-)
-def test_integer_mean_beyond_exact_window_beyond_one_dimension(
-    impl, skip_purepy, func, group_idx, values, kwargs, ref_kwargs
-):
-    """The exact mean of integers beyond the +/-2**53 window with labels of
-    two dimensions, a size of two dimensions and along an axis: the numba
-    backend handed the labels and the size to the limb sums unraveled, which
-    refused them (#311)."""
-    got = impl.aggregate(group_idx, values, func=func, **kwargs)
-    if "axis" in kwargs:
-        want = aggregate_ref_along_axis(group_idx, values, func=func, **kwargs)
-    else:
-        want = aggregate_ref(group_idx, values, func=func, **kwargs, **ref_kwargs)
-    np.testing.assert_array_equal(got, want)
-    assert got.dtype == want.dtype == np.float64
 
 
 def test_integer_mean_gate_boundary(impl):

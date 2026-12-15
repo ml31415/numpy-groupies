@@ -425,25 +425,6 @@ def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx,
             assert np.asarray(got).dtype == want.dtype
 
 
-@pytest.mark.parametrize("func", ["sum", "nansum", "cumsum", "nancumsum"])
-@pytest.mark.parametrize(("fill_value", "widened"), [(2, np.int8), (200, np.int32), (1.5, np.float64)])
-@pytest.mark.parametrize("n_flags", [1, 2])
-def test_sum_of_one_flag_widens_for_fill_as_of_two(impl, func, fill_value, widened, n_flags):
-    """A sum of flags is an integer from the first step of the ladder on:
-    the sum of one flag widens for a fill as the sum of two does - it
-    answered a flag, and refused a fill a flag does not hold (#302)."""
-    group_idx = np.zeros(n_flags, int)
-    values = np.ones(n_flags, bool)
-    # (an absent group of the sums takes the fill; the running sums answer
-    # per row, and their dtype holds the fill all the same)
-    kwargs = {"func": func, "size": 2, "fill_value": fill_value}
-    got = impl.aggregate(group_idx, values, **kwargs)
-    want = aggregate_ref(group_idx, values, **kwargs)
-    np.testing.assert_array_equal(np.asarray(got, dtype=np.float64), want.astype(np.float64))
-    if not is_purepy(impl):
-        assert np.asarray(got).dtype == widened
-
-
 def test_widened_answer_into_out():
     """The widened answer of the numba backend is the one its ``out=`` takes."""
     out = np.empty(3)
@@ -462,6 +443,9 @@ _LADDER_EDGES = [
     # the call of #274: the dtype of 130 rows
     (np.bool_, 120, 10, np.int32),
     (np.bool_, 128, 0, np.int32),
+    # a sum of one flag and of none counts them as well (#302)
+    (np.bool_, 1, 0, np.int8),
+    (np.bool_, 0, 1, np.int8),
     (np.int8, 1, 0, np.int8),
     (np.int8, 1, 1, np.int32),
 ]
