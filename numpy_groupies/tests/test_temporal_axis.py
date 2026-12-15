@@ -20,10 +20,11 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
+from numpy_groupies import npg_numba
 from numpy_groupies.functions import answers_flag, answers_one_per_item
 from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
-from numpy_groupies.tests.helpers import assert_refuses_alike, is_numba
+from numpy_groupies.tests.helpers import assert_refuses_alike, impl_name, is_numba
 from numpy_groupies.validation import VALUES_DTYPE_FUNCTIONS
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
@@ -61,6 +62,8 @@ def _is_refused(func, call, kind):
     if func.removeprefix("nan") in rejected:
         return True
     if answers_flag(func):
+        # a dtype of bool alone (validation.check_requested_dtype), and a fill
+        # a bool holds (validation.check_fill_of_result)
         return "dtype" in CALLS[call] or CALLS[call].get("fill_value", 0) not in (0, 1)
     return "dtype" in CALLS[call] and func in VALUES_DTYPE_FUNCTIONS
 
@@ -75,6 +78,11 @@ def _sweep(funcs, calls=tuple(CALLS)):
             for kind in KINDS:
                 parted[_is_refused(func, call, kind)].append((func, call, kind))
     return parted[True], parted[False]
+
+
+# the rows of the sweep of every function, parted once: the labels of more
+# dimensions and the comparison with the numpy backend ask for all of them
+_REFUSED_BY_RULE, _ANSWERED_BY_RULE = _sweep(function_names())
 
 
 def _values(kind):
@@ -173,9 +181,8 @@ def _has_no_place_in_matrix(func):
     return func == "topk" or answers_one_per_item(func)
 
 
-_REFUSED_BY_LABELS, _ANSWERED_BY_LABELS = _sweep(function_names())
-_REFUSED_IN_MATRIX = [row for row in _ANSWERED_BY_LABELS if _has_no_place_in_matrix(row[0])]
-_ANSWERED_BY_LABELS = [row for row in _ANSWERED_BY_LABELS if not _has_no_place_in_matrix(row[0])]
+_NO_PLACE_IN_MATRIX = [row for row in _ANSWERED_BY_RULE if _has_no_place_in_matrix(row[0])]
+_ANSWERED_BY_LABELS = [row for row in _ANSWERED_BY_RULE if not _has_no_place_in_matrix(row[0])]
 
 
 @pytest.mark.parametrize(("func", "call", "kind"), _ANSWERED_BY_LABELS)
@@ -193,7 +200,7 @@ def test_labels_of_more_dimensions_answer_as_combined_labels(impl, func, call, k
     _assert_same_answer(actual, flat.reshape(3, 2, *flat.shape[1:], order=order))
 
 
-@pytest.mark.parametrize(("func", "call", "kind"), _REFUSED_BY_LABELS)
+@pytest.mark.parametrize(("func", "call", "kind"), _REFUSED_BY_RULE)
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
 def test_labels_of_more_dimensions_refuse_as_combined_labels(impl, func, call, kind, order, skip):
@@ -209,7 +216,7 @@ def test_labels_of_more_dimensions_refuse_as_combined_labels(impl, func, call, k
     )
 
 
-@pytest.mark.parametrize(("func", "call", "kind"), _REFUSED_IN_MATRIX)
+@pytest.mark.parametrize(("func", "call", "kind"), _NO_PLACE_IN_MATRIX)
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
 def test_labels_of_more_dimensions_refuse_what_has_no_place_in_matrix(impl, func, call, kind, order, skip):
@@ -272,34 +279,37 @@ def test_running_refusals_of_ticks_match_native_kernel(impl, func, call, kind, s
     )
 
 
-# the numba backend against the numpy one along an axis of values of two
-# dimensions and of one - the topk needs a flat group index, which an axis of
-# values of two dimensions does not make
-_REFUSED_BY_RULE, _ANSWERED_BY_RULE = _sweep(function_names())
-_REFUSED_AS_NUMPY_BACKEND = [(*row, dims) for row in _REFUSED_BY_RULE for dims in ("2-D", "1-D")] + [
-    (*row, "2-D") for row in _ANSWERED_BY_RULE if row[0] == "topk"
-]
+# the numba backend against the numpy one, along an axis of values of two
+# dimensions and of one
+_DIMS = ("2-D", "1-D")
 _ANSWERED_AS_NUMPY_BACKEND = [
-    (*row, dims) for row in _ANSWERED_BY_RULE for dims in ("2-D", "1-D") if row[0] != "topk" or dims == "1-D"
+    (*row, dims) for row in _ANSWERED_BY_RULE for dims in _DIMS if row[0] != "topk" or dims == "1-D"
 ]
+_REFUSED_AS_NUMPY_BACKEND = [
+    # what the rule refuses, along an axis of values of any dimensions
+    *[(*row, dims) for row in _REFUSED_BY_RULE for dims in _DIMS],
+    # the topk needs a flat group index, which an axis of values of two
+    # dimensions does not make
+    *[(*row, "2-D") for row in _ANSWERED_BY_RULE if row[0] == "topk"],
+]
+# (the numba backend alone is collected: the numpy one is the measure)
+_NUMBA_ALONE = pytest.mark.parametrize("impl", [npg_numba], indirect=True, ids=impl_name)
 
 
+@_NUMBA_ALONE
 @pytest.mark.parametrize(("func", "call", "kind", "dims"), _ANSWERED_AS_NUMPY_BACKEND)
 def test_along_axis_answers_as_numpy_backend(impl, func, call, kind, dims):
     # the numba backend answers what the numpy backend answers, along an axis
     # of values of two dimensions and of one
-    if not is_numba(impl):
-        pytest.skip("the numba backend is measured against the numpy one")
     for a, group_idx, axis, kwargs in _calls_along_axis(func, call, kind, dims):
         expected = npg.aggregate_np(group_idx, a, func=func, axis=axis, **kwargs)
         _assert_same_answer(impl.aggregate(group_idx, a, func=func, axis=axis, **kwargs), expected)
 
 
+@_NUMBA_ALONE
 @pytest.mark.parametrize(("func", "call", "kind", "dims"), _REFUSED_AS_NUMPY_BACKEND)
 def test_along_axis_refuses_as_numpy_backend(impl, func, call, kind, dims):
     # the numba backend refuses what the numpy backend refuses, in its words
-    if not is_numba(impl):
-        pytest.skip("the numba backend is measured against the numpy one")
     for a, group_idx, axis, kwargs in _calls_along_axis(func, call, kind, dims):
         assert_refuses_alike(
             partial(impl.aggregate, group_idx, a, func=func, axis=axis, **kwargs),
