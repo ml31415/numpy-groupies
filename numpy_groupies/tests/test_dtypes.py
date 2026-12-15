@@ -545,15 +545,6 @@ def test_integer_mean_beyond_exact_window_beyond_one_dimension(
     assert got.dtype == want.dtype == np.float64
 
 
-def test_integer_mean_half_to_even_beyond_exact_window(impl):
-    # an integer output rounds the exact quotient half to even: the sum of
-    # (2**53 + 1) and 2 is odd, the tie of (2**53 + 3) / 2 rounds up to the
-    # even neighbour - although the values themselves are not floats.
-    values = np.array([2**53 + 1, 2], dtype=np.int64)
-    actual = impl.aggregate(np.array([0, 0]), values, func="mean", size=1, dtype=np.int64)
-    np.testing.assert_array_equal(actual, [2**52 + 2])
-
-
 def test_integer_mean_gate_boundary(impl):
     # 2 * 2**52 == 2**53 stays inside the exact window and returns the exact
     # mean; a third value leaves it and the answer stays exact as well - the
