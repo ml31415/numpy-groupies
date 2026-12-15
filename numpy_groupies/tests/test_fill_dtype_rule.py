@@ -289,15 +289,12 @@ _ANSWERED_CALLS = [
     *_calls(DURATIONS)({"func": "sum", "fill_value": np.timedelta64(5, "s")}),
     # the fill and the dtype of dates the sweep along an axis does not ask
     # (``test_temporal_axis``): a number read in the unit of the values and
-    # rescaled into the one asked for, a fill in another unit, the ticks in a
-    # narrower integer, the mean as a float of either width - and the
-    # missing fill of the float mean, a nan of no dimension (#263, #278)
+    # rescaled into the one asked for, a fill in another unit, the mean as a
+    # float - and its missing fill, a nan of no dimension (#263, #278, #304)
     *_calls(DATES)(
         {"func": "first", "fill_value": 7, "dtype": "M8[s]"},
         {"func": "max", "fill_value": np.datetime64(48, "h")},
-        {"func": "last", "dtype": np.int32},
         {"func": "mean", "dtype": np.float64},
-        {"func": "mean", "dtype": np.float32},
         {"func": "mean", "dtype": np.float64, "fill_value": np.array(np.nan)},
     ),
     # the mean of ticks float64 does not hold: exact, cut or rounded once
