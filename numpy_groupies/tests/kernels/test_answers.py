@@ -2,6 +2,8 @@
 the python-level call and the reference.
 """
 
+from fractions import Fraction
+
 import numpy as np
 import pytest
 
@@ -336,12 +338,38 @@ def test_fill_value_passthrough():
     assert result[2] == 42
 
 
-def test_integer_mean_overflow_from_njit():
-    """The exactness gates run inside the kernels as well."""
+# groups of integers whose sums leave the window float64 holds exactly, for
+# the doors only the bare kernel has - the call from python and from jitted
+# code; the ends of int64 through ``aggregate`` are rows of test_dtypes.  A
+# plain group, the uint64 values that carry a 2**64 of their own, and the
+# groups whose float64 mean sits a hair beside the half of a float: a
+# quotient rounded twice (to the 64 bits of a long double, then to float64)
+# lands on the half and goes to the even neighbour, the exact one goes the
+# other way - the numpy backend still rounds twice there (#331)
+EXACT_MEAN_GROUPS = [
+    np.array([2**60, 2**60 + 1], dtype=np.int64),
+    np.array([2**60 + 128] * 16 + [2**60 + 129], dtype=np.int64),
+    np.array([-(2**60) - 128] * 16 + [-(2**60) - 129], dtype=np.int64),
+    np.array([2**64 - 1, 2**64 - 2, 2**63, 1], dtype=np.uint64),
+]
+
+
+@pytest.mark.parametrize(
+    "values", EXACT_MEAN_GROUPS, ids=["plain", "beside a half", "beside a negative half", "uint64"]
+)
+def test_integer_mean_is_exact_from_python_and_njit(values):
+    """The mean of integers is the float64 of the exact quotient, rounded
+    once - answered by the kernel itself, called from python and from jitted
+    code, where no fallback could step in (#320).  The nan form is the same
+    accumulation behind a test of the value, held against the exact answers
+    through ``aggregate`` in test_dtypes."""
+    kernel = npg_numba.mean
 
     @njit_stable
     def caller(group_idx, a):
-        return npg_numba.mean(group_idx, a)
+        return kernel(group_idx, a, 2)
 
-    with pytest.raises(OverflowError, match="exact mean"):
-        caller(np.array([0, 0]), np.array([2**60, 2**60 + 1], dtype=np.int64))
+    group_idx = np.zeros(len(values), dtype=np.int64)
+    want = [float(Fraction(sum(int(value) for value in values), len(values))), np.nan]
+    for call in (lambda g, a: kernel(g, a, 2), caller):
+        np.testing.assert_array_equal(call(group_idx, values), want)

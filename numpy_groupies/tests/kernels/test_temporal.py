@@ -396,17 +396,25 @@ def test_interpolation_of_ticks_refuses_fraction_outside_unit_interval(interpola
         kernel(0, 10, gamma)
 
 
-def test_interpolation_of_ticks_answers_alike_uncompiled():
-    # the compiled twin runs on numpy's scalars of fixed width, so it answers
+def test_exact_arithmetic_of_ticks_answers_alike_uncompiled():
+    # the compiled twins run on numpy's scalars of fixed width, so they answer
     # the same where numba compiles nothing - no cast of a negative int64 into
     # uint64 that only compiled code would take (numpy refuses it), no sum
-    # that wraps.  Run in a process of its own, with the warnings of numpy's
-    # scalar arithmetic as errors
+    # that wraps: the interpolation of the quantile, and the words of the
+    # exact mean - summed, divided, rounded to a float once and cut towards
+    # zero, held against the python integers over the corners of int64, the
+    # halves of a float that a second rounding would break and random groups.
+    # Run in a process of its own, with the warnings of numpy's scalar
+    # arithmetic as errors
     script = """
+import random
 import warnings
 warnings.simplefilter("error")
 from fractions import Fraction
 from numpy_groupies.npg_numba.ops.order import _interpolate_ticks
+from numpy_groupies.npg_numba.ops.averaging import (
+    _add_with_carry_c, _cut_mean_of_words_c, _int64_of_magnitude_c, _mean_of_words_c,
+)
 assert not hasattr(_interpolate_ticks, "py_func"), "compiled"
 lo, hi = -(2**63), 2**63 - 1
 values = [lo, lo + 1, -(2**62) - 5, -3, 0, 3, 2**62, hi - 1, hi]
@@ -421,6 +429,22 @@ except ValueError:
     pass
 else:
     raise AssertionError("a nan passed")
+groups = [[a, b, b] for a in values for b in values]
+groups += [[2**60 + 128] * 16 + [2**60 + 129], [-(2**60) - 128] * 16 + [-(2**60) - 129], [2**52 + 1] * 3 + [0]]
+# and random groups of up to 40 values, over all of int64 and near 2**62 of
+# either sign: sums of two words, divided long and rounded
+draw = random.Random(0)
+for _ in range(200):
+    reach = draw.choice([(lo, hi), (2**62 - 2**40, 2**62), (-(2**62), -(2**62) + 2**40)])
+    groups.append([draw.randint(*reach) for _ in range(draw.randint(1, 40))])
+for group in groups:
+    high, low = 0, 0
+    for value in group:
+        low, carry = _add_with_carry_c(low, value)
+        high += carry
+    exact = Fraction(sum(group), len(group))
+    assert float(_mean_of_words_c(high, low, len(group))) == float(exact), group
+    assert int(_int64_of_magnitude_c(*_cut_mean_of_words_c(high, low, len(group)))) == int(exact), group
 """
     env = {**os.environ, "NUMBA_DISABLE_JIT": "1"}
     done = subprocess.run(
@@ -430,25 +454,17 @@ else:
 
 
 @pytest.mark.parametrize("count", [2, 3])
-def test_bare_tick_mean_refuses_exactly_the_spans_its_deviations_leave(rng, count):
-    # the kernel of the tick mean sums the deviations from the first value of
-    # a group, exact while the span of the group times its count stays inside
-    # int64 - and refuses beyond, where the limb sums take over.  The span of
-    # two ticks reaches past int64 itself, and its own difference must not
-    # wrap into a span that passes the gate (#295: [-2**62, 2**62 + 5]
-    # answered a tick near the NaT).  Measured against the python integers,
-    # over the corners of the range and random groups drawn over all of it
-    limit = (2**63 - 1) // count
+def test_bare_tick_mean_is_exact_for_every_span(rng, count):
+    # the kernel of the tick mean sums the ticks of a group exactly, in two
+    # words, for every span of them - the ends of int64 apart as well, where
+    # a sum of deviations from the first tick leaves int64 (#295:
+    # [-2**62, 2**62 + 5] answered a tick near the NaT).  Measured against the
+    # python integers, over the corners of the range and random groups drawn
+    # over all of it, in one call
     corners = [NAT + 1, NAT + 2, -(2**62) - 5, -(2**62), -1, 0, 1, 2**62, 2**62 + 5, INT64_MAX - 1, INT64_MAX]
     groups = [[a, b, b][:count] for a in corners for b in corners]
     groups += [[int(v) for v in rng.integers(NAT + 1, INT64_MAX, count, dtype=np.int64)] for _ in range(500)]
-    # and groups right at the bound, on both sides of it
-    groups += [[-1000, -1000 + limit, -1000][:count], [-1000, -1000 + limit + 1, -1000][:count]]
-    kernel = npg_numba.dispatching._tick_ops["mean"]
-    for group in groups:
-        ticks = np.array(group, dtype=np.int64)
-        if max(group) - min(group) > limit:
-            with pytest.raises(OverflowError, match="exact mean"):
-                kernel(np.zeros(count, dtype=np.int64), ticks, 1)
-        else:
-            assert int(kernel(np.zeros(count, dtype=np.int64), ticks, 1)[0]) == _cut(Fraction(sum(group), count))
+    group_idx = np.repeat(np.arange(len(groups)), count)
+    ticks = np.array(groups, dtype=np.int64).ravel()
+    got = npg_numba.dispatching._tick_ops["mean"](group_idx, ticks, len(groups))
+    assert [int(tick) for tick in got] == [_cut(Fraction(sum(group), count)) for group in groups]

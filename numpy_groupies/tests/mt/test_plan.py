@@ -219,10 +219,12 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
     Two states of the call, one with two groups and one with a single one:
     the arrays per group grow with the number of the groups, the constants
     beside them do not, and the difference of the two sizes is the bytes of
-    a group.
+    a group.  The init is compiled, as the drivers call it: the one of the
+    mean picks its state by the dtype of the values while it is compiled.
     """
-    bigger = init(2, 2, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill)
-    smaller = init(1, 1, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill)
+    compiled = nb.njit(init)
+    bigger = compiled(2, 2, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill)
+    smaller = compiled(1, 1, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill)
 
     def total(state):
         return sum(field.nbytes for field in state if isinstance(field, np.ndarray))
@@ -231,37 +233,45 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
 
 
 @pytest.mark.parametrize(
-    ("operation", "init", "expected_f64", "expected_f32"),
+    ("operation", "init", "values", "fill", "expected_f64", "expected_f32"),
     [
-        (reductions.sum_k, reductions._init_zeros, 9, 5),
-        (averaging.mean_k, averaging._mean_init, 16, 12),
-        (averaging.var_k, averaging._std_init, 32, 20),
-        (averaging.skew_k, averaging._moment_init, 48, 28),
+        (reductions.sum_k, reductions._init_zeros, None, np.nan, 9, 5),
+        (averaging.mean_k, averaging._mean_init, None, np.nan, 16, 12),
+        # the mean of integers keeps the two words of the exact sum beside the
+        # answer and the count
+        (averaging.mean_k, averaging._mean_init, "int64", np.nan, 32, 28),
+        # (the tick mean fills with a tick)
+        (averaging.tick_mean_k, averaging._tick_mean_init, None, 7, 33, 33),
+        (averaging.var_k, averaging._std_init, None, np.nan, 32, 20),
+        (averaging.skew_k, averaging._moment_init, None, np.nan, 48, 28),
     ],
 )
-def test_the_declared_state_bytes_match_the_state(operation, init, expected_f64, expected_f32):
+def test_the_declared_state_bytes_match_the_state(operation, init, values, fill, expected_f64, expected_f32):
     """The bytes an operation declares are the bytes its state holds.
 
     The declaration is what the cost model measures the state against the
     cache of the machine with - a guess of eight bytes per number would be
     wrong by a factor of two for the float32 and the complex input, and in
     the direction that lets the parallel path into a state that does not fit.
+    The values are of the dtype of the answer, where no other is named.
     """
     handle = operation.plain if hasattr(operation, "plain") else operation
     declared = handle.state_bytes_per_group_of
     assert declared is not None
     f64 = np.dtype("float64")
     f32 = np.dtype("float32")
+    in64 = f64 if values is None else np.dtype(values)
+    in32 = f32 if values is None else np.dtype(values)
 
-    f64_layout = StateLayout(f64, f64, f64)
-    f32_layout = StateLayout(f32, f32, f32)
+    f64_layout = StateLayout(f64, f64, in64)
+    f32_layout = StateLayout(f32, f32, in32)
     assert declared(f64_layout) == expected_f64
     assert declared(f32_layout) == expected_f32
     # and the declaration says what the state holds - measured with a fill
     # value of its own, which is the case the bookkeeping of the groups
     # without a value runs in
-    assert declared(f64_layout) == _measured_state_bytes(init, f64, f64, f64, np.nan, 0.0)
-    assert declared(f32_layout) == _measured_state_bytes(init, f32, f32, f32, np.nan, 0.0)
+    assert declared(f64_layout) == _measured_state_bytes(init, f64, f64, in64, fill, 0.0)
+    assert declared(f32_layout) == _measured_state_bytes(init, f32, f32, in32, fill, 0.0)
 
 
 def test_decision_does_not_depend_on_machine():

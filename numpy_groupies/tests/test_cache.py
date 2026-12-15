@@ -706,7 +706,18 @@ def test_overload_implementations_are_registered():
     the implementation it reaches.
     """
 
-    for stub in (averaging._track_extrema, averaging._mean_limit_check, averaging._span_limit_check):
+    for stub in (
+        averaging._track_extrema,
+        averaging._mean_limit_check,
+        averaging._span_limit_check,
+        averaging._mean_state,
+        averaging._word_of_value,
+        averaging._add_to_mean,
+        averaging._answer_of_words,
+        averaging._answer_mean_groups,
+        averaging._combine_mean_states,
+        averaging._mean_of_group,
+    ):
         assert stub in _OVERLOADS, stub
     assert averaging._combine_std_states in _OVERLOADS
 

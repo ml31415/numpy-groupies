@@ -3,11 +3,9 @@
 A temporal value never reaches a kernel as a timestamp: it is taken apart
 into its int64 ticks - the number of units since the epoch - and the answer
 is put together again.  The ticks are numbers, and their sum leaves the
-window float64 represents exactly, so the mean of a group is computed on the
-deviations from its first value - the kernel of the numba backend does that
-in its own pass, and the numpy backend falls back to the exact limb sums when
-the values of a group reach too far apart for their sum to stay inside
-int64.
+window float64 represents exactly and int64 as well, so the mean of a group
+is the exact quotient of its exact sum - in two words in the kernel of the
+numba backend, in limbs in the numpy backend.
 
 One rule for the mean, the median and every quantile: the exact value on the
 ticks, its fraction cut towards zero (#282, numpy/numpy#33692).  The
@@ -112,9 +110,8 @@ def test_mean_and_median_of_extreme_ticks_are_exact(impl, rng, func, kind):
     # the reference, which sums the python integers: the ends of int64,
     # random ns timestamps around 2**62 and before 1970 (the limb sums,
     # corrected by the count of the negatives), groups spanning more than
-    # int64 reaches (the kernel refuses its deviations and the limb sums
-    # answer), the mean of dates (#278) - and the half of a tick cut towards
-    # zero on both sides of it.  The nan forms leave the NaT out
+    # int64 reaches, the mean of dates (#278) - and the half of a tick cut
+    # towards zero on both sides of it.  The nan forms leave the NaT out
     if kind.startswith("M") and "median" in func:
         pytest.skip("numpy refuses the median of dates")
     groups = [
@@ -133,8 +130,8 @@ def test_mean_and_median_of_extreme_ticks_are_exact(impl, rng, func, kind):
         rng.integers(2**62, 2**62 + 10**6, 10).tolist(),
     ]
     for group in groups:
-        # (a call of its own per group: one group the kernel refuses sends the
-        # whole call to the limb sums, which would answer for the others too)
+        # (a call of its own per group: the answer of one group alone is the
+        # one asked of the backend)
         ticks = np.array(group, dtype=np.int64)
         got = int(
             np.asarray(impl.aggregate(np.zeros(len(group), dtype=int), ticks.view(kind), func=func)).view(np.int64)[0]
@@ -251,9 +248,8 @@ def test_mean_float_dtype_fills_absent_groups_like_a_float(impl, func, fill_valu
 
 
 def test_mean_of_spanning_group_with_nat_answers_nat(impl):
-    # a NaT and a value of this epoch: the span of the ticks alone would
-    # overflow the deviations of the kernel, and the limb sums take over -
-    # the poison of the NaT survives the fallback
+    # a NaT and a value of this epoch: the span of the ticks alone leaves
+    # int64, and the poison of the NaT survives the exact sum
     group_idx = np.array([0, 0, 1])
     a = np.array(["1970-01-01", "NaT", "2011-01-01"], dtype="M8[s]")
     res = impl.aggregate(group_idx, a, func="mean", size=2)
@@ -265,10 +261,8 @@ def test_mean_of_spanning_group_with_nat_answers_nat(impl):
 #
 # The mean of a temporal input is the mean of its ticks: the number of units
 # since the epoch.  Their sum leaves the window float64 represents exactly,
-# so the mean is computed on the deviations from the first value of the
-# group - the kernel of the numba backend does that in its own pass, and the
-# numpy backend falls back to the exact limb sums when the values of a group
-# reach too far apart for their sum to stay inside int64.
+# so the mean is the exact quotient of the exact sum - in two words in the
+# kernel of the numba backend, in limbs in the numpy backend.
 
 
 def test_mean_of_ticks_is_exact_and_centered(impl):
@@ -306,14 +300,13 @@ def test_mean_of_ticks_keeps_unit(impl):
 @pytest.mark.parametrize("func", ["mean", "nanmean"])
 @pytest.mark.parametrize("spread", ["close", "across int64"])
 def test_parallel_path_of_mean_is_exact(impl, rng, func, spread):
-    # the parallel path splits the data into chunks, and every chunk measures
-    # its deviations from its own origin - the mean must not depend on the
-    # origin, and the chunks of the data know their values by their place in
-    # the chunk, not by their place in the data.  The groups of ticks close
-    # to each other stay in the kernel; the ones whose ticks lie further apart
-    # than int64 reaches fold their deviations, the span of the folded
-    # extrema sends them to the limb sums.  The data is big enough for the
-    # parallel path to run at all
+    # the parallel path splits the data into chunks, every chunk sums its
+    # groups exactly and the chunks fold their sums - the mean must not depend
+    # on the cut, and the chunks of the data know their values by their place
+    # in the chunk, not by their place in the data.  The groups of ticks
+    # close to each other and the ones whose ticks lie further apart than
+    # int64 reaches alike.  The data is big enough for the parallel path to
+    # run at all
     size = 300_000
     groups = 200
     group_idx = rng.integers(0, groups, size).astype(np.int64)

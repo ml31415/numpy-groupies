@@ -21,7 +21,9 @@ forced_fill) -> state``
 ``record(state, ri, i)``
     optional per-position side effect of the cumulative kernels
 ``gate(state, n_values)``
-    optional exactness check between the accumulation and the finishing pass
+    optional pass over the whole state between the accumulation and the
+    finishing pass: an exactness check, or the answers of every group at once
+    (the mean, whose finish then hands them on)
 ``finish(state, g, fill_value, extra) -> value``
     optional per-group second pass (mean, std, var); groups that received too
     few values return the fill value

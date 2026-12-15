@@ -744,12 +744,12 @@ class _TickAnswer(NamedTuple):
 def _mean_result(ctx: _Context) -> _TickAnswer:
     """The mean - as a float, or as a tick.
 
-    The tick mean of the backend measures the deviations from the first
-    value of each group, so the sum of ticks stays exact and the answer is
-    a tick again; the plain kernel poisons the group of a NaT on its own,
-    the nan one leaves NaT out.  The float answer is the exact mean of the
-    limb sums (``numpy_groupies.exact``) and final: it is not viewed back
-    into the dtype of the input, and its absent groups hold a nan.
+    The tick mean of the backend sums the ticks of each group exactly, so
+    the answer is a tick again; the plain kernel of the numba backend
+    poisons the group of a NaT on its own, the nan one leaves NaT out.  The
+    float answer is the exact mean of the limb sums
+    (``numpy_groupies.exact``) and final: it is not viewed back into the
+    dtype of the input, and its absent groups hold a nan.
     """
     policy = ctx.policy
     fill_tick = ctx.fill_tick
@@ -780,35 +780,12 @@ def _mean_result(ctx: _Context) -> _TickAnswer:
 
     if policy.tick_op is None:
         raise missing_impl_error(policy.funcname)
-    try:
-        computed = cast(
-            "npt.NDArray[Any]",
-            ctx.call(policy.tick_op, ctx.ticks, fill_tick, dtype=np.dtype(np.int64), **ctx.kwargs),
-        )
-    except OverflowError:
-        # The values of a group span one end of the int64 range to the other:
-        # the sum of deviations leaves the range, and the kernel refuses
-        # rather than wrapping around silently; the limb sums hold it exact.
-        if policy.funcname.startswith("nan"):
-            # the nan kernel never sums the NaT ticks, so the limb sums take
-            # the values it would have averaged
-            good = ctx.in_groups(ctx.ticks != NAT_TICK)
-            computed = cast(
-                "npt.NDArray[Any]",
-                exact_integer_group_mean(ctx.group_idx[good], ctx.ticks[good], ctx.size, fill_tick, np.dtype(np.int64)),
-            )
-        else:
-            # a NaT may be what broke the span of the deviations - the
-            # poison comes back through the patch
-            nat = ctx.in_groups(np.isnat(ctx.values))
-            if nat.any():
-                ctx.patches.nat_groups = _groups_holding(ctx.group_idx, nat, ctx.size)
-            computed = cast(
-                "npt.NDArray[Any]",
-                exact_integer_group_mean(
-                    ctx.grouped(ctx.group_idx), ctx.grouped(ctx.ticks), ctx.size, fill_tick, np.dtype(np.int64)
-                ),
-            )
+    # the tick operation of every backend is exact for every span of the
+    # ticks: the compiled one sums them in two words, the one of numpy in limbs
+    computed = cast(
+        "npt.NDArray[Any]",
+        ctx.call(policy.tick_op, ctx.ticks, fill_tick, dtype=np.dtype(np.int64), **ctx.kwargs),
+    )
     return _TickAnswer(computed, is_final=False, is_temporal=True)
 
 
