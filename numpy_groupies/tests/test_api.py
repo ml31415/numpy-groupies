@@ -18,6 +18,7 @@ from numpy_groupies.functions import answers_position, default_fill_values
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.registry import fill_value_key, function_names
 from numpy_groupies.tests.helpers import (
+    assert_requested_dtype,
     assert_same_result,
     func_list,
     is_numba,
@@ -52,7 +53,7 @@ def test_preserve_missing(impl):
     res = impl.aggregate(np.array([0, 1, 3, 1, 3]), np.arange(101, 106, dtype=int))
     np.testing.assert_array_equal(res, np.array([101, 206, 0, 208]))
     if not is_purepy(impl):
-        # the pure python implementation carries no dtype of its own
+        # the pure python implementation derives no dtype of its own
         assert "int" in res.dtype.name
 
 
@@ -61,9 +62,7 @@ def test_uint_group_idx(impl, group_idx_type):
     group_idx = np.array([1, 1, 2, 2, 2, 2, 4, 4], dtype=group_idx_type)
     res = impl.aggregate(group_idx, np.ones(group_idx.size), dtype=int)
     np.testing.assert_array_equal(res, np.array([0, 2, 4, 0, 2]))
-    if not is_purepy(impl):
-        # the pure python implementation carries no dtype of its own
-        assert "int" in res.dtype.name
+    assert_requested_dtype(impl, res, int)
 
 
 def test_start_with_offset_prod(impl):
@@ -384,17 +383,19 @@ class _spread_object:
         return float(np.max(x) - np.min(x))
 
 
-def test_unhashable_callable(impl):
+@pytest.mark.parametrize("dtype", [None, np.int64])
+def test_unhashable_callable(impl, dtype):
     # not being a key of the dispatch table is no mistake of the func, it is what
     # makes it one of the caller's own: numpy and pure python run it, and numba,
-    # which compiles its func, says which kind of func it compiles instead
+    # which compiles its func, says which kind of func it compiles instead - with
+    # a dtype asked for as well
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1.0, 3.0, 7.0, 2.0])
     if is_numba(impl):
         with pytest.raises(TypeError, match="can only compile a function"):
-            impl.aggregate(group_idx, a, func=_spread(), size=2)
+            impl.aggregate(group_idx, a, func=_spread(), size=2, dtype=dtype)
     else:
-        res = np.asarray(impl.aggregate(group_idx, a, func=_spread(), size=2))
+        res = np.asarray(impl.aggregate(group_idx, a, func=_spread(), size=2, dtype=dtype))
         np.testing.assert_allclose(res, [2.0, 5.0])
 
 
@@ -709,11 +710,10 @@ def test_callable_of_caller_fills_absent_group_like_result(impl):
         res = np.asarray(impl.aggregate(group_idx, values, func=total))
         assert res[1] != res[1], "an absent group takes the nan of the generic rule"
 
-    # the dtype of the caller is the one the fill has to fit - the pure
-    # python implementation carries no dtype at all, so it is not asked
-    if not is_purepy(impl):
-        res = np.asarray(impl.aggregate(group_idx, np.array([1.0, 2.0, 4.0, 8.0]), func=total, dtype=np.int64))
-        assert res[1] == 0
+    # the dtype of the caller is the one the fill has to fit
+    res = impl.aggregate(group_idx, np.array([1.0, 2.0, 4.0, 8.0]), func=total, dtype=np.int64)
+    np.testing.assert_array_equal(res, [3, 0, 12])
+    assert_requested_dtype(impl, res, np.int64)
 
 
 def test_arg_reductions_name_position_in_input(impl):

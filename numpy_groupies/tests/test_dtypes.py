@@ -12,12 +12,14 @@ could leave the +/-2**53 window that float64 represents exactly, so a result
 never depends on which backend computed it.
 """
 
+import math
 import re
 from fractions import Fraction
 
 import numpy as np
 import pytest
 
+from numpy_groupies import npg_purepy
 from numpy_groupies.dtypes import (
     check_dtype,
     minimum_dtype,
@@ -25,7 +27,7 @@ from numpy_groupies.dtypes import (
     widen_for_fill,
 )
 from numpy_groupies.inputs import check_nton_shape
-from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, is_purepy
+from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, assert_requested_dtype, is_purepy
 
 float_funcs = [np.std, np.var, np.mean, np.median, np.nanmedian]
 if hasattr(np, "trapezoid"):
@@ -49,7 +51,7 @@ def test_integer_sumofsquares(impl, func, dtype):
     if np.dtype(dtype).kind == "u":
         result = impl.aggregate(group_idx, a, func=func, size=2)
         if not is_purepy(impl):
-            # the pure python implementation carries no dtype of its own
+            # the pure python implementation derives no dtype of its own
             assert result.dtype == np.uint64
     else:
         expected.append(-1)
@@ -93,7 +95,7 @@ def test_sum_dtype_guess_survives_single_group(impl, dtype):
     res = impl.aggregate(group_idx, a, func="sum", size=3, fill_value=fill)
     np.testing.assert_array_equal(res, [2 * maximum, fill, fill])
     if not is_purepy(impl):
-        # the pure python implementation carries no dtype of its own
+        # the pure python implementation derives no dtype of its own
         assert res.dtype == minimum_dtype(2 * maximum, np.dtype(dtype))
 
 
@@ -434,11 +436,9 @@ def test_integer_mean_in_integer_dtype_cuts_beyond_exact_window(impl, func, valu
     # hold the total and the half of (2**53 + 3) / 2 is no longer rounded to
     # the even neighbour (#284).  numpy cuts the same way, as far as its int64
     # sum does not wrap and its float64 quotient is exact
-    if is_purepy(impl):
-        pytest.skip("the pure python backend takes no dtype of the answer (#276)")
     a = np.array(values, dtype=np.int64)
     actual = impl.aggregate(np.zeros(len(values), dtype=int), a, func=func, size=1, dtype=np.int64)
-    assert actual.dtype == np.dtype(np.int64)
+    assert_requested_dtype(impl, actual, np.int64)
     want = int(Fraction(sum(values), len(values)))
     assert int(actual[0]) == want
     if abs(sum(values)) <= 2**53:
@@ -451,16 +451,16 @@ def test_float_answer_in_integer_dtype_cuts_towards_zero(impl, func, dtype):
     # a float answer asked for in an integer dtype cuts its fraction towards
     # zero, positive and negative, like numpy's mean in an integer dtype and
     # like int() of numpy's median and quantile, which take no dtype (#284)
-    if is_purepy(impl):
-        pytest.skip("the pure python backend takes no dtype of the answer (#276)")
-    groups = [[0, 3], [1, 2, 4, 7], [5], [-3, 0], [-7, -4, -2, -1]]
+    # (0.3 of the way from 0 to 10 is the float 3.0 - the exact value of the
+    # float 0.3 lies below it, and is cut to 2)
+    groups = [[0, 3], [1, 2, 4, 7], [0, 10], [5], [-3, 0], [-7, -4, -2, -1]]
     if np.dtype(dtype).kind == "u":
-        groups = groups[:3]
+        groups = groups[:4]
     group_idx = np.repeat(np.arange(len(groups)), [len(group) for group in groups])
     a = np.concatenate([np.array(group) for group in groups])
     kwargs = {"q": 0.3} if func == "quantile" else {"q": 30} if func == "percentile" else {}
     actual = impl.aggregate(group_idx, a, func=func, size=len(groups), dtype=dtype, **kwargs)
-    assert actual.dtype == np.dtype(dtype)
+    assert_requested_dtype(impl, actual, dtype)
     if "median" in func:
         floats = [np.median(group) for group in groups]
     elif func.endswith("mean"):
@@ -539,11 +539,11 @@ def test_ladder_ends_in_float64_and_never_in_float32(dtype):
 def test_sum_of_small_integers_answers_with_ladder_dtype(impl):
     """The dtype of the answer is the one of the ladder, in every backend.
 
-    The pure python implementation carries no dtype of its own - it answers
+    The pure python implementation derives no dtype of its own - it answers
     with the python integers it accumulates.
     """
     if is_purepy(impl):
-        pytest.skip("the pure python implementation carries no dtype")
+        pytest.skip("the pure python implementation derives no dtype")
     a = np.array([100, 100, 100], dtype=np.uint8)
     actual = impl.aggregate(np.array([0, 0, 0]), a, func="sum", size=1)
     assert np.asarray(actual).dtype == np.dtype(np.uint32)
@@ -741,3 +741,30 @@ def test_widen_for_fill(func, dtype, fill_value, widened):
     widened to hold the fill as well - a fill is never cut (#268, #274,
     #275): the policy of the package, which the reference does not copy."""
     assert widen_for_fill(func, np.dtype(dtype), fill_value) == np.dtype(widened)
+
+
+def _exact_answer(func, group, q):
+    """The float answer of a group of integers in the exact arithmetic of python."""
+    values = sorted(group)
+    if func in ("var", "std"):
+        mean = Fraction(sum(values), len(values))
+        return sum((value - mean) ** 2 for value in values) / len(values)
+    position = q * (len(values) - 1)
+    lower = math.floor(position)
+    return values[lower] + (values[lower + 1] - values[lower]) * Fraction(position - lower)
+
+
+@pytest.mark.parametrize(("func", "kwargs"), [("median", {}), ("quantile", {"q": 0.25}), ("var", {}), ("std", {})])
+def test_purepy_cuts_exact_float_answer_of_integers(func, kwargs):
+    """Beyond 2**53 the pure python backend cuts a float answer of integers
+    asked for in an integer dtype from its exact value (#284), where the
+    other backends cut their float64 answer (#296) - the mean is measured in
+    every backend by ``test_integer_mean_in_integer_dtype_cuts_beyond_exact_window``.
+    The root of the variance is the integer whose square lies just below it."""
+    groups = [[2**53 + 1, 2], [-(2**53) - 1, -2], [-(2**53) - 5, 2**53 + 2, 3], [2**60, 2**60 + 10]]
+    group_idx = [label for label, group in enumerate(groups) for _ in group]
+    values = [value for group in groups for value in group]
+    got = npg_purepy.aggregate(group_idx, values, func, dtype=np.int64, **kwargs)
+    for group, answer in zip(groups, got):
+        exact = _exact_answer(func, group, kwargs.get("q", 0.5))
+        assert (answer**2 <= exact < (answer + 1) ** 2) if func == "std" else answer == int(exact), group

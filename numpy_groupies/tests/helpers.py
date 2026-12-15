@@ -160,14 +160,32 @@ func_list = tuple(name for name in function_names() if name in set(reference_nam
 
 
 def assert_result_dtype(impl, res, dtype):
-    """The dtype of the answer of a backend.
+    """The dtype of the answer of a backend, where the call asked for none.
 
-    The pure python implementation carries no dtype of its own - its python
-    numbers are the answer - so the dtype is asked of the backends that have
-    one.  The question is asked in one place, so that the tests over the
-    complex values do not answer it again and again.
+    The pure python implementation derives no dtype of its own - the python
+    numbers of the values are its answer - so the dtype is asked of the
+    backends that have one.  The question is asked in one place, so that the
+    tests over the complex values do not answer it again and again.
     """
     if not is_purepy(impl):
+        assert np.asarray(res).dtype == np.dtype(dtype)
+
+
+# the python number of every kind of number a dtype names - written down
+# here on purpose, not imported from the backend it measures
+PYTHON_TYPE_OF_KIND = {"b": bool, "i": int, "u": int, "f": float, "c": complex}
+
+
+def assert_requested_dtype(impl, res, dtype):
+    """The answer of a backend in the dtype the call asked for: an array of
+    that dtype, or the python numbers of its kind from the pure python
+    implementation, which answers in the kind of a dtype and not its width
+    (#276) - and hands out the strings of the values as they are."""
+    if is_purepy(impl):
+        python_type = PYTHON_TYPE_OF_KIND.get(np.dtype(dtype).kind)
+        if python_type is not None:
+            assert [type(value) for value in res] == [python_type] * len(res), res
+    else:
         assert np.asarray(res).dtype == np.dtype(dtype)
 
 
@@ -217,10 +235,11 @@ def _assert_same_groups(got, want):
 def is_purepy(impl):
     """True for the implementation that computes with python numbers.
 
-    Those carry no dtype: purepy neither honours a ``dtype`` argument nor
-    hands back a result of the dtype of its input.  Its other gaps have their
-    own names - the temporal ones the ``skip_purepy`` fixture, the
-    multidimensional output the refusal of the backend itself.
+    Python numbers have a kind but no width: purepy answers a ``dtype``
+    argument in the python numbers of its kind, and derives no dtype of its
+    own where none is asked for.  Its other gaps have their own names - the
+    temporal ones the ``skip_purepy`` fixture, the multidimensional output
+    the refusal of the backend itself.
     """
     return impl_name(impl) == "purepy"
 
