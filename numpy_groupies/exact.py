@@ -8,6 +8,7 @@ from typing import Any, SupportsFloat, TypeVar, cast
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.fills import nan_of
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import (
     EXACT_FLOAT64_INTEGER_LIMIT,
@@ -73,7 +74,7 @@ def exact_integer_group_mean(
     size: int,
     fill_value: AScalar | DefaultFillMarker,
     dtype: np.dtype,
-) -> npt.NDArray[np.floating] | npt.NDArray[np.integer]:
+) -> npt.NDArray[np.inexact] | npt.NDArray[np.integer]:
     """Per-group mean of integer values, exact where float64 would round (e.g.
     datetime64 ticks summing beyond +/-2**53).
 
@@ -82,8 +83,12 @@ def exact_integer_group_mean(
     each limb is summed exactly via ``bincount`` and the totals are combined
     as python integers; the division is exact.  An integer dtype gets the
     exact quotient cut towards zero (``cut_towards_zero``), as numpy's mean
-    in an integer dtype and of durations cuts it - for every size of value -
-    otherwise the exact float64 quotient.
+    in an integer dtype and of durations cuts it, for every size of value.
+    Any other dtype gets the exact quotient rounded once to the nearest
+    float64 and cast into that dtype: a ``float32`` or a ``complex64`` answer
+    is rounded twice, through float64 (#312).  The mean of ``[2**60 + 128] *
+    16 + [2**60 + 129]`` is ``2**60 + 128 + 1/17``, which rounds to ``2**60 +
+    256``.
     """
     u = np.ascontiguousarray(a).view(np.uint64)
     # limb width: the limb sum must stay inside the exact-float64 window
@@ -110,6 +115,17 @@ def exact_integer_group_mean(
         negatives = np.bincount(group_idx, weights=u >= np.uint64(2**63), minlength=size)
         total -= negatives.astype(np.int64).astype(object) << 64
     present = counts > 0
+    if not np.issubdtype(dtype, np.integer):
+        # python divides two integers into the float nearest to their exact
+        # quotient, rounded once for every size of them (#331)
+        means = np.empty(size, dtype=np.float64)
+        means[present] = total[present] / counts[present].astype(object)
+        ret = means.astype(dtype, copy=False)
+        # the fill is written in the dtype of the answer, a complex one too;
+        # the marker asks for the nan of that dtype
+        is_default_fill = fill_value is None or isinstance(fill_value, DefaultFillMarker)
+        ret[~present] = nan_of(dtype) if is_default_fill else fill_value
+        return ret
     quotients = np.zeros(size, dtype=object)
     remainders = np.zeros(size, dtype=object)
     quotients[present], remainders[present] = (
@@ -127,18 +143,7 @@ def exact_integer_group_mean(
         fill = None  # the marker of the call asks for the default
     else:
         fill = float(cast("SupportsFloat", fill_value))
-    if np.issubdtype(dtype, np.integer):
-        ret = cut_towards_zero(quotients, remainders != 0).astype(np.int64)
-    else:
-        # long double holds every int64 quotient exactly, so the assembled
-        # float64 stays within half an ulp of the exact quotient
-        quotients = quotients.astype(np.longdouble)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            fractions = np.true_divide(remainders.astype(np.longdouble), counts.astype(np.longdouble))
-        ret = (quotients + fractions).astype(np.float64)
-        if fill is not None:
-            ret[~present] = fill
-        return ret
+    ret = cut_towards_zero(quotients, remainders != 0).astype(np.int64)
     if fill is not None and fill != 0:
         ret[~present] = fill
     return ret

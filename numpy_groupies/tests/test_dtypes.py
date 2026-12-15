@@ -10,10 +10,8 @@ when the values span the whole signed range, centering would itself wrap,
 which every backend refuses with an ``OverflowError``.  ``mean`` and
 ``nanmean`` sum exactly beyond the +/-2**53 window that float64 represents
 exactly - in limbs in the numpy backend, in two words in the kernels of the
-numba backend - so the sums never depend on which backend computed them.
-The float of their quotient is rounded once in the numba backend; the numpy
-backend rounds it twice through a long double, one ulp off beside a half of
-a float (#331).
+numba backend - so the sums never depend on which backend computed them,
+and the float of their quotient is rounded once in both.
 """
 
 import math
@@ -30,8 +28,16 @@ from numpy_groupies.dtypes import (
     resolve_output_dtype,
     widen_for_fill,
 )
+from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.inputs import check_nton_shape
-from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, assert_requested_dtype, is_numba, is_purepy
+from numpy_groupies.tests.helpers import (
+    EXACT_MEAN_GROUPS,
+    FLOAT_MAX,
+    INT64,
+    assert_requested_dtype,
+    is_numba,
+    is_purepy,
+)
 
 float_funcs = [np.std, np.var, np.mean, np.median, np.nanmedian]
 if hasattr(np, "trapezoid"):
@@ -410,12 +416,38 @@ def test_integer_mean_extreme_cancellation_exact(impl, func):
     np.testing.assert_array_equal(values, original)
 
 
-def test_integer_mean_beyond_exact_window_exact(impl):
-    # (2**53 + 1) is not representable in float64 - the mean is still the
-    # exact quotient of the exact total, not a float64 rounding of it
-    values = np.array([2**53 + 1, 0, 0], dtype=np.int64)
-    actual = impl.aggregate(np.array([0, 0, 0]), values, func="mean", size=1)
-    np.testing.assert_array_equal(actual, [(2**53 + 1) / 3])
+# the groups of the exact mean, and a small one inside the window of float64,
+# which answers in the requested dtype alike (#312)
+MEAN_GROUPS = {"small": np.array([1, 2], dtype=np.int64), **EXACT_MEAN_GROUPS}
+
+
+@pytest.mark.parametrize("func", ["mean", "nanmean"])
+@pytest.mark.parametrize("values", list(MEAN_GROUPS.values()), ids=list(MEAN_GROUPS))
+@pytest.mark.parametrize(
+    ("dtype", "fill_value", "desired_fill"),
+    [
+        (np.float64, DEFAULT_FILL_VALUE, np.nan),
+        (np.float32, 2.5, 2.5),
+        # the default of a complex answer is a nan in both parts
+        (np.complex128, DEFAULT_FILL_VALUE, complex(np.nan, np.nan)),
+        (np.complex64, 1j, 1j),
+    ],
+)
+def test_integer_mean_beyond_exact_window_exact(impl, func, values, dtype, fill_value, desired_fill):
+    # the mean is the float64 of the exact quotient of the exact total,
+    # rounded once; a float32 or a complex dtype takes that float64 as it
+    # casts it, and the fill in that dtype (#312)
+    actual = impl.aggregate(
+        np.zeros(len(values), dtype=int), values, func=func, size=2, dtype=dtype, fill_value=fill_value
+    )
+    assert_requested_dtype(impl, actual, dtype)
+    mean = float(Fraction(sum(int(value) for value in values), len(values)))
+    desired = np.array([mean, desired_fill]).astype(dtype)
+    # (the pure python implementation answers the python numbers of the kind
+    # and not of the width, cast here as the arrays are; the parts compared
+    # apart, for any nan of a complex number is a nan to numpy)
+    actual = np.asarray(actual, dtype=dtype)
+    np.testing.assert_array_equal(np.stack([actual.real, actual.imag]), np.stack([desired.real, desired.imag]))
 
 
 @pytest.mark.parametrize("func", ["mean", "nanmean"])

@@ -11,6 +11,7 @@ from numpy_groupies import npg_numba, npg_numpy
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.reference import aggregate_ref
+from numpy_groupies.tests.helpers import EXACT_MEAN_GROUPS
 from numpy_groupies.tests.kernels.helpers import (
     BOOL_A,
     FLOAT_A,
@@ -344,25 +345,10 @@ def test_fill_value_passthrough():
     assert result[2] == 42
 
 
-# groups of integers whose sums leave the window float64 holds exactly, for
-# the doors only the bare kernel has - the call from python and from jitted
-# code; the ends of int64 through ``aggregate`` are rows of test_dtypes.  A
-# plain group, the uint64 values that carry a 2**64 of their own, and the
-# groups whose float64 mean sits a hair beside the half of a float: a
-# quotient rounded twice (to the 64 bits of a long double, then to float64)
-# lands on the half and goes to the even neighbour, the exact one goes the
-# other way - the numpy backend still rounds twice there (#331)
-EXACT_MEAN_GROUPS = [
-    np.array([2**60, 2**60 + 1], dtype=np.int64),
-    np.array([2**60 + 128] * 16 + [2**60 + 129], dtype=np.int64),
-    np.array([-(2**60) - 128] * 16 + [-(2**60) - 129], dtype=np.int64),
-    np.array([2**64 - 1, 2**64 - 2, 2**63, 1], dtype=np.uint64),
-]
-
-
-@pytest.mark.parametrize(
-    "values", EXACT_MEAN_GROUPS, ids=["plain", "beside a half", "beside a negative half", "uint64"]
-)
+# the groups of the exact mean (``EXACT_MEAN_GROUPS``), for the doors only
+# the bare kernel has - the call from python and from jitted code; the same
+# groups through ``aggregate`` are rows of test_dtypes
+@pytest.mark.parametrize("values", list(EXACT_MEAN_GROUPS.values()), ids=list(EXACT_MEAN_GROUPS))
 def test_integer_mean_is_exact_from_python_and_njit(values):
     """The mean of integers is the float64 of the exact quotient, rounded
     once - answered by the kernel itself, called from python and from jitted

@@ -59,10 +59,13 @@ def mean_op(
         )
 
     with np.errstate(divide="ignore", invalid="ignore"):
-        ret = sums / counts
-    if not np.isnan(fill_value):
+        ret = (sums / counts).astype(dtype, copy=False)
+    # the division leaves the nan in an empty group; the fill is written in
+    # the dtype of the answer, so a complex one takes a complex fill and the
+    # nan of both parts
+    if ret.dtype.kind == "c" or not np.isnan(fill_value):
         ret[counts == 0] = fill_value
-    return ret.astype(dtype, copy=False)
+    return ret
 
 
 def _central_moments(

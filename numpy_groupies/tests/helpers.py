@@ -316,3 +316,17 @@ SWEEP_SIZES = {"small": 1_000, "large": 200_000}
 # the ends of the ranges the interpolation of the order statistics is asked at
 INT64 = np.iinfo(np.int64)
 FLOAT_MAX = np.finfo(np.float64).max
+
+# groups of integers whose sums leave the window float64 holds exactly, beyond
+# what the reference computes (it sums the floats of the values): totals
+# float64 does not hold, the groups whose mean lies a hair beside the half of
+# a float - a quotient rounded twice lands on the half and goes to the even
+# neighbour, the exact one goes the other way (#331) - and uint64 values
+# beyond int64, which carry a 2**64 of their own
+EXACT_MEAN_GROUPS = {
+    "beyond 2**53": np.array([2**53 + 1, 0, 0], dtype=np.int64),
+    "beyond 2**60": np.array([2**60, 2**60 + 1], dtype=np.int64),
+    "beside a half": np.array([2**60 + 128] * 16 + [2**60 + 129], dtype=np.int64),
+    "beside a negative half": np.array([-(2**60) - 128] * 16 + [-(2**60) - 129], dtype=np.int64),
+    "uint64": np.array([2**64 - 1, 2**64 - 2, 2**63, 1], dtype=np.uint64),
+}
