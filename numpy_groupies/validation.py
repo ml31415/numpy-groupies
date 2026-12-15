@@ -138,6 +138,12 @@ DTYPE_TEMPORAL_NOT_ANSWERED = (
     "{func} of {values} values answers no {kind_word} - dtype {dtype} is the dtype of a function "
     "that answers a value of temporal values of its kind"
 )
+# an answer of dates or durations keeps their dtype: no ticks in a dtype of
+# numbers, no other unit - the caller casts the answer (#340)
+DTYPE_TEMPORAL_ANSWER_KEPT = (
+    "an answer of {values} values keeps their dtype - {func} takes no dtype {dtype}: "
+    "cast the answer for their ticks or another unit"
+)
 DTYPE_STRING_NOT_ANSWERED = (
     "{func} of {values} values answers no string - dtype {dtype} is the dtype of a function that hands out strings"
 )
@@ -200,6 +206,8 @@ NUMERIC_KINDS = "iufcb"
 NONE_RESULT_FUNCTIONS = frozenset({"array"})
 # the functions that answer in the dtype of the values and refuse a dtype
 VALUES_DTYPE_FUNCTIONS = frozenset({"sort", "topk"})
+# the functions whose fill is no single value of a group: their rules are their own
+OWN_FILL_SHAPE_FUNCTIONS = VALUES_DTYPE_FUNCTIONS | NONE_RESULT_FUNCTIONS
 
 # bounds of exact reductions: integers beyond these magnitudes round silently
 # in float64 (2**53 itself is still exact, hence the inclusive limit)
@@ -553,6 +561,38 @@ def check_filling_with_none(key: str) -> None:
         raise TypeError(FILL_NONE_NOT_HELD)
 
 
+def check_fill_is_one_value(func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike) -> None:
+    """Refuse a fill that is no single value of a result of numbers or flags,
+    in every backend alike (#328): a sequence names a value per place, and a
+    group holds one, and a date or a duration is no flag.  ``dtype`` is the
+    dtype of the result; a flag answers ``bool`` whatever it is.  The sort,
+    the topk and the collecting function have rules of their own, a callable
+    of the caller's own is asked nothing, and a 0-d array is the one value it
+    holds.
+
+    Example: ``fill_value=[1, 2]`` of a ``sum`` and
+    ``fill_value=np.datetime64(1, "s")`` of an ``anynan`` are a ``TypeError``.
+    """
+    if function_spec(func_name) is None or func_name in OWN_FILL_SHAPE_FUNCTIONS:
+        return
+    is_flag = answers_flag(func_name)
+    result_kind = "b" if is_flag else resolve_dtype_kind(dtype)
+    if result_kind not in NUMERIC_KINDS:
+        return
+    ndim = getattr(fill_value, "ndim", None)
+    fill_kind = temporal_kind(fill_value)
+    if (ndim is not None and ndim > 0) or (
+        ndim is None and isinstance(fill_value, Sequence) and not isinstance(fill_value, (str, bytes))
+    ):
+        fill_word = "a sequence"
+    elif is_flag and fill_kind is not None:
+        fill_word = f"a {KIND_WORDS[fill_kind]}"
+    else:
+        return
+    dtype_name = "bool" if is_flag else name_numpy_dtype(dtype)
+    raise TypeError(FILL_NOT_HELD.format(fill=fill_value, fill_word=fill_word, dtype=dtype_name))
+
+
 def position_or_count_refusal(func_name: object) -> str | None:
     """The words a function refuses a fill with that is no integer: the ones of
     a position or of a count, ``None`` for every other function."""
@@ -835,6 +875,31 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
         raise TypeError(DTYPE_TEMPORAL_NOT_ANSWERED.format(kind_word=KIND_WORDS[kind], values=values, **words))
     if kind in STRING_KINDS + BYTES_KINDS and values_kind not in STRING_KINDS:
         raise TypeError(DTYPE_STRING_NOT_ANSWERED.format(values=values, **words))
+
+
+def check_temporal_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None) -> None:
+    """Refuse a ``dtype`` of an answer of dates or durations other than the
+    dtype of the values, before anything is computed (#340): a dtype of
+    numbers would hand out their ticks, another unit a conversion the caller
+    can make on the answer.  Positions, counts and flags keep their own rule
+    (``check_requested_dtype``), the collecting function its objects, and a
+    callable of the caller gets the dtype it asks for.
+
+    Example: the ``mean`` of ``datetime64[D]`` values takes
+    ``dtype="M8[D]"``, and refuses ``float64`` and ``"M8[s]"``.
+    """
+    if dtype is None or values_dtype is None or _dtype_kind(values_dtype) not in tuple(TEMPORAL_KINDS):
+        return
+    spec = function_spec(func)
+    # (a position, a count, a flag and the collection answer a type of their own)
+    if spec is None or isinstance(spec.result, type):
+        return
+    # (the values are numpy's, so their dtype reads the other one in any
+    # spelling - no numpy is imported here, this module runs without it)
+    if values_dtype != dtype:
+        raise TypeError(
+            DTYPE_TEMPORAL_ANSWER_KEPT.format(values=name_dtype(values_dtype), func=func, dtype=name_numpy_dtype(dtype))
+        )
 
 
 # ---------------------------------------------------------------------------

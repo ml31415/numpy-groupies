@@ -48,6 +48,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | **The fill is decided by its value.** A number is taken if the dtype of the answer holds its value exactly: `3.0` among integers is the integer `3`. | #344 | in force without `dtype=`; with `dtype=` decided |
 | Where the answer does not hold the fill: without `dtype=` the answer widens for it (`3.5` among integers answers `float64`; `300` among `int8` answers `int32`); with `dtype=` the call is refused with a `ValueError`. | #268, #344 | widening in force; the `ValueError` for a float in an integer dtype decided (today a `TypeError`) |
 | A fill that is no number (a string, a date among numbers) is a `TypeError`. | #249 | in force |
+| A fill is one value: a sequence is no fill of an answer of one number or flag per group, and a date or a duration no fill of a flag - a `TypeError` in every implementation. `array`, `sort` and `topk` have rules of their own. | #328 | in force |
 | "Exactly" is asked where the answer is an integer or a flag. A float fill of a float answer is rounded to its precision and checked for the range only. | #275 | in force |
 | Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `ValueError`. | #344 | decided (today a `TypeError` for any float) |
 | A complex fill with a zero imaginary part is the real number it holds. | #344 | decided |
@@ -62,9 +63,9 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | NaT behaves like the NaN of floats, also in `all` and `any` (NaT is truthy). | #281 | in force |
 | `mean`, `median` and interpolating quantiles are exact on the ticks and cut towards zero. `median` equals `quantile(0.5)`; this deviates from numpy on purpose, as pandas does (numpy/numpy#33692). | #282 | in force |
 | The mean of dates is supported (numpy's `np.mean` refuses it). | #340 | in force |
-| **The answer keeps the dtype of the values.** A `dtype=` other than that is a `TypeError`: no ticks in a numeric dtype, no other unit. Positions, counts and flags keep their own rule. | #340 | decided |
+| **The answer keeps the dtype of the values.** A `dtype=` other than that is a `TypeError`: no ticks in a numeric dtype, no other unit. Positions, counts and flags keep their own rule. | #340 | in force |
 | **A fill of another unit is decided by its value**, like a number: it is read in the unit of the values where that unit holds it exactly (`5000 ms` among seconds), and refused with a `ValueError` where not (`-1500 ms` among seconds). | #335 | decided (#327) |
-| Also taken as fill: a plain integer as a tick of the unit, NaT of any unit, a nan as "no fill". A fraction, an infinity, a string are a `TypeError`. A tick beyond `int64` is a `ValueError`. | #263, #264 | in force |
+| Also taken as fill: a plain integer as a tick of the unit, NaT of any unit, a nan as "no fill". A fraction, an infinity, a string are a `TypeError`. A tick beyond `int64` is a `ValueError`, and so is a fill of a position or a count beyond `int64`, in every implementation. | #263, #264, #338 | in force |
 | NaT in a plain `argmin` / `argmax` answers the `fill_value`. | #251 | in force |
 | The skipped row of a per-row answer holds the NaT tick. | #254 | in force |
 

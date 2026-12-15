@@ -21,6 +21,7 @@ from numpy_groupies.registry import (
     FuncName,
     missing_impl_error,
 )
+from numpy_groupies.temporal import check_temporal_position_fill
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
@@ -87,6 +88,7 @@ def _flat_temporal_answer(
         # it marks the absent groups, and the unraveling of the positions
         # along an axis tells them apart, as in the numpy backend
         fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
+    check_temporal_position_fill(funcname, fill_value, dtype)
     # (the positions are answered by the kernels that take the values as they
     # are, with the fill they are handed - the one shape_answer writes back)
     marker = position_marker(validated, fill_value)

@@ -145,12 +145,18 @@ def _dtype_fill_plan(
 
     ``n`` carries ``len(group_idx)`` only for the length-dependent ``sum``
     dtype guesses; unhashable arguments fail the cache lookup with a
-    TypeError, which the caller answers with the uncached resolution.
+    TypeError, which the caller answers with the uncached resolution.  A
+    duration of numpy's generic unit fails it with a ValueError of its hash
+    (#333), and is resolved without the memo here.
     """
     fill_types: _FillTypes = tuple(map(type, fill_value)) if isinstance(fill_value, tuple) else type(fill_value)
-    return _dtype_fill_plan_cached(
-        func, a_dtype, cast("_KeyedDType", dtype), cast("_HashableFillValue", fill_value), fill_types, n, scalar
-    )
+    try:
+        return _dtype_fill_plan_cached(
+            func, a_dtype, cast("_KeyedDType", dtype), cast("_HashableFillValue", fill_value), fill_types, n, scalar
+        )
+    except ValueError:
+        # (a refusal of the resolution is raised anew by it)
+        return _resolve_dtype_fill_plan(func, a_dtype, dtype, fill_value, n, scalar)
 
 
 def _aux_dtype(handle: KernelHandle, a_dtype: np.dtype, out_dtype: np.dtype) -> np.dtype:

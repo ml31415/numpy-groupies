@@ -97,10 +97,6 @@ def test_cut_of_durations_matches_reference(impl, func, extra, form):
     kwargs["size"] = len(HALVES) + 1
     got = impl.aggregate(group_idx, a, func=func, **kwargs)
     np.testing.assert_array_equal(got, aggregate_ref(group_idx, a, func=func, **kwargs))
-    if form == "flat":
-        # the ticks asked for as an integer dtype are the same cut (#284)
-        in_ticks = impl.aggregate(group_idx, a, func=func, dtype=np.int64, **kwargs)
-        np.testing.assert_array_equal(in_ticks, np.asarray(got).view(np.int64))
 
 
 @pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian"])
@@ -199,52 +195,6 @@ def test_timedelta_mean_nat_semantics(impl):
         impl.aggregate(group_idx, a, func="mean", size=2), np.array(["NaT", 4], dtype=a.dtype)
     )
     np.testing.assert_array_equal(impl.aggregate(group_idx, a, func="nanmean", size=2), np.array([1, 4], dtype=a.dtype))
-
-
-def test_mean_default_dtype_is_float_of_exact_quotient(impl):
-    # an explicitly requested float64 holds the exact quotient, not the
-    # rounded tick
-    ticks = np.array([2**62, 2**62, 2**62 + 1], dtype=np.int64)
-    a = ticks.view("M8[ns]")
-    res = impl.aggregate(np.array([0, 0, 0]), a, func="mean", size=1, dtype=np.float64)
-    assert res[0] == float(Fraction(int(ticks.astype(object).sum()), 3))
-
-
-def test_mean_float_dtype_poisons_nat_groups(impl):
-    # the float answer of a group a NaT poisons is no quotient at all - nan
-    ticks = np.array([2**62, 2**62 + 2, 0, 2**62], dtype=np.int64)
-    a = ticks.view("M8[ns]")
-    a[1] = np.datetime64("NaT", "ns")
-    group_idx = np.array([0, 0, 1, 1])
-    res = impl.aggregate(group_idx, a, func="mean", size=2, dtype=np.float64)
-    assert res[1] == float(Fraction(int(ticks[2]) + int(ticks[3]), 2))
-    assert res[0] != res[0]  # nan
-
-
-def test_nanmean_float_dtype_leaves_nat_out(impl):
-    # the nan variant of the float answer averages the values it has
-    ticks = np.array([2**62, 2**62 + 4, 2**62 + 8, 2**62], dtype=np.int64)
-    a = ticks.view("M8[ns]")
-    a[1] = np.datetime64("NaT", "ns")
-    group_idx = np.array([0, 0, 0, 1])
-    res = impl.aggregate(group_idx, a, func="nanmean", size=2, dtype=np.float64)
-    assert res[0] == float(Fraction(int(ticks[0]) + int(ticks[2]), 2))
-    assert res[1] == float(ticks[3])
-
-
-@pytest.mark.parametrize("func", ["mean", "nanmean"])
-@pytest.mark.parametrize("fill_value", [None, np.nan, 0, 7])
-def test_mean_float_dtype_fills_absent_groups_like_a_float(impl, func, fill_value):
-    # the missing answer of a float is the nan and not the tick of the NaT
-    # read as a number; a number the caller names is that number
-    a = np.array(["2000-01-01", "NaT"], dtype="M8[s]")
-    kwargs = {} if fill_value is None else {"fill_value": fill_value}
-    res = impl.aggregate(np.array([0, 1]), a, func=func, size=3, dtype=np.float64, **kwargs)
-    assert res[0] == float(a[:1].view(np.int64)[0])
-    # a group of nothing but a NaT: poisoned by it, or left without a value
-    expected_missing = np.nan if fill_value is None or fill_value != fill_value else float(fill_value)
-    np.testing.assert_array_equal(res[2], expected_missing)
-    np.testing.assert_array_equal(res[1], np.nan if func == "mean" else expected_missing)
 
 
 def test_mean_of_spanning_group_with_nat_answers_nat(impl):
