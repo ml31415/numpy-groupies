@@ -12,6 +12,7 @@ import pytest
 from numpy_groupies import npg_numba
 from numpy_groupies.dtypes import resolve_output_dtype
 from numpy_groupies.npg_numba import aggregate
+from numpy_groupies.tests.helpers import assert_refuses_alike
 
 
 @pytest.fixture(
@@ -161,13 +162,10 @@ def test_errors_match_slow_path(args, kwargs):
     func = kwargs.get("func", "sum")
     kwargs = {**kwargs, "func": func}
 
-    with pytest.raises(Exception) as fast_exc:
-        aggregate(group_idx, a, **kwargs)
-    with pytest.raises(Exception) as slow_exc:
-        npg_numba.aggregate(group_idx, a, **kwargs)
-
-    assert type(fast_exc.value) is type(slow_exc.value)
-    assert str(fast_exc.value) == str(slow_exc.value)
+    assert_refuses_alike(
+        lambda: aggregate(group_idx, a, **kwargs),
+        lambda: npg_numba.aggregate(group_idx, a, **kwargs),
+    )
 
 
 def test_integer_sum_dtype_guess(rng):
