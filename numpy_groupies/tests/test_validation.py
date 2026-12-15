@@ -557,6 +557,7 @@ def test_check_requested_dtype_refuses(func, dtype, values, message):
     and so is one of an answer of dates or durations that is not theirs."""
     with pytest.raises(TypeError) as raised:
         check_requested_dtype(func, dtype, values)
+        # (reached by the rows of an answer of dates or durations alone, #340)
         check_temporal_dtype(func, dtype, values)
     assert str(raised.value) == message
 

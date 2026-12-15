@@ -206,6 +206,8 @@ NUMERIC_KINDS = "iufcb"
 NONE_RESULT_FUNCTIONS = frozenset({"array"})
 # the functions that answer in the dtype of the values and refuse a dtype
 VALUES_DTYPE_FUNCTIONS = frozenset({"sort", "topk"})
+# the functions whose fill is no single value of a group: their rules are their own
+OWN_FILL_SHAPE_FUNCTIONS = VALUES_DTYPE_FUNCTIONS | NONE_RESULT_FUNCTIONS
 
 # bounds of exact reductions: integers beyond these magnitudes round silently
 # in float64 (2**53 itself is still exact, hence the inclusive limit)
@@ -571,7 +573,7 @@ def check_fill_is_one_value(func_name: object, fill_value: AFillValue, dtype: np
     Example: ``fill_value=[1, 2]`` of a ``sum`` and
     ``fill_value=np.datetime64(1, "s")`` of an ``anynan`` are a ``TypeError``.
     """
-    if function_spec(func_name) is None or func_name in VALUES_DTYPE_FUNCTIONS | NONE_RESULT_FUNCTIONS:
+    if function_spec(func_name) is None or func_name in OWN_FILL_SHAPE_FUNCTIONS:
         return
     is_flag = answers_flag(func_name)
     result_kind = "b" if is_flag else resolve_dtype_kind(dtype)

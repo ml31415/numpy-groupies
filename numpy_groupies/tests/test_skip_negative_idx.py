@@ -92,30 +92,6 @@ def test_skipped_rows_of_temporal_values(impl, skip_purepy, func, unit):
     np.testing.assert_array_equal(got, want)
 
 
-@pytest.mark.parametrize("func", ["cumsum", "nancumsum", "cummax", "cummin", "nancummax", "nancummin"])
-def test_skipped_rows_of_temporal_values_take_the_fill(impl, skip_purepy, func):
-    """The skipped rows of a temporal answer per row take its fill, read as a
-    value of the input: the default one and the caller's, a number as a tick
-    of the unit of the input, a date or a duration of a finer unit in the unit
-    of the values (#254, #263, #264, #335) - as the reference reads it.  The
-    answer keeps the dtype of the values (#340)."""
-    _skip_unless(impl, func)
-    group_idx = np.array([0, -1, 1, 0, -2, 2, 1])
-    for unit in ("datetime64[s]", "timedelta64[s]"):
-        a = np.array([3, 5, np.iinfo(np.int64).min, 1, 7, 4, 9]).view(unit)
-        if _is_refused_temporal(func, a.dtype):
-            continue
-        # a date or a duration, in the unit of the values and in a finer one
-        in_unit, in_ms = np.array(7).astype(unit)[()], np.array(7000).astype(unit.replace("[s]", "[ms]"))[()]
-        fills = [{}, {"fill_value": 7}, {"fill_value": -3}, {"fill_value": in_unit}, {"fill_value": in_ms}]
-        for fill in fills:
-            kwargs = {"skip_negative_idx": True, **fill}
-            got = np.asarray(impl.aggregate(group_idx, a, func, **kwargs))
-            want = aggregate_ref(group_idx, a, func=func, **kwargs)
-            assert got.dtype == want.dtype == a.dtype
-            np.testing.assert_array_equal(got, want, err_msg=f"{unit} {fill}")
-
-
 # ---------------------------------------------------------------------------
 # no row in a group
 

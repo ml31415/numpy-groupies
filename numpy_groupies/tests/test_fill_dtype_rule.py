@@ -308,6 +308,10 @@ _ANSWERED_CALLS = [
         {"func": "max", "fill_value": np.datetime64(48, "h")},
         {"func": "mean", "dtype": "M8[D]"},
     ),
+    # the skipped rows of a running answer hold a fill of a finer unit, read
+    # in the unit of the values (#254, #335)
+    *_calls(DURATIONS, NEGATIVE, skip_negative_idx=True)({"func": "cumsum", "fill_value": np.timedelta64(7000, "ms")}),
+    *_calls(DATES, NEGATIVE, skip_negative_idx=True)({"func": "nancummin", "fill_value": np.datetime64(48, "h")}),
     # the mean of ticks float64 does not hold: exact, cut towards zero
     *_calls((2**62 + np.array([1, 2, 4])).view("M8[ns]"))({"func": "mean"}),
     # a duration of another unit among durations of numpy's generic unit: its
