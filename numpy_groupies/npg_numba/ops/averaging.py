@@ -546,13 +546,12 @@ def _add_to_mean_overload(st: MeanState | IntegerMeanState, ri: int, val: float)
             # stay in this body: a helper handed the array counts its
             # references for every value, ten times the work of the loop
             # (measured)
-            tallies = st.tallies
             wrap, value = _word_of_value(val)
-            low, carry = _add_with_carry_c(tallies[ri, _LOW], value)
-            tallies[ri, _COUNT] += 1
-            tallies[ri, _LOW] = low
+            low, carry = _add_with_carry_c(st.tallies[ri, _LOW], value)
+            st.tallies[ri, _COUNT] += 1
+            st.tallies[ri, _LOW] = low
             if carry + wrap != 0:
-                tallies[ri, _HIGH] += carry + wrap
+                st.tallies[ri, _HIGH] += carry + wrap
 
         return _impl_integer
 
@@ -691,17 +690,18 @@ def _tick_mean_update_factory(nans: bool) -> Callable[..., None]:
     """
 
     def _tick_mean_update(st: TickMeanState, ri: int, i: int, val: int, fill_value: int, extra: ExtraSlot) -> None:
-        if nans and val == INT64_MIN:
-            return
-        if val == INT64_MIN:
-            st.poisoned[ri] = True
-        # the tallies of the mean of integers (``_add_to_mean``)
-        tallies = st.tallies
-        low, carry = _add_with_carry_c(tallies[ri, _LOW], val)
-        tallies[ri, _COUNT] += 1
-        tallies[ri, _LOW] = low
-        if carry != 0:
-            tallies[ri, _HIGH] += carry
+        # (one body under the condition, and no early return: a return ahead
+        # of the arrays of the state counts their references for every
+        # value, five times the work of the loop - measured)
+        if not (nans and val == INT64_MIN):
+            if val == INT64_MIN:
+                st.poisoned[ri] = True
+            # the tallies of the mean of integers (``_add_to_mean``)
+            low, carry = _add_with_carry_c(st.tallies[ri, _LOW], val)
+            st.tallies[ri, _COUNT] += 1
+            st.tallies[ri, _LOW] = low
+            if carry != 0:
+                st.tallies[ri, _HIGH] += carry
 
     return _tick_mean_update
 
