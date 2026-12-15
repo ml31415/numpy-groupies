@@ -33,6 +33,7 @@ from numpy_groupies.validation import (
     FILL_TEMPORAL_NAMES_NO_ANSWER,
     FILL_WORDS,
     KIND_WORDS,
+    TEMPORAL_FUNCTION_REFUSED,
     VALUES_DTYPE_FUNCTIONS,
     check_fill_of_result,
     check_scalar_input,
@@ -580,8 +581,12 @@ def _reject_unsupported(ctx: _Context) -> None:
     is_datetime = ctx.a_dtype.kind == "M"
     if (is_datetime and policy.rejects_datetime) or (not is_datetime and policy.rejects_timedelta):
         raise TypeError(
-            f"aggregate {policy.funcname!r} is not supported for {ctx.a_dtype.name} input - "
-            f"numpy refuses {policy.base} of {'datetime64' if is_datetime else 'timedelta64'} values as well"
+            TEMPORAL_FUNCTION_REFUSED.format(
+                func=policy.funcname,
+                dtype=ctx.a_dtype.name,
+                base=policy.base,
+                kind="datetime64" if is_datetime else "timedelta64",
+            )
         )
 
 
@@ -876,10 +881,12 @@ def _array_result(ctx: _Context) -> tuple[AResult, AFillValue]:
     ret = ctx.call(policy.op, ctx.ticks, empty, **ctx.kwargs)
     groups = ret if isinstance(ret, np.ndarray) else np.asarray(ret, dtype=object)
     # one array per group - filled in one by one, since np.array would stack
-    # groups of one length into a matrix
+    # groups of one length into a matrix.  The ticks of a group are viewed
+    # back into the dtype of the input; the fill of a group without values is
+    # the caller's object, handed out as it is, as for numbers
     answer = np.empty(len(groups), dtype=object)
     for index, one in enumerate(groups):
-        answer[index] = np.asarray(one).view(ctx.a_dtype)
+        answer[index] = one.view(ctx.a_dtype) if isinstance(one, np.ndarray) and one.ndim == 1 else one
     return cast("AResult", answer), ctx.fill_value
 
 

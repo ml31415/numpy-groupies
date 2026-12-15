@@ -110,6 +110,11 @@ FILL_NOT_A_TEMPORAL_VALUE = (
     "fill_value {fill!r} is {fill_word}, which names no {value_word} of {dtype} - "
     "the fill of {value_word}s is a {value_word}, an integer tick of their unit or a nan"
 )
+# what numpy refuses to compute of dates or of durations is refused for them,
+# the nan form of the function too
+TEMPORAL_FUNCTION_REFUSED = (
+    "aggregate {func!r} is not supported for {dtype} input - numpy refuses {base} of {kind} values as well"
+)
 # the dtype a call asks for is one of the kind of answer its function gives -
 # a caller who wants another one casts the answer
 DTYPE_NOT_POSITION = "{func} answers the position of a row - dtype must be an integer dtype, not {dtype}"
