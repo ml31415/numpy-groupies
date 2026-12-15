@@ -453,6 +453,23 @@ def name_dtype(dtype: npt.DTypeLike) -> str:
 # dtype of the answer - asked of the backends and of the reference alike
 
 
+def temporal_fill_refusal(fill_value: Any, a_dtype: Any) -> TypeError:
+    """The complaint about a fill of dates or durations that names none of
+    them - a fraction of a tick, a string, a sequence - in the words of the
+    kind of the fill: a sequence or an array names a value per place, and no
+    place of the answer."""
+    fill_kind = resolve_fill_kind(fill_value)
+    if fill_kind is not None:
+        fill_word = FILL_WORDS.get(fill_kind, "a value")
+    else:
+        fill_word = "a sequence" if hasattr(fill_value, "__len__") else "a value"
+    return TypeError(
+        FILL_NOT_A_TEMPORAL_VALUE.format(
+            fill=fill_value, fill_word=fill_word, value_word=KIND_WORDS[a_dtype.kind], dtype=a_dtype.name
+        )
+    )
+
+
 def fill_kind_refusal(fill: str, fill_kind: str, a_dtype: Any, a_kind: str | None = None) -> TypeError:
     """The complaint about a fill of one kind among values of another.
 

@@ -29,16 +29,13 @@ from numpy_groupies.functions import answers_count, answers_position
 from numpy_groupies.registry import function_names, missing_impl_error
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
 from numpy_groupies.validation import (
-    FILL_NOT_A_TEMPORAL_VALUE,
     FILL_TEMPORAL_NAMES_NO_ANSWER,
-    FILL_WORDS,
-    KIND_WORDS,
     TEMPORAL_FUNCTION_REFUSED,
     VALUES_DTYPE_FUNCTIONS,
     check_fill_of_result,
     check_scalar_input,
     fill_kind_refusal,
-    resolve_fill_kind,
+    temporal_fill_refusal,
 )
 
 # ---------------------------------------------------------------------------
@@ -210,21 +207,7 @@ def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype) -> None:
         return
     if is_temporal_scalar(fill_value) or _is_missing_answer(fill_value):
         return
-    fill_kind = resolve_fill_kind(fill_value)
-    if fill_kind is not None:
-        fill_word = FILL_WORDS.get(fill_kind, "a value")
-    else:
-        # no scalar: a sequence or an array names a value per place, and no
-        # place of the answer
-        fill_word = "a sequence" if hasattr(fill_value, "__len__") else "a value"
-    raise TypeError(
-        FILL_NOT_A_TEMPORAL_VALUE.format(
-            fill=fill_value,
-            fill_word=fill_word,
-            value_word=KIND_WORDS[a_dtype.kind],
-            dtype=a_dtype.name,
-        )
-    )
+    raise temporal_fill_refusal(fill_value, a_dtype)
 
 
 def resolve_temporal_fill_tick(fill_value: AFillValue, a_dtype: np.dtype, default_is_nat: bool) -> int:

@@ -11,7 +11,10 @@ values to the numpy function of the same name and takes the dtype that comes
 out of it.  The length dependent widening the package applies is its own
 policy, pinned by explicit expectations in the tests of the dtypes, and a reference
 that copied it would no longer be independent of the implementation.  The
-memory order of a multi-dimensional result is not part of it either.
+memory order of a multi-dimensional result is not part of it either.  An
+answer of dates or durations is computed in their own dtype and handed out in
+the one asked for: another unit as numpy converts it, any other dtype as their
+ticks.
 
 What it does share with the package is the rule book of a call
 (``numpy_groupies.validation``): which fill a result holds, which dtype an
@@ -45,12 +48,10 @@ from numpy_groupies.registry import FuncName
 # the rule book of the package: the checks of a call and their words, which
 # the loop shares with the backends - what it computes it computes itself
 from numpy_groupies.validation import (
-    FILL_NOT_A_TEMPORAL_VALUE,
+    BYTES_NOT_TAKEN,
     FILL_NOT_POSITION,
     FILL_TEMPORAL_NAMES_NO_ANSWER,
-    FILL_WORDS,
     GROUP_IDX_TOO_MANY_DIMS,
-    KIND_WORDS,
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
     TEMPORAL_FUNCTION_REFUSED,
@@ -64,7 +65,7 @@ from numpy_groupies.validation import (
     check_requested_dtype,
     check_topk_k,
     position_or_count_refusal,
-    resolve_fill_kind,
+    temporal_fill_refusal,
     temporal_kind,
 )
 
@@ -132,26 +133,33 @@ def _extreme_ref(numpy_function: Callable[..., Any], python_function: Callable[.
     return one_group
 
 
+def _exact_mean_of_ticks(values: npt.NDArray[np.generic]) -> Fraction | None:
+    """the exact mean of the ticks of one group of dates or durations, summed
+    as python integers - numpy adds no dates, and the sum of durations would
+    wrap in their int64.  None where a NaT is among the values: it is the
+    answer of the group"""
+    if np.isnat(values).any():
+        return None
+    ticks = [int(tick) for tick in values.view(np.int64)]
+    return Fraction(sum(ticks), len(ticks))
+
+
 def _temporal_mean_ref(values: npt.NDArray[np.generic], pos: npt.NDArray[np.integer]) -> Any:
     """the mean of one group of dates or durations: the exact mean of their
-    ticks, its fraction of a tick cut towards zero - numpy adds no dates, and
-    the sum of durations would wrap in their int64.  A NaT among the values
-    is the answer."""
-    if np.isnat(values).any():
+    ticks, its fraction of a tick cut towards zero"""
+    mean = _exact_mean_of_ticks(values)
+    if mean is None:
         return np.array("NaT", dtype=values.dtype)[()]
-    ticks = [int(tick) for tick in values.view(np.int64)]
     # int() of a fraction cuts it towards zero
-    return np.array(int(Fraction(sum(ticks), len(ticks))), dtype=np.int64).view(values.dtype)[()]
+    return np.array(int(mean), dtype=np.int64).view(values.dtype)[()]
 
 
 def _temporal_float_mean_ref(values: npt.NDArray[np.generic], pos: npt.NDArray[np.integer]) -> float:
     """the mean of one group of dates or durations asked for as a float: the
     exact mean of their ticks, rounded once into a float - a NaT among the
     values makes it a nan"""
-    if np.isnat(values).any():
-        return float("nan")
-    ticks = [int(tick) for tick in values.view(np.int64)]
-    return float(Fraction(sum(ticks), len(ticks)))
+    mean = _exact_mean_of_ticks(values)
+    return float("nan") if mean is None else float(mean)
 
 
 def _mean_ref(values: np.ndarray, pos: npt.NDArray[np.integer]) -> Any:
@@ -756,18 +764,22 @@ _REF_REFUSED_OF_DATES = frozenset(
 _REF_REFUSED_OF_DURATIONS = frozenset({"prod", "cumprod", "var", "std", "skew", "kurt", "trapezoid", "sumofsquares"})
 # the functions that answer a value of the dates or durations they are given:
 # a date of dates, a duration of durations - in their unit, or as their ticks
-# in a dtype of numbers asked for
+# in a dtype of numbers asked for.  The sort, the topk and the mode have no
+# nan form
 _REF_TEMPORAL_VALUES = frozenset(
-    variant
-    for name in ("min", "max", "sum", "mean", "median", "quantile", "percentile", "first", "last", "mode")
-    + ("sort", "topk", "cumsum", "cummax", "cummin")
-    for variant in (name, "nan" + name)
+    {"sort", "topk", "mode"}
+    | {
+        variant
+        for name in ("min", "max", "sum", "mean", "median", "quantile", "percentile", "first", "last")
+        + ("cumsum", "cummax", "cummin")
+        for variant in (name, "nan" + name)
+    }
 )
 
 
 def _refuse_what_numpy_refuses_of_temporal(name: str, values_dtype: np.dtype) -> None:
-    """A function numpy computes nothing of for dates, or for durations, is
-    refused for them, in the words of the package."""
+    """refuse a function numpy computes nothing of for dates, or for
+    durations, in the words of the package"""
     base = name.removeprefix("nan")
     is_date = values_dtype.kind == "M"
     if base in (_REF_REFUSED_OF_DATES if is_date else _REF_REFUSED_OF_DURATIONS):
@@ -776,15 +788,15 @@ def _refuse_what_numpy_refuses_of_temporal(name: str, values_dtype: np.dtype) ->
 
 
 def _is_missing_fill(fill_value: Any) -> bool:
-    """Whether the fill asks for the missing answer: the default of the
-    function, or a nan."""
+    """whether the fill asks for the missing answer: the default of the
+    function, or a nan"""
     return fill_value is DEFAULT_FILL_VALUE or (
         isinstance(fill_value, (float, np.floating)) and fill_value != fill_value
     )
 
 
 def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np.generic:
-    """The fill of an answer of dates or durations, as a value of the unit of
+    """the fill of an answer of dates or durations, as a value of the unit of
     the values.
 
     A date or a duration is read in that unit, and a plain integer is a tick
@@ -802,30 +814,22 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
         is_nat = name == "sort" or default != default
         held = np.array("NaT" if is_nat else 0).astype(values_dtype)
     elif temporal_kind(fill_value) is not None:
-        # (one of the other kind the rule book has refused)
+        # a date of dates, a duration of durations - a fill of the other kind
+        # the rule book has refused before (``check_fill_kind``)
         held = np.asarray(fill_value).astype(values_dtype)
     elif isinstance(fill_value, (bool, np.bool_, int, np.integer)):
         check_fill_of_result(fill_value, np.int64, requested=True)
         held = np.array(int(fill_value), dtype=np.int64).view(values_dtype)
     else:
-        fill_kind = resolve_fill_kind(fill_value)
-        if fill_kind is not None:
-            fill_word = FILL_WORDS.get(fill_kind, "a value")
-        else:
-            fill_word = "a sequence" if hasattr(fill_value, "__len__") else "a value"
-        raise TypeError(
-            FILL_NOT_A_TEMPORAL_VALUE.format(
-                fill=fill_value, fill_word=fill_word, value_word=KIND_WORDS[values_dtype.kind], dtype=values_dtype.name
-            )
-        )
-    # (the scalar the array of no dimension holds)
+        raise temporal_fill_refusal(fill_value, values_dtype)
+    # the fill as a scalar of numpy, as the values of a group are
     return cast("np.generic", held[()])
 
 
 def _temporal_answer_in(answer: np.ndarray, dtype: npt.DTypeLike | None) -> np.ndarray:
-    """An answer of dates or durations in the dtype asked for: dates or
+    """an answer of dates or durations in the dtype asked for: dates or
     durations of another unit as numpy converts them, and in any other dtype
-    their ticks - NaT the smallest of them - as numpy casts an int64."""
+    their ticks - NaT the smallest of them - as numpy casts an int64"""
     if dtype is None:
         return answer
     asked = np.dtype(dtype)
@@ -913,6 +917,10 @@ def aggregate_ref(
     check_function_arguments(name, kwargs)
     if name not in _REF_FUNCS:
         raise NotImplementedError(f"aggregate_ref does not know {func!r}")
+    if a.dtype.kind == "S" and isinstance(func, str):
+        # byte strings are no values of a function of the package: the
+        # caller decodes them into strings
+        raise TypeError(BYTES_NOT_TAKEN)
     # a name of the table of the reference is a name of the package
     fill_name = cast("FuncName", name)
     # the count of the values is a whole number, and none below zero.  The
