@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies.tests.helpers import is_numba
+from numpy_groupies.tests.helpers import numba_only
 
 
 def test_answers_most_frequent_value_of_every_group(impl):
@@ -126,10 +126,9 @@ def test_function_answers_same_as_call(impl):
     np.testing.assert_array_equal(impl.mode(group_idx, a), impl.aggregate(group_idx, a, func="mode"))
 
 
+@numba_only
 def test_out_argument_takes_answer_of_caller(impl):
     """The out= of the numba backend takes the values of the mode."""
-    if not is_numba(impl):
-        pytest.skip("only the numba backend gathers into the array of the caller")
     group_idx = np.array([0, 0, 1, 1, 1, 2])
     a = np.array([3.0, 1.0, 2.0, 2.0, 1.0, 5.0])
     out = np.empty(3)
@@ -138,11 +137,10 @@ def test_out_argument_takes_answer_of_caller(impl):
     np.testing.assert_array_equal(out, [1.0, 2.0, 5.0])
 
 
+@numba_only
 def test_float16_runs_on_float32(impl):
     """Numba has no float16, so the values run on float32 and the answer is
     rounded back - like the other operations of the backend."""
-    if not is_numba(impl):
-        pytest.skip("only the numba backend runs the values on float32")
     group_idx = np.array([0, 0, 1])
     a = np.array([5.0, 5.0, 4.0], dtype=np.float16)
     answer = impl.aggregate(group_idx, a, func="mode")

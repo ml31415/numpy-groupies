@@ -16,7 +16,7 @@ import pytest
 
 from numpy_groupies import npg_numba
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import impl_name
+from numpy_groupies.tests.helpers import impl_name, numba_only
 
 # the labels of the tests below: two groups with values, one without
 GROUP_IDX = np.array([0, 0, 1])
@@ -150,19 +150,17 @@ def test_running_sum_of_text_column(impl, skip_numba, func):
     _assert_same(list(impl.aggregate(group_idx, a, func=func)), ["a", "x", "ab", "abc"])
 
 
+@numba_only
 def test_numba_refuses_object_column(impl):
-    if impl_name(impl) != "numba":
-        pytest.skip("the numba implementation is the one that refuses an object column")
     a = _object([1, 2, 3])
     with pytest.raises(TypeError, match="object column"):
         impl.aggregate(GROUP_IDX, a, func="min", size=SIZE)
 
 
+@numba_only
 def test_numba_collects_object_column(impl):
     # the collecting function is the one call the numba backend hands to the
     # numpy implementation
-    if impl_name(impl) != "numba":
-        pytest.skip("the numba implementation is the one that collects an object column")
     a = _object([1, 2, 3])
     res = impl.aggregate(GROUP_IDX, a, func="array", size=SIZE)
     np.testing.assert_array_equal(res[0], np.array([1, 2], dtype=object))

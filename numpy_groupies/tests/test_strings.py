@@ -7,11 +7,13 @@ they answer for numbers - the others refuse it by name.  A group without a
 value holds the string of nothing, ``""``: a result of strings holds no nan.
 """
 
+import numba as nb
 import numpy as np
 import pytest
 
+from numpy_groupies import npg_numba
 from numpy_groupies.functions import FUNCTIONS
-from numpy_groupies.tests.helpers import is_numba, is_purepy
+from numpy_groupies.tests.helpers import is_numba, is_purepy, numba_only
 from numpy_groupies.validation import is_string_dtype
 
 STRING_FUNCS = sorted(name for name, spec in FUNCTIONS.items() if spec.strings)
@@ -287,13 +289,10 @@ def test_strings_along_axis(impl):
     np.testing.assert_array_equal(got, [["apple", "pear", "fig"], ["date", "kiwi", "fig"]])
 
 
+@numba_only
 def test_kernel_answers_strings_from_jitted_code(impl):
     """The kernels of the numba backend take strings from compiled code as
     they take numbers."""
-    if not is_numba(impl):
-        pytest.skip("only the numba backend has kernels")
-    nb = pytest.importorskip("numba")
-    from numpy_groupies import npg_numba  # noqa: PLC0415 - the kernels are attributes of the backend
 
     @nb.njit
     def call(group_idx, values):
@@ -318,14 +317,10 @@ def test_kernel_answers_strings_from_jitted_code(impl):
         call_sum(GROUP_IDX, VALUES)
 
 
+@numba_only
 def test_python_call_of_kernel_widens_strings_for_fill(impl):
     """The python call of a kernel fills as ``aggregate()`` does; compiled
     code knows the type of the result alone and cuts the fill."""
-    if not is_numba(impl):
-        pytest.skip("only the numba backend has kernels")
-    nb = pytest.importorskip("numba")
-    from numpy_groupies import npg_numba  # noqa: PLC0415 - the kernels are attributes of the backend
-
     group_idx, values = np.array([0, 2]), np.array(["ab", "cd"])
     np.testing.assert_array_equal(npg_numba.first(group_idx, values, -1, "none"), ["ab", "none", "cd"])
 
@@ -343,12 +338,9 @@ def test_python_call_of_kernel_widens_strings_for_fill(impl):
         call_with_element(group_idx, values)
 
 
+# only the numba backend has kernels
+@numba_only
 def test_kernel_sorts_strings_from_jitted_code(impl):
-    if not is_numba(impl):
-        pytest.skip("only the numba backend has kernels")
-    nb = pytest.importorskip("numba")
-    from numpy_groupies import npg_numba  # noqa: PLC0415 - the kernels are attributes of the backend
-
     @nb.njit
     def call(group_idx, values, reverse):
         return npg_numba.sort(group_idx, values, reverse)
@@ -357,15 +349,11 @@ def test_kernel_sorts_strings_from_jitted_code(impl):
     np.testing.assert_array_equal(call(GROUP_IDX, VALUES, True), ["pear", "apple", "kiwi", "fig", "date", "fig"])
 
 
+@numba_only
 @pytest.mark.parametrize("kernel", ["nunique", "mode"])
 def test_kernel_not_compiled_for_strings_refuses_them(impl, kernel):
     """``aggregate()`` hands these columns to the numpy implementation; the
     kernel itself says that it has no strings."""
-    if not is_numba(impl):
-        pytest.skip("only the numba backend has kernels")
-    nb = pytest.importorskip("numba")
-    from numpy_groupies import npg_numba  # noqa: PLC0415 - the kernels are attributes of the backend
-
     function = getattr(npg_numba, kernel)
     with pytest.raises(TypeError, match="is not compiled for strings"):
         function(GROUP_IDX, VALUES)

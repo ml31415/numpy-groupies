@@ -15,6 +15,7 @@ from functools import wraps
 import numpy as np
 import pytest
 
+from numpy_groupies import npg_numba
 from numpy_groupies.reference import aggregate_ref, reference_names
 from numpy_groupies.registry import (
     funcs_collecting,
@@ -233,6 +234,25 @@ def is_numba(impl):
     return impl_name(impl) == "numba"
 
 
+def numba_only(test):
+    """Collect ``test`` for the numba backend alone.
+
+    A test of what the numba backend alone has - its kernels, ``out=``, its
+    float32 path of float16, its answers measured against the numpy backend -
+    asks for ``impl`` like every other test, and is collected for this backend
+    and no other: the other backends neither run it nor show up as skipped.
+    The backend leads the id as in every other test (``[numba-...]``),
+    wherever the decorator stands among the ones of the test.  Where numba is
+    not installed, the test is skipped.
+    """
+    if npg_numba is None:
+        return pytest.mark.skip(reason="numba is not installed")(test)
+    # (the parametrization of ``impl`` goes first: its id leads the others)
+    only_numba = pytest.mark.parametrize("impl", [npg_numba], indirect=True, ids=impl_name).mark
+    test.pytestmark = [only_numba, *getattr(test, "pytestmark", [])]
+    return test
+
+
 def assert_matches_the_group_loop_values(impl, group_idx, a, func, size=None, rtol=10**-10, **kwargs):
     """The result of a backend against the group loop, for the values of the
     caller - the arguments of the function (the quantile and its method) go
@@ -244,6 +264,23 @@ def assert_matches_the_group_loop_values(impl, group_idx, a, func, size=None, rt
     got = impl.aggregate(group_idx, a, func=func, size=size, **kwargs)
     want = aggregate_ref(group_idx, a, func=func, size=size, **kwargs)
     np.testing.assert_allclose(got, want, rtol=rtol, equal_nan=True)
+
+
+def assert_refuses_alike(call, measure):
+    """``call`` refuses what ``measure`` refuses, with the same exception in
+    the same words.
+
+    The test of a call listed as refused: ``measure`` has to refuse it, so a
+    call that comes to be answered fails here instead of passing as an answer.
+    The exception is the measure's, so no word of the rule is written down
+    twice - the rule book and its words are pinned in ``test_validation``.
+    """
+    with pytest.raises(Exception) as wanted:
+        measure()
+    with pytest.raises(wanted.type) as raised:
+        call()
+    assert raised.type is wanted.type
+    assert str(raised.value) == str(wanted.value)
 
 
 # The sizes of the data the generic sweep runs over: the small one is below
