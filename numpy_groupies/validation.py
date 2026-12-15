@@ -894,10 +894,9 @@ def check_temporal_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype
     # (a position, a count, a flag and the collection answer a type of their own)
     if spec is None or isinstance(spec.result, type):
         return
-    # (temporal values are numpy's, so numpy is there to read the dtype)
-    import numpy as np  # noqa: PLC0415 - numpy is optional to this module
-
-    if np.dtype(dtype) != values_dtype:
+    # (the values are numpy's, so their dtype reads the other one in any
+    # spelling - no numpy is imported here, this module runs without it)
+    if values_dtype != dtype:
         raise TypeError(
             DTYPE_TEMPORAL_ANSWER_KEPT.format(values=name_dtype(values_dtype), func=func, dtype=name_numpy_dtype(dtype))
         )
