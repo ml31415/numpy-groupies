@@ -35,7 +35,9 @@ from numpy_groupies.validation import (
     check_fill_of_result,
     check_scalar_input,
     fill_kind_refusal,
+    fill_unit_refusal,
     temporal_fill_refusal,
+    tick_range_refusal,
 )
 
 # ---------------------------------------------------------------------------
@@ -197,7 +199,9 @@ def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype) -> None:
     type: numpy would refuse it in words of its own or cut the fraction off,
     depending on the stage that reads it first.  A fill of the other kind is
     refused in the words of the kinds, a tick beyond int64 as out of its
-    range.
+    range, and a date or a duration of another unit that the unit of the
+    values holds no whole number of ticks of with a ``ValueError``
+    (``resolve_temporal_value_tick``).
     """
     _check_fill_kind(fill_value, a_dtype)
     if is_tick_number(fill_value):
@@ -205,24 +209,48 @@ def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype) -> None:
         # out of their range, in every backend and every function
         check_fill_of_result(fill_value, np.int64, requested=True)
         return
-    if is_temporal_scalar(fill_value) or _is_missing_answer(fill_value):
+    if is_temporal_scalar(fill_value):
+        resolve_temporal_value_tick(fill_value, a_dtype)
+        return
+    if _is_missing_answer(fill_value):
         return
     raise temporal_fill_refusal(fill_value, a_dtype)
+
+
+def resolve_temporal_value_tick(fill_value: Any, a_dtype: np.dtype) -> int:
+    """The tick of a date or a duration of the kind of the values, in their
+    unit.  A NaT of any unit is the missing value and a duration of the
+    generic unit a tick, as a plain integer is; one of another unit is read
+    in the unit of the values where that unit holds it exactly (``5000 ms``
+    among seconds), and refused where it does not (``-1500 ms``): numpy's
+    cast would floor it, and a fill is never cut (#335).  A fill whose tick
+    int64 does not hold is out of its range.
+    """
+    fill = np.asarray(fill_value)
+    if fill.dtype == a_dtype or np.datetime_data(fill.dtype)[0] == "generic" or fill_value != fill_value:
+        return int(fill.view(np.int64))
+    try:
+        held = fill.astype(a_dtype)
+        is_exact = bool(held.astype(fill.dtype) == fill)
+    except OverflowError:
+        raise tick_range_refusal(fill_value) from None
+    if not is_exact:
+        raise fill_unit_refusal(fill_value, a_dtype)
+    return int(held.view(np.int64))
 
 
 def resolve_temporal_fill_tick(fill_value: AFillValue, a_dtype: np.dtype, default_is_nat: bool) -> int:
     """The tick of a fill that ``check_temporal_fill`` let through: the missing
     answer is NaT where the function fills with NaT and the zero of the unit
     where it fills with zero, a plain integer is a tick of the unit of the
-    input, and a date or a duration of the caller is read in that unit.
+    input, and a date or a duration of the caller is read in that unit
+    (``resolve_temporal_value_tick``).
     """
     if _is_missing_answer(fill_value):
         return NAT_TICK if default_is_nat else 0
     if is_tick_number(fill_value):
         return int(cast("int | np.integer | np.bool_", fill_value))
-    # a date or a duration of the same kind: the unit of the input is the unit
-    # of the fill value
-    return int(np.asarray(fill_value).astype(a_dtype).view(np.int64))
+    return resolve_temporal_value_tick(fill_value, a_dtype)
 
 
 def _groups_holding(

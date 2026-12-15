@@ -3,7 +3,7 @@ fill value, the number of the groups.
 """
 
 import functools
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from typing import Any, cast
 
 import numba as nb
@@ -12,13 +12,24 @@ import numpy.typing as npt
 
 from numpy_groupies.dtypes import (
     TEMPORAL_KINDS,
+    resolve_held_fill,
+    widen_for_fill,
 )
+from numpy_groupies.fills import check_fill_value, resolve_fill_value
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
-from numpy_groupies.typing import AFillScalar, AScalar
+from numpy_groupies.typing import AFillScalar, AFillValue, AScalar
 from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
-    FILL_NOT_BOOLEAN,
+    FILL_IS_STRING_OF_ARRAY,
+    FILL_NOT_A_STRING,
+    FILL_NOT_HELD,
+    FILL_OUT_OF_RANGE,
+    FILL_STRING_TOO_LONG,
+    FILL_WORDS,
+    HELD_FILL_KINDS,
+    INTEGER_KINDS,
+    KIND_WORDS,
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
@@ -29,7 +40,14 @@ from numpy_groupies.validation import (
     is_integer_dtype,
     is_numeric_dtype,
     is_string_dtype,
+    name_numpy_dtype,
+    resolve_float_range,
+    resolve_integer_range,
+    string_width,
 )
+
+# the largest tick and the largest bound compiled code compares an integer with
+INT64_MAX = int(np.iinfo(np.int64).max)
 
 
 def resolve_default_fill(fill_default: AScalar, out_dtype: np.dtype) -> AFillScalar:
@@ -124,32 +142,6 @@ def numpy_dtype(dtype: Any) -> np.dtype | None:
     return nb.np.numpy_support.as_dtype(dtype)
 
 
-def fill_type_ok(fill_type: Any) -> bool:
-    """Whether the type of the fill value can hold a number.
-
-    The typing function sees the type, not the value: a non-number (a string,
-    say) is refused ahead of the driver's numba error.  A None is the "give me
-    the default" of the signature, and an optional value may hold it - both
-    are fine.
-    """
-    if fill_type is None:
-        # the signature default: numba hands the None of an omitted argument here
-        return True
-    if isinstance(
-        fill_type, (nb.types.NoneType, nb.types.Number, nb.types.Boolean, nb.types.NPDatetime, nb.types.NPTimedelta)
-    ):
-        return True
-    if isinstance(fill_type, nb.types.Omitted):
-        # an omitted argument - it carries the signature's None, which asks for
-        # the operation's default
-        return fill_type.value is None
-    if isinstance(fill_type, nb.types.Optional):
-        return isinstance(
-            fill_type.type, (nb.types.Number, nb.types.Boolean, nb.types.NPDatetime, nb.types.NPTimedelta)
-        )
-    return False
-
-
 def fill_type_is_integer(fill_type: Any) -> bool:
     """Whether the type of the fill value is an integer or a bool, or asks for
     the default - the fill of a position and of a count, as compiled code sees
@@ -163,32 +155,149 @@ def fill_type_is_integer(fill_type: Any) -> bool:
     return False
 
 
-def _fill_fits(fill_value: Any, low: Any, high: Any, high_exclusive: Any) -> bool:
-    """Whether the fill value fits the output it fills.
+def resolve_fill_type(fill_type: Any) -> Any:
+    """The type of a fill value the rules are asked of: the type an optional
+    one holds where it holds one, without the literal value numba may know."""
+    if isinstance(fill_type, nb.types.Optional):
+        fill_type = fill_type.type
+    return nb.types.unliteral(fill_type)
 
-    The overload below picks the comparison that is exact per type: a signed
-    integer against the integer bounds of the output, everything else against
-    the bounds a float holds exactly (a nan fits nothing) - an unsigned at the
-    very top of the output range is refused, where numpy would take it.  The
-    function itself is never called - jitted code reaches the overload's
-    implementation.
+
+# the kinds of the numba types of a fill value, as numpy spells them
+_FILL_TYPE_KINDS: tuple[tuple[type, str], ...] = (
+    (nb.types.Boolean, "b"),
+    (nb.types.Float, "f"),
+    (nb.types.Complex, "c"),
+    (nb.types.UnicodeType, "U"),
+    (nb.types.UnicodeCharSeq, "U"),
+    (nb.types.Bytes, "S"),
+    (nb.types.NPDatetime, "M"),
+    (nb.types.NPTimedelta, "m"),
+)
+
+
+def resolve_fill_type_kind(fill_type: Any) -> str | None:
+    """The kind of a fill value as numpy spells it, of its numba type alone -
+    the twin of ``validation.resolve_fill_kind`` - ``None`` for a type that
+    is no scalar (a sequence, an array)."""
+    if isinstance(fill_type, nb.types.Integer):
+        return "i" if getattr(fill_type, "signed", True) else "u"
+    for numba_type, kind in _FILL_TYPE_KINDS:
+        if isinstance(fill_type, numba_type):
+            return kind
+    return None
+
+
+def describe_fill_type(fill_type: Any) -> str:
+    """What a fill value of a type is, in the words of the complaints."""
+    kind = resolve_fill_type_kind(fill_type)
+    if kind in FILL_WORDS:
+        return FILL_WORDS[kind]
+    if kind is not None:
+        return f"a {KIND_WORDS[kind]}"
+    return "a sequence" if isinstance(fill_type, (nb.types.Array, nb.types.BaseTuple, nb.types.List)) else "a value"
+
+
+def split_fill_words(template: str, **words: Any) -> tuple[str, str]:
+    """The words of a complaint before and after the fill value: compiled code
+    writes an integer or a string by concatenation, and the words are those of
+    the python call."""
+    head, tail = template.split("{fill!r}")
+    return head.format(**words), tail.format(**words)
+
+
+def resolve_fill_plan(
+    func: str, out_dtype: np.dtype, fill_value: AFillValue, requested: bool
+) -> tuple[np.dtype, AFillValue]:
+    """The dtype of the answer and the fill value as it holds it - the one check
+    of a fill of the numba backend, asked by ``aggregate()`` and by the python
+    call of a kernel alike: the default of the function resolved, the derived
+    dtype widened for the fill where no dtype was requested
+    (``dtypes.widen_for_fill``) and the rule of ``validation`` asked of the two
+    (``fills.check_fill_value``).  A fill is never cut.
+
+    Memoized for a hashable fill (a refusal is not, and is raised anew); its
+    type is part of the key, as ``5 == 5.0`` and ``1 == True``.  The memo is
+    the one of the python call of a kernel and of the slow path of
+    ``aggregate()``; the fast path of ``aggregate()`` memoizes the dtype of
+    the values with it (``dispatching._dtype_fill_plan``), which this one
+    does not know.
     """
-    raise NotImplementedError("the overload of _fill_fits provides the implementation")
+    fill_types: type | tuple[type, ...] = (
+        tuple(map(type, fill_value)) if isinstance(fill_value, tuple) else type(fill_value)
+    )
+    try:
+        hash(fill_value)
+    except TypeError:
+        # a sequence of a fill: asked without the memo
+        return _resolve_fill_plan(func, out_dtype, fill_value, requested)
+    return _resolve_fill_plan_cached(func, out_dtype, cast("Hashable", fill_value), fill_types, requested)
 
 
-@register_overload(_fill_fits)
-def _fill_fits_overload(fill_value: Any, low: Any, high: Any, high_exclusive: Any) -> Callable[..., bool]:
-    if isinstance(fill_value, nb.types.Integer) and getattr(fill_value, "signed", True):
-        # against the integer bounds - the largest one fits exactly, which a
-        # float comparison would not say
-        def _fill_fits_body(fill_value: Any, low: Any, high: Any, high_exclusive: Any) -> bool:
-            return bool(low <= fill_value <= high)
-    else:
-        # against the bounds a float holds exactly - a nan fits nothing
-        def _fill_fits_body(fill_value: Any, low: Any, high: Any, high_exclusive: Any) -> bool:
-            return bool(fill_value == fill_value and low <= fill_value < high_exclusive)
+@functools.lru_cache(maxsize=256)
+def _resolve_fill_plan_cached(
+    func: str, out_dtype: np.dtype, fill_value: Hashable, fill_types: type | tuple[type, ...], requested: bool
+) -> tuple[np.dtype, AFillValue]:
+    # (``fill_types`` is a part of the key alone)
+    return _resolve_fill_plan(func, out_dtype, cast("AFillValue", fill_value), requested)
 
-    return _fill_fits_body
+
+def _resolve_fill_plan(
+    func: str, out_dtype: np.dtype, fill_value: AFillValue, requested: bool
+) -> tuple[np.dtype, AFillValue]:
+    resolved = resolve_fill_value(func, fill_value, out_dtype)
+    if not requested:
+        out_dtype = widen_for_fill(func, out_dtype, resolved)
+    check_fill_value(resolved, out_dtype, func=func, requested=requested)
+    return out_dtype, resolve_held_fill(out_dtype, resolved)
+
+
+def plan_fill(fill_type: Any, out_dtype: np.dtype) -> tuple[np.dtype, Callable[..., Any], tuple[Any, ...]]:
+    """The rule of ``resolve_fill_plan`` for a result of numbers, flags or
+    strings, asked of the type of the fill by the typing function of a kernel:
+    the dtype of the answer, the compiled function that hands the fill to the
+    driver and the plan it takes.
+
+    A kernel takes no dtype, so the answer widens by the type of the fill: a
+    float fill of integers gives float64, whatever its value.  What depends on
+    the value - an integer or a float beyond the range of the answer, a string
+    longer than the strings of the values - is asked at run time and refused
+    with a ``ValueError``: the answer cannot widen for a value compiled code
+    meets after its type is fixed.  What depends on the type alone is refused
+    here, in the words of the python call - with the type where the value
+    would stand.
+    """
+    fill_type = resolve_fill_type(fill_type)
+    kind = resolve_fill_type_kind(fill_type)
+    if is_string_dtype(out_dtype):
+        if isinstance(fill_type, nb.types.UnicodeCharSeq):
+            raise TypeError(FILL_IS_STRING_OF_ARRAY)
+        if kind != "U":
+            raise ValueError(FILL_NOT_A_STRING.format(fill=fill_type))
+        width = string_width(out_dtype)
+        return out_dtype, fit_string_fill, (width, *split_fill_words(FILL_STRING_TOO_LONG, width=width))
+    if kind == "f" and out_dtype.kind in INTEGER_KINDS:
+        # a fraction, a nan or an infinity is no integer at all
+        out_dtype = np.dtype(np.float64)
+    name = name_numpy_dtype(out_dtype)
+    if kind is None or kind not in HELD_FILL_KINDS[out_dtype.kind]:
+        raise TypeError(FILL_NOT_HELD.format(fill=fill_type, fill_word=describe_fill_type(fill_type), dtype=name))
+    fill_dtype = cast("np.dtype", numpy_dtype(fill_type))
+    if out_dtype.kind in "b" + INTEGER_KINDS:
+        if kind == "b" or np.can_cast(fill_dtype, out_dtype):
+            return out_dtype, take_fill, ()
+        low, high = cast("tuple[int, int]", resolve_integer_range(out_dtype))
+        words = split_fill_words(FILL_OUT_OF_RANGE, dtype=name, low=low, high=high)
+        # (the bounds as compiled code compares them: an int64, and an
+        # unsigned fill is never below the lower one)
+        return out_dtype, fit_integer_fill, (low, min(high, INT64_MAX), *words)
+    if kind in "fc" and np.finfo(fill_dtype).bits > np.finfo(out_dtype).bits:
+        # a float64 among float32 values: no float16 reaches compiled code,
+        # so the narrower floats are the ones of float32
+        low_float, high_float = cast("tuple[np.floating, np.floating]", resolve_float_range(out_dtype))
+        message = FILL_OUT_OF_RANGE.format(fill=fill_type, dtype=name, low=str(low_float), high=str(high_float))
+        return out_dtype, fit_float32_fill, (message,)
+    return out_dtype, take_fill, ()
 
 
 @njit_stable
@@ -241,32 +350,88 @@ def require_inputs(group_idx: Any, a: Any) -> None:
         raise ValueError(LENGTH_MISMATCH)
 
 
+# What compiled code does with a fill value the typing function let through:
+# one of the functions below, picked by ``plan_fill`` for the type of the fill,
+# hands it to the driver - once per call, outside the loops - with the plan
+# the typing function resolved, the bounds and the words of the complaint.
+
+
 @njit_stable
-def require_fittable(
-    fill_value: Any,
-    is_bool: bool,
-    is_exact: bool,
-    low: int,
-    high: int,
-    high_exclusive: float,
-    message: str,
-) -> None:
-    """Whether the fill value fits the output, as compiled code sees it: a
-    boolean output takes the two booleans, an integer output an exact number
-    of its own range, the inexact ones anything, and a temporal output the
-    temporal value it is handed - a NaT is the fill a NaT result asks for, no
-    bound of a number holds it - and a result of strings a string.  The bounds and the complaint are resolved by
-    the typing function once per compiled signature (``_typing_prologue``) -
-    jitted code cannot ask numpy.
+def take_fill(fill_value: Any, plan: tuple[()]) -> Any:
+    """The fill value of a type the answer holds whatever its value."""
+    return fill_value
+
+
+@njit_stable
+def raise_fill_out_of_range(head: str, fill_value: Any, tail: str) -> None:
+    """The complaint about an integer fill out of the range of the answer,
+    built in a function of its own (see ``raise_too_large_for_size``)."""
+    raise ValueError(head + str(fill_value) + tail)
+
+
+def fit_integer_fill(fill_value: Any, plan: tuple[int, int, str, str]) -> Any:
+    """The integer fill value of an answer of integers or flags, refused out of
+    the range of the answer - ``plan`` holds its bounds and the words before
+    and after the fill.  The function itself is never called - jitted code
+    reaches the implementation of the overload below.
     """
-    if isinstance(fill_value, (np.datetime64, np.timedelta64, str)):
-        # no bound of a number holds a date, a duration or a string: the typing
-        # function has asked whether the output takes one
-        return
-    if is_bool and fill_value != 0 and fill_value != 1:
-        raise ValueError(FILL_NOT_BOOLEAN)
-    if is_exact and not _fill_fits(fill_value, low, high, high_exclusive):
-        raise ValueError(message)
+    raise NotImplementedError("the overload of fit_integer_fill provides the implementation")
+
+
+@register_overload(fit_integer_fill)
+def _fit_integer_fill_overload(fill_value: Any, plan: Any) -> Callable[..., Any]:
+    if resolve_fill_type_kind(resolve_fill_type(fill_value)) == "u":
+        # an unsigned fill against the upper bound alone, both unsigned - a
+        # comparison with a signed one would be made in float64
+        def _fit_unsigned(fill_value: Any, plan: Any) -> Any:
+            if fill_value > np.uint64(plan[1]):
+                raise_fill_out_of_range(plan[2], fill_value, plan[3])
+            return fill_value
+
+        return _fit_unsigned
+
+    def _fit_signed(fill_value: Any, plan: Any) -> Any:
+        if fill_value < plan[0] or fill_value > plan[1]:
+            raise_fill_out_of_range(plan[2], fill_value, plan[3])
+        return fill_value
+
+    return _fit_signed
+
+
+@njit_stable
+def _is_beyond_float32(part: float) -> bool:
+    """Whether a finite float turns into an infinity in float32 - the compiled
+    twin of ``validation.is_beyond_float_range``."""
+    return bool(part == part and not np.isinf(part) and np.isinf(np.float32(part)))
+
+
+@njit_stable
+def fit_float32_fill(fill_value: Any, plan: tuple[str]) -> Any:
+    """The float fill value of an answer of float32 or complex64, refused
+    beyond the range of its finite values - ``plan`` holds the complaint."""
+    if _is_beyond_float32(fill_value.real) or _is_beyond_float32(fill_value.imag):
+        raise ValueError(plan[0])
+    return fill_value
+
+
+@njit_stable
+def raise_fill_string_too_long(head: str, fill_value: str, tail: str) -> None:
+    """The complaint about a fill longer than the strings of the answer, in a
+    function of its own (see ``raise_too_large_for_size``).  The fill is
+    quoted as the ``repr`` of the python words quotes a plain string - one
+    with a quote, a backslash or a control character in it is written as it
+    is."""
+    raise ValueError(head + "'" + fill_value + "'" + tail)
+
+
+@njit_stable
+def fit_string_fill(fill_value: str, plan: tuple[int, str, str]) -> str:
+    """The string fill of an answer of strings, refused where it is longer than
+    they are - the width of the answer is fixed with its type, and compiled
+    code writes no longer string into it (#268)."""
+    if len(fill_value) > plan[0]:
+        raise_fill_string_too_long(plan[1], fill_value, plan[2])
+    return fill_value
 
 
 @functools.cache

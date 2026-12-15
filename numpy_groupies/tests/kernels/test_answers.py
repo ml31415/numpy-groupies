@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from numpy_groupies import npg_numba, npg_numpy
+from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.kernels.helpers import (
@@ -325,6 +326,11 @@ def test_min_default_fill_depends_on_output_dtype():
     assert np.isnan(result[1])
     result = caller(group_idx, np.array([5, 2, 7, 3], dtype=np.int64))
     assert result[1] == 0
+    # the marker of aggregate()'s default asks a kernel for its own
+    ints = np.array([5, 2, 7, 3], dtype=np.int64)
+    np.testing.assert_array_equal(
+        npg_numba.min(group_idx, ints, -1, DEFAULT_FILL_VALUE), npg_numba.min(group_idx, ints)
+    )
 
 
 def test_fill_value_passthrough():

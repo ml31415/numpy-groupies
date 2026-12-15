@@ -485,9 +485,9 @@ def test_duration_fill_reads_own_unit(impl, func):
     # seconds of the fill stay seconds where values count seconds
     res = impl.aggregate(group_idx, a, func=func, size=2, fill_value=np.timedelta64(5, "s"))
     assert res[1] == np.timedelta64(5, "s")
-    # finer unit read in unit of values, np.astype truncates
-    res = impl.aggregate(group_idx, a, func=func, size=2, fill_value=np.timedelta64(5, "ns"))
-    assert res[1] == np.timedelta64(0, "s")
+    # finer unit read in unit of values where it holds it exactly
+    res = impl.aggregate(group_idx, a, func=func, size=2, fill_value=np.timedelta64(5_000_000_000, "ns"))
+    assert res[1] == np.timedelta64(5, "s")
     # unit of input is unit of answer
     res = impl.aggregate(group_idx, a.astype("m8[ns]"), func=func, size=2, fill_value=np.timedelta64(5, "s"))
     assert res[1] == np.timedelta64(5_000_000_000, "ns")
@@ -497,10 +497,8 @@ def test_duration_fill_reads_own_unit(impl, func):
 def test_date_fill_reads_own_unit(impl, func):
     group_idx = np.array([0, 0])
     a = np.asarray(["2011-01-01", "2011-01-02"], dtype="M8[s]")
-    fine = np.datetime64("2012-01-01T00:00:00.000000005", "ns")
-    # nanoseconds of the fill read in unit of values; what does not fit into
-    # one second is gone (np.astype truncates, it does not round) - same
-    # conversion as the answer of the group itself
+    fine = np.datetime64("2012-01-01T00:00:00", "ns")
+    # nanoseconds of the fill read in unit of values, which holds them exactly
     res = impl.aggregate(group_idx, a, func=func, size=2, fill_value=fine)
     assert res[1] == np.datetime64("2012-01-01T00:00:00", "s")
     res = impl.aggregate(group_idx, a.astype("M8[ns]"), func=func, size=2, fill_value=fine)

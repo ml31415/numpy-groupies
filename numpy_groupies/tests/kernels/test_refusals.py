@@ -2,6 +2,7 @@
 same words from python and from jitted code.
 """
 
+import re
 from functools import cache
 
 import numba as nb
@@ -10,7 +11,6 @@ import pytest
 
 from numpy_groupies import aggregate, npg_numba
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.kernels.helpers import BOOL_A, FLOAT_A, GROUP_IDX, INT_A
 from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
@@ -311,65 +311,6 @@ def test_every_kernel_says_whether_temporal_values_are_taken(kernel_name, style)
             call(group_idx, timedelta_a, 2)
 
 
-# the fill value of a call has to fit the output it fills - the same rule the
-# python-level call applies (numpy_groupies.fills.check_fill_value), in the same words:
-# a nan does not fit an integer output, a boolean output takes the two
-# booleans, and a value that is no number at all fits nothing.  A kernel reads
-# the fill of a flag by its value; ``aggregate()`` does what the group loop of
-# the reference does: it refuses a float for a flag by its type (#249), and
-# derives an output of floats for a nan among integers (#268) - the output of
-# a kernel is fixed when it is compiled
-_FILL_CASES = [
-    ("sum", INT_A, np.nan, "fill_value must be convertible into int64"),
-    ("sum", INT_A, 2.0**63, "fill_value must be convertible into int64"),
-    ("all", BOOL_A, 2.0, "Value not boolean"),
-    ("any", BOOL_A, 0.5, "Value not boolean"),
-]
-
-
-@pytest.mark.parametrize("style", [0, 1, 2], ids=["python", "jitted", "aggregate()"])
-@pytest.mark.parametrize("kernel_name, values, fill_value, message", _FILL_CASES)
-def test_every_call_checks_fill_value_against_its_output(kernel_name, style, values, fill_value, message):
-    """The fill value is checked like the python-level call checks it.  The
-    output of a kernel is fixed when it is compiled, so the kernel refuses a
-    fill it does not hold; ``aggregate()`` derives its output from the fill as
-    well, and answers or refuses as the group loop does (#268).
-
-    A nan in an integer output is not a number the output can hold: numba
-    writes the integer garbage of a converted nan into the group, and the
-    python-level call refuses the value before it reaches the driver.
-    """
-    kernel = getattr(npg_numba, kernel_name)
-    if style == 2:
-        try:
-            want = aggregate_ref(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
-        except (TypeError, ValueError) as refusal:
-            with pytest.raises(type(refusal)) as got:
-                aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
-            assert str(got.value) == str(refusal)
-            return
-        got = aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
-        assert got.dtype == want.dtype
-        np.testing.assert_array_equal(got, want)
-        return
-    if style == 0:
-
-        def call():
-            return kernel(GROUP_IDX, values, -1, fill_value)
-
-    else:
-
-        @njit_stable
-        def call_jitted(group_idx, a, fill):
-            return kernel(group_idx, a, -1, fill)
-
-        def call():
-            return call_jitted(GROUP_IDX, values, fill_value)
-
-    with pytest.raises(ValueError, match=message):
-        call()
-
-
 @cache
 def _fill_caller(kernel_name):
     """A jitted caller of the kernel of ``kernel_name`` that hands the fill on,
@@ -383,46 +324,152 @@ def _fill_caller(kernel_name):
     return njit_stable(caller)
 
 
-@pytest.mark.parametrize("style", [0, 1], ids=["python", "jitted"])
+@pytest.mark.parametrize("style", ["python", "jitted"])
 @pytest.mark.parametrize(
     ("kernel_name", "answer"),
     [("argmax", "the position of a row"), ("nanargmin", "the position of a row"), ("len", "a count of rows")],
 )
+def test_kernel_refuses_duration_as_fill_of_position_or_count(kernel_name, answer, style):
+    """A kernel called on its own refuses a duration as the fill of a position
+    or a count of durations, in the words of the integer rule: no temporal
+    operation stands before a kernel, as it stands before ``aggregate()`` and
+    refuses it in words of its own, and the tick would be read as the fill."""
+    with pytest.raises(TypeError, match=f"answers {answer} - fill_value must be an integer"):
+        _call_kernel(style, kernel_name, FLOAT_A.astype("m8[s]"), np.timedelta64(5, "s"))
+
+
+# The fill rule of ``aggregate()`` (#249, #268, #274) holds for a kernel called
+# on its own (#292): the python call answers and refuses as ``aggregate()`` of
+# this backend does - one and the same check - and so does compiled code, with
+# the one difference a compiler forces.  A kernel takes no dtype, so the answer
+# widens by the fill: in compiled code by its type, which is known at typing (a
+# float among integers gives float64), while its value is known only at run
+# time - a value the answer cannot hold is refused there with a ``ValueError``
+# instead of widening it.  A fill of a type the answer does not hold is refused
+# at typing, with the exception and the words of ``aggregate()``, the type of
+# the fill in place of its value.
+_INT8_A = INT_A.astype(np.int8)
+_UINT64_A = INT_A.astype(np.uint64)
+_FLOAT32_A = FLOAT_A.astype(np.float32)
+_STRING_A = np.array(["bb", "a", "c", "dd", "e", "f"])
+_DURATION_A = INT_A.astype("m8[s]")
+_DATE_A = INT_A.astype("M8[s]")
+_DAY_A = INT_A.astype("M8[D]")
+
+# the fills the answer holds, from python and from compiled code alike: the
+# kernel, the values, the fill, and the dtype compiled code answers in where
+# the type of the fill decides it and ``aggregate()`` asks the value
+_FILL_ANSWERS = [
+    ("sum", INT_A, 1.5, None),
+    # a whole float fills integers for aggregate(), a float for compiled code
+    ("sum", INT_A, 5.0, np.float64),
+    ("any", BOOL_A, 1, None),
+    ("max", _FLOAT32_A, np.inf, None),
+    ("max", _STRING_A, "zz", None),
+    # a position and a count take an integer and a bool
+    ("argmax", FLOAT_A, 7, None),
+    ("len", FLOAT_A, True, None),
+    # a nan is the default of the function (#297, #300): the NaT, and the
+    # zero of the sum
+    ("mean", _DURATION_A, np.nan, None),
+    ("sum", _DURATION_A, np.nan, None),
+    ("max", _DATE_A, 5, None),
+    # a date and a duration are read in the unit of the values where it holds
+    # them exactly - a duration of years as the seconds numpy counts
+    ("max", _DURATION_A, np.timedelta64(5000, "ms"), None),
+    ("max", _DURATION_A, np.timedelta64(1, "Y"), None),
+    ("max", _DATE_A, np.datetime64("1970-01-02"), None),
+    ("last", _DATE_A, np.datetime64("NaT", "ms"), None),
+]
+
+# the fills the python call answers by their value, widening the answer as
+# ``aggregate()`` does, and compiled code refuses - its answer is fixed with
+# the type: the kernel, the values, the fill and the refusal of compiled code
+_FILL_ANSWERED_BY_VALUE = [
+    ("max", _INT8_A, 300, ValueError),
+    ("sum", _UINT64_A, -1, ValueError),
+    ("max", INT_A, np.uint64(2**63), ValueError),
+    ("sum", _FLOAT32_A, 1e300, ValueError),
+    # a string longer than the strings of the values (#268)
+    ("max", _STRING_A, "long string", ValueError),
+    # a month is a day of the calendar, which compiled code does not count
+    ("max", _DAY_A, np.datetime64("1970-02", "M"), TypeError),
+]
+
+# the fills the answer does not hold, refused alike: the kernel, the values,
+# the fill, and whether the words of compiled code name the type of the fill
+# where ``aggregate()`` names its value - compiled code writes in an integer,
+# and no float
+_FILL_REFUSALS = [
+    ("sum", FLOAT_A, 5 + 0j, True),
+    ("any", BOOL_A, 2.0, True),
+    ("any", BOOL_A, -1, False),
+    ("sum", INT_A, "x", True),
+    ("sum", INT_A, b"x", True),
+    ("max", _STRING_A, 5, True),
+    ("argmax", FLOAT_A, 2.0, True),
+    ("len", FLOAT_A, np.nan, True),
+    ("sum", FLOAT_A, np.datetime64(1, "s"), True),
+    ("max", _DATE_A, np.timedelta64(5, "s"), True),
+    # a fraction of a tick names no date and no duration (#297): on the ticks
+    # and on the values as they are
+    ("mean", _DURATION_A, 2.5, True),
+    ("max", _DURATION_A, 2.5, True),
+    ("sum", _DURATION_A, "5", True),
+    # a fill the unit of the values holds no whole number of ticks of (#335)
+    ("mean", _DURATION_A, np.timedelta64(-1500, "ms"), True),
+    ("max", _DATE_A, np.uint64(2**63), True),
+]
+
+
+def _fill_case_id(value):
+    """The id of a value of the rows above: the dtype of the values, a scalar
+    of numpy as numpy writes it - pytest names the rest itself."""
+    if isinstance(value, np.ndarray):
+        return str(value.dtype)
+    if isinstance(value, np.generic):
+        return repr(value)
+    return None
+
+
+def _call_kernel(style, kernel_name, values, fill_value):
+    """The answer of a kernel to a fill, called from python or from jitted code."""
+    if style == "python":
+        return getattr(npg_numba, kernel_name)(GROUP_IDX, values, -1, fill_value)
+    return _fill_caller(kernel_name)(GROUP_IDX, values, fill_value)
+
+
 @pytest.mark.parametrize(
-    ("values", "fill_value"),
-    [(FLOAT_A, 2.0), (FLOAT_A, np.nan), (FLOAT_A.astype("m8[s]"), np.timedelta64(5, "s"))],
-    ids=["whole float", "nan", "duration"],
+    ("style", "kernel_name", "values", "fill_value", "jitted_dtype"),
+    [("python", *row[:3], None) for row in _FILL_ANSWERS + _FILL_ANSWERED_BY_VALUE]
+    + [("jitted", *row) for row in _FILL_ANSWERS],
+    ids=_fill_case_id,
 )
-def test_kernel_takes_an_integer_fill_of_position_or_count_alone(kernel_name, answer, style, values, fill_value):
-    """A kernel called on its own refuses the fill of a position or a count
-    that is no integer, as ``aggregate()`` does - a python call by its value,
-    compiled code by its type.  A duration too: no temporal operation stands
-    before a kernel, and its tick would be read as the fill."""
-    if style == 0:
-        with pytest.raises(TypeError, match=f"answers {answer} - fill_value must be an integer"):
-            getattr(npg_numba, kernel_name)(GROUP_IDX, values, -1, fill_value)
-    else:
-        with pytest.raises(nb.TypingError, match=f"answers {answer} - fill_value must be an integer"):
-            _fill_caller(kernel_name)(GROUP_IDX, values, fill_value)
-    # an integer and a bool it takes
-    assert _fill_caller(kernel_name)(GROUP_IDX, values, 7)[2] == 7
-    assert _fill_caller(kernel_name)(GROUP_IDX, values, True)[2] == 1
+def test_kernel_answers_fill_as_aggregate_does(style, kernel_name, values, fill_value, jitted_dtype):
+    want = aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
+    got = _call_kernel(style, kernel_name, values, fill_value)
+    np.testing.assert_array_equal(got, want)
+    assert got.dtype == (want.dtype if jitted_dtype is None else jitted_dtype)
 
 
-def test_jitted_call_refuses_nonnumeric_fill_value():
-    """The one check the jitted world can make before anything runs.
+@pytest.mark.parametrize(("kernel_name", "values", "fill_value", "error"), _FILL_ANSWERED_BY_VALUE, ids=_fill_case_id)
+def test_jitted_kernel_refuses_fill_its_answer_cannot_widen_for(kernel_name, values, fill_value, error):
+    with pytest.raises(error):
+        _call_kernel("jitted", kernel_name, values, fill_value)
 
-    The typing function of the kernel sees the type of the fill value, not its
-    value - a fill that is not a number cannot go into any output, and the
-    typing error says so instead of leaving it to the driver.
-    """
-    with pytest.raises(nb.TypingError, match="fill_value must be convertible into int64"):
 
-        @njit_stable
-        def caller(group_idx, a, fill):
-            return npg_numba.sum(group_idx, a, -1, fill)
-
-        caller(GROUP_IDX, INT_A, "x")
+@pytest.mark.parametrize("style", ["python", "jitted"])
+@pytest.mark.parametrize(("kernel_name", "values", "fill_value", "names_type"), _FILL_REFUSALS, ids=_fill_case_id)
+def test_kernel_refuses_fill_as_aggregate_does(style, kernel_name, values, fill_value, names_type):
+    with pytest.raises((TypeError, ValueError)) as refusal:
+        aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
+    words = str(refusal.value)
+    if style == "jitted" and names_type:
+        # (the value as a word of its own: the nan of a nanargmin is none)
+        words = re.sub(rf"(?<!\w){re.escape(repr(fill_value))}(?!\w)", str(nb.typeof(fill_value)), words)
+    with pytest.raises(type(refusal.value)) as got:
+        _call_kernel(style, kernel_name, values, fill_value)
+    assert str(got.value) == words
 
 
 def test_scalar_input_refused_in_own_words():
@@ -468,3 +515,10 @@ def test_float16_input_is_widened_from_python_and_refused_from_jit():
 
     with pytest.raises(NotImplementedError, match="float16"):
         caller(GROUP_IDX, values)
+
+    # a fill beyond the range of float16 keeps the answer in float32, as it
+    # does for aggregate()
+    beyond = npg_numba.sum(GROUP_IDX, values, -1, 1e5)
+    want = aggregate(GROUP_IDX, values, func="sum", fill_value=1e5)
+    np.testing.assert_array_equal(beyond, want)
+    assert beyond.dtype == want.dtype == np.float32

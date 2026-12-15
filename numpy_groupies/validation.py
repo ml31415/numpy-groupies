@@ -115,6 +115,19 @@ FILL_NOT_A_TEMPORAL_VALUE = (
 TEMPORAL_FUNCTION_REFUSED = (
     "aggregate {func!r} is not supported for {dtype} input - numpy refuses {base} of {kind} values as well"
 )
+# a date in years or months is a day of the calendar in a shorter unit, and
+# the other way round - which the compiled kernels compute no more than numpy's
+# casting does it for them
+FILL_CALENDAR_UNIT_NOT_COMPILED = (
+    "fill_value {fill!r} is a date of {fill_dtype}, the values are dates of {dtype} - compiled code "
+    "reads no date between years or months and a shorter unit: hand over the fill in the unit of the values"
+)
+# a date or a duration of another unit is read in the unit of the values
+# where that unit holds it exactly - read in it, any other would be cut (#335)
+FILL_UNIT_NOT_HELD = (
+    "fill_value {fill!r} is no whole number of the ticks of {dtype}, the unit of the values - "
+    "read in it, the fill would be cut"
+)
 # the dtype a call asks for is one of the kind of answer its function gives -
 # a caller who wants another one casts the answer
 DTYPE_NOT_POSITION = "{func} answers the position of a row - dtype must be an integer dtype, not {dtype}"
@@ -451,6 +464,20 @@ def name_dtype(dtype: npt.DTypeLike) -> str:
 #
 # what a fill value is, against the values it fills a group of and against the
 # dtype of the answer - asked of the backends and of the reference alike
+
+
+def fill_unit_refusal(fill: Any, a_dtype: Any) -> ValueError:
+    """The complaint about a date or a duration of another unit that the unit
+    of the values holds no whole number of ticks of - ``fill`` is the value,
+    or its type where compiled code knows no more of it."""
+    return ValueError(FILL_UNIT_NOT_HELD.format(fill=fill, dtype=a_dtype))
+
+
+def tick_range_refusal(fill: Any) -> ValueError:
+    """The complaint about a fill whose tick in the unit of the values is
+    beyond the int64 of the ticks, in the words of ``check_fill_of_result``."""
+    low, high = cast("tuple[int, int]", resolve_integer_range("int64"))
+    return ValueError(FILL_OUT_OF_RANGE.format(fill=fill, dtype="int64", low=low, high=high))
 
 
 def temporal_fill_refusal(fill_value: Any, a_dtype: Any) -> TypeError:

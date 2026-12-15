@@ -305,23 +305,17 @@ def test_kernel_answers_strings_from_jitted_code(impl):
 
 
 @numba_only
-def test_python_call_of_kernel_widens_strings_for_fill(impl):
-    """The python call of a kernel fills as ``aggregate()`` does; compiled
-    code knows the type of the result alone and cuts the fill."""
+def test_jitted_kernel_refuses_element_of_string_array_as_fill(impl):
+    """Compiled code takes a fill of strings as a string, and not as the
+    element of an array of them.  (A string longer than the values is refused
+    there, where the python call widens them: ``tests/kernels/test_refusals.py``.)"""
     group_idx, values = np.array([0, 2]), np.array(["ab", "cd"])
-    np.testing.assert_array_equal(npg_numba.first(group_idx, values, -1, "none"), ["ab", "none", "cd"])
-
-    @nb.njit
-    def call(group_idx, values):
-        return npg_numba.first(group_idx, values, -1, "none")
-
-    np.testing.assert_array_equal(call(group_idx, values), ["ab", "no", "cd"])
 
     @nb.njit
     def call_with_element(group_idx, values):
         return npg_numba.first(group_idx, values, -1, values[0])
 
-    with pytest.raises(nb.TypingError, match=r"hand it over as str\(value\)"):
+    with pytest.raises(TypeError, match=r"hand it over as str\(value\)"):
         call_with_element(group_idx, values)
 
 

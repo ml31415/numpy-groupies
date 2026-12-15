@@ -174,17 +174,14 @@ def test_bare_kernel_answers_mean_and_median_of_durations_on_ticks(func):
     [
         (2.5, TypeError, "names no duration of timedelta64"),
         ("5", TypeError, "names no duration of timedelta64"),
-        (DEFAULT_FILL_VALUE, ValueError, "fill_value must be convertible into timedelta64"),
     ],
-    ids=["fraction", "string", "default marker"],
+    ids=["fraction", "string"],
 )
 def test_bare_kernel_refuses_fill_naming_no_duration(func, fill_value, error, words):
     # a fraction of a tick names no duration: refused in the words of
     # aggregate() (#262) - by the kernels of the ticks, which cut its fraction
     # off silently before, and by the ones that take the durations as they
-    # are.  The marker of aggregate()'s default is no fill of a bare kernel,
-    # whose default is spelled None: refused as the kernels of numbers refuse
-    # it, and not read as the NaT where the sum of durations fills with zero
+    # are
     group_idx = np.array([0, 0])
     a = np.array([1, 2], dtype="m8[s]")
     kwargs = {} if func == "cumsum" else {"size": 3}
@@ -215,13 +212,12 @@ def test_fill_tick_is_read_alike_by_engine_and_kernels(fill_value, a_dtype, defa
     # (#266) and for the kernels: a plain integer names its tick whatever the
     # default, the missing answer - unnamed or a nan - is the NaT of the
     # functions that fill with it and the zero of the others, a date or a
-    # duration is read in the unit of the values.  The kernels fill with the
-    # NaT, and take no marker of aggregate()'s default
+    # duration is read in the unit of the values.  The kernels read them with
+    # their own default (#300), the marker of aggregate()'s default as well
     a_dtype = np.dtype(a_dtype)
     assert resolve_temporal_fill_tick(fill_value, a_dtype, default_is_nat) == tick
-    if default_is_nat and fill_value is not DEFAULT_FILL_VALUE:
-        assert tick_fill(fill_value, a_dtype) == tick
-        assert int(np.asarray(temporal_fill_scalar(fill_value, a_dtype)).view(np.int64)) == tick
+    assert tick_fill(fill_value, a_dtype, default_is_nat) == tick
+    assert int(np.asarray(temporal_fill_scalar(fill_value, a_dtype, default_is_nat)).view(np.int64)) == tick
 
 
 def test_jitted_kernel_answers_temporal_input():
@@ -343,7 +339,7 @@ def test_bare_kernel_reads_unit_of_fill(func):
     days = np.array([1, 2, 3], dtype=np.int64).view("m8[D]")
     kernel = getattr(npg_numba, func)
     np.testing.assert_array_equal(kernel(group_idx, seconds, 3, np.timedelta64(5, "D"))[1], np.timedelta64(432000, "s"))
-    np.testing.assert_array_equal(kernel(group_idx, days, 3, np.timedelta64(5, "s"))[1], np.timedelta64(0, "D"))
+    np.testing.assert_array_equal(kernel(group_idx, days, 3, np.timedelta64(172800, "s"))[1], np.timedelta64(2, "D"))
     np.testing.assert_array_equal(kernel(group_idx, seconds, 3, np.timedelta64(5, "s"))[1], np.timedelta64(5, "s"))
     # plain number names tick of that unit, as for aggregate()
     np.testing.assert_array_equal(kernel(group_idx, seconds, 3, 7)[1], np.timedelta64(7, "s"))
