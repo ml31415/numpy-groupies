@@ -53,7 +53,7 @@ def test_preserve_missing(impl):
     res = impl.aggregate(np.array([0, 1, 3, 1, 3]), np.arange(101, 106, dtype=int))
     np.testing.assert_array_equal(res, np.array([101, 206, 0, 208]))
     if not is_purepy(impl):
-        # the pure python implementation carries no dtype of its own
+        # the pure python implementation derives no dtype of its own
         assert "int" in res.dtype.name
 
 

@@ -14,6 +14,7 @@ never depends on which backend computed it.
 
 import math
 import re
+import warnings
 from fractions import Fraction
 
 import numpy as np
@@ -53,7 +54,7 @@ def test_integer_sumofsquares(impl, func, dtype):
     if np.dtype(dtype).kind == "u":
         result = impl.aggregate(group_idx, a, func=func, size=2)
         if not is_purepy(impl):
-            # the pure python implementation carries no dtype of its own
+            # the pure python implementation derives no dtype of its own
             assert result.dtype == np.uint64
     else:
         expected.append(-1)
@@ -97,7 +98,7 @@ def test_sum_dtype_guess_survives_single_group(impl, dtype):
     res = impl.aggregate(group_idx, a, func="sum", size=3, fill_value=fill)
     np.testing.assert_array_equal(res, [2 * maximum, fill, fill])
     if not is_purepy(impl):
-        # the pure python implementation carries no dtype of its own
+        # the pure python implementation derives no dtype of its own
         assert res.dtype == minimum_dtype(2 * maximum, np.dtype(dtype))
 
 
@@ -539,11 +540,11 @@ def test_ladder_ends_in_float64_and_never_in_float32(dtype):
 def test_sum_of_small_integers_answers_with_ladder_dtype(impl):
     """The dtype of the answer is the one of the ladder, in every backend.
 
-    The pure python implementation carries no dtype of its own - it answers
+    The pure python implementation derives no dtype of its own - it answers
     with the python integers it accumulates.
     """
     if is_purepy(impl):
-        pytest.skip("the pure python implementation carries no dtype")
+        pytest.skip("the pure python implementation derives no dtype")
     a = np.array([100, 100, 100], dtype=np.uint8)
     actual = impl.aggregate(np.array([0, 0, 0]), a, func="sum", size=1)
     assert np.asarray(actual).dtype == np.dtype(np.uint32)
@@ -747,40 +748,99 @@ def test_widen_for_fill(func, dtype, fill_value, widened):
 # the pure python backend answers in the dtype asked for (#276): in the python
 # numbers of its kind, as it computes with python numbers and needs no numpy
 
-# integers and floats of both signs, the groups 1 and 4 without a value
+# integers of both signs and of one, floats with and without a nan and an
+# infinity among them, the groups 1 and 4 without a value
 _KIND_LABELS = np.array([0, 0, 0, 2, 2, 2, 2, 3])
 _KIND_VALUES = {
     "ints": np.array([3, -1, 4, 1, -5, 9, 2, 6]),
+    "naturals": np.array([3, 1, 4, 1, 5, 9, 2, 6]),
     "floats": np.array([0.5, -1.25, 3.0, 2.5, -4.0, 1.5, 7.25, 0.0]),
+    "missing": np.array([1.5, np.nan, 2.0, -3.0, 0.5, np.inf, 4.0, 1.0]),
 }
-# numpy's dtypes, a name of one and the python types of the four kinds
-_KIND_DTYPES = [np.int64, "i4", np.float32, np.float64, np.complex128, bool, int, float, complex]
+# numpy's dtypes, names of them and the python types of the four kinds
+_KIND_DTYPES = [np.int64, "i4", np.uint32, "u1", np.float32, np.float64, np.complex128, bool, int, float, complex]
+# (an unsigned dtype of negative values: the loop wraps the answer in the
+# width of the dtype, which a python integer does not have)
+_KIND_CALLS = [
+    pytest.param(values, dtype, id=f"{values}-{getattr(dtype, '__name__', dtype)}")
+    for values, a in _KIND_VALUES.items()
+    for dtype in _KIND_DTYPES
+    if np.dtype(dtype).kind != "u" or not (a < 0).any()
+]
 
 
-@pytest.mark.parametrize("dtype", _KIND_DTYPES, ids=lambda dtype: getattr(dtype, "__name__", dtype))
-@pytest.mark.parametrize("values", list(_KIND_VALUES))
+@pytest.mark.parametrize(("values", "dtype"), _KIND_CALLS)
 @pytest.mark.parametrize("func", [func for func in func_list if func not in funcs_collecting])
 def test_purepy_answers_in_kind_of_requested_dtype(func, values, dtype):
     """The pure python backend answers a call that asks for a dtype the way
     the group loop answers it: the same values - a float answer in an
     integer dtype cut towards zero, the default fill of the dtype in a group
     without a value - as the python numbers of the kind of the dtype, and
-    the same refusals.  A nan of a float answer is no integer: the loop and
-    the backend refuse to cut it with a ``ValueError`` each, in words of
-    their own."""
+    the same refusals.  A nan or an infinity of a float answer is no
+    integer: the loop and the backend refuse to cut it with a ``ValueError``
+    each - the loop in numpy's words, the backend in the package's.  (The
+    loop writes the running answers of a group at once, where numpy casts
+    the nan with a warning instead: the warning is its refusal here.)"""
     a = _KIND_VALUES[values]
     kwargs = {"func": func, "size": 5, "dtype": dtype}
     try:
-        want = aggregate_ref(_KIND_LABELS, a, **kwargs)
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", "invalid value encountered in cast", RuntimeWarning)
+            want = aggregate_ref(_KIND_LABELS, a, **kwargs)
+    except RuntimeWarning:
+        with pytest.raises(ValueError, match="no number an integer dtype holds"):
+            npg_purepy.aggregate(_KIND_LABELS, a, **kwargs)
+        return
     except (TypeError, ValueError) as err:
         with pytest.raises(type(err)) as raised:
             npg_purepy.aggregate(_KIND_LABELS, a, **kwargs)
         if isinstance(err, TypeError):
+            # (the refusals of the rule book, the same words for every path)
             assert str(raised.value) == str(err)
         return
     got = npg_purepy.aggregate(_KIND_LABELS, a, **kwargs)
     assert_requested_dtype(npg_purepy, got, want.dtype)
     np.testing.assert_allclose(np.asarray(got, dtype=want.dtype), want, rtol=1e-12, equal_nan=True)
+
+
+# the fractions of the quantile with the percentage of the same one: 0.3 is
+# no dyadic fraction, and 0.29 sits a few ulp below a whole position
+_QUANTILE_FRACTIONS = [(0.1, 10), (0.29, 29), (0.3, 30), (0.7, 70), (0.9, 90)]
+
+
+@pytest.mark.parametrize("method", ["linear", "midpoint", "nearest"])
+@pytest.mark.parametrize(("fraction", "percent"), _QUANTILE_FRACTIONS)
+@pytest.mark.parametrize("func", ["quantile", "nanquantile", "percentile", "nanpercentile"])
+def test_purepy_quantile_in_integer_dtype_matches_reference(func, fraction, percent, method):
+    """The quantile of integers asked for in an integer dtype is the float
+    answer cut, as the group loop cuts it, where a float holds the
+    integers: the exact value of the float 0.3 of the way from 0 to 10 lies
+    below 3, the float answer is 3."""
+    groups = [[0, 10], list(range(101)), [-10, 0], [3, 7, 8], [-(2**51), 2**51 - 1]]
+    group_idx = np.repeat(np.arange(len(groups)), [len(group) for group in groups])
+    a = np.concatenate([np.array(group) for group in groups])
+    kwargs = {"func": func, "q": percent if "percentile" in func else fraction, "method": method, "dtype": np.int64}
+    got = npg_purepy.aggregate(group_idx, a, **kwargs)
+    assert got == aggregate_ref(group_idx, a, **kwargs).tolist()
+    assert_requested_dtype(npg_purepy, got, np.int64)
+
+
+class _HalfOfTotal:
+    """A callable object of the caller's own, which no dict takes as a key."""
+
+    __hash__ = None
+
+    def __call__(self, values):
+        return sum(values) / 2
+
+
+def test_purepy_answers_callable_without_hash_in_requested_dtype():
+    """A callable of the caller's own answers in the dtype asked for, cut
+    towards zero, the fill of that dtype in a group without a value -
+    whether or not it is hashable."""
+    got = npg_purepy.aggregate([0, 0, 2], [1, 2, 3], _HalfOfTotal(), dtype=int)
+    assert got == [1, 0, 1]
+    assert_requested_dtype(npg_purepy, got, int)
 
 
 def _exact_answer(func, group, q):

@@ -171,7 +171,8 @@ def assert_result_dtype(impl, res, dtype):
         assert np.asarray(res).dtype == np.dtype(dtype)
 
 
-# the python number of every kind of number a dtype names
+# the python number of every kind of number a dtype names - written down
+# here on purpose, not imported from the backend it measures
 PYTHON_TYPE_OF_KIND = {"b": bool, "i": int, "u": int, "f": float, "c": complex}
 
 
@@ -234,10 +235,9 @@ def _assert_same_groups(got, want):
 def is_purepy(impl):
     """True for the implementation that computes with python numbers.
 
-    Those carry no dtype: purepy answers a ``dtype`` argument in the python
-    numbers of its kind, not its width, and hands back no result of the
-    dtype of its input.  Its other gaps have their
-    own names - the temporal ones the ``skip_purepy`` fixture, the
+    Python numbers have a kind but no width: purepy answers a ``dtype``
+    argument in the python numbers of its kind, and derives no dtype of its
+    own where none is asked for.  Its other gaps have their own names - the temporal ones the ``skip_purepy`` fixture, the
     multidimensional output the refusal of the backend itself.
     """
     return impl_name(impl) == "purepy"

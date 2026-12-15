@@ -4,6 +4,7 @@ input, composes the groups and answers them with the operations of the backend.
 
 from __future__ import annotations
 
+import math
 import numbers
 import operator
 from collections.abc import Callable, Sequence
@@ -80,6 +81,8 @@ if TYPE_CHECKING:
 # the python number of every kind of number a dtype names - the answer of a
 # call that asks for a dtype is one of its kind, not of its width
 _PYTHON_TYPE_OF_KIND: dict[str, type] = {kind: python_type for python_type, kind in PYTHON_KINDS.items()} | {"u": int}
+# a nan and an infinity have no integer to be cut to
+NO_INTEGER_OF_ANSWER = "the answer {answer!r} of a group is no number an integer dtype holds - ask for a float dtype"
 
 
 def unpack(group_idx: npt.NDArray[np.integer] | Sequence[Any], ret: AResult | list[Any]) -> list[Any]:
@@ -168,12 +171,23 @@ def _resolve_answer_type(op: Callable[..., Any], dtype: npt.DTypeLike | None) ->
     return _PYTHON_TYPE_OF_KIND.get(resolve_dtype_kind(dtype))
 
 
+def _as_integer(answer: Any) -> int:
+    """The answer of a group as a python integer - a float cut towards zero,
+    as numpy casts it; a nan and an infinity are refused."""
+    try:
+        return int(answer)
+    except (ValueError, OverflowError):
+        if answer != answer or answer in (math.inf, -math.inf):
+            raise ValueError(NO_INTEGER_OF_ANSWER.format(answer=answer)) from None
+        raise
+
+
 def _answer_in(answer_type: type | None, ret: list[Any]) -> list[Any]:
-    """The answers of the groups as the python numbers of ``answer_type`` -
-    a float cut towards zero for an integer, as numpy casts it."""
+    """The answers of the groups as the python numbers of ``answer_type``."""
     if answer_type is None:
         return ret
-    return [answer_type(value) for value in ret]
+    convert = _as_integer if answer_type is int else answer_type
+    return [convert(value) for value in ret]
 
 
 def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value: AFillValue, n: int) -> None:
@@ -420,7 +434,13 @@ def aggregate(
         pos, idx, vals = zip(*kept)
     if op in (_var, _std):
         _check_integer_precision(vals)
-    if answer_type is int and op in EXACT_OF_INTEGERS and all(_is_integer(value) for value in vals):
+    if (
+        answer_type is int
+        # (a callable of the caller's own may be no key of a dict)
+        and isinstance(funcname, str)
+        and op in EXACT_OF_INTEGERS
+        and all(_is_integer(value) for value in vals)
+    ):
         # a float answer of integers asked for in an integer dtype is cut from
         # its exact value, not from a float rounded from it (#284)
         op = EXACT_OF_INTEGERS[op]
@@ -440,8 +460,9 @@ aggregate.__doc__ = (
     (``bool``, ``int``, ``float``, ``complex``, a python type of them taken
     without numpy), whatever the width of the dtype; a float answer asked
     for in an integer dtype cut towards zero, the mean, the median, the
-    quantiles, the variance and the standard deviation of integers from
-    their exact value.
+    variance and the standard deviation of integers from their exact value,
+    the quantiles beyond 2**52 (below, from the float answer every backend
+    gives); a nan or an infinity is refused there.
     """
     + aggregate_common_doc
 )
