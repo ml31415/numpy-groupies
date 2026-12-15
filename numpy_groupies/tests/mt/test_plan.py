@@ -233,19 +233,20 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
 
 
 @pytest.mark.parametrize(
-    ("operation", "init", "values", "expected_f64", "expected_f32"),
+    ("operation", "init", "values", "fill", "expected_f64", "expected_f32"),
     [
-        (reductions.sum_k, reductions._init_zeros, None, 9, 5),
-        (averaging.mean_k, averaging._mean_init, None, 16, 12),
+        (reductions.sum_k, reductions._init_zeros, None, np.nan, 9, 5),
+        (averaging.mean_k, averaging._mean_init, None, np.nan, 16, 12),
         # the mean of integers keeps the two words of the exact sum beside the
         # answer and the count
-        (averaging.mean_k, averaging._mean_init, "int64", 32, 28),
-        (averaging.tick_mean_k, averaging._tick_mean_init, None, 33, 33),
-        (averaging.var_k, averaging._std_init, None, 32, 20),
-        (averaging.skew_k, averaging._moment_init, None, 48, 28),
+        (averaging.mean_k, averaging._mean_init, "int64", np.nan, 32, 28),
+        # (the tick mean fills with a tick)
+        (averaging.tick_mean_k, averaging._tick_mean_init, None, 7, 33, 33),
+        (averaging.var_k, averaging._std_init, None, np.nan, 32, 20),
+        (averaging.skew_k, averaging._moment_init, None, np.nan, 48, 28),
     ],
 )
-def test_the_declared_state_bytes_match_the_state(operation, init, values, expected_f64, expected_f32):
+def test_the_declared_state_bytes_match_the_state(operation, init, values, fill, expected_f64, expected_f32):
     """The bytes an operation declares are the bytes its state holds.
 
     The declaration is what the cost model measures the state against the
@@ -269,8 +270,8 @@ def test_the_declared_state_bytes_match_the_state(operation, init, values, expec
     # and the declaration says what the state holds - measured with a fill
     # value of its own, which is the case the bookkeeping of the groups
     # without a value runs in
-    assert declared(f64_layout) == _measured_state_bytes(init, f64, f64, in64, np.nan, 0.0)
-    assert declared(f32_layout) == _measured_state_bytes(init, f32, f32, in32, np.nan, 0.0)
+    assert declared(f64_layout) == _measured_state_bytes(init, f64, f64, in64, fill, 0.0)
+    assert declared(f32_layout) == _measured_state_bytes(init, f32, f32, in32, fill, 0.0)
 
 
 def test_decision_does_not_depend_on_machine():

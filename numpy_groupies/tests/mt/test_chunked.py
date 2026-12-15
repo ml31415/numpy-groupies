@@ -19,8 +19,15 @@ from numpy_groupies import npg_numba
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.npg_numba import aggregate, mt
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.npg_numba.ops import order
-from numpy_groupies.tests.mt.helpers import CHUNKABLE, assert_same, run_both_ways, thread_counts
+from numpy_groupies.npg_numba.kernel.call import StateLayout
+from numpy_groupies.npg_numba.ops import averaging, order
+from numpy_groupies.tests.mt.helpers import (
+    CHUNKABLE,
+    assert_same,
+    is_planned_parallel,
+    run_both_ways,
+    thread_counts,
+)
 
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
@@ -216,10 +223,12 @@ def test_integer_mean_folds_exact_sums(rng, low, high, dtype):
     # number of the threads answers the float64 of the exact quotient, bit
     # for bit - for values whose sums wrap int64 up and down, and for the
     # uint64 values that carry a 2**64 of their own (the ticks close to each
-    # other fold in test_temporal_ticks).  200,000 values in 100 groups take
-    # the parallel path from two threads on
+    # other fold in test_temporal_ticks)
     group_idx = rng.integers(0, 100, 200_000)
     values = rng.integers(low, high, 200_000, dtype=dtype, endpoint=True)
+    f64 = np.dtype(np.float64)
+    state_bytes = averaging._mean_state_bytes(StateLayout(f64, f64, values.dtype))
+    assert is_planned_parallel(100, 2, len(values), state_bytes=state_bytes)
     sums = np.zeros(100, dtype=object)
     np.add.at(sums, group_idx, values.astype(object))
     counts = np.bincount(group_idx, minlength=100)

@@ -354,13 +354,16 @@ EXACT_MEAN_GROUPS = [
 ]
 
 
-@pytest.mark.parametrize("name", ["mean", "nanmean"])
-@pytest.mark.parametrize("values", EXACT_MEAN_GROUPS, ids=str)
-def test_integer_mean_is_exact_from_python_and_njit(name, values):
+@pytest.mark.parametrize(
+    "values", EXACT_MEAN_GROUPS, ids=["plain", "beside a half", "beside a negative half", "uint64"]
+)
+def test_integer_mean_is_exact_from_python_and_njit(values):
     """The mean of integers is the float64 of the exact quotient, rounded
     once - answered by the kernel itself, called from python and from jitted
-    code, where no fallback could step in (#320)."""
-    kernel = getattr(npg_numba, name)
+    code, where no fallback could step in (#320).  The nan form is the same
+    accumulation behind a test of the value, held against the exact answers
+    through ``aggregate`` in test_dtypes."""
+    kernel = npg_numba.mean
 
     @njit_stable
     def caller(group_idx, a):

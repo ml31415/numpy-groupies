@@ -402,11 +402,12 @@ def test_exact_arithmetic_of_ticks_answers_alike_uncompiled():
     # uint64 that only compiled code would take (numpy refuses it), no sum
     # that wraps: the interpolation of the quantile, and the words of the
     # exact mean - summed, divided, rounded to a float once and cut towards
-    # zero, held against the python integers over the corners of int64 and
-    # the halves of a float that a second rounding would break.  Run in a
-    # process of its own, with the warnings of numpy's scalar arithmetic as
-    # errors
+    # zero, held against the python integers over the corners of int64, the
+    # halves of a float that a second rounding would break and random groups.
+    # Run in a process of its own, with the warnings of numpy's scalar
+    # arithmetic as errors
     script = """
+import random
 import warnings
 warnings.simplefilter("error")
 from fractions import Fraction
@@ -430,6 +431,12 @@ else:
     raise AssertionError("a nan passed")
 groups = [[a, b, b] for a in values for b in values]
 groups += [[2**60 + 128] * 16 + [2**60 + 129], [-(2**60) - 128] * 16 + [-(2**60) - 129], [2**52 + 1] * 3 + [0]]
+# and random groups of up to 40 values, over all of int64 and near 2**62 of
+# either sign: sums of two words, divided long and rounded
+draw = random.Random(0)
+for _ in range(200):
+    reach = draw.choice([(lo, hi), (2**62 - 2**40, 2**62), (-(2**62), -(2**62) + 2**40)])
+    groups.append([draw.randint(*reach) for _ in range(draw.randint(1, 40))])
 for group in groups:
     high, low = 0, 0
     for value in group:

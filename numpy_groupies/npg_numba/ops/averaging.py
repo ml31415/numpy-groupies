@@ -7,7 +7,8 @@ an integer answer.  For the moments, integer input is centered on its group's
 first value, the global min/max is tracked in the same accumulation pass, and
 the exactness gates run between the passes and raise ``OverflowError`` for
 the same inputs in every backend.
-The answers are floats; where numpy's stubs know no element type -
+The answers are floats - and the integers of a mean asked for in an integer
+dtype; where numpy's stubs know no element type -
 ``typing.cast`` is not compiled in nopython mode - a local states the type.
 """
 
@@ -357,18 +358,6 @@ def _cut_mean_of_words_c(high: int, low: int, count: int) -> tuple[bool, np.uint
     return negative, quotient
 
 
-@njit_stable(name="int64_of_magnitude")
-def _int64_of_magnitude_c(negative: bool, magnitude: np.uint64) -> int:
-    """The int64 of a sign and a magnitude - exact up to 2**63 for a negative
-    one and 2**63 - 1 for a positive one, the mean of every group of int64;
-    the mean of uint64 values beyond 2**63 - 1 wraps into it like numpy's
-    cast of it.  A negative sign with the magnitude zero - a negative mean
-    above -1, cut - is the zero."""
-    if negative and magnitude != _ZERO:
-        return -int(np.int64(magnitude - _ONE)) - 1
-    return int(np.int64(magnitude))
-
-
 @njit_stable(name="uint64_of_magnitude")
 def _uint64_of_magnitude_c(negative: bool, magnitude: np.uint64) -> np.uint64:
     """The uint64 of a sign and a magnitude - exact for a positive one, a
@@ -377,6 +366,17 @@ def _uint64_of_magnitude_c(negative: bool, magnitude: np.uint64) -> np.uint64:
     if negative and magnitude != _ZERO:
         return _ALL_BITS - magnitude + _ONE
     return magnitude
+
+
+@njit_stable(name="int64_of_magnitude")
+def _int64_of_magnitude_c(negative: bool, magnitude: np.uint64) -> int:
+    """The int64 of a sign and a magnitude - exact up to 2**63 for a negative
+    one and 2**63 - 1 for a positive one, the mean of every group of int64;
+    the mean of uint64 values beyond 2**63 - 1 wraps into it like numpy's
+    cast of it.  A negative sign with the magnitude zero - a negative mean
+    above -1, cut - is the zero.  The two's complement of the uint64 answer,
+    read as the int64 of its bits."""
+    return _int64_of_bits_c(_uint64_of_magnitude_c(negative, magnitude))
 
 
 # the mean of a group as the answer takes it: the float of an inexact answer,
@@ -568,7 +568,8 @@ def _add_to_mean_overload(st: MeanState | IntegerMeanState, ri: int, val: float)
             # the high word is written where it changes alone.  The tallies
             # stay in this body: a helper handed the array counts its
             # references for every value, ten times the work of the loop
-            # (measured)
+            # (measured) - the update of the tick mean spells the same rule
+            # (``_tick_mean_update_factory``), keep the two alike
             wrap, value = _word_of_value(val)
             low, carry = _add_with_carry_c(st.tallies[ri, _LOW], value)
             st.tallies[ri, _COUNT] += 1
@@ -625,7 +626,7 @@ def _mean_gate(st: MeanState | IntegerMeanState, n_values: int) -> None:
     _answer_mean_groups(st)
 
 
-def _mean_of_group(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> float:
+def _mean_of_group(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanAnswer:
     """The answer of a group - replaced per state by the overload below."""
     raise NotImplementedError  # replaced by the overload below
 
@@ -633,19 +634,19 @@ def _mean_of_group(st: MeanState | IntegerMeanState, g: int, fill_value: float, 
 @register_overload(_mean_of_group)
 def _mean_of_group_overload(
     st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot
-) -> Callable[..., float]:
+) -> Callable[..., _MeanAnswer]:
     state_type: Any = st
     if state_type.instance_class is IntegerMeanState:
 
-        def _impl_integer(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> float:
+        def _impl_integer(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanAnswer:
             # answered by the gate, the fill included - one return: two of
             # them count the references of the state for every group
-            answer: float = st.out[g]
+            answer: _MeanAnswer = st.out[g]
             return answer
 
         return _impl_integer
 
-    def _impl_inexact(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> float:
+    def _impl_inexact(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanAnswer:
         # the mean takes nothing of its own, so the driver reaches this with
         # the zero of an operation without an argument
         if st.tallies[g] > extra:
@@ -656,8 +657,8 @@ def _mean_of_group_overload(
     return _impl_inexact
 
 
-def _mean_finish(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> float:
-    answer: float = _mean_of_group(st, g, fill_value, extra)
+def _mean_finish(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanAnswer:
+    answer: _MeanAnswer = _mean_of_group(st, g, fill_value, extra)
     return answer
 
 
@@ -751,7 +752,8 @@ def _tick_mean_update_factory(nans: bool) -> Callable[..., None]:
         if not (nans and val == INT64_MIN):
             if val == INT64_MIN:
                 st.poisoned[ri] = True
-            # the tallies of the mean of integers (``_add_to_mean``)
+            # the tallies of the mean of integers, the rule of ``_add_to_mean``
+            # spelled out for the same reason - keep the two alike
             low, carry = _add_with_carry_c(st.tallies[ri, _LOW], val)
             st.tallies[ri, _COUNT] += 1
             st.tallies[ri, _LOW] = low
@@ -792,7 +794,7 @@ tick_mean_k = build_kernel(
     init=_tick_mean_init,
     update=_tick_mean_update,
     update_nan=_tick_mean_update_nan,
-    # the gate answers the groups of integers, the finish the others
+    # the gate answers every group, the finish hands the answers on
     gate=_tick_mean_gate,
     combine=_tick_mean_combine,
     rule=rule_int64,
@@ -808,7 +810,7 @@ mean_k = build_kernel(
     init=_mean_init,
     update=_mean_update,
     combine=_mean_combine,
-    # the gate answers every group, the finish hands the answers on
+    # the gate answers the groups of integers, the finish the others
     gate=_mean_gate,
     finish=_mean_finish,
     forced_fill=0,
