@@ -1,0 +1,117 @@
+# Rules and decisions
+
+The rules every implementation of `aggregate()` follows, and the decisions behind them. The [function reference](functions.md) describes what each function does; this page states what holds across all of them, so a new function, backend or fix can be measured against it.
+
+Each rule names the issue or pull request that decided it. **Status** says whether the code follows the rule already:
+
+- *in force*: master behaves like this.
+- *decided*: the rule is settled, the change is tracked in the issue named.
+
+## Principles
+
+1. **Correctness first.** A call answers the right value or is refused. It never answers a value that only looks like one (a cut fill, a wrapped position, `INT_MIN` for a nan).
+2. **Nothing is cut silently.** A conversion that loses information is the caller's: the caller casts the values before the call or the answer after it.
+3. **A refusal comes before the computation** and, wherever possible, depends on the dtypes and the arguments of the call alone, not on the data.
+4. **One rule for every implementation.** NumPy, Numba and pure Python answer alike; the group loop of `aggregate_ref` is the yardstick they are measured against. Where an implementation cannot follow, the exception is named on this page.
+5. **Rather uniform than documented.** A behaviour that explains itself is preferred over one that needs a paragraph.
+6. **A `TypeError` for the wrong kind, a `ValueError` for the wrong value.** A string as the fill of numbers is a `TypeError`; a number the answer cannot hold is a `ValueError`.
+
+## Labels and skipped rows
+
+| Rule | Decided in | Status |
+|---|---|---|
+| `skip_negative_idx` is a bool; the marker of a missing label is `-1`. A skipped row leaves the call as if it had never been there. | #236 ff. | in force |
+| The one exception: the sum ladder (below) counts all rows of the call, skipped rows included. | #274 | in force |
+| `uaggregate` refuses `skip_negative_idx`. | | in force |
+
+## The dtype of the answer
+
+| Rule | Decided in | Status |
+|---|---|---|
+| Without `dtype=` the answer has the dtype derived from the function and the values. A sum of small integers widens by the number of rows of the call (the sum ladder), so it cannot overflow where a wider integer exists. | #274 | in force |
+| A sum of flags is an integer, never `bool`. | #302 | in force |
+| An overflow inside the derived dtype itself (a sum beyond `int64`) wraps silently, as in numpy. This is a design decision; the pure Python implementation computes with Python integers and stays exact. | #318 | in force |
+| **A wider dtype is computed in.** Where `dtype=` is wider than the derived dtype, the call computes in it from the start: `sum` of `int8` in `int64`, of `float32` in `float64`, real values in a complex dtype. | #294 | in force for numpy and numba; the reference follows (decided) |
+| **A narrower integer dtype is cast into with a range check.** The call computes in the derived dtype; an answer the requested dtype cannot hold is a `ValueError`. `sum` of `[100, 100, 100]` in `int8` is refused, `sum` of `[1, 2, 3]` in `int8` is `6`. Positions and counts are checked on the answer, not on the number of rows. | #318 | decided |
+| **A float answer takes no integer dtype**: a `TypeError`. That holds for float values in any function, and for `mean`, `var`, `std`, `median`, `quantile` and their relatives of integers. (This takes back the cut towards zero of #284.) | #344 | decided |
+| A float answer in a narrower float dtype is rounded to it (`float64` values, `dtype=float32`): the same kind. An exact integer mean asked for in `float32` is rounded twice, through `float64`. | #312 | decided |
+| `dtype=object` is a `TypeError`, except for `array` and callables. | #265 | in force |
+| `sort` and `topk` take no `dtype`. | #269 | in force |
+| Positions and counts (`argmin`, `argmax`, `len`, `count`, `nunique`) answer integers and take an integer dtype only. | #249 | in force |
+
+## Fill values
+
+| Rule | Decided in | Status |
+|---|---|---|
+| The fill is checked first, before the input, in every implementation. | #256 | in force |
+| **A fill is never cut.** | #268 | in force |
+| **The fill is decided by its value.** A number is taken if the dtype of the answer holds its value exactly: `3.0` among integers is the integer `3`. | #344 | in force without `dtype=`; with `dtype=` decided |
+| Where the answer does not hold the fill: without `dtype=` the answer widens for it (`3.5` among integers answers `float64`; `300` among `int8` answers `int32`); with `dtype=` the call is refused with a `ValueError`. | #268, #344 | widening in force; the `ValueError` for a float in an integer dtype decided (today a `TypeError`) |
+| A fill that is no number (a string, a date among numbers) is a `TypeError`. | #249 | in force |
+| "Exactly" is asked where the answer is an integer or a flag. A float fill of a float answer is rounded to its precision and checked for the range only. | #275 | in force |
+| Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `ValueError`. | #344 | decided (today a `TypeError` for any float) |
+| A complex fill with a zero imaginary part is the real number it holds. | #344 | decided |
+| A 0-d array as fill is the scalar it holds. | #304 | decided |
+| A string fill longer than the strings widens the answer, for `sort` as for `topk` and `first`. | #268, #325 | in force but for `sort` (decided) |
+| An answer widened for a fill is computed in its widened dtype (one rule with "a wider dtype is computed in"). | #305 | in force for numpy and numba; the reference follows (decided) |
+
+## Dates and durations
+
+| Rule | Decided in | Status |
+|---|---|---|
+| NaT behaves like the NaN of floats, also in `all` and `any` (NaT is truthy). | #281 | in force |
+| `mean`, `median` and interpolating quantiles are exact on the ticks and cut towards zero. `median` equals `quantile(0.5)`; this deviates from numpy on purpose, as pandas does (numpy/numpy#33692). | #282 | in force |
+| The mean of dates is supported (numpy's `np.mean` refuses it). | #340 | in force |
+| **The answer keeps the dtype of the values.** A `dtype=` other than that is a `TypeError`: no ticks in a numeric dtype, no other unit. Positions, counts and flags keep their own rule. | #340 | decided |
+| **A fill of another unit is decided by its value**, like a number: it is read in the unit of the values where that unit holds it exactly (`5000 ms` among seconds), and refused with a `ValueError` where not (`-1500 ms` among seconds). | #335 | decided (#327) |
+| Also taken as fill: a plain integer as a tick of the unit, NaT of any unit, a nan as "no fill". A fraction, an infinity, a string are a `TypeError`. A tick beyond `int64` is a `ValueError`. | #263, #264 | in force |
+| NaT in a plain `argmin` / `argmax` answers the `fill_value`. | #251 | in force |
+| The skipped row of a per-row answer holds the NaT tick. | #254 | in force |
+
+## NaN, zeros, warnings, complex values
+
+| Rule | Decided in | Status |
+|---|---|---|
+| The running functions seed with the first value of a group, and a NaN carries. | #257, #259 | in force |
+| Which of `0.0` and `-0.0` an extreme answers on a tie is unspecified. | #288 | in force |
+| No implementation warns about a nan or an infinity the arithmetic of a group produces: it is the answer, not a fault of the call. | #291 | decided |
+| Complex products use numpy's plain formula in every implementation, on every Python version. | #287, #306 | in force for numpy and numba; pure Python decided |
+
+## The kernels of the Numba implementation
+
+| Rule | Decided in | Status |
+|---|---|---|
+| A bare kernel checks its fill as `aggregate()` does, through one shared check. | #292 | decided (#327) |
+| Kernels stay callable from `@njit`; no Python call in a compiled path. | #272 | in force |
+| **From `@njit` the type of the fill decides, not its value**: a float fill among integers answers `float64`, also `5.0`. The dtype of the answer is fixed when the caller is compiled. This exception cannot be removed. | #292 | decided (#327) |
+| From `@njit` an integer fill, and a `float64` fill of `float32` values, keep the dtype of the answer and are range-checked when the call runs. A string fill longer than the values is a `ValueError`. | #292, #268 | decided (#327) |
+| Known gap: a bare kernel computes straight into its output dtype and does not run the range check of a narrower integer dtype. | #318 | open |
+
+## The pure Python implementation
+
+| Rule | Decided in | Status |
+|---|---|---|
+| It answers Python numbers of the kind of the dtype asked for (`bool`, `int`, `float`, `complex`), by the rules above; it has no width, so an `int8` answer is not wrapped. | #276 | in force |
+| Dates, durations and compiled kernels are not part of it. | | in force |
+
+## For contributors
+
+### Code
+
+- A regression makes a pull request not mergeable: run time must not get worse by more than 5 %, measured per backend against master.
+- An optimization that is hard to read needs a clear win (more than 5 % for the function, or a large saving of memory).
+- Names: `n_groups` for the number of groups (`n_groups_requested`, `n_groups_counted`); functions start with a verb, checks with `is_` / `has_` / `should_`.
+- The suffix `_c` marks a function that is a compiled object itself (`@njit`, `@njit_stable`). The plain function an `@overload` hangs on carries none.
+- One central function per formula; preconditions are stated and held.
+- Docstrings: the first sentence says what the function returns, then the cases, then an example with numbers.
+- Message texts live in `validation.py`.
+
+### Tests
+
+- Add a row, not a function: one test per rule and per path that can really differ; the paths are parameters.
+- The reference (`aggregate_ref`) is the yardstick; no hand-written expected values where it answers.
+- Refused calls and answering calls stand in separate lists with a parametrized test each.
+- Message strings are pinned in `tests/test_validation.py` only.
+- The two sides of a comparison are `actual` and `desired`, in that order, as in `numpy.testing` (#337).
+- A test of the Numba implementation alone is marked `@numba_only`.
+- Small findings without an issue of their own are collected in #343.
