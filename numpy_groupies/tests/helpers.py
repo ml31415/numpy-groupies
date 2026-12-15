@@ -246,6 +246,23 @@ def assert_matches_the_group_loop_values(impl, group_idx, a, func, size=None, rt
     np.testing.assert_allclose(got, want, rtol=rtol, equal_nan=True)
 
 
+def assert_refuses_alike(call, measure):
+    """``call`` refuses what ``measure`` refuses, with the same exception in
+    the same words.
+
+    The test of a call listed as refused: ``measure`` has to refuse it, so a
+    call that comes to be answered fails here instead of passing as an answer.
+    The exception is the measure's, so no word of the rule is written down
+    twice - the rule book and its words are pinned in ``test_validation``.
+    """
+    with pytest.raises(Exception) as wanted:
+        measure()
+    with pytest.raises(wanted.type) as raised:
+        call()
+    assert raised.type is wanted.type
+    assert str(raised.value) == str(wanted.value)
+
+
 # The sizes of the data the generic sweep runs over: the small one is below
 # the floor of the parallel path of the numba backend (``MT_MIN_VALUES`` is
 # 100_000), the big one above it.  The sweep measures the sequential path and
