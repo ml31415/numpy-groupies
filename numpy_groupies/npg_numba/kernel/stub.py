@@ -38,11 +38,11 @@ from numpy_groupies.npg_numba.kernel.checks import (
     resolve_fill_plan,
     resolve_fill_type,
     resolve_fill_type_kind,
-    take_fill_c,
+    take_fill,
 )
 from numpy_groupies.npg_numba.kernel.rules import rule_same
 from numpy_groupies.npg_numba.kernel.temporal import (
-    fit_temporal_fill_c,
+    fit_temporal_fill,
     fit_temporal_tick,
     is_temporal_type,
     plan_temporal_fill,
@@ -251,17 +251,17 @@ def _typing_prologue(
             out_dtype, aux_dtype = rule_same(a)
             default_tick = resolve_temporal_fill_tick(None, out_dtype, default_is_nat)
             if _no_fill_value(fill_value):
-                return out_dtype, aux_dtype, default_tick, take_fill_c, ()
+                return out_dtype, aux_dtype, default_tick, take_fill, ()
             plan = plan_temporal_fill(fill_value, out_dtype, default_is_nat)
             return out_dtype, aux_dtype, default_tick, fit_temporal_tick, plan
         out_dtype, aux_dtype = rule(a)
         if reject_fill or _no_fill_value(fill_value):
-            return out_dtype, aux_dtype, resolve_default_fill(fill_default, out_dtype), take_fill_c, ()
+            return out_dtype, aux_dtype, resolve_default_fill(fill_default, out_dtype), take_fill, ()
         if out_dtype.kind in TEMPORAL_KINDS:
             default_fill = resolve_default_fill(fill_default, out_dtype)
             # (the default of the answer is the value whose type the tick takes)
             temporal_plan = (*plan_temporal_fill(fill_value, out_dtype, default_is_nat), default_fill)
-            return out_dtype, aux_dtype, default_fill, fit_temporal_fill_c, temporal_plan
+            return out_dtype, aux_dtype, default_fill, fit_temporal_fill, temporal_plan
         filled_dtype, fit, plan = plan_fill(fill_value, out_dtype)
         if filled_dtype != out_dtype:
             aux_dtype = np.promote_types(aux_dtype, filled_dtype)

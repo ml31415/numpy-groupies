@@ -275,7 +275,7 @@ def plan_fill(fill_type: Any, out_dtype: np.dtype) -> tuple[np.dtype, Callable[.
         if kind != "U":
             raise ValueError(FILL_NOT_A_STRING.format(fill=fill_type))
         width = string_width(out_dtype)
-        return out_dtype, fit_string_fill_c, (width, *split_fill_words(FILL_STRING_TOO_LONG, width=width))
+        return out_dtype, fit_string_fill, (width, *split_fill_words(FILL_STRING_TOO_LONG, width=width))
     if kind == "f" and out_dtype.kind in INTEGER_KINDS:
         # a fraction, a nan or an infinity is no integer at all
         out_dtype = np.dtype(np.float64)
@@ -285,7 +285,7 @@ def plan_fill(fill_type: Any, out_dtype: np.dtype) -> tuple[np.dtype, Callable[.
     fill_dtype = cast("np.dtype", numpy_dtype(fill_type))
     if out_dtype.kind in "b" + INTEGER_KINDS:
         if kind == "b" or np.can_cast(fill_dtype, out_dtype):
-            return out_dtype, take_fill_c, ()
+            return out_dtype, take_fill, ()
         low, high = cast("tuple[int, int]", resolve_integer_range(out_dtype))
         words = split_fill_words(FILL_OUT_OF_RANGE, dtype=name, low=low, high=high)
         # (the bounds as compiled code compares them: an int64, and an
@@ -296,8 +296,8 @@ def plan_fill(fill_type: Any, out_dtype: np.dtype) -> tuple[np.dtype, Callable[.
         # so the narrower floats are the ones of float32
         low_float, high_float = cast("tuple[np.floating, np.floating]", resolve_float_range(out_dtype))
         message = FILL_OUT_OF_RANGE.format(fill=fill_type, dtype=name, low=str(low_float), high=str(high_float))
-        return out_dtype, fit_float32_fill_c, (message,)
-    return out_dtype, take_fill_c, ()
+        return out_dtype, fit_float32_fill, (message,)
+    return out_dtype, take_fill, ()
 
 
 @njit_stable
@@ -357,13 +357,13 @@ def require_inputs(group_idx: Any, a: Any) -> None:
 
 
 @njit_stable
-def take_fill_c(fill_value: Any, plan: tuple[()]) -> Any:
+def take_fill(fill_value: Any, plan: tuple[()]) -> Any:
     """The fill value of a type the answer holds whatever its value."""
     return fill_value
 
 
 @njit_stable
-def raise_fill_out_of_range_c(head: str, fill_value: Any, tail: str) -> None:
+def raise_fill_out_of_range(head: str, fill_value: Any, tail: str) -> None:
     """The complaint about an integer fill out of the range of the answer,
     built in a function of its own (see ``raise_too_large_for_size``)."""
     raise ValueError(head + str(fill_value) + tail)
@@ -385,37 +385,37 @@ def _fit_integer_fill_overload(fill_value: Any, plan: Any) -> Callable[..., Any]
         # comparison with a signed one would be made in float64
         def _fit_unsigned(fill_value: Any, plan: Any) -> Any:
             if fill_value > np.uint64(plan[1]):
-                raise_fill_out_of_range_c(plan[2], fill_value, plan[3])
+                raise_fill_out_of_range(plan[2], fill_value, plan[3])
             return fill_value
 
         return _fit_unsigned
 
     def _fit_signed(fill_value: Any, plan: Any) -> Any:
         if fill_value < plan[0] or fill_value > plan[1]:
-            raise_fill_out_of_range_c(plan[2], fill_value, plan[3])
+            raise_fill_out_of_range(plan[2], fill_value, plan[3])
         return fill_value
 
     return _fit_signed
 
 
 @njit_stable
-def _is_beyond_float32_c(part: float) -> bool:
+def _is_beyond_float32(part: float) -> bool:
     """Whether a finite float turns into an infinity in float32 - the compiled
     twin of ``validation.is_beyond_float_range``."""
     return bool(part == part and not np.isinf(part) and np.isinf(np.float32(part)))
 
 
 @njit_stable
-def fit_float32_fill_c(fill_value: Any, plan: tuple[str]) -> Any:
+def fit_float32_fill(fill_value: Any, plan: tuple[str]) -> Any:
     """The float fill value of an answer of float32 or complex64, refused
     beyond the range of its finite values - ``plan`` holds the complaint."""
-    if _is_beyond_float32_c(fill_value.real) or _is_beyond_float32_c(fill_value.imag):
+    if _is_beyond_float32(fill_value.real) or _is_beyond_float32(fill_value.imag):
         raise ValueError(plan[0])
     return fill_value
 
 
 @njit_stable
-def raise_fill_string_too_long_c(head: str, fill_value: str, tail: str) -> None:
+def raise_fill_string_too_long(head: str, fill_value: str, tail: str) -> None:
     """The complaint about a fill longer than the strings of the answer, in a
     function of its own (see ``raise_too_large_for_size``).  The fill is
     quoted as the ``repr`` of the python words quotes a plain string - one
@@ -425,12 +425,12 @@ def raise_fill_string_too_long_c(head: str, fill_value: str, tail: str) -> None:
 
 
 @njit_stable
-def fit_string_fill_c(fill_value: str, plan: tuple[int, str, str]) -> str:
+def fit_string_fill(fill_value: str, plan: tuple[int, str, str]) -> str:
     """The string fill of an answer of strings, refused where it is longer than
     they are - the width of the answer is fixed with its type, and compiled
     code writes no longer string into it (#268)."""
     if len(fill_value) > plan[0]:
-        raise_fill_string_too_long_c(plan[1], fill_value, plan[2])
+        raise_fill_string_too_long(plan[1], fill_value, plan[2])
     return fill_value
 
 

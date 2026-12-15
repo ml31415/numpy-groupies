@@ -265,7 +265,7 @@ _view_tick = cast("Callable[[int, Any], Any]", nb.extending.intrinsic(_type_view
 
 
 @njit_stable
-def fit_temporal_fill_c(fill_value: Any, plan: tuple[Any, ...]) -> Any:
+def fit_temporal_fill(fill_value: Any, plan: tuple[Any, ...]) -> Any:
     """The fill of an answer of dates or durations, as a value of its dtype:
     ``plan`` is the one of ``fit_temporal_tick`` with the default fill of the
     answer behind it, whose type the tick takes."""
