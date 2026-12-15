@@ -26,7 +26,7 @@ import pytest
 from numpy_groupies import npg_numba, npg_numpy
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
-from numpy_groupies.tests.helpers import assert_refuses_alike, is_purepy
+from numpy_groupies.tests.helpers import assert_refuses_alike, assert_requested_dtype, is_purepy
 
 GROUP_IDX = np.array([0, 0, 2])
 INTS = np.array([1, 2, 3])
@@ -310,11 +310,14 @@ def _call_id(call):
     return f"{values_word}-{np.shape(group_idx)}-" + ",".join(words)
 
 
-def _assert_answers_alike(impl, got, want):
+def _assert_answers_alike(impl, got, want, dtype=None):
     """The answer of a backend is the one of the measure, in its values and,
-    where the backend has one, in its dtype."""
+    where the backend has one, in its dtype - the ``dtype`` the call asks
+    for in every backend, pure python's in the python numbers of its kind."""
     np.testing.assert_array_equal(np.asarray(got, dtype=want.dtype), want)
-    if not is_purepy(impl):
+    if dtype is not None:
+        assert_requested_dtype(impl, got, want.dtype)
+    elif not is_purepy(impl):
         assert np.asarray(got).dtype == want.dtype
 
 
@@ -334,7 +337,12 @@ def test_backend_answers_what_the_reference_answers(impl, call):
     """Every backend answers what the group loop answers, the same values in
     the same dtype."""
     group_idx, values, kwargs = call
-    _assert_answers_alike(impl, impl.aggregate(group_idx, values, **kwargs), aggregate_ref(group_idx, values, **kwargs))
+    _assert_answers_alike(
+        impl,
+        impl.aggregate(group_idx, values, **kwargs),
+        aggregate_ref(group_idx, values, **kwargs),
+        kwargs.get("dtype"),
+    )
 
 
 @pytest.mark.parametrize("call", _REFUSED_CALLS_ALONG_AXIS, ids=_call_id)

@@ -34,6 +34,17 @@ _SCRIPT = textwrap.dedent(
     # a float group missing from group_idx takes the nan default, an integer one takes 0
     assert math.isnan(npg_purepy.aggregate([0], [1.5], func="min", size=2)[1])
     assert npg_purepy.aggregate([0], [1], func="min", size=2)[1] == 0
+    # a python type as dtype: the answer in the numbers of its kind, the
+    # default fill of it, a float answer in an integer cut from its exact value
+    mean = npg_purepy.aggregate([0, 0, 2], [1, 2, 3], func="mean", dtype=int)
+    assert mean == [1, 0, 3] and all(type(value) is int for value in mean)
+    total = npg_purepy.aggregate([0, 0, 2], [1, 2, 3], func="sum", dtype=float)
+    assert total == [3.0, 0.0, 3.0] and all(type(value) is float for value in total)
+    assert npg_purepy.aggregate([0, 0], [2**53 + 1, 2], func="mean", dtype=int) == [2**52 + 1]
+    assert npg_purepy.aggregate([0, 0], [-3, 0], func="median", dtype=int) == [-1]
+    empty, largest = npg_purepy.aggregate([1], [1.5], func="max", dtype=complex)
+    assert type(empty) is complex and math.isnan(empty.real) and math.isnan(empty.imag)
+    assert type(largest) is complex and largest == 1.5 + 0j
     # complex input refuses a non-complex output dtype
     try:
         npg_purepy.aggregate([0, 0], [1 + 2j, 3 + 4j], func="sum", dtype=float)

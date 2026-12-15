@@ -12,12 +12,14 @@ could leave the +/-2**53 window that float64 represents exactly, so a result
 never depends on which backend computed it.
 """
 
+import math
 import re
 from fractions import Fraction
 
 import numpy as np
 import pytest
 
+from numpy_groupies import npg_purepy
 from numpy_groupies.dtypes import (
     check_dtype,
     minimum_dtype,
@@ -25,7 +27,9 @@ from numpy_groupies.dtypes import (
     widen_for_fill,
 )
 from numpy_groupies.inputs import check_nton_shape
-from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, is_purepy
+from numpy_groupies.reference import aggregate_ref
+from numpy_groupies.registry import funcs_collecting
+from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, assert_requested_dtype, func_list, is_purepy
 
 float_funcs = [np.std, np.var, np.mean, np.median, np.nanmedian]
 if hasattr(np, "trapezoid"):
@@ -434,11 +438,9 @@ def test_integer_mean_in_integer_dtype_cuts_beyond_exact_window(impl, func, valu
     # hold the total and the half of (2**53 + 3) / 2 is no longer rounded to
     # the even neighbour (#284).  numpy cuts the same way, as far as its int64
     # sum does not wrap and its float64 quotient is exact
-    if is_purepy(impl):
-        pytest.skip("the pure python backend takes no dtype of the answer (#276)")
     a = np.array(values, dtype=np.int64)
     actual = impl.aggregate(np.zeros(len(values), dtype=int), a, func=func, size=1, dtype=np.int64)
-    assert actual.dtype == np.dtype(np.int64)
+    assert_requested_dtype(impl, actual, np.int64)
     want = int(Fraction(sum(values), len(values)))
     assert int(actual[0]) == want
     if abs(sum(values)) <= 2**53:
@@ -451,8 +453,6 @@ def test_float_answer_in_integer_dtype_cuts_towards_zero(impl, func, dtype):
     # a float answer asked for in an integer dtype cuts its fraction towards
     # zero, positive and negative, like numpy's mean in an integer dtype and
     # like int() of numpy's median and quantile, which take no dtype (#284)
-    if is_purepy(impl):
-        pytest.skip("the pure python backend takes no dtype of the answer (#276)")
     groups = [[0, 3], [1, 2, 4, 7], [5], [-3, 0], [-7, -4, -2, -1]]
     if np.dtype(dtype).kind == "u":
         groups = groups[:3]
@@ -460,7 +460,7 @@ def test_float_answer_in_integer_dtype_cuts_towards_zero(impl, func, dtype):
     a = np.concatenate([np.array(group) for group in groups])
     kwargs = {"q": 0.3} if func == "quantile" else {"q": 30} if func == "percentile" else {}
     actual = impl.aggregate(group_idx, a, func=func, size=len(groups), dtype=dtype, **kwargs)
-    assert actual.dtype == np.dtype(dtype)
+    assert_requested_dtype(impl, actual, dtype)
     if "median" in func:
         floats = [np.median(group) for group in groups]
     elif func.endswith("mean"):
@@ -741,3 +741,88 @@ def test_widen_for_fill(func, dtype, fill_value, widened):
     widened to hold the fill as well - a fill is never cut (#268, #274,
     #275): the policy of the package, which the reference does not copy."""
     assert widen_for_fill(func, np.dtype(dtype), fill_value) == np.dtype(widened)
+
+
+# ---------------------------------------------------------------------------
+# the pure python backend answers in the dtype asked for (#276): in the python
+# numbers of its kind, as it computes with python numbers and needs no numpy
+
+# integers and floats of both signs, the groups 1 and 4 without a value
+_KIND_LABELS = np.array([0, 0, 0, 2, 2, 2, 2, 3])
+_KIND_VALUES = {
+    "ints": np.array([3, -1, 4, 1, -5, 9, 2, 6]),
+    "floats": np.array([0.5, -1.25, 3.0, 2.5, -4.0, 1.5, 7.25, 0.0]),
+}
+# numpy's dtypes, a name of one and the python types of the four kinds
+_KIND_DTYPES = [np.int64, "i4", np.float32, np.float64, np.complex128, bool, int, float, complex]
+
+
+@pytest.mark.parametrize("dtype", _KIND_DTYPES, ids=lambda dtype: getattr(dtype, "__name__", dtype))
+@pytest.mark.parametrize("values", list(_KIND_VALUES))
+@pytest.mark.parametrize("func", [func for func in func_list if func not in funcs_collecting])
+def test_purepy_answers_in_kind_of_requested_dtype(func, values, dtype):
+    """The pure python backend answers a call that asks for a dtype the way
+    the group loop answers it: the same values - a float answer in an
+    integer dtype cut towards zero, the default fill of the dtype in a group
+    without a value - as the python numbers of the kind of the dtype, and
+    the same refusals.  A nan of a float answer is no integer: the loop and
+    the backend refuse to cut it with a ``ValueError`` each, in words of
+    their own."""
+    a = _KIND_VALUES[values]
+    kwargs = {"func": func, "size": 5, "dtype": dtype}
+    try:
+        want = aggregate_ref(_KIND_LABELS, a, **kwargs)
+    except (TypeError, ValueError) as err:
+        with pytest.raises(type(err)) as raised:
+            npg_purepy.aggregate(_KIND_LABELS, a, **kwargs)
+        if isinstance(err, TypeError):
+            assert str(raised.value) == str(err)
+        return
+    got = npg_purepy.aggregate(_KIND_LABELS, a, **kwargs)
+    assert_requested_dtype(npg_purepy, got, want.dtype)
+    np.testing.assert_allclose(np.asarray(got, dtype=want.dtype), want, rtol=1e-12, equal_nan=True)
+
+
+def _exact_answer(func, group, q):
+    """The float answer of a group of integers in the exact arithmetic of python."""
+    if func.endswith("mean"):
+        return Fraction(sum(group), len(group))
+    values = sorted(group)
+    if func.endswith(("var", "std")):
+        mean = Fraction(sum(values), len(values))
+        return sum((value - mean) ** 2 for value in values) / len(values)
+    position = (0.5 if func.endswith("median") else q) * (len(values) - 1)
+    lower = math.floor(position)
+    if lower == len(values) - 1:
+        return Fraction(values[lower])
+    return values[lower] + (values[lower + 1] - values[lower]) * Fraction(position - lower)
+
+
+@pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian", "quantile", "percentile", "var", "std"])
+def test_purepy_cuts_exact_float_answer_of_integers(func):
+    """A float answer of integers asked for in an integer dtype is cut
+    towards zero from its exact value, for every size of value (#284): the
+    middle of 2**53 + 1 and 2 is 2**52 + 1.5, which a float rounds to the
+    even 2**52 + 2 before any cut.  The root of the variance is the integer
+    whose square lies just below it.  (The other backends are not measured
+    beyond 2**53 here.)"""
+    groups = [
+        [2**53 + 1, 2],
+        [-(2**53) - 1, -2],
+        [2**61, 2**61 + 1, 2**61 + 3, 2**61 + 7],
+        [-(2**53) - 5, 2**53 + 2, 3],
+    ]
+    q = 0.3
+    kwargs = {"quantile": {"q": q}, "percentile": {"q": 30}}.get(func, {})
+    group_idx = [label for label, group in enumerate(groups) for _ in group]
+    values = [value for group in groups for value in group]
+    got = npg_purepy.aggregate(group_idx, values, func, dtype=np.int64, **kwargs)
+    assert [type(answer) for answer in got] == [int] * len(groups)
+    for group, answer in zip(groups, got):
+        exact = _exact_answer(func, group, q)
+        if func == "std":
+            assert answer**2 <= exact < (answer + 1) ** 2, group
+        else:
+            assert answer == int(exact), group
+    if func == "mean":
+        assert got[:2] == [2**52 + 1, -(2**52) - 1]

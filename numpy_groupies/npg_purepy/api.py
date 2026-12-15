@@ -27,6 +27,9 @@ from numpy_groupies.npg_purepy.compose import apply_to_groups
 from numpy_groupies.npg_purepy.dispatching import dispatch
 from numpy_groupies.npg_purepy.ops import (
     _ONE_PER_ITEM,
+    EXACT_OF_INTEGERS,
+    _array,
+    _is_integer,
     _sort,
     _std,
     _topk,
@@ -47,6 +50,7 @@ from numpy_groupies.validation import (
     NEGATIVE_INDICES,
     NON_INTEGER_GROUP_IDX,
     OUTPUT_SIZE_NOT_SCALAR,
+    PYTHON_KINDS,
     TEMPORAL_KINDS,
     TEMPORAL_VALUES_NOT_SUPPORTED,
     TOO_LARGE_FOR_SIZE,
@@ -62,6 +66,7 @@ from numpy_groupies.validation import (
     count_groups,
     is_integer_dtype,
     is_scalar_input,
+    resolve_dtype_kind,
     temporal_kind,
 )
 
@@ -70,6 +75,11 @@ if TYPE_CHECKING:
     import numpy.typing as npt
 
     from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
+
+
+# the python number of every kind of number a dtype names - the answer of a
+# call that asks for a dtype is one of its kind, not of its width
+_PYTHON_TYPE_OF_KIND: dict[str, type] = {kind: python_type for python_type, kind in PYTHON_KINDS.items()} | {"u": int}
 
 
 def unpack(group_idx: npt.NDArray[np.integer] | Sequence[Any], ret: AResult | list[Any]) -> list[Any]:
@@ -145,6 +155,25 @@ def _dtype_of_values(vals: Sequence[Any]) -> Any:
     except ImportError:
         return _a_dtype(vals)
     return np.asarray(vals).dtype
+
+
+def _resolve_answer_type(op: Callable[..., Any], dtype: npt.DTypeLike | None) -> type | None:
+    """The python type of the numbers a call answers in: the one of the kind
+    of the dtype it asks for - ``None`` without a dtype, where the answer
+    keeps the numbers of the values, for a dtype of no number (strings,
+    objects), and for the collecting function, whose answer is the values of
+    a group."""
+    if dtype is None or op is _array:
+        return None
+    return _PYTHON_TYPE_OF_KIND.get(resolve_dtype_kind(dtype))
+
+
+def _answer_in(answer_type: type | None, ret: list[Any]) -> list[Any]:
+    """The answers of the groups as the python numbers of ``answer_type`` -
+    a float cut towards zero for an integer, as numpy casts it."""
+    if answer_type is None:
+        return ret
+    return [answer_type(value) for value in ret]
 
 
 def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value: AFillValue, n: int) -> None:
@@ -342,8 +371,15 @@ def aggregate(
         result_dtype = float
     # the values of an object column keep the dtype of the column: it holds a
     # nan, and the fill of a group without values is one - the guess of the
-    # element types would say otherwise
-    fill_dtype = values_dtype if getattr(values_dtype, "kind", None) == "O" else result_dtype
+    # element types would say otherwise.  A dtype asked for is the one of the
+    # answer, and its default fill the one of the kind of that dtype
+    answer_type = _resolve_answer_type(op, dtype)
+    if answer_type is not None:
+        fill_dtype: Any = answer_type
+    elif getattr(values_dtype, "kind", None) == "O":
+        fill_dtype = values_dtype
+    else:
+        fill_dtype = result_dtype
     # (the default of a function is one of every result it derives)
     is_default_fill = fill_value is DEFAULT_FILL_VALUE
     fill_value = resolve_fill_value(funcname, fill_value, fill_dtype)
@@ -380,11 +416,15 @@ def aggregate(
         kept = [(p, ix, val) for p, ix, val in zip(pos, idx, vals) if val == val]
         if not kept:
             # a group of nothing but nans takes the fill value
-            return [fill_value] * size
+            return _answer_in(answer_type, [fill_value] * size)
         pos, idx, vals = zip(*kept)
     if op in (_var, _std):
         _check_integer_precision(vals)
-    return apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows)
+    if answer_type is int and op in EXACT_OF_INTEGERS and all(_is_integer(value) for value in vals):
+        # a float answer of integers asked for in an integer dtype is cut from
+        # its exact value, not from a float rounded from it (#284)
+        op = EXACT_OF_INTEGERS[op]
+    return _answer_in(answer_type, apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows))
 
 
 aggregate.__doc__ = (
@@ -395,7 +435,13 @@ aggregate.__doc__ = (
     It computes with python numbers and needs no numpy.  Every function of
     the package is there except the temporal values, the temporal fill
     values of the other kind and the multidimensional output: axis, a
-    sequence of sizes, datetime64 and timedelta64 are refused.
+    sequence of sizes, datetime64 and timedelta64 are refused.  It answers
+    in a list of python numbers - with ``dtype`` the ones of its kind
+    (``bool``, ``int``, ``float``, ``complex``, a python type of them taken
+    without numpy), whatever the width of the dtype; a float answer asked
+    for in an integer dtype cut towards zero, the mean, the median, the
+    quantiles, the variance and the standard deviation of integers from
+    their exact value.
     """
     + aggregate_common_doc
 )

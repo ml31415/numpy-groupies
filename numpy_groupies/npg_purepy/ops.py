@@ -9,6 +9,7 @@ import math
 import numbers
 import operator
 from collections.abc import Callable, Sequence
+from fractions import Fraction
 from typing import Any
 
 from numpy_groupies.interpolation import interpolate
@@ -283,6 +284,28 @@ def _sorted_values(x: Sequence[Any]) -> list[Any]:
     return sorted(x)
 
 
+def _quantile_neighbours(count: int, q: float, method: str) -> tuple[int, int, float]:
+    """The positions of the two values of a sorted group of ``count`` values
+    a quantile falls between, and the fraction of the way from the one to the
+    other - one position twice where the method picks a value of the group.
+
+    The position is the virtual index ``q * (n - 1)``, interpolated per
+    method (linear, lower, higher, midpoint, nearest), the way numpy takes it.
+    """
+    pos = q * (count - 1)
+    lower_index = math.floor(pos)
+    upper_index = math.ceil(pos)
+    if method == "nearest":
+        # numpy rounds to the nearest element, halves to even
+        nearest = min(round(pos), count - 1)
+        return nearest, nearest, 0.0
+    if method == "lower":
+        return lower_index, lower_index, 0.0
+    if method == "higher":
+        return upper_index, upper_index, 0.0
+    return lower_index, upper_index, 0.5 if method == "midpoint" else pos - lower_index
+
+
 def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
     """The quantile of the values of one group, the way numpy computes it:
 
@@ -295,34 +318,89 @@ def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
         # any nan poisons the whole group, shaped like the values
         return x[0] * math.nan
     values = _sorted_values(x)
-    count = len(values)
-    # the virtual index of the quantile in the sorted group
-    pos = q * (count - 1)
-    lower_index = math.floor(pos)
-    upper_index = math.ceil(pos)
-    lower = values[lower_index]
-    upper = values[upper_index]
-    # an element of the group is answered as a float, as the other backends
-    # answer it
-    if method == "nearest":
-        # numpy rounds to the nearest element, halves to even
-        return values[min(round(pos), count - 1)] * 1.0
-    if method == "lower":
-        return lower * 1.0
-    if method == "higher":
-        return upper * 1.0
+    lower_index, upper_index, gamma = _quantile_neighbours(len(values), q, method)
     if lower_index == upper_index:
-        # the quantile is one of the values - the middle of it and itself
-        # would double it first, which overflows the largest float
-        return lower * 1.0
+        # an element of the group is answered as a float, as the other
+        # backends answer it - the middle of it and itself would double it
+        # first, which overflows the largest float
+        return values[lower_index] * 1.0
     # the value between the two, exact for the integers (see
     # ``numpy_groupies.interpolation``)
-    return interpolate(lower, upper, 0.5 if method == "midpoint" else pos - lower_index)
+    return interpolate(values[lower_index], values[upper_index], gamma)
 
 
 def _percentile(x: Sequence[Any], q: float = 50.0, method: str = "linear") -> Any:
     """The percentile is the quantile in percent."""
     return _quantile(x, q / 100.0, method=method)
+
+
+# ---------------------------------------------------------------------------
+# the float answers of integers, exact
+#
+# Asked for in an integer dtype, a float answer cuts its fraction towards zero
+# (#284) - the one of its exact value, which ``int()`` of a ``Fraction`` cuts:
+# a float rounded from it first would carry a mean beyond 2**53 to the next
+# integer.
+
+
+def _exact_mean(x: Sequence[Any]) -> Fraction:
+    """The mean of the integers of one group, exact."""
+    return Fraction(sum(int(val) for val in x), len(x))
+
+
+def _exact_quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Fraction:
+    """The quantile of the integers of one group, exact: the value the float
+    fraction of the way between the two neighbours names."""
+    check_quantile_arguments("quantile", q, method)
+    values = sorted(int(val) for val in x)
+    lower_index, upper_index, gamma = _quantile_neighbours(len(values), q, method)
+    lower = values[lower_index]
+    # (a float is a dyadic fraction, which Fraction takes as it is)
+    return lower + (values[upper_index] - lower) * Fraction(float(gamma))
+
+
+def _exact_percentile(x: Sequence[Any], q: float = 50.0, method: str = "linear") -> Fraction:
+    """The percentile of the integers of one group, exact."""
+    return _exact_quantile(x, q / 100.0, method=method)
+
+
+def _exact_median(x: Sequence[Any]) -> Fraction:
+    """The median of the integers of one group, exact - the quantile at a
+    half, as the float median takes it."""
+    return _exact_quantile(x, 0.5)
+
+
+def _exact_var(x: Sequence[Any], ddof: int = 0) -> Fraction | None:
+    """The variance of the integers of one group, exact."""
+    count = len(x)
+    if count - ddof <= 0:
+        # no degrees of freedom - the group takes the fill value
+        return None
+    values = [int(val) for val in x]
+    total = sum(values)
+    return Fraction(count * sum(val * val for val in values) - total * total, count) / (count - ddof)
+
+
+def _exact_std(x: Sequence[Any], ddof: int = 0) -> int | None:
+    """The standard deviation of the integers of one group, cut towards zero
+    already: the root of the variance cut to an integer first - no integer
+    lies between the root of a number and the root of its integer part."""
+    var = _exact_var(x, ddof=ddof)
+    if var is None:
+        return None
+    return math.isqrt(int(var))
+
+
+# the operations of the float answers, beside the one that answers their
+# integers exactly in an integer dtype
+EXACT_OF_INTEGERS: dict[Callable[..., Any], Callable[..., Any]] = {
+    _mean: _exact_mean,
+    _median: _exact_median,
+    _quantile: _exact_quantile,
+    _percentile: _exact_percentile,
+    _var: _exact_var,
+    _std: _exact_std,
+}
 
 
 def _is_integer(value: Any) -> bool:

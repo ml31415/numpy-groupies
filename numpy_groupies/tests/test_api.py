@@ -18,6 +18,7 @@ from numpy_groupies.functions import answers_position, default_fill_values
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.registry import fill_value_key, function_names
 from numpy_groupies.tests.helpers import (
+    assert_requested_dtype,
     assert_same_result,
     func_list,
     is_numba,
@@ -61,9 +62,7 @@ def test_uint_group_idx(impl, group_idx_type):
     group_idx = np.array([1, 1, 2, 2, 2, 2, 4, 4], dtype=group_idx_type)
     res = impl.aggregate(group_idx, np.ones(group_idx.size), dtype=int)
     np.testing.assert_array_equal(res, np.array([0, 2, 4, 0, 2]))
-    if not is_purepy(impl):
-        # the pure python implementation carries no dtype of its own
-        assert "int" in res.dtype.name
+    assert_requested_dtype(impl, res, int)
 
 
 def test_start_with_offset_prod(impl):
@@ -709,11 +708,10 @@ def test_callable_of_caller_fills_absent_group_like_result(impl):
         res = np.asarray(impl.aggregate(group_idx, values, func=total))
         assert res[1] != res[1], "an absent group takes the nan of the generic rule"
 
-    # the dtype of the caller is the one the fill has to fit - the pure
-    # python implementation carries no dtype at all, so it is not asked
-    if not is_purepy(impl):
-        res = np.asarray(impl.aggregate(group_idx, np.array([1.0, 2.0, 4.0, 8.0]), func=total, dtype=np.int64))
-        assert res[1] == 0
+    # the dtype of the caller is the one the fill has to fit
+    res = impl.aggregate(group_idx, np.array([1.0, 2.0, 4.0, 8.0]), func=total, dtype=np.int64)
+    np.testing.assert_array_equal(res, [3, 0, 12])
+    assert_requested_dtype(impl, res, np.int64)
 
 
 def test_arg_reductions_name_position_in_input(impl):
