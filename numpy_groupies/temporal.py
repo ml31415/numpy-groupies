@@ -227,7 +227,7 @@ def resolve_temporal_value_tick(fill_value: Any, a_dtype: np.dtype) -> int:
     int64 does not hold is out of its range.
     """
     fill = np.asarray(fill_value)
-    if fill.dtype == a_dtype or "[" not in fill.dtype.str or fill_value != fill_value:
+    if fill.dtype == a_dtype or np.datetime_data(fill.dtype)[0] == "generic" or fill_value != fill_value:
         return int(fill.view(np.int64))
     try:
         held = fill.astype(a_dtype)

@@ -822,7 +822,7 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
         # another unit is read in the unit of the values if it comes back
         # from there as it was - else it would be cut
         fill = np.asarray(fill_value)
-        if fill.dtype == values_dtype or "[" not in fill.dtype.str or fill_value != fill_value:
+        if fill.dtype == values_dtype or np.datetime_data(fill.dtype)[0] == "generic" or fill_value != fill_value:
             held = fill.view(np.int64).view(values_dtype)
         else:
             try:
