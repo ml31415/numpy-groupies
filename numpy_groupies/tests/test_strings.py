@@ -13,6 +13,7 @@ import pytest
 
 from numpy_groupies import npg_numba
 from numpy_groupies.functions import FUNCTIONS
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import is_numba, is_purepy, numba_only
 from numpy_groupies.validation import is_string_dtype
 
@@ -91,28 +92,14 @@ SIZES = pytest.mark.parametrize("n_values", [500, 250_000], ids=["few", "many"])
 
 
 @SIZES
-@pytest.mark.parametrize("func", ["min", "max", "first", "last", "argmin", "argmax", "len"])
+@pytest.mark.parametrize(
+    "func", ["min", "max", "first", "last", "argmin", "argmax", "len", "nunique", "mode", "nanmin", "nanmax"]
+)
 def test_function_answers_strings_like_group_loop(impl, rng, func, n_values):
     group_idx = rng.integers(0, 40, n_values)
     values = compose_words(rng, n_values, 60)
     got = aggregate_strings(impl, group_idx, values, func=func, size=40)
-    for group in range(40):
-        positions = np.flatnonzero(group_idx == group)
-        block = values[positions].tolist()
-        if func == "len":
-            assert got[group] == len(block)
-        elif not block:
-            assert got[group] == ("" if not func.startswith("arg") else -1)
-        elif func == "first":
-            assert got[group] == block[0]
-        elif func == "last":
-            assert got[group] == block[-1]
-        elif func in ("min", "max"):
-            assert got[group] == (min(block) if func == "min" else max(block))
-        else:
-            # the first of the strings that are the extreme
-            extreme = min(block) if func == "argmin" else max(block)
-            assert got[group] == positions[block.index(extreme)]
+    np.testing.assert_array_equal(got, aggregate_ref(group_idx, values, func=func, size=40))
 
 
 @SIZES
