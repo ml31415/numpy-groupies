@@ -443,6 +443,9 @@ _LADDER_EDGES = [
     # the call of #274: the dtype of 130 rows
     (np.bool_, 120, 10, np.int32),
     (np.bool_, 128, 0, np.int32),
+    # a sum of one flag and of none counts them as well (#302)
+    (np.bool_, 1, 0, np.int8),
+    (np.bool_, 0, 1, np.int8),
     (np.int8, 1, 0, np.int8),
     (np.int8, 1, 1, np.int32),
 ]

@@ -309,7 +309,8 @@ aggregate_common_doc = """
         layout of the output array in memory, can be ``'F'`` for fortran-style.
     dtype: default=None
         the ``dtype`` of the output.  By default something sensible is chosen
-        based on the input, aggregation function, and ``fill_value``.
+        based on the input, aggregation function, and ``fill_value``.  A sum
+        of flags counts the true ones in an integer dtype, never a ``bool``.
         Complex input keeps the complex dtype wherever the result is complex
         (sum, prod, mean, median, trapezoid, first, last, sort, cumsum), while
         var, std and sumofsquares measure squared magnitudes and return a real

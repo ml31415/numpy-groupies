@@ -269,7 +269,9 @@ def resolve_output_dtype(
             maxval = np.iinfo(a_dtype).max * cast("int", n)
             return minimum_dtype(maxval, a_dtype)
         if np.issubdtype(a_dtype, np.bool_):
-            return minimum_dtype(n, a_dtype)
+            # a sum of flags counts the true ones: a number from the first
+            # step on, even where it counts no more than one flag
+            return minimum_dtype(n, np.int8)
         # floating, inexact, whatever
         return a_dtype
 

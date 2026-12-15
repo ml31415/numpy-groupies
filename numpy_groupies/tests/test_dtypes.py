@@ -504,23 +504,24 @@ INTEGER_DTYPES = ["bool", "int8", "int16", "int32", "int64", "uint8", "uint16", 
 
 
 @pytest.mark.parametrize("dtype", INTEGER_DTYPES)
-@pytest.mark.parametrize("n", [1, 2, 8, 1000, 10**6])
+@pytest.mark.parametrize("n", [0, 1, 2, 8, 1000, 10**6])
 def test_sum_of_integers_answers_with_integer(dtype, n):
     """The sum of integers answers with an integer, whatever the count.
 
     The ladder of the output dtype climbs with the number of the values
-    (bool -> int8 -> int32 -> int64, uint8 -> uint32 -> uint64) and keeps
-    the sign of the input: a signed input never lands in an unsigned dtype,
-    where a negative sum would read as a huge positive one, and an unsigned
-    one does not become signed.  numpy keeps the sign as well (it sums into
-    int64 or uint64), but it has no ladder at all - the sum overflows there.
+    (int8 -> int32 -> int64, uint8 -> uint32 -> uint64) and keeps the sign
+    of the input: a signed input never lands in an unsigned dtype, where a
+    negative sum would read as a huge positive one, and an unsigned one does
+    not become signed.  A sum of flags is a count of the true ones, signed
+    from int8 on, never a flag - not of no value and not of one (#302).
+    numpy keeps the sign as well (it sums into int64 or uint64), but it has
+    no ladder at all - the sum overflows there.
     """
     out = resolve_output_dtype(None, "sum", np.dtype(dtype), n)
-    assert out.kind in "iub", f"{dtype} at n={n} answers {out}"
     if dtype.startswith("u"):
-        assert out.kind in "ub", f"{dtype} at n={n} answers {out}"
+        assert out.kind == "u", f"{dtype} at n={n} answers {out}"
     else:
-        assert out.kind in "ib", f"{dtype} at n={n} answers {out}"
+        assert out.kind == "i", f"{dtype} at n={n} answers {out}"
 
 
 @pytest.mark.parametrize("dtype", ["bool", "int8", "int16", "int32", "uint8", "uint16", "uint32"])

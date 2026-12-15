@@ -213,23 +213,32 @@ def aggregate(
                 op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs),
             )
         except OverflowError:
-            # (the labels as the caller gave them - a list is one, too)
-            group_idx = np.asarray(group_idx)
-            n_groups = count_groups(group_idx) if size is None else cast("int", size)
+            # the limb sums of numpy take the flat labels and values of the
+            # call, as the numpy backend hands them over, and the answer is
+            # shaped after: labels of more dimensions, a size of them and an
+            # axis are raveled first
+            validated = validate_input(
+                group_idx,
+                a,
+                size=size,
+                order=order,
+                axis=axis,
+                func_name=funcname,
+                skip_negative_idx=skip_negative_idx,
+            )
+            flat_idx, flat_a, flat_size = validated[:3]
             if skip_negative_idx:
                 # the limb sums of numpy take no negative label
-                group_idx, a, _ = drop_skipped_rows(group_idx, a)
+                flat_idx, flat_a, _ = drop_skipped_rows(flat_idx, flat_a)
             out_dtype = np.dtype(dtype) if dtype is not None else np.dtype(np.float64)
-            ret = cast(
-                AResult,
-                exact_integer_group_mean(
-                    group_idx,
-                    cast("npt.NDArray[np.integer]", a),
-                    n_groups,
-                    cast("AScalar | DefaultFillMarker", fill_value),
-                    out_dtype,
-                ),
+            flat_mean = exact_integer_group_mean(
+                flat_idx,
+                cast("npt.NDArray[np.integer]", flat_a),
+                int(flat_size),
+                cast("AScalar | DefaultFillMarker", fill_value),
+                out_dtype,
             )
+            ret = shape_answer(cast(AResult, flat_mean), validated, fill_value, order, axis, funcname)
         return _into_out(ret, out)
 
     ret = op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs)
