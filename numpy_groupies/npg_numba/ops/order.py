@@ -9,6 +9,7 @@ few places that read such an element state the type of the local instead.
 """
 
 import functools
+import math
 from collections.abc import Callable
 from typing import TypeVar
 
@@ -29,9 +30,10 @@ from numpy_groupies.npg_numba.kernel.build import (
     build_custom_kernel,
 )
 from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64
-from numpy_groupies.npg_numba.kernel.temporal import TickKernel
+from numpy_groupies.npg_numba.kernel.temporal import TickKernel, cut_towards_zero_c
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.temporal import NAT_TICK
+from numpy_groupies.validation import INTERPOLATION_FRACTION_OUT_OF_RANGE
 
 # the two neighbours of a median or a quantile are of one dtype, a type of the
 # values that reach the selections: constrained, the interpolation is checked
@@ -115,7 +117,7 @@ def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
     differ in it: the numbers take the middle the quantile takes
     (``_interpolate``, a float - summing in their own dtype overflows, int64
     2**62 + 2**62, and adds bool as a logical or), the ticks keep an exact
-    int64 mean, rounded half to even (``_tick_pair_average``), where a pair
+    int64 mean, cut towards zero (``_tick_pair_average``), where a pair
     around the epoch carries more bits than the 53 of a float64 mantissa.
     The flag is a constant of the closure, so the branch that does not
     belong to the call is not even typed.
@@ -146,25 +148,25 @@ def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
 
 @njit_stable(name="tick_pair_average")
 def _tick_pair_average(lower: int, upper: int) -> int:
-    """The exact mean of two ticks, rounded half to even - a tick; the middle
-    of two numbers is a float, taken of their words (``_middle_of_words``).
+    """The exact mean of two ticks, cut towards zero like numpy's median of
+    durations - a tick; the middle of two numbers is a float, taken of their
+    words (``_middle_of_words``).
 
     No plain sum: two ticks of one end of the int64 range sum past it, the
     wraparound would answer a tick of no value of the group.  From the bits
     instead - ``a & b`` are the shared bits (in the mean once), ``a ^ b`` the
     differing ones (halved, and the shift of a negative number floors like
     the mean asks) - so ``q = (a & b) + ((a ^ b) >> 1)`` is
-    ``floor((a + b) / 2)`` over the whole int64 range.  An odd sum leaves a
-    half, and half to even takes the even neighbour: the low bit of ``a ^ b``
-    is the sum's parity, the low bit of ``q`` the floor's - when both are
-    set, the floor is odd and the neighbour above is taken.  Measured against
-    a python ``Fraction`` over the corners of int64 and the ties
-    (test_temporal, the bare kernel of the tick median).
+    ``floor((a + b) / 2)`` over the whole int64 range, in either order of the
+    two (the bits do not tell them apart).  An odd sum leaves a
+    half (the low bit of ``a ^ b`` is the sum's parity), which the cut takes
+    back towards zero (``exact.cut_towards_zero``).  Measured against a python
+    ``Fraction`` over the corners of int64 and the halves (test_temporal, the
+    bare kernel of the tick median).
     """
     q = (lower & upper) + ((lower ^ upper) >> 1)
-    if (lower ^ upper) & 1 and q & 1:
-        q += 1
-    return q
+    cut: int = cut_towards_zero_c(q, (lower ^ upper) & 1 != 0)
+    return cut
 
 
 @functools.lru_cache(maxsize=4)
@@ -258,34 +260,127 @@ def _quantile_at(a_sorted: npt.NDArray[np.number], begin: int, m: int, q: float,
     return between
 
 
-@njit_stable
-def _stepped_tick(tick: int, step: float, direction: int) -> int:
-    """The tick a step away from a tick, the step truncated towards zero like
-    numpy's duration times float.  The step may reach 2**63 (half the
-    difference of two ticks of a nanosecond unit centuries apart), which no
-    int64 holds: it is taken in strides of 2**62 then, two at most - every
-    tick on the way lies between the two ticks, and so does the answer, and a
-    stride off a float that large is exact."""
-    stride = 4611686018427387904
-    while step >= stride:
-        tick = tick + direction * stride
-        step = step - stride
-    return tick + direction * int(step)
+# the sign bit of an int64, as the uint64 it is: the offset that takes the ticks
+# into the order of the uint64 (``_bias_tick``)
+_SIGN_BIT = np.uint64(9223372036854775808)
+
+
+@njit_stable(name="bias_tick")
+def _bias_tick(tick: int) -> np.uint64:
+    """The tick as a uint64 of the same order: ``tick + 2**63``, which takes
+    the smallest tick to zero and the largest to 2**64 - 1, so the difference
+    of two of them is their exact distance.  Spelled out in two halves, each
+    inside the range of its own arithmetic - not as a cast of the int64,
+    which keeps the bits in compiled code and is refused by numpy for a
+    negative number, and whose order is not the one of the ticks."""
+    if tick >= 0:
+        return np.uint64(tick) + _SIGN_BIT
+    # (tick + 2**63 - 1 + 1: the first sum is -1 at the least, the second 0)
+    return np.uint64(tick + 9223372036854775807 + 1)
+
+
+@njit_stable(name="unbias_tick")
+def _unbias_tick(biased: np.uint64) -> int:
+    """The tick a uint64 of ``_bias_tick`` stands for, ``biased - 2**63`` -
+    below the sign bit the distance to it is 1 to 2**63, one more than an
+    int64 holds at the far end, so it is taken one short and the one added
+    after."""
+    if biased >= _SIGN_BIT:
+        return int(np.int64(biased - _SIGN_BIT))
+    return -int(np.int64(_SIGN_BIT - biased - np.uint64(1))) - 1
+
+
+@njit_stable(name="multiply_words")
+def _multiply_words(a: np.uint64, b: np.uint64) -> tuple[np.uint64, np.uint64]:
+    """The 128-bit product of two uint64 - any two, every bit a digit - as
+    its high and its low 64 bits: from the four products of their 32-bit
+    words, each exact in a uint64, and the carries of the middle words (their
+    sum stays below 3 * 2**32, the high word below 2**64 as the product does).
+    The shifts out of the low word drop their high bits on purpose."""
+    word = np.uint64(32)
+    mask = np.uint64(0xFFFFFFFF)
+    a_high, a_low = a >> word, a & mask
+    b_high, b_low = b >> word, b & mask
+    low_low = a_low * b_low
+    high_low = a_high * b_low
+    low_high = a_low * b_high
+    middle = (low_low >> word) + (high_low & mask) + (low_high & mask)
+    low = (low_low & mask) | (middle << word)
+    high = a_high * b_high + (high_low >> word) + (low_high >> word) + (middle >> word)
+    return high, low
+
+
+@njit_stable(name="interpolate_ticks")
+def _interpolate_ticks(lower: int, upper: int, gamma: float) -> int:
+    """The tick a fraction ``gamma`` of the way from ``lower`` to ``upper``,
+    the exact ``lower + (upper - lower) * gamma`` with its fraction of a tick
+    cut towards zero - the compiled twin of ``exact.interpolate_ticks``.
+
+    Exact for every pair of int64 ticks, in either order, and every float
+    ``gamma`` in [0, 1]; a ``gamma`` outside, or a nan, is refused with the
+    ``ValueError`` of the python twin.  The ends answer the two ticks, the
+    middle the one of the median, bit for bit (``_tick_pair_average``).  In
+    between the float is ``mantissa * 2**-shift`` with a mantissa of 53 bits,
+    the distance of the two ticks is exact as a uint64 (up to 2**64 - 1), so
+    their product is an integer of at most 117 bits, held in two words, and
+    the shift splits it into the whole ticks and whether a fraction is left.
+    The whole ticks lie between the two neighbours, so the tick they lead to
+    is one again.  No step casts a signed tick into the unsigned words or
+    wraps around: the arithmetic answers the same on numpy's scalars of fixed
+    width where nothing is compiled (``NUMBA_DISABLE_JIT=1``).
+    """
+    if not 0.0 <= gamma <= 1.0:
+        raise ValueError(INTERPOLATION_FRACTION_OUT_OF_RANGE)
+    if gamma == 0.0:
+        return lower
+    if gamma == 1.0:
+        return upper
+    if gamma == 0.5:
+        return _tick_pair_average(lower, upper)
+    # a gamma strictly between 0 and 1 has a fraction in [0.5, 1) and an
+    # exponent of zero or less: the mantissa is an integer below 2**53, exact
+    # in a float, and the shift 53 at least
+    fraction, exponent = math.frexp(gamma)
+    mantissa = np.uint64(fraction * 9007199254740992.0)
+    shift = 53 - exponent
+    biased_lower, biased_upper = _bias_tick(lower), _bias_tick(upper)
+    descending = biased_upper < biased_lower
+    distance = biased_lower - biased_upper if descending else biased_upper - biased_lower
+    high, low = _multiply_words(distance, mantissa)
+    zero = np.uint64(0)
+    one = np.uint64(1)
+    if shift >= 128:
+        whole = zero
+        has_remainder = (high | low) != zero
+    elif shift >= 64:
+        cut = np.uint64(shift - 64)
+        whole = high >> cut
+        has_remainder = low != zero or (high & ((one << cut) - one)) != zero
+    else:
+        cut = np.uint64(shift)
+        whole = (low >> cut) | (high << (np.uint64(64) - cut))
+        has_remainder = (low & ((one << cut) - one)) != zero
+    if descending:
+        # down from the lower tick: the floor lies one further down where a
+        # fraction is left - and not below the upper tick
+        floor = _unbias_tick(biased_lower - whole - (one if has_remainder else zero))
+    else:
+        floor = _unbias_tick(biased_lower + whole)
+    interpolated: int = cut_towards_zero_c(floor, has_remainder)
+    return interpolated
 
 
 @njit_stable(name="tick_quantile_at")
 def _quantile_at_ticks(a_sorted: npt.NDArray[np.int64], begin: int, m: int, q: float, method: str) -> int:
     """The quantile q of the ticks of the block at ``a_sorted[begin:begin+m]``.
 
-    numpy's own rule for a temporal value: the difference of the two ticks
-    around the position is a duration, its product with the fraction of the
-    way is truncated towards zero, the answer a tick again - below a half it
-    grows from the lower neighbour, from a half on it shrinks from the upper
-    one.  The product is taken in float64, like numpy takes it (the
-    difference of the two ticks leaves the exactly-representable float64
-    window early, and numpy rounds there).  ``lower``, ``higher``,
-    ``nearest`` (halves to even) and ``midpoint`` name the neighbours in
-    numpy's way.
+    The rule of the mean and the median of temporal values: the exact value
+    between the two ticks around the position, its fraction of a tick cut
+    towards zero (``_interpolate_ticks``), so the quantile at a half is the
+    median.  numpy's own quantile of durations anchors at the upper tick from
+    a half on and truncates a float product there (numpy/numpy#33692); the
+    package does not follow it.  ``lower``, ``higher``, ``nearest`` (halves to
+    even) and ``midpoint`` name the neighbours in numpy's way.
     """
     pos = q * (m - 1)
     if method == "lower":
@@ -305,13 +400,7 @@ def _quantile_at_ticks(a_sorted: npt.NDArray[np.int64], begin: int, m: int, q: f
     lower = int(a_sorted[begin])
     for i in range(begin + 1, begin + lower_index + 1):
         lower = max(lower, int(a_sorted[i]))
-    # the difference of the ticks, rounded to a float once: the ticks may lie
-    # further apart than int64 reaches
-    difference = _difference_of_words(lower, upper)
-    gamma = 0.5 if method == "midpoint" else pos - lower_index
-    if gamma < 0.5:
-        return _stepped_tick(lower, difference * np.float64(gamma), 1)
-    return _stepped_tick(upper, difference * np.float64(1 - gamma), -1)
+    return _interpolate_ticks(lower, upper, 0.5 if method == "midpoint" else pos - lower_index)
 
 
 @functools.lru_cache(maxsize=4)
@@ -355,7 +444,8 @@ def _quantile_reduce_group_factory(nans: bool, scale: float) -> Callable[..., No
 
 
 def _tick_quantile_reduce_group_factory(nans: bool) -> Callable[..., None]:
-    """The quantile of one group of the ticks, the way numpy computes it.
+    """The quantile of one group of the ticks, the exact value cut towards
+    zero (``_interpolate_ticks``).
 
     The plain variant takes the group over like the plain variant of the
     numbers takes the group of a nan over; the nan variant leaves the NaT
@@ -464,7 +554,7 @@ tick_quantile_k = build_custom_kernel(
     mt_driver_factory=_tick_quantile_mt_driver_factory,
     rule=rule_int64,
     fill_default=0,
-    doc="Quantile of the ticks of every group, the way numpy computes it - the tick of a NaT poisons its group, and the nan form leaves it out",
+    doc="Quantile of the ticks of every group, the exact value cut towards zero - the tick of a NaT poisons its group, and the nan form leaves it out",
 )
 
 

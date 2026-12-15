@@ -211,10 +211,10 @@ def test_plain_and_nan_variant_of_one_operation_are_distinct():
         assert drivers[f"nan{name}"].py_func.__qualname__ == f"nan{name}_driver"
 
 
-# the ticks of the kernels of the ticks: every group mean is a whole tick, with
-# and without the row a test skips - the tick mean rounds half to even where
-# numpy's mean of the durations truncates
-_TICKS = np.array([3, 1, 6, 2, 4, 4], dtype=np.int64)
+# the ticks of the kernels of the ticks, the ones of #280: the mean of the group
+# 1 is 14/3, cut towards zero by the tick mean as numpy's mean of the
+# durations cuts it (#282)
+_TICKS = np.array([3, 1, 7, 2, 5, 4], dtype=np.int64)
 
 
 def _values_of(name):

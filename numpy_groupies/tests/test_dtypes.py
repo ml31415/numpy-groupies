@@ -13,6 +13,7 @@ never depends on which backend computed it.
 """
 
 import re
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -411,13 +412,64 @@ def test_integer_mean_beyond_exact_window_exact(impl):
     np.testing.assert_array_equal(actual, [(2**53 + 1) / 3])
 
 
-def test_integer_mean_half_to_even_beyond_exact_window(impl):
-    # an integer output rounds the exact quotient half to even: the sum of
-    # (2**53 + 1) and 2 is odd, the tie of (2**53 + 3) / 2 rounds up to the
-    # even neighbour - although the values themselves are not floats.
-    values = np.array([2**53 + 1, 2], dtype=np.int64)
-    actual = impl.aggregate(np.array([0, 0]), values, func="mean", size=1, dtype=np.int64)
-    np.testing.assert_array_equal(actual, [2**52 + 2])
+@pytest.mark.parametrize("func", ["mean", "nanmean"])
+@pytest.mark.parametrize(
+    "values",
+    [
+        [1, 2],
+        [-2, -1],
+        [2**53 + 1, 2],
+        [2**53 + 1, 2**53 + 2],
+        [-(2**53) - 1, -(2**53) - 2],
+        [2**62, 2**62 + 1],
+        [-(2**62), -(2**62) - 1, -(2**62) - 3],
+        [INT64.max, INT64.max - 1],
+        [INT64.min, INT64.min + 1],
+        [INT64.min, INT64.max],
+    ],
+)
+def test_integer_mean_in_integer_dtype_cuts_beyond_exact_window(impl, func, values):
+    # an integer output cuts the exact quotient towards zero, for every size
+    # of value - beyond the window of float64 as well, where the limb sums
+    # hold the total and the half of (2**53 + 3) / 2 is no longer rounded to
+    # the even neighbour (#284).  numpy cuts the same way, as far as its int64
+    # sum does not wrap and its float64 quotient is exact
+    if is_purepy(impl):
+        pytest.skip("the pure python backend takes no dtype of the answer (#276)")
+    a = np.array(values, dtype=np.int64)
+    actual = impl.aggregate(np.zeros(len(values), dtype=int), a, func=func, size=1, dtype=np.int64)
+    assert actual.dtype == np.dtype(np.int64)
+    want = int(Fraction(sum(values), len(values)))
+    assert int(actual[0]) == want
+    if abs(sum(values)) <= 2**53:
+        assert want == np.mean(a, dtype=np.int64)
+
+
+@pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian", "quantile", "percentile", "var", "std"])
+@pytest.mark.parametrize("dtype", [np.int64, np.int32, np.uint8])
+def test_float_answer_in_integer_dtype_cuts_towards_zero(impl, func, dtype):
+    # a float answer asked for in an integer dtype cuts its fraction towards
+    # zero, positive and negative, like numpy's mean in an integer dtype and
+    # like int() of numpy's median and quantile, which take no dtype (#284)
+    if is_purepy(impl):
+        pytest.skip("the pure python backend takes no dtype of the answer (#276)")
+    groups = [[0, 3], [1, 2, 4, 7], [5], [-3, 0], [-7, -4, -2, -1]]
+    if np.dtype(dtype).kind == "u":
+        groups = groups[:3]
+    group_idx = np.repeat(np.arange(len(groups)), [len(group) for group in groups])
+    a = np.concatenate([np.array(group) for group in groups])
+    kwargs = {"q": 0.3} if func == "quantile" else {"q": 30} if func == "percentile" else {}
+    actual = impl.aggregate(group_idx, a, func=func, size=len(groups), dtype=dtype, **kwargs)
+    assert actual.dtype == np.dtype(dtype)
+    if "median" in func:
+        floats = [np.median(group) for group in groups]
+    elif func.endswith("mean"):
+        floats = [np.mean(group) for group in groups]
+    elif func in ("var", "std"):
+        floats = [getattr(np, func)(group) for group in groups]
+    else:
+        floats = [np.quantile(group, 0.3) for group in groups]
+    np.testing.assert_array_equal(actual, [int(value) for value in floats])
 
 
 def test_integer_mean_gate_boundary(impl):

@@ -9,12 +9,25 @@ cannot (the arithmetic of the moments, the partitions, the truthiness) say
 so by name.
 """
 
+import os
+import re
+import subprocess
+import sys
+from fractions import Fraction
+
 import numba as nb
 import numpy as np
 import pytest
 
 from numpy_groupies import npg_numba
+from numpy_groupies.exact import interpolate_ticks
+from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.npg_numba.kernel.temporal import temporal_fill_scalar, tick_fill
+from numpy_groupies.npg_numba.ops.order import _interpolate_ticks, _tick_pair_average
+from numpy_groupies.temporal import NAT_TICK as NAT
+from numpy_groupies.temporal import resolve_temporal_fill_tick
+from numpy_groupies.validation import INTERPOLATION_FRACTION_OUT_OF_RANGE
 
 # ---------------------------------------------------------------------------
 # the bare numba kernels
@@ -118,9 +131,9 @@ def test_bare_kernel_refuses_uncomputable_input(func):
 @pytest.mark.parametrize(
     "func,args,expected",
     [
-        # the mean of the ticks, rounded half to even - the mean of the
-        # values themselves would be the business of a division of durations,
-        # which numba truncates
+        # the mean of the ticks, cut towards zero like numpy - the mean of
+        # the values themselves would be the business of a sum of durations,
+        # which wraps in int64 where the deviations of the ticks stay exact
         ("mean", (2,), "2011-01-02T00:00:00"),
         ("nanmean", (2,), "2011-01-02T00:00:00"),
         ("quantile", (0.5, "linear", 2), "2011-01-02T00:00:00"),
@@ -142,42 +155,95 @@ def test_bare_kernel_answers_temporal_input_on_ticks(func, args, expected):
     np.testing.assert_array_equal(res, np.array([expected, "NaT"], dtype="M8[s]"))
 
 
-@pytest.mark.parametrize("func", ["median", "nanmedian"])
-def test_bare_kernel_answers_median_of_durations_on_ticks(func):
-    """The median of durations is answered on the ticks, like the mean - of
-    dates it is refused, by the kernel as by ``aggregate()``."""
-    group_idx = np.array([0, 0])
-    a = np.array([1, 4], dtype="m8[s]")
-    res = getattr(npg_numba, func)(group_idx, a, 2)
+@pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian"])
+def test_bare_kernel_answers_mean_and_median_of_durations_on_ticks(func):
+    """The mean and the median of durations are answered on the ticks, the
+    half of a tick cut towards zero on both sides of it, like ``np.mean`` and
+    ``np.median`` (#282) - the median of dates is refused, by the kernel as
+    by ``aggregate()``."""
+    group_idx = np.array([0, 0, 1, 1])
+    a = np.array([1, 4, -4, -1], dtype="m8[s]")
+    res = getattr(npg_numba, func)(group_idx, a, 3)
     assert res.dtype == a.dtype
-    # the middle of the ticks 1 and 4 is 2.5 - rounded half to even, that is 2
-    np.testing.assert_array_equal(res, np.array([2, "NaT"], dtype="m8[s]"))
+    np.testing.assert_array_equal(res, np.array([2, -2, "NaT"], dtype="m8[s]"))
 
 
-def test_bare_kernel_answers_mean_of_durations_on_ticks():
-    # numba's division of durations truncates, and the package rounds the
-    # mean of a duration half to even - the kernel of the mean answers the
-    # durations on their ticks, where the rounding is the one of numpy
+@pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian", "max", "first", "sum", "cumsum"])
+@pytest.mark.parametrize(
+    ("fill_value", "error", "words"),
+    [
+        (2.5, TypeError, "names no duration of timedelta64"),
+        ("5", TypeError, "names no duration of timedelta64"),
+        (DEFAULT_FILL_VALUE, ValueError, "fill_value must be convertible into timedelta64"),
+    ],
+    ids=["fraction", "string", "default marker"],
+)
+def test_bare_kernel_refuses_fill_naming_no_duration(func, fill_value, error, words):
+    # a fraction of a tick names no duration: refused in the words of
+    # aggregate() (#262) - by the kernels of the ticks, which cut its fraction
+    # off silently before, and by the ones that take the durations as they
+    # are.  The marker of aggregate()'s default is no fill of a bare kernel,
+    # whose default is spelled None: refused as the kernels of numbers refuse
+    # it, and not read as the NaT where the sum of durations fills with zero
     group_idx = np.array([0, 0])
     a = np.array([1, 2], dtype="m8[s]")
-    res = npg_numba.mean(group_idx, a, 2)
-    assert res.dtype == a.dtype
-    # the mean of the ticks 1 and 2 is 1.5 - rounded half to even, that is 2
-    np.testing.assert_array_equal(res, np.array([2, "NaT"], dtype="m8[s]"))
+    kwargs = {} if func == "cumsum" else {"size": 3}
+    with pytest.raises(error, match=words):
+        getattr(npg_numba, func)(group_idx, a, fill_value=fill_value, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("fill_value", "a_dtype", "default_is_nat", "tick"),
+    [
+        (7, "m8[s]", True, 7),
+        (7, "m8[s]", False, 7),
+        (True, "m8[s]", True, 1),
+        (np.int32(7), "M8[s]", False, 7),
+        (np.nan, "m8[s]", True, NAT),
+        (np.nan, "m8[s]", False, 0),
+        (np.float32("nan"), "M8[s]", True, NAT),
+        (None, "M8[s]", False, 0),
+        (DEFAULT_FILL_VALUE, "M8[s]", True, NAT),
+        (DEFAULT_FILL_VALUE, "M8[s]", False, 0),
+        (np.timedelta64(5, "s"), "m8[ms]", True, 5000),
+        (np.datetime64("1970-01-02", "D"), "M8[s]", True, 86400),
+        (np.timedelta64("NaT", "ms"), "m8[s]", False, NAT),
+    ],
+)
+def test_fill_tick_is_read_alike_by_engine_and_kernels(fill_value, a_dtype, default_is_nat, tick):
+    # one reading of the fill for every stage of the engine of aggregate()
+    # (#266) and for the kernels: a plain integer names its tick whatever the
+    # default, the missing answer - unnamed or a nan - is the NaT of the
+    # functions that fill with it and the zero of the others, a date or a
+    # duration is read in the unit of the values.  The kernels fill with the
+    # NaT, and take no marker of aggregate()'s default
+    a_dtype = np.dtype(a_dtype)
+    assert resolve_temporal_fill_tick(fill_value, a_dtype, default_is_nat) == tick
+    if default_is_nat and fill_value is not DEFAULT_FILL_VALUE:
+        assert tick_fill(fill_value, a_dtype) == tick
+        assert int(np.asarray(temporal_fill_scalar(fill_value, a_dtype)).view(np.int64)) == tick
 
 
 def test_jitted_kernel_answers_temporal_input():
-    """The kernel of the mean is called from jitted code with temporal
-    values - the ticks are the int64 the kernel works on."""
+    """The kernels of the mean and the quantile are called from jitted code
+    with temporal values - the ticks are the int64 the kernel works on, and
+    the quantile at a half is the middle of the median there too."""
 
     @njit_stable
     def jitted_mean(group_idx, values):
         return npg_numba.mean(group_idx, values)
 
+    @njit_stable
+    def jitted_quantile(group_idx, values):
+        return npg_numba.quantile(group_idx, values, 0.5)
+
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-03", "2011-01-01"], dtype="M8[s]")
     res = jitted_mean(group_idx, a)
     np.testing.assert_array_equal(res, np.array(["2011-01-02T00:00:00"], dtype="M8[s]"))
+    halves = np.array([0, 3, -3, 0], dtype="m8[s]")
+    for jitted in (jitted_mean, jitted_quantile):
+        np.testing.assert_array_equal(jitted(np.array([0, 0, 1, 1]), halves), np.array([1, -1], dtype="m8[s]"))
 
 
 @pytest.mark.parametrize("unit", ["M8[s]", "m8[s]"])
@@ -281,3 +347,108 @@ def test_bare_kernel_reads_unit_of_fill(func):
     np.testing.assert_array_equal(kernel(group_idx, seconds, 3, np.timedelta64(5, "s"))[1], np.timedelta64(5, "s"))
     # plain number names tick of that unit, as for aggregate()
     np.testing.assert_array_equal(kernel(group_idx, seconds, 3, 7)[1], np.timedelta64(7, "s"))
+
+
+# ---------------------------------------------------------------------------
+# the building blocks of the ticks
+#
+# The exact middle of two ticks, the exact interpolation between two of them
+# and the gate of the tick mean, measured on their own against the python
+# integers: the values are beyond what the reference computes exactly, and a
+# test of the blocks needs no backend.
+
+INT64_MAX = np.iinfo(np.int64).max
+
+
+def _cut(value):
+    # (``int`` of a fraction cuts it towards zero, the rule of the ticks)
+    return int(value)
+
+
+@pytest.mark.parametrize("interpolate", ["python", "compiled"])
+def test_interpolation_of_ticks_is_exact_over_whole_int64_range(rng, interpolate):
+    # the tick a fraction of the way between two ticks is the exact value of
+    # the python integers and the float of the fraction, cut towards zero -
+    # over the corners of int64, both signs and spans beyond int64, the two
+    # ticks in either order, fractions of every size down to the smallest
+    # float and the two ends, and random pairs; the middle is the one of the
+    # median, bit for bit (``_tick_pair_average``, measured here as well)
+    kernel = interpolate_ticks if interpolate == "python" else _interpolate_ticks
+    corners = [NAT, NAT + 1, -(2**62) - 5, -3, -1, 0, 1, 3, 2**53 + 1, 2**62, INT64_MAX - 1, INT64_MAX]
+    gammas = [0.0, 1.0, 0.5, 0.25, 0.75, 1 / 3, 0.1, 0.9, 0.49, 0.51, 2.0**-60, 1 - 2.0**-53, 5e-324]
+    pairs = [(a, b) for a in corners for b in corners]
+    pairs += [(int(a), int(b)) for a, b in rng.integers(NAT, INT64_MAX, (2_000, 2), dtype=np.int64, endpoint=True)]
+    for (a, b), drawn_gamma in zip(pairs, rng.random(len(pairs))):
+        for gamma in [*gammas, float(drawn_gamma)]:
+            want = _cut(a + (b - a) * Fraction(gamma))
+            assert int(kernel(a, b, gamma)) == want, (a, b, gamma)
+        assert int(kernel(a, b, 0.5)) == int(_tick_pair_average(np.int64(a), np.int64(b)))
+
+
+@pytest.mark.parametrize("gamma", [-0.1, 1.5, -(2.0**-1074), 1 + 2.0**-52, np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize("interpolate", ["python", "compiled"])
+def test_interpolation_of_ticks_refuses_fraction_outside_unit_interval(interpolate, gamma):
+    # the fraction of the way between two ticks is in [0, 1]: one outside, a
+    # nan or an infinity, would extrapolate or answer garbage - both twins
+    # refuse it in the same words, the compiled one in compiled code too
+    kernel = interpolate_ticks if interpolate == "python" else _interpolate_ticks
+    with pytest.raises(ValueError, match=re.escape(INTERPOLATION_FRACTION_OUT_OF_RANGE)):
+        kernel(0, 10, gamma)
+
+
+def test_interpolation_of_ticks_answers_alike_uncompiled():
+    # the compiled twin runs on numpy's scalars of fixed width, so it answers
+    # the same where numba compiles nothing - no cast of a negative int64 into
+    # uint64 that only compiled code would take (numpy refuses it), no sum
+    # that wraps.  Run in a process of its own, with the warnings of numpy's
+    # scalar arithmetic as errors
+    script = """
+import warnings
+warnings.simplefilter("error")
+from fractions import Fraction
+from numpy_groupies.npg_numba.ops.order import _interpolate_ticks
+assert not hasattr(_interpolate_ticks, "py_func"), "compiled"
+lo, hi = -(2**63), 2**63 - 1
+values = [lo, lo + 1, -(2**62) - 5, -3, 0, 3, 2**62, hi - 1, hi]
+for a in values:
+    for b in values:
+        for gamma in (0.0, 1.0, 0.5, 0.25, 0.75, 1 / 3, 2.0**-60, 1 - 2.0**-53, 5e-324):
+            want = int(a + (b - a) * Fraction(gamma))
+            assert int(_interpolate_ticks(a, b, gamma)) == want, (a, b, gamma)
+try:
+    _interpolate_ticks(0, 10, float("nan"))
+except ValueError:
+    pass
+else:
+    raise AssertionError("a nan passed")
+"""
+    env = {**os.environ, "NUMBA_DISABLE_JIT": "1"}
+    done = subprocess.run(
+        [sys.executable, "-c", script], check=False, env=env, capture_output=True, text=True, timeout=600
+    )
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("count", [2, 3])
+def test_bare_tick_mean_refuses_exactly_the_spans_its_deviations_leave(rng, count):
+    # the kernel of the tick mean sums the deviations from the first value of
+    # a group, exact while the span of the group times its count stays inside
+    # int64 - and refuses beyond, where the limb sums take over.  The span of
+    # two ticks reaches past int64 itself, and its own difference must not
+    # wrap into a span that passes the gate (#295: [-2**62, 2**62 + 5]
+    # answered a tick near the NaT).  Measured against the python integers,
+    # over the corners of the range and random groups drawn over all of it
+    limit = (2**63 - 1) // count
+    corners = [NAT + 1, NAT + 2, -(2**62) - 5, -(2**62), -1, 0, 1, 2**62, 2**62 + 5, INT64_MAX - 1, INT64_MAX]
+    groups = [[a, b, b][:count] for a in corners for b in corners]
+    groups += [[int(v) for v in rng.integers(NAT + 1, INT64_MAX, count, dtype=np.int64)] for _ in range(500)]
+    # and groups right at the bound, on both sides of it
+    groups += [[-1000, -1000 + limit, -1000][:count], [-1000, -1000 + limit + 1, -1000][:count]]
+    kernel = npg_numba.dispatching._tick_ops["mean"]
+    for group in groups:
+        ticks = np.array(group, dtype=np.int64)
+        if max(group) - min(group) > limit:
+            with pytest.raises(OverflowError, match="exact mean"):
+                kernel(np.zeros(count, dtype=np.int64), ticks, 1)
+        else:
+            assert int(kernel(np.zeros(count, dtype=np.int64), ticks, 1)[0]) == _cut(Fraction(sum(group), count))

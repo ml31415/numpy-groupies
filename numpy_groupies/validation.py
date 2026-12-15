@@ -103,6 +103,13 @@ FILL_TEMPORAL_NAMES_NO_ANSWER = (
 FILL_NOT_A_VALUE_OF_THESE = (
     "{fill} is a {fill_kind}, the values are {value_word}s ({dtype}) - a {fill_kind} is no {value_word}"
 )
+# the fill of an answer of dates or durations: a value of their kind, a whole
+# number that names a tick of their unit, or the missing value - a fraction of
+# a tick, a string or a sequence names none of them
+FILL_NOT_A_TEMPORAL_VALUE = (
+    "fill_value {fill!r} is {fill_word}, which names no {value_word} of {dtype} - "
+    "the fill of {value_word}s is a {value_word}, an integer tick of their unit or a nan"
+)
 # the dtype a call asks for is one of the kind of answer its function gives -
 # a caller who wants another one casts the answer
 DTYPE_NOT_POSITION = "{func} answers the position of a row - dtype must be an integer dtype, not {dtype}"
@@ -131,6 +138,9 @@ DTYPE_OBJECT_NOT_ANSWERED = (
 QUANTILE_OUT_OF_RANGE = "Quantiles must be in the range [0, 1]"
 PERCENTILE_OUT_OF_RANGE = "Percentiles must be in the range [0, 100]"
 QUANTILE_METHOD_UNKNOWN = "unknown interpolation method '{method}' - use one of {known}"
+# the fraction of the way between the two neighbours a quantile falls between
+# (a building block of its own, compiled too - no value in the words)
+INTERPOLATION_FRACTION_OUT_OF_RANGE = "the fraction of the way between two neighbours must be in the range [0, 1]"
 # a size that is no number of groups; only topk's flat rule refuses it otherwise
 OUTPUT_SIZE_NOT_SCALAR = "output size must be scalar or None"
 # topk answers a matrix with a row per group

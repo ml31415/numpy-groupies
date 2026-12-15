@@ -9,8 +9,11 @@ in its own pass, and the numpy backend falls back to the exact limb sums when
 the values of a group reach too far apart for their sum to stay inside
 int64.
 
-The python integers are the yardstick here: the exact quotient of the exact
-total, rounded half to even.
+One rule for the mean, the median and every quantile: the exact value on the
+ticks, its fraction cut towards zero (#282, numpy/numpy#33692).  The
+reference spells it out and is the yardstick where it computes exactly; the
+python integers are the yardstick beyond it.  The building blocks of the rule
+are measured on their own with the bare kernels (``kernels/test_temporal.py``).
 """
 
 from fractions import Fraction
@@ -19,108 +22,175 @@ import numpy as np
 import pytest
 
 from numpy_groupies import npg_numba
-from numpy_groupies.npg_numba.ops.order import _tick_pair_average
+from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.tests.helpers import impl_name
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
 
+NAT = np.iinfo(np.int64).min
+INT64_MAX = np.iinfo(np.int64).max
+
+# the pairs of numpy/numpy#33692: numpy's median and quantile at a half differ
+# where the two middles are an odd number of ticks apart and sum above zero
+ISSUE_33692_PAIRS = [[0, 1], [0, 3], [-1, 2], [-3, 0], [-2, 1]]
+# groups of durations whose mean, middle or quantile leaves a half or a third
+# of a tick, on both sides of zero, one with a NaT among them
+HALVES = [*ISSUE_33692_PAIRS, [2, 5], [-5, -2], [1, 2, 4, 6], [-6, -4, -2, -1], [NAT, 3, 4], [-1, 0, 0], [7]]
+
+
+def _cut_towards_zero(fr):
+    # (``int`` of a fraction cuts it towards zero, as numpy cuts the quotient of
+    # a duration)
+    return int(fr)
+
+
+def _grouped(groups):
+    """The labels and the int64 ticks of a list of groups."""
+    group_idx = np.repeat(np.arange(len(groups)), [len(group) for group in groups])
+    return group_idx, np.concatenate([np.array(group, dtype=np.int64) for group in groups])
+
+
 # ---------------------------------------------------------------------------
-# the exact mean
+# the cut of the mean, the median and the quantile
 
 
-def _round_half_even(fr):
-    q, r = divmod(fr.numerator, fr.denominator)
-    if 2 * r > fr.denominator or (2 * r == fr.denominator and q % 2 == 1):
-        q += 1
-    return q
+# the functions that cut a fraction of a tick towards zero, with the arguments
+# that leave one: the middle of an even group and a third of the way
+CUTTING_CALLS = [
+    pytest.param("mean", {}, id="mean"),
+    pytest.param("nanmean", {}, id="nanmean"),
+    pytest.param("median", {}, id="median"),
+    pytest.param("nanmedian", {}, id="nanmedian"),
+    pytest.param("quantile", {}, id="quantile"),
+    pytest.param("nanquantile", {"q": 0.3}, id="nanquantile-0.3"),
+    pytest.param("percentile", {"q": 70, "method": "midpoint"}, id="percentile-70-midpoint"),
+    pytest.param("nanpercentile", {}, id="nanpercentile"),
+]
 
 
-def test_average_of_two_ticks_is_exact_over_whole_int64_range(rng):
-    # the mean of the two middles of an even group must not take the sum of
-    # the two: pairs at the ends of the int64 range sum past it, and the
-    # wraparound answers a tick of no value of the group.  The average is
-    # built from the bits the two share and the bits they differ in, and it
-    # rounds the half remainder to the even neighbour - here it is checked
-    # against the python integers, over the corners of the range, the ties
-    # of half to even and twenty thousand random pairs.
-
-    lo, hi = np.iinfo(np.int64).min, np.iinfo(np.int64).max
-
-    def want(a: int, b: int) -> int:
-        # the reference reads the sum as a python integer, where nothing wraps
-        return _round_half_even(Fraction(a + b, 2))
-
-    corners = [lo, lo + 1, lo + 2, -2, -1, 0, 1, 2, 2**61 - 1, 2**61, 2**62 - 1, 2**62, 2**62 + 1, hi - 1, hi]
-    for a in corners:
-        for b in corners:
-            assert int(_tick_pair_average(np.int64(a), np.int64(b))) == want(a, b)
-    # the ties, spelled out: a half rounds to the even of the two neighbours
-    for a, b, mean in [(-1, 2, 0), (-2, 1, 0), (1, 2, 2), (2, 3, 2), (-3, -2, -2), (0, 1, 0), (-1, 0, 0)]:
-        assert int(_tick_pair_average(np.int64(a), np.int64(b))) == mean, (a, b)
-    # the two ends of the range together, and each with itself - the sum of
-    # the pair would wrap in both cases
-    assert int(_tick_pair_average(np.int64(lo), np.int64(hi))) == 0
-    assert int(_tick_pair_average(np.int64(hi), np.int64(hi))) == hi
-    assert int(_tick_pair_average(np.int64(lo), np.int64(lo))) == lo
-    # and twenty thousand pairs drawn over the whole range
-    first = [int(v) for v in rng.integers(lo, hi, 20_000, dtype=np.int64)]
-    second = [int(v) for v in rng.integers(lo, hi, 20_000, dtype=np.int64)]
-    for a, b in zip(first, second):
-        assert int(_tick_pair_average(np.int64(a), np.int64(b))) == want(a, b), (a, b)
-
-
-@pytest.mark.parametrize("unit", ["s", "ns"])
-def test_datetime_mean_rounds_half_to_even(impl, unit):
-    # two ticks of a group one day apart: their mean is the half day, which
-    # the tick answer rounds half to even (down here, the even neighbour)
-    group_idx = np.array([0, 0, 0, 1, 1])
-    a = np.array(["2011-01-01", "2011-01-02", "2011-01-02", "2011-01-01", "2011-01-03"], dtype=f"M8[{unit}]")
-    res = impl.aggregate(group_idx, a, func="mean", size=2)
-    assert res.dtype == a.dtype
-    np.testing.assert_array_equal(res, np.array(["2011-01-01T16:00:00", "2011-01-02"], dtype=a.dtype))
-    ticks = np.asarray(a).view(np.int64)
-    want = _round_half_even(Fraction(int(ticks[3]) + int(ticks[4]), 2))
-    assert int(np.asarray(res).view(np.int64)[1]) == want
+@pytest.mark.parametrize(("func", "extra"), CUTTING_CALLS)
+@pytest.mark.parametrize("form", ["flat", "skipped label", "axis 0", "axis 1"])
+def test_cut_of_durations_matches_reference(impl, func, extra, form):
+    # the reference cuts the fraction of a tick towards zero - numpy's mean
+    # and median for it, its own words for the quantile - and so do both
+    # backends (#280, #282).  The pairs of numpy/numpy#33692 are among the
+    # groups: the median, the quantile at a half and the percentile of fifty
+    # answer alike, as in pandas, where numpy's quantile rounds a positive half
+    # up.  Flat, with a skipped row, and along either axis, where every slice
+    # has groups of its own
+    kwargs = {**extra}
+    if form.startswith("axis"):
+        axis = int(form[-1])
+        ticks = np.array([[0, 3, -3, 0, 2, 5], [-5, -2, 1, 4, NAT, 7], [1, 2, -2, -1, 9, 9]], dtype=np.int64)
+        a = ticks.view("m8[s]")
+        group_idx = np.array([0, 0, 1, 1, 2, 2]) if axis == 1 else np.array([0, 0, 1])
+        got = impl.aggregate(group_idx, a, func=func, axis=axis, size=3, **kwargs)
+        np.testing.assert_array_equal(
+            got, aggregate_ref_along_axis(group_idx, a, func=func, axis=axis, size=3, **kwargs)
+        )
+        return
+    group_idx, ticks = _grouped(HALVES)
+    if form == "skipped label":
+        # a skipped row counted into the group 0 by mistake would move its
+        # answer: 6 among [0, 1] makes its mean 2 and its middle 1, not 0
+        group_idx, ticks = np.r_[-1, group_idx], np.r_[6, ticks]
+        kwargs["skip_negative_idx"] = True
+    a = ticks.view("m8[s]")
+    kwargs["size"] = len(HALVES) + 1
+    got = impl.aggregate(group_idx, a, func=func, **kwargs)
+    np.testing.assert_array_equal(got, aggregate_ref(group_idx, a, func=func, **kwargs))
+    if form == "flat":
+        # the ticks asked for as an integer dtype are the same cut (#284)
+        in_ticks = impl.aggregate(group_idx, a, func=func, dtype=np.int64, **kwargs)
+        np.testing.assert_array_equal(in_ticks, np.asarray(got).view(np.int64))
 
 
-@pytest.mark.parametrize("unit", ["s", "ns"])
-def test_timedelta_mean_rounds_half_to_even(impl, unit):
-    group_idx = np.array([0, 0, 1, 1, 1])
-    a = np.array([1, 2, 1, 2, 4], dtype=f"m8[{unit}]")
-    res = impl.aggregate(group_idx, a, func="mean", size=2)
-    assert res.dtype == a.dtype
-    np.testing.assert_array_equal(res, np.array([2, 2], dtype=a.dtype))
-    # the half of a second rounds to the even neighbour
-    a_tie = np.array([1, 2], dtype=f"m8[{unit}]")
-    res_tie = impl.aggregate(np.array([0, 0]), a_tie, func="mean", size=1)
-    assert int(np.asarray(res_tie).view(np.int64)[0]) == 2
+@pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian"])
+@pytest.mark.parametrize("kind", ["M8[ns]", "m8[ns]"])
+def test_mean_and_median_beyond_reference_are_exact(impl, rng, func, kind):
+    # ticks where the sums of numpy wrap or leave float64, so the python
+    # integers are the yardstick: the ends of int64, random ns timestamps
+    # around 2**62 and before 1970 (the limb sums, corrected by the count of
+    # the negatives), groups spanning more than int64 reaches (the kernel
+    # refuses its deviations and the limb sums answer), the mean of dates,
+    # which the reference does not know (#278) - and the half of a tick cut
+    # towards zero on both sides of it.  The nan forms leave the NaT out
+    if kind.startswith("M") and "median" in func:
+        pytest.skip("numpy refuses the median of dates")
+    groups = [
+        [INT64_MAX - 2, INT64_MAX - 1],
+        [NAT + 1, NAT + 2],
+        [NAT + 1, NAT + 2, NAT + 4],
+        [NAT + 1, INT64_MAX - 1],
+        [NAT + 1, NAT, INT64_MAX - 1],
+        [2**62, 2**62 + 1, 2**62 + 3],
+        [-(2**62), -(2**62) - 1],
+        [-(2**62), 2**62 + 5],
+        [-(2**62) - 5, 2**62],
+        [-(2**62) - 5, NAT, 2**62, 2**62 + 7],
+        rng.integers(2**62, 2**62 + 10**7, 24).tolist(),
+        (-rng.integers(0, 2**62, 24)).tolist(),
+        rng.integers(2**62, 2**62 + 10**6, 10).tolist(),
+    ]
+    for group in groups:
+        # (a call of its own per group: one group the kernel refuses sends the
+        # whole call to the limb sums, which would answer for the others too)
+        ticks = np.array(group, dtype=np.int64)
+        got = int(
+            np.asarray(impl.aggregate(np.zeros(len(group), dtype=int), ticks.view(kind), func=func)).view(np.int64)[0]
+        )
+        if NAT in group and not func.startswith("nan"):
+            assert got == NAT
+            continue
+        values = sorted(value for value in group if value != NAT)
+        middle = len(values) // 2
+        if func.endswith("mean"):
+            want = _cut_towards_zero(Fraction(sum(values), len(values)))
+        elif len(values) % 2:
+            want = values[middle]
+        else:
+            want = _cut_towards_zero(Fraction(values[middle - 1] + values[middle], 2))
+        assert got == want, (group, func)
 
 
-def test_datetime_mean_is_exact_beyond_float64(impl, rng):
-    # ns ticks around 2**62: their sums leave the window float64 represents
-    # exactly - the limb sums of the wrapper keep the mean exact, and the
-    # python integers are the yardstick
-    group_idx = rng.integers(0, 8, size=200)
-    ticks = rng.integers(2**62, 2**62 + 10**7, size=200, dtype=np.int64)
-    a = ticks.view("M8[ns]")
-    res = impl.aggregate(group_idx, a, func="mean", size=8)
-    for g in range(8):
-        mask = group_idx == g
-        want = _round_half_even(Fraction(int(ticks[mask].astype(object).sum()), int(mask.sum())))
-        assert int(np.asarray(res).view(np.int64)[g]) == want
+@pytest.mark.parametrize("pair", [[0, 3], [-3, 0]], ids=str)
+def test_quantile_sweep_is_monotonic_without_jump_at_half(impl, pair):
+    # the quantile grows with q and has no jump at a half: numpy's anchor
+    # switches to the upper tick there, and [0s, 3s] answers 1s at 0.49 and
+    # 2s at 0.5 (numpy/numpy#33692) - the exact value cut once answers 1s on
+    # both sides
+    a = np.array(pair, dtype=np.int64).view("m8[s]")
+    group_idx = np.array([0, 0])
+    qs = sorted({*np.linspace(0, 1, 101).tolist(), 0.49, 0.5, 0.51})
+    got = [int(np.asarray(impl.aggregate(group_idx, a, func="quantile", q=q)).view(np.int64)[0]) for q in qs]
+    want = [_cut_towards_zero(pair[0] + (pair[1] - pair[0]) * Fraction(q)) for q in qs]
+    assert got == want
+    assert got == sorted(got)
+    assert got[qs.index(0.49)] == got[qs.index(0.5)] == _cut_towards_zero(Fraction(sum(pair), 2))
 
 
-def test_datetime_mean_negative_ticks_exact(impl, rng):
-    # the ticks before 1970 are negative - the limb sums of the signed
-    # pattern are corrected by the count of the negatives
-    group_idx = rng.integers(0, 5, size=120)
-    ticks = -rng.integers(0, 2**62, size=120, dtype=np.int64)
-    a = ticks.view("M8[ns]")
-    res = impl.aggregate(group_idx, a, func="mean", dtype=np.int64, size=5)
-    for g in range(5):
-        mask = group_idx == g
-        want = _round_half_even(Fraction(int(ticks[mask].astype(object).sum()), int(mask.sum())))
-        assert int(res[g]) == want
+@pytest.mark.parametrize(
+    ("values", "func", "q"),
+    [
+        *[pytest.param(pair, "quantile", 0.5, id=f"{pair}-0.5") for pair in ISSUE_33692_PAIRS],
+        pytest.param(list(range(101)), "quantile", 0.29, id="0..100-0.29"),
+        pytest.param(list(range(101)), "percentile", 58, id="0..100-percentile-58"),
+    ],
+)
+def test_temporal_quantile_answers_like_pandas(impl, values, func, q):
+    # the decision of numpy/numpy#33692 and its limit, against pandas: the
+    # quantile at a half is the median, where numpy's rounds a positive half
+    # up - and the answer is exact for the float q, whose position may lie a
+    # few ulp below a whole index (0.29 * 100 is 28.999999999999996, and 28
+    # is the answer, where numpy anchors at the upper tick and answers 29 -
+    # #310 asks whether to snap such a position)
+    pd = pytest.importorskip("pandas")
+    a = np.array(values, dtype=np.int64).view("m8[ns]")
+    group_idx = np.zeros(len(values), dtype=int)
+    got = impl.aggregate(group_idx, a, func=func, q=q)
+    fraction = q / 100 if func == "percentile" else q
+    assert int(np.asarray(got).view(np.int64)[0]) == pd.Series(a).quantile(fraction).value
+    np.testing.assert_array_equal(got, aggregate_ref(group_idx, a, func=func, q=q))
 
 
 @pytest.mark.parametrize("func", ["mean", "nanmean"])
@@ -238,36 +308,48 @@ def test_mean_of_ticks_keeps_unit(impl):
     a = np.array([1, 2, 4], dtype="m8[ns]")
     res = impl.aggregate(group_idx, a, func="mean", size=1)
     assert res.dtype == a.dtype
-    # 7 / 3 = 2.333... - the tick answer rounds half to even, so 2
+    # 7 / 3 = 2.333... - the tick answer cuts the fraction, so 2
     np.testing.assert_array_equal(res, np.array([2], dtype="m8[ns]"))
 
 
 @pytest.mark.mt
-def test_parallel_path_of_mean_answers_same(impl, rng):
+@pytest.mark.parametrize("func", ["mean", "nanmean"])
+@pytest.mark.parametrize("spread", ["close", "across int64"])
+def test_parallel_path_of_mean_is_exact(impl, rng, func, spread):
     # the parallel path splits the data into chunks, and every chunk measures
     # its deviations from its own origin - the mean must not depend on the
     # origin, and the chunks of the data know their values by their place in
-    # the chunk, not by their place in the data.  The data is big enough for
-    # the parallel path to run at all.
+    # the chunk, not by their place in the data.  The groups of ticks close
+    # to each other stay in the kernel; the ones whose ticks lie further apart
+    # than int64 reaches fold their deviations, the span of the folded
+    # extrema sends them to the limb sums.  The data is big enough for the
+    # parallel path to run at all
     size = 300_000
-    groups = 500
+    groups = 200
     group_idx = rng.integers(0, groups, size).astype(np.int64)
-    ticks = rng.integers(2**62, 2**62 + 10**9, size, dtype=np.int64)
-    a = ticks.view("M8[ns]")
-    # every fifth value is the NaT of its group
-    a[::5] = np.datetime64("NaT", "ns")
-    parallel = impl.aggregate(group_idx, a, func="mean", size=groups)
-    if impl_name(impl) == "numba":
-        # the sequential kernel of the numba backend is the yardstick
-        sequential = npg_numba.dispatching._tick_ops["mean"](group_idx, ticks, groups)
-        np.testing.assert_array_equal(np.asarray(parallel).view(np.int64), sequential)
-    # and the answer is the exact mean of the ticks, NaT and all
+    if spread == "close":
+        ticks = rng.integers(2**62, 2**62 + 10**9, size, dtype=np.int64)
+    else:
+        ticks = rng.integers(-(2**62), 2**62, size, dtype=np.int64)
+        # every group spans past int64: one tick near each end
+        ticks[:groups] = NAT + 1 + rng.integers(0, 2**40, groups)
+        ticks[groups : 2 * groups] = INT64_MAX - rng.integers(0, 2**40, groups)
+        group_idx[: 2 * groups] = np.tile(np.arange(groups), 2)
+    a = ticks.view("m8[ns]")
+    # a NaT in the groups of the first half - the plain mean answers NaT there
+    rows = np.arange(size)
+    a[(rows >= 2 * groups) & (rows % 7 == 0) & (group_idx < groups // 2)] = np.timedelta64("NaT", "ns")
+    got = np.asarray(impl.aggregate(group_idx, a, func=func, size=groups)).view(np.int64)
+    good = ~np.isnat(a)
+    sums = np.zeros(groups, dtype=object)
+    np.add.at(sums, group_idx[good], ticks[good].astype(object))
+    counts = np.bincount(group_idx[good], minlength=groups)
+    has_nat = np.bincount(group_idx[~good], minlength=groups) > 0
     for g in range(groups):
-        mask = group_idx == g
-        values = ticks[mask]
-        if not np.isnat(a[mask]).any():
-            want = _round_half_even(Fraction(int(values.astype(object).sum()), int(mask.sum())))
-            assert int(np.asarray(parallel).view(np.int64)[g]) == want
+        if func == "mean" and has_nat[g]:
+            assert got[g] == NAT
+        else:
+            assert int(got[g]) == _cut_towards_zero(Fraction(int(sums[g]), int(counts[g])))
 
 
 def test_bare_tick_mean_poisons_nat_of_group():
@@ -282,109 +364,36 @@ def test_bare_tick_mean_poisons_nat_of_group():
     np.testing.assert_array_equal(nan, np.array([10, 4], dtype=np.int64))
 
 
-@pytest.mark.parametrize(
-    "method, q",
-    [("linear", 0.1), ("linear", 0.25), ("linear", 0.5), ("linear", 0.75), ("linear", 0.9), ("midpoint", 0.5)],
-)
-def test_quantile_of_ticks_further_apart_than_int64_reaches(impl, q, method):
-    """Two durations of a nanosecond unit centuries apart: their difference
-    leaves int64, and the quantile between them is the one of the exact
-    difference, truncated towards zero like numpy's duration times float."""
-    lower, upper = -6 * 10**18, 6 * 10**18
-    a = np.array([lower, upper], dtype="timedelta64[ns]")
-    got = impl.aggregate(np.array([0, 0]), a, func="quantile", q=q, method=method)
-    gamma = 0.5 if method == "midpoint" else q
-    step = np.float64(upper - lower) * np.float64(gamma if gamma < 0.5 else 1 - gamma)
-    want = lower + int(step) if gamma < 0.5 else upper - int(step)
-    assert int(np.asarray(got).view(np.int64)[0]) == want
-
-
-def test_timedelta_median_of_huge_ticks_is_exact(impl, rng):
-    # ticks around 2**62 carry more bits than the 53 of a float64 mantissa:
-    # the mean of the two middles of an even group rounds the answer off the
-    # tick grid where float64 averages it, as np.median and the numeric
-    # kernel of the numba backend do - the exact integer mean of the ticks
-    # does not
-    group_idx = rng.integers(0, 40, 400).astype(np.int64)
-    ticks = rng.integers(2**62, 2**62 + 10**6, 400, dtype=np.int64)
+@pytest.mark.mt
+def test_parallel_path_of_median_and_quantile_answers_same(impl, rng):
+    # the groups are cut into ranges the threads work on alone - the answer
+    # must not depend on where the cut falls: the median is the one of the
+    # sequential kernel, the plain forms answer NaT for a group holding one,
+    # the nan forms the answer of the values that are left, and the quantile
+    # at a half is the median.  The data is big enough for the parallel path
+    # to run at all
+    size = 300_000
+    groups = 500
+    group_idx = rng.integers(0, groups, size).astype(np.int64)
+    ticks = rng.integers(-(2**62), 2**62, size, dtype=np.int64)
     a = ticks.view("m8[ns]")
-    res = impl.aggregate(group_idx, a, func="median", size=40)
-    counts = np.bincount(group_idx, minlength=40)
-    for g in range(40):
-        part = np.sort(ticks[group_idx == g])
-        m = counts[g]
-        want = (
-            int(part[m // 2])
-            if m % 2 == 1
-            else _round_half_even(Fraction(int(part[m // 2 - 1]) + int(part[m // 2]), 2))
-        )
-        assert int(np.asarray(res).view(np.int64)[g]) == want
-    # and the nan variant answers the same over the NaT it skips
-    a[::3] = np.datetime64("NaT", "ns")
-    res_nan = impl.aggregate(group_idx, a, func="nanmedian", size=40)
+    a[::5] = np.datetime64("NaT", "ns")
     good = ~np.isnat(a)
-    res_nan_ref = impl.aggregate(group_idx[good], a[good], func="nanmedian", size=40)
-    np.testing.assert_array_equal(np.asarray(res_nan).view(np.int64), np.asarray(res_nan_ref).view(np.int64))
-
-
-@pytest.mark.mt
-def test_parallel_path_of_median_answers_same(impl, rng):
-    # the groups are cut into ranges the threads work on alone - the answer
-    # must not depend on where the cut falls.  The data is big enough for the
-    # parallel path to run at all.
-    size = 300_000
-    groups = 500
-    group_idx = rng.integers(0, groups, size).astype(np.int64)
-    ticks = rng.integers(-(2**62), 2**62, size, dtype=np.int64)
-    a = ticks.view("m8[ns]")
-    a[::5] = np.datetime64("NaT", "ns")
-    parallel = impl.aggregate(group_idx, a, func="median", size=groups)
-    parallel_nan = impl.aggregate(group_idx, a, func="nanmedian", size=groups)
-    if impl_name(impl) == "numba":
-        # the sequential kernel of the numba backend is the yardstick - the
-        # plain one averages the NaT tick like any other, so its groups that
-        # hold a NaT are compared as the kernel answers them, and the rest
-        # as the plain answer of the aggregation (the NaT of the wrapper)
-        nat_groups = np.zeros(groups, dtype=bool)
-        np.maximum.at(nat_groups, group_idx[a.view(np.int64) == np.iinfo(np.int64).min], True)
-        sequential = npg_numba.dispatching._tick_ops["median"](group_idx, ticks, groups)
-        sequential_nan = npg_numba.dispatching._tick_ops["nanmedian"](group_idx, ticks, groups)
-        np.testing.assert_array_equal(
-            np.asarray(parallel).view(np.int64)[~nat_groups], np.asarray(sequential)[~nat_groups]
-        )
-        # the groups that hold a NaT answer the NaT of the wrapper
-        np.testing.assert_array_equal(
-            np.asarray(parallel).view(np.int64)[nat_groups], np.full(int(nat_groups.sum()), np.iinfo(np.int64).min)
-        )
-        np.testing.assert_array_equal(np.asarray(parallel_nan).view(np.int64), sequential_nan)
-
-
-@pytest.mark.mt
-def test_parallel_path_of_quantile_answers_same(impl, rng):
-    # the groups are cut into ranges the threads work on alone - the answer
-    # must not depend on where the cut falls.  The data is big enough for the
-    # parallel path to run at all.
-    size = 300_000
-    groups = 500
-    group_idx = rng.integers(0, groups, size).astype(np.int64)
-    ticks = rng.integers(-(2**62), 2**62, size, dtype=np.int64)
-    a = ticks.view("m8[ns]")
-    a[::5] = np.datetime64("NaT", "ns")
-    for func in ("quantile", "nanquantile"):
-        res = impl.aggregate(group_idx, a, func=func, q=0.5, size=groups)
-        # the nan variant answers the same as the plain one over the values
-        # that are left - and the plain one answers NaT for the groups that
-        # hold a NaT
-        good = ~np.isnat(a)
-        ref = impl.aggregate(group_idx[good], a[good], func="quantile", q=0.5, size=groups)
-        nat_groups = np.zeros(groups, dtype=bool)
-        np.maximum.at(nat_groups, group_idx[~good], True)
-        got = np.asarray(res).view(np.int64)
-        if func == "quantile":
-            assert np.isnat(np.asarray(res).view("m8[ns]")[nat_groups]).all()
-            assert np.array_equal(got[~nat_groups], np.asarray(ref).view(np.int64)[~nat_groups])
+    nat_groups = np.bincount(group_idx[~good], minlength=groups) > 0
+    left = impl.aggregate(group_idx[good], a[good], func="median", size=groups)
+    for prefix in ("", "nan"):
+        median = impl.aggregate(group_idx, a, func=prefix + "median", size=groups)
+        quantile = impl.aggregate(group_idx, a, func=prefix + "quantile", q=0.5, size=groups)
+        np.testing.assert_array_equal(quantile, median)
+        if prefix:
+            np.testing.assert_array_equal(median, left)
         else:
-            assert np.array_equal(got, np.asarray(ref).view(np.int64))
+            assert np.isnat(median[nat_groups]).all()
+            np.testing.assert_array_equal(median[~nat_groups], left[~nat_groups])
+    if impl_name(impl) == "numba":
+        # the sequential kernel of the nan median is the yardstick
+        sequential = npg_numba.dispatching._tick_ops["nanmedian"](group_idx, ticks, groups)
+        np.testing.assert_array_equal(np.asarray(left).view(np.int64), sequential)
 
 
 def test_bare_tick_median_poisons_nat_of_group():
@@ -401,9 +410,9 @@ def test_bare_tick_median_poisons_nat_of_group():
     nan = npg_numba.dispatching._tick_ops["nanmedian"](group_idx, ticks, 2)
     np.testing.assert_array_equal(nan, np.array([10, 4], dtype=np.int64))
     # an even group whose middles sum beyond the window of int64 - the exact
-    # average of (2**62, 2**62 + 1) is a half above 2**62, and half to even
-    # keeps the even neighbour
+    # average of (2**62, 2**62 + 1) is a half above 2**62, and of their
+    # negatives a half below -2**62: the half is cut towards zero
     edge = npg_numba.dispatching._tick_ops["nanmedian"](
-        np.array([0, 0]), np.array([2**62, 2**62 + 1], dtype=np.int64), 1
+        np.array([0, 0, 1, 1]), np.array([2**62, 2**62 + 1, -(2**62), -(2**62) - 1], dtype=np.int64), 2
     )
-    assert int(edge[0]) == 2**62
+    np.testing.assert_array_equal(edge, np.array([2**62, -(2**62)], dtype=np.int64))

@@ -1,13 +1,70 @@
 """The mean of integers where float64 would round it: the sums of the groups as
-python integers, shared by the backends and the temporal operations."""
+python integers, shared by the backends and the temporal operations - and the
+one cut of an exact quotient into an integer, towards zero like numpy's mean,
+which the mean, the median and the quantile of temporal values all take."""
 
-from typing import Any, SupportsFloat, cast
+from typing import Any, SupportsFloat, TypeVar, cast
 
 import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.typing import AScalar
-from numpy_groupies.validation import EXACT_FLOAT64_INTEGER_LIMIT, DefaultFillMarker
+from numpy_groupies.validation import (
+    EXACT_FLOAT64_INTEGER_LIMIT,
+    INTERPOLATION_FRACTION_OUT_OF_RANGE,
+    DefaultFillMarker,
+)
+
+# a python integer, the int64 of compiled code, or an object array of them
+_Quotient = TypeVar("_Quotient", int, npt.NDArray[np.object_])
+
+
+def cut_towards_zero(floor_quotient: _Quotient, has_remainder: bool | npt.NDArray[np.bool_]) -> _Quotient:
+    """The exact quotient of two integers with its fraction cut towards zero,
+    from its floor and whether the division left a remainder.
+
+    The integer answer of a mean and of the middle of two values, the one
+    numpy gives for the mean of durations and for a mean asked for in an
+    integer dtype: below zero the floor lies one under the cut where a
+    fraction was left.  Plain operators only, so python integers, object
+    arrays of them and the compiled kernels of the numba backend (which
+    compile this very function) cut alike.
+    """
+    # (mypy reads the sum once per form of the quotient: the int may meet a
+    # bool array there, and the object array sums to Any)
+    return floor_quotient + (has_remainder & (floor_quotient < 0))  # type: ignore[return-value, no-any-return]
+
+
+def divide_towards_zero(total: int, count: int) -> int:
+    """The exact quotient of two python integers, cut towards zero - of
+    either sign, the count not zero (python refuses a zero itself): divmod
+    answers the floor and the remainder for every sign of the two."""
+    quotient, remainder = divmod(total, count)
+    return cut_towards_zero(quotient, remainder != 0)
+
+
+def interpolate_ticks(lower: int, upper: int, gamma: float) -> int:
+    """The tick a fraction ``gamma`` of the way from ``lower`` to ``upper``:
+    the exact ``lower + (upper - lower) * gamma`` of the python integers and
+    the float, its fraction of a tick cut towards zero - the rule of the mean
+    and the median of temporal values, so the quantile at a half is the
+    median's middle, ``divide_towards_zero(lower + upper, 2)``, for every
+    pair of ticks.  A float is a dyadic fraction, so the product is an
+    exact quotient of integers: no tick is lost to a float64 product, however
+    far apart the two ticks lie.  The two ticks may come in either order -
+    the floor of divmod holds for a negative span as well.  ``gamma`` is in
+    [0, 1]; one outside, a nan among them, is refused in the words of the
+    compiled twin (``npg_numba.ops.order._interpolate_ticks``).
+    """
+    if not 0.0 <= gamma <= 1.0:
+        raise ValueError(INTERPOLATION_FRACTION_OUT_OF_RANGE)
+    if gamma == 0.0:
+        return lower
+    if gamma == 1.0:
+        return upper
+    numerator, denominator = gamma.as_integer_ratio()
+    quotient, remainder = divmod((upper - lower) * numerator, denominator)
+    return cut_towards_zero(lower + quotient, remainder != 0)
 
 
 def exact_integer_group_mean(
@@ -23,9 +80,10 @@ def exact_integer_group_mean(
     Values are split into 32-bit limbs (16-bit where the input holds more than
     2**21 values, so that no sum of limbs leaves what float64 holds exactly),
     each limb is summed exactly via ``bincount`` and the totals are combined
-    as python integers; the division is exact, the remainder rounds half to
-    even. An integer dtype gets the exact rounded quotient, otherwise the
-    exact float64 quotient.
+    as python integers; the division is exact.  An integer dtype gets the
+    exact quotient cut towards zero (``cut_towards_zero``), as numpy's mean
+    in an integer dtype and of durations cuts it - for every size of value -
+    otherwise the exact float64 quotient.
     """
     u = np.ascontiguousarray(a).view(np.uint64)
     # limb width: the limb sum must stay inside the exact-float64 window
@@ -70,10 +128,7 @@ def exact_integer_group_mean(
     else:
         fill = float(cast("SupportsFloat", fill_value))
     if np.issubdtype(dtype, np.integer):
-        rounded = quotients.copy()
-        bump = (2 * remainders > counts) | ((2 * remainders == counts) & (quotients % 2 == 1))
-        rounded[bump] += 1
-        ret = rounded.astype(np.int64)
+        ret = cut_towards_zero(quotients, remainders != 0).astype(np.int64)
     else:
         # long double holds every int64 quotient exactly, so the assembled
         # float64 stays within half an ulp of the exact quotient
