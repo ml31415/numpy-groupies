@@ -9,7 +9,7 @@ from numpy_groupies.npg_numba.jit import njit_stable
 
 
 @njit_stable
-def multiply_c(x: Any, y: Any) -> Any:
+def multiply(x: Any, y: Any) -> Any:
     """The product numpy's multiply answers, of an accumulator ``x`` and a
     value ``y``.
 

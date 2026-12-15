@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
-from numpy_groupies.npg_numba.arithmetic import multiply_c
+from numpy_groupies.npg_numba.arithmetic import multiply
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import build_custom_kernel, build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
@@ -214,11 +214,11 @@ def _prod_init(
 def _prod_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     cur = st.out[ri]
     if isinstance(cur, (complex, np.complex64)):
-        # numpy's product, not numba's (see multiply_c); the accumulator
+        # numpy's product, not numba's (see multiply); the accumulator
         # decides, a real value of a call that asks for a complex dtype
         # included
         st.untouched[ri] = False
-        st.out[ri] = multiply_c(cur, val)
+        st.out[ri] = multiply(cur, val)
     else:
         if st.track:
             st.untouched[ri] = False
@@ -234,7 +234,7 @@ def _prod_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value
         # a nan and a negative zero into a positive one; the product resolved
         # into a local before the select
         st.untouched[ri] = st.untouched[ri] & (val != val)
-        product = multiply_c(cur, val)
+        product = multiply(cur, val)
         st.out[ri] = product if valid else cur
         return
     if st.track:
@@ -255,7 +255,7 @@ def _prod_combine(acc: ReductionState, other: ReductionState, fill_value: float,
     if np.iscomplexobj(out):
         untouched: np.ndarray = acc.untouched
         for g in range(out.size):
-            product = multiply_c(out[g], other.out[g])
+            product = multiply(out[g], other.out[g])
             if not other.untouched[g]:
                 out[g] = other.out[g] if untouched[g] else product
                 untouched[g] = False

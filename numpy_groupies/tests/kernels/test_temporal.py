@@ -413,7 +413,7 @@ warnings.simplefilter("error")
 from fractions import Fraction
 from numpy_groupies.npg_numba.ops.order import _interpolate_ticks
 from numpy_groupies.npg_numba.ops.averaging import (
-    _add_with_carry_c, _cut_mean_of_words_c, _int64_of_magnitude_c, _mean_of_words_c,
+    _add_with_carry, _cut_mean_of_words, _int64_of_magnitude, _mean_of_words,
 )
 assert not hasattr(_interpolate_ticks, "py_func"), "compiled"
 lo, hi = -(2**63), 2**63 - 1
@@ -440,11 +440,11 @@ for _ in range(200):
 for group in groups:
     high, low = 0, 0
     for value in group:
-        low, carry = _add_with_carry_c(low, value)
+        low, carry = _add_with_carry(low, value)
         high += carry
     exact = Fraction(sum(group), len(group))
-    assert float(_mean_of_words_c(high, low, len(group))) == float(exact), group
-    assert int(_int64_of_magnitude_c(*_cut_mean_of_words_c(high, low, len(group)))) == int(exact), group
+    assert float(_mean_of_words(high, low, len(group))) == float(exact), group
+    assert int(_int64_of_magnitude(*_cut_mean_of_words(high, low, len(group)))) == int(exact), group
 """
     env = {**os.environ, "NUMBA_DISABLE_JIT": "1"}
     done = subprocess.run(

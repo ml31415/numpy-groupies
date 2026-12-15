@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
-from numpy_groupies.npg_numba.arithmetic import multiply_c
+from numpy_groupies.npg_numba.arithmetic import multiply
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.rules import rule_same, rule_widen_int
 from numpy_groupies.npg_numba.ordering import is_less
@@ -113,7 +113,7 @@ def _cumprod_update(st: CumulativeState, ri: int, i: int, val: float, fill_value
         # complex dtype included
         first = st.pending[ri]
         st.pending[ri] = False
-        product = multiply_c(cur, val)
+        product = multiply(cur, val)
         st.running[ri] = val if first else product
     else:
         # 1 times a real value is that value, the sign of a zero, an infinity
@@ -129,7 +129,7 @@ def _cumprod_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_v
         valid = val == val
         first = st.pending[ri]
         st.pending[ri] = first & (val != val)
-        product = multiply_c(cur, val)
+        product = multiply(cur, val)
         st.running[ri] = (val if first else product) if valid else cur
     elif isinstance(val, (float, np.float32)):
         st.running[ri] *= val if val == val else 1.0

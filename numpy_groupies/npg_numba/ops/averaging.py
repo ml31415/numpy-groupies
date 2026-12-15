@@ -193,7 +193,7 @@ _COUNT, _LOW = 0, 1
 
 
 @njit_stable(name="bits_of_int64")
-def _bits_of_int64_c(value: int) -> np.uint64:
+def _bits_of_int64(value: int) -> np.uint64:
     """The two's-complement bits of an int64, as a uint64: the value itself
     where it is not negative, ``value + 2**64`` where it is - spelled out in
     two halves inside the range of their arithmetic, not as a cast of a
@@ -205,33 +205,33 @@ def _bits_of_int64_c(value: int) -> np.uint64:
 
 
 @njit_stable(name="int64_of_bits")
-def _int64_of_bits_c(bits: np.uint64) -> int:
+def _int64_of_bits(bits: np.uint64) -> int:
     """The int64 whose two's-complement bits a uint64 holds - the inverse of
-    ``_bits_of_int64_c``, spelled out the same way."""
+    ``_bits_of_int64``, spelled out the same way."""
     if bits <= _INT64_MAX_BITS:
         return int(np.int64(bits))
     return -int(np.int64(_ALL_BITS - bits)) - 1
 
 
 @njit_stable(name="add_with_carry")
-def _add_with_carry_c(low: int, value: int) -> tuple[int, int]:
+def _add_with_carry(low: int, value: int) -> tuple[int, int]:
     """The sum of two int64, wrapped into int64, and its carry into the high
     word: 1 where it passed the largest int64, -1 where it passed the
     smallest, 0 otherwise.  A wrap needs two operands of one sign and leaves
     a sum of the other, and the sign of either operand tells its direction.
     The sum is taken of the bits, spelled out in two halves inside the range
     of uint64 - compiled, the one addition that wraps."""
-    low_bits = _bits_of_int64_c(low)
-    value_bits = _bits_of_int64_c(value)
+    low_bits = _bits_of_int64(low)
+    value_bits = _bits_of_int64(value)
     room = _ALL_BITS - low_bits
     total = value_bits - room - _ONE if value_bits > room else low_bits + value_bits
     if ((low_bits ^ total) & (value_bits ^ total)) >> _SIGN_SHIFT:
-        return _int64_of_bits_c(total), 1 if value >= 0 else -1
-    return _int64_of_bits_c(total), 0
+        return _int64_of_bits(total), 1 if value >= 0 else -1
+    return _int64_of_bits(total), 0
 
 
 @njit_stable(name="fold_tallies")
-def _fold_tallies_c(
+def _fold_tallies(
     tallies: npt.NDArray[np.int64],
     high: npt.NDArray[np.int64],
     other_tallies: npt.NDArray[np.int64],
@@ -241,14 +241,14 @@ def _fold_tallies_c(
     data, added to the ones of this chunk: the counts, and the sums in their
     words - exact, so the order of the chunks changes no bit of the answer."""
     for g in range(tallies.shape[0]):
-        low, carry = _add_with_carry_c(tallies[g, _LOW], other_tallies[g, _LOW])
+        low, carry = _add_with_carry(tallies[g, _LOW], other_tallies[g, _LOW])
         tallies[g, _COUNT] += other_tallies[g, _COUNT]
         tallies[g, _LOW] = low
         high[g] += other_high[g] + carry
 
 
 @njit_stable(name="magnitude_of_words")
-def _magnitude_of_words_c(high: int, low: int) -> tuple[bool, np.uint64, np.uint64]:
+def _magnitude_of_words(high: int, low: int) -> tuple[bool, np.uint64, np.uint64]:
     """The sum ``high * 2**64 + low`` of the words as its sign and the high and
     the low word of its magnitude, both unsigned.  Assumes a magnitude below
     2**127, the one of every sum of fewer than 2**63 values.
@@ -257,7 +257,7 @@ def _magnitude_of_words_c(high: int, low: int) -> tuple[bool, np.uint64, np.uint
     word takes one less there; a negative sum is the two's complement of its
     magnitude in the two words.
     """
-    low_bits = _bits_of_int64_c(low)
+    low_bits = _bits_of_int64(low)
     top = high - 1 if low < 0 else high
     if top >= 0:
         return False, np.uint64(top), low_bits
@@ -267,7 +267,7 @@ def _magnitude_of_words_c(high: int, low: int) -> tuple[bool, np.uint64, np.uint
 
 
 @njit_stable(name="divide_words")
-def _divide_words_c(high: np.uint64, low: np.uint64, divisor: np.uint64) -> tuple[np.uint64, np.uint64]:
+def _divide_words(high: np.uint64, low: np.uint64, divisor: np.uint64) -> tuple[np.uint64, np.uint64]:
     """The quotient and the remainder of ``high * 2**64 + low`` by the divisor.
 
     Assumes ``high < divisor < 2**63``: the quotient is a word, and the
@@ -290,7 +290,7 @@ def _divide_words_c(high: np.uint64, low: np.uint64, divisor: np.uint64) -> tupl
 
 
 @njit_stable(name="round_quotient")
-def _round_quotient_c(quotient: np.uint64, remainder: np.uint64, divisor: np.uint64) -> float:
+def _round_quotient(quotient: np.uint64, remainder: np.uint64, divisor: np.uint64) -> float:
     """``quotient + remainder / divisor``, rounded to the nearest float64 (ties
     to even) once - the float of the exact quotient.  Assumes ``remainder <
     divisor < 2**63``.
@@ -318,24 +318,24 @@ def _round_quotient_c(quotient: np.uint64, remainder: np.uint64, divisor: np.uin
 
 
 @njit_stable(name="exact_mean_of_words")
-def _exact_mean_of_words_c(high: int, low: int, count: int) -> float:
+def _exact_mean_of_words(high: int, low: int, count: int) -> float:
     """The exact mean of a group from the words of its sum, rounded to the
     nearest float64 once, for every sum.  Assumes ``0 < count < 2**63``."""
-    negative, magnitude_high, magnitude_low = _magnitude_of_words_c(high, low)
+    negative, magnitude_high, magnitude_low = _magnitude_of_words(high, low)
     divisor = np.uint64(count)
-    quotient, remainder = _divide_words_c(magnitude_high, magnitude_low, divisor)
-    mean = _round_quotient_c(quotient, remainder, divisor)
+    quotient, remainder = _divide_words(magnitude_high, magnitude_low, divisor)
+    mean = _round_quotient(quotient, remainder, divisor)
     return -mean if negative else mean
 
 
 @njit_stable(name="mean_of_words")
-def _mean_of_words_c(high: int, low: int, count: int) -> float:
+def _mean_of_words(high: int, low: int, count: int) -> float:
     """The exact mean of a group from the words of its sum, rounded to the
     nearest float64 once.  Where the sum and the count are floats exactly,
     the float division rounds the exact quotient itself - the common case,
     the one division of the floats the mean always was, small enough to be
     inlined into the loop over the groups; the others take the long way
-    (``_exact_mean_of_words_c``)."""
+    (``_exact_mean_of_words``)."""
     if (
         high == 0
         and -EXACT_FLOAT64_INTEGER_LIMIT <= low <= EXACT_FLOAT64_INTEGER_LIMIT
@@ -343,23 +343,23 @@ def _mean_of_words_c(high: int, low: int, count: int) -> float:
     ):
         exact: float = np.float64(low) / np.float64(count)
         return exact
-    return _exact_mean_of_words_c(high, low, count)
+    return _exact_mean_of_words(high, low, count)
 
 
 @njit_stable(name="cut_mean_of_words")
-def _cut_mean_of_words_c(high: int, low: int, count: int) -> tuple[bool, np.uint64]:
+def _cut_mean_of_words(high: int, low: int, count: int) -> tuple[bool, np.uint64]:
     """The exact mean of a group from the words of its sum, its fraction cut
     towards zero - the integer answer of numpy's mean (#284) and of the mean
     of ticks (#282): the sign, and the floor of the magnitude, which is the
     cut.  Assumes ``0 < count < 2**63``; the mean lies between the extremes
     of the group, so its magnitude is a word."""
-    negative, magnitude_high, magnitude_low = _magnitude_of_words_c(high, low)
-    quotient, _remainder = _divide_words_c(magnitude_high, magnitude_low, np.uint64(count))
+    negative, magnitude_high, magnitude_low = _magnitude_of_words(high, low)
+    quotient, _remainder = _divide_words(magnitude_high, magnitude_low, np.uint64(count))
     return negative, quotient
 
 
 @njit_stable(name="uint64_of_magnitude")
-def _uint64_of_magnitude_c(negative: bool, magnitude: np.uint64) -> np.uint64:
+def _uint64_of_magnitude(negative: bool, magnitude: np.uint64) -> np.uint64:
     """The uint64 of a sign and a magnitude - exact for a positive one, a
     negative one wraps like numpy's cast of a negative integer into an
     unsigned dtype."""
@@ -369,14 +369,14 @@ def _uint64_of_magnitude_c(negative: bool, magnitude: np.uint64) -> np.uint64:
 
 
 @njit_stable(name="int64_of_magnitude")
-def _int64_of_magnitude_c(negative: bool, magnitude: np.uint64) -> int:
+def _int64_of_magnitude(negative: bool, magnitude: np.uint64) -> int:
     """The int64 of a sign and a magnitude - exact up to 2**63 for a negative
     one and 2**63 - 1 for a positive one, the mean of every group of int64;
     the mean of uint64 values beyond 2**63 - 1 wraps into it like numpy's
     cast of it.  A negative sign with the magnitude zero - a negative mean
     above -1, cut - is the zero.  The two's complement of the uint64 answer,
     read as the int64 of its bits."""
-    return _int64_of_bits_c(_uint64_of_magnitude_c(negative, magnitude))
+    return _int64_of_bits(_uint64_of_magnitude(negative, magnitude))
 
 
 # the mean of a group as the answer takes it: the float of an inexact answer,
@@ -400,8 +400,8 @@ def _answer_of_words_overload(fill: float, high: int, low: int, count: int) -> C
     if isinstance(fill, nb.types.Integer) and not fill_type.signed:
 
         def _impl_unsigned(fill: float, high: int, low: int, count: int) -> _MeanAnswer:
-            negative, magnitude = _cut_mean_of_words_c(high, low, count)
-            return _uint64_of_magnitude_c(negative, magnitude)
+            negative, magnitude = _cut_mean_of_words(high, low, count)
+            return _uint64_of_magnitude(negative, magnitude)
 
         return _impl_unsigned
 
@@ -411,19 +411,19 @@ def _answer_of_words_overload(fill: float, high: int, low: int, count: int) -> C
             if high == 0:
                 # a sum inside int64, the common case: its floor quotient, cut
                 return cut_towards_zero_c(low // count, low % count != 0)
-            negative, magnitude = _cut_mean_of_words_c(high, low, count)
-            return _int64_of_magnitude_c(negative, magnitude)
+            negative, magnitude = _cut_mean_of_words(high, low, count)
+            return _int64_of_magnitude(negative, magnitude)
 
         return _impl_signed
 
     def _impl_float(fill: float, high: int, low: int, count: int) -> _MeanAnswer:
-        return _mean_of_words_c(high, low, count)
+        return _mean_of_words(high, low, count)
 
     return _impl_float
 
 
 @njit_stable(name="answer_means_of_tallies")
-def _answer_means_of_tallies_c(
+def _answer_means_of_tallies(
     out: npt.NDArray[np.number], tallies: npt.NDArray[np.int64], high: npt.NDArray[np.int64], fill: float
 ) -> None:
     """The mean of every group from the words of its sum, written into the
@@ -455,7 +455,7 @@ class IntegerMeanState(NamedTuple):
     """The state of the mean of integers and booleans: the answer, the
     tallies of the groups (the count and the low word of the exact sum,
     ``_COUNT`` and ``_LOW``), the high words of the sums (see
-    ``_add_with_carry_c``) and the fill of the answer."""
+    ``_add_with_carry``) and the fill of the answer."""
 
     out: npt.NDArray[np.number]
     tallies: npt.NDArray[np.int64]
@@ -543,7 +543,7 @@ def _word_of_value_overload(val: float) -> Callable[..., tuple[int, int]]:
         def _impl_uint64(val: float) -> tuple[int, int]:
             # a uint64 beyond the largest int64 is 2**64 plus the int64 of its
             # very bits
-            return 1 if val > _INT64_MAX_BITS else 0, _int64_of_bits_c(np.uint64(val))
+            return 1 if val > _INT64_MAX_BITS else 0, _int64_of_bits(np.uint64(val))
 
         return _impl_uint64
 
@@ -571,7 +571,7 @@ def _add_to_mean_overload(st: MeanState | IntegerMeanState, ri: int, val: float)
             # (measured) - the update of the tick mean spells the same rule
             # (``_tick_mean_update_factory``), keep the two alike
             wrap, value = _word_of_value(val)
-            low, carry = _add_with_carry_c(st.tallies[ri, _LOW], value)
+            low, carry = _add_with_carry(st.tallies[ri, _LOW], value)
             st.tallies[ri, _COUNT] += 1
             st.tallies[ri, _LOW] = low
             if carry + wrap != 0:
@@ -605,7 +605,7 @@ def _answer_mean_groups_overload(st: MeanState | IntegerMeanState) -> Callable[.
     if state_type.instance_class is IntegerMeanState:
 
         def _impl_integer(st: MeanState | IntegerMeanState) -> None:
-            _answer_means_of_tallies_c(st.out, st.tallies, st.high, st.fill[0])
+            _answer_means_of_tallies(st.out, st.tallies, st.high, st.fill[0])
 
         return _impl_integer
 
@@ -675,7 +675,7 @@ def _combine_mean_states_overload(
     if acc_type.instance_class is IntegerMeanState:
 
         def _impl_integer(acc: MeanState | IntegerMeanState, other: MeanState | IntegerMeanState) -> None:
-            _fold_tallies_c(acc.tallies, acc.high, other.tallies, other.high)
+            _fold_tallies(acc.tallies, acc.high, other.tallies, other.high)
 
         return _impl_integer
 
@@ -754,7 +754,7 @@ def _tick_mean_update_factory(nans: bool) -> Callable[..., None]:
                 st.poisoned[ri] = True
             # the tallies of the mean of integers, the rule of ``_add_to_mean``
             # spelled out for the same reason - keep the two alike
-            low, carry = _add_with_carry_c(st.tallies[ri, _LOW], val)
+            low, carry = _add_with_carry(st.tallies[ri, _LOW], val)
             st.tallies[ri, _COUNT] += 1
             st.tallies[ri, _LOW] = low
             if carry != 0:
@@ -774,7 +774,7 @@ def _tick_mean_gate(st: TickMeanState, n_values: int) -> None:
     a NaT poisons, and the fill tick of a group without a value.  Answered in
     one loop, like the mean of numbers (``_mean_gate``)."""
     out: np.ndarray = st.out
-    _answer_means_of_tallies_c(out, st.tallies, st.high, st.fill[0])
+    _answer_means_of_tallies(out, st.tallies, st.high, st.fill[0])
     poisoned: np.ndarray = st.poisoned
     for g in range(out.size):
         if poisoned[g]:
@@ -784,7 +784,7 @@ def _tick_mean_gate(st: TickMeanState, n_values: int) -> None:
 def _tick_mean_combine(acc: TickMeanState, other: TickMeanState, fill_value: int, extra: ExtraSlot) -> None:
     """The states of two chunks of the data, folded into one: the counts and
     the sums add up, a poisoned group stays poisoned."""
-    _fold_tallies_c(acc.tallies, acc.high, other.tallies, other.high)
+    _fold_tallies(acc.tallies, acc.high, other.tallies, other.high)
     poisoned: np.ndarray = acc.poisoned
     poisoned |= other.poisoned
 
