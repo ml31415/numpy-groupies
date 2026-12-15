@@ -89,6 +89,8 @@ _REFUSED_CALLS = [
         {"func": "sum", "fill_value": 1j, "dtype": "f4"},
         # None fills the collecting function alone
         {"func": "sum", "fill_value": None},
+        # a group holds one value, and a sequence names one per place (#328)
+        {"func": "sum", "fill_value": [1, 2]},
     ),
     *_calls(FLOATS)(
         {"func": "mean", "fill_value": 1j, "dtype": np.float32},
@@ -155,17 +157,17 @@ _REFUSED_CALLS = [
         {"func": "max", "fill_value": 1.5, "dtype": np.int64},
         {"func": "max", "fill_value": np.timedelta64(5, "s")},
         {"func": "any", "fill_value": 2.0},
-        # a fill that names no date, and what numpy computes nothing of
-        {"func": "max", "fill_value": 2.5},
-        {"func": "first", "fill_value": "x"},
-        {"func": "sum"},
-        {"func": "nanmedian"},
+        # a date is no flag, and no sequence one value (#328)
+        {"func": "anynan", "fill_value": np.datetime64(1, "s")},
+        # an answer of dates keeps their dtype: no ticks, no other unit (#340)
+        {"func": "last", "dtype": np.int64},
+        {"func": "mean", "dtype": np.float64},
+        {"func": "first", "fill_value": 7, "dtype": "M8[s]"},
     ),
     *_calls(DURATIONS)(
         {"func": "max", "dtype": "M8[s]"},
         {"func": "argmax", "fill_value": np.timedelta64(5, "s")},
-        {"func": "var"},
-        {"func": "nancumprod"},
+        {"func": "max", "dtype": np.int64},
         # a fill the unit of the values holds no whole number of ticks of,
         # which their unit would cut (#335)
         {"func": "sum", "fill_value": np.timedelta64(1500, "ms")},
@@ -179,7 +181,10 @@ _REFUSED_CALLS = [
         {"func": "sort", "fill_value": 2**63},
         {"func": "topk", "fill_value": -(2**70)},
         {"func": "max", "fill_value": 2**63},
+        # and a position or a count beyond intp (#338)
+        {"func": "argmax", "fill_value": 2**63},
     ),
+    *_calls(DATES)({"func": "len", "fill_value": 2**63}),
     # strings: handed out in a dtype of strings as wide as they are
     *_calls(STRINGS)(
         {"func": "first", "fill_value": 0},
@@ -296,28 +301,18 @@ _ANSWERED_CALLS = [
         {"func": "len", "dtype": np.int16},
     ),
     *_calls(DURATIONS)({"func": "sum", "fill_value": np.timedelta64(5, "s")}),
-    # a group without a value holds NaT, or the zero of the sums; a number is
-    # a tick of the unit of the values; the ticks in a dtype of numbers; the
-    # mean on the ticks (#263, #278)
+    # the fill and the dtype of dates the sweep along an axis does not ask
+    # (``test_temporal_axis``): a fill in another unit, and the dtype of the
+    # values, the one an answer of them takes (#340)
     *_calls(DATES)(
-        {"func": "max"},
-        {"func": "mean"},
-        {"func": "max", "fill_value": 7},
-        {"func": "first", "fill_value": 7, "dtype": "M8[s]"},
-        {"func": "last", "dtype": np.int64},
-        {"func": "mean", "dtype": np.float64},
-        {"func": "topk", "k": 2, "fill_value": 7},
         {"func": "max", "fill_value": np.datetime64(48, "h")},
+        {"func": "mean", "dtype": "M8[D]"},
     ),
-    # the mean of ticks float64 does not hold: exact, cut or rounded once
-    *_calls((2**62 + np.array([1, 2, 4])).view("M8[ns]"))({"func": "mean"}, {"func": "mean", "dtype": np.float64}),
-    *_calls(DURATIONS)({"func": "max", "dtype": np.int64}, {"func": "sum", "fill_value": 7}),
-    # the running extreme of the nan forms starts at the zero of the unit, or
-    # at the tick of a number (#264)
-    *_calls(DATES, NEGATIVE, skip_negative_idx=True)(
-        {"func": "nancummax"}, {"func": "nancummin", "fill_value": 7}, {"func": "sort", "fill_value": 7}
-    ),
-    *_calls(DURATIONS, NEGATIVE, skip_negative_idx=True)({"func": "nancummax", "fill_value": 7, "dtype": np.int64}),
+    # the mean of ticks float64 does not hold: exact, cut towards zero
+    *_calls((2**62 + np.array([1, 2, 4])).view("M8[ns]"))({"func": "mean"}),
+    # a duration of another unit among durations of numpy's generic unit: its
+    # ticks (#333)
+    *_calls(INTS.astype("m8"))({"func": "max", "fill_value": np.timedelta64(5, "s")}),
     # strings: handed out in a dtype of strings as wide as they are, ordered,
     # and widened for a longer fill (#279)
     *_calls(STRINGS)(
@@ -336,6 +331,8 @@ _REFUSED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 4)), {"func": "argmax", "fill_value": 2.0, "axis": 1}),
     (GROUP_IDX, np.ones((4, 2)), {"func": "len", "dtype": np.float64, "axis": 0}),
     (GROUP_IDX, np.ones((2, 3), int), {"func": "sort", "dtype": np.int64, "axis": 1}),
+    # a position of dates beyond intp, which a mark stands in for along an axis (#338)
+    (GROUP_IDX, np.ones((2, 3), int).astype("M8[D]"), {"func": "argmax", "fill_value": 2**63, "axis": 1}),
 ]
 _ANSWERED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "fill_value": 1.5, "axis": 1}),

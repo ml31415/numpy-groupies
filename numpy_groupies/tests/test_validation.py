@@ -20,6 +20,7 @@ import pytest
 from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
     check_complex_dtype,
+    check_fill_is_one_value,
     check_fill_kind,
     check_fill_of_result,
     check_filling_with_none,
@@ -29,6 +30,7 @@ from numpy_groupies.validation import (
     check_requested_dtype,
     check_scalar_input,
     check_string_function,
+    check_temporal_dtype,
     check_topk_input,
     check_topk_k,
     name_dtype,
@@ -329,6 +331,60 @@ def test_check_position_or_count_fill_refuses(func, fill, refuses_temporal, mess
     assert str(raised.value) == message
 
 
+@pytest.mark.parametrize(
+    ("func", "fill", "dtype"),
+    [
+        ("sum", 5, np.int64),
+        ("sum", np.array(5), np.int64),
+        ("anynan", False, bool),
+        ("max", np.datetime64(1, "s"), "M8[s]"),
+        # the sort, the topk, the collection and a callable have rules of their own
+        ("sort", [], np.int64),
+        ("topk", [1, 2], np.int64),
+        ("array", [1, 2], object),
+        (np.ptp, [1, 2], np.int64),
+        ("first", ["a"], "U3"),
+    ],
+    ids=_named,
+)
+def test_check_fill_is_one_value_takes(func, fill, dtype):
+    check_fill_is_one_value(func, fill, dtype)
+
+
+@pytest.mark.parametrize(
+    ("func", "fill", "dtype", "message"),
+    [
+        ("sum", [1, 2], np.int64, "fill_value [1, 2] is a sequence, which a result of int64 does not hold"),
+        ("cumsum", (1,), "f4", "fill_value (1,) is a sequence, which a result of float32 does not hold"),
+        (
+            "any",
+            np.array([True]),
+            bool,
+            "fill_value array([ True]) is a sequence, which a result of bool does not hold",
+        ),
+        (
+            "anynan",
+            np.datetime64(1, "s"),
+            bool,
+            "fill_value np.datetime64('1970-01-01T00:00:01') is a date, which a result of bool does not hold",
+        ),
+        (
+            "nanall",
+            np.timedelta64(5, "s"),
+            np.int64,
+            "fill_value np.timedelta64(5,'s') is a duration, which a result of bool does not hold",
+        ),
+    ],
+    ids=_named,
+)
+def test_check_fill_is_one_value_refuses(func, fill, dtype, message):
+    """A result of numbers or flags holds one value per group: no sequence,
+    and a flag no date and no duration (#328)."""
+    with pytest.raises(TypeError) as raised:
+        check_fill_is_one_value(func, fill, dtype)
+    assert str(raised.value) == message
+
+
 def test_check_filling_with_none():
     """``None`` fills the object answer of the collecting function alone."""
     check_filling_with_none("array")
@@ -349,8 +405,12 @@ def test_check_filling_with_none():
         ("nanlen", "uint8", None),
         ("any", bool, np.dtype("int64")),
         ("max", np.float32, np.dtype("int64")),
-        ("max", "M8[s]", np.dtype("M8[D]")),
-        ("sum", "m8[ms]", np.dtype("m8[s]")),
+        ("max", "M8[D]", np.dtype("M8[D]")),
+        ("sum", "timedelta64[s]", np.dtype("m8[s]")),
+        ("argmax", np.int32, np.dtype("M8[D]")),
+        ("nanlen", np.uint8, np.dtype("m8[s]")),
+        ("array", np.int64, np.dtype("m8[s]")),
+        (np.ptp, np.int64, np.dtype("m8[s]")),
         ("first", "U5", np.dtype("U3")),
         ("first", "U3", np.dtype("U3")),
         ("first", np.float64, np.dtype(object)),
@@ -365,8 +425,10 @@ def test_check_filling_with_none():
 )
 def test_check_requested_dtype_takes(func, dtype, values):
     """A dtype of the kind of the answer, a callable of the caller's own with
-    any dtype, and the values' rules only where the values are known."""
+    any dtype, and the values' rules only where the values are known - an
+    answer of dates or durations in their own dtype alone."""
     check_requested_dtype(func, dtype, values)
+    check_temporal_dtype(func, dtype, values)
 
 
 @pytest.mark.parametrize(
@@ -440,6 +502,34 @@ def test_check_requested_dtype_takes(func, dtype, values):
             np.dtype("M8[s]"),
             "sort answers in the dtype of the values and takes no dtype, not int64 - cast or view the answer instead",
         ),
+        # an answer of dates or durations keeps their dtype (#340)
+        (
+            "mean",
+            np.float64,
+            np.dtype("M8[D]"),
+            (
+                "an answer of datetime64[D] values keeps their dtype - mean takes no dtype float64: "
+                "cast the answer for their ticks or another unit"
+            ),
+        ),
+        (
+            "max",
+            "M8[s]",
+            np.dtype("M8[D]"),
+            (
+                "an answer of datetime64[D] values keeps their dtype - max takes no dtype datetime64[s]: "
+                "cast the answer for their ticks or another unit"
+            ),
+        ),
+        (
+            "nancumsum",
+            "i8",
+            np.dtype("m8[s]"),
+            (
+                "an answer of timedelta64[s] values keeps their dtype - nancumsum takes no dtype int64: "
+                "cast the answer for their ticks or another unit"
+            ),
+        ),
         # an object answer is the collection's and the one of a callable of the caller's own
         (
             "max",
@@ -463,9 +553,11 @@ def test_check_requested_dtype_takes(func, dtype, values):
     ids=_named,
 )
 def test_check_requested_dtype_refuses(func, dtype, values, message):
-    """A dtype of another kind than the answer is refused with a ``TypeError``."""
+    """A dtype of another kind than the answer is refused with a ``TypeError``,
+    and so is one of an answer of dates or durations that is not theirs."""
     with pytest.raises(TypeError) as raised:
         check_requested_dtype(func, dtype, values)
+        check_temporal_dtype(func, dtype, values)
     assert str(raised.value) == message
 
 

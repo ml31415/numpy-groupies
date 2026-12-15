@@ -12,9 +12,7 @@ out of it.  The length dependent widening the package applies is its own
 policy, pinned by explicit expectations in the tests of the dtypes, and a reference
 that copied it would no longer be independent of the implementation.  The
 memory order of a multi-dimensional result is not part of it either.  An
-answer of dates or durations is computed in their own dtype and handed out in
-the one asked for: another unit as numpy converts it, any other dtype as their
-ticks.
+answer of dates or durations is computed in their own dtype and takes no other.
 
 What it does share with the package is the rule book of a call
 (``numpy_groupies.validation``): which fill a result holds, which dtype an
@@ -57,12 +55,14 @@ from numpy_groupies.validation import (
     TEMPORAL_FUNCTION_REFUSED,
     TEMPORAL_KINDS,
     TOO_LARGE_FOR_SIZE,
+    check_fill_is_one_value,
     check_fill_kind,
     check_fill_of_result,
     check_filling_with_none,
     check_function_arguments,
     check_position_or_count_fill,
     check_requested_dtype,
+    check_temporal_dtype,
     check_topk_k,
     fill_unit_refusal,
     position_or_count_refusal,
@@ -154,14 +154,6 @@ def _temporal_mean_ref(values: npt.NDArray[np.generic], pos: npt.NDArray[np.inte
         return np.array("NaT", dtype=values.dtype)[()]
     # int() of a fraction cuts it towards zero
     return np.array(int(mean), dtype=np.int64).view(values.dtype)[()]
-
-
-def _temporal_float_mean_ref(values: npt.NDArray[np.generic], pos: npt.NDArray[np.integer]) -> float:
-    """the mean of one group of dates or durations asked for as a float: the
-    exact mean of their ticks, rounded once into a float - a NaT among the
-    values makes it a nan"""
-    mean = _exact_mean_of_ticks(values)
-    return float("nan") if mean is None else float(mean)
 
 
 def _mean_ref(values: np.ndarray, pos: npt.NDArray[np.integer]) -> Any:
@@ -765,9 +757,8 @@ _REF_REFUSED_OF_DATES = frozenset(
 )
 _REF_REFUSED_OF_DURATIONS = frozenset({"prod", "cumprod", "var", "std", "skew", "kurt", "trapezoid", "sumofsquares"})
 # the functions that answer a value of the dates or durations they are given:
-# a date of dates, a duration of durations - in their unit, or as their ticks
-# in a dtype of numbers asked for.  The sort, the topk and the mode have no
-# nan form
+# a date of dates, a duration of durations - in their unit and in no other
+# dtype.  The sort, the topk and the mode have no nan form
 _REF_TEMPORAL_VALUES = frozenset(
     {"sort", "topk", "mode"}
     | {
@@ -832,6 +823,10 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
                 raise tick_range_refusal(fill_value) from None
             if not is_exact:
                 raise fill_unit_refusal(fill_value, values_dtype)
+            # (a cast into numpy's generic unit keeps the unit of the fill:
+            # its ticks are read as ticks of the values, as the backends
+            # read them, #333)
+            held = held.view(np.int64).view(values_dtype)
     elif isinstance(fill_value, (bool, np.bool_, int, np.integer)):
         check_fill_of_result(fill_value, np.int64, requested=True)
         held = np.array(int(fill_value), dtype=np.int64).view(values_dtype)
@@ -839,18 +834,6 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
         raise temporal_fill_refusal(fill_value, values_dtype)
     # the fill as a scalar of numpy, as the values of a group are
     return cast("np.generic", held[()])
-
-
-def _temporal_answer_in(answer: np.ndarray, dtype: npt.DTypeLike | None) -> np.ndarray:
-    """an answer of dates or durations in the dtype asked for: dates or
-    durations of another unit as numpy converts them, and in any other dtype
-    their ticks - NaT the smallest of them - as numpy casts an int64"""
-    if dtype is None:
-        return answer
-    asked = np.dtype(dtype)
-    if asked.kind in TEMPORAL_KINDS:
-        return answer.astype(asked)
-    return answer.view(np.int64).astype(asked)
 
 
 def _refuse_a_fill_or_dtype(
@@ -864,9 +847,11 @@ def _refuse_a_fill_or_dtype(
     values are looked at: ``None`` where nothing holds it, a date or a
     duration among values of another kind (where the values have a dtype -
     a list is asked after it is one), a fill of a position or a count that is
-    no integer, a dtype of another kind than the answer, and a fill a dtype
-    asked for does not hold - or a flag that is none.  A callable is held to
-    the dtype it asks for as well, the collecting function too.
+    no integer, a fill of a flag that is no single value, a dtype of another
+    kind than the answer, a dtype of an answer of dates or durations that is
+    not theirs, and a fill a dtype asked for does not hold - or a flag that
+    is none.  A callable is held to the dtype it asks for as well, the
+    collecting function too.
     """
     if fill_value is None:
         check_filling_with_none(name or "")
@@ -874,7 +859,10 @@ def _refuse_a_fill_or_dtype(
         check_fill_kind(fill_value, values_dtype)
         _refuse_a_temporal_fill_of_a_position(name, fill_value, values_dtype)
     check_position_or_count_fill(name, fill_value)
+    if name in _REF_FLAGS:
+        check_fill_is_one_value(name, fill_value, bool)
     check_requested_dtype(name, dtype, values_dtype)
+    check_temporal_dtype(name, dtype, values_dtype)
     # the dtype asked for holds the fill - its default, or the one of the
     # caller - and a flag holds a flag whatever was asked for
     held_dtype = dtype if dtype is not None else (bool if name in _REF_FLAGS else None)
@@ -977,6 +965,7 @@ def aggregate_ref(
     if values_dtype is None:
         # the rules of the values, asked of a sequence once it is an array
         check_requested_dtype(name, dtype, a.dtype)
+        check_temporal_dtype(name, dtype, a.dtype)
         check_fill_kind(fill_value, a.dtype)
         _refuse_a_temporal_fill_of_a_position(name, fill_value, a.dtype)
 
@@ -985,21 +974,13 @@ def aggregate_ref(
     _refuse_a_topk_out_of_a_matrix(name, len(out_shape) + 1)
 
     call = _REF_FUNCS[name]
-    # an answer of dates or durations is computed in their own dtype, the fill
-    # read as one of them, and handed out in the dtype asked for after
-    temporal_dtype = None
+    # an answer of dates or durations is computed in their own dtype, the only
+    # one it takes, and the fill read as one of them
     if a.dtype.kind in TEMPORAL_KINDS:
         _refuse_what_numpy_refuses_of_temporal(name, a.dtype)
         if name in _REF_TEMPORAL_VALUES:
-            is_missing = _is_missing_fill(fill_value)
             fill_value = _temporal_fill_ref(name, fill_value, a.dtype)
-            if name in ("mean", "nanmean") and dtype is not None and np.dtype(dtype).kind == "f":
-                # the mean asked for as a float is no tick: the exact mean of
-                # the ticks as a float, and the missing mean a nan
-                call = _skip_nans(_temporal_float_mean_ref) if name == "nanmean" else _temporal_float_mean_ref
-                fill_value = np.nan if is_missing else int(np.asarray(fill_value).view(np.int64))
-            else:
-                temporal_dtype, dtype = dtype, None
+            dtype = None
 
     def _group_values(index: npt.NDArray[np.integer]) -> npt.NDArray[np.number]:
         """the values of one group, the arithmetic of the integers widened.
@@ -1071,7 +1052,7 @@ def aggregate_ref(
         ret = np.full((n_groups, k), fill, dtype=out_dtype)
         for group, value in results.items():
             ret[group, : len(value)] = value
-        return _temporal_answer_in(ret, temporal_dtype)
+        return ret
 
     if name in _REF_ONE_PER_ITEM:
         # the result holds one slot per input item, so a group that is not in
@@ -1099,7 +1080,7 @@ def aggregate_ref(
             ret[~in_group] = fill
         for group, values in results.items():
             ret[positions[group]] = values
-        return _temporal_answer_in(ret, temporal_dtype)
+        return ret
 
     out_dtype = np.dtype(dtype) if dtype is not None else _result_dtype(call, a.dtype)
     if fill_value is DEFAULT_FILL_VALUE:
@@ -1115,7 +1096,7 @@ def aggregate_ref(
     ret = np.full(out_shape, fill, dtype=out_dtype)
     for group, value in results.items():
         ret.flat[group] = value
-    return _temporal_answer_in(ret, temporal_dtype)
+    return ret
 
 
 def aggregate_ref_along_axis(

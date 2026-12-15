@@ -27,11 +27,13 @@ from numpy_groupies.validation import (
     FILL_STRING_TOO_LONG,
     NUMERIC_KINDS,
     PYTHON_KINDS,
+    check_fill_is_one_value,
     check_fill_kind,
     check_fill_of_result,
     check_filling_with_none,
     check_position_or_count_fill,
     check_requested_dtype,
+    check_temporal_dtype,
     # (the kernels of the numba backend ask the words of a fill of another kind here)
     fill_kind_refusal,  # noqa: F401
     holds_nan,
@@ -199,8 +201,10 @@ def check_fill_and_dtype(
     key = (func_name, fill_value, type(fill_value), dtype, values_dtype)
     try:
         hash(key)
-    except TypeError:
-        # a sequence of a fill, a dtype of a list: asked without the memo
+    except (TypeError, ValueError):
+        # a sequence of a fill, a dtype of a list, a duration of numpy's
+        # generic unit (whose hash raises a ValueError, #333): asked without
+        # the memo
         _check_fill_and_dtype(func_name, fill_value, dtype, values_dtype)
         return
     _check_fill_and_dtype_cached(*cast("tuple[Hashable, ...]", key))
@@ -226,7 +230,11 @@ def _check_fill_and_dtype(
     if values_dtype is not None:
         check_fill_kind(fill_value, values_dtype)
     check_position_or_count_fill(func_name, fill_value)
+    if answers_flag(func_name):
+        # the result of a flag is known before the input: a flag
+        check_fill_is_one_value(func_name, fill_value, bool)
     check_requested_dtype(func_name, dtype, values_dtype)
+    check_temporal_dtype(func_name, dtype, values_dtype)
     check_requested_fill(func_name, fill_value, dtype)
 
 
@@ -239,7 +247,9 @@ def check_fill_value(
 ) -> AFillValue | np.generic | npt.NDArray[np.generic]:
     """The fill value as the result holds it, refused where it holds none of it
     (``check_fill_of_result``) - ``requested`` says the dtype is the caller's.
-    A flag holds a flag, whatever the dtype."""
+    A flag holds a flag, whatever the dtype, and no result of numbers or
+    flags holds a sequence (``check_fill_is_one_value``)."""
+    check_fill_is_one_value(func, fill_value, dtype)
     if answers_flag(func):
         check_fill_of_result(fill_value, bool, requested=True)
         return None

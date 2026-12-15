@@ -19,8 +19,7 @@ from typing import Any, NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import TEMPORAL_KINDS, is_temporal_scalar, is_tick_number
-from numpy_groupies.exact import exact_integer_group_mean
+from numpy_groupies.dtypes import is_temporal_scalar, is_tick_number
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     resolve_fill_value,
@@ -34,6 +33,7 @@ from numpy_groupies.validation import (
     VALUES_DTYPE_FUNCTIONS,
     check_fill_of_result,
     check_scalar_input,
+    check_temporal_dtype,
     fill_kind_refusal,
     fill_unit_refusal,
     temporal_fill_refusal,
@@ -215,6 +215,19 @@ def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype) -> None:
     if _is_missing_answer(fill_value):
         return
     raise temporal_fill_refusal(fill_value, a_dtype)
+
+
+def check_temporal_position_fill(func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None) -> None:
+    """Refuse a fill of a position or a count of dates or durations that intp,
+    the dtype of their answer, does not hold - before a mark stands in for it
+    (``inputs.position_marker``): the temporal operation is asked with the
+    mark, and the fill is written into the answer after it (#338).  A dtype
+    the caller asked for has held the fill before (``fills.check_requested_fill``).
+
+    Example: ``argmax`` of dates with ``fill_value=2**63`` is a ``ValueError``.
+    """
+    if dtype is None and (answers_position(func_name) or answers_count(func_name)):
+        check_fill_of_result(fill_value, np.intp, requested=True)
 
 
 def resolve_temporal_value_tick(fill_value: Any, a_dtype: np.dtype) -> int:
@@ -539,6 +552,8 @@ class _Context:
     a_dtype: np.dtype
     size: int
     fill_value: AFillValue
+    # the dtype the caller asked for a position or a count - an answer of
+    # values keeps theirs (``validation.check_temporal_dtype``)
     user_dtype: np.dtype | None
     kwargs: dict[str, Any]
     order: RavelOrder
@@ -758,63 +773,29 @@ class _TickAnswer(NamedTuple):
 
     ``answer``       the answer of the groups - None where the kernel of the
                      operation answers the function
-    ``is_final``     the answer is what the caller gets: the float mean, which
-                     is no tick and takes no patch
     ``is_temporal``  the answer is a value of the input's kind, in ticks that
                      are viewed back into its unit
     """
 
     answer: npt.NDArray[Any] | None
-    is_final: bool
     is_temporal: bool
 
 
 def _mean_result(ctx: _Context) -> _TickAnswer:
-    """The mean - as a float, or as a tick.
-
-    The tick mean of the backend sums the ticks of each group exactly, so
-    the answer is a tick again; the plain kernel of the numba backend
-    poisons the group of a NaT on its own, the nan one leaves NaT out.  The
-    float answer is the exact mean of the limb sums
-    (``numpy_groupies.exact``) and final: it is not viewed back into the
-    dtype of the input, and its absent groups hold a nan.
-    """
+    """The mean as a tick: the tick mean of the backend sums the ticks of each
+    group exactly, so the answer is a tick again; the plain kernel of the
+    numba backend poisons the group of a NaT on its own, the nan one leaves
+    NaT out."""
     policy = ctx.policy
-    fill_tick = ctx.fill_tick
-    if ctx.user_dtype is not None and ctx.user_dtype.kind == "f":
-        # the limb sums of numpy take the rows of a group alone
-        mean_idx, mean_ticks = ctx.grouped(ctx.group_idx), ctx.grouped(ctx.ticks)
-        nat_groups_for_float = None
-        if policy.funcname.startswith("nan"):
-            # the NaT rows have no tick to average
-            good = ctx.in_groups(ctx.ticks != NAT_TICK)
-            mean_idx, mean_ticks = ctx.group_idx[good], ctx.ticks[good]
-        else:
-            # a single NaT poisons its group
-            nat = ctx.in_groups(np.isnat(ctx.values))
-            if nat.any():
-                nat_groups_for_float = _groups_holding(ctx.group_idx, nat, ctx.size)
-        # the missing answer of a float is the nan - the tick of the NaT is the
-        # missing answer of a tick, and as a float it is a number like another
-        float_fill = np.nan if _is_missing_answer(ctx.fill_value) else fill_tick
-        computed = cast(
-            "npt.NDArray[Any]",
-            exact_integer_group_mean(mean_idx, mean_ticks, ctx.size, float_fill, ctx.user_dtype),
-        )
-        if nat_groups_for_float is not None:
-            computed = cast("npt.NDArray[Any]", np.asarray(computed))
-            computed[nat_groups_for_float] = np.nan
-        return _TickAnswer(computed, is_final=True, is_temporal=False)
-
     if policy.tick_op is None:
         raise missing_impl_error(policy.funcname)
     # the tick operation of every backend is exact for every span of the
     # ticks: the compiled one sums them in two words, the one of numpy in limbs
     computed = cast(
         "npt.NDArray[Any]",
-        ctx.call(policy.tick_op, ctx.ticks, fill_tick, dtype=np.dtype(np.int64), **ctx.kwargs),
+        ctx.call(policy.tick_op, ctx.ticks, ctx.fill_tick, dtype=np.dtype(np.int64), **ctx.kwargs),
     )
-    return _TickAnswer(computed, is_final=False, is_temporal=True)
+    return _TickAnswer(computed, is_temporal=True)
 
 
 def _median_result(ctx: _Context) -> _TickAnswer:
@@ -829,7 +810,7 @@ def _median_result(ctx: _Context) -> _TickAnswer:
         "npt.NDArray[Any]",
         ctx.call(policy.tick_op, ctx.ticks, ctx.fill_tick, dtype=np.dtype(np.int64), **ctx.kwargs),
     )
-    return _TickAnswer(computed, is_final=False, is_temporal=True)
+    return _TickAnswer(computed, is_temporal=True)
 
 
 def _quantile_result(ctx: _Context) -> _TickAnswer:
@@ -850,7 +831,7 @@ def _quantile_result(ctx: _Context) -> _TickAnswer:
         q=fraction,
         method=method,
     )
-    return _TickAnswer(cast("npt.NDArray[Any]", computed), is_final=False, is_temporal=True)
+    return _TickAnswer(cast("npt.NDArray[Any]", computed), is_temporal=True)
 
 
 def _ticks_result(ctx: _Context) -> _TickAnswer:
@@ -865,7 +846,7 @@ def _ticks_result(ctx: _Context) -> _TickAnswer:
     if policy.base in ("quantile", "percentile"):
         return _quantile_result(ctx)
     # every other function is answered by the kernel of its operation
-    return _TickAnswer(None, is_final=False, is_temporal=policy.value_result)
+    return _TickAnswer(None, is_temporal=policy.value_result)
 
 
 def _array_result(ctx: _Context) -> tuple[AResult, AFillValue]:
@@ -940,21 +921,6 @@ def _patch_result(ctx: _Context, ret: AResult) -> AResult:
     return ret
 
 
-def _view_result(ret: AResult, a_dtype: np.dtype, user_dtype: np.dtype | None) -> AResult:
-    """Turn the kernel answer back into a temporal one: the unit of the
-    input is the unit of the answer - unless the caller asks for another
-    unit (then the ticks are rescaled) or for the ticks themselves."""
-    ret = np.asarray(ret)
-    if user_dtype is not None:
-        if user_dtype == np.dtype(np.int64):
-            return ret  # the ticks the caller asked for
-        if user_dtype.kind in TEMPORAL_KINDS:
-            # rescale from the unit of the input to the one asked for
-            return ret.view(a_dtype).astype(user_dtype)
-        return ret.view(np.int64).astype(user_dtype)
-    return ret.view(a_dtype)
-
-
 def _temporal_aggregation(
     policy: _Policy,
     group_idx: npt.NDArray[np.integer],
@@ -987,6 +953,11 @@ def _temporal_aggregation(
         # number does: for the sum and the count, in every backend alike
         check_scalar_input(policy.funcname)
         values = np.full(len(group_idx), values)
+    # an answer of values keeps their dtype, refused before for any other
+    # (asked again of a sequence, which had no dtype to ask before its
+    # validation) - only a position and a count take a dtype of their own
+    check_temporal_dtype(policy.funcname, dtype, values.dtype)
+    answers_no_value = _answers_no_temporal_value(policy) is not None
     ctx = _Context(
         policy=policy,
         group_idx=group_idx,
@@ -994,7 +965,7 @@ def _temporal_aggregation(
         a_dtype=values.dtype,
         size=size,
         fill_value=fill_value,
-        user_dtype=np.dtype(dtype) if dtype is not None else None,
+        user_dtype=np.dtype(dtype) if dtype is not None and answers_no_value else None,
         kwargs=kwargs,
         order=order,
     )
@@ -1017,8 +988,7 @@ def _temporal_aggregation(
     # a position or a count is no value of the input: its fill names no tick
     # and its dtype no unit, so the kernel that takes the values as they are
     # answers it whatever the fill and the dtype
-    answers_no_value = _answers_no_temporal_value(policy) is not None
-    if policy.is_native and (answers_no_value or (ctx.user_dtype is None and not is_tick_number(fill_value))):
+    if policy.is_native and (answers_no_value or not is_tick_number(fill_value)):
         # the kernel takes temporal values as they are: it finds NaT, its
         # position and the empty groups on its own, in one pass
         fill = _native_fill_value(ctx)
@@ -1044,19 +1014,12 @@ def _temporal_aggregation(
 
     ret = _kernel_result(ctx, computed.answer, computed.is_temporal)
 
-    if computed.answer is not None and computed.is_final:
-        # the float mean is a float and not a tick - the final answer
-        return ret, fill_value
-
     ret = _patch_result(ctx, ret)
 
     if computed.is_temporal:
-        # the tick of the fill, cast as every tick of the answer: what a row of
-        # a skipped label holds, which the numpy backend restores after the
-        # call (``inputs.restore_skipped_rows``) - the NaT tick of a sort asked
-        # for its ticks, and not the zero of an int64
-        fill_tick = np.asarray(ctx.fill_tick, dtype=np.int64)
-        # (a scalar of the answer's dtype - a date or a duration among them)
-        answered_fill = cast("AFillValue", _view_result(fill_tick, ctx.a_dtype, ctx.user_dtype)[()])
-        return _view_result(ret, ctx.a_dtype, ctx.user_dtype), answered_fill
+        # the tick of the fill, as every tick of the answer a value of the
+        # input: what a row of a skipped label holds, which the numpy backend
+        # restores after the call (``inputs.restore_skipped_rows``)
+        answered_fill = cast("AFillValue", np.asarray(ctx.fill_tick, dtype=np.int64).view(ctx.a_dtype)[()])
+        return np.asarray(ret).view(ctx.a_dtype), answered_fill
     return ret, fill_value

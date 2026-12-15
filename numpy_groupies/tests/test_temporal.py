@@ -92,14 +92,6 @@ def test_mode_skips_nat(impl, unit):
     np.testing.assert_array_equal(res, np.array(["2011-01-01", "NaT"], dtype=a.dtype))
 
 
-def test_mode_of_temporal_input_can_be_asked_for_in_ticks(impl):
-    """The ticks the caller asked for are the ticks the mode counted."""
-    group_idx = np.array([0, 0, 0, 1])
-    a = np.array(["2011-01-01", "2011-01-01", "2011-01-03", "2011-01-05"], dtype="M8[s]")
-    ticks = impl.aggregate(group_idx, a, func="mode", size=2, dtype=np.int64)
-    np.testing.assert_array_equal(ticks, np.array([1293840000, 1294185600], dtype=np.int64))
-
-
 @pytest.mark.parametrize("unit", ["s", "ns"])
 def test_argmin_and_argmax_fill_group_holding_nat(impl, unit):
     # a group holding a NaT has no minimum or maximum to name, so the plain

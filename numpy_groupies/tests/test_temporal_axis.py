@@ -19,19 +19,20 @@ from functools import partial
 import numpy as np
 import pytest
 
-from numpy_groupies.functions import answers_flag, answers_one_per_item
+from numpy_groupies.functions import answers_count, answers_flag, answers_one_per_item, answers_position
 from numpy_groupies.reference import aggregate_ref_along_axis
 from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
 from numpy_groupies.tests.helpers import assert_refuses_alike, numba_only
-from numpy_groupies.validation import VALUES_DTYPE_FUNCTIONS
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
 
 NAT = np.iinfo(np.int64).min
 
-# without a fill and a dtype the numba kernels take the temporal values as they
-# are; a fill that is a number and a dtype send the call to the ticks
+# without a fill the numba kernels take the temporal values as they are; a
+# fill that is a number sends the call to the ticks.  A dtype of numbers is
+# one of a position and a count alone: an answer of the values keeps theirs
+# (#340)
 CALLS = {
     "default": {},
     "fill": {"fill_value": 5},
@@ -55,8 +56,8 @@ def _is_refused(func, call, kind):
     """Whether the rule refuses ``func`` with the arguments of the call named
     ``call`` for temporal values of ``kind``, before a label or an axis is
     read: what numpy refuses of dates or of durations, a fill and a dtype of a
-    flag that are no flag, and a dtype of the sort and the topk, which take
-    none."""
+    flag that are no flag, and a dtype of numbers of an answer of the values,
+    which keeps theirs - of the sort and the topk any dtype, they take none."""
     rejected = TEMPORAL_DATETIME_REJECTED if np.dtype(kind).kind == "M" else TEMPORAL_TIMEDELTA_REJECTED
     if func.removeprefix("nan") in rejected:
         return True
@@ -64,7 +65,8 @@ def _is_refused(func, call, kind):
         # a dtype of bool alone (validation.check_requested_dtype), and a fill
         # a bool holds (validation.check_fill_of_result)
         return "dtype" in CALLS[call] or CALLS[call].get("fill_value", 0) not in (0, 1)
-    return "dtype" in CALLS[call] and func in VALUES_DTYPE_FUNCTIONS
+    # (the collecting function answers objects, whatever the dtype)
+    return "dtype" in CALLS[call] and not (answers_position(func) or answers_count(func) or func == "array")
 
 
 def _sweep(funcs, calls=tuple(CALLS)):
@@ -213,8 +215,11 @@ def _running_calls(call, kind, skip):
     return group_idx, a, {"skip_negative_idx": skip, **CALLS[call]}, native
 
 
+# (the native kernel is asked with the fill alone: a dtype of numbers the
+# running answers refuse anyway)
 _REFUSED_RUNNING, _ANSWERED_RUNNING = _sweep(
-    ["cumsum", "nancumsum", "cummax", "cummin", "nancummax", "nancummin"], [call for call in CALLS if CALLS[call]]
+    ["cumsum", "nancumsum", "cummax", "cummin", "nancummax", "nancummin"],
+    [call for call in CALLS if CALLS[call] and "dtype" not in CALLS[call]],
 )
 
 
@@ -279,9 +284,7 @@ def test_along_axis_refuses_as_reference(impl, func, call, kind, dims):
 def test_along_axis_answers_into_out(impl):
     # the answer of the flat call is written into the array the caller hands
     a = _values("M8[s]")
-    out = np.empty((3, 3), dtype=np.int64)
-    got = impl.aggregate(np.array([0, 0, 1, 1]), a, func="nanmax", axis=1, size=3, dtype=np.int64, out=out)
+    out = np.empty((3, 3), dtype=a.dtype)
+    got = impl.aggregate(np.array([0, 0, 1, 1]), a, func="nanmax", axis=1, size=3, out=out)
     assert got is out
-    np.testing.assert_array_equal(
-        out, impl.aggregate(np.array([0, 0, 1, 1]), a, func="nanmax", axis=1, size=3, dtype=np.int64)
-    )
+    np.testing.assert_array_equal(out, impl.aggregate(np.array([0, 0, 1, 1]), a, func="nanmax", axis=1, size=3))

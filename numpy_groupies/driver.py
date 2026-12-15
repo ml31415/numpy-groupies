@@ -51,6 +51,7 @@ from numpy_groupies.registry import (
     missing_impl_error,
     resolve_name,
 )
+from numpy_groupies.temporal import check_temporal_position_fill
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
     check_function_arguments,
@@ -191,6 +192,7 @@ def aggregate_with(
             # here, it marks the absent groups as it does for numbers, and
             # the unraveling of the positions along an axis tells them apart
             fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
+        check_temporal_position_fill(funcname, fill_value, dtype)
         marker = position_marker(validated, fill_value)
         ret, answered_fill = temporal_op(
             group_idx,

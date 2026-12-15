@@ -228,8 +228,9 @@ def resolve_fill_plan(
     )
     try:
         hash(fill_value)
-    except TypeError:
-        # a sequence of a fill: asked without the memo
+    except (TypeError, ValueError):
+        # a sequence of a fill, a duration of numpy's generic unit (whose hash
+        # raises a ValueError, #333): asked without the memo
         return _resolve_fill_plan(func, out_dtype, fill_value, requested)
     return _resolve_fill_plan_cached(func, out_dtype, cast("Hashable", fill_value), fill_types, requested)
 
