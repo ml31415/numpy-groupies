@@ -477,7 +477,9 @@ def make_stub(
 
     # a nan read as the fill of dates or durations is the default of the
     # kernel - the NaT, or the zero of the sum - as it is the default of the
-    # function for aggregate() (#300)
+    # function for aggregate() (#300), which reads it off
+    # ``temporal.TEMPORAL_NAT_FILL``: the kernels of those functions are the
+    # ones built with a nan default
     default_is_nat = fill_default != fill_default
     resolve = _python_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name, tick)
     prepare = _typing_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name, tick)

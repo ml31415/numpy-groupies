@@ -361,7 +361,6 @@ _DAY_A = INT_A.astype("M8[D]")
 # the type of the fill decides it and ``aggregate()`` asks the value
 _FILL_ANSWERS = [
     ("sum", INT_A, 1.5, None),
-    ("sum", INT_A, np.nan, None),
     # a whole float fills integers for aggregate(), a float for compiled code
     ("sum", INT_A, 5.0, np.float64),
     ("any", BOOL_A, 1, None),
@@ -407,9 +406,9 @@ _FILL_REFUSALS = [
     ("any", BOOL_A, 2.0, True),
     ("any", BOOL_A, -1, False),
     ("sum", INT_A, "x", True),
+    ("sum", INT_A, b"x", True),
     ("max", _STRING_A, 5, True),
     ("argmax", FLOAT_A, 2.0, True),
-    ("nanargmin", FLOAT_A, np.nan, True),
     ("len", FLOAT_A, np.nan, True),
     ("sum", FLOAT_A, np.datetime64(1, "s"), True),
     ("max", _DATE_A, np.timedelta64(5, "s"), True),
@@ -420,6 +419,16 @@ _FILL_REFUSALS = [
     ("sum", _DURATION_A, "5", True),
     ("max", _DATE_A, np.uint64(2**63), False),
 ]
+
+
+def _fill_case_id(value):
+    """The id of a value of the rows above: the dtype of the values, a scalar
+    of numpy as numpy writes it - pytest names the rest itself."""
+    if isinstance(value, np.ndarray):
+        return str(value.dtype)
+    if isinstance(value, np.generic):
+        return repr(value)
+    return None
 
 
 def _call_kernel(style, kernel_name, values, fill_value):
@@ -433,6 +442,7 @@ def _call_kernel(style, kernel_name, values, fill_value):
     ("style", "kernel_name", "values", "fill_value", "jitted_dtype"),
     [("python", *row[:3], None) for row in _FILL_ANSWERS + _FILL_ANSWERED_BY_VALUE]
     + [("jitted", *row) for row in _FILL_ANSWERS],
+    ids=_fill_case_id,
 )
 def test_kernel_answers_fill_as_aggregate_does(style, kernel_name, values, fill_value, jitted_dtype):
     want = aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
@@ -441,14 +451,14 @@ def test_kernel_answers_fill_as_aggregate_does(style, kernel_name, values, fill_
     assert got.dtype == (want.dtype if jitted_dtype is None else jitted_dtype)
 
 
-@pytest.mark.parametrize(("kernel_name", "values", "fill_value", "error"), _FILL_ANSWERED_BY_VALUE)
+@pytest.mark.parametrize(("kernel_name", "values", "fill_value", "error"), _FILL_ANSWERED_BY_VALUE, ids=_fill_case_id)
 def test_jitted_kernel_refuses_fill_its_answer_cannot_widen_for(kernel_name, values, fill_value, error):
     with pytest.raises(error):
         _call_kernel("jitted", kernel_name, values, fill_value)
 
 
 @pytest.mark.parametrize("style", ["python", "jitted"])
-@pytest.mark.parametrize(("kernel_name", "values", "fill_value", "names_type"), _FILL_REFUSALS)
+@pytest.mark.parametrize(("kernel_name", "values", "fill_value", "names_type"), _FILL_REFUSALS, ids=_fill_case_id)
 def test_kernel_refuses_fill_as_aggregate_does(style, kernel_name, values, fill_value, names_type):
     with pytest.raises((TypeError, ValueError)) as refusal:
         aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)

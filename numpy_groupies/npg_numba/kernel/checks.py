@@ -170,6 +170,7 @@ _FILL_TYPE_KINDS: tuple[tuple[type, str], ...] = (
     (nb.types.Complex, "c"),
     (nb.types.UnicodeType, "U"),
     (nb.types.UnicodeCharSeq, "U"),
+    (nb.types.Bytes, "S"),
     (nb.types.NPDatetime, "M"),
     (nb.types.NPTimedelta, "m"),
 )
@@ -237,6 +238,7 @@ def resolve_fill_plan(
 def _resolve_fill_plan_cached(
     func: str, out_dtype: np.dtype, fill_value: Hashable, fill_types: type | tuple[type, ...], requested: bool
 ) -> tuple[np.dtype, AFillValue]:
+    # (``fill_types`` is a part of the key alone)
     return _resolve_fill_plan(func, out_dtype, cast("AFillValue", fill_value), requested)
 
 
