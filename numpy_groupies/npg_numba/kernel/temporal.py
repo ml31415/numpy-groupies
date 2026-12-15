@@ -163,7 +163,7 @@ def resolve_unit_ratio(fill_type: Any, out_dtype: np.dtype) -> tuple[int, int]:
 
 
 def plan_temporal_fill(fill_type: Any, out_dtype: np.dtype, default_is_nat: bool) -> tuple[int, int, int, str, str]:
-    """The plan of ``fit_temporal_tick_c`` for a fill of the type
+    """The plan of ``fit_temporal_tick`` for a fill of the type
     ``fill_type``: the tick of the default of the kernel, the ratio of the
     units, and the words of the refusals at run time - with the type of the
     fill where ``aggregate()`` names its value, a scalar of numpy that
@@ -187,15 +187,15 @@ def plan_temporal_fill(fill_type: Any, out_dtype: np.dtype, default_is_nat: bool
     return default_tick, multiply, divide, FILL_NOT_A_TEMPORAL_VALUE.format(**words), beyond
 
 
-def fit_temporal_tick_c(fill_value: Any, plan: tuple[int, int, int, str, str]) -> int:
+def fit_temporal_tick(fill_value: Any, plan: tuple[int, int, int, str, str]) -> int:
     """The tick of the fill of an answer of dates or durations, with the plan
     of ``plan_temporal_fill``.  The function itself is never called - jitted
     code reaches the implementation of the overload below.
     """
-    raise NotImplementedError("the overload of fit_temporal_tick_c provides the implementation")
+    raise NotImplementedError("the overload of fit_temporal_tick provides the implementation")
 
 
-@register_overload(fit_temporal_tick_c)
+@register_overload(fit_temporal_tick)
 def _fit_temporal_tick_overload(fill_value: Any, plan: Any) -> Callable[..., int]:
     fill_type = resolve_fill_type(fill_value)
     if isinstance(fill_type, nb.types.Float):
@@ -251,9 +251,9 @@ _view_tick = cast("Callable[[int, Any], Any]", nb.extending.intrinsic(_type_view
 @njit_stable
 def fit_temporal_fill_c(fill_value: Any, plan: tuple[Any, ...]) -> Any:
     """The fill of an answer of dates or durations, as a value of its dtype:
-    ``plan`` is the one of ``fit_temporal_tick_c`` with the default fill of the
+    ``plan`` is the one of ``fit_temporal_tick`` with the default fill of the
     answer behind it, whose type the tick takes."""
-    return _view_tick(fit_temporal_tick_c(fill_value, plan), plan[5])
+    return _view_tick(fit_temporal_tick(fill_value, plan), plan[5])
 
 
 def is_temporal_type(a: Any) -> bool:

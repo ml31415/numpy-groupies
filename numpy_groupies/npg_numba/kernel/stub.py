@@ -43,7 +43,7 @@ from numpy_groupies.npg_numba.kernel.checks import (
 from numpy_groupies.npg_numba.kernel.rules import rule_same
 from numpy_groupies.npg_numba.kernel.temporal import (
     fit_temporal_fill_c,
-    fit_temporal_tick_c,
+    fit_temporal_tick,
     is_temporal_type,
     plan_temporal_fill,
     temporal_fill_scalar,
@@ -253,7 +253,7 @@ def _typing_prologue(
             if _no_fill_value(fill_value):
                 return out_dtype, aux_dtype, default_tick, take_fill_c, ()
             plan = plan_temporal_fill(fill_value, out_dtype, default_is_nat)
-            return out_dtype, aux_dtype, default_tick, fit_temporal_tick_c, plan
+            return out_dtype, aux_dtype, default_tick, fit_temporal_tick, plan
         out_dtype, aux_dtype = rule(a)
         if reject_fill or _no_fill_value(fill_value):
             return out_dtype, aux_dtype, resolve_default_fill(fill_default, out_dtype), take_fill_c, ()

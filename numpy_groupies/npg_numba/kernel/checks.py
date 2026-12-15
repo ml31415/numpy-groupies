@@ -290,7 +290,7 @@ def plan_fill(fill_type: Any, out_dtype: np.dtype) -> tuple[np.dtype, Callable[.
         words = split_fill_words(FILL_OUT_OF_RANGE, dtype=name, low=low, high=high)
         # (the bounds as compiled code compares them: an int64, and an
         # unsigned fill is never below the lower one)
-        return out_dtype, fit_integer_fill_c, (low, min(high, INT64_MAX), *words)
+        return out_dtype, fit_integer_fill, (low, min(high, INT64_MAX), *words)
     if kind in "fc" and np.finfo(fill_dtype).bits > np.finfo(out_dtype).bits:
         # a float64 among float32 values: no float16 reaches compiled code,
         # so the narrower floats are the ones of float32
@@ -369,16 +369,16 @@ def raise_fill_out_of_range_c(head: str, fill_value: Any, tail: str) -> None:
     raise ValueError(head + str(fill_value) + tail)
 
 
-def fit_integer_fill_c(fill_value: Any, plan: tuple[int, int, str, str]) -> Any:
+def fit_integer_fill(fill_value: Any, plan: tuple[int, int, str, str]) -> Any:
     """The integer fill value of an answer of integers or flags, refused out of
     the range of the answer - ``plan`` holds its bounds and the words before
     and after the fill.  The function itself is never called - jitted code
     reaches the implementation of the overload below.
     """
-    raise NotImplementedError("the overload of fit_integer_fill_c provides the implementation")
+    raise NotImplementedError("the overload of fit_integer_fill provides the implementation")
 
 
-@register_overload(fit_integer_fill_c)
+@register_overload(fit_integer_fill)
 def _fit_integer_fill_overload(fill_value: Any, plan: Any) -> Callable[..., Any]:
     if resolve_fill_type_kind(resolve_fill_type(fill_value)) == "u":
         # an unsigned fill against the upper bound alone, both unsigned - a
