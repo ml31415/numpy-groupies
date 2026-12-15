@@ -12,7 +12,7 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
-from numpy_groupies.tests.helpers import is_numba, is_purepy
+from numpy_groupies.tests.helpers import is_purepy, numba_only
 
 
 def _rows(answer):
@@ -245,10 +245,9 @@ def test_temporal_input_answers_its_ticks_as_a_view(impl, skip_purepy):
     np.testing.assert_array_equal(ticks, np.array([[1294012800], [1294185600]]))
 
 
+@numba_only
 def test_out_argument_takes_matrix_of_caller(impl):
     """The out= of the numba backend takes the matrix of the topk."""
-    if not is_numba(impl):
-        pytest.skip("only the numba backend gathers into the array of the caller")
     group_idx = np.array([0, 0, 1, 1, 1, 2])
     a = np.array([5.0, 9.0, 1.0, 7.0, 3.0, 4.0])
     out = np.empty((3, 2))
@@ -258,11 +257,10 @@ def test_out_argument_takes_matrix_of_caller(impl):
     np.testing.assert_array_equal(out[2], [4.0, np.nan])
 
 
+@numba_only
 def test_float16_runs_on_float32(impl):
     """Numba has no float16, so the values run on float32 and the answer is
     rounded back - like the other operations of the backend."""
-    if not is_numba(impl):
-        pytest.skip("only the numba backend runs the values on float32")
     group_idx = np.array([0, 0, 1])
     a = np.array([5.0, 9.0, 4.0], dtype=np.float16)
     answer = impl.aggregate(group_idx, a, func="topk", k=1)

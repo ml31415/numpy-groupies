@@ -22,7 +22,7 @@ import numpy_groupies as npg
 from numpy_groupies.functions import answers_one_per_item
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.temporal import TEMPORAL_NAT_FILL
-from numpy_groupies.tests.helpers import impl_name, is_numba
+from numpy_groupies.tests.helpers import impl_name, is_numba, numba_only
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
 
@@ -845,6 +845,7 @@ def test_sort_keeps_largest_tick_beside_nat(impl, reverse):
     np.testing.assert_array_equal(got, expected)
 
 
+@numba_only
 @pytest.mark.parametrize(
     "func", ["argmin", "argmax", "nanargmin", "nanargmax", "len", "nanlen", "nunique", "nannunique"]
 )
@@ -857,9 +858,6 @@ def test_positions_and_counts_of_dates_alike_in_both_backends(impl, func, kwargs
     NaT, a group of nothing but NaT, an absent group and a skipped row.  A
     group holding a NaT answers the fill of the plain forms, as for a nan
     (#244)."""
-    if not is_numba(impl):
-        pytest.skip("the numba backend is measured against the numpy one")
-
     group_idx = np.array([0, 0, 0, 1, 1, 3, -1, 0])
     a = np.array(["2021-01-03", "NaT", "2021-01-05", "NaT", "NaT", "2021-01-02", "2021-01-09", "2021-01-01"], "M8[D]")
     if not skip_negative_idx:

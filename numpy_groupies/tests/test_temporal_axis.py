@@ -20,11 +20,10 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies import npg_numba
 from numpy_groupies.functions import answers_flag, answers_one_per_item
 from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
-from numpy_groupies.tests.helpers import assert_refuses_alike, impl_name, is_numba
+from numpy_groupies.tests.helpers import assert_refuses_alike, numba_only
 from numpy_groupies.validation import VALUES_DTYPE_FUNCTIONS
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
@@ -292,11 +291,9 @@ _REFUSED_AS_NUMPY_BACKEND = [
     # dimensions does not make
     *[(*row, "2-D") for row in _ANSWERED_BY_RULE if row[0] == "topk"],
 ]
-# (the numba backend alone is collected: the numpy one is the measure)
-_NUMBA_ALONE = pytest.mark.parametrize("impl", [npg_numba], indirect=True, ids=impl_name)
 
 
-@_NUMBA_ALONE
+@numba_only
 @pytest.mark.parametrize(("func", "call", "kind", "dims"), _ANSWERED_AS_NUMPY_BACKEND)
 def test_along_axis_answers_as_numpy_backend(impl, func, call, kind, dims):
     # the numba backend answers what the numpy backend answers, along an axis
@@ -306,7 +303,7 @@ def test_along_axis_answers_as_numpy_backend(impl, func, call, kind, dims):
         _assert_same_answer(impl.aggregate(group_idx, a, func=func, axis=axis, **kwargs), expected)
 
 
-@_NUMBA_ALONE
+@numba_only
 @pytest.mark.parametrize(("func", "call", "kind", "dims"), _REFUSED_AS_NUMPY_BACKEND)
 def test_along_axis_refuses_as_numpy_backend(impl, func, call, kind, dims):
     # the numba backend refuses what the numpy backend refuses, in its words
@@ -317,10 +314,10 @@ def test_along_axis_refuses_as_numpy_backend(impl, func, call, kind, dims):
         )
 
 
+# out= is an argument of the numba backend
+@numba_only
 def test_along_axis_answers_into_out(impl):
     # the answer of the flat call is written into the array the caller hands
-    if not is_numba(impl):
-        pytest.skip("out= is an argument of the numba backend")
     a = _values("M8[s]")
     out = np.empty((3, 3), dtype=np.int64)
     got = impl.aggregate(np.array([0, 0, 1, 1]), a, func="nanmax", axis=1, size=3, dtype=np.int64, out=out)
