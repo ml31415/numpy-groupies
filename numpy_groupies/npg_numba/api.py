@@ -9,11 +9,9 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import is_temporal_input
-from numpy_groupies.exact import exact_integer_group_mean
 from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_and_dtype, resolve_fill_value
 from numpy_groupies.functions import aggregate_common_doc, answers_position
 from numpy_groupies.inputs import (
-    drop_skipped_rows,
     position_marker,
     shape_answer,
     validate_input,
@@ -27,7 +25,6 @@ from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrd
 from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
-    DefaultFillMarker,
     check_function_arguments,
     check_topk_input,
     count_groups,
@@ -201,45 +198,6 @@ def aggregate(
             "AResult",
             op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs),
         )
-
-    if funcname in ("mean", "nanmean") and isinstance(a, np.ndarray) and a.dtype.kind in "iu" and a.size:
-        # these integer sums can leave the window float64 represents exactly,
-        # and the kernel refuses the mean then (it knows the bounds from its
-        # own accumulation pass) - the exact answer comes from the limb sums,
-        # like the numpy backend computes it
-        try:
-            ret = cast(
-                AResult,
-                op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs),
-            )
-        except OverflowError:
-            # the limb sums of numpy take the flat labels and values of the
-            # call, as the numpy backend hands them over, and the answer is
-            # shaped after: labels of more dimensions, a size of them and an
-            # axis are raveled first
-            validated = validate_input(
-                group_idx,
-                a,
-                size=size,
-                order=order,
-                axis=axis,
-                func_name=funcname,
-                skip_negative_idx=skip_negative_idx,
-            )
-            flat_idx, flat_a, flat_size = validated[:3]
-            if skip_negative_idx:
-                # the limb sums of numpy take no negative label
-                flat_idx, flat_a, _ = drop_skipped_rows(flat_idx, flat_a)
-            out_dtype = np.dtype(dtype) if dtype is not None else np.dtype(np.float64)
-            flat_mean = exact_integer_group_mean(
-                flat_idx,
-                cast("npt.NDArray[np.integer]", flat_a),
-                int(flat_size),
-                cast("AScalar | DefaultFillMarker", fill_value),
-                out_dtype,
-            )
-            ret = shape_answer(cast(AResult, flat_mean), validated, fill_value, order, axis, funcname)
-        return _into_out(ret, out)
 
     ret = op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs)
     return _into_out(cast(AResult, ret), out)

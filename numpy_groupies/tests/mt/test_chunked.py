@@ -9,6 +9,8 @@ was read once, when the wrappers of the kernels were built at the import of
 the package, so the tests that steer it were comparing a call with itself.
 """
 
+from fractions import Fraction
+
 import numba as nb
 import numpy as np
 import pytest
@@ -202,6 +204,26 @@ def test_dispersion_keeps_result_of_integer_input(rng):
         nb.set_num_threads(2)
         many = aggregate(group_idx, values, func=func)
         np.testing.assert_allclose(one, many, rtol=1e-12, equal_nan=True)
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "dtype"),
+    [(2**62 - 2**40, 2**62, np.int64), (-(2**63), 2**63 - 1, np.int64), (2**64 - 2**40, 2**64 - 1, np.uint64)],
+    ids=["near 2**62", "across int64", "top of uint64"],
+)
+def test_integer_mean_folds_exact_sums(rng, low, high, dtype):
+    # the chunks fold the exact sums of their groups in two words, so every
+    # number of the threads answers the float64 of the exact quotient, bit
+    # for bit - for values whose sums leave float64 and int64 alike
+    group_idx = rng.integers(0, 100, 200_000)
+    values = rng.integers(low, high, 200_000, dtype=dtype, endpoint=True)
+    sums = np.zeros(100, dtype=object)
+    np.add.at(sums, group_idx, values.astype(object))
+    counts = np.bincount(group_idx, minlength=100)
+    want = [float(Fraction(int(total), int(count))) for total, count in zip(sums, counts)]
+    for threads in thread_counts():
+        nb.set_num_threads(threads)
+        np.testing.assert_array_equal(aggregate(group_idx, values, func="mean"), want)
 
 
 def test_fault_of_indices_is_complained_about(rng):

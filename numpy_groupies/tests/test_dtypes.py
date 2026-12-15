@@ -2,14 +2,15 @@
 
 The output dtype is guessed from the input and the function, and a group
 reduction never wraps silently: narrow integer inputs widen, an integer sum
-stays exact beyond what float64 partial sums could represent, and the mean or
-variance of integers either comes out exact or raises.  ``var`` and ``std``
-center each group on its first value, so a large common offset can no longer
-erase small deviations - and when the values span the whole signed range,
-centering would itself wrap, which every backend refuses with an
-``OverflowError``.  ``mean`` and ``nanmean`` raise as soon as the exact sums
-could leave the +/-2**53 window that float64 represents exactly, so a result
-never depends on which backend computed it.
+stays exact beyond what float64 partial sums could represent, the mean of
+integers is exact for every size of value, and their variance either comes
+out exact or raises.  ``var`` and ``std`` center each group on its first
+value, so a large common offset can no longer erase small deviations - and
+when the values span the whole signed range, centering would itself wrap,
+which every backend refuses with an ``OverflowError``.  ``mean`` and
+``nanmean`` sum exactly beyond the +/-2**53 window that float64 represents
+exactly - in limbs in the numpy backend, in two words in the kernels of the
+numba backend - so a result never depends on which backend computed it.
 """
 
 import math
@@ -396,7 +397,7 @@ def test_integer_variance_full_span_raises(impl, dtype, func):
 @pytest.mark.parametrize("func", ["mean", "nanmean"])
 def test_integer_mean_extreme_cancellation_exact(impl, func):
     # the sums cancel to a small exact mean although the values reach the
-    # edges of int64 - the limb sums hold the total exactly where float64
+    # edges of int64 - the exact sums hold the total where float64
     # accumulation would round
     maximum = np.iinfo(np.int64).max
     values = np.array([maximum, -maximum + 1, maximum, maximum, maximum], dtype=np.int64)
@@ -432,7 +433,7 @@ def test_integer_mean_beyond_exact_window_exact(impl):
 )
 def test_integer_mean_in_integer_dtype_cuts_beyond_exact_window(impl, func, values):
     # an integer output cuts the exact quotient towards zero, for every size
-    # of value - beyond the window of float64 as well, where the limb sums
+    # of value - beyond the window of float64 as well, where the exact sums
     # hold the total and the half of (2**53 + 3) / 2 is no longer rounded to
     # the even neighbour (#284).  numpy cuts the same way, as far as its int64
     # sum does not wrap and its float64 quotient is exact

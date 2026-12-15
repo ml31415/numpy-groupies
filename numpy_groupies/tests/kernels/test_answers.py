@@ -2,6 +2,8 @@
 the python-level call and the reference.
 """
 
+from fractions import Fraction
+
 import numpy as np
 import pytest
 
@@ -336,12 +338,35 @@ def test_fill_value_passthrough():
     assert result[2] == 42
 
 
-def test_integer_mean_overflow_from_njit():
-    """The exactness gates run inside the kernels as well."""
+# groups of integers whose sums leave the window float64 holds exactly: the
+# ends of int64 and of uint64, both signs, and the groups whose float64 mean
+# sits a hair beside the half of a float - a quotient rounded twice (to the
+# 64 bits of a long double, then to float64) lands on the half and goes to
+# the even neighbour, the exact one goes the other way
+EXACT_MEAN_GROUPS = [
+    np.array([2**60, 2**60 + 1], dtype=np.int64),
+    np.array([2**60 + 128] * 16 + [2**60 + 129], dtype=np.int64),
+    np.array([-(2**60) - 128] * 16 + [-(2**60) - 129], dtype=np.int64),
+    np.array([2**63 - 1, 2**63 - 1, -(2**63), 5], dtype=np.int64),
+    np.array([-(2**63), -(2**63), -(2**63) + 1], dtype=np.int64),
+    np.array([2**64 - 1, 2**64 - 2, 2**63, 1], dtype=np.uint64),
+    np.array([2**53 + 1, 0, 0], dtype=np.int64),
+]
+
+
+@pytest.mark.parametrize("name", ["mean", "nanmean"])
+@pytest.mark.parametrize("values", EXACT_MEAN_GROUPS, ids=str)
+def test_integer_mean_is_exact_from_python_and_njit(name, values):
+    """The mean of integers is the float64 of the exact quotient, rounded
+    once - answered by the kernel itself, called from python and from jitted
+    code, where no fallback could step in (#320)."""
+    kernel = getattr(npg_numba, name)
 
     @njit_stable
     def caller(group_idx, a):
-        return npg_numba.mean(group_idx, a)
+        return kernel(group_idx, a, 2)
 
-    with pytest.raises(OverflowError, match="exact mean"):
-        caller(np.array([0, 0]), np.array([2**60, 2**60 + 1], dtype=np.int64))
+    group_idx = np.zeros(len(values), dtype=np.int64)
+    want = [float(Fraction(sum(int(value) for value in values), len(values))), np.nan]
+    for call in (lambda g, a: kernel(g, a, 2), caller):
+        np.testing.assert_array_equal(call(group_idx, values), want)

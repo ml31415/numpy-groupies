@@ -219,10 +219,12 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
     Two states of the call, one with two groups and one with a single one:
     the arrays per group grow with the number of the groups, the constants
     beside them do not, and the difference of the two sizes is the bytes of
-    a group.
+    a group.  The init is compiled, as the drivers call it: the one of the
+    mean picks its state by the dtype of the values while it is compiled.
     """
-    bigger = init(2, 2, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill)
-    smaller = init(1, 1, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill)
+    compiled = nb.njit(init)
+    bigger = compiled(2, 2, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill)
+    smaller = compiled(1, 1, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill)
 
     def total(state):
         return sum(field.nbytes for field in state if isinstance(field, np.ndarray))
@@ -235,6 +237,7 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
     [
         (reductions.sum_k, reductions._init_zeros, 9, 5),
         (averaging.mean_k, averaging._mean_init, 16, 12),
+        (averaging.tick_mean_k, averaging._tick_mean_init, 33, 33),
         (averaging.var_k, averaging._std_init, 32, 20),
         (averaging.skew_k, averaging._moment_init, 48, 28),
     ],
