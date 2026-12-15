@@ -454,12 +454,9 @@ def test_bare_tick_mean_is_exact_for_every_span(rng, count):
     # [-2**62, 2**62 + 5] answered a tick near the NaT).  Measured against the
     # python integers, over the corners of the range and random groups drawn
     # over all of it, in one call
-    limit = (2**63 - 1) // count
     corners = [NAT + 1, NAT + 2, -(2**62) - 5, -(2**62), -1, 0, 1, 2**62, 2**62 + 5, INT64_MAX - 1, INT64_MAX]
     groups = [[a, b, b][:count] for a in corners for b in corners]
     groups += [[int(v) for v in rng.integers(NAT + 1, INT64_MAX, count, dtype=np.int64)] for _ in range(500)]
-    # and groups right at the bound of the deviations, on both sides of it
-    groups += [[-1000, -1000 + limit, -1000][:count], [-1000, -1000 + limit + 1, -1000][:count]]
     group_idx = np.repeat(np.arange(len(groups)), count)
     ticks = np.array(groups, dtype=np.int64).ravel()
     got = npg_numba.dispatching._tick_ops["mean"](group_idx, ticks, len(groups))

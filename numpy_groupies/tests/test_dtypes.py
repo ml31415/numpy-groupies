@@ -10,7 +10,10 @@ when the values span the whole signed range, centering would itself wrap,
 which every backend refuses with an ``OverflowError``.  ``mean`` and
 ``nanmean`` sum exactly beyond the +/-2**53 window that float64 represents
 exactly - in limbs in the numpy backend, in two words in the kernels of the
-numba backend - so a result never depends on which backend computed it.
+numba backend - so the sums never depend on which backend computed them.
+The float of their quotient is rounded once in the numba backend; the numpy
+backend rounds it twice through a long double, one ulp off beside a half of
+a float (#331).
 """
 
 import math
@@ -28,7 +31,7 @@ from numpy_groupies.dtypes import (
     widen_for_fill,
 )
 from numpy_groupies.inputs import check_nton_shape
-from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, assert_requested_dtype, is_purepy
+from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, assert_requested_dtype, is_numba, is_purepy
 
 float_funcs = [np.std, np.var, np.mean, np.median, np.nanmedian]
 if hasattr(np, "trapezoid"):
@@ -417,33 +420,37 @@ def test_integer_mean_beyond_exact_window_exact(impl):
 
 @pytest.mark.parametrize("func", ["mean", "nanmean"])
 @pytest.mark.parametrize(
-    "values",
+    ("values", "dtype"),
     [
-        [1, 2],
-        [-2, -1],
-        [2**53 + 1, 2],
-        [2**53 + 1, 2**53 + 2],
-        [-(2**53) - 1, -(2**53) - 2],
-        [2**62, 2**62 + 1],
-        [-(2**62), -(2**62) - 1, -(2**62) - 3],
-        [INT64.max, INT64.max - 1],
-        [INT64.min, INT64.min + 1],
-        [INT64.min, INT64.max],
+        ([1, 2], np.int64),
+        ([-2, -1], np.int64),
+        ([2**53 + 1, 2], np.int64),
+        ([2**53 + 1, 2**53 + 2], np.int64),
+        ([-(2**53) - 1, -(2**53) - 2], np.int64),
+        ([2**62, 2**62 + 1], np.int64),
+        ([-(2**62), -(2**62) - 1, -(2**62) - 3], np.int64),
+        ([INT64.max, INT64.max - 1], np.int64),
+        ([INT64.min, INT64.min + 1], np.int64),
+        ([INT64.min, INT64.max], np.int64),
+        # a uint64 mean beyond int64, in the uint64 it is
+        ([2**64 - 1, 2**64 - 2], np.uint64),
     ],
 )
-def test_integer_mean_in_integer_dtype_cuts_beyond_exact_window(impl, func, values):
+def test_integer_mean_in_integer_dtype_cuts_beyond_exact_window(impl, func, values, dtype):
     # an integer output cuts the exact quotient towards zero, for every size
     # of value - beyond the window of float64 as well, where the exact sums
     # hold the total and the half of (2**53 + 3) / 2 is no longer rounded to
     # the even neighbour (#284).  numpy cuts the same way, as far as its int64
     # sum does not wrap and its float64 quotient is exact
-    a = np.array(values, dtype=np.int64)
-    actual = impl.aggregate(np.zeros(len(values), dtype=int), a, func=func, size=1, dtype=np.int64)
-    assert_requested_dtype(impl, actual, np.int64)
+    if dtype == np.uint64 and not (is_numba(impl) or is_purepy(impl)):
+        pytest.skip("the numpy backend answers an integer mean beyond 2**53 in int64 (#334)")
+    a = np.array(values, dtype=dtype)
+    actual = impl.aggregate(np.zeros(len(values), dtype=int), a, func=func, size=1, dtype=dtype)
+    assert_requested_dtype(impl, actual, dtype)
     want = int(Fraction(sum(values), len(values)))
     assert int(actual[0]) == want
     if abs(sum(values)) <= 2**53:
-        assert want == np.mean(a, dtype=np.int64)
+        assert want == np.mean(a, dtype=dtype)
 
 
 @pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian", "quantile", "percentile", "var", "std"])

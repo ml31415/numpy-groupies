@@ -362,8 +362,9 @@ def _int64_of_magnitude_c(negative: bool, magnitude: np.uint64) -> int:
     """The int64 of a sign and a magnitude - exact up to 2**63 for a negative
     one and 2**63 - 1 for a positive one, the mean of every group of int64;
     the mean of uint64 values beyond 2**63 - 1 wraps into it like numpy's
-    cast of it."""
-    if negative:
+    cast of it.  A negative sign with the magnitude zero - a negative mean
+    above -1, cut - is the zero."""
+    if negative and magnitude != _ZERO:
         return -int(np.int64(magnitude - _ONE)) - 1
     return int(np.int64(magnitude))
 
@@ -378,7 +379,13 @@ def _uint64_of_magnitude_c(negative: bool, magnitude: np.uint64) -> np.uint64:
     return magnitude
 
 
-def _answer_of_words(fill: float, high: int, low: int, count: int) -> float:
+# the mean of a group as the answer takes it: the float of an inexact answer,
+# the int64 of a signed one (``int`` to the checker), the uint64 of an
+# unsigned one - the type follows the one of the fill, a value of the answer
+_MeanAnswer = float | np.uint64
+
+
+def _answer_of_words(fill: float, high: int, low: int, count: int) -> _MeanAnswer:
     """The mean of a group from the words of its sum, in the kind of the
     answer, which its fill is a value of - replaced per dtype of the answer by
     the overload below."""
@@ -386,22 +393,21 @@ def _answer_of_words(fill: float, high: int, low: int, count: int) -> float:
 
 
 @register_overload(_answer_of_words)
-def _answer_of_words_overload(fill: float, high: int, low: int, count: int) -> Callable[..., float]:
+def _answer_of_words_overload(fill: float, high: int, low: int, count: int) -> Callable[..., _MeanAnswer]:
     # the type of the fill in the typing of the overload - the checker knows
     # no attribute of a numba type
     fill_type: Any = fill
     if isinstance(fill, nb.types.Integer) and not fill_type.signed:
 
-        def _impl_unsigned(fill: float, high: int, low: int, count: int) -> float:
+        def _impl_unsigned(fill: float, high: int, low: int, count: int) -> _MeanAnswer:
             negative, magnitude = _cut_mean_of_words_c(high, low, count)
-            answer: float = _uint64_of_magnitude_c(negative, magnitude)
-            return answer
+            return _uint64_of_magnitude_c(negative, magnitude)
 
         return _impl_unsigned
 
     if isinstance(fill, (nb.types.Integer, nb.types.Boolean)):
 
-        def _impl_signed(fill: float, high: int, low: int, count: int) -> float:
+        def _impl_signed(fill: float, high: int, low: int, count: int) -> _MeanAnswer:
             if high == 0:
                 # a sum inside int64, the common case: its floor quotient, cut
                 return cut_towards_zero_c(low // count, low % count != 0)
@@ -410,7 +416,7 @@ def _answer_of_words_overload(fill: float, high: int, low: int, count: int) -> C
 
         return _impl_signed
 
-    def _impl_float(fill: float, high: int, low: int, count: int) -> float:
+    def _impl_float(fill: float, high: int, low: int, count: int) -> _MeanAnswer:
         return _mean_of_words_c(high, low, count)
 
     return _impl_float
@@ -434,10 +440,10 @@ def _answer_means_of_tallies_c(
 
 class MeanState(NamedTuple):
     """The state of the mean of inexact values: ``out`` doubles as the running
-    sum until the gate divides it by the count of the group, the only column
-    of its ``tallies``; ``fill`` holds the fill of the answer, a value of its
-    dtype, and the high words stay empty.  The two states of the mean have
-    the same fields, so their blocks are typed once for both."""
+    sum until the finish divides it by the count of the group, ``tallies``;
+    the high words stay empty and the fill of the state is not read - the
+    finish takes the one of the call.  The two states of the mean have the
+    same fields, so their blocks are typed once for both."""
 
     out: npt.NDArray[np.inexact]
     tallies: npt.NDArray[np.int64]
@@ -491,7 +497,7 @@ def _mean_state_overload(
     ) -> MeanState | IntegerMeanState:
         return MeanState(
             np.zeros(n_groups, out_dtype),
-            np.zeros((n_groups, 1), np.int64),
+            np.zeros(n_groups, np.int64),
             np.zeros(0, np.int64),
             np.full(1, fill_value, out_dtype),
         )
@@ -573,7 +579,7 @@ def _add_to_mean_overload(st: MeanState | IntegerMeanState, ri: int, val: float)
         return _impl_integer
 
     def _impl_inexact(st: MeanState | IntegerMeanState, ri: int, val: float) -> None:
-        st.tallies[ri, _COUNT] += 1
+        st.tallies[ri] += 1
         st.out[ri] += val
 
     return _impl_inexact
@@ -586,9 +592,9 @@ def _mean_update(
 
 
 def _answer_mean_groups(st: MeanState | IntegerMeanState) -> None:
-    """The answer of every group, written into ``out`` - replaced per state by
-    the overload below: the exact sums of the integers are divided from
-    their words, the sums of the inexact values in place."""
+    """The answer of every group of integers, written into ``out`` from the
+    words of its sum - replaced per state by the overload below, which
+    leaves the sums of the inexact values to the finish."""
     raise NotImplementedError  # replaced by the overload below
 
 
@@ -603,27 +609,56 @@ def _answer_mean_groups_overload(st: MeanState | IntegerMeanState) -> Callable[.
         return _impl_integer
 
     def _impl_inexact(st: MeanState | IntegerMeanState) -> None:
-        out: np.ndarray = st.out
-        tallies: np.ndarray = st.tallies
-        fill = st.fill[0]
-        for g in range(out.size):
-            count = tallies[g, _COUNT]
-            if count > 0:
-                out[g] = out[g] / count
-            else:
-                out[g] = fill
+        pass
 
     return _impl_inexact
 
 
 def _mean_gate(st: MeanState | IntegerMeanState, n_values: int) -> None:
-    # the gate runs once between the accumulation and the finish, which hands
-    # the answers on: every group is answered here, in one loop.  A finish of
-    # its own per group is handed the whole state, and where it calls out of
-    # line - the exact division does - the references of the arrays of the
-    # state are counted for every group: the mean of 100,000 small groups
-    # took two and a half times as long (measured)
+    # the gate runs once between the accumulation and the finish: every group
+    # of integers is answered here, in one loop, and the finish hands the
+    # answers on.  A finish per group is handed the whole state, and where it
+    # calls out of line - the exact division does - the references of the
+    # arrays of the state are counted for every group: the mean of 100,000
+    # small groups took two and a half times as long (measured).  The finish
+    # divides the sums of inexact values, as it always did
     _answer_mean_groups(st)
+
+
+def _mean_of_group(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> float:
+    """The answer of a group - replaced per state by the overload below."""
+    raise NotImplementedError  # replaced by the overload below
+
+
+@register_overload(_mean_of_group)
+def _mean_of_group_overload(
+    st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot
+) -> Callable[..., float]:
+    state_type: Any = st
+    if state_type.instance_class is IntegerMeanState:
+
+        def _impl_integer(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> float:
+            # answered by the gate, the fill included - one return: two of
+            # them count the references of the state for every group
+            answer: float = st.out[g]
+            return answer
+
+        return _impl_integer
+
+    def _impl_inexact(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> float:
+        # the mean takes nothing of its own, so the driver reaches this with
+        # the zero of an operation without an argument
+        if st.tallies[g] > extra:
+            mean: float = st.out[g] / st.tallies[g]
+            return mean
+        return fill_value
+
+    return _impl_inexact
+
+
+def _mean_finish(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> float:
+    answer: float = _mean_of_group(st, g, fill_value, extra)
+    return answer
 
 
 def _combine_mean_states(acc: MeanState | IntegerMeanState, other: MeanState | IntegerMeanState) -> None:
@@ -757,7 +792,7 @@ tick_mean_k = build_kernel(
     init=_tick_mean_init,
     update=_tick_mean_update,
     update_nan=_tick_mean_update_nan,
-    # the gate answers every group, the finish hands the answers on
+    # the gate answers the groups of integers, the finish the others
     gate=_tick_mean_gate,
     combine=_tick_mean_combine,
     rule=rule_int64,
@@ -773,12 +808,9 @@ mean_k = build_kernel(
     init=_mean_init,
     update=_mean_update,
     combine=_mean_combine,
-    # the state of the mean of integers holds the answer and three numbers
-    # of every group (the count and the two words of the sum) against the
-    # two arrays of the sum
-    state_size=2,
     # the gate answers every group, the finish hands the answers on
     gate=_mean_gate,
+    finish=_mean_finish,
     forced_fill=0,
     fill_default=np.nan,
     rule=rule_float,
@@ -786,6 +818,8 @@ mean_k = build_kernel(
     # the mean of the temporal input is the mean of the ticks: the stub hands
     # the ticks to the tick kernel and views the answer back
     tick=TickKernel(tick_mean_k),
+    # what the cost model of the parallel path weighs: the answer and the
+    # count, and for integers the two words of the sum beside them
     state_bytes=_mean_state_bytes,
 )
 

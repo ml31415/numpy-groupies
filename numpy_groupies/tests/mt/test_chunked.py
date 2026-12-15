@@ -208,13 +208,16 @@ def test_dispersion_keeps_result_of_integer_input(rng):
 
 @pytest.mark.parametrize(
     ("low", "high", "dtype"),
-    [(2**62 - 2**40, 2**62, np.int64), (-(2**63), 2**63 - 1, np.int64), (2**64 - 2**40, 2**64 - 1, np.uint64)],
-    ids=["near 2**62", "across int64", "top of uint64"],
+    [(-(2**63), 2**63 - 1, np.int64), (2**64 - 2**40, 2**64 - 1, np.uint64)],
+    ids=["across int64", "top of uint64"],
 )
 def test_integer_mean_folds_exact_sums(rng, low, high, dtype):
     # the chunks fold the exact sums of their groups in two words, so every
     # number of the threads answers the float64 of the exact quotient, bit
-    # for bit - for values whose sums leave float64 and int64 alike
+    # for bit - for values whose sums wrap int64 up and down, and for the
+    # uint64 values that carry a 2**64 of their own (the ticks close to each
+    # other fold in test_temporal_ticks).  200,000 values in 100 groups take
+    # the parallel path from two threads on
     group_idx = rng.integers(0, 100, 200_000)
     values = rng.integers(low, high, 200_000, dtype=dtype, endpoint=True)
     sums = np.zeros(100, dtype=object)

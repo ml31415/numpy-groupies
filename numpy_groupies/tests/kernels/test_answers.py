@@ -338,19 +338,19 @@ def test_fill_value_passthrough():
     assert result[2] == 42
 
 
-# groups of integers whose sums leave the window float64 holds exactly: the
-# ends of int64 and of uint64, both signs, and the groups whose float64 mean
-# sits a hair beside the half of a float - a quotient rounded twice (to the
-# 64 bits of a long double, then to float64) lands on the half and goes to
-# the even neighbour, the exact one goes the other way
+# groups of integers whose sums leave the window float64 holds exactly, for
+# the doors only the bare kernel has - the call from python and from jitted
+# code; the ends of int64 through ``aggregate`` are rows of test_dtypes.  A
+# plain group, the uint64 values that carry a 2**64 of their own, and the
+# groups whose float64 mean sits a hair beside the half of a float: a
+# quotient rounded twice (to the 64 bits of a long double, then to float64)
+# lands on the half and goes to the even neighbour, the exact one goes the
+# other way - the numpy backend still rounds twice there (#331)
 EXACT_MEAN_GROUPS = [
     np.array([2**60, 2**60 + 1], dtype=np.int64),
     np.array([2**60 + 128] * 16 + [2**60 + 129], dtype=np.int64),
     np.array([-(2**60) - 128] * 16 + [-(2**60) - 129], dtype=np.int64),
-    np.array([2**63 - 1, 2**63 - 1, -(2**63), 5], dtype=np.int64),
-    np.array([-(2**63), -(2**63), -(2**63) + 1], dtype=np.int64),
     np.array([2**64 - 1, 2**64 - 2, 2**63, 1], dtype=np.uint64),
-    np.array([2**53 + 1, 0, 0], dtype=np.int64),
 ]
 
 
