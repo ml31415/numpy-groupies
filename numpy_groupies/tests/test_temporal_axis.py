@@ -247,7 +247,9 @@ def test_running_refusals_of_ticks_match_native_kernel(impl, func, call, kind, s
 
 # every backend against the reference, along an axis of values of two
 # dimensions and of one (#277) - the topk needs a flat group index, which an
-# axis of values of two dimensions does not make (refused in ``test_topk``)
+# axis of values of two dimensions does not make: refused before the values
+# are read, dates among them
+# (``test_topk::test_flat_group_index_rule_is_same_in_every_backend``)
 _DIMS = ("2-D", "1-D")
 _ANSWERED_AS_REFERENCE = [
     (*row, dims) for row in _ANSWERED_BY_RULE for dims in _DIMS if row[0] != "topk" or dims == "1-D"

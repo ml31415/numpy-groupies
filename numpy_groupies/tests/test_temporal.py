@@ -802,9 +802,8 @@ def test_positions_and_counts_of_dates_as_reference(impl, func, kwargs, skip_neg
     that takes them as they are in the numba backend, whatever the fill and the
     dtype (#240) - the answer of the reference, as the numpy backend answers
     on their ticks: a NaT, a group of nothing but NaT, an absent group and a
-    skipped row.  A
-    group holding a NaT answers the fill of the plain forms, as for a nan
-    (#244)."""
+    skipped row.  A group holding a NaT answers the fill of the plain forms,
+    as for a nan (#244)."""
     group_idx = np.array([0, 0, 0, 1, 1, 3, -1, 0])
     a = np.array(["2021-01-03", "NaT", "2021-01-05", "NaT", "NaT", "2021-01-02", "2021-01-09", "2021-01-01"], "M8[D]")
     if not skip_negative_idx:

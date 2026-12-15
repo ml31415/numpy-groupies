@@ -180,6 +180,7 @@ _BAD_GROUP_IDX = (
     ),
     pytest.param(np.array([0, 1, 0]), np.zeros((3, 4)), {"axis": 0}, id="an axis of a 2d value"),
     pytest.param(np.array([0, 1, 0, 0]), np.zeros((3, 4)), {"axis": -1}, id="the last axis of a 2d value"),
+    pytest.param(np.array([0, 1, 0]), np.zeros((3, 4), "M8[s]"), {"axis": 0}, id="an axis of a 2d value of dates"),
 )
 
 
