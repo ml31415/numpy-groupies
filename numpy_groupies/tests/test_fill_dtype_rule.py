@@ -167,6 +167,8 @@ _REFUSED_CALLS = [
         {"func": "var"},
         {"func": "nancumprod"},
     ),
+    # byte strings are no values: they are decoded into strings first
+    *_calls(np.array([b"a", b"bb", b"c"]))({"func": "topk", "k": 2}, {"func": "first"}),
     # a tick beyond int64, which the ticks of dates and durations widen for
     # no fill
     *_calls(DATES, NEGATIVE, skip_negative_idx=True)(
@@ -301,7 +303,10 @@ _ANSWERED_CALLS = [
         {"func": "last", "dtype": np.int64},
         {"func": "mean", "dtype": np.float64},
         {"func": "topk", "k": 2, "fill_value": 7},
+        {"func": "max", "fill_value": np.datetime64(48, "h")},
     ),
+    # the mean of ticks float64 does not hold: exact, cut or rounded once
+    *_calls((2**62 + np.array([1, 2, 4])).view("M8[ns]"))({"func": "mean"}, {"func": "mean", "dtype": np.float64}),
     *_calls(DURATIONS)({"func": "max", "dtype": np.int64}, {"func": "sum", "fill_value": 7}),
     # the running extreme of the nan forms starts at the zero of the unit, or
     # at the tick of a number (#264)
@@ -317,6 +322,8 @@ _ANSWERED_CALLS = [
         {"func": "nanmin"},
         {"func": "topk", "k": 2, "fill_value": "long string"},
     ),
+    # the running product of flags is one of integers, like numpy's (#258)
+    *_calls(BOOLS)({"func": "nancumprod"}),
 ]
 
 # the calls along an axis, measured against the loop of the slices: the

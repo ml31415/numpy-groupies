@@ -2,11 +2,11 @@
 
 The engine of the temporal values knows one row of labels beside one row of
 values: its corrections of the NaT and of the ticks are made on them.  A call
-along an axis, or with a row of labels per output dimension, has to answer what
-the one-dimensional calls answer - slice by slice, or on the labels combined
-into one row - for every function, with the fill and the dtype that send it to
-the ticks as well as without them.  The one-dimensional calls are the measure:
-they are the ones the rest of the suite pins.
+along an axis answers what the group loop of the reference answers slice by
+slice (#277), and a call with a row of labels per output dimension what the
+one-dimensional call answers on the labels combined into one row - for every
+function, with the fill and the dtype that send it to the ticks as well as
+without them.
 
 The calls the rule refuses and the calls that answer are parted once, at the
 collection, by the tables of the package (``_is_refused``), and each kind is
@@ -121,45 +121,12 @@ def _calls_along_axis(func, call, kind, dims="2-D"):
         yield values, group_idx, axis, kwargs
 
 
-def _by_slices(impl, group_idx, a, axis, **kwargs):
-    """The answer along the axis, made of the one-dimensional answers of the
-    slices beside it."""
-    moved = np.moveaxis(a, axis, -1)
-    # (contiguous slices, as the flat call hands its kernels - a strided view
-    # compiles a kernel of its own)
-    rows = [
-        np.asarray(impl.aggregate(group_idx, np.ascontiguousarray(moved[index]), **kwargs))
-        for index in np.ndindex(moved.shape[:-1])
-    ]
-    stacked = np.stack(rows).reshape(moved.shape[:-1] + rows[0].shape)
-    return np.moveaxis(stacked, -1, axis)
-
-
 def _assert_same_answer(actual, expected):
     actual, expected = np.asarray(actual), np.asarray(expected)
     assert actual.dtype == expected.dtype
     assert actual.shape == expected.shape
     # (the answers of 'array' are arrays themselves)
     assert repr(actual.tolist()) == repr(expected.tolist())
-
-
-_REFUSED_ALONG_AXIS, _ANSWERED_ALONG_AXIS = _sweep([f for f in function_names() if f != "topk"])
-
-
-@pytest.mark.parametrize(("func", "call", "kind"), _ANSWERED_ALONG_AXIS)
-def test_along_axis_answers_as_slices(impl, func, call, kind):
-    for a, group_idx, axis, kwargs in _calls_along_axis(func, call, kind):
-        actual = impl.aggregate(group_idx, a, func=func, axis=axis, **kwargs)
-        _assert_same_answer(actual, _by_slices(impl, group_idx, a, axis, func=func, **kwargs))
-
-
-@pytest.mark.parametrize(("func", "call", "kind"), _REFUSED_ALONG_AXIS)
-def test_along_axis_refuses_as_slices(impl, func, call, kind):
-    for a, group_idx, axis, kwargs in _calls_along_axis(func, call, kind):
-        assert_refuses_alike(
-            partial(impl.aggregate, group_idx, a, func=func, axis=axis, **kwargs),
-            partial(_by_slices, impl, group_idx, a, axis, func=func, **kwargs),
-        )
 
 
 def _labels(order, skip):
