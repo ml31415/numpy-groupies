@@ -155,10 +155,24 @@ _REFUSED_CALLS = [
         {"func": "max", "fill_value": 1.5, "dtype": np.int64},
         {"func": "max", "fill_value": np.timedelta64(5, "s")},
         {"func": "any", "fill_value": 2.0},
+        # a fill that names no date, and what numpy computes nothing of
+        {"func": "max", "fill_value": 2.5},
+        {"func": "first", "fill_value": "x"},
+        {"func": "sum"},
+        {"func": "nanmedian"},
     ),
     *_calls(DURATIONS)(
         {"func": "max", "dtype": "M8[s]"},
         {"func": "argmax", "fill_value": np.timedelta64(5, "s")},
+        {"func": "var"},
+        {"func": "nancumprod"},
+    ),
+    # a tick beyond int64, which the ticks of dates and durations widen for
+    # no fill
+    *_calls(DATES, NEGATIVE, skip_negative_idx=True)(
+        {"func": "sort", "fill_value": 2**63},
+        {"func": "topk", "fill_value": -(2**70)},
+        {"func": "max", "fill_value": 2**63},
     ),
     # strings: handed out in a dtype of strings as wide as they are
     *_calls(STRINGS)(
@@ -276,13 +290,33 @@ _ANSWERED_CALLS = [
         {"func": "len", "dtype": np.int16},
     ),
     *_calls(DURATIONS)({"func": "sum", "fill_value": np.timedelta64(5, "s")}),
-    # (the loop answers a group of dates without a value with the epoch where
-    # the backends say NaT, and writes no tick of a date into a dtype of
-    # numbers (#278); it reads no number as the fill of dates (#263) and seeds
-    # no running extreme of dates (#264) - those calls are left out)
-    # strings: handed out in a dtype of strings as wide as they are
-    *_calls(STRINGS)({"func": "first", "dtype": "U5", "fill_value": "zz"}),
-    # (the loop orders no strings: no min and no max of them (#279))
+    # a group without a value holds NaT, or the zero of the sums; a number is
+    # a tick of the unit of the values; the ticks in a dtype of numbers; the
+    # mean on the ticks (#263, #278)
+    *_calls(DATES)(
+        {"func": "max"},
+        {"func": "mean"},
+        {"func": "max", "fill_value": 7},
+        {"func": "first", "fill_value": 7, "dtype": "M8[s]"},
+        {"func": "last", "dtype": np.int64},
+        {"func": "mean", "dtype": np.float64},
+        {"func": "topk", "k": 2, "fill_value": 7},
+    ),
+    *_calls(DURATIONS)({"func": "max", "dtype": np.int64}, {"func": "sum", "fill_value": 7}),
+    # the running extreme of the nan forms starts at the zero of the unit, or
+    # at the tick of a number (#264)
+    *_calls(DATES, NEGATIVE, skip_negative_idx=True)(
+        {"func": "nancummax"}, {"func": "nancummin", "fill_value": 7}, {"func": "sort", "fill_value": 7}
+    ),
+    *_calls(DURATIONS, NEGATIVE, skip_negative_idx=True)({"func": "nancummax", "fill_value": 7, "dtype": np.int64}),
+    # strings: handed out in a dtype of strings as wide as they are, ordered,
+    # and widened for a longer fill (#279)
+    *_calls(STRINGS)(
+        {"func": "first", "dtype": "U5", "fill_value": "zz"},
+        {"func": "max", "fill_value": "long string"},
+        {"func": "nanmin"},
+        {"func": "topk", "k": 2, "fill_value": "long string"},
+    ),
 ]
 
 # the calls along an axis, measured against the loop of the slices: the
@@ -426,8 +460,6 @@ def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx,
     the one of the numpy backend (``test_dtypes`` pins it)."""
     if values.dtype == bool and func not in _COMPUTING:
         pytest.skip("a flag handed out holds a flag")
-    if values.dtype == bool and func == "nancumprod":
-        pytest.skip("the loop answers the nan running product of flags in flags (#258)")
     kwargs = {"func": func, "fill_value": fill_value, **kwargs}
     want = aggregate_ref(group_idx, values, **kwargs)
     got = impl.aggregate(group_idx, values, **kwargs)
@@ -520,17 +552,3 @@ def test_derived_dtype_counts_all_rows_of_the_call_beyond_one_dimension(impl, sk
     want = npg_numpy.aggregate(group_idx, values, **kwargs)
     np.testing.assert_array_equal(got, want)
     assert got.dtype == want.dtype == np.int32
-
-
-@pytest.mark.parametrize("func", ["sort", "topk"])
-@pytest.mark.parametrize("fill_value", [2**63, -(2**70)])
-def test_tick_fill_beyond_int64_is_refused_alike(impl, skip_purepy, func, fill_value):
-    """The sort and the topk of dates take no dtype, and their ticks widen
-    for no fill: a tick beyond int64 is refused as out of its range, in the
-    numba backend as in the numpy one.  (The loop reads no number as the fill
-    of dates (#263).)"""
-    kwargs = {"func": func, "fill_value": fill_value, "skip_negative_idx": True}
-    assert_refuses_alike(
-        lambda: impl.aggregate(NEGATIVE, DATES, **kwargs),
-        lambda: npg_numpy.aggregate(NEGATIVE, DATES, **kwargs),
-    )
