@@ -806,9 +806,6 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
     epoch, no duration) where it starts from nothing: the sums and the
     running extremes.  Anything else names no date and no duration.
     """
-    if isinstance(fill_value, np.ndarray) and fill_value.ndim == 0:
-        # numpy reads a fill of no dimension as the scalar it holds
-        fill_value = fill_value[()]
     if _is_missing_fill(fill_value):
         default = default_fill_value(cast("FuncName", name), np.dtype(np.float64))
         is_nat = name == "sort" or default != default
@@ -976,6 +973,10 @@ def aggregate_ref(
     if a.dtype.kind in TEMPORAL_KINDS:
         _refuse_what_numpy_refuses_of_temporal(name, a.dtype)
         if name in _REF_TEMPORAL_VALUES:
+            if isinstance(fill_value, np.ndarray) and fill_value.ndim == 0:
+                # numpy reads a fill of no dimension as the scalar it holds -
+                # a nan of no dimension is the missing fill as well (#304)
+                fill_value = fill_value[()]
             is_missing = _is_missing_fill(fill_value)
             fill_value = _temporal_fill_ref(name, fill_value, a.dtype)
             if name in ("mean", "nanmean") and dtype is not None and np.dtype(dtype).kind == "f":

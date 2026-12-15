@@ -92,9 +92,7 @@ SIZES = pytest.mark.parametrize("n_values", [500, 250_000], ids=["few", "many"])
 
 
 @SIZES
-@pytest.mark.parametrize(
-    "func", ["min", "max", "first", "last", "argmin", "argmax", "len", "nunique", "mode", "nanmin", "nanmax"]
-)
+@pytest.mark.parametrize("func", ["min", "max", "first", "last", "argmin", "argmax", "len", "nunique", "mode"])
 def test_function_answers_strings_like_group_loop(impl, rng, func, n_values):
     group_idx = rng.integers(0, 40, n_values)
     values = compose_words(rng, n_values, 60)

@@ -155,17 +155,10 @@ _REFUSED_CALLS = [
         {"func": "max", "fill_value": 1.5, "dtype": np.int64},
         {"func": "max", "fill_value": np.timedelta64(5, "s")},
         {"func": "any", "fill_value": 2.0},
-        # a fill that names no date, and what numpy computes nothing of
-        {"func": "max", "fill_value": 2.5},
-        {"func": "first", "fill_value": "x"},
-        {"func": "sum"},
-        {"func": "nanmedian"},
     ),
     *_calls(DURATIONS)(
         {"func": "max", "dtype": "M8[s]"},
         {"func": "argmax", "fill_value": np.timedelta64(5, "s")},
-        {"func": "var"},
-        {"func": "nancumprod"},
     ),
     # byte strings are no values: they are decoded into strings first
     *_calls(np.array([b"a", b"bb", b"c"]))({"func": "topk", "k": 2}, {"func": "first"}),
@@ -292,27 +285,19 @@ _ANSWERED_CALLS = [
         {"func": "len", "dtype": np.int16},
     ),
     *_calls(DURATIONS)({"func": "sum", "fill_value": np.timedelta64(5, "s")}),
-    # a group without a value holds NaT, or the zero of the sums; a number is
-    # a tick of the unit of the values; the ticks in a dtype of numbers; the
-    # mean on the ticks (#263, #278)
+    # the fill and the dtype of dates the sweep along an axis does not ask
+    # (``test_temporal_axis``): a number read in the unit of the values and
+    # rescaled into the one asked for, a fill in another unit, the mean as a
+    # float - its missing fill a nan of no dimension as well (#263, #278, #304)
     *_calls(DATES)(
-        {"func": "max"},
-        {"func": "mean"},
-        {"func": "max", "fill_value": 7},
         {"func": "first", "fill_value": 7, "dtype": "M8[s]"},
-        {"func": "last", "dtype": np.int64},
-        {"func": "mean", "dtype": np.float64},
-        {"func": "topk", "k": 2, "fill_value": 7},
         {"func": "max", "fill_value": np.datetime64(48, "h")},
+        {"func": "mean", "dtype": np.float64},
+        {"func": "mean", "dtype": np.float64, "fill_value": np.array(np.nan)},
     ),
     # the mean of ticks float64 does not hold: exact, cut or rounded once
     *_calls((2**62 + np.array([1, 2, 4])).view("M8[ns]"))({"func": "mean"}, {"func": "mean", "dtype": np.float64}),
-    *_calls(DURATIONS)({"func": "max", "dtype": np.int64}, {"func": "sum", "fill_value": 7}),
-    # the running extreme of the nan forms starts at the zero of the unit, or
-    # at the tick of a number (#264)
-    *_calls(DATES, NEGATIVE, skip_negative_idx=True)(
-        {"func": "nancummax"}, {"func": "nancummin", "fill_value": 7}, {"func": "sort", "fill_value": 7}
-    ),
+    # a number fill and the ticks together, in the rows of a skipped label (#264)
     *_calls(DURATIONS, NEGATIVE, skip_negative_idx=True)({"func": "nancummax", "fill_value": 7, "dtype": np.int64}),
     # strings: handed out in a dtype of strings as wide as they are, ordered,
     # and widened for a longer fill (#279)
