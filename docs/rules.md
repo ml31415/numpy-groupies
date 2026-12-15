@@ -101,7 +101,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 - A regression makes a pull request not mergeable: run time must not get worse by more than 5 %, measured per backend against master.
 - An optimization that is hard to read needs a clear win (more than 5 % for the function, or a large saving of memory).
 - Names: `n_groups` for the number of groups (`n_groups_requested`, `n_groups_counted`); functions start with a verb, checks with `is_` / `has_` / `should_`.
-- The suffix `_c` marks a function that is a compiled object itself (`@njit`, `@njit_stable`). The plain function an `@overload` hangs on carries none.
+- The suffix `_c` is for one place only: inside a build function, where a compiled object needs a name apart from the Python function it is built from (`init_c = njit_stable(init)`). A function decorated where it is defined carries no suffix.
 - One central function per formula; preconditions are stated and held.
 - Docstrings: the first sentence says what the function returns, then the cases, then an example with numbers.
 - Message texts live in `validation.py`.
