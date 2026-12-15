@@ -33,7 +33,7 @@ from numpy_groupies.inputs import position_marker, shape_answer, validate_input
 from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.checks import resolve_fill_plan
-from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS, round_float16
+from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS, is_float16_fill, round_float16
 from numpy_groupies.npg_numba.mt import (
     GROUP_MT_MIN_VALUES,
     group_chunk_count,
@@ -72,7 +72,6 @@ from numpy_groupies.validation import (
     check_topk_input,
     check_topk_k,
     check_topk_shape,
-    is_beyond_float_range,
     is_scalar_input,
     is_string_dtype,
 )
@@ -152,14 +151,6 @@ def _dtype_fill_plan(
     return _dtype_fill_plan_cached(
         func, a_dtype, cast("_KeyedDType", dtype), cast("_HashableFillValue", fill_value), fill_types, n, scalar
     )
-
-
-def _is_float16_fill(fill_value: AFillValue) -> bool:
-    """Whether the answer of float16 values, computed in float32 by the
-    kernel, is rounded back to float16 where no dtype was asked for: unless
-    the fill is beyond the range of float16, which widens the answer to
-    float32 at least (``dtypes.widen_for_fill``)."""
-    return not is_beyond_float_range(fill_value, np.float16)
 
 
 def _aux_dtype(handle: KernelHandle, a_dtype: np.dtype, out_dtype: np.dtype) -> np.dtype:
@@ -337,7 +328,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                 else:
                     # only the collecting operation assembles a list
                     ret = cast(AResult, ret)
-                if is16 and dtype is None and _is_float16_fill(plan_fill):
+                if is16 and dtype is None and is_float16_fill(plan_fill):
                     ret = cast(AResult, round_float16(ret))
                 return ret
 
@@ -403,7 +394,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             # the topk answers (size, k)
             check_topk_shape(ret, flat_size, int(extra[0]))
         ret = shape_answer(ret, validated, fill_value, order, axis, func)
-        if is16 and user_dtype is None and _is_float16_fill(fill_value):
+        if is16 and user_dtype is None and is_float16_fill(fill_value):
             ret = cast(AResult, round_float16(ret))
         return ret
 

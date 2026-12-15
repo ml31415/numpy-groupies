@@ -169,7 +169,6 @@ _FILL_TYPE_KINDS: tuple[tuple[type, str], ...] = (
     (nb.types.Float, "f"),
     (nb.types.Complex, "c"),
     (nb.types.UnicodeType, "U"),
-    (nb.types.StringLiteral, "U"),
     (nb.types.UnicodeCharSeq, "U"),
     (nb.types.NPDatetime, "M"),
     (nb.types.NPTimedelta, "m"),
@@ -198,20 +197,12 @@ def describe_fill_type(fill_type: Any) -> str:
     return "a sequence" if isinstance(fill_type, (nb.types.Array, nb.types.BaseTuple, nb.types.List)) else "a value"
 
 
-class _FillSlot:
-    """The place of the fill value in the words of a complaint, which compiled
-    code writes the value into at run time."""
-
-    def __repr__(self) -> str:
-        return "\0"
-
-
 def split_fill_words(template: str, **words: Any) -> tuple[str, str]:
     """The words of a complaint before and after the fill value: compiled code
     writes an integer or a string by concatenation, and the words are those of
     the python call."""
-    head, tail = template.format(fill=_FillSlot(), **words).split("\0")
-    return head, tail
+    head, tail = template.split("{fill!r}")
+    return head.format(**words), tail.format(**words)
 
 
 def resolve_fill_plan(
@@ -225,7 +216,11 @@ def resolve_fill_plan(
     (``fills.check_fill_value``).  A fill is never cut.
 
     Memoized for a hashable fill (a refusal is not, and is raised anew); its
-    type is part of the key, as ``5 == 5.0`` and ``1 == True``.
+    type is part of the key, as ``5 == 5.0`` and ``1 == True``.  The memo is
+    the one of the python call of a kernel and of the slow path of
+    ``aggregate()``; the fast path of ``aggregate()`` memoizes the dtype of
+    the values with it (``dispatching._dtype_fill_plan``), which this one
+    does not know.
     """
     fill_types: type | tuple[type, ...] = (
         tuple(map(type, fill_value)) if isinstance(fill_value, tuple) else type(fill_value)
@@ -420,7 +415,10 @@ def fit_float32_fill_c(fill_value: Any, plan: tuple[str]) -> Any:
 @njit_stable
 def raise_fill_string_too_long_c(head: str, fill_value: str, tail: str) -> None:
     """The complaint about a fill longer than the strings of the answer, in a
-    function of its own (see ``raise_too_large_for_size``)."""
+    function of its own (see ``raise_too_large_for_size``).  The fill is
+    quoted as the ``repr`` of the python words quotes a plain string - one
+    with a quote, a backslash or a control character in it is written as it
+    is."""
     raise ValueError(head + "'" + fill_value + "'" + tail)
 
 

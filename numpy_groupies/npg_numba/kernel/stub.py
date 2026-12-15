@@ -108,6 +108,7 @@ def _kernel_checks(group_idx: Any, a: Any) -> tuple[Any, Any]:
 def _python_prologue(
     rule: Callable[[nb.types.Type], tuple[np.dtype, np.dtype]],
     fill_default: AScalar,
+    default_is_nat: bool,
     reject_fill: bool,
     stub_name: str,
     tick: Callable[..., Any] | None = None,
@@ -119,9 +120,6 @@ def _python_prologue(
     ``aggregate()`` of this backend checks it with (``resolve_fill_plan``), so
     the two cannot disagree.
     """
-    # a nan read as the fill of an answer of dates or durations is the default
-    # of the kernel, as it is the default of the function for aggregate()
-    default_is_nat = fill_default != fill_default
 
     def resolve(group_idx: Any, a: Any, size: int, fill_value: AFillScalar | None) -> _PythonCall:
         if fill_value is DEFAULT_FILL_VALUE:
@@ -181,6 +179,7 @@ def _no_fill_value(fill_type: Any) -> bool:
 def _typing_prologue(
     rule: Callable[[nb.types.Type], tuple[np.dtype, np.dtype]],
     fill_default: AScalar,
+    default_is_nat: bool,
     reject_fill: bool,
     stub_name: str,
     tick: Callable[..., Any] | None = None,
@@ -197,7 +196,6 @@ def _typing_prologue(
     the python call, and what depends on the value is left to the compiled
     function the plan names, which runs once per call.
     """
-    default_is_nat = fill_default != fill_default
 
     def prepare(group_idx: Any, a: Any, fill_value: Any) -> _TypingCall:
         # a multidimensional group_idx would be walked by row and answered
@@ -284,6 +282,14 @@ def _typing_prologue(
 # signatures differ, which ``_kernel_builder`` fills into the one source.
 
 
+def is_float16_fill(fill_value: Any) -> bool:
+    """Whether the answer of float16 values, computed in float32 by the
+    kernel, is rounded back to float16 where no dtype was asked for: unless
+    the fill is beyond the range of float16, which widens the answer to
+    float32 at least (``dtypes.widen_for_fill``)."""
+    return not is_beyond_float_range(fill_value, np.float16)
+
+
 def round_float16(ret: Any) -> AResult | list[AResult]:
     """The result of a kernel that ran on the float32 its float16 input was
     widened to: float results are rounded back to the input dtype (every
@@ -321,9 +327,7 @@ def _call_kernel_stub(
         a = a.astype(np.float32)
     group_idx, a, out_dtype, aux_dtype, fill = resolve(group_idx, a, size, fill_value)
     ret = call(group_idx, a, size, out_dtype, aux_dtype, fill, extra_args, skip_negative_idx)
-    # (a fill beyond the range of float16 keeps the answer in float32, as it
-    # does for aggregate(): rounded back, it would be an infinity)
-    return round_float16(ret) if is16 and not is_beyond_float_range(fill, np.float16) else ret
+    return round_float16(ret) if is16 and is_float16_fill(fill) else ret
 
 
 # The two functions of a kernel, written out per signature.  The arguments an
@@ -335,7 +339,7 @@ def _call_kernel_stub(
 # The names the source uses are handed to it by ``_kernel_builder``; what differs per
 # kernel reaches the two functions through the closure of ``build``.
 _KERNEL_SOURCE = """
-def build(name, driver, call, resolve, prepare, tick, tick_python):
+def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_nat):
     def stub(
         group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None, skip_negative_idx: bool = False
     ) -> Any:
@@ -345,9 +349,7 @@ def build(name, driver, call, resolve, prepare, tick, tick_python):
             group_idx, a = _kernel_checks(group_idx, a)
             temporal_gate(name, a.dtype)
             ticks = a.view(np.int64)
-            # (the kernels of the ticks - the mean, the median, the quantile -
-            # fill with the NaT)
-            fill = tick_fill(fill_value, a.dtype, True)
+            fill = tick_fill(fill_value, a.dtype, default_is_nat)
             return tick_python(group_idx, ticks, {names}size, fill, skip_negative_idx).view(a.dtype)
         return _call_kernel_stub(call, resolve, group_idx, a, size, fill_value, skip_negative_idx{arguments})
 
@@ -473,9 +475,15 @@ def make_stub(
     package by the name of the operation (``_kernel_builder``).
     """
 
-    resolve = _python_prologue(rule, fill_default, reject_fill, stub_name, tick)
-    prepare = _typing_prologue(rule, fill_default, reject_fill, stub_name, tick)
-    stub, typing = _kernel_builder(func_extras(stub_name))(stub_name, driver, call, resolve, prepare, tick, tick_python)
+    # a nan read as the fill of dates or durations is the default of the
+    # kernel - the NaT, or the zero of the sum - as it is the default of the
+    # function for aggregate() (#300)
+    default_is_nat = fill_default != fill_default
+    resolve = _python_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name, tick)
+    prepare = _typing_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name, tick)
+    stub, typing = _kernel_builder(func_extras(stub_name))(
+        stub_name, driver, call, resolve, prepare, tick, tick_python, default_is_nat
+    )
     _TYPING_FUNCTIONS[stub_name] = typing
 
     stub.__name__ = stub.__qualname__ = stub_name

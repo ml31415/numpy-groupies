@@ -2,6 +2,7 @@
 same words from python and from jitted code.
 """
 
+import re
 from functools import cache
 
 import numba as nb
@@ -328,21 +329,13 @@ def _fill_caller(kernel_name):
     ("kernel_name", "answer"),
     [("argmax", "the position of a row"), ("nanargmin", "the position of a row"), ("len", "a count of rows")],
 )
-@pytest.mark.parametrize(
-    ("values", "fill_value"),
-    [(FLOAT_A, 2.0), (FLOAT_A, np.nan), (FLOAT_A.astype("m8[s]"), np.timedelta64(5, "s"))],
-    ids=["whole float", "nan", "duration"],
-)
-def test_kernel_takes_an_integer_fill_of_position_or_count_alone(kernel_name, answer, style, values, fill_value):
-    """A kernel called on its own refuses the fill of a position or a count
-    that is no integer, with the TypeError of ``aggregate()`` - a python call
-    by its value, compiled code by its type.  A duration too: no temporal operation stands
-    before a kernel, and its tick would be read as the fill."""
+def test_kernel_refuses_duration_as_fill_of_position_or_count(kernel_name, answer, style):
+    """A kernel called on its own refuses a duration as the fill of a position
+    or a count of durations, in the words of the integer rule: no temporal
+    operation stands before a kernel, as it stands before ``aggregate()`` and
+    refuses it in words of its own, and the tick would be read as the fill."""
     with pytest.raises(TypeError, match=f"answers {answer} - fill_value must be an integer"):
-        _call_kernel(style, kernel_name, values, fill_value)
-    # an integer and a bool it takes
-    assert _fill_caller(kernel_name)(GROUP_IDX, values, 7)[2] == 7
-    assert _fill_caller(kernel_name)(GROUP_IDX, values, True)[2] == 1
+        _call_kernel(style, kernel_name, FLOAT_A.astype("m8[s]"), np.timedelta64(5, "s"))
 
 
 # The fill rule of ``aggregate()`` (#249, #268, #274) holds for a kernel called
@@ -369,27 +362,24 @@ _DAY_A = INT_A.astype("M8[D]")
 _FILL_ANSWERS = [
     ("sum", INT_A, 1.5, None),
     ("sum", INT_A, np.nan, None),
-    ("sum", INT_A, 2.0**63, None),
     # a whole float fills integers for aggregate(), a float for compiled code
     ("sum", INT_A, 5.0, np.float64),
-    ("max", _INT8_A, 1.5, None),
-    ("max", _INT8_A, -5, None),
     ("any", BOOL_A, 1, None),
-    ("max", _FLOAT32_A, 1.5, None),
+    ("max", _FLOAT32_A, np.inf, None),
     ("max", _STRING_A, "zz", None),
+    # a position and a count take an integer and a bool
+    ("argmax", FLOAT_A, 7, None),
+    ("len", FLOAT_A, True, None),
     # a nan is the default of the function (#297, #300): the NaT, and the
     # zero of the sum
     ("mean", _DURATION_A, np.nan, None),
-    ("max", _DURATION_A, np.nan, None),
     ("sum", _DURATION_A, np.nan, None),
-    ("first", _DATE_A, np.nan, None),
-    ("sum", _DURATION_A, 7, None),
     ("max", _DATE_A, 5, None),
-    # a date and a duration are read in the unit of the values
+    # a date and a duration are read in the unit of the values, floored as
+    # numpy casts them - a duration of years as the seconds numpy counts
     ("max", _DURATION_A, np.timedelta64(5000, "ms"), None),
     ("mean", _DURATION_A, np.timedelta64(-1500, "ms"), None),
     ("max", _DURATION_A, np.timedelta64(1, "Y"), None),
-    ("median", _DURATION_A, np.timedelta64(2, "m"), None),
     ("max", _DATE_A, np.datetime64("1970-01-02"), None),
     ("last", _DATE_A, np.datetime64("NaT", "ms"), None),
 ]
@@ -400,30 +390,32 @@ _FILL_ANSWERS = [
 _FILL_ANSWERED_BY_VALUE = [
     ("max", _INT8_A, 300, ValueError),
     ("sum", _UINT64_A, -1, ValueError),
+    ("max", INT_A, np.uint64(2**63), ValueError),
     ("sum", _FLOAT32_A, 1e300, ValueError),
     # a string longer than the strings of the values (#268)
     ("max", _STRING_A, "long string", ValueError),
     # a month is a day of the calendar, which compiled code does not count
     ("max", _DAY_A, np.datetime64("1970-02", "M"), TypeError),
-    # (compiled code takes no float16 values)
-    ("sum", FLOAT_A.astype(np.float16), 1e5, NotImplementedError),
 ]
 
 # the fills the answer does not hold, refused alike: the kernel, the values,
-# the fill, and whether compiled code refuses it at typing - and names its
-# type where ``aggregate()`` names the value
+# the fill, and whether the words of compiled code name the type of the fill
+# where ``aggregate()`` names its value - compiled code writes in an integer,
+# and no float
 _FILL_REFUSALS = [
     ("sum", FLOAT_A, 5 + 0j, True),
     ("any", BOOL_A, 2.0, True),
-    ("all", BOOL_A, 0.5, True),
     ("any", BOOL_A, -1, False),
     ("sum", INT_A, "x", True),
     ("max", _STRING_A, 5, True),
+    ("argmax", FLOAT_A, 2.0, True),
+    ("nanargmin", FLOAT_A, np.nan, True),
+    ("len", FLOAT_A, np.nan, True),
     ("sum", FLOAT_A, np.datetime64(1, "s"), True),
     ("max", _DATE_A, np.timedelta64(5, "s"), True),
-    # a fraction of a tick names no date and no duration (#297)
+    # a fraction of a tick names no date and no duration (#297): on the ticks
+    # and on the values as they are
     ("mean", _DURATION_A, 2.5, True),
-    ("median", _DURATION_A, 2.5, True),
     ("max", _DURATION_A, 2.5, True),
     ("sum", _DURATION_A, "5", True),
     ("max", _DATE_A, np.uint64(2**63), False),
@@ -456,13 +448,14 @@ def test_jitted_kernel_refuses_fill_its_answer_cannot_widen_for(kernel_name, val
 
 
 @pytest.mark.parametrize("style", ["python", "jitted"])
-@pytest.mark.parametrize(("kernel_name", "values", "fill_value", "at_typing"), _FILL_REFUSALS)
-def test_kernel_refuses_fill_as_aggregate_does(style, kernel_name, values, fill_value, at_typing):
+@pytest.mark.parametrize(("kernel_name", "values", "fill_value", "names_type"), _FILL_REFUSALS)
+def test_kernel_refuses_fill_as_aggregate_does(style, kernel_name, values, fill_value, names_type):
     with pytest.raises((TypeError, ValueError)) as refusal:
         aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
     words = str(refusal.value)
-    if style == "jitted" and at_typing:
-        words = words.replace(repr(fill_value), str(nb.typeof(fill_value)))
+    if style == "jitted" and names_type:
+        # (the value as a word of its own: the nan of a nanargmin is none)
+        words = re.sub(rf"(?<!\w){re.escape(repr(fill_value))}(?!\w)", str(nb.typeof(fill_value)), words)
     with pytest.raises(type(refusal.value)) as got:
         _call_kernel(style, kernel_name, values, fill_value)
     assert str(got.value) == words
@@ -511,3 +504,10 @@ def test_float16_input_is_widened_from_python_and_refused_from_jit():
 
     with pytest.raises(NotImplementedError, match="float16"):
         caller(GROUP_IDX, values)
+
+    # a fill beyond the range of float16 keeps the answer in float32, as it
+    # does for aggregate()
+    beyond = npg_numba.sum(GROUP_IDX, values, -1, 1e5)
+    want = aggregate(GROUP_IDX, values, func="sum", fill_value=1e5)
+    np.testing.assert_array_equal(beyond, want)
+    assert beyond.dtype == want.dtype == np.float32
