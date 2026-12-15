@@ -166,7 +166,11 @@ _REFUSED_CALLS = [
         {"func": "argmax", "fill_value": np.timedelta64(5, "s")},
         {"func": "var"},
         {"func": "nancumprod"},
+        # a fill the unit of the values holds no whole number of ticks of,
+        # which their unit would cut (#335)
+        {"func": "sum", "fill_value": np.timedelta64(1500, "ms")},
     ),
+    *_calls(DATES)({"func": "max", "fill_value": np.datetime64(36, "h")}),
     # byte strings are no values: they are decoded into strings first
     *_calls(np.array([b"a", b"bb", b"c"]))({"func": "topk", "k": 2}, {"func": "first"}),
     # a tick beyond int64, which the ticks of dates and durations widen for

@@ -374,10 +374,9 @@ _FILL_ANSWERS = [
     ("mean", _DURATION_A, np.nan, None),
     ("sum", _DURATION_A, np.nan, None),
     ("max", _DATE_A, 5, None),
-    # a date and a duration are read in the unit of the values, floored as
-    # numpy casts them - a duration of years as the seconds numpy counts
+    # a date and a duration are read in the unit of the values where it holds
+    # them exactly - a duration of years as the seconds numpy counts
     ("max", _DURATION_A, np.timedelta64(5000, "ms"), None),
-    ("mean", _DURATION_A, np.timedelta64(-1500, "ms"), None),
     ("max", _DURATION_A, np.timedelta64(1, "Y"), None),
     ("max", _DATE_A, np.datetime64("1970-01-02"), None),
     ("last", _DATE_A, np.datetime64("NaT", "ms"), None),
@@ -417,6 +416,8 @@ _FILL_REFUSALS = [
     ("mean", _DURATION_A, 2.5, True),
     ("max", _DURATION_A, 2.5, True),
     ("sum", _DURATION_A, "5", True),
+    # a fill the unit of the values holds no whole number of ticks of (#335)
+    ("mean", _DURATION_A, np.timedelta64(-1500, "ms"), True),
     ("max", _DATE_A, np.uint64(2**63), True),
 ]
 

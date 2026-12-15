@@ -339,7 +339,7 @@ def test_bare_kernel_reads_unit_of_fill(func):
     days = np.array([1, 2, 3], dtype=np.int64).view("m8[D]")
     kernel = getattr(npg_numba, func)
     np.testing.assert_array_equal(kernel(group_idx, seconds, 3, np.timedelta64(5, "D"))[1], np.timedelta64(432000, "s"))
-    np.testing.assert_array_equal(kernel(group_idx, days, 3, np.timedelta64(5, "s"))[1], np.timedelta64(0, "D"))
+    np.testing.assert_array_equal(kernel(group_idx, days, 3, np.timedelta64(172800, "s"))[1], np.timedelta64(2, "D"))
     np.testing.assert_array_equal(kernel(group_idx, seconds, 3, np.timedelta64(5, "s"))[1], np.timedelta64(5, "s"))
     # plain number names tick of that unit, as for aggregate()
     np.testing.assert_array_equal(kernel(group_idx, seconds, 3, 7)[1], np.timedelta64(7, "s"))

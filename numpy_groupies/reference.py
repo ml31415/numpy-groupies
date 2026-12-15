@@ -64,9 +64,11 @@ from numpy_groupies.validation import (
     check_position_or_count_fill,
     check_requested_dtype,
     check_topk_k,
+    fill_unit_refusal,
     position_or_count_refusal,
     temporal_fill_refusal,
     temporal_kind,
+    tick_range_refusal,
 )
 
 
@@ -815,8 +817,21 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
         held = np.array("NaT" if is_nat else 0).astype(values_dtype)
     elif temporal_kind(fill_value) is not None:
         # a date of dates, a duration of durations - a fill of the other kind
-        # the rule book has refused before (``check_fill_kind``)
-        held = np.asarray(fill_value).astype(values_dtype)
+        # the rule book has refused before (``check_fill_kind``).  A NaT of any
+        # unit and a duration of the generic unit are as they are; one of
+        # another unit is read in the unit of the values if it comes back
+        # from there as it was - else it would be cut
+        fill = np.asarray(fill_value)
+        if fill.dtype == values_dtype or "[" not in fill.dtype.str or fill_value != fill_value:
+            held = fill.view(np.int64).view(values_dtype)
+        else:
+            try:
+                held = fill.astype(values_dtype)
+                is_exact = bool(held.astype(fill.dtype) == fill)
+            except OverflowError:
+                raise tick_range_refusal(fill_value) from None
+            if not is_exact:
+                raise fill_unit_refusal(fill_value, values_dtype)
     elif isinstance(fill_value, (bool, np.bool_, int, np.integer)):
         check_fill_of_result(fill_value, np.int64, requested=True)
         held = np.array(int(fill_value), dtype=np.int64).view(values_dtype)

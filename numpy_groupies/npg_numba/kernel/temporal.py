@@ -39,8 +39,9 @@ from numpy_groupies.typing import AResult
 from numpy_groupies.validation import (
     FILL_CALENDAR_UNIT_NOT_COMPILED,
     FILL_NOT_A_TEMPORAL_VALUE,
-    FILL_OUT_OF_RANGE,
     KIND_WORDS,
+    fill_unit_refusal,
+    tick_range_refusal,
 )
 
 if TYPE_CHECKING:
@@ -126,9 +127,11 @@ cut_towards_zero_c: Callable[[int, bool], int] = njit_stable(cut_towards_zero, n
 # The rule of ``temporal.check_temporal_fill`` and the reading of
 # ``temporal.resolve_temporal_fill_tick``, asked of the type of the fill by the
 # typing function of a kernel: a date or a duration of the kind of the values
-# is read in their unit, an integer names a tick of it, a nan is the default
-# of the kernel and any other float - a fraction of a tick - is refused at run
-# time (#297, #300); every other type is refused while it still is one.
+# is read in their unit where it holds it exactly, and refused at run time
+# where it does not (#335); an integer names a tick of it, a nan is the
+# default of the kernel and any other float - a fraction of a tick - is
+# refused at run time (#297, #300); every other type is refused while it still
+# is one.
 
 # the units of the calendar: a date of them is no fixed number of days
 _CALENDAR_UNITS = ("Y", "M")
@@ -136,9 +139,9 @@ _CALENDAR_UNITS = ("Y", "M")
 
 def resolve_unit_ratio(fill_type: Any, out_dtype: np.dtype) -> tuple[int, int]:
     """The factor and the divisor that read a tick of the unit of the fill as
-    the ticks of the unit of the answer - floored, as numpy's cast of the one
-    unit into the other is.  A generic unit names the tick of the values, as a
-    plain integer does.  A date in years or months and a date in a shorter
+    the ticks of the unit of the answer - where the division leaves no rest:
+    numpy's cast of the one unit into the other floors.  A generic unit names
+    the tick of the values, as a plain integer does.  A date in years or months and a date in a shorter
     unit are no multiple of each other: refused."""
     fill_dtype = cast("np.dtype", numpy_dtype(fill_type))
     fill_unit, fill_count = np.datetime_data(fill_dtype)
@@ -162,7 +165,9 @@ def resolve_unit_ratio(fill_type: Any, out_dtype: np.dtype) -> tuple[int, int]:
     return multiply // shared, divide // shared
 
 
-def plan_temporal_fill(fill_type: Any, out_dtype: np.dtype, default_is_nat: bool) -> tuple[int, int, int, str, str]:
+def plan_temporal_fill(
+    fill_type: Any, out_dtype: np.dtype, default_is_nat: bool
+) -> tuple[int, int, int, str, str, str]:
     """The plan of ``fit_temporal_tick`` for a fill of the type
     ``fill_type``: the tick of the default of the kernel, the ratio of the
     units, and the words of the refusals at run time - with the type of the
@@ -181,13 +186,16 @@ def plan_temporal_fill(fill_type: Any, out_dtype: np.dtype, default_is_nat: bool
         multiply, divide = resolve_unit_ratio(fill_type, out_dtype)
     elif kind not in ("b", "i", "u", "f"):
         raise TypeError(FILL_NOT_A_TEMPORAL_VALUE.format(**words))
-    # (a tick beyond int64: an unsigned fill, refused as temporal.check_temporal_fill refuses it)
-    beyond = FILL_OUT_OF_RANGE.format(fill=fill_type, dtype="int64", low=-INT64_MAX - 1, high=INT64_MAX)
+    # (a tick beyond int64 - an unsigned fill, a fill read in a finer unit -
+    # and a fill the unit of the values holds no whole number of ticks of,
+    # refused as temporal.check_temporal_fill refuses them)
+    beyond = str(tick_range_refusal(fill_type))
+    inexact = str(fill_unit_refusal(fill_type, out_dtype))
     default_tick = resolve_temporal_fill_tick(None, out_dtype, default_is_nat)
-    return default_tick, multiply, divide, FILL_NOT_A_TEMPORAL_VALUE.format(**words), beyond
+    return default_tick, multiply, divide, FILL_NOT_A_TEMPORAL_VALUE.format(**words), beyond, inexact
 
 
-def fit_temporal_tick(fill_value: Any, plan: tuple[int, int, int, str, str]) -> int:
+def fit_temporal_tick(fill_value: Any, plan: tuple[int, int, int, str, str, str]) -> int:
     """The tick of the fill of an answer of dates or durations, with the plan
     of ``plan_temporal_fill``.  The function itself is never called - jitted
     code reaches the implementation of the overload below.
@@ -213,7 +221,15 @@ def _fit_temporal_tick_overload(fill_value: Any, plan: Any) -> Callable[..., int
             tick = np.int64(fill_value)
             if tick == NAT_TICK:
                 return tick
-            return tick * plan[1] // plan[2]
+            # read in the unit of the values: beyond int64 out of range,
+            # with a rest cut - both refused
+            limit = INT64_MAX // plan[1]
+            if tick > limit or tick < -limit:
+                raise ValueError(plan[4])
+            scaled = tick * plan[1]
+            if scaled % plan[2] != 0:
+                raise ValueError(plan[5])
+            return scaled // plan[2]
 
         return _fit_temporal
     if resolve_fill_type_kind(fill_type) == "u":
@@ -253,7 +269,7 @@ def fit_temporal_fill_c(fill_value: Any, plan: tuple[Any, ...]) -> Any:
     """The fill of an answer of dates or durations, as a value of its dtype:
     ``plan`` is the one of ``fit_temporal_tick`` with the default fill of the
     answer behind it, whose type the tick takes."""
-    return _view_tick(fit_temporal_tick(fill_value, plan), plan[5])
+    return _view_tick(fit_temporal_tick(fill_value, plan), plan[6])
 
 
 def is_temporal_type(a: Any) -> bool:
