@@ -73,7 +73,8 @@ KIND_WORDS = {
 # the fill value of a call
 FILL_NOT_BOOLEAN = "Value not boolean"
 # the fill of a result of numbers or flags: a value of a type the result holds
-# (a TypeError), and of an integer result one inside its range (a ValueError)
+# (a TypeError), and one inside its range (a ValueError) - of an integer, of a
+# flag and of a float, whose range is the one of its finite values
 FILL_NOT_HELD = "fill_value {fill!r} is {fill_word}, which a result of {dtype} does not hold"
 FILL_OUT_OF_RANGE = "fill_value {fill!r} is out of the range of {dtype}, {low} to {high}"
 FILL_WORDS = {
@@ -114,6 +115,16 @@ DTYPE_TEMPORAL_NOT_ANSWERED = (
 )
 DTYPE_STRING_NOT_ANSWERED = (
     "{func} of {values} values answers no string - dtype {dtype} is the dtype of a function that hands out strings"
+)
+# the sort and the topk hand out the values as they are, like numpy's sort and
+# partition, which take no dtype either
+DTYPE_NOT_TAKEN = (
+    "{func} answers in the dtype of the values and takes no dtype, not {dtype} - cast or view the answer instead"
+)
+# an object answer is the collection's alone: a function of the package
+# answers numbers, flags, strings, dates or durations, and none of them as objects
+DTYPE_OBJECT_NOT_ANSWERED = (
+    "{func} answers no objects - dtype {dtype} is the dtype of func='array' and of a callable of the caller's own"
 )
 # the arguments of the quantile: a fraction, a percentage for the percentile,
 # and one of numpy's methods of interpolation
@@ -159,6 +170,8 @@ NUMERIC_KINDS = "iufcb"
 
 # the functions whose result holds a None: only the object array of ``array``
 NONE_RESULT_FUNCTIONS = frozenset({"array"})
+# the functions that answer in the dtype of the values and refuse a dtype
+VALUES_DTYPE_FUNCTIONS = frozenset({"sort", "topk"})
 
 # bounds of exact reductions: integers beyond these magnitudes round silently
 # in float64 (2**53 itself is still exact, hence the inclusive limit)
@@ -524,7 +537,8 @@ def check_position_or_count_fill(func_name: object, fill_value: AFillValue, refu
 
 
 # the kinds of the fill a result of numbers or flags holds - an integer one
-# only inside its range, a flag only the two of them
+# only inside its range, a flag only the two of them, a float one only inside
+# the range of its finite values
 HELD_FILL_KINDS = {"b": "biu", "i": "biu", "u": "biu", "f": "biuf", "c": "biufc"}
 
 
@@ -543,20 +557,71 @@ def resolve_integer_range(dtype: npt.DTypeLike) -> tuple[int, int] | None:
     return int(info.min), int(info.max)
 
 
+def resolve_float_range(dtype: npt.DTypeLike) -> tuple[np.floating, np.floating] | None:
+    """The smallest and the largest finite value of a float dtype, and of each
+    part of a complex one, as numpy writes them - ``None`` for the floats of
+    python without numpy."""
+    try:
+        # numpy imported here, not at the top: the range of a float dtype is numpy's
+        import numpy as np  # noqa: PLC0415 - numpy is optional to this module
+    except ImportError:
+        return None
+    info = np.finfo(np.dtype(dtype))
+    return info.min, info.max
+
+
+def is_beyond_float_range(fill_value: AFillValue, dtype: npt.DTypeLike) -> bool:
+    """Whether a finite number turns into an infinity when it is cast to a
+    float dtype - in either part, for a complex number or a complex dtype.
+    Such a fill is out of the range of the dtype.
+
+    A nan and an infinity are floats of every width, and a number that merely
+    rounds is held.  Example: in float32, ``1e300`` is beyond the range,
+    ``3.4028235e+38`` (how numpy writes the largest float32) rounds to it.
+    """
+    fill_kind = resolve_fill_kind(fill_value)
+    if fill_kind is None or fill_kind not in "biufc":
+        return False
+    try:
+        # numpy imported here, not at the top: the floats of a dtype are numpy's
+        import numpy as np  # noqa: PLC0415 - numpy is optional to this module
+    except ImportError:
+        return False
+    # (the float of a part: of a complex dtype, the float of its width)
+    part_type = np.finfo(np.dtype(dtype)).dtype.type
+    number = cast("complex", fill_value)
+    parts = (number.real, number.imag) if fill_kind == "c" else (number,)
+    for part in parts:
+        try:
+            value = float(cast("float", part))
+        except OverflowError:
+            # an integer of python beyond every float of python, float64
+            return True
+        if value != value or abs(value) == float("inf"):
+            continue
+        with np.errstate(over="ignore"):
+            if np.isinf(part_type(value)):
+                return True
+    return False
+
+
 def check_fill_of_result(fill_value: AFillValue, dtype: npt.DTypeLike, requested: bool) -> None:
     """Refuse a fill a result of numbers or flags does not hold, in every
     backend alike: a fill of another type with a ``TypeError`` - a float for
     integers, a complex number for floats, a float for a flag, a string or a
-    byte string for any of them - and a fill of an integer or a flag outside
-    its range with a ``ValueError``.
+    byte string for any of them - and a fill out of the range of an integer,
+    a flag or a float with a ``ValueError``, a finite float beyond the
+    largest one of the dtype among them (``is_beyond_float_range``).  A fill
+    is never cut.
 
-    Where the caller asked for no dtype (``requested`` false), the result of
-    integers is derived from the values and the fill: a float takes it to
-    floats where the operation widens (``dtypes.widen_for_fill``), and is
-    refused where it is no number of the integers (a nan, an infinity).  A
-    sequence, a date, a duration and a result of another kind have rules of
-    their own.  The dtype is named as numpy names it, whatever spelling the
-    caller chose (``"i1"`` is ``int8``).
+    Where the caller asked for no dtype (``requested`` false), the dtype is
+    the one derived from the values and widened for the fill
+    (``dtypes.widen_for_fill``), which holds every fill but one of another
+    kind and one beyond the range of the widest float: a float that is left
+    with integers is a whole number of their range.  A sequence, a date, a
+    duration and a result of another kind have rules of their own.  The
+    dtype is named as numpy names it, whatever spelling the caller chose
+    (``"i1"`` is ``int8``).
     """
     fill_kind = resolve_fill_kind(fill_value)
     result_kind = resolve_dtype_kind(dtype)
@@ -567,11 +632,15 @@ def check_fill_of_result(fill_value: AFillValue, dtype: npt.DTypeLike, requested
     words = {"fill": fill_value, "dtype": name_numpy_dtype(dtype)}
     if fill_kind not in HELD_FILL_KINDS[result_kind]:
         raise TypeError(FILL_NOT_HELD.format(fill_word=FILL_WORDS.get(fill_kind, "a value"), **words))
-    if result_kind not in "b" + INTEGER_KINDS:
+    if result_kind in "b" + INTEGER_KINDS:
+        bounds = resolve_integer_range(dtype)
+        if bounds is not None and not bounds[0] <= int(cast("SupportsInt", fill_value)) <= bounds[1]:
+            raise ValueError(FILL_OUT_OF_RANGE.format(low=bounds[0], high=bounds[1], **words))
         return
-    bounds = resolve_integer_range(dtype)
-    if bounds is not None and not bounds[0] <= int(cast("SupportsInt", fill_value)) <= bounds[1]:
-        raise ValueError(FILL_OUT_OF_RANGE.format(low=bounds[0], high=bounds[1], **words))
+    if is_beyond_float_range(fill_value, dtype):
+        low, high = cast("tuple[np.floating, np.floating]", resolve_float_range(dtype))
+        # (as numpy writes a float of the dtype - formatted, it would be a float64)
+        raise ValueError(FILL_OUT_OF_RANGE.format(low=str(low), high=str(high), **words))
 
 
 # ---------------------------------------------------------------------------
@@ -663,14 +732,20 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
     where it is not known yet (a sequence before its validation), the rules
     of the values are asked again once it is.  A callable of the caller gets
     the dtype it asks for, and the collecting function has an object answer
-    of its own.  A function that hands out strings answers in a dtype of
-    strings at least as wide as they are.
+    of its own - no other function answers objects.  The sort and the topk
+    answer in the dtype of the values and take none at all.  A function that
+    hands out strings answers in a dtype of strings at least as wide as they
+    are.
     """
     spec = function_spec(func)
     if dtype is None or spec is None or spec.result is object:
         return
     kind = resolve_dtype_kind(dtype)
     words = {"func": func, "dtype": name_dtype(dtype)}
+    if func in VALUES_DTYPE_FUNCTIONS:
+        raise TypeError(DTYPE_NOT_TAKEN.format(**words))
+    if kind == "O":
+        raise TypeError(DTYPE_OBJECT_NOT_ANSWERED.format(**words))
     if answers_position(func) or answers_count(func):
         if kind not in INTEGER_KINDS:
             raise TypeError((DTYPE_NOT_POSITION if answers_position(func) else DTYPE_NOT_COUNT).format(**words))

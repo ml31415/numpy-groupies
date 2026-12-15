@@ -9,10 +9,9 @@ import numpy.typing as npt
 from numpy_groupies.dtypes import (
     is_complex_input,
     maxval,
-    minimum_dtype,
-    minimum_dtype_scalar,
     minval,
     object_nan_mask,
+    scalar_dtype,
 )
 from numpy_groupies.fills import check_boolean
 from numpy_groupies.functions import nan
@@ -27,7 +26,9 @@ def sum_op(
     fill_value: AScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.number]:
-    dtype = minimum_dtype_scalar(fill_value, dtype, a)
+    # the dtype of the answer holds the fill: the caller's, or the derived one
+    # widened for it (``dtypes.widen_for_fill``)
+    dtype = scalar_dtype(a) if dtype is None else np.dtype(dtype)
 
     if is_scalar_input(a):
         ret = np.bincount(group_idx, minlength=size).astype(dtype, copy=False)
@@ -70,7 +71,7 @@ def prod_op(
     fill_value: AScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.number]:
-    dtype = minimum_dtype_scalar(fill_value, dtype, a)
+    dtype = scalar_dtype(a) if dtype is None else np.dtype(dtype)
     ret = np.full(size, fill_value, dtype=dtype)
     if fill_value != 1:
         ret[group_idx] = 1  # product starts from 1
@@ -101,7 +102,7 @@ def last_op(
     fill_value: AFillScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> AResult:
-    dtype = minimum_dtype(fill_value, dtype or a.dtype)
+    dtype = a.dtype if dtype is None else np.dtype(dtype)
     ret = np.full(size, fill_value, dtype=dtype)
     # repeated indexing leaves behind the last value (numpy tutorial,
     # wiki.scipy.org)
@@ -116,7 +117,7 @@ def first_op(
     fill_value: AFillScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> AResult:
-    dtype = minimum_dtype(fill_value, dtype or a.dtype)
+    dtype = a.dtype if dtype is None else np.dtype(dtype)
     ret = np.full(size, fill_value, dtype=dtype)
     ret[group_idx[::-1]] = a[::-1]  # same trick as last_op, but in reverse
     return ret
@@ -221,13 +222,13 @@ def min_op(
 ) -> AResult:
     if is_string_dtype(a.dtype):
         return string_extreme(group_idx, cast(Any, a), size, fill_value, is_min=True)
-    dtype = minimum_dtype(fill_value, dtype or a.dtype)
+    dtype = a.dtype if dtype is None else np.dtype(dtype)
     if a.dtype.kind == "O":
         # the values of an object column have no dtype of their own: the seed
         # of the reduction would be a finfo of a dtype that is not there
         ret = object_extreme(group_idx, a, size, fill_value, is_min=True)
         return cast(AResult, ret if dtype.kind == "O" else ret.astype(dtype))
-    dmax = maxval(fill_value, dtype)
+    dmax = maxval(dtype)
     with np.errstate(invalid="ignore"):
         ret = np.full(size, fill_value, dtype=dtype)
     if fill_value != dmax:
@@ -246,13 +247,13 @@ def max_op(
 ) -> AResult:
     if is_string_dtype(a.dtype):
         return string_extreme(group_idx, cast(Any, a), size, fill_value, is_min=False)
-    dtype = minimum_dtype(fill_value, dtype or a.dtype)
+    dtype = a.dtype if dtype is None else np.dtype(dtype)
     if a.dtype.kind == "O":
         # the values of an object column have no dtype of their own: the seed
         # of the reduction would be a finfo of a dtype that is not there
         ret = object_extreme(group_idx, a, size, fill_value, is_min=False)
         return cast(AResult, ret if dtype.kind == "O" else ret.astype(dtype))
-    dmin = minval(fill_value, dtype)
+    dmin = minval(dtype)
     with np.errstate(invalid="ignore"):
         ret = np.full(size, fill_value, dtype=dtype)
     if fill_value != dmin:

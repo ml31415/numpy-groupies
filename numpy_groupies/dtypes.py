@@ -11,9 +11,10 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import forced_float_types, forced_real_float_types, hands_out_values
-from numpy_groupies.typing import AFillValue, AScalar, AValue
+from numpy_groupies.typing import AFillValue, AScalar
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
+    HELD_FILL_KINDS,
     STRING_DTYPE_NEEDED,
     STRING_DTYPE_TOO_NARROW,
     TEMPORAL_KINDS,
@@ -21,6 +22,7 @@ from numpy_groupies.validation import (
     check_requested_dtype,
     check_scalar_input,
     check_string_function,
+    is_beyond_float_range,
     is_bytes_dtype,
     is_scalar_input,
     is_string_dtype,
@@ -28,9 +30,11 @@ from numpy_groupies.validation import (
     string_width,
 )
 
+# the ladder of the integer sums: the dtype a sum of integers or flags widens
+# to, one step at a time, when the one before cannot hold it - the more rows
+# are added, the wider.  The sign of the input stays (numpy sums into
+# int64/uint64 likewise); there are no 16-bit steps
 _next_int_dtype = {
-    # the sign of the input stays (numpy sums into int64/uint64 likewise); no
-    # 16-bit rungs
     "bool": np.int8,
     "uint8": np.uint32,
     "int8": np.int32,
@@ -128,15 +132,9 @@ def minimum_dtype(x: AFillValue, dtype: npt.DTypeLike | None = np.bool_) -> np.d
 
     if np.issubdtype(dtype, np.inexact):
         return type_loop(x, dtype, _next_float_dtype)
-    # last rung of the ladder: the value fits no integer type - float64, and
+    # the last step of the ladder: the value fits no integer type - float64, and
     # never float32 (24-bit mantissa is too coarse); numpy itself wraps here
     return type_loop(x, dtype, _next_int_dtype, default=np.float64)
-
-
-def minimum_dtype_scalar(x: AFillValue, dtype: npt.DTypeLike | None, a: AValue) -> np.dtype:
-    if dtype is None:
-        dtype = np.dtype(type(a)) if isinstance(a, (int, float, complex)) else a.dtype
-    return minimum_dtype(x, dtype)
 
 
 def scalar_dtype(a: Any) -> np.dtype:
@@ -275,7 +273,7 @@ def resolve_output_dtype(
         return a_dtype
 
     if func_str in ("prod", "nanprod", "cumprod", "nancumprod"):
-        # no exact rung exists (products grow exponentially); the wide
+        # no step of the ladder is exact (products grow exponentially); the wide
         # accumulator of the input's own sign is the floor (numpy widens
         # likewise), and a duration keeps its unit
         if a_dtype.kind in TEMPORAL_KINDS:
@@ -300,23 +298,53 @@ def resolve_output_dtype(
     return a_dtype
 
 
-# the functions whose result numpy widens to hold the fill value of a group
-# without values, where the dtype is derived: a fraction takes the integers
-# of the sum or of the first value to floats, as ``minimum_dtype`` climbs
-_fill_widened = frozenset(
-    variant for name in ("sum", "prod", "first", "last", "min", "max") for variant in (name, "nan" + name)
-)
+# the narrowest signed step of the ladder that holds every value of an
+# unsigned dtype and a negative fill beside them - none holds the values of
+# uint64
+_signed_int_dtype = {"uint8": np.int32, "uint16": np.int32, "uint32": np.int64}
+
+# the next wider float of the same kind, for a fill beyond the range of a
+# narrower one - real floats stay real
+_wider_float_dtype = {"float16": np.float32, "float32": np.float64, "complex64": np.complex128}
 
 
 def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.dtype:
-    """The derived dtype of the result, widened to hold the fill value where
-    the function's result is widened for it - the formula the numpy
-    operations apply, and the dtype every backend answers with.  Asked only
-    of a dtype no caller requested: a requested one holds the fill, or the
-    fill is refused (``fills.check_fill_of_result``).
+    """The dtype derived for the answer, widened so that it holds the fill
+    value too - a fill is never cut.  The one formula of every backend, for
+    every function; asked only of a dtype no caller requested (a requested
+    one holds the fill, or the fill is refused).
+
+    - integers that do not hold the fill take the next step of the ladder of
+      the sums that does (``minimum_dtype``), signed for a negative number
+      among unsigned values; a fraction, a nan or an infinity, and a number
+      no integer holds together with the values, give float64;
+    - floats take the next wider float of their kind where the fill would be
+      an infinity in them; a fill that merely rounds stays (``0.1`` in
+      float16);
+    - unchanged: a flag, a position, a count and the collection, which
+      answer in a dtype of their own kind, and a fill of another kind (a
+      complex number among real values, a string) - those are refused
+      (``fills.check_fill_of_result``), as is a fill beyond the widest float.
+
+    Example: the max of int8 values with ``fill_value=300`` is int32,
+    with ``fill_value=1.5`` float64; float32 values with ``fill_value=1e300``
+    give float64.
     """
-    if func not in _fill_widened or dtype.kind not in "biufc" or resolve_fill_kind(fill_value) is None:
+    fill_kind = resolve_fill_kind(fill_value)
+    if (isinstance(func, str) and func in _forced_types) or dtype.kind not in "iufc" or fill_kind is None:
         return dtype
+    if fill_kind not in HELD_FILL_KINDS["c" if dtype.kind == "c" else "f"]:
+        return dtype
+    if dtype.kind in "fc":
+        while dtype.name in _wider_float_dtype and is_beyond_float_range(fill_value, dtype):
+            dtype = np.dtype(_wider_float_dtype[dtype.name])
+        return dtype
+    number = cast("float", fill_value)
+    if fill_kind == "f" and not float(number).is_integer():
+        # a fraction, a nan or an infinity is no integer at all
+        return np.dtype(np.float64)
+    if dtype.kind == "u" and number < 0:
+        dtype = np.dtype(_signed_int_dtype.get(dtype.name, np.float64))
     return minimum_dtype(fill_value, dtype)
 
 
@@ -389,11 +417,11 @@ def is_complex_input(x: Any) -> bool:
     return issubclass(type_, np.complexfloating)
 
 
-def minval(fill_value: AFillValue, dtype: np.dtype | None) -> AScalar:
-    """The smallest value the dtype of the answer holds (widened to hold the
-    fill value); the seed of a reduction and the stand-in of a nan.
+def minval(dtype: np.dtype) -> AScalar:
+    """The smallest value the dtype of the answer holds; the seed of a
+    reduction and the stand-in of a nan.  The dtype holds the fill already
+    (``widen_for_fill``).
     """
-    dtype = minimum_dtype(fill_value, dtype)
     if issubclass(dtype.type, np.bool_):
         # a bool has no nan, but the mask value must be one of the dtype
         return cast("AScalar", np.False_)
@@ -408,9 +436,8 @@ def minval(fill_value: AFillValue, dtype: np.dtype | None) -> AScalar:
     return cast("AScalar", np.finfo(dtype).min)
 
 
-def maxval(fill_value: AFillValue, dtype: np.dtype | None) -> AScalar:
+def maxval(dtype: np.dtype) -> AScalar:
     """The largest value the dtype of the answer holds - see ``minval``."""
-    dtype = minimum_dtype(fill_value, dtype)
     if issubclass(dtype.type, np.bool_):
         # see minval: the mask value has to be one of the dtype
         return cast("AScalar", np.True_)

@@ -202,7 +202,7 @@ def test_dtype_of_wider_strings_widens_result(impl):
 
 @pytest.mark.parametrize(
     ("dtype", "message"),
-    [(float, "is one of strings, not float64"), (object, "is one of strings, not object"), ("U2", "narrower")],
+    [(float, "is one of strings, not float64"), (object, "answers no objects"), ("U2", "narrower")],
     ids=["float", "object", "narrower"],
 )
 def test_dtype_no_result_of_strings_has_is_refused(impl, dtype, message):

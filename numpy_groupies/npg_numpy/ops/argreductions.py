@@ -68,7 +68,7 @@ def argmax_op(
     # the mask value is the smallest value of numpy's order, -inf-infj for a
     # complex dtype (see minval/maxval); integer input has no nans, and
     # replacing there could promote uint64 to float64
-    a_ = np.where(np.isnan(a), minval(fill_value, a.dtype), a) if skip_nans and a.dtype.kind in "fc" else a
+    a_ = np.where(np.isnan(a), minval(a.dtype), a) if skip_nans and a.dtype.kind in "fc" else a
     group_max = max_op(group_idx, a_, size, _NO_EXTREME_STRING if is_string_dtype(a.dtype) else np.nan)
     # nan should never be maximum, so use a and not a_
     is_max = a == group_max[group_idx]
@@ -94,7 +94,7 @@ def argmin_op(
     # the mask value is the largest value of numpy's order, inf+infj for a
     # complex dtype (see minval/maxval); integer input has no nans, and
     # replacing there could promote uint64 to float64
-    a_ = np.where(np.isnan(a), maxval(fill_value, a.dtype), a) if skip_nans and a.dtype.kind in "fc" else a
+    a_ = np.where(np.isnan(a), maxval(a.dtype), a) if skip_nans and a.dtype.kind in "fc" else a
     group_min = min_op(group_idx, a_, size, _NO_EXTREME_STRING if is_string_dtype(a.dtype) else np.nan)
     # nan should never be minimum, so use a and not a_
     is_min = a == group_min[group_idx]

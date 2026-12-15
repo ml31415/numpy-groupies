@@ -311,6 +311,78 @@ def _cum_extreme(accumulate: Callable[..., Any]) -> Callable[..., Any]:
     return one_group
 
 
+def _rounds_to_infinity(number: Any, dtype: np.dtype) -> bool:
+    """whether a finite real number is an infinity as a float of ``dtype`` (of
+    the width of the parts of a complex one) - an integer of python too large
+    for any float of python is one of every float"""
+    try:
+        value = float(number)
+    except OverflowError:
+        return True
+    with np.errstate(over="ignore"):
+        return bool(np.isfinite(value)) and bool(np.isinf(np.finfo(dtype).dtype.type(value)))
+
+
+def _holds(dtype: np.dtype, fill: Any) -> bool:
+    """whether an answer of numbers of ``dtype`` holds the number ``fill`` as it
+    is: integers a whole number of their range, floats any number that is no
+    infinity as one of them (a nan and an infinity are floats, a number that
+    rounds is held)"""
+    if dtype.kind in "iu":
+        if isinstance(fill, (float, np.floating)) and not (np.isfinite(fill) and float(fill).is_integer()):
+            return False
+        info = np.iinfo(dtype)
+        return int(info.min) <= int(fill) <= int(info.max)
+    parts = (fill.real, fill.imag) if isinstance(fill, (complex, np.complexfloating)) else (fill,)
+    return not any(_rounds_to_infinity(part, dtype) for part in parts)
+
+
+# the wider dtypes an answer of numbers takes for a fill it does not hold, in
+# the order they are tried: integers of 32 and 64 bits - unsigned ones only
+# for unsigned values and a fill that is not negative - and the next widths of
+# a float of its kind
+_REF_WIDER_SIGNED = (np.dtype(np.int32), np.dtype(np.int64))
+_REF_WIDER_UNSIGNED = (np.dtype(np.uint32), np.dtype(np.uint64))
+_REF_WIDER_FLOATS = (np.dtype(np.float32), np.dtype(np.float64))
+_REF_WIDER_COMPLEX = (np.dtype(np.complex128),)
+
+
+def _holding_the_fill(dtype: np.dtype, fill: Any) -> np.dtype:
+    """the dtype of an answer that holds its fill as well as its values, where
+    no dtype is asked for - a fill is never cut.
+
+    A number the dtype of the answer of the values does not hold takes it to
+    the first wider dtype that holds every value of it and the fill:
+    integers to the integers of 32 and 64 bits (of their sign, signed ones
+    for a negative fill), and to float64 where none of those holds them, a
+    fraction, a nan or an infinity among them included; floats to the next
+    widths of their kind.  A flag holds a flag, and a fill of another kind
+    (a complex number among real values, a string, a date) widens nothing:
+    the rule book refuses those, as it refuses a number beyond the widest
+    float.
+    """
+    if dtype.kind not in "iufc" or np.ndim(fill) != 0 or isinstance(fill, (bool, np.bool_)):
+        return dtype
+    is_complex = isinstance(fill, (complex, np.complexfloating))
+    if not isinstance(fill, (int, float, complex, np.number)) or (is_complex and dtype.kind != "c"):
+        return dtype
+    if _holds(dtype, fill):
+        return dtype
+    wider: tuple[np.dtype, ...]
+    if dtype.kind in "iu":
+        # (a complex fill among integers returned above)
+        unsigned = dtype.kind == "u" and cast("float", fill) >= 0
+        wider = (*(_REF_WIDER_UNSIGNED if unsigned else _REF_WIDER_SIGNED), np.dtype(np.float64))
+    else:
+        wider = _REF_WIDER_COMPLEX if dtype.kind == "c" else _REF_WIDER_FLOATS
+    candidates = [candidate for candidate in wider if np.can_cast(dtype, candidate) and candidate != dtype]
+    for candidate in candidates:
+        if _holds(candidate, fill):
+            return candidate
+    # beyond the widest of them: the rule book refuses the fill there
+    return candidates[-1] if candidates else dtype
+
+
 def _nan_cum_extreme(kind: str) -> Callable[..., Any]:
     """the running extreme of a group, the nans left out.
 
@@ -320,8 +392,8 @@ def _nan_cum_extreme(kind: str) -> Callable[..., Any]:
     """
 
     def one_group(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer], fill_value: Any = 0) -> Any:
-        out = np.empty(values.size, dtype=values.dtype)
-        running = values.dtype.type(fill_value)
+        out = np.empty(values.size, dtype=_holding_the_fill(values.dtype, fill_value))
+        running = out.dtype.type(fill_value)
         seen = False
         for index, value in enumerate(values):
             if value != value:  # a nan - in either part of a complex value
@@ -376,13 +448,12 @@ def _topk_ref(
     pos: npt.NDArray[np.integer],
     k: int = 5,
     largest: bool = True,
-    fill_value: Any = DEFAULT_FILL_VALUE,
 ) -> Any:
-    """one group, the k largest (or the k smallest) of its values.
+    """one group, the k largest (or the k smallest) of its values - fewer where
+    it has fewer: the caller fills the places of the missing ones.
 
     The values that are missing are in no selection: a nan is neither the
-    largest nor the smallest value of a group.  The places a group has fewer
-    than k values take the fill value.
+    largest nor the smallest value of a group.
     """
     if values.dtype.kind in "fc":
         usable = values[~np.isnan(values)]
@@ -391,12 +462,6 @@ def _topk_ref(
     ordered = np.sort(usable)
     if largest:
         ordered = ordered[::-1]
-    if ordered.size < k:
-        if fill_value is DEFAULT_FILL_VALUE:
-            fill = default_fill_value("topk", values.dtype)
-        else:
-            fill = fill_value
-        ordered = np.concatenate((ordered, np.full(k - ordered.size, fill, dtype=values.dtype)))
     return ordered[:k]
 
 
@@ -554,12 +619,13 @@ def _refuse_a_topk_out_of_a_matrix(name: str | None, ndim_answer: int) -> None:
 # asked of the table of the package (``functions.answers_flag``): a name the
 # two disagree about shows in the sweep of the backends against the loop
 _REF_FLAGS = frozenset({"all", "any", "nanall", "nanany", "allnan", "anynan"})
-# the functions whose answer of integers a fill that is no integer takes to
-# floats, where no dtype is asked for: they sum or hand out the values, and a
-# group without any holds the fill as it is - the loop's own list of the
-# package's rule (``dtypes.widen_for_fill``), measured by the same sweep
-_REF_WIDENED_FOR_FILL = frozenset(
-    variant for name in ("sum", "prod", "min", "max", "first", "last") for variant in (name, "nan" + name)
+# the functions that answer a position of a row or a count of rows - an
+# integer as wide as a pointer, whatever the fill: they and the flags are the
+# answers no fill widens, where no dtype is asked for.  Every other answer
+# holds its fill as it is (``_holding_the_fill``) - the loop's own words for
+# the package's rule (``dtypes.widen_for_fill``), measured by the same sweep
+_REF_POSITIONS_AND_COUNTS = frozenset(
+    variant for name in ("argmax", "argmin", "len", "nunique") for variant in (name, "nan" + name)
 )
 
 
@@ -730,9 +796,7 @@ def aggregate_ref(
         pos = order[bounds[group] : bounds[group + 1]]
         if not pos.size:
             continue
-        if name in _REF_TOPK:
-            value = call(_group_values(pos), pos, fill_value=fill_value, **kwargs)
-        elif name in _REF_SEEDED_BY_FILL:
+        if name in _REF_SEEDED_BY_FILL:
             # the running extreme starts at the fill value - the places before
             # the first value of a group hold it
             fill = default_fill_value(fill_name, a.dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
@@ -766,48 +830,48 @@ def aggregate_ref(
 
     if name in _REF_TOPK:
         # the result holds k values per group, so it is a matrix with a row per
-        # group - a group that received no value takes the fill value in every
-        # one of its columns
-        out_dtype = dtype or a.dtype
+        # group - the places of a group that received fewer than k values take
+        # the fill value.  The values are handed out in their own dtype (the
+        # topk takes none), which holds the fill as well
+        out_dtype = a.dtype
         if fill_value is DEFAULT_FILL_VALUE:
             fill = default_fill_value(fill_name, out_dtype)
         else:
+            out_dtype = _holding_the_fill(out_dtype, fill_value)
             check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
             fill = fill_value
         ret = np.full((n_groups, k), fill, dtype=out_dtype)
         for group, value in results.items():
-            ret[group, :] = value
+            ret[group, : len(value)] = value
         return ret
 
     if name in _REF_ONE_PER_ITEM:
         # the result holds one slot per input item, so a group that is not in
         # the labels simply has no slot - nothing to fill but the slots of the
         # skipped rows, nothing that could be left uninitialized.  The cumulative functions follow numpy's own
-        # promotion, the sort keeps the dtype of what it was given.
+        # promotion, the sort keeps the dtype of what it was given, and
+        # without a dtype asked for both hold the fill of a skipped row too.
         # an input without a value has no group to ask for the dtype of the answer
         out_dtype = dtype or (np.asarray(next(iter(results.values()))).dtype if results else a.dtype)
+        if fill_value is not DEFAULT_FILL_VALUE:
+            if dtype is None:
+                out_dtype = _holding_the_fill(out_dtype, fill_value)
+            check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
+            fill = fill_value
+        elif name == "sort":
+            # the sorted values of a group fill no place of it, so a skipped
+            # row of them is nothing of its kind: no text, no date, nought
+            if out_dtype.kind in "US":
+                fill = ""
+            elif out_dtype.kind in "mM":
+                fill = np.array("NaT", dtype=out_dtype)[()]
+            else:
+                fill = 0
+        else:
+            fill = default_fill_value(fill_name, out_dtype)
         ret = np.empty(a.shape, dtype=out_dtype)
         if rows.size < a.size:
             # a skipped row has no value of its own: it takes the fill value
-            if fill_value is not DEFAULT_FILL_VALUE:
-                check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
-                fill = fill_value
-            elif name == "sort":
-                # the sorted values of a group fill no place of it, so a skipped
-                # row of them is nothing of its kind: no text, no date, nought.
-                # The NaT of dates or durations asked for in another dtype -
-                # their ticks - is the NaT as numpy casts it there, the way it
-                # casts the sorted values
-                if out_dtype.kind in "US":
-                    fill = ""
-                elif a.dtype.kind in "mM":
-                    fill = np.array("NaT", dtype=a.dtype).astype(out_dtype)[()]
-                elif out_dtype.kind in "mM":
-                    fill = np.array("NaT", dtype=out_dtype)[()]
-                else:
-                    fill = 0
-            else:
-                fill = default_fill_value(fill_name, out_dtype)
             ret[~in_group] = fill
         for group, values in results.items():
             ret[positions[group]] = values
@@ -817,12 +881,13 @@ def aggregate_ref(
     if fill_value is DEFAULT_FILL_VALUE:
         fill = default_fill_value(fill_name, out_dtype)
     else:
+        if dtype is None and name not in _REF_POSITIONS_AND_COUNTS:
+            # a group without values holds the fill as it is: a fraction
+            # among integers makes floats of them all, a number out of their
+            # range wider ones
+            out_dtype = _holding_the_fill(out_dtype, fill_value)
         check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
         fill = fill_value
-        if dtype is None and name in _REF_WIDENED_FOR_FILL and out_dtype.kind in "biu" and fill != out_dtype.type(fill):
-            # a group without values holds the fill as it is: a fraction
-            # among integers makes floats of them all
-            out_dtype = np.dtype(np.float64)
     ret = np.full(out_shape, fill, dtype=out_dtype)
     for group, value in results.items():
         ret.flat[group] = value

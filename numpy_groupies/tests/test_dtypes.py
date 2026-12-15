@@ -21,6 +21,7 @@ from numpy_groupies.dtypes import (
     check_dtype,
     minimum_dtype,
     resolve_output_dtype,
+    widen_for_fill,
 )
 from numpy_groupies.inputs import check_nton_shape
 from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, is_purepy
@@ -498,11 +499,11 @@ def test_sum_of_small_integers_answers_with_ladder_dtype(impl):
 @pytest.mark.parametrize("dtype", INTEGER_DTYPES)
 def test_dtype_policy_of_running_values_and_products(dtype):
     """The dtype policy of the answers that accumulate: the running sums
-    climb the ladder of the sums (the same rung for the same values), the
+    climb the ladder of the sums (the same step for the same values), the
     products land in the accumulator of the input's own sign, and the
     functions that hand the values of the group out keep the dtype of the
     values.  The ladder is numpy's accumulator (int64 for the signed values
-    and bool, uint64 for the unsigned ones) with a 32-bit rung in the
+    and bool, uint64 for the unsigned ones) with a 32-bit step in the
     middle, and the widening never crosses the sign: an unsigned input
     never lands in a signed dtype, where half of its range would read as
     negative.
@@ -513,7 +514,7 @@ def test_dtype_policy_of_running_values_and_products(dtype):
     # single group - their growth is linear, and the count is known
     for func in ("sum", "nansum", "cumsum", "nancumsum"):
         assert resolve_output_dtype(None, func, a_dtype, n) == resolve_output_dtype(None, "sum", a_dtype, n), func
-    # the products grow exponentially - no rung of the ladder can promise
+    # the products grow exponentially - no step of the ladder can promise
     # them anything, and the wide accumulator of the input's own sign is the
     # floor
     accumulator = np.promote_types(a_dtype, np.uint if a_dtype.kind == "u" else np.int_)
@@ -559,7 +560,7 @@ def test_narrow_integer_values_are_never_wrapped_in_their_own_dtype(impl, dtype,
     """No backend hands back a value that wrapped in the dtype of the input.
 
     The answers of the narrow integers are widened before they are computed -
-    the values of the answer are the exact ones the ladder's rung holds,
+    the values of the answer are the exact ones the step of the ladder holds,
     whatever backend computed them.  The pure python backend accumulates in
     python numbers and answers exact values of its own; the comparison here
     is the value of the answer, not its dtype.  The int64 and the uint64 are
@@ -579,7 +580,7 @@ def test_narrow_running_sums_are_never_wrapped_in_their_own_dtype(impl, dtype):
     """The running sum of the narrow integers is widened before it is computed.
 
     The last value of the running sum is the sum of the group, and it is the
-    exact one the ladder's rung holds.
+    exact one the step of the ladder holds.
     """
     _a_dtype, maximum, values = _the_narrow_values(dtype)
     group_idx = np.zeros(values.size, dtype=int)
@@ -633,3 +634,57 @@ def test_check_nton_shape_stays_quiet_for_agreeing_sizes():
     """No complaint when the output holds as many entries as the size asks for."""
     check_nton_shape(np.arange(3), 3, "sort")
     check_nton_shape(np.arange(6), (2, 3), "sort")
+
+
+@pytest.mark.parametrize(
+    ("func", "dtype", "fill_value", "widened"),
+    [
+        # a fraction, a nan and an infinity are no integers
+        ("sum", np.int64, 1.5, np.float64),
+        ("mode", np.int8, np.nan, np.float64),
+        ("cumsum", np.int32, -np.inf, np.float64),
+        # a whole number out of their range: the next step of the ladder of
+        # the sums that holds it, signed for a negative one among unsigned values
+        ("max", np.int8, 300, np.int32),
+        ("max", np.int8, -200, np.int32),
+        ("max", np.int8, 300.0, np.int32),
+        ("sum", np.int8, 200, np.int32),
+        ("first", np.uint8, 300, np.uint32),
+        ("first", np.uint8, -1, np.int32),
+        ("sort", np.uint16, -1, np.int32),
+        ("topk", np.uint32, -1, np.int64),
+        ("first", np.uint64, -1, np.float64),
+        ("first", np.int64, 2**63, np.float64),
+        # a fill the integers hold
+        ("max", np.int8, 2.0, np.int8),
+        ("max", np.int8, True, np.int8),
+        ("sumofsquares", np.uint64, 2**64 - 1, np.uint64),
+        # a float beyond the range of a float dtype - one that rounds stays,
+        # and the widest float widens no further: the rule refuses the fill
+        ("first", np.float16, 1e10, np.float32),
+        ("mean", np.float32, 1e300, np.float64),
+        ("first", np.float16, 1e300, np.float64),
+        ("var", np.float32, 2**200, np.float64),
+        ("first", np.complex64, 1e300j, np.complex128),
+        ("first", np.float16, 0.1, np.float16),
+        ("first", np.float16, 65519.0, np.float16),
+        ("first", np.float16, 65520.0, np.float32),
+        ("first", np.float32, 3.4028235e38, np.float32),
+        ("first", np.float32, np.inf, np.float32),
+        ("first", np.float64, 2**1100, np.float64),
+        # a fill of another kind widens nothing: the rule refuses it
+        ("first", np.float64, 1j, np.float64),
+        ("first", np.int64, "x", np.int64),
+        # a flag, a position and a count answer in a dtype of their own kind
+        ("max", np.bool_, 2, np.bool_),
+        ("any", np.bool_, 2, np.bool_),
+        ("argmax", np.intp, 2**63, np.intp),
+        ("len", np.intp, 1.5, np.intp),
+    ],
+    ids=lambda value: str(getattr(value, "__name__", value)),
+)
+def test_widen_for_fill(func, dtype, fill_value, widened):
+    """Without a dtype of the caller, the dtype derived from the values is
+    widened to hold the fill as well - a fill is never cut (#268, #274,
+    #275): the policy of the package, which the reference does not copy."""
+    assert widen_for_fill(func, np.dtype(dtype), fill_value) == np.dtype(widened)

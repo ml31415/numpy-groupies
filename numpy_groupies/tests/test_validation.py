@@ -144,9 +144,22 @@ def test_string_width():
         (True, bool, True),
         (0, bool, True),
         (np.True_, np.dtype(bool), True),
-        # a fraction among integers no caller asked for: the derivation widens
+        # a float rounds, a nan and an infinity are floats of every width
+        (0.1, np.float16, True),
+        (65504.0, "float16", True),
+        (np.nan, np.float16, True),
+        (-np.inf, np.float32, True),
+        (2**70, np.float32, True),
+        (np.float64(1e300), np.float64, False),
+        (1e38 + 1e38j, np.complex64, True),
+        # the largest float as numpy writes it, and a number that rounds to it
+        (3.4028235e38, np.float32, True),
+        (-65519.0, np.float16, True),
+        (65519, "float16", True),
+        # a float among integers no caller asked for: the derivation widened
+        # them for one that is no whole number of their range
         (1.5, np.int64, False),
-        (np.nan, np.int32, False),
+        (2.0, np.int8, False),
         # dates, durations, sequences and results of other kinds have rules of their own
         (np.datetime64(1, "D"), np.int64, True),
         ([], np.int64, True),
@@ -182,12 +195,51 @@ def test_check_fill_of_result_takes(fill, dtype, requested):
         (-1, "uint8", True, ValueError, "fill_value -1 is out of the range of uint8, 0 to 255"),
         (2, bool, True, ValueError, "fill_value 2 is out of the range of bool, 0 to 1"),
         (-1, np.dtype(bool), False, ValueError, "fill_value -1 is out of the range of bool, 0 to 1"),
+        # a finite float beyond the largest one of the dtype would be an
+        # infinity - beyond the widest float, the derivation widens no further
+        (
+            1e300,
+            np.float32,
+            True,
+            ValueError,
+            "fill_value 1e+300 is out of the range of float32, -3.4028235e+38 to 3.4028235e+38",
+        ),
+        (
+            -1e10,
+            "float16",
+            True,
+            ValueError,
+            "fill_value -10000000000.0 is out of the range of float16, -6.55e+04 to 6.55e+04",
+        ),
+        (70000, np.float16, True, ValueError, "fill_value 70000 is out of the range of float16, -6.55e+04 to 6.55e+04"),
+        # half the spacing beyond the largest float16 rounds to an infinity
+        (
+            65520.0,
+            np.float16,
+            True,
+            ValueError,
+            "fill_value 65520.0 is out of the range of float16, -6.55e+04 to 6.55e+04",
+        ),
+        (
+            2**1100,
+            np.float64,
+            False,
+            ValueError,
+            f"fill_value {2**1100} is out of the range of float64, -1.7976931348623157e+308 to 1.7976931348623157e+308",
+        ),
+        (
+            1e300j,
+            np.complex64,
+            True,
+            ValueError,
+            "fill_value 1e+300j is out of the range of complex64, -3.4028235e+38 to 3.4028235e+38",
+        ),
     ],
     ids=_named,
 )
 def test_check_fill_of_result_refuses(fill, dtype, requested, error, message):
     """A fill of another type than the result is a ``TypeError``, one out of
-    the range of an integer or a flag a ``ValueError``."""
+    the range of an integer, a flag or a float a ``ValueError``."""
     with pytest.raises(error) as raised:
         check_fill_of_result(fill, dtype, requested)
     assert str(raised.value) == message
@@ -304,7 +356,10 @@ def test_check_filling_with_none():
         ("first", np.float64, np.dtype(object)),
         ("sum", "U3", None),
         ("array", np.int64, np.dtype("float64")),
+        ("array", object, np.dtype("float64")),
         (np.ptp, np.int8, np.dtype("float64")),
+        (np.ptp, object, np.dtype("float64")),
+        ("sort", None, np.dtype("int64")),
     ],
     ids=_named,
 )
@@ -365,6 +420,44 @@ def test_check_requested_dtype_takes(func, dtype, values):
             "U1",
             np.dtype("U3"),
             "the dtype <U1 is narrower than the strings of the values (3 characters)",
+        ),
+        # the sort and the topk take no dtype, the one of the values neither
+        (
+            "sort",
+            np.float32,
+            np.dtype("int64"),
+            "sort answers in the dtype of the values and takes no dtype, not float32 - cast or view the answer instead",
+        ),
+        (
+            "topk",
+            "int64",
+            np.dtype("int64"),
+            "topk answers in the dtype of the values and takes no dtype, not int64 - cast or view the answer instead",
+        ),
+        (
+            "sort",
+            np.int64,
+            np.dtype("M8[s]"),
+            "sort answers in the dtype of the values and takes no dtype, not int64 - cast or view the answer instead",
+        ),
+        # an object answer is the collection's and the one of a callable of the caller's own
+        (
+            "max",
+            object,
+            np.dtype("M8[s]"),
+            "max answers no objects - dtype object is the dtype of func='array' and of a callable of the caller's own",
+        ),
+        (
+            "nanargmax",
+            "O",
+            None,
+            "nanargmax answers no objects - dtype O is the dtype of func='array' and of a callable of the caller's own",
+        ),
+        (
+            "first",
+            np.object_,
+            np.dtype(object),
+            "first answers no objects - dtype object_ is the dtype of func='array' and of a callable of the caller's own",
         ),
     ],
     ids=_named,
