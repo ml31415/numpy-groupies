@@ -34,7 +34,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | **A wider dtype is computed in.** Where `dtype=` is wider than the derived dtype, the call computes in it from the start: `sum` of `int8` in `int64`, of `float32` in `float64`, real values in a complex dtype. | #294 | in force for numpy and numba; the reference follows (decided) |
 | **A narrower integer dtype is cast into with a range check.** The call computes in the derived dtype; an answer the requested dtype cannot hold is a `ValueError`. `sum` of `[100, 100, 100]` in `int8` is refused, `sum` of `[1, 2, 3]` in `int8` is `6`. Positions and counts are checked on the answer, not on the number of rows. | #318 | decided |
 | **A float answer takes no integer dtype**: a `TypeError`. That holds for float values in any function, and for `mean`, `var`, `std`, `median`, `quantile` and their relatives of integers. (This takes back the cut towards zero of #284.) | #344 | decided |
-| A float answer in a narrower float dtype is rounded to it (`float64` values, `dtype=float32`): the same kind. An exact integer mean asked for in `float32` is rounded twice, through `float64`. | #312 | decided |
+| A float answer in a narrower float dtype is rounded to it (`float64` values, `dtype=float32`): the same kind. An exact integer mean asked for in `float32` is rounded twice, through `float64`. | #312 | in force |
 | `dtype=object` is a `TypeError`, except for `array` and callables. | #265 | in force |
 | `sort` and `topk` take no `dtype`. | #269 | in force |
 | Positions and counts (`argmin`, `argmax`, `len`, `count`, `nunique`) answer integers and take an integer dtype only. | #249 | in force |

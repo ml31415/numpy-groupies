@@ -351,7 +351,7 @@ def test_fill_value_passthrough():
 # groups whose float64 mean sits a hair beside the half of a float: a
 # quotient rounded twice (to the 64 bits of a long double, then to float64)
 # lands on the half and goes to the even neighbour, the exact one goes the
-# other way - the numpy backend still rounds twice there (#331)
+# other way
 EXACT_MEAN_GROUPS = [
     np.array([2**60, 2**60 + 1], dtype=np.int64),
     np.array([2**60 + 128] * 16 + [2**60 + 129], dtype=np.int64),
