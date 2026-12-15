@@ -109,7 +109,8 @@ def minimum_dtype(x: AFillValue, dtype: npt.DTypeLike | None = np.bool_) -> np.d
                 converted = np.array(x).astype(dtype)
                 # a numpy scalar compared to a python integer that does not fit
                 # raises (numpy 2); such a value does not fit the dtype either
-                return bool(converted == x) or (np.ndim(cast(np.generic, x)) == 0 and np.isnan(cast(np.generic, x)))
+                value = cast("npt.ArrayLike", x)
+                return bool(converted == x) or (np.ndim(value) == 0 and bool(np.isnan(value)))
         except (ValueError, OverflowError):
             return False
 
@@ -355,7 +356,8 @@ def resolve_held_fill(dtype: np.dtype, fill_value: AFillValue) -> AFillValue:
     operations ask a nan of it.  Every other fill is handed on as it is.
     """
     if dtype.kind in "fc" and isinstance(fill_value, int) and not isinstance(fill_value, bool):
-        return cast("AFillValue", dtype.type(fill_value))
+        held: np.inexact = dtype.type(fill_value)
+        return held
     return fill_value
 
 
@@ -424,7 +426,7 @@ def minval(dtype: np.dtype) -> AScalar:
     """
     if issubclass(dtype.type, np.bool_):
         # a bool has no nan, but the mask value must be one of the dtype
-        return cast("AScalar", np.False_)
+        return np.False_
     if issubclass(dtype.type, np.floating):
         return -np.inf
     if issubclass(dtype.type, np.complexfloating):
@@ -433,19 +435,21 @@ def minval(dtype: np.dtype) -> AScalar:
         return complex(-np.inf, -np.inf)
     if issubclass(dtype.type, np.integer):
         return np.iinfo(dtype).min
-    return cast("AScalar", np.finfo(dtype).min)
+    smallest: np.floating = np.finfo(dtype).min
+    return smallest
 
 
 def maxval(dtype: np.dtype) -> AScalar:
     """The largest value the dtype of the answer holds - see ``minval``."""
     if issubclass(dtype.type, np.bool_):
         # see minval: the mask value has to be one of the dtype
-        return cast("AScalar", np.True_)
+        return np.True_
     if issubclass(dtype.type, np.floating):
-        return cast("AScalar", np.inf)
+        return np.inf
     if issubclass(dtype.type, np.complexfloating):
         # see minval: both parts of the seed at the same end of the order
-        return cast("AScalar", complex(np.inf, np.inf))
+        return complex(np.inf, np.inf)
     if issubclass(dtype.type, np.integer):
         return np.iinfo(dtype).max
-    return cast("AScalar", np.finfo(dtype).max)
+    largest: np.floating = np.finfo(dtype).max
+    return largest

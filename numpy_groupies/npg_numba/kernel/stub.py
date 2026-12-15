@@ -5,7 +5,7 @@ its own, as a python function and as the typing function jitted code calls.
 import functools
 import linecache
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import numba as nb
 import numpy as np
@@ -163,7 +163,9 @@ def _python_prologue(
         elif out_dtype.kind in TEMPORAL_KINDS:
             fill_value = temporal_fill_scalar(fill_value, out_dtype)
         else:
-            fill_value = check_fill_value_for_dtype(fill_value, out_dtype)
+            # (the scalar fill of the numbers, flags or strings a kernel
+            # answers comes back a scalar of the result)
+            fill_value = cast("AFillScalar", check_fill_value_for_dtype(fill_value, out_dtype))
         return group_idx, a, out_dtype, aux_dtype, fill_value
 
     return resolve

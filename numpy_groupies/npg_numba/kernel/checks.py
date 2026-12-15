@@ -39,8 +39,10 @@ def resolve_default_fill(fill_default: AScalar, out_dtype: np.dtype) -> AFillSca
     be written into a temporal array), integer and bool fall back to 0."""
     if out_dtype.kind in TEMPORAL_KINDS:
         if fill_default != fill_default:  # nan
-            return cast("AScalar", np.asarray(NAT_TICK).view(out_dtype)[()])
-        return cast("AScalar", np.asarray(0, dtype=np.int64).view(out_dtype)[()])
+            nat: np.datetime64 | np.timedelta64 = np.int64(NAT_TICK).view(out_dtype)
+            return nat
+        zero: np.datetime64 | np.timedelta64 = np.int64(0).view(out_dtype)
+        return zero
     if fill_default != fill_default:  # nan
         if is_string_dtype(out_dtype):
             # a result of strings holds no nan: the string of nothing

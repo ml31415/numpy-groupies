@@ -27,6 +27,7 @@ from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrd
 from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
+    DefaultFillMarker,
     check_function_arguments,
     check_topk_input,
     count_groups,
@@ -182,7 +183,7 @@ def aggregate(
         ret, _ = temporal_op(
             group_idx,
             a,
-            cast("int", size),
+            size,
             fill_value,
             dtype,
             order=order,
@@ -225,7 +226,7 @@ def aggregate(
                     group_idx,
                     cast("npt.NDArray[np.integer]", a),
                     n_groups,
-                    cast("AScalar", fill_value),
+                    cast("AScalar | DefaultFillMarker", fill_value),
                     out_dtype,
                 ),
             )

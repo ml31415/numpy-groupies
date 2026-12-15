@@ -71,7 +71,7 @@ def exact_integer_group_mean(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.integer],
     size: int,
-    fill_value: AScalar,
+    fill_value: AScalar | DefaultFillMarker,
     dtype: np.dtype,
 ) -> npt.NDArray[np.floating] | npt.NDArray[np.integer]:
     """Per-group mean of integer values, exact where float64 would round (e.g.

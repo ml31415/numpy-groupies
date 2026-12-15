@@ -20,7 +20,7 @@ The module knows no numpy: the pure python backend runs without it.
 """
 
 import cmath
-from typing import TYPE_CHECKING, Any, SupportsComplex, SupportsFloat, SupportsInt, TypeAlias, cast
+from typing import TYPE_CHECKING, Any, SupportsFloat, SupportsInt, TypeAlias, cast
 
 if TYPE_CHECKING:
     import numpy as np
@@ -46,7 +46,7 @@ def _as_python_number(value: Number) -> PythonNumber:
     if kind == "f" and dtype.itemsize <= 8:
         return float(cast("SupportsFloat", value))
     if kind == "c" and dtype.itemsize <= 16:
-        return complex(cast("SupportsComplex", value))
+        return complex(value)
     return cast("PythonNumber", value)
 
 

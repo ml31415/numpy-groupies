@@ -229,7 +229,7 @@ def resolve_temporal_fill_tick(fill_value: AFillValue, a_dtype: np.dtype, defaul
     if _is_missing_answer(fill_value):
         return NAT_TICK if default_is_nat else 0
     if is_tick_number(fill_value):
-        return int(cast("int", fill_value))
+        return int(cast("int | np.integer | np.bool_", fill_value))
     # a date or a duration of the same kind: the unit of the input is the unit
     # of the fill value
     return int(np.asarray(fill_value).astype(a_dtype).view(np.int64))
@@ -839,10 +839,10 @@ def _quantile_result(ctx: _Context) -> _TickAnswer:
     policy = ctx.policy
     if policy.tick_op is None:
         raise missing_impl_error(policy.funcname)
-    fraction = cast("float", ctx.kwargs.get("q", 50.0 if policy.base == "percentile" else 0.5))
+    fraction = ctx.kwargs.get("q", 50.0 if policy.base == "percentile" else 0.5)
     if policy.base == "percentile":
         fraction = fraction / 100.0
-    method = cast("str", ctx.kwargs.get("method", "linear"))
+    method = ctx.kwargs.get("method", "linear")
     computed = ctx.call(
         policy.tick_op,
         ctx.ticks,
@@ -936,7 +936,7 @@ def _patch_result(ctx: _Context, ret: AResult) -> AResult:
         # reductions, nothing but NaT for the nan ones - keep their fill value
         ret = np.asarray(ret)
         empty_fill = resolve_fill_value(ctx.policy.funcname, ctx.fill_value, np.dtype(np.int64))
-        ret[ctx.empty_groups] = cast("int", empty_fill if empty_fill is not None else -1)
+        ret[ctx.empty_groups] = cast("int | np.integer | np.bool_", empty_fill if empty_fill is not None else -1)
     return ret
 
 
