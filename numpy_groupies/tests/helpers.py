@@ -237,8 +237,9 @@ def is_purepy(impl):
 
     Python numbers have a kind but no width: purepy answers a ``dtype``
     argument in the python numbers of its kind, and derives no dtype of its
-    own where none is asked for.  Its other gaps have their own names - the temporal ones the ``skip_purepy`` fixture, the
-    multidimensional output the refusal of the backend itself.
+    own where none is asked for.  Its other gaps have their own names - the
+    temporal ones the ``skip_purepy`` fixture, the multidimensional output
+    the refusal of the backend itself.
     """
     return impl_name(impl) == "purepy"
 

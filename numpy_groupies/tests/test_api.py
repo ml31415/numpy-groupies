@@ -383,17 +383,19 @@ class _spread_object:
         return float(np.max(x) - np.min(x))
 
 
-def test_unhashable_callable(impl):
+@pytest.mark.parametrize("dtype", [None, np.int64])
+def test_unhashable_callable(impl, dtype):
     # not being a key of the dispatch table is no mistake of the func, it is what
     # makes it one of the caller's own: numpy and pure python run it, and numba,
-    # which compiles its func, says which kind of func it compiles instead
+    # which compiles its func, says which kind of func it compiles instead - with
+    # a dtype asked for as well
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1.0, 3.0, 7.0, 2.0])
     if is_numba(impl):
         with pytest.raises(TypeError, match="can only compile a function"):
-            impl.aggregate(group_idx, a, func=_spread(), size=2)
+            impl.aggregate(group_idx, a, func=_spread(), size=2, dtype=dtype)
     else:
-        res = np.asarray(impl.aggregate(group_idx, a, func=_spread(), size=2))
+        res = np.asarray(impl.aggregate(group_idx, a, func=_spread(), size=2, dtype=dtype))
         np.testing.assert_allclose(res, [2.0, 5.0])
 
 

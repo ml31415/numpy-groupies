@@ -221,6 +221,11 @@ _ANSWERED_CALLS = [
         {"func": "max", "fill_value": -128, "dtype": np.int8},
     ),
     *_calls(FLOATS)({"func": "mean", "fill_value": 1.5, "dtype": np.complex128}),
+    # the default fill of the dtype asked for, a float answer cut in an
+    # integer one, a python type as the dtype (#276)
+    *_calls(INTS)(
+        {"func": "mean", "dtype": np.int64}, {"func": "max", "dtype": np.float64}, {"func": "median", "dtype": int}
+    ),
     # the derived dtype: a nan and a fraction take the integers to floats, in
     # every function - a fill is never cut (#268)
     *_calls(INTS)({"func": "sum", "fill_value": np.nan}, {"func": "mode", "fill_value": np.inf}),

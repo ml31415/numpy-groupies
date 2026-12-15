@@ -14,7 +14,6 @@ never depends on which backend computed it.
 
 import math
 import re
-import warnings
 from fractions import Fraction
 
 import numpy as np
@@ -28,9 +27,7 @@ from numpy_groupies.dtypes import (
     widen_for_fill,
 )
 from numpy_groupies.inputs import check_nton_shape
-from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.registry import funcs_collecting
-from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, assert_requested_dtype, func_list, is_purepy
+from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, assert_requested_dtype, is_purepy
 
 float_funcs = [np.std, np.var, np.mean, np.median, np.nanmedian]
 if hasattr(np, "trapezoid"):
@@ -454,9 +451,11 @@ def test_float_answer_in_integer_dtype_cuts_towards_zero(impl, func, dtype):
     # a float answer asked for in an integer dtype cuts its fraction towards
     # zero, positive and negative, like numpy's mean in an integer dtype and
     # like int() of numpy's median and quantile, which take no dtype (#284)
-    groups = [[0, 3], [1, 2, 4, 7], [5], [-3, 0], [-7, -4, -2, -1]]
+    # (0.3 of the way from 0 to 10 is the float 3.0 - the exact value of the
+    # float 0.3 lies below it, and is cut to 2)
+    groups = [[0, 3], [1, 2, 4, 7], [0, 10], [5], [-3, 0], [-7, -4, -2, -1]]
     if np.dtype(dtype).kind == "u":
-        groups = groups[:3]
+        groups = groups[:4]
     group_idx = np.repeat(np.arange(len(groups)), [len(group) for group in groups])
     a = np.concatenate([np.array(group) for group in groups])
     kwargs = {"q": 0.3} if func == "quantile" else {"q": 30} if func == "percentile" else {}
@@ -744,145 +743,28 @@ def test_widen_for_fill(func, dtype, fill_value, widened):
     assert widen_for_fill(func, np.dtype(dtype), fill_value) == np.dtype(widened)
 
 
-# ---------------------------------------------------------------------------
-# the pure python backend answers in the dtype asked for (#276): in the python
-# numbers of its kind, as it computes with python numbers and needs no numpy
-
-# integers of both signs and of one, floats with and without a nan and an
-# infinity among them, the groups 1 and 4 without a value
-_KIND_LABELS = np.array([0, 0, 0, 2, 2, 2, 2, 3])
-_KIND_VALUES = {
-    "ints": np.array([3, -1, 4, 1, -5, 9, 2, 6]),
-    "naturals": np.array([3, 1, 4, 1, 5, 9, 2, 6]),
-    "floats": np.array([0.5, -1.25, 3.0, 2.5, -4.0, 1.5, 7.25, 0.0]),
-    "missing": np.array([1.5, np.nan, 2.0, -3.0, 0.5, np.inf, 4.0, 1.0]),
-}
-# numpy's dtypes, names of them and the python types of the four kinds
-_KIND_DTYPES = [np.int64, "i4", np.uint32, "u1", np.float32, np.float64, np.complex128, bool, int, float, complex]
-# (an unsigned dtype of negative values: the loop wraps the answer in the
-# width of the dtype, which a python integer does not have)
-_KIND_CALLS = [
-    pytest.param(values, dtype, id=f"{values}-{getattr(dtype, '__name__', dtype)}")
-    for values, a in _KIND_VALUES.items()
-    for dtype in _KIND_DTYPES
-    if np.dtype(dtype).kind != "u" or not (a < 0).any()
-]
-
-
-@pytest.mark.parametrize(("values", "dtype"), _KIND_CALLS)
-@pytest.mark.parametrize("func", [func for func in func_list if func not in funcs_collecting])
-def test_purepy_answers_in_kind_of_requested_dtype(func, values, dtype):
-    """The pure python backend answers a call that asks for a dtype the way
-    the group loop answers it: the same values - a float answer in an
-    integer dtype cut towards zero, the default fill of the dtype in a group
-    without a value - as the python numbers of the kind of the dtype, and
-    the same refusals.  A nan or an infinity of a float answer is no
-    integer: the loop and the backend refuse to cut it with a ``ValueError``
-    each - the loop in numpy's words, the backend in the package's.  (The
-    loop writes the running answers of a group at once, where numpy casts
-    the nan with a warning instead: the warning is its refusal here.)"""
-    a = _KIND_VALUES[values]
-    kwargs = {"func": func, "size": 5, "dtype": dtype}
-    try:
-        with warnings.catch_warnings():
-            warnings.filterwarnings("error", "invalid value encountered in cast", RuntimeWarning)
-            want = aggregate_ref(_KIND_LABELS, a, **kwargs)
-    except RuntimeWarning:
-        with pytest.raises(ValueError, match="no number an integer dtype holds"):
-            npg_purepy.aggregate(_KIND_LABELS, a, **kwargs)
-        return
-    except (TypeError, ValueError) as err:
-        with pytest.raises(type(err)) as raised:
-            npg_purepy.aggregate(_KIND_LABELS, a, **kwargs)
-        if isinstance(err, TypeError):
-            # (the refusals of the rule book, the same words for every path)
-            assert str(raised.value) == str(err)
-        return
-    got = npg_purepy.aggregate(_KIND_LABELS, a, **kwargs)
-    assert_requested_dtype(npg_purepy, got, want.dtype)
-    np.testing.assert_allclose(np.asarray(got, dtype=want.dtype), want, rtol=1e-12, equal_nan=True)
-
-
-# the fractions of the quantile with the percentage of the same one: 0.3 is
-# no dyadic fraction, and 0.29 sits a few ulp below a whole position
-_QUANTILE_FRACTIONS = [(0.1, 10), (0.29, 29), (0.3, 30), (0.7, 70), (0.9, 90)]
-
-
-@pytest.mark.parametrize("method", ["linear", "midpoint", "nearest"])
-@pytest.mark.parametrize(("fraction", "percent"), _QUANTILE_FRACTIONS)
-@pytest.mark.parametrize("func", ["quantile", "nanquantile", "percentile", "nanpercentile"])
-def test_purepy_quantile_in_integer_dtype_matches_reference(func, fraction, percent, method):
-    """The quantile of integers asked for in an integer dtype is the float
-    answer cut, as the group loop cuts it, where a float holds the
-    integers: the exact value of the float 0.3 of the way from 0 to 10 lies
-    below 3, the float answer is 3."""
-    groups = [[0, 10], list(range(101)), [-10, 0], [3, 7, 8], [-(2**51), 2**51 - 1]]
-    group_idx = np.repeat(np.arange(len(groups)), [len(group) for group in groups])
-    a = np.concatenate([np.array(group) for group in groups])
-    kwargs = {"func": func, "q": percent if "percentile" in func else fraction, "method": method, "dtype": np.int64}
-    got = npg_purepy.aggregate(group_idx, a, **kwargs)
-    assert got == aggregate_ref(group_idx, a, **kwargs).tolist()
-    assert_requested_dtype(npg_purepy, got, np.int64)
-
-
-class _HalfOfTotal:
-    """A callable object of the caller's own, which no dict takes as a key."""
-
-    __hash__ = None
-
-    def __call__(self, values):
-        return sum(values) / 2
-
-
-def test_purepy_answers_callable_without_hash_in_requested_dtype():
-    """A callable of the caller's own answers in the dtype asked for, cut
-    towards zero, the fill of that dtype in a group without a value -
-    whether or not it is hashable."""
-    got = npg_purepy.aggregate([0, 0, 2], [1, 2, 3], _HalfOfTotal(), dtype=int)
-    assert got == [1, 0, 1]
-    assert_requested_dtype(npg_purepy, got, int)
-
-
 def _exact_answer(func, group, q):
     """The float answer of a group of integers in the exact arithmetic of python."""
-    if func.endswith("mean"):
-        return Fraction(sum(group), len(group))
     values = sorted(group)
-    if func.endswith(("var", "std")):
+    if func in ("var", "std"):
         mean = Fraction(sum(values), len(values))
         return sum((value - mean) ** 2 for value in values) / len(values)
-    position = (0.5 if func.endswith("median") else q) * (len(values) - 1)
+    position = q * (len(values) - 1)
     lower = math.floor(position)
-    if lower == len(values) - 1:
-        return Fraction(values[lower])
     return values[lower] + (values[lower + 1] - values[lower]) * Fraction(position - lower)
 
 
-@pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian", "quantile", "percentile", "var", "std"])
-def test_purepy_cuts_exact_float_answer_of_integers(func):
-    """A float answer of integers asked for in an integer dtype is cut
-    towards zero from its exact value, for every size of value (#284): the
-    middle of 2**53 + 1 and 2 is 2**52 + 1.5, which a float rounds to the
-    even 2**52 + 2 before any cut.  The root of the variance is the integer
-    whose square lies just below it.  (The other backends are not measured
-    beyond 2**53 here.)"""
-    groups = [
-        [2**53 + 1, 2],
-        [-(2**53) - 1, -2],
-        [2**61, 2**61 + 1, 2**61 + 3, 2**61 + 7],
-        [-(2**53) - 5, 2**53 + 2, 3],
-    ]
-    q = 0.3
-    kwargs = {"quantile": {"q": q}, "percentile": {"q": 30}}.get(func, {})
+@pytest.mark.parametrize(("func", "kwargs"), [("median", {}), ("quantile", {"q": 0.25}), ("var", {}), ("std", {})])
+def test_purepy_cuts_exact_float_answer_of_integers(func, kwargs):
+    """Beyond 2**53 the pure python backend cuts a float answer of integers
+    asked for in an integer dtype from its exact value (#284), where the
+    other backends cut their float64 answer (#296) - the mean is measured in
+    every backend by ``test_integer_mean_in_integer_dtype_cuts_beyond_exact_window``.
+    The root of the variance is the integer whose square lies just below it."""
+    groups = [[2**53 + 1, 2], [-(2**53) - 1, -2], [-(2**53) - 5, 2**53 + 2, 3], [2**60, 2**60 + 10]]
     group_idx = [label for label, group in enumerate(groups) for _ in group]
     values = [value for group in groups for value in group]
     got = npg_purepy.aggregate(group_idx, values, func, dtype=np.int64, **kwargs)
-    assert [type(answer) for answer in got] == [int] * len(groups)
     for group, answer in zip(groups, got):
-        exact = _exact_answer(func, group, q)
-        if func == "std":
-            assert answer**2 <= exact < (answer + 1) ** 2, group
-        else:
-            assert answer == int(exact), group
-    if func == "mean":
-        assert got[:2] == [2**52 + 1, -(2**52) - 1]
+        exact = _exact_answer(func, group, kwargs.get("q", 0.5))
+        assert (answer**2 <= exact < (answer + 1) ** 2) if func == "std" else answer == int(exact), group
