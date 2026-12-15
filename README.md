@@ -196,7 +196,7 @@ Output size defaults to `max(group_idx) + 1` per dimension; pass `size=` to fix 
 | Sorting (size of input)         | `sort` (`reverse=True` for descending) |
 | Collect group members           | `array` |
 
-Not every implementation supports every function — the [function reference](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md) has the exact semantics, default fill values, complex-number behaviour and a function × implementation matrix.
+Not every implementation supports every function — the [function reference](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md) has the exact semantics, default fill values, complex-number behaviour and a function × implementation matrix. The rules that hold across all functions and implementations (dtypes, fill values, dates, refusals) and the decisions behind them are collected in [docs/rules.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/rules.md).
 
 Every function is also a name of its own, with the function in the name instead of in the `func` argument. The name takes the arguments of its function — the `ddof` of the variance, the `q` of the quantile, the `dx` of the trapezoid, the `reverse` of the sort, the `k` and the `largest` of the topk — and the rest like `aggregate` itself:
 
