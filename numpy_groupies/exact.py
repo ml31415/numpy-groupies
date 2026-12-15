@@ -8,6 +8,7 @@ from typing import Any, SupportsFloat, TypeVar, cast
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.fills import nan_of
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import (
     EXACT_FLOAT64_INTEGER_LIMIT,
@@ -82,11 +83,12 @@ def exact_integer_group_mean(
     each limb is summed exactly via ``bincount`` and the totals are combined
     as python integers; the division is exact.  An integer dtype gets the
     exact quotient cut towards zero (``cut_towards_zero``), as numpy's mean
-    in an integer dtype and of durations cuts it - for every size of value -
-    any other dtype the exact quotient rounded once to the nearest float64,
-    cast into that dtype: a ``float32`` or a ``complex64`` answer is rounded
-    twice, through float64 (#312).  The mean of ``[2**60 + 128] * 16 +
-    [2**60 + 129]`` is ``2**60 + 128 + 1/17``, which rounds to ``2**60 + 256``.
+    in an integer dtype and of durations cuts it, for every size of value.
+    Any other dtype gets the exact quotient rounded once to the nearest
+    float64 and cast into that dtype: a ``float32`` or a ``complex64`` answer
+    is rounded twice, through float64 (#312).  The mean of ``[2**60 + 128] *
+    16 + [2**60 + 129]`` is ``2**60 + 128 + 1/17``, which rounds to ``2**60 +
+    256``.
     """
     u = np.ascontiguousarray(a).view(np.uint64)
     # limb width: the limb sum must stay inside the exact-float64 window
@@ -120,9 +122,9 @@ def exact_integer_group_mean(
         means[present] = total[present] / counts[present].astype(object)
         ret = means.astype(dtype, copy=False)
         # the fill is written in the dtype of the answer, a complex one too;
-        # the marker asks for the nan of the default
+        # the marker asks for the nan of that dtype
         is_default_fill = fill_value is None or isinstance(fill_value, DefaultFillMarker)
-        ret[~present] = np.nan if is_default_fill else fill_value
+        ret[~present] = nan_of(dtype) if is_default_fill else fill_value
         return ret
     quotients = np.zeros(size, dtype=object)
     remainders = np.zeros(size, dtype=object)
