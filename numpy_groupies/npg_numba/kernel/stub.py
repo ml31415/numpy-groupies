@@ -20,6 +20,7 @@ from numpy_groupies.fills import (
     check_position_or_count_fill,
     fill_kind_refusal,
     position_or_count_refusal,
+    unwrap_scalar_fill,
 )
 from numpy_groupies.functions import Extras, ExtraValue, func_extras
 from numpy_groupies.npg_numba.jit import register_overload
@@ -122,6 +123,8 @@ def _python_prologue(
     """
 
     def resolve(group_idx: Any, a: Any, size: int, fill_value: AFillScalar | None) -> _PythonCall:
+        # a fill of no dimension is the scalar it holds, as for aggregate()
+        fill_value = cast("AFillScalar | None", unwrap_scalar_fill(fill_value))
         if fill_value is DEFAULT_FILL_VALUE:
             # the marker of aggregate()'s default asks for the kernel's own
             fill_value = None

@@ -160,6 +160,10 @@ def _sum_of_squares(x: Sequence[Any]) -> Any:
     return sum(abs(xx) ** 2 for xx in x)
 
 
+# the numbers of python the formula of numpy takes - a bool is an int
+_PYTHON_NUMBERS = (int, float, complex)
+
+
 def _multiply(left: Any, right: Any) -> Any:
     """The product of two values, a complex one by numpy's plain formula
     ``(ac - bd) + (ad + bc)j`` (#306).
@@ -176,7 +180,9 @@ def _multiply(left: Any, right: Any) -> Any:
         return left * right
     if hasattr(right, "dtype"):
         return right * left
-    if hasattr(left, "dtype"):
+    if hasattr(left, "dtype") or not isinstance(left, _PYTHON_NUMBERS) or not isinstance(right, _PYTHON_NUMBERS):
+        # (a number of another kind - a fraction, a decimal - keeps the
+        # multiplication python gives it, or its refusal)
         return left * right
     left, right = complex(left), complex(right)
     return complex(

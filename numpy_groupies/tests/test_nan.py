@@ -17,9 +17,7 @@ from numpy_groupies.tests.helpers import (
     random_values,
 )
 
-# a nan or an infinity the arithmetic of a group makes is its answer: no
-# implementation warns about it (#291) - the reference does, and is asked
-# under np.errstate
+# no implementation warns about the nan of a group's arithmetic (#291)
 pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
 
 

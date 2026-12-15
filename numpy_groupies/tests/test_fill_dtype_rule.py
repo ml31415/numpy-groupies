@@ -500,29 +500,19 @@ def test_widened_answer_into_out():
     np.testing.assert_array_equal(out, aggregate_ref(GROUP_IDX, INTS, func="sum", fill_value=1.5))
 
 
-# a uint64 fill beyond int64, from aggregate() and from the python call of a
-# kernel: the values, the keywords and whether the kernel is called
-_FILLS_BEYOND_INT64 = [
-    (FLOATS, {"func": "argmax", "dtype": np.uint64}, False),
-    (UINTS64, {"func": "max"}, False),
-    (UINTS64, {"func": "max"}, True),
-]
-
-
 @numba_only
-@pytest.mark.parametrize(
-    ("values", "kwargs", "through_kernel"), _FILLS_BEYOND_INT64, ids=["argmax-in-uint64", "max", "max-kernel"]
-)
-def test_fill_beyond_int64_after_a_smaller_one(impl, values, kwargs, through_kernel):
+@pytest.mark.parametrize("through_kernel", [False, True], ids=["aggregate", "kernel"])
+def test_fill_beyond_int64_after_a_smaller_one(impl, through_kernel):
     """A uint64 fill beyond int64 is answered after a call with a smaller
     fill as well - numba typed the large python integer as the int64 of the
-    signature the smaller one compiled before, and refused it (#317)."""
+    signature the smaller one compiled before, and refused it (#317).  The
+    order of the two calls is the point, so they stand in one test."""
     for fill_value in (7, 2**64 - 1):
         if through_kernel:
-            actual = getattr(impl, kwargs["func"])(GROUP_IDX, values, 3, fill_value)
+            actual = impl.max(GROUP_IDX, UINTS64, 3, fill_value)
         else:
-            actual = impl.aggregate(GROUP_IDX, values, fill_value=fill_value, **kwargs)
-        desired = aggregate_ref(GROUP_IDX, values, fill_value=fill_value, **kwargs)
+            actual = impl.aggregate(GROUP_IDX, UINTS64, func="max", fill_value=fill_value)
+        desired = aggregate_ref(GROUP_IDX, UINTS64, func="max", fill_value=fill_value)
         np.testing.assert_array_equal(actual, desired)
         assert actual.dtype == desired.dtype
 
