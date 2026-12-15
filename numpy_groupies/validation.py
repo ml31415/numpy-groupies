@@ -115,6 +115,13 @@ FILL_NOT_A_TEMPORAL_VALUE = (
 TEMPORAL_FUNCTION_REFUSED = (
     "aggregate {func!r} is not supported for {dtype} input - numpy refuses {base} of {kind} values as well"
 )
+# a date in years or months is a day of the calendar in a shorter unit, and
+# the other way round - which the compiled kernels compute no more than numpy's
+# casting does it for them
+FILL_CALENDAR_UNIT_NOT_COMPILED = (
+    "fill_value {fill!r} is a date of {fill_dtype}, the values are dates of {dtype} - compiled code "
+    "reads no date between years or months and a shorter unit: hand over the fill in the unit of the values"
+)
 # the dtype a call asks for is one of the kind of answer its function gives -
 # a caller who wants another one casts the answer
 DTYPE_NOT_POSITION = "{func} answers the position of a row - dtype must be an integer dtype, not {dtype}"

@@ -18,10 +18,8 @@ import numpy.typing as npt
 
 from numpy_groupies.driver import aliasing
 from numpy_groupies.dtypes import (
-    resolve_held_fill,
     resolve_output_dtype,
     scalar_dtype,
-    widen_for_fill,
     widen_strings,
 )
 from numpy_groupies.fills import (
@@ -34,6 +32,7 @@ from numpy_groupies.functions import ExtraValues, func_extras
 from numpy_groupies.inputs import position_marker, shape_answer, validate_input
 from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
 from numpy_groupies.npg_numba.kernel.call import StateLayout
+from numpy_groupies.npg_numba.kernel.checks import resolve_fill_plan
 from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS, round_float16
 from numpy_groupies.npg_numba.mt import (
     GROUP_MT_MIN_VALUES,
@@ -119,12 +118,7 @@ def _resolve_dtype_fill_plan(
     if scalar:
         check_scalar_input(func)
     out_dtype = resolve_output_dtype(dtype, func, a_dtype, n)
-    requested = dtype is not None
-    resolved = resolve_fill_value(func, fill_value, out_dtype)
-    if not requested:
-        out_dtype = widen_for_fill(func, out_dtype, resolved)
-    check_fill_value(resolved, out_dtype, func=func, requested=requested)
-    return out_dtype, resolve_held_fill(out_dtype, resolved)
+    return resolve_fill_plan(func, out_dtype, fill_value, requested=dtype is not None)
 
 
 @functools.lru_cache(maxsize=256)

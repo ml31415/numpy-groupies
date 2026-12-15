@@ -17,12 +17,11 @@ from numpy_groupies.dtypes import (
 )
 from numpy_groupies.fills import (
     check_fill_kind,
-    check_fill_value_for_dtype,
     check_position_or_count_fill,
     fill_kind_refusal,
     position_or_count_refusal,
 )
-from numpy_groupies.functions import Extras, ExtraValue, func_extras, nan
+from numpy_groupies.functions import Extras, ExtraValue, func_extras
 from numpy_groupies.npg_numba.jit import register_overload
 from numpy_groupies.npg_numba.kernel.checks import (
     FLAT_INPUT,
@@ -31,31 +30,35 @@ from numpy_groupies.npg_numba.kernel.checks import (
     array_type,
     check_string_kernel,
     fill_type_is_integer,
-    fill_type_ok,
     kernel_inputs,
     numpy_dtype,
-    require_fittable,
+    plan_fill,
     require_inputs,
     resolve_default_fill,
+    resolve_fill_plan,
+    resolve_fill_type,
+    resolve_fill_type_kind,
+    take_fill_c,
 )
 from numpy_groupies.npg_numba.kernel.rules import rule_same
 from numpy_groupies.npg_numba.kernel.temporal import (
+    fit_temporal_fill_c,
+    fit_temporal_tick_c,
     is_temporal_type,
-    temporal_fill_kind,
+    plan_temporal_fill,
     temporal_fill_scalar,
     temporal_gate,
     tick_fill,
 )
-from numpy_groupies.temporal import NAT_TICK
+from numpy_groupies.temporal import resolve_temporal_fill_tick
 from numpy_groupies.typing import AFillScalar, AResult, AScalar
 from numpy_groupies.validation import (
+    DEFAULT_FILL_VALUE,
     EMPTY_GROUP_IDX,
-    FILL_IS_STRING_OF_ARRAY,
-    FILL_NOT_A_STRING,
-    FILL_NOT_CONVERTIBLE,
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
+    is_beyond_float_range,
     is_integer_dtype,
     is_numeric_dtype,
     is_string_dtype,
@@ -79,29 +82,15 @@ KERNEL_ARGUMENT_DEFAULTS: dict[str, ExtraValue] = {"dx": 1}
 _PythonCall = tuple[Any, Any, np.dtype, np.dtype, AFillScalar]
 
 # what the typing function of a kernel resolves once per compiled signature:
-# the dtype pair, the default fill value, the fill-fit complaint and rules
-_TypingCall = tuple[np.dtype, np.dtype, AFillScalar, str, bool, bool, int, int, float]
+# the dtype pair, the default fill value, and the compiled function that hands
+# a fill of the caller to the driver with the plan it takes
+_TypingCall = tuple[np.dtype, np.dtype, AFillScalar, Callable[..., Any], tuple[Any, ...]]
 
 # the two halves of a kernel call; one kernel of an operation is the pair of
 # the python entry point and the typing function of the overload
 _PythonPrologue = Callable[[Any, Any, int, AFillScalar | None], _PythonCall]
 _TypingPrologue = Callable[[Any, Any, Any], _TypingCall]
 _Kernel = tuple[Callable[..., Any], Callable[..., Any]]
-
-
-# the types numba knows a string by: the python one and its literal.  The
-# element of an array of strings is a type of its own, which the checks of the
-# fill are not compiled for
-_STRING_TYPES = (nb.types.UnicodeType, nb.types.StringLiteral)
-
-
-def _no_fill_value(fill_type: Any) -> bool:
-    """Whether the argument of the signature asks for the default fill value -
-    the None of the default arrives as the default itself, as the numba type
-    of a None the caller passed, or as an omitted argument's value."""
-    if fill_type is None or isinstance(fill_type, nb.types.NoneType):
-        return True
-    return bool(isinstance(fill_type, nb.types.Omitted) and fill_type.value is None)
 
 
 def _kernel_checks(group_idx: Any, a: Any) -> tuple[Any, Any]:
@@ -126,12 +115,18 @@ def _python_prologue(
     """The python half of a call of a kernel: everything between the arguments
     of the signature and the arguments of the driver.  What the typing function
     answers by rule once per compiled signature, this answers by hand once per
-    call - the same dtype rule, the same fill rules asked of numpy itself (the
-    very function the python-level ``aggregate()`` uses), so the two cannot
-    disagree.
+    call - the same dtype rule, and the fill checked by the very function
+    ``aggregate()`` of this backend checks it with (``resolve_fill_plan``), so
+    the two cannot disagree.
     """
+    # a nan read as the fill of an answer of dates or durations is the default
+    # of the kernel, as it is the default of the function for aggregate()
+    default_is_nat = fill_default != fill_default
 
     def resolve(group_idx: Any, a: Any, size: int, fill_value: AFillScalar | None) -> _PythonCall:
+        if fill_value is DEFAULT_FILL_VALUE:
+            # the marker of aggregate()'s default asks for the kernel's own
+            fill_value = None
         group_idx, a = kernel_inputs(group_idx, a)
         if a.dtype.kind in TEMPORAL_KINDS:
             temporal_gate(stub_name, a.dtype)
@@ -139,7 +134,7 @@ def _python_prologue(
             check_string_kernel(stub_name)
             # a fill that is longer than the strings widens them, as it does
             # for ``aggregate()`` - compiled code knows the type of the result
-            # alone, and cuts the fill
+            # alone, and refuses the fill
             a = widen_strings(a, stub_name, fill_value, None)
         # the kind question of the python half, the twin of the one the typing
         # function asks: no number of the values is a date and no duration,
@@ -161,32 +156,26 @@ def _python_prologue(
         if fill_value is None:
             fill_value = resolve_default_fill(fill_default, out_dtype)
         elif out_dtype.kind in TEMPORAL_KINDS:
-            fill_value = temporal_fill_scalar(fill_value, out_dtype)
+            fill_value = temporal_fill_scalar(fill_value, out_dtype, default_is_nat)
         else:
-            # (the scalar fill of the numbers, flags or strings a kernel
-            # answers comes back a scalar of the result)
-            fill_value = cast("AFillScalar", check_fill_value_for_dtype(fill_value, out_dtype))
+            # a kernel takes no dtype: the answer widens for the fill
+            filled_dtype, held_fill = resolve_fill_plan(stub_name, out_dtype, fill_value, requested=False)
+            fill_value = cast("AFillScalar", held_fill)
+            if filled_dtype != out_dtype:
+                aux_dtype = np.promote_types(aux_dtype, filled_dtype)
+                out_dtype = filled_dtype
         return group_idx, a, out_dtype, aux_dtype, fill_value
 
     return resolve
 
 
-def _temporal_typing_call(out_dtype: np.dtype, aux_dtype: np.dtype) -> _TypingCall:
-    """The typing call of the temporal branch of a kernel: the answer is a value
-    of the input's unit (the tick kernel answers the ticks, the stub views them
-    back), the fill the unit's NaT - a caller's temporal fill is checked
-    against no numeric bound."""
-    return (
-        out_dtype,
-        aux_dtype,
-        resolve_default_fill(nan, out_dtype),
-        FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__),
-        False,
-        False,
-        0,
-        0,
-        0.0,
-    )
+def _no_fill_value(fill_type: Any) -> bool:
+    """Whether the argument of the signature asks for the default fill value -
+    the None of the default arrives as the default itself, as the numba type
+    of a None the caller passed, or as an omitted argument's value."""
+    if fill_type is None or isinstance(fill_type, nb.types.NoneType):
+        return True
+    return bool(isinstance(fill_type, nb.types.Omitted) and fill_type.value is None)
 
 
 def _typing_prologue(
@@ -202,11 +191,13 @@ def _typing_prologue(
     Shape and dtype are what a type knows, so the flat input, the numeric
     values and the integer labels are refused here; the two value checks go to
     the implementation (``require_inputs``).  The fill value is decided as far
-    as a type reaches - a non-number cannot be put into any output, a driver
-    that cannot place one refuses it while the argument still is a type - and
-    what fits the output *dtype* is resolved into the numbers and the one
-    message ``require_fittable`` compares against.
+    as a type reaches - by the rule the python half asks of the value, stated
+    on types (``plan_fill``, ``plan_temporal_fill``): a fill of a type the
+    answer does not hold is refused here, with the exception and the words of
+    the python call, and what depends on the value is left to the compiled
+    function the plan names, which runs once per call.
     """
+    default_is_nat = fill_default != fill_default
 
     def prepare(group_idx: Any, a: Any, fill_value: Any) -> _TypingCall:
         # a multidimensional group_idx would be walked by row and answered
@@ -239,62 +230,44 @@ def _typing_prologue(
                 temporal_gate(stub_name, a_dtype)
             except TypeError as err:
                 raise nb.TypingError(str(err)) from None
-            if tick is not None:
-                # the tick kernel answers the ticks - viewed back into the unit
-                out_dtype, aux_dtype = rule_same(a)
-                return _temporal_typing_call(out_dtype, aux_dtype)
-        out_dtype, aux_dtype = rule(a)
         # the kind question before the fit question: a date and a duration
         # reach this function as a type and not as a value, which is enough
-        # to say that no number of the values is one of them - and a complaint
-        # raised here is the TypeError of the package and not the TypingError
-        # of the compiler behind it
-        fill_kind = temporal_fill_kind(fill_value)
-        if fill_kind is not None and (a_dtype is None or a_dtype.kind != fill_kind):
-            raise fill_kind_refusal("the fill value", fill_kind, a_dtype)
+        # to say that no number of the values is one of them.  A complaint
+        # about the fill raised here is the exception of the package, which
+        # numba hands on as it is, and not the TypingError of the compiler -
+        # with the type of the fill where the python call names its value
+        fill_type = resolve_fill_type(fill_value)
+        fill_kind = resolve_fill_type_kind(fill_type)
+        if fill_kind in ("M", "m") and (a_dtype is None or a_dtype.kind != fill_kind):
+            raise fill_kind_refusal(f"fill_value {fill_type}", fill_kind, a_dtype)
         # the fill of a position and of a count is an integer, as the python
         # half asks of the value - here a type, in the same words
         refusal = position_or_count_refusal(stub_name)
         if refusal is not None and not fill_type_is_integer(fill_value):
-            raise nb.TypingError(refusal.format(func=stub_name, fill=fill_value))
-        if reject_fill:
-            if not _no_fill_value(fill_value):
-                raise nb.TypingError(NO_FILL_REFUSAL.format(name=stub_name))
-        elif is_string_dtype(out_dtype):
-            # a result of strings is filled with a string, or with its default
-            if isinstance(fill_value, nb.types.UnicodeCharSeq):
-                raise nb.TypingError(FILL_IS_STRING_OF_ARRAY)
-            if not (_no_fill_value(fill_value) or isinstance(fill_value, _STRING_TYPES)):
-                raise nb.TypingError(FILL_NOT_A_STRING.format(fill=fill_value))
-        elif not fill_type_ok(fill_value):
-            raise nb.TypingError(FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__))
-        default_fill = resolve_default_fill(fill_default, out_dtype)
-        # the fill rules as compiled code sees them: a boolean output takes
-        # the two booleans, an integer output an exact number of its own range,
-        # the inexact ones anything, a temporal output the temporal fill it is
-        # handed - a NaT fits by being NaT, which no number is
-        fill_is_bool = out_dtype.kind == "b"
-        fill_is_exact = out_dtype.kind in "iu"
-        if fill_is_exact:
-            info = np.iinfo(out_dtype)
-            fill_min = int(info.min) if info.min < 0 else 0
-            fill_max = int(info.max)
-            # the exclusive bound, which a float holds exactly
-            fill_max_exclusive = float(info.max) + 1.0
-        else:
-            fill_min, fill_max, fill_max_exclusive = 0, 0, 0.0
-        message = FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__)
-        return (
-            out_dtype,
-            aux_dtype,
-            default_fill,
-            message,
-            fill_is_bool,
-            fill_is_exact,
-            fill_min,
-            fill_max,
-            fill_max_exclusive,
-        )
+            raise TypeError(refusal.format(func=stub_name, fill=fill_type))
+        if reject_fill and not _no_fill_value(fill_value):
+            raise nb.TypingError(NO_FILL_REFUSAL.format(name=stub_name))
+        if temporal and tick is not None:
+            # the tick kernel answers the ticks - viewed back into the unit -
+            # and fills with a tick
+            out_dtype, aux_dtype = rule_same(a)
+            default_tick = resolve_temporal_fill_tick(None, out_dtype, default_is_nat)
+            if _no_fill_value(fill_value):
+                return out_dtype, aux_dtype, default_tick, take_fill_c, ()
+            plan = plan_temporal_fill(fill_value, out_dtype, default_is_nat)
+            return out_dtype, aux_dtype, default_tick, fit_temporal_tick_c, plan
+        out_dtype, aux_dtype = rule(a)
+        if reject_fill or _no_fill_value(fill_value):
+            return out_dtype, aux_dtype, resolve_default_fill(fill_default, out_dtype), take_fill_c, ()
+        if out_dtype.kind in TEMPORAL_KINDS:
+            default_fill = resolve_default_fill(fill_default, out_dtype)
+            # (the default of the answer is the value whose type the tick takes)
+            temporal_plan = (*plan_temporal_fill(fill_value, out_dtype, default_is_nat), default_fill)
+            return out_dtype, aux_dtype, default_fill, fit_temporal_fill_c, temporal_plan
+        filled_dtype, fit, plan = plan_fill(fill_value, out_dtype)
+        if filled_dtype != out_dtype:
+            aux_dtype = np.promote_types(aux_dtype, filled_dtype)
+        return filled_dtype, aux_dtype, resolve_default_fill(fill_default, filled_dtype), fit, plan
 
     return prepare
 
@@ -348,7 +321,9 @@ def _call_kernel_stub(
         a = a.astype(np.float32)
     group_idx, a, out_dtype, aux_dtype, fill = resolve(group_idx, a, size, fill_value)
     ret = call(group_idx, a, size, out_dtype, aux_dtype, fill, extra_args, skip_negative_idx)
-    return round_float16(ret) if is16 else ret
+    # (a fill beyond the range of float16 keeps the answer in float32, as it
+    # does for aggregate(): rounded back, it would be an infinity)
+    return round_float16(ret) if is16 and not is_beyond_float_range(fill, np.float16) else ret
 
 
 # The two functions of a kernel, written out per signature.  The arguments an
@@ -370,16 +345,16 @@ def build(name, driver, call, resolve, prepare, tick, tick_python):
             group_idx, a = _kernel_checks(group_idx, a)
             temporal_gate(name, a.dtype)
             ticks = a.view(np.int64)
-            fill = tick_fill(fill_value, a.dtype)
+            # (the kernels of the ticks - the mean, the median, the quantile -
+            # fill with the NaT)
+            fill = tick_fill(fill_value, a.dtype, True)
             return tick_python(group_idx, ticks, {names}size, fill, skip_negative_idx).view(a.dtype)
         return _call_kernel_stub(call, resolve, group_idx, a, size, fill_value, skip_negative_idx{arguments})
 
     def typing(
         group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None, skip_negative_idx: bool = False
     ) -> Any:
-        out_dtype, aux_dtype, default_fill, message, is_bool, is_exact, low, high, high_exclusive = prepare(
-            group_idx, a, fill_value
-        )
+        out_dtype, aux_dtype, default_fill, fit, plan = prepare(group_idx, a, fill_value)
         if tick is not None and is_temporal_type(a):
 
             def _temporal_impl(
@@ -391,7 +366,7 @@ def build(name, driver, call, resolve, prepare, tick, tick_python):
             ) -> Any:
                 require_inputs(group_idx, a)
                 ticks = a.view(np.int64)
-                fill = NAT_TICK if fill_value is None else np.int64(fill_value)
+                fill = default_fill if fill_value is None else fit(fill_value, plan)
                 return tick(group_idx, ticks, {names}size, fill, skip_negative_idx).view(a.dtype)
 
             _temporal_impl.__qualname__ = name + "_temporal_impl"
@@ -408,8 +383,8 @@ def build(name, driver, call, resolve, prepare, tick, tick_python):
             if fill_value is None:
                 return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill, skip_negative_idx{arguments})
             else:
-                require_fittable(fill_value, is_bool, is_exact, low, high, high_exclusive, message)
-                return driver(group_idx, a, size, out_dtype, aux_dtype, fill_value, skip_negative_idx{arguments})
+                fill = fit(fill_value, plan)
+                return driver(group_idx, a, size, out_dtype, aux_dtype, fill, skip_negative_idx{arguments})
 
         _kernel_impl.__qualname__ = name + "_kernel_impl"
         return _kernel_impl
@@ -447,13 +422,11 @@ def _kernel_builder(extras: Extras) -> Callable[..., _Kernel]:
         "__name__": __name__,
         "Any": Any,
         "np": np,
-        "NAT_TICK": NAT_TICK,
         "is_temporal_input": is_temporal_input,
         "_call_kernel_stub": _call_kernel_stub,
         "is_temporal_type": is_temporal_type,
         "temporal_gate": temporal_gate,
         "_kernel_checks": _kernel_checks,
-        "require_fittable": require_fittable,
         "require_inputs": require_inputs,
         "tick_fill": tick_fill,
     }
