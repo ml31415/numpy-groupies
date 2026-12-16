@@ -207,6 +207,9 @@ def _check_fill_tick_range(fill_value: Any, a_dtype: np.dtype) -> None:
     fill: numpy before 2.5 wraps a duration silently, every numpy a date in years or months. Example:
     ``np.timedelta64(2**62, "s")`` among ``m8[ns]`` is an OutOfRangeError.
     """
+    if np.datetime_data(a_dtype)[0] == "generic":
+        # the cast into the generic unit keeps the ticks of the fill
+        return
     # the cast cuts towards the earlier tick: the fill is held from the first tick on, up to the start of
     # the one past the last
     fill = np.asarray(fill_value)
