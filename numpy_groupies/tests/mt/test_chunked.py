@@ -1,13 +1,5 @@
-"""The chunked path of the numba kernels: the reductions that split the values
-into chunks, reduce every chunk into a state of its own and fold the states.
-
-The tests say three things about it: it gives the same result as the
-sequential path, the result with one thread is the one of the sequential path
-bit for bit, and the number of the threads can be steered.  The last of these
-was not true for a while and could not be noticed: the number of the threads
-was read once, when the wrappers of the kernels were built at the import of
-the package, so the tests that steer it were comparing a call with itself.
-"""
+"""The chunked path of the numba kernels: the values split into chunks, a state
+per chunk, the states folded; and the number of the threads a call takes."""
 
 import numba as nb
 import numpy as np

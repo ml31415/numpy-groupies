@@ -17,8 +17,7 @@ from numpy_groupies.npg_numpy.ops.reductions import max_op, min_op, object_extre
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import is_string_dtype
 
-# what the extreme of a group of strings is seeded with - every row has a
-# group that holds a value, so no row is compared with it
+# the seed of a string extreme; every group compared holds a value
 _NO_EXTREME_STRING = ""
 
 
@@ -31,11 +30,8 @@ def _object_arg_extreme(
     is_max: bool,
     skip_nans: bool,
 ) -> npt.NDArray[np.int64]:
-    """The position of the extreme of every group of an object column.
-
-    The first value of the group that is the extreme wins, and a group that
-    holds a nan has no extreme to point at: it keeps the fill value.  The nan
-    variants point at the extreme of the other values of the group.
+    """The position of the first extreme of every group of an object column; a group holding a nan keeps the
+    fill (the nan forms skip the nans).
     """
     nans = object_nan_mask(a)
     groups = group_idx
@@ -65,9 +61,7 @@ def _arg_extreme(
     """The position of the first largest (or smallest) value of every group."""
     if a.dtype.kind == "O":
         return _object_arg_extreme(group_idx, a, size, fill_value, dtype, is_max=is_max, skip_nans=skip_nans)
-    # a nan is masked by the value that loses every comparison, -inf-infj or
-    # inf+infj for a complex dtype (see minval/maxval); integer input has no
-    # nans, and replacing there could promote uint64 to float64
+    # a nan is masked by the value that loses every comparison (minval/maxval); integers hold no nan
     if skip_nans and a.dtype.kind in "fc":
         a_ = np.where(np.isnan(a), minval(a.dtype) if is_max else maxval(a.dtype), a)
     else:
@@ -111,8 +105,6 @@ nanargmax_op = partial(argmax_op, skip_nans=True)
 nanargmin_op = partial(argmin_op, skip_nans=True)
 
 
-# the operations of the module by the name of their function: the table the
-# backend is put together from
 OPS = {
     "argmax": argmax_op,
     "argmin": argmin_op,

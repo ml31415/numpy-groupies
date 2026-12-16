@@ -19,11 +19,10 @@ def array_op(
     fill_value: Sequence[AScalar],
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.object_]:
-    """groups a into separate arrays, keeping the order intact."""
+    """The values of every group as an array, in input order."""
     order_group_idx = np.argsort(narrow_group_idx_for_sort(group_idx), kind="stable")
     counts = np.bincount(group_idx, minlength=size)
-    # a block per group - none where there is no group (``np.split`` would
-    # answer the one empty block of no split)
+    # a block per group (``np.split`` would answer one empty block for no split)
     ends = np.cumsum(counts)
     ordered = a[order_group_idx]
     blocks = [ordered[end - count : end] for end, count in zip(ends, counts)]
@@ -40,7 +39,7 @@ def apply_callable_per_group(
     func: Callable[..., AScalar],
     **kwargs: Any,
 ) -> npt.NDArray[np.number]:
-    """groups a by inds and applies func to each group in turn, into an array."""
+    """``func`` applied to the values of every group, into an array."""
     groups = array_op(group_idx, a, size, ())
     ret = np.full(size, fill_value, dtype=dtype or np.float64)
 
@@ -55,12 +54,8 @@ def blocks_to_object_array(
     group_idx: npt.NDArray[np.integer],
     fill_value: AScalar | Sequence[AScalar] | None,
 ) -> npt.NDArray[np.object_]:
-    """The blocks of the groups as an object array, one sequence per group.
-
-    Built element by element - ``np.asanyarray`` would collapse equal-length
-    groups into a regular array, losing the sequences. Empty groups take the
-    fill value.
-    The numba backend collects with it as well.
+    """The blocks as an object array, one sequence per group, built element by element (``np.asanyarray``
+    would stack equal-length blocks). Empty groups take the fill. The numba backend collects with it too.
     """
     if fill_value is not None and not (
         np.isscalar(fill_value) or (isinstance(fill_value, Sequence) and len(fill_value) == 0)
@@ -71,16 +66,12 @@ def blocks_to_object_array(
     for g, block in enumerate(blocks):
         ret[g] = block
     if fill_value is None or np.isscalar(fill_value):
-        # an absent group is the one of an empty block - a row of a skipped
-        # negative label is in none of them
         for g, block in enumerate(blocks):
             if len(block) == 0:
                 ret[g] = fill_value
     return ret
 
 
-# the operations of the module by the name of their function: the table the
-# backend is put together from
 OPS = {
     "array": array_op,
 }

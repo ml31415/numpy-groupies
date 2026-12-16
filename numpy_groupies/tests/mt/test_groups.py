@@ -1,10 +1,5 @@
-"""The path over the groups: the operations that cut the groups into ranges.
-
-The parallel path of the order statistics does not agree with the sequential
-one to the last bits, it gives the very same bytes.  And no shape of the
-groups hides a group that no range worked on - which is where a range that is
-one group too short, or one too long, would show.
-"""
+"""The path over the groups: the operations that cut the groups into ranges and
+answer the very bytes of the sequential path, for every shape of the groups."""
 
 import numba as nb
 import numpy as np
@@ -22,11 +17,6 @@ from numpy_groupies.tests.mt.helpers import (
 
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
-
-# Every group belongs to exactly one range and is worked on by one thread,
-# with the same code the sequential kernel runs - so there is no second order
-# in which anything could add up, and the comparisons below are held to the
-# very same bytes.
 
 
 @pytest.mark.parametrize("func", GROUP_PARALLEL)

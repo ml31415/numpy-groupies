@@ -48,10 +48,6 @@ def _call(impl, group_idx, a, func, **kwargs):
     return impl.aggregate(group_idx, a, func, **kwargs)
 
 
-# ---------------------------------------------------------------------------
-# every function, against the reference about the rows that are left
-
-
 @pytest.mark.parametrize("size", [7, None], ids=["size", "no size"])
 @pytest.mark.parametrize("func", func_list)
 def test_skipped_rows_are_in_no_group(impl, rng, func, size):
@@ -81,8 +77,7 @@ def test_skipped_rows_are_in_no_group(impl, rng, func, size):
 @pytest.mark.parametrize("unit", ["datetime64[D]", "timedelta64[s]"])
 def test_skipped_rows_of_temporal_values(impl, func, unit):
     """A skipped row of a temporal answer per row takes the default fill of
-    the function - a NaT for the sort, no duration for the running sum
-    (#254)."""
+    the function - a NaT for the sort, no duration for the running sum."""
     group_idx = np.array([0, -1, 1, 0, -2, 2, 1])
     # (the mean and the median of the group 0 leave a half of a tick, cut
     # towards zero by numpy and the package alike - #282)
@@ -91,10 +86,6 @@ def test_skipped_rows_of_temporal_values(impl, func, unit):
     desired = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True)
     assert np.asarray(actual).dtype == desired.dtype
     np.testing.assert_array_equal(actual, desired)
-
-
-# ---------------------------------------------------------------------------
-# no row in a group
 
 
 @deselect_when(
@@ -138,10 +129,6 @@ def test_every_label_negative(impl, func, a, labels):
     assert_same_result(actual, aggregate_ref(group_idx, a, func=func, size=3, skip_negative_idx=True), func)
 
 
-# ---------------------------------------------------------------------------
-# what is refused
-
-
 @deselect_when(
     lambda impl, case: case.get("axis", False) and is_purepy(impl), reason="the pure python backend takes no axis"
 )
@@ -172,10 +159,6 @@ def test_refused(impl, case):
     call = uaggregate if case.get("call") == "uaggregate" else impl.aggregate
     with pytest.raises(ValueError, match=case["error"]):
         call(group_idx, a, func="sum", **case["kwargs"])
-
-
-# ---------------------------------------------------------------------------
-# the forms of the input and of the answer
 
 
 @deselect_when(
@@ -224,10 +207,9 @@ def test_refused(impl, case):
     ],
 )
 def test_forms_of_input(impl, case):
-    """A single value, unsigned labels (nothing to skip, skipping or not),
-    strings, a callable, a position in a narrow integer dtype, the exact mean of
-    integers float64 cannot hold, an array of the caller - the labels given as
-    a list where not said otherwise."""
+    """A scalar, unsigned labels, strings, a callable, a narrow position dtype, the exact
+    integer mean, an ``out=`` - the labels a list unless said otherwise.
+    """
     a = case["a"] if np.isscalar(case["a"]) else np.asarray(case["a"])
     kwargs = {"dtype": case["dtype"]} if "dtype" in case else {}
     if case.get("out"):
@@ -250,10 +232,9 @@ def test_forms_of_input(impl, case):
 )
 @pytest.mark.parametrize(("shape", "axis"), [((5, 6), 0), ((5, 6), 1), ((6,), 0), ((6,), -1)])
 def test_skipped_labels_along_axis(impl, rng, func, fill_value, dtype, shape, axis, order):
-    """The rows skipped along an axis, in either order of the memory.  Group 3
-    has no row, and its fill is a position in the values - of the positions an
-    int and a bool equal to one (#241), in an unsigned dtype as well, up to
-    the largest uint64 (#313, #315, #317)."""
+    """Rows skipped along an axis, in either memory order; the fill of the absent group 3
+    is a position, of an int, a bool and up to the largest uint64.
+    """
     a = rng.random(shape)
     group_idx = rng.integers(-2, 3, a.shape[axis])
     group_idx[0], group_idx[-1] = -1, 2
@@ -328,7 +309,7 @@ def test_labels_of_more_dimensions(impl, group_idx, a, func, kwargs, desired):
 def test_temporal_fill_of_position(impl, dtype):
     """The fill of an absent group of a position is the caller's, and a fill
     no position can be is refused - whether rows are skipped or not.  An
-    unsigned dtype holds no mark -1 of an absent group (#313)."""
+    unsigned dtype holds no mark -1 of an absent group."""
     a = np.array(["2021-01-03", "2021-01-05", "2021-01-02"], dtype="datetime64[D]")
     actual = impl.aggregate(
         np.array([0, -1, 2]), a, "argmax", size=4, fill_value=7, skip_negative_idx=True, dtype=dtype
@@ -338,10 +319,6 @@ def test_temporal_fill_of_position(impl, dtype):
     for group_idx in (np.array([0, 1, 2]), np.array([0, -1, 2])):
         with pytest.raises((TypeError, ValueError)):
             impl.aggregate(group_idx, a, "argmax", size=4, fill_value=a[0], skip_negative_idx=True)
-
-
-# ---------------------------------------------------------------------------
-# the numba backend: its integer gates, its kernels called by their name, its threads
 
 
 @pytest.mark.parametrize(

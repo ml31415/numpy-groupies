@@ -1,47 +1,23 @@
-"""The labelling of values by equality, without sorting: the hash table.
+"""The labelling of values by equality, without sorting: a hash table.
 
-The labelling of :mod:`numpy_groupies.npg_numpy.labeling` sorts the values to
-find the distinct ones.  This module labels them by their equality alone, in
-one pass over them, with a hash table:
+The keys of the table (``npg_numba.hashing``):
 
-- the integers and the booleans are the keys of the table themselves, and the
-  dates and the durations are their ticks - a NaT is one tick, so it has one
-  label;
-- the floats are labelled by their bits, so that the equality stays exact:
-  ``0.5`` and ``0.7`` do not merge into one label.  The negative and the
-  positive zero are folded onto one pattern - they are one value - and so are
-  the nans, whose bits differ by their payload;
-- the complex values are labelled by the bits of their two parts, folded the
-  same way; a nan in either part makes the value the one nan of the column;
-- the fixed width byte and unicode columns (the ``|S`` and ``<U`` dtypes) are
-  labelled by their whole byte pattern: two strings share a label where their
-  bytes are the same, and a collision of the hashes merges nothing.
+- integers and booleans are their own keys, dates and durations their ticks
+  (a NaT is one label);
+- floats their bits, the two zeros and all the nans folded onto one pattern;
+- complex values the folded bits of both parts; a nan in either part is the
+  one nan of the column;
+- ``S`` and ``U`` columns their byte patterns; a collision of the hashes
+  merges nothing.
 
-The hashes are in :mod:`numpy_groupies.npg_numba.hashing`; the table they land
-in holds a key and its label side by side, grows with the number of the
-distinct values, and only those move into the bigger table when it grows.
+What numba cannot read (objects, long double, void) goes to the numpy
+backend.  From python the keys of a big column are labelled in chunks across
+the threads (``mt.LABEL_MT_MIN_VALUES``), bit for bit as the sequential pass;
+byte patterns and jitted calls are sequential.  The table wins where values
+repeat or arrive unsorted; on a sorted column of distinct values the sort of
+the numpy backend is quicker.
 
-What numba cannot read is handed to the numpy backend, so the labelling takes
-whatever that one takes: the objects, which are hashed there as well and not
-sorted, and the dtypes numba has no type for - the long double and the void.
-
-From python the keys of a big column are labelled across the threads: a chunk
-and a table per thread, a merge of the distinct values and the labels of the
-sequential pass, bit for bit - see ``mt.LABEL_MT_MIN_VALUES``.  The byte
-patterns and the calls from jitted code are sequential.
-
-The table is not a general replacement for sorting.  Measured over 1.2 million
-rows against the labelling of the numpy backend, one thread and six, it wins
-where the values repeat - ten distinct integers in 3.1 ms and 1.4 ms against
-67 ms, a thousand distinct floats in 7.6 ms and 3.1 ms against 137 ms, a
-thousand distinct strings of eight characters in 58 ms against 403 ms - and
-where the sort has work to do: integers that are all distinct, in a random
-order, take 88 ms against 211 ms.  A column that is sorted already and holds
-every value once is the case of the sort, which finds nothing to do there:
-35 ms, where the table takes its 87 ms all the same.
-
-The labels are the ones of the aggregations of the package: non-negative,
-dense and the same for the same values in every process.
+The labels are non-negative, dense and the same in every process.
 """
 
 from __future__ import annotations
@@ -74,19 +50,14 @@ __all__ = ["factorize", "to_labels"]
 # cache where few distinct values repeat a lot
 _MIN_TABLE_SLOTS = 1 << 12
 
-# the table is at most three fifths full.  Measured with every value distinct,
-# a fuller table costs time - 0.8 a tenth to a quarter more than 0.6 - and an
-# emptier one memory: 0.5 is 7% quicker and a fifth bigger
+# the table is at most three fifths full: 0.8 costs 10-25% more time, 0.5 is
+# 7% quicker and a fifth bigger
 _MAX_LOAD_NUM = 3
 _MAX_LOAD_DEN = 5
 
-# the table grows fourfold while it is small and doubles from here on, 16 MB.
-# A value that moves into the bigger table costs what its insert cost once the
-# table has left the cache, and doubling moves every value once more on
-# average, growing fourfold a third of them: 500 000 distinct values take 13 ms
-# instead of 35 ms.  Fourfold leaves the table up to four times too big though
-# - 107 bytes a distinct value instead of 53 - and that is not paid above 16 MB,
-# where the growth made no difference that could be measured any more
+# the table grows fourfold below this size (16 MB) and doubles above it: fewer
+# moves into a bigger table (500 000 distinct values in 13 ms instead of 35 ms),
+# and above it the memory of a table up to four times too big is not paid
 _FAST_GROWTH_BELOW = 1 << 20
 
 # the bits of the canonical nan, the one every nan is folded onto
@@ -100,29 +71,18 @@ _GAVE_UP = -2
 
 
 def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = np.intp) -> Factorization:
-    """Label the values densely by equality, without sorting.
+    """The dense labels of the values by equality, without sorting, and the
+    distinct values.
 
-    The labels are the group labels of the aggregations of the package: every
-    distinct value gets a label of its own, and the labels are numbered in the
-    order of the first appearance of their values - the order
-    :func:`numpy_groupies.npg_numpy.labeling.to_labels` counts them in as well.
+    Labels count in the order of first appearance, as
+    :func:`numpy_groupies.npg_numpy.labeling.to_labels` counts them;
+    ``sort=True`` counts them in the sorted order of the distinct values.  The
+    labels are of ``dtype`` (``intp`` by default; from jitted code a numpy
+    integer type or its dtype).  Every dtype of the numpy backend is taken,
+    from jitted code those numba has a type for.
 
         >>> to_labels([3, 1, 3, 2]).labels
         array([0, 1, 0, 2])
-
-    The ``sort`` asks for the sorted order of the values instead - the labels
-    then count in it, and the values of the labels are sorted as well.  Only
-    the distinct values are sorted then, not the rows.
-
-    Every dtype the numpy backend labels is labelled here, with the same
-    labels: see the module docstring for the way each of them is told apart.
-    From jitted code the function takes the dtypes numba has a type for.
-
-    The labels are of the ``dtype`` asked for, ``intp`` unless another
-    integer one is asked for - see
-    :func:`numpy_groupies.npg_numpy.labeling.to_labels`.  The kernels write the
-    labels in that dtype directly.  From jitted code the dtype is a numpy
-    integer type (``np.int32``) or a dtype of one.
     """
     arr = np.asanyarray(values)
     if arr.ndim != 1:
@@ -169,12 +129,9 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike
 def _label_key_column(
     keys: npt.NDArray[np.int64], dtype: np.dtype[np.integer[Any]]
 ) -> tuple[npt.NDArray[np.integer[Any]], npt.NDArray[np.int64], int]:
-    """The labels of the keys of a column, in the chunks of the threads where that pays.
-
-    The arrays of the answer are numpy's: numba takes its memory page by page,
-    numpy a big array in huge pages, and the labels of five million rows cost
-    27 ms to touch for the first time in the one and 3 ms in the other.  The
-    labels are of the dtype given.
+    """The labels of the keys of a column, in the chunks of the threads where
+    that pays.  The arrays are numpy's: a big one in huge pages is touched
+    the first time nine times quicker than numba's.
     """
     rows = keys.shape[0]
     labels = np.empty(rows, dtype=dtype)
@@ -191,17 +148,13 @@ def _label_key_column(
 def _label_keys_mt(
     keys: npt.NDArray[np.int64], labels: npt.NDArray[np.integer[Any]], n_chunks: int
 ) -> tuple[npt.NDArray[np.int64], int] | None:
-    """The labels of the keys across the threads, or None where the keys are too many.
+    """The first row of every label and their number, labelled across the
+    threads; None where too many keys are distinct
+    (``mt.LABEL_MT_NEW_VALUE_SHARE``).
 
-    Every thread labels a chunk of the rows with a table of its own; the
-    distinct values of the chunks are then merged in the order of the chunks -
-    which is the order the values appear in first - and the labels of the
-    chunks are renumbered to the merged ones.  The labels are the ones of the
-    sequential pass, bit for bit.
-
-    The merge is sequential and costs what the distinct values of all the
-    chunks cost, so a chunk gives up - and all of them with it - where more
-    than one row in ``mt.LABEL_MT_NEW_VALUE_SHARE`` is a new value.
+    Every thread labels a chunk with a table of its own; the distinct values
+    are merged in chunk order (the order of first appearance) and the chunks
+    renumbered: the labels of the sequential pass, bit for bit.
     """
     rows = keys.shape[0]
     cap = rows // n_chunks // mt.LABEL_MT_NEW_VALUE_SHARE
@@ -242,23 +195,15 @@ def _complex_patterns(
 
 
 def factorize(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = np.intp) -> Factorization:
-    """Label the values by their equality - :func:`to_labels` under the name of pandas.
-
-    ``pandas.factorize`` labels the values the same way, the labels counting in
-    the order of the first appearance; the name is kept for the pandas users,
-    the function of the package is :func:`to_labels`.
-    """
+    """:func:`to_labels` under the name of ``pandas.factorize``, which labels
+    alike."""
     return to_labels(values, sort=sort, dtype=dtype)
 
 
 @register_overload(to_labels)
 def _to_labels_overload(values: Any, sort: bool = False, dtype: Any = None) -> Callable[..., Factorization]:
-    """The jitted body of the labelling - one per dtype of the values and of the labels.
-
-    A jitted caller gets the labels without leaving the compiled code: the
-    table is allocated there and the kernel runs there.  The answer is the one
-    of the python entry, the labels and the values of the labels.
-    """
+    """The jitted body of :func:`to_labels`, per dtype of the values and of
+    the labels; the answer of the python call."""
     if not isinstance(values, nb.types.Array) or values.ndim != 1:
         raise nb.errors.TypingError(TO_LABELS_VALUES_NOT_1D)
     # the dtype of the labels is known at the compile: a numpy integer type or
@@ -368,11 +313,8 @@ def _new_labels(rows: int, labels_type: Any, labels_max: int, dtype_name: str) -
 
 @njit_stable
 def _answer(labels: npt.NDArray[np.integer[Any]], uniques: npt.NDArray[np.generic], sort: bool) -> Factorization:
-    """The answer of the labelling to a jitted caller, in the order it asks for.
-
-    The sorted order counts the labels in the sorted order of their values -
-    the nan last, as numpy sorts it.
-    """
+    """The answer of the labelling to a jitted caller; ``sort`` counts the
+    labels in the sorted order of their values (the nan last)."""
     if sort:
         order = np.argsort(uniques)
         return Factorization(_ranked(labels, order), uniques[order])
@@ -728,12 +670,8 @@ def _float_bits32(values: npt.NDArray[np.float32]) -> npt.NDArray[np.int64]:
 
 @njit_stable
 def _fold_floats(values: npt.NDArray[np.floating], bits: npt.NDArray[np.int64], nan_bits: int) -> None:
-    """Fold the zeros and the nans of the floats onto one pattern each, in their bits.
-
-    The negative and the positive zero share a value but not a bit pattern,
-    and the bits of a nan carry a payload: without the folding the two zeros
-    would have a label each, and so would every payload.
-    """
+    """Fold the two zeros and the nans of every payload onto one bit pattern
+    each, in their bits."""
     for i in range(values.shape[0]):
         value = values[i]
         if value == 0.0:
@@ -744,12 +682,8 @@ def _fold_floats(values: npt.NDArray[np.floating], bits: npt.NDArray[np.int64], 
 
 @njit_stable
 def _complex_patterns128(values: npt.NDArray[np.complex128]) -> npt.NDArray[np.uint8]:
-    """The complex128 values as the rows of a byte matrix: the bits of their two parts.
-
-    The parts are folded as the floats are - the two zeros onto one pattern -
-    and a nan in either part makes the value the one nan of the column, as
-    numpy tells the complex values apart.
-    """
+    """The complex128 values as the rows of a byte matrix: the folded bits of
+    their two parts (:func:`_fold_complex`)."""
     parts = np.ascontiguousarray(values).view(np.float64)
     bits = parts.view(np.int64).copy()
     _fold_complex(parts, bits, _NAN_BITS_64)
@@ -767,10 +701,8 @@ def _complex_patterns64(values: npt.NDArray[np.complex64]) -> npt.NDArray[np.uin
 
 @njit_stable
 def _fold_complex(parts: npt.NDArray[np.floating], bits: npt.NDArray[np.signedinteger], nan_bits: int) -> None:
-    """Fold the zeros and the nans of the parts onto one pattern each, in the bits.
-
-    The parts and their bits lie side by side: the real one and the imaginary
-    one of a value follow each other.
+    """Fold the zeros of the parts onto one pattern and a value with a nan in
+    either part onto the nan, in the bits; real and imaginary part alternate.
     """
     for i in range(parts.shape[0] // 2):
         real = parts[2 * i]

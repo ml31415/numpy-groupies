@@ -1,14 +1,5 @@
-"""The participants of the benchmark suite, and the calibration tool.
-
-The benchmark is a tool of its own and not part of the package, but the
-participants are the implementations of this package - a mistake in one of
-them would show up in the numbers of the table and nowhere else.  The
-calibration tool of the multithreaded kernels is not a participant either -
-it measures the kernels against each other and fits the cost model to the
-measurements, and a mistake in it would show up in the constants of the
-model and nowhere else.  The parts of it that decide are tested in the
-second section: the measurement of a pair of calls, the crossover of the
-paths and the report of the decisions.
+"""The participants of the benchmark suite and the calibration tool of the multithreaded
+kernels: a mistake in them would show only in the numbers of the table and the model.
 """
 
 import math
@@ -281,11 +272,7 @@ def test_ufunc_column_accumulates_integers_exactly(func, values):
 
 
 def test_pair_is_measured_in_same_round():
-    """The two calls of a pair are measured one after the other.
-
-    A hitch of the machine then hits both of them and not only one of them,
-    and the fastest of the rounds is the one that counts.
-    """
+    """The two calls of a pair are measured one after the other, the fastest round counts."""
     calls = []
 
     def first():
@@ -301,12 +288,7 @@ def test_pair_is_measured_in_same_round():
 
 
 def test_measurement_reports_spread():
-    """The fastest call and the median of the calls.
-
-    The spread between them is the load of the machine - a machine that is
-    busy measures a median that is far above the fastest call, and the
-    numbers of such a run are worth nothing.
-    """
+    """The fastest call and the median: their spread is the load of the machine."""
     calls = []
 
     def call():

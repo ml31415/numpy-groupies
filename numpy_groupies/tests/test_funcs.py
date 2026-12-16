@@ -1,11 +1,5 @@
-"""Per-function value semantics, run against every backend.
-
-The reductions that need more than one pass over a group (a mean, a variance,
-a median, a trapezoid), the cumulative ones and the sort - each against the
-reference result of the numpy function of the same name, or against the
-group loop of :mod:`numpy_groupies.reference` where a numpy function is not the definition.
-The collecting function, whose result is a sequence per group rather than one
-number, has a module of its own: :mod:`.test_collect`.
+"""Per-function value semantics against every backend: the reductions of more than one
+pass, the running functions and the sort, against numpy or the group loop.
 """
 
 import itertools
@@ -73,14 +67,7 @@ def test_ddof(impl, rng, func, ddof, dtype, size):
 @pytest.mark.parametrize("ddof", [1, 2, 3])
 @pytest.mark.parametrize("fill_value", [None, -1.0], ids=["default", "explicit"])
 def test_group_without_degrees_of_freedom_takes_fill_value(impl, func, ddof, fill_value):
-    """A group with fewer values than the ``ddof`` asks for has no variance.
-
-    The three backends disagreed here: the pure python one raised a
-    ``ZeroDivisionError`` on integer values, the numpy one answered an
-    infinity and the numba one the fill value.  The doctrine of the package
-    wins: a group that cannot be computed takes the fill value, like a group
-    that the nan of one of its values poisoned.
-    """
+    """A group with fewer values than ``ddof`` asks for takes the fill value, like a poisoned group."""
     group_idx = np.array([0, 0, 1, 1, 1])
     a = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
     kwargs = {} if fill_value is None else {"fill_value": fill_value}
@@ -132,12 +119,7 @@ _REDUCTION_CASES = [
 
 @pytest.mark.parametrize(("group_idx", "a", "desired_by_func"), _REDUCTION_CASES)
 def test_reductions_pointing_at_value(impl, group_idx, a, desired_by_func):
-    """The extreme of a group, and the position of it in the input.
-
-    The position is one in the input, not one in an array the backend had to
-    build on the way to it, and a group that is never named takes the fill
-    value of the function.
-    """
+    """The extreme of a group and its position in the input; a group never named takes the fill value."""
     for func, desired in desired_by_func.items():
         actual = impl.aggregate(group_idx, a, func=func, fill_value=-1)
         np.testing.assert_array_equal(actual, desired, err_msg=func)

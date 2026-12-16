@@ -1,11 +1,4 @@
-"""The quantile and the percentile of every group.
-
-The quantile is an order statistic like the median: it names a position
-between the values of a group, and the two values it falls between are
-interpolated the way numpy interpolates them.  The tests compare against
-``np.quantile`` over the values of every group, which the reference module
-computes one group at a time.
-"""
+"""The quantile and the percentile of every group, interpolated as numpy does, against the group loop."""
 
 import re
 

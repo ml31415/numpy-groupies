@@ -1,6 +1,4 @@
-"""The group boundaries of the numpy implementation, and the steps the
-operations on group-ordered data share: ``step_count``, ``step_indices`` and
-the gathering of every group's values into one contiguous block."""
+"""The group boundaries of the numpy implementation and the gathering of the values group by group."""
 
 from typing import NamedTuple, cast
 
@@ -11,8 +9,7 @@ from numpy_groupies.validation import STEPS_NOT_1D
 
 
 def step_count(group_idx: npt.NDArray[np.integer]) -> int:
-    """The number of contiguous runs in ``group_idx``, matching
-    ``npg_numba.step_count`` exactly."""
+    """The number of contiguous runs in ``group_idx``, as ``npg_numba.step_count``."""
     group_idx = np.asarray(group_idx)
     if group_idx.size < 1:
         return 0
@@ -20,8 +17,7 @@ def step_count(group_idx: npt.NDArray[np.integer]) -> int:
 
 
 def step_indices(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
-    """The run-edge indices of ``group_idx``: 0, the start of each new run and
-    ``group_idx.size`` - an empty input answers ``[0]``, like the numba one."""
+    """The run edges of ``group_idx``: 0, the start of every new run and the size; ``[0]`` for an empty input."""
     group_idx = np.asarray(group_idx)
     n = group_idx.size
     if n < 1:
@@ -41,9 +37,7 @@ class GroupOrder(NamedTuple):
 
 
 def narrow_group_idx_for_sort(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.integer]:
-    """The group indices in the dtype the sorts work fastest with: numpy's
-    radix sort works per byte of its key, int16 costs 8ms against 33ms per
-    500k values of int64 - the order is the same, only narrower."""
+    """The group indices as int16 where they fit (the radix sort is faster)."""
     if group_idx.size == 0:
         return group_idx
     if group_idx.min() < 0 or group_idx.max() > np.iinfo(np.int16).max:
@@ -52,8 +46,7 @@ def narrow_group_idx_for_sort(group_idx: npt.NDArray[np.integer]) -> npt.NDArray
 
 
 def find_group_bounds(group_idx_srt: npt.NDArray[np.integer]) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
-    """The start index and length of every group in the sorted indices - the
-    groups are the runs of equal indices."""
+    """The start and the length of every run of equal indices in the sorted group indices."""
     if group_idx_srt.size == 0:
         return np.empty(0, dtype=np.intp), np.empty(0, dtype=np.intp)
     new_group = np.empty(group_idx_srt.size, dtype=bool)
@@ -69,14 +62,10 @@ def gather_groups(
     a: npt.NDArray[np.number],
     good: npt.NDArray[np.bool_] | None = None,
 ) -> GroupOrder:
-    """The values of every group in one contiguous block, in input order, with
-    the bounds of the groups within it.
+    """The values of every group in one contiguous block, in input order, and the bounds of the groups.
 
-    ``good`` holds values back (the nans of the plain nunique, say) - the mask
-    is applied to indices and values one after another, and the index copy is
-    released before the sort: the sort needs a buffer of its own, and the
-    allocator does not hand it the memory of a live copy (6ms of 20 for 500k
-    values).
+    ``good`` holds values back (the nans of nunique, say); the masked index copy is released before the
+    sort, which needs a buffer of its own.
     """
     if good is None:
         sortidx = np.argsort(narrow_group_idx_for_sort(group_idx), kind="stable")
@@ -91,13 +80,10 @@ def gather_groups(
 
 
 def multi_arange(n: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
-    """Concatenated ``arange``s, e.g. ``n = [0, 0, 3, 0, 2, 2, 1]`` gives
-    ``[0, 1, 2, 0, 1, 0, 1, 0]``. Faster than ``hstack((arange(n_i) for n_i in n))``.
-    """
+    """Concatenated ``np.arange`` runs: ``n = [0, 0, 3, 0, 2, 2, 1]`` gives ``[0, 1, 2, 0, 1, 0, 1, 0]``."""
     if n.ndim != 1:
         raise ValueError(STEPS_NOT_1D)
     if n.size == 0:
-        # no group, no value
         return np.zeros(0, dtype=np.intp)
 
     n_mask = n.astype(bool)

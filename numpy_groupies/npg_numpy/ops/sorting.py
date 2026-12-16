@@ -21,21 +21,15 @@ def topk_op(
     k: int = 5,
     largest: bool = True,
 ) -> npt.NDArray[np.generic]:
-    """The k largest (or the k smallest) values of every group, one row per
-    group and k columns in the order of their rank - the largest first if
-    ``largest`` is true, the smallest first otherwise; a group with fewer
-    than k values fills the empty places with the fill value.
+    """The k largest (or smallest) values of every group: a row per group, k columns in rank order.
 
-    The missing values - the nans of the inexact dtypes, the NaT of the
-    temporal ones - are in no selection, and a group of nothing but them
-    answers the fill value in every column.  One numpy partition per group
-    leaves the k wanted ones at the end of the block.
+    Missing values (nan, NaT) are never selected; a group with fewer than k values fills the rest with the
+    fill value. One partition per group.
     """
     out_dtype = np.dtype(dtype) if dtype is not None else a.dtype
     out = np.full((size, k), fill_value, dtype=out_dtype)
     if k == 0 or a.size == 0:
         return out
-    # the missing values are left out before the groups are gathered
     good: npt.NDArray[np.bool_] | None = None
     if a.dtype.kind in "fc":
         good = ~np.isnan(a)
@@ -52,14 +46,11 @@ def topk_op(
         if count <= k:
             chosen = np.sort(block)
         elif largest:
-            # the k wanted ones sit behind the k-th, in no order of their own
             chosen = np.sort(np.partition(block, count - k)[count - k :])
         else:
-            # the k smallest sit in front of the k-th, which lands sorted
             chosen = np.sort(np.partition(block, k - 1)[:k])
         if largest:
             chosen = chosen[::-1]
-        # a group with no value has no block and keeps the fill value
         out[labels[starts[grp]], : min(count, k)] = chosen[:k]
     return out
 
@@ -73,11 +64,7 @@ def sort_op(
     reverse: bool = False,
 ) -> AResult:
     if reverse:
-        # the descending key: bitwise inversion reverses the order of the
-        # integral and boolean dtypes exactly, where negation does not (the
-        # smallest value of a signed dtype survives negation as itself, a zero
-        # of an unsigned one stays the smallest key) - the inexact dtypes
-        # negate cleanly, a nan stays last either way
+        # descending key: ~ reverses integers and flags exactly (negation does not); floats negate; nan stays last
         key: npt.NDArray[Any]
         if is_string_dtype(a.dtype):
             # a string has no negative: its rank among the strings has one
@@ -90,19 +77,13 @@ def sort_op(
         key = a
     sort_group_idx = narrow_group_idx_for_sort(group_idx)
     sortidx = np.lexsort((key, sort_group_idx))
-    # unsort back into the original order, keeping the groupwise value sort:
-    # scattering through the group-stable argsort is exactly the inverse
-    # permutation, avoiding the classic argsort-of-argsort
+    # scatter through the group-stable argsort: the inverse permutation without argsort of argsort
     gsort = np.argsort(sort_group_idx, kind="stable")
-    # (the dtype of the values, or the one widened to hold the fill of a
-    # skipped row)
     ret = cast(AResult, np.empty_like(a, dtype=dtype))
     ret[gsort] = a[sortidx]
     return ret
 
 
-# the operations of the module by the name of their function: the table the
-# backend is put together from
 OPS = {
     "sort": sort_op,
     "topk": topk_op,

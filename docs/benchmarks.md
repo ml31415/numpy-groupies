@@ -9,7 +9,7 @@ The complete results for `aggregate`; the [README](../README.md#performance) sho
 - The `nan…` functions run on a copy where the values below `0.2` are `nan` (about 20%). One group holds nothing but `nan`, one group holds none.
 - Times in **milliseconds**, lower is better: every cell is called ten times in a row, and the fastest of ten passes of the whole table counts (`--repeat=10 --runs=10`). The fastest call is the one that measures the work - a slower one woke a thread pool or was moved to another core.
 - `numpy` and `numba` are the two backends of this package. The other columns are the group-by of the library of the same name and numpy's `ufunc.at` - references for the comparison, not backends.
-- Every participant gets the same data and calls its own library, nothing of this package. What the library checks, labels or sorts on its way is part of its time, as our checks are part of ours.
+- Every participant gets the same data and calls its own library; of this package only the lookup of the function name, the number of the groups and the default fill. What the library checks, labels or sorts on its way is part of its time, as our checks are part of ours.
 - Every participant answers what this package answers, and its answer is checked before it is timed: a plain function answers a group holding a `nan` with `nan`, a `nan…` function leaves the `nan` out. `----` means the participant has no function that answers the same. numbagg has `nan` functions only, so of the plain ones it answers just those it can compute on values without `nan` (`len`, `all`, `any`, `anynan`, `allnan`).
 - Threads: the `numba` column uses at most the physical cores of the machine (three here, of six hardware threads), polars its pool of all hardware threads, pandas, numbagg and `ufunc.at` one. The line below a table names the machine and the thread counts.
 - `arbitrary` is a Python function passed as `func`. The `numba` column compiles it, pandas does with its numba engine, polars and the `numpy` column run it in the interpreter.
@@ -160,7 +160,7 @@ The same table for 2,000,000 values in 1,000 groups (`--size 2e6 --runs=2`):
 
 ## The temporal table
 
-`--temporal` measures the functions that take `datetime64` and `timedelta64` values, one block of rows per dtype, for the two backends of this package only:
+`--temporal` measures the functions that take `datetime64` and `timedelta64` values, one block of rows per dtype, for the two backends of this package only (`--temporal --runs=10`):
 
 - 500,000 values in 1,000 groups as above, `datetime64[ns]` and `timedelta64[ns]`.
 - The dates lie one day after the epoch, in a window as wide as the data is long; the durations stay below a millisecond, so no sum leaves `int64`.

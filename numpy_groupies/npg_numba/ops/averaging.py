@@ -1,15 +1,9 @@
-"""Two-pass averaging: mean, std and var, plus the Welford moments of the
-skewness and the kurtosis.
+"""mean, std, var, skew and kurt, and the mean of ticks.
 
-The mean of integers and of ticks sums every group exactly in two words and
-answers the exact quotient - rounded once to a float, or cut towards zero for
-the tick of a temporal answer.  For the moments, integer input is centered on
-its group's first value, the global min/max is tracked in the same
-accumulation pass, and the exactness gates run between the passes and raise
-``OverflowError`` for the same inputs in every backend.
-The answers are floats - and the ticks of the mean of dates and durations;
-where numpy's stubs know no element type -
-``typing.cast`` is not compiled in nopython mode - a local states the type.
+The mean of integers is exact: every group sum is kept in two int64 words and
+divided once.  Var, std, skew and kurt of integers check, between the passes,
+that the exact centering fits int64 (``OverflowError``, the same inputs in
+every backend).
 """
 
 import math
@@ -38,19 +32,13 @@ from numpy_groupies.validation import (
 )
 
 
-# the building blocks and overload shims of this file are jitted: numba
-# compiles them from the argument types and ignores these annotations, the
-# type checker needs them.  One exception it does not see: numba compares the
-# *signature* of an ``@overload`` function with that of the implementation it
-# returns, annotations included, so the shim, its overload and every
-# alternative implementation must be spelled alike - a lone ``int`` where the
-# overload says ``float`` refuses the compile ("Typing and implementation
-# arguments differ in argument names")
+# A function with an @register_overload twin has no body of its own: numba
+# compiles the twin for the argument types.  numba compares the signature of an
+# @overload with that of the implementation it returns, annotations included:
+# the shim, its overload and every implementation are spelled alike.
 def _track_extrema(val: float, low: npt.NDArray[np.number], high: npt.NDArray[np.number]) -> None:
-    """The global min/max tracking for the integer limit checks, folded into
-    the accumulation pass - replaced per dtype by the overload below, inexact
-    input never tracks anything."""
-    raise NotImplementedError  # replaced by the overload below
+    """Track the global min/max of integer input for the limit checks; a no-op for inexact input."""
+    raise NotImplementedError
 
 
 @register_overload(_track_extrema)
@@ -89,9 +77,8 @@ def _span_overflow_message(low: int, high: int) -> str:
 
 
 def _mean_limit_check(low: float, high: float, count: int) -> None:
-    """Refuse integer means float64 cannot compute exactly - replaced per
-    dtype by the overload below, a no-op for inexact input."""
-    raise NotImplementedError  # replaced by the overload below
+    """Refuse integer means float64 cannot compute exactly."""
+    raise NotImplementedError
 
 
 @register_overload(_mean_limit_check)
@@ -128,9 +115,8 @@ def _mean_limit_check_overload(low: float, high: float, count: int) -> Callable[
 
 
 def _span_limit_check(low: float, high: float, count: int) -> None:
-    """Refuse integer variances whose exact centering would overflow int64 -
-    replaced per dtype by the overload below, a no-op for inexact input."""
-    raise NotImplementedError  # replaced by the overload below
+    """Refuse integer variances whose exact centering overflows int64."""
+    raise NotImplementedError
 
 
 @register_overload(_span_limit_check)
@@ -161,17 +147,10 @@ def _span_limit_check_overload(low: float, high: float, count: int) -> Callable[
 
 
 # ---------------------------------------------------------------------------
-# the exact sum of the integers of a group, in two words
-#
-# The sum of a group is ``high * 2**64 + low``, two int64: ``low`` is the sum
-# of the values wrapped into int64, and ``high`` counts its wraps - one up
-# where the sum passed the largest int64, one down where it passed the
-# smallest.  Small values never wrap, so the high word is written only where
-# the values are large.  The low word adds as the bits of a uint64, where a
-# wrap is defined - an int64 addition of numba promises the compiler none,
-# and a check of its wrap would be undefined.  Exact for groups of fewer than
-# 2**63 values of any int64, uint64 or narrower integer: the sum stays below
-# 2**127 in magnitude, the high word inside int64.
+# The sum of a group is ``high * 2**64 + low`` (two int64): ``low`` is the sum
+# wrapped into int64, ``high`` counts the wraps (+1 up, -1 down).  The low word
+# adds as uint64 bits, where a wrap is defined.  Exact for groups of fewer than
+# 2**63 values.
 
 # the largest uint64, the bits of the int64 -1
 _ALL_BITS = np.uint64(0xFFFFFFFFFFFFFFFF)
@@ -184,11 +163,8 @@ _ZERO = np.uint64(0)
 # float64, the bit that rounds them and one below it
 _ROUNDING_FLOOR = np.uint64(2**54)
 
-# the columns of the tallies of the mean: per group the count of its values
-# and the low word of their sum, side by side - the loop over the values
-# finds the two in one line of the cache, while the high word, written where
-# it changes alone, lies in an array of its own (measured: a fifth faster than
-# the three numbers of a group side by side, at 100,000 groups)
+# columns of the tallies: count and low word side by side, the high word apart
+# (a fifth faster than all three side by side at 100,000 groups, measured)
 _COUNT, _LOW = 0, 1
 _TALLY_COLUMNS = 2
 # the bytes of an int64 of the state: a count or a word of a sum
@@ -197,11 +173,8 @@ _INT64_BYTES = 8
 
 @njit_stable(name="bits_of_int64")
 def _bits_of_int64(value: int) -> np.uint64:
-    """The two's-complement bits of an int64, as a uint64: the value itself
-    where it is not negative, ``value + 2**64`` where it is - spelled out in
-    two halves inside the range of their arithmetic, not as a cast of a
-    negative number into an unsigned one.  Compiled, both halves are the same
-    bits, and the branch is gone."""
+    """The two's-complement bits of an int64 as a uint64 (``value + 2**64`` if
+    negative), in two halves rather than a cast of a negative number."""
     if value >= 0:
         return np.uint64(value)
     return _ALL_BITS - np.uint64(-(value + 1))
@@ -209,8 +182,7 @@ def _bits_of_int64(value: int) -> np.uint64:
 
 @njit_stable(name="int64_of_bits")
 def _int64_of_bits(bits: np.uint64) -> int:
-    """The int64 whose two's-complement bits a uint64 holds - the inverse of
-    ``_bits_of_int64``, spelled out the same way."""
+    """The int64 whose two's-complement bits a uint64 holds; the inverse of ``_bits_of_int64``."""
     if bits <= _INT64_MAX_BITS:
         return int(np.int64(bits))
     return -int(np.int64(_ALL_BITS - bits)) - 1
@@ -218,12 +190,8 @@ def _int64_of_bits(bits: np.uint64) -> int:
 
 @njit_stable(name="add_with_carry")
 def _add_with_carry(low: int, value: int) -> tuple[int, int]:
-    """The sum of two int64, wrapped into int64, and its carry into the high
-    word: 1 where it passed the largest int64, -1 where it passed the
-    smallest, 0 otherwise.  A wrap needs two operands of one sign and leaves
-    a sum of the other, and the sign of either operand tells its direction.
-    The sum is taken of the bits, spelled out in two halves inside the range
-    of uint64 - compiled, the one addition that wraps."""
+    """The int64-wrapped sum of two int64 and its carry into the high word: 1
+    past the largest int64, -1 past the smallest, else 0."""
     low_bits = _bits_of_int64(low)
     value_bits = _bits_of_int64(value)
     room = _ALL_BITS - low_bits
@@ -240,9 +208,7 @@ def _fold_tallies(
     other_tallies: npt.NDArray[np.int64],
     other_high: npt.NDArray[np.int64],
 ) -> None:
-    """The tallies and the high words of the groups in another chunk of the
-    data, added to the ones of this chunk: the counts, and the sums in their
-    words - exact, so the order of the chunks changes no bit of the answer."""
+    """Add the tallies and high words of another chunk; exact, so the chunk order changes no bit."""
     for g in range(tallies.shape[0]):
         low, carry = _add_with_carry(tallies[g, _LOW], other_tallies[g, _LOW])
         tallies[g, _COUNT] += other_tallies[g, _COUNT]
@@ -252,14 +218,8 @@ def _fold_tallies(
 
 @njit_stable(name="magnitude_of_words")
 def _magnitude_of_words(high: int, low: int) -> tuple[bool, np.uint64, np.uint64]:
-    """The sum ``high * 2**64 + low`` of the words as its sign and the high and
-    the low word of its magnitude, both unsigned.  Assumes a magnitude below
-    2**127, the one of every sum of fewer than 2**63 values.
-
-    The bits of a negative low word are the int64 plus 2**64, so the high
-    word takes one less there; a negative sum is the two's complement of its
-    magnitude in the two words.
-    """
+    """The sign and the high and low word of the magnitude of ``high * 2**64 +
+    low``; assumes a magnitude below 2**127."""
     low_bits = _bits_of_int64(low)
     top = high - 1 if low < 0 else high
     if top >= 0:
@@ -271,14 +231,9 @@ def _magnitude_of_words(high: int, low: int) -> tuple[bool, np.uint64, np.uint64
 
 @njit_stable(name="divide_words")
 def _divide_words(high: np.uint64, low: np.uint64, divisor: np.uint64) -> tuple[np.uint64, np.uint64]:
-    """The quotient and the remainder of ``high * 2**64 + low`` by the divisor.
-
-    Assumes ``high < divisor < 2**63``: the quotient is a word, and the
-    remainder doubled stays one.  A dividend of one word takes the division
-    of the machine, one of two the long division, a bit of the low word at a
-    time - the mean of a group is a word, so this is the division of the
-    groups whose sum leaves a word.
-    """
+    """Quotient and remainder of ``high * 2**64 + low`` by ``divisor``; assumes
+    ``high < divisor < 2**63``.  One word: machine division; two: long
+    division bit by bit."""
     if high == _ZERO:
         return low // divisor, low % divisor
     remainder = high
@@ -294,16 +249,12 @@ def _divide_words(high: np.uint64, low: np.uint64, divisor: np.uint64) -> tuple[
 
 @njit_stable(name="round_quotient")
 def _round_quotient(quotient: np.uint64, remainder: np.uint64, divisor: np.uint64) -> float:
-    """``quotient + remainder / divisor``, rounded to the nearest float64 (ties
-    to even) once - the float of the exact quotient.  Assumes ``remainder <
-    divisor < 2**63``.
+    """``quotient + remainder / divisor`` rounded once to float64 (ties to
+    even); assumes ``remainder < divisor < 2**63``.
 
-    The float of a uint64 rounds correctly by itself; the fraction is drawn
-    into the quotient as further bits, by the long division, until it holds
-    55 bits at the least - the 53 of the float, the bit that rounds them and
-    one below - and a remainder left sets the lowest bit, which stands for
-    everything below it: the float of those bits rounds as the exact quotient
-    does.  The power of two of the drawn bits is taken back exactly.
+    The fraction is drawn into the quotient bit by bit until it holds 55 bits
+    (53, the rounding bit, one below); a remainder left sets the lowest bit.
+    The scale is taken back with ``ldexp``.
     """
     if remainder == _ZERO:
         return np.float64(quotient)
@@ -322,8 +273,7 @@ def _round_quotient(quotient: np.uint64, remainder: np.uint64, divisor: np.uint6
 
 @njit_stable(name="exact_mean_of_words")
 def _exact_mean_of_words(high: int, low: int, count: int) -> float:
-    """The exact mean of a group from the words of its sum, rounded to the
-    nearest float64 once, for every sum.  Assumes ``0 < count < 2**63``."""
+    """The exact mean of the words rounded once to float64; assumes ``0 < count < 2**63``."""
     negative, magnitude_high, magnitude_low = _magnitude_of_words(high, low)
     divisor = np.uint64(count)
     quotient, remainder = _divide_words(magnitude_high, magnitude_low, divisor)
@@ -333,12 +283,8 @@ def _exact_mean_of_words(high: int, low: int, count: int) -> float:
 
 @njit_stable(name="mean_of_words")
 def _mean_of_words(high: int, low: int, count: int) -> float:
-    """The exact mean of a group from the words of its sum, rounded to the
-    nearest float64 once.  Where the sum and the count are floats exactly,
-    the float division rounds the exact quotient itself - the common case,
-    the one division of the floats the mean always was, small enough to be
-    inlined into the loop over the groups; the others take the long way
-    (``_exact_mean_of_words``)."""
+    """The exact mean of the words rounded once to float64: the float division
+    where sum and count are exact floats, else ``_exact_mean_of_words``."""
     if (
         high == 0
         and -EXACT_FLOAT64_INTEGER_LIMIT <= low <= EXACT_FLOAT64_INTEGER_LIMIT
@@ -351,11 +297,8 @@ def _mean_of_words(high: int, low: int, count: int) -> float:
 
 @njit_stable(name="cut_mean_of_words")
 def _cut_mean_of_words(high: int, low: int, count: int) -> tuple[bool, np.uint64]:
-    """The exact mean of a group from the words of its sum, its fraction cut
-    towards zero - the tick of the mean of dates and durations (#282): the
-    sign, and the floor of the magnitude, which is the cut.  Assumes ``0 <
-    count < 2**63``; the mean lies between the extremes of the group, so its
-    magnitude is a word."""
+    """Sign and floor of the magnitude of the exact mean (the tick of the mean
+    of dates); assumes ``0 < count < 2**63``."""
     negative, magnitude_high, magnitude_low = _magnitude_of_words(high, low)
     quotient, _remainder = _divide_words(magnitude_high, magnitude_low, np.uint64(count))
     return negative, quotient
@@ -363,27 +306,18 @@ def _cut_mean_of_words(high: int, low: int, count: int) -> tuple[bool, np.uint64
 
 @njit_stable(name="int64_of_magnitude")
 def _int64_of_magnitude(negative: bool, magnitude: np.uint64) -> int:
-    """The int64 of a sign and a magnitude - exact up to 2**63 for a negative
-    one and 2**63 - 1 for a positive one, the mean of every group of ticks.
-    A negative sign with the magnitude zero - a negative mean above -1, cut -
-    is the zero.  The two's complement of the magnitude, read as the int64 of
-    its bits."""
+    """The int64 of a sign and a magnitude; a negative sign with magnitude zero is zero."""
     if negative and magnitude != _ZERO:
         return _int64_of_bits(_ALL_BITS - magnitude + _ONE)
     return _int64_of_bits(magnitude)
 
 
-# the mean of a group as the answer takes it: the float of an inexact answer,
-# the int64 tick of a temporal one (``int`` to the checker) - the type
-# follows the one of the fill, a value of the answer
-_MeanAnswer = float
+_MeanAnswer = float  # int64 for the ticks of a temporal answer (the type of ``fill``)
 
 
 def _answer_of_words(fill: float, high: int, low: int, count: int) -> _MeanAnswer:
-    """The mean of a group from the words of its sum, in the kind of the
-    answer, which its fill is a value of - replaced per dtype of the answer by
-    the overload below."""
-    raise NotImplementedError  # replaced by the overload below
+    """The mean of a group from the words of its sum, of the kind of ``fill``."""
+    raise NotImplementedError
 
 
 @register_overload(_answer_of_words)
@@ -409,10 +343,8 @@ def _answer_of_words_overload(fill: float, high: int, low: int, count: int) -> C
 def _answer_means_of_tallies(
     out: npt.NDArray[np.number], tallies: npt.NDArray[np.int64], high: npt.NDArray[np.int64], fill: float
 ) -> None:
-    """The mean of every group from the words of its sum, written into the
-    answer - the float of the exact quotient for an inexact answer (rounded
-    once more where it is a float32), the quotient cut towards zero for the
-    int64 ticks of a temporal one - and the fill for a group without a value."""
+    """Write the mean of every group from its words into ``out`` (a float, or
+    the tick cut towards zero), the fill for a group without a value."""
     for g in range(tallies.shape[0]):
         count = tallies[g, _COUNT]
         if count > 0:
@@ -422,11 +354,9 @@ def _answer_means_of_tallies(
 
 
 class MeanState(NamedTuple):
-    """The state of the mean of inexact values: ``out`` doubles as the running
-    sum until the finish divides it by the count of the group, ``tallies``;
-    the high words stay empty and the fill of the state is not read - the
-    finish takes the one of the call.  The two states of the mean have the
-    same fields, so their blocks are typed once for both."""
+    """``out`` is the running sum until the finish divides it by ``tallies``;
+    ``high`` stays empty, the finish takes the call's fill.  Its fields are
+    those of ``IntegerMeanState``, so the blocks are typed once for both."""
 
     out: npt.NDArray[np.inexact]
     tallies: npt.NDArray[np.int64]
@@ -435,10 +365,8 @@ class MeanState(NamedTuple):
 
 
 class IntegerMeanState(NamedTuple):
-    """The state of the mean of integers and booleans: the answer, the
-    tallies of the groups (the count and the low word of the exact sum,
-    ``_COUNT`` and ``_LOW``), the high words of the sums (see
-    ``_add_with_carry``) and the fill of the answer."""
+    """The mean of integers and booleans: the answer, the tallies (count and
+    low word), the high words and the fill."""
 
     out: npt.NDArray[np.number]
     tallies: npt.NDArray[np.int64]
@@ -449,9 +377,8 @@ class IntegerMeanState(NamedTuple):
 def _mean_state(
     n_groups: int, out_dtype: np.dtype, in_dtype: np.dtype, fill_value: float
 ) -> MeanState | IntegerMeanState:
-    """The state of the mean for the dtype of the values - replaced per dtype
-    by the overload below."""
-    raise NotImplementedError  # replaced by the overload below
+    """The state of the mean for the dtype of the values."""
+    raise NotImplementedError
 
 
 @register_overload(_mean_state)
@@ -501,19 +428,17 @@ def _mean_init(
 
 
 def _mean_state_bytes(layout: StateLayout) -> int:
-    """The bytes the state of the mean holds per group: the answer in the
-    output dtype and the count in an int64 - the running sum of inexact
-    values is the answer, the one of integers two words beside the count."""
+    """The bytes of state per group: the answer and the count, and the two
+    words of the sum of integers."""
     if layout.in_dtype.kind in "iub":
         return layout.out_dtype.itemsize + 3 * _INT64_BYTES
     return layout.out_dtype.itemsize + _INT64_BYTES
 
 
 def _word_of_value(val: float) -> tuple[int, int]:
-    """An integer value as the words it adds to a sum: the 2**64 it holds
-    beyond an int64, and the int64 of the rest - replaced per dtype by the
-    overload below."""
-    raise NotImplementedError  # replaced by the overload below
+    """An integer as the words it adds to a sum: the 2**64 it holds beyond
+    int64, and the int64 of the rest."""
+    raise NotImplementedError
 
 
 @register_overload(_word_of_value)
@@ -538,9 +463,8 @@ def _word_of_value_overload(val: float) -> Callable[..., tuple[int, int]]:
 
 
 def _add_to_mean(st: MeanState | IntegerMeanState, ri: int, val: float) -> None:
-    """Add one value to the running sum of its group - replaced per dtype by
-    the overload below."""
-    raise NotImplementedError  # replaced by the overload below
+    """Add one value to the running sum of its group."""
+    raise NotImplementedError
 
 
 @register_overload(_add_to_mean)
@@ -548,11 +472,8 @@ def _add_to_mean_overload(st: MeanState | IntegerMeanState, ri: int, val: float)
     if isinstance(val, (nb.types.Integer, nb.types.Boolean)):
 
         def _impl_integer(st: MeanState | IntegerMeanState, ri: int, val: float) -> None:
-            # the high word is written where it changes alone.  The tallies
-            # stay in this body: a helper handed the array counts its
-            # references for every value, ten times the work of the loop
-            # (measured) - the update of the tick mean spells the same rule
-            # (``_tick_mean_update_factory``), keep the two alike
+            # tallies inline: a helper handed the array counts its references
+            # per value (ten times the loop, measured); mirrors _tick_mean_update
             wrap, value = _word_of_value(val)
             low, carry = _add_with_carry(st.tallies[ri, _LOW], value)
             st.tallies[ri, _COUNT] += 1
@@ -576,10 +497,9 @@ def _mean_update(
 
 
 def _answer_mean_groups(st: MeanState | IntegerMeanState) -> None:
-    """The answer of every group of integers, written into ``out`` from the
-    words of its sum - replaced per state by the overload below, which
-    leaves the sums of the inexact values to the finish."""
-    raise NotImplementedError  # replaced by the overload below
+    """Write the answer of every group of integers into ``out``; inexact sums
+    are left to the finish."""
+    raise NotImplementedError
 
 
 @register_overload(_answer_mean_groups)
@@ -599,19 +519,15 @@ def _answer_mean_groups_overload(st: MeanState | IntegerMeanState) -> Callable[.
 
 
 def _mean_gate(st: MeanState | IntegerMeanState, n_values: int) -> None:
-    # the gate runs once between the accumulation and the finish: every group
-    # of integers is answered here, in one loop, and the finish hands the
-    # answers on.  A finish per group is handed the whole state, and where it
-    # calls out of line - the exact division does - the references of the
-    # arrays of the state are counted for every group: the mean of 100,000
-    # small groups took two and a half times as long (measured).  The finish
-    # divides the sums of inexact values, as it always did
+    # answers every group of integers in one loop: a finish call per group
+    # counted the references of the state every time (100,000 small groups
+    # took 2.5x as long, measured)
     _answer_mean_groups(st)
 
 
 def _mean_of_group(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanAnswer:
-    """The answer of a group - replaced per state by the overload below."""
-    raise NotImplementedError  # replaced by the overload below
+    """The answer of a group."""
+    raise NotImplementedError
 
 
 @register_overload(_mean_of_group)
@@ -622,16 +538,15 @@ def _mean_of_group_overload(
     if state_type.instance_class is IntegerMeanState:
 
         def _impl_integer(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanAnswer:
-            # answered by the gate, the fill included - one return: two of
-            # them count the references of the state for every group
+            # answered by the gate; one return (two count the references of
+            # the state per group)
             answer: _MeanAnswer = st.out[g]
             return answer
 
         return _impl_integer
 
     def _impl_inexact(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanAnswer:
-        # the mean takes nothing of its own, so the driver reaches this with
-        # the zero of an operation without an argument
+        # ``extra`` is 0: the mean takes no argument of its own
         if st.tallies[g] > extra:
             mean: float = st.out[g] / st.tallies[g]
             return mean
@@ -646,8 +561,8 @@ def _mean_finish(st: MeanState | IntegerMeanState, g: int, fill_value: float, ex
 
 
 def _combine_mean_states(acc: MeanState | IntegerMeanState, other: MeanState | IntegerMeanState) -> None:
-    """The fold of the two states - replaced per state by the overload below."""
-    raise NotImplementedError  # replaced by the overload below
+    """Fold two chunk states."""
+    raise NotImplementedError
 
 
 @register_overload(_combine_mean_states)
@@ -674,16 +589,12 @@ def _combine_mean_states_overload(
 def _mean_combine(
     acc: MeanState | IntegerMeanState, other: MeanState | IntegerMeanState, fill_value: float, extra: ExtraSlot
 ) -> None:
-    """The states of two chunks of the data, folded into one: the counts and
-    the sums add up - the sums of integers exactly, in their words."""
+    """Fold two chunk states: counts and sums add up, those of integers exactly."""
     _combine_mean_states(acc, other)
 
 
 class TickMeanState(NamedTuple):
-    """The state of the mean of the ticks of a temporal input: the answer, the
-    tallies and the high words of the groups as the mean of integers keeps
-    them (``IntegerMeanState``), the poison flag of a group and the fill
-    tick."""
+    """The mean of ticks: the fields of ``IntegerMeanState`` and the groups a NaT poisons."""
 
     out: npt.NDArray[np.int64]
     tallies: npt.NDArray[np.int64]
@@ -712,31 +623,25 @@ def _tick_mean_init(
 
 
 def _tick_mean_state_bytes(layout: StateLayout) -> int:
-    """The bytes the state of the mean of the ticks holds per group: the
-    answer, the count and the two words of the sum in eight bytes each, and
-    the flag of the poisoned groups as a byte."""
+    """The bytes of state per group: answer, count and two words, and the poison flag."""
     return 4 * _INT64_BYTES + 1
 
 
 def _tick_mean_update_factory(nans: bool) -> Callable[..., None]:
-    """The update of the tick mean, in its plain and its nan form.
+    """The update of the tick mean: the NaT tick (-2**63) is left out by the
+    nan form and poisons its group in the plain one.
 
-    The NaT is the tick -2**63, and the kernel sees ticks alone: the nan
-    variant leaves it out, the plain one takes its group over (a value of
-    exactly that tick counts as one).  The skip is a branch, measured: on
-    NaT-free data it never runs, while a branchless skip of four selects
-    costs a fifth of the kernel even on clean data.
+    The skip is a branch: a branchless one cost a fifth of the kernel even on
+    NaT-free data (measured).
     """
 
     def _tick_mean_update(st: TickMeanState, ri: int, i: int, val: int, fill_value: int, extra: ExtraSlot) -> None:
-        # (one body under the condition, and no early return: a return ahead
-        # of the arrays of the state counts their references for every
-        # value, five times the work of the loop - measured)
+        # one body, no early return: a return ahead of the state arrays
+        # counts their references per value (5x, measured)
         if not (nans and val == INT64_MIN):
             if val == INT64_MIN:
                 st.poisoned[ri] = True
-            # the tallies of the mean of integers, the rule of ``_add_to_mean``
-            # spelled out for the same reason - keep the two alike
+            # mirrors _add_to_mean
             low, carry = _add_with_carry(st.tallies[ri, _LOW], val)
             st.tallies[ri, _COUNT] += 1
             st.tallies[ri, _LOW] = low
@@ -751,11 +656,8 @@ _tick_mean_update_nan = _tick_mean_update_factory(True)
 
 
 def _tick_mean_gate(st: TickMeanState, n_values: int) -> None:
-    """The mean of the ticks of every group, cut towards zero like numpy's
-    mean of durations - the exact quotient of the exact sum, a tick between
-    the extrema of the group for every span of them - or the NaT of a group
-    a NaT poisons, and the fill tick of a group without a value.  Answered in
-    one loop, like the mean of numbers (``_mean_gate``)."""
+    """Write the mean tick of every group, cut towards zero; the NaT for a
+    poisoned group, the fill for an empty one."""
     out: np.ndarray = st.out
     _answer_means_of_tallies(out, st.tallies, st.high, st.fill[0])
     poisoned: np.ndarray = st.poisoned
@@ -765,8 +667,7 @@ def _tick_mean_gate(st: TickMeanState, n_values: int) -> None:
 
 
 def _tick_mean_combine(acc: TickMeanState, other: TickMeanState, fill_value: int, extra: ExtraSlot) -> None:
-    """The states of two chunks of the data, folded into one: the counts and
-    the sums add up, a poisoned group stays poisoned."""
+    """Fold two chunk states: counts and sums add up, a poisoned group stays poisoned."""
     _fold_tallies(acc.tallies, acc.high, other.tallies, other.high)
     poisoned: np.ndarray = acc.poisoned
     poisoned |= other.poisoned
@@ -803,17 +704,14 @@ mean_k = build_kernel(
     # the mean of the temporal input is the mean of the ticks: the stub hands
     # the ticks to the tick kernel and views the answer back
     tick=TickKernel(tick_mean_k),
-    # what the cost model of the parallel path weighs: the answer and the
-    # count, and for integers the two words of the sum beside them
     state_bytes=_mean_state_bytes,
 )
 
 
 class MomentState(NamedTuple):
-    """The running central moments of the skew/kurt kernel: ``out``, the
-    running mean ``m1``, the deviation powers ``m2``/``m3``/``m4``, the counts
-    and the gate extrema.  Kept flat - numba cannot type inherited
-    NamedTuples."""
+    """The running central moments of skew/kurt: ``m1`` the mean,
+    ``m2``/``m3``/``m4`` the deviation powers, the counts and the gate
+    extrema.  Kept flat: numba cannot type inherited NamedTuples."""
 
     out: npt.NDArray[np.floating]
     m1: npt.NDArray[np.floating]
@@ -841,17 +739,14 @@ def _moment_init(
         np.zeros(n_groups, out_dtype),
         np.zeros(n_groups, out_dtype),
         np.zeros(n_groups, np.int64),
-        # the global extrema of the exactness gate: zero until seeded - a
-        # pass of no row in a group seeds nothing, and spans nothing
+        # extrema for the gate; unseeded (zero) if no row came
         np.zeros(1, in_dtype),
         np.zeros(1, in_dtype),
     )
 
 
 def _moment_state_bytes(layout: StateLayout) -> int:
-    """The bytes the state of the moments holds per group: the running mean
-    and the four powers of the deviations in the output dtype, the count of
-    the values always in an int64."""
+    """The bytes of state per group: five arrays of the output dtype and the count."""
     return 5 * layout.out_dtype.itemsize + _INT64_BYTES
 
 
@@ -863,19 +758,17 @@ def _seed_extrema(st: "MomentState | StdState", a: npt.NDArray[np.number]) -> No
 
 
 def _moment_update_factory(nans: bool) -> Callable[..., None]:
-    """The update of the moments, in its plain and its nan form - one body,
-    no call: a call would make the nan loop ten times slower than the plain
-    one."""
+    """The update of the moments, plain or with the nans left out; one body,
+    no call (a call made the nan loop ten times slower)."""
 
     def _moment_update(st: MomentState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-        """Accumulate one value into the running central moments - Welford, so a
-        large offset cannot erase the small deviations the higher moments are
-        made of."""
+        """Accumulate one value into the running central moments (Welford: a
+        large offset cannot erase the small deviations)."""
         if nans and val != val:
             return
         if isinstance(val, complex):
-            # the moments of complex deviations would be complex, their ratio
-            # meaningless
+            # unreachable through aggregate (the refusal comes first): a guard
+            # for jitted callers
             raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
         st.counts[ri] += 1
         n = st.counts[ri]
@@ -906,25 +799,15 @@ def _moment_gate(st: MomentState, n_values: int) -> None:
 
 
 def _moment_combine(acc: MomentState, other: MomentState, fill_value: float, extra: ExtraSlot) -> None:
-    """The states of two chunks of the data, folded into one.
-
-    The Welford moments are about their own chunk's mean, so the merge of
-    Chan et al. adds the correction of the distance between the means; groups
-    that one chunk saw alone carry a zero count in every correction term.
-    The merge is not the accumulation's arithmetic - the parallel result
-    differs from the sequential one in the last bits, like float sums do.
-    """
+    """Fold two chunk states (Chan et al.: each chunk's Welford moments are
+    about its own mean).  Not the sequential arithmetic: the result differs in
+    the last bits, like float sums."""
     n_a = acc.counts
     n_b = other.counts
     total = n_a + n_b
-    # whether the accumulator has seen a value at all - an empty chunk's
-    # extrema scratch is never seeded; asked before the counts merge
     acc_empty = acc.counts.sum() == 0
-    # the counts as floats - the arithmetic below divides by them
     fa = n_a.astype(np.float64)
     fb = n_b.astype(np.float64)
-    # the divisor of the groups that no chunk received a value for - their
-    # computed values are thrown away by the counts
     safe = np.where(total > 0, total.astype(np.float64), 1.0)
 
     delta = other.m1 - acc.m1
@@ -950,18 +833,12 @@ def _moment_combine(acc: MomentState, other: MomentState, fill_value: float, ext
     acc.m4[:] = m4
     acc.counts[:] = total
 
-    # the gate extrema of both chunks; an empty chunk's scratch is never
-    # seeded, so its extrema are left out - a zero count means the chunk was
-    # empty (the extrema are tracked for the nan-free integer input only)
+    # an empty chunk's extrema are never seeded
     if other.counts.sum() > 0:
         if acc_empty:
-            # the accumulator has no extrema of its own: take the other
-            # chunk's as they are
             acc.low[0] = other.low[0]
             acc.high[0] = other.high[0]
         else:
-            # min()/max() have no meaning for complex values - compared the
-            # way the kernel compares
             if is_less(other.low[0], acc.low[0]):
                 acc.low[0] = other.low[0]
             if is_less(acc.high[0], other.high[0]):
@@ -1010,9 +887,7 @@ skew_k = build_kernel(
     forced_fill=0,
     fill_default=np.nan,
     rule=rule_float,
-    # the refusal stands ahead of the kernel: the compiled one would raise
-    # from inside its accumulation loop, in the parallel region where an
-    # exception cannot leave
+    # refused ahead of the kernel: an exception cannot leave the parallel region
     refusal=MOMENTS_NOT_FOR_COMPLEX,
     doc="Skewness of the values of every group",
     state_bytes=_moment_state_bytes,
@@ -1039,11 +914,9 @@ kurt_k = build_kernel(
 
 
 class StdState(NamedTuple):
-    """The running sums of the dispersion kernels: ``out`` the squared
-    deviations in the real output dtype, ``dev`` the deviations in the
-    widened aux dtype (complex stays complex), ``first`` the centering anchor,
-    ``low``/``high`` the gate extrema.  Kept flat - numba cannot type
-    inherited NamedTuples."""
+    """The running sums of var/std: ``out`` the squared deviations (real),
+    ``dev`` the deviations (aux dtype), ``first`` the anchor of the centering,
+    ``low``/``high`` the gate extrema."""
 
     out: npt.NDArray[np.floating]
     counts: npt.NDArray[np.int64]
@@ -1054,10 +927,9 @@ class StdState(NamedTuple):
 
 
 def _accumulate_std(val: float, st: StdState, ri: int) -> None:
-    """Accumulate one value into the running var/std sums - replaced per dtype
-    by the overload below: integer input is centered on its group's first
-    value so a large common offset cannot erase small deviations."""
-    raise NotImplementedError  # replaced by the overload below
+    """Accumulate one value into the running var/std sums, centered on the
+    group's first value (a large offset cannot erase small deviations)."""
+    raise NotImplementedError
 
 
 @register_overload(_accumulate_std)
@@ -1067,9 +939,8 @@ def _accumulate_std_overload(val: float, st: StdState, ri: int) -> Callable[...,
         def _impl_integer(val: float, st: StdState, ri: int) -> None:
             if st.counts[ri] == 1:
                 st.first[ri] = val
-            # two's-complement deviation, exact in int64 (the gate verified
-            # the span below 2**63); uint64 wraps into the correct signed bit
-            # pattern via the np.int64 casts
+            # exact in int64 (the gate holds the span below 2**63); a uint64
+            # wraps into the right signed value
             dev = np.int64(val) - np.int64(st.first[ri])
             st.dev[ri] += dev
             dev_sq = np.float64(dev)
@@ -1079,15 +950,12 @@ def _accumulate_std_overload(val: float, st: StdState, ri: int) -> Callable[...,
         return _impl_integer
 
     def _impl_inexact(val: float, st: StdState, ri: int) -> None:
-        # centered on the first value as well: the plain sums of raw values
-        # cancel - the spread of a constant group is lost in the rounding of
-        # mean^2 - sum^2/n
+        # centered too: the plain sums cancel (mean^2 - sum^2/n)
         if st.counts[ri] == 1:
             st.first[ri] = val
         dev = val - st.first[ri]
         st.dev[ri] += dev
-        # the squared magnitude is real, so out stays real for complex input
-        # - matching np.var
+        # the squared magnitude: real for complex input, as np.var
         st.out[ri] += dev.real * dev.real + dev.imag * dev.imag
 
     return _impl_inexact
@@ -1107,18 +975,14 @@ def _std_init(
         np.zeros(n_groups, np.int64),
         np.zeros(n_groups, aux_dtype),
         np.empty(n_groups, in_dtype),
-        # the global extrema of the exactness gate: zero until seeded - a
-        # pass of no row in a group seeds nothing, and spans nothing
+        # extrema for the gate; unseeded (zero) if no row came
         np.zeros(1, in_dtype),
         np.zeros(1, in_dtype),
     )
 
 
 def _std_state_bytes(layout: StateLayout) -> int:
-    """The bytes the state of the dispersion holds per group: the sum of the
-    squares in the output dtype, the count of the values always in an int64,
-    the deviations in the auxiliary dtype and the anchor in the dtype of the
-    input."""
+    """The bytes of state per group: the squares, the count, the deviations and the anchor."""
     return layout.out_dtype.itemsize + _INT64_BYTES + layout.aux_dtype.itemsize + layout.in_dtype.itemsize
 
 
@@ -1126,7 +990,7 @@ def _std_update(st: StdState, ri: int, i: int, val: float, fill_value: float, ex
     st.counts[ri] += 1
     if isinstance(val, bool):
         st.dev[ri] += val
-        # bool has no .real in numba and keeps the plain val * val product
+        # bool has no .real in numba
         st.out[ri] += val * val
     else:
         _accumulate_std(val, st, ri)
@@ -1137,17 +1001,15 @@ def _std_gate(st: StdState, n_values: int) -> None:
 
 
 def _std_combine(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
-    """The states of two chunks of the data, folded into one, with the anchor
-    correction of the centered input.  The overload has to replace a function
-    that is *called* - an overload of this function itself would never run.
-    """
+    """Fold two chunk states, correcting for their anchors.  It calls the
+    overloaded ``_combine_std_states``: the builder compiles this hook itself,
+    so an overload of it would never run."""
     _combine_std_states(acc, other, fill_value, extra)
 
 
 def _anchor_difference(later: float, earlier: float) -> float:
-    """The distance between the anchors of two chunks, ``later - earlier`` -
-    replaced per dtype by the overload below."""
-    raise NotImplementedError  # replaced by the overload below
+    """The distance between the anchors of two chunks, ``later - earlier``."""
+    raise NotImplementedError
 
 
 @register_overload(_anchor_difference)
@@ -1179,8 +1041,8 @@ def _anchor_difference_overload(later: float, earlier: float) -> Callable[..., f
 
 def _anchor_correction(delta: float, other_dev: float, n_other: int) -> float:
     """The correction of the sum of the squared deviations of a chunk moved
-    to an anchor ``delta`` away - replaced per dtype by the overload below."""
-    raise NotImplementedError  # replaced by the overload below
+    to an anchor ``delta`` away."""
+    raise NotImplementedError
 
 
 @register_overload(_anchor_correction)
@@ -1202,8 +1064,8 @@ def _anchor_correction_overload(delta: float, other_dev: float, n_other: int) ->
 
 
 def _combine_std_states(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
-    """The fold of the two states - replaced by the overload below."""
-    raise NotImplementedError  # replaced by the overload below
+    """Fold two chunk states."""
+    raise NotImplementedError
 
 
 @register_overload(_combine_std_states)
@@ -1239,8 +1101,7 @@ def _combine_std_states_overload(
 
 @njit_stable
 def _std_combine_extrema(acc: StdState, other: StdState) -> None:
-    """The extrema of two chunks folded into one - they feed the exactness
-    gate."""
+    """Fold the gate extrema of two chunks."""
     low: np.ndarray = acc.low
     if is_less(other.low[0], low[0]):
         low[0] = other.low[0]
@@ -1251,12 +1112,8 @@ def _std_combine_extrema(acc: StdState, other: StdState) -> None:
 
 @njit_stable
 def _compute_variance(st: StdState, g: int, ddof: int) -> float:
-    """the variance of a group from the sums the kernel accumulated.
-
-    The one-pass formula cancels: a constant group leaves a tiny number that
-    is negative half the time, so it is clamped at zero; a nan-poisoned group
-    keeps its nan (``nan < 0`` is false).
-    """
+    """The variance of a group from its sums, clamped at 0 (the one-pass
+    formula cancels); a nan stays a nan."""
     m = st.dev[g]
     mean2 = m.real * m.real + m.imag * m.imag
     variance = float((st.out[g] - mean2 / st.counts[g]) / (st.counts[g] - ddof))
@@ -1267,7 +1124,6 @@ def _compute_variance(st: StdState, g: int, ddof: int) -> float:
 
 def _std_finish(st: StdState, g: int, fill_value: float, ddof: int) -> float:
     if st.counts[g] > ddof:
-        # the standard deviation of the group
         deviation: float = np.sqrt(_compute_variance(st, g, ddof))
         return deviation
     return fill_value
@@ -1292,7 +1148,6 @@ std_k = build_kernel(
 
 def _var_finish(st: StdState, g: int, fill_value: float, ddof: int) -> float:
     if st.counts[g] > ddof:
-        # the variance of the group
         variance: float = _compute_variance(st, g, ddof)
         return variance
     return fill_value
@@ -1315,8 +1170,6 @@ var_k = build_kernel(
 )
 
 
-# the kernels of the module by the name of their function: the table the
-# backend is put together from
 KERNELS = {
     "mean": mean_k,
     "std": std_k,

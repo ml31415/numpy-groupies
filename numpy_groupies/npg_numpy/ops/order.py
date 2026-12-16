@@ -20,33 +20,16 @@ def median_op(
     fill_value: AScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.inexact]:
-    """
-    Aggregate operation of the median within each group.
-
-    An order statistic: the values are gathered group by group and the middle
-    of each group is *selected* via partition (O(n) on average) instead of
-    sorting the values within the groups.
-
-    group_idx = np.array([4, 3, 3, 4, 4, 1, 1, 1, 7, 8, 7, 4, 3, 3, 1, 1])
-    a = np.array([3, 4, 1, 3, 9, 9, 6, 7, 7, 0, 8, 2, 1, 8, 9, 8])
-    median_op(group_idx, a, np.max(group_idx) + 1)
-    >>> array([0. , 8. , 4.5, 3. , 0. , 0. , 0. , 7.5, 0. ])
-    """
+    """The median of every group, by a partition per group (no sort); a nan poisons its group."""
     if group_idx.size == 0:
         return np.full(size, fill_value, dtype=dtype or np.result_type(a, np.float64))
-    # every group's values in one contiguous block - any argsort kind works,
-    # the median is insensitive to the order of equal group labels
     order = gather_groups(group_idx, a)
     group_idx_srt, a_srt = order.group_idx, order.values
     starts, counts = order.starts, order.counts
     mids = counts // 2
     odd = counts % 2 == 1
 
-    # one kth is enough: partition places the kth element at its sorted
-    # position and leaves the rest unsorted, so the lower middle of an even
-    # group is the max of the part before it (np.partition orders complex
-    # values lexicographically, so the dtype is kept); two kths nest the
-    # selections, 10.1ms against 3.6ms for 1000 groups
+    # one partition is enough: the lower middle of an even group is the max of the part before it
     vals = np.empty(starts.size, dtype=np.result_type(a_srt, np.float64))
     for grp in range(starts.size):
         start, mid = starts[grp], mids[grp]
@@ -54,13 +37,10 @@ def median_op(
         if odd[grp]:
             vals[grp] = part[mid]
         else:
-            # the middle of the two middles, as the quantile takes it (exact
-            # for the integers, no overflow at the ends of the floats)
+            # the middle of the two middles, exact for integers (``interpolation``)
             vals[grp] = interpolate(part[:mid].max(), part[mid], 0.5)
     if np.issubdtype(a_srt.dtype, np.inexact):
-        # like np.median, any nan poisons its whole group - partition does not
-        # order nans, so a per-group reduction finds them, and the poison is
-        # shaped like the result (a plain nan would leave a complex part at 0)
+        # a nan poisons its group, shaped like the answer (a complex nan in both parts)
         nan_groups = np.logical_or.reduceat(np.isnan(a_srt), starts)
         vals[nan_groups] = nan_of(vals.dtype)
 
@@ -78,24 +58,10 @@ def quantile_op(
     q: float = 0.5,
     method: str = "linear",
 ) -> npt.NDArray[np.inexact]:
-    """
-    The quantile of the values within each group.
-
-    An order statistic like the median: the values are gathered group by group
-    and the wanted quantile is *selected* via partition (O(n) on average)
-    instead of sorting the values within the groups, interpolated between its
-    two neighbours as numpy does it.
-
-    group_idx = np.array([4, 3, 3, 4, 4, 1, 1, 1, 7, 8, 7, 4, 3, 3, 1, 1])
-    a = np.array([3, 4, 1, 3, 9, 9, 6, 7, 7, 0, 8, 2, 1, 8, 9, 8])
-    quantile_op(group_idx, a, np.max(group_idx) + 1, q=0.5)
-    >>> array([0. , 8. , 4.5, 3. , 0. , 0. , 0. , 7.5, 0. ])
-    """
+    """The quantile of every group, by a partition per group, interpolated as numpy does; a nan poisons its group."""
     check_quantile_arguments("quantile", q, method)
     if group_idx.size == 0:
         return np.full(size, fill_value, dtype=dtype or np.result_type(a, np.float64))
-    # every group's values in one contiguous block - any argsort kind works,
-    # the quantile is insensitive to the order of equal group labels
     order = gather_groups(group_idx, a)
     group_idx_srt, a_srt = order.group_idx, order.values
     starts, counts = order.starts, order.counts
@@ -103,27 +69,20 @@ def quantile_op(
     vals = np.empty(starts.size, dtype=np.result_type(a_srt, np.float64))
     for grp in range(starts.size):
         start, count = starts[grp], counts[grp]
-        # the virtual index of the quantile, in fractions of the way from
-        # 0 to n - 1 of the sorted group
         pos = q * (count - 1)
         if method == "nearest":
-            # numpy rounds the index to the nearest element, halves to even
-            # (np.round), and takes that element as it is
+            # numpy rounds the index half to even
             index = min(int(np.round(pos)), count - 1)
             part = np.partition(a_srt[start : start + count], index)
             vals[grp] = part[index]
             continue
         lower_index = int(np.floor(pos))
         upper_index = int(np.ceil(pos))
-        # the element at upper_index lands sorted, the ones before it stay
-        # unsorted - their max is the one below (np.partition orders complex
-        # values lexicographically, so the dtype is kept)
+        # the element at upper_index lands sorted; the max of the part before it is the one below
         part = np.partition(a_srt[start : start + count], upper_index)
         upper = part[upper_index]
         if lower_index == upper_index:
-            # the quantile is one of the values of the group - the middle of
-            # it and itself would double it first, which wraps an integer,
-            # overflows the largest float and makes a True a half
+            # a value of the group as it is: interpolating it with itself would wrap or overflow
             vals[grp] = upper
             continue
         lower = part[:upper_index].max()
@@ -132,13 +91,10 @@ def quantile_op(
         elif method == "higher":
             vals[grp] = upper
         else:
-            # the value between the two, exact for the integers (see
-            # ``numpy_groupies.interpolation``)
+            # exact for integers (``interpolation``)
             vals[grp] = interpolate(lower, upper, 0.5 if method == "midpoint" else pos - lower_index)
     if np.issubdtype(a_srt.dtype, np.inexact):
-        # like np.quantile, any nan poisons its whole group - partition does
-        # not order nans, so a per-group reduction finds them, and the poison
-        # is shaped like the result (a plain nan would leave a complex part at 0)
+        # a nan poisons its group, shaped like the answer
         nan_groups = np.logical_or.reduceat(np.isnan(a_srt), starts)
         vals[nan_groups] = nan_of(vals.dtype)
 
@@ -156,25 +112,18 @@ def percentile_op(
     q: float = 50.0,
     method: str = "linear",
 ) -> npt.NDArray[np.inexact]:
-    """The percentile of the values within each group - the quantile in percent."""
+    """The quantile in percent."""
     check_quantile_arguments("percentile", q, method)
     return quantile_op(group_idx, a, size, fill_value, dtype=dtype, q=q / 100.0, method=method)
 
 
-# ---------------------------------------------------------------------------
-# the order statistics of the ticks of a temporal input
-#
-# computed on the int64 ticks, and exactly: the middle of an even group
-# averages its two middles as python integers, where a float64 would round
-# the answer off the tick grid, and the quantile scales a tick difference by
-# a fraction - a product no int64 arithmetic holds
+# tick versions: exact on int64 ticks
 
 
 def _gather_ticks(
     group_idx: npt.NDArray[np.integer], ticks: npt.NDArray[np.int64], size: int
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.intp], npt.NDArray[np.intp]]:
-    """The ticks ordered group by group, the count of every group and the
-    start of its block."""
+    """The ticks ordered by group, the count of every group and the start of its block."""
     values = ticks[np.argsort(group_idx, kind="stable")]
     counts = np.bincount(group_idx, minlength=size)
     starts = np.zeros(size, dtype=np.intp)
@@ -188,11 +137,7 @@ def temporal_median(
     size: int,
     fill_tick: int,
 ) -> npt.NDArray[np.int64]:
-    """The median of the ticks of every group, exact: the two middles of an
-    even group add up as python integers, so even ticks at the edges of int64
-    cannot wrap the sum, and their half is cut towards zero like numpy's
-    median of durations - the middle the quantile at ``q=0.5`` takes as well.
-    """
+    """The exact median of the ticks of every group: the middles add as python ints, the half cut towards zero."""
     values, counts, starts = _gather_ticks(group_idx, ticks, size)
     ret = np.full(size, fill_tick, dtype=np.int64)
     for grp in np.flatnonzero(counts):
@@ -213,14 +158,9 @@ def temporal_quantile(
     q: float,
     method: str = "linear",
 ) -> npt.NDArray[np.int64]:
-    """The quantile of the ticks of every group: the exact value between the
-    two neighbours on the ticks, its fraction cut towards zero
-    (``exact.interpolate_ticks``) - the rule of the mean and the median of
-    temporal values, so the quantile at a half is the median.  numpy's own
-    quantile of durations anchors at the upper neighbour from a half on and
-    truncates a float product there (numpy/numpy#33692); the package does not
-    follow it.  ``lower``, ``higher`` and ``nearest`` pick a tick as numpy
-    picks it.
+    """The exact quantile of the ticks of every group (``exact.interpolate_ticks``), cut towards zero, so
+    ``q=0.5`` is the median; ``lower``, ``higher`` and ``nearest`` pick a tick as numpy does. Deviates from
+    numpy's quantile of durations on purpose (numpy/numpy#33692).
     """
     check_quantile_arguments("quantile", q, method)
     values, counts, starts = _gather_ticks(group_idx, ticks, size)
@@ -232,7 +172,6 @@ def temporal_quantile(
         low = min(int(np.floor(position)), count - 1)
         high = min(int(np.ceil(position)), count - 1)
         if method == "nearest":
-            # numpy rounds the position half to even and takes that element
             index = min(int(np.round(position)), count - 1)
             ret[grp] = np.partition(block, index)[index]
             continue
@@ -245,18 +184,12 @@ def temporal_quantile(
         if low == high:
             ret[grp] = np.partition(block, high)[high]
             continue
-        # the two neighbours it falls between: the midpoint takes their mean,
-        # the fraction of a half
         gamma = 0.5 if method == "midpoint" else position - low
-        # the element at the upper index lands sorted, the ones before it
-        # stay unsorted - their largest is the one below
         part = np.partition(block, high)
         ret[grp] = interpolate_ticks(int(part[:high].max()), int(part[high]), float(gamma))
     return ret
 
 
-# the operations of the module by the name of their function: the table the
-# backend is put together from
 OPS = {
     "median": median_op,
     "quantile": quantile_op,

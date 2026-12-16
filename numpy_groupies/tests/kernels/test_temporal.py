@@ -31,10 +31,7 @@ from numpy_groupies.tests.helpers import INT64
 from numpy_groupies.validation import INTERPOLATION_FRACTION_OUT_OF_RANGE
 
 # ---------------------------------------------------------------------------
-# the bare numba kernels
-#
-# The kernels are called here and not through ``aggregate``: the tests are
-# about what the kernel answers, not about the dispatch that reaches it.
+# the bare numba kernels, called directly and not through ``aggregate``
 
 
 @pytest.mark.parametrize(
@@ -75,7 +72,7 @@ def test_bare_kernel_aggregates_datetime_values(func, desired):
     ],
 )
 def test_bare_kernel_fills_group_holding_nat(func, desired):
-    """A NaT leaves the plain forms nothing to name, like a nan (#244); the
+    """A NaT leaves the plain forms nothing to name, like a nan; the
     nan forms skip it."""
     group_idx = np.array([0, 0, 0, 1, 1, 1])
     a = np.array(
@@ -160,7 +157,7 @@ def test_bare_kernel_answers_temporal_input_on_ticks(func, args, desired):
 def test_bare_kernel_answers_mean_and_median_of_durations_on_ticks(func):
     """The mean and the median of durations are answered on the ticks, the
     half of a tick cut towards zero on both sides of it, like ``np.mean`` and
-    ``np.median`` (#282) - the median of dates is refused, by the kernel as
+    ``np.median`` - the median of dates is refused, by the kernel as
     by ``aggregate()``."""
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1, 4, -4, -1], dtype="m8[s]")
@@ -180,9 +177,7 @@ def test_bare_kernel_answers_mean_and_median_of_durations_on_ticks(func):
 )
 def test_bare_kernel_refuses_fill_naming_no_duration(func, fill_value, error, words):
     # a fraction of a tick names no duration: refused in the words of
-    # aggregate() (#262) - by the kernels of the ticks, which cut its fraction
-    # off silently before, and by the ones that take the durations as they
-    # are
+    # aggregate() (#262)
     group_idx = np.array([0, 0])
     a = np.array([1, 2], dtype="m8[s]")
     kwargs = {} if func == "cumsum" else {"size": 3}
@@ -209,12 +204,9 @@ def test_bare_kernel_refuses_fill_naming_no_duration(func, fill_value, error, wo
     ],
 )
 def test_fill_tick_is_read_alike_by_engine_and_kernels(fill_value, a_dtype, default_is_nat, tick):
-    # one reading of the fill for every stage of the engine of aggregate()
-    # (#266) and for the kernels: a plain integer names its tick whatever the
-    # default, the missing answer - unnamed or a nan - is the NaT of the
-    # functions that fill with it and the zero of the others, a date or a
-    # duration is read in the unit of the values.  The kernels read them with
-    # their own default (#300), the marker of aggregate()'s default as well
+    # one reading of the fill for aggregate() (#266) and the kernels (#300): an
+    # integer names its tick, no fill or a nan is NaT or zero by the function, a
+    # date or a duration is read in the unit of the values
     a_dtype = np.dtype(a_dtype)
     assert resolve_temporal_fill_tick(fill_value, a_dtype, default_is_nat) == tick
     assert tick_fill(fill_value, a_dtype, default_is_nat) == tick
@@ -245,18 +237,9 @@ def test_jitted_kernel_answers_temporal_input():
 
 @pytest.mark.parametrize("unit", ["M8[s]", "m8[s]"])
 def test_sort_of_numba_makes_no_move_with_nat_in_values(unit):
-    # why the bare sort kernel refuses temporal input: the sort of numba
-    # itself does not survive a NaT.  Its comparison makes the NaT
-    # incomparable - both < and > answer False where a value takes part -
-    # and the sort makes no move at all, it hands the input back, while
-    # numpy sorts the NaT to the end of the array (numpy/numpy#12629,
-    # fixed by numpy/numpy#12658).  Without a NaT the sort of numba is
-    # correct, and its partition answers the NaT the way numpy does - so
-    # the machinery is there, the comparison of the sort just does not use
-    # it.  This test is the watchman of the fix: when numba sorts a
-    # temporal array holding a NaT like numpy does, the assertion about the
-    # untouched input fails - and the bare sort kernel of this package can
-    # take the values then.
+    # the bare sort kernel refuses temporal input because numba's sort hands an
+    # array holding NaT back unsorted (numba/numba#10981); when numba sorts it
+    # like numpy, this test fails and the kernel can take the values
     @njit_stable
     def nb_sort(x):
         return np.sort(x)
@@ -347,24 +330,16 @@ def test_bare_kernel_reads_unit_of_fill(func):
 
 
 # ---------------------------------------------------------------------------
-# the building blocks of the ticks
-#
-# The exact middle of two ticks, the exact interpolation between two of them
-# and the gate of the tick mean, measured on their own against the python
-# integers: the values are beyond what the reference computes exactly, and a
-# test of the blocks needs no backend.
+# the building blocks of the ticks against python integers, beyond what the
+# reference computes exactly
 
 # ``int`` of a fraction cuts it towards zero, the rule of the ticks
 
 
 @pytest.mark.parametrize("interpolate", ["python", "compiled"])
 def test_interpolation_of_ticks_is_exact_over_whole_int64_range(rng, interpolate):
-    # the tick a fraction of the way between two ticks is the exact value of
-    # the python integers and the float of the fraction, cut towards zero -
-    # over the corners of int64, both signs and spans beyond int64, the two
-    # ticks in either order, fractions of every size down to the smallest
-    # float and the two ends, and random pairs; the middle is the one of the
-    # median, bit for bit (``_tick_pair_average``, measured here as well)
+    # exact and cut towards zero over the corners of int64, spans beyond it and
+    # random pairs; the middle is the one of ``_tick_pair_average``
     kernel = interpolate_ticks if interpolate == "python" else _interpolate_ticks
     corners = [NAT, NAT + 1, -(2**62) - 5, -3, -1, 0, 1, 3, 2**53 + 1, 2**62, INT64.max - 1, INT64.max]
     gammas = [0.0, 1.0, 0.5, 0.25, 0.75, 1 / 3, 0.1, 0.9, 0.49, 0.51, 2.0**-60, 1 - 2.0**-53, 5e-324]
@@ -389,15 +364,8 @@ def test_interpolation_of_ticks_refuses_fraction_outside_unit_interval(interpola
 
 
 def test_exact_arithmetic_of_ticks_answers_alike_uncompiled():
-    # the compiled twins run on numpy's scalars of fixed width, so they answer
-    # the same where numba compiles nothing - no cast of a negative int64 into
-    # uint64 that only compiled code would take (numpy refuses it), no sum
-    # that wraps: the interpolation of the quantile, and the words of the
-    # exact mean - summed, divided, rounded to a float once and cut towards
-    # zero, held against the python integers over the corners of int64, the
-    # halves of a float that a second rounding would break and random groups.
-    # Run in a process of its own, with the warnings of numpy's scalar
-    # arithmetic as errors
+    # the compiled building blocks answer alike uncompiled, on numpy's scalars of
+    # fixed width; in a process of its own, with numpy's scalar warnings as errors
     script = """
 import random
 import warnings
@@ -447,12 +415,8 @@ for group in groups:
 
 @pytest.mark.parametrize("count", [2, 3])
 def test_bare_tick_mean_is_exact_for_every_span(rng, count):
-    # the kernel of the tick mean sums the ticks of a group exactly, in two
-    # words, for every span of them - the ends of int64 apart as well, where
-    # a sum of deviations from the first tick leaves int64 (#295:
-    # [-2**62, 2**62 + 5] answered a tick near the NaT).  Measured against the
-    # python integers, over the corners of the range and random groups drawn
-    # over all of it, in one call
+    # the tick mean sums a group exactly in two words, also with the ends of
+    # int64 apart (#295), against python integers in one call
     corners = [NAT + 1, NAT + 2, -(2**62) - 5, -(2**62), -1, 0, 1, 2**62, 2**62 + 5, INT64.max - 1, INT64.max]
     groups = [[a, b, b][:count] for a in corners for b in corners]
     groups += [[int(v) for v in rng.integers(NAT + 1, INT64.max, count, dtype=np.int64)] for _ in range(500)]

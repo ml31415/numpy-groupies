@@ -1,14 +1,5 @@
-"""The object columns: values of no dtype of their own.
-
-An object column holds whatever it is given - the numbers of a mixed column,
-the strings of a text column, the nan of a float column wrapped in objects.
-The numpy backend orders them the way python orders them, the pure python one
-does the same, and the numba one has no dtype for them and says so in its own
-words.
-
-The tests below pin the answers of the order statistics and the running
-functions, the nan of a group, the fill of a group without values and the
-refusal of the backend that cannot compile them.
+"""Object columns: ordered as python orders them by numpy and pure python; numba has no
+dtype for them and refuses them.
 """
 
 import numpy as np
@@ -83,7 +74,7 @@ _RUNNING_NUMBERS = [np.nan, 2.5, 4.0, 3.0, np.nan, np.nan, 1.5, np.nan]
 @pytest.mark.parametrize("func", ["nancumsum", "nancumprod", "nancummax", "nancummin", "cummax", "cummin"])
 def test_running_functions_of_object_column(impl, func, call):
     """The nan forms leave the nan of an object column out, the plain
-    extremes carry it to the end of its group (#273); the rows of the nan
+    extremes carry it to the end of its group; the rows of the nan
     extremes before the first value of a group hold the fill value."""
     a = _object(_RUNNING_NUMBERS)
     actual = impl.aggregate(_RUNNING_GROUP_IDX, a, func=func, **call)

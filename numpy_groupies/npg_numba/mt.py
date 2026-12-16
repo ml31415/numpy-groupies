@@ -39,198 +39,116 @@ TResult = TypeVar("TResult")
 
 # --- the model of the chunked path ---
 #
-# Fitted on forced thread counts - 1, 2, 3, 4, 6, 8 and 12 threads in turns,
-# eight operations, 100 000 to 100 million values in 10 to 10 million groups -
-# on an AMD Ryzen 5 3600X (6 cores, 12 threads, 2 x 16 MB last-level cache)
-# and an Intel Core i7-8700 (6 cores, 12 threads, 12 MB), and checked against
-# an AMD EPYC with three cores.  The cheap operations (sum, len, min) decide:
-# for them the state weighs most against the pass over the values, so what
-# pays for them pays for the others.
+# Fitted on forced thread counts (1 to 12 threads, eight operations, 100 000
+# to 100 million values in 10 to 10 million groups) on two machines of six
+# cores (12 and 32 MB last-level cache) and checked on a three-core EPYC.  The
+# cheap operations (sum, len, min) decide: their state weighs most against
+# the pass over the values.
 _BYTES_PER_ELEMENT = 16.0  # a float64 value and an int64 index
 
 # what a thread beyond the first adds to the pass over the values, as a share
-# of a thread.  Where the state is small 2, 3, 4 and 6 threads took 0.50, 0.35,
-# 0.27 and 0.19 of the sequential time - a share of 0.85 to 1.0; the constant
-# is below that.
+# of a thread (measured 0.85 to 1.0 where the state is small)
 _PER_THREAD = 0.8
 
-# the bandwidth of the memory, in cores: values that do not fit the caches of
-# the machine arrive no faster than the memory delivers them.  On the two
-# machines of six cores and two memory channels ten million values of a cheap
-# operation reached 1.5 to 2.6 times the sequential speed (the sum 1.5, the
-# min 2.4, the len 2.6) with three or four threads, and no more with six or
-# twelve.  A machine of many cores has more channels: sixteen cores of an AMD
-# EPYC 9655P (twelve channels, the machine shared with others) reached 7 to 8
-# times with sixteen threads, 5 with eight and 3.7 with four.  So the
-# bandwidth is taken to grow with the cores, a third of a core per core -
-# the six cores at their two, the sixteen below what they reached - and no
-# less than two.  Beyond sixteen cores that share is not measured.
-#
-# The caches of the machine are more than the one the model is handed (a
-# last-level cache per group of cores, the caches of the cores themselves),
-# so the limit sets in past ``_CACHED_DATA`` times that one and falls to the
-# bandwidth with the square of what the values exceed it by: two million
-# values on 32 MB of cache still scaled with the cores, ten million did not.
+# the bandwidth of the memory, in cores: values beyond the caches arrive no
+# faster than the memory delivers them.  Six cores on two channels reached 1.5
+# to 2.6 times the sequential speed, sixteen EPYC cores on twelve channels 7
+# to 8 times; so a third of a core per core, no less than two.  The limit sets
+# in past ``_CACHED_DATA`` times the cache the model is handed, and falls to
+# the bandwidth with the square of the excess.
 _PEAK_CORES = 2.0
 _PEAK_CORES_PER_CORE = 1.0 / 3.0
 _CACHED_DATA = 2.0
 
-# what a byte of state costs against a byte of data, for every thread: its
-# cells are set, scattered into and folded.  Measured at 1.0 to 1.6 where the
-# states of the threads fit the cache together (100 000 groups, 2 to 12
-# threads); most of the cases lay below the constant.
+# what a byte of state costs against a byte of data, per thread: its cells are
+# set, scattered into and folded (measured 1.0 to 1.6 where the states fit the
+# cache together)
 _STATE_TRAFFIC = 1.5
 
 # the share of the cache the states of the threads may take and still count as
-# cached: the values pass through the same cache, and so does whatever else
-# runs.  States of 27 MB in a cache of 32 MB took 0.58 to 0.79 of the
-# sequential time on a quiet machine and 1.44 with a core of it busy.
+# cached: the values and whatever else runs pass through the same cache
 _STATE_CACHE_SHARE = 0.5
 
-# past the cache every scatter of every thread misses it, as the scatter of
-# the sequential path does already when its one state is that large: the
-# threads then gain what the memory lets them, and each state costs its
-# passes.  Three threads were never better than two there and six worse than
-# one alone, so the parallelism ends at two.  And two are worth it only where
-# the values are many times the states: with ten values a group they took
-# 0.62 to 0.93 of the sequential time on a quiet machine and 1.2 to 1.4 with
-# a core of it busy, with a hundred values a group 0.53 to 0.98.  The traffic
-# is set so that the first stays sequential and the second does not.
+# past the cache every scatter misses it: three threads were never better than
+# two and six worse than one, so the parallelism ends at two, and the traffic
+# keeps ten values a group sequential and lets a hundred through
 _UNCACHED_PARALLELISM = 1.6
 _UNCACHED_STATE_TRAFFIC = 2.0
 
-# what a value of the cheapest operation costs sequentially, in nanoseconds -
-# the fixed cost of the region is weighed against it, so a small call of any
-# operation is kept sequential at least as long as the cheapest would be
+# the sequential cost of a value of the cheapest operation, in nanoseconds: the
+# fixed cost of the region is weighed against it
 _NS_PER_VALUE = 0.6
 
-# a thread count within this share of the best one is as good as the best:
-# the fewest threads that reach it are taken
+# a thread count within this share of the best one is as good as the best: the
+# fewest threads that reach it are taken
 _THREAD_SLACK = 0.07
 
-
-# the fixed cost of a chunked region and what every thread of it adds, warm:
-# 100 000 values in ten groups lay 13 to 16 microseconds above their share of
-# the sequential time with 2 to 6 threads, 27 with 12.
-#
-# The cost of a region is the cost of waking the threads of the pool up - the
-# threading layer of numba (OpenMP by default) spins them for a moment after a
-# region and sleeps them afterwards (the pause in the milliseconds): a region
-# costs microseconds with the threads awake and orders of magnitude more with
-# them asleep.  The constants and the floors of this module are fitted on the
-# *warm* cost of a workload called in a loop; the cold cost (first call, pool
-# asleep) is many times the warm one and paid once - a floor fitted on it
-# would keep such workloads out of the parallel path for good.
+# the fixed cost of a chunked region and what every thread adds, in
+# microseconds, warm (measured 13 to 16 with 2 to 6 threads).  The constants
+# and floors of this module are fitted on the warm cost of a workload called
+# in a loop; a cold region (the pool asleep) costs many times that, once.
 _REGION_US = 10.0
 _REGION_US_PER_THREAD = 2.0
 
-# below this many values the parallel path is not tried, whatever the number
-# of groups: its fixed cost alone is a quarter to a third of the sequential
-# time of the cheapest operation there
+# below this many values the parallel path is not tried: its fixed cost alone
+# is a quarter to a third of the sequential time of the cheapest operation
 MT_MIN_VALUES = 100_000
 
-# the parallel path must be this much faster before it is used - the margin
-# absorbs the error of model and measurement, in the conservative direction
+# the parallel path must be this much faster before it is used: the margin
+# absorbs the error of model and measurement
 MT_MAX_RATIO = 0.8
 
 # the chunks of the gather per thread; the reductions take one chunk and one
-# state per thread of their plan.  More chunks than threads do not keep a
-# call from waiting for a busy core (see ``team_limit``) - the two are kept
-# as they were, they cost the gather nothing.
+# state per thread of their plan
 MT_CHUNKS_PER_THREAD = 2
 
 
 # --- the operations that parallelize over the GROUPS instead of the values ---
 #
 # The order statistics, the sort, the topk, the distinct count and the mode
-# cannot be reduced in chunks: a group's values have to be together where they
-# are worked on.  The counting sort that places the values runs over the
-# threads where a counter per group and thread is small beside the values (see
-# ``grouped.place.place_values_mt``) and single threaded otherwise, and the
-# group loop - the expensive part - is cut into ranges of groups, every group
-# in one of them: nothing folded, no state per thread, the sequential result
-# bit for bit.  That shape is not the one the constants above were fitted on,
-# so it has a model of its own, ``should_use_group_mt`` below.
+# need the values of a group together: the counting sort places them
+# (``grouped.place``), and the group loop is cut into ranges of groups, every
+# group in one of them - nothing folded, the sequential result bit for bit.
 
-# what one thread beyond the first brings to these operations and the share of
-# them the parallel path cannot take, measured on the benchmarks machine with
-# two, three and four threads (median, quantile, topk, sort, nunique and mode
-# over half a million and two million values): the parallel path took 0.59,
-# 0.45 and 0.37 of the sequential time, which a share of 0.14 and 0.92 of a
-# thread describe.  The constants are the cautious side of that - 0.62, 0.48
-# and 0.40 - so the gate keeps a call sequential rather too long than too
-# short.  The loops do arithmetic on the values, not memory work, so they do
-# not run into the bandwidth the model above is built around.
-#
-# The share is small because the counting sort of the placement runs over the
-# threads as well (``grouped.place.place_values_mt``).  Where it does not - more
-# groups than a counter per group and thread is worth, and the callable of
-# the caller - the placement is a larger share than the constant says, and
-# the group loop behind it costs enough for the path to pay all the same.
+# what a thread beyond the first brings and the share the parallel path cannot
+# take: two, three and four threads took 0.59, 0.45 and 0.37 of the sequential
+# time; the constants are the cautious side of that (0.62, 0.48, 0.40)
 _GROUP_PER_THREAD = 0.8
 _GROUP_SERIAL_SHARE = 0.15
 
-# the fixed cost of the path in microseconds, warm: two parallel regions - the
-# placement and the group loop - and the counters and the ranges they are
-# handed.  The calls of 20 000 and 50 000 values lay 41 microseconds above
-# what their size alone would cost (23 to 66 between the quartiles).
+# the fixed cost of the path in microseconds, warm: two parallel regions, the
+# placement and the group loop (measured 41, 23 to 66 between the quartiles)
 _GROUP_OVERHEAD_US = 50.0
 
-# below this many values a group loop is not worth a parallel region.  These
-# operations cost ten to a hundred times the sum kernel per value, so the
-# overhead of the path is a far smaller share of their time and the break
-# even sits below ``MT_MIN_VALUES``.  Fitted on the *warm* cost of the path
-# (see ``_GROUP_OVERHEAD_US``); the cold one puts the break even higher.
+# below this many values a group loop is not worth a parallel region; these
+# operations cost ten to a hundred times the sum per value, so the floor sits
+# below ``MT_MIN_VALUES``
 GROUP_MT_MIN_VALUES = 20_000
 
 # the ranges of the groups per thread, see ``group_chunk_count``
 GROUP_MT_CHUNKS_PER_THREAD = 2
 
 
-# --- the gather, which copies one value per value and holds no state ---
+# --- the gather: one value copied per value, no state ---
 #
-# The gather has no groups and no state: every value writes its own position,
-# the value loop is cut into chunks and the threads copy into their own - the
-# sequential result bit for bit.  Memory bound, so the model of the chunked
-# path fits it (bandwidth plus the fixed cost of the region; the term of the
-# states drops out).
-# Measured with ``python -m numpy_groupies.benchmarks.mt``, threads asleep (a
-# single call) and awake (a workload in a loop): the region pays for itself
-# from about the size of the warm chunked reductions, a few times above it
-# cold - hence the same floor, whose one-off waking price a looping workload
-# pays back after a few calls.
+# Memory bound, so the model of the chunked path fits it; the region pays from
+# about the size of the warm chunked reductions.
 GATHER_MT_MIN_VALUES = MT_MIN_VALUES
 
 
-# --- the labelling, which hashes every value and merges the distinct ones ---
+# --- the labelling: one table per chunk, the distinct values merged after ---
 #
-# The labelling cuts the rows into one chunk per thread; every chunk is
-# labelled with a table of its own, the distinct values of the chunks are
-# merged sequentially and the labels renumbered in the chunks again - the
-# labels of the sequential pass bit for bit.  Neither the bandwidth model nor
-# the group loop describes that: the number of the groups is not known before
-# the values are labelled, so the floor names the rows and the chunks find out
-# about the groups themselves.
-#
-# Measured warm on the machine of ``docs/benchmarks.md`` - six threads on three
-# cores - with int64 keys, parallel against sequential: three and six threads
-# pay from 30 000 to 50 000 rows (0.55 and 0.44 of the sequential time at
-# 50 000), two threads reach the ``MT_MAX_RATIO`` margin from 75 000 to 100 000
-# (0.72 at 100 000).  The floor is the conservative side of that, and the floor
-# of the reductions.  Cold - the pool asleep - the region costs milliseconds
-# and breaks even at half a million rows, which a floor fitted on it would
-# hold against every workload that calls in a loop (see ``_REGION_US``).
+# The number of the groups is not known before the labelling, so the floor
+# names the rows.  Warm, three and six threads pay from 30 000 to 50 000 rows,
+# two reach the ``MT_MAX_RATIO`` margin from 75 000 to 100 000; the floor is
+# the one of the reductions.
 LABEL_MT_MIN_VALUES = MT_MIN_VALUES
 
-# a chunk gives up where more than one in so many of its rows is a new value.
-# The merge of the chunks is sequential and costs what their distinct values
-# cost, so the parallel path pays while those are few: with a share of 8 it
-# won wherever it ran through (0.26 to 0.58 of the sequential time with three
-# and six threads) and the chunks that gave up cost 2% to 8% on top of the
-# sequential pass they left the work to - up to 30% with two threads, whose
-# chunks are half of the rows.  A share of 4 lets the merge grow to the cost
-# of the pass, a share of 16 gives up on columns the threads would have halved
-# (500 000 rows in 10 000 groups).
+# a chunk gives up where more than one in so many of its rows is a new value:
+# the merge is sequential and costs what the distinct values cost.  With 8 the
+# path won wherever it ran through, and a chunk that gave up cost 2% to 8%; 4
+# lets the merge grow to the cost of the pass, 16 gives up on columns the
+# threads would have halved.
 LABEL_MT_NEW_VALUE_SHARE = 8
 
 
@@ -309,15 +227,10 @@ def estimate_thread_ratio(
     """The estimated time of the chunked path with ``threads`` threads, as a
     multiple of the sequential one.  Below 1 the parallel path is faster.
 
-    ``state_bytes`` is the bytes the state of the kernel holds per group,
-    ``cache_size`` the last-level cache of the machine and ``cores`` the
-    number of its physical cores - see the constants of the module for what
-    the three terms are and where they were measured.
-
-    The sequential path is not charged for its own state: where that one
-    misses the cache already, the parallel path looks worse here than it is.
-    And the states either fit the cache or do not - the estimate steps up
-    where they stop fitting, as the measurements did.
+    ``state_bytes`` is the bytes of the state per group, ``cache_size`` the
+    last-level cache and ``cores`` the physical cores.  The sequential path is
+    not charged for its own state, and the estimate steps up where the states
+    stop fitting the cache, as the measurements did.
     """
     data_bytes = max(n_values * _BYTES_PER_ELEMENT, 1.0)
     cores = max(1, cores)
@@ -407,23 +320,14 @@ def mt_thread_plan(
     state_bytes: int,
     machine: MachineLimits,
 ) -> int:
-    """The number of threads the parallel path should use - one means the
-    sequential path, whose result is the parallel one's bit for bit.
+    """The number of threads the parallel path should use; one means the
+    sequential path, bit for bit.
 
-    The candidates end at the physical cores of the machine.  A thread beyond
-    them shares a core with another one: it brought the cheap operations
-    nothing (12 threads against 6 on six cores: between 0.85 and 1.4 times
-    the time), and a team of all the hardware threads is held up by whatever
-    else runs (see ``mt_thread_count``).
-
-    Over the candidates ``estimate_thread_ratio`` decides, and the fewest
-    threads within ``_THREAD_SLACK`` of the best estimate are taken: a thread
-    that brings little is memory, bandwidth and a core that are better left
-    alone.  No count is taken that does not promise ``MT_MAX_RATIO`` itself,
-    and where none does the call stays sequential.
-
-    ``state_size`` is not asked - the bytes of the state say what it weighs -
-    and stays in the signature of the callers.
+    The candidates end at the physical cores (a thread sharing a core brought
+    the cheap operations nothing).  The fewest threads within
+    ``_THREAD_SLACK`` of the best ``estimate_thread_ratio`` are taken, and
+    none that does not promise ``MT_MAX_RATIO`` itself.  ``state_size`` is
+    not read: the bytes of the state say what it weighs.
     """
     if n_threads < 2:
         return 1
@@ -471,40 +375,17 @@ _physical_cores: int | None = None
 
 
 def mt_thread_count() -> int:
-    """The most threads a parallel path may use: the threads of the pool of
-    numba, and of a pool nobody chose no more than ``TEAM_LIMIT`` - the
-    physical cores of the machine, and never all of its hardware threads.
+    """The most threads a parallel path may use: the pool of numba, capped
+    to ``TEAM_LIMIT`` unless the caller set the pool by hand
+    (``is_pool_set_by_hand``) or forced a count (``forced_threads``).
 
-    The pool - ``NUMBA_NUM_THREADS`` at process start,
-    ``numba.set_num_threads`` at any time - is read per call, since a number
-    captured at the import would go stale.  One thread means the sequential
-    path, with its result bit for bit.
-
-    The pool of numba is as large as the hardware threads of the machine, and
-    a parallel region runs with all the threads of its pool, whether the
-    region has work for them or not: the ones without work wait in a spin
-    for the others.  A team of all the hardware threads leaves no core for
-    anything else, and whatever else runs takes one away from a thread the
-    team waits for - measured with one other busy process on a machine of
-    six cores and twelve threads, a team of twelve took up to 160 times the
-    sequential time over 100 000 values and still 1.7 times over ten million,
-    whether two of its threads had work or six; a team of six took 0.4 to 0.9
-    times.  So no path asks for more than the team limit by itself, and every
-    parallel call of the package narrows the pool to the threads it asks for,
-    for as long as it runs (``run_in_team``).
-
-    The limit is for the pool nobody chose.  A caller who sets the size of the
-    pool by hand (``is_pool_set_by_hand``) gets the threads asked for, the
-    hardware threads beyond the cores included - within them the plan still
-    takes the fewest that come close to the best.  ``forced_threads`` goes
-    further and sets the count itself: its caller measures what a number of
-    threads does.
-
-    Not every call is narrowed to the threads that work.  The chunked path
-    plans its threads from the number of the groups; where the caller names
-    the size of the output, that is known before the call and the team is the
-    plan.  Where the indices have to be scanned for it, the team is the
-    threads the driver may plan with, and the ones it does not use wait.
+    The pool is read per call (``NUMBA_NUM_THREADS`` at start,
+    ``numba.set_num_threads`` later).  A region runs with every thread of its
+    pool, and a team of all the hardware threads waits for whatever else runs
+    (measured up to 160 times the sequential time with one busy process, a
+    team of the cores 0.4 to 0.9 times), so every parallel call narrows the
+    pool to its threads (``run_in_team``).  One thread means the sequential
+    path, bit for bit.
     """
     pool = int(nb.get_num_threads())
     if MACHINE.forced_threads >= 2:
@@ -515,26 +396,13 @@ def mt_thread_count() -> int:
 
 
 def team_limit(cores: int, hardware_threads: int) -> int:
-    """The most threads a parallel call takes by itself on a machine of so
-    many physical cores and hardware threads: the cores, and never all the
-    hardware threads - a quarter of them stays free, one at least.
+    """The most threads a parallel call takes by itself: the cores, minus a
+    quarter of the hardware threads, one at least.
 
-    A parallel region waits for its slowest thread, and the chunks of a region
-    are handed out once: no thread takes over the chunk of one that another
-    process keeps from its cpu (measured - not with more chunks than threads
-    either, and not with ``numba.set_parallel_chunksize``).  What gets a
-    thread past a busy cpu is the scheduler, which moves it to a free one -
-    where there is one.  A team that needs every cpu stalls for a time slice
-    whenever something else runs: on six cpus with one of them busy a region
-    of 0.4 ms took 6 ms in one call of ten with a team of six, 3.4 ms in one
-    of a hundred with five, and was not held up with four; with two cpus busy
-    five stalled in one call of ten and four in one of a hundred.
-
-    Where every core has a second hardware thread the cores leave half of the
-    cpus free already.  The quarter is for the machines where the cores are
-    all the cpus there are: ``hardware_threads - ceil(hardware_threads / 4)`` -
-    on a large machine more than one cpu is busy more often, and a single
-    free one of thirty-two would be none.
+    A region waits for its slowest thread and hands its chunks out once; what
+    gets a thread past a busy cpu is the scheduler, where a cpu is free (on
+    six cpus with one busy, a region of 0.4 ms took 6 ms in one call of ten
+    with a team of six, and was not held up with four).
     """
     spare = (hardware_threads + 3) // 4  # the quarter, rounded up
     return max(1, min(cores, hardware_threads - spare))
@@ -555,13 +423,8 @@ def is_pool_set_by_hand(pool: int) -> bool:
 
 
 def machine_limits() -> MachineLimits:
-    """The limits of the machine for the call at hand.
-
-    A pool the caller set by hand is taken at its word: where it is wider
-    than the physical cores, its threads are the cores the model plans with.
-    Nothing was measured that would say such a team is a good one - the
-    caller who asks for it knows the machine, or finds out.
-    """
+    """The limits of the machine for the call at hand: a pool set by hand
+    that is wider than the physical cores counts as the cores."""
     machine = MACHINE
     if machine.forced_threads >= 2:
         return machine
@@ -572,14 +435,10 @@ def machine_limits() -> MachineLimits:
 
 
 def run_in_team(threads: int, call: Callable[..., TResult], *args: Any) -> TResult:
-    """Call a parallel kernel with the pool of numba narrowed to ``threads``.
-
-    The team of a parallel region is the pool, whatever the region has work
-    for - see ``mt_thread_count``.  The pool is narrowed for the call and
-    widened again behind it, also where the call raises; the setting is the
-    one of the calling thread alone.  Done here and not in the kernels: the
-    pool setting inside a compiled function is a dynamic global, which keeps
-    the function out of the on-disk cache.
+    """The answer of a parallel kernel called with the pool of numba narrowed
+    to ``threads``, and widened again after it, also where it raises.  Done
+    here and not in the kernels: the pool setting in compiled code is a
+    dynamic global, which keeps it out of the on-disk cache.
     """
     pool = nb.get_num_threads()
     if threads >= pool:
@@ -630,14 +489,10 @@ def guess_cores(hardware_threads: int) -> int:
 
 
 def physical_core_count() -> int:
-    """The number of physical cores the process may run on.
-
-    Hardware threads sharing a core are counted once - measured, they brought
-    between nothing and a third of a core, and where they brought nothing they
-    cost up to 40% of the bandwidth.  Read from ``/proc/cpuinfo``; a machine
-    that does not name its cores there - another system, a processor without
-    the entries - is taken for ``guess_cores`` of its hardware threads.  Read
-    once and kept; the file behind it does not change while the process runs.
+    """The number of physical cores the process may run on, read once from
+    ``/proc/cpuinfo``; ``guess_cores`` where it names none.  Hardware threads
+    sharing a core count once: they brought between nothing and a third of a
+    core.
     """
     global _physical_cores
     if _physical_cores is not None:
@@ -665,13 +520,8 @@ MACHINE = MachineLimits(cache_size_bytes(), physical_core_count(), 0)
 
 @contextlib.contextmanager
 def forced_threads(threads: int) -> Iterator[None]:
-    """Make the parallel path use exactly so many threads, and not what the
-    model decides about it.
-
-    The benchmark of the thread counts measures what a number of threads does
-    - and not the number the model would pick for the case at hand.  The
-    decision of the model is the subject of another table.
-    """
+    """Make the parallel path use exactly so many threads instead of the
+    model's count, for the benchmark of the thread counts."""
     global MACHINE
     before = MACHINE
     MACHINE = before._replace(forced_threads=threads)

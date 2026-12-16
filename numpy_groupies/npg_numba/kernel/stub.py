@@ -65,17 +65,9 @@ from numpy_groupies.validation import (
     is_string_dtype,
 )
 
-# ---------------------------------------------------------------------------
-# the arguments an operation has of its own - the variance ``ddof``, the
-# quantile ``q`` and its ``method``, the trapezoid ``dx``, the sort ``reverse``,
-# the ``k`` and ``largest`` of the topk - are the ones of the table of the
-# package (``numpy_groupies.functions.FUNC_EXTRAS``), named as the caller names
-# them all the way from the kernel signature to the signature of the driver.
-
-# the kernels' defaults for their own argument, as in the table
-# (``numpy_groupies.functions.FUNC_EXTRAS``) - except the trapezoid ``dx``,
-# carried as the integer 1: a float in the driver slot compiles the trapezoid
-# kernel a few percent slower (the nan variant measured ~3% slower).
+# the defaults of the own arguments of the operations, as in
+# ``functions.FUNC_EXTRAS`` - except ``dx``, carried as the integer 1: a float
+# in the driver slot compiles the trapezoid kernel ~3% slower
 KERNEL_ARGUMENT_DEFAULTS: dict[str, ExtraValue] = {"dx": 1}
 
 # what the python half of a kernel call hands the driver: the two checked
@@ -118,12 +110,9 @@ def _python_prologue(
     reject_fill: bool,
     stub_name: str,
 ) -> _PythonPrologue:
-    """The python half of a call of a kernel: everything between the arguments
-    of the signature and the arguments of the driver.  What the typing function
-    answers by rule once per compiled signature, this answers by hand once per
-    call - the same dtype rule, and the fill checked by the very function
-    ``aggregate()`` of this backend checks it with (``resolve_fill_plan``), so
-    the two cannot disagree.
+    """The python half of a call of a kernel: the arrays, the dtypes and the
+    fill the driver takes, by the dtype rule of the typing function and the
+    fill check of ``aggregate()`` (``resolve_fill_plan``).
     """
 
     def resolve(group_idx: Any, a: Any, size: int, fill_value: AFillScalar | None) -> _PythonCall:
@@ -141,10 +130,8 @@ def _python_prologue(
             # for ``aggregate()`` - compiled code knows the type of the result
             # alone, and refuses the fill
             a = widen_strings(a, stub_name, fill_value, None)
-        # the kind question of the python half, the twin of the one the typing
-        # function asks: no number of the values is a date and no duration,
-        # and neither is a value of the other kind - asked before any
-        # conversion, which reads the one as the ticks of the other
+        # the kind of the fill before any conversion, as the typing function
+        # asks it
         check_fill_kind(fill_value, a.dtype)
         # (no temporal operation stands before a kernel to refuse a date or a
         # duration as a position or a count - it is refused here)
@@ -172,9 +159,8 @@ def _python_prologue(
 
 
 def _is_default_fill_type(fill_type: Any) -> bool:
-    """Whether the argument of the signature asks for the default fill value -
-    the None of the default arrives as the default itself, as the numba type
-    of a None the caller passed, or as an omitted argument's value."""
+    """Whether the type of the fill asks for the default: None, the numba type
+    of a None, or an omitted argument whose value is None."""
     if fill_type is None or isinstance(fill_type, nb.types.NoneType):
         return True
     return bool(isinstance(fill_type, nb.types.Omitted) and fill_type.value is None)
@@ -188,17 +174,14 @@ def _typing_prologue(
     stub_name: str,
     tick: Callable[..., Any] | None = None,
 ) -> _TypingPrologue:
-    """The compile-time half of a call of a kernel: what the typing function of
-    the overload answers before it returns the implementation.
+    """The compile-time half of a call of a kernel: the dtypes, the default
+    fill and the fill plan the typing function of the overload resolves.
 
-    Shape and dtype are what a type knows, so the flat input, the numeric
-    values and the integer labels are refused here; the two value checks go to
-    the implementation (``check_input_lengths``).  The fill value is decided as far
-    as a type reaches - by the rule the python half asks of the value, stated
-    on types (``plan_fill``, ``plan_temporal_fill``): a fill of a type the
-    answer does not hold is refused here, with the exception and the words of
-    the python call, and what depends on the value is left to the compiled
-    function the plan names, which runs once per call.
+    What a type knows (shape, dtypes, the kind of the fill) is refused here in
+    the words of the python call; the two value checks go to the
+    implementation (``check_input_lengths``), and what depends on the value of
+    the fill to the compiled function the plan names (``plan_fill``,
+    ``plan_temporal_fill``).
     """
 
     def prepare(group_idx: Any, a: Any, fill_value: Any) -> _TypingCall:
@@ -232,12 +215,9 @@ def _typing_prologue(
                 temporal_gate(stub_name, a_dtype)
             except TypeError as err:
                 raise nb.TypingError(str(err)) from None
-        # the kind question before the fit question: a date and a duration
-        # reach this function as a type and not as a value, which is enough
-        # to say that no number of the values is one of them.  A complaint
-        # about the fill raised here is the exception of the package, which
-        # numba hands on as it is, and not the TypingError of the compiler -
-        # with the type of the fill where the python call names its value
+        # the kind before the fit; a complaint about the fill is the exception
+        # of the package (numba hands it on), with the type where the python
+        # call names the value
         fill_type = resolve_fill_type(fill_value)
         fill_kind = resolve_fill_type_kind(fill_type)
         if fill_kind in ("M", "m") and (a_dtype is None or a_dtype.kind != fill_kind):
@@ -274,18 +254,6 @@ def _typing_prologue(
     return prepare
 
 
-# the three functions of the one signature of an operation - the stub (the
-# python entry point), the typing function of its overload and the
-# implementation that function returns - each spelling the signature out
-# rather than having it assembled: numba compares the typing function with
-# the implementation it returns, argument names and annotations included, and
-# the argument an operation has of its own is what a caller of the kernel
-# reads the signature for.  Their bodies are shared: the stub of every kernel
-# calls the driver through the helper below, and the implementation asks the
-# same two questions - the two input checks and the fill value.  Only the
-# signatures differ, which ``_kernel_builder`` fills into the one source.
-
-
 def is_float16_fill(fill_value: Any) -> bool:
     """Whether the answer of float16 values, computed in float32 by the
     kernel, is rounded back to float16 where no dtype was asked for: unless
@@ -300,7 +268,7 @@ def round_float16(ret: Any) -> AResult | list[AResult]:
     float16 survives the widening exactly), other kinds pass through - and the
     collecting function's list of group arrays, rounded entry by entry.  A
     result beyond the largest float16 is its infinity, no fault of the call
-    to warn about (#291)."""
+    to warn about."""
     with np.errstate(over="ignore"):
         if isinstance(ret, np.ndarray):
             return ret.astype(np.float16) if ret.dtype.kind == "f" else ret
@@ -317,17 +285,9 @@ def _call_kernel_stub(
     skip_negative_idx: bool,
     *extra_args: ExtraValue,
 ) -> AResult | list[AResult]:
-    """The python half of a call of a kernel: the two arrays, the size, the two
-    dtypes, the fill value and what a negative index does - plus, for an
-    operation that has them, the arguments of its own (the ``ddof``, the
-    ``dx``, the ``reverse`` flag, the quantile and its method), handed to the
-    call of the drivers as one tuple.
-
-    A float16 input is widened to float32 ahead of the driver, an inexact
-    result rounded back after it: numba has no float16, and the values survive
-    the widening cast exactly.  From jitted code a float16 never reaches this
-    point - the typing sees no float16 signatures - so the branch costs the
-    python call one dtype comparison.
+    """The answer of the python call of a kernel, the own arguments of the
+    operation handed to the drivers as one tuple.  A float16 input is widened
+    to float32 for the driver (exactly) and the answer rounded back.
     """
     is16 = getattr(a, "dtype", None) == np.float16
     if is16:
@@ -337,14 +297,11 @@ def _call_kernel_stub(
     return round_float16(ret) if is16 and is_float16_fill(fill) else ret
 
 
-# The two functions of a kernel, written out per signature.  The arguments an
-# operation has of its own are part of the signature - by their names, their
-# annotations and their defaults - and numba binds a jitted call against the
-# signature of the typing function, so the functions cannot take them as a
-# ``*args``: the source is filled in from the table of the package
-# (``numpy_groupies.functions.FUNC_EXTRAS``) and compiled once per signature.
-# The names the source uses are handed to it by ``_kernel_builder``; what differs per
-# kernel reaches the two functions through the closure of ``build``.
+# the stub, the typing function and its implementation, written out per
+# signature: numba compares the typing function with its implementation
+# argument by argument, and binds a jitted call against the own arguments of
+# the operation, so they cannot be a ``*args``.  ``_kernel_builder`` fills the
+# signature from ``functions.FUNC_EXTRAS`` into the one source.
 _KERNEL_SOURCE = """
 def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_nat):
     def stub(
@@ -404,14 +361,9 @@ def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_na
 
 @functools.cache
 def _kernel_builder(extras: Extras) -> Callable[..., _Kernel]:
-    """The builder of the two functions of a kernel - the python entry point
-    and the typing function of the overload - for the operations that take
-    ``extras`` as the arguments of their own.
-
-    Both end at the same compiled driver with the same arguments, the ones of
-    the operation behind the fill value in the order of the table.  The source
-    is registered with ``linecache``, so that a traceback shows the line and
-    the fingerprint of a dispatcher (``njit_stable``) covers the body.
+    """The builder of the stub and the typing function of a kernel whose
+    operation takes ``extras``.  The source is registered with ``linecache``,
+    so a traceback shows the line and ``njit_stable`` fingerprints the body.
     """
     parameters = "".join(
         f"{extra}: {annotation} = {KERNEL_ARGUMENT_DEFAULTS.get(extra, default)!r}, "
@@ -461,32 +413,20 @@ def make_stub(
     tick: Callable[..., Any] | None = None,
     tick_python: Callable[..., Any] | None = None,
 ) -> Callable[..., Any]:
-    """Create the kernel of one variant: the function of the name of its
-    operation (``mean``, ``nanmean``) with the signature of that operation.
+    """The kernel of one variant: the function named after its operation
+    (``mean``, ``nanmean``) with its signature (own arguments first, ``size``
+    and ``fill_value`` last).
 
-    The stub is one function with two ways in.  From python the dtypes are
-    resolved itself (``_python_prologue``) and ``call`` picks the driver - the
-    sequential one or, where the cost model of the threads says it pays, the
-    parallel one, as ``aggregate()`` does (``kernel.call``).  From jitted code
-    the ``@overload`` resolves the dtype rule at compile time
-    (``_typing_prologue``) and calls the sequential ``driver``: compiled code
-    that calls a parallel function is not cached on disk.  ``tick`` and
-    ``tick_python`` are the two ways to the kernel of the ticks, in the same
-    manner.  Both ways say no to the
-    input the drivers were not written for, in the same words - a fraction of
-    what ``aggregate()`` asks, which also knows an axis, an indexed
-    ``group_idx`` and a single value repeated over every label.
-    ``fill_value=None`` asks for the dtype-dependent function default, resolved
-    per path.  The signature is the one of the operation: its own argument
-    first, ``size`` and ``fill_value`` last - read from the table of the
-    package by the name of the operation (``_kernel_builder``).
+    From python it resolves the dtypes itself (``_python_prologue``) and
+    ``call`` picks the sequential or the parallel driver; from jitted code the
+    ``@overload`` resolves them at compile time (``_typing_prologue``) and
+    calls the sequential driver.  ``tick`` and ``tick_python`` are the same
+    two ways to the kernel of the ticks.  ``fill_value=None`` asks for the
+    default of the function.
     """
 
-    # a nan read as the fill of dates or durations is the default of the
-    # kernel - the NaT, or the zero of the sum - as it is the default of the
-    # function for aggregate() (#300), which reads it off
-    # ``temporal.TEMPORAL_NAT_FILL``: the kernels of those functions are the
-    # ones built with a nan default
+    # a nan fill of dates or durations is the kernel's default, as for
+    # aggregate() (#300)
     default_is_nat = fill_default != fill_default
     resolve = _python_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name)
     prepare = _typing_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name, tick)
@@ -497,9 +437,8 @@ def make_stub(
 
     stub.__name__ = stub.__qualname__ = stub_name
     stub.__module__ = __name__
-    # the typing function carries the name of the operation in its qualname -
-    # numba mangles the symbol from module and qualname, and two sharing them
-    # would share the symbol
+    # the name of the operation in the qualname: numba mangles the symbol
+    # from module and qualname
     typing.__name__ = f"_typing_{stub_name}"
     typing.__qualname__ = f"_typing_{stub_name}"
     typing.__module__ = __name__
@@ -508,15 +447,10 @@ def make_stub(
         "callable from jitted code and from python with the same arguments."
     )
 
-    # no jit_options cache here: the shim of the implementation is compiled by
-    # numba's overload machinery OUTSIDE the revisioned ``njit_stable``
-    # namespace, and its cache key does not reliably capture the identity of
-    # the captured driver - stale shims of earlier refactors kept being served
-    # (observed as a nanfirst running plain-first machine code).  The shim
-    # compiles in microseconds; the driver stays cached through ``njit_stable``.
-    # the overload hands the typing function numba's own types at compile time
-    # and returns the implementation it compiles - same signature for both,
-    # which is why the builders above write both of them down
+    # no cache option: the shim of an overload is compiled outside
+    # ``njit_stable``, and its cache key misses the identity of the captured
+    # driver (a nanfirst once ran plain-first code); it compiles in
+    # microseconds, the driver stays cached
     register_overload(stub)(typing)
 
     return stub

@@ -95,16 +95,9 @@ def test_cumsum_nan_components_stay_in_group(impl, dtype):
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 @pytest.mark.parametrize("func", ["cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"])
 def test_running_functions_match_reference(impl, dtype, func):
-    """The running product and extremes of complex values: the extremes in
-    numpy's lexicographic order, a nan in either part carried to the end of
-    its group by the plain forms and left out by the nan forms - the rows
-    before the first value of a group hold the fill value.
-
-    Which nan a poisoned group carries differs between the backends (numba
-    keeps the latest, numpy the first; the product of a nan and a number is a
-    nan in both parts in the one and not the other), so the nans are compared
-    as nans.  Group 3 holds nothing but nans, group 4 a nan before and after
-    an infinity, interleaved with group 3.
+    """The running product and extremes of complex values: the extremes in numpy's
+    lexicographic order, a nan in either part carried by the plain forms and left out by
+    the nan forms.  Which nan a group carries differs between backends, so nans compare as nans.
     """
     group_idx = np.array([0, 0, 0, 0, 1, 1, 1, 1, 0, 2, 2, 3, 4, 3, 4, 4, 4])
     a = np.array(
@@ -136,17 +129,9 @@ def test_running_functions_match_reference(impl, dtype, func):
     np.testing.assert_allclose(actual, desired, rtol=1e-6, equal_nan=True)
 
 
-# a group where a part of a complex value decides: an imaginary nan is carried
-# to the end of its group even though numpy orders 3+0j after 2+nanj (#257);
-# the running product stores the first value of a group as it is - (1+0j) *
-# (inf+infj) is nan+nanj, where numpy's running product starts at inf+infj
-# (#259), and its nan form leaves a nan out instead of multiplying a 1 in for
-# it (#285); the products are numpy's plain formula on every python version,
-# not python's, which recovers an infinity from 3.14 on (#287) - numpy's
-# product of a group starts at 1 (#290), its running product at the first value;
-# a python list of them is multiplied by numpy's formula as well, an integer
-# among them included (#306), and ordered lexicographically as numpy orders
-# its complex values (#343)
+# groups where a part of a complex value decides: a nan carried in either part,
+# the running product seeded with the first value, numpy's product formula on
+# every python version, also for a python list (#257, #259, #285, #287, #290, #306)
 _INF = complex(np.inf, np.inf)
 _PARTS_CASES = {
     "cummax-imaginary-nan": ("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),
@@ -191,7 +176,7 @@ def test_products_and_running_functions_match_reference_in_both_parts(impl, case
     the zeros are compared on their own.  A skipped row in front of the group
     leaves it pending.  The values of the products and the running extremes
     as a list are python's numbers, which the pure python implementation
-    multiplies by numpy's formula (#306) and orders by numpy's order as well."""
+    multiplies by numpy's formula and orders by numpy's order as well."""
     func, values = _PARTS_CASES[case]
     group_idx = np.zeros(len(values), dtype=int)
     if skip_negative_idx:
@@ -253,14 +238,9 @@ def test_median(impl, a_dtype):
 @pytest.mark.parametrize("poisoned_part", ["real", "imag", "both"])
 @pytest.mark.parametrize("a_dtype", [np.complex64, np.complex128], ids=["complex64", "complex128"])
 def test_median_of_poisoned_group(impl, a_dtype, poisoned_part):
-    """A group poisoned by one of its values answers a nan in every part.
-
-    The answer is about the group: a plain nan (which the implementations used
-    to answer with) drops the part the nan never touched - purepy dropped it
-    so completely that the whole answer came back as a float.  ``median`` is
-    not in ``complex_funcs`` for exactly these cases: the reference cannot
-    decide them, since ``np.median`` selects the middle of a partition and
-    over incomparable values partition and sort disagree.
+    """A group poisoned by one of its values answers a nan in every part.  ``median``
+    is not in ``complex_funcs``: over incomparable values numpy's partition and sort
+    disagree, so the reference cannot decide it.
     """
     group_idx = np.zeros(3, dtype=int)
     real = np.array([1.0, 5.0, np.nan if poisoned_part in ("real", "both") else 3.0])
@@ -671,13 +651,8 @@ def test_order_functions_use_extreme_value_of_order():
 
 @pytest.mark.parametrize("func", ["min", "max"])
 def test_incomparable_value_poisons_extreme(impl, func):
-    """a group holding values that cannot be compared has no comparable extreme.
-
-    All three backends name a value with a nan in it, but not the same one: this
-    group gives ``nan+nanj`` to numpy and purepy, ``nan+1j`` to numba, and
-    ``nan+1j`` to numpy as well once the group is rotated - the fold names
-    whichever of the incomparable values it is left with.  Which one it names is
-    therefore left open here, that no backend names a comparable value is not.
+    """A group of incomparable values has no comparable extreme; which value with a nan
+    the backends name is left open.
     """
     a = np.array([0.665 + 1j * np.nan, np.nan + 1j, -1.32 - 1.32j, 0.28 + 0.28j])
     actual = impl.aggregate(np.zeros(a.size, dtype=int), a, func=func)[0]

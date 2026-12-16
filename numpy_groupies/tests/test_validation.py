@@ -138,10 +138,6 @@ def test_string_width():
     assert string_width(np.dtype("<U11")) == 11
 
 
-# ---------------------------------------------------------------------------
-# the fill of a result
-
-
 @pytest.mark.parametrize(
     ("fill", "dtype", "requested"),
     [
@@ -519,7 +515,7 @@ def test_check_fill_is_one_value_takes(func, fill, dtype):
 )
 def test_check_fill_is_one_value_refuses(func, fill, dtype, message):
     """A result of numbers or flags holds one value per group: no sequence,
-    and a flag no date and no duration (#328)."""
+    and a flag no date and no duration."""
     with pytest.raises(TypeError) as raised:
         check_fill_is_one_value(func, fill, dtype)
     assert str(raised.value) == message
@@ -531,10 +527,6 @@ def test_check_filling_with_none():
     with pytest.raises(TypeError) as raised:
         check_filling_with_none("sum")
     assert str(raised.value).startswith("fill_value=None fills an object result, which is what func='array' returns")
-
-
-# ---------------------------------------------------------------------------
-# the dtype asked for
 
 
 @pytest.mark.parametrize(
@@ -824,16 +816,12 @@ def test_dtype_value_errors_are_one_public_family(error, bases):
     ids=_named,
 )
 def test_resolve_fill_number(fill, kind, number):
-    """A number is decided by its value (#344): a whole float among integers
+    """A number is decided by its value: a whole float among integers
     and flags is the python integer, a complex number without an imaginary
     part among real values the real one."""
     resolved = resolve_fill_number(fill, kind)
     assert resolved == number
     assert type(resolved) is type(number)
-
-
-# ---------------------------------------------------------------------------
-# the arguments of a function, the scalar input, the strings, the topk
 
 
 @pytest.mark.parametrize(
@@ -911,10 +899,6 @@ def test_check_string_function():
     assert str(raised.value).startswith(
         "sum is not defined for strings - they are counted, ordered and handed out, by: "
     )
-
-
-# ---------------------------------------------------------------------------
-# the rule book is light
 
 
 def test_rule_book_imports_neither_numpy_nor_numba_nor_a_backend():

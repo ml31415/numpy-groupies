@@ -11,12 +11,8 @@ from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.ops import averaging, order, reductions
 from numpy_groupies.tests.mt.helpers import is_planned_parallel
 
-# The machine the cases below are built for: a last-level cache of sixteen
-# megabytes and six physical cores with twelve hardware threads - one of the
-# machines the model was fitted on.  The tests name the machine explicitly,
-# because the decision of the model depends on the machine - the one of the
-# run is not the one the model was fitted on, and a test that reads the cache
-# of the machine it runs on fails on every other one.
+# the machine of the cases, one the model was fitted on: 16 MB of last-level
+# cache, six physical cores; named, as the decision depends on the machine
 _CACHE = 16 << 20
 
 

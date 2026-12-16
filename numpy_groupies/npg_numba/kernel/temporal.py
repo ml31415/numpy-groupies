@@ -49,15 +49,10 @@ from numpy_groupies.validation import (
 if TYPE_CHECKING:
     from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
 
-# the temporal dtypes a kernel does not take.  What numpy refuses for both
-# kinds - the arithmetic of the squared moments has no temporal unit - the
-# kernels refuse as well.  Beyond that the sort of numba makes no move when a
-# NaT is in the values (its comparison leaves the NaT incomparable, and the
-# algorithm hands the input back - numba/numba#10981), and the truthiness of
-# a temporal value is not a compiled operation: ``aggregate()`` answers these
-# three on the int64 ticks.  The other kernels run on temporal values directly
-# - compiled comparisons order them (NaT as the smallest tick) and
-# ``val != val`` detects NaT like a nan.
+# refused by the kernels: what numpy refuses for both kinds, the sort (numba's
+# sort does not move with a NaT in the values, numba/numba#10981) and all/any
+# (the truthiness of a temporal value is not compiled); ``aggregate()``
+# answers these on the ticks
 _KERNEL_ONLY_REFUSED = frozenset({"sort", "all", "any"})
 _TEMPORAL_KERNEL_REFUSED = TEMPORAL_TIMEDELTA_REJECTED | _KERNEL_ONLY_REFUSED
 # what numpy refuses for a datetime64 alone: a date has no unit to accumulate
@@ -87,18 +82,10 @@ def temporal_gate(stub_name: str, a_dtype: np.dtype) -> None:
 
 
 def tick_fill(fill_value: Any, a_dtype: np.dtype, default_is_nat: bool) -> int:
-    """The tick of the fill value of a temporal column, for its tick kernel.
-
-    Nothing given and a nan are the default of the kernel - the NaT of the
-    unit, or its zero where the kernel fills with zero - a plain integer is a
-    tick of that unit, and a date or a duration of the column's own kind is
-    read in that unit: ``np.int64()`` of it reads its value and forgets its
-    unit, and of a date even answers its seconds since the epoch.  What names
-    no value of the column - a fraction of a tick, a value of the other kind,
-    a tick beyond int64 - is refused as ``aggregate()`` refuses it
-    (``temporal.check_temporal_fill``): the tick stub answers a temporal
-    column without ever reaching the python prologue that asks it for the
-    other kernels.
+    """The tick of the fill of a temporal column, for its tick kernel: None
+    and a nan are the kernel's default, an integer a tick of the unit, a value
+    of the column's kind is read in its unit; anything else is refused as
+    ``temporal.check_temporal_fill`` refuses it.
     """
     fill_value = unwrap_scalar_fill(fill_value)
     check_temporal_fill(fill_value, a_dtype)
@@ -106,34 +93,23 @@ def tick_fill(fill_value: Any, a_dtype: np.dtype, default_is_nat: bool) -> int:
 
 
 def temporal_fill_scalar(fill_value: Any, out_dtype: np.dtype, default_is_nat: bool) -> np.datetime64 | np.timedelta64:
-    """The fill value of a temporal output, as the scalar of its dtype: the
-    tick of ``tick_fill`` - a nan is the default of the kernel, as it is the
-    default of the function for ``aggregate()`` (#300)."""
-    # a plain integer names the tick of the unit, as it does for aggregate() -
-    # the value plus the ticks since the NaT would make the zero of the unit
-    # the end of time and answer it with a NaT
+    """The fill of a temporal output as the scalar of its dtype: the tick of
+    ``tick_fill`` (a nan is the default)."""
     scalar: np.datetime64 | np.timedelta64 = np.int64(tick_fill(fill_value, out_dtype, default_is_nat)).view(out_dtype)
     return scalar
 
 
-# the integer answer of the tick mean and of the middle of two ticks: the
-# compiled twin of the cut of an exact quotient towards zero, the one the limb
-# sums and the numpy backend take (``exact.cut_towards_zero``) - numba cannot
-# call a python function, but it can compile one
+# ``exact.cut_towards_zero`` compiled, for the tick mean and the middle of two
+# ticks
 cut_towards_zero_c: Callable[[int, bool], int] = njit_stable(cut_towards_zero, name="cut_towards_zero")
 
 
 # ---------------------------------------------------------------------------
-# the fill of an answer of dates or durations in compiled code
-#
-# The rule of ``temporal.check_temporal_fill`` and the reading of
-# ``temporal.resolve_temporal_fill_tick``, asked of the type of the fill by the
-# typing function of a kernel: a date or a duration of the kind of the values
-# is read in their unit where it holds it exactly, and refused at run time
-# where it does not (#335); an integer names a tick of it, a nan is the
-# default of the kernel and any other float - a fraction of a tick - is
-# refused at run time (#297, #300); every other type is refused while it still
-# is one.
+# the fill of an answer of dates or durations in compiled code: the rule of
+# ``temporal.check_temporal_fill`` asked of the type of the fill.  A value of
+# the kind of the values is read in their unit where it holds it exactly
+# (#335), an integer is a tick, a nan the default, another float refused at
+# run time (#297, #300); every other type is refused at compile time.
 
 # the units of the calendar: a date of them is no fixed number of days
 _CALENDAR_UNITS = ("Y", "M")
@@ -141,10 +117,9 @@ _CALENDAR_UNITS = ("Y", "M")
 
 def resolve_unit_ratio(fill_type: Any, out_dtype: np.dtype) -> tuple[int, int]:
     """The factor and the divisor that read a tick of the unit of the fill as
-    the ticks of the unit of the answer - where the division leaves no rest:
-    numpy's cast of the one unit into the other floors.  A generic unit names
-    the tick of the values, as a plain integer does.  A date in years or months and a date in a shorter
-    unit are no multiple of each other: refused."""
+    ticks of the unit of the answer, where the division leaves no rest.  A
+    generic unit is a tick of the values; a date in years or months against
+    a date in a shorter unit is refused."""
     fill_dtype = cast("np.dtype", resolve_numpy_dtype(fill_type))
     fill_unit, fill_count = np.datetime_data(fill_dtype)
     unit, count = np.datetime_data(out_dtype)
@@ -170,11 +145,9 @@ def resolve_unit_ratio(fill_type: Any, out_dtype: np.dtype) -> tuple[int, int]:
 def plan_temporal_fill(
     fill_type: Any, out_dtype: np.dtype, default_is_nat: bool
 ) -> tuple[int, int, int, str, str, str]:
-    """The plan of ``fit_temporal_tick`` for a fill of the type
-    ``fill_type``: the tick of the default of the kernel, the ratio of the
-    units, and the words of the refusals at run time - with the type of the
-    fill where ``aggregate()`` names its value, a scalar of numpy that
-    compiled code cannot write as numpy does."""
+    """The plan of ``fit_temporal_tick`` for ``fill_type``: the default tick,
+    the ratio of the units, and the words of the refusals at run time, with
+    the type where ``aggregate()`` names the value."""
     fill_type = resolve_fill_type(fill_type)
     kind = resolve_fill_type_kind(fill_type)
     words = {
@@ -199,8 +172,7 @@ def plan_temporal_fill(
 
 def fit_temporal_tick(fill_value: Any, plan: tuple[int, int, int, str, str, str]) -> int:
     """The tick of the fill of an answer of dates or durations, with the plan
-    of ``plan_temporal_fill``.  The function itself is never called - jitted
-    code reaches the implementation of the overload below.
+    of ``plan_temporal_fill``.  Implemented by the overload below.
     """
     raise NotImplementedError("the overload of fit_temporal_tick provides the implementation")
 
@@ -250,9 +222,8 @@ def _fit_temporal_tick_overload(fill_value: Any, plan: Any) -> Callable[..., int
 
 
 def _type_view_tick(typingctx: Any, tick: Any, like: Any) -> Any:
-    """A tick as the value of the temporal type of ``like``: numba keeps a date
-    and a duration as the int64 of their tick, and compiled code has no
-    constructor of either of a number."""
+    """A tick as a value of the temporal type of ``like`` (compiled code has
+    no constructor of a date of a number)."""
     if not isinstance(like, (nb.types.NPDatetime, nb.types.NPTimedelta)):
         return None
 
@@ -268,38 +239,29 @@ _view_tick = cast("Callable[[int, Any], Any]", nb.extending.intrinsic(_type_view
 
 @njit_stable
 def fit_temporal_fill(fill_value: Any, plan: tuple[Any, ...]) -> Any:
-    """The fill of an answer of dates or durations, as a value of its dtype:
-    ``plan`` is the one of ``fit_temporal_tick`` with the default fill of the
-    answer behind it, whose type the tick takes."""
+    """The fill of an answer of dates or durations as a value of its dtype;
+    ``plan`` is the one of ``fit_temporal_tick`` plus the default fill."""
     return _view_tick(fit_temporal_tick(fill_value, plan), plan[6])
 
 
 def is_temporal_type(a: Any) -> bool:
-    """Whether the values of a call are temporal ones, read from the numpy dtype
-    behind the numba type the overload's typing function sees."""
+    """Whether the numba array type of the values is a temporal one."""
     a_dtype = resolve_numpy_dtype(getattr(a, "dtype", None))
     return a_dtype is not None and a_dtype.kind in TEMPORAL_KINDS
 
 
 # ---------------------------------------------------------------------------
-# the kernel of a function on the int64 ticks of temporal values
-#
-# For the functions whose numeric kernel is not exact on the ticks - the mean,
-# the median, the quantile - the stub hands the ticks to the tick kernel and
-# views its answer back into the unit of the input, and ``aggregate()``
-# reaches the same kernel through the handle of the function.  The tick kernel
-# stays behind the two: no function of the package.
+# the kernel on the int64 ticks, for the functions whose numeric kernel is not
+# exact on them (mean, median, quantile): the stub and ``aggregate()`` hand it
+# the ticks and view the answer back into the unit
 
 
 class TickKernel(NamedTuple):
-    """The kernel of a function on the int64 ticks of temporal values, named
-    where the kernel of the function is built.
+    """The kernel of a function on the int64 ticks of temporal values.
 
-    ``pair``   the tick kernel: its ``nan`` form leaves a group's NaT out, the
-               ``plain`` one takes the group over with it
-    ``scale``  the factor on the quantile the function is asked for - the
-               percentile argues in percent and is answered by the kernel of
-               the quantile
+    ``pair``   the tick kernel: its ``nan`` form leaves a NaT out, the
+               ``plain`` one answers NaT for its group
+    ``scale``  the factor on the quantile (the percentile argues in percent)
     """
 
     pair: KernelPair
@@ -314,8 +276,7 @@ def tick_handle(tick: TickKernel | None, nans: bool) -> KernelHandle | None:
 
 
 def tick_call(name: str, tick: TickKernel | None, nans: bool) -> Callable[..., Any] | None:
-    """The call the stub of a function hands the ticks of a temporal input to:
-    the arguments of the function first, as in its stub."""
+    """The jitted call the stub hands the ticks of a temporal input to."""
     handle = tick_handle(tick, nans)
     if tick is None or handle is None:
         return None
@@ -326,9 +287,8 @@ def tick_call(name: str, tick: TickKernel | None, nans: bool) -> Callable[..., A
 
 
 def tick_python_call(tick: TickKernel | None, nans: bool) -> Callable[..., Any] | None:
-    """The call the stub of a function hands the ticks to when it is called
-    from python: the arguments of ``tick_call``, answered by the call of the
-    drivers of the tick kernel - the parallel one where that pays."""
+    """The python call of ``tick_call``, through the call of the drivers of
+    the tick kernel (the parallel one where that pays)."""
     handle = tick_handle(tick, nans)
     if tick is None or handle is None:
         return None
@@ -354,13 +314,8 @@ def tick_python_call(tick: TickKernel | None, nans: bool) -> Callable[..., Any] 
 
 
 def make_tick_call(name: str, handle: KernelHandle) -> Callable[..., Any]:
-    """The call of a tick kernel that takes no argument of its own.
-
-    The driver is bound in the closure - a global would be a name the compiler
-    cannot type.  The call is the one of jitted code and so the sequential
-    one: a compiled function that calls a parallel one cannot be cached on
-    disk.  A python call takes ``tick_python_call``.
-    """
+    """The jitted call of a tick kernel without an argument of its own: the
+    sequential driver, bound in the closure."""
     driver = handle.driver
 
     @njit_stable(name=name)
@@ -371,12 +326,8 @@ def make_tick_call(name: str, handle: KernelHandle) -> Callable[..., Any]:
 
 
 def make_quantile_tick_call(name: str, handle: KernelHandle, scale: float = 1.0) -> Callable[..., Any]:
-    """The call of a tick kernel that takes a quantile.
-
-    ``scale`` is the factor the quantile is multiplied with first (the
-    percentile argues in percent); the method passes through - the tick
-    kernel holds the five numpy methods like the numeric one does.
-    """
+    """The jitted call of a tick kernel that takes a quantile, multiplied by
+    ``scale`` first; the method passes through."""
     driver = handle.driver
 
     @njit_stable(name=name)

@@ -12,16 +12,8 @@ from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
 
-# ---------------------------------------------------------------------------
-# the moments: the skewness and the kurtosis
-#
-# Their state is the running central moment of Welford, and the merge of
-# Chan et al. is what puts two chunk states together.  That merge is not the
-# same arithmetic as the accumulation of one value at a time, so the result
-# of the parallel path is not the one of the sequential path bit for bit -
-# and since moments are ratios of nearly equal numbers, the difference shows
-# in the last bits: the tests below compare with a tolerance and not with
-# the last bits.
+# the chunk states (Welford) merge by Chan et al., other arithmetic than the
+# accumulation: the tests compare with a tolerance
 
 
 def _reference_moment(group_idx: np.ndarray, values: np.ndarray, func: str, n_groups: int) -> np.ndarray:

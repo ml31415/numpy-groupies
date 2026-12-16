@@ -14,8 +14,7 @@ import numpy as np
 
 def _as_np_dtype(a_type: nb.types.Type) -> np.dtype:
     """The np.dtype of the numba array type an overload builder sees."""
-    # only the numba type of the value array is handed in - the type lattice
-    # has no named ancestor of ArrayCTypes that carries dtype
+    # (the numba types have no named ancestor of the arrays that carries dtype)
     array_type = cast("nb.types.ArrayCTypes", a_type)
     return nb.np.numpy_support.as_dtype(array_type.dtype)
 
@@ -27,9 +26,8 @@ def rule_same(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
 
 
 def rule_widen_int(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
-    """prod and cumprod: integers widen to the accumulator of their own sign
-    (int64 for signed and bool, uint64 for unsigned, whose uint64 stays),
-    everything else passes through - matching the python-level rules."""
+    """prod and cumprod: integers widen to int64 (signed and bool) or uint64
+    (unsigned), everything else passes through."""
     dt = _as_np_dtype(a_type)
     if dt.kind == "u":
         return np.dtype(np.uint64), np.dtype(np.uint64)

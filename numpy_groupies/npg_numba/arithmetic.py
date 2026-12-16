@@ -10,22 +10,13 @@ from numpy_groupies.npg_numba.jit import njit_stable
 
 @njit_stable
 def multiply(x: Any, y: Any) -> Any:
-    """The product numpy's multiply answers, of an accumulator ``x`` and a
-    value ``y``.
-
-    numba multiplies complex values with CPython's algorithm (``_Py_c_prod``):
-    from Python 3.14 on it recovers an infinity that the plain formula answers
-    as ``nan+nanj`` (C99 Annex G), before 3.14 it does not, and its branches
-    make the product of a kernel six times slower.  numpy multiplies with the
-    plain formula ``(ac - bd) + (ad + bc)j`` on every version - the parts in
-    the precision of the accumulator, so a complex64 product is the one of
-    numpy as well.  A complex accumulator casts the value to its own dtype
-    first, as numpy does - a real value, a bool or an integer of a call that
-    asks for a complex dtype.  A real accumulator multiplies as it is.
-
-    A jitted function with an ``isinstance`` branch like ``ordering.is_less``,
-    and disk cached like its callers for the same reason; the kernels resolve
-    the product into a local before a select expression.
+    """The product of an accumulator ``x`` and a value ``y`` as numpy's
+    multiply answers it: for complex values the plain formula
+    ``(ac - bd) + (ad + bc)j`` in the precision of the accumulator, on every
+    Python version.  numba uses CPython's ``_Py_c_prod``, whose
+    infinity recovery differs from 3.14 on and whose branches are six times
+    slower.  A complex accumulator casts ``y`` to its dtype first; a real one
+    multiplies as it is.
     """
     if isinstance(x, np.complex64):
         z: np.complexfloating = np.complex64(y)

@@ -1,13 +1,10 @@
-"""What the group-by participants of the benchmark share: the name of the
-function they are asked for, and the way from the groups of their library to
-the array the benchmark compares.
+"""What the participants of the benchmark share: the name of the function,
+and the way from the groups of their library to the array of this package.
 
-A participant calls its library and nothing of this package in between: what
-its library checks, labels, hashes or sorts on the way is its own business
-and part of the time that is measured.  What it has to hand back is the
-answer of this package - a plain function answers a group that holds a nan
-with the nan, a ``nan...`` function leaves the nans out - since a number
-measured on another answer says nothing.
+A participant answers what this package answers - a plain function answers a
+group that holds a nan with the nan, a ``nan...`` function leaves the nans
+out.  Of this package it calls only these helpers and ``count_groups``; the
+rest of the measured time is its library's.
 """
 
 from collections.abc import Callable
@@ -34,9 +31,8 @@ def name_function(func: str | Callable[..., Any]) -> str | None:
 
 
 def refuse_temporal(a: npt.NDArray[Any]) -> None:
-    """The participants are measured on numbers: the temporal table holds the
-    two backends of this package alone, and a participant reports a temporal
-    input as a function it does not have."""
+    """Raise NotImplementedError for temporal values: the participants are
+    measured on numbers."""
     if a.dtype.kind in "mM":
         raise NotImplementedError("the participants of the benchmark are measured on numbers")
 
@@ -56,14 +52,9 @@ def collect_blocks(labels: Any, blocks: Any, n_groups: int, dtype: np.dtype) -> 
 def scatter_groups(
     labels: npt.NDArray[Any], values: npt.NDArray[Any], name: str | None, size: int | None = None
 ) -> npt.NDArray[Any]:
-    """The answers of the groups in the order of the labels: the array this
-    package answers with.
-
-    The libraries answer a row per group they found, in an order of their
-    own.  The largest label says how many groups there are - a pass over the
-    groups, not over the values.  Where a library leaves a group out of its
-    answer, the caller names the ``size`` itself.
-    """
+    """The answers of the groups placed by their labels into an array of the
+    default fill: one past the largest label long, or ``size`` where a
+    library leaves a group out."""
     fill_value = np.nan if name is None else default_fill_value(name, values.dtype)  # type: ignore[arg-type]
     # a value per group, or a row of them
     n_groups = int(labels.max()) + 1 if size is None else size

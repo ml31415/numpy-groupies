@@ -1,12 +1,5 @@
-"""The ufunc participant of the benchmark: numpy's own ``ufunc.at``.
-
-A reference for the numbers of the implementations of this package, not a
-backend of it: every function of the participant is one ``ufunc.at`` over the
-labels, into an array as long as there are groups, and it answers what the
-package answers for flat labels and flat values.  The participant calls numpy
-and nothing of this package in between.  It has the plain reductions ufuncs
-make; the nan functions, the order statistics and a callable of the caller's
-own are none of them and reported as "----".
+"""numpy's ``ufunc.at`` as a participant of the benchmark: sum, prod, len,
+min, max, all, any, allnan and anynan; other functions raise NotImplementedError.
 """
 
 from collections.abc import Callable
@@ -48,10 +41,8 @@ def _len(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray
 
 
 def _extreme(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any], ufunc: np.ufunc, start: Any) -> npt.NDArray[Any]:
-    """The smallest or the largest value of every group: ``minimum`` and
-    ``maximum`` hand a nan on, as the plain functions of the package do.  A
-    group without a value answers the nan of a floating result, the zero of
-    an integral one - the fill of the package."""
+    """The smallest or the largest value of every group, a nan where the
+    group holds one; a group without a value answers nan or 0."""
     n_groups = count_groups(group_idx)
     ret = np.full(n_groups, start, dtype=a.dtype)
     with np.errstate(invalid="ignore"):
@@ -88,15 +79,14 @@ def _any_of(group_idx: npt.NDArray[np.integer], truth: npt.NDArray[np.bool_]) ->
     return ret
 
 
-# the truth of the values, and not the values: a cast inside of ``at`` leaves
-# its fast loop (32ms against 5ms for 500 000 values) - a nan is no zero, so
-# it is true
 _OPERATIONS: dict[str, Callable[[npt.NDArray[np.integer], npt.NDArray[Any]], npt.NDArray[Any]]] = {
     "sum": _sum,
     "prod": _prod,
     "len": _len,
     "min": _min,
     "max": _max,
+    # the flags of the values: a cast inside ``at`` leaves its fast loop (32 ms
+    # against 5 ms); a nan is true
     "all": lambda group_idx, a: _all_of(group_idx, a != 0),
     "any": lambda group_idx, a: _any_of(group_idx, a != 0),
     "allnan": lambda group_idx, a: _all_of(group_idx, np.isnan(a)),

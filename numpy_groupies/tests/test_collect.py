@@ -1,12 +1,5 @@
-"""The collecting function - the one whose result is a sequence per group.
-
-``array`` (and its aliases ``list``, ``split``, ``splice``) hands out the
-values of every group instead of reducing them to one number, so its result
-has a shape the other functions do not have: a sequence per group, which the
-two numpy-based backends hold in an object array and the pure python one in a
-list of lists.  The tests below therefore look at the groups and not at the
-container - and the comparison of two such results is the helper of this
-module, which the other test modules use as well.
+"""The collecting function ``array`` (aliases ``list``, ``split``, ``splice``): a sequence
+per group, in an object array or, from pure python, a list of lists.
 """
 
 import re
@@ -22,11 +15,7 @@ from numpy_groupies.validation import NEGATIVE_INDICES, SCALAR_INPUT_REFUSED, TO
 @pytest.mark.parametrize("func", ["array", list])
 @pytest.mark.parametrize("order", ["normal", "reverse"])
 def test_values_of_group_keep_order_of_input(impl, func, order):
-    """The values of a group are handed out in the order they appear.
-
-    The order is the one of the input, not the one the backend groups them
-    in - the numba one counts them into blocks, the numpy ones sort them.
-    """
+    """The values of a group are handed out in the order of the input, whatever the backend groups them by."""
     group_idx = np.repeat(np.arange(5), 4)
     a = np.arange(group_idx.size)
     if order == "reverse":
@@ -83,12 +72,7 @@ def test_keeps_dtype(impl, dtype):
 
 @pytest.mark.parametrize("values", ["a_nans", "a_complex"], ids=["nan", "complex"])
 def test_keeps_values_of_block(impl, block, values):
-    """the values of a group are handed out as they are.
-
-    A nan in either part of a complex value is a nan of the value - and the
-    collecting function does not look at the values at all: it hands them out,
-    nan parts and all.
-    """
+    """The values of a group are handed out as they are, nan parts of complex values and all."""
     data = getattr(block, values)
     actual = impl.aggregate(block.group_idx, data, func="array", size=block.size)
     desired = aggregate_ref(block.group_idx, data, func="array", size=block.size)

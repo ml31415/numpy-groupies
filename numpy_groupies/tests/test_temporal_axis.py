@@ -1,17 +1,6 @@
-"""Temporal values along an axis and with labels of more dimensions (#250).
-
-The engine of the temporal values knows one row of labels beside one row of
-values: its corrections of the NaT and of the ticks are made on them.  A call
-along an axis answers what the group loop of the reference answers slice by
-slice (#277), and a call with a row of labels per output dimension what the
-group loop answers for the cells they name, in either order of the cells
-(#336) - for every function, with the fill and the dtype that send it to the
-ticks as well as without them.
-
-The calls the rule refuses and the calls that answer are parted once, at the
-collection, by the tables of the package (``_is_refused``), and each kind is
-measured in a test of its own: a refused call has to be refused as the measure
-refuses it, in its words, and an answered one answered alike.
+"""Temporal values along an axis and with labels of more dimensions, against
+the group loop slice by slice or cell by cell, in refused and answered
+lists parted at collection by the tables of the package (``_is_refused``).
 """
 
 from functools import partial
@@ -52,11 +41,9 @@ AXES = [
 
 
 def _is_refused(func, call, kind):
-    """Whether the rule refuses ``func`` with the arguments of the call named
-    ``call`` for temporal values of ``kind``, before a label or an axis is
-    read: what numpy refuses of dates or of durations, a fill and a dtype of a
-    flag that are no flag, and a dtype of numbers of an answer of the values,
-    which keeps theirs - of the sort and the topk any dtype, they take none."""
+    """Whether the rule refuses ``func`` with the call ``call`` for values of ``kind``:
+    what numpy refuses, a fill or dtype of a flag that is no flag, a dtype of numbers
+    of an answer of the values (of sort and topk any dtype)."""
     rejected = TEMPORAL_DATETIME_REJECTED if np.dtype(kind).kind == "M" else TEMPORAL_TIMEDELTA_REJECTED
     if func.removeprefix("nan") in rejected:
         return True

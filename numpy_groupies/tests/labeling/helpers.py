@@ -110,13 +110,8 @@ def key_columns(rng: np.random.Generator, rows: int, groups: int | None) -> dict
     }
 
 
-# The shapes of the big key columns, every one of them in two scales: the small
-# one stays below the floor of the threads of the numba backend
-# (``mt.LABEL_MT_MIN_VALUES``), the large one is at the floor or above it - so
-# the very same test asks the sequential pass and the parallel one.  A shape
-# names the rows and the groups of a scale; no number of groups makes every
-# value its own.  The collection marks the large scale of the numba backend
-# ``mt`` (see the conftest of this package).
+# the shapes of the big key columns, (rows, groups) in two scales: below and at
+# or above ``mt.LABEL_MT_MIN_VALUES``; no number of groups makes every value its own
 COLUMN_SCALES = ("small", "large")
 COLUMN_SHAPES: dict[str, dict[str, tuple[int, int | None]]] = {
     # the two sides of the floor itself

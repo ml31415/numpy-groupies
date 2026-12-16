@@ -14,14 +14,7 @@ from numpy_groupies.validation import is_string_dtype
 
 
 class StateLayout(NamedTuple):
-    """What the size of the state of an operation depends on: the dtypes of
-    the call.
-
-    The bytes of the state are a function of them - the dtype of the answer
-    says how wide it is, the auxiliary dtype how wide the deviations are, the
-    dtype of the input how wide the anchor is.  The operations take what they
-    need of it.
-    """
+    """The dtypes of the call the bytes of the state of an operation depend on."""
 
     out_dtype: np.dtype
     aux_dtype: np.dtype
@@ -36,50 +29,24 @@ def build_driver_call(
     plans_threads: bool,
     n_extras: int,
 ) -> Callable[..., AResult | list[AResult]]:
-    """The call of the compiled drivers of one kernel from python: the
-    sequential one, or the parallel one where the cost model says it pays.
+    """The python call of the drivers of one kernel: the sequential driver,
+    or the parallel one where the cost model (``npg_numba.mt``) says it pays.
 
-    Every python call of a kernel ends here - the one of its stub
-    (``npg_numba.mean(group_idx, a)``) and the one of ``aggregate()``.  Jitted
-    code calls the sequential driver alone: a compiled function that calls a
-    parallel one cannot be cached on disk, and the pool cannot be narrowed
-    from inside of one.
-
-    ``skip_negative_idx`` says whether a negative index is skipped - a row that
-    belongs to no group - or refused; it travels behind the fill value.
-
-    The arguments the operation has of its own arrive as one tuple, in the
-    order of ``functions.FUNC_EXTRAS``, and travel as the contract of the
-    drivers says (``kernel.build``): one by one to the sequential driver, in
-    the one slot of the parallel one.
-
-    The parallel driver takes the thread count as its first argument, read of
-    every call: a number captured when the call was built would break numba's
-    on-disk cache (a dynamic global) and freeze the ``numba.set_num_threads``
-    knob - and it is read only where the call is big enough for the parallel
-    path at all (``min_values``).  Whether the parallel path pays off is the
-    cost model of ``npg_numba.mt``: asked here where ``n_groups_requested``
-    is given (``plan_team``), and by the driver itself otherwise (-1).
-    ``measure_state`` says the bytes the state of the operation holds per
-    group - the model measures the state against the cache of the machine.
+    Every python call of a kernel ends here (the stub and ``aggregate()``);
+    jitted code calls the sequential driver alone, since a compiled caller of
+    a parallel function is not cached on disk.  The thread count is read per
+    call, and only from ``min_values`` on.  The own arguments of the operation
+    arrive as one tuple and travel as the contract of ``kernel.build`` says.
+    ``measure_state`` gives the bytes of the state per group.
     """
 
     def plan_team(
         n_threads: int, n_values: int, n_groups_requested: int, state_bytes: int
     ) -> tuple[int, MachineLimits]:
-        """The threads the call runs with - the team its pool is narrowed to - and the limits it is handed.
-
-        Where ``n_groups_requested`` is given, the chunked path is planned
-        here already: the plan of the driver would be the same one, and the
-        team can be as small as the threads that work.  The plan goes into the
-        call as a forced one.  A number the indices have to be scanned for
-        (-1) is left to the driver, with a team of the threads it may plan
-        with.
-
-        The limits of the machine are asked of every call, like the thread
-        count: ``mt.forced_threads`` replaces them for the calls inside it,
-        and a value of the machine must not be baked into the compiled
-        artifact, whose cache is the user-wide one.
+        """The threads the call runs with and the limits of the machine it is
+        handed.  Where ``n_groups_requested`` is given the chunked path is
+        planned here, so the team is the plan; otherwise (-1) the driver plans
+        within the team.  The limits are read per call, never compiled in.
         """
         machine = machine_limits()
         if machine.forced_threads >= 2:

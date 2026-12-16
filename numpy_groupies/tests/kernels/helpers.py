@@ -27,12 +27,8 @@ BOOL_A = np.array([True, False, True, True, False, True])
 
 
 def _kernel_arguments(name, kwargs):
-    """The arguments the function of ``name`` has of its own, as a tuple.
-
-    Every kernel carries the signature of its function, so the arguments it
-    has of its own come first, the size and the fill value after it.  They
-    are always passed, with their default where the test does not ask for
-    another one - a function with two of them (the topk) passes both.
+    """The arguments of its own of the function ``name``, with their defaults where ``kwargs``
+    names none; they come before the size and the fill.
     """
     extras = func_extras(name)
     if not extras:
@@ -41,12 +37,7 @@ def _kernel_arguments(name, kwargs):
 
 
 def _make_jitted_caller_with_extra(kernel, extra, name):
-    """A jitted caller of one kernel, with the argument of its own baked in.
-
-    The kernel of a function that has an argument of its own takes it behind
-    the two arrays, and the value of it is a constant of the caller - the
-    kernel is called with it, not with a parameter of its own.
-    """
+    """A jitted caller of one kernel, with the arguments of its own as constants."""
     # the call is positional throughout: numba cannot compile a call that
     # spreads a tuple and names its arguments at the same time
     if extra is None:
@@ -66,12 +57,7 @@ def _make_jitted_caller_with_extra(kernel, extra, name):
 
 @cache
 def _jitted_caller(name, own):
-    """The jitted caller of one kernel, with the argument of its own baked in.
-
-    The caller is built once per kernel and shared: a dispatcher compiles the
-    first time it is called, so a caller built per test would compile a copy
-    of itself for every test that asks for it.
-    """
+    """The jitted caller of one kernel, built once and shared, as a dispatcher compiles on its first call."""
     stub = getattr(npg_numba, name)
     return _make_jitted_caller_with_extra(stub, own, name=f"caller_{name}_{own!r}")
 

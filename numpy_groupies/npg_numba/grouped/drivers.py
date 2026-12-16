@@ -18,12 +18,9 @@ from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
 from numpy_groupies.npg_numba.mt import MachineLimits
 from numpy_groupies.validation import count_groups
 
-# Every operation of the group path names the cost per value of its
-# sequential kernel (``NS_PER_VALUE_*`` in the modules of the operations),
-# measured on the machine of ``docs/benchmarks.md`` - all of them cost far
-# more than the sum the cost model of the reductions was fitted on.  The value
-# enters the gate through the fixed cost of the parallel path alone, which is
-# a smaller share of a call the more a value costs.
+# ns per value of the sequential kernel of every group-path operation
+# (``NS_PER_VALUE_*`` in ``ops``), measured on the machine of
+# docs/benchmarks.md; it enters the gate through the fixed cost of the parallel path
 
 # the scratch of a ``reduce_group``, by the size of the largest block and the
 # dtype of the values: a buffer, or a few of them
@@ -33,14 +30,14 @@ ScratchFactory: TypeAlias = Callable[[int, np.dtype], Scratch]
 
 @njit_stable
 def no_scratch(largest: int, dtype: np.dtype) -> npt.NDArray[np.number]:
-    """the scratch of a ``reduce_group`` that needs none"""
+    """An empty scratch."""
     return np.empty(0, dtype)
 
 
 @njit_stable
 def block_scratch(largest: int, dtype: np.dtype) -> npt.NDArray[np.number]:
-    """a buffer for the values of the largest block - the scratch of the nan
-    variants, which filter the missing values out of a block into it"""
+    """A buffer for the largest block: the scratch of the nan variants, which
+    filter missing values into it."""
     return np.empty(largest, dtype)
 
 
@@ -51,35 +48,20 @@ def _group_drivers(
     ns_per_value: float,
 ) -> tuple[Callable[..., Any], Callable[..., Any]]:
     """The sequential and the parallel driver of an operation that reduces the
-    block of the values of every group to one value, under the contract of
-    ``kernel.build``.
+    block of every group to one value.
 
-    A counting sort places the values of every group in a contiguous block
-    (the order within a block is arbitrary), and ``reduce_group(g, a_sorted,
-    counts, starts, out, fill_value, scratch, extra)`` reduces one block into
-    ``out[g]`` - ``extra`` the arguments the operation has of its own in the
-    one slot of the parallel driver: the tuple of them, the zero of an
-    operation that has none.  ``scratch(largest, dtype)`` allocates what
-    ``reduce_group`` needs beside the block, sized for the largest block it is
-    going to see.
-
-    The parallel driver cuts the *groups* into ranges: gate, counting sort and
-    range cut are the shared setup of ``group_mt_setup``.  Every group
-    belongs to exactly one range and every range has a scratch of its own, so
-    no two threads touch one block, nothing is folded afterwards and the
-    result is the sequential one bit for bit.  The scratch of a range is
-    sized after the largest block of that range - summed over the ranges no
-    more than the sequential path holds.
+    The values are placed group by group (counting sort).
+    ``reduce_group(g, a_sorted, counts, starts, out, fill_value, scratch,
+    extra)`` reduces block ``g`` into ``out[g]``; ``extra`` is the
+    operation's own arguments as one tuple (0 if none), ``scratch(largest,
+    dtype)`` allocates what it needs beside the block.  The parallel driver
+    cuts the groups into ranges (``group_mt_setup``), one scratch per range,
+    so nothing is folded and the result equals the sequential one bit for bit.
     """
     n_extras = len(func_extras(name))
 
-    # the work of the sequential driver - the values placed in one block per
-    # group, and ``reduce_group`` for every block - inlined into it by numba
-    # before the typing: one body for the drivers of every number of
-    # arguments, and no level of compiled calls of its own - such a level is
-    # a library numba optimizes and compiles to machine code once more, with
-    # every callee linked in.  ``n_groups`` is resolved here from
-    # ``n_groups_requested`` (see ``kernel.build``)
+    # inlined so numba types one body for every number of arguments, without
+    # a level of compiled calls
     @njit_stable(name=f"{name}_reduce_groups", inline="always")
     def reduce_groups(
         group_idx: npt.NDArray[np.integer],
@@ -101,8 +83,7 @@ def _group_drivers(
             reduce_group(g, a_sorted, counts, starts, out, fill_value, room, extra)
         return out
 
-    # the sequential driver takes the arguments of the operation one by one,
-    # by their number - its signature is the one thing that differs
+    # the sequential driver takes the operation's arguments one by one
     if n_extras == 0:
 
         def driver(
@@ -151,27 +132,19 @@ def _group_drivers(
         machine: MachineLimits,
         state_bytes: int,
     ) -> npt.NDArray[np.number]:
-        # the number of the groups, resolved once for the setup and for the
-        # sequential driver behind it - inlined (``count_groups``): in this
-        # parallel function the compiler spreads its scan over the threads (5
-        # million indices: 0.5 ms against 1.5 ms)
+        # count_groups is inlined here so prange spreads its scan (see
+        # _count_groups_overload)
         n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx)
         setup = group_mt_setup(group_idx, a, n_groups, ns_per_value, n_threads, skip_negative_idx)
         if setup is None:
-            # not worth a parallel region: the sequential driver, bit for
-            # bit - called as the stub calls it, with the arguments of the
-            # operation one by one out of their tuple (the branch is decided
-            # when the driver is compiled, the zero of an operation without
-            # one never reaches the unpacking)
+            # no parallel region worth it: the sequential driver, called as
+            # the stub calls it
             if n_extras == 0:
                 return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx)
             return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, *extra)  # type: ignore[misc]
-        # unpacked before the prange - a tuple that crosses the parallel
-        # border trips numba's gufunc creation (parfor_lowering reads a .loc
-        # of it that is not there)
+        # unpacked before the prange: a tuple crossing the parallel border
+        # trips numba's gufunc creation
         counts, starts, a_sorted, edges, largest = setup
-        # the same seeding of the empty groups as the sequential driver gives
-        # them
         out = np.full(counts.size, fill_value, out_dtype)
         rooms = [scratch(k, a.dtype) for k in largest]
         for c in nb.prange(largest.size):
@@ -189,10 +162,9 @@ def group_driver_factories(
     scratch_factory: Callable[[bool], ScratchFactory],
     ns_per_value: float,
 ) -> tuple[Callable[[bool], Any], Callable[[bool, Any], Any]]:
-    """The two factories ``build_custom_kernel`` asks for - the one of the
-    sequential driver and the one of the parallel driver, by the nan variant -
-    out of the ``reduce_group`` and the scratch of an operation (see
-    ``_group_drivers``)."""
+    """The two factories ``build_custom_kernel`` asks for (sequential and
+    parallel driver, by nan variant) from the ``reduce_group`` and scratch of
+    an operation."""
 
     @functools.cache
     def drivers(nans: bool) -> tuple[Callable[..., Any], Callable[..., Any]]:

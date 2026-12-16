@@ -1,10 +1,5 @@
-"""Columns of strings, in every backend.
-
-A string is no number: nothing is computed with it.  The functions that count
-the values, order them or hand them out take a column of strings (numpy's
-``U`` dtype, or python strings for the pure python backend) and answer what
-they answer for numbers - the others refuse it by name.  A group without a
-value holds the string of nothing, ``""``: a result of strings holds no nan.
+"""Columns of strings in every backend: the functions that count, order or hand out values
+take them, the others refuse them by name; an absent group holds ``""``.
 """
 
 import re

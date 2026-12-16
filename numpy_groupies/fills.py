@@ -54,10 +54,7 @@ if TYPE_CHECKING:
 
 
 def nan_of(dtype: npt.DTypeLike | None) -> AScalar:
-    """A nan shaped like ``dtype``: ``nan+nanj`` for complex, plain ``nan``
-    otherwise - a poisoned group never stated anything about its parts, so
-    ``nan+0j`` would be wrong.
-    """
+    """A nan of ``dtype``: ``nan+nanj`` for complex (nan in both parts), ``nan`` otherwise."""
     return nan + nan * 1j if is_complex_dtype(dtype) else nan
 
 
@@ -71,18 +68,12 @@ def default_fill_value(func: FuncName | Callable[..., AScalar], dtype: npt.DType
 
 
 def unwrap_scalar_fill(fill_value: AFillValue) -> AFillValue:
-    """The fill value as the scalar a 0-d array holds - ``np.array(300)`` is
-    the ``300`` of the dtype of the array, and widens an answer or is refused
-    as that one is (#304).  Every other fill is handed back as it is.
-
-    Asked once at the entry of every implementation, before the fill is
-    checked.
+    """The scalar a 0-d array holds (``np.array(300)`` is the ``300`` of its dtype); every
+    other fill as it is.  Asked once at the entry of every implementation.
     """
-    # a scalar of numpy has no dimension either, and keeps its type
+    # (a numpy scalar has no dimension either, and keeps its type)
     if getattr(fill_value, "ndim", None) != 0:
         return fill_value
-    # numpy imported here, not at the top: an array of no dimension is one
-    # of numpy's, so numpy is there
     import numpy as np
 
     if isinstance(fill_value, np.ndarray):
@@ -93,28 +84,21 @@ def unwrap_scalar_fill(fill_value: AFillValue) -> AFillValue:
 def resolve_fill_value(
     func: str | Callable[..., AScalar], fill_value: AFillValue, dtype: npt.DTypeLike | None
 ) -> AFillValue:
-    """Replace the ``DEFAULT_FILL_VALUE`` sentinel with the default of ``func``;
-    anything else is returned untouched, except a ``None``, which is refused
-    where no result can hold it. ``nan`` only fits where ``dtype`` can hold
-    it, otherwise the value falls back to ``0``.
+    """The fill value with ``DEFAULT_FILL_VALUE`` replaced by the default of ``func`` against ``dtype``
+    (``0`` where a nan default does not fit); ``None`` is refused except for ``array``.
     """
     if fill_value is None:
         check_filling_with_none(fill_value_key(func))
     if fill_value is not DEFAULT_FILL_VALUE:
         return fill_value
     key = fill_value_key(func)
-    # nan only fits where the output can hold it - an explicitly requested
-    # integer output holds no nan, whatever the default is, and an object
-    # output holds everything
+    # (an object output holds a nan, an integer one none)
     fits = not is_integer_dtype(dtype) and (
         dtype is None or key in forced_float_types or key in forced_real_float_types or holds_nan(dtype)
     )
     value = default_fill_values.get(key)
     if is_string_dtype(dtype) and value is not None and value != value:
-        # no value of a group of strings: the string of nothing, which a
-        # result of strings holds where it holds no nan.  A callable of the
-        # caller keeps the fill of every other column: what it answers for
-        # strings is its own business
+        # the nan default of strings is the empty string
         return ""
     if value is None:
         # a custom callable has no function specific default
@@ -136,9 +120,6 @@ def resolve_fill_value(
 
 # ---------------------------------------------------------------------------
 # the checks of the fill value of a call
-#
-# A fill value is the one argument every function takes; these checks say what
-# a result can hold, without knowing the result itself.
 
 
 def check_boolean(x: AFillValue) -> None:
@@ -150,13 +131,9 @@ def check_boolean(x: AFillValue) -> None:
 def resolve_dtype_fill_value(
     fill_value: AFillValue, dtype: npt.DTypeLike
 ) -> AFillValue | np.generic | npt.NDArray[np.generic]:
-    """The fill value as the output dtype holds it - a kernel's check, without
-    the function-specific part (a nan does not fit an integer output).  A
-    scalar fill is the scalar of the dtype - among objects the fill itself -
-    and a sequence the array of it.
+    """The fill value as the scalar of the output dtype (a sequence as its array); refused where
+    the dtype does not take it.  No function-specific rule.
     """
-    # numpy imported here, not at the top: the module must be importable
-    # without numpy, but a dtype is one of numpy's
     import numpy as np
 
     out_dtype: np.dtype = np.dtype(dtype)
@@ -184,18 +161,13 @@ def resolve_dtype_fill_value(
 
 
 def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None) -> None:
-    """Refuse a fill the requested dtype does not hold, and one of a flag that
-    is no flag - the two results whose dtype is no derivation, and that are
-    known before the input is.  The default fill of the function is the one
-    of that dtype, and the one of a flag a flag.  A callable of the caller is
-    held to the dtype it asks for like a function of the package."""
+    """Refuse a fill the requested dtype does not hold, and a fill of a flag that is no flag:
+    the two results known before the input.  Callables are held to their requested dtype too."""
     target = dtype if dtype is not None else (bool if answers_flag(func_name) else None)
     if target is None or (dtype is None and fill_value is DEFAULT_FILL_VALUE):
         return
     if not (isinstance(target, type) and target in PYTHON_KINDS) and resolve_dtype_kind(target) in NUMERIC_KINDS:
-        # the default of a numpy dtype is resolved against the dtype itself:
-        # its name and its scalar type tell no integer from a float to the
-        # resolution, which knows the dtypes and the types of python
+        # (the default is resolved against the dtype, not its name or scalar type)
         import numpy as np
 
         target = np.dtype(target)
@@ -206,29 +178,19 @@ def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.D
 def resolve_call_fill_value(
     func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None
 ) -> AFillValue:
-    """The fill value as the call takes it, the fill value and the dtype of
-    the call checked before its input in every backend - the compiled one refuses a fill of the wrong type at
-    typing, before it sees any data, so the others do so too.
+    """The fill value as the call takes it, after the checks that need no input: ``None``, the kind of the
+    fill against the values (where they have a dtype), the integer rule of positions and counts, the
+    requested dtype against the function, and the fill against the requested dtype.
 
-    The kind of the fill is asked of the values where they have a dtype
-    already (a sequence has none before its validation, and is asked after
-    it), the integer rule of a position and of a count, the kind of the
-    requested dtype against the answer of the function, and the fill against
-    the requested dtype - and ``None`` first, where the result holds none.
-    The fill of a position or a count is the integer it is decided to be
-    (``validation.resolve_position_or_count_fill``), every other one as it is.
-
-    Every call asks it, the plain one of the compiled backend too, so the
-    answer is memoized for the hashable arguments (a refusal is not, and is
-    raised anew); the type of the fill is part of the key, as ``5 == 5.0``.
+    Positions and counts take the integer the fill is decided to be
+    (``validation.resolve_position_or_count_fill``).  Memoized for hashable arguments, the type of the fill
+    in the key (``5 == 5.0``); refusals are not cached.
     """
     key = (func_name, fill_value, type(fill_value), dtype, values_dtype)
     try:
         hash(key)
     except (TypeError, ValueError):
-        # a sequence of a fill, a dtype of a list, a duration of numpy's
-        # generic unit (whose hash raises a ValueError, #333): asked without
-        # the memo
+        # unhashable fill or dtype, or a generic-unit timedelta (#333): no memo
         return _resolve_call_fill_value(func_name, fill_value, dtype, values_dtype)
     return _resolve_call_fill_value_cached(*cast("tuple[Hashable, ...]", key))
 
@@ -254,7 +216,6 @@ def _resolve_call_fill_value(
         check_fill_kind(fill_value, values_dtype)
     check_position_or_count_fill(func_name, fill_value)
     if answers_flag(func_name):
-        # the result of a flag is known before the input: a flag
         check_fill_is_one_value(func_name, fill_value, bool)
     check_requested_dtype(func_name, dtype, values_dtype)
     check_temporal_dtype(func_name, dtype, values_dtype)

@@ -23,12 +23,8 @@ __all__ = ["PandasFrame", "groupby"]
 
 
 def _compose_key(name: Hashable, keys: pd.Series | pd.Index) -> KeyColumn:
-    """The key column of a pandas one.
-
-    The numpy dtypes are labelled as they are.  The columns of the other
-    ones are labelled through their codes: a categorical column has them
-    already, and the strings and the other extension dtypes get them of pandas.
-    """
+    """The key column of a pandas one: numpy dtypes as they are, other columns through their codes
+    (a categorical's own, else ``pd.factorize``)."""
     dtype = keys.dtype
     if isinstance(dtype, np.dtype) and dtype.kind != "O":
         return KeyColumn(name, keys.to_numpy())

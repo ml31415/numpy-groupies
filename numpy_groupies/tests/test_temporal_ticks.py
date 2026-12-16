@@ -1,17 +1,9 @@
-"""The exact arithmetic of the temporal values.
+"""The exact arithmetic of temporal values on their int64 ticks.
 
-A temporal value never reaches a kernel as a timestamp: it is taken apart
-into its int64 ticks - the number of units since the epoch - and the answer
-is put together again.  The ticks are numbers, and their sum leaves the
-window float64 represents exactly and int64 as well, so the mean of a group
-is the exact quotient of its exact sum - in two words in the kernel of the
-numba backend, in limbs in the numpy backend.
-
-One rule for the mean, the median and every quantile: the exact value on the
-ticks, its fraction cut towards zero (#282, numpy/numpy#33692).  The
-reference spells it out and is the yardstick where it computes exactly; the
-python integers are the yardstick beyond it.  The building blocks of the rule
-are measured on their own with the bare kernels (``kernels/test_temporal.py``).
+The mean, the median and every quantile are the exact value on the ticks, cut
+towards zero (numpy/numpy#33692): the reference is the yardstick where it
+computes exactly, python integers beyond it.  The building blocks are measured
+with the bare kernels (``kernels/test_temporal.py``).
 """
 
 from fractions import Fraction
@@ -65,13 +57,9 @@ CUTTING_CALLS = [
 @pytest.mark.parametrize(("func", "extra"), CUTTING_CALLS)
 @pytest.mark.parametrize("form", ["flat", "skipped label", "axis 0", "axis 1"])
 def test_cut_of_durations_matches_reference(impl, func, extra, form):
-    # the reference cuts the fraction of a tick towards zero - numpy's mean
-    # and median for it, its own words for the quantile - and so do both
-    # backends (#280, #282).  The pairs of numpy/numpy#33692 are among the
-    # groups: the median, the quantile at a half and the percentile of fifty
-    # answer alike, as in pandas, where numpy's quantile rounds a positive half
-    # up.  Flat, with a skipped row, and along either axis, where every slice
-    # has groups of its own
+    # the fraction of a tick is cut towards zero, as the reference cuts it (#280,
+    # #282); the pairs of numpy/numpy#33692 are among the groups.  Flat, with a
+    # skipped row, and along either axis
     kwargs = {**extra}
     if form.startswith("axis"):
         axis = int(form[-1])
@@ -203,11 +191,6 @@ def test_mean_of_spanning_group_with_nat_answers_nat(impl):
 
 # ---------------------------------------------------------------------------
 # the mean of the ticks
-#
-# The mean of a temporal input is the mean of its ticks: the number of units
-# since the epoch.  Their sum leaves the window float64 represents exactly,
-# so the mean is the exact quotient of the exact sum - in two words in the
-# kernel of the numba backend, in limbs in the numpy backend.
 
 
 def test_mean_of_ticks_is_exact_and_centered(impl):

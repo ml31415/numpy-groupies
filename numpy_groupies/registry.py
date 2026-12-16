@@ -1,8 +1,7 @@
 """Names, aliases and single-lookup dispatch for the functions of the package.
 
-The names and their properties come from ``numpy_groupies.functions``; the default sentinel and its
-resolution in ``numpy_groupies.fills``.  This module must not import numpy:
-the pure python implementation loads before numpy is known to be available.
+The names and their properties come from ``numpy_groupies.functions``.  This module must not import
+numpy: the pure python implementation loads before numpy is known to be available.
 """
 
 from __future__ import annotations
@@ -20,7 +19,6 @@ if TYPE_CHECKING:
     from numpy_groupies.typing import AScalar
 
 
-# the names of the functions, as the table of the package lists them
 funcs_common = list(FUNCTIONS)
 
 funcs_no_separate_nan = frozenset(name for name, spec in FUNCTIONS.items() if not spec.nan_variant)
@@ -149,9 +147,7 @@ _alias_builtin: dict[str | Callable[..., object], str] = {
 }
 
 
-# the functions of numpy that are functions of the package, by their names in
-# numpy - ``np.sum`` is the sum.  Named and not held: this module imports no
-# numpy, and an implementation takes them of the numpy it has
+# the numpy functions that are functions of the package, by name (this module imports no numpy)
 _NUMPY_ALIASES: dict[str, str] = {
     **{
         name: name
@@ -213,11 +209,8 @@ def _numpy_aliasing_of(numpy_module: ModuleType) -> dict[str | Callable[..., obj
 
 
 def resolve_numpy_function(func: object) -> str | None:
-    """The name of the function of the package a function of numpy stands
-    for, or None - asked of the numpy the caller imported, so that the pure
-    python implementation answers ``np.argmax`` as the argmax, as every other
-    implementation does, without a numpy of its own: a caller who hands in a
-    function of numpy has numpy loaded."""
+    """The name of the package function a numpy function stands for, or None.  Looked up in the numpy
+    the caller imported (``sys.modules``), so pure python answers ``np.argmax`` without importing numpy."""
     numpy_module = sys.modules.get("numpy")
     if numpy_module is None or not can_name_a_function(func):
         return None
@@ -225,30 +218,25 @@ def resolve_numpy_function(func: object) -> str | None:
 
 
 def get_aliasing(*extra: dict[str | Callable[..., object], str]) -> dict[str | Callable[..., object], str]:
-    """Map strings and functions to the canonical function names,
-    e.g. ``alias['add'] = 'sum'`` and ``alias[sorted] = 'sort'``.  Import time only.
-    """
+    """The canonical function name of every alias, with the nan forms (``alias['add'] = 'sum'``,
+    ``alias[sorted] = 'sort'``).  Import time only."""
     alias: dict[str | Callable[..., object], str] = {k: k for k in funcs_common}
     alias.update(_alias_str)
     alias.update(_alias_builtin)
     for d in extra:
         alias.update(d)
-    # Treat nan-functions as firstclass member and add them directly
     for name in set(alias.values()):
         if name not in funcs_no_separate_nan and not name.startswith("nan"):
             alias["nan" + name] = "nan" + name
     return alias
 
 
-# alias table without objects, so the pure python backend can use it without
-# numpy; numpy-based backends add their function aliases
+# the aliases without numpy functions, for the pure python backend
 aliasing_py = get_aliasing()
 
 
 def can_name_a_function(obj: object) -> bool:
-    """Whether ``obj`` can be a dict key (and so name a function): an object
-    defining ``__eq__`` without ``__hash__`` cannot, nor can a list or dict.
-    """
+    """Whether ``obj`` can be a dict key, and so name a function."""
     return type(obj).__hash__ is not None
 
 
@@ -258,34 +246,24 @@ def resolve_name(func: Any, aliasing: Mapping[str | Callable[..., object], str] 
 
 
 def fill_value_key(func: str | Callable[..., AScalar]) -> str:
-    """Map a function (name, alias or callable) onto a ``default_fill_values`` key."""
+    """The ``default_fill_values`` key of a function name, alias or callable."""
     name = resolve_name(func)
     if name is None:
-        # a custom callable is keyed by its __name__ (often absent: a lambda,
-        # a bound method)
         name = getattr(func, "__name__", "")
     if name not in default_fill_values and str(name).startswith("nan"):
-        # nan-variants fill like their plain counterparts
         name = name[3:]
     return name
 
 
 def function_names() -> list[str]:
-    """All function names: plain ones and their nan variants (functions without
-    a separate nan variant appear once).
-    """
+    """All function names: the plain ones, then the nan forms."""
     names = list(funcs_common)
     names += ["nan" + name for name in funcs_common if name not in funcs_no_separate_nan]
     return names
 
 
 def merge_tables(families: Sequence[Any], table: str) -> dict[str, Any]:
-    """The tables of the families of a backend in one, by the name of the function.
-
-    Every family module names its operations in a table of the given name. A
-    function belongs to one family: a name that two of them register is
-    refused instead of letting the later one win.
-    """
+    """The tables named ``table`` of the families of a backend in one; a name registered twice is refused."""
     merged: dict[str, Any] = {}
     for family in families:
         for name, operation in getattr(family, table, {}).items():
@@ -296,12 +274,9 @@ def merge_tables(families: Sequence[Any], table: str) -> dict[str, Any]:
 
 
 def add_nan_forms(op_dict: Mapping[str, Callable[..., Any]]) -> dict[str, Callable[..., Any]]:
-    """The table of a backend with the nan form of every function beside it.
-
-    The nan form of a function is the operation itself, called under the name
-    that makes the driver leave the nans out - but for the functions without a
-    nan form, and the ones that register a nan form of their own.
-    """
+    """The table with the nan form of every function beside it (the operation itself, registered under
+    the name that makes the driver drop the nans), except functions without a nan form or with one of
+    their own."""
     table = dict(op_dict)
     for name, op in op_dict.items():
         if name not in funcs_no_separate_nan and not name.startswith("nan"):
@@ -310,16 +285,14 @@ def add_nan_forms(op_dict: Mapping[str, Callable[..., Any]]) -> dict[str, Callab
 
 
 def missing_impl_error(name: str | Callable[..., AScalar]) -> Exception:
-    """The error for a function that is known but not implemented by this backend."""
+    """The error for a known function this backend does not implement."""
     if isinstance(name, str) and name.startswith("nan") and name[3:] in funcs_no_separate_nan:
         return ValueError(NO_NAN_VERSION.format(func=name[3:]))
     return NotImplementedError(FUNCTION_NOT_AVAILABLE)
 
 
 def custom_callable(func: Any) -> Callable[..., AScalar]:
-    """The callable behind a ``func`` that is no key of the dispatch table,
-    or an error if it is no callable either.  Cold path only.
-    """
+    """``func`` as a callable; refused where it is none."""
     if callable(func):
         return cast("Callable[..., AScalar]", func)
     raise ValueError(FUNC_NOT_A_FUNCTION.format(func=func))
@@ -330,20 +303,15 @@ def build_dispatch(
     aliasing: Mapping[Any, str],
     temporal_op_dict: Mapping[str, Callable[..., Any]] | None = None,
 ) -> dict[Any, Resolved]:
-    """Fuse an aliasing and the implementation tables for single-lookup dispatch:
-    each alias holds the canonical name plus the numeric and temporal ops.
-    ``(name, None)`` marks an unimplemented name (``missing_impl_error``); the
-    temporal op is None where the numeric op handles temporal input itself.
-    """
+    """Every alias with its ``Resolved``: canonical name, numeric op (None where not implemented) and
+    temporal op (None where the numeric op takes temporal input)."""
     return {
         alias: Resolved(name, op_dict.get(name), (temporal_op_dict or {}).get(name)) for alias, name in aliasing.items()
     }
 
 
 class Resolved(NamedTuple):
-    """What a func resolved to: canonical name (or caller's own callable), plus
-    the numeric and temporal ops - each None where the backend has none.
-    """
+    """What a func resolved to: the canonical name (or the callable) and the numeric and temporal ops."""
 
     funcname: str | Callable[..., AScalar]
     op: Callable[..., Any] | None
@@ -351,11 +319,8 @@ class Resolved(NamedTuple):
 
 
 class Registry(dict[str | Callable[..., object], Resolved]):
-    """One backend's registry: every alias holds the canonical name and the
-    implementation (None where unimplemented).  One plain-subscript lookup
-    answers known names and caller callables alike - the latter through
-    ``__missing__``, and ``custom`` for funcs that cannot be dict keys at all.
-    """
+    """The dispatch of one backend: one lookup answers names and callables (``__missing__``);
+    ``custom`` answers funcs that cannot be dict keys."""
 
     def __init__(
         self,
@@ -368,9 +333,9 @@ class Registry(dict[str | Callable[..., object], Resolved]):
         self._custom_factory = custom
 
     def __missing__(self, key: Any) -> Resolved:
-        """Resolve an unknown key: the same lookup as a known name, via the factory."""
+        """The ``Resolved`` of an unknown key, from the factory."""
         return self._custom_factory(key)
 
     def custom(self, func: Any) -> Resolved:
-        """Resolve a func that cannot be a dict key (no ``__hash__``), via the factory."""
+        """The ``Resolved`` of a func that cannot be a dict key, from the factory."""
         return self._custom_factory(func)

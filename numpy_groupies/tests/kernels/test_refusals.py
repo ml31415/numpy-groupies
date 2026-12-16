@@ -44,18 +44,8 @@ _ALL_KERNELS = [
 ]
 
 
-# The input checks of a kernel are written in one place - the stub of the
-# operation, which every kernel has - so the faults of every kernel are the
-# faults of one of them.  The tests below therefore ask a representative set
-# of the kernels, one of every family: the plain reduction, its nan variant,
-# the order statistic, the sort, a function with an argument of its own (the
-# quantile, the variance and the trapezoid - one per builder of a variant),
-# the cumulative one, the collecting one, the count of the distinct values
-# and the arg reduction.
-#
-# Every kernel of the backend is asked once whether it refuses the empty
-# labels - the smoke test of the whole family, which a new kernel joins
-# without anyone adding it to a list.
+# the input checks are written once, in the stub of the operation: one kernel
+# of every family is asked; every kernel is asked for the empty labels
 _FAULT_KERNELS = [
     "sum",
     "nansum",
@@ -72,16 +62,10 @@ _FAULT_KERNELS = [
 
 
 def _make_jitted_caller(kernel, name):
-    """A jitted caller of one kernel, with the name the kernel has.
+    """A jitted caller of one kernel, named after it.
 
-    A caller that reaches a kernel from jitted code is a dispatcher of its
-    own and compiles the first time it is called, so the callers are built
-    once per kernel and shared by the tests - per test, every test would
-    compile its own copy of the very same wrapper, the most expensive thing
-    the suite does.  Every caller carries the name of the kernel it calls:
-    two callers that differ only in their closure share the symbol numba
-    mangles their code into, and one of them may bind the calls of the
-    other - the same types and the wrong kernel.
+    Built once per kernel, as a dispatcher compiles on its first call; the name keeps
+    two callers that differ only in their closure from sharing numba's mangled symbol.
     """
 
     def caller(group_idx, values, size):
@@ -117,23 +101,11 @@ def test_pure_python_call_refuses_fill_value_as_jitted_code_does():
         npg_numba.array(GROUP_IDX, FLOAT_A, -1, 7.0)
 
 
-# the three ways a caller reaches a kernel: as a python call, from jitted code,
-# and through the python-level aggregate() that shares the driver with them.
-# The input checks run once per call in each of them - at the entry point of the
-# kernel for the first two (the body of the stub and the implementation of its
-# overload), in numpy_groupies.inputs.validate_input for the third - and no call ever runs
-# them twice, which is what the fast path of the wrapper exists to avoid.  Each
-# style is a function of the kernel it is asked of: a kernel is an overload, and
-# an overload cannot be passed into jitted code as an argument.
+# the three ways to a kernel: a python call, jitted code, and aggregate(); a
+# style is built per kernel, as an overload cannot be passed into jitted code
 @cache
 def _styles(kernel_name):
-    """The three ways a caller reaches the kernel of ``kernel_name``.
-
-    The three of them are built once per kernel and shared by the tests: the
-    jitted one is a dispatcher of its own, and a dispatcher compiles the first
-    time it is called - built per test, every test would compile its own copy
-    of the very same wrapper.
-    """
+    """The three ways to the kernel of ``kernel_name``, built once per kernel."""
     kernel = getattr(npg_numba, kernel_name)
 
     def call_python(group_idx, values, size):
@@ -161,14 +133,8 @@ _SAME_WORDS = [
 ]
 
 
-# what only a kernel is strict about: aggregate() spreads a multidimensional a
-# over an axis, coerces a dtype it can not index with and repeats a single value
-# over every label, and a kernel has none of those freedoms.  Jitted code is
-# answered by the typing function of the kernel, which knows the shape and the
-# dtype at compile time and answers with a TypingError.
-#
-# The complaint about the labels is the one the python-level call makes as
-# well - a TypeError there and here, in the same words.
+# what only a kernel is strict about (an axis, a dtype of labels, a scalar);
+# jitted code is answered at typing with a TypingError
 _STRICT_ONLY = [
     (np.tile(GROUP_IDX, (2, 1)), FLOAT_A, "flat one-dimensional", -1, ValueError),
     (GROUP_IDX, np.tile(FLOAT_A, (2, 1)), "flat one-dimensional", -1, ValueError),
@@ -179,12 +145,8 @@ _STRICT_ONLY = [
 ]
 
 
-# the temporal dtypes a kernel takes: the comparisons of compiled code order
-# datetime64 and timedelta64 values (NaT is the smallest tick) and ``val !=
-# val`` detects NaT like a nan, so the selection and the reduction kernels run
-# on temporal values directly.  The mean and the sum of a datetime64 have no
-# unit to accumulate, and the arithmetic of the squared moments has no
-# temporal unit at all - numpy refuses those as well.
+# the kernels that take temporal values directly: compiled comparisons order
+# them and ``val != val`` finds NaT; what numpy refuses, the kernels refuse
 _TEMPORAL_KERNELS = frozenset(
     {
         "allnan",
@@ -257,14 +219,8 @@ def test_every_kernel_refuses_empty_labels(kernel_name):
 def test_every_call_refuses_input_driver_cannot_read(
     kernel_name, style, group_idx, values, size, kernel_words, call_words
 ):
-    """The value checks of a kernel call, in both worlds and through aggregate().
-
-    The drivers take one value per label and numba never looks at the bounds
-    of what it reads, so the entry points of the kernel ask the two lengths
-    and the bounds of the labels before the driver runs - the same questions
-    ``validate_input`` asks the python-level call.  The words of the
-    complaint are the ones of ``numpy_groupies.validation``, and every way
-    of calling a kernel says the very same ones.
+    """The lengths and the bounds of the labels are checked before the driver runs, in the
+    words of ``validation``, by every way of calling a kernel.
     """
     call = _styles(kernel_name)[style]
     with pytest.raises(ValueError) as excinfo:
@@ -343,16 +299,9 @@ def test_kernel_refuses_duration_as_fill_of_position_or_count(kernel_name, messa
         _call_kernel(style, kernel_name, FLOAT_A.astype("m8[s]"), np.timedelta64(5, "s"))
 
 
-# The fill rule of ``aggregate()`` (#249, #268, #274) holds for a kernel called
-# on its own (#292): the python call answers and refuses as ``aggregate()`` of
-# this backend does - one and the same check - and so does compiled code, with
-# the one difference a compiler forces.  A kernel takes no dtype, so the answer
-# widens by the fill: in compiled code by its type, which is known at typing (a
-# float among integers gives float64), while its value is known only at run
-# time - a value the answer cannot hold is refused there instead of widening
-# it, one out of its range with an ``OutOfRangeError``.  A fill of a
-# type the answer does not hold is refused at typing, with the exception and
-# the words of ``aggregate()``, the type of the fill in place of its value.
+# the fill rule of ``aggregate()`` holds for a kernel called on its own (#292);
+# compiled code widens by the type of the fill and range-checks its value at
+# run time (an ``OutOfRangeError``)
 _INT8_A = INT_A.astype(np.int8)
 _UINT64_A = INT_A.astype(np.uint64)
 _FLOAT32_A = FLOAT_A.astype(np.float32)
@@ -530,14 +479,8 @@ def test_size_too_small_raises():
 
 
 def test_float16_input_is_widened_from_python_and_refused_from_jit():
-    """The one dtype numba has no world for.
-
-    The python entry of a kernel widens float16 values to float32 ahead of
-    the driver and rounds an inexact result back - the float32 plan is the
-    one ``aggregate()`` runs them on as well.  From jitted code a float16
-    never arrives at a kernel, and the typing function says so: numba
-    answers the one numeric dtype it cannot place with a NotImplementedError
-    of its own.
+    """The python entry widens float16 to float32 and rounds back, as ``aggregate()``; from
+    jitted code numba refuses float16 with a ``NotImplementedError``.
     """
     values = FLOAT_A.astype(np.float16)
     actual = npg_numba.mean(GROUP_IDX, values)

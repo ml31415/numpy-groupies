@@ -1,10 +1,5 @@
-"""The tests of the topk: the k largest (or smallest) values of every group.
-
-The answer of the topk is a matrix with a row per group and k columns, so
-the tests compare the rows, not the values one by one.
-
-The backends are measured against the group loop of the reference module by
-the sweeps of the suite - this module holds the rules of the topk itself.
+"""The rules of the topk: the k largest (or smallest) values of every group, a matrix with
+a row per group; the sweep measures the backends against the group loop.
 """
 
 import re
@@ -122,12 +117,8 @@ def test_orders_temporal_values(impl):
 
 
 def test_axis_of_multidimensional_value_is_refused(impl):
-    """A multidimensional group index has no place in a matrix of groups.
-
-    Every backend says the very same words for the very same call, and it says
-    them before anything else about the call is complained about: the axis of a
-    value of more than one dimension makes a group index of as many dimensions
-    as the value has, and the rows of the topk are groups of one.
+    """An axis of a value of more dimensions makes labels of more dimensions, which have
+    no place in a matrix of groups: refused in the same words, before anything else.
     """
     a = np.arange(12.0).reshape(6, 2)
     with pytest.raises(ValueError, match=re.escape(TOPK_NEEDS_FLAT_GROUP_IDX)):
@@ -152,14 +143,8 @@ def test_axis_of_flat_value_changes_nothing(impl):
 
 
 def test_more_than_matrix_is_refused_by_reference():
-    """The reference measures the matrix of the topk and nothing above it.
-
-    Labels of more than one dimension - and with them the sequence of sizes
-    they ask for - and an axis of a value of more than one dimension would all
-    place the rows of the selection over more than one dimension, which the
-    package refuses as well.  The reference refuses them in the words of the
-    package instead of flattening the groups into the rows of a matrix it has
-    no right to expect.
+    """The reference refuses labels of more dimensions, their sizes and an axis of a value
+    of more dimensions in the words of the package.
     """
     group_idx = np.array([[0, 0, 1, 1], [0, 1, 0, 1]])
     a = np.array([5.0, 9.0, 1.0, 7.0])
@@ -190,14 +175,7 @@ _BAD_GROUP_IDX = (
 )
 @pytest.mark.parametrize(("group_idx", "a", "kwargs"), _BAD_GROUP_IDX)
 def test_flat_group_index_rule_is_same_in_every_backend(impl, group_idx, a, kwargs):
-    """A call the matrix of the topk cannot answer is refused alike.
-
-    Labels of more than one dimension - the ones an axis of a multi-dimensional
-    value makes - name the groups of the matrix in more ways than it has rows,
-    so every backend refuses them in the words of the package.  The pure python
-    implementation knows no axis at all, and says so before any rule of a
-    function is asked.
-    """
+    """Labels of more dimensions are refused alike by every backend; pure python refuses the axis first."""
     with pytest.raises(ValueError, match=re.escape(TOPK_NEEDS_FLAT_GROUP_IDX)):
         impl.aggregate(group_idx, a, func="topk", k=1, **kwargs)
 
@@ -208,13 +186,7 @@ def test_flat_group_index_rule_is_same_in_every_backend(impl, group_idx, a, kwar
     ids=["fraction", "flag", "text", "array", "list"],
 )
 def test_k_naming_no_count_is_refused_in_same_words(impl, k):
-    """The count of the values is a whole number, in every backend.
-
-    Before this was asked for itself, a fraction reached the numpy backend and
-    came back in the words of numpy, the compiled kernels of the numba backend
-    failed to type it in a wall of their own talk, and the pure python one
-    multiplied a list by it - three complaints, and none of them about k.
-    """
+    """``k`` is a whole number, refused alike in every backend."""
     with pytest.raises(TypeError, match=re.escape(TOPK_K_NOT_WHOLE.format(k=k))):
         impl.aggregate(np.array([0, 0, 1]), np.array([5.0, 9.0, 4.0]), func="topk", k=k)
     with pytest.raises(TypeError, match=re.escape(TOPK_K_NOT_WHOLE.format(k=k))):
@@ -239,7 +211,7 @@ def test_function_answers_same_as_call(impl):
 
 @not_purepy
 def test_temporal_input_answers_its_ticks_as_a_view(impl):
-    """The topk takes no dtype - the one of the ticks neither (#269): the
+    """The topk takes no dtype - the one of the ticks neither: the
     ticks of the temporal values are the int64 view of the answer."""
     group_idx = np.array([0, 0, 1])
     a = np.array(["2011-01-03", "2011-01-01", "2011-01-05"], dtype="datetime64[s]")
