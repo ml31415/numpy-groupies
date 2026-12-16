@@ -190,13 +190,14 @@ def test_labels_of_more_dimensions_refuse_as_combined_labels(impl, func, call, k
 def test_labels_of_more_dimensions_refuse_what_has_no_place_in_matrix(impl, func, call, kind, order, skip):
     # an answer per value has no place in a matrix of groups, nor has the
     # topk a place for its k: refused in every backend as for numbers, where
-    # the number of the values is not the one of the cells
+    # the number of the values is not the one of the cells - of integers,
+    # which take the integer dtype of the call (#344)
     labels, _ = _labels(order, skip)
     a = _values(kind).ravel()[:7]
     kwargs = {**_kwargs(func, call), "skip_negative_idx": skip}
     assert_refuses_alike(
         partial(impl.aggregate, labels, a, func=func, size=(3, 2), order=order, **kwargs),
-        partial(impl.aggregate, labels, np.arange(7.0), func=func, size=(3, 2), order=order, **kwargs),
+        partial(impl.aggregate, labels, np.arange(7), func=func, size=(3, 2), order=order, **kwargs),
     )
 
 

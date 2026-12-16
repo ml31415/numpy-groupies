@@ -24,12 +24,11 @@ def cut_towards_zero(floor_quotient: _Quotient, has_remainder: bool | npt.NDArra
     """The exact quotient of two integers with its fraction cut towards zero,
     from its floor and whether the division left a remainder.
 
-    The integer answer of a mean and of the middle of two values, the one
-    numpy gives for the mean of durations and for a mean asked for in an
-    integer dtype: below zero the floor lies one under the cut where a
-    fraction was left.  Plain operators only, so python integers, object
-    arrays of them and the compiled kernels of the numba backend (which
-    compile this very function) cut alike.
+    The tick of a mean and of the middle of two values of dates and
+    durations, the one numpy gives for the mean of durations: below zero the
+    floor lies one under the cut where a fraction was left.  Plain operators
+    only, so python integers, object arrays of them and the compiled kernels
+    of the numba backend (which compile this very function) cut alike.
     """
     # (mypy reads the sum once per form of the quotient: the int may meet a
     # bool array there, and the object array sums to Any)
@@ -81,9 +80,10 @@ def exact_integer_group_mean(
     Values are split into 32-bit limbs (16-bit where the input holds more than
     2**21 values, so that no sum of limbs leaves what float64 holds exactly),
     each limb is summed exactly via ``bincount`` and the totals are combined
-    as python integers; the division is exact.  An integer dtype gets the
-    exact quotient cut towards zero (``cut_towards_zero``), as numpy's mean
-    in an integer dtype and of durations cuts it, for every size of value.
+    as python integers; the division is exact.  The int64 ticks of dates and
+    durations (an integer dtype) get the exact quotient cut towards zero
+    (``cut_towards_zero``), as numpy's mean of durations cuts it, for every
+    size of value - a float answer takes no integer dtype otherwise (#344).
     Any other dtype gets the exact quotient rounded once to the nearest
     float64 and cast into that dtype: a ``float32`` or a ``complex64`` answer
     is rounded twice, through float64 (#312).  The mean of ``[2**60 + 128] *

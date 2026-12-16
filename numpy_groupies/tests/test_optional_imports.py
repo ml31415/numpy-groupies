@@ -35,15 +35,15 @@ _SCRIPT = textwrap.dedent(
     assert math.isnan(npg_purepy.aggregate([0], [1.5], func="min", size=2)[1])
     assert npg_purepy.aggregate([0], [1], func="min", size=2)[1] == 0
     # a python type as dtype: the answer in the numbers of its kind, the
-    # default fill of it, and no integer of a nan
-    mean = npg_purepy.aggregate([0, 0, 2], [1, 2, 3], func="mean", dtype=int)
-    assert mean == [1, 0, 3] and all(type(value) is int for value in mean)
+    # default fill of it, and no float answer in an integer dtype
+    largest = npg_purepy.aggregate([0, 0, 2], [1, 2, 3], func="max", dtype=int)
+    assert largest == [2, 0, 3] and all(type(value) is int for value in largest)
     try:
-        npg_purepy.aggregate([0, 0], [math.nan, 1.0], func="mean", dtype=int)
-    except ValueError:
+        npg_purepy.aggregate([0, 0], [1, 2], func="mean", dtype=int)
+    except TypeError:
         pass
     else:
-        raise AssertionError("a nan answered as an integer should have been refused")
+        raise AssertionError("a float answer in an integer dtype should have been refused")
     # complex input refuses a non-complex output dtype
     try:
         npg_purepy.aggregate([0, 0], [1 + 2j, 3 + 4j], func="sum", dtype=float)

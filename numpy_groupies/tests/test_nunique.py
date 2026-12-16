@@ -93,8 +93,9 @@ def test_absent_group_takes_fill_value(impl):
 
 
 def test_unconvertible_fill_value_is_refused(impl):
-    """A count cannot hold a nan, and the fill value says so."""
+    """A count cannot hold a nan, and the fill value says so - a number that
+    is no whole one (#344)."""
     group_idx = np.array([0, 0])
     a = np.array([1.0, 2.0])
-    with pytest.raises(TypeError, match="answers a count of rows"):
+    with pytest.raises(ValueError, match="answers a count of rows"):
         impl.aggregate(group_idx, a, func="nunique", size=3, fill_value=np.nan)

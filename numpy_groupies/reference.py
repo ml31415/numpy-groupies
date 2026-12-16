@@ -60,6 +60,7 @@ from numpy_groupies.validation import (
     check_fill_of_result,
     check_filling_with_none,
     check_function_arguments,
+    check_integer_answer,
     check_position_or_count_fill,
     check_requested_dtype,
     check_string_function,
@@ -452,6 +453,14 @@ _REF_WIDER_FLOATS = (np.dtype(np.float32), np.dtype(np.float64))
 _REF_WIDER_COMPLEX = (np.dtype(np.complex128),)
 
 
+def _as_a_number_of(dtype: np.dtype, fill: Any) -> Any:
+    """the fill as a number of an answer of ``dtype``: a complex number with no
+    imaginary part is the real number it holds, where the answer is real"""
+    if isinstance(fill, (complex, np.complexfloating)) and fill.imag == 0 and dtype.kind in "biuf":
+        return fill.real
+    return fill
+
+
 def _holding_the_fill(dtype: np.dtype, fill: Any) -> np.dtype:
     """the dtype of an answer that holds its fill as well as its values, where
     no dtype is asked for - a fill is never cut.
@@ -468,6 +477,7 @@ def _holding_the_fill(dtype: np.dtype, fill: Any) -> np.dtype:
     """
     if dtype.kind == "U" and isinstance(fill, str):
         return np.dtype(f"U{max(len(fill), dtype.itemsize // np.dtype('U1').itemsize)}")
+    fill = _as_a_number_of(dtype, fill)
     if dtype.kind not in "iufc" or np.ndim(fill) != 0 or isinstance(fill, (bool, np.bool_)):
         return dtype
     is_complex = isinstance(fill, (complex, np.complexfloating))
@@ -886,6 +896,55 @@ def _refuse_a_fill_or_dtype(
     check_fill_of_result(fill_value, held_dtype, requested=True)
 
 
+def _computing_dtype(
+    name: str, call: Callable[..., Any], values_dtype: np.dtype, dtype: npt.DTypeLike | None, fill_value: Any
+) -> np.dtype | None:
+    """the dtype the values of a group are computed in, where the answer is
+    wider than the one numpy gives of them: a dtype asked for that holds every
+    value of it, or a complex one of real values (#294), and the dtype an
+    answer widens to for its fill (#305) - an answer is computed in the dtype
+    it is given in, not cast into it.  None where the values are computed
+    in as they are: a narrower dtype is cast into, and a position, a count, a
+    flag and an order hand out no value computed of the values."""
+    if (
+        name in _REF_POSITIONS_AND_COUNTS
+        or name in _REF_FLAGS
+        or name in _REF_COLLECTING
+        or name in _REF_TOPK
+        or name == "sort"
+        or values_dtype.kind not in "biufc"
+    ):
+        return None
+    own = _result_dtype(call, values_dtype)
+    if dtype is not None:
+        answer = np.dtype(dtype)
+    elif fill_value is DEFAULT_FILL_VALUE:
+        return None
+    else:
+        answer = _holding_the_fill(own, fill_value)
+    if answer == own or answer.kind not in "iufc":
+        return None
+    if np.can_cast(own, answer) or (answer.kind == "c" and own.kind != "c"):
+        return answer
+    return None
+
+
+def _refuse_an_answer_out_of_range(name: str, results: dict[int, Any], dtype: npt.DTypeLike | None) -> None:
+    """an integer answer the integer dtype asked for cannot hold is refused
+    (#318) - computed in the values, it is not wrapped into the narrower
+    dtype.  The collecting function answers the values of a group as objects,
+    and the ticks of dates and durations are no answer computed of numbers"""
+    if dtype is None or np.dtype(dtype).kind not in "iu" or name in _REF_COLLECTING:
+        return
+    answers = [np.asarray(value) for value in results.values()]
+    answers = [answer for answer in answers if answer.size and answer.dtype.kind in "biu"]
+    if not answers:
+        return
+    lowest = min(answer.min() for answer in answers)
+    highest = max(answer.max() for answer in answers)
+    check_integer_answer(lowest, highest, dtype)
+
+
 def aggregate_ref(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
@@ -998,6 +1057,8 @@ def aggregate_ref(
             fill_value = _temporal_fill_ref(name, fill_value, a.dtype)
             dtype = None
 
+    computing = _computing_dtype(name, call, a.dtype, dtype, fill_value)
+
     def _group_values(index: npt.NDArray[np.integer]) -> npt.NDArray[np.number]:
         """the values of one group, the arithmetic of the integers widened.
 
@@ -1005,9 +1066,12 @@ def aggregate_ref(
         narrow values, and numpy widens its own the same way: narrow integers
         are carried in the accumulator of their own sign (int64/uint64).
         The functions that only compare or hand the values out answer the
-        very same values either way.
+        very same values either way.  An answer wider than the one of the
+        values is computed in its own dtype (``_computing_dtype``).
         """
         values: npt.NDArray[np.number] = a[index]
+        if computing is not None:
+            return values.astype(computing)
         if values.dtype.kind == "i" and values.dtype.itemsize < 8:
             return values.astype(np.int64)
         if values.dtype.kind == "u" and values.dtype.itemsize < 8:
@@ -1037,6 +1101,7 @@ def aggregate_ref(
             continue
         positions[group] = pos
         results[group] = value
+    _refuse_an_answer_out_of_range(name, results, dtype)
 
     if name in _REF_COLLECTING:
         # the result is a sequence per group, so the object array of them is
@@ -1064,7 +1129,7 @@ def aggregate_ref(
         else:
             out_dtype = _holding_the_fill(out_dtype, fill_value)
             check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
-            fill = fill_value
+            fill = _as_a_number_of(out_dtype, fill_value)
         ret = np.full((n_groups, k), fill, dtype=out_dtype)
         for group, value in results.items():
             ret[group, : len(value)] = value
@@ -1082,7 +1147,7 @@ def aggregate_ref(
             if dtype is None:
                 out_dtype = _holding_the_fill(out_dtype, fill_value)
             check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
-            fill = fill_value
+            fill = _as_a_number_of(out_dtype, fill_value)
         elif name == "sort":
             # the sorted values of a group fill no place of it, so a skipped
             # row of them is nothing of its kind: no text, nought (and no date,
@@ -1108,7 +1173,7 @@ def aggregate_ref(
             # range wider ones
             out_dtype = _holding_the_fill(out_dtype, fill_value)
         check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
-        fill = fill_value
+        fill = _as_a_number_of(out_dtype, fill_value)
     ret = np.full(out_shape, fill, dtype=out_dtype)
     for group, value in results.items():
         ret.flat[group] = value

@@ -25,6 +25,7 @@ from numpy_groupies.validation import (
     check_fill_of_result,
     check_filling_with_none,
     check_function_arguments,
+    check_integer_answer,
     check_position_or_count_fill,
     check_quantile_arguments,
     check_requested_dtype,
@@ -38,6 +39,7 @@ from numpy_groupies.validation import (
     position_or_count_refusal,
     resolve_dtype_kind,
     resolve_fill_kind,
+    resolve_fill_number,
     resolve_integer_range,
     string_width,
 )
@@ -162,6 +164,15 @@ def test_string_width():
         # them for one that is no whole number of their range
         (1.5, np.int64, False),
         (2.0, np.int8, False),
+        # a number is decided by its value (#344): a whole float among
+        # integers and flags, a complex number without an imaginary part
+        # among real values
+        (3.0, np.int64, True),
+        (np.float32(-128.0), "int8", True),
+        (1.0, bool, False),
+        (0.0, bool, True),
+        (5 + 0j, np.float64, False),
+        (3 - 0j, np.int8, True),
         # dates, durations, sequences and results of other kinds have rules of their own
         (np.datetime64(1, "D"), np.int64, True),
         ([], np.int64, True),
@@ -177,17 +188,27 @@ def test_check_fill_of_result_takes(fill, dtype, requested):
 @pytest.mark.parametrize(
     ("fill", "dtype", "requested", "error", "message"),
     [
-        (1.5, np.int64, True, TypeError, "fill_value 1.5 is a float, which a result of int64 does not hold"),
+        (1.5, np.int64, True, ValueError, "fill_value 1.5 is no whole number, which a result of int64 does not hold"),
+        (np.nan, "uint8", True, ValueError, "fill_value nan is no whole number, which a result of uint8 does not hold"),
         (
-            5 + 0j,
+            3.5 + 0j,
+            np.int64,
+            True,
+            ValueError,
+            "fill_value (3.5+0j) is no whole number, which a result of int64 does not hold",
+        ),
+        (
+            5 + 1j,
             np.float64,
             False,
             TypeError,
-            "fill_value (5+0j) is a complex number, which a result of float64 does not hold",
+            "fill_value (5+1j) is a complex number, which a result of float64 does not hold",
         ),
         (1j, "float32", True, TypeError, "fill_value 1j is a complex number, which a result of float32 does not hold"),
-        (2.0, bool, True, TypeError, "fill_value 2.0 is a float, which a result of bool does not hold"),
-        (1.0, bool, False, TypeError, "fill_value 1.0 is a float, which a result of bool does not hold"),
+        (1j, np.int8, True, TypeError, "fill_value 1j is a complex number, which a result of int8 does not hold"),
+        (2.0, bool, True, ValueError, "fill_value 2.0 is out of the range of bool, 0 to 1"),
+        (0.5, bool, False, ValueError, "fill_value 0.5 is no whole number, which a result of bool does not hold"),
+        (300.0, np.int8, True, ValueError, "fill_value 300.0 is out of the range of int8, -128 to 127"),
         ("x", np.float64, False, TypeError, "fill_value 'x' is a string, which a result of float64 does not hold"),
         (b"1", np.int8, True, TypeError, "fill_value b'1' is a byte string, which a result of int8 does not hold"),
         (300, np.int8, True, ValueError, "fill_value 300 is out of the range of int8, -128 to 127"),
@@ -240,8 +261,9 @@ def test_check_fill_of_result_takes(fill, dtype, requested):
     ids=_named,
 )
 def test_check_fill_of_result_refuses(fill, dtype, requested, error, message):
-    """A fill of another type than the result is a ``TypeError``, one out of
-    the range of an integer, a flag or a float a ``ValueError``."""
+    """A fill of another type than the result is a ``TypeError``, a number the
+    result does not hold - out of the range of an integer, a flag or a float,
+    or no whole number among integers and flags - a ``ValueError``."""
     with pytest.raises(error) as raised:
         check_fill_of_result(fill, dtype, requested)
     assert str(raised.value) == message
@@ -300,6 +322,10 @@ def test_check_fill_kind_refuses(fill, values, words):
         ("argmax", np.timedelta64(5, "s")),
         ("sum", 1.5),
         (np.ptp, 1.5),
+        # a number is decided by its value (#344)
+        ("argmax", 5.0),
+        ("nanlen", np.float32(2.0)),
+        ("argmin", 3 + 0j),
     ],
     ids=_named,
 )
@@ -308,25 +334,60 @@ def test_check_position_or_count_fill_takes(func, fill):
 
 
 @pytest.mark.parametrize(
-    ("func", "fill", "refuses_temporal", "message"),
+    ("func", "fill", "refuses_temporal", "error", "message"),
     [
-        ("argmax", 5.0, False, "argmax answers the position of a row - fill_value must be an integer, not 5.0"),
-        ("nanargmax", "x", False, "nanargmax answers the position of a row - fill_value must be an integer, not 'x'"),
-        ("len", 1.5, False, "len answers a count of rows - fill_value must be an integer, not 1.5"),
-        ("nannunique", [1], False, "nannunique answers a count of rows - fill_value must be an integer, not [1]"),
+        (
+            "argmax",
+            5.5,
+            False,
+            ValueError,
+            "argmax answers the position of a row - fill_value must be an integer, not 5.5",
+        ),
+        (
+            "nanargmin",
+            np.nan,
+            False,
+            ValueError,
+            "nanargmin answers the position of a row - fill_value must be an integer, not nan",
+        ),
+        (
+            "len",
+            1.5 + 0j,
+            False,
+            ValueError,
+            "len answers a count of rows - fill_value must be an integer, not (1.5+0j)",
+        ),
+        (
+            "nanargmax",
+            "x",
+            False,
+            TypeError,
+            "nanargmax answers the position of a row - fill_value must be an integer, not 'x'",
+        ),
+        ("len", 1 + 1j, False, TypeError, "len answers a count of rows - fill_value must be an integer, not (1+1j)"),
+        (
+            "nannunique",
+            [1],
+            False,
+            TypeError,
+            "nannunique answers a count of rows - fill_value must be an integer, not [1]",
+        ),
         (
             "argmin",
             np.timedelta64(5, "s"),
             True,
+            TypeError,
             f"argmin answers the position of a row - fill_value must be an integer, not {np.timedelta64(5, 's')!r}",
         ),
     ],
     ids=_named,
 )
-def test_check_position_or_count_fill_refuses(func, fill, refuses_temporal, message):
-    """The fill of a position and of a count is an integer, or a bool."""
+def test_check_position_or_count_fill_refuses(func, fill, refuses_temporal, error, message):
+    """The fill of a position and of a count is a whole number: a fill that is
+    no number is a ``TypeError``, a number that is no whole one a
+    ``ValueError`` (#344)."""
     assert position_or_count_refusal(func) is not None
-    with pytest.raises(TypeError) as raised:
+    with pytest.raises(error) as raised:
         check_position_or_count_fill(func, fill, refuses_temporal)
     assert str(raised.value) == message
 
@@ -420,6 +481,14 @@ def test_check_filling_with_none():
         (np.ptp, np.int8, np.dtype("float64")),
         (np.ptp, object, np.dtype("float64")),
         ("sort", None, np.dtype("int64")),
+        # an integer answer takes an integer dtype - a narrower one too, which
+        # is checked on the answer (#318) - and a float one of integers a float dtype
+        ("max", np.int8, np.dtype("int64")),
+        ("sumofsquares", np.uint8, np.dtype("int64")),
+        ("nancumsum", "int16", bool),
+        ("mean", np.float32, np.dtype("int64")),
+        ("mean", np.int64, None),
+        ("last", np.int64, np.dtype("M8[s]")),
     ],
     ids=_named,
 )
@@ -549,6 +618,36 @@ def test_check_requested_dtype_takes(func, dtype, values):
             np.dtype(object),
             "first answers no objects - dtype object_ is the dtype of func='array' and of a callable of the caller's own",
         ),
+        # a float answer takes no integer dtype (#344), nor a complex one: of
+        # float or complex values, and of a function that answers a float of
+        # integers
+        (
+            "sum",
+            np.int64,
+            np.dtype("float32"),
+            (
+                "sum of float32 values answers a float - dtype int64 is an integer dtype, which holds no fraction, "
+                "no nan and no infinity: cast the values before the call or the answer after it"
+            ),
+        ),
+        (
+            "nanmax",
+            "uint8",
+            np.dtype("complex128"),
+            (
+                "nanmax of complex128 values answers a complex number - dtype uint8 is an integer dtype, which "
+                "holds no fraction, no nan and no infinity: cast the values before the call or the answer after it"
+            ),
+        ),
+        (
+            "mean",
+            int,
+            np.dtype("int64"),
+            (
+                "mean of int64 values answers a float - dtype int is an integer dtype, which holds no fraction, "
+                "no nan and no infinity: cast the values before the call or the answer after it"
+            ),
+        ),
     ],
     ids=_named,
 )
@@ -572,6 +671,63 @@ def test_check_complex_dtype_refuses(func, a_dtype, dtype):
     # the squared magnitudes are real, and a complex dtype keeps the imaginary part
     check_complex_dtype(a_dtype, dtype, "var")
     check_complex_dtype(a_dtype, np.complex128, func)
+
+
+@pytest.mark.parametrize(
+    ("answers", "dtype", "message"),
+    [
+        (
+            (-3, 300),
+            np.int8,
+            "the answer 300 is out of the range of int8, -128 to 127 - ask for a wider dtype or for none",
+        ),
+        ((-3, 6), "uint8", "the answer -3 is out of the range of uint8, 0 to 255 - ask for a wider dtype or for none"),
+        (
+            (np.uint64(0), np.uint64(2**63)),
+            np.int64,
+            (
+                "the answer 9223372036854775808 is out of the range of int64, -9223372036854775808 to "
+                "9223372036854775807 - ask for a wider dtype or for none"
+            ),
+        ),
+    ],
+    ids=_named,
+)
+def test_check_integer_answer_refuses(answers, dtype, message):
+    """An integer answer a narrower integer dtype cannot hold is refused with a
+    ``ValueError``, not wrapped (#318)."""
+    lowest, highest = answers
+    with pytest.raises(ValueError) as raised:
+        check_integer_answer(lowest, highest, dtype)
+    assert str(raised.value) == message
+
+
+@pytest.mark.parametrize(
+    ("fill", "kind", "number"),
+    [
+        (3.0, "i", 3),
+        (np.float32(-2.0), "u", -2),
+        (1.0, "b", 1),
+        (3 + 0j, "f", 3.0),
+        (3 - 0j, "i", 3),
+        # a long double holds integers no float64 holds
+        (np.longdouble(2**60) + 1, "i", 2**60 + 1),
+        # what the answer does not hold stays what it is, and is refused after
+        (3.5, "i", 3.5),
+        (3 + 1j, "f", 3 + 1j),
+        (3.0, "f", 3.0),
+        (3 + 0j, "c", 3 + 0j),
+        ("x", "i", "x"),
+    ],
+    ids=_named,
+)
+def test_resolve_fill_number(fill, kind, number):
+    """A number is decided by its value (#344): a whole float among integers
+    and flags is the python integer, a complex number without an imaginary
+    part among real values the real one."""
+    resolved = resolve_fill_number(fill, kind)
+    assert resolved == number
+    assert type(resolved) is type(number)
 
 
 # ---------------------------------------------------------------------------

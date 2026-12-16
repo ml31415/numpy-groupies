@@ -21,8 +21,7 @@ from numpy_groupies.fills import (
 )
 from numpy_groupies.functions import (
     aggregate_common_doc,
-    forced_float_types,
-    forced_real_float_types,
+    answers_float_of_integers,
     func_argument_default,
     hands_out_values,
 )
@@ -31,9 +30,7 @@ from numpy_groupies.npg_purepy.dispatching import dispatch
 from numpy_groupies.npg_purepy.ops import (
     _ONE_PER_ITEM,
     ARITHMETIC_WARNINGS,
-    EXACT_OF_INTEGERS,
     _array,
-    _is_integer,
     _sort,
     _std,
     _topk,
@@ -61,6 +58,7 @@ from numpy_groupies.validation import (
     TOPK_NEEDS_FLAT_GROUP_IDX,
     check_complex_dtype,
     check_function_arguments,
+    check_integer_answer,
     check_integer_variance_span_overflow,
     check_requested_dtype,
     check_scalar_input,
@@ -71,6 +69,8 @@ from numpy_groupies.validation import (
     is_integer_dtype,
     is_scalar_input,
     resolve_dtype_kind,
+    resolve_fill_number,
+    resolve_position_or_count_fill,
     temporal_kind,
 )
 
@@ -84,7 +84,8 @@ if TYPE_CHECKING:
 # the python number of every kind of number a dtype names - the answer of a
 # call that asks for a dtype is one of its kind, not of its width
 _PYTHON_TYPE_OF_KIND: dict[str, type] = {kind: python_type for python_type, kind in PYTHON_KINDS.items()} | {"u": int}
-# a nan and an infinity have no integer to be cut to
+# a nan and an infinity have no integer to be cut to - the answer of a
+# callable of the caller's own, the one float answer an integer dtype takes
 NO_INTEGER_OF_ANSWER = "the answer {answer!r} of a group is no number an integer dtype holds - ask for a float dtype"
 
 
@@ -175,8 +176,10 @@ def _resolve_answer_type(op: Callable[..., Any], dtype: npt.DTypeLike | None) ->
 
 
 def _as_integer(answer: Any) -> int:
-    """The answer of a group as a python integer - a float cut towards zero,
-    as numpy casts it; a nan and an infinity are refused."""
+    """The answer of a group as a python integer - a float of a callable of
+    the caller's own cut towards zero, as numpy casts it (a function of the
+    package answers no float in an integer dtype, #344); a nan and an
+    infinity are refused."""
     try:
         return int(answer)
     except (ValueError, OverflowError):
@@ -220,6 +223,28 @@ def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value
         return
     derived = resolve_output_dtype(None, funcname, values_dtype, n)
     check_fill_value(fill_value, widen_for_fill(funcname, derived, fill_value), func=funcname, requested=False)
+
+
+def _check_narrowed_answer(funcname: str, dtype: npt.DTypeLike, vals: Sequence[Any], n: int, ret: list[Any]) -> None:
+    """Refuse an integer answer the narrower integer dtype asked for cannot
+    hold, by the rule of the numpy based backends (#318): where that dtype
+    does not hold the one numpy derives for these values, the answers are
+    checked against its range - the exact ones of python integers, which
+    wrap in no dtype.  Python numbers have no dtype to derive one from
+    without numpy, and no range either: nothing is refused there.  ``n`` is
+    the number of the rows of the call, skipped ones included.
+    """
+    try:
+        # imported here, not at the top: this implementation has to work
+        # without numpy, and only asks it where it is there
+        import numpy as np  # noqa: PLC0415 - numpy is optional to this implementation
+
+        from numpy_groupies.dtypes import resolve_narrowing_dtype  # noqa: PLC0415 - the dtypes are numpy's
+    except ImportError:
+        return
+    if not ret or resolve_narrowing_dtype(funcname, dtype, np.asarray(vals).dtype, n) is None:
+        return
+    check_integer_answer(min(ret), max(ret), dtype)
 
 
 def aggregate(
@@ -266,6 +291,7 @@ def aggregate(
     # scalar it holds
     fill_value = unwrap_scalar_fill(fill_value)
     check_fill_and_dtype(funcname, fill_value, dtype, getattr(vals, "dtype", None))
+    fill_value = resolve_position_or_count_fill(funcname, fill_value)
     check_function_arguments(funcname, kwargs)
 
     if len(idx) == 0:
@@ -378,12 +404,7 @@ def aggregate(
                 raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
         elif result_dtype is int and any(isinstance(value, bytes) for value in vals):
             raise TypeError(BYTES_NOT_TAKEN)
-    if (
-        result_dtype is int
-        and isinstance(funcname, str)
-        and resolve_name(funcname) not in ("sumofsquares", "nansumofsquares")
-        and (resolve_name(funcname) in forced_float_types or resolve_name(funcname) in forced_real_float_types)
-    ):
+    if result_dtype is int and answers_float_of_integers(resolve_name(funcname)):
         result_dtype = float
     if result_dtype is int and not isinstance(funcname, str) and dtype is None:
         # a callable of the caller: assume a floating result without a dtype
@@ -402,6 +423,11 @@ def aggregate(
     # (the default of a function is one of every result it derives)
     is_default_fill = fill_value is DEFAULT_FILL_VALUE
     fill_value = resolve_fill_value(funcname, fill_value, fill_dtype)
+    # a number is decided by its value: a whole float among integers is the
+    # integer, a complex number with a zero imaginary part among real values
+    # the real one (#344)
+    if isinstance(fill_dtype, type) and fill_dtype in PYTHON_KINDS:
+        fill_value = resolve_fill_number(fill_value, PYTHON_KINDS[fill_dtype])
     if dtype is not None and isinstance(funcname, str):
         # the rules of the values, asked again of a sequence of python values;
         # the one place where this implementation has to reject a non-complex dtype
@@ -439,23 +465,16 @@ def aggregate(
         pos, idx, vals = zip(*kept)
     if op in (_var, _std):
         _check_integer_precision(vals)
-    if (
-        answer_type is int
-        # (a callable of the caller's own may be no key of a dict)
-        and isinstance(funcname, str)
-        and op in EXACT_OF_INTEGERS
-        and all(_is_integer(value) for value in vals)
-    ):
-        # a float answer of integers asked for in an integer dtype is cut from
-        # its exact value, not from a float rounded from it (#284)
-        op = EXACT_OF_INTEGERS[op]
     # the values of an array are scalars of numpy, whose arithmetic warns
     # about the nan or the infinity it makes: none of them is a fault of the
     # call, and no implementation warns about them
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", ARITHMETIC_WARNINGS, RuntimeWarning)
         answer = apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows)
-    return _answer_in(answer_type, answer)
+    ret = _answer_in(answer_type, answer)
+    if answer_type is int and isinstance(funcname, str):
+        _check_narrowed_answer(funcname, cast("npt.DTypeLike", dtype), vals, len(group_idx), ret)
+    return ret
 
 
 aggregate.__doc__ = (
@@ -469,11 +488,9 @@ aggregate.__doc__ = (
     sequence of sizes, datetime64 and timedelta64 are refused.  It answers
     in a list of python numbers - with ``dtype`` the ones of its kind
     (``bool``, ``int``, ``float``, ``complex``, a python type of them taken
-    without numpy), whatever the width of the dtype; a float answer asked
-    for in an integer dtype cut towards zero, the mean, the median, the
-    variance and the standard deviation of integers from their exact value,
-    the quantiles beyond 2**52 (below, from the float answer every backend
-    gives); a nan or an infinity is refused there.
+    without numpy).  Its integers are exact and wrap in no dtype: an answer
+    a narrower integer dtype cannot hold is refused by the rule of the other
+    backends, checked on the exact answer.
     """
     + aggregate_common_doc
 )

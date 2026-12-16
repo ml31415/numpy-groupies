@@ -202,6 +202,23 @@ forced_float_types = set(_with_nan_variants(name for name, spec in FUNCTIONS.ite
 # complex input - like np.var returning a real dtype
 forced_real_float_types = set(_with_nan_variants(name for name, spec in FUNCTIONS.items() if spec.result == REAL_FLOAT))
 
+# the squared sums of integers stay integers - exact, the one function of the
+# floating tables that answers no float of them
+_INTEGER_SQUARES = frozenset(_with_nan_variants(["sumofsquares"]))
+
+
+def answers_float_of_integers(name: object) -> bool:
+    """Whether the function answers a float of integer or flag values - the
+    averages, the dispersions and the order statistics that interpolate,
+    every function of the floating tables but the squared sums.  Example: the
+    mean of ``[1, 2]`` is ``1.5``, the sum of their squares ``5``."""
+    return (
+        isinstance(name, str)
+        and (name in forced_float_types or name in forced_real_float_types)
+        and name not in _INTEGER_SQUARES
+    )
+
+
 # functions whose result type the function settles rather than taking it
 # from the input values
 fixed_result_types: dict[str, type] = {

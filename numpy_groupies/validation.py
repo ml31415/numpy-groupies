@@ -16,6 +16,7 @@ from numpy_groupies.functions import (
     QUANTILE_METHODS,
     answers_count,
     answers_flag,
+    answers_float_of_integers,
     answers_position,
     complex_real_result,
     func_argument_default,
@@ -86,10 +87,14 @@ FILL_WORDS = {
     "U": "a string",
     "S": "a byte string",
 }
+# a number is decided by its value (#344): a float among integers or flags
+# is taken where it is a whole number, and no whole number is a value of them
+FILL_NOT_WHOLE = "fill_value {fill!r} is no whole number, which a result of {dtype} does not hold"
 FILL_NOT_CONVERTIBLE = "fill_value must be convertible into {dtype}"
 MOMENTS_NOT_FOR_COMPLEX = "the skewness and the kurtosis are not defined for complex values"
-# the fill of a position and of a count: an integer, as the position of a row
-# and the number of rows are one
+# the fill of a position and of a count: a whole number, as the position of
+# a row and the number of rows are one - a TypeError for a fill that is no
+# number, a ValueError for one that is no whole number
 FILL_NOT_POSITION = "{func} answers the position of a row - fill_value must be an integer, not {fill!r}"
 FILL_NOT_COUNT = "{func} answers a count of rows - fill_value must be an integer, not {fill!r}"
 # a date or a duration of temporal values names neither the position of a row
@@ -134,6 +139,18 @@ DTYPE_NOT_POSITION = "{func} answers the position of a row - dtype must be an in
 DTYPE_NOT_COUNT = "{func} answers a count of rows - dtype must be an integer dtype, not {dtype}"
 DTYPE_NOT_FLAG = "{func} answers a flag - dtype must be bool, not {dtype}"
 DTYPE_BOOL_NOT_HELD = "function {func} requires a more complex datatype than bool"
+# a float answer takes no integer dtype (#344), nor does a complex one: no
+# fraction, no nan and no infinity is an integer, and a caller who wants one
+# owns the loss
+DTYPE_FLOAT_ANSWER_NOT_INTEGER = (
+    "{func} of {values} values answers a {answer} - dtype {dtype} is an integer dtype, which holds no fraction, "
+    "no nan and no infinity: cast the values before the call or the answer after it"
+)
+# an integer answer the narrower integer dtype asked for cannot hold (#318):
+# computed in the dtype derived from the values, and refused, not wrapped
+ANSWER_OUT_OF_RANGE = (
+    "the answer {answer} is out of the range of {dtype}, {low} to {high} - ask for a wider dtype or for none"
+)
 DTYPE_TEMPORAL_NOT_ANSWERED = (
     "{func} of {values} values answers no {kind_word} - dtype {dtype} is the dtype of a function "
     "that answers a value of temporal values of its kind"
@@ -603,14 +620,51 @@ def position_or_count_refusal(func_name: object) -> str | None:
     return None
 
 
+def resolve_fill_number(fill_value: AFillValue, result_kind: str) -> AFillValue:
+    """The fill as the number an answer of ``result_kind`` takes it for: a
+    complex number with a zero imaginary part is the real number it holds
+    where the answer is real, and a whole float the python integer it is
+    where the answer is an integer or a flag (#344).  Every other fill is
+    handed on as it is - one the answer does not hold is refused by
+    ``check_fill_of_result``.
+
+    Example: ``3+0j`` among floats is ``3.0``, ``3.0`` and ``3+0j`` among
+    integers are ``3``; ``3.5`` and ``3+1j`` stay what they are.
+    """
+    fill_kind = resolve_fill_kind(fill_value)
+    if fill_kind == "c" and result_kind in "biuf":
+        number = cast("complex", fill_value)
+        if number.imag != 0:
+            return fill_value
+        fill_value = number.real
+        fill_kind = "f"
+    if fill_kind == "f" and result_kind in "biu" and cast("float", fill_value).is_integer():
+        # (the float of its own width: a long double holds integers no
+        # float64 holds, which a detour through it would round)
+        return int(cast("float", fill_value))
+    return fill_value
+
+
+def resolve_position_or_count_fill(func_name: object, fill_value: AFillValue) -> AFillValue:
+    """The fill of a position or of a count as the integer it is decided to be
+    (#344, ``resolve_fill_number``) - checked to be a whole number before
+    (``check_position_or_count_fill``); the fill of every other function as
+    it is.  Example: ``5.0`` and ``5+0j`` fill the absent group of an argmax
+    with the position 5."""
+    if position_or_count_refusal(func_name) is None:
+        return fill_value
+    return resolve_fill_number(fill_value, "i")
+
+
 def check_position_or_count_fill(func_name: object, fill_value: AFillValue, refuses_temporal: bool = False) -> None:
     """Refuse a fill an arg reduction answers no position with, or a count no
     count, in every backend alike: the position of a row and the number of
-    rows are integers, and so is the fill of a group without one.  A float
-    names neither - ``5.0`` no more than a nan or ``1.5``, which the backends
-    took apart each in a way of its own - and neither does a sequence, a
-    string or a complex number.  A bool is the integer it is; the default is
-    the package's own, ``None`` is refused where nothing can hold it.
+    rows are whole numbers, and so is the fill of a group without one.  A
+    number is decided by its value (#344): ``5.0`` is the position 5, while
+    ``1.5``, a nan and an infinity are a ``ValueError``; a sequence, a
+    string and a complex number with an imaginary part are no number of a
+    position and a ``TypeError``.  A bool is the integer it is; the default
+    is the package's own, ``None`` is refused where nothing can hold it.
 
     A date and a duration are refused by the rules of their kind, in the
     words of the temporal operation - unless ``refuses_temporal``: a kernel
@@ -623,15 +677,15 @@ def check_position_or_count_fill(func_name: object, fill_value: AFillValue, refu
         return
     if temporal_kind(fill_value) is not None and not refuses_temporal:
         return
-    # (a python int is one, a bool among them; a scalar of numpy tells its
-    # kind by its dtype and has no length - an array has one, even of no
-    # dimension, and is no scalar the compiled backend could take.  Another
-    # Integral of python is no integer numpy or the compiler know)
-    if isinstance(fill_value, int):
+    # (a scalar of numpy tells its kind by its dtype and has no length - an
+    # array has one, even of no dimension, and is no scalar the compiled
+    # backend could take.  Another number of python is no number numpy or
+    # the compiler know)
+    number = resolve_fill_number(fill_value, "i")
+    if resolve_fill_kind(number) in ("b", "i", "u") and not hasattr(number, "__len__"):
         return
-    kind = getattr(getattr(fill_value, "dtype", None), "kind", None)
-    if kind in ("b", "i", "u") and not hasattr(fill_value, "__len__"):
-        return
+    if resolve_fill_kind(number) == "f":
+        raise ValueError(refusal.format(func=func_name, fill=fill_value))
     raise TypeError(refusal.format(func=func_name, fill=fill_value))
 
 
@@ -706,11 +760,14 @@ def is_beyond_float_range(fill_value: AFillValue, dtype: npt.DTypeLike) -> bool:
 
 def check_fill_of_result(fill_value: AFillValue, dtype: npt.DTypeLike, requested: bool) -> None:
     """Refuse a fill a result of numbers or flags does not hold, in every
-    backend alike: a fill of another type with a ``TypeError`` - a float for
-    integers, a complex number for floats, a float for a flag, a string or a
-    byte string for any of them - and a fill out of the range of an integer,
-    a flag or a float with a ``ValueError``, a finite float beyond the
-    largest one of the dtype among them (``is_beyond_float_range``).  A fill
+    backend alike: a fill of another type with a ``TypeError`` - a complex
+    number for floats or integers, a string or a byte string for any of them
+    - and a number the result cannot hold with a ``ValueError``: one out of
+    the range of an integer, a flag or a float, a finite float beyond the
+    largest one of the dtype among them (``is_beyond_float_range``), and a
+    float that is no whole number among integers or flags.  A number is
+    decided by its value (#344, ``resolve_fill_number``): ``3.0`` among
+    integers is the integer 3, ``3+0j`` among floats the float 3.0.  A fill
     is never cut.
 
     Where the caller asked for no dtype (``requested`` false), the dtype is
@@ -726,17 +783,21 @@ def check_fill_of_result(fill_value: AFillValue, dtype: npt.DTypeLike, requested
     result_kind = resolve_dtype_kind(dtype)
     if fill_kind is None or fill_kind in TEMPORAL_KINDS or result_kind not in NUMERIC_KINDS:
         return
-    if fill_kind == "f" and result_kind in INTEGER_KINDS and not requested:
-        return
     words = {"fill": fill_value, "dtype": name_numpy_dtype(dtype)}
+    number = resolve_fill_number(fill_value, result_kind)
+    fill_kind = cast("str", resolve_fill_kind(number))
+    if fill_kind == "f" and result_kind in "b" + INTEGER_KINDS:
+        if result_kind in INTEGER_KINDS and not requested:
+            return
+        raise ValueError(FILL_NOT_WHOLE.format(**words))
     if fill_kind not in HELD_FILL_KINDS[result_kind]:
         raise TypeError(FILL_NOT_HELD.format(fill_word=FILL_WORDS.get(fill_kind, "a value"), **words))
     if result_kind in "b" + INTEGER_KINDS:
         bounds = resolve_integer_range(dtype)
-        if bounds is not None and not bounds[0] <= int(cast("SupportsInt", fill_value)) <= bounds[1]:
+        if bounds is not None and not bounds[0] <= int(cast("SupportsInt", number)) <= bounds[1]:
             raise ValueError(FILL_OUT_OF_RANGE.format(low=bounds[0], high=bounds[1], **words))
         return
-    if is_beyond_float_range(fill_value, dtype):
+    if is_beyond_float_range(number, dtype):
         low, high = cast("tuple[np.floating, np.floating]", resolve_float_range(dtype))
         # (as numpy writes a float of the dtype - formatted, it would be a float64)
         raise ValueError(FILL_OUT_OF_RANGE.format(low=str(low), high=str(high), **words))
@@ -834,7 +895,10 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
     of its own - no other function answers objects.  The sort and the topk
     answer in the dtype of the values and take none at all.  A function that
     hands out strings answers in a dtype of strings at least as wide as they
-    are.
+    are.  A float answer takes no integer dtype (#344): no function of float
+    or complex values, and none that answers a float of integers or flags
+    (``functions.answers_float_of_integers``) - the mean of ``[1, 2]`` in
+    int64 is refused, its sum is not.
     """
     spec = function_spec(func)
     if dtype is None or spec is None or spec.result is object:
@@ -862,6 +926,12 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
         # an object column says nothing of what it holds
         return
     values = name_dtype(values_dtype)
+    if kind in INTEGER_KINDS and (
+        values_kind in "fc" or (values_kind in "b" + INTEGER_KINDS and answers_float_of_integers(func))
+    ):
+        # (the squared magnitudes of complex values are real)
+        answer = "complex number" if values_kind == "c" and func not in complex_real_result else "float"
+        raise TypeError(DTYPE_FLOAT_ANSWER_NOT_INTEGER.format(values=values, answer=answer, **words))
     if values_kind in STRING_KINDS and hands_out_values(func):
         # a group is answered with one of its strings: a dtype of strings, as
         # wide as the strings are - python strings have no width
@@ -900,6 +970,28 @@ def check_temporal_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype
         raise TypeError(
             DTYPE_TEMPORAL_ANSWER_KEPT.format(values=name_dtype(values_dtype), func=func, dtype=name_numpy_dtype(dtype))
         )
+
+
+def check_integer_answer(lowest: SupportsInt, highest: SupportsInt, dtype: npt.DTypeLike) -> None:
+    """Refuse an integer answer the integer dtype asked for cannot hold (#318),
+    told by the smallest and the largest answer of a call - an answer is
+    never wrapped into a narrower dtype.  Without numpy the integers of
+    python have no range, and nothing is refused.
+
+    Example: a sum of ``[100, 100, 100]`` asked for in int8 is 300, which is
+    refused; a sum of ``[1, 2, 3]`` is 6, which int8 holds.
+    """
+    bounds = resolve_integer_range(dtype)
+    if bounds is None:
+        return
+    low, high = bounds
+    # (each end against its own bound: the answer named is the same whether
+    # the fill, which the dtype holds, is among the answers or not)
+    for answer, is_beyond in ((highest, int(highest) > high), (lowest, int(lowest) < low)):
+        if is_beyond:
+            raise ValueError(
+                ANSWER_OUT_OF_RANGE.format(answer=int(answer), dtype=name_numpy_dtype(dtype), low=low, high=high)
+            )
 
 
 # ---------------------------------------------------------------------------

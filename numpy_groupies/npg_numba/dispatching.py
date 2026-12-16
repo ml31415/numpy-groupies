@@ -18,6 +18,10 @@ import numpy.typing as npt
 
 from numpy_groupies.driver import aliasing
 from numpy_groupies.dtypes import (
+    Narrowing,
+    answer_with_placeholders,
+    cast_into_requested,
+    resolve_narrowing,
     resolve_output_dtype,
     scalar_dtype,
     widen_strings,
@@ -208,6 +212,32 @@ def _check_topk(extra: tuple[Any, ...]) -> ExtraValues:
     return check_topk_k(k), largest
 
 
+def _answer_with_placeholders(
+    aggregate: Callable[..., AResult],
+    func: str,
+    narrowing: Narrowing,
+    group_idx: npt.NDArray[np.integer],
+    a: AValue,
+    size: int | tuple[int, ...] | npt.NDArray[np.integer] | None,
+    fill_value: AFillValue,
+    order: RavelOrder,
+    axis: int | None,
+    skip_negative_idx: bool,
+    arguments: dict[str, Any],
+) -> AResult:
+    """The answer of a call in a narrower integer dtype whose derived dtype
+    does not hold the fill (#318): the operation ``aggregate`` asked twice in
+    the derived dtype (``dtypes.answer_with_placeholders``) - the loops of the
+    kernels stay as they are."""
+
+    def compute(computing_dtype: np.dtype, computing_fill: AFillValue) -> AResult:
+        return aggregate(
+            group_idx, a, size, computing_fill, order, computing_dtype, axis, skip_negative_idx, **arguments
+        )
+
+    return answer_with_placeholders(compute, narrowing, func, fill_value)
+
+
 # the checks of the arguments an operation has of its own, by the name of the
 # function - asked once per call, before the driver is reached
 # what a caller hands over is whatever the caller wrote: the check takes it
@@ -315,12 +345,31 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             and a.shape[0] == group_idx.size
         ):
             a_key = a.dtype
+            # a narrower integer dtype is cast into, with the range checked:
+            # the call computes in the derived dtype (#318)
+            narrowing = resolve_narrowing(func, dtype, a_key, len(group_idx), fill_value) if dtype is not None else None
+            if narrowing is not None and not narrowing.holds_fill:
+                return _answer_with_placeholders(
+                    aggregate,
+                    func,
+                    narrowing,
+                    group_idx,
+                    a,
+                    size,
+                    fill_value,
+                    order,
+                    axis,
+                    skip_negative_idx,
+                    {**dict(zip(extra_names, extra, strict=True)), **kwargs},
+                )
             # the rows of the call, skipped ones included: the dtype of a sum
             # is derived from the arguments, and no label is read for it
             n_key = len(group_idx) if (func in _N_DEPENDENT_FUNCS and a_key in _N_DEPENDENT_ADTYPES) else 0
             try:
                 # a dtype that is no key of the cache raises there, which is caught
-                plan_dtype, plan_fill = _dtype_fill_plan(func, a_key, dtype, fill_value, n_key, False)
+                plan_dtype, plan_fill = _dtype_fill_plan(
+                    func, a_key, dtype if narrowing is None else narrowing.computing, fill_value, n_key, False
+                )
             except TypeError:
                 # unhashable dtype/fill_value - resolve on the slow path
                 plan_dtype = None
@@ -342,6 +391,8 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                     ret = cast(AResult, ret)
                 if is16 and dtype is None and is_float16_fill(plan_fill):
                     ret = cast(AResult, round_float16(ret))
+                if narrowing is not None:
+                    ret = cast_into_requested(ret, narrowing.requested)
                 return ret
 
         validated = validate_input(
@@ -354,7 +405,29 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             func_name=resolve_name(func, aliasing),
             skip_negative_idx=skip_negative_idx,
         )
+        call_idx, call_a = group_idx, a
         group_idx, a, flat_size, ndim_idx = validated[:4]
+        # a narrower integer dtype is cast into, with the range checked - the
+        # rows of the call counted as the ladder of the sums counts them
+        narrowing = None
+        if dtype is not None:
+            narrowing = resolve_narrowing(func, dtype, scalar_dtype(a), len(group_idx), fill_value)
+        if narrowing is not None:
+            if not narrowing.holds_fill:
+                return _answer_with_placeholders(
+                    aggregate,
+                    func,
+                    narrowing,
+                    call_idx,
+                    call_a,
+                    size,
+                    fill_value,
+                    order,
+                    axis,
+                    skip_negative_idx,
+                    {**dict(zip(extra_names, extra, strict=True)), **kwargs},
+                )
+            dtype = narrowing.computing
         if func == "topk":
             # the topk answers a (size, k) matrix: the axis of a 1d value
             # leaves the answer at its (size, k) and is granted, a group
@@ -411,7 +484,10 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         ret = shape_answer(ret, validated, fill_value, order, axis, func)
         if is16 and user_dtype is None and is_float16_fill(fill_value):
             ret = cast(AResult, round_float16(ret))
-        return cast_unsigned_positions(ret, unsigned_positions)
+        ret = cast_unsigned_positions(ret, unsigned_positions)
+        if narrowing is not None:
+            ret = cast_into_requested(ret, narrowing.requested)
+        return ret
 
     return aggregate
 

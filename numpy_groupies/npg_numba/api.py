@@ -8,7 +8,7 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import is_temporal_input
+from numpy_groupies.dtypes import cast_into_requested, is_temporal_input, resolve_narrowing, scalar_dtype
 from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_and_dtype, resolve_fill_value, unwrap_scalar_fill
 from numpy_groupies.functions import aggregate_common_doc, answers_position
 from numpy_groupies.inputs import (
@@ -29,6 +29,7 @@ from numpy_groupies.validation import (
     check_function_arguments,
     check_topk_input,
     count_groups,
+    resolve_position_or_count_fill,
 )
 
 
@@ -83,6 +84,13 @@ def _flat_temporal_answer(
     if funcname == "topk":
         # a group index of more dimensions is refused, as in the numpy backend
         check_topk_input(ndim_idx)
+    # a position or a count in a narrower integer dtype (#318): computed in
+    # intp and checked once shaped - the positions in the raveled values are
+    # no answer yet, the ones along the axis are.  (intp holds every fill of
+    # a narrower dtype, and no value of dates or durations is narrowed)
+    narrowing = resolve_narrowing(funcname, dtype, scalar_dtype(flat_a), len(flat_idx), fill_value)
+    if narrowing is not None:
+        dtype = narrowing.computing
     if answers_position(funcname):
         # the default of a position is no value of the input: resolved here,
         # it marks the absent groups, and the unraveling of the positions
@@ -103,7 +111,8 @@ def _flat_temporal_answer(
         skip_negative_idx=skip_negative_idx,
         **kwargs,
     )
-    return shape_answer(ret, validated, fill_value, order, axis, funcname)
+    ret = shape_answer(ret, validated, fill_value, order, axis, funcname)
+    return ret if narrowing is None else cast_into_requested(ret, narrowing.requested)
 
 
 def aggregate(
@@ -144,6 +153,7 @@ def aggregate(
     # holds
     fill_value = unwrap_scalar_fill(fill_value)
     check_fill_and_dtype(funcname, fill_value, dtype, getattr(a, "dtype", None))
+    fill_value = resolve_position_or_count_fill(funcname, fill_value)
     check_function_arguments(funcname, kwargs)
 
     a_dtype = getattr(a, "dtype", None)

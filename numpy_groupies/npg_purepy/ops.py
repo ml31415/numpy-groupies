@@ -9,10 +9,9 @@ import math
 import numbers
 import operator
 from collections.abc import Callable, Sequence
-from fractions import Fraction
 from typing import Any
 
-from numpy_groupies.interpolation import PythonNumber, interpolate
+from numpy_groupies.interpolation import interpolate
 from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX, check_quantile_arguments
 
 # the warnings the scalars of numpy give where their arithmetic makes a nan or
@@ -374,90 +373,6 @@ def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
 def _percentile(x: Sequence[Any], q: float = 50.0, method: str = "linear") -> Any:
     """The percentile is the quantile in percent."""
     return _quantile(x, q / 100.0, method=method)
-
-
-# ---------------------------------------------------------------------------
-# the float answers of integers, exact
-#
-# Asked for in an integer dtype, a float answer cuts its fraction towards zero
-# (#284) - the one of its exact value, which ``int()`` of a ``Fraction`` cuts:
-# a float rounded from it first would carry a mean beyond 2**53 to the next
-# integer.  (The quantiles take the float answer where it holds the integers,
-# see ``_exact_quantile``.)
-
-
-def _exact_mean(x: Sequence[Any]) -> Fraction:
-    """The mean of the integers of one group, exact."""
-    return Fraction(sum(int(val) for val in x), len(x))
-
-
-# below this a float holds every half of an integer
-_HALVES_HELD_BY_FLOAT = 2**52
-
-
-def _exact_quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Fraction | PythonNumber:
-    """The quantile of the integers of one group, cut from the value the
-    float fraction of the way between the two neighbours names.
-
-    Between neighbours below 2**52 the float answer is taken, as every
-    backend takes it: the fraction is a float, and the tenth of a span is
-    none - the exact value of ``0.3`` of the way from 0 to 10 lies below 3,
-    which the float answer rounds onto.  The exact value is the one beyond,
-    where the float answer loses the integers themselves; a middle is exact
-    either way.
-    """
-    check_quantile_arguments("quantile", q, method)
-    values = sorted(int(val) for val in x)
-    lower_index, upper_index, gamma = _quantile_neighbours(len(values), q, method)
-    lower, upper = values[lower_index], values[upper_index]
-    if max(abs(lower), abs(upper)) < _HALVES_HELD_BY_FLOAT:
-        return interpolate(lower, upper, gamma)
-    # (a float is a dyadic fraction, which Fraction takes as it is)
-    return lower + (upper - lower) * Fraction(float(gamma))
-
-
-def _exact_percentile(x: Sequence[Any], q: float = 50.0, method: str = "linear") -> Fraction | PythonNumber:
-    """The percentile of the integers of one group, exact."""
-    return _exact_quantile(x, q / 100.0, method=method)
-
-
-def _exact_median(x: Sequence[Any]) -> Fraction | PythonNumber:
-    """The median of the integers of one group, exact - the quantile at a
-    half, as the float median takes it."""
-    return _exact_quantile(x, 0.5)
-
-
-def _exact_var(x: Sequence[Any], ddof: int = 0) -> Fraction | None:
-    """The variance of the integers of one group, exact."""
-    count = len(x)
-    if count - ddof <= 0:
-        # no degrees of freedom - the group takes the fill value
-        return None
-    values = [int(val) for val in x]
-    total = sum(values)
-    return Fraction(count * sum(val * val for val in values) - total * total, count) / (count - ddof)
-
-
-def _exact_std(x: Sequence[Any], ddof: int = 0) -> int | None:
-    """The standard deviation of the integers of one group, cut towards zero
-    already: the root of the variance cut to an integer first - no integer
-    lies between the root of a number and the root of its integer part."""
-    var = _exact_var(x, ddof=ddof)
-    if var is None:
-        return None
-    return math.isqrt(int(var))
-
-
-# the operations of the float answers, beside the one that answers their
-# integers exactly in an integer dtype
-EXACT_OF_INTEGERS: dict[Callable[..., Any], Callable[..., Any]] = {
-    _mean: _exact_mean,
-    _median: _exact_median,
-    _quantile: _exact_quantile,
-    _percentile: _exact_percentile,
-    _var: _exact_var,
-    _std: _exact_std,
-}
 
 
 def _is_integer(value: Any) -> bool:
