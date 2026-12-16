@@ -1,23 +1,15 @@
-"""The numba implementation of aggregate: compiled per-dtype kernels behind
-one dispatch, with ``out=`` support and caching for custom callables.
-``dispatch`` is the table of that dispatch, as in every backend: every name of
-a function and its aliases, with the operation of this backend behind it.
+"""The numba implementation of aggregate: compiled kernels behind one
+dispatch (``dispatch``, every name of a function and its aliases), with
+``out=`` and compiled custom callables.
 
-``aggregate`` is the entry point; the modules beside it hold one kernel per
-function of the package, under that function's name.  A kernel is the compiled
-driver of its operation and nothing else, callable from jitted code and from
-python alike - the jitted call resolves the output dtype from the numba types
-at compile time, the python one from the dtype of the array, so the two cannot
-answer with different dtypes.  Shapes are refused at compile time, the array
-dtypes and the fill value in the python call; there is no further validation:
-``group_idx`` must be flat, 1d and of an integer dtype, the values flat, 1d
-and numeric.
-
-Called from python a kernel takes the threads of the machine where that pays,
-like ``aggregate()`` does - the same cost model, the same team.  Called from
-jitted code it runs on the thread of its caller: compiled code that calls a
-parallel function is not cached on disk, and a caller that wants threads
-there spreads its own loop.
+Besides ``aggregate`` the module exports one kernel per function of the
+package, under its name: the compiled driver of the operation, callable from
+jitted code and from python with the same answer dtype.  ``group_idx`` must be
+flat, 1d and of an integer dtype, the values flat and 1d; shapes are refused
+at compile time, dtypes and the fill value in the python call.  From python a
+kernel takes the threads where that pays, as ``aggregate()`` does; from jitted
+code it runs on the thread of its caller (a compiled caller of a parallel
+function is not cached on disk).
 
 Every kernel takes ``(group_idx, a, size=-1, fill_value=<default>)`` plus the
 argument of its own (``ddof``, ``q``, ``dx``, ``reverse``, which sorts each

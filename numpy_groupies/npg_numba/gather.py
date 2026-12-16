@@ -42,12 +42,8 @@ def _gather_1d_mt(
     out: npt.NDArray[np.generic],
     n_threads: int,
 ) -> npt.NDArray[np.generic]:
-    """The gather across the values, in the chunks of the threads.
-
-    Every value writes its own position of ``out``, so the loop needs no state
-    at all: the result is the same whichever thread got which chunk, not even
-    in the last bits.
-    """
+    """The gather across the values, in the chunks of the threads: every value
+    writes its own position, so the result is the sequential one."""
     n_values = group_idx.size
     chunks = mt.chunk_count(n_threads, n_values)
     chunk = (n_values + chunks - 1) // chunks

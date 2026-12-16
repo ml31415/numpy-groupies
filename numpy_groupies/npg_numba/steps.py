@@ -1,9 +1,5 @@
-"""Jitted group-boundary utilities, shared with the other implementations.
-
-``step_count`` and ``step_indices`` are public; the counting-sort helpers below
-place each group's values in a contiguous block, compiled per operation so the
-artifacts of one never reach into another.
-"""
+"""The runs of equal labels (``step_count``, ``step_indices``, public) and the
+counting sort that places the values of every group in a contiguous block."""
 
 import numpy as np
 import numpy.typing as npt
@@ -45,15 +41,13 @@ def step_indices(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
     return indices
 
 
-# the counting sort: every group's values in a contiguous block, in input
-# order, cut into ranges of about equal value count for the parallel path.
-# Plain functions - every operation compiles its own named copies (see the
-# note in ``kernel.build.build_kernel``).
+# the counting sort, as plain functions: every operation compiles its own
+# named copies
 
 
 def group_count(group_idx: npt.NDArray[np.integer], n_groups: int, skip_negative_idx: bool) -> npt.NDArray[np.int64]:
-    """bounds-checked per-group element counts; a negative index counts in no
-    group where it is skipped, and is refused otherwise"""
+    """The number of the values of every group, the indices bounds-checked; a
+    negative index is skipped or refused."""
     counts = np.zeros(n_groups, np.int64)
     for i in range(len(group_idx)):
         g = group_idx[i]
@@ -68,7 +62,7 @@ def group_count(group_idx: npt.NDArray[np.integer], n_groups: int, skip_negative
 
 
 def group_starts(counts: npt.NDArray[np.int64]) -> npt.NDArray[np.int64]:
-    """first index of each group-block"""
+    """The first position of the block of every group."""
     return np.cumsum(counts) - counts
 
 
@@ -78,8 +72,8 @@ def group_place(
     cursor: npt.NDArray[np.int64],
     a_sorted: npt.NDArray[np.number],
 ) -> None:
-    """scatter the values into their group-blocks - a negative index is one
-    the count skipped (it refused the others)"""
+    """Scatter the values into the blocks of their groups, past ``cursor``;
+    a negative index is one the count skipped."""
     for i in range(len(group_idx)):
         g = group_idx[i]
         if g < 0:
@@ -92,19 +86,13 @@ def group_ranges(
     counts: npt.NDArray[np.int64],
     n_ranges: int,
 ) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.int64]]:
-    """cut the groups into ``n_ranges`` consecutive ranges of about equal *value* count
+    """The ``n_ranges + 1`` group boundaries of ranges of about equal value
+    count, and the largest block of every range.
 
-    Returns the ``n_ranges + 1`` monotone group boundaries (first at 0, last at
-    the group count) and the largest block of every range.  Equal in values,
-    not in groups: the pool hands the iterations out once, at the start, so
-    ranges of equal group count leave the thread that drew the heavy half
-    waiting - on a zipf-like distribution the call takes a multiple of the
-    sequential time.  A group bigger than the target cannot be split - it stays
-    the single group of its range, which a block that selects or orders within
-    the group requires anyway.  The largest-block counts size the per-range
-    scratch (the nan variants' filter buffer, the distinct-count hash table);
-    summed they stay within the values, so the parallel path holds no more
-    scratch than the sequential one.
+    Equal in values, not in groups: the pool hands the iterations out once,
+    and a heavy range would keep the others waiting.  A group bigger than the
+    target is a range of its own.  The largest blocks size the scratch of a
+    range; summed they stay within the values.
     """
     n_groups = counts.size
     edges = np.zeros(n_ranges + 1, np.intp)

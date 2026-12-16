@@ -60,17 +60,10 @@ def _flat_temporal_answer(
     skip_negative_idx: bool,
     kwargs: dict[str, Any],
 ) -> AResult:
-    """The answer of temporal values along an axis or of labels of more
-    dimensions: asked of the flat labels and values, and shaped after.
-
-    The engine of the temporal values knows one row of labels beside one row
-    of values - its corrections of the NaT and the ticks are made on them -
-    so the call is flattened before it, the way the numpy backend flattens
-    every call (the temporal branch of ``driver.aggregate_with``, which drops
-    the skipped rows instead and maps the positions back).  The rows of a
-    skipped negative label keep the label -1 and are skipped in the loops of
-    the kernels, which answer the positions of the input as they are.  Only a
-    function of the package reaches this, by its canonical name.
+    """The answer of temporal values along an axis or with labels of more
+    dimensions: asked of the flat labels and values (the temporal engine knows
+    one row of each) and shaped after.  The rows of a negative label keep it
+    and are skipped in the kernels.
     """
     validated = validate_input(
         group_idx,
@@ -86,20 +79,15 @@ def _flat_temporal_answer(
         # a group index of more dimensions is refused, as in the numpy backend
         check_topk_input(ndim_idx)
     # a position or a count in a narrower integer dtype (#318): computed in
-    # intp and checked once shaped - the positions in the raveled values are
-    # no answer yet, the ones along the axis are.  (intp holds every fill of
-    # a narrower dtype, and no value of dates or durations is narrowed)
+    # intp and checked once shaped, along the axis
     narrowing = resolve_narrowing(funcname, dtype, scalar_dtype(flat_a), len(flat_idx), fill_value)
     if narrowing is not None:
         dtype = narrowing.computing
     if answers_position(funcname):
-        # the default of a position is no value of the input: resolved here,
-        # it marks the absent groups, and the unraveling of the positions
-        # along an axis tells them apart, as in the numpy backend
+        # the default of a position, resolved here, marks the absent groups
+        # for the unraveling along the axis
         fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
     check_temporal_position_fill(funcname, fill_value, dtype)
-    # (the positions are answered by the kernels that take the values as they
-    # are, with the fill they are handed - the one shape_answer writes back)
     marker = position_marker(validated, fill_value)
     ret, _ = temporal_op(
         flat_idx,
@@ -132,43 +120,30 @@ def aggregate(
     try:
         funcname, op, temporal_op = dispatch[func]
     except TypeError:
-        # a func that is no key of the table names no function either: the
-        # registry answers it as a callable of the caller
+        # an unhashable func is a callable of the caller
         funcname, op, temporal_op = dispatch.custom(func)
 
     if op is None:
-        # this backend implements every function of the package, so the guard
-        # is only the table's shape
         raise missing_impl_error(funcname)
 
-    # datetime64/timedelta64 run on their int64 ticks: the temporal operation
-    # takes them apart, refuses what numpy refuses and answers a temporal
-    # value - only the functions of the package go through it, and their
-    # numpy aliases are the same functions, so np.mean gets its answer
-    # the fill value, the dtype and the function's own arguments come before
-    # the input, in every backend alike: the kernels behind this call would
-    # answer the compiler's TypingError instead.  The kind of a fill value is
-    # asked of the values and not of the answer - no count, no position and no
-    # tick of another kind is a date - of values of a dtype here, of a
-    # sequence after its validation - a fill of no dimension is the scalar it
-    # holds
+    # the fill, the dtype and the own arguments are checked before the input,
+    # as in every backend; a fill of no dimension is the scalar it holds
     a_dtype = getattr(a, "dtype", None)
     fill_value = unwrap_scalar_fill(fill_value)
     fill_value = resolve_call_fill_value(funcname, fill_value, dtype, a_dtype)
     check_function_arguments(funcname, kwargs)
 
     if a_dtype is not None and a_dtype.kind == "O" and funcname != "array":
-        # the compiled kernels have no dtype for the values of an object
-        # column - the collecting function is the one call this backend
-        # hands to the numpy implementation
+        # numba has no dtype for an object column; only the collecting
+        # function hands one to the numpy implementation
         raise TypeError(OBJECT_COLUMN_NOT_FOR_NUMBA)
 
+    # temporal values run on their int64 ticks
     if temporal_op is not None and is_temporal_input(a):
         if axis is not None or np.ndim(a) > 1 or np.ndim(group_idx) > 1:
             return _into_out(
                 _flat_temporal_answer(
                     temporal_op,
-                    # (a temporal operation is one of a function of the package)
                     cast("str", funcname),
                     group_idx,
                     a,
@@ -184,13 +159,9 @@ def aggregate(
             )
         if size is None:
             if not group_idx.size:
-                # the kernels of the operations refuse an empty input as well
                 raise ValueError(EMPTY_GROUP_IDX)
-            # the NaT rows the nan variants drop would shrink the detected
-            # group count - pin it before the filter
+            # pinned before the nan variants drop their NaT rows
             size = count_groups(group_idx)
-        # the engine skips the rows of a negative label in the loops of the
-        # kernels, and leaves them out where it asks numpy itself
         ret, _ = temporal_op(
             group_idx,
             a,
@@ -204,8 +175,6 @@ def aggregate(
         return _into_out(ret, out)
 
     if not isinstance(funcname, str):
-        # a callable of the caller: no output array of its own, its compiled
-        # loop memoized in the bounded LRU of this backend
         if out is not None:
             raise NotImplementedError(OUT_ONLY_NAMED)
         return cast(
