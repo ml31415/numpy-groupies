@@ -431,6 +431,11 @@ def _assert_same_result(got, want, func_name):
     np.testing.assert_array_almost_equal(got, want)
 
 
+def _func_name(func: Any) -> str:
+    """The name of a function of ``func_list``: the one the table shows."""
+    return getattr(func, "__name__", func)
+
+
 # the participants whose pool has been started already: the first call of a
 # participant in a process starts the threads of its pool and lets each of them
 # map the arena it allocates from, measured 2700 page faults for polars - none
@@ -464,7 +469,7 @@ def single_run(
     """
     table = {}
     for func in funcs:
-        func_name = getattr(func, "__name__", func)
+        func_name = _func_name(func)
         used_a = nana if "nan" in func_name else a
         cells: list[Any] = []
         first_result = None
@@ -674,7 +679,7 @@ def select_funcs(names: str | None) -> tuple[Any, ...]:
     """
     if not names:
         return func_list
-    known = {getattr(func, "__name__", func): func for func in func_list}
+    known = {_func_name(func): func for func in func_list}
     return tuple(known[name] for name in _parse_function_names(names, known))
 
 
@@ -688,57 +693,73 @@ def select_temporal_funcs(names: str | None) -> dict[str, tuple[Any, ...]]:
     """
     known: dict[str, Any] = {}
     for _, _, kind_funcs in TEMPORAL_TABLE:
-        known.update({getattr(func, "__name__", func): func for func in kind_funcs})
+        known.update({_func_name(func): func for func in kind_funcs})
     if not names:
         return {label: tuple(kind_funcs) for label, _, kind_funcs in TEMPORAL_TABLE}
     wanted = _parse_function_names(names, known)
     return {
-        label: tuple(known[name] for name in wanted if name in {getattr(f, "__name__", f) for f in kind_funcs})
+        label: tuple(known[name] for name in wanted if name in {_func_name(f) for f in kind_funcs})
         for label, _, kind_funcs in TEMPORAL_TABLE
     }
 
 
-def benchmark(implementations, repeat=10, size=5e5, seed=100, groups=1000, raise_errors=False, runs=1, funcs=None):
+def _measure_table(implementations, header, blocks, *, repeat, raise_errors, runs):
+    """Measure the blocks of a table and print it: the rows as they are
+    measured for a single run, the per-cell minimum of several at the end.
+
+    A block is ``(prefix, make_data, funcs, label_of)``: ``make_data()``
+    answers ``(a, nana, group_idx)`` when the block is measured,
+    ``label_of(func_name)`` is the label of a row, and ``prefix`` leads the
+    counter of the runs.
+    """
     _warm_up_allocator()
-    a, nana, group_idx = benchmark_data(size=size, seed=seed, groups=groups)
-    # the data as it is now: the participants must not write into it, and the
-    # snapshot is the one they are compared against after every function
-    snapshot = _byte_snapshot(group_idx, a, nana)
-    funcs = func_list if funcs is None else funcs
-    labels = [getattr(func, "__name__", func) for func in funcs]
-    out, label_width = _open_report("function", implementations, labels, runs)
+    labels = [label_of(_func_name(func)) for _, _, funcs, label_of in blocks for func in funcs]
+    out, label_width = _open_report(header, implementations, labels, runs)
 
     def report(label, cells):
         if out is not None:
             print(_table_row(label, cells, label_width), file=out, flush=True)
 
-    tables = []
-    for run in range(runs):
-        if runs > 1:
-            print(f"run {run + 1}/{runs}", file=sys.stderr, flush=True)
-        tables.append(
-            single_run(
-                implementations,
-                group_idx,
-                a,
-                nana,
-                repeat=repeat,
-                raise_errors=raise_errors,
-                funcs=funcs,
-                on_row=report,
-                snapshot=snapshot,
+    rows = []
+    for prefix, make_data, funcs, label_of in blocks:
+        a, nana, group_idx = make_data()
+        # the data as it is now: the participants must not write into it, and the
+        # snapshot is the one they are compared against after every function
+        snapshot = _byte_snapshot(group_idx, a, nana)
+        tables = []
+        for run in range(runs):
+            if runs > 1:
+                print(f"{prefix}run {run + 1}/{runs}", file=sys.stderr, flush=True)
+            tables.append(
+                single_run(
+                    implementations,
+                    group_idx,
+                    a,
+                    nana,
+                    repeat=repeat,
+                    raise_errors=raise_errors,
+                    funcs=funcs,
+                    on_row=lambda func_name, cells, label_of=label_of: report(label_of(func_name), cells),
+                    snapshot=snapshot,
+                )
             )
-        )
+        merged = _merge_runs(tables)
+        rows.extend((label_of(_func_name(func)), merged[_func_name(func)]) for func in funcs)
 
     if runs > 1:
-        table = _merge_runs(tables)
-        print(
-            *_table_lines("function", [(label, table[label]) for label in labels], implementations, label_width),
-            _versions_line(implementations),
-            sep="\n",
-        )
+        print(*_table_lines(header, rows, implementations, label_width), _versions_line(implementations), sep="\n")
     else:
         print(_versions_line(implementations))
+
+
+def benchmark(implementations, repeat=10, size=5e5, seed=100, groups=1000, raise_errors=False, runs=1, funcs=None):
+    block = (
+        "",
+        lambda: benchmark_data(size=size, seed=seed, groups=groups),
+        func_list if funcs is None else funcs,
+        str,
+    )
+    _measure_table(implementations, "function", [block], repeat=repeat, raise_errors=raise_errors, runs=runs)
 
 
 # The group counts of the ``--sort`` series - the default of the main table and
@@ -750,41 +771,16 @@ SORT_GROUPS = (100, 1_000, 10_000, 100_000)
 
 def sort_benchmark(implementations, *, repeat=10, size=5e5, seed=100, raise_errors=False, runs=1):
     """Measure ``func='sort'`` alone, over the group counts of ``SORT_GROUPS``."""
-    _warm_up_allocator()
-    labels = [str(groups) for groups in SORT_GROUPS]
-    out, label_width = _open_report("groups", implementations, labels, runs)
-
-    def report(label, cells):
-        if out is not None:
-            print(_table_row(label, cells, label_width), file=out, flush=True)
-
-    rows = []
-    for groups, label in zip(SORT_GROUPS, labels):
-        a, nana, group_idx = benchmark_data(size=size, seed=seed, groups=min(groups, int(size)))
-        snapshot = _byte_snapshot(group_idx, a, nana)
-        tables = []
-        for run in range(runs):
-            if runs > 1:
-                print(f"groups {label}: run {run + 1}/{runs}", file=sys.stderr, flush=True)
-            tables.append(
-                single_run(
-                    implementations,
-                    group_idx,
-                    a,
-                    nana,
-                    repeat=repeat,
-                    raise_errors=raise_errors,
-                    funcs=("sort",),
-                    on_row=lambda _func_name, cells: report(label, cells),
-                    snapshot=snapshot,
-                )
-            )
-        rows.append((label, _merge_runs(tables)["sort"]))
-
-    if runs > 1:
-        print(*_table_lines("groups", rows, implementations, label_width), _versions_line(implementations), sep="\n")
-    else:
-        print(_versions_line(implementations))
+    blocks = [
+        (
+            f"groups {groups}: ",
+            lambda groups=groups: benchmark_data(size=size, seed=seed, groups=min(groups, int(size))),
+            ("sort",),
+            lambda _func_name, groups=groups: str(groups),
+        )
+        for groups in SORT_GROUPS
+    ]
+    _measure_table(implementations, "groups", blocks, repeat=repeat, raise_errors=raise_errors, runs=runs)
 
 
 def _mt_label(n_values: int, n_groups: int) -> str:
@@ -889,49 +885,17 @@ def temporal_benchmark(
     fifth of them NaT, like the numeric table runs its plain functions on
     nan-free data.  Every row is labeled with the dtype it was measured on.
     """
-    _warm_up_allocator()
     by_kind = select_temporal_funcs(funcs) if funcs else {label: tuple(f) for label, _, f in TEMPORAL_TABLE}
-    selections = [(label, kind, by_kind[label]) for label, kind, _ in TEMPORAL_TABLE]
-    labels = [
-        f"{getattr(func, '__name__', func)} {dtype}" for dtype, _, kind_funcs in selections for func in kind_funcs
-    ]
-    out, label_width = _open_report("function", implementations, labels, runs)
-
-    def report(label, cells):
-        if out is not None:
-            print(_table_row(label, cells, label_width), file=out, flush=True)
-
-    rows = []
-    for dtype, kind, kind_funcs in selections:
-        a, nana, group_idx = temporal_benchmark_data(size=size, seed=seed, groups=groups, kind=kind)
-        snapshot = _byte_snapshot(group_idx, a, nana)
-        tables = []
-        for run in range(runs):
-            if runs > 1:
-                print(f"{dtype}: run {run + 1}/{runs}", file=sys.stderr, flush=True)
-            tables.append(
-                single_run(
-                    implementations,
-                    group_idx,
-                    a,
-                    nana,
-                    repeat=repeat,
-                    raise_errors=raise_errors,
-                    funcs=kind_funcs,
-                    on_row=lambda func_name, cells, _dtype=dtype: report(f"{func_name} {_dtype}", cells),
-                    snapshot=snapshot,
-                )
-            )
-        merged = _merge_runs(tables)
-        rows.extend(
-            (f"{getattr(func, '__name__', func)} {dtype}", merged[getattr(func, "__name__", func)])
-            for func in kind_funcs
+    blocks = [
+        (
+            f"{dtype}: ",
+            lambda kind=kind: temporal_benchmark_data(size=size, seed=seed, groups=groups, kind=kind),
+            by_kind[dtype],
+            lambda func_name, dtype=dtype: f"{func_name} {dtype}",
         )
-
-    if runs > 1:
-        print(*_table_lines("function", rows, implementations, label_width), _versions_line(implementations), sep="\n")
-    else:
-        print(_versions_line(implementations))
+        for dtype, kind, _ in TEMPORAL_TABLE
+    ]
+    _measure_table(implementations, "function", blocks, repeat=repeat, raise_errors=raise_errors, runs=runs)
 
 
 # The columns in the order they appear in the table.
