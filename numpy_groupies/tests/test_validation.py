@@ -17,8 +17,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import numpy_groupies as npg
+from numpy_groupies import validation
 from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
+    LossyConversionError,
+    OutOfRangeError,
     check_complex_dtype,
     check_fill_is_one_value,
     check_fill_kind,
@@ -43,6 +47,7 @@ from numpy_groupies.validation import (
     resolve_result_fill_number,
     resolve_topk_count,
     string_width,
+    tick_range_refusal,
 )
 
 
@@ -189,13 +194,25 @@ def test_resolve_result_fill_number_takes(fill, dtype, requested):
 @pytest.mark.parametrize(
     ("fill", "dtype", "requested", "error", "message"),
     [
-        (1.5, np.int64, True, ValueError, "fill_value 1.5 is no whole number, which a result of int64 does not hold"),
-        (np.nan, "uint8", True, ValueError, "fill_value nan is no whole number, which a result of uint8 does not hold"),
+        (
+            1.5,
+            np.int64,
+            True,
+            LossyConversionError,
+            "fill_value 1.5 is no whole number, which a result of int64 does not hold",
+        ),
+        (
+            np.nan,
+            "uint8",
+            True,
+            LossyConversionError,
+            "fill_value nan is no whole number, which a result of uint8 does not hold",
+        ),
         (
             3.5 + 0j,
             np.int64,
             True,
-            ValueError,
+            LossyConversionError,
             "fill_value (3.5+0j) is no whole number, which a result of int64 does not hold",
         ),
         (
@@ -207,66 +224,83 @@ def test_resolve_result_fill_number_takes(fill, dtype, requested):
         ),
         (1j, "float32", True, TypeError, "fill_value 1j is a complex number, which a result of float32 does not hold"),
         (1j, np.int8, True, TypeError, "fill_value 1j is a complex number, which a result of int8 does not hold"),
-        (2.0, bool, True, ValueError, "fill_value 2.0 is out of the range of bool, 0 to 1"),
-        (0.5, bool, False, ValueError, "fill_value 0.5 is no whole number, which a result of bool does not hold"),
-        (300.0, np.int8, True, ValueError, "fill_value 300.0 is out of the range of int8, -128 to 127"),
+        (2.0, bool, True, OutOfRangeError, "fill_value 2.0 is out of the range of bool, 0 to 1"),
+        (
+            0.5,
+            bool,
+            False,
+            LossyConversionError,
+            "fill_value 0.5 is no whole number, which a result of bool does not hold",
+        ),
+        # an infinity is beyond every integer
+        (np.inf, np.int8, True, OutOfRangeError, "fill_value inf is out of the range of int8, -128 to 127"),
+        (-np.inf, bool, True, OutOfRangeError, "fill_value -inf is out of the range of bool, 0 to 1"),
+        (300.0, np.int8, True, OutOfRangeError, "fill_value 300.0 is out of the range of int8, -128 to 127"),
         ("x", np.float64, False, TypeError, "fill_value 'x' is a string, which a result of float64 does not hold"),
         (b"1", np.int8, True, TypeError, "fill_value b'1' is a byte string, which a result of int8 does not hold"),
-        (300, np.int8, True, ValueError, "fill_value 300 is out of the range of int8, -128 to 127"),
-        (300, "i1", True, ValueError, "fill_value 300 is out of the range of int8, -128 to 127"),
+        (300, np.int8, True, OutOfRangeError, "fill_value 300 is out of the range of int8, -128 to 127"),
+        (300, "i1", True, OutOfRangeError, "fill_value 300 is out of the range of int8, -128 to 127"),
         (1j, "f4", True, TypeError, "fill_value 1j is a complex number, which a result of float32 does not hold"),
-        (300, np.int8, False, ValueError, "fill_value 300 is out of the range of int8, -128 to 127"),
-        (-1, "uint8", True, ValueError, "fill_value -1 is out of the range of uint8, 0 to 255"),
-        (2, bool, True, ValueError, "fill_value 2 is out of the range of bool, 0 to 1"),
-        (-1, np.dtype(bool), False, ValueError, "fill_value -1 is out of the range of bool, 0 to 1"),
+        (300, np.int8, False, OutOfRangeError, "fill_value 300 is out of the range of int8, -128 to 127"),
+        (-1, "uint8", True, OutOfRangeError, "fill_value -1 is out of the range of uint8, 0 to 255"),
+        (2, bool, True, OutOfRangeError, "fill_value 2 is out of the range of bool, 0 to 1"),
+        (-1, np.dtype(bool), False, OutOfRangeError, "fill_value -1 is out of the range of bool, 0 to 1"),
         # a finite float beyond the largest one of the dtype would be an
         # infinity - beyond the widest float, the derivation widens no further
         (
             1e300,
             np.float32,
             True,
-            ValueError,
+            OutOfRangeError,
             "fill_value 1e+300 is out of the range of float32, -3.4028235e+38 to 3.4028235e+38",
         ),
         (
             -1e10,
             "float16",
             True,
-            ValueError,
+            OutOfRangeError,
             "fill_value -10000000000.0 is out of the range of float16, -6.55e+04 to 6.55e+04",
         ),
-        (70000, np.float16, True, ValueError, "fill_value 70000 is out of the range of float16, -6.55e+04 to 6.55e+04"),
+        (
+            70000,
+            np.float16,
+            True,
+            OutOfRangeError,
+            "fill_value 70000 is out of the range of float16, -6.55e+04 to 6.55e+04",
+        ),
         # half the spacing beyond the largest float16 rounds to an infinity
         (
             65520.0,
             np.float16,
             True,
-            ValueError,
+            OutOfRangeError,
             "fill_value 65520.0 is out of the range of float16, -6.55e+04 to 6.55e+04",
         ),
         (
             2**1100,
             np.float64,
             False,
-            ValueError,
+            OutOfRangeError,
             f"fill_value {2**1100} is out of the range of float64, -1.7976931348623157e+308 to 1.7976931348623157e+308",
         ),
         (
             1e300j,
             np.complex64,
             True,
-            ValueError,
+            OutOfRangeError,
             "fill_value 1e+300j is out of the range of complex64, -3.4028235e+38 to 3.4028235e+38",
         ),
     ],
     ids=_named,
 )
 def test_resolve_result_fill_number_refuses(fill, dtype, requested, error, message):
-    """A fill of another type than the result is a ``TypeError``, a number the
-    result does not hold - out of the range of an integer, a flag or a float,
-    or no whole number among integers and flags - a ``ValueError``."""
+    """A fill of another type than the result is a ``TypeError``, a number
+    out of the range of an integer, a flag or a float an ``OutOfRangeError``,
+    and one inside it that is no whole number among integers and flags a
+    ``LossyConversionError``."""
     with pytest.raises(error) as raised:
         resolve_result_fill_number(fill, dtype, requested)
+    assert raised.type is error
     assert str(raised.value) == message
 
 
@@ -311,25 +345,38 @@ def test_check_fill_kind_refuses(fill, values, words):
 
 
 @pytest.mark.parametrize(
-    ("build", "arguments", "message"),
+    ("build", "arguments", "error", "message"),
     [
         # a date or a duration of another unit that the unit of the values
         # holds no whole number of ticks of (#335)
         (
             fill_unit_refusal,
             (np.timedelta64(-1500, "ms"), np.dtype("m8[s]")),
+            LossyConversionError,
             (
                 "fill_value np.timedelta64(-1500,'ms') is no whole number of the ticks of timedelta64[s], "
                 "the unit of the values - read in it, the fill would be cut"
             ),
         ),
+        # a tick beyond the int64 of the ticks
+        (
+            tick_range_refusal,
+            (np.timedelta64(2**62, "s"),),
+            OutOfRangeError,
+            (
+                "fill_value np.timedelta64(4611686018427387904,'s') is out of the range of int64, "
+                "-9223372036854775808 to 9223372036854775807"
+            ),
+        ),
     ],
     ids=_named,
 )
-def test_refusal_builders(build, arguments, message):
-    """The words of the complaints the backends raise where the check is
-    theirs - the rule book builds them."""
-    assert str(build(*arguments)) == message
+def test_refusal_builders(build, arguments, error, message):
+    """The exceptions and the words of the complaints the backends raise
+    where the check is theirs - the rule book builds them."""
+    refusal = build(*arguments)
+    assert type(refusal) is error
+    assert str(refusal) == message
 
 
 @pytest.mark.parametrize(
@@ -363,21 +410,28 @@ def test_check_position_or_count_fill_takes(func, fill):
             "argmax",
             5.5,
             False,
-            ValueError,
+            LossyConversionError,
             "argmax answers the position of a row - fill_value must be an integer, not 5.5",
         ),
         (
             "nanargmin",
             np.nan,
             False,
-            ValueError,
+            LossyConversionError,
             "nanargmin answers the position of a row - fill_value must be an integer, not nan",
+        ),
+        (
+            "argmax",
+            -np.inf,
+            False,
+            OutOfRangeError,
+            "argmax answers the position of a row - fill_value must be an integer, not -inf",
         ),
         (
             "len",
             1.5 + 0j,
             False,
-            ValueError,
+            LossyConversionError,
             "len answers a count of rows - fill_value must be an integer, not (1.5+0j)",
         ),
         (
@@ -408,10 +462,11 @@ def test_check_position_or_count_fill_takes(func, fill):
 def test_check_position_or_count_fill_refuses(func, fill, refuses_temporal, error, message):
     """The fill of a position and of a count is a whole number: a fill that is
     no number is a ``TypeError``, a number that is no whole one a
-    ``ValueError`` (#344)."""
+    ``LossyConversionError``."""
     assert position_or_count_refusal(func) is not None
     with pytest.raises(error) as raised:
         check_position_or_count_fill(func, fill, refuses_temporal)
+    assert raised.type is error
     assert str(raised.value) == message
 
 
@@ -722,11 +777,30 @@ def test_check_complex_dtype_refuses(func, a_dtype, dtype):
 )
 def test_check_integer_answers_refuses(answers, dtype, message):
     """The first integer answer a narrower integer dtype cannot hold is
-    refused with a ``ValueError``, not wrapped (#318) - in the order of the
-    answer, the one compiled code meets first."""
-    with pytest.raises(ValueError) as raised:
+    refused with an ``OutOfRangeError``, not wrapped - in the
+    order of the answer, the one compiled code meets first."""
+    with pytest.raises(OutOfRangeError) as raised:
         check_integer_answers(answers, dtype)
     assert str(raised.value) == message
+
+
+@pytest.mark.parametrize(
+    ("error", "bases"),
+    [
+        (npg.DtypeValueError, (ValueError,)),
+        (npg.OutOfRangeError, (npg.DtypeValueError, OverflowError)),
+        (npg.LossyConversionError, (npg.DtypeValueError,)),
+    ],
+    ids=_named,
+)
+def test_dtype_value_errors_are_one_public_family(error, bases):
+    """A value a dtype does not hold is a ``DtypeValueError``, a ``ValueError``
+    as it was since 0.16: out of its range an ``OutOfRangeError``, caught by
+    ``except OverflowError`` as numpy's own was before, inside it but held
+    only with a loss a ``LossyConversionError`` - the classes of the
+    rule book, public from the package."""
+    assert error.__bases__ == bases
+    assert getattr(validation, error.__name__) is error
 
 
 @pytest.mark.parametrize(

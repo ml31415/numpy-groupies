@@ -319,8 +319,12 @@ aggregate_common_doc = """
         range to wider integers, a float beyond the range of a float dtype to
         a wider float; with a ``dtype`` nothing widens, and the fill is a
         value of it - a fill of another type raises a ``TypeError``, one out
-        of its range a ``ValueError``.  The flags take ``True``, ``False``,
-        ``1`` or ``0``.  The fill is checked before the input.
+        of its range an ``OutOfRangeError`` (an ``OverflowError`` too), one
+        inside it that the dtype holds only with a loss (``3.5`` or a nan
+        among integers) a ``LossyConversionError`` - both a
+        ``DtypeValueError``, which is a ``ValueError``.  The flags take
+        ``True``, ``False``, ``1`` or ``0``.  The fill is checked before the
+        input.
     order: default='C'
         this is relevant only for multidimensional output.  It controls the
         layout of the output array in memory, can be ``'F'`` for fortran-style.

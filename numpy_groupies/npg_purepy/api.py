@@ -57,6 +57,8 @@ from numpy_groupies.validation import (
     TEMPORAL_VALUES_NOT_SUPPORTED,
     TOO_LARGE_FOR_SIZE,
     TOPK_NEEDS_FLAT_GROUP_IDX,
+    LossyConversionError,
+    OutOfRangeError,
     check_complex_dtype,
     check_function_arguments,
     check_integer_answers,
@@ -178,13 +180,15 @@ def _resolve_answer_type(op: Callable[..., Any], dtype: npt.DTypeLike | None) ->
 def _as_integer(answer: Any) -> int:
     """The answer of a group as a python integer - a float of a callable of
     the caller's own cut towards zero, as numpy casts it (a function of the
-    package answers no float in an integer dtype, #344); a nan and an
-    infinity are refused."""
+    package answers no float in an integer dtype, #344); a nan is refused as
+    held only with a loss, an infinity as beyond every integer."""
     try:
         return int(answer)
     except (ValueError, OverflowError):
-        if answer != answer or answer in (math.inf, -math.inf):
-            raise ValueError(NO_INTEGER_OF_ANSWER.format(answer=answer)) from None
+        if answer != answer:
+            raise LossyConversionError(NO_INTEGER_OF_ANSWER.format(answer=answer)) from None
+        if answer in (math.inf, -math.inf):
+            raise OutOfRangeError(NO_INTEGER_OF_ANSWER.format(answer=answer)) from None
         raise
 
 

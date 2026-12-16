@@ -100,6 +100,8 @@ def test_combine_labels_not_dense():
         (lambda: npg.combine_labels([[[0, 1]], [[0, 1]]]), ValueError, "1d"),
         (lambda: npg.combine_labels([[0, 1], [0]]), ValueError, "same lengths"),
         (lambda: npg.combine_labels([]), ValueError, "at least one"),
+        # 2**64 combinations of 64 columns of two labels each
+        (lambda: npg.combine_labels([[0, 1]] * 64), npg.OutOfRangeError, "do not fit into an int64"),
     ],
     ids=[
         "label_contiguous 2d",
@@ -107,11 +109,13 @@ def test_combine_labels_not_dense():
         "combine_labels 2d",
         "combine_labels lengths",
         "combine_labels empty",
+        "combine_labels beyond int64",
     ],
 )
 def test_group_labels_refuse_bad_input(call, error, words):
-    with pytest.raises(error, match=words):
+    with pytest.raises(error, match=words) as refusal:
         call()
+    assert refusal.type is error
 
 
 def test_old_names():

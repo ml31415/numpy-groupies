@@ -9,7 +9,7 @@ import numba as nb
 import numpy as np
 import pytest
 
-from numpy_groupies import aggregate, npg_numba
+from numpy_groupies import LossyConversionError, OutOfRangeError, aggregate, npg_numba
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.tests.kernels.helpers import BOOL_A, FLOAT_A, GROUP_IDX, INT_A
 from numpy_groupies.validation import (
@@ -344,10 +344,10 @@ def test_kernel_refuses_duration_as_fill_of_position_or_count(kernel_name, answe
 # the one difference a compiler forces.  A kernel takes no dtype, so the answer
 # widens by the fill: in compiled code by its type, which is known at typing (a
 # float among integers gives float64), while its value is known only at run
-# time - a value the answer cannot hold is refused there with a ``ValueError``
-# instead of widening it.  A fill of a type the answer does not hold is refused
-# at typing, with the exception and the words of ``aggregate()``, the type of
-# the fill in place of its value.
+# time - a value the answer cannot hold is refused there instead of widening
+# it, one out of its range with an ``OutOfRangeError``.  A fill of a
+# type the answer does not hold is refused at typing, with the exception and
+# the words of ``aggregate()``, the type of the fill in place of its value.
 _INT8_A = INT_A.astype(np.int8)
 _UINT64_A = INT_A.astype(np.uint64)
 _FLOAT32_A = FLOAT_A.astype(np.float32)
@@ -386,14 +386,14 @@ _FILL_ANSWERS = [
 # ``aggregate()`` does, and compiled code refuses - its answer is fixed with
 # the type: the kernel, the values, the fill and the refusal of compiled code
 _FILL_ANSWERED_BY_VALUE = [
-    ("max", _INT8_A, 300, ValueError),
+    ("max", _INT8_A, 300, OutOfRangeError),
     # a 0-d array is the scalar it holds (#304) - compiled code knows it as an array
     ("max", _INT8_A, np.array(300), TypeError),
-    ("sum", _UINT64_A, -1, ValueError),
-    ("max", INT_A, np.uint64(2**63), ValueError),
-    ("sum", _FLOAT32_A, 1e300, ValueError),
+    ("sum", _UINT64_A, -1, OutOfRangeError),
+    ("max", INT_A, np.uint64(2**63), OutOfRangeError),
+    ("sum", _FLOAT32_A, 1e300, OutOfRangeError),
     # a string longer than the strings of the values (#268)
-    ("max", _STRING_A, "long string", ValueError),
+    ("max", _STRING_A, "long string", LossyConversionError),
     # a month is a day of the calendar, which compiled code does not count
     ("max", _DAY_A, np.datetime64("1970-02", "M"), TypeError),
     # a number is decided by its value (#344) - in compiled code by its type:
@@ -429,8 +429,8 @@ _FILL_REFUSALS = [
 
 # the float fills a position, a count or a flag does not hold by their value -
 # no whole number, or none of the two flags: the python call refuses them as
-# ``aggregate()`` does, with a ValueError, and compiled code by their type,
-# with a TypeError (#344)
+# ``aggregate()`` does, with a LossyConversionError (an OutOfRangeError for a
+# flag), and compiled code by their type, with a TypeError
 _FILL_REFUSED_BY_VALUE = [
     ("argmax", FLOAT_A, 2.5),
     ("len", FLOAT_A, np.nan),
@@ -470,12 +470,18 @@ def test_kernel_answers_fill_as_aggregate_does(style, kernel_name, values, fill_
 
 @pytest.mark.parametrize(
     ("kernel_name", "values", "fill_value", "error"),
-    _FILL_ANSWERED_BY_VALUE + [(*row, TypeError) for row in _FILL_REFUSED_BY_VALUE],
+    _FILL_ANSWERED_BY_VALUE
+    + [(*row, TypeError) for row in _FILL_REFUSED_BY_VALUE]
+    # a duration whose tick in the unit of the values is beyond int64 -
+    # numpy before 2.5 wraps the cast of ``aggregate()`` silently, which then
+    # refuses it as no whole number of the ticks, so it stands here alone
+    + [("max", INT_A.astype("m8[ns]"), np.timedelta64(2**62, "s"), OutOfRangeError)],
     ids=_fill_case_id,
 )
 def test_jitted_kernel_refuses_fill_its_answer_cannot_widen_for(kernel_name, values, fill_value, error):
-    with pytest.raises(error):
+    with pytest.raises(error) as refusal:
         _call_kernel("jitted", kernel_name, values, fill_value)
+    assert refusal.type is error
 
 
 @pytest.mark.parametrize(
@@ -493,6 +499,7 @@ def test_kernel_refuses_fill_as_aggregate_does(style, kernel_name, values, fill_
         words = re.sub(rf"(?<!\w){re.escape(repr(fill_value))}(?!\w)", str(nb.typeof(fill_value)), words)
     with pytest.raises(type(refusal.value)) as actual:
         _call_kernel(style, kernel_name, values, fill_value)
+    assert actual.type is refusal.type
     assert str(actual.value) == words
 
 
