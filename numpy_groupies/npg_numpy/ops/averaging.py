@@ -199,11 +199,9 @@ def var_op(
             else:
                 a = a.astype(np.int64) - origins.astype(np.int64)[group_idx]
     counts = np.bincount(group_idx, minlength=size)
+    sums: npt.NDArray[np.inexact]
     if is_complex_input(a):
-        # np.bincount takes no complex weights - the floating views of the
-        # real and imaginary parts are accumulated separately
-        sums = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", a.real), minlength=size)
-        sums = sums + 1j * np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", a.imag), minlength=size)
+        sums = sum_complex_groups(group_idx, a, size, np.complex128)
     else:
         sums = np.bincount(
             group_idx,
