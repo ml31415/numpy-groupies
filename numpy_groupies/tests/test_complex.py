@@ -171,8 +171,9 @@ _PARTS_CASES = {
 }
 
 
-# numpy and numba read a list as the array of it
-@deselect_when(lambda impl, form: form == "list" and not is_purepy(impl))
+@deselect_when(
+    lambda impl, form: form == "list" and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
+)
 @pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["all-rows", "skipped-row"])
 @pytest.mark.parametrize(
     ("case", "dtype", "form"),
@@ -271,8 +272,9 @@ def test_median_of_poisoned_group(impl, a_dtype, poisoned_part):
     assert np.isnan(res[0].real) and np.isnan(res[0].imag), res[0]
 
 
-# numpy and numba read a list as the array of it
-@deselect_when(lambda impl, form: form == "list" and not is_purepy(impl))
+@deselect_when(
+    lambda impl, form: form == "list" and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
+)
 @pytest.mark.parametrize(
     ("a_dtype", "form"),
     [(np.complex64, "array"), (np.complex128, "array"), (np.complex128, "list")],
@@ -577,8 +579,9 @@ def test_list_input(impl):
     assert_result_dtype(impl, res, np.complex128)
 
 
-# numpy and numba read a list as the array of it
-@deselect_when(lambda impl, form: form == "list" and not is_purepy(impl))
+@deselect_when(
+    lambda impl, form: form == "list" and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
+)
 @pytest.mark.parametrize("form", ["array", "list"])
 @pytest.mark.parametrize("func", complex_order_funcs + complex_arg_funcs)
 def test_order_functions_follow_numpy_lexicographic(impl, func, form):

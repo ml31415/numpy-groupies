@@ -70,8 +70,10 @@ def test_skipped_rows_are_in_no_group(impl, rng, func, size):
 
 
 @not_purepy
-# numpy refuses some functions of temporal values
-@deselect_when(lambda func, unit: _is_refused_temporal(func, np.dtype(unit)))
+@deselect_when(
+    lambda func, unit: _is_refused_temporal(func, np.dtype(unit)),
+    reason="numpy refuses some functions of temporal values",
+)
 @pytest.mark.parametrize(
     "func",
     ["max", "nanmax", "argmax", "argmin", "nanargmax", "nanargmin", "first", "mean", "sort", "len", "cumsum", "median"],
@@ -95,8 +97,10 @@ def test_skipped_rows_of_temporal_values(impl, func, unit):
 # no row in a group
 
 
-# the pure python backend knows no temporal values, and numpy refuses some functions of them
-@deselect_when(lambda impl, func, a: a.dtype.kind in "mM" and (is_purepy(impl) or _is_refused_temporal(func, a.dtype)))
+@deselect_when(
+    lambda impl, func, a: a.dtype.kind in "mM" and (is_purepy(impl) or _is_refused_temporal(func, a.dtype)),
+    reason="the pure python backend knows no temporal values, and numpy refuses some functions of them",
+)
 @pytest.mark.parametrize(
     "func",
     ["sum", "max", "argmax", "first", "median", "mean", "var", "std", "sort", "array", "topk", "len"]
@@ -138,8 +142,9 @@ def test_every_label_negative(impl, func, a, labels):
 # what is refused
 
 
-# the pure python backend takes no axis
-@deselect_when(lambda impl, case: case.get("axis", False) and is_purepy(impl))
+@deselect_when(
+    lambda impl, case: case.get("axis", False) and is_purepy(impl), reason="the pure python backend takes no axis"
+)
 @pytest.mark.parametrize(
     "case",
     [
@@ -173,8 +178,10 @@ def test_refused(impl, case):
 # the forms of the input and of the answer
 
 
-# only the numba backend writes into an array of the caller
-@deselect_when(lambda impl, case: case.get("out", False) and not is_numba(impl))
+@deselect_when(
+    lambda impl, case: case.get("out", False) and not is_numba(impl),
+    reason="only the numba backend writes into an array of the caller",
+)
 @pytest.mark.parametrize(
     "case",
     [
@@ -227,8 +234,7 @@ def test_forms_of_input(impl, case):
             assert got is kwargs["out"]
 
 
-# the pure python backend takes no axis and no labels of more dimensions
-@not_purepy
+@not_purepy("the pure python backend takes no axis and no labels of more dimensions")
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize(
     ("func", "fill_value", "dtype"),
@@ -261,8 +267,7 @@ _BEYOND_EXACT_MEANS = [[2.0**62, 13 * 2.0**57], [2.0**60, np.nan]]
 _BEYOND_EXACT_ROWS = np.array([[2**62, 5, 2**60, 2**62], [-(2**61), 7, 2**58, 2**61]])
 
 
-# the pure python backend takes no axis and no labels of more dimensions
-@not_purepy
+@not_purepy("the pure python backend takes no axis and no labels of more dimensions")
 @pytest.mark.parametrize(
     "group_idx, a, func, kwargs, want",
     [

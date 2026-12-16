@@ -572,8 +572,9 @@ _OUT_OF_RANGE_FILLS = [
 _HANDING_OUT = frozenset({"first", "last", "min", "max", "mode", "topk", "nanfirst", "nanlast", "nanmin", "nanmax"})
 
 
-# a flag handed out holds a flag
-@deselect_when(lambda func, values: values.dtype == bool and func not in _COMPUTING)
+@deselect_when(
+    lambda func, values: values.dtype == bool and func not in _COMPUTING, reason="a flag handed out holds a flag"
+)
 @pytest.mark.parametrize(("func", "group_idx", "kwargs"), _FILLING, ids=_named)
 @pytest.mark.parametrize(("values", "fill_value"), _OUT_OF_RANGE_FILLS, ids=_named)
 def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx, kwargs, values, fill_value):
@@ -731,8 +732,7 @@ def test_derived_dtype_counts_all_rows_of_the_call(
         assert np.asarray(impl.aggregate(group_idx, values, **kwargs)).dtype == want
 
 
-# the pure python backend takes no labels of more dimensions and no axis
-@not_purepy
+@not_purepy("the pure python backend takes no labels of more dimensions and no axis")
 @pytest.mark.parametrize(
     ("group_idx", "values", "kwargs"),
     [

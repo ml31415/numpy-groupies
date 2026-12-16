@@ -25,8 +25,7 @@ from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
 from numpy_groupies.tests.helpers import assert_refuses_alike, not_purepy, numba_only
 
-# the pure python backend knows no datetime64 or timedelta64 values
-pytestmark = not_purepy
+pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 
 NAT = np.iinfo(np.int64).min
 
@@ -277,8 +276,7 @@ def test_along_axis_refuses_as_reference(impl, func, call, kind, dims):
         )
 
 
-# out= is an argument of the numba backend
-@numba_only
+@numba_only("out= is an argument of the numba backend")
 def test_along_axis_answers_into_out(impl):
     # the answer of the flat call is written into the array the caller hands
     a = _values("M8[s]")

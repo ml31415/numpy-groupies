@@ -62,8 +62,10 @@ def _make_inputs(func, adtype, rng):
     return group_idx, a
 
 
-# the float functions take no bool input
-@deselect_when(lambda func, adtype: adtype is np.bool_ and func in ("mean", "median", "std", "var", "trapezoid"))
+@deselect_when(
+    lambda func, adtype: adtype is np.bool_ and func in ("mean", "median", "std", "var", "trapezoid"),
+    reason="the float functions take no bool input",
+)
 def test_matches_slow_path(rng, func, adtype):
     group_idx, a = _make_inputs(func, adtype, rng)
     # a numpy-integer size bypasses the fast path and runs the full machinery
@@ -74,8 +76,10 @@ def test_matches_slow_path(rng, func, adtype):
         np.testing.assert_array_equal(fast, ref)
 
 
-# no separate nan variant, or measured elsewhere
-@deselect_when(lambda func: func in ("len", "prod", "sumofsquares", "trapezoid", "anynan", "allnan"))
+@deselect_when(
+    lambda func: func in ("len", "prod", "sumofsquares", "trapezoid", "anynan", "allnan"),
+    reason="no separate nan variant, or measured elsewhere",
+)
 def test_nan_variants(rng, func, adtype):
     group_idx = rng.integers(0, 6, 300)
     a = rng.random(300)

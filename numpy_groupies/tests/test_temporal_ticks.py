@@ -23,8 +23,7 @@ from numpy_groupies import npg_numba
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.tests.helpers import deselect_when, impl_name, not_purepy
 
-# the pure python backend knows no datetime64 or timedelta64 values
-pytestmark = not_purepy
+pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 
 NAT = np.iinfo(np.int64).min
 INT64_MAX = np.iinfo(np.int64).max
@@ -100,8 +99,7 @@ def test_cut_of_durations_matches_reference(impl, func, extra, form):
     np.testing.assert_array_equal(got, aggregate_ref(group_idx, a, func=func, **kwargs))
 
 
-# numpy refuses the median of dates
-@deselect_when(lambda func, kind: kind.startswith("M") and "median" in func)
+@deselect_when(lambda func, kind: kind.startswith("M") and "median" in func, reason="numpy refuses the median of dates")
 @pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian"])
 @pytest.mark.parametrize("kind", ["M8[ns]", "m8[ns]"])
 def test_mean_and_median_of_extreme_ticks_are_exact(impl, rng, func, kind):

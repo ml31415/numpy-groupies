@@ -24,8 +24,7 @@ from numpy_groupies.functions import answers_one_per_item
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when, impl_name, not_purepy, numpy_only
 
-# the pure python backend knows no datetime64 or timedelta64 values
-pytestmark = not_purepy
+pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 
 # the datetime64 cases run on a coarse unit and on nanoseconds - the ns ticks
 # are the ones float64 cannot represent exactly
@@ -613,8 +612,10 @@ def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_va
     )
 
 
-# numpy refuses these functions of dates
-@deselect_when(lambda func, kind: kind.startswith("M") and func in ("cumsum", "nanmedian", "sum"))
+@deselect_when(
+    lambda func, kind: kind.startswith("M") and func in ("cumsum", "nanmedian", "sum"),
+    reason="numpy refuses these functions of dates",
+)
 @pytest.mark.parametrize("func", [func for func in NO_VALUE_FILL_FUNCS if func != "argmax"])
 @pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
 @pytest.mark.parametrize(
@@ -733,8 +734,7 @@ def test_timedelta_refusals(impl, func):
         impl.aggregate(group_idx, a, func=func, size=1)
 
 
-# the compiled callables of the numba backend take numeric values only
-@numpy_only
+@numpy_only("the compiled callables of the numba backend take numeric values only")
 def test_custom_callable_sees_values(impl):
     # a callable of the caller's own sees the values as they came - and its
     # result comes back in the dtype the call asks for

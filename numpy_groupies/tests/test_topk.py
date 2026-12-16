@@ -181,8 +181,9 @@ _BAD_GROUP_IDX = (
 )
 
 
-# the pure python implementation has no axis
-@deselect_when(lambda impl, kwargs: is_purepy(impl) and "axis" in kwargs)
+@deselect_when(
+    lambda impl, kwargs: is_purepy(impl) and "axis" in kwargs, reason="the pure python implementation has no axis"
+)
 @pytest.mark.parametrize(("group_idx", "a", "kwargs"), _BAD_GROUP_IDX)
 def test_flat_group_index_rule_is_same_in_every_backend(impl, group_idx, a, kwargs):
     """A call the matrix of the topk cannot answer is refused alike.
@@ -304,8 +305,10 @@ def test_group_index_of_more_than_one_dimension_is_refused(impl):
         impl.aggregate(group_idx, a, func="topk", k=1)
 
 
-# the pure python backend refuses temporal values
-@deselect_when(lambda impl, dtype: is_purepy(impl) and np.dtype(dtype).kind == "M")
+@deselect_when(
+    lambda impl, dtype: is_purepy(impl) and np.dtype(dtype).kind == "M",
+    reason="the pure python backend refuses temporal values",
+)
 @pytest.mark.parametrize("largest", [True, False])
 @pytest.mark.parametrize("dtype", [np.float64, np.int64, np.complex128, "M8[ns]"])
 def test_long_rows_match_reference(impl, rng, largest, dtype):

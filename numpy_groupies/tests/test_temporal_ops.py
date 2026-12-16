@@ -17,8 +17,7 @@ from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import build_temporal_op
 from numpy_groupies.tests.helpers import not_purepy, numpy_only
 
-# the pure python backend knows no datetime64 or timedelta64 values
-pytestmark = not_purepy
+pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 
 
 def test_every_function_has_temporal_operation(impl):
