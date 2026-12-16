@@ -267,14 +267,6 @@ npg.mean(group_idx, a)                    # one of its functions
 
 In the Numba module, the functions are the kernels — the compiled drivers, which are leaner than the aggregate of the module and are the ones jitted code can reach.
 
-The older names are kept: `aggregate_np`, `aggregate_nb` (`None` without numba) and `aggregate_py` are the aggregates of the three implementations.
-
-```python
-from numpy_groupies import aggregate_nb as aggregate  # numba
-from numpy_groupies import aggregate_np as aggregate  # numpy
-from numpy_groupies import aggregate_py as aggregate  # pure python
-```
-
 All implementations share the calling syntax, support every function and produce the same results up to floating-point error. An input or an argument an implementation does not take raises `NotImplementedError` - `out=` outside the Numba implementation, and temporal values, `axis` and labels of more dimensions in the pure Python one. The pure Python implementation answers a list of Python numbers, with a `dtype` the ones of its kind (`int` for `int64`, `float` for `float32`), not its width.
 
 | Implementation | Needs        | Notes |

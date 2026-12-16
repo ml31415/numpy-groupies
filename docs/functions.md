@@ -297,8 +297,11 @@ An `object` column holds whatever it is given: the numbers of a mixed column, th
 - **The sums and the averages** need a dtype NumPy can cast to: the NumPy implementation refuses them, the pure Python one computes them. The running sums and products (`cumsum`, `cumprod` and their `nan` forms) are computed by both.
 
 ```python
-npg.aggregate_np(gi, np.array([3, 1, 2], dtype=object), func="min")   # 1 - the values are ordered like python orders them
-npg.aggregate_np(gi, np.array([3, 1, 2], dtype=object), func="argmin") # 1 - the position of the smallest value
+import numpy_groupies.npg_numpy as npg
+
+gi = np.array([0, 0, 0])
+npg.aggregate(gi, np.array([3, 1, 2], dtype=object), func="min")   # 1 - the values are ordered like python orders them
+npg.aggregate(gi, np.array([3, 1, 2], dtype=object), func="argmin") # 1 - the position of the smallest value
 ```
 
 ## Helper functions
