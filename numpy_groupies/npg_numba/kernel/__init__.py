@@ -7,7 +7,8 @@ scratch arrays - and a handful of tiny jitted building blocks:
 forced_fill) -> state``
     allocates the scratch arrays, including the ``out`` result array.  The
     auxiliary dtype carries the widened accumulation dtype of the dispersion
-    kernels (the running deviation sum); every other operation ignores it.
+    kernels (the running deviation sum) and the dtype the running kernels
+    accumulate in (``running``); every other operation ignores it.
 ``seed(state, a)``
     optional pre-loop initialization that needs input data (the min/max
     scratch of the integer exactness gates)
@@ -18,8 +19,12 @@ forced_fill) -> state``
     trapezoid - and the zero an operation without one is called with.  The
     driver reaches the building blocks positionally, so a block that uses the
     value names it, and one that ignores it leaves it as ``extra``)
-``record(state, ri, i)``
-    optional per-position side effect of the cumulative kernels
+the write of a row of the running kernels (``nton``)
+    their state holds ``running``, the running value of every group in the
+    aux dtype, and ``out``, the answer of every row in the out dtype: the
+    factory writes the one into the other after every update, range-checked
+    where the out dtype is a narrower integer dtype (#318) - one write for
+    every running kernel, which none of them spells out
 ``gate(state, n_values)``
     optional pass over the whole state between the accumulation and the
     finishing pass: an exactness check, or the answers of every group at once

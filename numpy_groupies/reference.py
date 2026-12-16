@@ -60,7 +60,7 @@ from numpy_groupies.validation import (
     check_fill_of_result,
     check_filling_with_none,
     check_function_arguments,
-    check_integer_answer,
+    check_integer_answers,
     check_position_or_count_fill,
     check_requested_dtype,
     check_string_function,
@@ -929,20 +929,25 @@ def _computing_dtype(
     return None
 
 
-def _refuse_an_answer_out_of_range(name: str, results: dict[int, Any], dtype: npt.DTypeLike | None) -> None:
+def _refuse_an_answer_out_of_range(
+    name: str, results: dict[int, Any], positions: dict[int, Any], dtype: npt.DTypeLike | None
+) -> None:
     """an integer answer the integer dtype asked for cannot hold is refused
     (#318) - computed in the values, it is not wrapped into the narrower
-    dtype.  The collecting function answers the values of a group as objects,
-    and the ticks of dates and durations are no answer computed of numbers"""
+    dtype.  The first one in the order of the answer is named: of the groups
+    in their order, of an answer per row in the order of the rows.  The
+    collecting function answers the values of a group as objects, and the
+    ticks of dates and durations are no answer computed of numbers"""
     if dtype is None or np.dtype(dtype).kind not in "iu" or name in _REF_COLLECTING:
         return
-    answers = [np.asarray(value) for value in results.values()]
-    answers = [answer for answer in answers if answer.size and answer.dtype.kind in "biu"]
-    if not answers:
-        return
-    lowest = min(answer.min() for answer in answers)
-    highest = max(answer.max() for answer in answers)
-    check_integer_answer(lowest, highest, dtype)
+    if name in _REF_ONE_PER_ITEM:
+        rows = sorted(
+            (int(row), value) for group, values in results.items() for row, value in zip(positions[group], values)
+        )
+        answers = [np.asarray(value) for _, value in rows]
+    else:
+        answers = [np.asarray(value) for value in results.values()]
+    check_integer_answers((answer for answer in answers if answer.dtype.kind in "biu"), dtype)
 
 
 def aggregate_ref(
@@ -1101,7 +1106,7 @@ def aggregate_ref(
             continue
         positions[group] = pos
         results[group] = value
-    _refuse_an_answer_out_of_range(name, results, dtype)
+    _refuse_an_answer_out_of_range(name, results, positions, dtype)
 
     if name in _REF_COLLECTING:
         # the result is a sequence per group, so the object array of them is

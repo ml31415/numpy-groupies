@@ -58,7 +58,7 @@ from numpy_groupies.validation import (
     TOPK_NEEDS_FLAT_GROUP_IDX,
     check_complex_dtype,
     check_function_arguments,
-    check_integer_answer,
+    check_integer_answers,
     check_integer_variance_span_overflow,
     check_requested_dtype,
     check_scalar_input,
@@ -244,7 +244,7 @@ def _check_narrowed_answer(funcname: str, dtype: npt.DTypeLike, vals: Sequence[A
         return
     if not ret or resolve_narrowing_dtype(funcname, dtype, np.asarray(vals).dtype, n) is None:
         return
-    check_integer_answer(min(ret), max(ret), dtype)
+    check_integer_answers(ret, dtype)
 
 
 def aggregate(

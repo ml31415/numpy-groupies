@@ -8,7 +8,7 @@ numpy: the pure python implementation loads before numpy is known to exist.
 from __future__ import annotations
 
 import operator
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any, SupportsInt, cast
 
 from numpy_groupies.functions import (
@@ -972,26 +972,31 @@ def check_temporal_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype
         )
 
 
-def check_integer_answer(lowest: SupportsInt, highest: SupportsInt, dtype: npt.DTypeLike) -> None:
-    """Refuse an integer answer the integer dtype asked for cannot hold (#318),
-    told by the smallest and the largest answer of a call - an answer is
-    never wrapped into a narrower dtype.  Without numpy the integers of
-    python have no range, and nothing is refused.
+def answer_range_refusal(answer: SupportsInt, dtype: npt.DTypeLike) -> ValueError:
+    """The complaint about an integer answer the integer dtype asked for
+    cannot hold (#318), in the words compiled code builds as well."""
+    low, high = cast("tuple[int, int]", resolve_integer_range(dtype))
+    return ValueError(ANSWER_OUT_OF_RANGE.format(answer=int(answer), dtype=name_numpy_dtype(dtype), low=low, high=high))
 
-    Example: a sum of ``[100, 100, 100]`` asked for in int8 is 300, which is
-    refused; a sum of ``[1, 2, 3]`` is 6, which int8 holds.
+
+def check_integer_answers(answers: Iterable[SupportsInt], dtype: npt.DTypeLike) -> None:
+    """Refuse the first of the integer answers of a call - in the order of
+    the answer, a group after a group, a row after a row - that the integer
+    dtype asked for cannot hold (#318): an answer is never wrapped into a
+    narrower dtype.  Every implementation names the same one, compiled code
+    the one it meets first where it writes the answer.  Without numpy the
+    integers of python have no range, and nothing is refused.
+
+    Example: the sums ``[300, 2, -200]`` asked for in int8 are refused for
+    the 300; a sum of ``[1, 2, 3]`` is 6, which int8 holds.
     """
     bounds = resolve_integer_range(dtype)
     if bounds is None:
         return
     low, high = bounds
-    # (each end against its own bound: the answer named is the same whether
-    # the fill, which the dtype holds, is among the answers or not)
-    for answer, is_beyond in ((highest, int(highest) > high), (lowest, int(lowest) < low)):
-        if is_beyond:
-            raise ValueError(
-                ANSWER_OUT_OF_RANGE.format(answer=int(answer), dtype=name_numpy_dtype(dtype), low=low, high=high)
-            )
+    for answer in answers:
+        if not low <= int(answer) <= high:
+            raise answer_range_refusal(answer, dtype)
 
 
 # ---------------------------------------------------------------------------

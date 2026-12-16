@@ -20,7 +20,6 @@ from numpy_groupies.driver import aliasing
 from numpy_groupies.dtypes import (
     Narrowing,
     answer_with_placeholders,
-    cast_into_requested,
     resolve_narrowing,
     resolve_output_dtype,
     scalar_dtype,
@@ -42,7 +41,7 @@ from numpy_groupies.inputs import (
 )
 from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
 from numpy_groupies.npg_numba.kernel.call import StateLayout
-from numpy_groupies.npg_numba.kernel.checks import resolve_fill_plan
+from numpy_groupies.npg_numba.kernel.checks import narrow_answers, resolve_fill_plan
 from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS, is_float16_fill, round_float16
 from numpy_groupies.npg_numba.mt import (
     GROUP_MT_MIN_VALUES,
@@ -169,10 +168,14 @@ def _dtype_fill_plan(
         return _resolve_dtype_fill_plan(func, a_dtype, dtype, fill_value, n, scalar)
 
 
-def _aux_dtype(handle: KernelHandle, a_dtype: np.dtype, out_dtype: np.dtype) -> np.dtype:
-    """The auxiliary (widened accumulation) dtype of the dispersion kernels."""
+def _aux_dtype(handle: KernelHandle, a_dtype: np.dtype, out_dtype: np.dtype, narrowing: Narrowing | None) -> np.dtype:
+    """The auxiliary (widened accumulation) dtype of the dispersion kernels,
+    and the derived dtype a running kernel computes in where it writes into a
+    narrower integer dtype (``KernelHandle.narrows_at_write``)."""
     if handle.aux_widen:
         return np.result_type(a_dtype, np.float64)
+    if narrowing is not None and handle.narrows_at_write:
+        return narrowing.computing
     return out_dtype
 
 
@@ -348,11 +351,14 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             # a narrower integer dtype is cast into, with the range checked:
             # the call computes in the derived dtype (#318)
             narrowing = resolve_narrowing(func, dtype, a_key, len(group_idx), fill_value) if dtype is not None else None
-            if narrowing is not None and not narrowing.holds_fill:
+            # a running kernel writes into the narrower dtype itself, every
+            # other answer is narrowed in one pass after the kernel (#318)
+            narrowing_after = None if handle.narrows_at_write else narrowing
+            if narrowing_after is not None and not narrowing_after.holds_fill:
                 return _answer_with_placeholders(
                     aggregate,
                     func,
-                    narrowing,
+                    narrowing_after,
                     group_idx,
                     a,
                     size,
@@ -368,7 +374,12 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             try:
                 # a dtype that is no key of the cache raises there, which is caught
                 plan_dtype, plan_fill = _dtype_fill_plan(
-                    func, a_key, dtype if narrowing is None else narrowing.computing, fill_value, n_key, False
+                    func,
+                    a_key,
+                    dtype if narrowing_after is None else narrowing_after.computing,
+                    fill_value,
+                    n_key,
+                    False,
                 )
             except TypeError:
                 # unhashable dtype/fill_value - resolve on the slow path
@@ -379,7 +390,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                     a,
                     -1 if size is None else size,
                     plan_dtype,
-                    _aux_dtype(handle, a_key, plan_dtype),
+                    _aux_dtype(handle, a_key, plan_dtype, narrowing),
                     _driver_fill(handle, plan_fill),
                     extra,
                     skip_negative_idx,
@@ -391,8 +402,8 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                     ret = cast(AResult, ret)
                 if is16 and dtype is None and is_float16_fill(plan_fill):
                     ret = cast(AResult, round_float16(ret))
-                if narrowing is not None:
-                    ret = cast_into_requested(ret, narrowing.requested)
+                if narrowing_after is not None:
+                    ret = narrow_answers(ret, narrowing_after.requested)
                 return ret
 
         validated = validate_input(
@@ -412,12 +423,13 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         narrowing = None
         if dtype is not None:
             narrowing = resolve_narrowing(func, dtype, scalar_dtype(a), len(group_idx), fill_value)
-        if narrowing is not None:
-            if not narrowing.holds_fill:
+        narrowing_after = None if handle.narrows_at_write else narrowing
+        if narrowing_after is not None:
+            if not narrowing_after.holds_fill:
                 return _answer_with_placeholders(
                     aggregate,
                     func,
-                    narrowing,
+                    narrowing_after,
                     call_idx,
                     call_a,
                     size,
@@ -427,7 +439,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                     skip_negative_idx,
                     {**dict(zip(extra_names, extra, strict=True)), **kwargs},
                 )
-            dtype = narrowing.computing
+            dtype = narrowing_after.computing
         if func == "topk":
             # the topk answers a (size, k) matrix: the axis of a 1d value
             # leaves the answer at its (size, k) and is granted, a group
@@ -465,7 +477,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             a,
             flat_size,
             dtype,
-            _aux_dtype(handle, a_key, dtype),
+            _aux_dtype(handle, a_key, dtype, narrowing),
             _driver_fill(handle, position_marker(validated, fill_value)),
             extra,
             skip_negative_idx,
@@ -485,8 +497,8 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         if is16 and user_dtype is None and is_float16_fill(fill_value):
             ret = cast(AResult, round_float16(ret))
         ret = cast_unsigned_positions(ret, unsigned_positions)
-        if narrowing is not None:
-            ret = cast_into_requested(ret, narrowing.requested)
+        if narrowing_after is not None:
+            ret = narrow_answers(ret, narrowing_after.requested)
         return ret
 
     return aggregate
