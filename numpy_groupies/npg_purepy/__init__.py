@@ -1,11 +1,5 @@
-"""The pure python implementation of aggregate: the operations of the package
-computed with python numbers, behind one dispatch.
-
-The entry point of the implementation is here - the operations themselves live
-in ``ops``, the table that dispatches a name to them in ``dispatching``, and
-the composition of the groups in ``compose``.  ``dispatch`` is the table of
-that dispatch, as in every backend: every name of a function and its aliases,
-with the operation of this backend behind it.
+"""The pure python implementation of aggregate: ``aggregate`` in ``api``, the operations in ``ops``, the
+dispatch in ``dispatching``, the groups in ``compose``.
 """
 
 from __future__ import annotations
@@ -21,11 +15,7 @@ from numpy_groupies.validation import MODULE_NO_ATTRIBUTE
 __all__ = ["aggregate", "unpack"]
 
 
-# ---------------------------------------------------------------------------
-# the functions of the backend, by their name
-#
-# one entry point per function of the package, calling the entry point of the
-# backend with the name of its function
+# the functions of the backend by name, e.g. ``npg_purepy.sum``
 
 _functions = bind_functions(aggregate, function_names())
 
