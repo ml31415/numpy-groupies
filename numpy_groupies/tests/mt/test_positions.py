@@ -17,15 +17,8 @@ from numpy_groupies.tests.mt.helpers import (
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
 
-# ---------------------------------------------------------------------------
-# the argmax and the argmin: the index of the best value of every group
-#
-# They cannot be reduced in chunks the way the sums are.  Their parallel
-# path splits the data into chunks, lets every chunk look for the best value
-# of every group, and folds the chunks in the order of their index - the
-# chunk with the better value wins, and a tie is won by the chunk that comes
-# first, the way the sequential kernel keeps the first of two equal values,
-# so the result is the one of the sequential path bit for bit.
+# the chunks fold in the order of their index, a tie won by the first chunk,
+# so the answer is the sequential one bit for bit
 
 
 def _reference_arg(group_idx: np.ndarray, values: np.ndarray, func: str, n_groups: int) -> np.ndarray:

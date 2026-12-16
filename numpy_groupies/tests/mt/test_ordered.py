@@ -10,14 +10,8 @@ from numpy_groupies.tests.mt.helpers import N_GROUPS, ORDERED, assert_same, is_p
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
 
-# ---------------------------------------------------------------------------
-# the first and the last: the values that depend on the order of the input
-#
-# They cannot be reduced in chunks the way the sums are.  Their parallel
-# path splits the data into chunks, lets every chunk look for the value of
-# its own and folds the chunks in the order of their index - the first chunk
-# that has a value for a group wins for the first, the last one for the
-# last, so the result is the one of the sequential path bit for bit.
+# the chunks fold in the order of their index, so the answer is the sequential
+# one bit for bit
 
 
 def test_ordered_values_take_parallel_path(data):

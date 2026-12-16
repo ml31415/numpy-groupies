@@ -1,14 +1,5 @@
-"""The number of distinct values of every group.
-
-The distinct values are the ones that differ from their predecessor in the
-ordered group: the values that are equal count once, a zero and a minus zero
-among them, an integer and the float of the same number as well.  The nans
-are one value among themselves - a nan in either part of a complex value is a
-nan - and the plain function counts them, while its nan variant leaves them
-out.
-
-The tests compare against the group loop of :mod:`numpy_groupies.reference`, which counts
-the distinct values one group at a time.
+"""The number of distinct values of every group, against the group loop: equal values count
+once (``0.0`` and ``-0.0``, ``1`` and ``1.0``), the nans count as one value.
 """
 
 import re

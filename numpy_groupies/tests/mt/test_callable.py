@@ -13,16 +13,8 @@ from numpy_groupies.tests.mt.helpers import CUSTOM, N_GROUPS, assert_same
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
 
-# ---------------------------------------------------------------------------
-# the callable of the caller: the generic aggregation loop
-#
-# The loop applies the callable of the caller to the values of every group.
-# The counting sort stays single threaded - the values have to be together
-# where the callable is called on them - and the loop over the groups, the
-# expensive part, is cut into ranges the threads work on.  Every group
-# belongs to exactly one range and one thread, with the same code the
-# sequential loop runs - so the result is the one of the sequential loop
-# bit for bit.
+# the counting sort stays single threaded, the loop over the groups is cut into
+# ranges: every group runs on one thread, so the answer is the sequential one
 
 
 def _both_ways_with_the_pool(

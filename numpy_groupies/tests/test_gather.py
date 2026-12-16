@@ -1,9 +1,4 @@
-"""The gather of a result: the result of every group, back on the input.
-
-Every backend has its own gather - the fancy index of numpy, the jitted loop
-of numba and the plain python loop of the pure python implementation - and
-they all answer the same.
-"""
+"""The gather of a result: the answer of every group, back on the input, alike in every backend."""
 
 import numpy as np
 import pytest
@@ -17,13 +12,7 @@ from numpy_groupies.tests.helpers import is_purepy, random_values
 
 @pytest.mark.parametrize("groups", [7, 1000], ids=["few groups", "many groups"])
 def test_unpack_answers_same(impl, rng, groups):
-    """Every backend gathers the same: the result of every group, back on the input.
-
-    The labels are the groups in a shuffled order and every group holds the
-    same number of values, so the gather cannot lean on the order of the
-    labels.  The many-groups case runs it over a longer input; the parallel
-    path of the numba backend has a test of its own.
-    """
+    """Every backend gathers the same, over labels in shuffled order and groups of equal size."""
     group_idx = np.repeat(np.arange(groups), 20)
     rng.shuffle(group_idx)
     vals = random_values(rng, groups)
@@ -37,12 +26,8 @@ def test_unpack_answers_same(impl, rng, groups):
 
 @pytest.mark.mt
 def test_parallel_path_answers_same(rng):
-    """The gather of the numba implementation across the threads of the pool.
-
-    Below the threshold of the cost model the plain loop runs, so the two
-    sizes below are the two paths - and they have to answer the same, because
-    every value writes the one position of its own and no thread ever writes
-    where another one has written.
+    """The plain loop and the parallel path of the numba gather answer the same: every
+    value writes one position of its own.
     """
 
     for n in (mt.GATHER_MT_MIN_VALUES - 1, mt.GATHER_MT_MIN_VALUES, 4 * mt.GATHER_MT_MIN_VALUES):
@@ -53,12 +38,7 @@ def test_parallel_path_answers_same(rng):
 
 @pytest.mark.mt
 def test_parallel_path_keeps_shape_of_out(rng):
-    """The gather writes into the array of the caller and not into a new one.
-
-    The parallel region has to fill every position of that array and nothing
-    beside it: an array the size of which is one value off shows the last
-    chunk of the last thread running past its end.
-    """
+    """The gather fills every position of the caller's array and nothing beside it."""
 
     n = 3 * mt.GATHER_MT_MIN_VALUES + 7
     group_idx = rng.integers(0, 1000, n)
@@ -70,14 +50,7 @@ def test_parallel_path_keeps_shape_of_out(rng):
 
 
 def test_parallelism_follows_model(rng):
-    """The gather runs in a parallel region only where it pays for itself.
-
-    The gather copies one value per value and is bound by the memory: below
-    the size the cost model names, the region costs more than the work it
-    does, and the sequential loop is the one that runs.  The test says which
-    of the two runs - by the time it takes, and by the number of the threads
-    the pool is asked for.
-    """
+    """The floor of the gather is within the model's margin; below it the result is the same."""
     n_threads = mt.mt_thread_count()
     if n_threads < 2:
         pytest.skip("the machine has no second thread to compare against")
@@ -96,11 +69,7 @@ def test_parallelism_follows_model(rng):
 
 
 def test_gather_is_jitted():
-    """The gather of the results must stay jitted.
-
-    A plain python loop needs 220ms for a million values, the jitted one
-    0.8ms - and the docstring of ``unpack_into`` promises the latter.
-    """
+    """The gather of the results stays jitted, as the docstring of ``unpack_into`` promises."""
     assert isinstance(_gather_1d, Dispatcher)
 
 

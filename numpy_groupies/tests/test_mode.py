@@ -1,13 +1,5 @@
-"""The tests of the mode: the most frequent value of every group.
-
-The mode answers one value per group - the smallest of the values that
-share the highest count, the way ``scipy.stats.mode`` breaks a tie.  Like
-the topk it has no nan variant: the missing values are in no selection - a
-missing value is never the most frequent value of a group - and a group
-that holds nothing but them has no mode at all, so it takes the fill value.
-
-The backends are measured against the group loop of the reference module by
-the sweeps of the suite - this module holds the rules of the mode itself.
+"""The rules of the mode: the most frequent value of every group, the smallest on a tie
+(as ``scipy.stats.mode``); no nan variant, a missing value is never the mode.
 """
 
 import numpy as np
@@ -95,15 +87,7 @@ def test_orders_temporal_values(impl):
     "values", [[-0.0, 0.0], [0.0, -0.0], [-0.0, 0.0, 0.0]], ids=["minus-first", "plus-first", "three"]
 )
 def test_sign_of_zero_is_sign_of_first_one(impl, values):
-    """A zero of a group keeps the sign of the first zero of the group.
-
-    The two zeros are the same value - ``0.0 == -0.0`` - and every backend
-    answers the one of them, but the sign of the answer is the sign of the
-    first zero the group holds.  The numpy backend orders the values of the
-    group and takes the first of the longest run, the numba one counts them
-    in its hash table - where the two zeros share their slot - and the pure
-    python one counts them in its dict, which keeps the first key.
-    """
+    """A zero answered keeps the sign of the first zero of the group (``0.0 == -0.0``)."""
     group_idx = np.zeros(len(values), dtype=int)
     a = np.array(values)
     answer = np.asarray(impl.aggregate(group_idx, a, func="mode"))

@@ -1,14 +1,5 @@
-"""The skewness and the kurtosis of every group.
-
-Both are moments of the deviations of the values of a group from their mean:
-the skewness is the third over the second one to the three-halves power, the
-kurtosis the fourth over the square of the second one, minus the three of a
-normal distribution.  The correction for the size of the group is the one
-pandas applies, so that the estimators are unbiased for a normal
-distribution.
-
-The tests compare against the group loop of :mod:`numpy_groupies.reference`, which computes
-the moments one group at a time.
+"""The skewness and the kurtosis of every group, with the size correction pandas applies,
+against the group loop.
 """
 
 import numpy as np

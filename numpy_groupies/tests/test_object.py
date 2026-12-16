@@ -1,14 +1,5 @@
-"""The object columns: values of no dtype of their own.
-
-An object column holds whatever it is given - the numbers of a mixed column,
-the strings of a text column, the nan of a float column wrapped in objects.
-The numpy backend orders them the way python orders them, the pure python one
-does the same, and the numba one has no dtype for them and says so in its own
-words.
-
-The tests below pin the answers of the order statistics and the running
-functions, the nan of a group, the fill of a group without values and the
-refusal of the backend that cannot compile them.
+"""Object columns: ordered as python orders them by numpy and pure python; numba has no
+dtype for them and refuses them.
 """
 
 import numpy as np
