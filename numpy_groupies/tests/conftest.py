@@ -1,5 +1,6 @@
 """fixtures and collection hooks shared by the test modules"""
 
+import inspect
 import typing
 import zlib
 
@@ -11,14 +12,14 @@ from numpy_groupies import npg_numba, npg_numpy, npg_purepy
 from numpy_groupies.tests.helpers import (
     SWEEP_SIZES,
     _BackendProxy,
-    impl_name,
     is_function_available,
     is_numba,
     is_purepy,
 )
 
-# the backends the suite runs against - the module of every implementation
-_implementations = [npg_purepy, npg_numpy, npg_numba]
+# the backends the suite runs against, by name - the module of every
+# implementation, None for one that is not installed: its cases are deselected
+_BACKENDS = {"purepy": npg_purepy, "numpy": npg_numpy, "numba": npg_numba}
 
 
 class Block(typing.NamedTuple):
@@ -43,7 +44,7 @@ class Block(typing.NamedTuple):
     a_uints: npt.NDArray[np.integer]
 
 
-@pytest.fixture(params=_implementations, ids=impl_name)
+@pytest.fixture(params=list(_BACKENDS.values()), ids=list(_BACKENDS))
 def impl(request):
     """The current backend module under test, as a ``_BackendProxy``.
 
@@ -53,16 +54,37 @@ def impl(request):
     return _BackendProxy(request.param)
 
 
-@pytest.fixture
-def skip_purepy(impl):
-    """The pure python backend knows no datetime64 or timedelta64 values:
-    its arithmetic runs on python numbers, not on the ticks of temporal
-    values.  The temporal tests leave it out.  Not autouse: it would ask
-    for the backend of every test of the suite, and the tests that ask for
-    no backend at all would run three times over for nothing.
+@pytest.hookimpl(tryfirst=True)
+def pytest_generate_tests(metafunc):
+    """Parametrize ``impl`` with the backends the closest ``backends`` mark
+    names (``numba_only``, ``not_purepy``, ... of :mod:`.helpers`) - the one
+    of the test before the one of its module.
+
+    The parametrization is put first among the marks of the test, before the
+    other hooks read them: the ``impl`` fixture leaves an argument a mark of
+    the test parametrizes to that mark, and the first parametrization leads
+    the id, as the backend does in every other test.  A test that asks for no
+    ``impl`` is left alone.
     """
-    if impl_name(impl) == "purepy":
-        pytest.skip("the pure python backend knows no datetime64 or timedelta64 values")
+    marker = metafunc.definition.get_closest_marker("backends")
+    if marker is None or "impl" not in metafunc.fixturenames:
+        return
+    names = [name for name in _BACKENDS if name in marker.args]
+    only = pytest.mark.parametrize("impl", [_BACKENDS[name] for name in names], indirect=True, ids=names)
+    metafunc.definition.add_marker(only, append=False)
+
+
+def _is_deselected_case(item, params):
+    """Whether a case cannot run at all: its backend is not installed, or
+    the ``deselect_when`` mark of the test (:mod:`.helpers`) answers True for
+    its parameters."""
+    if "impl" in params and params["impl"] is None:
+        return True
+    marker = item.get_closest_marker("deselect_when")
+    if marker is None:
+        return False
+    predicate = marker.args[0]
+    return bool(predicate(**{name: params[name] for name in inspect.signature(predicate).parameters}))
 
 
 def _seeded_generator(request, name: str) -> np.random.Generator:
@@ -235,7 +257,9 @@ def scaled_block(block, n_values):
 def pytest_collection_modifyitems(config, items):
     """Deselect the combos that cannot run at all.
 
-    A parametrization of ``impl`` and ``func`` is dropped when the dispatch of
+    A case of a backend that is not installed is dropped, and a case the
+    ``deselect_when`` mark of its test names (see :func:`_is_deselected_case`):
+    a case that cannot run is not collected, rather than skipped.  A parametrization of ``impl`` and ``func`` is dropped when the dispatch of
     that backend has no such function - a missing function is not a test waiting
     to fail.  A name of no function of the package stays: the test asks for its
     refusal.  Everything else a backend cannot do signals with
@@ -257,6 +281,9 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         callspec = getattr(item, "callspec", None)
         params = callspec.params if callspec is not None else {}
+        if _is_deselected_case(item, params):
+            removed.append(item)
+            continue
         if "impl" in params and "func" in params and not is_function_available(params["impl"], params["func"]):
             removed.append(item)
             continue

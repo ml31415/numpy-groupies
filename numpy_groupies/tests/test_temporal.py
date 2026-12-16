@@ -7,8 +7,8 @@ reductions, the skipping of the nan variants, the order statistics of the
 durations, the unit of the answer, and the refusals numpy shares - and they
 run them over the aggregate entry points of both numpy based backends.  The
 pure python backend knows no temporal types: without numpy there are none, and
-it refuses the values of the dtypes by name, so its parameterizations are
-skipped here.
+it refuses the values of the dtypes by name, so the tests here are not
+collected for it (``not_purepy``).
 
 The exact arithmetic of the ticks has a module of its own
 (:mod:`.test_temporal_ticks`), and the bare kernels of the numba backend
@@ -22,9 +22,9 @@ import pytest
 
 from numpy_groupies.functions import answers_one_per_item
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import assert_refuses_alike, impl_name
+from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when, impl_name, not_purepy, numpy_only
 
-pytestmark = pytest.mark.usefixtures("skip_purepy")
+pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 
 # the datetime64 cases run on a coarse unit and on nanoseconds - the ns ticks
 # are the ones float64 cannot represent exactly
@@ -612,6 +612,10 @@ def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_va
     )
 
 
+@deselect_when(
+    lambda func, kind: kind.startswith("M") and func in ("cumsum", "nanmedian", "sum"),
+    reason="numpy refuses these functions of dates",
+)
 @pytest.mark.parametrize("func", [func for func in NO_VALUE_FILL_FUNCS if func != "argmax"])
 @pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
 @pytest.mark.parametrize(
@@ -623,8 +627,6 @@ def test_fill_naming_temporal_value_is_taken(impl, func, kind, fill_value):
     # whole number of ticks, a value of the same kind in another unit, and the
     # missing value as a nan - the empty group holds it, a row of a skipped
     # label of the answers per row
-    if kind.startswith("M") and func in ("cumsum", "nanmedian", "sum"):
-        pytest.skip("numpy refuses it for dates")
     if fill_value == "one second in ms":
         fill_value = np.array(1000).astype(kind.replace("[s]", "[ms]"))[()]
     group_idx = np.array([0, 2, 0, -1])
@@ -732,11 +734,10 @@ def test_timedelta_refusals(impl, func):
         impl.aggregate(group_idx, a, func=func, size=1)
 
 
+@numpy_only("the compiled callables of the numba backend take numeric values only")
 def test_custom_callable_sees_values(impl):
     # a callable of the caller's own sees the values as they came - and its
     # result comes back in the dtype the call asks for
-    if impl_name(impl) != "numpy":
-        pytest.skip("the compiled callables of the numba backend take numeric values only")
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-01", "2011-03-01"], dtype="M8[s]")
     seen = impl.aggregate(group_idx, a, func=lambda x: x[0], size=1, dtype="M8[s]")

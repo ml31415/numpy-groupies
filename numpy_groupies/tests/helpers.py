@@ -15,7 +15,6 @@ from functools import wraps
 import numpy as np
 import pytest
 
-from numpy_groupies import npg_numba
 from numpy_groupies.reference import aggregate_ref, reference_names
 from numpy_groupies.registry import (
     funcs_collecting,
@@ -242,7 +241,7 @@ def is_purepy(impl):
     Python numbers have a kind but no width: purepy answers a ``dtype``
     argument in the python numbers of its kind, and derives no dtype of its
     own where none is asked for.  Its other gaps have their own names - the
-    temporal ones the ``skip_purepy`` fixture, the multidimensional output
+    temporal ones the ``not_purepy`` mark, the multidimensional output
     the refusal of the backend itself.
     """
     return impl_name(impl) == "purepy"
@@ -257,23 +256,64 @@ def is_numba(impl):
     return impl_name(impl) == "numba"
 
 
-def numba_only(test):
-    """Collect ``test`` for the numba backend alone.
+class _BackendsMark:
+    """The mark that collects a test for the named backends alone.
 
-    A test of what the numba backend alone has - its kernels, ``out=``, its
-    float32 path of float16, its answers measured against the numpy backend -
-    asks for ``impl`` like every other test, and is collected for this backend
-    and no other: the other backends neither run it nor show up as skipped.
-    The backend leads the id as in every other test (``[numba-...]``),
-    wherever the decorator stands among the ones of the test.  Where numba is
-    not installed, the test is skipped.
+    A ``backends`` mark on a test, or as the ``pytestmark`` of a module on
+    every test of it, and the closest one wins - ``@numba_only`` on a test of
+    a module marked ``not_purepy``.  The ``impl`` of the test is parametrized
+    with the backends the mark names (``pytest_generate_tests`` of the
+    conftest), so the others neither run it nor show up as skipped; a backend
+    that is not installed is deselected, and a test that asks for no ``impl``
+    is left alone.
+
+    The mark is used bare (``@not_numba``, ``pytestmark = not_purepy``) or
+    with the reason for the reader (``@not_numba("numba has no object
+    columns")``, ``reason=...``; empty parentheses are the bare mark).  The
+    reason is not read at run time.
     """
-    if npg_numba is None:
-        return pytest.mark.skip(reason="numba is not installed")(test)
-    # (the parametrization of ``impl`` goes first: its id leads the others)
-    only_numba = pytest.mark.parametrize("impl", [npg_numba], indirect=True, ids=impl_name).mark
-    test.pytestmark = [only_numba, *getattr(test, "pytestmark", [])]
-    return test
+
+    def __init__(self, *names):
+        self._decorator = pytest.mark.backends(*names)
+        # (read by pytest where the mark is the ``pytestmark`` of a module)
+        self.mark = self._decorator.mark
+
+    def __call__(self, test_or_reason=None, *, reason=None):
+        if callable(test_or_reason):
+            return self._decorator(test_or_reason)
+        reason = test_or_reason if test_or_reason is not None else reason
+        return self._decorator if reason is None else self._decorator.with_args(reason=reason)
+
+
+# what the numba backend alone has - its kernels, ``out=``, its float32 path
+# of float16, its answers measured against the numpy backend
+numba_only = _BackendsMark("numba")
+# what the numpy backend alone does - the callable of the caller over
+# temporal values, its operations on the ticks
+numpy_only = _BackendsMark("numpy")
+# what the pure python backend has no part in: the temporal values, an axis
+# and labels of more dimensions, the width of a dtype (it computes with
+# python numbers, which wrap nowhere), the dtype of an answer (it answers a
+# list)
+not_purepy = _BackendsMark("numpy", "numba")
+# what the numba backend compiles nothing for: an object column, a callable
+# of the caller over strings
+not_numba = _BackendsMark("purepy", "numpy")
+
+
+def deselect_when(predicate, reason=None):
+    """The mark that deselects the cases of a test that cannot run at all.
+
+    ``predicate`` takes parameters of the case by name - ``impl`` the backend
+    module - and answers True for a case to deselect (the
+    ``pytest_collection_modifyitems`` of the conftest asks it), so the
+    decision is made at the collection and the case is not skipped at
+    runtime.  ``reason`` is for the reader:
+    ``@deselect_when(lambda impl, kwargs: is_purepy(impl) and "axis" in kwargs,
+    reason="the pure python backend takes no axis")``.
+    """
+    # (with_args: a callable alone would be taken as the test to mark)
+    return pytest.mark.deselect_when.with_args(predicate, reason=reason)
 
 
 def assert_matches_the_group_loop_values(impl, group_idx, a, func, size=None, rtol=10**-10, **kwargs):

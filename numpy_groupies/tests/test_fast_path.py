@@ -12,7 +12,7 @@ import pytest
 from numpy_groupies import npg_numba
 from numpy_groupies.dtypes import resolve_output_dtype
 from numpy_groupies.npg_numba import aggregate
-from numpy_groupies.tests.helpers import assert_refuses_alike
+from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when
 
 
 @pytest.fixture(
@@ -50,8 +50,6 @@ def func(request):
 def _make_inputs(func, adtype, rng):
     group_idx = rng.integers(0, 6, 300)
     if adtype is np.bool_:
-        if func in ("mean", "median", "std", "var", "trapezoid"):
-            pytest.skip("float functions do not accept bool input")
         a = rng.integers(0, 2, 300).astype(adtype)
     elif np.issubdtype(adtype, np.integer):
         if func in ("mean", "median", "std", "var", "trapezoid"):
@@ -64,6 +62,10 @@ def _make_inputs(func, adtype, rng):
     return group_idx, a
 
 
+@deselect_when(
+    lambda func, adtype: adtype is np.bool_ and func in ("mean", "median", "std", "var", "trapezoid"),
+    reason="the float functions take no bool input",
+)
 def test_matches_slow_path(rng, func, adtype):
     group_idx, a = _make_inputs(func, adtype, rng)
     # a numpy-integer size bypasses the fast path and runs the full machinery
@@ -74,9 +76,11 @@ def test_matches_slow_path(rng, func, adtype):
         np.testing.assert_array_equal(fast, ref)
 
 
+@deselect_when(
+    lambda func: func in ("len", "prod", "sumofsquares", "trapezoid", "anynan", "allnan"),
+    reason="no separate nan variant, or measured elsewhere",
+)
 def test_nan_variants(rng, func, adtype):
-    if func in ("len", "prod", "sumofsquares", "trapezoid", "anynan", "allnan"):
-        pytest.skip("no separate nan variant or covered elsewhere")
     group_idx = rng.integers(0, 6, 300)
     a = rng.random(300)
     a[group_idx == 2] = np.nan

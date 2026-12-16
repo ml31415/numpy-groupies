@@ -101,6 +101,8 @@ addopts = "-n auto --dist loadgroup -p numpy_groupies.tests.numba_patches"
 # splits it in two jobs, -m mt and -m "not mt", whose kernels differ
 markers = [
     "mt: the test takes the parallel path of the numba backend",
+    "backends(*names): the test is collected for the named backends alone (tests/helpers.py)",
+    "deselect_when(predicate): the cases the predicate names are deselected (tests/helpers.py)",
 ]
 
 [tool.ruff.lint]

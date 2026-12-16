@@ -12,7 +12,7 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
-from numpy_groupies.tests.helpers import is_purepy, numba_only
+from numpy_groupies.tests.helpers import deselect_when, is_purepy, not_purepy, numba_only
 
 
 def _rows(answer):
@@ -107,12 +107,10 @@ def test_integer_input_fills_with_zero(impl):
     np.testing.assert_array_equal(answer[1], [4, 0, 0])
 
 
+@not_purepy
 def test_orders_temporal_values(impl):
     """The temporal values are ordered like any other value, and their NaT is
     in no selection."""
-    if is_purepy(impl):
-        # the pure python backend knows no temporal types
-        pytest.skip("the pure python implementation has no temporal types")
     group_idx = np.array([0, 0, 0, 1])
     a = np.array(["2011-01-03", "NaT", "2011-01-01", "2011-01-05"], dtype="datetime64[s]")
     answer = _rows(impl.aggregate(group_idx, a, func="topk", k=2))
@@ -183,6 +181,9 @@ _BAD_GROUP_IDX = (
 )
 
 
+@deselect_when(
+    lambda impl, kwargs: is_purepy(impl) and "axis" in kwargs, reason="the pure python implementation has no axis"
+)
 @pytest.mark.parametrize(("group_idx", "a", "kwargs"), _BAD_GROUP_IDX)
 def test_flat_group_index_rule_is_same_in_every_backend(impl, group_idx, a, kwargs):
     """A call the matrix of the topk cannot answer is refused alike.
@@ -193,8 +194,6 @@ def test_flat_group_index_rule_is_same_in_every_backend(impl, group_idx, a, kwar
     implementation knows no axis at all, and says so before any rule of a
     function is asked.
     """
-    if is_purepy(impl) and "axis" in kwargs:
-        pytest.skip("the pure python implementation has no axis")
     with pytest.raises(ValueError, match="the topk needs a flat group index"):
         impl.aggregate(group_idx, a, func="topk", k=1, **kwargs)
 
@@ -234,7 +233,8 @@ def test_function_answers_same_as_call(impl):
     np.testing.assert_array_equal(impl.topk(group_idx, a, k=2), impl.aggregate(group_idx, a, func="topk", k=2))
 
 
-def test_temporal_input_answers_its_ticks_as_a_view(impl, skip_purepy):
+@not_purepy
+def test_temporal_input_answers_its_ticks_as_a_view(impl):
     """The topk takes no dtype - the one of the ticks neither (#269): the
     ticks of the temporal values are the int64 view of the answer."""
     group_idx = np.array([0, 0, 1])
@@ -305,6 +305,10 @@ def test_group_index_of_more_than_one_dimension_is_refused(impl):
         impl.aggregate(group_idx, a, func="topk", k=1)
 
 
+@deselect_when(
+    lambda impl, dtype: is_purepy(impl) and np.dtype(dtype).kind == "M",
+    reason="the pure python backend refuses temporal values",
+)
 @pytest.mark.parametrize("largest", [True, False])
 @pytest.mark.parametrize("dtype", [np.float64, np.int64, np.complex128, "M8[ns]"])
 def test_long_rows_match_reference(impl, rng, largest, dtype):
@@ -312,8 +316,6 @@ def test_long_rows_match_reference(impl, rng, largest, dtype):
     backend orders them with the sort of its blocks."""
     group_idx = rng.integers(0, 4, 400)
     if np.dtype(dtype).kind == "M":
-        if is_purepy(impl):
-            pytest.skip("the pure python backend refuses temporal values")
         a = rng.integers(0, 50, 400).view("M8[ns]")
     else:
         a = rng.integers(0, 50, 400).astype(dtype)

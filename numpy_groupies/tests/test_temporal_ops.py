@@ -15,11 +15,9 @@ import pytest
 from numpy_groupies import npg_numba, npg_numpy
 from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import build_temporal_op
-from numpy_groupies.tests.helpers import impl_name
+from numpy_groupies.tests.helpers import not_purepy, numpy_only
 
-# the pure python backend knows no temporal types - the same reason the
-# other temporal modules of the suite leave it out, and the same fixture
-pytestmark = pytest.mark.usefixtures("skip_purepy")
+pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 
 
 def test_every_function_has_temporal_operation(impl):
@@ -109,11 +107,10 @@ def test_temporal_operation_built_from_function(impl):
         temporal_op(np.array([0]), np.array([1], dtype="m8[s]"), 1)
 
 
+@numpy_only
 def test_numpy_backend_answers_temporal_input_on_ticks(impl):
     """The numpy backend has no kernel that takes the temporal values as
     they are - every function of it is answered on the int64 ticks."""
-    if impl_name(impl) != "numpy":
-        pytest.skip("the numpy backend is the one without a native kernel")
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-01", "2011-01-03"], dtype="M8[s]")
     res = npg_numpy.aggregate(group_idx, a, func="mean", size=1)

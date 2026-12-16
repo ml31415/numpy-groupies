@@ -34,6 +34,7 @@ from numpy_groupies.tests.helpers import (
     INT64,
     assert_requested_dtype,
     is_purepy,
+    not_purepy,
 )
 
 float_funcs = [np.std, np.var, np.mean, np.median, np.nanmedian]
@@ -117,6 +118,7 @@ def test_sum_bool_dtype_guess_ignores_empty_groups(impl):
         assert res.dtype == np.int8
 
 
+@not_purepy
 def test_integer_sums_wrap_in_accumulator(impl):
     """The sums of the integers are computed in the accumulator of their
     sign, and they wrap there - the way numpy's own sums wrap in int64 and
@@ -128,8 +130,6 @@ def test_integer_sums_wrap_in_accumulator(impl):
     The pure python implementation is the exception: it accumulates in the
     python integers, which do not wrap - the widening there is exact.
     """
-    if is_purepy(impl):
-        pytest.skip("the pure python implementation accumulates in python integers, which do not wrap")
     # the uint64 accumulator wraps: the sum of the two largest values is the
     # largest value again, the one below the end of the range
     res = impl.aggregate(np.array([0, 0]), np.array([2**64 - 1, 2**64 - 1], dtype=np.uint64), func="sum", size=1)
@@ -510,14 +510,13 @@ def test_ladder_ends_in_float64_and_never_in_float32(dtype):
     assert out == np.dtype(np.float64)
 
 
+@not_purepy
 def test_sum_of_small_integers_answers_with_ladder_dtype(impl):
     """The dtype of the answer is the one of the ladder, in every backend.
 
     The pure python implementation derives no dtype of its own - it answers
     with the python integers it accumulates.
     """
-    if is_purepy(impl):
-        pytest.skip("the pure python implementation derives no dtype")
     a = np.array([100, 100, 100], dtype=np.uint8)
     actual = impl.aggregate(np.array([0, 0, 0]), a, func="sum", size=1)
     assert np.asarray(actual).dtype == np.dtype(np.uint32)

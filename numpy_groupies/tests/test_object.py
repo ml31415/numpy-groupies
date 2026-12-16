@@ -16,20 +16,11 @@ import pytest
 
 from numpy_groupies import npg_numba
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import impl_name, numba_only
+from numpy_groupies.tests.helpers import not_numba, numba_only
 
 # the labels of the tests below: two groups with values, one without
 GROUP_IDX = np.array([0, 0, 1])
 SIZE = 3
-
-
-@pytest.fixture
-def skip_numba(impl):
-    """The numba backend compiles with the dtype of the values, and an object
-    column has none it can compile - it refuses the column in its own words.
-    """
-    if impl_name(impl) == "numba":
-        pytest.skip("the numba implementation has no dtype for an object column")
 
 
 def _object(values):
@@ -49,20 +40,23 @@ def _assert_same(got, want):
             assert one == other
 
 
-def test_min_and_max_of_object_column(impl, skip_numba):
+@not_numba
+def test_min_and_max_of_object_column(impl):
     # the values are ordered the way python orders them
     a = _object([3, 1, 2])
     _assert_same(impl.aggregate(GROUP_IDX, a, func="min", size=SIZE), [1, 2, np.nan])
     _assert_same(impl.aggregate(GROUP_IDX, a, func="max", size=SIZE), [3, 2, np.nan])
 
 
-def test_min_and_max_of_text_column(impl, skip_numba):
+@not_numba
+def test_min_and_max_of_text_column(impl):
     a = _object(["b", "a", "c"])
     _assert_same(impl.aggregate(GROUP_IDX, a, func="min", size=SIZE), ["a", "c", np.nan])
     _assert_same(impl.aggregate(GROUP_IDX, a, func="max", size=SIZE), ["b", "c", np.nan])
 
 
-def test_nan_wins_in_object_group(impl, skip_numba):
+@not_numba
+def test_nan_wins_in_object_group(impl):
     # a nan of a group wins over its other values, like numpy's min and max
     a = _object([1.0, np.nan, 3.0])
     res = impl.aggregate(GROUP_IDX, a, func="min", size=SIZE)
@@ -70,7 +64,8 @@ def test_nan_wins_in_object_group(impl, skip_numba):
     assert res[1] == 3.0
 
 
-def test_nan_wins_over_text(impl, skip_numba):
+@not_numba
+def test_nan_wins_over_text(impl):
     # the nan is not compared with the other values: numpy's object loop
     # would raise for a text and a nan
     a = _object(["a", np.nan, "c"])
@@ -79,19 +74,22 @@ def test_nan_wins_over_text(impl, skip_numba):
     assert res[1] == "c"
 
 
-def test_nan_variants_skip_the_nan(impl, skip_numba):
+@not_numba
+def test_nan_variants_skip_the_nan(impl):
     a = _object([1.0, np.nan, 3.0])
     _assert_same(impl.aggregate(GROUP_IDX, a, func="nanmin", size=SIZE), [1.0, 3.0, np.nan])
     _assert_same(impl.aggregate(GROUP_IDX, a, func="nanmax", size=SIZE), [1.0, 3.0, np.nan])
 
 
-def test_arg_extremes_of_object_column(impl, skip_numba):
+@not_numba
+def test_arg_extremes_of_object_column(impl):
     a = _object([3, 1, 2])
     _assert_same(impl.aggregate(GROUP_IDX, a, func="argmin", size=SIZE), [1, 2, -1])
     _assert_same(impl.aggregate(GROUP_IDX, a, func="argmax", size=SIZE), [0, 2, -1])
 
 
-def test_group_with_nan_has_no_position(impl, skip_numba):
+@not_numba
+def test_group_with_nan_has_no_position(impl):
     # a group holding a nan has no extreme to point at
     a = _object([1.0, np.nan, 3.0])
     _assert_same(impl.aggregate(GROUP_IDX, a, func="argmin", size=SIZE), [-1, 2, -1])
@@ -99,7 +97,8 @@ def test_group_with_nan_has_no_position(impl, skip_numba):
     _assert_same(impl.aggregate(GROUP_IDX, a, func="nanargmin", size=SIZE), [0, 2, -1])
 
 
-def test_fill_of_group_without_values(impl, skip_numba):
+@not_numba
+def test_fill_of_group_without_values(impl):
     # an object column holds a nan, so the nan is the fill of the group
     # without values
     a = _object([1, 2, 3])
@@ -113,9 +112,10 @@ _RUNNING_GROUP_IDX = np.array([0, 0, 1, 0, 1, 2, 1, 2])
 _RUNNING_NUMBERS = [np.nan, 2.5, 4.0, 3.0, np.nan, np.nan, 1.5, np.nan]
 
 
+@not_numba
 @pytest.mark.parametrize("call", [{}, {"fill_value": -1}], ids=["default", "fill"])
 @pytest.mark.parametrize("func", ["nancumsum", "nancumprod", "nancummax", "nancummin", "cummax", "cummin"])
-def test_running_functions_of_object_column(impl, skip_numba, func, call):
+def test_running_functions_of_object_column(impl, func, call):
     """The nan forms leave the nan of an object column out, the plain
     extremes carry it to the end of its group (#273); the rows of the nan
     extremes before the first value of a group hold the fill value."""
@@ -124,6 +124,7 @@ def test_running_functions_of_object_column(impl, skip_numba, func, call):
     _assert_same(list(res), list(aggregate_ref(_RUNNING_GROUP_IDX, a, func=func, **call)))
 
 
+@not_numba
 @pytest.mark.parametrize(
     ("func", "expected"),
     [
@@ -133,7 +134,7 @@ def test_running_functions_of_object_column(impl, skip_numba, func, call):
         ("nancummin", ["b", "a", "c", "a", "c", "a"]),
     ],
 )
-def test_running_extremes_of_text_column(impl, skip_numba, func, expected):
+def test_running_extremes_of_text_column(impl, func, expected):
     # the nan is not compared with a text: numpy's object loop would raise
     # for it
     group_idx = np.array([0, 0, 1, 0, 1, 0])
@@ -141,8 +142,9 @@ def test_running_extremes_of_text_column(impl, skip_numba, func, expected):
     _assert_same(list(impl.aggregate(group_idx, a, func=func)), expected)
 
 
+@not_numba
 @pytest.mark.parametrize("func", ["cumsum", "nancumsum"])
-def test_running_sum_of_text_column(impl, skip_numba, func):
+def test_running_sum_of_text_column(impl, func):
     # the texts of a group are added the way python adds them, one after the
     # other, like numpy's cumsum of an object column
     group_idx = np.array([0, 1, 0, 0])
