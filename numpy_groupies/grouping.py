@@ -27,7 +27,7 @@ import numpy.typing as npt
 
 import numpy_groupies as npg
 from numpy_groupies.registry import FuncName
-from numpy_groupies.validation import NEGATIVE_INDICES
+from numpy_groupies.validation import NEGATIVE_INDICES, NUMERIC_KINDS
 
 __all__ = ["Frame", "GroupBy", "Grouping", "KeyColumn", "MappingFrame", "groupby", "label_keys"]
 
@@ -35,8 +35,6 @@ TResult = TypeVar("TResult")
 
 # the dtype kinds with a missing value of their own
 _KINDS_WITH_MISSING = "fcmM"
-# the dtype kinds an aggregation over every column takes
-_NUMERIC_KINDS = "biufc"
 _MAX_COMBINATIONS = np.iinfo(np.int64).max
 # keys below this many labels are taken as labels however few the rows are
 _MIN_DIRECT_SPAN = 1024
@@ -53,13 +51,16 @@ def _to_labels(values: npt.NDArray[Any], sort: bool) -> tuple[npt.NDArray[np.int
 
 
 def _aggregate(
-    group_idx: npt.NDArray[Any], values: npt.NDArray[Any], func: str, size: int, **kwargs: Any
+    group_idx: npt.NDArray[Any], values: npt.NDArray[Any], func: FuncName, size: int, **kwargs: Any
 ) -> npt.NDArray[Any]:
     """One function over the values, by the labels - the aggregate of the
     package, which is the one of the best implementation there is."""
-    # the name of a function is whatever the caller wrote, and the aggregate
-    # says so where it names none - its signature spells the names out
-    return np.asarray(npg.aggregate(group_idx, values, func=cast("FuncName", func), size=size, **kwargs))
+    return np.asarray(npg.aggregate(group_idx, values, func=func, size=size, **kwargs))
+
+
+def _is_direct_span(n_labels: int, n_rows: int) -> bool:
+    """Whether labels below ``n_labels`` are few enough to be taken as they are."""
+    return n_labels < max(2 * n_rows, _MIN_DIRECT_SPAN)
 
 
 class KeyColumn(NamedTuple):
@@ -194,7 +195,7 @@ def _find_label_span(values: npt.NDArray[Any], *, check_negative: bool) -> int |
     if values.dtype.kind == "b":
         return 2
     largest = int(values.max())
-    if largest < 0 or largest >= max(2 * len(values), _MIN_DIRECT_SPAN):
+    if largest < 0 or not _is_direct_span(largest, len(values)):
         return None
     if check_negative and values.dtype.kind == "i" and values.min() < 0:
         return None
@@ -288,7 +289,7 @@ def label_keys(
     if is_dense:
         group_idx, take = combined, None
         ids = np.arange(n_combinations, dtype=np.intp)
-    elif label is False or (not label and n_combinations < max(2 * n_rows, _MIN_DIRECT_SPAN)):
+    elif label is False or (not label and _is_direct_span(n_combinations, n_rows)):
         # the ids are few enough to be the labels: nothing is labelled
         group_idx = combined
         try:
@@ -338,7 +339,7 @@ class Frame(Generic[TResult]):
 
     def is_numeric(self, name: Hashable) -> bool:
         """Whether the column is one of numbers - asked of the values, where the library does not say it cheaper."""
-        return self.get_values(name).dtype.kind in _NUMERIC_KINDS
+        return self.get_values(name).dtype.kind in NUMERIC_KINDS
 
     def build_result(
         self, grouping: Grouping, columns: dict[Hashable, npt.NDArray[Any]], *, as_column: bool
@@ -382,7 +383,7 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
 
 
 # the functions of the groupby: the plain form of ``aggregate`` and the one that skips the nans
-_REDUCTIONS: dict[str, tuple[str, str]] = {
+_REDUCTIONS: dict[str, tuple[FuncName, FuncName]] = {
     "sum": ("sum", "nansum"),
     "prod": ("prod", "nanprod"),
     "mean": ("mean", "nanmean"),

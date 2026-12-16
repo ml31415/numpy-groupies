@@ -50,6 +50,11 @@ def numba_cache_dir() -> Path:
     return Path(root) / "numpy_groupies"
 
 
+def _resolve_cache_dir(cache_dir: Path | None) -> Path:
+    """The cache directory a caller named, the one of the package by default."""
+    return numba_cache_dir() if cache_dir is None else Path(cache_dir)
+
+
 def _user_cache_dir() -> Path:
     """The user-wide cache directory, the way numba and pip place it:
     ``$XDG_CACHE_HOME``/``~/.cache`` on Linux, ``~/Library/Caches`` on macOS,
@@ -93,7 +98,7 @@ def purge_cache(cache_dir: Path | None = None, source_tree: Path | None = None) 
     of the package running.
     """
     removed = 0
-    cache = numba_cache_dir() if cache_dir is None else Path(cache_dir)
+    cache = _resolve_cache_dir(cache_dir)
     if cache.is_dir():
         before = _count_files(cache)
         shutil.rmtree(cache, ignore_errors=True)
@@ -110,10 +115,6 @@ def purge_cache(cache_dir: Path | None = None, source_tree: Path | None = None) 
         removed += 1
     return removed
 
-
-# the revision in the name of a cache file (see ``njit_stable``), which the
-# index, the data files and the lock of one function share
-_FILE_REVISION = re.compile(r"-r(\d+)-[0-9a-f]{16}\.")
 
 # the marker of a directory that was swept for a revision, the revision behind it
 _SWEEP_MARKER = ".swept-r"
@@ -141,7 +142,7 @@ def sweep_old_revisions(revision: int, cache_dir: Path | None = None) -> int:
     older version still reads or writes beside the sweep holds its lock and is
     left to the daily sweep (``sweep_unused``).
     """
-    cache = numba_cache_dir() if cache_dir is None else Path(cache_dir)
+    cache = _resolve_cache_dir(cache_dir)
     return _sweep_variants(cache, lambda variant_revision, last_use: variant_revision < revision)
 
 
@@ -154,7 +155,7 @@ def sweep_old_revisions_once(revision: int, cache_dir: Path | None = None) -> in
     compiles its kernels once more after the sweep, and keeps them: the next
     sweep is the one of the next revision.
     """
-    cache = numba_cache_dir() if cache_dir is None else Path(cache_dir)
+    cache = _resolve_cache_dir(cache_dir)
     marker = cache / f"{_SWEEP_MARKER}{revision}"
     if marker.exists():
         return 0
@@ -236,7 +237,7 @@ def sweep_unused(revision: int, max_days: float, cache_dir: Path | None = None) 
     (the ones ``sweep_old_revisions`` found in use), the ones of a later
     revision belong to a newer version of the package and stay.
     """
-    cache = numba_cache_dir() if cache_dir is None else Path(cache_dir)
+    cache = _resolve_cache_dir(cache_dir)
     limit = time.time() - max_days * _DAY
     return _sweep_variants(
         cache,
@@ -322,7 +323,7 @@ def sweep_unused_daily(revision: int, cache_dir: Path | None = None) -> int:
     max_days = max_unused_days()
     if max_days <= 0:
         return 0
-    cache = numba_cache_dir() if cache_dir is None else Path(cache_dir)
+    cache = _resolve_cache_dir(cache_dir)
     marker = cache / _UNUSED_MARKER
     try:
         if time.time() - marker.stat().st_mtime < _DAY:

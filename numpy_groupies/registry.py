@@ -152,45 +152,50 @@ _alias_builtin: dict[str | Callable[..., object], str] = {
 # numpy - ``np.sum`` is the sum.  Named and not held: this module imports no
 # numpy, and an implementation takes them of the numpy it has
 _NUMPY_ALIASES: dict[str, str] = {
+    **{
+        name: name
+        for name in [
+            "sum",
+            "any",
+            "all",
+            "prod",
+            "min",
+            "max",
+            "argmax",
+            "argmin",
+            "mean",
+            "median",
+            "quantile",
+            "percentile",
+            "std",
+            "var",
+            "array",
+            "sort",
+            "cumsum",
+            "cumprod",
+            "nansum",
+            "nanprod",
+            "nanmean",
+            "nanmedian",
+            "nanquantile",
+            "nanpercentile",
+            "nanvar",
+            "nanmax",
+            "nanmin",
+            "nanstd",
+            "nanargmax",
+            "nanargmin",
+            "nancumsum",
+            "trapezoid",
+        ]
+    },
     "add": "sum",
-    "sum": "sum",
-    "any": "any",
-    "all": "all",
     "multiply": "prod",
-    "prod": "prod",
     "amin": "min",
-    "min": "min",
     "minimum": "min",
     "amax": "max",
-    "max": "max",
     "maximum": "max",
-    "argmax": "argmax",
-    "argmin": "argmin",
-    "mean": "mean",
-    "median": "median",
-    "quantile": "quantile",
-    "percentile": "percentile",
-    "std": "std",
-    "var": "var",
-    "array": "array",
     "asarray": "array",
-    "sort": "sort",
-    "cumsum": "cumsum",
-    "cumprod": "cumprod",
-    "nansum": "nansum",
-    "nanprod": "nanprod",
-    "nanmean": "nanmean",
-    "nanmedian": "nanmedian",
-    "nanquantile": "nanquantile",
-    "nanpercentile": "nanpercentile",
-    "nanvar": "nanvar",
-    "nanmax": "nanmax",
-    "nanmin": "nanmin",
-    "nanstd": "nanstd",
-    "nanargmax": "nanargmax",
-    "nanargmin": "nanargmin",
-    "nancumsum": "nancumsum",
-    "trapezoid": "trapezoid",
 }
 
 
@@ -224,16 +229,13 @@ def get_aliasing(*extra: dict[str | Callable[..., object], str]) -> dict[str | C
     """
     alias: dict[str | Callable[..., object], str] = {k: k for k in funcs_common}
     alias.update(_alias_str)
-    alias.update((fn, fn) for fn in _alias_builtin.values())
     alias.update(_alias_builtin)
     for d in extra:
         alias.update(d)
-    alias.update((k, k) for k in set(alias.values()))
     # Treat nan-functions as firstclass member and add them directly
-    for key in set(alias.values()):
-        if key not in funcs_no_separate_nan and not key.startswith("nan"):
-            key = "nan" + key
-            alias[key] = key
+    for name in set(alias.values()):
+        if name not in funcs_no_separate_nan and not name.startswith("nan"):
+            alias["nan" + name] = "nan" + name
     return alias
 
 

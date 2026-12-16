@@ -115,6 +115,7 @@ def exact_integer_group_mean(
         negatives = np.bincount(group_idx, weights=u >= np.uint64(2**63), minlength=size)
         total -= negatives.astype(np.int64).astype(object) << 64
     present = counts > 0
+    is_default_fill = fill_value is None or isinstance(fill_value, DefaultFillMarker)
     if not np.issubdtype(dtype, np.integer):
         # python divides two integers into the float nearest to their exact
         # quotient, rounded once for every size of them (#331)
@@ -123,7 +124,6 @@ def exact_integer_group_mean(
         ret = means.astype(dtype, copy=False)
         # the fill is written in the dtype of the answer, a complex one too;
         # the marker asks for the nan of that dtype
-        is_default_fill = fill_value is None or isinstance(fill_value, DefaultFillMarker)
         ret[~present] = nan_of(dtype) if is_default_fill else fill_value
         return ret
     quotients = np.zeros(size, dtype=object)
@@ -139,7 +139,7 @@ def exact_integer_group_mean(
         fill = None  # a nan asks for the default
     elif isinstance(fill_value, (bool, np.bool_, int, np.integer)):
         fill = int(fill_value)
-    elif fill_value is None or isinstance(fill_value, DefaultFillMarker):
+    elif is_default_fill:
         fill = None  # the marker of the call asks for the default
     else:
         fill = float(cast("SupportsFloat", fill_value))
