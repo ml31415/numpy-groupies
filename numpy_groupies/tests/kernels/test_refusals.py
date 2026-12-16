@@ -396,6 +396,12 @@ _FILL_ANSWERED_BY_VALUE = [
     ("max", _STRING_A, "long string", ValueError),
     # a month is a day of the calendar, which compiled code does not count
     ("max", _DAY_A, np.datetime64("1970-02", "M"), TypeError),
+    # a number is decided by its value (#344) - in compiled code by its type:
+    # a whole float of a position and of a flag, a complex number without an
+    # imaginary part among floats
+    ("argmax", FLOAT_A, 2.0, TypeError),
+    ("any", BOOL_A, 1.0, TypeError),
+    ("sum", FLOAT_A, 5 + 0j, TypeError),
 ]
 
 # the fills the answer does not hold, refused alike: the kernel, the values,
@@ -403,14 +409,11 @@ _FILL_ANSWERED_BY_VALUE = [
 # where ``aggregate()`` names its value - compiled code writes in an integer,
 # and no float
 _FILL_REFUSALS = [
-    ("sum", FLOAT_A, 5 + 0j, True),
-    ("any", BOOL_A, 2.0, True),
+    ("sum", FLOAT_A, 5 + 1j, True),
     ("any", BOOL_A, -1, False),
     ("sum", INT_A, "x", True),
     ("sum", INT_A, b"x", True),
     ("max", _STRING_A, 5, True),
-    ("argmax", FLOAT_A, 2.0, True),
-    ("len", FLOAT_A, np.nan, True),
     ("sum", FLOAT_A, np.datetime64(1, "s"), True),
     ("max", _DATE_A, np.timedelta64(5, "s"), True),
     # a fraction of a tick names no date and no duration (#297): on the ticks
@@ -421,6 +424,17 @@ _FILL_REFUSALS = [
     # a fill the unit of the values holds no whole number of ticks of (#335)
     ("mean", _DURATION_A, np.timedelta64(-1500, "ms"), True),
     ("max", _DATE_A, np.uint64(2**63), True),
+]
+
+
+# the float fills a position, a count or a flag does not hold by their value -
+# no whole number, or none of the two flags: the python call refuses them as
+# ``aggregate()`` does, with a ValueError, and compiled code by their type,
+# with a TypeError (#344)
+_FILL_REFUSED_BY_VALUE = [
+    ("argmax", FLOAT_A, 2.5),
+    ("len", FLOAT_A, np.nan),
+    ("any", BOOL_A, 2.0),
 ]
 
 
@@ -454,14 +468,22 @@ def test_kernel_answers_fill_as_aggregate_does(style, kernel_name, values, fill_
     assert got.dtype == (want.dtype if jitted_dtype is None else jitted_dtype)
 
 
-@pytest.mark.parametrize(("kernel_name", "values", "fill_value", "error"), _FILL_ANSWERED_BY_VALUE, ids=_fill_case_id)
+@pytest.mark.parametrize(
+    ("kernel_name", "values", "fill_value", "error"),
+    _FILL_ANSWERED_BY_VALUE + [(*row, TypeError) for row in _FILL_REFUSED_BY_VALUE],
+    ids=_fill_case_id,
+)
 def test_jitted_kernel_refuses_fill_its_answer_cannot_widen_for(kernel_name, values, fill_value, error):
     with pytest.raises(error):
         _call_kernel("jitted", kernel_name, values, fill_value)
 
 
-@pytest.mark.parametrize("style", ["python", "jitted"])
-@pytest.mark.parametrize(("kernel_name", "values", "fill_value", "names_type"), _FILL_REFUSALS, ids=_fill_case_id)
+@pytest.mark.parametrize(
+    ("style", "kernel_name", "values", "fill_value", "names_type"),
+    [(style, *row) for row in _FILL_REFUSALS for style in ("python", "jitted")]
+    + [("python", *row, False) for row in _FILL_REFUSED_BY_VALUE],
+    ids=_fill_case_id,
+)
 def test_kernel_refuses_fill_as_aggregate_does(style, kernel_name, values, fill_value, names_type):
     with pytest.raises((TypeError, ValueError)) as refusal:
         aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)

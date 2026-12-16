@@ -20,10 +20,14 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import (
+    answer_with_placeholders,
+    cast_into_requested,
     check_dtype,
     is_temporal_input,
     object_nan_mask,
     resolve_held_fill,
+    resolve_narrowing,
+    scalar_dtype,
     widen_for_fill,
     widen_strings,
 )
@@ -63,6 +67,7 @@ from numpy_groupies.validation import (
     check_topk_shape,
     is_scalar_input,
     is_string_dtype,
+    resolve_position_or_count_fill,
 )
 
 # the aliases with the numpy functions in it: they name the functions of
@@ -144,6 +149,7 @@ def aggregate_with(
     # the input, in every backend alike - the kind of the fill is asked of
     # values of a dtype here, of a sequence after its validation below
     check_fill_and_dtype(funcname, fill_value, dtype, getattr(a, "dtype", None))
+    fill_value = resolve_position_or_count_fill(funcname, fill_value)
     check_function_arguments(funcname, kwargs)
     if funcname == "topk":
         kwargs["k"] = check_topk_k(kwargs.get("k", func_argument_default("topk", "k")))
@@ -160,11 +166,37 @@ def aggregate_with(
         func_name=resolve_name(func, aliasing),
         skip_negative_idx=skip_negative_idx,
     )
+    call_idx, call_a = group_idx, a
     group_idx, a, flat_size, ndim_idx = validated[:4]
     # the rows of the call, skipped ones included: the dtype of a sum is
     # derived from them, as in every backend - from the arguments, not from
     # the labels
     n_rows = len(group_idx)
+    # a narrower integer dtype is cast into, with the range checked: the call
+    # is answered in the dtype derived from the values first (#318)
+    narrowing = None
+    if dtype is not None:
+        narrowing = resolve_narrowing(funcname, dtype, scalar_dtype(a), n_rows, fill_value)
+    if narrowing is not None:
+        if not narrowing.holds_fill:
+
+            def compute(computing_dtype: np.dtype, computing_fill: AFillValue) -> AResult:
+                return aggregate_with(
+                    dispatch,
+                    call_idx,
+                    call_a,
+                    func,
+                    size=size,
+                    fill_value=computing_fill,
+                    order=order,
+                    dtype=computing_dtype,
+                    axis=axis,
+                    skip_negative_idx=skip_negative_idx,
+                    **kwargs,
+                )
+
+            return answer_with_placeholders(compute, narrowing, cast("str", funcname), fill_value)
+        dtype = narrowing.computing
     # the rows of a skipped negative label: in no group, and out of the call
     keep = None
     if skip_negative_idx:
@@ -241,4 +273,7 @@ def aggregate_with(
         # shape is (size, k), not one-out-per-in
         check_topk_shape(ret, flat_size, kwargs["k"])
     ret = shape_answer(ret, validated, fill_value, order, axis, funcname)
-    return cast_unsigned_positions(ret, unsigned_positions)
+    ret = cast_unsigned_positions(ret, unsigned_positions)
+    if narrowing is not None:
+        ret = cast_into_requested(ret, narrowing.requested)
+    return ret

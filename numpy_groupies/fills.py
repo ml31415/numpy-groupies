@@ -42,6 +42,7 @@ from numpy_groupies.validation import (
     is_string_dtype,
     position_or_count_refusal,  # noqa: F401
     resolve_dtype_kind,
+    resolve_fill_number,
 )
 
 if TYPE_CHECKING:
@@ -267,11 +268,13 @@ def check_fill_value(
 ) -> AFillValue | np.generic | npt.NDArray[np.generic]:
     """The fill value as the result holds it, refused where it holds none of it
     (``check_fill_of_result``) - ``requested`` says the dtype is the caller's.
-    A flag holds a flag, whatever the dtype, and no result of numbers or
-    flags holds a sequence (``check_fill_is_one_value``)."""
+    A number is the one it is decided to be (``resolve_fill_number``): ``3.0``
+    among integers is the integer 3.  A flag holds a flag, whatever the dtype,
+    and no result of numbers or flags holds a sequence
+    (``check_fill_is_one_value``)."""
     check_fill_is_one_value(func, fill_value, dtype)
     if answers_flag(func):
         check_fill_of_result(fill_value, bool, requested=True)
         return None
     check_fill_of_result(fill_value, dtype, requested)
-    return check_fill_value_for_dtype(fill_value, dtype)
+    return check_fill_value_for_dtype(resolve_fill_number(fill_value, resolve_dtype_kind(dtype)), dtype)

@@ -3,12 +3,12 @@ skewness and the kurtosis.
 
 The mean of integers and of ticks sums every group exactly in two words and
 answers the exact quotient - rounded once to a float, or cut towards zero for
-an integer answer.  For the moments, integer input is centered on its group's
-first value, the global min/max is tracked in the same accumulation pass, and
-the exactness gates run between the passes and raise ``OverflowError`` for
-the same inputs in every backend.
-The answers are floats - and the integers of a mean asked for in an integer
-dtype; where numpy's stubs know no element type -
+the tick of a temporal answer.  For the moments, integer input is centered on
+its group's first value, the global min/max is tracked in the same
+accumulation pass, and the exactness gates run between the passes and raise
+``OverflowError`` for the same inputs in every backend.
+The answers are floats - and the ticks of the mean of dates and durations;
+where numpy's stubs know no element type -
 ``typing.cast`` is not compiled in nopython mode - a local states the type.
 """
 
@@ -349,40 +349,31 @@ def _mean_of_words(high: int, low: int, count: int) -> float:
 @njit_stable(name="cut_mean_of_words")
 def _cut_mean_of_words(high: int, low: int, count: int) -> tuple[bool, np.uint64]:
     """The exact mean of a group from the words of its sum, its fraction cut
-    towards zero - the integer answer of numpy's mean (#284) and of the mean
-    of ticks (#282): the sign, and the floor of the magnitude, which is the
-    cut.  Assumes ``0 < count < 2**63``; the mean lies between the extremes
-    of the group, so its magnitude is a word."""
+    towards zero - the tick of the mean of dates and durations (#282): the
+    sign, and the floor of the magnitude, which is the cut.  Assumes ``0 <
+    count < 2**63``; the mean lies between the extremes of the group, so its
+    magnitude is a word."""
     negative, magnitude_high, magnitude_low = _magnitude_of_words(high, low)
     quotient, _remainder = _divide_words(magnitude_high, magnitude_low, np.uint64(count))
     return negative, quotient
 
 
-@njit_stable(name="uint64_of_magnitude")
-def _uint64_of_magnitude(negative: bool, magnitude: np.uint64) -> np.uint64:
-    """The uint64 of a sign and a magnitude - exact for a positive one, a
-    negative one wraps like numpy's cast of a negative integer into an
-    unsigned dtype."""
-    if negative and magnitude != _ZERO:
-        return _ALL_BITS - magnitude + _ONE
-    return magnitude
-
-
 @njit_stable(name="int64_of_magnitude")
 def _int64_of_magnitude(negative: bool, magnitude: np.uint64) -> int:
     """The int64 of a sign and a magnitude - exact up to 2**63 for a negative
-    one and 2**63 - 1 for a positive one, the mean of every group of int64;
-    the mean of uint64 values beyond 2**63 - 1 wraps into it like numpy's
-    cast of it.  A negative sign with the magnitude zero - a negative mean
-    above -1, cut - is the zero.  The two's complement of the uint64 answer,
-    read as the int64 of its bits."""
-    return _int64_of_bits(_uint64_of_magnitude(negative, magnitude))
+    one and 2**63 - 1 for a positive one, the mean of every group of ticks.
+    A negative sign with the magnitude zero - a negative mean above -1, cut -
+    is the zero.  The two's complement of the magnitude, read as the int64 of
+    its bits."""
+    if negative and magnitude != _ZERO:
+        return _int64_of_bits(_ALL_BITS - magnitude + _ONE)
+    return _int64_of_bits(magnitude)
 
 
 # the mean of a group as the answer takes it: the float of an inexact answer,
-# the int64 of a signed one (``int`` to the checker), the uint64 of an
-# unsigned one - the type follows the one of the fill, a value of the answer
-_MeanAnswer = float | np.uint64
+# the int64 tick of a temporal one (``int`` to the checker) - the type
+# follows the one of the fill, a value of the answer
+_MeanAnswer = float
 
 
 def _answer_of_words(fill: float, high: int, low: int, count: int) -> _MeanAnswer:
@@ -394,27 +385,16 @@ def _answer_of_words(fill: float, high: int, low: int, count: int) -> _MeanAnswe
 
 @register_overload(_answer_of_words)
 def _answer_of_words_overload(fill: float, high: int, low: int, count: int) -> Callable[..., _MeanAnswer]:
-    # the type of the fill in the typing of the overload - the checker knows
-    # no attribute of a numba type
-    fill_type: Any = fill
-    if isinstance(fill, nb.types.Integer) and not fill_type.signed:
+    if isinstance(fill, nb.types.Integer):
 
-        def _impl_unsigned(fill: float, high: int, low: int, count: int) -> _MeanAnswer:
-            negative, magnitude = _cut_mean_of_words(high, low, count)
-            return _uint64_of_magnitude(negative, magnitude)
-
-        return _impl_unsigned
-
-    if isinstance(fill, (nb.types.Integer, nb.types.Boolean)):
-
-        def _impl_signed(fill: float, high: int, low: int, count: int) -> _MeanAnswer:
+        def _impl_tick(fill: float, high: int, low: int, count: int) -> _MeanAnswer:
             if high == 0:
                 # a sum inside int64, the common case: its floor quotient, cut
                 return cut_towards_zero_c(low // count, low % count != 0)
             negative, magnitude = _cut_mean_of_words(high, low, count)
             return _int64_of_magnitude(negative, magnitude)
 
-        return _impl_signed
+        return _impl_tick
 
     def _impl_float(fill: float, high: int, low: int, count: int) -> _MeanAnswer:
         return _mean_of_words(high, low, count)
@@ -428,8 +408,8 @@ def _answer_means_of_tallies(
 ) -> None:
     """The mean of every group from the words of its sum, written into the
     answer - the float of the exact quotient for an inexact answer (rounded
-    once more where it is a float32), the quotient cut towards zero for an
-    integer one - and the fill for a group without a value."""
+    once more where it is a float32), the quotient cut towards zero for the
+    int64 ticks of a temporal one - and the fill for a group without a value."""
     for g in range(tallies.shape[0]):
         count = tallies[g, _COUNT]
         if count > 0:

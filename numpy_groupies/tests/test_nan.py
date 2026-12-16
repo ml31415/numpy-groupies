@@ -13,7 +13,6 @@ import pytest
 
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
-    assert_requested_dtype,
     random_values,
 )
 
@@ -168,19 +167,6 @@ def test_running_groups_are_independent(impl, dtype, func, large):
     result = np.asarray(impl.aggregate(group_idx, a, func=func, dtype=np.dtype(dtype)))
     np.testing.assert_array_equal(result, expected)
     np.testing.assert_array_equal(a, original)
-
-
-@pytest.mark.filterwarnings("error")
-@pytest.mark.parametrize("func", ["nancummax", "nancummin"])
-def test_nan_running_extreme_into_integers(impl, func):
-    # the rows before the first value of a group hold the fill value, in the
-    # integer dtype the caller asks for - no nan is cast on the way there
-    group_idx = np.array([0, 0, 1, 0, 1])
-    a = np.array([np.nan, 2.5, np.nan, 7.9, -1.2])
-    res = impl.aggregate(group_idx, a, func=func, dtype=np.int64, fill_value=-3)
-    ref = aggregate_ref(group_idx, a, func=func, dtype=np.dtype(np.int64), fill_value=-3)
-    np.testing.assert_array_equal(res, ref)
-    assert_requested_dtype(impl, res, np.int64)
 
 
 def test_median_nan(impl):

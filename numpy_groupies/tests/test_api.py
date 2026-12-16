@@ -60,7 +60,7 @@ def test_preserve_missing(impl):
 @pytest.mark.parametrize("group_idx_type", [int, "uint32", "uint64"])
 def test_uint_group_idx(impl, group_idx_type):
     group_idx = np.array([1, 1, 2, 2, 2, 2, 4, 4], dtype=group_idx_type)
-    res = impl.aggregate(group_idx, np.ones(group_idx.size), dtype=int)
+    res = impl.aggregate(group_idx, np.ones(group_idx.size, dtype=int), dtype=int)
     np.testing.assert_array_equal(res, np.array([0, 2, 4, 0, 2]))
     assert_requested_dtype(impl, res, int)
 
@@ -248,26 +248,20 @@ def test_fill_value(impl, func, fill_value):
     assert res[1] == fill_value
 
 
-@pytest.mark.parametrize("fills", [(5, 5 + 0j), (5 + 0j, 5)], ids=["int then complex", "complex then int"])
+@pytest.mark.parametrize("fills", [(5, 5.0, 5 + 0j), (5 + 0j, 5.0, 5)], ids=["int first", "complex first"])
 def test_fill_value_is_its_own_whatever_was_asked_before(impl, fills):
     """A fill value is asked as it is, after an equal one of another type as
-    well - ``5 == 5 + 0j``, and a sum of floats takes the one and refuses the
-    other by its type, in every backend as in the group loop (a count refuses
-    both now, before any cache is asked).
-    The numba backend once handed the fill of a call to the next one from a
-    cache: what matters is the int first, the other order asks the refusal
-    and the answer of every backend alone."""
+    well - ``5 == 5.0 == 5 + 0j``, and a sum of integers in int64 takes each
+    of them as the integer 5 by its value (#344), in every backend as in the
+    group loop.  The numba backend once handed the fill of a call to the next
+    one from a cache, whatever its type."""
     group_idx = np.array([0, 2])
+    kwargs = {"func": "sum", "dtype": np.int64}
     for fill_value in fills:
-        if isinstance(fill_value, complex):
-            with pytest.raises(TypeError) as want:
-                aggregate_ref(group_idx, np.array([1.0, 2.0]), func="sum", fill_value=fill_value)
-            with pytest.raises(TypeError) as got:
-                impl.aggregate(group_idx, np.array([1.0, 2.0]), func="sum", fill_value=fill_value)
-            assert str(got.value) == str(want.value)
-        else:
-            got = impl.aggregate(group_idx, np.array([1.0, 2.0]), func="sum", fill_value=fill_value)
-            np.testing.assert_array_equal(got, [1, fill_value, 2])
+        actual = impl.aggregate(group_idx, np.array([1, 2]), fill_value=fill_value, **kwargs)
+        desired = aggregate_ref(group_idx, np.array([1, 2]), fill_value=fill_value, **kwargs)
+        np.testing.assert_array_equal(actual, desired)
+        assert_requested_dtype(impl, actual, np.int64)
 
 
 @pytest.mark.parametrize("value", scalar_input_values)
@@ -734,26 +728,29 @@ def test_arg_reductions_name_position_in_input(impl):
         np.testing.assert_array_equal(got, expected, err_msg=func)
 
 
+# the fills of a position and of a count, and the exception they are refused
+# with - none for a fill that is taken: a whole number, of any type (#344)
 _POSITION_FILLS = [
-    (5, True),
-    (np.int32(5), True),
-    (np.uint8(5), True),
-    (-1, True),
-    (True, True),
-    (np.bool_(True), True),
+    (5, None),
+    (np.int32(5), None),
+    (np.uint8(5), None),
+    (-1, None),
+    (True, None),
+    (np.bool_(True), None),
     # a 0-d array is the scalar it holds (#304)
-    (np.array(5), True),
-    (5.0, False),
-    (np.nan, False),
-    (1.5, False),
-    (np.float32(2), False),
-    (5 + 0j, False),
-    ("x", False),
-    ([1], False),
-    ((1,), False),
-    (np.array([1]), False),
-    (Fraction(5), False),
-    (np.timedelta64(5, "s"), False),
+    (np.array(5), None),
+    (5.0, None),
+    (np.float32(2), None),
+    (5 + 0j, None),
+    (np.nan, ValueError),
+    (1.5, ValueError),
+    (5 + 1j, TypeError),
+    ("x", TypeError),
+    ([1], TypeError),
+    ((1,), TypeError),
+    (np.array([1]), TypeError),
+    (Fraction(5), TypeError),
+    (np.timedelta64(5, "s"), TypeError),
 ]
 
 
@@ -761,14 +758,16 @@ _POSITION_FILLS = [
     "func", ["argmin", "argmax", "nanargmin", "nanargmax", np.argmax, "len", "nanlen", "nunique", "nannunique", len]
 )
 @pytest.mark.parametrize("dtype", ["float64", "datetime64[D]"])
-@pytest.mark.parametrize(("fill_value", "is_taken"), _POSITION_FILLS, ids=[repr(f) for f, _ in _POSITION_FILLS])
-def test_position_or_count_takes_an_integer_fill_alone(impl, func, dtype, fill_value, is_taken):
-    """The position of a row and the number of rows are integers, and so is
-    the fill of a group without one: an integer of python or numpy and a bool
-    fill it, and so does an array of no dimension holding one; every other
-    fill is refused by every backend - a float even where it is whole, a
-    sequence and an array of numpy even where they hold one integer, a
-    fraction and a duration (which numpy counts among its
+@pytest.mark.parametrize(("fill_value", "refusal"), _POSITION_FILLS, ids=[repr(f) for f, _ in _POSITION_FILLS])
+def test_position_or_count_takes_an_integer_fill_alone(impl, func, dtype, fill_value, refusal):
+    """The position of a row and the number of rows are whole numbers, and so
+    is the fill of a group without one: an integer of python or numpy, a bool,
+    a whole float, a complex number without an imaginary part and an array of
+    no dimension holding one fill it as the integer they are (#344, #304).  A
+    number that is no whole one is refused with a ``ValueError``, every other
+    fill with a ``TypeError`` by every backend - a sequence and an array of
+    numpy even where they hold one integer, a fraction and a duration (which
+    numpy counts among its
     integers), in one sentence where the kind of a temporal fill has none of
     its own.  The values are numbers or dates alike: the fill is a position or
     a count, not a value of them (#240)."""
@@ -776,29 +775,30 @@ def test_position_or_count_takes_an_integer_fill_alone(impl, func, dtype, fill_v
     is_position = answers_position(name)
     group_idx = np.array([0, 2])
     a = np.array([1, 2]).astype(dtype)
-    if not is_taken:
+    if refusal is not None:
         # (a duration is refused by the rules of its kind, in their words)
         answer = "the position of a row" if is_position else "a count of rows"
         words = None if isinstance(fill_value, np.timedelta64) else f"answers {answer} - fill_value must be"
-        with pytest.raises(TypeError, match=words):
+        with pytest.raises(refusal, match=words):
             impl.aggregate(group_idx, a, func=func, fill_value=fill_value)
         return
-    got = impl.aggregate(group_idx, a, func=func, fill_value=fill_value)
+    actual = impl.aggregate(group_idx, a, func=func, fill_value=fill_value)
     # (an integer answer whatever the fill - a bool fill turns none into bools)
-    want = np.array([0 if is_position else 1, int(fill_value), 1], dtype=np.intp)
-    np.testing.assert_array_equal(got, want, strict=True)
+    desired = np.array([0 if is_position else 1, int(np.real(fill_value)), 1], dtype=np.intp)
+    np.testing.assert_array_equal(actual, desired, strict=True)
 
 
 @pytest.mark.parametrize("func", ["argmax", "nanargmin", "len", "nannunique"])
 @pytest.mark.parametrize("dtype", ["float64", "datetime64[D]"])
-@pytest.mark.parametrize(("fill_value", "is_taken"), _POSITION_FILLS, ids=[repr(f) for f, _ in _POSITION_FILLS])
-def test_reference_takes_an_integer_fill_alone(func, dtype, fill_value, is_taken):
+@pytest.mark.parametrize(("fill_value", "refusal"), _POSITION_FILLS, ids=[repr(f) for f, _ in _POSITION_FILLS])
+def test_reference_takes_an_integer_fill_alone(func, dtype, fill_value, refusal):
     """The reference refuses the fill of a position or a count that is no
-    integer as the package does - the same sentence, said in its own code; a
-    duration by the rules of its kind, in their words, as the backends."""
+    whole number as the package does - the same sentence, said in its own
+    code; a duration by the rules of its kind, in their words, as the
+    backends."""
     group_idx = np.array([0, 2])
     a = np.array([1, 2]).astype(dtype)
-    if is_taken:
+    if refusal is None:
         aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
         return
     if isinstance(fill_value, np.timedelta64):
@@ -810,7 +810,7 @@ def test_reference_takes_an_integer_fill_alone(func, dtype, fill_value, is_taken
         assert str(got.value) == str(want.value)
         return
     answer = "the position of a row" if answers_position(func) else "a count of rows"
-    with pytest.raises(TypeError, match=f"answers {answer} - fill_value must be"):
+    with pytest.raises(refusal, match=f"answers {answer} - fill_value must be"):
         aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
 
 

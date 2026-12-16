@@ -202,33 +202,6 @@ def test_products_and_running_functions_match_reference_in_both_parts(impl, case
         np.testing.assert_array_equal(np.signbit(actual_part[zeros]), np.signbit(desired_part[zeros]))
 
 
-# real values of every kind, asked for in a complex dtype: the products cast
-# them to it first, as numpy's do.  The reference multiplies in the dtype of
-# the values and casts after (#294), so the numba products are measured
-# against the numpy ones; the nan forms leave a nan before an infinity out of
-# the complex product (#285)
-_REAL_VALUES_IN_A_COMPLEX_DTYPE = {
-    "float64": np.array([np.inf, 2.0, -0.0, 3.0]),
-    "float64-nan": np.array([np.nan, np.inf, 2.0, -0.0]),
-    "float32": np.array([2.5, -np.inf, 0.5, 4.0], dtype=np.float32),
-    "int64": np.array([3, -2, 5, 1]),
-    "bool": np.array([True, True, False, True]),
-}
-
-
-@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
-@pytest.mark.parametrize("values", list(_REAL_VALUES_IN_A_COMPLEX_DTYPE))
-@pytest.mark.parametrize("func", ["prod", "cumprod", "nanprod", "nancumprod"])
-def test_products_of_real_values_in_a_complex_dtype(func, values, dtype):
-    group_idx = np.array([0, 0, 1, 0])
-    a = _REAL_VALUES_IN_A_COMPLEX_DTYPE[values]
-    res = npg_numba.aggregate(group_idx, a, func=func, dtype=dtype)
-    expected = npg_numpy.aggregate(group_idx, a, func=func, dtype=dtype)
-    assert res.dtype == expected.dtype
-    np.testing.assert_array_equal(res.real, expected.real)
-    np.testing.assert_array_equal(res.imag, expected.imag)
-
-
 @pytest.mark.parametrize("a_dtype", [np.complex64, np.complex128], ids=["complex64", "complex128"])
 @pytest.mark.parametrize("func", complex_funcs, ids=str)
 def test_matches_reference(impl, func, a_dtype):

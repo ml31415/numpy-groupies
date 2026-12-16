@@ -4,21 +4,31 @@ The result dtype of a group depends on the input dtype, the function and the
 requested dtype; the ladders are the steps integer sums climb.
 """
 
-from collections.abc import Callable, Mapping
-from typing import Any, cast
+import functools
+from collections.abc import Callable, Hashable, Mapping
+from typing import Any, NamedTuple, cast
 
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.functions import forced_float_types, forced_real_float_types, hands_out_values
-from numpy_groupies.typing import AFillValue, AScalar
+from numpy_groupies.fills import resolve_fill_value
+from numpy_groupies.functions import (
+    answers_count,
+    answers_position,
+    forced_float_types,
+    forced_real_float_types,
+    hands_out_values,
+)
+from numpy_groupies.typing import AFillValue, AResult, AScalar
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
     HELD_FILL_KINDS,
+    INTEGER_KINDS,
     STRING_DTYPE_NEEDED,
     STRING_DTYPE_TOO_NARROW,
     TEMPORAL_KINDS,
     check_complex_dtype,
+    check_integer_answer,
     check_requested_dtype,
     check_scalar_input,
     check_string_function,
@@ -27,6 +37,8 @@ from numpy_groupies.validation import (
     is_scalar_input,
     is_string_dtype,
     resolve_fill_kind,
+    resolve_fill_number,
+    resolve_integer_range,
     string_width,
 )
 
@@ -139,7 +151,8 @@ def minimum_dtype(x: AFillValue, dtype: npt.DTypeLike | None = np.bool_) -> np.d
 
 
 def scalar_dtype(a: Any) -> np.dtype:
-    """The dtype of scalar input data: a python number stands in for its type
+    """The dtype of the input data: the one of an array or of a scalar of
+    numpy, and the type of a python number, which stands in for it
     (``np.dtype(np.ndarray)`` would be object for the 0d-array case).
     """
     dtype = getattr(a, "dtype", None)
@@ -329,12 +342,19 @@ def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.
       complex number among real values, a string) - those are refused
       (``fills.check_fill_of_result``), as is a fill beyond the widest float.
 
+    A number is decided by its value (``validation.resolve_fill_number``):
+    ``3.0`` among integers is the integer 3, ``3+0j`` among floats the float
+    3.0.
+
     Example: the max of int8 values with ``fill_value=300`` is int32,
     with ``fill_value=1.5`` float64; float32 values with ``fill_value=1e300``
     give float64.
     """
+    if (isinstance(func, str) and func in _forced_types) or dtype.kind not in "iufc":
+        return dtype
+    fill_value = resolve_fill_number(fill_value, dtype.kind)
     fill_kind = resolve_fill_kind(fill_value)
-    if (isinstance(func, str) and func in _forced_types) or dtype.kind not in "iufc" or fill_kind is None:
+    if fill_kind is None:
         return dtype
     if fill_kind not in HELD_FILL_KINDS["c" if dtype.kind == "c" else "f"]:
         return dtype
@@ -352,15 +372,153 @@ def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.
 
 
 def resolve_held_fill(dtype: np.dtype, fill_value: AFillValue) -> AFillValue:
-    """The fill value as a result of floats or complex numbers holds it: a
-    python integer is the float it fills in with - the compiled driver types
-    one as an integer of 64 bits and refuses a larger one, and the numpy
-    operations ask a nan of it.  Every other fill is handed on as it is.
+    """The fill value as the result holds it: the number it is decided to be
+    (``validation.resolve_fill_number`` - a whole float among integers is the
+    integer, a complex number with a zero imaginary part among real values
+    the real one), and a python integer as the float it fills in with in a
+    result of floats or complex numbers - the compiled driver types one as an
+    integer of 64 bits and refuses a larger one, and the numpy operations ask
+    a nan of it.  Every other fill is handed on as it is.
     """
+    fill_value = resolve_fill_number(fill_value, dtype.kind)
     if dtype.kind in "fc" and isinstance(fill_value, int) and not isinstance(fill_value, bool):
         held: np.inexact = dtype.type(fill_value)
         return held
     return fill_value
+
+
+def resolve_narrowing_dtype(
+    func: str | Callable[..., AScalar], dtype: npt.DTypeLike | None, a_dtype: np.dtype, n_rows: int
+) -> np.dtype | None:
+    """The dtype a call computes in before its answer is cast into a narrower
+    integer dtype the caller asked for (#318): the dtype derived without a
+    ``dtype``, where the requested integer dtype does not hold it safely
+    (narrower, or signed into unsigned).  ``None`` for every other call, which
+    computes in the requested dtype as it always did - a wider dtype is
+    computed in (#294).  ``n_rows`` counts the rows of the call, the skipped
+    ones included, as the ladder of the sums counts them.
+
+    A position and a count are derived as intp, and checked only where the
+    number of the rows does not fit the requested dtype: the largest position
+    is one below it, the largest count the number itself.  A callable of the
+    caller gets the dtype it asks for.
+
+    Example: the sum of 3 int64 values in int8 computes in int64, the sum of
+    3 int8 values in int64 in int64 at once; the argmax of 100 rows in int8
+    computes in int8, of 300 rows in intp.
+    """
+    if dtype is None or not isinstance(func, str):
+        return None
+    requested = np.dtype(dtype)
+    if requested.kind not in INTEGER_KINDS:
+        return None
+    if answers_position(func) or answers_count(func):
+        bounds = cast("tuple[int, int]", resolve_integer_range(requested))
+        return None if n_rows <= bounds[1] else np.dtype(np.intp)
+    if a_dtype.kind not in "b" + INTEGER_KINDS:
+        return None
+    derived = resolve_output_dtype(None, func, a_dtype, n_rows)
+    if derived.kind not in "b" + INTEGER_KINDS or np.can_cast(derived, requested):
+        return None
+    return derived
+
+
+class Narrowing(NamedTuple):
+    """How a call answers in a narrower integer dtype than the derived one
+    (#318): the dtype it computes in, the one its answer is cast into, and
+    whether the first holds the fill of the call as well."""
+
+    computing: np.dtype
+    requested: np.dtype
+    holds_fill: bool
+
+
+def resolve_narrowing(
+    func: str | Callable[..., AScalar],
+    dtype: npt.DTypeLike | None,
+    a_dtype: np.dtype,
+    n_rows: int,
+    fill_value: AFillValue,
+) -> Narrowing | None:
+    """The narrowing of a call (``resolve_narrowing_dtype``), or ``None`` where
+    it computes in the dtype asked for.  The fill is one of the requested
+    dtype (checked against it before) - its default resolved, a whole float
+    the integer it is.  Memoized - the ladder of the sums asks numpy for a
+    dtype per step - for a hashable fill, whose type is part of the key, as
+    ``5 == 5.0``; an unhashable argument fails the lookup with a TypeError,
+    answered without the memo.
+    """
+    if dtype is None:
+        return None
+    try:
+        return _resolve_narrowing_cached(
+            func,
+            cast("Hashable", dtype),
+            a_dtype,
+            n_rows,
+            cast("Hashable", fill_value),
+            cast("Hashable", type(fill_value)),
+        )
+    except TypeError:
+        return _resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value)
+
+
+@functools.lru_cache(maxsize=256)
+def _resolve_narrowing_cached(
+    func: str | Callable[..., AScalar],
+    dtype: Hashable,
+    a_dtype: np.dtype,
+    n_rows: int,
+    fill_value: Hashable,
+    fill_type: Hashable,
+) -> Narrowing | None:
+    # (``fill_type`` is a part of the key alone)
+    return _resolve_narrowing(func, cast("npt.DTypeLike", dtype), a_dtype, n_rows, cast("AFillValue", fill_value))
+
+
+def _resolve_narrowing(
+    func: str | Callable[..., AScalar], dtype: npt.DTypeLike, a_dtype: np.dtype, n_rows: int, fill_value: AFillValue
+) -> Narrowing | None:
+    computing = resolve_narrowing_dtype(func, dtype, a_dtype, n_rows)
+    if computing is None:
+        return None
+    requested = np.dtype(dtype)
+    # (a narrowing call is one of a function of the package)
+    fill = resolve_fill_number(resolve_fill_value(cast("str", func), fill_value, requested), requested.kind)
+    if resolve_fill_kind(fill) not in ("b", "i", "u"):
+        # no number of the answer (a date as the fill of a position): the
+        # call in the computing dtype refuses it in the words of its kind
+        return Narrowing(computing, requested, True)
+    low, high = cast("tuple[int, int]", resolve_integer_range(computing))
+    return Narrowing(computing, requested, low <= int(cast("int", fill)) <= high)
+
+
+def cast_into_requested(ret: AResult, requested: np.dtype) -> AResult:
+    """The answer of a call computed in the derived dtype, cast into the
+    narrower integer dtype the caller asked for (#318) - refused where that
+    dtype does not hold it (``validation.check_integer_answer``), never
+    wrapped.  Example: a sum of ``[100, 100, 100]`` in int8 is refused, of
+    ``[1, 2, 3]`` it is ``6``."""
+    if ret.size:
+        check_integer_answer(ret.min(), ret.max(), requested)
+    return cast("AResult", ret.astype(requested))
+
+
+def answer_with_placeholders(
+    compute: Callable[[np.dtype, AFillValue], AResult], narrowing: Narrowing, func: str, fill_value: AFillValue
+) -> AResult:
+    """The answer of a narrowing call whose computing dtype does not hold the
+    fill - a negative fill of the max of uint64 values asked for in int64, a
+    fill of 200 of the max of int8 values asked for in uint8.  ``compute``
+    answers the call in a dtype with a fill: twice in the computing dtype,
+    with the placeholders 0 and 1 every integer dtype holds - the places
+    where the two answers differ are the filled ones, and take the fill
+    after the cast (``cast_into_requested``)."""
+    ret = compute(narrowing.computing, 0)
+    filled = ret != compute(narrowing.computing, 1)
+    ret = cast_into_requested(ret, narrowing.requested)
+    ret[filled] = cast("AScalar", resolve_fill_number(resolve_fill_value(func, fill_value, narrowing.requested), "i"))
+    return ret
 
 
 def widen_strings(a: Any, func: Any, fill_value: Any, dtype: npt.DTypeLike | None) -> Any:

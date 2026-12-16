@@ -31,9 +31,9 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | Without `dtype=` the answer has the dtype derived from the function and the values. A sum of small integers widens by the number of rows of the call (the sum ladder), so it cannot overflow where a wider integer exists. | #274 | in force |
 | A sum of flags is an integer, never `bool`. | #302 | in force |
 | An overflow inside the derived dtype itself (a sum beyond `int64`) wraps silently, as in numpy. This is a design decision; the pure Python implementation computes with Python integers and stays exact. | #318 | in force |
-| **A wider dtype is computed in.** Where `dtype=` is wider than the derived dtype, the call computes in it from the start: `sum` of `int8` in `int64`, of `float32` in `float64`, real values in a complex dtype. | #294 | in force for numpy and numba; the reference follows (decided) |
-| **A narrower integer dtype is cast into with a range check.** The call computes in the derived dtype; an answer the requested dtype cannot hold is a `ValueError`. `sum` of `[100, 100, 100]` in `int8` is refused, `sum` of `[1, 2, 3]` in `int8` is `6`. Positions and counts are checked on the answer, not on the number of rows. | #318 | decided |
-| **A float answer takes no integer dtype**: a `TypeError`. That holds for float values in any function, and for `mean`, `var`, `std`, `median`, `quantile` and their relatives of integers. (This takes back the cut towards zero of #284.) | #344 | decided |
+| **A wider dtype is computed in.** Where `dtype=` is wider than the derived dtype, the call computes in it from the start: `sum` of `int8` in `int64`, of `float32` in `float64`, real values in a complex dtype. | #294 | in force |
+| **A narrower integer dtype is cast into with a range check.** The call computes in the derived dtype; an answer the requested dtype cannot hold is a `ValueError`. `sum` of `[100, 100, 100]` in `int8` is refused, `sum` of `[1, 2, 3]` in `int8` is `6`. Positions and counts are checked on the answer, not on the number of rows. | #318 | in force |
+| **A float answer takes no integer dtype**: a `TypeError`. That holds for float values in any function, and for `mean`, `var`, `std`, `median`, `quantile` and their relatives of integers. (This takes back the cut towards zero of #284.) | #344 | in force |
 | A float answer in a narrower float dtype is rounded to it (`float64` values, `dtype=float32`): the same kind. An exact integer mean asked for in `float32` is rounded twice, through `float64`. | #312 | in force |
 | `dtype=object` is a `TypeError`, except for `array` and callables. | #265 | in force |
 | `sort` and `topk` take no `dtype`. | #269 | in force |
@@ -45,16 +45,16 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 |---|---|---|
 | The fill is checked first, before the input, in every implementation. | #256 | in force |
 | **A fill is never cut.** | #268 | in force |
-| **The fill is decided by its value.** A number is taken if the dtype of the answer holds its value exactly: `3.0` among integers is the integer `3`. | #344 | in force without `dtype=`; with `dtype=` decided |
-| Where the answer does not hold the fill: without `dtype=` the answer widens for it (`3.5` among integers answers `float64`; `300` among `int8` answers `int32`); with `dtype=` the call is refused with a `ValueError`. | #268, #344 | widening in force; the `ValueError` for a float in an integer dtype decided (today a `TypeError`) |
+| **The fill is decided by its value.** A number is taken if the dtype of the answer holds its value exactly: `3.0` among integers is the integer `3`. | #344 | in force |
+| Where the answer does not hold the fill: without `dtype=` the answer widens for it (`3.5` among integers answers `float64`; `300` among `int8` answers `int32`); with `dtype=` the call is refused with a `ValueError`. | #268, #344 | in force |
 | A fill that is no number (a string, a date among numbers) is a `TypeError`. | #249 | in force |
 | A fill is one value: a sequence is no fill of an answer of one number or flag per group, and a date or a duration no fill of a flag - a `TypeError` in every implementation. `array`, `sort` and `topk` have rules of their own. | #328 | in force |
 | "Exactly" is asked where the answer is an integer or a flag. A float fill of a float answer is rounded to its precision and checked for the range only. | #275 | in force |
-| Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `ValueError`. | #344 | decided (today a `TypeError` for any float) |
-| A complex fill with a zero imaginary part is the real number it holds. | #344 | decided |
+| Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `ValueError`. | #344 | in force |
+| A complex fill with a zero imaginary part is the real number it holds. | #344 | in force |
 | A 0-d array as fill is the scalar it holds. | #304 | in force |
 | A string fill longer than the strings widens the answer, for `sort` as for `topk` and `first`. | #268, #325 | in force |
-| An answer widened for a fill is computed in its widened dtype (one rule with "a wider dtype is computed in"). | #305 | in force for numpy and numba; the reference follows (decided) |
+| An answer widened for a fill is computed in its widened dtype (one rule with "a wider dtype is computed in"). | #305 | in force |
 
 ## Dates and durations
 
@@ -92,7 +92,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 
 | Rule | Decided in | Status |
 |---|---|---|
-| It answers Python numbers of the kind of the dtype asked for (`bool`, `int`, `float`, `complex`), by the rules above; it has no width, so an `int8` answer is not wrapped. | #276 | in force |
+| It answers Python numbers of the kind of the dtype asked for (`bool`, `int`, `float`, `complex`), by the rules above; it has no width and computes exactly, so an `int8` answer is not wrapped - the range of a narrower integer dtype is checked on the exact answer, and refused where it does not hold it. Nor does it compute in a wider dtype asked for or widened for a fill. | #276, #318 | in force |
 | Dates, durations and compiled kernels are not part of it. | | in force |
 
 ## For contributors
