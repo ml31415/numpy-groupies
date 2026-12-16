@@ -43,10 +43,7 @@ from numpy_groupies.validation import (
     string_width,
 )
 
-# the ladder of the integer sums: the dtype a sum of integers or flags widens
-# to, one step at a time, when the one before cannot hold it - the more rows
-# are added, the wider.  The sign of the input stays (numpy sums into
-# int64/uint64 likewise); there are no 16-bit steps
+# the dtype a sum of integers or flags widens to, one step at a time; the sign stays; no 16-bit steps
 _next_int_dtype = {
     "bool": np.int8,
     "uint8": np.uint32,
@@ -64,50 +61,28 @@ _next_float_dtype = {
     "complex64": np.complex128,
 }
 
-# the scalar types of the temporal dtypes: a fill value of one of these names
-# a date or a duration, never a tick
 TEMPORAL_SCALARS: tuple[type, ...] = (np.datetime64, np.timedelta64)
 
 
 def is_temporal_input(a: Any) -> bool:
-    """Whether the input carries datetime64 or timedelta64 values.
-
-    Asks the dtype kind, not the dtype itself: this runs on every call.
-    """
+    """Whether the input carries datetime64 or timedelta64 values (asked by kind: runs on every call)."""
     kind = getattr(getattr(a, "dtype", None), "kind", None)
     return kind is not None and kind in TEMPORAL_KINDS
 
 
 def is_temporal_scalar(value: Any) -> bool:
-    """Whether the value is a datetime64 or timedelta64 scalar.
-
-    numpy makes ``np.timedelta64`` a subclass of ``np.integer``, so a check
-    for the integers alone catches it first: ``int()`` of it reads the number
-    of the value while ignoring its unit, and fails outright for NaT and for
-    every unit coarser than the nanoseconds.  :func:`is_tick_number` asks the
-    question the other way round, with the temporal scalars out of the way.
-    """
+    """Whether the value is a datetime64 or timedelta64 scalar (``np.timedelta64`` subclasses
+    ``np.integer``, so ask this before an integer test)."""
     return isinstance(value, TEMPORAL_SCALARS)
 
 
 def object_nan_mask(a: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
-    """The nan values of an object column.
-
-    Numpy's ``isnan`` knows no object dtype, and the values of an object
-    column are of no known type - so the question is asked of every value: a
-    value that is not equal to itself is a nan.
-    """
+    """The nan values of an object column: the values not equal to themselves."""
     return np.array([not bool(value == value) for value in a], dtype=bool)
 
 
 def is_tick_number(value: Any) -> bool:
-    """Whether the value is a plain bool or integer and no date and no
-    duration - a number that names a tick of a temporal column.
-
-    ``np.timedelta64`` is a subclass of ``np.integer``, so the plain integer
-    test alone lets a duration through and ``int()`` of it reads the number of
-    a date or a duration while ignoring its unit.
-    """
+    """Whether the value is a plain bool or integer, no date or duration: a number that names a tick."""
     return isinstance(value, (bool, np.bool_, int, np.integer)) and not is_temporal_scalar(value)
 
 
@@ -152,17 +127,12 @@ def minimum_dtype(x: AFillValue, dtype: npt.DTypeLike | None = np.bool_) -> np.d
 
 
 def scalar_dtype(a: Any) -> np.dtype:
-    """The dtype of the input data: the one of an array or of a scalar of
-    numpy, and the type of a python number, which stands in for it
-    (``np.dtype(np.ndarray)`` would be object for the 0d-array case).
-    """
+    """The dtype of the input data: of an array or a numpy scalar, or of the type of a python number."""
     dtype = getattr(a, "dtype", None)
     return np.dtype(type(a)) if dtype is None else np.dtype(dtype)
 
 
-# a count and a position are as wide as a pointer (np.intp), the width the
-# index of pandas and of numpy's own arg reductions carry: on a 32 bit
-# platform that is int32, and the answer must not be wider there
+# counts and positions are np.intp, like numpy's arg reductions and the index of pandas
 _count_dtype = np.intp
 
 _forced_types = {
@@ -192,8 +162,7 @@ _forced_same_type = {
     "nanmax",
     "nanfirst",
     "nanlast",
-    # the topk, mode, sort and running extrema hand out the values of the
-    # group themselves: their dtype is the input dtype, not a widened one
+    # these hand out values of the group too
     "topk",
     "mode",
     "sort",
@@ -229,17 +198,13 @@ def resolve_output_dtype(
     (``n_rows`` is the number of values, needed by the ``sum`` overflow guesses).
     """
     if is_string_dtype(a_dtype):
-        # strings are counted, ordered and handed out, and nothing is computed
-        # with them: the functions that do are refused by name
         check_string_function(func_str)
         if dtype is not None and hands_out_values(func_str):
-            # a group is answered with one of its strings (see ``widen_strings``)
             check_requested_dtype(func_str, dtype, a_dtype)
             return np.dtype(dtype)
     elif is_bytes_dtype(a_dtype) and isinstance(func_str, str):
         raise TypeError(BYTES_NOT_TAKEN)
     if dtype is not None:
-        # dtype set by the user: one of the kind of answer the function gives
         check_requested_dtype(func_str, dtype, a_dtype)
         check_complex_dtype(a_dtype, dtype, func_str)
         return np.dtype(dtype)
@@ -273,26 +238,19 @@ def resolve_output_dtype(
         if a_dtype.kind in TEMPORAL_KINDS:
             # the sum of durations is a duration, in the input's unit
             return a_dtype
-        # Try to guess the minimally required int size
         if a_dtype in (np.dtype(np.int64), np.dtype(np.uint64)):
             # already the widest (TODO: strictly speaking it might need float)
             return a_dtype
         if np.issubdtype(a_dtype, np.integer):
-            # summing path arrives with a flat count, one-out-per-in never
-            # reaches this branch
             maxval = np.iinfo(a_dtype).max * n_rows
             return minimum_dtype(maxval, a_dtype)
         if np.issubdtype(a_dtype, np.bool_):
-            # a sum of flags counts the true ones: a number from the first
-            # step on, even where it counts no more than one flag
+            # a sum of flags is a number, never bool
             return minimum_dtype(n_rows, np.int8)
-        # floating, inexact, whatever
         return a_dtype
 
     if func_str in ("prod", "nanprod", "cumprod", "nancumprod"):
-        # no step of the ladder is exact (products grow exponentially); the wide
-        # accumulator of the input's own sign is the floor (numpy widens
-        # likewise), and a duration keeps its unit
+        # no ladder (products grow exponentially): the wide accumulator of the input's sign
         if a_dtype.kind in TEMPORAL_KINDS:
             return a_dtype
         if a_dtype.kind in "iub":
@@ -302,54 +260,33 @@ def resolve_output_dtype(
     if func_str in _forced_same_type:
         return a_dtype
 
-    # temporal values answer temporally - the wide integer below would take
-    # the unit away
     if a_dtype.kind in TEMPORAL_KINDS:
         return a_dtype
 
-    # any other integer answer widens to the accumulator of the input's own
-    # sign: the wide accumulator is the floor (int64 is the widest signed,
-    # and could not hold uint64's half of the range)
+    # any other integer answer: int64, uint64 stays
     if a_dtype != np.dtype(np.uint64) and np.issubdtype(a_dtype, np.integer):
         return np.dtype(np.int64)
     return a_dtype
 
 
-# the narrowest signed step of the ladder that holds every value of an
-# unsigned dtype and a negative fill beside them - none holds the values of
-# uint64
+# the narrowest signed step holding an unsigned dtype and a negative fill (none for uint64)
 _signed_int_dtype = {"uint8": np.int32, "uint16": np.int32, "uint32": np.int64}
 
-# the next wider float of the same kind, for a fill beyond the range of a
-# narrower one - real floats stay real
+# the next wider float of the same kind
 _wider_float_dtype = {"float16": np.float32, "float32": np.float64, "complex64": np.complex128}
 
 
 def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.dtype:
-    """The dtype derived for the answer, widened so that it holds the fill
-    value too - a fill is never cut.  The one formula of every backend, for
-    every function; asked only of a dtype no caller requested (a requested
-    one holds the fill, or the fill is refused).
+    """The derived dtype widened so that it holds the fill value; asked only where no dtype was requested.
 
-    - integers that do not hold the fill take the next step of the ladder of
-      the sums that does (``minimum_dtype``), signed for a negative number
-      among unsigned values; a fraction, a nan or an infinity, and a number
-      no integer holds together with the values, give float64;
-    - floats take the next wider float of their kind where the fill would be
-      an infinity in them; a fill that merely rounds stays (``0.1`` in
-      float16);
-    - unchanged: a flag, a position, a count and the collection, which
-      answer in a dtype of their own kind, and a fill of another kind (a
-      complex number among real values, a string) - those are refused
-      (``fills.resolve_result_fill_number``), as is a fill beyond the widest float.
+    - integers: the next step of the ladder that holds the fill (``minimum_dtype``), signed for a negative
+      fill among unsigned values; float64 for a fraction, a nan, an infinity or a number no integer holds
+    - floats: the next wider float where the fill would be an infinity (a fill that only rounds stays)
+    - unchanged: flags, positions, counts, the collection, and fills of another kind
+      (refused later, ``validation.resolve_result_fill_number``)
 
-    A number is decided by its value (``validation.resolve_fill_number``):
-    ``3.0`` among integers is the integer 3, ``3+0j`` among floats the float
-    3.0.
-
-    Example: the max of int8 values with ``fill_value=300`` is int32,
-    with ``fill_value=1.5`` float64; float32 values with ``fill_value=1e300``
-    give float64.
+    Example: ``max`` of int8 values with ``fill_value=300`` is int32, with ``1.5`` float64;
+    float32 values with ``1e300`` give float64.
     """
     fill_kind = resolve_fill_kind(fill_value)
     if (isinstance(func, str) and func in _forced_types) or dtype.kind not in "iufc" or fill_kind is None:
@@ -365,7 +302,6 @@ def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.
         return dtype
     number = cast("float", fill_value)
     if fill_kind == "f" and not float(number).is_integer():
-        # a fraction, a nan or an infinity is no integer at all
         return np.dtype(np.float64)
     if dtype.kind == "u" and number < 0:
         dtype = np.dtype(_signed_int_dtype.get(dtype.name, np.float64))
@@ -374,12 +310,8 @@ def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.
 
 def resolve_held_fill(dtype: np.dtype, fill_value: AFillValue) -> AFillValue:
     """The fill value as the result holds it: the number it is decided to be
-    (``validation.resolve_fill_number`` - a whole float among integers is the
-    integer, a complex number with a zero imaginary part among real values
-    the real one), and a python integer as the float it fills in with in a
-    result of floats or complex numbers - the compiled driver types one as an
-    integer of 64 bits and refuses a larger one, and the numpy operations ask
-    a nan of it.  Every other fill is handed on as it is.
+    (``validation.resolve_fill_number``), and a python int as a float of an inexact result
+    (the compiled driver would type it as int64).  Every other fill as it is.
     """
     if isinstance(fill_value, (float, complex)) or getattr(fill_value, "dtype", None) is not None:
         # (a python integer and the marker of the default are what they are)
@@ -393,22 +325,14 @@ def resolve_held_fill(dtype: np.dtype, fill_value: AFillValue) -> AFillValue:
 def resolve_narrowing_dtype(
     func: str | Callable[..., AScalar], dtype: npt.DTypeLike | None, a_dtype: np.dtype, n_rows: int
 ) -> np.dtype | None:
-    """The dtype a call computes in before its answer is cast into a narrower
-    integer dtype the caller asked for (#318): the dtype derived without a
-    ``dtype``, where the requested integer dtype does not hold it safely
-    (narrower, or signed into unsigned).  ``None`` for every other call, which
-    computes in the requested dtype as it always did - a wider dtype is
-    computed in (#294).  ``n_rows`` counts the rows of the call, the skipped
-    ones included, as the ladder of the sums counts them.
+    """The dtype a call computes in before casting into the narrower integer dtype asked for (#318),
+    or ``None`` where it computes in the requested dtype.
 
-    A position and a count are derived as intp, and checked only where the
-    number of the rows does not fit the requested dtype: the largest position
-    is one below it, the largest count the number itself.  A callable of the
-    caller gets the dtype it asks for.
-
-    Example: the sum of 3 int64 values in int8 computes in int64, the sum of
-    3 int8 values in int64 in int64 at once; the argmax of 100 rows in int8
-    computes in int8, of 300 rows in intp.
+    It is the dtype derived without ``dtype``, where the requested integer dtype does not hold it safely.
+    A position or a count is derived as intp and checked only where ``n_rows`` (skipped rows included)
+    does not fit the requested dtype.  A callable gets the dtype it asks for.
+    Example: the sum of 3 int64 values in int8 computes in int64; the argmax of 100 rows in int8 computes
+    in int8, of 300 rows in intp.
     """
     if dtype is None or not isinstance(func, str):
         return None
@@ -427,9 +351,8 @@ def resolve_narrowing_dtype(
 
 
 class Narrowing(NamedTuple):
-    """How a call answers in a narrower integer dtype than the derived one
-    (#318): the dtype it computes in, the one its answer is cast into, and
-    whether the first holds the fill of the call as well."""
+    """How a call answers in a narrower integer dtype (#318): the computing dtype, the requested one,
+    and whether the computing one holds the fill."""
 
     computing: np.dtype
     requested: np.dtype
@@ -443,12 +366,9 @@ def resolve_narrowing(
     n_rows: int,
     fill_value: AFillValue,
 ) -> Narrowing | None:
-    """The narrowing of a call (``resolve_narrowing_dtype``), or ``None`` where
-    it computes in the dtype asked for.  The fill is one of the requested
-    dtype (checked against it before) - its default resolved, a whole float
-    the integer it is.  Memoized - the ladder of the sums asks numpy for a
-    dtype per step - for a hashable fill, whose type is part of the key, as
-    ``5 == 5.0``; an argument without a hash is answered without the memo.
+    """The narrowing of a call (``resolve_narrowing_dtype``), or ``None``.
+
+    Memoized for hashable arguments; the type of the fill is part of the key (``5 == 5.0``).
     """
     if dtype is None:
         return None
@@ -482,27 +402,21 @@ def _resolve_narrowing(
     if computing is None:
         return None
     requested = np.dtype(dtype)
-    # (a narrowing call is one of a function of the package)
     fill = resolve_fill_number(resolve_fill_value(cast("str", func), fill_value, requested), requested.kind)
     if resolve_fill_kind(fill) not in ("b", "i", "u"):
-        # no number of the answer (a date as the fill of a position): the
-        # call in the computing dtype refuses it in the words of its kind
+        # (a date as the fill of a position: refused by the call in the computing dtype)
         return Narrowing(computing, requested, True)
     low, high = cast("tuple[int, int]", resolve_integer_range(computing))
     return Narrowing(computing, requested, low <= int(cast("int", fill)) <= high)
 
 
 def cast_into_requested(ret: AResult, requested: np.dtype) -> AResult:
-    """The answer of a call computed in the derived dtype, cast into the
-    narrower integer dtype the caller asked for (#318) - refused where that
-    dtype does not hold it (``validation.check_integer_answers``), never
-    wrapped.  Example: a sum of ``[100, 100, 100]`` in int8 is refused, of
-    ``[1, 2, 3]`` it is ``6``."""
+    """The answer cast into the requested narrower integer dtype (#318), refused where it does not fit.
+    Example: a sum of ``[100, 100, 100]`` in int8 is refused, of ``[1, 2, 3]`` it is ``6``."""
     low, high = cast("tuple[int, int]", resolve_integer_range(requested))
     answers = cast("npt.NDArray[np.integer]", ret)
     if answers.size and (answers.min() < low or answers.max() > high):
-        # the first answer beyond the range in the order of the answer - the
-        # order of its memory, which the operation wrote it in
+        # the first answer beyond the range, in the order of memory
         flat = answers.ravel(order="K")
         check_integer_answers(flat[(flat < low) | (flat > high)][:1], requested)
     return cast("AResult", ret.astype(requested))
@@ -514,13 +428,11 @@ def answer_with_placeholders(
     func: str | Callable[..., AScalar],
     fill_value: AFillValue,
 ) -> AResult:
-    """The answer of a narrowing call whose computing dtype does not hold the
-    fill - a negative fill of the max of uint64 values asked for in int64, a
-    fill of 200 of the max of int8 values asked for in uint8.  ``compute``
-    answers the call in a dtype with a fill: twice in the computing dtype,
-    with the placeholders 0 and 1 every integer dtype holds - the places
-    where the two answers differ are the filled ones, and take the fill
-    after the cast (``cast_into_requested``)."""
+    """The answer of a narrowing call whose computing dtype does not hold the fill.
+
+    ``compute`` runs twice, with the fills 0 and 1; the places where the answers differ are the
+    absent groups and take the fill after the cast.  Example: the max of int8 values in uint8 with
+    ``fill_value=200``."""
     ret = compute(narrowing.computing, 0)
     filled = ret != compute(narrowing.computing, 1)
     ret = cast_into_requested(ret, narrowing.requested)
@@ -529,28 +441,21 @@ def answer_with_placeholders(
 
 
 def widen_strings(a: Any, func: Any, fill_value: Any, dtype: npt.DTypeLike | None) -> Any:
-    """The strings in the dtype of the result, where that one is wider.
+    """The strings widened to the dtype of the result.
 
-    The width of a dtype of strings is the one of the longest of them - a fact
-    of the data, and no bound a caller chose.  A group is answered with one of
-    its strings, so the result has their dtype: a dtype the caller asks for,
-    or a fill value that is longer than the strings, widens the values, since
-    compiled code writes no string into an array of another width.  A function
-    that answers numbers - a count, a position - has nothing to widen; the
-    sort hands out the strings as well, and fills the rows of a skipped label
-    (#325).
+    A group is answered with one of its strings, so a requested string dtype, or a fill longer than the
+    strings, widens the values (compiled code writes no string into an array of another width).  Functions
+    answering numbers return ``a`` as it is; ``sort`` hands out strings and fills skipped rows (#325).
     """
     if not (hands_out_values(func) or func == "sort"):
         return a
     if isinstance(a, (list, tuple)) and (isinstance(fill_value, str) or dtype is not None):
-        # a sequence of python has no width yet
         a = np.asarray(a)
     own = getattr(a, "dtype", None)
     if own is None or not is_string_dtype(own):
         return a
     width = string_width(own)
     if dtype is not None:
-        # the caller names the dtype: the fill has to fit it
         wanted = np.dtype(dtype)
         if not is_string_dtype(wanted):
             raise TypeError(STRING_DTYPE_NEEDED.format(dtype=wanted))
@@ -563,7 +468,7 @@ def widen_strings(a: Any, func: Any, fill_value: Any, dtype: npt.DTypeLike | Non
 
 
 def is_duck_array(value: object) -> bool:
-    """This function was copied from xarray/core/utils.py under the terms of Xarray's Apache-2 license."""
+    """Whether the value is an array or a duck array (copied from xarray/core/utils.py, Apache-2)."""
 
     if isinstance(value, np.ndarray):
         return True
@@ -577,7 +482,7 @@ def is_duck_array(value: object) -> bool:
 
 
 def is_complex_input(x: Any) -> bool:
-    """Copied from np.iscomplexobj so that we place fewer requirements on duck array types."""
+    """Whether the input is of a complex dtype (``np.iscomplexobj`` for duck arrays)."""
 
     try:
         dtype = x.dtype
@@ -588,18 +493,13 @@ def is_complex_input(x: Any) -> bool:
 
 
 def minval(dtype: np.dtype) -> AScalar:
-    """The smallest value the dtype of the answer holds; the seed of a
-    reduction and the stand-in of a nan.  The dtype holds the fill already
-    (``widen_for_fill``).
-    """
+    """The smallest value of the dtype: the seed of a reduction and the stand-in of a nan."""
     if issubclass(dtype.type, np.bool_):
-        # a bool has no nan, but the mask value must be one of the dtype
         return np.False_
     if issubclass(dtype.type, np.floating):
         return -np.inf
     if issubclass(dtype.type, np.complexfloating):
-        # numpy orders complex values lexicographically, so both parts have
-        # to sit at the same end of the order
+        # lexicographic order: both parts at the same end
         return complex(-np.inf, -np.inf)
     if issubclass(dtype.type, np.integer):
         return np.iinfo(dtype).min
@@ -608,14 +508,12 @@ def minval(dtype: np.dtype) -> AScalar:
 
 
 def maxval(dtype: np.dtype) -> AScalar:
-    """The largest value the dtype of the answer holds - see ``minval``."""
+    """The largest value of the dtype - see ``minval``."""
     if issubclass(dtype.type, np.bool_):
-        # see minval: the mask value has to be one of the dtype
         return np.True_
     if issubclass(dtype.type, np.floating):
         return np.inf
     if issubclass(dtype.type, np.complexfloating):
-        # see minval: both parts of the seed at the same end of the order
         return complex(np.inf, np.inf)
     if issubclass(dtype.type, np.integer):
         return np.iinfo(dtype).max
