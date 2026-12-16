@@ -103,7 +103,6 @@ import argparse
 import contextlib
 import math
 import os
-import signal
 import statistics
 import subprocess
 import sys
@@ -113,7 +112,7 @@ import numba as nb
 import numpy as np
 
 from numpy_groupies import npg_numba
-from numpy_groupies.benchmarks import _release_numba_resources, read_cpu_model
+from numpy_groupies.benchmarks import read_cpu_model, run_command_line
 from numpy_groupies.functions import func_extras
 from numpy_groupies.npg_numba import mt as package_mt
 from numpy_groupies.npg_numba.jit import njit_stable
@@ -1293,11 +1292,6 @@ def _package_decision(row: dict) -> tuple[bool | None, float]:
     return decision, modelled
 
 
-# the calibration of the machine is a run of minutes, and an interrupt has
-# to end it cleanly - the mechanism for that lives in the ``__main__`` block
-# at the end of this module, where the run is started.
-
-
 def _parse_ints(text: str) -> list[int]:
     """The numbers of a comma-separated list."""
     return [int(number) for number in text.split(",")]
@@ -1417,35 +1411,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    if hasattr(signal, "SIGPIPE"):
-        # a reader that went away (``| head``) ends the run quietly, as it
-        # does for any other command line filter; left alone, python prints
-        # a traceback of the broken pipe on the way out
-        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
-
-    def _on_interrupt(signum: int, frame: object) -> None:
-        """End the run at once, on an interrupt.
-
-        A KeyboardInterrupt raised from the handler would not arrive: the
-        interrupt reaches the compiled kernels, and the ctypes callbacks of
-        numba swallow the exceptions raised inside them - the run would go
-        on, and llvmlite would print a complaint about it.  Leaving the
-        process is the only way out that works from within such a callback,
-        and the exit code says what happened.
-
-        The semaphore of the threading-layer initialization of numba is
-        released before that, so that the resource tracker of
-        multiprocessing has nothing to complain about on the way out.
-        """
-        with contextlib.suppress(Exception):
-            _release_numba_resources()
-        os._exit(130)
-
-    signal.signal(signal.SIGINT, _on_interrupt)
-    try:
-        raise SystemExit(main())
-    except BrokenPipeError:
-        pass
-    except KeyboardInterrupt:
-        # an interrupt that arrives outside of a compiled kernel
-        pass
+    run_command_line(main)
