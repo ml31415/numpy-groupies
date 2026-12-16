@@ -22,17 +22,8 @@ from numpy_groupies.validation import EXACT_FLOAT64_INTEGER_LIMIT, is_scalar_inp
 def fold_at(
     ufunc: np.ufunc, ret: npt.NDArray[np.generic], group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any] | AScalar
 ) -> None:
-    """Fold the values into the answer of their groups in place, by
-    ``ufunc.at(ret, group_idx, a)``.
-
-    ``ufunc.at`` takes its fast loop only for values of the dtype of the
-    answer; values it has to cast on the way (``int8`` into an ``int64``
-    answer) cost many times as much.  Where the dtype of the answer holds
-    every value, they are cast once before - the cast ``ufunc.at`` makes of
-    each of them.  The cast is a copy of the values in the dtype of the
-    answer (eight times the memory of ``int8`` values in ``int64``), where
-    ``ufunc.at`` casts in buffers.  A python number (a scalar input) is one
-    value and is folded as it is, a weak scalar to numpy.
+    """``ufunc.at(ret, group_idx, a)``, with ``a`` cast once to the dtype of ``ret`` where that holds every
+    value (``ufunc.at`` is much faster for values already in that dtype). A scalar is folded as it is.
     """
     values_dtype = getattr(a, "dtype", None)
     if values_dtype is not None and np.can_cast(values_dtype, ret.dtype):
@@ -58,8 +49,7 @@ def sum_op(
     fill_value: AScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.number]:
-    # the dtype of the answer holds the fill: the caller's, or the derived one
-    # widened for it (``dtypes.widen_for_fill``)
+    # the dtype holds the fill (``dtypes.widen_for_fill``)
     dtype = scalar_dtype(a) if dtype is None else np.dtype(dtype)
 
     if is_scalar_input(a):
@@ -78,13 +68,10 @@ def sum_op(
         if is_complex_input(a):
             ret = sum_complex_groups(group_idx, a, size, dtype)
         elif exact_integer:
-            # bincount converts weights to float64 - keep integer accumulation
-            # while the partial sums are not exactly representable there
+            # bincount sums in float64: integer sums beyond 2**53 accumulate in the integer dtype
             ret = np.zeros(size, dtype=dtype)
             np.add.at(ret, group_idx, a.astype(dtype, copy=False))
         else:
-            # integer input, per the kind test above; the stubs want the union
-            # of all bincount-legal dtypes
             ret = np.bincount(group_idx, weights=cast("npt.NDArray[np.integer]", a), minlength=size).astype(
                 dtype, copy=False
             )
@@ -132,8 +119,7 @@ def last_op(
 ) -> AResult:
     dtype = a.dtype if dtype is None else np.dtype(dtype)
     ret = np.full(size, fill_value, dtype=dtype)
-    # repeated indexing leaves behind the last value (numpy tutorial,
-    # wiki.scipy.org)
+    # repeated indexing leaves the last value
     ret[group_idx] = a
     return ret
 
@@ -177,10 +163,8 @@ def any_op(
     ret = np.full(size, fill_value, dtype=bool)
     if fill_value:
         ret[group_idx] = False
-    # convert to bool explicitly - ndarray.compress on a float mask is slow
     mask = np.asarray(a, dtype=bool)
-    # numpy quirk: compress wins for sparse masks, fancy indexing for dense
-    # ones (up to ~3x either way) - pick by mask density
+    # compress is faster for sparse masks, fancy indexing for dense ones (up to ~3x)
     if np.count_nonzero(mask) < mask.size / 2:
         ret[group_idx.compress(mask)] = True
     else:
@@ -195,12 +179,9 @@ def object_extreme(
     fill_value: AFillScalar,
     is_min: bool,
 ) -> npt.NDArray[Any]:
-    """The extreme of every group of an object column.
+    """The extreme of every group of an object column, in python's order; a nan of the group wins.
 
-    The values of an object column are ordered the way python orders them,
-    and a nan of the group wins over its other values, like numpy's min and
-    max do.  The nan is not compared with the other values - numpy's object
-    loop raises for a text and a nan - it is placed over the group instead.
+    The nan is placed over the group, not compared (numpy's object loop raises for a text and a nan).
     """
     ret = np.full(size, fill_value, dtype=object)
     nans = object_nan_mask(a)
@@ -224,10 +205,8 @@ def string_extreme(
     fill_value: AFillScalar,
     is_min: bool,
 ) -> npt.NDArray[np.str_]:
-    """The first or the last string of every group, in the order of the strings.
-
-    numpy has no minimum of two strings to reduce with, so the values are
-    ordered inside their groups and the ends of the groups are the answer.
+    """The first or last string of every group in string order, by a sort within the groups (numpy has no
+    minimum of strings).
     """
     order = np.lexsort((a, group_idx))
     groups = group_idx[order]
@@ -319,18 +298,15 @@ def sumofsquares_op(
     if np.issubdtype(a.dtype, np.integer):
         a = a.astype(dtype, copy=False)
     if is_complex_input(a):
-        # the squared magnitude |a|^2 - a real result like np.var, not the
-        # complex a*a; a square is real, so bincount takes it as weight
+        # the squared magnitude |a|^2, real like np.var
         sq = a.real**2
         sq += a.imag**2
         ret = np.bincount(group_idx, weights=sq, minlength=size)
     elif np.dtype(dtype).kind in "iu":
-        # the squares accumulate in the integral dtype the resolution chose -
-        # the float64 weights of bincount would round and wrap on the way back
+        # integer squares accumulate in the integer dtype: float64 weights would round
         ret = np.zeros(size, dtype=np.dtype(dtype))
         np.add.at(ret, group_idx, a.astype(np.dtype(dtype)) ** 2)
     else:
-        # the square of the values, in the dtype of the input itself
         sq = a * a
         ret = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", sq), minlength=size)
     if fill_value != 0:
@@ -340,14 +316,12 @@ def sumofsquares_op(
 
 
 def fill_untouched(idx: npt.NDArray[np.integer], ret: npt.NDArray[np.generic], fill_value: AScalar) -> None:
-    """any elements of ret not indexed by idx are set to fill_value."""
+    """Set the elements of ``ret`` no index of ``idx`` names to ``fill_value``."""
     untouched = np.ones_like(ret, dtype=bool)
     untouched[idx] = False
     ret[untouched] = fill_value
 
 
-# the operations of the module by the name of their function: the table the
-# backend is put together from
 OPS = {
     "sum": sum_op,
     "prod": prod_op,

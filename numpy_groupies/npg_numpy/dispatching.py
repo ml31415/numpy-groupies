@@ -30,17 +30,14 @@ from numpy_groupies.registry import (
 )
 from numpy_groupies.typing import AResult, AScalar
 
-# the families of the functions, in the order of their registration: every
-# module names its operations in ``OPS``, and the table of the backend is all
-# of them - a family that is not named here does not exist
+# the families of the functions, in the order of their registration
 _FAMILIES = (reductions, argreductions, averaging, order, integration, cumulative, sorting, distinct, collect)
 
 _op_dict: dict[str, Callable[..., AResult]] = add_nan_forms(merge_tables(_FAMILIES, "OPS"))
 
 
 def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
-    """The operation of a callable of the caller's own: the callable is applied
-    to every collected group - one operation per caller's callable."""
+    """The operation of a callable of the caller's own: applied to every collected group."""
     callable_ = custom_callable(func)
 
     def op(
@@ -56,8 +53,6 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     return Resolved(callable_, op)
 
 
-# the temporal operations of the backend: one per function for the datetime64
-# and timedelta64 input, built like the numeric ones and registered beside them
 _temporal_ops = build_temporal_ops(_op_dict)
 
 dispatch = Registry(_op_dict, aliasing, _custom_operation, _temporal_ops)

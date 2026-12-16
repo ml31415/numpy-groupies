@@ -1,9 +1,4 @@
-"""The numpy implementation of aggregate: the vectorized operations, one per
-function, behind one dispatch shared with the other numpy based backend.
-
-``dispatch`` is the table of that dispatch, as in every backend: every name of
-a function and its aliases, with the operation of this backend behind it.
-"""
+"""The numpy implementation of aggregate. ``dispatch`` maps every function name and alias to its operation."""
 
 from typing import Any
 
@@ -28,11 +23,7 @@ __all__ = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# the functions of the backend, by their name
-#
-# one entry point per function of the package, calling the entry point of the
-# backend with the name of its function
+# the functions of the backend by name, e.g. ``npg_numpy.sum``
 
 _functions = bind_functions(aggregate, function_names())
 
