@@ -1,25 +1,8 @@
-"""The cache of the compiled kernels of the numba backend.
+"""The numba kernel cache: the sweeps of ``numpy_groupies.cache``, the locks of
+``_ProcessSafeCacheFile``, and the identity (``_uuid``) of a compiled dispatcher.
 
-The cache lives in a directory of its own - the one ``NUMBA_CACHE_DIR``
-names, or the user-wide cache directory of numba otherwise - and not next to
-the source of the kernels: the cache of numba is never cleaned up, and the one
-of an installed package would sit in the installation directory, where it
-survives the uninstallation and leaves a broken installation behind
-(numba #9312).
-
-``purge_cache()`` removes both that directory and the leftovers of the versions that
-cached next to their source.
-
-The module of the cache imports nothing but the standard library, and the root
-imports it on the module level: the sweep also answers where the backend whose
-files it cleans up after is gone - which is when it is asked for most.
-
-Every test that asks the sweep to remove something asks it of directories of
-its own under ``tmp_path``, which :func:`numpy_groupies.cache.purge_cache` takes
-as arguments: a sweep of the real ones would take the compiles of a run in
-flight away from under it - the cache directory is the one every worker of a
-parallel run writes into, and the tree of the package holds the files of that
-run.
+Every test that sweeps passes its own directories under ``tmp_path``: sweeping
+the real ones would delete compiles of a run in flight.
 """
 
 import dis
@@ -145,15 +128,8 @@ def test_package_hands_out_purge_cache():
 
 
 def test_sweep_answers_where_backend_is_gone(tmp_path):
-    """The sweep works without the backend whose files it sweeps.
-
-    A caller may just have uninstalled numba - its cache and the leftovers of
-    the versions that cached next to their source are still there.  The module
-    of the cache needs nothing but the standard library, so the sweep runs and
-    removes them even then: blocked numpy brings no numba with it, and the
-    backend of the package is gone - the cache is not.  Both directories the
-    child removes are of this test, which it names in the call itself.
-    """
+    """The sweep runs and removes the cache with numpy and numba blocked, as after
+    an uninstall of numba: the cache module needs the standard library alone."""
     (tmp_path / "sitecustomize.py").write_text(compose_import_blocker("numpy"))
     cache = tmp_path / "caches" / "numpy_groupies"
     cache.mkdir(parents=True)
@@ -494,14 +470,9 @@ def test_cache_revision_is_revision_of_file_names():
     assert checked > 0
 
 
-# The on-disk cache is shared by the workers of a parallel test run: numba
-# writes the index of a cache file before the data file it announces, so
-# concurrent writers of one cache can leave an index naming the machine code of
-# another signature.  ``_ProcessSafeCacheFile`` excludes those writers from each
-# other, which is only observable under contention - so this is the one place
-# the suite writes one cache from several flows of control at once.  Threads
-# rather than processes: ``flock`` excludes separate open file descriptions,
-# which is what a writer holds, and a pytest worker is not safe to fork.
+# concurrent writers of one cache: numba writes the index before the data, so
+# ``_ProcessSafeCacheFile`` excludes them from each other.  Threads, as a pytest
+# worker is not safe to fork; ``flock`` excludes open file descriptions.
 
 _workers = min(4, os.cpu_count() or 1)
 
@@ -537,14 +508,8 @@ def test_every_key_of_contended_cache_names_machine(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# The identity of the on-disk cache.  Numba keys its cache index by the
-# signature, the machine and two hashes: of the bytecode and of the
-# cloudpickled closure of the compiled function.  A dispatcher that reaches
-# into such a closure with a uuid drawn fresh in every process moves the key
-# of an already cached signature in every process - the cache gains one
-# duplicate per signature and parallel kernel per run, without bound.
-# What pins the uuid is ``njit_stable``; the tests below keep the pinning
-# from decaying one module at a time.
+# the identity of the on-disk cache: a uuid drawn fresh in every process would
+# move the key of a cached signature in every run; ``njit_stable`` pins it
 
 _uuid4 = re.compile(rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
@@ -646,17 +611,9 @@ def test_dispatcher_without_pin_would_be_caught():
 
 
 def test_identity_of_dispatcher_is_same_in_every_process(tmp_path):
-    """The identity of a dispatcher decides the name of its cache file.
-
-    The identity covers the contents of the closure of the dispatcher, and
-    its description has to be the same in every process: a python function
-    carries its memory address, which differs from process to process - the
-    cache file would get a new name in every run, the cache would never hit.
-
-    The dispatcher is built from a file, in this process and in another one:
-    the fingerprint covers the source of the function as well, and the
-    source of a function given on the command line cannot be read.
-    """
+    """The identity of a dispatcher, the name of its cache file, is the same in
+    every process: no memory address of a python function enters it.  Built from
+    a file, as the source of a function given on the command line cannot be read."""
     script = tmp_path / "probe_identity.py"
     script.write_text(
         "from numpy_groupies.npg_numba.jit import njit_stable\n"
@@ -690,12 +647,8 @@ def test_identity_of_dispatcher_is_same_in_every_process(tmp_path):
     assert here == there
 
 
-# The identity of a dispatcher - and with it the key of its on-disk cache -
-# has to cover the body of the overload implementation it reaches.  Numba
-# compiles the implementation into the caller, and the source of the caller
-# says nothing about it: a change of the implementation alone would leave the
-# key untouched, and the stale artifact would be served - a correctly typed,
-# silently wrong kernel.
+# the identity covers the body of an overload implementation the dispatcher
+# reaches, which numba compiles into the caller without a trace in its source
 
 
 def test_overload_implementations_are_registered():
@@ -722,12 +675,7 @@ def test_overload_implementations_are_registered():
 
 
 def test_dispatcher_identity_covers_overload_body(monkeypatch):
-    """The body of an overload implementation is part of the identity.
-
-    The fold of the dispersion is reached by the dispatcher of its caller -
-    and the caller says nothing of the body of the implementation in its own
-    source, so the identity has to cover it separately.
-    """
+    """The body of an overload implementation the dispatcher reaches is part of its identity."""
     plain = njit_stable(averaging._std_combine)._uuid
     original = inspect.getsource
 
@@ -767,11 +715,9 @@ def test_identity_of_dispatcher_covers_nested_overload(monkeypatch):
     assert njit_stable(averaging._std_update)._uuid != plain
 
 
-# The identity of a dispatcher covers what numba compiles into its machine code
-# beyond its own source: the helpers it calls, the classes of its states, the
-# constants it reads - a change of any of them alone would otherwise serve the
-# stale machine code of the callers.  The probes are packages of their own,
-# written to files: the identity reads the sources, and a change is a new file.
+# the identity covers the helpers, state classes and constants a dispatcher
+# compiles in; the probes are packages written to files, as the identity reads
+# the sources
 
 
 def _probe_identity(tmp_path: Path, files: dict[str, str], caller: str = "caller") -> str:
