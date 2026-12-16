@@ -26,21 +26,6 @@ def rule_same(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
     return dt, dt
 
 
-def rule_sum(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
-    """sum and the running sums: narrow integers widen to the int64/uint64 of
-    their own sign.  The njit-kernel approximation - the python-level
-    ``aggregate()`` keeps the value-count-dependent overflow guesses of the
-    ladder, which cannot be resolved at compile time."""
-    dt = _as_np_dtype(a_type)
-    if dt == np.dtype(np.uint64):
-        return dt, dt
-    if dt.kind == "u":
-        return np.dtype(np.uint64), np.dtype(np.uint64)
-    if dt.kind in "ib":
-        return np.dtype(np.int64), np.dtype(np.int64)
-    return dt, dt
-
-
 def rule_widen_int(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
     """prod and cumprod: integers widen to the accumulator of their own sign
     (int64 for signed and bool, uint64 for unsigned, whose uint64 stays),
@@ -51,6 +36,11 @@ def rule_widen_int(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
     if dt.kind in "ib":
         return np.dtype(np.int64), np.dtype(np.int64)
     return dt, dt
+
+
+# sum and the running sums widen as prod does: the ladder of ``aggregate()``
+# depends on the number of the values, which is not known at compile time
+rule_sum = rule_widen_int
 
 
 def rule_float(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:

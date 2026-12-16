@@ -87,10 +87,8 @@ from numpy_groupies.validation import (
 )
 
 # input dtypes whose 'sum' output dtype depends on the input length (the
-# overflow guesses in resolve_output_dtype)
-_N_DEPENDENT_ADTYPES = frozenset(
-    np.dtype(t) for t in ("bool", "int8", "uint8", "int16", "uint16", "int32", "uint32", "uint64")
-)
+# overflow guesses in resolve_output_dtype; int64 and uint64 keep their dtype)
+_N_DEPENDENT_ADTYPES = frozenset(np.dtype(t) for t in ("bool", "int8", "uint8", "int16", "uint16", "int32", "uint32"))
 
 # functions whose answer dtype climbs with the number of the values, like
 # the sum
@@ -665,7 +663,7 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     """
     callable_ = custom_callable(func)
     if not can_name_a_function(callable_):
-        raise TypeError(CALLABLE_NOT_COMPILED) from None
+        raise TypeError(CALLABLE_NOT_COMPILED)
 
     def op(
         group_idx: npt.NDArray[np.integer],
@@ -712,10 +710,7 @@ def state_bytes_per_group(func: str, dtype: np.dtype = np.dtype("float64")) -> i
     """
     pair = _TABLE[func]
     handle = pair.plain
-    measure = handle.state_bytes_per_group_of
-    assert measure is not None  # every kernel carries the declaration
-    layout = StateLayout(dtype, dtype, dtype)
-    return measure(layout)
+    return handle.state_bytes_per_group_of(StateLayout(dtype, dtype, dtype))
 
 
 def get_ops() -> dict[str, Callable[..., AResult]]:
@@ -784,10 +779,6 @@ def get_temporal_ops(
     operation that answers the datetime64 and the timedelta64 input.  The
     compiled kernels of this backend take the temporal values as they are, so
     they are the native operation of the functions that have one."""
-
-    def resolve(name: str) -> Callable[..., AResult] | None:
-        return op_dict.get(name)
-
     ops: dict[str, Callable[..., tuple[AResult, AFillValue]]] = {}
     for name in function_names():
         ops[name] = build_temporal_op(
@@ -797,7 +788,7 @@ def get_temporal_ops(
             # the compiled kernels take the temporal values as they are
             native=True,
             call=_call_operation,
-            resolve=resolve,
+            resolve=op_dict.get,
             # the tick kernels carry the NaT policy of the function
             # themselves: the plain form poisons the group of a NaT, the nan
             # form leaves it out - the engine hands the rows over as they are

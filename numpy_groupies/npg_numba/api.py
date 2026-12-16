@@ -152,11 +152,11 @@ def aggregate(
     # tick of another kind is a date - of values of a dtype here, of a
     # sequence after its validation - a fill of no dimension is the scalar it
     # holds
+    a_dtype = getattr(a, "dtype", None)
     fill_value = unwrap_scalar_fill(fill_value)
-    fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(a, "dtype", None))
+    fill_value = resolve_call_fill_value(funcname, fill_value, dtype, a_dtype)
     check_function_arguments(funcname, kwargs)
 
-    a_dtype = getattr(a, "dtype", None)
     if a_dtype is not None and a_dtype.kind == "O" and funcname != "array":
         # the compiled kernels have no dtype for the values of an object
         # column - the collecting function is the one call this backend
@@ -207,7 +207,7 @@ def aggregate(
         # a callable of the caller: no output array of its own, its compiled
         # loop memoized in the bounded LRU of this backend
         if out is not None:
-            raise NotImplementedError(OUT_ONLY_NAMED) from None
+            raise NotImplementedError(OUT_ONLY_NAMED)
         return cast(
             "AResult",
             op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs),

@@ -218,6 +218,7 @@ class KernelHandle(NamedTuple):
     forced_fill: float | int | None
     aux_widen: bool
     nton: bool
+    state_bytes_per_group_of: Callable[[StateLayout], int]
     fallback: Callable[..., AResult] | None = None
     refusal: str | None = None
     placeable: Callable[[np.dtype | None], bool] | None = None
@@ -225,10 +226,6 @@ class KernelHandle(NamedTuple):
     assembles: bool = False
     mt_driver: Callable[..., AResult | list[AResult]] | None = None
     mt_min_values: int = 0
-    state_bytes_per_group_of: Callable[[StateLayout], int] | None = None
-    # whether the parallel path is a chunked one, whose number of threads
-    # ``mt.mt_thread_plan`` says before the call as well
-    plans_threads: bool = False
     # the kernel on the int64 ticks of temporal values, for the functions
     # whose numeric kernel is not exact on them (see ``kernel.temporal``)
     tick: "KernelHandle | None" = None
@@ -554,10 +551,9 @@ def build_kernel(
                 n_chunks = threads
                 chunk = (n_values + n_chunks - 1) // n_chunks
                 faults = np.zeros(n_chunks, np.int64)
-                n_states = n_chunks
                 states = [
                     init_c(n_groups, n_values, out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
-                    for _ in range(n_states)
+                    for _ in range(n_chunks)
                 ]
                 # a chunk with no row in a group is seeded with the first row
                 # of the input that is in one: a value of the data, which
@@ -575,7 +571,7 @@ def build_kernel(
                         faults[c] = kernel(group_idx[start:stop], a[start:stop], state, fill_value, extra, n_groups)
                 # the states, folded in the order of their index
                 acc = states[0]
-                for c in range(1, n_states):
+                for c in range(1, n_chunks):
                     combine_c(acc, states[c], fill_value, extra)
                 fault = faults[0]
                 for c in range(1, n_chunks):
@@ -619,7 +615,6 @@ def build_kernel(
             mt_driver=mt_driver,
             mt_min_values=MT_MIN_VALUES if mt_driver is not None else 0,
             state_bytes_per_group_of=state_bytes_per_group_of,
-            plans_threads=mt_driver is not None,
             narrows_at_write=nton,
         )
 
@@ -712,9 +707,6 @@ def build_custom_kernel(
             assembles=assembles,
             mt_driver=mt_driver,
             mt_min_values=GROUP_MT_MIN_VALUES if mt_driver is not None else 0,
-            # a parallel driver that reduces chunks asks ``mt.mt_thread_plan``
-            # like the composed kernels do; one that cuts the groups does not
-            plans_threads=plans_threads and mt_driver is not None,
         )
 
     plain = build(False)

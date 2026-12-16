@@ -94,15 +94,20 @@ _TypingPrologue = Callable[[Any, Any, Any], _TypingCall]
 _Kernel = tuple[Callable[..., Any], Callable[..., Any]]
 
 
-def _kernel_checks(group_idx: Any, a: Any) -> tuple[Any, Any]:
-    """The checks every call of a kernel does: the flat input, the numeric
-    values and the integer labels, plus the two value checks (an empty
-    ``group_idx``, an ``a`` of another length)."""
-    group_idx, a = kernel_inputs(group_idx, a)
+def _check_value_count(group_idx: Any, a: Any) -> None:
+    """Refuse an empty ``group_idx`` and an ``a`` of another length - the two
+    value checks of the python call, the twin of ``require_inputs``."""
     if len(group_idx) == 0:
         raise ValueError(EMPTY_GROUP_IDX)
     if len(a) != len(group_idx):
         raise ValueError(LENGTH_MISMATCH)
+
+
+def _kernel_checks(group_idx: Any, a: Any) -> tuple[Any, Any]:
+    """The checks every call of a kernel does: the flat input, the numeric
+    values and the integer labels, plus the two value checks."""
+    group_idx, a = kernel_inputs(group_idx, a)
+    _check_value_count(group_idx, a)
     return group_idx, a
 
 
@@ -112,7 +117,6 @@ def _python_prologue(
     default_is_nat: bool,
     reject_fill: bool,
     stub_name: str,
-    tick: Callable[..., Any] | None = None,
 ) -> _PythonPrologue:
     """The python half of a call of a kernel: everything between the arguments
     of the signature and the arguments of the driver.  What the typing function
@@ -149,10 +153,7 @@ def _python_prologue(
             # this driver cannot place a fill value - saying so beats ignoring
             # the argument silently
             raise ValueError(NO_FILL_REFUSAL.format(name=stub_name))
-        if len(group_idx) == 0:
-            raise ValueError(EMPTY_GROUP_IDX)
-        if len(a) != len(group_idx):
-            raise ValueError(LENGTH_MISMATCH)
+        _check_value_count(group_idx, a)
         out_dtype, aux_dtype = rule(array_type(a.dtype))
         if fill_value is None:
             fill_value = resolve_default_fill(fill_default, out_dtype)
@@ -487,7 +488,7 @@ def make_stub(
     # ``temporal.TEMPORAL_NAT_FILL``: the kernels of those functions are the
     # ones built with a nan default
     default_is_nat = fill_default != fill_default
-    resolve = _python_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name, tick)
+    resolve = _python_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name)
     prepare = _typing_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name, tick)
     stub, typing = _kernel_builder(func_extras(stub_name))(
         stub_name, driver, call, resolve, prepare, tick, tick_python, default_is_nat

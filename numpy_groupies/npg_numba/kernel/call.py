@@ -8,8 +8,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraValues
-from numpy_groupies.npg_numba import mt as npg_mt
-from numpy_groupies.npg_numba.mt import mt_thread_count, mt_thread_plan, run_in_team
+from numpy_groupies.npg_numba.mt import MachineLimits, machine_limits, mt_thread_count, mt_thread_plan, run_in_team
 from numpy_groupies.typing import AResult, AScalar
 from numpy_groupies.validation import is_string_dtype
 
@@ -67,7 +66,7 @@ def build_driver_call(
 
     def plan_team(
         n_threads: int, n_values: int, n_groups_requested: int, state_bytes: int
-    ) -> tuple[int, npg_mt.MachineLimits]:
+    ) -> tuple[int, MachineLimits]:
         """The threads the call runs with - the team its pool is narrowed to - and the limits it is handed.
 
         Where ``n_groups_requested`` is given, the chunked path is planned
@@ -78,11 +77,11 @@ def build_driver_call(
         with.
 
         The limits of the machine are asked of every call, like the thread
-        count: ``npg_mt.forced_threads`` replaces them for the calls inside it,
+        count: ``mt.forced_threads`` replaces them for the calls inside it,
         and a value of the machine must not be baked into the compiled
         artifact, whose cache is the user-wide one.
         """
-        machine = npg_mt.machine_limits()
+        machine = machine_limits()
         if machine.forced_threads >= 2:
             return min(machine.forced_threads, n_threads), machine
         if plans_threads and n_groups_requested >= 0:
