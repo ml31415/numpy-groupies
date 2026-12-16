@@ -38,11 +38,6 @@ def rule_widen_int(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
     return dt, dt
 
 
-# sum and the running sums widen as prod does: the ladder of ``aggregate()``
-# depends on the number of the values, which is not known at compile time
-rule_sum = rule_widen_int
-
-
 def rule_float(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
     """mean/median/trapezoid: inexact input and the durations keep their dtype
     (a timedelta64 mean is a timedelta64, like numpy's mean), otherwise

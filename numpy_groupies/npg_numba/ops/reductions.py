@@ -22,7 +22,6 @@ from numpy_groupies.npg_numba.kernel.rules import (
     rule_bool,
     rule_int64,
     rule_same,
-    rule_sum,
     rule_sumofsquares,
     rule_widen_int,
 )
@@ -185,7 +184,7 @@ sum_k = build_kernel(
     untouched=_untouched,
     forced_fill=0,
     fill_default=0,
-    rule=rule_sum,
+    rule=rule_widen_int,
     doc="Sum of the values of every group",
     state_bytes=_reduction_state_bytes,
 )
