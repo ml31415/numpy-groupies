@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.npg_numba.kernel.checks import raise_too_large_for_size, resolve_max_groups
+from numpy_groupies.npg_numba.kernel.checks import raise_too_large_for_size
 from numpy_groupies.npg_numba.mt import group_chunk_count, should_use_group_mt
 from numpy_groupies.npg_numba.steps import group_count, group_place, group_ranges, group_starts
 from numpy_groupies.validation import NEGATIVE_INDICES
@@ -132,7 +132,7 @@ class GroupMTSetup(NamedTuple):
 def group_mt_setup(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
-    n_groups_requested: int,
+    n_groups: int,
     ns_per_value: float,
     n_threads: int,
     skip_negative_idx: bool,
@@ -148,7 +148,6 @@ def group_mt_setup(
     Jitted and disk cached like everything a compiled caller reaches into:
     numba cannot resolve an uncached callee from cached caller code.
     """
-    n_groups = resolve_max_groups(group_idx, n_groups_requested)
     n_values = group_idx.size
     if not should_use_group_mt(n_groups, n_threads, n_values, ns_per_value):
         return None

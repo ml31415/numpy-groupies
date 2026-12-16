@@ -200,7 +200,8 @@ def _sort_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
         _scatter(group_idx, a_sorted, starts, out, fill_value)
         return out
 
-    return njit_stable(driver, name=f"{'nan' if nans else ''}sort_driver")
+    # (sort has no nan variant)
+    return njit_stable(driver, name="sort_driver")
 
 
 def _sort_mt_driver_factory(
@@ -254,7 +255,7 @@ def _sort_mt_driver_factory(
         _scatter(group_idx, a_sorted, starts, out, fill_value)
         return out
 
-    return njit_stable(mt_driver, name=f"{'nan' if nans else ''}sort_mt_driver", parallel=True)
+    return njit_stable(mt_driver, name="sort_mt_driver", parallel=True)
 
 
 sort_k = build_custom_kernel(
