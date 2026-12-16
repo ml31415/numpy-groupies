@@ -31,11 +31,9 @@ from numpy_groupies.validation import (
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
-    STRINGS_NOT_COMPILED,
     TOO_LARGE_SIZE_PREFIX,
     LossyConversionError,
     OutOfRangeError,
-    check_string_function,
     count_groups,
     is_integer_dtype,
     is_numeric_dtype,
@@ -277,24 +275,6 @@ def fill_differs(fill_value: Any, forced_fill: float) -> bool:
             return True
         return bool(np.int64(fill_value) != np.int64(int(forced_fill)))
     return bool(fill_value != forced_fill)
-
-
-# the kernels that hash their values: no hash of a string is compiled, and
-# ``aggregate()`` hands a column of them to the numpy implementation
-KERNELS_WITHOUT_STRINGS = ("nunique", "mode")
-
-
-def check_string_kernel(name: str) -> None:
-    """Refuse a kernel that takes no column of strings: one that computes with
-    its values, or one not compiled for strings."""
-    check_string_function(name)
-    if name.removeprefix("nan") in KERNELS_WITHOUT_STRINGS:
-        raise TypeError(STRINGS_NOT_COMPILED.format(func=name))
-
-
-def is_compiled_for(dtype: np.dtype | None) -> bool:
-    """Whether the kernels of ``KERNELS_WITHOUT_STRINGS`` take the dtype."""
-    return not is_string_dtype(dtype)
 
 
 @njit_stable

@@ -142,8 +142,8 @@ class KernelHandle(NamedTuple):
     nton: bool
     # the bytes of the state per group, measured against the cache by the model
     state_bytes_per_group_of: Callable[[StateLayout], int]
-    # the python call for the dtypes the driver cannot take (strings for nunique
-    # and mode; float16, object and float128 for array)
+    # the python call for the dtypes the driver cannot take (float16, object and
+    # float128 for array)
     fallback: Callable[..., AResult] | None = None
     # the TypeError message for the dtypes no implementation here takes
     refusal: str | None = None

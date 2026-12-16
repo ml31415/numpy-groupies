@@ -274,9 +274,6 @@ STRINGS_NOT_TAKEN = "{func} is not defined for strings - they are counted, order
 BYTES_NOT_TAKEN = "byte strings are not taken as values - decode them into strings (numpy's str dtype)"
 STRING_DTYPE_NEEDED = "the dtype of a result of strings is one of strings, not {dtype}"
 STRING_DTYPE_TOO_NARROW = "the dtype {dtype} is narrower than the strings of the values ({width} characters)"
-STRINGS_NOT_COMPILED = (
-    "the kernel {func} is not compiled for strings - aggregate() answers them with the numpy implementation"
-)
 FILL_IS_STRING_OF_ARRAY = "the fill value is the element of an array of strings - hand it over as str(value)"
 FILL_NOT_A_STRING = "the fill value of a result of strings is a string, not {fill!r}"
 FILL_STRING_TOO_LONG = "the fill value {fill!r} is longer than the strings of the result ({width} characters)"

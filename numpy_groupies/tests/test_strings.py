@@ -21,7 +21,6 @@ from numpy_groupies.validation import (
     FILL_STRING_TOO_LONG,
     STRING_DTYPE_NEEDED,
     STRING_DTYPE_TOO_NARROW,
-    STRINGS_NOT_COMPILED,
     STRINGS_NOT_TAKEN,
     is_string_dtype,
 )
@@ -55,6 +54,11 @@ def aggregate_strings(impl, group_idx, values, **kwargs):
     actual = impl.aggregate(group_idx.tolist(), values.tolist(), **kwargs)
     # the groups of the collecting function are lists of different length
     return actual if kwargs.get("func") == "array" else np.array(actual)
+
+
+# strings whose order is the one of their code points: the empty one, a
+# prefix, a nul inside, capitals before small letters, an umlaut after them
+ORDERED_WORDS = np.array(["", "a", "a\0b", "ab", "Zebra", "apple", "apple pie", "Äpfel"])
 
 
 def compose_words(rng, n_values, n_words):
@@ -331,21 +335,24 @@ def test_kernel_sorts_strings_from_jitted_code(impl):
     np.testing.assert_array_equal(call(GROUP_IDX, VALUES, True), ["pear", "apple", "kiwi", "fig", "date", "fig"])
 
 
-@numba_only
-@pytest.mark.parametrize("kernel", ["nunique", "mode"])
-def test_kernel_not_compiled_for_strings_refuses_them(impl, kernel):
-    """``aggregate()`` hands these columns to the numpy implementation; the
-    kernel itself says that it has no strings."""
+@numba_only("only the numba backend has kernels")
+@pytest.mark.parametrize("jitted", [False, True], ids=["python", "jitted"])
+@pytest.mark.parametrize("kernel", ["nunique", "nannunique", "mode"])
+def test_hashing_kernel_answers_strings_like_group_loop(impl, rng, kernel, jitted):
+    """The kernels that count in a hash table take strings from python and
+    from compiled code; a tie of the mode goes to the smallest string, a
+    skipped row counts nothing, a group without a value holds the fill."""
+    group_idx = rng.integers(-1, 40, 500)
+    values = ORDERED_WORDS[rng.integers(0, len(ORDERED_WORDS), 500)]
     function = getattr(npg_numba, kernel)
-    with pytest.raises(TypeError, match=re.escape(STRINGS_NOT_COMPILED.format(func=kernel))):
-        function(GROUP_IDX, VALUES)
 
     @nb.njit
-    def call(group_idx, values):
-        return function(group_idx, values)
+    def call(group_idx, values, size, fill_value, skip_negative_idx):
+        return function(group_idx, values, size, fill_value, skip_negative_idx)
 
-    with pytest.raises(nb.TypingError, match=re.escape(STRINGS_NOT_COMPILED.format(func=kernel))):
-        call(GROUP_IDX, VALUES)
+    actual = (call if jitted else function)(group_idx, values, 41, None, True)
+    desired = aggregate_ref(group_idx, values, func=kernel, size=41, skip_negative_idx=True)
+    np.testing.assert_array_equal(actual, desired)
 
 
 @pytest.mark.parametrize(

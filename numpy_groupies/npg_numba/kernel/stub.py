@@ -29,7 +29,6 @@ from numpy_groupies.npg_numba.kernel.checks import (
     NO_FILL_REFUSAL,
     NUMERIC_VALUES,
     check_input_lengths,
-    check_string_kernel,
     is_integer_fill_type,
     plan_fill,
     resolve_array_type,
@@ -59,6 +58,7 @@ from numpy_groupies.validation import (
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
+    check_string_function,
     is_beyond_float_range,
     is_integer_dtype,
     is_numeric_dtype,
@@ -125,7 +125,7 @@ def _python_prologue(
         if a.dtype.kind in TEMPORAL_KINDS:
             temporal_gate(stub_name, a.dtype)
         elif is_string_dtype(a.dtype):
-            check_string_kernel(stub_name)
+            check_string_function(stub_name)
             # a fill that is longer than the strings widens them, as it does
             # for ``aggregate()`` - compiled code knows the type of the result
             # alone, and refuses the fill
@@ -205,7 +205,7 @@ def _typing_prologue(
             # strings are counted, ordered and handed out, by the kernels that
             # compute nothing with their values
             try:
-                check_string_kernel(stub_name)
+                check_string_function(stub_name)
             except TypeError as err:
                 raise nb.TypingError(str(err)) from None
         elif not temporal and not is_numeric_dtype(a_dtype):

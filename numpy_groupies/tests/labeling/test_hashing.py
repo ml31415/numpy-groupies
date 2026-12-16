@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern, hash_value
+from numpy_groupies.npg_numba.hashing import hash_code_points, hash_key, hash_pattern, hash_value
 from numpy_groupies.npg_numba.jit import njit_stable
 
 
@@ -69,6 +69,16 @@ def test_hash_value_spreads_low_bits():
     """The slot is the low end of the hash, whatever the number is carried in."""
     for values in (range(1000), [float(key) for key in range(1000)], [np.float32(key) * 0.25 for key in range(1000)]):
         slots = {hash_value(value) & 0xFFF for value in values}
+        assert len(slots) > 800
+
+
+def test_hash_code_points_spreads_low_bits():
+    """The slot of a string depends on every code point: strings that differ
+    in one of them, at the front or the back, spread over the low bits."""
+    for words in ([f"{key:04d}" for key in range(1000)], [f"{key:04d}"[::-1] + "x" for key in range(1000)]):
+        rows = np.array(words)
+        code_points = rows.view(np.uint32).reshape(rows.shape[0], -1)
+        slots = {hash_code_points(code_points, row) & 0xFFF for row in range(rows.shape[0])}
         assert len(slots) > 800
 
 
