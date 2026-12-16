@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING, Any, cast
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_fill_kind,
+    check_result_fill_value,
     resolve_call_fill_value,
     resolve_fill_value,
-    resolve_result_fill_value,
     unwrap_scalar_fill,
 )
 from numpy_groupies.functions import (
@@ -233,7 +233,7 @@ def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value
     if values_dtype.kind not in "biufc":
         return
     derived = resolve_output_dtype(None, funcname, values_dtype, n)
-    resolve_result_fill_value(fill_value, widen_for_fill(funcname, derived, fill_value), func=funcname, requested=False)
+    check_result_fill_value(fill_value, widen_for_fill(funcname, derived, fill_value), func=funcname, requested=False)
 
 
 def _check_narrowed_answer(funcname: str, dtype: npt.DTypeLike, vals: Sequence[Any], n: int, ret: list[Any]) -> None:

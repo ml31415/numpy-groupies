@@ -15,7 +15,7 @@ from numpy_groupies.dtypes import (
     resolve_held_fill,
     widen_for_fill,
 )
-from numpy_groupies.fills import resolve_fill_value, resolve_result_fill_value
+from numpy_groupies.fills import check_result_fill_value, resolve_fill_value
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar
@@ -218,7 +218,7 @@ def resolve_fill_plan(
     call of a kernel alike: the default of the function resolved, the derived
     dtype widened for the fill where no dtype was requested
     (``dtypes.widen_for_fill``) and the rule of ``validation`` asked of the two
-    (``fills.resolve_result_fill_value``).  A fill is never cut.
+    (``fills.check_result_fill_value``).  A fill is never cut.
 
     Memoized for a hashable fill (a refusal is not, and is raised anew); its
     type is part of the key, as ``5 == 5.0`` and ``1 == True``.  The memo is
@@ -253,7 +253,7 @@ def _resolve_fill_plan(
     resolved = resolve_fill_value(func, fill_value, out_dtype)
     if not requested:
         out_dtype = widen_for_fill(func, out_dtype, resolved)
-    resolve_result_fill_value(resolved, out_dtype, func=func, requested=requested)
+    check_result_fill_value(resolved, out_dtype, func=func, requested=requested)
     held = resolve_held_fill(out_dtype, resolved)
     if type(held) is int and held > INT64_MAX:
         # numba types a python integer by its size, and converts one beyond

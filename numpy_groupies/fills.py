@@ -262,21 +262,17 @@ def _resolve_call_fill_value(
     return resolve_position_or_count_fill(func_name, fill_value)
 
 
-def resolve_result_fill_value(
+def check_result_fill_value(
     fill_value: AFillValue,
     dtype: npt.DTypeLike,
     func: str | Callable[..., AScalar] | None = None,
     *,
     requested: bool,
-) -> AFillValue | np.generic | npt.NDArray[np.generic]:
-    """The fill value as the result holds it, refused where it holds none of it
-    (``resolve_result_fill_number``) - ``requested`` says the dtype is the caller's.
-    A number is the one it is decided to be (``resolve_fill_number``): ``3.0``
-    among integers is the integer 3.  A flag holds a flag, whatever the dtype,
-    and no result of numbers or flags holds a sequence
-    (``check_fill_is_one_value``)."""
+) -> None:
+    """Refuse a fill value the result of ``dtype`` does not hold (``resolve_result_fill_number``);
+    a flag's fill is checked against ``bool``.  ``requested``: the dtype is the caller's."""
     check_fill_is_one_value(func, fill_value, dtype)
     if answers_flag(func):
         resolve_result_fill_number(fill_value, bool, requested=True)
-        return None
-    return resolve_dtype_fill_value(resolve_result_fill_number(fill_value, dtype, requested), dtype)
+        return
+    resolve_dtype_fill_value(resolve_result_fill_number(fill_value, dtype, requested), dtype)

@@ -37,8 +37,8 @@ import numpy.typing as npt
 
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
+    check_result_fill_value,
     default_fill_value,
-    resolve_result_fill_value,
 )
 from numpy_groupies.registry import FuncName
 from numpy_groupies.typing import RavelOrder
@@ -1156,7 +1156,7 @@ def aggregate_ref(
         # fill value, which is by default the values of no row: an empty array
         # of their dtype
         if fill_value is not DEFAULT_FILL_VALUE:
-            resolve_result_fill_value(fill_value, dtype or np.dtype(object), name, requested=dtype is not None)
+            check_result_fill_value(fill_value, dtype or np.dtype(object), name, requested=dtype is not None)
         flat = np.empty(n_groups, dtype=object)
         for group in range(n_groups):
             flat[group] = np.empty(0, dtype=a.dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
@@ -1174,7 +1174,7 @@ def aggregate_ref(
             fill = default_fill_value(fill_name, out_dtype)
         else:
             out_dtype = _holding_the_fill(out_dtype, fill_value)
-            resolve_result_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
+            check_result_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
             fill = _as_a_number_of(out_dtype, fill_value)
         ret = np.full((n_groups, k), fill, dtype=out_dtype)
         for group, value in results.items():
@@ -1192,7 +1192,7 @@ def aggregate_ref(
         if fill_value is not DEFAULT_FILL_VALUE:
             if dtype is None:
                 out_dtype = _holding_the_fill(out_dtype, fill_value)
-            resolve_result_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
+            check_result_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
             fill = _as_a_number_of(out_dtype, fill_value)
         elif name == "sort":
             # the sorted values of a group fill no place of it, so a skipped
@@ -1218,7 +1218,7 @@ def aggregate_ref(
             # among integers makes floats of them all, a number out of their
             # range wider ones
             out_dtype = _holding_the_fill(out_dtype, fill_value)
-        resolve_result_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
+        check_result_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
         fill = _as_a_number_of(out_dtype, fill_value)
     ret = np.full(n_groups, fill, dtype=out_dtype)
     for group, value in results.items():

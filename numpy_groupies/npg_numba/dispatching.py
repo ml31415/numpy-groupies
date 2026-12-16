@@ -28,8 +28,8 @@ from numpy_groupies.dtypes import (
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_fill_kind,
+    check_result_fill_value,
     resolve_fill_value,
-    resolve_result_fill_value,
 )
 from numpy_groupies.functions import ExtraValues, func_extras
 from numpy_groupies.inputs import (
@@ -631,7 +631,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         requested = dtype is not None
         dtype = np.dtype(dtype) if requested else np.dtype(np.float64)
         fill_value = resolve_fill_value(func, fill_value, dtype)
-        resolve_result_fill_value(fill_value, dtype, func=func, requested=requested)
+        check_result_fill_value(fill_value, dtype, func=func, requested=requested)
         ret = np.full(flat_size, fill_value, dtype=dtype)
         group_idx = np.ascontiguousarray(group_idx)
 
