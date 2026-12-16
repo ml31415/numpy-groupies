@@ -206,7 +206,7 @@ def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value
 
 
 def _check_narrowed_answer(funcname: str, dtype: npt.DTypeLike, vals: Sequence[Any], n: int, ret: list[Any]) -> None:
-    """Refuse an integer answer the narrower requested dtype cannot hold (#318), checked on the exact python
+    """Refuse an integer answer the narrower requested dtype cannot hold, checked on the exact python
     answer; nothing without numpy. ``n`` is the number of rows of the call, skipped ones included.
     """
     if not HAS_NUMPY:

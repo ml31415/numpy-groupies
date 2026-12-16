@@ -165,7 +165,7 @@ def check_temporal_position_fill(func_name: object, fill_value: AFillValue, dtyp
 def resolve_temporal_value_tick(fill_value: Any, a_dtype: np.dtype) -> int:
     """The tick of a date or duration in the unit of the values.
 
-    Another unit is read exactly or refused: 5000 ms among seconds is taken, -1500 ms is refused (#335).
+    Another unit is read exactly or refused: 5000 ms among seconds is taken, -1500 ms is refused.
     """
     fill = np.asarray(fill_value)
     if fill.dtype == a_dtype or np.datetime_data(fill.dtype)[0] == "generic" or fill_value != fill_value:

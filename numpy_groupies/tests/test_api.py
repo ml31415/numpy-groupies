@@ -242,7 +242,7 @@ def test_fill_value(impl, func, fill_value):
 def test_fill_value_is_its_own_whatever_was_asked_before(impl, fills):
     """A fill value is asked as it is, after an equal one of another type as
     well - ``5 == 5.0 == 5 + 0j``, and a sum of integers in int64 takes each
-    of them as the integer 5 by its value (#344)."""
+    of them as the integer 5 by its value."""
     group_idx = np.array([0, 2])
     kwargs = {"func": "sum", "dtype": np.int64}
     for fill_value in fills:
@@ -703,9 +703,9 @@ _POSITION_FILLS = [
 @pytest.mark.parametrize("dtype", ["float64", "datetime64[D]"])
 @pytest.mark.parametrize(("fill_value", "refusal"), _POSITION_FILLS, ids=[repr(f) for f, _ in _POSITION_FILLS])
 def test_position_or_count_takes_an_integer_fill_alone(impl, func, dtype, fill_value, refusal):
-    """The fill of a position or a count is a whole number (#344, #304): a number that is no
+    """The fill of a position or a count is a whole number: a number that is no
     whole one is a ``LossyConversionError``, any other fill (a sequence, a duration) a ``TypeError``.
-    The values are numbers or dates alike (#240)."""
+    The values are numbers or dates alike."""
     name = func if isinstance(func, str) else {np.argmax: "argmax", len: "len"}[func]
     is_position = answers_position(name)
     group_idx = np.array([0, 2])

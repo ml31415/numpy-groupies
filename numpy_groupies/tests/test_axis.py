@@ -82,7 +82,7 @@ _AXIS_CASES = (
 @pytest.mark.parametrize(("size", "axis", "func"), _AXIS_CASES)
 def test_along_axis(impl, rng, func, size, axis):
     """The labels of the axis address the groups of every slice, as the group loop of the
-    slices answers; group 2 has no item and its fill is a position (#241).
+    slices answers; group 2 has no item and its fill is a position.
     """
     group_idx = np.arange(size[axis]) % 4
     group_idx[group_idx == 2] = 3
@@ -343,8 +343,8 @@ def test_axis_position_is_not_taken_for_fill_value(impl, func, fill_value, shape
     """A fill value that is a position in the raveled values fills the absent
     groups and no other: the position found there is the one along the axis -
     a bool equal to a position as well, of temporal values as of numbers.
-    One-dimensional values answer the fill value as they do without an axis
-    (#241), and the default is the position of none (#240) - in the dtype
+    One-dimensional values answer the fill value as they do without an axis,
+    and the default is the position of none - in the dtype
     asked for as well."""
     a = np.arange(6)[: np.prod(shape)].reshape(shape)
     if "min" in func:

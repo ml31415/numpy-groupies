@@ -515,7 +515,7 @@ def test_check_fill_is_one_value_takes(func, fill, dtype):
 )
 def test_check_fill_is_one_value_refuses(func, fill, dtype, message):
     """A result of numbers or flags holds one value per group: no sequence,
-    and a flag no date and no duration (#328)."""
+    and a flag no date and no duration."""
     with pytest.raises(TypeError) as raised:
         check_fill_is_one_value(func, fill, dtype)
     assert str(raised.value) == message
@@ -816,7 +816,7 @@ def test_dtype_value_errors_are_one_public_family(error, bases):
     ids=_named,
 )
 def test_resolve_fill_number(fill, kind, number):
-    """A number is decided by its value (#344): a whole float among integers
+    """A number is decided by its value: a whole float among integers
     and flags is the python integer, a complex number without an imaginary
     part among real values the real one."""
     resolved = resolve_fill_number(fill, kind)

@@ -22,7 +22,7 @@ ARITHMETIC_WARNINGS = "(invalid value|overflow|divide by zero) encountered"
 
 def _exact_integers(x: Sequence[Any]) -> list[int] | None:
     """The values as python ints where all are integers or flags, else None: python ints do not wrap,
-    and a sum, a running sum or a product of flags is an integer (#302)."""
+    and a sum, a running sum or a product of flags is an integer."""
     if all(_is_integer(val) for val in x):
         return [int(val) for val in x]
     return None
@@ -189,8 +189,8 @@ _PYTHON_NUMBERS = (int, float, complex)
 
 
 def _multiply(left: Any, right: Any) -> Any:
-    """Product of two values; python complex numbers use numpy's plain formula ``(ac - bd) + (ad + bc)j``
-    (#306), since python 3.14 multiplies them differently. 1 is no identity of that product:
+    """Product of two values; python complex numbers use numpy's plain formula ``(ac - bd) + (ad + bc)j``,
+    since python 3.14 multiplies them differently. 1 is no identity of that product:
     ``(1+0j) * (inf+infj)`` is ``nan+nanj``.
     """
     if type(left) is not complex and type(right) is not complex:

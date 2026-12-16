@@ -579,7 +579,7 @@ def check_filling_with_none(key: str) -> None:
 
 
 def check_fill_is_one_value(func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike) -> None:
-    """Refuse a fill that is no single value of a numeric or flag result (#328): a sequence,
+    """Refuse a fill that is no single value of a numeric or flag result: a sequence,
     or a date or a duration for a flag.  ``sort``, ``topk``, ``array`` and callables are not asked.
 
     Example: ``fill_value=[1, 2]`` for ``sum`` is a ``TypeError``.
@@ -614,7 +614,7 @@ def position_or_count_refusal(func_name: object) -> str | None:
 
 
 def resolve_fill_number(fill_value: AFillValue, result_kind: str) -> AFillValue:
-    """The fill as the number an answer of ``result_kind`` takes it for (#344): a complex with a
+    """The fill as the number an answer of ``result_kind`` takes it for: a complex with a
     zero imaginary part among reals is real, a whole float among integers or flags an int.
     Every other fill as it is.
 
@@ -635,7 +635,7 @@ def resolve_fill_number(fill_value: AFillValue, result_kind: str) -> AFillValue:
 
 
 def resolve_position_or_count_fill(func_name: object, fill_value: AFillValue) -> AFillValue:
-    """The fill of a position or a count as the integer it is (#344); every other fill as it is.
+    """The fill of a position or a count as the integer it is; every other fill as it is.
     Example: ``5.0`` fills an absent group of an argmax with 5."""
     if position_or_count_refusal(func_name) is None:
         return fill_value
@@ -733,7 +733,7 @@ def is_beyond_float_range(fill_value: AFillValue, dtype: npt.DTypeLike) -> bool:
 def resolve_result_fill_number(fill_value: AFillValue, dtype: npt.DTypeLike, requested: bool) -> AFillValue:
     """The fill as the number a result of ``dtype`` holds, refused where it holds none.
 
-    A number is decided by its value (#344): ``3.0`` among integers is ``3``, ``3+0j`` among floats ``3.0``.
+    A number is decided by its value: ``3.0`` among integers is ``3``, ``3+0j`` among floats ``3.0``.
     ``TypeError``: a fill of another type (a complex number for integers or floats, a string).
     ``OutOfRangeError``: out of range, a float beyond the dtype's largest, an infinity among integers or
     flags; ``LossyConversionError``: a non-whole float among integers or flags when ``requested``.
@@ -852,7 +852,7 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
     - strings handed out: a string dtype at least as wide as the values
     - temporal values: only a function answering temporal values takes their kind
     - a float answer (``answers_float_of_integers``, or any function of float/complex values)
-      takes no integer dtype (#344): the mean of ``[1, 2]`` in int64 is refused, its sum is not
+      takes no integer dtype: the mean of ``[1, 2]`` in int64 is refused, its sum is not
 
     ``values_dtype`` is None where the values have no dtype yet (a sequence before validation).
     A callable and the collecting function are not asked.
@@ -904,7 +904,7 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
 
 
 def check_temporal_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None) -> None:
-    """Refuse a ``dtype`` other than the dtype of the values for an answer of dates or durations (#340).
+    """Refuse a ``dtype`` other than the dtype of the values for an answer of dates or durations.
 
     Example: ``mean`` of ``datetime64[D]`` takes ``'M8[D]'``, not ``float64`` or ``'M8[s]'``.
     """
@@ -923,7 +923,7 @@ def check_temporal_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype
 
 
 def answer_range_refusal(answer: SupportsInt, dtype: npt.DTypeLike) -> OutOfRangeError:
-    """The complaint about an integer answer the requested integer dtype does not hold (#318)."""
+    """The complaint about an integer answer the requested integer dtype does not hold."""
     low, high = cast("tuple[int, int]", resolve_integer_range(dtype))
     return OutOfRangeError(
         ANSWER_OUT_OF_RANGE.format(answer=int(answer), dtype=name_numpy_dtype(dtype), low=low, high=high)
@@ -931,8 +931,8 @@ def answer_range_refusal(answer: SupportsInt, dtype: npt.DTypeLike) -> OutOfRang
 
 
 def check_integer_answers(answers: Iterable[SupportsInt], dtype: npt.DTypeLike) -> None:
-    """Refuse the first answer, in the order of the answer, that the integer dtype does not hold
-    (#318); never wraps.  Does nothing without numpy.
+    """Refuse the first answer, in the order of the answer, that the integer dtype does not hold;
+    never wraps.  Does nothing without numpy.
 
     Example: sums ``[300, 2, -200]`` in int8 are refused for 300.
     """

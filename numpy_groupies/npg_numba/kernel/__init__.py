@@ -25,7 +25,7 @@ top of ``kernel.build``:
 
 The running kernels (``nton``) keep ``running`` per group in the aux dtype
 and write it into the row of ``out`` after every update, range-checked where
-``out`` is a narrower integer dtype (#318).  The parallel path gives every
+``out`` is a narrower integer dtype.  The parallel path gives every
 planned thread one chunk and one state and folds them in chunk order: the same
 bits on every run with the same thread count; float sums differ from the
 sequential ones in the last bits.  Unused blocks are no-ops that LLVM folds

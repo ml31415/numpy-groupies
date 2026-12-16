@@ -298,7 +298,7 @@ def _mean_of_words(high: int, low: int, count: int) -> float:
 @njit_stable(name="cut_mean_of_words")
 def _cut_mean_of_words(high: int, low: int, count: int) -> tuple[bool, np.uint64]:
     """Sign and floor of the magnitude of the exact mean (the tick of the mean
-    of dates, #282); assumes ``0 < count < 2**63``."""
+    of dates); assumes ``0 < count < 2**63``."""
     negative, magnitude_high, magnitude_low = _magnitude_of_words(high, low)
     quotient, _remainder = _divide_words(magnitude_high, magnitude_low, np.uint64(count))
     return negative, quotient

@@ -1,7 +1,7 @@
 """The exact arithmetic of temporal values on their int64 ticks.
 
 The mean, the median and every quantile are the exact value on the ticks, cut
-towards zero (#282, numpy/numpy#33692): the reference is the yardstick where it
+towards zero (numpy/numpy#33692): the reference is the yardstick where it
 computes exactly, python integers beyond it.  The building blocks are measured
 with the bare kernels (``kernels/test_temporal.py``).
 """

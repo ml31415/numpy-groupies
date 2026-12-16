@@ -176,7 +176,7 @@ def test_products_and_running_functions_match_reference_in_both_parts(impl, case
     the zeros are compared on their own.  A skipped row in front of the group
     leaves it pending.  The values of the products and the running extremes
     as a list are python's numbers, which the pure python implementation
-    multiplies by numpy's formula (#306) and orders by numpy's order as well."""
+    multiplies by numpy's formula and orders by numpy's order as well."""
     func, values = _PARTS_CASES[case]
     group_idx = np.zeros(len(values), dtype=int)
     if skip_negative_idx:

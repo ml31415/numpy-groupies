@@ -325,7 +325,7 @@ def resolve_held_fill(dtype: np.dtype, fill_value: AFillValue) -> AFillValue:
 def resolve_narrowing_dtype(
     func: str | Callable[..., AScalar], dtype: npt.DTypeLike | None, a_dtype: np.dtype, n_rows: int
 ) -> np.dtype | None:
-    """The dtype a call computes in before casting into the narrower integer dtype asked for (#318),
+    """The dtype a call computes in before casting into the narrower integer dtype asked for,
     or ``None`` where it computes in the requested dtype.
 
     It is the dtype derived without ``dtype``, where the requested integer dtype does not hold it safely.
@@ -351,7 +351,7 @@ def resolve_narrowing_dtype(
 
 
 class Narrowing(NamedTuple):
-    """How a call answers in a narrower integer dtype (#318): the computing dtype, the requested one,
+    """How a call answers in a narrower integer dtype: the computing dtype, the requested one,
     and whether the computing one holds the fill."""
 
     computing: np.dtype
@@ -411,7 +411,7 @@ def _resolve_narrowing(
 
 
 def cast_into_requested(ret: AResult, requested: np.dtype) -> AResult:
-    """The answer cast into the requested narrower integer dtype (#318), refused where it does not fit.
+    """The answer cast into the requested narrower integer dtype, refused where it does not fit.
     Example: a sum of ``[100, 100, 100]`` in int8 is refused, of ``[1, 2, 3]`` it is ``6``."""
     low, high = cast("tuple[int, int]", resolve_integer_range(requested))
     answers = cast("npt.NDArray[np.integer]", ret)
@@ -445,7 +445,7 @@ def widen_strings(a: Any, func: Any, fill_value: Any, dtype: npt.DTypeLike | Non
 
     A group is answered with one of its strings, so a requested string dtype, or a fill longer than the
     strings, widens the values (compiled code writes no string into an array of another width).  Functions
-    answering numbers return ``a`` as it is; ``sort`` hands out strings and fills skipped rows (#325).
+    answering numbers return ``a`` as it is; ``sort`` hands out strings and fills skipped rows.
     """
     if not (hands_out_values(func) or func == "sort"):
         return a

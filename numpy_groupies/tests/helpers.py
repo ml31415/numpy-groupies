@@ -153,7 +153,7 @@ PYTHON_TYPE_OF_KIND = {"b": bool, "i": int, "u": int, "f": float, "c": complex}
 
 
 def assert_requested_dtype(impl, actual, dtype):
-    """The answer is an array of ``dtype``, or from pure python the python numbers of its kind (#276)."""
+    """The answer is an array of ``dtype``, or from pure python the python numbers of its kind."""
     if is_purepy(impl):
         python_type = PYTHON_TYPE_OF_KIND.get(np.dtype(dtype).kind)
         if python_type is not None:

@@ -94,7 +94,7 @@ def tick_fill(fill_value: Any, a_dtype: np.dtype, default_is_nat: bool) -> int:
 
 def temporal_fill_scalar(fill_value: Any, out_dtype: np.dtype, default_is_nat: bool) -> np.datetime64 | np.timedelta64:
     """The fill of a temporal output as the scalar of its dtype: the tick of
-    ``tick_fill`` (a nan is the default, #300)."""
+    ``tick_fill`` (a nan is the default)."""
     scalar: np.datetime64 | np.timedelta64 = np.int64(tick_fill(fill_value, out_dtype, default_is_nat)).view(out_dtype)
     return scalar
 

@@ -451,7 +451,7 @@ INTEGER_DTYPES = ["bool", "int8", "int16", "int32", "int64", "uint8", "uint16", 
 @pytest.mark.parametrize("n", [0, 1, 2, 8, 1000, 10**6])
 def test_sum_of_integers_answers_with_integer(dtype, n):
     """The sum of integers answers an integer of the sign of the input, by the ladder
-    int8 -> int32 -> int64, uint8 -> uint32 -> uint64; a sum of flags is a count (#302)."""
+    int8 -> int32 -> int64, uint8 -> uint32 -> uint64; a sum of flags is a count."""
     out = resolve_output_dtype(None, "sum", np.dtype(dtype), n)
     if dtype.startswith("u"):
         assert out.kind == "u", f"{dtype} at n={n} answers {out}"
@@ -631,6 +631,6 @@ def test_check_nton_shape_stays_quiet_for_agreeing_sizes():
 )
 def test_widen_for_fill(func, dtype, fill_value, widened):
     """Without a dtype of the caller, the dtype derived from the values is
-    widened to hold the fill as well - a fill is never cut (#268, #274,
-    #275): the policy of the package, which the reference does not copy."""
+    widened to hold the fill as well - a fill is never cut: the policy of the package,
+    which the reference does not copy."""
     assert widen_for_fill(func, np.dtype(dtype), fill_value) == np.dtype(widened)

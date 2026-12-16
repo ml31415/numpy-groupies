@@ -282,7 +282,7 @@ def test_fill_value_passthrough():
 @pytest.mark.parametrize("values", list(EXACT_MEAN_GROUPS.values()), ids=list(EXACT_MEAN_GROUPS))
 def test_integer_mean_is_exact_from_python_and_njit(values):
     """The mean of integers is the float64 of the exact quotient, from python and from
-    jitted code (#320).
+    jitted code.
     """
     kernel = npg_numba.mean
 

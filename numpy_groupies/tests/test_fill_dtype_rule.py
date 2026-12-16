@@ -559,8 +559,8 @@ _HANDING_OUT = frozenset({"first", "last", "min", "max", "mode", "topk", "nanfir
 @pytest.mark.parametrize(("func", "group_idx", "kwargs"), _FILLING, ids=_named)
 @pytest.mark.parametrize(("values", "fill_value"), _OUT_OF_RANGE_FILLS, ids=_named)
 def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx, kwargs, values, fill_value):
-    """Without ``dtype=`` a fill out of the range of the derived dtype widens it
-    (#268, #274, #275): the values and the dtype of a value handed out of the
+    """Without ``dtype=`` a fill out of the range of the derived dtype widens it:
+    the values and the dtype of a value handed out of the
     group loop, the dtype of a sum of the numpy backend (the sum ladder)."""
     kwargs = {"func": func, "fill_value": fill_value, **kwargs}
     desired = aggregate_ref(group_idx, values, **kwargs)
@@ -621,8 +621,8 @@ _COMPUTED_IN_THE_ANSWER = [
 @pytest.mark.parametrize("call", _COMPUTED_IN_THE_ANSWER, ids=_call_id)
 def test_wider_answer_is_computed_in_its_dtype(impl, call):
     """An answer wider than the values is computed in its dtype, asked for or
-    widened for the fill (#294, #305); real and imaginary parts compared apart.
-    Pure python computes in the kind of the dtype, not its width (#276)."""
+    widened for the fill; real and imaginary parts compared apart.
+    Pure python computes in the kind of the dtype, not its width."""
     group_idx, values, kwargs = call
     actual = impl.aggregate(group_idx, values, **kwargs)
     desired = aggregate_ref(group_idx, values, **kwargs)
@@ -642,8 +642,8 @@ def test_widened_answer_into_out():
 @numba_only
 @pytest.mark.parametrize("through_kernel", [False, True], ids=["aggregate", "kernel"])
 def test_fill_beyond_int64_after_a_smaller_one(impl, through_kernel):
-    """A uint64 fill beyond int64 is answered after a call with a smaller fill
-    (#317); the order of the two calls is the point."""
+    """A uint64 fill beyond int64 is answered after a call with a smaller fill;
+    the order of the two calls is the point."""
     for fill_value in (7, 2**64 - 1):
         if through_kernel:
             actual = impl.max(GROUP_IDX, UINTS64, 3, fill_value)
@@ -685,7 +685,7 @@ def test_derived_dtype_counts_all_rows_of_the_call(
     impl, func, fill_value, size, values_dtype, in_groups, skipped, ladder_dtype, labels_dtype
 ):
     """The dtype of a sum of flags or narrow integers counts all rows of the
-    call, the skipped ones included (#274), and widens for a fill it does not
+    call, the skipped ones included, and widens for a fill it does not
     hold; the ladder is the package's own, so the numpy backend is the measure."""
     group_idx = np.r_[np.zeros(in_groups, int), -np.ones(skipped, int)].astype(labels_dtype)
     values = np.ones(in_groups + skipped, values_dtype)
@@ -715,7 +715,7 @@ def test_derived_dtype_counts_all_rows_of_the_call(
     ids=["labels of two dimensions", "axis"],
 )
 def test_derived_dtype_counts_all_rows_of_the_call_beyond_one_dimension(impl, group_idx, values, kwargs):
-    """All rows of the call count with labels of more dimensions and along an axis too (#274)."""
+    """All rows of the call count with labels of more dimensions and along an axis too."""
     kwargs = {"func": "sum", "skip_negative_idx": True, **kwargs}
     actual = impl.aggregate(group_idx, values, **kwargs)
     desired = npg_numpy.aggregate(group_idx, values, **kwargs)

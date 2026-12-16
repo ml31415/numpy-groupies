@@ -268,7 +268,7 @@ def round_float16(ret: Any) -> AResult | list[AResult]:
     float16 survives the widening exactly), other kinds pass through - and the
     collecting function's list of group arrays, rounded entry by entry.  A
     result beyond the largest float16 is its infinity, no fault of the call
-    to warn about (#291)."""
+    to warn about."""
     with np.errstate(over="ignore"):
         if isinstance(ret, np.ndarray):
             return ret.astype(np.float16) if ret.dtype.kind == "f" else ret

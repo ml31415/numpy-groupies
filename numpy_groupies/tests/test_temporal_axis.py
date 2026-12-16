@@ -1,5 +1,5 @@
-"""Temporal values along an axis and with labels of more dimensions (#250), against
-the group loop slice by slice (#277) or cell by cell (#336), in refused and answered
+"""Temporal values along an axis and with labels of more dimensions, against
+the group loop slice by slice or cell by cell, in refused and answered
 lists parted at collection by the tables of the package (``_is_refused``).
 """
 

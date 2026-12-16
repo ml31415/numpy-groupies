@@ -362,7 +362,7 @@ def _fit_integer_fill_overload(fill_value: Any, plan: Any) -> Callable[..., Any]
 
 def write_narrowed(out: npt.NDArray[np.integer], i: int, answer: Any) -> bool:
     """Whether the answer written into ``out[i]`` is beyond the range of a
-    narrower integer dtype of ``out`` (#318); a plain store answers False.
+    narrower integer dtype of ``out``; a plain store answers False.
     Implemented by the overload below.
     """
     raise NotImplementedError("the overload of write_narrowed provides the implementation")
@@ -464,7 +464,7 @@ def _write_narrowed_answers(out: npt.NDArray[np.integer], answers: npt.NDArray[n
 
 def narrow_answers(answers: AResult, requested: np.dtype) -> AResult:
     """The answers in the narrower integer dtype the caller asked for, range
-    checked in one compiled pass (#318)."""
+    checked in one compiled pass."""
     integers = cast("npt.NDArray[np.integer]", answers)
     out = np.empty_like(integers, dtype=requested)
     _write_narrowed_answers(out.reshape(-1, order="A"), integers.reshape(-1, order="A"))
@@ -497,7 +497,7 @@ def raise_fill_string_too_long(head: str, fill_value: str, tail: str) -> None:
 @njit_stable
 def fit_string_fill(fill_value: str, plan: tuple[int, str, str]) -> str:
     """The string fill of an answer of strings, refused where it is longer
-    than they are (#268)."""
+    than they are."""
     if len(fill_value) > plan[0]:
         raise_fill_string_too_long(plan[1], fill_value, plan[2])
     return fill_value

@@ -75,7 +75,7 @@ def resolve_positions_dtype(
 ) -> tuple[npt.DTypeLike | None, AFillValue, UnsignedPositions | None]:
     """The dtype and fill an operation answers in, plus ``(dtype, fill)`` of the caller for
     ``cast_unsigned_positions``; ``None`` for every call but positions asked in an unsigned dtype.
-    No unsigned dtype holds -1, the mark of an absent group, so those are found in intp (#313, #315).
+    No unsigned dtype holds -1, the mark of an absent group, so those are found in intp.
     """
     if dtype is None or not answers_position(func_name) or np.dtype(dtype).kind != "u":
         return dtype, fill_value, None

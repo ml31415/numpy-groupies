@@ -77,8 +77,7 @@ def test_skipped_rows_are_in_no_group(impl, rng, func, size):
 @pytest.mark.parametrize("unit", ["datetime64[D]", "timedelta64[s]"])
 def test_skipped_rows_of_temporal_values(impl, func, unit):
     """A skipped row of a temporal answer per row takes the default fill of
-    the function - a NaT for the sort, no duration for the running sum
-    (#254)."""
+    the function - a NaT for the sort, no duration for the running sum."""
     group_idx = np.array([0, -1, 1, 0, -2, 2, 1])
     # (the mean and the median of the group 0 leave a half of a tick, cut
     # towards zero by numpy and the package alike - #282)
@@ -234,7 +233,7 @@ def test_forms_of_input(impl, case):
 @pytest.mark.parametrize(("shape", "axis"), [((5, 6), 0), ((5, 6), 1), ((6,), 0), ((6,), -1)])
 def test_skipped_labels_along_axis(impl, rng, func, fill_value, dtype, shape, axis, order):
     """Rows skipped along an axis, in either memory order; the fill of the absent group 3
-    is a position, of an int, a bool and up to the largest uint64 (#241, #313).
+    is a position, of an int, a bool and up to the largest uint64.
     """
     a = rng.random(shape)
     group_idx = rng.integers(-2, 3, a.shape[axis])
@@ -310,7 +309,7 @@ def test_labels_of_more_dimensions(impl, group_idx, a, func, kwargs, desired):
 def test_temporal_fill_of_position(impl, dtype):
     """The fill of an absent group of a position is the caller's, and a fill
     no position can be is refused - whether rows are skipped or not.  An
-    unsigned dtype holds no mark -1 of an absent group (#313)."""
+    unsigned dtype holds no mark -1 of an absent group."""
     a = np.array(["2021-01-03", "2021-01-05", "2021-01-02"], dtype="datetime64[D]")
     actual = impl.aggregate(
         np.array([0, -1, 2]), a, "argmax", size=4, fill_value=7, skip_negative_idx=True, dtype=dtype

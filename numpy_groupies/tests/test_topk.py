@@ -211,7 +211,7 @@ def test_function_answers_same_as_call(impl):
 
 @not_purepy
 def test_temporal_input_answers_its_ticks_as_a_view(impl):
-    """The topk takes no dtype - the one of the ticks neither (#269): the
+    """The topk takes no dtype - the one of the ticks neither: the
     ticks of the temporal values are the int64 view of the answer."""
     group_idx = np.array([0, 0, 1])
     a = np.array(["2011-01-03", "2011-01-01", "2011-01-05"], dtype="datetime64[s]")

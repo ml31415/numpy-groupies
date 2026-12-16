@@ -105,7 +105,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 - `check_<what>` checks and returns nothing; a check that hands back what it decided is `resolve_<what>`, and the name says what is resolved (`resolve_topk_count`, not `resolve_topk`) (#337).
 - The suffix `_c` is for one place only: inside a build function, where a compiled object needs a name apart from the Python function it is built from (`init_c = njit_stable(init)`). A function decorated where it is defined carries no suffix.
 - One central function per formula; preconditions are stated and held.
-- Docstrings: the first sentence says what the function returns, then the cases, then an example with numbers.
+- Docstrings: the first sentence says what the function returns, then the cases, then an example with numbers. No issue numbers in docstrings.
 - Message texts live in `validation.py`.
 
 ### Tests

@@ -72,7 +72,7 @@ def test_result_is_count(impl):
 
 def test_unconvertible_fill_value_is_refused(impl):
     """A count cannot hold a nan, and the fill value says so - a number that
-    is no whole one (#344)."""
+    is no whole one."""
     group_idx = np.array([0, 0])
     a = np.array([1.0, 2.0])
     with pytest.raises(ValueError, match=re.escape(FILL_NOT_COUNT.format(func="nunique", fill=np.nan))):

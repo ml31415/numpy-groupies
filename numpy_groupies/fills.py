@@ -68,7 +68,7 @@ def default_fill_value(func: FuncName | Callable[..., AScalar], dtype: npt.DType
 
 
 def unwrap_scalar_fill(fill_value: AFillValue) -> AFillValue:
-    """The scalar a 0-d array holds (``np.array(300)`` is the ``300`` of its dtype, #304); every
+    """The scalar a 0-d array holds (``np.array(300)`` is the ``300`` of its dtype); every
     other fill as it is.  Asked once at the entry of every implementation.
     """
     # (a numpy scalar has no dimension either, and keeps its type)

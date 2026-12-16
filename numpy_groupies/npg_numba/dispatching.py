@@ -147,7 +147,7 @@ def _dtype_fill_plan(
     """``_resolve_dtype_fill_plan``, memoized.  ``n`` is the number of the
     rows for the sum ladder, else 0.  An unhashable argument raises a
     TypeError for the caller to resolve without the memo; a duration of the
-    generic unit, whose hash raises a ValueError (#333), is resolved without
+    generic unit, whose hash raises a ValueError, is resolved without
     it here.
     """
     fill_types: _FillTypes = tuple(map(type, fill_value)) if isinstance(fill_value, tuple) else type(fill_value)
@@ -238,7 +238,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
     def resolve_narrowings(
         dtype: npt.DTypeLike, a_dtype: np.dtype, n_rows: int, fill_value: AFillValue
     ) -> tuple[Narrowing | None, Narrowing | None]:
-        """The narrowing into a requested integer dtype (#318), and the one
+        """The narrowing into a requested integer dtype, and the one
         left to a pass after the kernel: a running kernel writes into the
         narrower dtype itself."""
         narrowing = resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value)
@@ -257,7 +257,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         kwargs: dict[str, Any],
     ) -> AResult:
         """The answer of a call in a narrower integer dtype whose derived dtype
-        does not hold the fill (#318): the call asked twice in the derived
+        does not hold the fill: the call asked twice in the derived
         dtype (``dtypes.answer_with_placeholders``) - the loops of the kernels
         stay as they are."""
         arguments = {**dict(zip(extra_names, extra, strict=True)), **kwargs}

@@ -718,7 +718,7 @@ def _resolve_computing_dtype(
 ) -> np.dtype | None:
     """The dtype the group values are computed in when the answer is wider than numpy's own.
 
-    A wider requested dtype (#294) or the widening for a fill (#305). None where the values are used as they are.
+    A wider requested dtype or the widening for a fill. None where the values are used as they are.
     """
     if (
         name in _REF_POSITIONS_AND_COUNTS
@@ -745,7 +745,7 @@ def _resolve_computing_dtype(
 def _refuse_an_answer_out_of_range(
     name: str, results: dict[int, Any], positions: dict[int, Any], dtype: npt.DTypeLike | None
 ) -> None:
-    """Refuse an integer answer the requested integer dtype cannot hold (#318)."""
+    """Refuse an integer answer the requested integer dtype cannot hold."""
     if dtype is None or np.dtype(dtype).kind not in "iu" or name == "array":
         return
     if name in _REF_ONE_PER_ITEM:

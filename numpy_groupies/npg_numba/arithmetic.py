@@ -13,7 +13,7 @@ def multiply(x: Any, y: Any) -> Any:
     """The product of an accumulator ``x`` and a value ``y`` as numpy's
     multiply answers it: for complex values the plain formula
     ``(ac - bd) + (ad + bc)j`` in the precision of the accumulator, on every
-    Python version (#287, #306).  numba uses CPython's ``_Py_c_prod``, whose
+    Python version.  numba uses CPython's ``_Py_c_prod``, whose
     infinity recovery differs from 3.14 on and whose branches are six times
     slower.  A complex accumulator casts ``y`` to its dtype first; a real one
     multiplies as it is.

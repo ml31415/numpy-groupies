@@ -59,7 +59,7 @@ def exact_integer_group_mean(
     32-bit limbs (16-bit above 2**21 values, so that limb sums stay exact in float64) are summed with
     ``bincount`` and combined as python integers.  An integer dtype (the ticks of dates and durations)
     gets the exact quotient cut towards zero (``cut_towards_zero``); any other dtype the quotient rounded
-    once to float64 and cast (#312, #331).  Example: the mean of ``[2**60 + 128] * 16 + [2**60 + 129]`` is
+    once to float64 and cast.  Example: the mean of ``[2**60 + 128] * 16 + [2**60 + 129]`` is
     ``2**60 + 128 + 1/17``, which rounds to ``2**60 + 256``.
     """
     u = np.ascontiguousarray(a).view(np.uint64)

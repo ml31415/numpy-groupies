@@ -72,7 +72,7 @@ def test_bare_kernel_aggregates_datetime_values(func, desired):
     ],
 )
 def test_bare_kernel_fills_group_holding_nat(func, desired):
-    """A NaT leaves the plain forms nothing to name, like a nan (#244); the
+    """A NaT leaves the plain forms nothing to name, like a nan; the
     nan forms skip it."""
     group_idx = np.array([0, 0, 0, 1, 1, 1])
     a = np.array(
@@ -157,7 +157,7 @@ def test_bare_kernel_answers_temporal_input_on_ticks(func, args, desired):
 def test_bare_kernel_answers_mean_and_median_of_durations_on_ticks(func):
     """The mean and the median of durations are answered on the ticks, the
     half of a tick cut towards zero on both sides of it, like ``np.mean`` and
-    ``np.median`` (#282) - the median of dates is refused, by the kernel as
+    ``np.median`` - the median of dates is refused, by the kernel as
     by ``aggregate()``."""
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1, 4, -4, -1], dtype="m8[s]")
