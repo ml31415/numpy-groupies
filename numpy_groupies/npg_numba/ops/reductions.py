@@ -67,12 +67,6 @@ def _reduction_state_bytes(layout: StateLayout) -> int:
     return layout.out_dtype.itemsize + 1
 
 
-def _selection_state_bytes(layout: StateLayout) -> int:
-    """The bytes the state of the selection holds per group: the answer in the
-    output dtype and the flag of the groups still waiting for a value."""
-    return layout.out_dtype.itemsize + 1
-
-
 def _reduction_init_factory(seed: int, boolean: bool) -> Callable[..., ReductionState]:
     """The init of a streaming reduction: ``out`` seeded with zeros or with
     ones - of the output dtype, or the flags of the boolean reductions - and

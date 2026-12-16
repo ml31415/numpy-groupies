@@ -1008,11 +1008,6 @@ skew_k = build_kernel(
     gate=_moment_gate,
     finish=_skew_finish,
     combine=_moment_combine,
-    # eight arrays of state against the sum's two, but the fill and the fold
-    # of the partial states cost more than that says - measured, the parallel
-    # path is 2.35x faster at 3000 groups/a million values and slower at 8000
-    # (six threads), which puts the number at five
-    state_size=5,
     forced_fill=0,
     fill_default=np.nan,
     rule=rule_float,
@@ -1034,11 +1029,6 @@ kurt_k = build_kernel(
     gate=_moment_gate,
     finish=_kurt_finish,
     combine=_moment_combine,
-    # eight arrays of state against the sum's two, but the fill and the fold
-    # of the partial states cost more than that says - measured, the parallel
-    # path is 2.35x faster at 3000 groups/a million values and slower at 8000
-    # (six threads), which puts the number at five
-    state_size=5,
     forced_fill=0,
     fill_default=np.nan,
     rule=rule_float,
@@ -1290,8 +1280,6 @@ std_k = build_kernel(
     gate=_std_gate,
     finish=_std_finish,
     combine=_std_combine,
-    # the state of the dispersion holds six arrays against the two of the sum
-    state_size=3,
     forced_fill=0,
     fill_default=np.nan,
     rule=rule_real_float,
@@ -1333,8 +1321,6 @@ var_k = build_kernel(
     gate=_std_gate,
     finish=_var_finish,
     combine=_std_combine,
-    # the state of the dispersion holds six arrays against the two of the sum
-    state_size=3,
     forced_fill=0,
     fill_default=np.nan,
     rule=rule_real_float,
