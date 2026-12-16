@@ -16,7 +16,8 @@ from numpy_groupies.npg_numpy import aggregate as aggregate_np
 from numpy_groupies.npg_numpy.ops.collect import blocks_to_object_array
 
 # the dtypes the compiled driver places; others go to the numpy implementation
-# (float16: numba has none, float128: the driver would refuse mid-frontend)
+# (object: numba has none, float128: the driver would refuse mid-frontend).
+# A float16 arrives as the uint16 of its bits (``view_float16_bits``)
 _PLACEABLE = frozenset(
     map(
         np.dtype,
@@ -66,7 +67,7 @@ array_k = build_custom_kernel(
     rule=rule_object,
     fill_default=0,
     nans=False,
-    # the values of a dtype numba has none for (float16, object, float128)
+    # the values of a dtype numba has none for (object, float128)
     fallback=aggregate_np,
     placeable=_is_placeable,
     post=blocks_to_object_array,

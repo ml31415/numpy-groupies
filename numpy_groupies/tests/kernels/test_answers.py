@@ -167,17 +167,26 @@ def test_bool_ops_match_layer2(name, kwargs):
     np.testing.assert_array_equal(python_kernel_result(name, BOOL_A, **kwargs), desired)
 
 
-def test_collecting_kernel_matches_layer2():
-    """The collecting kernel hands out the sequences of the groups ``aggregate()`` collects."""
-    desired = npg_numba.aggregate(GROUP_IDX, FLOAT_A, func="array")
-    # the jitted and the python call of the kernel hand out the same sequences
-    for actual in (kernel_result("array", FLOAT_A), python_kernel_result("array", FLOAT_A)):
-        assert len(actual) == len(desired)
-        for actual_group, desired_group in zip(actual, desired):
-            np.testing.assert_array_equal(actual_group, desired_group)
-            assert actual_group.dtype == desired_group.dtype
-        # the group without values holds an empty sequence
-        assert len(actual[2]) == 0
+# (call of the kernel, values) of the collecting kernel; from jitted code a
+# float16 never arrives
+_COLLECTING_CALLS = [
+    (kernel_result, FLOAT_A),
+    (python_kernel_result, FLOAT_A),
+    (python_kernel_result, FLOAT_A.astype(np.float16)),
+]
+
+
+@pytest.mark.parametrize(("call", "values"), _COLLECTING_CALLS, ids=["jitted", "python", "python-float16"])
+def test_collecting_kernel_matches_reference(call, values):
+    """The collecting kernel hands out the sequences of the groups in the dtype of the values."""
+    actual = call("array", values)
+    # the group without values holds an empty sequence, as the default fill
+    # of the reference
+    desired = aggregate_ref(GROUP_IDX, values, func="array")
+    assert len(actual) == len(desired)
+    for actual_group, desired_group in zip(actual, desired):
+        np.testing.assert_array_equal(actual_group, desired_group)
+        assert actual_group.dtype == desired_group.dtype
 
 
 def test_njit_composition():

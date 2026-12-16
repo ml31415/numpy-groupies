@@ -70,10 +70,14 @@ def test_keeps_dtype(impl, dtype):
     assert np.asarray(actual[0]).dtype == dtype
 
 
-@pytest.mark.parametrize("values", ["a_nans", "a_complex"], ids=["nan", "complex"])
+@pytest.mark.parametrize(
+    "values",
+    [lambda block: block.a_nans, lambda block: block.a_complex, lambda block: block.a_nans.astype(np.float16)],
+    ids=["nan", "complex", "float16"],
+)
 def test_keeps_values_of_block(impl, block, values):
     """The values of a group are handed out as they are, nan parts of complex values and all."""
-    data = getattr(block, values)
+    data = values(block)
     actual = impl.aggregate(block.group_idx, data, func="array", size=block.size)
     desired = aggregate_ref(block.group_idx, data, func="array", size=block.size)
     assert_same_result(actual, desired, "array")

@@ -42,7 +42,13 @@ from numpy_groupies.inputs import (
 from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.checks import narrow_answers, resolve_fill_plan
-from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS, is_float16_fill, round_float16
+from numpy_groupies.npg_numba.kernel.stub import (
+    KERNEL_ARGUMENT_DEFAULTS,
+    is_float16_fill,
+    round_float16,
+    view_float16_bits,
+    view_float16_groups,
+)
 from numpy_groupies.npg_numba.mt import (
     GROUP_MT_MIN_VALUES,
     group_chunk_count,
@@ -291,10 +297,14 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             fill_value = "" if is_string_dtype(getattr(a, "dtype", None)) else 0
         a = widen_strings(a, func, fill_value, dtype)
         # numba has no float16: the values are widened to float32 exactly and
-        # the answer rounded back after the kernel (the collecting function
-        # hands its values out as they are)
-        is16 = not handle.assembles and getattr(a, "dtype", None) == np.float16
-        if is16:
+        # the answer rounded back after the kernel; the collecting function
+        # collects their bits and hands the values out as they are
+        is_float16 = getattr(a, "dtype", None) == np.float16
+        bits16 = is_float16 and handle.assembles
+        is16 = is_float16 and not handle.assembles
+        if bits16:
+            a = view_float16_bits(cast("npt.NDArray[np.float16]", a))
+        elif is16:
             a = cast("npt.NDArray[np.number]", a).astype(np.float32)
         # the dtype asked for (the slow path resolves ``dtype`` in place)
         user_dtype = dtype
@@ -365,6 +375,8 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                     extra,
                     skip_negative_idx,
                 )
+                if bits16:
+                    ret = view_float16_groups(ret)
                 if handle.post is not None:
                     ret = handle.post(ret, group_idx, plan_fill)
                 else:
@@ -433,6 +445,8 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             extra,
             skip_negative_idx,
         )
+        if bits16:
+            ret = view_float16_groups(ret)
         if handle.post is not None:
             ret = handle.post(ret, group_idx, fill_value)
         else:

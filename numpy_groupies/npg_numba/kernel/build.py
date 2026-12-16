@@ -143,7 +143,7 @@ class KernelHandle(NamedTuple):
     # the bytes of the state per group, measured against the cache by the model
     state_bytes_per_group_of: Callable[[StateLayout], int]
     # the python call for the dtypes the driver cannot take (strings for nunique
-    # and mode; float16, object and float128 for array)
+    # and mode; object and float128 for array)
     fallback: Callable[..., AResult] | None = None
     # the TypeError message for the dtypes no implementation here takes
     refusal: str | None = None
@@ -548,6 +548,7 @@ def build_custom_kernel(
             reject_fill,
             tick=tick_call(stub_name_variant, tick, nan_variant),
             tick_python=tick_python_call(tick, nan_variant),
+            assembles=assembles,
         )
         return KernelHandle(
             call=call,

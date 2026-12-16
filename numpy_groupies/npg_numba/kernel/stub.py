@@ -4,11 +4,12 @@ its own, as a python function and as the typing function jitted code calls.
 
 import functools
 import linecache
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, cast
 
 import numba as nb
 import numpy as np
+import numpy.typing as npt
 
 from numpy_groupies.dtypes import (
     TEMPORAL_KINDS,
@@ -275,9 +276,23 @@ def round_float16(ret: Any) -> AResult | list[AResult]:
         return [one.astype(np.float16) if one.dtype.kind == "f" else one for one in ret]
 
 
+def view_float16_bits(a: npt.NDArray[np.float16]) -> npt.NDArray[np.uint16]:
+    """The float16 values of the collecting function as the uint16 of their
+    bits, a view: it moves its values and computes nothing with them, so they
+    pass compiled code, which has no float16, with every bit unchanged."""
+    return a.view(np.uint16)
+
+
+def view_float16_groups(groups: Iterable[AResult]) -> list[AResult]:
+    """The groups the collecting function gathered from ``view_float16_bits``,
+    viewed back as the float16 values they hold."""
+    return [group.view(np.float16) for group in groups]
+
+
 def _call_kernel_stub(
     call: Callable[..., AResult | list[AResult]],
     resolve: _PythonPrologue,
+    assembles: bool,
     group_idx: Any,
     a: Any,
     size: int,
@@ -287,13 +302,16 @@ def _call_kernel_stub(
 ) -> AResult | list[AResult]:
     """The answer of the python call of a kernel, the own arguments of the
     operation handed to the drivers as one tuple.  A float16 input is widened
-    to float32 for the driver (exactly) and the answer rounded back.
+    to float32 for the driver (exactly) and the answer rounded back; the
+    collecting function (``assembles``) collects the bits of its float16.
     """
     is16 = getattr(a, "dtype", None) == np.float16
     if is16:
-        a = a.astype(np.float32)
+        a = view_float16_bits(a) if assembles else a.astype(np.float32)
     group_idx, a, out_dtype, aux_dtype, fill = resolve(group_idx, a, size, fill_value)
     ret = call(group_idx, a, size, out_dtype, aux_dtype, fill, extra_args, skip_negative_idx)
+    if is16 and assembles:
+        return view_float16_groups(ret)
     return round_float16(ret) if is16 and is_float16_fill(fill) else ret
 
 
@@ -303,7 +321,7 @@ def _call_kernel_stub(
 # the operation, so they cannot be a ``*args``.  ``_kernel_builder`` fills the
 # signature from ``functions.FUNC_EXTRAS`` into the one source.
 _KERNEL_SOURCE = """
-def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_nat):
+def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_nat, assembles):
     def stub(
         group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None, skip_negative_idx: bool = False
     ) -> Any:
@@ -315,7 +333,7 @@ def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_na
             ticks = a.view(np.int64)
             fill = tick_fill(fill_value, a.dtype, default_is_nat)
             return tick_python(group_idx, ticks, {names}size, fill, skip_negative_idx).view(a.dtype)
-        return _call_kernel_stub(call, resolve, group_idx, a, size, fill_value, skip_negative_idx{arguments})
+        return _call_kernel_stub(call, resolve, assembles, group_idx, a, size, fill_value, skip_negative_idx{arguments})
 
     def typing(
         group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None, skip_negative_idx: bool = False
@@ -412,6 +430,7 @@ def make_stub(
     reject_fill: bool = False,
     tick: Callable[..., Any] | None = None,
     tick_python: Callable[..., Any] | None = None,
+    assembles: bool = False,
 ) -> Callable[..., Any]:
     """The kernel of one variant: the function named after its operation
     (``mean``, ``nanmean``) with its signature (own arguments first, ``size``
@@ -422,7 +441,8 @@ def make_stub(
     ``@overload`` resolves them at compile time (``_typing_prologue``) and
     calls the sequential driver.  ``tick`` and ``tick_python`` are the same
     two ways to the kernel of the ticks.  ``fill_value=None`` asks for the
-    default of the function.
+    default of the function.  ``assembles``: the collecting function, whose
+    float16 values the python call hands over as their bits.
     """
 
     # a nan fill of dates or durations is the kernel's default, as for
@@ -431,7 +451,7 @@ def make_stub(
     resolve = _python_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name)
     prepare = _typing_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name, tick)
     stub, typing = _kernel_builder(func_extras(stub_name))(
-        stub_name, driver, call, resolve, prepare, tick, tick_python, default_is_nat
+        stub_name, driver, call, resolve, prepare, tick, tick_python, default_is_nat, assembles
     )
     _TYPING_FUNCTIONS[stub_name] = typing
 
