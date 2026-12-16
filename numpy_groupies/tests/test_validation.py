@@ -182,7 +182,7 @@ def test_string_width():
     ],
     ids=_named,
 )
-def test_check_fill_of_result_takes(fill, dtype, requested):
+def test_resolve_result_fill_number_takes(fill, dtype, requested):
     resolve_result_fill_number(fill, dtype, requested)
 
 
@@ -261,7 +261,7 @@ def test_check_fill_of_result_takes(fill, dtype, requested):
     ],
     ids=_named,
 )
-def test_check_fill_of_result_refuses(fill, dtype, requested, error, message):
+def test_resolve_result_fill_number_refuses(fill, dtype, requested, error, message):
     """A fill of another type than the result is a ``TypeError``, a number the
     result does not hold - out of the range of an integer, a flag or a float,
     or no whole number among integers and flags - a ``ValueError``."""
@@ -809,7 +809,7 @@ def test_check_quantile_arguments_checks_the_range_first():
     assert str(raised.value) == "Percentiles must be in the range [0, 100]"
 
 
-def test_check_topk_k_answers_the_whole_number():
+def test_resolve_topk_count_answers_the_whole_number():
     assert resolve_topk_count(np.int8(4)) == 4
 
 

@@ -632,7 +632,7 @@ def test_counts_and_positions_are_of_the_platform_width(func):
 # ``aggregate``: the dtype policy asked directly, and the shape check
 
 
-def test_check_dtype():
+def test_resolve_answer_dtype():
     dtype = resolve_answer_dtype(None, "mean", np.arange(10, dtype=int), 10)
     assert np.issubdtype(dtype, np.floating)
 
