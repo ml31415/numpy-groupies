@@ -16,11 +16,12 @@ import pytest
 from numpy_groupies import LossyConversionError, OutOfRangeError, npg_numpy, npg_purepy
 from numpy_groupies.fills import default_fill_value
 from numpy_groupies.functions import answers_position, default_fill_values
-from numpy_groupies.reference import aggregate_ref
+from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.registry import fill_value_key, function_names
 from numpy_groupies.tests.helpers import (
     assert_requested_dtype,
     assert_same_result,
+    deselect_when,
     func_list,
     is_numba,
     is_purepy,
@@ -30,7 +31,6 @@ from numpy_groupies.tests.helpers import (
 )
 from numpy_groupies.validation import (
     CALLABLE_TAKES_NO_DDOF,
-    EMPTY_GROUP_IDX,
     FILL_NONE_NOT_HELD,
     FILL_NOT_COUNT,
     FILL_NOT_POSITION,
@@ -444,9 +444,31 @@ def test_no_negative_indices(impl):
             impl.aggregate(group_idx, np.arange(len(group_idx)))
 
 
-def test_empty_group_idx_raises(impl):
-    with pytest.raises(ValueError, match=EMPTY_GROUP_IDX):
-        impl.aggregate(np.array([], dtype=int), np.array([], dtype=float))
+def _is_untaken_empty_labels_case(impl, func, size, layout):
+    """Pure python takes no axis, the topk no labels of an axis, and the list of no rows of pure python
+    has no width of a row to compare."""
+    if layout == "along an axis":
+        return is_purepy(impl) or func == "topk"
+    return is_purepy(impl) and func == "topk" and size is None
+
+
+@deselect_when(_is_untaken_empty_labels_case, reason="no axis in pure python or for the topk, no width of no rows")
+@pytest.mark.parametrize("layout", ["flat", "along an axis"])
+@pytest.mark.parametrize("size", [None, 3])
+@pytest.mark.parametrize("func", func_list)
+def test_empty_labels_answer_as_the_reference(impl, func, size, layout):
+    """Empty labels answer: the fill of every group of the size, no group without one, an empty array of
+    a function that answers per row - flat and along an axis, where the other dimension stays."""
+    group_idx = np.array([], dtype=int)
+    if layout == "flat":
+        a = np.array([], dtype=float)
+        actual = impl.aggregate(group_idx, a, func=func, size=size)
+        desired = aggregate_ref(group_idx, a, func=func, size=size)
+    else:
+        a = np.zeros((2, 0))
+        actual = impl.aggregate(group_idx, a, func=func, size=size, axis=1)
+        desired = aggregate_ref_along_axis(group_idx, a, func=func, size=size, axis=1)
+    assert_same_result(actual, desired, func)
 
 
 def test_parameter_missing(impl):

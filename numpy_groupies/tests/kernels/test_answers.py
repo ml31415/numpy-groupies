@@ -9,8 +9,9 @@ from numpy_groupies import npg_numba, npg_numpy
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import EXACT_MEAN_GROUPS
+from numpy_groupies.tests.helpers import EXACT_MEAN_GROUPS, assert_same_result, deselect_when
 from numpy_groupies.tests.kernels.helpers import (
+    ALL_KERNELS,
     BOOL_A,
     FLOAT_A,
     GROUP_IDX,
@@ -214,6 +215,30 @@ def test_kernel_answers_from_njit_like_reference(name, kwargs, group_idx, values
     actual = kernel_result(name, values, group_idx=group_idx, size=2, **kwargs)
     desired = aggregate_ref(group_idx, values, func=name, size=2, **kwargs)
     np.testing.assert_allclose(actual, desired)
+
+
+# the kernels asked for the empty labels from jitted code as well: one of every
+# kind of answer (a value, a position, one per row, a sequence, a row of values)
+_EMPTY_FROM_NJIT = frozenset({"sum", "median", "argmax", "cumsum", "array", "topk"})
+
+
+@deselect_when(
+    lambda kernel_name, style: style == "jitted" and kernel_name not in _EMPTY_FROM_NJIT,
+    reason="the jitted way is asked of one kernel of every kind of answer",
+)
+@pytest.mark.parametrize("style", ["python", "jitted"])
+@pytest.mark.parametrize("size", [-1, 3], ids=["no size", "size 3"])
+@pytest.mark.parametrize("kernel_name", ALL_KERNELS)
+def test_every_kernel_answers_empty_labels_like_reference(kernel_name, size, style):
+    """Empty labels answer: the fill of every group of a size, no group without one, an empty array of
+    a kernel that answers per row."""
+    group_idx, values = GROUP_IDX[:0], FLOAT_A[:0]
+    if style == "python":
+        actual = getattr(npg_numba, kernel_name)(group_idx, values, size=size)
+    else:
+        actual = kernel_result(kernel_name, values, group_idx=group_idx, size=size)
+    desired = aggregate_ref(group_idx, values, func=kernel_name, size=None if size < 0 else size)
+    assert_same_result(actual, desired, kernel_name)
 
 
 def test_sort_orders_complex_from_njit_like_numpy():

@@ -208,6 +208,10 @@ def string_extreme(
     """The first or last string of every group in string order, by a sort within the groups (numpy has no
     minimum of strings).
     """
+    ret = np.full(size, fill_value, dtype=a.dtype)
+    if a.size == 0:
+        # (no value: no group starts, and the end of the last would be found before the first)
+        return ret
     order = np.lexsort((a, group_idx))
     groups = group_idx[order]
     is_start = np.empty(groups.size, dtype=bool)
@@ -215,7 +219,6 @@ def string_extreme(
     is_start[1:] = groups[1:] != groups[:-1]
     starts = np.flatnonzero(is_start)
     picked = starts if is_min else np.append(starts[1:], groups.size) - 1
-    ret = np.full(size, fill_value, dtype=a.dtype)
     ret[groups[picked]] = a[order[picked]]
     return ret
 

@@ -24,7 +24,6 @@ from numpy_groupies.registry import (
 from numpy_groupies.temporal import check_temporal_position_fill
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
-    EMPTY_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
     OUT_ONLY_NAMED,
     OUT_SHAPE_OR_DTYPE,
@@ -158,8 +157,6 @@ def aggregate(
                 out,
             )
         if size is None:
-            if not group_idx.size:
-                raise ValueError(EMPTY_GROUP_IDX)
             # pinned before the nan variants drop their NaT rows
             size = count_groups(group_idx)
         ret, _ = temporal_op(

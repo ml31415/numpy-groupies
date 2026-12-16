@@ -48,7 +48,6 @@ class LossyConversionError(DtypeValueError):
 # the words of the complaints - one spelling for every path of the package
 
 # the labels of a call
-EMPTY_GROUP_IDX = "group_idx must not be empty"
 NON_INTEGER_GROUP_IDX = "group_idx must be of integer type"
 LABEL_OUT_OF_RANGE = "group_idx holds the label {label}, beyond the largest label of int64, {high}"
 # flat labels, or a row of labels per output dimension
@@ -331,11 +330,14 @@ def _dtype_kind(dtype: Any) -> str | None:
 
 
 def count_groups(group_idx: npt.NDArray[np.integer] | Sequence[int]) -> int:
-    """The number of groups the labels name: one past the largest label, 0 where all are negative.
+    """The number of groups the labels name: one past the largest label, 0 where all are negative or there
+    is none.
 
     A python int.  A label of uint64 beyond int64, which the backends read the labels as, is an
     ``OutOfRangeError``; python integers in a list have no such bound.
     """
+    if len(group_idx) == 0:
+        return 0
     largest = int(max(group_idx) if isinstance(group_idx, Sequence) else group_idx.max())
     if largest > INT64_MAX and getattr(getattr(group_idx, "dtype", None), "kind", None) == "u":
         raise OutOfRangeError(LABEL_OUT_OF_RANGE.format(label=largest, high=INT64_MAX))
