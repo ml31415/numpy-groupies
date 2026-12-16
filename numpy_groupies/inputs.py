@@ -279,7 +279,8 @@ def _offset_labels(group_idx: npt.NDArray[np.integer], inshape: tuple[int, ...],
     """
 
     group_idx = np.broadcast_to(group_idx, inshape)
-    newshape = group_idx.shape[:-1] + (-1,)
+    # (the length 1 of the last dimension spelled out: numpy cannot infer -1 for an empty input)
+    newshape = group_idx.shape[:-1] + (1,)
     return group_idx + np.arange(np.prod(newshape[:-1]), dtype=int).reshape(newshape) * size
 
 

@@ -76,22 +76,25 @@ _AXIS_CASES = (
     + [pytest.param((12,), -1, func, id=f"{func}-(12,)-ax-1") for func in func_list]
     + [pytest.param((12, 5), 1, func, id=f"{func}-(12,5)-ax1") for func in _AXIS_FUNCS_NO_TOPK]
     + [pytest.param((12, 5), 0, func, id=f"{func}-(12,5)-ax0") for func in _AXIS_FUNCS_NO_TOPK]
+    + [pytest.param((0, 12), 1, func, id=f"{func}-(0,12)-ax1") for func in _AXIS_FUNCS_NO_TOPK]
+    + [pytest.param((12, 0), 0, func, id=f"{func}-(12,0)-ax0") for func in _AXIS_FUNCS_NO_TOPK]
 )
 
 
 @pytest.mark.parametrize(("size", "axis", "func"), _AXIS_CASES)
 def test_along_axis(impl, rng, func, size, axis):
     """The labels of the axis address the groups of every slice, as the group loop of the
-    slices answers; group 2 has no item and its fill is a position.
+    slices answers; group 2 has no item and its fill is a position.  An empty dimension beside
+    the axis answers an empty array.
     """
     group_idx = np.arange(size[axis]) % 4
     group_idx[group_idx == 2] = 3
     a = random_values(rng, size)
 
-    # add some NaNs to test out nan-skipping
-    if "nan" in func and "nanarg" not in func:
+    # add some NaNs to test out nan-skipping (an empty input has no cell for them)
+    if "nan" in func and "nanarg" not in func and a.size:
         a[[1, 4, 5], ...] = np.nan
-    elif "nanarg" in func and a.ndim > 1:
+    elif "nanarg" in func and a.ndim > 1 and a.size:
         a[[1, 4, 5], 1] = np.nan
     fill_value = 5
     if func in ("any", "all", "nanany", "nanall"):
