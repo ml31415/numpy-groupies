@@ -27,9 +27,11 @@ import timeit
 from collections.abc import Callable
 from typing import Any
 
+import numba
 import numpy as np
+from numba.np.ufunc import parallel as numba_parallel
 
-from numpy_groupies import npg_numpy, npg_purepy
+from numpy_groupies import npg_numba, npg_numpy, npg_purepy
 from numpy_groupies.benchmarks import _ufunc
 from numpy_groupies.dtypes import TEMPORAL_KINDS
 from numpy_groupies.npg_numba import mt as npg_mt
@@ -101,10 +103,6 @@ def run_command_line(main: Callable[[], int | None]) -> None:
 
 
 try:
-    import numba
-except ImportError:  # pragma: no cover - the benchmarks need numba
-    numba = None
-try:
     import numbagg
 except ImportError:  # pragma: no cover - numbagg is optional
     numbagg = None
@@ -116,15 +114,6 @@ try:
     import polars
 except ImportError:  # pragma: no cover - polars is optional
     polars = None
-try:
-    from numba.np.ufunc import parallel as numba_parallel
-except ImportError:  # pragma: no cover - the benchmarks need numba
-    numba_parallel = None
-
-try:
-    from numpy_groupies import npg_numba
-except ImportError:
-    npg_numba = None
 # why an optional participant is not there: the library is missing, or it is
 # one the participant cannot answer the package with
 _MISSING_PARTICIPANTS: dict[str, str] = {}
@@ -478,7 +467,7 @@ def single_run(
         func_name = getattr(func, "__name__", func)
         used_a = nana if "nan" in func_name else a
         cells: list[Any] = []
-        results = []
+        first_result = None
         for name, aggregate_fn in implementations:
             try:
                 res = aggregate_fn(group_idx, used_a, func=func)
@@ -491,9 +480,10 @@ def single_run(
                 cells.append("ERROR")
             else:
                 # the first result is the one the others are compared to
-                results.append(res)
+                if first_result is None:
+                    first_result = res
                 try:
-                    _assert_same_result(res, results[0], func_name)
+                    _assert_same_result(res, first_result, func_name)
                 except (AssertionError, TypeError, ValueError):
                     # a disagreement of the answers, or two of them that the
                     # comparison cannot put side by side - the group-by
@@ -666,6 +656,15 @@ def _versions_line(implementations):
     return f"\n*{compose_machine_note()}{postfix}*"
 
 
+def _parse_function_names(names: str, known: dict[str, Any]) -> list[str]:
+    """The names of a comma-separated list; a name not in ``known`` ends the run."""
+    wanted = [name.strip() for name in names.split(",") if name.strip()]
+    unknown = [name for name in wanted if name not in known]
+    if unknown:
+        raise SystemExit(f"unknown function(s): {', '.join(unknown)} - known are: {', '.join(known)}")
+    return wanted
+
+
 def select_funcs(names: str | None) -> tuple[Any, ...]:
     """The functions to measure, picked by name.
 
@@ -676,11 +675,7 @@ def select_funcs(names: str | None) -> tuple[Any, ...]:
     if not names:
         return func_list
     known = {getattr(func, "__name__", func): func for func in func_list}
-    wanted = [name.strip() for name in names.split(",") if name.strip()]
-    unknown = [name for name in wanted if name not in known]
-    if unknown:
-        raise SystemExit(f"unknown function(s): {', '.join(unknown)} - known are: {', '.join(known)}")
-    return tuple(known[name] for name in wanted)
+    return tuple(known[name] for name in _parse_function_names(names, known))
 
 
 def select_temporal_funcs(names: str | None) -> dict[str, tuple[Any, ...]]:
@@ -696,10 +691,7 @@ def select_temporal_funcs(names: str | None) -> dict[str, tuple[Any, ...]]:
         known.update({getattr(func, "__name__", func): func for func in kind_funcs})
     if not names:
         return {label: tuple(kind_funcs) for label, _, kind_funcs in TEMPORAL_TABLE}
-    wanted = [name.strip() for name in names.split(",") if name.strip()]
-    unknown = [name for name in wanted if name not in known]
-    if unknown:
-        raise SystemExit(f"unknown function(s): {', '.join(unknown)} - known are: {', '.join(known)}")
+    wanted = _parse_function_names(names, known)
     return {
         label: tuple(known[name] for name in wanted if name in {getattr(f, "__name__", f) for f in kind_funcs})
         for label, _, kind_funcs in TEMPORAL_TABLE
@@ -946,15 +938,11 @@ def temporal_benchmark(
 COLUMN_ORDER = ("numpy", "numba", "purepy", "grouploop", "numbagg", "polars", "pandas", "ufunc")
 # of those, the ones that have to be asked for
 OPTIONAL_COLUMNS = COLUMN_ORDER[2:]
-# the column names that differ from the name of their flag
-COLUMN_ARGUMENTS: dict[str, str] = {}
 
 
 def _build_implementations(args):
     """the participants as (column name, aggregate callable) pairs, in
     ``COLUMN_ORDER``, the optional ones only when they were asked for"""
-    if npg_numba is None:
-        raise SystemExit("this benchmark needs the numba package installed")
     aggregates = {
         "numpy": npg_numpy.aggregate,
         "numba": npg_numba.aggregate,
@@ -968,7 +956,7 @@ def _build_implementations(args):
     }
     impls = []
     for name in COLUMN_ORDER:
-        if name in OPTIONAL_COLUMNS and not getattr(args, COLUMN_ARGUMENTS.get(name, name), False):
+        if name in OPTIONAL_COLUMNS and not getattr(args, name):
             continue
         aggregate = aggregates[name]
         if aggregate is None:
@@ -1079,10 +1067,8 @@ reductions have nothing to split over the threads on flat values.""",
         numba.set_num_threads(args.threads)
     if args.all:
         for column in OPTIONAL_COLUMNS:
-            setattr(args, COLUMN_ARGUMENTS.get(column, column), True)
-    if args.sort and args.temporal:
-        parser.error("choose one of --sort and --temporal - each replaces the numeric table on its own")
-    if args.mt and (args.sort or args.temporal):
+            setattr(args, column, True)
+    if args.mt + args.sort + args.temporal > 1:
         parser.error("choose one of --mt, --sort and --temporal - each replaces the numeric table on its own")
     if args.sort:
         # the sort is measured on its own, over the group counts
@@ -1095,8 +1081,6 @@ reductions have nothing to split over the threads on flat values.""",
         )
         return
     if args.mt:
-        if npg_numba is None:
-            raise SystemExit("this benchmark needs the numba package installed")
         mt_benchmark(npg_numba.aggregate, repeat=args.repeat)
         return
     if args.temporal:
