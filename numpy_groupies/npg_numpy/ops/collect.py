@@ -9,6 +9,7 @@ import numpy.typing as npt
 
 from numpy_groupies.npg_numpy.steps import sort_key
 from numpy_groupies.typing import AScalar
+from numpy_groupies.validation import ARRAY_FILL_NOT_EMPTY
 
 
 def array_op(
@@ -63,7 +64,7 @@ def blocks_to_object_array(
     if fill_value is not None and not (
         np.isscalar(fill_value) or (isinstance(fill_value, Sequence) and len(fill_value) == 0)
     ):
-        raise ValueError("fill_value must be None, a scalar or an empty sequence")
+        raise ValueError(ARRAY_FILL_NOT_EMPTY)
     blocks = list(blocks)
     ret = np.empty(len(blocks), dtype=object)
     for g, block in enumerate(blocks):

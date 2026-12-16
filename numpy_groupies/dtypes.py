@@ -22,6 +22,7 @@ from numpy_groupies.functions import (
 from numpy_groupies.typing import AFillValue, AResult, AScalar
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
+    DTYPE_UNDETERMINED,
     HELD_FILL_KINDS,
     INTEGER_KINDS,
     STRING_DTYPE_NEEDED,
@@ -137,7 +138,7 @@ def minimum_dtype(x: AFillValue, dtype: npt.DTypeLike | None = np.bool_) -> np.d
             except KeyError:
                 if default is not None:
                     return np.dtype(default)
-                raise ValueError(f"Can not determine dtype of {x!r}")
+                raise ValueError(DTYPE_UNDETERMINED.format(value=x))
 
     dtype = np.dtype(dtype)
     if is_held_by_dtype(x, dtype):

@@ -58,7 +58,15 @@ from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numpy.labeling import Factorization, check_label_room, label_dtype, sort_labels
 from numpy_groupies.npg_numpy.labeling import to_labels as to_labels_np
-from numpy_groupies.validation import OutOfRangeError
+from numpy_groupies.validation import (
+    LABELS_DO_NOT_FIT_PREFIX,
+    TO_LABELS_DTYPE_NOT_INTEGER,
+    TO_LABELS_NOT_COMPILED,
+    TO_LABELS_REFUSED,
+    TO_LABELS_VALUES_NOT_1D,
+    VALUES_NOT_1D,
+    OutOfRangeError,
+)
 
 __all__ = ["factorize", "to_labels"]
 
@@ -113,7 +121,7 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike
     """
     arr = np.asanyarray(values)
     if arr.ndim != 1:
-        raise ValueError("the values must be a 1d array.")
+        raise ValueError(VALUES_NOT_1D)
     labels_dtype = label_dtype(dtype)
     check_label_room(arr.shape[0], labels_dtype)
     kind = arr.dtype.kind
@@ -247,13 +255,13 @@ def _to_labels_overload(values: Any, sort: bool = False, dtype: Any = None) -> C
     of the python entry, the labels and the values of the labels.
     """
     if not isinstance(values, nb.types.Array) or values.ndim != 1:
-        raise nb.errors.TypingError("to_labels: the values must be a 1d array.")
+        raise nb.errors.TypingError(TO_LABELS_VALUES_NOT_1D)
     # the dtype of the labels is known at the compile: a numpy integer type or
     # a dtype of one, intp where none is given
     try:
         labels_dtype = label_dtype(_numpy_dtype_of(dtype))
     except TypeError as error:
-        raise nb.errors.TypingError(f"to_labels: {error}") from None
+        raise nb.errors.TypingError(TO_LABELS_REFUSED.format(error=error)) from None
     labels_type = labels_dtype.type
     labels_max = int(np.iinfo(labels_dtype).max)
     dtype_name = str(labels_dtype)
@@ -318,7 +326,7 @@ def _to_labels_overload(values: Any, sort: bool = False, dtype: Any = None) -> C
             return _answer(labels, values[first_row[:count]], sort)
 
     else:
-        raise nb.errors.TypingError(f"to_labels: no labelling of {values_dtype!r} values in jitted code.")
+        raise nb.errors.TypingError(TO_LABELS_NOT_COMPILED.format(dtype=values_dtype))
     return body
 
 
@@ -331,7 +339,7 @@ def _numpy_dtype_of(dtype: Any) -> Any:
         return nb.np.numpy_support.as_dtype(dtype.instance_type)
     if isinstance(dtype, nb.types.DType):
         return nb.np.numpy_support.as_dtype(dtype.dtype)
-    raise nb.errors.TypingError(f"to_labels: the dtype of the labels must be a numpy integer type, got {dtype}.")
+    raise nb.errors.TypingError(TO_LABELS_DTYPE_NOT_INTEGER.format(dtype=dtype))
 
 
 @register_overload(factorize)
@@ -349,7 +357,7 @@ def _new_labels(rows: int, labels_type: Any, labels_max: int, dtype_name: str) -
     """The labels of the rows to be written, refused where the dtype is too
     narrow for them - see :func:`numpy_groupies.npg_numpy.labeling.check_label_room`."""
     if rows - 1 > labels_max:
-        raise OutOfRangeError("the labels of the values do not fit into " + dtype_name + ".")
+        raise OutOfRangeError(LABELS_DO_NOT_FIT_PREFIX + dtype_name + ".")
     return np.empty(rows, dtype=labels_type)
 
 

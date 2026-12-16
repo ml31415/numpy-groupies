@@ -16,6 +16,7 @@ from numpy_groupies.functions import bind_functions
 from numpy_groupies.npg_purepy.api import aggregate, unpack
 from numpy_groupies.npg_purepy.dispatching import dispatch as dispatch
 from numpy_groupies.registry import function_names
+from numpy_groupies.validation import MODULE_NO_ATTRIBUTE
 
 __all__ = ["aggregate", "unpack"]
 
@@ -34,7 +35,7 @@ def __getattr__(name: str) -> Any:
     try:
         return _functions[name]
     except KeyError:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+        raise AttributeError(MODULE_NO_ATTRIBUTE.format(module=__name__, name=name)) from None
 
 
 def __dir__() -> list[str]:

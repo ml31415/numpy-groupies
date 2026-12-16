@@ -30,6 +30,7 @@ from numpy_groupies.npg_numba.mt import (
 from numpy_groupies.typing import AResult, AScalar
 from numpy_groupies.validation import (
     NEGATIVE_INDICES,
+    NO_NAN_VERSION,
     count_groups,
 )
 
@@ -249,7 +250,7 @@ class KernelPair(NamedTuple):
     def nan(self) -> KernelHandle:
         """The handle of the nan variant of the operation."""
         if self.nan_variant is None:
-            raise ValueError(f"{self.plain.name} does not have a nan-version")
+            raise ValueError(NO_NAN_VERSION.format(func=self.plain.name))
         return self.nan_variant
 
 

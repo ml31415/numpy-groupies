@@ -51,12 +51,19 @@ from numpy_groupies.validation import (
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
     NON_INTEGER_GROUP_IDX,
+    OUT_ONLY_NUMBA,
     OUTPUT_SIZE_NOT_SCALAR,
+    PUREPY_INVALID_LABEL,
+    PUREPY_NO_AXIS,
+    PUREPY_NO_NDIM_IDX,
+    PUREPY_NO_NDIM_INDEXED,
+    PUREPY_NO_SIZE_SEQUENCE,
     PYTHON_KINDS,
     TEMPORAL_KINDS,
     TEMPORAL_VALUES_NOT_SUPPORTED,
     TOO_LARGE_FOR_SIZE,
     TOPK_NEEDS_FLAT_GROUP_IDX,
+    VALUES_NOT_ONE_DIMENSIONAL,
     LossyConversionError,
     OutOfRangeError,
     check_complex_dtype,
@@ -270,9 +277,9 @@ def aggregate(
     idx: Sequence[Any] = cast(Sequence[Any], group_idx)
     vals: Sequence[Any] = cast(Sequence[Any], a)
     if axis is not None:
-        raise NotImplementedError("axis arg not supported in purepy implementation.")
+        raise NotImplementedError(PUREPY_NO_AXIS)
     if out is not None:
-        raise NotImplementedError("out= is only supported by the numba implementation")
+        raise NotImplementedError(OUT_ONLY_NUMBA)
 
     # the func is resolved before anything is measured of the labels or the
     # sizes, so a refused call speaks in the words of the package, not of
@@ -300,7 +307,7 @@ def aggregate(
     if len(idx) == 0:
         raise ValueError(EMPTY_GROUP_IDX)
     if not is_scalar_input(vals) and not _is_flat(vals):
-        raise ValueError("a must be scalar or 1 dimensional, use .ravel to flatten. Alternatively specify axis.")
+        raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
     # the shape of the labels is asked before what they are made of, as in every
     # other path: labels of more than two dimensions name no group in any
     # implementation, so this is the one complaint every backend says in the very
@@ -321,7 +328,7 @@ def aggregate(
             if op is _topk:
                 # the matrix of the topk is a rule of every backend
                 raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX) from None
-            raise NotImplementedError("pure python implementation doesn't accept ndim idx input.")
+            raise NotImplementedError(PUREPY_NO_NDIM_IDX)
     else:
         if isinstance(size, Sequence):
             if op is _topk:
@@ -330,7 +337,7 @@ def aggregate(
                 raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX)
             # a sequence of sizes is a multidimensional result, which this
             # implementation does not do
-            raise NotImplementedError("pure python implementation doesn't accept a sequence of sizes.")
+            raise NotImplementedError(PUREPY_NO_SIZE_SEQUENCE)
         # a size is a number of groups - anything that counts is one
         size = operator.index(size)
 
@@ -347,14 +354,14 @@ def aggregate(
             if op is _topk:
                 raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX) from None
             if isinstance(value, (list, tuple)):
-                raise NotImplementedError("pure python implementation doesn't accept ndim idx input.")
+                raise NotImplementedError(PUREPY_NO_NDIM_IDX)
             else:
                 try:
                     len(value)
                 except TypeError:
-                    raise ValueError(f"invalid value found in group_idx: {value}")
+                    raise ValueError(PUREPY_INVALID_LABEL.format(value=value))
                 else:
-                    raise NotImplementedError("pure python implementation doesn't accept ndim indexed input.")
+                    raise NotImplementedError(PUREPY_NO_NDIM_INDEXED)
         else:
             if isinstance(value, bool) or not isinstance(value, numbers.Integral):
                 # a whole float names no group, it is not rounded

@@ -60,6 +60,8 @@ from numpy_groupies.registry import (
 from numpy_groupies.temporal import check_temporal_position_fill
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
+    NAN_VERSION_SCALAR,
+    OUT_ONLY_NUMBA,
     check_function_arguments,
     check_topk_input,
     check_topk_shape,
@@ -83,7 +85,7 @@ def _drop_nans(
     drops the nans.
     """
     if is_scalar_input(a):
-        raise ValueError("nan-version not supported for scalar input.")
+        raise ValueError(NAN_VERSION_SCALAR)
     if answers_position(funcname) or answers_one_per_item(funcname):
         # the operation handles the nans itself: the positions are the ones
         # of the input as it was given, and a running value has every row
@@ -129,7 +131,7 @@ def aggregate_with(
     # taken only so every backend's signature is the same; there is no
     # compiled loop here to write into
     if out is not None:
-        raise NotImplementedError("out= is only supported by the numba implementation")
+        raise NotImplementedError(OUT_ONLY_NUMBA)
 
     try:
         funcname, op, temporal_op = dispatch[func]

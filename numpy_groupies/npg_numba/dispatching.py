@@ -75,6 +75,7 @@ from numpy_groupies.registry import (
 from numpy_groupies.temporal import build_temporal_op
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
+    CALLABLE_NOT_COMPILED,
     DefaultFillMarker,
     check_quantile_arguments,
     check_scalar_input,
@@ -664,9 +665,7 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     """
     callable_ = custom_callable(func)
     if not can_name_a_function(callable_):
-        raise TypeError(
-            "numba can only compile a function as func, a callable object is not one of those (the numpy implementation runs any callable)"
-        ) from None
+        raise TypeError(CALLABLE_NOT_COMPILED) from None
 
     def op(
         group_idx: npt.NDArray[np.integer],

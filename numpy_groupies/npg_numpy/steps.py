@@ -7,6 +7,8 @@ from typing import NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.validation import STEPS_NOT_1D
+
 
 def step_count(group_idx: npt.NDArray[np.integer]) -> int:
     """The number of contiguous runs in ``group_idx``, matching
@@ -93,7 +95,7 @@ def multi_arange(n: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
     ``[0, 1, 2, 0, 1, 0, 1, 0]``. Faster than ``hstack((arange(n_i) for n_i in n))``.
     """
     if n.ndim != 1:
-        raise ValueError("n is supposed to be 1d array.")
+        raise ValueError(STEPS_NOT_1D)
     if n.size == 0:
         # no group, no value
         return np.zeros(0, dtype=np.intp)

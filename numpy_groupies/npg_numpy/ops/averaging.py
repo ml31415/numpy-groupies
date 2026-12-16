@@ -12,7 +12,9 @@ from numpy_groupies.npg_numpy.ops.reductions import first_op
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import (
     EXACT_FLOAT64_INTEGER_LIMIT,
+    MEAN_OF_SCALAR,
     MOMENTS_NOT_FOR_COMPLEX,
+    VARIANCE_OF_SCALAR,
     check_integer_mean_overflow,
     check_integer_variance_span_overflow,
     is_scalar_input,
@@ -27,7 +29,7 @@ def mean_op(
     dtype: npt.DTypeLike | None = np.dtype(np.float64),
 ) -> npt.NDArray[np.inexact]:
     if is_scalar_input(a):
-        raise ValueError("cannot take mean with scalar a")
+        raise ValueError(MEAN_OF_SCALAR)
     if a.dtype.kind in "iu" and a.size:
         # the sums go through float64, which rounds once the integer sums
         # leave the +/-2**53 window - the limb sums answer the mean exactly
@@ -187,7 +189,7 @@ def var_op(
     ddof: int = 0,
 ) -> npt.NDArray[np.floating]:
     if is_scalar_input(a):
-        raise ValueError("cannot take variance with scalar a")
+        raise ValueError(VARIANCE_OF_SCALAR)
     if a.dtype.kind in "iu" and a.size:
         # centered on the first value, the deviations stay exact in int64 -
         # a large common offset cannot erase small ones after the float64 cast

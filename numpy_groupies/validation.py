@@ -218,6 +218,88 @@ OBJECT_COLUMN_NOT_FOR_NUMBA = (
     "and has none for an object column, the numpy implementation takes it"
 )
 
+# the shape of the input along an axis, and of a size per output dimension
+VALUES_NOT_ONE_DIMENSIONAL = "a must be scalar or 1 dimensional, use .ravel to flatten. Alternatively specify axis."
+AXIS_TOO_LARGE = "axis arg too large for np.ndim(a)"
+AXIS_GROUP_IDX_NDIM = "when using axis arg, group_idx must be 1d, or of the same dimensionality as a"
+AXIS_GROUP_IDX_NOT_BROADCAST = "group_idx with shape {idx_shape} cannot be broadcast to a with shape {a_shape}"
+AXIS_LENGTH_MISMATCH = "a.shape[axis] doesn't match length of group_idx."
+AXIS_SIZE_NOT_SCALAR = "when using axis arg, size must be None or scalar."
+OUTPUT_SIZE_LENGTH = "output size must be of length {n_dims}"
+OUTPUT_SIZE_DIMENSIONS = "{n_sizes} sizes given, but {n_dims} output dimensions specified in index"
+NAN_VERSION_SCALAR = "nan-version not supported for scalar input."
+MEAN_OF_SCALAR = "cannot take mean with scalar a"
+VARIANCE_OF_SCALAR = "cannot take variance with scalar a"
+DTYPE_UNDETERMINED = "Can not determine dtype of {value!r}"
+ARRAY_FILL_NOT_EMPTY = "fill_value must be None, a scalar or an empty sequence"
+COMPLEX_NOT_COMPARABLE = "can not compare float with complex"
+
+# the names of the functions, and what a backend has of them
+NO_NAN_VERSION = "{func} does not have a nan-version"
+FUNCTION_NOT_AVAILABLE = "No such function available"
+FUNC_NOT_A_FUNCTION = "func {func} is neither a valid function string nor a callable object"
+CALLABLE_NOT_COMPILED = (
+    "numba can only compile a function as func, a callable object is not one of those "
+    "(the numpy implementation runs any callable)"
+)
+MODULE_NO_ATTRIBUTE = "module {module!r} has no attribute {name!r}"
+
+# the pure python implementation: flat labels and values, no axis
+PUREPY_NO_AXIS = "axis arg not supported in purepy implementation."
+PUREPY_NO_NDIM_IDX = "pure python implementation doesn't accept ndim idx input."
+PUREPY_NO_NDIM_INDEXED = "pure python implementation doesn't accept ndim indexed input."
+PUREPY_NO_SIZE_SEQUENCE = "pure python implementation doesn't accept a sequence of sizes."
+PUREPY_INVALID_LABEL = "invalid value found in group_idx: {value}"
+
+# the array of the caller an answer is written or gathered into
+OUT_ONLY_NUMBA = "out= is only supported by the numba implementation"
+OUT_ONLY_NAMED = "out= is only supported for named functions"
+OUT_SHAPE_OR_DTYPE = "out must have shape {shape} and dtype {dtype}, got shape {out_shape} and dtype {out_dtype}"
+UNPACK_OUT_SHAPE = "out with shape {out_shape} does not match the expected shape {shape}"
+UNPACK_OUT_DTYPE = "out dtype {out_dtype} does not match the result dtype {dtype}"
+UAGGREGATE_SKIPS_NO_ROW = (
+    "uaggregate answers every item by its group and takes no skip_negative_idx=True - "
+    "an item of a skipped negative label has no group"
+)
+STEPS_NOT_1D = "n is supposed to be 1d array."
+
+# the labelling of values, and of several label vectors combined
+VALUES_NOT_1D = "the values must be a 1d array."
+TO_LABELS_VALUES_NOT_1D = f"to_labels: {VALUES_NOT_1D}"
+TO_LABELS_REFUSED = "to_labels: {error}"
+TO_LABELS_NOT_COMPILED = "to_labels: no labelling of {dtype!r} values in jitted code."
+TO_LABELS_DTYPE_NOT_INTEGER = "to_labels: the dtype of the labels must be a numpy integer type, got {dtype}."
+LABELS_DTYPE_NOT_INTEGER = "the labels must be of an integer dtype, got {dtype!r}."
+LABELS_DO_NOT_FIT = "the labels of {rows} values do not fit into {dtype}."
+# the same sentence for the compiled code, which can only concatenate
+LABELS_DO_NOT_FIT_PREFIX = "the labels of the values do not fit into "
+STRATA_NOT_1D = "the strata must be a 1d array."
+MASK_WITHOUT_GROUP_0 = "the mask must have a group 0."
+LABEL_VECTORS_NONE = "at least one label vector is needed."
+LABEL_VECTORS_NOT_1D = "the label vectors must be 1d arrays."
+LABEL_VECTORS_LENGTHS = "the label vectors must have the same lengths."
+COMBINED_LABELS_TOO_MANY = "the combined labels do not fit into an int64."
+DATETIMES_NOT_1D = "the datetimes must be a 1d array."
+DATETIMES_NOT_DATETIME = "the datetimes must be of a datetime dtype, got {dtype!r}."
+FREQUENCY_UNKNOWN = "unknown frequency {freq!r}, known are: {known}."
+
+# the reference: the group loop of the tests, for the functions it knows
+REFERENCE_FUNCTION_UNKNOWN = "aggregate_ref does not know {func!r}"
+REFERENCE_NEEDS_SIZE = "aggregate_ref needs a size for multi-dimensional labels"
+REFERENCE_INDEX_TOO_LARGE = "a group index is too large for the requested size"
+
+# the groupby over named columns
+LABEL_KEYS_NONE = "label_keys: at least one key is needed."
+LABEL_KEYS_LENGTHS = "label_keys: the keys must have the same lengths."
+LABEL_KEYS_NOT_LABELS = "label_keys: label=False takes keys that are group labels - integers from 0 on."
+LABEL_KEYS_TOO_MANY = "label_keys: too many combinations of the keys for 64 bit ids."
+GROUPBY_COLUMN_NOT_FOUND = "Column not found: {name!r}"
+GROUPBY_FUNCTION_UNKNOWN = "groupby: unknown function {func!r}; known are {known}."
+GROUPBY_TYPE_UNKNOWN = "groupby: no grouping of a {type_name}; a mapping of arrays, a pandas or a polars object is."
+GROUPBY_POLARS_NOT_EAGER = "groupby: no grouping of a polars {type_name}; collect it into a DataFrame first."
+AGG_NOTHING_ASKED = "agg: a function or named aggregations are needed."
+AGG_FUNCTION_NOT_NAMED = "agg: the function is given by its name, or a dict of the names by column."
+
 # the strings of numpy: a column of them is counted, ordered and handed out by
 # the functions that compute nothing with their values
 STRING_KINDS = "U"

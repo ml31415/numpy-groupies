@@ -14,6 +14,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypeAlias, cast
 
 from numpy_groupies.functions import FUNCTIONS, default_fill_values
+from numpy_groupies.validation import FUNC_NOT_A_FUNCTION, FUNCTION_NOT_AVAILABLE, NO_NAN_VERSION
 
 if TYPE_CHECKING:
     from numpy_groupies.typing import AScalar
@@ -311,8 +312,8 @@ def add_nan_forms(op_dict: Mapping[str, Callable[..., Any]]) -> dict[str, Callab
 def missing_impl_error(name: str | Callable[..., AScalar]) -> Exception:
     """The error for a function that is known but not implemented by this backend."""
     if isinstance(name, str) and name.startswith("nan") and name[3:] in funcs_no_separate_nan:
-        return ValueError(f"{name[3:]} does not have a nan-version")
-    return NotImplementedError("No such function available")
+        return ValueError(NO_NAN_VERSION.format(func=name[3:]))
+    return NotImplementedError(FUNCTION_NOT_AVAILABLE)
 
 
 def custom_callable(func: Any) -> Callable[..., AScalar]:
@@ -321,7 +322,7 @@ def custom_callable(func: Any) -> Callable[..., AScalar]:
     """
     if callable(func):
         return cast("Callable[..., AScalar]", func)
-    raise ValueError(f"func {func} is neither a valid function string nor a callable object")
+    raise ValueError(FUNC_NOT_A_FUNCTION.format(func=func))
 
 
 def build_dispatch(

@@ -27,7 +27,19 @@ import numpy.typing as npt
 
 import numpy_groupies as npg
 from numpy_groupies.registry import FuncName
-from numpy_groupies.validation import NEGATIVE_INDICES, NUMERIC_KINDS
+from numpy_groupies.validation import (
+    AGG_FUNCTION_NOT_NAMED,
+    AGG_NOTHING_ASKED,
+    GROUPBY_COLUMN_NOT_FOUND,
+    GROUPBY_FUNCTION_UNKNOWN,
+    GROUPBY_TYPE_UNKNOWN,
+    LABEL_KEYS_LENGTHS,
+    LABEL_KEYS_NONE,
+    LABEL_KEYS_NOT_LABELS,
+    LABEL_KEYS_TOO_MANY,
+    NEGATIVE_INDICES,
+    NUMERIC_KINDS,
+)
 
 __all__ = ["Frame", "GroupBy", "Grouping", "KeyColumn", "MappingFrame", "groupby", "label_keys"]
 
@@ -240,7 +252,7 @@ def label_keys(
     label up to the largest is a group, whether a row has it or not.
     """
     if not keys:
-        raise ValueError("label_keys: at least one key is needed.")
+        raise ValueError(LABEL_KEYS_NONE)
     names = [key.name for key in keys]
     n_rows = len(keys[0].values)
     # every key: its labels, the values of the labels, and whether rows are dropped
@@ -248,13 +260,13 @@ def label_keys(
     is_taken: list[bool] = []
     for key in keys:
         if len(key.values) != n_rows:
-            raise ValueError("label_keys: the keys must have the same lengths.")
+            raise ValueError(LABEL_KEYS_LENGTHS)
         span = None if label else _find_label_span(key.values, check_negative=len(keys) > 1)
         is_taken.append(span is not None)
         if span is not None:
             labelled.append((_as_labels(key.values), np.arange(span).astype(key.values.dtype), False))
         elif label is False:
-            raise ValueError("label_keys: label=False takes keys that are group labels - integers from 0 on.")
+            raise ValueError(LABEL_KEYS_NOT_LABELS)
         else:
             labelled.append(_label_key(key, sort, dropna))
 
@@ -270,7 +282,7 @@ def label_keys(
         for labels, uniques, _ in labelled:
             radix = max(len(uniques), 1)
             if n_combinations > _MAX_COMBINATIONS // radix:
-                raise ValueError("label_keys: too many combinations of the keys for 64 bit ids.")
+                raise ValueError(LABEL_KEYS_TOO_MANY)
             combined *= radix
             combined += np.minimum(labels, radix - 1)
             n_combinations *= radix
@@ -464,7 +476,7 @@ class GroupBy(Generic[TResult]):
         names = [selection] if as_column else list(selection)
         for name in names:
             if not self._frame.has_column(name):
-                raise KeyError(f"Column not found: {name!r}")
+                raise KeyError(GROUPBY_COLUMN_NOT_FOUND.format(name=name))
         return type(self)(
             self._frame,
             self._by,
@@ -490,7 +502,7 @@ class GroupBy(Generic[TResult]):
     def _reduce_column(self, name: Hashable, func: str, skipna: bool, kwargs: dict[str, Any]) -> npt.NDArray[Any]:
         """One function over one column, by the groups."""
         if func not in _REDUCTIONS:
-            raise ValueError(f"groupby: unknown function {func!r}; known are {sorted([*_REDUCTIONS, 'size'])}.")
+            raise ValueError(GROUPBY_FUNCTION_UNKNOWN.format(func=func, known=sorted([*_REDUCTIONS, "size"])))
         values = self._frame.get_values(name)
         plain, skipping = _REDUCTIONS[func]
         # only the dtypes with a missing value have something to skip
@@ -513,7 +525,7 @@ class GroupBy(Generic[TResult]):
         columns: dict[Hashable, npt.NDArray[Any]] = {}
         if func is None:
             if not kwargs:
-                raise TypeError("agg: a function or named aggregations are needed.")
+                raise TypeError(AGG_NOTHING_ASKED)
             for out_name, (name, column_func) in kwargs.items():
                 columns[out_name] = self._reduce_column(name, column_func, skip, {})
             return self._frame.build_result(self.grouping, columns, as_column=False)
@@ -522,7 +534,7 @@ class GroupBy(Generic[TResult]):
                 columns[name] = self._reduce_column(name, column_func, skip, kwargs)
             return self._frame.build_result(self.grouping, columns, as_column=False)
         if not isinstance(func, str):
-            raise TypeError("agg: the function is given by its name, or a dict of the names by column.")
+            raise TypeError(AGG_FUNCTION_NOT_NAMED)
         if func == "size":
             return self.size()
         for name in self._list_value_columns(numeric_only=func not in ("count", "nunique", "first", "last")):
@@ -592,6 +604,4 @@ def groupby(
         return polars_flavor.groupby(data, by, sort=sort, dropna=dropna, skipna=skipna, label=label)
     if isinstance(data, Mapping):
         return GroupBy(MappingFrame(data), by, sort=sort, dropna=dropna, skipna=skipna, label=label)
-    raise TypeError(
-        f"groupby: no grouping of a {type(data).__name__}; a mapping of arrays, a pandas or a polars object is."
-    )
+    raise TypeError(GROUPBY_TYPE_UNKNOWN.format(type_name=type(data).__name__))

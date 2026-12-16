@@ -14,14 +14,22 @@ from numpy_groupies.fills import resolve_fill_value
 from numpy_groupies.functions import answers_one_per_item, answers_position
 from numpy_groupies.typing import AFillValue, AResult, AScalar, RavelOrder, ValidatedInput
 from numpy_groupies.validation import (
+    AXIS_GROUP_IDX_NDIM,
+    AXIS_GROUP_IDX_NOT_BROADCAST,
+    AXIS_LENGTH_MISMATCH,
+    AXIS_SIZE_NOT_SCALAR,
+    AXIS_TOO_LARGE,
     EMPTY_GROUP_IDX,
     GROUP_IDX_TOO_MANY_DIMS,
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
     NON_INTEGER_GROUP_IDX,
     ONE_PER_ITEM_NO_PLACE,
+    OUTPUT_SIZE_DIMENSIONS,
+    OUTPUT_SIZE_LENGTH,
     OUTPUT_SIZE_NOT_SCALAR,
     TOO_LARGE_FOR_SIZE,
+    VALUES_NOT_ONE_DIMENSIONAL,
     DefaultFillMarker,
     count_groups,
     is_integer_dtype,
@@ -376,7 +384,7 @@ def validate_input(
     # ever go, and a dimension beyond that names no group
     if axis is None:
         if ndim_a > 1:
-            raise ValueError("a must be scalar or 1 dimensional, use .ravel to flatten. Alternatively specify axis.")
+            raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
         if ndim_idx > 2:
             raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
 
@@ -409,23 +417,21 @@ def _validate_along_axis(
     ndim_idx = group_idx.ndim
     ndim_a = getattr(a, "ndim", 0)
     if axis >= ndim_a or axis < -ndim_a:
-        raise ValueError("axis arg too large for np.ndim(a)")
+        raise ValueError(AXIS_TOO_LARGE)
     axis = axis if axis >= 0 else ndim_a + axis  # negative indexing
     if ndim_idx > 1:
         # multidimensional group labels, e.g. per row - broadcast across
         # the non-axis dimensions of a (issue #74)
         if ndim_idx != ndim_a:
-            raise ValueError("when using axis arg, group_idx must be 1d, or of the same dimensionality as a")
+            raise ValueError(AXIS_GROUP_IDX_NDIM)
         try:
             group_idx = np.broadcast_to(group_idx, a.shape)
         except ValueError as err:
-            raise ValueError(
-                f"group_idx with shape {group_idx.shape} cannot be broadcast to a with shape {a.shape}"
-            ) from err
+            raise ValueError(AXIS_GROUP_IDX_NOT_BROADCAST.format(idx_shape=group_idx.shape, a_shape=a.shape)) from err
     if group_idx.ndim == 1 and a.shape[axis] != group_idx.shape[0]:
-        raise ValueError("a.shape[axis] doesn't match length of group_idx.")
+        raise ValueError(AXIS_LENGTH_MISMATCH)
     if size is not None and not np.isscalar(size):
-        raise NotImplementedError("when using axis arg, size must be None or scalar.")
+        raise NotImplementedError(AXIS_SIZE_NOT_SCALAR)
     if not skip_negative_idx and not negatives_checked and np.any(group_idx < 0):
         # asked of every backend, as the one below: the labels of a row are
         # offset into the groups of the row, and a negative one would be a
@@ -499,9 +505,9 @@ def _validate_labels(
             size = _count_groups_per_row(group_idx)
         else:
             if np.isscalar(size):
-                raise ValueError(f"output size must be of length {len(group_idx)}")
+                raise ValueError(OUTPUT_SIZE_LENGTH.format(n_dims=len(group_idx)))
             if len(size) != len(group_idx):
-                raise ValueError(f"{len(size)} sizes given, but {len(group_idx)} output dimensions specified in index")
+                raise ValueError(OUTPUT_SIZE_DIMENSIONS.format(n_sizes=len(size), n_dims=len(group_idx)))
         if skipped is None:
             group_idx = np.ravel_multi_index(group_idx, size, order=order, mode="raise")
         elif skipped.all():

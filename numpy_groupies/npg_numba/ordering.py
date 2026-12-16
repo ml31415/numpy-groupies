@@ -6,6 +6,7 @@ from typing import Any
 import numpy as np
 
 from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.validation import COMPLEX_NOT_COMPARABLE
 
 
 @njit_stable
@@ -40,6 +41,6 @@ def is_less(x: Any, y: Any) -> bool:
             return bool(x.imag < y.imag)
         return False
     if isinstance(x, (complex, np.complex64)) or isinstance(y, (complex, np.complex64)):
-        raise TypeError("can not compare float with complex")
+        raise TypeError(COMPLEX_NOT_COMPARABLE)
     less: bool = x < y
     return less

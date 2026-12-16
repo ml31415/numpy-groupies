@@ -9,6 +9,7 @@ import numpy.typing as npt
 from numpy_groupies.npg_numba import mt
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.typing import AResult
+from numpy_groupies.validation import UNPACK_OUT_DTYPE, UNPACK_OUT_SHAPE
 
 
 # the annotations of the jitted functions below are documentation only - numba
@@ -79,9 +80,9 @@ def unpack_into(
     group_idx = np.asanyarray(group_idx)
     shape = group_idx.shape + ret.shape[1:]
     if out.shape != shape:
-        raise ValueError(f"out with shape {out.shape} does not match the expected shape {shape}")
+        raise ValueError(UNPACK_OUT_SHAPE.format(out_shape=out.shape, shape=shape))
     if out.dtype != ret.dtype:
-        raise TypeError(f"out dtype {out.dtype} does not match the result dtype {ret.dtype}")
+        raise TypeError(UNPACK_OUT_DTYPE.format(out_dtype=out.dtype, dtype=ret.dtype))
     # the values of an object array are no type compiled code knows
     is_compiled = not ret.dtype.hasobject and group_idx.flags.c_contiguous and out.flags.c_contiguous
     if group_idx.ndim == 1 and ret.ndim == 1 and is_compiled:

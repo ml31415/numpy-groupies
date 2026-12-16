@@ -54,6 +54,9 @@ from numpy_groupies.validation import (
     NEGATIVE_INDICES,
     ONE_PER_ITEM_NO_PLACE,
     OUTPUT_SIZE_NOT_SCALAR,
+    REFERENCE_FUNCTION_UNKNOWN,
+    REFERENCE_INDEX_TOO_LARGE,
+    REFERENCE_NEEDS_SIZE,
     TEMPORAL_FUNCTION_REFUSED,
     TEMPORAL_KINDS,
     TOO_LARGE_FOR_SIZE,
@@ -1020,13 +1023,13 @@ def aggregate_ref(
     # and the dtype it asks for before the loop says it computes none
     name = func if isinstance(func, str) else getattr(func, "__name__", None)
     if isinstance(func, str) and name not in _REF_FUNCS:
-        raise NotImplementedError(f"aggregate_ref does not know {func!r}")
+        raise NotImplementedError(REFERENCE_FUNCTION_UNKNOWN.format(func=func))
     # the fill, the dtype and the arguments of the function come before the
     # labels and the values, as in the package
     _refuse_a_fill_or_dtype(func, name, fill_value, dtype, values_dtype)
     check_function_arguments(name, kwargs)
     if name not in _REF_FUNCS:
-        raise NotImplementedError(f"aggregate_ref does not know {func!r}")
+        raise NotImplementedError(REFERENCE_FUNCTION_UNKNOWN.format(func=func))
     if a.dtype.kind == "S" and isinstance(func, str):
         # byte strings are no values of a function of the package: the
         # caller decodes them into strings
@@ -1058,7 +1061,7 @@ def aggregate_ref(
         # the number of them, and no sequence of sizes
         raise ValueError(OUTPUT_SIZE_NOT_SCALAR)
     if group_idx.ndim > 1 and size is None:
-        raise NotImplementedError("aggregate_ref needs a size for multi-dimensional labels")
+        raise NotImplementedError(REFERENCE_NEEDS_SIZE)
 
     out_shape: tuple[int, ...]
     if size is None:
@@ -1078,7 +1081,7 @@ def aggregate_ref(
         group_idx[rows] if group_idx.ndim <= 1 else np.ravel_multi_index(group_idx[:, rows], out_shape, order=order)
     )
     if labels.size and int(labels.max()) >= n_groups:
-        raise ValueError("a group index is too large for the requested size")
+        raise ValueError(REFERENCE_INDEX_TOO_LARGE)
     if values_dtype is None:
         # the rules of the values, asked of a sequence once it is an array
         check_requested_dtype(name, dtype, a.dtype)
