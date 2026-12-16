@@ -434,6 +434,8 @@ def temporal_kind(value: Any) -> str | None:
 # what a plain python sequence of numbers is made of, as a kind of numpy: the
 # sequence has no dtype, its values tell what it holds
 PYTHON_KINDS = {bool: "b", int: "i", float: "f", complex: "c"}
+# the kinds of a python scalar fill, asked in this order: a bool is an int too
+_PYTHON_FILL_KINDS = (*PYTHON_KINDS.items(), (str, "U"), (bytes, "S"))
 
 
 def resolve_dtype_kind(dtype: npt.DTypeLike) -> str:
@@ -467,8 +469,7 @@ def resolve_fill_kind(value: Any) -> str | None:
     kind = temporal_kind(value)
     if kind is not None:
         return kind
-    python_kinds = ((bool, "b"), (int, "i"), (float, "f"), (complex, "c"), (str, "U"), (bytes, "S"))
-    for python_type, python_kind in python_kinds:
+    for python_type, python_kind in _PYTHON_FILL_KINDS:
         if isinstance(value, python_type):
             return python_kind
     numpy_kind = getattr(getattr(value, "dtype", None), "kind", None)
@@ -573,14 +574,12 @@ def check_fill_kind(fill_value: AFillValue, a_dtype: Any) -> None:
     the epoch - which fills no group with what the caller named.
     """
     fill_kind = temporal_kind(fill_value)
+    if fill_kind is None:
+        return
     kind = getattr(a_dtype, "kind", None)
     if not isinstance(kind, str):
         # no dtype: the python type of the values, where one exists
-        a_type = a_dtype if isinstance(a_dtype, type) else None
-        kind = PYTHON_KINDS.get(a_type, "") if a_type is not None else ""
-    if fill_kind is None or not isinstance(kind, str):
-        # neither the fill a date and a duration, nor the dtype a kind
-        return
+        kind = PYTHON_KINDS.get(a_dtype, "") if isinstance(a_dtype, type) else ""
     if kind not in KNOWN_KINDS or kind == fill_kind:
         return
     raise fill_kind_refusal(f"fill_value {fill_value!r}", fill_kind, a_dtype, kind)
@@ -997,7 +996,8 @@ def check_temporal_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype
     Example: the ``mean`` of ``datetime64[D]`` values takes
     ``dtype="M8[D]"``, and refuses ``float64`` and ``"M8[s]"``.
     """
-    if dtype is None or values_dtype is None or _dtype_kind(values_dtype) not in tuple(TEMPORAL_KINDS):
+    values_kind = _dtype_kind(values_dtype)
+    if dtype is None or values_dtype is None or values_kind is None or values_kind not in TEMPORAL_KINDS:
         return
     spec = function_spec(func)
     # (a position, a count, a flag and the collection answer a type of their own)
