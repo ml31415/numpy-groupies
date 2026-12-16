@@ -120,6 +120,12 @@ FILL_NOT_A_TEMPORAL_VALUE = (
 TEMPORAL_FUNCTION_REFUSED = (
     "aggregate {func!r} is not supported for {dtype} input - numpy refuses {base} of {kind} values as well"
 )
+# a compiled kernel that takes no dates or durations, and why
+KERNEL_TEMPORAL_NOT_TAKEN = "the {func} kernel takes no {dtype} values"
+KERNEL_TEMPORAL_REFUSED = (
+    f"{KERNEL_TEMPORAL_NOT_TAKEN} - numpy refuses {{base}} of datetime64 values as well, and so does aggregate()"
+)
+KERNEL_TEMPORAL_ON_TICKS = f"{KERNEL_TEMPORAL_NOT_TAKEN} - aggregate() aggregates temporal input on its int64 ticks"
 # the compiled kernels convert no date between years or months and a shorter unit
 FILL_CALENDAR_UNIT_NOT_COMPILED = (
     "fill_value {fill!r} is a date of {fill_dtype}, the values are dates of {dtype} - compiled code "

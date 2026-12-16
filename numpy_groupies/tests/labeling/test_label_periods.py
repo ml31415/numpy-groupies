@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pytest
 
 import numpy_groupies as npg
+from numpy_groupies.validation import DATETIMES_NOT_1D, DATETIMES_NOT_DATETIME, FREQUENCY_UNKNOWN
 
 DATES = np.array(["2021-01-15", "2021-02-17", "2021-02-18", "2022-03-01"], dtype="datetime64[D]")
 
@@ -57,7 +60,9 @@ def test_label_periods_nat(freq):
 
 
 def test_label_periods_refuses_unknown_freq():
-    with pytest.raises(ValueError, match="unknown frequency") as refusal:
+    with pytest.raises(
+        ValueError, match=re.escape(FREQUENCY_UNKNOWN.partition("{known}")[0].format(freq="fortnight"))
+    ) as refusal:
         npg.label_periods(DATES, "fortnight")
     # the frequencies it names are the ones it takes - the two it computes
     # itself among them
@@ -66,10 +71,10 @@ def test_label_periods_refuses_unknown_freq():
 
 
 def test_label_periods_refuses_non_datetimes():
-    with pytest.raises(ValueError, match="datetime dtype"):
+    with pytest.raises(ValueError, match=re.escape(DATETIMES_NOT_DATETIME.format(dtype=np.dtype(np.int64)))):
         npg.label_periods([1, 2, 3])
 
 
 def test_label_periods_refuses_2d():
-    with pytest.raises(ValueError, match="1d"):
+    with pytest.raises(ValueError, match=re.escape(DATETIMES_NOT_1D)):
         npg.label_periods(DATES.reshape(2, 2))

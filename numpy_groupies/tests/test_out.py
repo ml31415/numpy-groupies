@@ -2,11 +2,14 @@
 of the caller, by ``aggregate`` and by ``uaggregate``.
 """
 
+import re
+
 import numpy as np
 import pytest
 
 from numpy_groupies import uaggregate
 from numpy_groupies.npg_numba import aggregate
+from numpy_groupies.validation import OUT_ONLY_NAMED, OUT_SHAPE_OR_DTYPE, UNPACK_OUT_DTYPE, UNPACK_OUT_SHAPE
 
 _ENTRIES = {"aggregate": aggregate, "uaggregate": uaggregate}
 
@@ -47,21 +50,63 @@ def test_answer_is_written_into_out(rng, entry, func, kind, out_dtype):
 @pytest.mark.parametrize(
     ("entry", "func", "kind", "out", "error", "words"),
     [
-        ("aggregate", "sum", "real", np.empty(5), TypeError, "out must have shape"),
-        ("aggregate", "sum", "real", np.empty(6, dtype=np.float32), TypeError, "out must have shape"),
+        (
+            "aggregate",
+            "sum",
+            "real",
+            np.empty(5),
+            TypeError,
+            OUT_SHAPE_OR_DTYPE.format(shape=(6,), dtype="float64", out_shape=(5,), out_dtype="float64"),
+        ),
+        (
+            "aggregate",
+            "sum",
+            "real",
+            np.empty(6, dtype=np.float32),
+            TypeError,
+            OUT_SHAPE_OR_DTYPE.format(shape=(6,), dtype="float64", out_shape=(6,), out_dtype="float32"),
+        ),
         # a real out= would throw the imaginary part away
-        ("aggregate", "sum", "complex", np.empty(6), TypeError, "dtype complex128"),
+        (
+            "aggregate",
+            "sum",
+            "complex",
+            np.empty(6),
+            TypeError,
+            OUT_SHAPE_OR_DTYPE.format(shape=(6,), dtype="complex128", out_shape=(6,), out_dtype="float64"),
+        ),
         # custom callables do not support out
-        ("aggregate", lambda x: np.sum(x), "real", np.empty(6), NotImplementedError, "out="),
+        ("aggregate", lambda x: np.sum(x), "real", np.empty(6), NotImplementedError, OUT_ONLY_NAMED),
         # the shape of ret[group_idx] is enforced
-        ("uaggregate", "sum", "real", np.empty(299), ValueError, "expected shape"),
-        ("uaggregate", "sum", "real", np.empty(300, dtype=np.int64), TypeError, "result dtype"),
-        ("uaggregate", "sum", "complex", np.empty(300), TypeError, "does not match the result dtype"),
+        (
+            "uaggregate",
+            "sum",
+            "real",
+            np.empty(299),
+            ValueError,
+            UNPACK_OUT_SHAPE.format(out_shape=(299,), shape=(300,)),
+        ),
+        (
+            "uaggregate",
+            "sum",
+            "real",
+            np.empty(300, dtype=np.int64),
+            TypeError,
+            UNPACK_OUT_DTYPE.format(out_dtype="int64", dtype="float64"),
+        ),
+        (
+            "uaggregate",
+            "sum",
+            "complex",
+            np.empty(300),
+            TypeError,
+            UNPACK_OUT_DTYPE.format(out_dtype="float64", dtype="complex128"),
+        ),
     ],
 )
 def test_out_of_other_shape_or_dtype_is_refused(rng, entry, func, kind, out, error, words):
     group_idx, a = _compose_input(rng, kind)
-    with pytest.raises(error, match=words):
+    with pytest.raises(error, match=re.escape(words)):
         _ENTRIES[entry](group_idx, a, func=func, out=out)
 
 
@@ -78,5 +123,8 @@ def test_collecting_out():
     ret = aggregate(group_idx, a, func="array", out=out)
     assert ret is out
     np.testing.assert_array_equal(out[1], [1.0, 2.0])
-    with pytest.raises(TypeError, match="out must have shape"):
+    with pytest.raises(
+        TypeError,
+        match=re.escape(OUT_SHAPE_OR_DTYPE.format(shape=(2,), dtype="object", out_shape=(3,), out_dtype="object")),
+    ):
         aggregate(group_idx, a, func="array", out=np.empty(3, dtype=object))

@@ -34,7 +34,9 @@ from numpy_groupies.validation import (
     FILL_NONE_NOT_HELD,
     FILL_NOT_COUNT,
     FILL_NOT_POSITION,
+    FUNC_NOT_A_FUNCTION,
     LABEL_OUT_OF_RANGE,
+    OUT_ONLY_NUMBA,
     TEMPORAL_VALUES_NOT_SUPPORTED,
 )
 
@@ -404,7 +406,7 @@ def test_func_named_nothing_says_same_everywhere(impl, func):
     # made, and no implementation is entitled to report it as one
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1.0, 3.0, 7.0, 2.0])
-    with pytest.raises(ValueError, match="neither a valid function string nor a callable object"):
+    with pytest.raises(ValueError, match=re.escape(FUNC_NOT_A_FUNCTION.format(func=func))):
         impl.aggregate(group_idx, a, func=func, size=2)
 
 
@@ -619,7 +621,7 @@ def test_out_argument_is_of_numba_backend(impl):
         assert ret is out
         np.testing.assert_array_equal(out, [3.0, 3.0])
     else:
-        with pytest.raises(NotImplementedError, match="out="):
+        with pytest.raises(NotImplementedError, match=re.escape(OUT_ONLY_NUMBA)):
             impl.aggregate(group_idx, a, func="sum", out=out)
 
 

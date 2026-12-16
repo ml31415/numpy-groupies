@@ -1,5 +1,6 @@
 """The groupby of the package on polars objects, held against the ``group_by`` of polars."""
 
+import re
 import subprocess
 import sys
 
@@ -7,6 +8,7 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
+from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER
 
 pl = pytest.importorskip("polars")
 import numpy_groupies.polars_flavor
@@ -141,7 +143,7 @@ def test_series_groupby(frame):
 
 
 def test_groupby_refuses_lazy_frame(frame):
-    with pytest.raises(TypeError, match="collect it"):
+    with pytest.raises(TypeError, match=re.escape(GROUPBY_POLARS_NOT_EAGER.format(type_name="LazyFrame"))):
         npg.groupby(frame.lazy(), "num")
 
 

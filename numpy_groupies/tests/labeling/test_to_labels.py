@@ -4,6 +4,8 @@ columns, the properties of a labelling, below and above the thread floor of numb
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pytest
 
@@ -16,6 +18,7 @@ from numpy_groupies.tests.labeling.helpers import (
     assert_valid_labelling,
     shaped_key_columns,
 )
+from numpy_groupies.validation import LABELS_DO_NOT_FIT, LABELS_DTYPE_NOT_INTEGER
 
 _SORT = pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
 
@@ -108,15 +111,15 @@ def test_to_labels_refuses_dtype_too_narrow_for_values(impl):
     number of the values, whatever the number of the distinct ones."""
     assert impl.to_labels(np.zeros(128), dtype=np.int8).labels.dtype == np.int8
     assert impl.to_labels(np.zeros(256), dtype=np.uint8).labels.dtype == np.uint8
-    with pytest.raises(npg.OutOfRangeError, match="do not fit into int8"):
+    with pytest.raises(npg.OutOfRangeError, match=re.escape(LABELS_DO_NOT_FIT.format(rows=129, dtype="int8"))):
         impl.to_labels(np.zeros(129), dtype=np.int8)
-    with pytest.raises(npg.OutOfRangeError, match="do not fit into uint8"):
+    with pytest.raises(npg.OutOfRangeError, match=re.escape(LABELS_DO_NOT_FIT.format(rows=257, dtype="uint8"))):
         impl.factorize(np.zeros(257, dtype=object), dtype=np.uint8)
 
 
 @pytest.mark.parametrize("dtype", [np.float64, np.bool_, "U3"])
 def test_to_labels_refuses_dtype_that_is_no_integer_one(impl, dtype):
-    with pytest.raises(TypeError, match="integer dtype"):
+    with pytest.raises(TypeError, match=re.escape(LABELS_DTYPE_NOT_INTEGER.format(dtype=np.dtype(dtype)))):
         impl.to_labels([1, 2], dtype=dtype)
 
 

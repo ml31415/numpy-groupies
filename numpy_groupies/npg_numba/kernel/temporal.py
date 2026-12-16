@@ -39,6 +39,8 @@ from numpy_groupies.typing import AResult
 from numpy_groupies.validation import (
     FILL_CALENDAR_UNIT_NOT_COMPILED,
     FILL_NOT_A_TEMPORAL_VALUE,
+    KERNEL_TEMPORAL_ON_TICKS,
+    KERNEL_TEMPORAL_REFUSED,
     KIND_WORDS,
     LossyConversionError,
     OutOfRangeError,
@@ -64,14 +66,8 @@ def _temporal_refusal(stub_name: str, a_dtype: np.dtype) -> str:
     """The complaint of a kernel that does not take temporal values."""
     base = stub_name.removeprefix("nan")
     if a_dtype.kind == "M" and base in _TEMPORAL_DATETIME_REFUSED:
-        return (
-            f"the {stub_name} kernel takes no {a_dtype.name} values - numpy refuses {base} "
-            f"of datetime64 values as well, and so does aggregate()"
-        )
-    return (
-        f"the {stub_name} kernel takes no {a_dtype.name} values - aggregate() aggregates "
-        f"temporal input on its int64 ticks"
-    )
+        return KERNEL_TEMPORAL_REFUSED.format(func=stub_name, dtype=a_dtype.name, base=base)
+    return KERNEL_TEMPORAL_ON_TICKS.format(func=stub_name, dtype=a_dtype.name)
 
 
 def temporal_gate(stub_name: str, a_dtype: np.dtype) -> None:

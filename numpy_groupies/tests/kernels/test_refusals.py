@@ -16,6 +16,7 @@ from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
     FILL_NOT_COUNT,
     FILL_NOT_POSITION,
+    KERNEL_TEMPORAL_NOT_TAKEN,
     LENGTH_MISMATCH,
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
@@ -260,12 +261,18 @@ def test_every_kernel_says_whether_temporal_values_are_taken(kernel_name, style)
     if takes_datetime:
         call(group_idx, datetime_a, 2)
     else:
-        with pytest.raises((TypeError, nb.TypingError), match="takes no datetime64"):
+        with pytest.raises(
+            (TypeError, nb.TypingError),
+            match=re.escape(KERNEL_TEMPORAL_NOT_TAKEN.format(func=kernel_name, dtype=datetime_a.dtype.name)),
+        ):
             call(group_idx, datetime_a, 2)
     if takes_timedelta:
         call(group_idx, timedelta_a, 2)
     else:
-        with pytest.raises((TypeError, nb.TypingError), match="takes no timedelta64"):
+        with pytest.raises(
+            (TypeError, nb.TypingError),
+            match=re.escape(KERNEL_TEMPORAL_NOT_TAKEN.format(func=kernel_name, dtype=timedelta_a.dtype.name)),
+        ):
             call(group_idx, timedelta_a, 2)
 
 
