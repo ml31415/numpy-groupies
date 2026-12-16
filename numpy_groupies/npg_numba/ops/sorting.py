@@ -1,7 +1,6 @@
-"""``sort`` orders the block of every group - with the quicksort of
-``grouped.select``, which shares its steps with the selection - and scatters
-the blocks back to the positions their group occupies in the input.  ``topk``
-selects the k largest or smallest values of every group.
+"""``sort`` orders the block of every group (the quicksort of
+``grouped.select``) and scatters it back to the positions of its group;
+``topk`` selects the k largest or smallest values of every group.
 """
 
 from collections.abc import Callable
@@ -24,31 +23,23 @@ from numpy_groupies.npg_numba.mt import MachineLimits
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.validation import count_groups
 
-# the cost per value of the sequential kernels (see ``grouped.drivers``): the
-# sort measured 28 to 45ns a value on one thread, 100 000 to 2 million values
-# in 100 to 10 000 groups.  The cautious side of that is the smaller cost: it
-# keeps a call sequential the longer
+# ns per value of the sequential sort, measured 28-45 on one thread (100,000 to
+# 2 million values in 100 to 10,000 groups); the lower end keeps calls
+# sequential longer
 NS_PER_VALUE_SORT = 30.0
-# the topk's selection, with the gathering of the values better than the
-# border: measured like the selection alone
+# topk: the selection plus gathering, measured like the selection alone
 NS_PER_VALUE_TOPK = 8.0
 
 
-# the blocks this short are ordered by insertion where they are, without the
-# call of ``sort_block``: the groups of a sort are mostly short ones, and at
-# five values a group the call and its tests cost more than the ordering
-# (100 000 groups: 7ms against 10ms).  The limit is the one of the block of a
-# group, measured as such; ``sort_block`` orders the ranges it cuts a long
-# block into by insertion from a shorter length on, the one of the selection
+# blocks up to this length are ordered by insertion in place: at five values a
+# group the sort_block call costs more (100,000 groups: 7 ms against 10 ms)
 _INSERTION_SORT_LIMIT = 32
 
 
 @njit_stable
 def _order_by_nan_insertion(a_sorted: npt.NDArray[np.number], begin: int, size_g: int) -> None:
-    """A short block in order where it is, the nans last: a nan shifts right
-    and stops only in front of another nan, so the nans keep the order of the
-    input.  The nan is compared in place - no pass of its own, no call per
-    comparison."""
+    """Order a short block in place by insertion, the nans last in their input
+    order; the nan is compared inline, without a pass or a call of its own."""
     for i in range(1, size_g):
         v = a_sorted[begin + i]
         j = i - 1
@@ -90,19 +81,13 @@ def _reverse_block(arr: npt.NDArray[Any], lo: int, hi: int) -> None:
 
 @njit_stable
 def _order_block(a_sorted: npt.NDArray[np.number], begin: int, size_g: int, reverse: bool) -> npt.NDArray[np.number]:
-    """order one group-block of the flat array, descending if ``reverse``.
+    """Order ``a_sorted[begin:begin+size_g]`` ascending (descending with
+    ``reverse``), nans last; ``size_g`` >= 2.
 
-    ``size_g`` is at least two.  The block is ordered ascending with a nan
-    last, as numpy orders it - a short one by insertion where it is, a long
-    one by ``sort_block``.  ``reverse`` therefore cannot turn the whole block
-    around: only the ordered values ahead of the nans are flipped, which keeps
-    the descending order exact - negation is not order reversing for the
-    integral dtypes, which is why the python twins invert bitwise or flip the
-    group's run instead.
-
-    Complex values go to the library sort: numpy orders the ones with a nan
-    among themselves - a nan in the real part behind one in the imaginary
-    part - and so does the library sort of numba.
+    Short blocks by insertion, long ones by ``sort_block``, complex ones by
+    the library sort (it orders nans as numpy does).  ``reverse`` flips only
+    the values ahead of the nans: negation does not reverse the order of
+    integers.
     """
     if isinstance(a_sorted[begin], (complex, np.complex64)):
         a_sorted[begin : begin + size_g].sort()
@@ -123,12 +108,8 @@ def _sort_blocks(
     starts: npt.NDArray[np.int64],
     reverse: bool,
 ) -> None:
-    """order the values inside every group-block, the singletons left alone.
-
-    ``_order_block`` of one group does not look at the block of another one,
-    so the parallel driver of the sort walks the ranges over this - no fold,
-    no lock, the blocks it writes are disjoint by construction.
-    """
+    """Order every block of more than one value; the blocks are disjoint, so
+    the parallel driver walks ranges over them without lock or fold."""
     for g in range(len(counts)):
         if counts[g] > 1:
             _order_block(a_sorted, starts[g], counts[g], reverse)
@@ -141,10 +122,8 @@ def _fill_row(out: npt.NDArray[Any], i: int, fill_value: Any) -> None:
 
 @register_overload(_fill_row)
 def _fill_row_overload(out: Any, i: Any, fill_value: Any) -> Any:
-    """The fill of a row of the sort, of the dtype of the answer: a column of
-    strings takes an empty string where the fill is a number - the default
-    fill of a kernel called from jitted code, which no string row is filled
-    with (the kernel called by its name refuses a negative index)."""
+    """The fill of a skipped row; a string column takes "" for a numeric fill
+    (the default of a kernel called from jitted code)."""
     if isinstance(out.dtype, nb.types.UnicodeCharSeq) and not isinstance(
         fill_value, (nb.types.UnicodeType, nb.types.UnicodeCharSeq, nb.types.StringLiteral)
     ):
@@ -167,9 +146,8 @@ def _sort_scatter(
     out: npt.NDArray[np.number],
     fill_value: Any,
 ) -> None:
-    """write the ordered blocks back to the positions their group occupies in
-    the input - the j-th value of a group goes to its j-th appearance, the
-    fill value to the position of a skipped negative index"""
+    """Write the ordered blocks back: the j-th value of a group to its j-th
+    position in the input, the fill to a skipped row."""
     cursor = starts.copy()
     for i in range(len(group_idx)):
         g = group_idx[i]
@@ -181,8 +159,6 @@ def _sort_scatter(
 
 
 def _sort_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
-    # the ordering and the scatter are the sort's own blocks - the counting
-    # sort is the shared one of the module
     _blocks = njit_stable(_sort_blocks)
     _scatter = njit_stable(_sort_scatter)
 
@@ -196,9 +172,6 @@ def _sort_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
         skip_negative_idx: bool,
         reverse: bool,
     ) -> npt.NDArray[np.number]:
-        # sort emits one value per input item, so the group count is of no
-        # use here, and the fill value only to the rows of a skipped negative
-        # index
         n_groups = resolve_max_groups(group_idx, n_groups_requested)
         counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
         _blocks(a_sorted, counts, starts, reverse)
@@ -213,16 +186,8 @@ def _sort_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
 def _sort_mt_driver_factory(
     nans: bool, driver: Callable[..., npt.NDArray[np.number]]
 ) -> Callable[..., npt.NDArray[np.number]]:
-    """The parallel driver of the sort: the blocks cut into ranges.
-
-    The ordering of the blocks is what the sort spends most of its time on,
-    and the block of one group is nowhere near the block of the next one, so
-    the ranges need neither a fold nor a lock.  The scatter that writes the
-    ordered blocks back to the positions their group occupies in the input
-    stays single threaded: it walks the input in order and moves a cursor per
-    group, which two threads cannot share without a per-range cursor per
-    group.
-    """
+    """The sort over ranges of groups: no fold, no lock.  The scatter back to
+    input positions stays single threaded (it moves one cursor per group)."""
     _scatter = njit_stable(_sort_scatter)
 
     def mt_driver(
@@ -238,23 +203,17 @@ def _sort_mt_driver_factory(
         machine: MachineLimits,
         state_bytes: int,
     ) -> npt.NDArray[np.number]:
-        # the one argument of the sort, in the slot of the parallel driver
         reverse = extra
-        # the number of the groups, resolved once for the setup and for the
-        # sequential driver behind it
-        # the count of the groups is inlined (``count_groups``): in this
-        # parallel function the compiler spreads its scan over the threads (5
-        # million indices: 0.5 ms against 1.5 ms)
+        # count_groups is inlined here so prange spreads its scan (see
+        # _count_groups_overload)
         n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx)
         setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_SORT, n_threads, skip_negative_idx)
         if setup is None:
             return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, reverse)
-        # unpacked before the prange - see the note in _group_drivers
+        # unpacked before the prange (see group_mt_setup)
         counts, starts, a_sorted, edges, _ = setup
         for c in nb.prange(edges.size - 1):
             for g in range(edges[c], edges[c + 1]):
-                # the same step the sequential loop runs, on the block of a
-                # group no other thread has touched
                 if counts[g] > 1:
                     _order_block(a_sorted, starts[g], counts[g], reverse)
         out = np.empty(group_idx.size, out_dtype)
@@ -276,24 +235,15 @@ sort_k = build_custom_kernel(
 
 
 # ---------------------------------------------------------------------------
-# the k largest (or the k smallest) values of every group
-#
-# Selected, not ordered: the quickselect of the module names a border, the
-# values better than it are gathered, the order of the few that are left is
-# set afterwards.  The missing values are in no selection - the nan and the
-# NaT tick compare neither way, so they are pushed to the end of the block
-# before the selection runs; a selection over them would name a border that
-# is no border at all.
-# ---------------------------------------------------------------------------
+# topk: the border is the k-th value (select_value), the better values are
+# gathered, the few left are ordered.  Missing values go to the end first: they
+# compare neither way and would name a false border.
 
 
 @njit_stable
 def _compact_valid(block: npt.NDArray[np.number], begin: int, m: int) -> int:
-    """The values of the block that are no missing value, pushed to its front;
-    their number handed back.  The write index never runs ahead of the read
-    index, so no unread value is overwritten.  A NaT is a missing value like
-    a nan: ``v == v`` is false for both.
-    """
+    """Push the non-missing values of the block to its front; returns their
+    count (NaT and nan fail ``v == v``)."""
     good = 0
     for i in range(begin, begin + m):
         v = block[i]
@@ -305,16 +255,9 @@ def _compact_valid(block: npt.NDArray[np.number], begin: int, m: int) -> int:
 
 @njit_stable
 def _rank_order(values: npt.NDArray[np.number], g: int, k: int, largest: bool) -> None:
-    """The k values of the row in the order of their rank - largest first when
-    ``largest`` is true, smallest otherwise.  The row holds no missing value:
-    the selection took them out before.
-
-    The few values - the default is five - are ordered in place by insertion;
-    a row longer than ``_INSERTION_SORT_LIMIT`` goes through ``sort_block`` in
-    a buffer of its own, where a buffer and a call are worth it.  A complex
-    row is ordered by ``is_less`` on both ways, numpy's order of the values
-    that hold no nan.
-    """
+    """Order the k values of row ``g`` by rank (largest first if ``largest``);
+    no missing values left.  Insertion up to ``_INSERTION_SORT_LIMIT``, else
+    ``sort_block`` in a buffer."""
     if k < 2:
         return
     if k > _INSERTION_SORT_LIMIT:
@@ -330,7 +273,6 @@ def _rank_order(values: npt.NDArray[np.number], g: int, k: int, largest: bool) -
         j = i - 1
         while j >= 0:
             w = values[g, j]
-            # the order of the package: the larger value comes first
             before = is_less(w, v) if largest else is_less(v, w)
             if not before:
                 break
@@ -349,18 +291,11 @@ def _topk_group(
     k: int,
     largest: bool,
 ) -> None:
-    """The k largest (or smallest) values of the block, into the row ``g``.
-
-    The border of the selection is the k-th value of the group in rank order:
-    the (m-k)-th one when the largest are wanted, the (k-1)-th when the
-    smallest are.  The values better than the border are the answer, the
-    places they leave are filled with the border itself - the group holds
-    enough, the border being its k-th value.
-    """
+    """The k best values of the block into row ``g``: those better than the
+    k-th value (the border) plus the border for the places left."""
     if m == 0:
         return
     if m <= k:
-        # every value of the group fits: the row holds them all, ordered
         for i in range(m):
             out[g, i] = block[begin + i]
         _rank_order(out, g, m, largest)
@@ -380,7 +315,6 @@ def _topk_group(
         if better:
             out[g, found] = v
             found += 1
-    # the places the better values leave: the border itself
     i = found
     while i < k:
         out[g, i] = border
@@ -389,9 +323,7 @@ def _topk_group(
 
 
 def _topk_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
-    """The compiled driver of the topk: the values placed in their blocks, the
-    missing values pushed to the block's end, the k wanted ones selected out
-    of what is left."""
+    """The sequential driver of the topk."""
 
     def driver(
         group_idx: npt.NDArray[np.integer],
@@ -408,7 +340,6 @@ def _topk_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
         counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
         out = np.full((n_groups, k), fill_value, out_dtype)
         if k == 0:
-            # no value is wanted: the answer is a matrix of no columns
             return out
         for g in range(n_groups):
             if counts[g] > 0:
@@ -423,9 +354,7 @@ def _topk_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
 def _topk_mt_driver_factory(
     nans: bool, driver: Callable[..., npt.NDArray[np.number]]
 ) -> Callable[..., npt.NDArray[np.number]]:
-    """The parallel driver of the topk: the blocks cut into ranges, one group
-    per range - no fold, no lock, the answer of the sequential path bit for
-    bit."""
+    """The topk over ranges of groups: no fold, no lock."""
 
     def mt_driver(
         n_threads: int,
@@ -441,24 +370,19 @@ def _topk_mt_driver_factory(
         state_bytes: int,
     ) -> npt.NDArray[np.number]:
         k, largest = extra
-        # the number of the groups, resolved once for the setup and for the
-        # sequential driver behind it
-        # the count of the groups is inlined (``count_groups``): in this
-        # parallel function the compiler spreads its scan over the threads (5
-        # million indices: 0.5 ms against 1.5 ms)
+        # count_groups is inlined here so prange spreads its scan (see
+        # _count_groups_overload)
         n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx)
         setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_TOPK, n_threads, skip_negative_idx)
         if setup is None:
             return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, k, largest)
-        # unpacked before the prange - see the note in _group_drivers
+        # unpacked before the prange (see group_mt_setup)
         counts, starts, a_sorted, edges, _ = setup
         out = np.full((counts.size, k), fill_value, out_dtype)
         if k == 0:
             return out
         for c in nb.prange(edges.size - 1):
             for g in range(edges[c], edges[c + 1]):
-                # the sequential loop's step, on the block of a group no
-                # other thread has touched
                 if counts[g] > 0:
                     m = _compact_valid(a_sorted, starts[g], counts[g])
                     if m > 0:
@@ -479,8 +403,6 @@ topk_k = build_custom_kernel(
 )
 
 
-# the kernels of the module by the name of their function: the table the
-# backend is put together from
 KERNELS = {
     "sort": sort_k,
     "topk": topk_k,
