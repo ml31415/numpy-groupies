@@ -520,42 +520,44 @@ def njit_stable(
             # has to happen before nb.njit is reached
             func.__qualname__ = func.__name__ = name
         disp: Any = nb.njit(func, cache=cache, **options)
+        cells = []
+        if func.__closure__ is not None:
+            for cell in func.__closure__:
+                try:
+                    content = cell.cell_contents
+                except ValueError:  # pragma: no cover - empty cell
+                    content = "<empty cell>"
+                # dispatchers were wrapped earlier and carry their pinned
+                # uuid, closures are created in order
+                cells.append(_stable_content(content))
+        fingerprint = "\n".join(
+            [
+                func.__module__,
+                func.__qualname__,
+                inspect.getsource(func),
+                _describe_options(options),
+                repr(cells),
+                *_reached_sources(func),
+                # the numpy the kernels are compiled against (the version
+                # of numba is in the key of its cache already), and the
+                # settings of numba that change the machine code
+                f"numpy {_numpy_feature_version()}",
+                repr([getattr(nb.config, setting, None) for setting in _NUMBA_SETTINGS]),
+            ]
+        )
+        uuid = hashlib.sha256(fingerprint.encode()).hexdigest()[:16]
+        # a cache directory of the package, not beside the source, which
+        # would outlive an uninstall (numba #9312); one that cannot be made
+        # is a miss of every load and a skip of every save (_ProcessSafeCacheFile)
+        cache_path = numba_cache_dir()
+        with contextlib.suppress(OSError):
+            cache_path.mkdir(parents=True, exist_ok=True)
         try:
-            cells = []
-            if func.__closure__ is not None:
-                for cell in func.__closure__:
-                    try:
-                        content = cell.cell_contents
-                    except ValueError:  # pragma: no cover - empty cell
-                        content = "<empty cell>"
-                    # dispatchers were wrapped earlier and carry their pinned
-                    # uuid, closures are created in order
-                    cells.append(_stable_content(content))
-            fingerprint = "\n".join(
-                [
-                    func.__module__,
-                    func.__qualname__,
-                    inspect.getsource(func),
-                    _describe_options(options),
-                    repr(cells),
-                    *_reached_sources(func),
-                    # the numpy the kernels are compiled against (the version
-                    # of numba is in the key of its cache already), and the
-                    # settings of numba that change the machine code
-                    f"numpy {_numpy_feature_version()}",
-                    repr([getattr(nb.config, setting, None) for setting in _NUMBA_SETTINGS]),
-                ]
-            )
-            uuid = hashlib.sha256(fingerprint.encode()).hexdigest()[:16]
             disp._set_uuid(uuid)
             # the revision and the uuid in the file names: numba keys them by
             # module and qualname only
             cache_impl = disp._cache._impl
             cache_impl._filename_base = f"{cache_impl._filename_base}-r{_cache_revision}-{uuid}"
-            # a cache directory of the package, not beside the source, which
-            # would outlive an uninstall (numba #9312)
-            cache_path = numba_cache_dir()
-            cache_path.mkdir(parents=True, exist_ok=True)
             disp._cache._cache_path = cache_path
             disp._cache._cache_file = _ProcessSafeCacheFile(
                 cache_path=cache_path,
