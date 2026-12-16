@@ -398,64 +398,37 @@ def _ordered_scan_factory(nans: bool, last: bool) -> Callable[..., int]:
     """The scan that finds the first (or last) value of every group; ``nans``
     left out or taking the group over, ``last`` the direction."""
 
-    if last:
+    @njit_stable(name=f"{'nan' if nans else ''}{'last' if last else 'first'}_scan")
+    def scan(
+        group_idx: npt.NDArray[np.integer],
+        a: npt.NDArray[np.number],
+        out: npt.NDArray[np.number],
+        seen: npt.NDArray[np.bool_],
+    ) -> int:
+        """The first (or last) value of every group, and the fault of the indices.
 
-        @njit_stable(name=f"{'nan' if nans else ''}last_scan")
-        def scan(
-            group_idx: npt.NDArray[np.integer],
-            a: npt.NDArray[np.number],
-            out: npt.NDArray[np.number],
-            seen: npt.NDArray[np.bool_],
-        ) -> int:
-            """The last value of every group, and the fault of the indices.
-
-            Walked backwards: a forward walk would scatter-write every value,
-            which serializes the threads and is slower besides (813us against
-            564us per million values).
-            """
-            fault = 0
-            for i in range(group_idx.shape[0] - 1, -1, -1):
-                ri = group_idx[i]
-                if ri < 0:
-                    fault = 1
+        The last walks backwards: a forward walk would scatter-write every
+        value, which serializes the threads and is slower besides (813us
+        against 564us per million values).  The seen flag short-circuits the
+        rest: the value is only read while the group is still pending.
+        """
+        n = group_idx.shape[0]
+        start, stop, step = (n - 1, -1, -1) if last else (0, n, 1)
+        fault = 0
+        for i in range(start, stop, step):
+            ri = group_idx[i]
+            if ri < 0:
+                fault = 1
+                continue
+            if not seen[ri]:
+                val = a[i]
+                if nans and val != val:
+                    # a nan does not take the group over: the first (last)
+                    # valid value is wanted
                     continue
-                if not seen[ri]:
-                    val = a[i]
-                    if nans and val != val:
-                        # a nan does not take the group over: the last valid
-                        # value is wanted
-                        continue
-                    seen[ri] = True
-                    out[ri] = val
-            return fault
-
-    else:
-
-        @njit_stable(name=f"{'nan' if nans else ''}first_scan")
-        def scan(
-            group_idx: npt.NDArray[np.integer],
-            a: npt.NDArray[np.number],
-            out: npt.NDArray[np.number],
-            seen: npt.NDArray[np.bool_],
-        ) -> int:
-            """The first value of every group, and the fault of the indices -
-            walked forwards, the seen flag short-circuiting the rest (the
-            value is only read while the group is still pending)."""
-            fault = 0
-            for i in range(group_idx.shape[0]):
-                ri = group_idx[i]
-                if ri < 0:
-                    fault = 1
-                    continue
-                if not seen[ri]:
-                    val = a[i]
-                    if nans and val != val:
-                        # a nan does not take the group over: the first
-                        # valid value is wanted
-                        continue
-                    seen[ri] = True
-                    out[ri] = val
-            return fault
+                seen[ri] = True
+                out[ri] = val
+        return fault
 
     return scan
 
