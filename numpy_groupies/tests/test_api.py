@@ -337,6 +337,21 @@ def test_custom_callable_gets_values_in_order_of_input(impl):
     np.testing.assert_allclose(actual, [31.0, 120.0])
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "dtype"),
+    [({}, np.float16), ({"dtype": np.float64}, np.float64), ({"fill_value": 1e10}, np.float64)],
+    ids=["float16", "dtype asked for", "fill beyond float16"],
+)
+def test_callable_of_caller_on_float16_answers_float16(impl, kwargs, dtype):
+    """The answers of a callable of the caller over float16 values are float16, as those of the named
+    functions are; a dtype asked for, or a fill float16 does not hold, widens them."""
+    actual = impl.aggregate(
+        np.array([0, 0, 2]), np.array([1.0, 2.0, 4.0], dtype=np.float16), func=_first_value, **kwargs
+    )
+    assert_requested_dtype(impl, actual, dtype)
+    np.testing.assert_array_equal(np.asarray(actual)[[0, 2]], [1.0, 4.0])
+
+
 @dataclass
 class _Spread:
     """The spread of a group as an unhashable object: a dataclass with ``eq=True`` has no ``__hash__``."""
