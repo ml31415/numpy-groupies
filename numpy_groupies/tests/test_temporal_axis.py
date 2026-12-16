@@ -25,6 +25,9 @@ from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
 from numpy_groupies.tests.helpers import assert_refuses_alike, not_purepy, numba_only
 
+# the pure python backend knows no datetime64 or timedelta64 values
+pytestmark = not_purepy
+
 NAT = np.iinfo(np.int64).min
 
 # without a fill the numba kernels take the temporal values as they are; a
@@ -148,7 +151,6 @@ _NO_PLACE_IN_MATRIX = [row for row in _ANSWERED_BY_RULE if _has_no_place_in_matr
 _ANSWERED_BY_LABELS = [row for row in _ANSWERED_BY_RULE if not _has_no_place_in_matrix(row[0])]
 
 
-@not_purepy
 @pytest.mark.parametrize(("func", "call", "kind"), _ANSWERED_BY_LABELS)
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
@@ -164,7 +166,6 @@ def test_labels_of_more_dimensions_answer_as_reference(impl, func, call, kind, o
     _assert_same_answer(actual, desired)
 
 
-@not_purepy
 @pytest.mark.parametrize(("func", "call", "kind"), _REFUSED_BY_RULE)
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
@@ -180,7 +181,6 @@ def test_labels_of_more_dimensions_refuse_as_reference(impl, func, call, kind, o
     )
 
 
-@not_purepy
 @pytest.mark.parametrize(("func", "call", "kind"), _NO_PLACE_IN_MATRIX)
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
@@ -221,7 +221,6 @@ _REFUSED_RUNNING, _ANSWERED_RUNNING = _sweep(
 )
 
 
-@not_purepy
 @pytest.mark.parametrize(("func", "call", "kind"), _ANSWERED_RUNNING)
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped labels"])
 def test_running_answers_of_ticks_match_native_kernel(impl, func, call, kind, skip):
@@ -237,7 +236,6 @@ def test_running_answers_of_ticks_match_native_kernel(impl, func, call, kind, sk
     np.testing.assert_array_equal(actual.view(np.int64), expected.view(np.int64))
 
 
-@not_purepy
 @pytest.mark.parametrize(("func", "call", "kind"), _REFUSED_RUNNING)
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped labels"])
 def test_running_refusals_of_ticks_match_native_kernel(impl, func, call, kind, skip):
@@ -260,7 +258,6 @@ _ANSWERED_AS_REFERENCE = [
 _REFUSED_AS_REFERENCE = [(*row, dims) for row in _REFUSED_BY_RULE for dims in _DIMS]
 
 
-@not_purepy
 @pytest.mark.parametrize(("func", "call", "kind", "dims"), _ANSWERED_AS_REFERENCE)
 def test_along_axis_answers_as_reference(impl, func, call, kind, dims):
     # every backend answers what the group loop answers slice by slice, along
@@ -270,7 +267,6 @@ def test_along_axis_answers_as_reference(impl, func, call, kind, dims):
         _assert_same_answer(impl.aggregate(group_idx, a, func=func, axis=axis, **kwargs), expected)
 
 
-@not_purepy
 @pytest.mark.parametrize(("func", "call", "kind", "dims"), _REFUSED_AS_REFERENCE)
 def test_along_axis_refuses_as_reference(impl, func, call, kind, dims):
     # every backend refuses what the group loop refuses, in its words

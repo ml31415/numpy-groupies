@@ -17,8 +17,10 @@ from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import build_temporal_op
 from numpy_groupies.tests.helpers import not_purepy, numpy_only
 
+# the pure python backend knows no datetime64 or timedelta64 values
+pytestmark = not_purepy
 
-@not_purepy
+
 def test_every_function_has_temporal_operation(impl):
     """The temporal operation of every function of the package is in the
     dispatch of the backend, beside the numeric one."""
@@ -29,7 +31,6 @@ def test_every_function_has_temporal_operation(impl):
         assert callable(temporal_op), name
 
 
-@not_purepy
 def test_temporal_operations_are_not_aliases(impl):
     """The temporal operations are no aliases of the public functions - they
     are the other half of the operation of a function, and they are reached
@@ -89,7 +90,6 @@ def test_operations_on_ticks_are_operations_of_backend():
     np.testing.assert_array_equal(res, np.array([15, 30], dtype=np.int64))
 
 
-@not_purepy
 def test_temporal_operation_built_from_function(impl):
     """The policy of a function is resolved when its operation is built, so
     that the call itself holds no questions about the function it answers."""

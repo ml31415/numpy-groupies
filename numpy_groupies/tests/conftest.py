@@ -53,6 +53,26 @@ def impl(request):
     return _BackendProxy(request.param)
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_generate_tests(metafunc):
+    """Parametrize ``impl`` with the installed backends the closest
+    ``backends`` mark names (``numba_only``, ``not_purepy``, ... of
+    :mod:`.helpers`) - the one of the test before the one of its module.
+
+    The parametrization is put first among the marks of the test, before the
+    other hooks read them: the ``impl`` fixture leaves an argument a mark of
+    the test parametrizes to that mark, and the first parametrization leads
+    the id, as the backend does in every other test.  A test that asks for no
+    ``impl`` is left alone.
+    """
+    marker = metafunc.definition.get_closest_marker("backends")
+    if marker is None or "impl" not in metafunc.fixturenames:
+        return
+    backends = [backend for backend in _implementations if backend is not None and impl_name(backend) in marker.args]
+    only = pytest.mark.parametrize("impl", backends, indirect=True, ids=impl_name)
+    metafunc.definition.add_marker(only, append=False)
+
+
 def _seeded_generator(request, name: str) -> np.random.Generator:
     """A generator seeded with ``--seed`` and the name of what asks for it.
 

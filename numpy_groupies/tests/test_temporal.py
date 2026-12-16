@@ -24,6 +24,9 @@ from numpy_groupies.functions import answers_one_per_item
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_refuses_alike, impl_name, not_purepy, numpy_only
 
+# the pure python backend knows no datetime64 or timedelta64 values
+pytestmark = not_purepy
+
 # the datetime64 cases run on a coarse unit and on nanoseconds - the ns ticks
 # are the ones float64 cannot represent exactly
 DTYPES = ["M8[s]", "M8[ns]", "m8[s]", "m8[ns]"]
@@ -45,7 +48,6 @@ def is_datetime(a):
 # the reductions and their NaT semantics
 
 
-@not_purepy
 @pytest.mark.parametrize("unit", ["s", "ns"])
 @pytest.mark.parametrize("func", ["min", "max", "first", "last"])
 def test_order_reductions_propagate_nat(impl, unit, func):
@@ -63,7 +65,6 @@ def test_order_reductions_propagate_nat(impl, unit, func):
     np.testing.assert_array_equal(res, np.array(expected, dtype=a.dtype))
 
 
-@not_purepy
 @pytest.mark.parametrize("unit", ["s", "ns"])
 @pytest.mark.parametrize("func", ["nanmin", "nanmax", "nanfirst", "nanlast"])
 def test_nan_order_reductions_skip_nat(impl, unit, func):
@@ -79,7 +80,6 @@ def test_nan_order_reductions_skip_nat(impl, unit, func):
     np.testing.assert_array_equal(res, np.array(expected, dtype=a.dtype))
 
 
-@not_purepy
 @pytest.mark.parametrize("unit", ["s", "ns"])
 def test_mode_skips_nat(impl, unit):
     """The mode has no nan variant, and the NaT is in no selection: it is
@@ -93,7 +93,6 @@ def test_mode_skips_nat(impl, unit):
     np.testing.assert_array_equal(res, np.array(["2011-01-01", "NaT"], dtype=a.dtype))
 
 
-@not_purepy
 @pytest.mark.parametrize("unit", ["s", "ns"])
 def test_argmin_and_argmax_fill_group_holding_nat(impl, unit):
     # a group holding a NaT has no minimum or maximum to name, so the plain
@@ -108,7 +107,6 @@ def test_argmin_and_argmax_fill_group_holding_nat(impl, unit):
     assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == [0, 4]
 
 
-@not_purepy
 @pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
 @pytest.mark.parametrize("func", ["argmin", "argmax"])
 def test_plain_argreductions_take_nat_like_nan(impl, func, kind):
@@ -130,7 +128,6 @@ def test_plain_argreductions_take_nat_like_nan(impl, func, kind):
         np.testing.assert_array_equal(actual, aggregate_ref(group_idx, temporal, func=func, size=6, **kwargs))
 
 
-@not_purepy
 @pytest.mark.parametrize("fill_value", [-1, 9])
 @pytest.mark.parametrize("func", ["argmin", "argmax"])
 def test_plain_argreductions_take_nat_like_nan_along_axis(impl, func, fill_value):
@@ -146,7 +143,6 @@ def test_plain_argreductions_take_nat_like_nan_along_axis(impl, func, fill_value
     np.testing.assert_array_equal(actual, expected)
 
 
-@not_purepy
 def test_nan_argreductions_of_temporal_group_skip_nat(impl):
     # the nan forms skip the missing value, and that is a deliberate
     # deviation from numpy: np.nanargmin and np.nanargmax do not skip a NaT
@@ -172,7 +168,6 @@ def test_nan_argreductions_of_temporal_group_skip_nat(impl):
         assert ours == numpy
 
 
-@not_purepy
 def test_nan_argreductions_of_temporal_group_differ_from_numpy(impl):
     # the deviation itself, pinned: numpy answers the position of the NaT
     # for the nanarg forms of a datetime64, and the package names the
@@ -191,7 +186,6 @@ def test_nan_argreductions_of_temporal_group_differ_from_numpy(impl):
     assert list(impl.aggregate(group_idx, a, func="argmin", size=1)) == [-1]
 
 
-@not_purepy
 @pytest.mark.parametrize("trial", range(25))
 def test_nan_argreductions_of_temporal_group_match_reference(impl, rng, trial):
     # the reference of the suite computes the nan argreductions the way the
@@ -212,7 +206,6 @@ def test_nan_argreductions_of_temporal_group_match_reference(impl, rng, trial):
         np.testing.assert_array_equal(ours, want)
 
 
-@not_purepy
 def test_nan_argreductions_of_temporal_group_answer_fill_of_empty_one(impl):
     # a group that holds nothing but NaT has nothing to name, and answers the
     # fill value - like the plain forms of a group without any item
@@ -225,7 +218,6 @@ def test_nan_argreductions_of_temporal_group_answer_fill_of_empty_one(impl):
     assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == [-1, 3]
 
 
-@not_purepy
 def test_nan_argreductions_of_temporal_group_keep_positions_of_input(impl, request):
     # the positions the nan argreductions name are the ones of the input -
     # the values they skip do not shift them
@@ -271,7 +263,6 @@ def test_nan_argreductions_of_temporal_group_keep_positions_of_input(impl, reque
     assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == [0, 3]
 
 
-@not_purepy
 @pytest.mark.parametrize("unit", ["s", "ns"])
 def test_allnan_and_anynan_read_nat(impl, unit):
     group_idx = np.array([0, 0, 1, 1, 2])
@@ -280,7 +271,6 @@ def test_allnan_and_anynan_read_nat(impl, unit):
     assert list(impl.aggregate(group_idx, a, func="anynan", size=3)) == [True, False, True]
 
 
-@not_purepy
 @pytest.mark.parametrize("kind", DTYPES)
 @pytest.mark.parametrize("func", ["all", "any", "nanall", "nanany"])
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
@@ -306,7 +296,6 @@ def test_all_and_any_take_nat_as_truthy_like_nan(impl, func, kind, skip):
         assert list(got[:3]) == ([True, False, True] if func == "all" else [True, True, True])
 
 
-@not_purepy
 @pytest.mark.parametrize("unit", ["s", "ns"])
 def test_nunique_counts_nat_once(impl, unit):
     group_idx = np.array([0, 0, 0, 1])
@@ -315,7 +304,6 @@ def test_nunique_counts_nat_once(impl, unit):
     assert list(impl.aggregate(group_idx, a, func="nannunique", size=2)) == [1, 0]
 
 
-@not_purepy
 @pytest.mark.parametrize("unit", ["s", "ns"])
 def test_len_ignores_nothing(impl, unit):
     group_idx = np.array([0, 0, 1, 1])
@@ -328,7 +316,6 @@ def test_len_ignores_nothing(impl, unit):
 # the order statistics and the sums of the durations
 
 
-@not_purepy
 def test_timedelta_median(impl):
     group_idx = np.array([0, 0, 0, 1, 1])
     a = np.array([120, 31, 59, 1, 2], dtype="m8[s]")
@@ -344,7 +331,6 @@ def test_timedelta_median(impl):
         assert int(np.asarray(res_even).view(np.int64)[0]) == middle == int(np.median(values).view(np.int64))
 
 
-@not_purepy
 def test_timedelta_median_nat_poisons(impl):
     group_idx = np.array([0, 0, 1])
     a = np.array([1, "NaT", 7], dtype="m8[s]")
@@ -356,7 +342,6 @@ def test_timedelta_median_nat_poisons(impl):
     )
 
 
-@not_purepy
 @pytest.mark.parametrize("method", ["linear", "lower", "higher", "nearest", "midpoint"])
 @pytest.mark.parametrize("q", [0.0, 0.1, 0.25, 1 / 3, 0.5, 0.6, 0.75, 0.9, 1.0])
 @pytest.mark.parametrize("func", ["quantile", "percentile"])
@@ -378,7 +363,6 @@ def test_temporal_quantile_matches_reference(impl, rng, func, method, q):
         np.testing.assert_array_equal(got, aggregate_ref(group_idx, a, func=func, **kwargs))
 
 
-@not_purepy
 def test_datetime_quantile_propagates_nat(impl):
     # the plain quantile of numpy propagates the NaT of its group, the nan
     # variant leaves it out
@@ -392,7 +376,6 @@ def test_datetime_quantile_propagates_nat(impl):
     assert res_nan[1] == np.datetime64("2020-02-01", "s")
 
 
-@not_purepy
 def test_temporal_quantile_refuses_unknown_method(impl):
     # the methods numpy knows are the ones the package knows
     group_idx = np.array([0, 0])
@@ -401,7 +384,6 @@ def test_temporal_quantile_refuses_unknown_method(impl):
         impl.aggregate(group_idx, a, func="quantile", q=0.5, method="weibull", size=1)
 
 
-@not_purepy
 @pytest.mark.parametrize("func", ["sum", "nansum"])
 def test_timedelta_sum(impl, func):
     group_idx = np.array([0, 0, 1, 1, 2])
@@ -415,7 +397,6 @@ def test_timedelta_sum(impl, func):
         np.testing.assert_array_equal(res, np.array([3, 5, 0], dtype=a.dtype))
 
 
-@not_purepy
 @pytest.mark.parametrize("func", ["cumsum", "nancumsum"])
 def test_timedelta_cumsum_propagates_nat(impl, func):
     # numpy propagates NaT through the accumulation of temporal input, the
@@ -426,7 +407,6 @@ def test_timedelta_cumsum_propagates_nat(impl, func):
     np.testing.assert_array_equal(res, np.array([1, "NaT", "NaT", "NaT"], dtype=a.dtype))
 
 
-@not_purepy
 def test_datetime_sort_puts_nat_last(impl):
     group_idx = np.array([0, 0, 0, 1])
     a = np.array(["2011-01-03", "NaT", "2011-01-01", "NaT"], dtype="M8[s]")
@@ -435,7 +415,6 @@ def test_datetime_sort_puts_nat_last(impl):
     np.testing.assert_array_equal(res, np.array(["2011-01-01", "2011-01-03", "NaT", "NaT"], dtype="M8[s]"))
 
 
-@not_purepy
 def test_timedelta_cummax_carries_nat(impl):
     group_idx = np.array([0, 0, 0, 0])
     a = np.array([5, "NaT", 1, 7], dtype="m8[s]")
@@ -443,7 +422,6 @@ def test_timedelta_cummax_carries_nat(impl):
     np.testing.assert_array_equal(res, np.array([5, "NaT", "NaT", "NaT"], dtype=a.dtype))
 
 
-@not_purepy
 def test_array_collects_values(impl):
     group_idx = np.array([0, 0, 1, 1, 1])
     a = np.array(["2011-01-01", "NaT", "2011-03-01", "2011-02-01", "NaT"], dtype="M8[s]")
@@ -457,7 +435,6 @@ def test_array_collects_values(impl):
 # the dtype and the fill value of the answer
 
 
-@not_purepy
 @pytest.mark.parametrize("unit", ["M8[s]", "M8[ns]", "m8[s]", "m8[ns]"])
 def test_unit_of_input_is_unit_of_answer(impl, unit):
     group_idx = np.array([0, 0, 1, 1])
@@ -469,7 +446,6 @@ def test_unit_of_input_is_unit_of_answer(impl, unit):
         assert impl.aggregate(group_idx, a, func=func, size=2).dtype == np.dtype(unit)
 
 
-@not_purepy
 def test_empty_groups_answer_nat_by_default(impl):
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-01", "2011-02-01"], dtype="M8[s]")
@@ -479,7 +455,6 @@ def test_empty_groups_answer_nat_by_default(impl):
         assert np.isnat(res[3])
 
 
-@not_purepy
 def test_user_fill_value_dates_empties(impl):
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-01", "2011-02-01"], dtype="M8[s]")
@@ -487,7 +462,6 @@ def test_user_fill_value_dates_empties(impl):
     assert res[1] == np.datetime64("2000-01-01", "s")
 
 
-@not_purepy
 def test_user_fill_value_int_is_tick(impl):
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-01", "2011-02-01"], dtype="M8[s]")
@@ -497,7 +471,6 @@ def test_user_fill_value_int_is_tick(impl):
 
 # np.timedelta64 subclasses np.integer: as a number it reaches int(), which
 # drops its unit and refuses NaT and units coarser than nanoseconds (#205)
-@not_purepy
 @pytest.mark.parametrize("func", DURATION_FILL_FUNCS)
 def test_duration_fill_reads_own_unit(impl, func):
     group_idx = np.array([0, 0])
@@ -513,7 +486,6 @@ def test_duration_fill_reads_own_unit(impl, func):
     assert res[1] == np.timedelta64(5_000_000_000, "ns")
 
 
-@not_purepy
 @pytest.mark.parametrize("func", NAT_FILL_FUNCS)
 def test_date_fill_reads_own_unit(impl, func):
     group_idx = np.array([0, 0])
@@ -526,7 +498,6 @@ def test_date_fill_reads_own_unit(impl, func):
     assert res[1] == fine
 
 
-@not_purepy
 @pytest.mark.parametrize("dtype", ["m8[s]", "M8[s]", "m8[ns]"])
 @pytest.mark.parametrize("func", NAT_FILL_FUNCS)
 def test_nat_fill_is_missing_tick(impl, func, dtype):
@@ -541,7 +512,6 @@ def test_nat_fill_is_missing_tick(impl, func, dtype):
     assert np.isnat(res[1])
 
 
-@not_purepy
 @pytest.mark.parametrize("func", ["sum", "nansum"])
 def test_nat_fill_of_duration_sum(impl, func):
     # sums fill empty group with zero of unit by default, so caller NaT has to
@@ -552,7 +522,6 @@ def test_nat_fill_of_duration_sum(impl, func):
     assert np.isnat(res[1])  # NaT compares unequal to everything, itself included
 
 
-@not_purepy
 @pytest.mark.parametrize("func", DURATION_FILL_FUNCS)
 def test_duration_fill_reaches_empty_groups_only(impl, func):
     group_idx = np.array([0, 0, 2])  # group 1 holds no value at all
@@ -565,7 +534,6 @@ def test_duration_fill_reaches_empty_groups_only(impl, func):
     assert res[1] == np.timedelta64(5, "s")
 
 
-@not_purepy
 def test_nan_forms_of_all_nat_group_answer_fill(impl):
     # group of nothing but NaT is empty to nan forms and keeps caller fill,
     # where plain forms answer the NaT they found
@@ -587,7 +555,6 @@ def test_nan_forms_of_all_nat_group_answer_fill(impl):
     assert np.isnat(res[1])  # group 1 holds nothing but NaT
 
 
-@not_purepy
 @pytest.mark.parametrize("func", ["sum", "nansum"])
 def test_duration_fill_of_sum_reaches_empty_group(impl, func):
     # sums start accumulation at zero of the unit and place their fill behind
@@ -598,7 +565,6 @@ def test_duration_fill_of_sum_reaches_empty_group(impl, func):
     np.testing.assert_array_equal(res, np.array([30, 5, 30], dtype="m8[s]"))
 
 
-@not_purepy
 @pytest.mark.parametrize(
     ("dtype", "fill", "other"),
     [
@@ -621,7 +587,6 @@ def test_fill_of_other_temporal_kind_is_refused(impl, func, dtype, fill, other):
 NO_VALUE_FILL_FUNCS = ["cumsum", "sort", "max", "nanmax", "first", "mean", "nanmedian", "quantile", "sum", "argmax"]
 
 
-@not_purepy
 @pytest.mark.parametrize("fill_value", [2.5, -0.5, np.float32(1.5), np.inf, np.array(2.5), "5", [1]])
 @pytest.mark.parametrize("func", NO_VALUE_FILL_FUNCS)
 @pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
@@ -648,7 +613,6 @@ def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_va
     )
 
 
-@not_purepy
 @pytest.mark.parametrize("func", [func for func in NO_VALUE_FILL_FUNCS if func != "argmax"])
 @pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
 @pytest.mark.parametrize(
@@ -677,7 +641,6 @@ def test_fill_naming_temporal_value_is_taken(impl, func, kind, fill_value):
     np.testing.assert_array_equal(got, want)
 
 
-@not_purepy
 @pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax", "len", "nunique"])
 @pytest.mark.parametrize("form", ["plain", "along an axis", "skipping rows"])
 def test_position_or_count_refuses_temporal_fill(impl, func, form):
@@ -698,7 +661,6 @@ def test_position_or_count_refuses_temporal_fill(impl, func, form):
     assert (np.asarray(impl.aggregate(group_idx, a, func=func, size=3, fill_value=7, **kwargs))[..., 1] == 7).all()
 
 
-@not_purepy
 @pytest.mark.parametrize("func", ["min", "max", "sum", "mean", "len", "nunique", "argmin"])
 @pytest.mark.parametrize("dtype", [np.int64, np.float64])
 @pytest.mark.parametrize("fill", [np.datetime64("2000-01-01", "s"), np.timedelta64(5, "s")])
@@ -712,7 +674,6 @@ def test_temporal_fill_of_numbers_is_refused(impl, func, dtype, fill):
         impl.aggregate(group_idx, a, func=func, size=3, fill_value=fill)
 
 
-@not_purepy
 def test_timedelta_std_is_refused_like_numpy(impl):
     group_idx = np.array([0, 0])
     a = np.array([1, 3], dtype="m8[s]")
@@ -724,7 +685,6 @@ def test_timedelta_std_is_refused_like_numpy(impl):
 # the refusals - numpy raises for all of these as well
 
 
-@not_purepy
 @pytest.mark.parametrize(
     "func",
     [
@@ -753,7 +713,6 @@ def test_datetime_refusals(impl, func):
         impl.aggregate(group_idx, a, func=func, size=1, **kwargs)
 
 
-@not_purepy
 @pytest.mark.parametrize(
     "func",
     [
@@ -789,20 +748,17 @@ def test_custom_callable_sees_values(impl):
 # scalar temporal input
 
 
-@not_purepy
 def test_timedelta_scalar_sum(impl):
     res = impl.aggregate(np.array([0, 0, 1]), np.timedelta64(5, "s"), func="sum", size=2)
     np.testing.assert_array_equal(res, np.array([10, 5], dtype="m8[s]"))
     assert res.dtype == np.dtype("m8[s]")
 
 
-@not_purepy
 def test_temporal_scalar_len(impl):
     res = impl.aggregate(np.array([0, 0, 1]), np.datetime64("2021-01-01"), func="len", size=2)
     np.testing.assert_array_equal(res, [2, 1])
 
 
-@not_purepy
 @pytest.mark.parametrize("func", ["mean", "median", "min", "first", "nansum"])
 @pytest.mark.parametrize("value", [np.timedelta64(5, "s"), np.datetime64("2021-01-01")], ids=["duration", "date"])
 def test_temporal_scalar_is_refused_like_number(impl, func, value):
@@ -812,7 +768,6 @@ def test_temporal_scalar_is_refused_like_number(impl, func, value):
         impl.aggregate(np.array([0, 0, 1]), value, func=func, size=2)
 
 
-@not_purepy
 @pytest.mark.parametrize("reverse", [False, True])
 def test_sort_keeps_largest_tick_beside_nat(impl, reverse):
     """The largest tick stands in for the NaT while a group is sorted - a group
@@ -828,7 +783,6 @@ def test_sort_keeps_largest_tick_beside_nat(impl, reverse):
     np.testing.assert_array_equal(got, expected)
 
 
-@not_purepy
 @pytest.mark.parametrize(
     "func", ["argmin", "argmax", "nanargmin", "nanargmax", "len", "nanlen", "nunique", "nannunique"]
 )

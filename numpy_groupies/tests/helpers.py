@@ -15,7 +15,6 @@ from functools import wraps
 import numpy as np
 import pytest
 
-from numpy_groupies import npg_numba, npg_numpy, npg_purepy
 from numpy_groupies.reference import aggregate_ref, reference_names
 from numpy_groupies.registry import (
     funcs_collecting,
@@ -242,7 +241,7 @@ def is_purepy(impl):
     Python numbers have a kind but no width: purepy answers a ``dtype``
     argument in the python numbers of its kind, and derives no dtype of its
     own where none is asked for.  Its other gaps have their own names - the
-    temporal ones the ``not_purepy`` decorator, the multidimensional output
+    temporal ones the ``not_purepy`` mark, the multidimensional output
     the refusal of the backend itself.
     """
     return impl_name(impl) == "purepy"
@@ -257,61 +256,28 @@ def is_numba(impl):
     return impl_name(impl) == "numba"
 
 
-def collect_for_backends(test, backends):
-    """Collect ``test`` for the given backend modules alone, and hand it back.
+# The backends a test is collected for, by name: a ``backends`` mark on a
+# test, or as the ``pytestmark`` of a module on every test of it, and the
+# closest one wins - ``@numba_only`` on a test of a module marked
+# ``not_purepy``.  The ``impl`` of the test is parametrized with the
+# backends the mark names (``pytest_generate_tests`` of the conftest), so the
+# others neither run it nor show up as skipped; a backend that is not
+# installed is left out, and a test that asks for no ``impl`` is left alone.
 
-    The test asks for ``impl`` like every other test, and is collected for
-    these backends and no other: the others neither run it nor show up as
-    skipped.  The backend leads the id as in every other test
-    (``[numba-...]``), wherever the decorator stands among the ones of the
-    test.  A backend that is not installed (``None``) is left out.
-    """
-    installed = [backend for backend in backends if backend is not None]
-    # (the parametrization of ``impl`` goes first: its id leads the others)
-    only = pytest.mark.parametrize("impl", installed, indirect=True, ids=impl_name).mark
-    test.pytestmark = [only, *getattr(test, "pytestmark", [])]
-    return test
-
-
-def numba_only(test):
-    """Collect ``test`` for the numba backend alone.
-
-    A test of what the numba backend alone has - its kernels, ``out=``, its
-    float32 path of float16, its answers measured against the numpy backend.
-    Where numba is not installed, the test is skipped.
-    """
-    if npg_numba is None:
-        return pytest.mark.skip(reason="numba is not installed")(test)
-    return collect_for_backends(test, [npg_numba])
-
-
-def numpy_only(test):
-    """Collect ``test`` for the numpy backend alone.
-
-    A test of what the numpy backend alone does - the callable of the caller
-    over temporal values, its operations on the ticks.
-    """
-    return collect_for_backends(test, [npg_numpy])
-
-
-def not_purepy(test):
-    """Collect ``test`` for the numpy and the numba backend.
-
-    A test of what the pure python backend has no part in: the temporal
-    values, an axis and labels of more dimensions, the width of a dtype (it
-    computes with python numbers, which wrap nowhere), the dtype of an answer
-    (it answers a list).
-    """
-    return collect_for_backends(test, [npg_numpy, npg_numba])
-
-
-def not_numba(test):
-    """Collect ``test`` for the pure python and the numpy backend.
-
-    A test of what the numba backend compiles nothing for: an object column,
-    a callable of the caller over strings.
-    """
-    return collect_for_backends(test, [npg_purepy, npg_numpy])
+# what the numba backend alone has - its kernels, ``out=``, its float32 path
+# of float16, its answers measured against the numpy backend
+numba_only = pytest.mark.backends("numba")
+# what the numpy backend alone does - the callable of the caller over
+# temporal values, its operations on the ticks
+numpy_only = pytest.mark.backends("numpy")
+# what the pure python backend has no part in: the temporal values, an axis
+# and labels of more dimensions, the width of a dtype (it computes with
+# python numbers, which wrap nowhere), the dtype of an answer (it answers a
+# list)
+not_purepy = pytest.mark.backends("numpy", "numba")
+# what the numba backend compiles nothing for: an object column, a callable
+# of the caller over strings
+not_numba = pytest.mark.backends("purepy", "numpy")
 
 
 def assert_matches_the_group_loop_values(impl, group_idx, a, func, size=None, rtol=10**-10, **kwargs):
