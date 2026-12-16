@@ -137,22 +137,22 @@ def shaped_key_columns(rng: np.random.Generator, shape: str, scale: str) -> dict
 
 
 def assert_same_labelling(
-    got: tuple[np.ndarray, np.ndarray], want: tuple[np.ndarray, np.ndarray], dtype: npt.DTypeLike = np.intp
+    actual: tuple[np.ndarray, np.ndarray], desired: tuple[np.ndarray, np.ndarray], dtype: npt.DTypeLike = np.intp
 ) -> None:
     """The two labellings are the same one: the labels in the dtype asked for,
     and the values of the labels with their dtype."""
-    labels, uniques = got
-    want_labels, want_uniques = want
+    labels, uniques = actual
+    desired_labels, desired_uniques = desired
     assert labels.dtype == np.dtype(dtype)
-    assert labels.tolist() == want_labels.tolist()
-    assert uniques.dtype == want_uniques.dtype
-    if want_uniques.dtype.kind == "O":
-        assert [(type(value), value) for value in uniques] == [(type(value), value) for value in want_uniques]
+    assert labels.tolist() == desired_labels.tolist()
+    assert uniques.dtype == desired_uniques.dtype
+    if desired_uniques.dtype.kind == "O":
+        assert [(type(value), value) for value in uniques] == [(type(value), value) for value in desired_uniques]
     else:
-        np.testing.assert_array_equal(uniques, want_uniques)
+        np.testing.assert_array_equal(uniques, desired_uniques)
 
 
-def assert_valid_labelling(values: np.ndarray, result: tuple[np.ndarray, np.ndarray], sort: bool) -> None:
+def assert_valid_labelling(values: np.ndarray, actual: tuple[np.ndarray, np.ndarray], sort: bool) -> None:
     """The answer is the labelling of the values - asked of the answer itself, so of a column of any size.
 
     Four things make a labelling, and there is one answer that has them all:
@@ -160,7 +160,7 @@ def assert_valid_labelling(values: np.ndarray, result: tuple[np.ndarray, np.ndar
     every label is used, and the labels count in the order their values appear
     first - or in the order of the sorted values.
     """
-    labels, uniques = result
+    labels, uniques = actual
     rows = values.shape[0]
     count = uniques.shape[0]
     assert labels.dtype == np.intp

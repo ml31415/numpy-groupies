@@ -158,7 +158,7 @@ class _BackendProxy:
 func_list = tuple(name for name in function_names() if name in set(reference_names()))
 
 
-def assert_result_dtype(impl, res, dtype):
+def assert_result_dtype(impl, actual, dtype):
     """The dtype of the answer of a backend, where the call asked for none.
 
     The pure python implementation derives no dtype of its own - the python
@@ -167,7 +167,7 @@ def assert_result_dtype(impl, res, dtype):
     tests over the complex values do not answer it again and again.
     """
     if not is_purepy(impl):
-        assert np.asarray(res).dtype == np.dtype(dtype)
+        assert np.asarray(actual).dtype == np.dtype(dtype)
 
 
 # the python number of every kind of number a dtype names - written down
@@ -175,7 +175,7 @@ def assert_result_dtype(impl, res, dtype):
 PYTHON_TYPE_OF_KIND = {"b": bool, "i": int, "u": int, "f": float, "c": complex}
 
 
-def assert_requested_dtype(impl, res, dtype):
+def assert_requested_dtype(impl, actual, dtype):
     """The answer of a backend in the dtype the call asked for: an array of
     that dtype, or the python numbers of its kind from the pure python
     implementation, which answers in the kind of a dtype and not its width
@@ -183,12 +183,12 @@ def assert_requested_dtype(impl, res, dtype):
     if is_purepy(impl):
         python_type = PYTHON_TYPE_OF_KIND.get(np.dtype(dtype).kind)
         if python_type is not None:
-            assert [type(value) for value in res] == [python_type] * len(res), res
+            assert [type(value) for value in actual] == [python_type] * len(actual), actual
     else:
-        assert np.asarray(res).dtype == np.dtype(dtype)
+        assert np.asarray(actual).dtype == np.dtype(dtype)
 
 
-def assert_same_result(got, want, func, rtol=10**-10, atol=0.0):
+def assert_same_result(actual, desired, func, rtol=10**-10, atol=0.0):
     """Compare the results of two backends, whatever the function returns.
 
     The collecting functions hand out a sequence per group, the others one
@@ -201,13 +201,13 @@ def assert_same_result(got, want, func, rtol=10**-10, atol=0.0):
     size of the sum of the values, the other one of its square.
     """
     if func in funcs_collecting:
-        _assert_same_groups(got, want)
-    elif np.asarray(want).dtype.kind in "mM":
+        _assert_same_groups(actual, desired)
+    elif np.asarray(desired).dtype.kind in "mM":
         # dates and durations are ticks of a unit: no tolerance, the same unit
-        assert np.asarray(got).dtype == want.dtype
-        np.testing.assert_array_equal(got, want)
+        assert np.asarray(actual).dtype == desired.dtype
+        np.testing.assert_array_equal(actual, desired)
     else:
-        np.testing.assert_allclose(got, want, rtol=rtol, atol=atol)
+        np.testing.assert_allclose(actual, desired, rtol=rtol, atol=atol)
 
 
 def assert_matches_the_group_loop(impl, func, block, values, rtol=10**-10, atol=0.0):
@@ -218,17 +218,17 @@ def assert_matches_the_group_loop(impl, func, block, values, rtol=10**-10, atol=
     the block - the plain ones, the ones with nans in them or the complex
     ones.
     """
-    got = impl.aggregate(block.group_idx, values, func=func, size=block.size)
-    want = aggregate_ref(block.group_idx, values, func=func, size=block.size)
-    assert_same_result(got, want, func, rtol=rtol, atol=atol)
+    actual = impl.aggregate(block.group_idx, values, func=func, size=block.size)
+    desired = aggregate_ref(block.group_idx, values, func=func, size=block.size)
+    assert_same_result(actual, desired, func, rtol=rtol, atol=atol)
 
 
-def _assert_same_groups(got, want):
+def _assert_same_groups(actual, desired):
     """Compare two collections of per-group sequences."""
-    groups = list(got) if isinstance(got, list) else np.ravel(got)
-    expected = list(want) if isinstance(want, list) else np.ravel(want)
-    assert len(groups) == len(expected), f"{len(groups)} groups against {len(expected)}"
-    for g, (one, other) in enumerate(zip(groups, expected)):
+    actual_groups = list(actual) if isinstance(actual, list) else np.ravel(actual)
+    desired_groups = list(desired) if isinstance(desired, list) else np.ravel(desired)
+    assert len(actual_groups) == len(desired_groups), f"{len(actual_groups)} groups against {len(desired_groups)}"
+    for g, (one, other) in enumerate(zip(actual_groups, desired_groups)):
         if one is None or other is None:
             assert one is None and other is None, f"group {g}: {one!r} != {other!r}"
         else:
@@ -324,9 +324,9 @@ def assert_matches_the_group_loop_values(impl, group_idx, a, func, size=None, rt
     The counts compare exactly - an integer count has no tolerance - and the
     moments and the quantiles with the tolerance of their own.
     """
-    got = impl.aggregate(group_idx, a, func=func, size=size, **kwargs)
-    want = aggregate_ref(group_idx, a, func=func, size=size, **kwargs)
-    np.testing.assert_allclose(got, want, rtol=rtol, equal_nan=True)
+    actual = impl.aggregate(group_idx, a, func=func, size=size, **kwargs)
+    desired = aggregate_ref(group_idx, a, func=func, size=size, **kwargs)
+    np.testing.assert_allclose(actual, desired, rtol=rtol, equal_nan=True)
 
 
 def assert_refuses_alike(call, measure):
@@ -338,12 +338,12 @@ def assert_refuses_alike(call, measure):
     The exception is the measure's, so no word of the rule is written down
     twice - the rule book and its words are pinned in ``test_validation``.
     """
-    with pytest.raises(Exception) as wanted:
+    with pytest.raises(Exception) as desired:
         measure()
-    with pytest.raises(wanted.type) as raised:
+    with pytest.raises(desired.type) as actual:
         call()
-    assert raised.type is wanted.type
-    assert str(raised.value) == str(wanted.value)
+    assert actual.type is desired.type
+    assert str(actual.value) == str(desired.value)
 
 
 # The sizes of the data the generic sweep runs over: the small one is below

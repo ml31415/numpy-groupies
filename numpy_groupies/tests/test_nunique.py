@@ -80,16 +80,16 @@ def test_result_is_count(impl):
     """The number of the distinct values is a count, and so an integer."""
     group_idx = np.array([0, 0, 1])
     a = np.array([1.0, 1.0, 2.0])
-    res = impl.aggregate(group_idx, a, func="nunique")
-    assert np.issubdtype(np.asarray(res).dtype, np.integer)
+    actual = impl.aggregate(group_idx, a, func="nunique")
+    assert np.issubdtype(np.asarray(actual).dtype, np.integer)
 
 
 def test_absent_group_takes_fill_value(impl):
     """A group without values has no distinct values, and takes the fill value."""
     group_idx = np.array([0, 0])
     a = np.array([1.0, 2.0])
-    res = impl.aggregate(group_idx, a, func="nunique", size=3)
-    np.testing.assert_array_equal(res, [2, 0, 0])
+    actual = impl.aggregate(group_idx, a, func="nunique", size=3)
+    np.testing.assert_array_equal(actual, [2, 0, 0])
 
 
 def test_unconvertible_fill_value_is_refused(impl):

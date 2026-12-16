@@ -82,9 +82,9 @@ def test_cut_of_durations_matches_reference(impl, func, extra, form):
         ticks = np.array([[0, 3, -3, 0, 2, 5], [-5, -2, 1, 4, NAT, 7], [1, 2, -2, -1, 9, 9]], dtype=np.int64)
         a = ticks.view("m8[s]")
         group_idx = np.array([0, 0, 1, 1, 2, 2]) if axis == 1 else np.array([0, 0, 1])
-        got = impl.aggregate(group_idx, a, func=func, axis=axis, size=3, **kwargs)
+        actual = impl.aggregate(group_idx, a, func=func, axis=axis, size=3, **kwargs)
         np.testing.assert_array_equal(
-            got, aggregate_ref_along_axis(group_idx, a, func=func, axis=axis, size=3, **kwargs)
+            actual, aggregate_ref_along_axis(group_idx, a, func=func, axis=axis, size=3, **kwargs)
         )
         return
     group_idx, ticks = _grouped(HALVES)
@@ -95,8 +95,8 @@ def test_cut_of_durations_matches_reference(impl, func, extra, form):
         kwargs["skip_negative_idx"] = True
     a = ticks.view("m8[s]")
     kwargs["size"] = len(HALVES) + 1
-    got = impl.aggregate(group_idx, a, func=func, **kwargs)
-    np.testing.assert_array_equal(got, aggregate_ref(group_idx, a, func=func, **kwargs))
+    actual = impl.aggregate(group_idx, a, func=func, **kwargs)
+    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, a, func=func, **kwargs))
 
 
 @deselect_when(lambda func, kind: kind.startswith("M") and "median" in func, reason="numpy refuses the median of dates")
@@ -128,11 +128,11 @@ def test_mean_and_median_of_extreme_ticks_are_exact(impl, rng, func, kind):
         # (a call of its own per group: the answer of one group alone is the
         # one asked of the backend)
         ticks = np.array(group, dtype=np.int64)
-        got = int(
+        actual = int(
             np.asarray(impl.aggregate(np.zeros(len(group), dtype=int), ticks.view(kind), func=func)).view(np.int64)[0]
         )
-        want = aggregate_ref(np.zeros(len(group), dtype=int), ticks.view(kind), func=func)
-        assert got == int(want.view(np.int64)[0]), (group, func)
+        desired = aggregate_ref(np.zeros(len(group), dtype=int), ticks.view(kind), func=func)
+        assert actual == int(desired.view(np.int64)[0]), (group, func)
 
 
 @pytest.mark.parametrize("pair", [[0, 3], [-3, 0]], ids=str)
@@ -144,11 +144,11 @@ def test_quantile_sweep_is_monotonic_without_jump_at_half(impl, pair):
     a = np.array(pair, dtype=np.int64).view("m8[s]")
     group_idx = np.array([0, 0])
     qs = sorted({*np.linspace(0, 1, 101).tolist(), 0.49, 0.5, 0.51})
-    got = [int(np.asarray(impl.aggregate(group_idx, a, func="quantile", q=q)).view(np.int64)[0]) for q in qs]
-    want = [_cut_towards_zero(pair[0] + (pair[1] - pair[0]) * Fraction(q)) for q in qs]
-    assert got == want
-    assert got == sorted(got)
-    assert got[qs.index(0.49)] == got[qs.index(0.5)] == _cut_towards_zero(Fraction(sum(pair), 2))
+    actual = [int(np.asarray(impl.aggregate(group_idx, a, func="quantile", q=q)).view(np.int64)[0]) for q in qs]
+    desired = [_cut_towards_zero(pair[0] + (pair[1] - pair[0]) * Fraction(q)) for q in qs]
+    assert actual == desired
+    assert actual == sorted(actual)
+    assert actual[qs.index(0.49)] == actual[qs.index(0.5)] == _cut_towards_zero(Fraction(sum(pair), 2))
 
 
 @pytest.mark.parametrize(
@@ -169,22 +169,22 @@ def test_temporal_quantile_answers_like_pandas(impl, values, func, q):
     pd = pytest.importorskip("pandas")
     a = np.array(values, dtype=np.int64).view("m8[ns]")
     group_idx = np.zeros(len(values), dtype=int)
-    got = impl.aggregate(group_idx, a, func=func, q=q)
+    actual = impl.aggregate(group_idx, a, func=func, q=q)
     fraction = q / 100 if func == "percentile" else q
-    assert int(np.asarray(got).view(np.int64)[0]) == pd.Series(a).quantile(fraction).value
-    np.testing.assert_array_equal(got, aggregate_ref(group_idx, a, func=func, q=q))
+    assert int(np.asarray(actual).view(np.int64)[0]) == pd.Series(a).quantile(fraction).value
+    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, a, func=func, q=q))
 
 
 @pytest.mark.parametrize("func", ["mean", "nanmean"])
 def test_mean_nat_semantics(impl, func):
     group_idx = np.array([0, 0, 0, 1, 1, 2])
     a = np.array(["2011-01-01", "2011-01-03", "NaT", "2011-02-01", "2011-02-03", "NaT"], dtype="M8[s]")
-    res = impl.aggregate(group_idx, a, func=func, size=3)
+    actual = impl.aggregate(group_idx, a, func=func, size=3)
     if func == "mean":
         # a single NaT poisons its group
-        np.testing.assert_array_equal(res, np.array(["NaT", "2011-02-02", "NaT"], dtype=a.dtype))
+        np.testing.assert_array_equal(actual, np.array(["NaT", "2011-02-02", "NaT"], dtype=a.dtype))
     else:
-        np.testing.assert_array_equal(res, np.array(["2011-01-02", "2011-02-02", "NaT"], dtype=a.dtype))
+        np.testing.assert_array_equal(actual, np.array(["2011-01-02", "2011-02-02", "NaT"], dtype=a.dtype))
 
 
 def test_timedelta_mean_nat_semantics(impl):
@@ -201,8 +201,8 @@ def test_mean_of_spanning_group_with_nat_answers_nat(impl):
     # int64, and the poison of the NaT survives the exact sum
     group_idx = np.array([0, 0, 1])
     a = np.array(["1970-01-01", "NaT", "2011-01-01"], dtype="M8[s]")
-    res = impl.aggregate(group_idx, a, func="mean", size=2)
-    np.testing.assert_array_equal(res, np.array(["NaT", "2011-01-01"], dtype=a.dtype))
+    actual = impl.aggregate(group_idx, a, func="mean", size=2)
+    np.testing.assert_array_equal(actual, np.array(["NaT", "2011-01-01"], dtype=a.dtype))
 
 
 # ---------------------------------------------------------------------------
@@ -229,20 +229,20 @@ def test_mean_of_ticks_is_exact_and_centered(impl):
         ],
         dtype="M8[ns]",
     )
-    res = impl.aggregate(group_idx, a, func="mean", size=2)
-    assert res.dtype == a.dtype
+    actual = impl.aggregate(group_idx, a, func="mean", size=2)
+    assert actual.dtype == a.dtype
     np.testing.assert_array_equal(
-        res, np.array(["2020-01-01T00:00:00.000000001", "2020-01-01T00:00:00.000000001"], dtype=a.dtype)
+        actual, np.array(["2020-01-01T00:00:00.000000001", "2020-01-01T00:00:00.000000001"], dtype=a.dtype)
     )
 
 
 def test_mean_of_ticks_keeps_unit(impl):
     group_idx = np.array([0, 0, 0])
     a = np.array([1, 2, 4], dtype="m8[ns]")
-    res = impl.aggregate(group_idx, a, func="mean", size=1)
-    assert res.dtype == a.dtype
+    actual = impl.aggregate(group_idx, a, func="mean", size=1)
+    assert actual.dtype == a.dtype
     # 7 / 3 = 2.333... - the tick answer cuts the fraction, so 2
-    np.testing.assert_array_equal(res, np.array([2], dtype="m8[ns]"))
+    np.testing.assert_array_equal(actual, np.array([2], dtype="m8[ns]"))
 
 
 @pytest.mark.mt
@@ -271,7 +271,7 @@ def test_parallel_path_of_mean_is_exact(impl, rng, func, spread):
     # a NaT in the groups of the first half - the plain mean answers NaT there
     rows = np.arange(size)
     a[(rows >= 2 * groups) & (rows % 7 == 0) & (group_idx < groups // 2)] = np.timedelta64("NaT", "ns")
-    got = np.asarray(impl.aggregate(group_idx, a, func=func, size=groups)).view(np.int64)
+    actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=groups)).view(np.int64)
     good = ~np.isnat(a)
     sums = np.zeros(groups, dtype=object)
     np.add.at(sums, group_idx[good], ticks[good].astype(object))
@@ -279,9 +279,9 @@ def test_parallel_path_of_mean_is_exact(impl, rng, func, spread):
     has_nat = np.bincount(group_idx[~good], minlength=groups) > 0
     for g in range(groups):
         if func == "mean" and has_nat[g]:
-            assert got[g] == NAT
+            assert actual[g] == NAT
         else:
-            assert int(got[g]) == _cut_towards_zero(Fraction(int(sums[g]), int(counts[g])))
+            assert int(actual[g]) == _cut_towards_zero(Fraction(int(sums[g]), int(counts[g])))
 
 
 def test_bare_tick_mean_poisons_nat_of_group():

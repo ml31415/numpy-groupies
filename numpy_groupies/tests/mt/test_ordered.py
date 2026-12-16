@@ -50,7 +50,7 @@ def test_ordered_value_of_every_group_is_value_of_group(func, data):
     # of the group in the order of the input
     group_idx, values = data
     parallel, _ = run_both_ways(group_idx, values, func)
-    wanted = []
+    desired = []
     for g in range(N_GROUPS):
         block = values[group_idx == g]
         if func.startswith("nan"):
@@ -58,12 +58,12 @@ def test_ordered_value_of_every_group_is_value_of_group(func, data):
             # not a nan
             block = block[~np.isnan(block)]
         if block.size == 0:
-            wanted.append(np.nan)
+            desired.append(np.nan)
         elif func.endswith("first"):
-            wanted.append(block[0])
+            desired.append(block[0])
         else:
-            wanted.append(block[-1])
-    assert_same(parallel, np.array(wanted), 0)
+            desired.append(block[-1])
+    assert_same(parallel, np.array(desired), 0)
 
 
 @pytest.mark.parametrize("func", ORDERED)

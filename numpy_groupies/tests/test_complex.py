@@ -82,13 +82,13 @@ def test_cumsum_nan_components_stay_in_group(impl, dtype):
     group_idx = np.array([0, 1, 0, 1, 2, 2, 3])
     a = np.array([1 + 2j, 3 + 4j, complex(np.nan, 5), 2 + 1j, complex(7, np.nan), 1 + 3j, 4 + 6j], dtype=dtype)
     original = a.copy()
-    expected = np.empty_like(a)
+    desired = np.empty_like(a)
     for group in range(4):
         positions = np.flatnonzero(group_idx == group)
-        expected[positions] = np.cumsum(a[positions])
-    result = np.asarray(impl.aggregate(group_idx, a, func="cumsum"))
-    np.testing.assert_array_equal(np.real(result), np.real(expected))
-    np.testing.assert_array_equal(np.imag(result), np.imag(expected))
+        desired[positions] = np.cumsum(a[positions])
+    actual = np.asarray(impl.aggregate(group_idx, a, func="cumsum"))
+    np.testing.assert_array_equal(np.real(actual), np.real(desired))
+    np.testing.assert_array_equal(np.imag(actual), np.imag(desired))
     np.testing.assert_array_equal(a, original)
 
 
@@ -215,25 +215,25 @@ def test_matches_reference(impl, func, a_dtype):
     group_idx = np.array([0, 1, 1, 2, 2, 2])
     a = np.array([1 + 2j, 3 + 1j, 5 + 5j, -2 + 0j, 4 - 3j, 6 - 6j]).astype(a_dtype)
 
-    res = impl.aggregate(group_idx, a, func=func, size=3)
+    actual = impl.aggregate(group_idx, a, func=func, size=3)
     # the group loop of the reference is the yardstick - the same one every
     # other test of the suite measures a backend with
-    expected = aggregate_ref(group_idx, a, func=func, size=3)
+    desired = aggregate_ref(group_idx, a, func=func, size=3)
 
-    res = np.asarray(res)
+    actual = np.asarray(actual)
     if func in complex_bool_funcs:
-        assert_result_dtype(impl, res, np.dtype(bool))
+        assert_result_dtype(impl, actual, np.dtype(bool))
     elif func in complex_int_funcs:
         # the counts and the positions are int64 in every backend
-        assert_result_dtype(impl, res, np.int64)
+        assert_result_dtype(impl, actual, np.int64)
     elif func in complex_real_out_funcs:
         # the squared magnitude is real, with the real counterpart dtype of
         # the input (complex64 -> float32), exactly like np.var
-        expected_real_dtype = {np.complex64: np.float32, np.complex128: np.float64}[a_dtype]
-        assert_result_dtype(impl, res, expected_real_dtype)
+        desired_real_dtype = {np.complex64: np.float32, np.complex128: np.float64}[a_dtype]
+        assert_result_dtype(impl, actual, desired_real_dtype)
     else:
-        assert_result_dtype(impl, res, a_dtype)
-    np.testing.assert_allclose(res, expected, rtol=1e-5)
+        assert_result_dtype(impl, actual, a_dtype)
+    np.testing.assert_allclose(actual, desired, rtol=1e-5)
 
 
 @pytest.mark.parametrize("a_dtype", [np.complex64, np.complex128], ids=["complex64", "complex128"])
@@ -243,11 +243,11 @@ def test_median(impl, a_dtype):
     group_idx = np.array([0, 0, 0, 0, 1, 1, 1])
     a = np.array([1 + 9j, 1 - 1j, 2 + 0j, -5 + 0j, 1 + 9j, 1 - 1j, 2 + 0j]).astype(a_dtype)
 
-    res = impl.aggregate(group_idx, a, func="median", size=2)
-    res = np.asarray(res)
-    assert_result_dtype(impl, res, a_dtype)
-    expected = [np.median(vals) for vals in (a[:4], a[4:])]
-    np.testing.assert_allclose(res, expected, rtol=1e-5)
+    actual = impl.aggregate(group_idx, a, func="median", size=2)
+    actual = np.asarray(actual)
+    assert_result_dtype(impl, actual, a_dtype)
+    desired = [np.median(vals) for vals in (a[:4], a[4:])]
+    np.testing.assert_allclose(actual, desired, rtol=1e-5)
 
 
 @pytest.mark.parametrize("poisoned_part", ["real", "imag", "both"])
@@ -267,9 +267,9 @@ def test_median_of_poisoned_group(impl, a_dtype, poisoned_part):
     imag = np.array([2.0, 1.0, np.nan if poisoned_part in ("imag", "both") else 3.0])
     a = (real + 1j * imag).astype(a_dtype)
 
-    res = np.asarray(impl.aggregate(group_idx, a, func="median", size=1))
-    assert_result_dtype(impl, res, a_dtype)
-    assert np.isnan(res[0].real) and np.isnan(res[0].imag), res[0]
+    actual = np.asarray(impl.aggregate(group_idx, a, func="median", size=1))
+    assert_result_dtype(impl, actual, a_dtype)
+    assert np.isnan(actual[0].real) and np.isnan(actual[0].imag), actual[0]
 
 
 @deselect_when(
@@ -288,11 +288,11 @@ def test_sort(impl, a_dtype, form, reverse):
     a = np.array([3 + 1j, 1 + 2j, 1 - 5j, 1 + 5j]).astype(a_dtype)
 
     values = a.tolist() if form == "list" else a
-    res = np.asarray(impl.aggregate(group_idx, values, func="sort", reverse=reverse))
-    assert_result_dtype(impl, res, a_dtype)
+    actual = np.asarray(impl.aggregate(group_idx, values, func="sort", reverse=reverse))
+    assert_result_dtype(impl, actual, a_dtype)
     order = slice(None, None, -1) if reverse else slice(None)
-    expected = np.concatenate([np.sort(a[group_idx == grp])[order] for grp in range(2)])
-    np.testing.assert_array_equal(res, expected)
+    desired = np.concatenate([np.sort(a[group_idx == grp])[order] for grp in range(2)])
+    np.testing.assert_array_equal(actual, desired)
 
 
 @pytest.mark.parametrize("a_dtype", [np.complex64, np.complex128], ids=["complex64", "complex128"])
@@ -311,13 +311,13 @@ def test_sort_moves_incomparable_values_last(impl, a_dtype, reverse):
         dtype=a_dtype,
     )
 
-    res = np.asarray(impl.aggregate(group_idx, a, func="sort", reverse=reverse))
-    assert_result_dtype(impl, res, a_dtype)
+    actual = np.asarray(impl.aggregate(group_idx, a, func="sort", reverse=reverse))
+    assert_result_dtype(impl, actual, a_dtype)
     # not the ascending order turned around: the incomparable values stay last
     # - the group loop is the reference, not the numpy backend the test also
     # runs on
-    expected = aggregate_ref(group_idx, a, func="sort", reverse=reverse)
-    np.testing.assert_array_equal(res, expected)
+    desired = aggregate_ref(group_idx, a, func="sort", reverse=reverse)
+    np.testing.assert_array_equal(actual, desired)
 
 
 @pytest.mark.parametrize("a_dtype", [np.complex64, np.complex128], ids=["complex64", "complex128"])
@@ -326,24 +326,24 @@ def test_empty_group(impl, a_dtype):
     group_idx = np.array([0, 0, 2, 2])
     a = np.array([1 + 2j, 3 + 1j, 5 + 5j, 4 - 3j]).astype(a_dtype)
 
-    res = np.asarray(impl.aggregate(group_idx, a, func="mean", size=3))
-    assert_result_dtype(impl, res, a_dtype)
+    actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=3))
+    assert_result_dtype(impl, actual, a_dtype)
     # the nan default of a complex output is a nan in *both* parts, so all
     # implementations fill an empty group identically
-    assert np.isnan(res[1].real) and np.isnan(res[1].imag)
+    assert np.isnan(actual[1].real) and np.isnan(actual[1].imag)
 
 
 def test_nan_handling(impl):
     group_idx = np.array([0, 0, 0, 1])
     a = np.array([1 + 2j, np.nan + 0j, 3 + 1j, 5 + 5j])
 
-    res = np.asarray(impl.aggregate(group_idx, a, func="nanmean", size=2))
-    np.testing.assert_allclose(res, [np.mean([1 + 2j, 3 + 1j]), 5 + 5j], rtol=1e-5)
+    actual = np.asarray(impl.aggregate(group_idx, a, func="nanmean", size=2))
+    np.testing.assert_allclose(actual, [np.mean([1 + 2j, 3 + 1j]), 5 + 5j], rtol=1e-5)
 
     # the plain mean stays poisoned by the nan, like numpy
-    res = np.asarray(impl.aggregate(group_idx, a, func="mean", size=2))
-    assert np.isnan(res[0].real) and np.isnan(res[0].imag)
-    np.testing.assert_allclose(res[1], 5 + 5j)
+    actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=2))
+    assert np.isnan(actual[0].real) and np.isnan(actual[0].imag)
+    np.testing.assert_allclose(actual[1], 5 + 5j)
 
 
 # every complex function but cumsum, which yields one value per input item and
@@ -362,9 +362,9 @@ def test_matches_equivalent_real_input(impl, rng, func):
     if func.startswith("nan"):
         x[::4] = np.nan
 
-    expected = np.asarray(impl.aggregate(group_idx, x, func=func, size=4))
-    res = np.asarray(impl.aggregate(group_idx, x.astype(np.complex128), func=func, size=4))
-    np.testing.assert_allclose(res, expected.astype(np.complex128), rtol=1e-9, equal_nan=True)
+    desired = np.asarray(impl.aggregate(group_idx, x, func=func, size=4))
+    actual = np.asarray(impl.aggregate(group_idx, x.astype(np.complex128), func=func, size=4))
+    np.testing.assert_allclose(actual, desired.astype(np.complex128), rtol=1e-9, equal_nan=True)
 
 
 @pytest.mark.parametrize("func", complex_symmetric_funcs, ids=str)
@@ -374,12 +374,12 @@ def test_conjugation_symmetry(impl, rng, func):
     group_idx = np.repeat(np.arange(3), 4)
     a = (rng.random(group_idx.size) * 4 - 2) + 1j * (rng.random(group_idx.size) * 4 - 2)
 
-    res = np.asarray(impl.aggregate(group_idx, a, func=func, size=3))
+    desired = np.asarray(impl.aggregate(group_idx, a, func=func, size=3))
     conj = np.asarray(impl.aggregate(group_idx, a.conj(), func=func, size=3))
     if func in complex_real_out_funcs | complex_bool_funcs | complex_int_funcs:
-        np.testing.assert_allclose(conj, res, rtol=1e-6)
+        np.testing.assert_allclose(conj, desired, rtol=1e-6)
     else:
-        np.testing.assert_allclose(conj, np.conj(res), rtol=1e-6)
+        np.testing.assert_allclose(conj, np.conj(desired), rtol=1e-6)
 
 
 @pytest.mark.parametrize("func", complex_nan_funcs, ids=str)
@@ -389,31 +389,31 @@ def test_nan_in_either_part(impl, func):
     group_idx = np.array([0, 0, 0, 0, 1, 1, 1, 1])
     a = np.array([1 + 2j, 2 + 3j, np.nan + 1j, 4 + 5j, 5 + 6j, 6 + 7j, 7 + 8j, np.nan + 9j])
 
-    res = np.asarray(impl.aggregate(group_idx, a, func=func, size=2))
+    desired = np.asarray(impl.aggregate(group_idx, a, func=func, size=2))
     imag_nan = np.asarray(impl.aggregate(group_idx, a.conj(), func=func, size=2))
     if func in complex_bool_funcs | complex_int_funcs:
         # truthiness and counting do not care where the nan sits
-        np.testing.assert_array_equal(imag_nan, res)
+        np.testing.assert_array_equal(imag_nan, desired)
         return
     if func in complex_arg_funcs:
         # these report an index, which cannot conjugate - the nan only shows up
         # in which index is (not) chosen
-        np.testing.assert_array_equal(imag_nan, res)
+        np.testing.assert_array_equal(imag_nan, desired)
         return
     if func in ("first", "last", "mode"):
         # these pick a value of the group, so the value simply follows the
         # conjugation - the mode's tie breaks the other way round only for
         # two values that share a real part, which these do not
-        np.testing.assert_allclose(imag_nan, np.conj(res), rtol=1e-9)
+        np.testing.assert_allclose(imag_nan, np.conj(desired), rtol=1e-9)
         return
     if not func.startswith("nan"):
         # the plain functions propagate the nan, whichever part it hides in,
         # while their nan counterparts skip it in both parts alike
-        assert np.isnan(res[0]).any() and np.isnan(imag_nan[0]).any()
+        assert np.isnan(desired[0]).any() and np.isnan(imag_nan[0]).any()
     if func in complex_real_out_funcs:
-        np.testing.assert_allclose(imag_nan, res, rtol=1e-6, equal_nan=True)
+        np.testing.assert_allclose(imag_nan, desired, rtol=1e-6, equal_nan=True)
     else:
-        np.testing.assert_allclose(imag_nan, np.conj(res), rtol=1e-6, equal_nan=True)
+        np.testing.assert_allclose(imag_nan, np.conj(desired), rtol=1e-6, equal_nan=True)
 
 
 @pytest.mark.parametrize(
@@ -440,11 +440,11 @@ def test_rejects_non_complex_dtype(impl, func, dtype):
 def test_accepts_complex_scalar_dtype_classes(impl, dtype, func, as_list):
     group_idx = np.array([0, 0, 1, 1, 2])
     a = np.array([1 + 2j, 3 - 1j, -2 + 4j, 5 + 5j, 6 - 6j], dtype=np.complex64)
-    expected = [getattr(np, func)(a[group_idx == group], dtype=np.dtype(dtype)) for group in range(3)]
+    desired = [getattr(np, func)(a[group_idx == group], dtype=np.dtype(dtype)) for group in range(3)]
     values = list(a) if as_list else a
-    result = np.asarray(impl.aggregate(group_idx, values, func=func, dtype=dtype))
-    np.testing.assert_allclose(result, expected, rtol=1e-6)
-    assert_result_dtype(impl, result, dtype)
+    actual = np.asarray(impl.aggregate(group_idx, values, func=func, dtype=dtype))
+    np.testing.assert_allclose(actual, desired, rtol=1e-6)
+    assert_result_dtype(impl, actual, dtype)
 
 
 @pytest.mark.parametrize(
@@ -467,8 +467,8 @@ def test_accepts_real_result_dtypes(impl, func, dtype):
     group_idx = np.array([0, 0, 1, 1, 2])
     a = np.array([1 + 2j, 3 - 1j, -2 + 4j, 5 + 5j, 6 - 6j]).astype(np.complex64)
 
-    res = np.asarray(impl.aggregate(group_idx, a, func=func, size=3, dtype=dtype))
-    assert_result_dtype(impl, res, dtype)
+    actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=3, dtype=dtype))
+    assert_result_dtype(impl, actual, dtype)
 
 
 @pytest.mark.parametrize("func", ["sum", "prod", "mean", "var", "std", "min", "max"])
@@ -477,9 +477,9 @@ def test_scalar(impl, func):
     # something with that, everything reducing over an array of them cannot
     group_idx = np.arange(0, 20, dtype=int).repeat(5)
     if func in ("sum", "prod"):
-        res = np.asarray(impl.aggregate(group_idx, 2 + 3j, func=func))
-        expected = np.asarray(impl.aggregate(group_idx, np.full(group_idx.size, 2 + 3j), func=func))
-        np.testing.assert_allclose(res, expected)
+        actual = np.asarray(impl.aggregate(group_idx, 2 + 3j, func=func))
+        desired = np.asarray(impl.aggregate(group_idx, np.full(group_idx.size, 2 + 3j), func=func))
+        np.testing.assert_allclose(actual, desired)
     else:
         with pytest.raises((ValueError, NotImplementedError)):
             impl.aggregate(group_idx, 2 + 3j, func=func)
@@ -518,26 +518,26 @@ def test_default_fill_value(impl, func, fill):
     group_idx = np.array([0, 0, 2, 2, 2])
     a = np.array([1 + 2j, 3 + 1j, 5 + 5j, 4 - 3j, 6 + 1j])
 
-    res = np.asarray(impl.aggregate(group_idx, a, func=func, size=3))
+    actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=3))
     if not np.isnan(fill):
-        np.testing.assert_allclose(res[1], fill)
+        np.testing.assert_allclose(actual[1], fill)
     elif func in complex_real_out_funcs:
         # a real result has no imaginary part to poison
-        assert np.isnan(res[1])
+        assert np.isnan(actual[1])
     else:
-        assert np.isnan(res[1].real) and np.isnan(res[1].imag)
+        assert np.isnan(actual[1].real) and np.isnan(actual[1].imag)
 
 
 def test_explicit_fill_value(impl):
     group_idx = np.array([0, 0, 2, 2])
     a = np.array([1 + 2j, 3 + 1j, 5 + 5j, 4 - 3j])
 
-    res = np.asarray(impl.aggregate(group_idx, a, func="mean", size=3, fill_value=1 - 2j))
-    np.testing.assert_allclose(res[1], 1 - 2j)
+    actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=3, fill_value=1 - 2j))
+    np.testing.assert_allclose(actual[1], 1 - 2j)
 
     # a real fill value is a complex one with a zero imaginary part
-    res = np.asarray(impl.aggregate(group_idx, a, func="mean", size=3, fill_value=1.0))
-    np.testing.assert_allclose(res[1], 1 + 0j)
+    actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=3, fill_value=1.0))
+    np.testing.assert_allclose(actual[1], 1 + 0j)
 
 
 @pytest.mark.parametrize("axis", (0, 1))
@@ -547,14 +547,14 @@ def test_axis(impl, rng, axis):
     shape = (4, 3) if axis == 0 else (3, 4)
     a = rng.random(shape) + 1j * rng.random(shape)
 
-    res = np.asarray(impl.aggregate(group_idx, a, func="sum", axis=axis))
+    actual = np.asarray(impl.aggregate(group_idx, a, func="sum", axis=axis))
     groups = np.unique(group_idx)
     if axis == 0:
-        expected = np.stack([a[group_idx == grp].sum(axis=0) for grp in groups])
+        desired = np.stack([a[group_idx == grp].sum(axis=0) for grp in groups])
     else:
-        expected = np.stack([a[:, group_idx == grp].sum(axis=1) for grp in groups], axis=1)
-    np.testing.assert_allclose(res, expected, rtol=1e-9)
-    assert_result_dtype(impl, res, a.dtype)
+        desired = np.stack([a[:, group_idx == grp].sum(axis=1) for grp in groups], axis=1)
+    np.testing.assert_allclose(actual, desired, rtol=1e-9)
+    assert_result_dtype(impl, actual, a.dtype)
 
 
 @pytest.mark.parametrize("func", ["sum", "mean", "var", "max", "first", "last"])
@@ -565,18 +565,18 @@ def test_non_contiguous_input(impl, rng, func):
     assert not a.flags["C_CONTIGUOUS"] and not a.flags["F_CONTIGUOUS"]
     group_idx = np.repeat(np.arange(5), 4)
 
-    expected = np.asarray(impl.aggregate(group_idx, a.copy(), func=func, size=5))
-    res = np.asarray(impl.aggregate(group_idx, a, func=func, size=5))
-    np.testing.assert_allclose(res, expected, rtol=1e-9)
+    desired = np.asarray(impl.aggregate(group_idx, a.copy(), func=func, size=5))
+    actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=5))
+    np.testing.assert_allclose(actual, desired, rtol=1e-9)
 
 
 def test_list_input(impl):
     group_idx = np.array([0, 0, 1, 1, 1])
     a = [1 + 2j, 3 - 1j, -2 + 4j, 5 + 5j, 6 - 6j]
 
-    res = np.asarray(impl.aggregate(group_idx, a, func="mean", size=2))
-    np.testing.assert_allclose(res, [np.mean(a[:2]), np.mean(a[2:])], rtol=1e-5)
-    assert_result_dtype(impl, res, np.complex128)
+    actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=2))
+    np.testing.assert_allclose(actual, [np.mean(a[:2]), np.mean(a[2:])], rtol=1e-5)
+    assert_result_dtype(impl, actual, np.complex128)
 
 
 @deselect_when(
@@ -608,9 +608,9 @@ def test_order_functions_follow_numpy_lexicographic(impl, func, form):
     )
 
     values = a.tolist() if form == "list" else a
-    res = np.asarray(impl.aggregate(group_idx, values, func=func, size=6))
-    expected = aggregate_ref(group_idx, a, func=func, size=6)
-    np.testing.assert_array_equal(res, np.asarray(expected))
+    actual = np.asarray(impl.aggregate(group_idx, values, func=func, size=6))
+    desired = aggregate_ref(group_idx, a, func=func, size=6)
+    np.testing.assert_array_equal(actual, np.asarray(desired))
 
 
 @pytest.mark.parametrize("func", complex_order_funcs + complex_arg_funcs)
@@ -620,9 +620,9 @@ def test_order_functions_are_not_rejected_by_numba(func):
     group_idx = np.array([0, 0, 1, 1, 2, 2])
     a = np.array([1 + 9j, 1 - 1j, 3 + 0j, 2 + 5j, -0.0 + 0j, 0.0 - 0j])
 
-    res = np.asarray(npg_numba.aggregate(group_idx, a, func=func, size=3))
-    expected = np.asarray(aggregate_ref(group_idx, a, func=func, size=3))
-    np.testing.assert_array_equal(res, expected)
+    actual = np.asarray(npg_numba.aggregate(group_idx, a, func=func, size=3))
+    desired = np.asarray(aggregate_ref(group_idx, a, func=func, size=3))
+    np.testing.assert_array_equal(actual, desired)
 
 
 def test_nan_in_one_part_of_order_functions(impl):
@@ -631,10 +631,10 @@ def test_nan_in_one_part_of_order_functions(impl):
     group_idx = np.array([0, 0, 0, 0, 1, 1, 1, 1])
     a = np.array([1 + 2j, 2 + 3j, complex(1.0, np.nan), 4 + 5j, 5 + 6j, 6 + 7j, 7 + 8j, np.nan + 9j])
 
-    for func, expected in (("argmin", [-1, -1]), ("argmax", [-1, -1])):
-        np.testing.assert_array_equal(np.asarray(impl.aggregate(group_idx, a, func=func, size=2)), expected)
-    for func, expected in (("nanargmin", [0, 4]), ("nanargmax", [3, 6])):
-        np.testing.assert_array_equal(np.asarray(impl.aggregate(group_idx, a, func=func, size=2)), expected)
+    for func, desired in (("argmin", [-1, -1]), ("argmax", [-1, -1])):
+        np.testing.assert_array_equal(np.asarray(impl.aggregate(group_idx, a, func=func, size=2)), desired)
+    for func, desired in (("nanargmin", [0, 4]), ("nanargmax", [3, 6])):
+        np.testing.assert_array_equal(np.asarray(impl.aggregate(group_idx, a, func=func, size=2)), desired)
     # min and max propagate the value itself, as np.min and np.max do
     for func in ("min", "max"):
         np.testing.assert_array_equal(
@@ -665,8 +665,8 @@ def test_order_functions_use_extreme_value_of_order():
             ([complex(np.nan, 0), complex(-np.inf, -np.inf)], "nanargmin"),
             ([complex(np.nan, 0), complex(-np.inf, -np.inf)], "nanargmax"),
         ):
-            res = np.asarray(impl(both_in_one_group, np.array(values), func=func, size=1))
-            np.testing.assert_array_equal(res, [1])
+            actual = np.asarray(impl(both_in_one_group, np.array(values), func=func, size=1))
+            np.testing.assert_array_equal(actual, [1])
 
 
 @pytest.mark.parametrize("func", ["min", "max"])
@@ -680,5 +680,5 @@ def test_incomparable_value_poisons_extreme(impl, func):
     therefore left open here, that no backend names a comparable value is not.
     """
     a = np.array([0.665 + 1j * np.nan, np.nan + 1j, -1.32 - 1.32j, 0.28 + 0.28j])
-    got = impl.aggregate(np.zeros(a.size, dtype=int), a, func=func)[0]
-    assert np.isnan(got.real) or np.isnan(got.imag), f"{impl_name(impl)} names {got}"
+    actual = impl.aggregate(np.zeros(a.size, dtype=int), a, func=func)[0]
+    assert np.isnan(actual.real) or np.isnan(actual.imag), f"{impl_name(impl)} names {actual}"

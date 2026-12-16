@@ -85,11 +85,11 @@ def test_parallel_driver_on_one_thread_is_sequential_driver(name, n_groups_reque
     driver calls the sequential one the way the stub does, so the fallback
     compiles no second signature of it."""
     sequential, parallel = _calls(name, *group_data)
-    want = sequential(n_groups_requested)
+    desired = sequential(n_groups_requested)
     signatures = set(_HANDLES[name].driver.signatures)
-    got = parallel(1, n_groups_requested, mt.machine_limits())
-    assert got.dtype == want.dtype
-    assert got.tobytes() == want.tobytes()
+    actual = parallel(1, n_groups_requested, mt.machine_limits())
+    assert actual.dtype == desired.dtype
+    assert actual.tobytes() == desired.tobytes()
     assert set(_HANDLES[name].driver.signatures) == signatures
 
 
@@ -100,11 +100,11 @@ def test_parallel_driver_on_more_threads_gives_same_answer(name, n_groups_reques
     """More threads, forced past the cost model, give the same answer - up to
     the order of the additions of the chunks."""
     sequential, parallel = _calls(name, *group_data)
-    want = sequential(n_groups_requested)
+    desired = sequential(n_groups_requested)
     machine = mt.machine_limits()._replace(forced_threads=n_threads)
-    got = parallel(n_threads, n_groups_requested, machine)
-    assert got.dtype == want.dtype
-    assert_same(got, want, rtol=1e-12)
+    actual = parallel(n_threads, n_groups_requested, machine)
+    assert actual.dtype == desired.dtype
+    assert_same(actual, desired, rtol=1e-12)
 
 
 @pytest.mark.parametrize("n_threads", [2, 4])

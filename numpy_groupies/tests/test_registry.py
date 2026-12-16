@@ -367,9 +367,9 @@ def test_entry_point_of_package_answers_as_function(name):
 
     group_idx = np.array([0, 0, 1, 1, 1])
     a = np.array([1.0, 3.0, 5.0, 7.0, 9.0])
-    got = getattr(npg, name)(group_idx, a, size=2)
-    want = npg.aggregate(group_idx, a, func=name, size=2)
-    assert_same_result(got, want, name)
+    actual = getattr(npg, name)(group_idx, a, size=2)
+    desired = npg.aggregate(group_idx, a, func=name, size=2)
+    assert_same_result(actual, desired, name)
 
 
 # the arguments a function has of its own - they have to reach the function
@@ -395,9 +395,9 @@ def test_entry_point_passes_arguments_of_function(name, kwargs):
 
     group_idx = np.array([0, 0, 1, 1, 1])
     a = np.array([1.0, 3.0, 5.0, 7.0, 9.0])
-    got = getattr(npg, name)(group_idx, a, size=2, **kwargs)
-    want = npg.aggregate(group_idx, a, func=name, size=2, **kwargs)
-    assert_same_result(got, want, name)
+    actual = getattr(npg, name)(group_idx, a, size=2, **kwargs)
+    desired = npg.aggregate(group_idx, a, func=name, size=2, **kwargs)
+    assert_same_result(actual, desired, name)
 
 
 @deselect_when(lambda name, prefix: prefix and name in funcs_no_separate_nan)
@@ -444,9 +444,9 @@ def test_every_alias_answers_like_named_function(impl, alias):
     canonical = aliasing[alias]
     group_idx = np.array([0, 0, 1, 1, 1])
     a = np.array([1.0, 3.0, 5.0, 7.0, 9.0])
-    got = impl.aggregate(group_idx, a, func=alias, size=2)
-    want = impl.aggregate(group_idx, a, func=canonical, size=2)
-    assert_same_result(got, want, canonical)
+    actual = impl.aggregate(group_idx, a, func=alias, size=2)
+    desired = impl.aggregate(group_idx, a, func=canonical, size=2)
+    assert_same_result(actual, desired, canonical)
 
 
 def test_every_known_function_is_implemented():

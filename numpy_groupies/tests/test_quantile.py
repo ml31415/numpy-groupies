@@ -44,23 +44,23 @@ def test_without_q_asked_for_is_median(impl, block):
 def test_nan_poisons_group(impl, block, func):
     """A nan in a group makes the whole group answer with a nan, like the median does."""
     kwargs = {"q": 0.5} if func == "quantile" else {"q": 50.0}
-    got = impl.aggregate(block.group_idx, block.a_nans, func=func, size=block.size, **kwargs)
-    want = aggregate_ref(block.group_idx, block.a_nans, func=func, size=block.size, **kwargs)
-    np.testing.assert_allclose(got, want, rtol=1e-12, equal_nan=True)
+    actual = impl.aggregate(block.group_idx, block.a_nans, func=func, size=block.size, **kwargs)
+    desired = aggregate_ref(block.group_idx, block.a_nans, func=func, size=block.size, **kwargs)
+    np.testing.assert_allclose(actual, desired, rtol=1e-12, equal_nan=True)
 
 
 def test_nan_variant_skips_nans(impl, block):
     """The nan variant leaves the nans out and answers for the values that are left."""
-    got = impl.aggregate(block.group_idx, block.a_nans, func="nanquantile", q=0.5, size=block.size)
-    want = aggregate_ref(block.group_idx, block.a_nans, func="nanquantile", q=0.5, size=block.size)
-    np.testing.assert_allclose(got, want, rtol=1e-12, equal_nan=True)
+    actual = impl.aggregate(block.group_idx, block.a_nans, func="nanquantile", q=0.5, size=block.size)
+    desired = aggregate_ref(block.group_idx, block.a_nans, func="nanquantile", q=0.5, size=block.size)
+    np.testing.assert_allclose(actual, desired, rtol=1e-12, equal_nan=True)
 
 
 def test_nan_percentile_skips_nans(impl, block):
     """The nan variant leaves the nans out and answers for the values that are left."""
-    got = impl.aggregate(block.group_idx, block.a_nans, func="nanpercentile", q=25.0, size=block.size)
-    want = aggregate_ref(block.group_idx, block.a_nans, func="nanpercentile", q=25.0, size=block.size)
-    np.testing.assert_allclose(got, want, rtol=1e-12, equal_nan=True)
+    actual = impl.aggregate(block.group_idx, block.a_nans, func="nanpercentile", q=25.0, size=block.size)
+    desired = aggregate_ref(block.group_idx, block.a_nans, func="nanpercentile", q=25.0, size=block.size)
+    np.testing.assert_allclose(actual, desired, rtol=1e-12, equal_nan=True)
 
 
 def test_q_out_of_range_is_refused(impl, block):
@@ -84,14 +84,14 @@ def test_complex_group_keeps_complex_dtype(impl, block):
     the quantile of a complex group the way numpy orders the complex values
     in its median.
     """
-    got = impl.aggregate(block.group_idx, block.a_complex, func="quantile", q=0.5, size=block.size)
-    want = aggregate_ref(block.group_idx, block.a_complex, func="quantile", q=0.5, size=block.size)
-    np.testing.assert_allclose(got, want, rtol=1e-12, equal_nan=True)
+    actual = impl.aggregate(block.group_idx, block.a_complex, func="quantile", q=0.5, size=block.size)
+    desired = aggregate_ref(block.group_idx, block.a_complex, func="quantile", q=0.5, size=block.size)
+    np.testing.assert_allclose(actual, desired, rtol=1e-12, equal_nan=True)
 
 
 @pytest.mark.parametrize("method", ["linear", "midpoint"])
 @pytest.mark.parametrize(
-    "a, expected",
+    "a, desired",
     [
         (np.array([1, 2, 3, 4, 5], dtype=np.int8), [2.0, 4.5]),
         (np.array([100, 102, 104, 110, 114], dtype=np.int8), [102.0, 112.0]),
@@ -99,21 +99,21 @@ def test_complex_group_keeps_complex_dtype(impl, block):
     ],
     ids=["int8", "int8 beyond its sum", "uint8 beyond its sum"],
 )
-def test_integer_values_answer_float(impl, a, expected, method):
+def test_integer_values_answer_float(impl, a, desired, method):
     """The quantile of integers is a float, as it is in numpy - the value
     itself at an exact rank, the middle of the two otherwise, neither of
     them doubled or summed in the dtype of the values."""
     group_idx = np.array([0, 0, 0, 1, 1])
-    got = np.asarray(impl.aggregate(group_idx, a, func="quantile", q=0.5, method=method, size=2))
-    assert got.dtype == np.float64
-    np.testing.assert_array_equal(got, expected)
+    actual = np.asarray(impl.aggregate(group_idx, a, func="quantile", q=0.5, method=method, size=2))
+    assert actual.dtype == np.float64
+    np.testing.assert_array_equal(actual, desired)
 
 
 _FLOAT32_MAX = float(np.finfo(np.float32).max)
 
 
 @pytest.mark.parametrize(
-    "a, q, expected, rtol",
+    "a, q, desired, rtol",
     [
         # the difference of the two in their own dtype wraps, np.quantile -114
         (np.array([-100, 100], dtype=np.int8), 0.25, -50.0, 0),
@@ -129,9 +129,9 @@ _FLOAT32_MAX = float(np.finfo(np.float32).max)
     ],
     ids=["int8", "int64 quarter", "int64 three quarters", "int64 wide", "uint64 wide", "float64", "float32"],
 )
-def test_interpolation_at_end_of_range(impl, a, q, expected, rtol):
+def test_interpolation_at_end_of_range(impl, a, q, desired, rtol):
     """A fraction of the way between two values whose sum or difference leaves
     the range of their dtype - every backend answers the same float.  float32
     is interpolated in float32 by numpy and in float64 by the other two."""
-    got = impl.aggregate(np.zeros(len(a), dtype=int), a, func="quantile", q=q, method="linear")
-    np.testing.assert_allclose(got, [expected], rtol=rtol, atol=0)
+    actual = impl.aggregate(np.zeros(len(a), dtype=int), a, func="quantile", q=q, method="linear")
+    np.testing.assert_allclose(actual, [desired], rtol=rtol, atol=0)

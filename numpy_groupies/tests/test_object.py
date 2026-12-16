@@ -27,13 +27,13 @@ def _object(values):
     return np.array(values, dtype=object)
 
 
-def _assert_same(got, want):
+def _assert_same(actual, desired):
     """Compare two answers of an object column: the nan of one of them is the
     nan of the other - the values of an object column are compared one by one,
     numpy's own comparison of two arrays knows no nan of an object dtype.
     """
-    assert len(got) == len(want)
-    for one, other in zip(got, want):
+    assert len(actual) == len(desired)
+    for one, other in zip(actual, desired):
         if isinstance(one, float) and one != one:
             assert isinstance(other, float) and other != other
         else:
@@ -59,9 +59,9 @@ def test_min_and_max_of_text_column(impl):
 def test_nan_wins_in_object_group(impl):
     # a nan of a group wins over its other values, like numpy's min and max
     a = _object([1.0, np.nan, 3.0])
-    res = impl.aggregate(GROUP_IDX, a, func="min", size=SIZE)
-    assert np.isnan(res[0])
-    assert res[1] == 3.0
+    actual = impl.aggregate(GROUP_IDX, a, func="min", size=SIZE)
+    assert np.isnan(actual[0])
+    assert actual[1] == 3.0
 
 
 @not_numba
@@ -69,9 +69,9 @@ def test_nan_wins_over_text(impl):
     # the nan is not compared with the other values: numpy's object loop
     # would raise for a text and a nan
     a = _object(["a", np.nan, "c"])
-    res = impl.aggregate(GROUP_IDX, a, func="min", size=SIZE)
-    assert np.isnan(res[0])
-    assert res[1] == "c"
+    actual = impl.aggregate(GROUP_IDX, a, func="min", size=SIZE)
+    assert np.isnan(actual[0])
+    assert actual[1] == "c"
 
 
 @not_numba
@@ -102,8 +102,8 @@ def test_fill_of_group_without_values(impl):
     # an object column holds a nan, so the nan is the fill of the group
     # without values
     a = _object([1, 2, 3])
-    res = impl.aggregate(GROUP_IDX, a, func="min", size=SIZE)
-    assert np.isnan(res[2])
+    actual = impl.aggregate(GROUP_IDX, a, func="min", size=SIZE)
+    assert np.isnan(actual[2])
 
 
 # a group that opens with a nan, one with a nan after its first value, and one
@@ -120,13 +120,13 @@ def test_running_functions_of_object_column(impl, func, call):
     extremes carry it to the end of its group (#273); the rows of the nan
     extremes before the first value of a group hold the fill value."""
     a = _object(_RUNNING_NUMBERS)
-    res = impl.aggregate(_RUNNING_GROUP_IDX, a, func=func, **call)
-    _assert_same(list(res), list(aggregate_ref(_RUNNING_GROUP_IDX, a, func=func, **call)))
+    actual = impl.aggregate(_RUNNING_GROUP_IDX, a, func=func, **call)
+    _assert_same(list(actual), list(aggregate_ref(_RUNNING_GROUP_IDX, a, func=func, **call)))
 
 
 @not_numba
 @pytest.mark.parametrize(
-    ("func", "expected"),
+    ("func", "desired"),
     [
         ("cummax", ["b", "b", "c", np.nan, "d", np.nan]),
         ("cummin", ["b", "a", "c", np.nan, "c", np.nan]),
@@ -134,12 +134,12 @@ def test_running_functions_of_object_column(impl, func, call):
         ("nancummin", ["b", "a", "c", "a", "c", "a"]),
     ],
 )
-def test_running_extremes_of_text_column(impl, func, expected):
+def test_running_extremes_of_text_column(impl, func, desired):
     # the nan is not compared with a text: numpy's object loop would raise
     # for it
     group_idx = np.array([0, 0, 1, 0, 1, 0])
     a = _object(["b", "a", "c", np.nan, "d", "e"])
-    _assert_same(list(impl.aggregate(group_idx, a, func=func)), expected)
+    _assert_same(list(impl.aggregate(group_idx, a, func=func)), desired)
 
 
 @not_numba
@@ -164,8 +164,8 @@ def test_numba_collects_object_column(impl):
     # the collecting function is the one call the numba backend hands to the
     # numpy implementation
     a = _object([1, 2, 3])
-    res = impl.aggregate(GROUP_IDX, a, func="array", size=SIZE)
-    np.testing.assert_array_equal(res[0], np.array([1, 2], dtype=object))
+    actual = impl.aggregate(GROUP_IDX, a, func="array", size=SIZE)
+    np.testing.assert_array_equal(actual[0], np.array([1, 2], dtype=object))
 
 
 def test_bare_kernel_refuses_object_column():

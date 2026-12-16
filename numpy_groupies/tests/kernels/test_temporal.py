@@ -37,7 +37,7 @@ from numpy_groupies.validation import INTERPOLATION_FRACTION_OUT_OF_RANGE
 
 
 @pytest.mark.parametrize(
-    "func, expected",
+    "func, desired",
     [
         # NaT is the smallest tick, so it wins the minimum of its group -
         # numpy answers NaT for the minimum of a group that holds one - and
@@ -52,20 +52,20 @@ from numpy_groupies.validation import INTERPOLATION_FRACTION_OUT_OF_RANGE
         ("nanlast", ["2011-01-01", "2011-05-01"]),
     ],
 )
-def test_bare_kernel_aggregates_datetime_values(func, expected):
+def test_bare_kernel_aggregates_datetime_values(func, desired):
     group_idx = np.array([0, 0, 0, 1, 1, 1])
     a = np.array(
         ["2011-01-03", "NaT", "2011-01-01", "2011-02-01", "NaT", "2011-05-01"],
         dtype="M8[s]",
     )
     kernel = getattr(npg_numba, func)
-    res = kernel(group_idx, a, 2)
-    assert res.dtype == a.dtype
-    np.testing.assert_array_equal(res, np.array(expected, dtype="M8[s]"))
+    actual = kernel(group_idx, a, 2)
+    assert actual.dtype == a.dtype
+    np.testing.assert_array_equal(actual, np.array(desired, dtype="M8[s]"))
 
 
 @pytest.mark.parametrize(
-    "func, expected",
+    "func, desired",
     [
         ("argmin", [-1, -1]),
         ("argmax", [-1, -1]),
@@ -73,7 +73,7 @@ def test_bare_kernel_aggregates_datetime_values(func, expected):
         ("nanargmax", [0, 5]),
     ],
 )
-def test_bare_kernel_fills_group_holding_nat(func, expected):
+def test_bare_kernel_fills_group_holding_nat(func, desired):
     """A NaT leaves the plain forms nothing to name, like a nan (#244); the
     nan forms skip it."""
     group_idx = np.array([0, 0, 0, 1, 1, 1])
@@ -82,7 +82,7 @@ def test_bare_kernel_fills_group_holding_nat(func, expected):
         dtype="M8[s]",
     )
     kernel = getattr(npg_numba, func)
-    assert list(kernel(group_idx, a, 2)) == expected
+    assert list(kernel(group_idx, a, 2)) == desired
 
 
 @pytest.mark.parametrize("func", ["allnan", "anynan", "len", "nanlen"])
@@ -90,14 +90,14 @@ def test_bare_kernel_counts_temporal_values(func):
     group_idx = np.array([0, 0, 0, 1, 1])
     a = np.array(["2011-01-03", "NaT", "2011-01-01", "2011-02-01", "NaT"], dtype="M8[s]")
     kernel = getattr(npg_numba, func)
-    res = kernel(group_idx, a, 2)
-    expected = {
+    actual = kernel(group_idx, a, 2)
+    desired = {
         "allnan": [False, False],
         "anynan": [True, True],
         "len": [3, 2],
         "nanlen": [2, 1],
     }[func]
-    assert list(res) == expected
+    assert list(actual) == desired
 
 
 def test_bare_kernel_sums_durations():
@@ -129,7 +129,7 @@ def test_bare_kernel_refuses_uncomputable_input(func):
 
 
 @pytest.mark.parametrize(
-    "func,args,expected",
+    "func,args,desired",
     [
         # the mean of the ticks, cut towards zero like numpy - the mean of
         # the values themselves would be the business of a sum of durations,
@@ -142,17 +142,17 @@ def test_bare_kernel_refuses_uncomputable_input(func):
         ("nanpercentile", (50.0, "linear", 2), "2011-01-02T00:00:00"),
     ],
 )
-def test_bare_kernel_answers_temporal_input_on_ticks(func, args, expected):
+def test_bare_kernel_answers_temporal_input_on_ticks(func, args, desired):
     """The kernel of the mean and of the quantile answers the
     temporal input: it hands the ticks to the kernel of the ticks and views
     the answer back into the unit of the input."""
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-03", "2011-01-01"], dtype="M8[s]")
     kernel = getattr(npg_numba, func)
-    res = kernel(group_idx, a, *args)
-    assert res.dtype == a.dtype
+    actual = kernel(group_idx, a, *args)
+    assert actual.dtype == a.dtype
     # the second group holds no value - it answers the NaT of the unit
-    np.testing.assert_array_equal(res, np.array([expected, "NaT"], dtype="M8[s]"))
+    np.testing.assert_array_equal(actual, np.array([desired, "NaT"], dtype="M8[s]"))
 
 
 @pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian"])
@@ -163,9 +163,9 @@ def test_bare_kernel_answers_mean_and_median_of_durations_on_ticks(func):
     by ``aggregate()``."""
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1, 4, -4, -1], dtype="m8[s]")
-    res = getattr(npg_numba, func)(group_idx, a, 3)
-    assert res.dtype == a.dtype
-    np.testing.assert_array_equal(res, np.array([2, -2, "NaT"], dtype="m8[s]"))
+    actual = getattr(npg_numba, func)(group_idx, a, 3)
+    assert actual.dtype == a.dtype
+    np.testing.assert_array_equal(actual, np.array([2, -2, "NaT"], dtype="m8[s]"))
 
 
 @pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian", "max", "first", "sum", "cumsum"])
@@ -235,8 +235,8 @@ def test_jitted_kernel_answers_temporal_input():
 
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-03", "2011-01-01"], dtype="M8[s]")
-    res = jitted_mean(group_idx, a)
-    np.testing.assert_array_equal(res, np.array(["2011-01-02T00:00:00"], dtype="M8[s]"))
+    actual = jitted_mean(group_idx, a)
+    np.testing.assert_array_equal(actual, np.array(["2011-01-02T00:00:00"], dtype="M8[s]"))
     halves = np.array([0, 3, -3, 0], dtype="m8[s]")
     for jitted in (jitted_mean, jitted_quantile):
         np.testing.assert_array_equal(jitted(np.array([0, 0, 1, 1]), halves), np.array([1, -1], dtype="m8[s]"))
@@ -376,8 +376,8 @@ def test_interpolation_of_ticks_is_exact_over_whole_int64_range(rng, interpolate
     pairs += [(int(a), int(b)) for a, b in rng.integers(NAT, INT64_MAX, (2_000, 2), dtype=np.int64, endpoint=True)]
     for (a, b), drawn_gamma in zip(pairs, rng.random(len(pairs))):
         for gamma in [*gammas, float(drawn_gamma)]:
-            want = _cut(a + (b - a) * Fraction(gamma))
-            assert int(kernel(a, b, gamma)) == want, (a, b, gamma)
+            desired = _cut(a + (b - a) * Fraction(gamma))
+            assert int(kernel(a, b, gamma)) == desired, (a, b, gamma)
         assert int(kernel(a, b, 0.5)) == int(_tick_pair_average(np.int64(a), np.int64(b)))
 
 
@@ -417,8 +417,8 @@ values = [lo, lo + 1, -(2**62) - 5, -3, 0, 3, 2**62, hi - 1, hi]
 for a in values:
     for b in values:
         for gamma in (0.0, 1.0, 0.5, 0.25, 0.75, 1 / 3, 2.0**-60, 1 - 2.0**-53, 5e-324):
-            want = int(a + (b - a) * Fraction(gamma))
-            assert int(_interpolate_ticks(a, b, gamma)) == want, (a, b, gamma)
+            desired = int(a + (b - a) * Fraction(gamma))
+            assert int(_interpolate_ticks(a, b, gamma)) == desired, (a, b, gamma)
 try:
     _interpolate_ticks(0, 10, float("nan"))
 except ValueError:
@@ -462,5 +462,5 @@ def test_bare_tick_mean_is_exact_for_every_span(rng, count):
     groups += [[int(v) for v in rng.integers(NAT + 1, INT64_MAX, count, dtype=np.int64)] for _ in range(500)]
     group_idx = np.repeat(np.arange(len(groups)), count)
     ticks = np.array(groups, dtype=np.int64).ravel()
-    got = npg_numba.dispatching._tick_ops["mean"](group_idx, ticks, len(groups))
-    assert [int(tick) for tick in got] == [_cut(Fraction(sum(group), count)) for group in groups]
+    actual = npg_numba.dispatching._tick_ops["mean"](group_idx, ticks, len(groups))
+    assert [int(tick) for tick in actual] == [_cut(Fraction(sum(group), count)) for group in groups]

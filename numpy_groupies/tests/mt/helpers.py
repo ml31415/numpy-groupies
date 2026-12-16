@@ -57,7 +57,7 @@ def thread_counts() -> list[int]:
     return counts
 
 
-def assert_same(got: np.ndarray, wanted: np.ndarray, rtol: float = 0) -> None:
+def assert_same(actual: np.ndarray, desired: np.ndarray, rtol: float = 0) -> None:
     """The two results have to be the same, nan cells included.
 
     ``assert_allclose`` and not ``assert_array_equal``: the fill value of the
@@ -66,7 +66,7 @@ def assert_same(got: np.ndarray, wanted: np.ndarray, rtol: float = 0) -> None:
     them equal.  ``rtol`` of zero is the bit for bit comparison, the one the
     parallel path of these operations is held to.
     """
-    np.testing.assert_allclose(got, wanted, rtol=rtol, atol=0, equal_nan=True)
+    np.testing.assert_allclose(actual, desired, rtol=rtol, atol=0, equal_nan=True)
 
 
 def run_both_ways(group_idx: np.ndarray, values: np.ndarray, func: str, **kwargs: object) -> tuple:

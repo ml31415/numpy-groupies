@@ -69,11 +69,11 @@ def _make_inputs(func, adtype, rng):
 def test_matches_slow_path(rng, func, adtype):
     group_idx, a = _make_inputs(func, adtype, rng)
     # a numpy-integer size bypasses the fast path and runs the full machinery
-    ref = aggregate(group_idx, a, func=func, size=np.int64(6))
+    desired = aggregate(group_idx, a, func=func, size=np.int64(6))
     for size in (6, None):
         fast = aggregate(group_idx, a, func=func, size=size)
-        assert fast.dtype == ref.dtype
-        np.testing.assert_array_equal(fast, ref)
+        assert fast.dtype == desired.dtype
+        np.testing.assert_array_equal(fast, desired)
 
 
 @deselect_when(
@@ -85,19 +85,19 @@ def test_nan_variants(rng, func, adtype):
     a = rng.random(300)
     a[group_idx == 2] = np.nan
     nfunc = "nan" + func
-    ref = aggregate(group_idx, a, func=nfunc, size=np.int64(6))
+    desired = aggregate(group_idx, a, func=nfunc, size=np.int64(6))
     for size in (6, None):
         fast = aggregate(group_idx, a, func=nfunc, size=size)
-        assert fast.dtype == ref.dtype
-        np.testing.assert_array_equal(fast, ref)
+        assert fast.dtype == desired.dtype
+        np.testing.assert_array_equal(fast, desired)
 
 
 def test_argreductions(rng):
     group_idx = rng.integers(0, 8, 400)
     a = rng.random(400)
     for func in ("argmax", "argmin", "nanargmax", "nanargmin"):
-        ref = aggregate(group_idx, a, func=func, size=np.int64(8))
-        np.testing.assert_array_equal(aggregate(group_idx, a, func=func), ref)
+        desired = aggregate(group_idx, a, func=func, size=np.int64(8))
+        np.testing.assert_array_equal(aggregate(group_idx, a, func=func), desired)
         np.testing.assert_array_equal(
             aggregate(group_idx, a, func=func, size=10), aggregate(group_idx, a, func=func, size=np.int64(10))
         )
@@ -106,8 +106,8 @@ def test_argreductions(rng):
 def test_size_detection_matches_explicit(rng):
     group_idx = rng.integers(0, 9, 500)
     a = rng.random(500)
-    ref = aggregate(group_idx, a, func="sum", size=int(group_idx.max()) + 1)
-    np.testing.assert_array_equal(aggregate(group_idx, a, func="sum"), ref)
+    desired = aggregate(group_idx, a, func="sum", size=int(group_idx.max()) + 1)
+    np.testing.assert_array_equal(aggregate(group_idx, a, func="sum"), desired)
 
 
 @pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax"])
@@ -117,16 +117,16 @@ def test_integer_argreductions_preserve_comparisons(func, dtype, size):
     base = int(np.iinfo(dtype).max) - 8
     a = np.array([base + 1, base + 2, base + 2, base + 4, base + 3], dtype=dtype)
     group_idx = np.array([0, 0, 0, 1, 1])
-    expected = [0, 4, -1] if "min" in func else [1, 3, -1]
-    np.testing.assert_array_equal(aggregate(group_idx, a, func=func, size=size), expected)
+    desired = [0, 4, -1] if "min" in func else [1, 3, -1]
+    np.testing.assert_array_equal(aggregate(group_idx, a, func=func, size=size), desired)
 
 
 @pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax"])
 def test_integer_argreductions_along_axis(rng, func):
     a = np.array([[2**53 + 1, 2**53, 2**53 + 2], [-(2**53), -(2**53) - 1, -(2**53) - 2]])
-    expected = [[1, 2, -1], [1, 2, -1]] if "min" in func else [[0, 2, -1], [0, 2, -1]]
-    result = aggregate(np.array([0, 0, 1]), a, func=func, axis=1, size=3)
-    np.testing.assert_array_equal(result, expected)
+    desired = [[1, 2, -1], [1, 2, -1]] if "min" in func else [[0, 2, -1], [0, 2, -1]]
+    actual = aggregate(np.array([0, 0, 1]), a, func=func, axis=1, size=3)
+    np.testing.assert_array_equal(actual, desired)
 
 
 # the input the fast path of the wrapper refuses to take and hands to the slow
@@ -178,11 +178,11 @@ def test_integer_sum_dtype_guess(rng):
         for n in (10, 1000):
             group_idx = rng.integers(0, 4, n)
             a = (rng.random(n) > 0.5).astype(adtype)
-            expected_dtype = resolve_output_dtype(None, "sum", a.dtype, n)
-            ref = aggregate(group_idx, a, func="sum", size=np.int64(4))
+            desired_dtype = resolve_output_dtype(None, "sum", a.dtype, n)
+            desired = aggregate(group_idx, a, func="sum", size=np.int64(4))
             fast = aggregate(group_idx, a, func="sum", size=4)
-            assert fast.dtype == ref.dtype == expected_dtype
-            np.testing.assert_array_equal(fast, ref)
+            assert fast.dtype == desired.dtype == desired_dtype
+            np.testing.assert_array_equal(fast, desired)
 
 
 def test_slow_path_reachable(rng):
@@ -194,17 +194,17 @@ def test_slow_path_reachable(rng):
         aggregate(group_idx, 2.0, func="sum"), [2.0 * np.sum(group_idx == i) for i in range(4)]
     )
     # custom fill value forces the finalize machinery
-    ref = aggregate(group_idx, a, func="sum", fill_value=-1.0, size=np.int64(5))
-    np.testing.assert_array_equal(aggregate(group_idx, a, func="sum", fill_value=-1.0, size=5), ref)
+    desired = aggregate(group_idx, a, func="sum", fill_value=-1.0, size=np.int64(5))
+    np.testing.assert_array_equal(aggregate(group_idx, a, func="sum", fill_value=-1.0, size=5), desired)
     # 2d group_idx / axis handling
     group_idx_2d = rng.integers(0, 3, (2, 40))
     a2 = rng.random(40)
-    ref2 = aggregate(group_idx_2d, a2, func="sum", size=[3, 3])
-    np.testing.assert_array_equal(aggregate(group_idx_2d, a2, func="sum", size=None), ref2)
+    desired2 = aggregate(group_idx_2d, a2, func="sum", size=[3, 3])
+    np.testing.assert_array_equal(aggregate(group_idx_2d, a2, func="sum", size=None), desired2)
     # axis aggregation
     a3 = rng.random((100, 3))
-    ref3 = aggregate(group_idx, a3, func="sum", axis=0, size=np.int64(4))
-    np.testing.assert_array_equal(aggregate(group_idx, a3, func="sum", axis=0, size=4), ref3)
+    desired3 = aggregate(group_idx, a3, func="sum", axis=0, size=np.int64(4))
+    np.testing.assert_array_equal(aggregate(group_idx, a3, func="sum", axis=0, size=4), desired3)
 
 
 def test_float16_follows_float32_plan():
@@ -216,5 +216,5 @@ def test_float16_follows_float32_plan():
     group_idx = np.array([0, 0, 0, 0, 1, 1])
     a = np.array([1.1, 2.2, 3.3, 4.4, 5.5, 6.6], dtype=np.float16)
 
-    ref = aggregate(group_idx, a.astype(np.float32), func="cumsum").astype(np.float16)
-    np.testing.assert_array_equal(aggregate(group_idx, a, func="cumsum"), ref)
+    desired = aggregate(group_idx, a.astype(np.float32), func="cumsum").astype(np.float16)
+    np.testing.assert_array_equal(aggregate(group_idx, a, func="cumsum"), desired)

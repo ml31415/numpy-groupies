@@ -81,8 +81,8 @@ def test_moments_of_every_group_are_moments_of_group(func, group_data):
     # the moment of a chunk of it
     group_idx, values = group_data
     parallel, _ = run_both_ways(group_idx, values, func)
-    wanted = _reference_moment(group_idx, values, func, N_GROUPS)
-    np.testing.assert_allclose(parallel, wanted, rtol=1e-9, atol=1e-9, equal_nan=True)
+    desired = _reference_moment(group_idx, values, func, N_GROUPS)
+    np.testing.assert_allclose(parallel, desired, rtol=1e-9, atol=1e-9, equal_nan=True)
 
 
 @pytest.mark.parametrize("func", MOMENTS)

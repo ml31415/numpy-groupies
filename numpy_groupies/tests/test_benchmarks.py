@@ -164,8 +164,8 @@ def test_participant_answers_what_package_answers(participant, func, values):
         with pytest.raises(NotImplementedError):
             module.aggregate(PARTICIPANT_LABELS, values, func=func)
         return
-    want = aggregate_np(PARTICIPANT_LABELS, values, func=func)
-    _assert_same_result(module.aggregate(PARTICIPANT_LABELS, values, func=func), want, func_name)
+    desired = aggregate_np(PARTICIPANT_LABELS, values, func=func)
+    _assert_same_result(module.aggregate(PARTICIPANT_LABELS, values, func=func), desired, func_name)
 
 
 @pytest.mark.parametrize("participant", sorted(MISSING_FUNCS))
@@ -181,8 +181,8 @@ def test_participant_refuses_temporal_values(participant):
 @pytest.mark.parametrize("participant", ["_pandas", "_polars"])
 def test_participant_answers_empty_array_for_group_without_value(participant):
     module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}")
-    got = module.aggregate(np.array([0, 2]), np.array([1.0, 2.0]), func="array")
-    _assert_same_result(got, aggregate_np(np.array([0, 2]), np.array([1.0, 2.0]), func="array"), "array")
+    actual = module.aggregate(np.array([0, 2]), np.array([1.0, 2.0]), func="array")
+    _assert_same_result(actual, aggregate_np(np.array([0, 2]), np.array([1.0, 2.0]), func="array"), "array")
 
 
 def _sum_of_distinct(values):
@@ -239,14 +239,14 @@ def test_versions_line_names_machine_and_threads_of_participants():
 
 
 def test_groups_are_scattered_by_their_labels():
-    got = scatter_groups(np.array([3, 0]), np.array([1.5, 2.5]), "min")
-    np.testing.assert_array_equal(got, [2.5, np.nan, np.nan, 1.5])
+    actual = scatter_groups(np.array([3, 0]), np.array([1.5, 2.5]), "min")
+    np.testing.assert_array_equal(actual, [2.5, np.nan, np.nan, 1.5])
     # a position that is not there, a count of nothing
     np.testing.assert_array_equal(scatter_groups(np.array([2]), np.array([7]), "argmax"), [-1, -1, 7])
     np.testing.assert_array_equal(scatter_groups(np.array([2]), np.array([7]), "len"), [0, 0, 7])
     # a row per group, and a group the library left out of its answer
-    got = scatter_groups(np.array([1]), np.array([[1.0, 2.0]]), "topk", size=3)
-    np.testing.assert_array_equal(got, [[np.nan, np.nan], [1.0, 2.0], [np.nan, np.nan]])
+    actual = scatter_groups(np.array([1]), np.array([[1.0, 2.0]]), "topk", size=3)
+    np.testing.assert_array_equal(actual, [[np.nan, np.nan], [1.0, 2.0], [np.nan, np.nan]])
 
 
 @pytest.mark.skipif(_numbagg is None, reason="numbagg is not installed")
@@ -342,9 +342,9 @@ def test_decision_of_package_matches_model():
     if machine.physical_cores < 2:
         assert decision is None
     else:
-        expected = package_mt.estimate_thread_ratio(1000, 2, 1_000_000, 16, machine.cache_size, machine.physical_cores)
-        assert modelled == pytest.approx(expected)
-        assert decision == (expected <= package_mt.MT_MAX_RATIO)
+        desired = package_mt.estimate_thread_ratio(1000, 2, 1_000_000, 16, machine.cache_size, machine.physical_cores)
+        assert modelled == pytest.approx(desired)
+        assert decision == (desired <= package_mt.MT_MAX_RATIO)
 
     row = {"path": "gather", "n_values": 1_000_000, "n_groups": 1, "n_threads": 6}
     decision, modelled = mt._package_decision(row)

@@ -32,27 +32,27 @@ def test_values_of_group_keep_order_of_input(impl, func, order):
     if order == "reverse":
         a = a[::-1]
 
-    res = impl.aggregate(group_idx, a, func=func)
-    np.testing.assert_array_equal(np.array(res[0]), a[:4])
+    actual = impl.aggregate(group_idx, a, func=func)
+    np.testing.assert_array_equal(np.array(actual[0]), a[:4])
 
 
 def test_gives_values_of_every_group(impl):
     group_idx = np.array([3, 1, 3, 0, 1, 3])
     a = np.arange(6.0)
-    res = impl.aggregate(group_idx, a, func="array")
+    actual = impl.aggregate(group_idx, a, func="array")
     # the values of a group keep the order they appear in
-    np.testing.assert_array_equal(res[3], [0.0, 2.0, 5.0])
-    np.testing.assert_array_equal(res[1], [1.0, 4.0])
+    np.testing.assert_array_equal(actual[3], [0.0, 2.0, 5.0])
+    np.testing.assert_array_equal(actual[1], [1.0, 4.0])
     # a group without values holds an empty sequence
-    assert len(res[2]) == 0
+    assert len(actual[2]) == 0
 
 
 @pytest.mark.parametrize("func", ["array", list, "split", "splice", np.array, np.asarray])
 def test_aliases(impl, func):
     group_idx = np.array([0, 1, 1])
     a = np.arange(3.0)
-    res = impl.aggregate(group_idx, a, func=func)
-    np.testing.assert_array_equal(res[1], [1.0, 2.0])
+    actual = impl.aggregate(group_idx, a, func=func)
+    np.testing.assert_array_equal(actual[1], [1.0, 2.0])
 
 
 @pytest.mark.parametrize("fill_value", [None, -1, np.nan], ids=["none", "int", "nan"])
@@ -60,20 +60,20 @@ def test_fill_value(impl, fill_value):
     # a group without values takes the fill value
     group_idx = np.array([0, 2, 2])
     a = np.arange(3.0)
-    res = impl.aggregate(group_idx, a, func="array", fill_value=fill_value)
+    actual = impl.aggregate(group_idx, a, func="array", fill_value=fill_value)
     if fill_value is None:
         # the fill value is a value of its own, not a request for a default
-        assert res[1] is None
+        assert actual[1] is None
     else:
-        np.testing.assert_equal(res[1], fill_value)
+        np.testing.assert_equal(actual[1], fill_value)
 
 
 def test_empty_fill_value(impl):
     # an empty sequence leaves the empty sequence of the group alone
     group_idx = np.array([0, 2, 2])
     a = np.arange(3.0)
-    res = impl.aggregate(group_idx, a, func="array", fill_value=[])
-    assert len(res[1]) == 0
+    actual = impl.aggregate(group_idx, a, func="array", fill_value=[])
+    assert len(actual[1]) == 0
 
 
 def test_multidimensional_labels(impl):
@@ -81,9 +81,9 @@ def test_multidimensional_labels(impl):
     # without values (issue #32)
     group_idx = np.array(list(itertools.product(range(3), range(4)))).T[:, :-1]
     a = np.arange(11, dtype=float)
-    res = impl.aggregate(group_idx, a, func="array", size=(3, 4))
-    assert res.shape == (3, 4)
-    assert len(res[2, 3]) == 0
+    actual = impl.aggregate(group_idx, a, func="array", size=(3, 4))
+    assert actual.shape == (3, 4)
+    assert len(actual[2, 3]) == 0
 
 
 def test_keeps_dtype(impl):
@@ -91,9 +91,9 @@ def test_keeps_dtype(impl):
     # widened to float32 the way the kernels widen it
     group_idx = np.array([0, 0, 1])
     a = np.array([1.5, 2.5, 3.5], dtype=np.float16)
-    res = impl.aggregate(group_idx, a, func="array")
-    np.testing.assert_array_equal(res[0], [1.5, 2.5])
-    assert np.asarray(res[0]).dtype == np.float16
+    actual = impl.aggregate(group_idx, a, func="array")
+    np.testing.assert_array_equal(actual[0], [1.5, 2.5])
+    assert np.asarray(actual[0]).dtype == np.float16
 
 
 def test_keeps_widest_float(impl):
@@ -102,9 +102,9 @@ def test_keeps_widest_float(impl):
     # implementation, which keeps them exact
     group_idx = np.array([0, 0, 1])
     a = np.array([1.5, 2.5, 3.5], dtype=np.longdouble)
-    res = impl.aggregate(group_idx, a, func="array")
-    np.testing.assert_array_equal(res[0], [1.5, 2.5])
-    assert np.asarray(res[0]).dtype == np.longdouble
+    actual = impl.aggregate(group_idx, a, func="array")
+    np.testing.assert_array_equal(actual[0], [1.5, 2.5])
+    assert np.asarray(actual[0]).dtype == np.longdouble
 
 
 @pytest.mark.parametrize("values", ["a_nans", "a_complex"], ids=["nan", "complex"])
@@ -116,9 +116,9 @@ def test_keeps_values_of_block(impl, block, values):
     nan parts and all.
     """
     data = getattr(block, values)
-    res = impl.aggregate(block.group_idx, data, func="array", size=block.size)
-    want = aggregate_ref(block.group_idx, data, func="array", size=block.size)
-    assert_same_result(res, want, "array")
+    actual = impl.aggregate(block.group_idx, data, func="array", size=block.size)
+    desired = aggregate_ref(block.group_idx, data, func="array", size=block.size)
+    assert_same_result(actual, desired, "array")
 
 
 def test_scalar_is_refused(impl):

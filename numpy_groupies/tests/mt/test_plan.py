@@ -190,9 +190,9 @@ _CHUNKED_CASES = [
 ]
 
 
-@pytest.mark.parametrize(("n_groups", "n_threads", "n_values", "expected"), _CHUNKED_CASES)
-def test_chunked_path_is_decided_by_model(n_groups, n_threads, n_values, expected):
-    assert is_planned_parallel(n_groups, n_threads, n_values, 1, _BYTES_PER_GROUP, _CACHE) is expected
+@pytest.mark.parametrize(("n_groups", "n_threads", "n_values", "desired"), _CHUNKED_CASES)
+def test_chunked_path_is_decided_by_model(n_groups, n_threads, n_values, desired):
+    assert is_planned_parallel(n_groups, n_threads, n_values, 1, _BYTES_PER_GROUP, _CACHE) is desired
 
 
 # the decision of the path that cuts the groups into ranges: the same model,
@@ -208,9 +208,9 @@ _GROUP_CASES = [
 ]
 
 
-@pytest.mark.parametrize(("n_groups", "n_threads", "n_values", "expected"), _GROUP_CASES)
-def test_group_path_is_decided_by_model(n_groups, n_threads, n_values, expected):
-    assert mt.should_use_group_mt(n_groups, n_threads, n_values, 18.0) is expected
+@pytest.mark.parametrize(("n_groups", "n_threads", "n_values", "desired"), _GROUP_CASES)
+def test_group_path_is_decided_by_model(n_groups, n_threads, n_values, desired):
+    assert mt.should_use_group_mt(n_groups, n_threads, n_values, 18.0) is desired
 
 
 def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill):
@@ -233,7 +233,7 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
 
 
 @pytest.mark.parametrize(
-    ("operation", "init", "values", "fill", "expected_f64", "expected_f32"),
+    ("operation", "init", "values", "fill", "desired_f64", "desired_f32"),
     [
         (reductions.sum_k, reductions._init_zeros, None, np.nan, 9, 5),
         (averaging.mean_k, averaging._mean_init, None, np.nan, 16, 12),
@@ -246,7 +246,7 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
         (averaging.skew_k, averaging._moment_init, None, np.nan, 48, 28),
     ],
 )
-def test_the_declared_state_bytes_match_the_state(operation, init, values, fill, expected_f64, expected_f32):
+def test_the_declared_state_bytes_match_the_state(operation, init, values, fill, desired_f64, desired_f32):
     """The bytes an operation declares are the bytes its state holds.
 
     The declaration is what the cost model measures the state against the
@@ -265,8 +265,8 @@ def test_the_declared_state_bytes_match_the_state(operation, init, values, fill,
 
     f64_layout = StateLayout(f64, f64, in64)
     f32_layout = StateLayout(f32, f32, in32)
-    assert declared(f64_layout) == expected_f64
-    assert declared(f32_layout) == expected_f32
+    assert declared(f64_layout) == desired_f64
+    assert declared(f32_layout) == desired_f32
     # and the declaration says what the state holds - measured with a fill
     # value of its own, which is the case the bookkeeping of the groups
     # without a value runs in

@@ -27,12 +27,12 @@ def test_unpack_answers_same(impl, rng, groups):
     group_idx = np.repeat(np.arange(groups), 20)
     rng.shuffle(group_idx)
     vals = random_values(rng, groups)
-    got = impl.unpack(group_idx, vals)
-    np.testing.assert_array_equal(got, vals[group_idx])
+    actual = impl.unpack(group_idx, vals)
+    np.testing.assert_array_equal(actual, vals[group_idx])
     if is_purepy(impl):
         # the result of the pure python implementation is a list - the gather
         # of a list is a list as well
-        assert isinstance(got, list)
+        assert isinstance(actual, list)
 
 
 @pytest.mark.mt
@@ -64,8 +64,8 @@ def test_parallel_path_keeps_shape_of_out(rng):
     group_idx = rng.integers(0, 1000, n)
     ret = rng.random(1000)
     out = np.empty(n)
-    got = gather.unpack_into(group_idx, ret, out)
-    assert got is out
+    actual = gather.unpack_into(group_idx, ret, out)
+    assert actual is out
     np.testing.assert_array_equal(out, ret[group_idx])
 
 
@@ -108,9 +108,9 @@ def test_uaggregate_gathers_collected_groups():
     """The collecting function answers an object array, whose values no
     compiled loop takes - it is gathered all the same."""
     group_idx = np.array([0, 1, 0])
-    got = npg_numba.unpack(group_idx, npg_numba.aggregate(group_idx, np.array([1.0, 2.0, 3.0]), func="array"))
-    assert got.dtype == object
-    for values, expected in zip(got, ([1.0, 3.0], [2.0], [1.0, 3.0]), strict=True):
-        np.testing.assert_array_equal(values, expected)
+    actual = npg_numba.unpack(group_idx, npg_numba.aggregate(group_idx, np.array([1.0, 2.0, 3.0]), func="array"))
+    assert actual.dtype == object
+    for values, desired in zip(actual, ([1.0, 3.0], [2.0], [1.0, 3.0]), strict=True):
+        np.testing.assert_array_equal(values, desired)
     out = np.empty(3, dtype=object)
     assert npg_numba.unpack_into(group_idx, npg_numba.aggregate(group_idx, np.arange(3.0), func="array"), out) is out

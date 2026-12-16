@@ -52,8 +52,8 @@ def test_number_of_threads_does_not_change_group_result(func, group_data):
     # the ranges are the units of work and nothing else: every group belongs to
     # exactly one of them whichever number they are cut into, so the result
     # does not depend on the number at all
-    for result in results[1:]:
-        assert_same(results[0], result, 0)
+    for actual in results[1:]:
+        assert_same(actual, results[0], 0)
 
 
 @pytest.mark.parametrize("func", GROUP_PARALLEL)
@@ -116,9 +116,9 @@ def test_result_of_every_group_is_result_of_group(func, group_clean):
     group_idx, values = group_clean
     nb.set_num_threads(2)
     kwargs = {"q": 0.5} if func.endswith("quantile") else {}
-    got = aggregate(group_idx, values, func=func, **kwargs)
-    wanted = np.array([np.quantile(values[group_idx == g], 0.5) for g in range(N_GROUPS)])
-    assert_same(got, wanted, 1e-12)
+    actual = aggregate(group_idx, values, func=func, **kwargs)
+    desired = np.array([np.quantile(values[group_idx == g], 0.5) for g in range(N_GROUPS)])
+    assert_same(actual, desired, 1e-12)
 
 
 @pytest.mark.parametrize("func", ["nunique", "nannunique"])
@@ -127,8 +127,8 @@ def test_distinct_values_are_counted_once(func, group_data):
     parallel, sequential = run_both_ways(group_idx, values, func)
     assert_same(parallel, sequential, 0)
     keep = ~np.isnan(values) if func.startswith("nan") else np.ones(values.shape, bool)
-    wanted = np.array([len(np.unique(values[(group_idx == g) & keep])) for g in range(N_GROUPS)])
-    assert_same(parallel, wanted, 0)
+    desired = np.array([len(np.unique(values[(group_idx == g) & keep])) for g in range(N_GROUPS)])
+    assert_same(parallel, desired, 0)
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -147,9 +147,9 @@ def test_sort_keeps_values_of_group(group_clean):
     # threads may not move a value across the border of a group
     group_idx, values = group_clean
     nb.set_num_threads(2)
-    got = aggregate(group_idx, values, func="sort")
+    actual = aggregate(group_idx, values, func="sort")
     for g in (0, 37, 99):
-        assert_same(np.sort(got[group_idx == g]), np.sort(values[group_idx == g]))
+        assert_same(np.sort(actual[group_idx == g]), np.sort(values[group_idx == g]))
 
 
 @pytest.mark.parametrize("func", GROUP_PARALLEL)

@@ -123,12 +123,12 @@ def _calls_along_axis(func, call, kind, dims="2-D"):
         yield values, group_idx, axis, kwargs
 
 
-def _assert_same_answer(actual, expected):
-    actual, expected = np.asarray(actual), np.asarray(expected)
-    assert actual.dtype == expected.dtype
-    assert actual.shape == expected.shape
+def _assert_same_answer(actual, desired):
+    actual, desired = np.asarray(actual), np.asarray(desired)
+    assert actual.dtype == desired.dtype
+    assert actual.shape == desired.shape
     # (the answers of 'array' are arrays themselves)
-    assert repr(actual.tolist()) == repr(expected.tolist())
+    assert repr(actual.tolist()) == repr(desired.tolist())
 
 
 def _labels(skip):
@@ -229,10 +229,10 @@ def test_running_answers_of_ticks_match_native_kernel(impl, func, call, kind, sk
     # forms past it, the fill before the first value of the group and in the
     # rows of a skipped label - one row per value, none dropped
     group_idx, a, ticks, native = _running_calls(call, kind, skip)
-    expected = impl.aggregate(group_idx, a, func=func, **native)
+    desired = impl.aggregate(group_idx, a, func=func, **native)
     actual = impl.aggregate(group_idx, a, func=func, **ticks)
     assert actual.shape == group_idx.shape
-    np.testing.assert_array_equal(actual.view(np.int64), expected.view(np.int64))
+    np.testing.assert_array_equal(actual.view(np.int64), desired.view(np.int64))
 
 
 @pytest.mark.parametrize(("func", "call", "kind"), _REFUSED_RUNNING)
@@ -262,8 +262,8 @@ def test_along_axis_answers_as_reference(impl, func, call, kind, dims):
     # every backend answers what the group loop answers slice by slice, along
     # an axis of values of two dimensions and of one
     for a, group_idx, axis, kwargs in _calls_along_axis(func, call, kind, dims):
-        expected = aggregate_ref_along_axis(group_idx, a, func=func, axis=axis, **kwargs)
-        _assert_same_answer(impl.aggregate(group_idx, a, func=func, axis=axis, **kwargs), expected)
+        desired = aggregate_ref_along_axis(group_idx, a, func=func, axis=axis, **kwargs)
+        _assert_same_answer(impl.aggregate(group_idx, a, func=func, axis=axis, **kwargs), desired)
 
 
 @pytest.mark.parametrize(("func", "call", "kind", "dims"), _REFUSED_AS_REFERENCE)
@@ -281,6 +281,6 @@ def test_along_axis_answers_into_out(impl):
     # the answer of the flat call is written into the array the caller hands
     a = _values("M8[s]")
     out = np.empty((3, 3), dtype=a.dtype)
-    got = impl.aggregate(np.array([0, 0, 1, 1]), a, func="nanmax", axis=1, size=3, out=out)
-    assert got is out
+    actual = impl.aggregate(np.array([0, 0, 1, 1]), a, func="nanmax", axis=1, size=3, out=out)
+    assert actual is out
     np.testing.assert_array_equal(out, impl.aggregate(np.array([0, 0, 1, 1]), a, func="nanmax", axis=1, size=3))
