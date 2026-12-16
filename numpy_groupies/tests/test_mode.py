@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies.tests.helpers import numba_only
+from numpy_groupies.tests.helpers import not_purepy, numba_only
 
 
 def test_answers_most_frequent_value_of_every_group(impl):
@@ -41,6 +41,7 @@ def test_group_of_nothing_but_missing_values_takes_fill_value(impl):
     np.testing.assert_array_equal(impl.aggregate(group_idx, a, func="mode", size=3, fill_value=-1.0), [2.0, -1.0, -1.0])
 
 
+@not_purepy("pure python answers python numbers")
 def test_keeps_dtype_of_values(impl):
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([3, 1, 2, 2], dtype=np.int32)

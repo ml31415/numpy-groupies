@@ -92,7 +92,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 
 | Rule | Decided in | Status |
 |---|---|---|
-| It answers Python numbers of the kind of the dtype asked for (`bool`, `int`, `float`, `complex`), by the rules above; it has no width and computes exactly, so an `int8` answer is not wrapped - the range of a narrower integer dtype is checked on the exact answer, and refused where it does not hold it. Nor does it compute in a wider dtype asked for or widened for a fill. | #276, #318 | in force |
+| It answers Python numbers of the kind of the dtype asked for (`bool`, `int`, `float`, `complex`), by the rules above, and without a dtype the Python numbers of the kind of the answer, never a NumPy scalar; it has no width and computes exactly, so an `int8` answer is not wrapped - the range of a narrower integer dtype is checked on the exact answer, and refused where it does not hold it. Nor does it compute in a wider dtype asked for or widened for a fill. | #276, #318 | in force |
 | Dates, durations and compiled kernels are not part of it. | | in force |
 
 ## For contributors
