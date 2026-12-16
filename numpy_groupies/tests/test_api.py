@@ -29,6 +29,7 @@ from numpy_groupies.tests.helpers import (
     random_values,
 )
 from numpy_groupies.validation import (
+    CALLABLE_TAKES_NO_DDOF,
     EMPTY_GROUP_IDX,
     FILL_NONE_NOT_HELD,
     FILL_NOT_COUNT,
@@ -313,6 +314,16 @@ def test_callable_of_caller_runs_as_is(impl):
     a = np.array([1.0, 2.0, 3.0])
     actual = impl.aggregate(group_idx, a, func=len)
     assert np.asarray(actual)[0] == 42.0
+
+
+def test_callable_of_caller_takes_no_ddof(impl):
+    """A callable of the caller is called with the values of a group alone, so a ``ddof`` is refused, not dropped."""
+
+    def spread(x):
+        return x.max() - x.min()
+
+    with pytest.raises(TypeError, match=re.escape(CALLABLE_TAKES_NO_DDOF.format(func="spread"))):
+        impl.aggregate(np.array([0, 0, 1]), np.array([1.0, 2.0, 3.0]), func=spread, ddof=1)
 
 
 def test_custom_callable_gets_values_in_order_of_input(impl):
