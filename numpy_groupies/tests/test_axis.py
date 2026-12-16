@@ -303,6 +303,7 @@ def test_holes_in_multidim_size(impl):
         assert actual[2, 3] == desired or desired != desired
 
     actual = impl.aggregate(group_idx, a, func="array", size=(3, 4))
+    assert actual.shape == (3, 4)
     assert len(actual[2, 3]) == 0
 
 

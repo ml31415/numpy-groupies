@@ -9,13 +9,11 @@ container - and the comparison of two such results is the helper of this
 module, which the other test modules use as well.
 """
 
-import itertools
 import re
 
 import numpy as np
 import pytest
 
-from numpy_groupies.npg_numba import aggregate
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_same_result
 from numpy_groupies.validation import NEGATIVE_INDICES, SCALAR_INPUT_REFUSED, TOO_LARGE_FOR_SIZE
@@ -57,9 +55,10 @@ def test_aliases(impl, func):
     np.testing.assert_array_equal(actual[1], [1.0, 2.0])
 
 
-@pytest.mark.parametrize("fill_value", [None, -1, np.nan], ids=["none", "int", "nan"])
+@pytest.mark.parametrize("fill_value", [None, -1, np.nan, []], ids=["none", "int", "nan", "empty"])
 def test_fill_value(impl, fill_value):
-    # a group without values takes the fill value
+    # a group without values takes the fill value; an empty sequence leaves
+    # the empty sequence of the group alone
     group_idx = np.array([0, 2, 2])
     a = np.arange(3.0)
     actual = impl.aggregate(group_idx, a, func="array", fill_value=fill_value)
@@ -70,43 +69,16 @@ def test_fill_value(impl, fill_value):
         np.testing.assert_equal(actual[1], fill_value)
 
 
-def test_empty_fill_value(impl):
-    # an empty sequence leaves the empty sequence of the group alone
-    group_idx = np.array([0, 2, 2])
-    a = np.arange(3.0)
-    actual = impl.aggregate(group_idx, a, func="array", fill_value=[])
-    assert len(actual[1]) == 0
-
-
-def test_multidimensional_labels(impl):
-    # the labels name a group by coordinate, and a hole in them is a group
-    # without values (issue #32)
-    group_idx = np.array(list(itertools.product(range(3), range(4)))).T[:, :-1]
-    a = np.arange(11, dtype=float)
-    actual = impl.aggregate(group_idx, a, func="array", size=(3, 4))
-    assert actual.shape == (3, 4)
-    assert len(actual[2, 3]) == 0
-
-
-def test_keeps_dtype(impl):
+@pytest.mark.parametrize("dtype", [np.float16, np.longdouble])
+def test_keeps_dtype(impl, dtype):
     # the values are handed out as they are - the float16 of the input is not
-    # widened to float32 the way the kernels widen it
+    # widened to float32 the way the kernels widen it, and the float128 no
+    # compiled driver can place is copied around by the numpy implementation
     group_idx = np.array([0, 0, 1])
-    a = np.array([1.5, 2.5, 3.5], dtype=np.float16)
+    a = np.array([1.5, 2.5, 3.5], dtype=dtype)
     actual = impl.aggregate(group_idx, a, func="array")
     np.testing.assert_array_equal(actual[0], [1.5, 2.5])
-    assert np.asarray(actual[0]).dtype == np.float16
-
-
-def test_keeps_widest_float(impl):
-    # float128 is no dtype a compiled driver can place - numba refuses it
-    # while typing - so the values are copied around by the numpy
-    # implementation, which keeps them exact
-    group_idx = np.array([0, 0, 1])
-    a = np.array([1.5, 2.5, 3.5], dtype=np.longdouble)
-    actual = impl.aggregate(group_idx, a, func="array")
-    np.testing.assert_array_equal(actual[0], [1.5, 2.5])
-    assert np.asarray(actual[0]).dtype == np.longdouble
+    assert np.asarray(actual[0]).dtype == dtype
 
 
 @pytest.mark.parametrize("values", ["a_nans", "a_complex"], ids=["nan", "complex"])
@@ -123,22 +95,16 @@ def test_keeps_values_of_block(impl, block, values):
     assert_same_result(actual, desired, "array")
 
 
-def test_scalar_is_refused(impl):
-    # a scalar stands for one value, which the collecting function cannot take
-    group_idx = np.array([0, 1, 1])
-    with pytest.raises(ValueError, match=re.escape(SCALAR_INPUT_REFUSED)):
-        impl.aggregate(group_idx, 1.0, func="array")
-
-
-def test_negative_labels_are_refused(impl):
-    group_idx = np.array([0, 1, 1])
-    a = np.arange(3.0)
-    with pytest.raises(ValueError, match=NEGATIVE_INDICES):
-        impl.aggregate(group_idx - 1, a, func="array")
-
-
-def test_collecting_refuses_index_beyond_size():
-    group_idx = np.array([0, 1, 1])
-    a = np.arange(3.0)
-    with pytest.raises(ValueError, match=re.escape(TOO_LARGE_FOR_SIZE.format(size=1))):
-        aggregate(group_idx, a, func="array", size=1)
+@pytest.mark.parametrize(
+    ("group_idx", "a", "size", "message"),
+    [
+        # a scalar stands for one value, which the collecting function cannot take
+        ([0, 1, 1], 1.0, None, re.escape(SCALAR_INPUT_REFUSED)),
+        ([-1, 0, 0], np.arange(3.0), None, NEGATIVE_INDICES),
+        ([0, 1, 1], np.arange(3.0), 1, re.escape(TOO_LARGE_FOR_SIZE.format(size=1))),
+    ],
+    ids=["scalar", "negative label", "label beyond size"],
+)
+def test_collecting_refuses(impl, group_idx, a, size, message):
+    with pytest.raises(ValueError, match=message):
+        impl.aggregate(np.array(group_idx), a, func="array", size=size)
