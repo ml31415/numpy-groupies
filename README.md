@@ -30,6 +30,7 @@ Group 2 never occurs in `group_idx`, so its slot is filled with `fill_value`.
 [Installation](#installation) ·
 [Quickstart](#quickstart) ·
 [Input forms](#input-forms) ·
+[Named columns](#named-columns-pandas-and-polars) ·
 [Functions](#functions) ·
 [Helper tools](#helper-tools) ·
 [Implementations](#implementations) ·
@@ -42,7 +43,7 @@ Group 2 never occurs in `group_idx`, so its slot is filled with `fill_value`.
 - **One call, many functions.** The usual reductions plus `median`, `quantile`/`percentile`, `skew`/`kurt`, `sort` (ascending or descending), `topk` (the k largest values of each group), `mode` (the most frequent value of each group), `trapezoid`, the cumulative `cumsum`/`cumprod`/`cummin`/`cummax`, `argmin`/`argmax`, `array` (collect the members of each group) and any custom callable. Every reduction has a `nan…` variant - the `topk` and the `mode` have none, their missing values are in no selection.
 - **Array in, array out.** Plain NumPy arrays, no DataFrame and no index. The result is an array indexed by group label, with empty groups filled with the value you choose. Multi-dimensional output (N-D binning) and aggregation along an `axis` are built in.
 - **Usable inside your own jitted code.** Every Numba kernel is `@njit`-callable, so group statistics can sit inside your own compiled loops.
-- **Numerically careful.** Integer sums, running sums and variances accumulate in a dtype wide enough not to wrap around (the ladder widens with the number of the rows of the call, skipped rows included, to 32, then 64 bits, and never across the sign), products and squared sums land in the wide accumulator of the input's own sign (`int64` signed, `uint64` unsigned - `int64` and `uint64` input wrap like numpy's own), NaN handling follows NumPy, and complex and `float16` input are supported. The pure-Python implementation accumulates in Python numbers, which do not wrap: the sums and products of values at the end of the ladder are exact there where the NumPy and the Numba implementation wrap like numpy's own.
+- **Numerically careful.** Integer sums widen with the number of rows so they do not wrap where a wider integer exists, products accumulate in `int64` or `uint64`, NaN handling follows NumPy, and complex and `float16` input are supported. The rules are collected in [docs/rules.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/rules.md).
 - **Light on dependencies.** NumPy is the only requirement; Numba is optional and only makes things faster. A pure-Python implementation is included as a fallback.
 
 ## Installation
@@ -50,6 +51,7 @@ Group 2 never occurs in `group_idx`, so its slot is filled with `fill_value`.
 ```sh
 pip install numpy_groupies            # NumPy implementation
 pip install "numpy_groupies[fast]"    # + Numba for the fastest implementation
+pip install "numpy_groupies[pandas]"  # + pandas for npg.groupby on DataFrames (or [polars])
 conda install -c conda-forge numpy_groupies
 ```
 
@@ -86,11 +88,11 @@ npg.aggregate(np.array([0, 1, 0, 1, 0]), np.array([1, 2, 3, 4, 5]), func="cumsum
 **Custom functions.** Any callable works. Non-numeric output needs `dtype=object` (which no named function but `array` answers in), and since the default fill value of a custom function cannot be guessed, give one explicitly. Use the NumPy implementation for this: Numba can only compile numeric functions, so with Numba installed the plain `aggregate` fails on the string example below — and it compiles *functions*, so a callable object (a `functools.partial`, a dataclass with `__call__`) is for the NumPy implementation as well.
 
 ```python
-import numpy_groupies.npg_numpy as npg
+from numpy_groupies import npg_numpy
 
 group_idx = np.array([1, 0, 1, 4, 1])
 a = np.array([12.0, 3.2, -15, 88, 12.9])
-npg.aggregate(group_idx, a, func=lambda x: " or ".join(map(str, x)), fill_value="", dtype=object)
+npg_numpy.aggregate(group_idx, a, func=lambda x: " or ".join(map(str, x)), fill_value="", dtype=object)
 # array(['3.2', '12.0 or -15.0 or 12.9', '', '', '88.0'], dtype=object)
 ```
 
@@ -99,12 +101,12 @@ npg.aggregate(group_idx, a, func=lambda x: " or ".join(map(str, x)), fill_value=
 ```python
 import numba as nb
 import numpy as np
-import numpy_groupies.npg_numba as npg
+from numpy_groupies import npg_numba
 
 @nb.njit
 def zscore(group_idx, a):
-    mean = npg.mean(group_idx, a)
-    std = npg.std(group_idx, a)
+    mean = npg_numba.mean(group_idx, a)
+    std = npg_numba.std(group_idx, a)
     scale = np.where(std > 0, std, 1.0)
     return (a - mean[group_idx]) / scale[group_idx]
 ```
@@ -112,11 +114,11 @@ def zscore(group_idx, a):
 The same call from Python reaches the same compiled code — the same arguments, the same result, only no jitted caller around it. Called from Python a kernel takes the threads of the machine where that pays, like `aggregate()`; inside jitted code it runs on the thread of its caller:
 
 ```python
-npg.mean(group_idx, a)              # the mean of every group
-npg.std(group_idx, a, ddof=1)       # the argument the function has of its own, by its own name
+npg_numba.mean(group_idx, a)              # the mean of every group
+npg_numba.std(group_idx, a, ddof=1)       # the argument the function has of its own, by its own name
 ```
 
-A kernel is a lean thing: it takes flat 1-D input with integer indices and runs none of the validation and dtype resolution of `aggregate()` — the narrow integer sum always widens to `int64`, and `dtype`/`order`/`axis`/`out` are not its business. `aggregate()` — `npg.aggregate` of the Numba module, or `npg.aggregate` of the package once Numba is installed — is the one that knows all of that.
+A kernel is a lean thing: it takes flat 1-D input with integer indices and runs none of the validation and dtype resolution of `aggregate()` — the narrow integer sum always widens to `int64`, and `dtype`/`order`/`axis`/`out` are not its business. `aggregate()` — `npg_numba.aggregate`, or `npg.aggregate` of the package once Numba is installed — is the one that knows all of that.
 
 **Multi-dimensional output.** Give `group_idx` one row per output dimension — here, 1000 values binned into a 15×15×15 cube:
 
@@ -149,9 +151,9 @@ group_idx = np.array([3, 0, 0, 1, 0, 3, 5, 5, 0, 4])
 a = np.array([13.2, 3.5, 3.5, -8.2, 3.0, 13.4, 99.2, -7.1, 0.0, 53.7])
 
 npg.aggregate(group_idx, a, func="sum", fill_value=0)
-# array([ 10. ,  -8.2,   0. ,  26.6,  53.7,  92.1])
+# array([10. , -8.2,  0. , 26.6, 53.7, 92.1])
 pd.Series(a).groupby(group_idx).sum().reindex(range(group_idx.max() + 1), fill_value=0).to_numpy()
-# array([ 10. ,  -8.2,   0. ,  26.6,  53.7,  92.1])
+# array([10. , -8.2,  0. , 26.6, 53.7, 92.1])
 ```
 
 ## Named columns, pandas and polars
@@ -159,9 +161,10 @@ pd.Series(a).groupby(group_idx).sum().reindex(range(group_idx.max() + 1), fill_v
 `npg.groupby` groups named columns by their keys - a mapping of arrays, or a `DataFrame` or `Series` of pandas or polars, which then answers an object of the same library:
 
 ```python
-npg.groupby(df, "key")["value"].mean()
+df = pd.DataFrame({"key": ["b", "a", "b", "a"], "day": [1, 1, 2, 2], "x": [1.0, 2.0, 3.0, 4.0], "y": [5.0, 6.0, 7.0, 8.0]})
+npg.groupby(df, "key")["x"].mean()
 df.npg.groupby(["key", "day"])[["x", "y"]].sum()
-npg.groupby({"key": keys, "x": x}, "key").sum()   # no pandas needed
+npg.groupby({"key": ["b", "a", "b"], "x": [1.0, 2.0, 3.0]}, "key").sum()   # no pandas needed
 ```
 
 pandas and polars are no dependencies and are not imported by the package itself. [docs/pandas.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/pandas.md) says what is there and where the answers differ from the ones of pandas.
@@ -196,7 +199,7 @@ Output size defaults to `max(group_idx) + 1` per dimension; pass `size=` to fix 
 | Sorting (size of input)         | `sort` (`reverse=True` for descending) |
 | Collect group members           | `array` |
 
-Not every implementation supports every function — the [function reference](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md) has the exact semantics, default fill values, complex-number behaviour and a function × implementation matrix. The rules that hold across all functions and implementations (dtypes, fill values, dates, refusals) and the decisions behind them are collected in [docs/rules.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/rules.md).
+The [function reference](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md) has the exact semantics, default fill values, complex-number behaviour and a function × implementation matrix. The rules that hold across all functions and implementations (dtypes, fill values, dates, refusals) and the decisions behind them are collected in [docs/rules.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/rules.md).
 
 Every function is also a name of its own, with the function in the name instead of in the `func` argument. The name takes the arguments of its function — the `ddof` of the variance, the `q` of the quantile, the `dx` of the trapezoid, the `reverse` of the sort, the `k` and the `largest` of the topk — and the rest like `aggregate` itself:
 
@@ -208,8 +211,8 @@ npg.quantile(group_idx, a, q=0.9)   # the same as func="quantile", q=0.9
 The same names are the attributes of the module of every implementation, so an implementation can be chosen and used the same way:
 
 ```python
-import numpy_groupies.npg_numpy as npg
-npg.mean(group_idx, a)              # the numpy implementation
+from numpy_groupies import npg_numpy
+npg_numpy.mean(group_idx, a)        # the numpy implementation
 ```
 
 The Numba module carries the kernels there, and a kernel is a leaner thing than the aggregate of the module (see [above](#quickstart)).
@@ -232,11 +235,11 @@ The rest of the exports are small and situational: `unpack` (broadcast a per-gro
 
 ### The cache of the compiled kernels
 
-The Numba backend compiles its kernels on the first call and caches them on the disk, so that the next process starts without compiling them again. The cache lives in `$NUMBA_CACHE_DIR` if that variable is set and in `~/.cache/numba/numpy_groupies` otherwise — *not* next to the source, where the cache of Numba would put it: Numba never cleans its cache up, and the cache of an installed package would sit in the installation directory, survive the uninstallation and leave a broken installation behind ([numba #9312](https://github.com/numba/numba/issues/9312)).
+The Numba backend compiles its kernels on the first call and caches them on the disk, in `$NUMBA_CACHE_DIR` if that variable is set and in `~/.cache/numba/numpy_groupies` otherwise — not next to the source, where the cache would survive the uninstallation of the package ([numba #9312](https://github.com/numba/numba/issues/9312)).
 
-The names of the cached kernels carry their identity: the source of the kernel and everything Numba compiles into it — the helpers it calls, the classes of its states, the constants it reads — the minor version of Numpy, the version of Numba and the settings of Numba that change the machine code. A kernel whose identity changed is compiled anew; Numba alone would serve the old machine code of a kernel whose helper changed. The compiles of different identities — of two settings of Numba, say — are kept beside each other, and each is removed a week after their last use (`NUMPY_GROUPIES_CACHE_MAX_UNUSED_DAYS` sets the days, 0 keeps them for good). The names carry a cache revision of the package as well, which goes up when the files of the versions before are to be cleaned up; Numba would leave those behind for good. The package removes them itself: the first import of a new revision sweeps the files of the older ones out of the directory.
+A kernel is compiled anew when its identity changes: its source and the helpers, states and constants compiled into it, the minor version of NumPy, the version of Numba and the settings of Numba that change the machine code. A compile is removed a week after its last use (`NUMPY_GROUPIES_CACHE_MAX_UNUSED_DAYS` sets the days, 0 keeps it), and the first import of a new cache revision of the package removes the files of the older ones.
 
-`npg.purge_cache()` removes the cache of the package — both the directory above and the leftovers of the versions that cached next to their source — and returns the number of the files it removed. It takes no lock, so purge with no other process of the package running:
+`npg.purge_cache()` removes the cache, and the leftovers of the versions that cached next to their source, and returns the number of the files it removed. It takes no lock, so purge with no other process of the package running:
 
 ```python
 npg.purge_cache()   # the compiled kernels are gone, the next call compiles them anew
@@ -257,18 +260,12 @@ npg.mean(group_idx, a)                    # one of its functions
 
 In the Numba module, the functions are the kernels — the compiled drivers, which are leaner than the aggregate of the module and are the ones jitted code can reach.
 
-The names the package has always carried name the same implementations directly: `aggregate_np` is the aggregate of the numpy implementation, `aggregate_nb` the one of the numba implementation (`None` where numba is not installed) and `aggregate_py` the one of the pure python implementation.
+The older names are kept: `aggregate_np`, `aggregate_nb` (`None` without numba) and `aggregate_py` are the aggregates of the three implementations, and the modules `aggregate_numpy`, `aggregate_numba` and `aggregate_purepy` are `npg_numpy`, `npg_numba` and `npg_purepy`.
 
 ```python
 from numpy_groupies import aggregate_nb as aggregate  # numba
 from numpy_groupies import aggregate_np as aggregate  # numpy
 from numpy_groupies import aggregate_py as aggregate  # pure python
-```
-
-The modules had their names before as well, and the package still carries them: `aggregate_numpy` is `npg_numpy`, `aggregate_numba` is `npg_numba` and `aggregate_purepy` is `npg_purepy`.
-
-```python
-from numpy_groupies import aggregate_numpy as npg  # the same as npg_numpy
 ```
 
 All implementations share the calling syntax, support every function and produce the same results up to floating-point error. An input or an argument an implementation does not take raises `NotImplementedError` - `out=` outside the Numba implementation, and temporal values, `axis` and labels of more dimensions in the pure Python one. The pure Python implementation answers a list of Python numbers, with a `dtype` the ones of its kind (`int` for `int64`, `float` for `float32`), not its width.
@@ -282,7 +279,7 @@ All implementations share the calling syntax, support every function and produce
 | pandas         | numpy, pandas | For benchmarking only: wraps `groupby` (in `numpy_groupies.benchmarks`) and answers what the package answers - a group that holds a NaN with the NaN in the plain functions, without the NaNs in the `nan` ones. |
 | polars         | numpy, polars | For benchmarking only: wraps `group_by` (in `numpy_groupies.benchmarks`). |
 
-> **Gotchas:** with Numba installed, custom callables must be Numba-compilable (numeric code). For the cases that are not, call the NumPy implementation: `import numpy_groupies.npg_numpy as npg`, then `npg.aggregate(group_idx, a, func=my_callable)`.
+> **Gotchas:** with Numba installed, custom callables must be Numba-compilable (numeric code). For the cases that are not, call the NumPy implementation: `from numpy_groupies import npg_numpy`, then `npg_numpy.aggregate(group_idx, a, func=my_callable)`.
 
 ## Performance
 
@@ -326,7 +323,7 @@ The `numpy` and `numba` columns above are not the whole story: NumPy 1.25 brough
 ```sh
 git clone https://github.com/ml31415/numpy-groupies
 cd numpy-groupies
-pip install -e ".[dev]"     # pytest, numba, pandas
+pip install -e ".[dev]"     # pytest, numba, pandas, polars, numbagg, mypy, ruff, pre-commit
 pytest
 ```
 
