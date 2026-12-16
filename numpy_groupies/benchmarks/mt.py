@@ -653,11 +653,10 @@ def run_group_grid(sizes, group_counts, thread_counts, rounds: int, cold: bool):
                         )
 
                     nb.set_num_threads(n_threads)
-                    seq_us = mt_us = float("inf")
-                    seq_median = mt_median = 0.0
-                    for _ in range(rounds):
-                        (seq_us, seq_median), (mt_us, mt_median) = measure_pair(seq, par, repeat)
+                    pairs = [measure_pair(seq, par, repeat) for _ in range(rounds)]
                     nb.set_num_threads(pool)
+                    seq_us, seq_median = min(pair[0] for pair in pairs)
+                    mt_us, mt_median = min(pair[1] for pair in pairs)
 
                     row = {
                         "path": "group",
@@ -718,11 +717,10 @@ def run_gather_grid(sizes, thread_counts, rounds: int, cold: bool):
                 raise SystemExit(f"the parallel gather differs from the sequential one at {n_values} values")
 
             nb.set_num_threads(n_threads)
-            seq_us = mt_us = float("inf")
-            seq_median = mt_median = 0.0
-            for _ in range(rounds):
-                (seq_us, seq_median), (mt_us, mt_median) = measure_pair(seq_call, mt_call, repeat)
+            pairs = [measure_pair(seq_call, mt_call, repeat) for _ in range(rounds)]
             nb.set_num_threads(pool)
+            seq_us, seq_median = min(pair[0] for pair in pairs)
+            mt_us, mt_median = min(pair[1] for pair in pairs)
 
             row = {
                 "path": "gather",
@@ -757,12 +755,14 @@ def run_overhead(thread_counts, rounds: int) -> list:
         if n_threads > pool:
             continue
         nb.set_num_threads(n_threads)
-        warm_us = cold_us = float("inf")
-        warm_median = cold_median = 0.0
+        warm_rounds = []
+        cold_rounds = []
         for _ in range(rounds):
-            warm_us, warm_median = measure(lambda: empty_parallel(warm), 200)
-            cold_us, cold_median = measure_cold(lambda: empty_parallel(warm), COLD_REPEAT)
+            warm_rounds.append(measure(lambda: empty_parallel(warm), 200))
+            cold_rounds.append(measure_cold(lambda: empty_parallel(warm), COLD_REPEAT))
         nb.set_num_threads(pool)
+        warm_us, warm_median = min(warm_rounds)
+        cold_us, cold_median = min(cold_rounds)
         rows.append(
             {
                 "n_threads": n_threads,
