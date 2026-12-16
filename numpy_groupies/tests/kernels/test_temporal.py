@@ -27,6 +27,7 @@ from numpy_groupies.npg_numba.kernel.temporal import temporal_fill_scalar, tick_
 from numpy_groupies.npg_numba.ops.order import _interpolate_ticks, _tick_pair_average
 from numpy_groupies.temporal import NAT_TICK as NAT
 from numpy_groupies.temporal import resolve_temporal_fill_tick
+from numpy_groupies.tests.helpers import INT64
 from numpy_groupies.validation import INTERPOLATION_FRACTION_OUT_OF_RANGE
 
 # ---------------------------------------------------------------------------
@@ -353,12 +354,7 @@ def test_bare_kernel_reads_unit_of_fill(func):
 # integers: the values are beyond what the reference computes exactly, and a
 # test of the blocks needs no backend.
 
-INT64_MAX = np.iinfo(np.int64).max
-
-
-def _cut(value):
-    # (``int`` of a fraction cuts it towards zero, the rule of the ticks)
-    return int(value)
+# ``int`` of a fraction cuts it towards zero, the rule of the ticks
 
 
 @pytest.mark.parametrize("interpolate", ["python", "compiled"])
@@ -370,13 +366,13 @@ def test_interpolation_of_ticks_is_exact_over_whole_int64_range(rng, interpolate
     # float and the two ends, and random pairs; the middle is the one of the
     # median, bit for bit (``_tick_pair_average``, measured here as well)
     kernel = interpolate_ticks if interpolate == "python" else _interpolate_ticks
-    corners = [NAT, NAT + 1, -(2**62) - 5, -3, -1, 0, 1, 3, 2**53 + 1, 2**62, INT64_MAX - 1, INT64_MAX]
+    corners = [NAT, NAT + 1, -(2**62) - 5, -3, -1, 0, 1, 3, 2**53 + 1, 2**62, INT64.max - 1, INT64.max]
     gammas = [0.0, 1.0, 0.5, 0.25, 0.75, 1 / 3, 0.1, 0.9, 0.49, 0.51, 2.0**-60, 1 - 2.0**-53, 5e-324]
     pairs = [(a, b) for a in corners for b in corners]
-    pairs += [(int(a), int(b)) for a, b in rng.integers(NAT, INT64_MAX, (2_000, 2), dtype=np.int64, endpoint=True)]
+    pairs += [(int(a), int(b)) for a, b in rng.integers(NAT, INT64.max, (2_000, 2), dtype=np.int64, endpoint=True)]
     for (a, b), drawn_gamma in zip(pairs, rng.random(len(pairs))):
         for gamma in [*gammas, float(drawn_gamma)]:
-            desired = _cut(a + (b - a) * Fraction(gamma))
+            desired = int(a + (b - a) * Fraction(gamma))
             assert int(kernel(a, b, gamma)) == desired, (a, b, gamma)
         assert int(kernel(a, b, 0.5)) == int(_tick_pair_average(np.int64(a), np.int64(b)))
 
@@ -457,10 +453,10 @@ def test_bare_tick_mean_is_exact_for_every_span(rng, count):
     # [-2**62, 2**62 + 5] answered a tick near the NaT).  Measured against the
     # python integers, over the corners of the range and random groups drawn
     # over all of it, in one call
-    corners = [NAT + 1, NAT + 2, -(2**62) - 5, -(2**62), -1, 0, 1, 2**62, 2**62 + 5, INT64_MAX - 1, INT64_MAX]
+    corners = [NAT + 1, NAT + 2, -(2**62) - 5, -(2**62), -1, 0, 1, 2**62, 2**62 + 5, INT64.max - 1, INT64.max]
     groups = [[a, b, b][:count] for a in corners for b in corners]
-    groups += [[int(v) for v in rng.integers(NAT + 1, INT64_MAX, count, dtype=np.int64)] for _ in range(500)]
+    groups += [[int(v) for v in rng.integers(NAT + 1, INT64.max, count, dtype=np.int64)] for _ in range(500)]
     group_idx = np.repeat(np.arange(len(groups)), count)
     ticks = np.array(groups, dtype=np.int64).ravel()
     actual = npg_numba.dispatching._tick_ops["mean"](group_idx, ticks, len(groups))
-    assert [int(tick) for tick in actual] == [_cut(Fraction(sum(group), count)) for group in groups]
+    assert [int(tick) for tick in actual] == [int(Fraction(sum(group), count)) for group in groups]

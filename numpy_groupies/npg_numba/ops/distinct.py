@@ -20,8 +20,6 @@ from numpy_groupies.npg_numba.kernel.checks import is_compiled_for
 from numpy_groupies.npg_numba.kernel.rules import rule_int64, rule_same
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.npg_numpy import aggregate as aggregate_np
-from numpy_groupies.registry import FuncName
-from numpy_groupies.typing import AResult
 
 # the cost per value of the sequential kernels (see ``grouped.drivers``): the
 # distinct count and the mode count their values in a hash table, no ordering
@@ -29,6 +27,16 @@ from numpy_groupies.typing import AResult
 NS_PER_VALUE_NUNIQUE = 13.0
 # the distinct count's table, with the counter and the tie-break besides
 NS_PER_VALUE_MODE = 14.0
+
+
+@njit_stable
+def _table_capacity(n: int) -> int:
+    """the slots for a block of ``n`` values - two per value, so the table is
+    never more than half full and the probing stays short."""
+    capacity = 1
+    while capacity < 2 * n:
+        capacity *= 2
+    return capacity
 
 
 @njit_stable
@@ -97,10 +105,7 @@ def _nunique_reduce_group_factory(nans: bool) -> Callable[..., None]:
             return  # untouched group, keeps the fill value
         # this group's table holds only as many slots as it needs - the slots of
         # the other groups are not touched
-        mask = 1
-        while mask < 2 * n:
-            mask *= 2
-        mask -= 1
+        mask = _table_capacity(n) - 1
         slots, gens = table
         distinct, has_nan = _count_distinct(a_sorted, starts[g], n, slots, gens, g, mask)
         if has_nan and not nans:
@@ -113,16 +118,6 @@ def _nunique_reduce_group_factory(nans: bool) -> Callable[..., None]:
         out[g] = distinct
 
     return reduce_group
-
-
-@njit_stable
-def _table_capacity(n: int) -> int:
-    """the slots for a block of ``n`` values - two per value, so the table is
-    never more than half full and the probing stays short."""
-    capacity = 1
-    while capacity < 2 * n:
-        capacity *= 2
-    return capacity
 
 
 @njit_stable
@@ -139,28 +134,11 @@ _nunique_driver_factory, _nunique_mt_driver_factory = group_driver_factories(
 )
 
 
-def _aggregate_with_numpy(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[Any],
-    func: FuncName,
-    size: Any,
-    fill_value: Any,
-    order: Any,
-    dtype: Any,
-    axis: Any,
-    **kwargs: Any,
-) -> AResult:
-    """A column of strings: the hash of this module is compiled for numbers,
-    so the numpy implementation counts the distinct strings and finds the
-    most frequent one."""
-    return aggregate_np(
-        group_idx, a, func, size=size, fill_value=fill_value, order=order, dtype=dtype, axis=axis, **kwargs
-    )
-
-
+# a column of strings: the hash of this module is compiled for numbers, so the
+# numpy implementation counts the distinct strings and finds the most frequent one
 nunique_k = build_custom_kernel(
     "nunique",
-    fallback=_aggregate_with_numpy,
+    fallback=aggregate_np,
     placeable=is_compiled_for,
     driver_factory=_nunique_driver_factory,
     mt_driver_factory=_nunique_mt_driver_factory,
@@ -205,10 +183,7 @@ def _mode_reduce_group(
     slots, gens, slot_counts = table
     # the table of this group holds only as many slots as the group needs -
     # the slots of the other groups are not touched
-    mask = 1
-    while mask < 2 * n:
-        mask *= 2
-    mask -= 1
+    mask = _table_capacity(n) - 1
     best_count = 0
     best_value = a_sorted[starts[g]]
     for i in range(starts[g], starts[g] + n):
@@ -264,7 +239,7 @@ _mode_driver_factory, _mode_mt_driver_factory = group_driver_factories(
 
 mode_k = build_custom_kernel(
     "mode",
-    fallback=_aggregate_with_numpy,
+    fallback=aggregate_np,
     placeable=is_compiled_for,
     driver_factory=_mode_driver_factory,
     mt_driver_factory=_mode_mt_driver_factory,

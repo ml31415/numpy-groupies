@@ -17,6 +17,7 @@ import pytest
 from numpy_groupies import npg_numba
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import not_numba, numba_only
+from numpy_groupies.validation import OBJECT_COLUMN_NOT_FOR_NUMBA
 
 # the labels of the tests below: two groups with values, one without
 GROUP_IDX = np.array([0, 0, 1])
@@ -40,70 +41,35 @@ def _assert_same(actual, desired):
             assert one == other
 
 
+# (the reference answers no object column of numbers or texts: it fills with
+# the dtype of the values, so the answers are written down)
 @not_numba
-def test_min_and_max_of_object_column(impl):
-    # the values are ordered the way python orders them
-    a = _object([3, 1, 2])
-    _assert_same(impl.aggregate(GROUP_IDX, a, func="min", size=SIZE), [1, 2, np.nan])
-    _assert_same(impl.aggregate(GROUP_IDX, a, func="max", size=SIZE), [3, 2, np.nan])
-
-
-@not_numba
-def test_min_and_max_of_text_column(impl):
-    a = _object(["b", "a", "c"])
-    _assert_same(impl.aggregate(GROUP_IDX, a, func="min", size=SIZE), ["a", "c", np.nan])
-    _assert_same(impl.aggregate(GROUP_IDX, a, func="max", size=SIZE), ["b", "c", np.nan])
-
-
-@not_numba
-def test_nan_wins_in_object_group(impl):
-    # a nan of a group wins over its other values, like numpy's min and max
-    a = _object([1.0, np.nan, 3.0])
-    actual = impl.aggregate(GROUP_IDX, a, func="min", size=SIZE)
-    assert np.isnan(actual[0])
-    assert actual[1] == 3.0
-
-
-@not_numba
-def test_nan_wins_over_text(impl):
-    # the nan is not compared with the other values: numpy's object loop
-    # would raise for a text and a nan
-    a = _object(["a", np.nan, "c"])
-    actual = impl.aggregate(GROUP_IDX, a, func="min", size=SIZE)
-    assert np.isnan(actual[0])
-    assert actual[1] == "c"
-
-
-@not_numba
-def test_nan_variants_skip_the_nan(impl):
-    a = _object([1.0, np.nan, 3.0])
-    _assert_same(impl.aggregate(GROUP_IDX, a, func="nanmin", size=SIZE), [1.0, 3.0, np.nan])
-    _assert_same(impl.aggregate(GROUP_IDX, a, func="nanmax", size=SIZE), [1.0, 3.0, np.nan])
-
-
-@not_numba
-def test_arg_extremes_of_object_column(impl):
-    a = _object([3, 1, 2])
-    _assert_same(impl.aggregate(GROUP_IDX, a, func="argmin", size=SIZE), [1, 2, -1])
-    _assert_same(impl.aggregate(GROUP_IDX, a, func="argmax", size=SIZE), [0, 2, -1])
-
-
-@not_numba
-def test_group_with_nan_has_no_position(impl):
-    # a group holding a nan has no extreme to point at
-    a = _object([1.0, np.nan, 3.0])
-    _assert_same(impl.aggregate(GROUP_IDX, a, func="argmin", size=SIZE), [-1, 2, -1])
-    # the nan variants point at the extreme of the other values
-    _assert_same(impl.aggregate(GROUP_IDX, a, func="nanargmin", size=SIZE), [0, 2, -1])
-
-
-@not_numba
-def test_fill_of_group_without_values(impl):
-    # an object column holds a nan, so the nan is the fill of the group
-    # without values
-    a = _object([1, 2, 3])
-    actual = impl.aggregate(GROUP_IDX, a, func="min", size=SIZE)
-    assert np.isnan(actual[2])
+@pytest.mark.parametrize(
+    ("func", "values", "desired"),
+    [
+        # the values are ordered the way python orders them, and the group
+        # without values holds the nan an object column holds
+        ("min", [3, 1, 2], [1, 2, np.nan]),
+        ("max", [3, 1, 2], [3, 2, np.nan]),
+        ("min", ["b", "a", "c"], ["a", "c", np.nan]),
+        ("max", ["b", "a", "c"], ["b", "c", np.nan]),
+        # a nan of a group wins over its other values, like numpy's min and
+        # max; it is not compared with a text, which numpy's object loop would
+        # raise for
+        ("min", [1.0, np.nan, 3.0], [np.nan, 3.0, np.nan]),
+        ("min", ["a", np.nan, "c"], [np.nan, "c", np.nan]),
+        ("nanmin", [1.0, np.nan, 3.0], [1.0, 3.0, np.nan]),
+        ("nanmax", [1.0, np.nan, 3.0], [1.0, 3.0, np.nan]),
+        ("argmin", [3, 1, 2], [1, 2, -1]),
+        ("argmax", [3, 1, 2], [0, 2, -1]),
+        # a group holding a nan has no extreme to point at, the nan variants
+        # point at the extreme of the other values
+        ("argmin", [1.0, np.nan, 3.0], [-1, 2, -1]),
+        ("nanargmin", [1.0, np.nan, 3.0], [0, 2, -1]),
+    ],
+)
+def test_extremes_of_object_column(impl, func, values, desired):
+    _assert_same(list(impl.aggregate(GROUP_IDX, _object(values), func=func, size=SIZE)), desired)
 
 
 # a group that opens with a nan, one with a nan after its first value, and one
@@ -155,7 +121,7 @@ def test_running_sum_of_text_column(impl, func):
 @numba_only
 def test_numba_refuses_object_column(impl):
     a = _object([1, 2, 3])
-    with pytest.raises(TypeError, match="object column"):
+    with pytest.raises(TypeError, match=OBJECT_COLUMN_NOT_FOR_NUMBA):
         impl.aggregate(GROUP_IDX, a, func="min", size=SIZE)
 
 
@@ -170,5 +136,5 @@ def test_numba_collects_object_column(impl):
 
 def test_bare_kernel_refuses_object_column():
     a = _object([1, 2, 3])
-    with pytest.raises(TypeError, match="object column"):
+    with pytest.raises(TypeError, match=OBJECT_COLUMN_NOT_FOR_NUMBA):
         npg_numba.min(GROUP_IDX, a, SIZE)

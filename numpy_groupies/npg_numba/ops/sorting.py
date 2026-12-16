@@ -77,6 +77,18 @@ def _count_ahead_of_nans(a_sorted: npt.NDArray[np.number], begin: int, size_g: i
 
 
 @njit_stable
+def _reverse_block(arr: npt.NDArray[Any], lo: int, hi: int) -> None:
+    """``arr[lo:hi]`` reversed in place."""
+    hi -= 1
+    while lo < hi:
+        v = arr[lo]
+        arr[lo] = arr[hi]
+        arr[hi] = v
+        lo += 1
+        hi -= 1
+
+
+@njit_stable
 def _order_block(a_sorted: npt.NDArray[np.number], begin: int, size_g: int, reverse: bool) -> npt.NDArray[np.number]:
     """order one group-block of the flat array, descending if ``reverse``.
 
@@ -101,13 +113,7 @@ def _order_block(a_sorted: npt.NDArray[np.number], begin: int, size_g: int, reve
     else:
         m = sort_block(a_sorted, begin, begin + size_g)
     if reverse:
-        lo, hi = begin, begin + m - 1
-        while lo < hi:
-            v = a_sorted[lo]
-            a_sorted[lo] = a_sorted[hi]
-            a_sorted[hi] = v
-            lo += 1
-            hi -= 1
+        _reverse_block(a_sorted, begin, begin + m)
     return a_sorted
 
 
@@ -200,7 +206,8 @@ def _sort_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
         _scatter(group_idx, a_sorted, starts, out, fill_value)
         return out
 
-    return njit_stable(driver, name=f"{'nan' if nans else ''}sort_driver")
+    # (sort has no nan variant)
+    return njit_stable(driver, name="sort_driver")
 
 
 def _sort_mt_driver_factory(
@@ -254,7 +261,7 @@ def _sort_mt_driver_factory(
         _scatter(group_idx, a_sorted, starts, out, fill_value)
         return out
 
-    return njit_stable(mt_driver, name=f"{'nan' if nans else ''}sort_mt_driver", parallel=True)
+    return njit_stable(mt_driver, name="sort_mt_driver", parallel=True)
 
 
 sort_k = build_custom_kernel(
@@ -280,7 +287,7 @@ sort_k = build_custom_kernel(
 # ---------------------------------------------------------------------------
 
 
-@njit_stable(name="compact_valid_numbers")
+@njit_stable
 def _compact_valid(block: npt.NDArray[np.number], begin: int, m: int) -> int:
     """The values of the block that are no missing value, pushed to its front;
     their number handed back.  The write index never runs ahead of the read
@@ -297,7 +304,7 @@ def _compact_valid(block: npt.NDArray[np.number], begin: int, m: int) -> int:
 
 
 @njit_stable
-def _rank_order(values: npt.NDArray[np.number], g: int, k: int, largest: int) -> None:
+def _rank_order(values: npt.NDArray[np.number], g: int, k: int, largest: bool) -> None:
     """The k values of the row in the order of their rank - largest first when
     ``largest`` is true, smallest otherwise.  The row holds no missing value:
     the selection took them out before.
@@ -314,14 +321,8 @@ def _rank_order(values: npt.NDArray[np.number], g: int, k: int, largest: int) ->
         row = np.empty(k, values.dtype)
         row[:] = values[g, :k]
         sort_block(row, 0, k)
-        if largest != 0:
-            lo, hi = 0, k - 1
-            while lo < hi:
-                v = row[lo]
-                row[lo] = row[hi]
-                row[hi] = v
-                lo += 1
-                hi -= 1
+        if largest:
+            _reverse_block(row, 0, k)
         values[g, :k] = row
         return
     for i in range(1, k):
@@ -330,7 +331,7 @@ def _rank_order(values: npt.NDArray[np.number], g: int, k: int, largest: int) ->
         while j >= 0:
             w = values[g, j]
             # the order of the package: the larger value comes first
-            before = is_less(w, v) if largest != 0 else is_less(v, w)
+            before = is_less(w, v) if largest else is_less(v, w)
             if not before:
                 break
             values[g, j + 1] = w
@@ -346,7 +347,7 @@ def _topk_group(
     out: npt.NDArray[np.number],
     g: int,
     k: int,
-    largest: int,
+    largest: bool,
 ) -> None:
     """The k largest (or smallest) values of the block, into the row ``g``.
 
@@ -364,7 +365,7 @@ def _topk_group(
             out[g, i] = block[begin + i]
         _rank_order(out, g, m, largest)
         return
-    if largest != 0:
+    if largest:
         border_index = begin + m - k
     else:
         border_index = begin + k - 1
@@ -372,7 +373,7 @@ def _topk_group(
     found = 0
     for i in range(begin, begin + m):
         v = block[i]
-        if largest != 0:
+        if largest:
             better = is_less(border, v)
         else:
             better = is_less(v, border)
@@ -391,8 +392,6 @@ def _topk_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
     """The compiled driver of the topk: the values placed in their blocks, the
     missing values pushed to the block's end, the k wanted ones selected out
     of what is left."""
-
-    compact = _compact_valid
 
     def driver(
         group_idx: npt.NDArray[np.integer],
@@ -413,7 +412,7 @@ def _topk_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
             return out
         for g in range(n_groups):
             if counts[g] > 0:
-                m = compact(a_sorted, starts[g], counts[g])
+                m = _compact_valid(a_sorted, starts[g], counts[g])
                 if m > 0:
                     _topk_group(a_sorted, starts[g], m, out, g, k, largest)
         return out
@@ -427,8 +426,6 @@ def _topk_mt_driver_factory(
     """The parallel driver of the topk: the blocks cut into ranges, one group
     per range - no fold, no lock, the answer of the sequential path bit for
     bit."""
-
-    compact = _compact_valid
 
     def mt_driver(
         n_threads: int,
@@ -463,7 +460,7 @@ def _topk_mt_driver_factory(
                 # the sequential loop's step, on the block of a group no
                 # other thread has touched
                 if counts[g] > 0:
-                    m = compact(a_sorted, starts[g], counts[g])
+                    m = _compact_valid(a_sorted, starts[g], counts[g])
                     if m > 0:
                         _topk_group(a_sorted, starts[g], m, out, g, k, largest)
         return out

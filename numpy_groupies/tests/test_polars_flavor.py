@@ -1,7 +1,5 @@
 """The groupby of the package on polars objects, held against the ``group_by`` of polars."""
 
-from __future__ import annotations
-
 import subprocess
 import sys
 

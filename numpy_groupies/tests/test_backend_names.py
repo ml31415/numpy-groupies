@@ -5,6 +5,10 @@ and ``npg_purepy``; the names they had before are still there and reach the
 same implementations.
 """
 
+import importlib
+
+import pytest
+
 import numpy_groupies
 
 
@@ -15,27 +19,18 @@ def test_modules_of_implementations_carry_their_new_names():
     assert numpy_groupies.npg_purepy.__name__ == "numpy_groupies.npg_purepy"
 
 
-def test_old_paths_of_modules_reach_implementations():
-    """The old paths of the modules reach the implementations.
-
-    The modules are in sys.modules under their old names, so that the path of
-    the import stays.
-    """
-    from numpy_groupies.aggregate_numpy import mean as mean_of_numpy
-    from numpy_groupies.aggregate_purepy import aggregate as aggregate_of_purepy
-
-    assert mean_of_numpy is numpy_groupies.npg_numpy.mean
-    assert aggregate_of_purepy is numpy_groupies.npg_purepy.aggregate
-
-
-def test_old_names_of_modules_reach_implementations():
-    """The old names of the modules are the modules of the implementations."""
-    from numpy_groupies import (
-        aggregate_numba,
-        aggregate_numpy,
-        aggregate_purepy,
-    )
-
-    assert aggregate_numpy.mean is numpy_groupies.npg_numpy.mean
-    assert aggregate_purepy.aggregate is numpy_groupies.npg_purepy.aggregate
-    assert aggregate_numba.mean is numpy_groupies.npg_numba.mean
+@pytest.mark.parametrize(
+    ("old", "new", "name"),
+    [
+        ("aggregate_numpy", "npg_numpy", "mean"),
+        ("aggregate_purepy", "npg_purepy", "aggregate"),
+        ("aggregate_numba", "npg_numba", "mean"),
+    ],
+)
+def test_old_names_of_modules_reach_implementations(old, new, name):
+    """The old names and paths of the modules are the modules of the
+    implementations: they are in sys.modules under their old names, so that
+    the path of an import stays."""
+    module = importlib.import_module(f"numpy_groupies.{old}")
+    assert getattr(numpy_groupies, old) is module
+    assert getattr(module, name) is getattr(getattr(numpy_groupies, new), name)

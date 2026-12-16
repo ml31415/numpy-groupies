@@ -15,14 +15,16 @@ The exact arithmetic of the ticks has a module of its own
 another (:mod:`.kernels.test_temporal`).
 """
 
+import re
 from functools import partial
 
 import numpy as np
 import pytest
 
-from numpy_groupies.functions import answers_one_per_item
+from numpy_groupies.functions import QUANTILE_METHODS, answers_one_per_item
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when, impl_name, not_purepy, numpy_only
+from numpy_groupies.validation import QUANTILE_METHOD_UNKNOWN, TEMPORAL_FUNCTION_REFUSED
 
 pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 
@@ -37,10 +39,6 @@ NAT_FILL_FUNCS = ["min", "max", "first", "last", "mean"]
 # the sum of durations answers a value of the input as well, where the sum of
 # dates names nothing
 DURATION_FILL_FUNCS = [*NAT_FILL_FUNCS, "sum", "nansum"]
-
-
-def is_datetime(a):
-    return np.asarray(a).dtype.kind == "M"
 
 
 # ---------------------------------------------------------------------------
@@ -205,32 +203,27 @@ def test_nan_argreductions_of_temporal_group_match_reference(impl, rng, trial):
         np.testing.assert_array_equal(ours, desired)
 
 
-def test_nan_argreductions_of_temporal_group_answer_fill_of_empty_one(impl):
-    # a group that holds nothing but NaT has nothing to name, and answers the
-    # fill value - like the plain forms of a group without any item
-    group_idx = np.array([0, 0, 1, 1])
-    a = np.array(["NaT", "NaT", "2020-01-01", "2020-02-01"], dtype="datetime64[s]")
-    # the group 0 holds nothing but NaT and answers the fill value - the
-    # group 1 holds 2020-01-01 at the position 2 and 2020-02-01 at the
-    # position 3, so it names the one of its extremes
-    assert list(impl.aggregate(group_idx, a, func="nanargmin", size=2)) == [-1, 2]
-    assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == [-1, 3]
+@pytest.mark.parametrize(
+    ("group_idx", "a", "desired_min", "desired_max"),
+    [
+        # a group that holds nothing but NaT has nothing to name, and answers
+        # the fill value - like the plain forms of a group without any item;
+        # the group 1 names the positions of its extremes
+        ([0, 0, 1, 1], ["NaT", "NaT", "2020-01-01", "2020-02-01"], [-1, 2], [-1, 3]),
+        # the positions are the ones of the input - the NaT at the position 3
+        # is skipped, and does not shift the positions behind it
+        ([0, 0, 1, 1, 1], ["NaT", "2020-01-01", "2020-03-01", "NaT", "2020-02-01"], [1, 4], [1, 2]),
+    ],
+    ids=["group of NaT alone", "positions of input"],
+)
+def test_nan_argreductions_of_temporal_group_name_positions_of_input(impl, group_idx, a, desired_min, desired_max):
+    group_idx = np.array(group_idx)
+    a = np.array(a, dtype="datetime64[s]")
+    assert list(impl.aggregate(group_idx, a, func="nanargmin", size=2)) == desired_min
+    assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == desired_max
 
 
-def test_nan_argreductions_of_temporal_group_keep_positions_of_input(impl, request):
-    # the positions the nan argreductions name are the ones of the input -
-    # the values they skip do not shift them
-    group_idx = np.array([0, 0, 1, 1, 1])
-    a = np.array(
-        ["NaT", "2020-01-01", "2020-03-01", "NaT", "2020-02-01"],
-        dtype="datetime64[s]",
-    )
-    # the group 0 holds 2020-01-01 at the position 1, the group 1 holds
-    # 2020-02-01 at the position 4 - the NaT of the group 1 at the position 3
-    # is skipped, and the position of 2020-03-01 at the position 2 is the
-    # largest of the values that are left
-    assert list(impl.aggregate(group_idx, a, func="nanargmin", size=2)) == [1, 4]
-    assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == [1, 2]
+def test_nan_argreductions_of_temporal_group_skip_nat_beside_extreme_ticks(impl, request):
     # the numpy backend stands in a sentinel for the NaT of a row while it
     # reduces - the smallest tick for the nanargmax and the largest one for
     # the nanargmin - and both sentinels are timestamps of their own: the
@@ -379,7 +372,8 @@ def test_temporal_quantile_refuses_unknown_method(impl):
     # the methods numpy knows are the ones the package knows
     group_idx = np.array([0, 0])
     a = np.array(["2020-01-01", "2020-02-01"], dtype="M8[s]")
-    with pytest.raises(ValueError, match="unknown interpolation method"):
+    message = QUANTILE_METHOD_UNKNOWN.format(method="weibull", known=sorted(QUANTILE_METHODS))
+    with pytest.raises(ValueError, match=re.escape(message)):
         impl.aggregate(group_idx, a, func="quantile", q=0.5, method="weibull", size=1)
 
 
@@ -675,62 +669,38 @@ def test_temporal_fill_of_numbers_is_refused(impl, func, dtype, fill):
         impl.aggregate(group_idx, a, func=func, size=3, fill_value=fill)
 
 
-def test_timedelta_std_is_refused_like_numpy(impl):
-    group_idx = np.array([0, 0])
-    a = np.array([1, 3], dtype="m8[s]")
-    with pytest.raises(TypeError, match="not supported"):
-        impl.aggregate(group_idx, a, func="std", size=1)
-
-
 # ---------------------------------------------------------------------------
 # the refusals - numpy raises for all of these as well
 
-
-@pytest.mark.parametrize(
-    "func",
-    [
-        "sum",
-        "prod",
-        "cumsum",
-        "cumprod",
-        "median",
-        "var",
-        "std",
-        "skew",
-        "kurt",
-        "trapezoid",
-        "sumofsquares",
-    ],
-)
-def test_datetime_refusals(impl, func):
-    # the quantile and the percentile are not among them: numpy computes
-    # them of a datetime64 (numpy/numpy#11620, closed with
-    # numpy/numpy#11627), while the median it cannot - it adds two
-    # middles, and numpy has no addition of datetime64 values
-    kwargs = {"q": 0.5} if func in ("quantile", "percentile") else {}
-    group_idx = np.array([0, 0])
-    a = np.array(["2011-01-01", "2011-03-01"], dtype="M8[s]")
-    with pytest.raises(TypeError, match="not supported"):
-        impl.aggregate(group_idx, a, func=func, size=1, **kwargs)
+# the quantile and the percentile are not among the refusals of dates: numpy
+# computes them of a datetime64 (numpy/numpy#11620, closed with
+# numpy/numpy#11627), while the median it cannot - it adds two middles, and
+# numpy has no addition of datetime64 values
+_DATETIME_REFUSED = [
+    "sum",
+    "prod",
+    "cumsum",
+    "cumprod",
+    "median",
+    "var",
+    "std",
+    "skew",
+    "kurt",
+    "trapezoid",
+    "sumofsquares",
+]
+_TIMEDELTA_REFUSED = ["prod", "cumprod", "var", "std", "skew", "kurt", "trapezoid", "sumofsquares"]
 
 
 @pytest.mark.parametrize(
-    "func",
-    [
-        "prod",
-        "cumprod",
-        "var",
-        "std",
-        "skew",
-        "kurt",
-        "trapezoid",
-        "sumofsquares",
-    ],
+    ("dtype", "func"),
+    [("M8[s]", func) for func in _DATETIME_REFUSED] + [("m8[s]", func) for func in _TIMEDELTA_REFUSED],
 )
-def test_timedelta_refusals(impl, func):
+def test_temporal_refusals(impl, dtype, func):
     group_idx = np.array([0, 0])
-    a = np.array([1, 3], dtype="m8[s]")
-    with pytest.raises(TypeError, match="not supported"):
+    a = np.array([1, 3], dtype=np.int64).view(dtype)
+    words = TEMPORAL_FUNCTION_REFUSED.partition(" - ")[0].format(func=func, dtype=a.dtype)
+    with pytest.raises(TypeError, match=re.escape(words)):
         impl.aggregate(group_idx, a, func=func, size=1)
 
 

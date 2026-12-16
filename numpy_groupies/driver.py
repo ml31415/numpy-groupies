@@ -34,9 +34,9 @@ from numpy_groupies.dtypes import (
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_fill_kind,
+    check_result_fill_value,
     resolve_call_fill_value,
     resolve_fill_value,
-    resolve_result_fill_value,
     unwrap_scalar_fill,
 )
 from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
@@ -56,11 +56,12 @@ from numpy_groupies.registry import (
     get_aliasing,
     get_numpy_aliasing,
     missing_impl_error,
-    resolve_name,
 )
 from numpy_groupies.temporal import check_temporal_position_fill
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
+    NAN_VERSION_SCALAR,
+    OUT_ONLY_NUMBA,
     check_function_arguments,
     check_topk_input,
     check_topk_shape,
@@ -84,7 +85,7 @@ def _drop_nans(
     drops the nans.
     """
     if is_scalar_input(a):
-        raise ValueError("nan-version not supported for scalar input.")
+        raise ValueError(NAN_VERSION_SCALAR)
     if answers_position(funcname) or answers_one_per_item(funcname):
         # the operation handles the nans itself: the positions are the ones
         # of the input as it was given, and a running value has every row
@@ -104,6 +105,20 @@ def _drop_nans(
         # a scalar a raised a branch above, only columns remain
         a = cast("npt.NDArray[np.generic]", a)[good]
     return a, group_idx[good]
+
+
+def resolve_dtype_and_fill(
+    func: str, dtype: np.dtype, fill_value: AFillValue, requested: bool
+) -> tuple[np.dtype, AFillValue]:
+    """The dtype of the answer and the fill value as it holds it: the default
+    of the function resolved, the derived dtype widened for the fill where no
+    dtype was requested, and the fill refused where the answer does not hold
+    it.  A fill is never cut."""
+    fill_value = resolve_fill_value(func, fill_value, dtype)
+    if not requested:
+        dtype = widen_for_fill(func, dtype, fill_value)
+    check_result_fill_value(fill_value, dtype, func=func, requested=requested)
+    return dtype, resolve_held_fill(dtype, fill_value)
 
 
 def aggregate_with(
@@ -130,7 +145,7 @@ def aggregate_with(
     # taken only so every backend's signature is the same; there is no
     # compiled loop here to write into
     if out is not None:
-        raise NotImplementedError("out= is only supported by the numba implementation")
+        raise NotImplementedError(OUT_ONLY_NUMBA)
 
     try:
         funcname, op, temporal_op = dispatch[func]
@@ -148,20 +163,20 @@ def aggregate_with(
     # the input, in every backend alike - the kind of the fill is asked of
     # values of a dtype here, of a sequence after its validation below
     fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(a, "dtype", None))
-    check_function_arguments(funcname, kwargs)
     if funcname == "topk":
         kwargs["k"] = resolve_topk_count(kwargs.get("k", func_argument_default("topk", "k")))
+    else:
+        check_function_arguments(funcname, kwargs)
     # the caller's dtype is the dtype of the answer, a derived one holds the fill
     requested = dtype is not None
 
-    # the name the function resolves to; the aliases are the ones of numpy
     validated = validate_input(
         group_idx,
         a,
         size=size,
         order=order,
         axis=axis,
-        func_name=resolve_name(func, aliasing),
+        func_name=funcname if isinstance(funcname, str) else None,
         skip_negative_idx=skip_negative_idx,
     )
     call_idx, call_a = group_idx, a
@@ -193,7 +208,7 @@ def aggregate_with(
                     **kwargs,
                 )
 
-            return answer_with_placeholders(compute, narrowing, cast("str", funcname), fill_value)
+            return answer_with_placeholders(compute, narrowing, funcname, fill_value)
         dtype = narrowing.computing
     # the rows of a skipped negative label: in no group, and out of the call
     keep = None
@@ -257,11 +272,7 @@ def aggregate_with(
         # the kind of a fill value is asked of the values and not of the
         # answer: no count, no position and no tick of another kind is a date
         check_fill_kind(fill_value, getattr(a, "dtype", None))
-        fill_value = resolve_fill_value(funcname, fill_value, dtype)
-        if not requested:
-            dtype = widen_for_fill(funcname, dtype, fill_value)
-        resolve_result_fill_value(fill_value, dtype, func=funcname, requested=requested)
-        fill_value = resolve_held_fill(dtype, fill_value)
+        dtype, fill_value = resolve_dtype_and_fill(funcname, dtype, fill_value, requested)
         marker = position_marker(validated, fill_value)
         op_fill = marker if keep is None else skipped_rows_marker(funcname, marker)
         ret = op(group_idx, a, flat_size, fill_value=op_fill, dtype=dtype, **kwargs)

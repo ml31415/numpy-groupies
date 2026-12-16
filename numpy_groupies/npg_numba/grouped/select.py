@@ -15,7 +15,8 @@ from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.temporal import NAT_TICK
 
 
-def _group_valid_plain(
+@njit_stable
+def count_valid_plain(
     g: int,
     a_sorted: npt.NDArray[np.number],
     counts: npt.NDArray[np.int64],
@@ -38,7 +39,7 @@ def _group_valid_plain(
 
 
 @functools.lru_cache(maxsize=2)
-def valid_nan_scan_factory(ticks: bool) -> Callable[..., int]:
+def count_valid_nan_factory(ticks: bool) -> Callable[..., int]:
     """copy the usable values of group g into buf, returning their number.
 
     The missing value of the numbers is the nan (not equal to itself), of a
@@ -47,8 +48,8 @@ def valid_nan_scan_factory(ticks: bool) -> Callable[..., int]:
     apart and the one that does not belong to the call is not even typed.
     """
 
-    @njit_stable(name=f"{'tick_' if ticks else ''}valid_nan")
-    def valid_nan(
+    @njit_stable(name=f"{'tick_' if ticks else ''}count_valid_nan")
+    def count_valid_nan(
         g: int,
         a_sorted: npt.NDArray[np.number],
         counts: npt.NDArray[np.int64],
@@ -70,7 +71,7 @@ def valid_nan_scan_factory(ticks: bool) -> Callable[..., int]:
                     m += 1
         return m
 
-    return valid_nan
+    return count_valid_nan
 
 
 # The two ways a block is put into order: the selection of the k-th value
@@ -82,11 +83,22 @@ def valid_nan_scan_factory(ticks: bool) -> Callable[..., int]:
 # uses for complex values - for the real dtypes the call is the plain
 # comparison, the branch settles when the kernel is compiled.
 
-# partition passes per power of two of the block length, before a range is
-# handed to the library sort instead - the quickselect is O(n) on average,
-# the quicksort O(n log n), and the fallback keeps the worst case of both at
-# O(n log n)
+# partition passes of a block before a range of it is handed to the library
+# sort instead: a base and a number per power of two of the block length - the
+# quickselect is O(n) on average, the quicksort O(n log n), and the fallback
+# keeps the worst case of both at O(n log n)
 _PASS_BUDGET = 8
+_PASSES_PER_DOUBLING = 4
+# a block whose share of falls among the probed neighbours is at most one in
+# this many, or at least all but one in this many, comes in an order
+_ORDER_SHARE = 8
+# a partition that leaves fewer than one in this many values below the pivot
+# (a power of two, as a shift) gathers the values equal to it
+_FEW_BELOW_SHIFT = 3
+# the linear congruential draw of the pivot places, on 31 bits
+_DRAW_MULTIPLIER = 1103515245
+_DRAW_INCREMENT = 12345
+_DRAW_MASK = 0x7FFFFFFF
 
 # the ranges up to this length are ordered by insertion instead of partitioned
 _INSERTION_SPAN = 24
@@ -146,7 +158,7 @@ def _is_block_predictable(arr: npt.NDArray[Any], lo: int, hi: int) -> bool:
     for i in range(lo + 1, hi, step):
         falls += is_less(arr[i], arr[i - 1])
         probes += 1
-    return falls * 8 <= probes or falls * 8 >= probes * 7
+    return falls * _ORDER_SHARE <= probes or falls * _ORDER_SHARE >= probes * (_ORDER_SHARE - 1)
 
 
 @njit_stable
@@ -157,8 +169,14 @@ def _count_pass_budget(span: int) -> int:
     remaining = span
     while remaining > 1:
         remaining >>= 1
-        budget += 4
+        budget += _PASSES_PER_DOUBLING
     return budget
+
+
+@njit_stable
+def _next_draw(draw: int) -> int:
+    """The next state of the draw of the pivot places."""
+    return (draw * _DRAW_MULTIPLIER + _DRAW_INCREMENT) & _DRAW_MASK
 
 
 @njit_stable
@@ -173,11 +191,11 @@ def _draw_pivot(arr: npt.NDArray[Any], lo: int, hi: int, draw: int) -> tuple[Any
     same every time.
     """
     span = hi - lo
-    draw = (draw * 1103515245 + 12345) & 0x7FFFFFFF
+    draw = _next_draw(draw)
     first = lo + draw % span
-    draw = (draw * 1103515245 + 12345) & 0x7FFFFFFF
+    draw = _next_draw(draw)
     second = lo + draw % span
-    draw = (draw * 1103515245 + 12345) & 0x7FFFFFFF
+    draw = _next_draw(draw)
     third = lo + draw % span
     pivot = _middle_of_three(arr[first], arr[second], arr[third])
     if span > _NINTHER_SPAN:
@@ -297,7 +315,7 @@ def select_value(
         return in_place
     is_predictable = _is_block_predictable(arr, lo, hi)
     budget = _count_pass_budget(hi - lo)
-    draw = (hi - lo) & 0x7FFFFFFF
+    draw = (hi - lo) & _DRAW_MASK
     while hi - lo > _INSERTION_SPAN:
         budget -= 1
         if budget <= 0:
@@ -319,7 +337,7 @@ def select_value(
         if k < store:
             hi = store
             continue
-        if store - lo < (hi - lo) >> 3:
+        if store - lo < (hi - lo) >> _FEW_BELOW_SHIFT:
             # few values below the pivot: the ones equal to it may be many
             equal_end = _gather_equal(arr, store, hi, pivot)
             if k < equal_end:
@@ -374,7 +392,7 @@ def sort_block(arr: npt.NDArray[Any], lo: int, hi: int) -> int:
     if _is_block_ordered(arr, lo, hi):
         return n_values
     is_predictable = _is_block_predictable(arr, lo, hi)
-    draw = n_values & 0x7FFFFFFF
+    draw = n_values & _DRAW_MASK
     # the ranges that wait, with the pass budget they have left
     stack = np.empty((_SORT_STACK, 3), np.int64)
     stack[0, 0] = lo
@@ -399,7 +417,7 @@ def sort_block(arr: npt.NDArray[Any], lo: int, hi: int) -> int:
             else:
                 left_end = _partition_below(arr, lo, hi, pivot)
                 right_start = left_end
-                if left_end - lo < (hi - lo) >> 3:
+                if left_end - lo < (hi - lo) >> _FEW_BELOW_SHIFT:
                     # few values below the pivot: the ones equal to it may be
                     # many, and they are in their place
                     right_start = _gather_equal(arr, left_end, hi, pivot)
@@ -426,20 +444,13 @@ def sort_block(arr: npt.NDArray[Any], lo: int, hi: int) -> int:
 # like ``is_less``: numba cannot resolve an uncached callee from cached
 # caller code.
 
-# the same helpers serve the median and the quantile - one compiled artifact
-# for both
-valid_plain = njit_stable(_group_valid_plain)
-
 
 # the nan scan of the numbers - the temporal one is the same scan with the
-# NaT tick as the missing value (see ``valid_nan_scan_factory``)
-@njit_stable(name="tick_holds_nat")
-def holds_nat_tick(a_sorted: npt.NDArray[np.number], begin: int, m: int) -> bool:
+# NaT tick as the missing value (see ``count_valid_nan_factory``)
+@njit_stable
+def has_nat_tick(a_sorted: npt.NDArray[np.number], begin: int, m: int) -> bool:
     """Whether the block holds the NaT tick - the block is not ordered, so it is scanned."""
     for i in range(begin, begin + m):
         if a_sorted[i] == NAT_TICK:
             return True
     return False
-
-
-valid_nan = valid_nan_scan_factory(False)

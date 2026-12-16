@@ -22,6 +22,7 @@ import numpy.typing as npt
 import polars as pl
 
 from numpy_groupies.grouping import SERIES_COLUMN, Frame, GroupBy, Grouping, KeyColumn, is_code_missing
+from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER
 
 __all__ = ["PolarsFrame", "groupby"]
 
@@ -133,7 +134,7 @@ def groupby(
     list of them.  See :func:`numpy_groupies.grouping.groupby`.
     """
     if not isinstance(data, (pl.DataFrame, pl.Series)):
-        raise TypeError(f"groupby: no grouping of a polars {type(data).__name__}; collect it into a DataFrame first.")
+        raise TypeError(GROUPBY_POLARS_NOT_EAGER.format(type_name=type(data).__name__))
     is_series = isinstance(data, pl.Series)
     return GroupBy(
         PolarsFrame(data),

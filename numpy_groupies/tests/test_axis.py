@@ -8,6 +8,7 @@ and number of dimensions.
 """
 
 import itertools
+import re
 
 import numpy as np
 import pytest
@@ -23,7 +24,7 @@ from numpy_groupies.tests.helpers import (
     random_group_idx,
     random_values,
 )
-from numpy_groupies.validation import GROUP_IDX_TOO_MANY_DIMS
+from numpy_groupies.validation import GROUP_IDX_TOO_MANY_DIMS, ONE_PER_ITEM_NO_PLACE, TOO_LARGE_FOR_SIZE
 
 
 @pytest.mark.parametrize(
@@ -302,6 +303,7 @@ def test_holes_in_multidim_size(impl):
         assert actual[2, 3] == desired or desired != desired
 
     actual = impl.aggregate(group_idx, a, func="array", size=(3, 4))
+    assert actual.shape == (3, 4)
     assert len(actual[2, 3]) == 0
 
 
@@ -310,7 +312,7 @@ def test_one_out_per_in_cannot_fill(impl, func):
     # sort and the cumulative functions emit one value per item, so they have
     # nothing to fill a hole with - but they need to say so clearly
     group_idx = np.array(list(itertools.product(range(3), range(4)))).T[:, :-1]
-    with pytest.raises(ValueError, match="cannot fill"):
+    with pytest.raises(ValueError, match=re.escape(ONE_PER_ITEM_NO_PLACE.format(func=func, absent=1, size=(3, 4)))):
         impl.aggregate(group_idx, np.arange(11, dtype=float), func=func, size=(3, 4))
 
 
@@ -354,7 +356,7 @@ def test_axis_refuses_label_beyond_size(impl, group_idx):
     """A label beyond the size is refused along an axis as it is without one -
     it is no group of the next row."""
     a = np.arange(6.0).reshape(2, 3)
-    with pytest.raises(ValueError, match="too large for size 2"):
+    with pytest.raises(ValueError, match=re.escape(TOO_LARGE_FOR_SIZE.format(size=2))):
         impl.aggregate(np.array(group_idx), a, func="sum", axis=1, size=2)
 
 

@@ -28,8 +28,8 @@ from numpy_groupies.dtypes import (
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_fill_kind,
+    check_result_fill_value,
     resolve_fill_value,
-    resolve_result_fill_value,
 )
 from numpy_groupies.functions import ExtraValues, func_extras
 from numpy_groupies.inputs import (
@@ -75,6 +75,7 @@ from numpy_groupies.registry import (
 from numpy_groupies.temporal import build_temporal_op
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
+    CALLABLE_NOT_COMPILED,
     DefaultFillMarker,
     check_quantile_arguments,
     check_scalar_input,
@@ -86,10 +87,8 @@ from numpy_groupies.validation import (
 )
 
 # input dtypes whose 'sum' output dtype depends on the input length (the
-# overflow guesses in resolve_output_dtype)
-_N_DEPENDENT_ADTYPES = frozenset(
-    np.dtype(t) for t in ("bool", "int8", "uint8", "int16", "uint16", "int32", "uint32", "uint64")
-)
+# overflow guesses in resolve_output_dtype; int64 and uint64 keep their dtype)
+_N_DEPENDENT_ADTYPES = frozenset(np.dtype(t) for t in ("bool", "int8", "uint8", "int16", "uint16", "int32", "uint32"))
 
 # functions whose answer dtype climbs with the number of the values, like
 # the sum
@@ -168,7 +167,9 @@ def _dtype_fill_plan(
         return _resolve_dtype_fill_plan(func, a_dtype, dtype, fill_value, n, scalar)
 
 
-def _aux_dtype(handle: KernelHandle, a_dtype: np.dtype, out_dtype: np.dtype, narrowing: Narrowing | None) -> np.dtype:
+def _resolve_aux_dtype(
+    handle: KernelHandle, a_dtype: np.dtype, out_dtype: np.dtype, narrowing: Narrowing | None
+) -> np.dtype:
     """The auxiliary (widened accumulation) dtype of the dispersion kernels,
     and the derived dtype a running kernel computes in where it writes into a
     narrower integer dtype (``KernelHandle.narrows_at_write``)."""
@@ -179,7 +180,7 @@ def _aux_dtype(handle: KernelHandle, a_dtype: np.dtype, out_dtype: np.dtype, nar
     return out_dtype
 
 
-def _needs_fallback(handle: KernelHandle, a: AValue) -> bool:
+def _should_fall_back(handle: KernelHandle, a: AValue) -> bool:
     """Whether the input is one the compiled driver cannot handle - the
     complex input by default, which the median cannot partition; an operation
     that knows more says so with the ``placeable`` of its handle."""
@@ -216,32 +217,6 @@ def _resolve_topk_arguments(extra: tuple[Any, ...]) -> ExtraValues:
     return resolve_topk_count(k), largest
 
 
-def _answer_with_placeholders(
-    aggregate: Callable[..., AResult],
-    func: str,
-    narrowing: Narrowing,
-    group_idx: npt.NDArray[np.integer],
-    a: AValue,
-    size: int | tuple[int, ...] | npt.NDArray[np.integer] | None,
-    fill_value: AFillValue,
-    order: RavelOrder,
-    axis: int | None,
-    skip_negative_idx: bool,
-    arguments: dict[str, Any],
-) -> AResult:
-    """The answer of a call in a narrower integer dtype whose derived dtype
-    does not hold the fill (#318): the operation ``aggregate`` asked twice in
-    the derived dtype (``dtypes.answer_with_placeholders``) - the loops of the
-    kernels stay as they are."""
-
-    def compute(computing_dtype: np.dtype, computing_fill: AFillValue) -> AResult:
-        return aggregate(
-            group_idx, a, size, computing_fill, order, computing_dtype, axis, skip_negative_idx, **arguments
-        )
-
-    return answer_with_placeholders(compute, narrowing, func, fill_value)
-
-
 # the resolvers of the arguments an operation has of its own, by the name of
 # the function - asked once per call, before the driver is reached
 # what a caller hands over is whatever the caller wrote: the resolver takes it
@@ -274,6 +249,43 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
     # empty list the shared fill value resolution hands out for it becomes
     # the scalar the compiled driver expects
     scalar_default_fill = func == "sort"
+    # the dtype of a sum climbs with the rows of the call: they are a part of
+    # the key of the plan
+    is_row_count_dependent = func in _N_DEPENDENT_FUNCS
+
+    def resolve_narrowings(
+        dtype: npt.DTypeLike, a_dtype: np.dtype, n_rows: int, fill_value: AFillValue
+    ) -> tuple[Narrowing | None, Narrowing | None]:
+        """The narrowing into a requested integer dtype (#318), and the one
+        left to a pass after the kernel: a running kernel writes into the
+        narrower dtype itself."""
+        narrowing = resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value)
+        return narrowing, None if handle.narrows_at_write else narrowing
+
+    def answer_narrowed_with_placeholders(
+        narrowing: Narrowing,
+        group_idx: npt.NDArray[np.integer],
+        a: AValue,
+        size: int | tuple[int, ...] | npt.NDArray[np.integer] | None,
+        fill_value: AFillValue,
+        order: RavelOrder,
+        axis: int | None,
+        skip_negative_idx: bool,
+        extra: ExtraValues,
+        kwargs: dict[str, Any],
+    ) -> AResult:
+        """The answer of a call in a narrower integer dtype whose derived dtype
+        does not hold the fill (#318): the call asked twice in the derived
+        dtype (``dtypes.answer_with_placeholders``) - the loops of the kernels
+        stay as they are."""
+        arguments = {**dict(zip(extra_names, extra, strict=True)), **kwargs}
+
+        def compute(computing_dtype: np.dtype, computing_fill: AFillValue) -> AResult:
+            return aggregate(
+                group_idx, a, size, computing_fill, order, computing_dtype, axis, skip_negative_idx, **arguments
+            )
+
+        return answer_with_placeholders(compute, narrowing, func, fill_value)
 
     def aggregate(
         group_idx: npt.NDArray[np.integer],
@@ -311,7 +323,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         # the dtype the caller asked for - the slow path resolves it in place
         user_dtype = dtype
         # dtypes the compiled driver cannot handle, handed to the numpy twin
-        if (handle.fallback is not None or handle.refusal is not None) and _needs_fallback(handle, a):
+        if (handle.fallback is not None or handle.refusal is not None) and _should_fall_back(handle, a):
             if handle.fallback is not None:
                 # the fallback (the numpy implementation) takes the arguments
                 # of the operation under their own names
@@ -353,27 +365,14 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             # the call computes in the derived dtype (#318)
             narrowing = narrowing_after = None
             if dtype is not None:
-                narrowing = resolve_narrowing(func, dtype, a_key, len(group_idx), fill_value)
-                # a running kernel writes into the narrower dtype itself, every
-                # other answer is narrowed in one pass after the kernel (#318)
-                narrowing_after = None if handle.narrows_at_write else narrowing
+                narrowing, narrowing_after = resolve_narrowings(dtype, a_key, len(group_idx), fill_value)
             if narrowing_after is not None and not narrowing_after.holds_fill:
-                return _answer_with_placeholders(
-                    aggregate,
-                    func,
-                    narrowing_after,
-                    group_idx,
-                    a,
-                    size,
-                    fill_value,
-                    order,
-                    axis,
-                    skip_negative_idx,
-                    {**dict(zip(extra_names, extra, strict=True)), **kwargs},
+                return answer_narrowed_with_placeholders(
+                    narrowing_after, group_idx, a, size, fill_value, order, axis, skip_negative_idx, extra, kwargs
                 )
             # the rows of the call, skipped ones included: the dtype of a sum
             # is derived from the arguments, and no label is read for it
-            n_key = len(group_idx) if (func in _N_DEPENDENT_FUNCS and a_key in _N_DEPENDENT_ADTYPES) else 0
+            n_key = len(group_idx) if (is_row_count_dependent and a_key in _N_DEPENDENT_ADTYPES) else 0
             try:
                 # a dtype that is no key of the cache raises there, which is caught
                 plan_dtype, plan_fill = _dtype_fill_plan(
@@ -393,7 +392,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                     a,
                     -1 if size is None else size,
                     plan_dtype,
-                    _aux_dtype(handle, a_key, plan_dtype, narrowing),
+                    _resolve_aux_dtype(handle, a_key, plan_dtype, narrowing),
                     _driver_fill(handle, plan_fill),
                     extra,
                     skip_negative_idx,
@@ -425,22 +424,11 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         # rows of the call counted as the ladder of the sums counts them
         narrowing = narrowing_after = None
         if dtype is not None:
-            narrowing = resolve_narrowing(func, dtype, scalar_dtype(a), len(group_idx), fill_value)
-            narrowing_after = None if handle.narrows_at_write else narrowing
+            narrowing, narrowing_after = resolve_narrowings(dtype, scalar_dtype(a), len(group_idx), fill_value)
         if narrowing_after is not None:
             if not narrowing_after.holds_fill:
-                return _answer_with_placeholders(
-                    aggregate,
-                    func,
-                    narrowing_after,
-                    call_idx,
-                    call_a,
-                    size,
-                    fill_value,
-                    order,
-                    axis,
-                    skip_negative_idx,
-                    {**dict(zip(extra_names, extra, strict=True)), **kwargs},
+                return answer_narrowed_with_placeholders(
+                    narrowing_after, call_idx, call_a, size, fill_value, order, axis, skip_negative_idx, extra, kwargs
                 )
             dtype = narrowing_after.computing
         if func == "topk":
@@ -455,7 +443,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         # a scalar reaches the compiled driver as a full column of that one
         # value, so its dtype is all that is left to resolve the plan from
         a_key = scalar_dtype(a) if scalar else cast("npt.NDArray[np.generic]", a).dtype
-        n_key = len(group_idx) if (func in _N_DEPENDENT_FUNCS and a_key in _N_DEPENDENT_ADTYPES) else 0
+        n_key = len(group_idx) if (is_row_count_dependent and a_key in _N_DEPENDENT_ADTYPES) else 0
         # the kind of the fill, asked again of a sequence that had no dtype
         # to ask before its validation
         check_fill_kind(fill_value, a_key)
@@ -480,7 +468,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             a,
             flat_size,
             dtype,
-            _aux_dtype(handle, a_key, dtype, narrowing),
+            _resolve_aux_dtype(handle, a_key, dtype, narrowing),
             _driver_fill(handle, position_marker(validated, fill_value)),
             extra,
             skip_negative_idx,
@@ -630,7 +618,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         requested = dtype is not None
         dtype = np.dtype(dtype) if requested else np.dtype(np.float64)
         fill_value = resolve_fill_value(func, fill_value, dtype)
-        resolve_result_fill_value(fill_value, dtype, func=func, requested=requested)
+        check_result_fill_value(fill_value, dtype, func=func, requested=requested)
         ret = np.full(flat_size, fill_value, dtype=dtype)
         group_idx = np.ascontiguousarray(group_idx)
 
@@ -664,9 +652,7 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     """
     callable_ = custom_callable(func)
     if not can_name_a_function(callable_):
-        raise TypeError(
-            "numba can only compile a function as func, a callable object is not one of those (the numpy implementation runs any callable)"
-        ) from None
+        raise TypeError(CALLABLE_NOT_COMPILED)
 
     def op(
         group_idx: npt.NDArray[np.integer],
@@ -680,13 +666,15 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     ) -> AResult:
         # numba has no float16: the values survive the widening cast to
         # float32 exactly, an inexact result is rounded back to the dtype of
-        # the input
+        # the input - unless the fill is beyond the range of float16
         is16 = getattr(a, "dtype", None) == np.float16
         if is16:
             a = cast("npt.NDArray[np.number]", a).astype(np.float32)
         loop = _get_cached_generic(callable_)
         ret = loop(group_idx, a, size, fill_value, order, dtype, axis, **kwargs)
-        return cast("AResult", round_float16(ret)) if is16 and dtype is None else ret
+        if is16 and dtype is None and is_float16_fill(fill_value):
+            return cast("AResult", round_float16(ret))
+        return ret
 
     return Resolved(callable_, op)
 
@@ -711,13 +699,10 @@ def state_bytes_per_group(func: str, dtype: np.dtype = np.dtype("float64")) -> i
     """
     pair = _TABLE[func]
     handle = pair.plain
-    measure = handle.state_bytes_per_group_of
-    assert measure is not None  # every kernel carries the declaration
-    layout = StateLayout(dtype, dtype, dtype)
-    return measure(layout)
+    return handle.state_bytes_per_group_of(StateLayout(dtype, dtype, dtype))
 
 
-def get_ops() -> dict[str, Callable[..., AResult]]:
+def build_ops() -> dict[str, Callable[..., AResult]]:
     """Create the wrapper function of every registered operation variant."""
     funcs: dict[str, Callable[..., AResult]] = {}
     for funcname, pair in _TABLE.items():
@@ -727,10 +712,10 @@ def get_ops() -> dict[str, Callable[..., AResult]]:
     return funcs
 
 
-_op_dict = get_ops()
+_op_dict = build_ops()
 
 
-def get_tick_ops() -> dict[str, Callable[..., AResult]]:
+def build_tick_ops() -> dict[str, Callable[..., AResult]]:
     """The operations of the backend on the int64 ticks of temporal values -
     for the functions whose numeric kernel is not exact on them: the float64
     mean rounds, the int64 median promotes to float64.
@@ -754,7 +739,7 @@ def get_tick_ops() -> dict[str, Callable[..., AResult]]:
     return ops
 
 
-_tick_ops = get_tick_ops()
+_tick_ops = build_tick_ops()
 
 
 def _call_operation(
@@ -774,7 +759,7 @@ def _call_operation(
     return op(group_idx, values, size, fill_value, order, dtype, None, **kwargs)
 
 
-def get_temporal_ops(
+def build_temporal_ops(
     op_dict: Mapping[str, Callable[..., AResult]],
     tick_ops: Mapping[str, Callable[..., AResult]],
 ) -> dict[str, Callable[..., tuple[AResult, AFillValue]]]:
@@ -783,10 +768,6 @@ def get_temporal_ops(
     operation that answers the datetime64 and the timedelta64 input.  The
     compiled kernels of this backend take the temporal values as they are, so
     they are the native operation of the functions that have one."""
-
-    def resolve(name: str) -> Callable[..., AResult] | None:
-        return op_dict.get(name)
-
     ops: dict[str, Callable[..., tuple[AResult, AFillValue]]] = {}
     for name in function_names():
         ops[name] = build_temporal_op(
@@ -796,7 +777,7 @@ def get_temporal_ops(
             # the compiled kernels take the temporal values as they are
             native=True,
             call=_call_operation,
-            resolve=resolve,
+            resolve=op_dict.get,
             # the tick kernels carry the NaT policy of the function
             # themselves: the plain form poisons the group of a NaT, the nan
             # form leaves it out - the engine hands the rows over as they are
@@ -805,7 +786,7 @@ def get_temporal_ops(
     return ops
 
 
-_temporal_ops = get_temporal_ops(_op_dict, _tick_ops)
+_temporal_ops = build_temporal_ops(_op_dict, _tick_ops)
 
 # alias (string or callable) -> (canonical name, wrapper function), every
 # alias of every known function and so one dict lookup on the call path -

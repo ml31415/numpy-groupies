@@ -24,6 +24,7 @@ from numpy_groupies.benchmarks import (
     _byte_snapshot,
     _numbagg,
     _restore,
+    _ufunc,
     _versions_line,
     benchmark_data,
     compose_threads_note,
@@ -41,8 +42,8 @@ from numpy_groupies.npg_numba import mt as package_mt
 def test_function_names_of_package():
 
     assert select_funcs(None) == tuple(func_list)
-    namen = [getattr(func, "__name__", func) for func in func_list]
-    assert "min" in namen and "max" in namen
+    names = [getattr(func, "__name__", func) for func in func_list]
+    assert "min" in names and "max" in names
     chosen = select_funcs("min,max")
     assert [getattr(func, "__name__", func) for func in chosen] == ["min", "max"]
 
@@ -109,7 +110,6 @@ def test_pandas_column_does_not_copy_data(rng):
     assert np.shares_memory(series.to_numpy(), values)
 
 
-@pytest.mark.skipif(_numbagg is None, reason="numbagg is not installed")
 def test_numbagg_column_exists_in_numbagg():
     # the benchmark does not hold numbagg at one thread and does not measure
     # it twice: the threads of the machine are numbagg's own business, and a
@@ -257,6 +257,25 @@ def test_numbagg_column_reports_missing_counterpart():
         _numbagg.aggregate(np.array([0, 1]), np.array([1.0, 2.0]), func="median")
 
 
+@pytest.mark.parametrize("func", ["sum", "prod"])
+@pytest.mark.parametrize(
+    "values",
+    [
+        np.array([2**63, 1, 3], dtype=np.uint64),
+        np.array([100, 100, 3], dtype=np.uint8),
+        np.array([-100, 100, 3], dtype=np.int8),
+    ],
+    ids=["uint64", "uint8", "int8"],
+)
+def test_ufunc_column_accumulates_integers_exactly(func, values):
+    """The ufunc column sums and multiplies integers in the wide integer of
+    their sign, as the package does: no float64 for uint64."""
+    actual = _ufunc.aggregate(np.array([0, 0, 1]), values, func=func)
+    desired = aggregate_np(np.array([0, 0, 1]), values, func=func)
+    np.testing.assert_array_equal(actual, desired)
+    assert actual.dtype.kind == desired.dtype.kind
+
+
 # ---------------------------------------------------------------------------
 # the calibration tool of the multithreaded kernels
 
@@ -352,6 +371,12 @@ def test_decision_of_package_matches_model():
         1_000_000 >= package_mt.GATHER_MT_MIN_VALUES
         and package_mt.estimate_mt_ratio(0, 6, 1_000_000, 0) <= package_mt.MT_MAX_RATIO
     )
+
+    row = {"path": "group", "op": "median", "n_values": 500_000, "n_groups": 1000, "n_threads": 4}
+    decision, modelled = mt._package_decision(row)
+    ns_per_value = mt.PACKAGE_NS_PER_VALUE["median"]
+    assert decision == package_mt.should_use_group_mt(1000, 4, 500_000, ns_per_value)
+    assert modelled == pytest.approx(package_mt.estimate_group_mt_ratio(1000, 4, 500_000, ns_per_value))
 
 
 def test_model_has_no_answer_beyond_cores():
@@ -483,15 +508,17 @@ def test_fit_of_group_path_finds_constants():
     assert model.share == pytest.approx(0.3, rel=0.05)
     assert model.per_thread == pytest.approx(0.45, rel=0.05)
     assert model.fixed_us == pytest.approx(12.0, rel=0.05)
-    assert package_mt is not None
 
 
 def test_spread_of_measurements_is_reported():
-    """The quality of the measurements - the fastest against the median."""
+    """The quality of the measurements - each median against its own fastest
+    call, the sequential and the parallel one; a slow parallel path is no spread."""
     rows = [
         {"seq_us": 100.0, "mt_us": 50.0, "seq_median_us": 110.0, "mt_median_us": 60.0},
         {"seq_us": 200.0, "mt_us": 100.0, "seq_median_us": 600.0, "mt_median_us": 300.0},
+        {"seq_us": 10.0, "mt_us": 100.0, "seq_median_us": 10.0, "mt_median_us": 100.0},
     ]
-    median, worst = mt._spread(rows)
-    assert median >= 1.0
-    assert worst >= median
+    actual = mt._spread(rows)
+    # the spreads 1.1, 1.2, 3.0, 3.0, 1.0, 1.0
+    desired = (1.2, 3.0)
+    assert actual == pytest.approx(desired)

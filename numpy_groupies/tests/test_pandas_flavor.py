@@ -1,7 +1,5 @@
 """The groupby of the package on pandas objects, held against the groupby of pandas."""
 
-from __future__ import annotations
-
 import numpy as np
 import pytest
 

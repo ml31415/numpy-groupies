@@ -6,18 +6,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Protocol
 
+from numpy_groupies.validation import OUT_ONLY_NUMBA, UAGGREGATE_SKIPS_NO_ROW
+
 if TYPE_CHECKING:
     import numpy as np
     import numpy.typing as npt
 
     from numpy_groupies.typing import AResult, AValue
-
-
-# the gather answers every item by its group: a skipped item has none
-UAGGREGATE_SKIPS_NO_ROW = (
-    "uaggregate answers every item by its group and takes no skip_negative_idx=True - "
-    "an item of a skipped negative label has no group"
-)
 
 
 class UAggregate(Protocol):
@@ -78,7 +73,7 @@ def bind_uaggregate(
         if out is None:
             return unpack(group_idx, ret)  # type: ignore[no-any-return]
         if unpack_into is None:
-            raise NotImplementedError("out= is only supported by the numba implementation")
+            raise NotImplementedError(OUT_ONLY_NUMBA)
         return unpack_into(group_idx, ret, out)  # type: ignore[no-any-return]
 
     return uaggregate

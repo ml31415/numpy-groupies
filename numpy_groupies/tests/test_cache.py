@@ -38,7 +38,6 @@ import sys
 import time
 import weakref
 from collections.abc import Callable, Sequence
-from inspect import signature
 from pathlib import Path
 from threading import Event, Thread
 from types import CodeType, ModuleType
@@ -140,7 +139,7 @@ def test_package_hands_out_purge_cache():
     assert numpy_groupies.purge_cache is purge_cache
     # the two directories the sweep removes are the ones of the package, unless
     # the caller names others
-    parameters = signature(purge_cache).parameters
+    parameters = inspect.signature(purge_cache).parameters
     assert parameters["cache_dir"].default is None
     assert parameters["source_tree"].default is None
 
@@ -504,7 +503,7 @@ def test_cache_revision_is_revision_of_file_names():
 # rather than processes: ``flock`` excludes separate open file descriptions,
 # which is what a writer holds, and a pytest worker is not safe to fork.
 
-_workers = min(4, os.cpu_count())
+_workers = min(4, os.cpu_count() or 1)
 
 
 _per_worker = 25

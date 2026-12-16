@@ -36,6 +36,7 @@ from numpy_groupies.tests.helpers import (
     is_purepy,
     not_purepy,
 )
+from numpy_groupies.validation import ONE_PER_ITEM_NO_PLACE
 
 float_funcs = [np.std, np.var, np.mean, np.median, np.nanmedian]
 if hasattr(np, "trapezoid"):
@@ -463,15 +464,27 @@ def test_integer_mean_small_values_exact(impl):
     np.testing.assert_array_equal(actual, [2.0, 5.0])
 
 
-@pytest.mark.parametrize("func", ["min", "max", "argmin", "argmax"])
+@pytest.mark.parametrize("func", ["min", "max", "argmin", "argmax", "sum", "cumsum", "prod"])
 def test_bool_min_max_and_arg_reductions(impl, func):
     # a bool input has a smallest and a largest value, and the arg reductions
     # name their position - the numpy backend used to refuse the bool dtype
-    # with a ValueError from np.finfo
+    # with a ValueError from np.finfo; a sum, a running sum and a product of
+    # flags are integers (#302), python ints in the pure python backend
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([True, False, False, True])
-    desired = {"min": [False, False], "max": [True, True], "argmin": [1, 2], "argmax": [0, 3]}[func]
-    np.testing.assert_array_equal(impl.aggregate(group_idx, a, func=func, size=2), desired)
+    desired = {
+        "min": [np.False_, np.False_],
+        "max": [np.True_, np.True_],
+        "argmin": [1, 2],
+        "argmax": [0, 3],
+        "sum": [1, 1],
+        "cumsum": [1, 1, 0, 1],
+        "prod": [0, 0],
+    }[func]
+    actual = impl.aggregate(group_idx, a, func=func, size=2)
+    np.testing.assert_array_equal(actual, desired)
+    if is_purepy(impl):
+        assert [type(value) for value in actual] == [type(value) for value in desired]
 
 
 INTEGER_DTYPES = ["bool", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"]
@@ -552,27 +565,18 @@ def test_dtype_policy_of_running_values_and_products(dtype):
         assert resolve_output_dtype(None, func, a_dtype, n) == a_dtype, func
 
 
-@pytest.mark.parametrize(
-    "dtype",
-    ["int8", "int16", "int32", "uint8", "uint16", "uint32"],
-)
-def _the_narrow_values(dtype):
-    """the values whose exact answer leaves the dtype of the input.
-
-    Three values whose sum does, a pair whose product does, and the widest
-    value of the dtype, whose square does.
-    """
-    a_dtype = np.dtype(dtype)
-    maximum = int(np.iinfo(a_dtype).max)
-    return a_dtype, maximum, np.array([maximum, maximum, maximum // 2], dtype=a_dtype)
-
-
 @pytest.mark.parametrize("dtype", ["int8", "int16", "int32", "uint8", "uint16", "uint32"])
 @pytest.mark.parametrize(
     ("func", "values_of", "desired_of"),
     [
         # the sum of the three values
         ("sum", lambda maximum: np.array([maximum, maximum, maximum // 2]), lambda maximum: 2 * maximum + maximum // 2),
+        # the running sum of the same values: its last value is the sum
+        (
+            "cumsum",
+            lambda maximum: np.array([maximum, maximum, maximum // 2]),
+            lambda maximum: [maximum, 2 * maximum, 2 * maximum + maximum // 2],
+        ),
         # the product of the widest value and two small ones - the wrap of the
         # input dtype would answer a 1
         ("prod", lambda maximum: np.array([maximum, 2, 3]), lambda maximum: 6 * maximum),
@@ -580,7 +584,7 @@ def _the_narrow_values(dtype):
         # leave the int64
         ("sumofsquares", lambda maximum: np.array([maximum]), lambda maximum: maximum**2),
     ],
-    ids=["sum", "prod", "sumofsquares"],
+    ids=["sum", "cumsum", "prod", "sumofsquares"],
 )
 def test_narrow_integer_values_are_never_wrapped_in_their_own_dtype(impl, dtype, func, values_of, desired_of):
     """No backend hands back a value that wrapped in the dtype of the input.
@@ -593,26 +597,12 @@ def test_narrow_integer_values_are_never_wrapped_in_their_own_dtype(impl, dtype,
     not part of this promise: they are the end of the ladder, and their wrap
     is numpy's own.
     """
-    a_dtype, maximum, _ = _the_narrow_values(dtype)
-    values = values_of(maximum).astype(a_dtype)
+    maximum = int(np.iinfo(dtype).max)
+    values = values_of(maximum).astype(dtype)
     group_idx = np.zeros(values.size, dtype=int)
     desired = desired_of(maximum)
     actual = impl.aggregate(group_idx, values, func=func, size=1)
     np.testing.assert_array_equal(np.asarray(actual), desired, err_msg=f"{func} over {dtype} wrapped")
-
-
-@pytest.mark.parametrize("dtype", ["int8", "int16", "int32", "uint8", "uint16", "uint32"])
-def test_narrow_running_sums_are_never_wrapped_in_their_own_dtype(impl, dtype):
-    """The running sum of the narrow integers is widened before it is computed.
-
-    The last value of the running sum is the sum of the group, and it is the
-    exact one the step of the ladder holds.
-    """
-    _a_dtype, maximum, values = _the_narrow_values(dtype)
-    group_idx = np.zeros(values.size, dtype=int)
-    desired = 2 * maximum + maximum // 2
-    actual = np.asarray(impl.aggregate(group_idx, values, func="cumsum", size=1))
-    np.testing.assert_array_equal(actual[-1], desired, err_msg=f"cumsum over {dtype} wrapped")
 
 
 @pytest.mark.parametrize(
@@ -640,7 +630,7 @@ def test_resolve_answer_dtype():
 def test_check_nton_shape_complains_about_missing_entries():
     """A one-out-per-in function that cannot fill a hole says how many entries are missing."""
     ret = np.arange(2)
-    with pytest.raises(ValueError, match=r"'sort' gives one value per input item and cannot fill the 1 absent group"):
+    with pytest.raises(ValueError, match=re.escape(ONE_PER_ITEM_NO_PLACE.format(func="sort", absent=1, size=(3,)))):
         check_nton_shape(ret, 3, "sort")
 
 

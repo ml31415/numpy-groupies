@@ -19,6 +19,7 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies import validation
+from numpy_groupies.tests.helpers import compose_import_blocker
 from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
     LossyConversionError,
@@ -922,18 +923,10 @@ def test_rule_book_imports_neither_numpy_nor_numba_nor_a_backend():
     package's own ``__init__`` (which loads the backends there are), and
     refuses a call by the rules that need no numpy."""
     package = Path(__file__).parents[1]
-    script = textwrap.dedent(
+    script = compose_import_blocker("numpy", "numba") + textwrap.dedent(
         f"""
-        import sys
         import types
 
-        class _Blocked:
-            def find_spec(self, name, path=None, target=None):
-                if name.split(".")[0] in ("numpy", "numba"):
-                    raise ImportError(name + " is blocked")
-                return None
-
-        sys.meta_path.insert(0, _Blocked())
         # the package without its __init__, which loads the backends
         package = types.ModuleType("numpy_groupies")
         package.__path__ = [{str(package)!r}]

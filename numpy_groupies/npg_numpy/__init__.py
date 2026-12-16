@@ -15,6 +15,7 @@ from numpy_groupies.npg_numpy.labeling import factorize, to_labels
 from numpy_groupies.npg_numpy.ops.collect import blocks_to_object_array
 from numpy_groupies.npg_numpy.steps import step_count, step_indices
 from numpy_groupies.registry import function_names
+from numpy_groupies.validation import MODULE_NO_ATTRIBUTE
 
 __all__ = [
     "aggregate",
@@ -41,7 +42,7 @@ def __getattr__(name: str) -> Any:
     try:
         return _functions[name]
     except KeyError:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+        raise AttributeError(MODULE_NO_ATTRIBUTE.format(module=__name__, name=name)) from None
 
 
 def __dir__() -> list[str]:

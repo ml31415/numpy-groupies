@@ -8,8 +8,7 @@ import numpy.typing as npt
 from numpy_groupies.exact import divide_towards_zero, interpolate_ticks
 from numpy_groupies.fills import nan_of
 from numpy_groupies.interpolation import interpolate
-from numpy_groupies.npg_numpy.steps import group_order
-from numpy_groupies.temporal import NAT_TICK
+from numpy_groupies.npg_numpy.steps import gather_groups
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import check_quantile_arguments
 
@@ -37,7 +36,7 @@ def median_op(
         return np.full(size, fill_value, dtype=dtype or np.result_type(a, np.float64))
     # every group's values in one contiguous block - any argsort kind works,
     # the median is insensitive to the order of equal group labels
-    order = group_order(group_idx, a)
+    order = gather_groups(group_idx, a)
     group_idx_srt, a_srt = order.group_idx, order.values
     starts, counts = order.starts, order.counts
     mids = counts // 2
@@ -97,7 +96,7 @@ def quantile_op(
         return np.full(size, fill_value, dtype=dtype or np.result_type(a, np.float64))
     # every group's values in one contiguous block - any argsort kind works,
     # the quantile is insensitive to the order of equal group labels
-    order = group_order(group_idx, a)
+    order = gather_groups(group_idx, a)
     group_idx_srt, a_srt = order.group_idx, order.values
     starts, counts = order.starts, order.counts
 
@@ -171,7 +170,42 @@ def percentile_op(
 # a fraction - a product no int64 arithmetic holds
 
 
-def _temporal_group_quantile(
+def _gather_ticks(
+    group_idx: npt.NDArray[np.integer], ticks: npt.NDArray[np.int64], size: int
+) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.intp], npt.NDArray[np.intp]]:
+    """The ticks ordered group by group, the count of every group and the
+    start of its block."""
+    values = ticks[np.argsort(group_idx, kind="stable")]
+    counts = np.bincount(group_idx, minlength=size)
+    starts = np.zeros(size, dtype=np.intp)
+    np.cumsum(counts[:-1], out=starts[1:])
+    return values, counts, starts
+
+
+def temporal_median(
+    group_idx: npt.NDArray[np.integer],
+    ticks: npt.NDArray[np.int64],
+    size: int,
+    fill_tick: int,
+) -> npt.NDArray[np.int64]:
+    """The median of the ticks of every group, exact: the two middles of an
+    even group add up as python integers, so even ticks at the edges of int64
+    cannot wrap the sum, and their half is cut towards zero like numpy's
+    median of durations - the middle the quantile at ``q=0.5`` takes as well.
+    """
+    values, counts, starts = _gather_ticks(group_idx, ticks, size)
+    ret = np.full(size, fill_tick, dtype=np.int64)
+    for grp in np.flatnonzero(counts):
+        count = int(counts[grp])
+        part = np.partition(values[starts[grp] : starts[grp] + count], count // 2)
+        if count % 2 == 1:
+            ret[grp] = part[count // 2]
+        else:
+            ret[grp] = divide_towards_zero(int(part[: count // 2].max()) + int(part[count // 2]), 2)
+    return ret
+
+
+def temporal_quantile(
     group_idx: npt.NDArray[np.integer],
     ticks: npt.NDArray[np.int64],
     size: int,
@@ -188,13 +222,9 @@ def _temporal_group_quantile(
     follow it.  ``lower``, ``higher`` and ``nearest`` pick a tick as numpy
     picks it.
     """
-    order = np.argsort(group_idx, kind="stable")
-    values = ticks[order]
-    counts = np.bincount(group_idx, minlength=size)
-    starts = np.zeros(size, dtype=np.intp)
-    np.cumsum(counts[:-1], out=starts[1:])
-    ret = np.full(size, NAT_TICK, dtype=np.int64)
     check_quantile_arguments("quantile", q, method)
+    values, counts, starts = _gather_ticks(group_idx, ticks, size)
+    ret = np.full(size, fill_tick, dtype=np.int64)
     for grp in np.flatnonzero(counts):
         count = int(counts[grp])
         block = values[starts[grp] : starts[grp] + count]
@@ -212,83 +242,17 @@ def _temporal_group_quantile(
         if method == "higher":
             ret[grp] = np.partition(block, high)[high]
             continue
-        # the two neighbours it falls between: the midpoint takes their mean,
-        # the fraction of a half
-        gamma = 0.5 if method == "midpoint" else position - low
         if low == high:
             ret[grp] = np.partition(block, high)[high]
             continue
+        # the two neighbours it falls between: the midpoint takes their mean,
+        # the fraction of a half
+        gamma = 0.5 if method == "midpoint" else position - low
         # the element at the upper index lands sorted, the ones before it
         # stay unsorted - their largest is the one below
         part = np.partition(block, high)
         ret[grp] = interpolate_ticks(int(part[:high].max()), int(part[high]), float(gamma))
-    ret[counts == 0] = fill_tick
     return ret
-
-
-def _temporal_group_median(
-    group_idx: npt.NDArray[np.integer],
-    ticks: npt.NDArray[np.int64],
-    size: int,
-    fill_tick: int,
-) -> npt.NDArray[np.int64]:
-    """The median of the ticks of every group, exact: the two middles of an
-    even group add up as python integers, so even ticks at the edges of int64
-    cannot wrap the sum, and their half is cut towards zero like numpy's
-    median of durations - the middle the quantile at ``q=0.5`` takes as well.
-    """
-    order = np.argsort(group_idx, kind="stable")
-    values = ticks[order]
-    counts = np.bincount(group_idx, minlength=size)
-    starts = np.zeros(size, dtype=np.intp)
-    np.cumsum(counts[:-1], out=starts[1:])
-    ret = np.full(size, NAT_TICK, dtype=np.int64)
-    for grp in np.flatnonzero(counts):
-        count = int(counts[grp])
-        part = np.partition(values[starts[grp] : starts[grp] + count], count // 2)
-        if count % 2 == 1:
-            ret[grp] = part[count // 2]
-        else:
-            ret[grp] = divide_towards_zero(int(part[: count // 2].max()) + int(part[count // 2]), 2)
-    ret[counts == 0] = fill_tick
-    return ret
-
-
-def temporal_median(
-    group_idx: npt.NDArray[np.integer],
-    ticks: npt.NDArray[np.int64],
-    size: int,
-    fill_value: int | None = None,
-    dtype: npt.DTypeLike | None = None,
-    nan: bool = False,
-    **kwargs: object,
-) -> npt.NDArray[np.int64]:
-    """The exact median of the ticks, behind the signature the temporal
-    wrapper calls with.  The nan form drops the rows of the NaT ticks before
-    the selection, like the nan median of the numba backend does inside its
-    kernel; the answer is a tick, and the median takes none.
-    """
-    fill_tick = NAT_TICK if fill_value is None else int(fill_value)
-    if nan:
-        good = ticks != NAT_TICK
-        if not good.all():
-            group_idx, ticks = group_idx[good], ticks[good]
-    return _temporal_group_median(group_idx, ticks, size, fill_tick)
-
-
-def temporal_quantile(
-    group_idx: npt.NDArray[np.integer],
-    ticks: npt.NDArray[np.int64],
-    size: int,
-    fill_tick: int,
-    fraction: float,
-    method: str = "linear",
-) -> npt.NDArray[np.int64]:
-    """The quantile of the ticks, behind the signature the temporal wrapper
-    calls with - the interpolation scales a tick difference by a fraction, a
-    product no int64 arithmetic holds, exact in python integers.
-    """
-    return _temporal_group_quantile(group_idx, ticks, size, fill_tick, fraction, method)
 
 
 # the operations of the module by the name of their function: the table the

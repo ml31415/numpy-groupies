@@ -133,7 +133,7 @@ class _BackendProxy:
 
     def __init__(self, module):
         self._module = module
-        self._name = module.__name__.rsplit(".", 1)[-1].removeprefix("npg_")
+        self._name = impl_name(module)
         self.aggregate = _wrap_notimplemented_skip(module.aggregate, f"aggregate_{self._name}")
 
     @property
@@ -155,7 +155,8 @@ class _BackendProxy:
 # knows whose value the group loop of the reference computes as well.  The
 # list is derived from the registry of the package, so a function that is
 # added there is asked for from the start.
-func_list = tuple(name for name in function_names() if name in set(reference_names()))
+_REFERENCE_NAMES = set(reference_names())
+func_list = tuple(name for name in function_names() if name in _REFERENCE_NAMES)
 
 
 def assert_result_dtype(impl, actual, dtype):

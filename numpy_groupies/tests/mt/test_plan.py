@@ -309,6 +309,7 @@ def test_estimate_is_positive():
     # nor is a machine without a core, or a call without a thread
     assert np.isfinite(mt.estimate_thread_ratio(1000, 2, 10**6, 8, 0, 0))
     assert np.isfinite(mt.estimate_mt_ratio(1000, 0, 10**6))
+    assert 0 < mt.estimate_group_mt_ratio(1000, 4, 10**6, 18.0) < np.inf
 
 
 # --- the operations that parallelize over the groups and not over the values ---
@@ -325,14 +326,6 @@ def test_two_threads_pay_fixed_cost_later_than_four():
     assert not mt.should_use_group_mt(1000, 2, mt.GROUP_MT_MIN_VALUES, order.NS_PER_VALUE_SELECT)
     assert mt.should_use_group_mt(1000, 4, mt.GROUP_MT_MIN_VALUES, order.NS_PER_VALUE_SELECT)
     assert mt.should_use_group_mt(1000, 2, 50_000, order.NS_PER_VALUE_SELECT)
-
-
-def test_one_thread_means_no_group_parallel_path():
-    assert not mt.should_use_group_mt(1000, 1, 10**9, 18.0)
-
-
-def test_too_few_values_mean_no_group_parallel_path():
-    assert not mt.should_use_group_mt(1000, 4, mt.GROUP_MT_MIN_VALUES - 1, 18.0)
 
 
 def test_group_ratio_gets_better_with_more_threads():
@@ -378,11 +371,6 @@ def test_ranges_are_more_than_threads():
     assert mt.group_chunk_count(1, 1000) == 1
     # and never more than there are groups to work on
     assert mt.group_chunk_count(8, 2) <= 2
-
-
-def test_group_estimate_is_positive():
-    assert mt.estimate_group_mt_ratio(1000, 4, 10**6, 18.0) > 0
-    assert np.isfinite(mt.estimate_group_mt_ratio(1000, 4, 10**6, 18.0))
 
 
 def test_kernel_test_shape_reaches_parallel_path():

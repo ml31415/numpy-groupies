@@ -190,6 +190,9 @@ _ROUNDING_FLOOR = np.uint64(2**54)
 # it changes alone, lies in an array of its own (measured: a fifth faster than
 # the three numbers of a group side by side, at 100,000 groups)
 _COUNT, _LOW = 0, 1
+_TALLY_COLUMNS = 2
+# the bytes of an int64 of the state: a count or a word of a sum
+_INT64_BYTES = 8
 
 
 @njit_stable(name="bits_of_int64")
@@ -465,7 +468,7 @@ def _mean_state_overload(
             # (the answer is written whole by the gate - no zeros to write first)
             return IntegerMeanState(
                 np.empty(n_groups, out_dtype),
-                np.zeros((n_groups, 2), np.int64),
+                np.zeros((n_groups, _TALLY_COLUMNS), np.int64),
                 np.zeros(n_groups, np.int64),
                 np.full(1, fill_value, out_dtype),
             )
@@ -502,8 +505,8 @@ def _mean_state_bytes(layout: StateLayout) -> int:
     output dtype and the count in an int64 - the running sum of inexact
     values is the answer, the one of integers two words beside the count."""
     if layout.in_dtype.kind in "iub":
-        return layout.out_dtype.itemsize + 3 * 8
-    return layout.out_dtype.itemsize + 8
+        return layout.out_dtype.itemsize + 3 * _INT64_BYTES
+    return layout.out_dtype.itemsize + _INT64_BYTES
 
 
 def _word_of_value(val: float) -> tuple[int, int]:
@@ -701,7 +704,7 @@ def _tick_mean_init(
     return TickMeanState(
         # (the answer is written whole by the gate - no zeros to write first)
         np.empty(n_groups, np.int64),
-        np.zeros((n_groups, 2), np.int64),
+        np.zeros((n_groups, _TALLY_COLUMNS), np.int64),
         np.zeros(n_groups, np.int64),
         np.zeros(n_groups, np.bool_),
         np.full(1, fill_value, np.int64),
@@ -712,7 +715,7 @@ def _tick_mean_state_bytes(layout: StateLayout) -> int:
     """The bytes the state of the mean of the ticks holds per group: the
     answer, the count and the two words of the sum in eight bytes each, and
     the flag of the poisoned groups as a byte."""
-    return 4 * 8 + 1
+    return 4 * _INT64_BYTES + 1
 
 
 def _tick_mean_update_factory(nans: bool) -> Callable[..., None]:
@@ -849,57 +852,53 @@ def _moment_state_bytes(layout: StateLayout) -> int:
     """The bytes the state of the moments holds per group: the running mean
     and the four powers of the deviations in the output dtype, the count of
     the values always in an int64."""
-    return 5 * layout.out_dtype.itemsize + 8
+    return 5 * layout.out_dtype.itemsize + _INT64_BYTES
 
 
-def _moment_seed(st: MomentState, a: npt.NDArray[np.number]) -> None:
+def _seed_extrema(st: "MomentState | StdState", a: npt.NDArray[np.number]) -> None:
     # seed the global extrema scratch with the first value
     if len(a) > 0:
         st.low[0] = a[0]
         st.high[0] = a[0]
 
 
-def _moment_update(st: MomentState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    """Accumulate one value into the running central moments - Welford, so a
-    large offset cannot erase the small deviations the higher moments are
-    made of."""
-    if isinstance(val, complex):
-        # the moments of complex deviations would be complex, their ratio
-        # meaningless
-        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
-    st.counts[ri] += 1
-    n = st.counts[ri]
-    delta = val - st.m1[ri]
-    delta_n = delta / n
-    term1 = delta * delta_n * (n - 1)
-    st.m4[ri] += (
-        term1 * delta_n * delta_n * (n * n - 3 * n + 3) + 6 * delta_n * delta_n * st.m2[ri] - 4 * delta_n * st.m3[ri]
-    )
-    st.m3[ri] += term1 * delta_n * (n - 2) - 3 * delta_n * st.m2[ri]
-    st.m2[ri] += term1
-    st.m1[ri] += delta_n
-    _track_extrema(val, st.low, st.high)
+def _moment_update_factory(nans: bool) -> Callable[..., None]:
+    """The update of the moments, in its plain and its nan form - one body,
+    no call: a call would make the nan loop ten times slower than the plain
+    one."""
+
+    def _moment_update(st: MomentState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
+        """Accumulate one value into the running central moments - Welford, so a
+        large offset cannot erase the small deviations the higher moments are
+        made of."""
+        if nans and val != val:
+            return
+        if isinstance(val, complex):
+            # the moments of complex deviations would be complex, their ratio
+            # meaningless
+            raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
+        st.counts[ri] += 1
+        n = st.counts[ri]
+        delta = val - st.m1[ri]
+        delta_n = delta / n
+        term1 = delta * delta_n * (n - 1)
+        st.m4[ri] += (
+            term1 * delta_n * delta_n * (n * n - 3 * n + 3)
+            + 6 * delta_n * delta_n * st.m2[ri]
+            - 4 * delta_n * st.m3[ri]
+        )
+        st.m3[ri] += term1 * delta_n * (n - 2) - 3 * delta_n * st.m2[ri]
+        st.m2[ri] += term1
+        st.m1[ri] += delta_n
+        _track_extrema(val, st.low, st.high)
+
+    # the variants differ in their closure alone: a name each (see ``njit_stable``)
+    _moment_update.__name__ = _moment_update.__qualname__ = f"{'nan' if nans else ''}moment_update"
+    return _moment_update
 
 
-def _moment_update_nan(st: MomentState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    """The same accumulation, with the nans left out - a copy on purpose: a
-    call would make the nan loop ten times slower than the plain one."""
-    if val != val:
-        return
-    if isinstance(val, complex):
-        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
-    st.counts[ri] += 1
-    n = st.counts[ri]
-    delta = val - st.m1[ri]
-    delta_n = delta / n
-    term1 = delta * delta_n * (n - 1)
-    st.m4[ri] += (
-        term1 * delta_n * delta_n * (n * n - 3 * n + 3) + 6 * delta_n * delta_n * st.m2[ri] - 4 * delta_n * st.m3[ri]
-    )
-    st.m3[ri] += term1 * delta_n * (n - 2) - 3 * delta_n * st.m2[ri]
-    st.m2[ri] += term1
-    st.m1[ri] += delta_n
-    _track_extrema(val, st.low, st.high)
+_moment_update = _moment_update_factory(False)
+_moment_update_nan = _moment_update_factory(True)
 
 
 def _moment_gate(st: MomentState, n_values: int) -> None:
@@ -1004,15 +1003,10 @@ skew_k = build_kernel(
     init=_moment_init,
     update=_moment_update,
     update_nan=_moment_update_nan,
-    seed=_moment_seed,
+    seed=_seed_extrema,
     gate=_moment_gate,
     finish=_skew_finish,
     combine=_moment_combine,
-    # eight arrays of state against the sum's two, but the fill and the fold
-    # of the partial states cost more than that says - measured, the parallel
-    # path is 2.35x faster at 3000 groups/a million values and slower at 8000
-    # (six threads), which puts the number at five
-    state_size=5,
     forced_fill=0,
     fill_default=np.nan,
     rule=rule_float,
@@ -1030,15 +1024,10 @@ kurt_k = build_kernel(
     init=_moment_init,
     update=_moment_update,
     update_nan=_moment_update_nan,
-    seed=_moment_seed,
+    seed=_seed_extrema,
     gate=_moment_gate,
     finish=_kurt_finish,
     combine=_moment_combine,
-    # eight arrays of state against the sum's two, but the fill and the fold
-    # of the partial states cost more than that says - measured, the parallel
-    # path is 2.35x faster at 3000 groups/a million values and slower at 8000
-    # (six threads), which puts the number at five
-    state_size=5,
     forced_fill=0,
     fill_default=np.nan,
     rule=rule_float,
@@ -1130,14 +1119,7 @@ def _std_state_bytes(layout: StateLayout) -> int:
     squares in the output dtype, the count of the values always in an int64,
     the deviations in the auxiliary dtype and the anchor in the dtype of the
     input."""
-    return layout.out_dtype.itemsize + 8 + layout.aux_dtype.itemsize + layout.in_dtype.itemsize
-
-
-def _std_seed(st: StdState, a: npt.NDArray[np.number]) -> None:
-    # seed the global extrema scratch with the first value
-    if len(a) > 0:
-        st.low[0] = a[0]
-        st.high[0] = a[0]
+    return layout.out_dtype.itemsize + _INT64_BYTES + layout.aux_dtype.itemsize + layout.in_dtype.itemsize
 
 
 def _std_update(st: StdState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
@@ -1162,8 +1144,65 @@ def _std_combine(acc: StdState, other: StdState, fill_value: float, extra: Extra
     _combine_std_states(acc, other, fill_value, extra)
 
 
+def _anchor_difference(later: float, earlier: float) -> float:
+    """The distance between the anchors of two chunks, ``later - earlier`` -
+    replaced per dtype by the overload below."""
+    raise NotImplementedError  # replaced by the overload below
+
+
+@register_overload(_anchor_difference)
+def _anchor_difference_overload(later: float, earlier: float) -> Callable[..., float]:
+    if isinstance(later, nb.types.Boolean):
+
+        def _impl_boolean(later: float, earlier: float) -> float:
+            # booleans are not centered (``_std_update``): their anchors are
+            # never written, and no distance lies between them
+            return 0.0
+
+        return _impl_boolean
+
+    if isinstance(later, nb.types.Integer):
+
+        def _impl_integer(later: float, earlier: float) -> float:
+            # the int64 difference is exact (the gate holds the span inside
+            # int64, a uint64 wraps into the right signed value); its square
+            # and its product with the count are not, so it goes on as a float
+            return np.float64(np.int64(later) - np.int64(earlier))
+
+        return _impl_integer
+
+    def _impl_inexact(later: float, earlier: float) -> float:
+        return later - earlier
+
+    return _impl_inexact
+
+
+def _anchor_correction(delta: float, other_dev: float, n_other: int) -> float:
+    """The correction of the sum of the squared deviations of a chunk moved
+    to an anchor ``delta`` away - replaced per dtype by the overload below."""
+    raise NotImplementedError  # replaced by the overload below
+
+
+@register_overload(_anchor_correction)
+def _anchor_correction_overload(delta: float, other_dev: float, n_other: int) -> Callable[..., float]:
+    if isinstance(delta, nb.types.Complex):
+
+        def _impl_complex(delta: float, other_dev: float, n_other: int) -> float:
+            # sum|v - a|^2 = sum|v - b|^2 + 2 Re(sum(v - b) conj(b - a)) + |b - a|^2 n
+            correction: float = 2 * (other_dev * np.conj(delta)).real + (delta.real**2 + delta.imag**2) * n_other
+            return correction
+
+        return _impl_complex
+
+    def _impl_real(delta: float, other_dev: float, n_other: int) -> float:
+        # sum((v - a)^2) = sum((v - b)^2) + 2 (b - a) sum(v - b) + (b - a)^2 n
+        return 2 * delta * other_dev + delta * delta * n_other
+
+    return _impl_real
+
+
 def _combine_std_states(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
-    """The fold of the two states - the integer and the inexact input differ."""
+    """The fold of the two states - replaced by the overload below."""
     raise NotImplementedError  # replaced by the overload below
 
 
@@ -1171,74 +1210,10 @@ def _combine_std_states(acc: StdState, other: StdState, fill_value: float, extra
 def _combine_std_states_overload(
     acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot
 ) -> Callable[..., None]:
-    # the dtype of the anchor field (the fourth) tells the cases apart - the
-    # fields are reached through their types in the typing of the overload,
-    # and the argument annotations must match the implementation's (numba
-    # checks the two signatures against each other, strict=True)
-    # the state's type in the typing of the overload - the checker knows no
-    # type of a numba type
-    acc_type: Any = acc
-    if isinstance(acc_type.types[3].dtype, nb.types.Integer):
-
-        def _impl_integer(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
-            # every chunk is centered on its own first value - the deviations
-            # and squares are corrected for the anchor difference:
-            #   sum(v - a)     = sum(v - b) + (b - a) * n
-            #   sum((v - a)^2) = sum((v - b)^2) + 2 (b - a) sum(v - b) + (b - a)^2 n
-            counts: np.ndarray = acc.counts
-            out: np.ndarray = acc.out
-            dev: np.ndarray = acc.dev
-            for g in range(counts.size):
-                n_other = other.counts[g]
-                if n_other == 0:
-                    continue
-                if counts[g] == 0:
-                    # the first chunk has no value of this group: take the
-                    # second chunk's anchor
-                    acc.first[g] = other.first[g]
-                else:
-                    delta = np.int64(other.first[g]) - np.int64(acc.first[g])
-                    out[g] += 2 * delta * other.dev[g] + delta * delta * n_other
-                    dev[g] += delta * n_other
-                out[g] += other.out[g]
-                dev[g] += other.dev[g]
-                counts[g] += n_other
-            _std_combine_extrema(acc, other)
-
-        return _impl_integer
-
-    if isinstance(acc_type.types[3].dtype, nb.types.Complex):
-
-        def _impl_complex(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
-            # the squared magnitudes are corrected with the conjugate of the
-            # anchor difference:
-            #   sum(v - a)    = sum(v - b) + (b - a) * n
-            #   sum|v - a|^2 = sum|v - b|^2 + 2 Re(sum(v - b) conj(b - a)) + |b - a|^2 n
-            counts: np.ndarray = acc.counts
-            out: np.ndarray = acc.out
-            dev: np.ndarray = acc.dev
-            for g in range(counts.size):
-                n_other = other.counts[g]
-                if n_other == 0:
-                    continue
-                if counts[g] == 0:
-                    acc.first[g] = other.first[g]
-                else:
-                    delta = other.first[g] - acc.first[g]
-                    out[g] += 2 * (other.dev[g] * np.conj(delta)).real + (delta.real**2 + delta.imag**2) * n_other
-                    dev[g] += delta * n_other
-                out[g] += other.out[g]
-                dev[g] += other.dev[g]
-                counts[g] += n_other
-            _std_combine_extrema(acc, other)
-
-        return _impl_complex
-
-    def _impl_inexact(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
+    def _impl(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
         # every chunk is centered on its own first value - the deviations
         # and squares are corrected for the anchor difference:
-        #   sum(v - a)     = sum(v - b) + (b - a) * n
-        #   sum((v - a)^2) = sum((v - b)^2) + 2 (b - a) sum(v - b) + (b - a)^2 n
+        #   sum(v - a) = sum(v - b) + (b - a) * n
         counts: np.ndarray = acc.counts
         out: np.ndarray = acc.out
         dev: np.ndarray = acc.dev
@@ -1247,17 +1222,19 @@ def _combine_std_states_overload(
             if n_other == 0:
                 continue
             if counts[g] == 0:
+                # the first chunk has no value of this group: take the
+                # second chunk's anchor
                 acc.first[g] = other.first[g]
             else:
-                delta = other.first[g] - acc.first[g]
-                out[g] += 2 * delta * other.dev[g] + delta * delta * n_other
+                delta = _anchor_difference(other.first[g], acc.first[g])
+                out[g] += _anchor_correction(delta, other.dev[g], n_other)
                 dev[g] += delta * n_other
             out[g] += other.out[g]
             dev[g] += other.dev[g]
             counts[g] += n_other
         _std_combine_extrema(acc, other)
 
-    return _impl_inexact
+    return _impl
 
 
 @njit_stable
@@ -1272,12 +1249,26 @@ def _std_combine_extrema(acc: StdState, other: StdState) -> None:
         high[0] = other.high[0]
 
 
+@njit_stable
+def _compute_variance(st: StdState, g: int, ddof: int) -> float:
+    """the variance of a group from the sums the kernel accumulated.
+
+    The one-pass formula cancels: a constant group leaves a tiny number that
+    is negative half the time, so it is clamped at zero; a nan-poisoned group
+    keeps its nan (``nan < 0`` is false).
+    """
+    m = st.dev[g]
+    mean2 = m.real * m.real + m.imag * m.imag
+    variance = float((st.out[g] - mean2 / st.counts[g]) / (st.counts[g] - ddof))
+    if variance < 0:
+        return 0.0
+    return variance
+
+
 def _std_finish(st: StdState, g: int, fill_value: float, ddof: int) -> float:
     if st.counts[g] > ddof:
-        m = st.dev[g]
-        mean2 = m.real * m.real + m.imag * m.imag
         # the standard deviation of the group
-        deviation: float = np.sqrt(_variance_of(st, g, mean2, ddof))
+        deviation: float = np.sqrt(_compute_variance(st, g, ddof))
         return deviation
     return fill_value
 
@@ -1286,12 +1277,10 @@ std_k = build_kernel(
     "std",
     init=_std_init,
     update=_std_update,
-    seed=_std_seed,
+    seed=_seed_extrema,
     gate=_std_gate,
     finish=_std_finish,
     combine=_std_combine,
-    # the state of the dispersion holds six arrays against the two of the sum
-    state_size=3,
     forced_fill=0,
     fill_default=np.nan,
     rule=rule_real_float,
@@ -1301,26 +1290,10 @@ std_k = build_kernel(
 )
 
 
-@njit_stable
-def _variance_of(st: StdState, g: int, mean2: float, ddof: int) -> float:
-    """the variance of a group from the sums the kernel accumulated.
-
-    The one-pass formula cancels: a constant group leaves a tiny number that
-    is negative half the time, so it is clamped at zero; a nan-poisoned group
-    keeps its nan (``nan < 0`` is false).
-    """
-    variance = float((st.out[g] - mean2 / st.counts[g]) / (st.counts[g] - ddof))
-    if variance < 0:
-        return 0.0
-    return variance
-
-
 def _var_finish(st: StdState, g: int, fill_value: float, ddof: int) -> float:
     if st.counts[g] > ddof:
-        m = st.dev[g]
-        mean2 = m.real * m.real + m.imag * m.imag
         # the variance of the group
-        variance: float = _variance_of(st, g, mean2, ddof)
+        variance: float = _compute_variance(st, g, ddof)
         return variance
     return fill_value
 
@@ -1329,12 +1302,10 @@ var_k = build_kernel(
     "var",
     init=_std_init,
     update=_std_update,
-    seed=_std_seed,
+    seed=_seed_extrema,
     gate=_std_gate,
     finish=_var_finish,
     combine=_std_combine,
-    # the state of the dispersion holds six arrays against the two of the sum
-    state_size=3,
     forced_fill=0,
     fill_default=np.nan,
     rule=rule_real_float,

@@ -22,6 +22,7 @@ from numpy_groupies.functions import (
 from numpy_groupies.typing import AFillValue, AResult, AScalar
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
+    DTYPE_UNDETERMINED,
     HELD_FILL_KINDS,
     INTEGER_KINDS,
     STRING_DTYPE_NEEDED,
@@ -137,7 +138,7 @@ def minimum_dtype(x: AFillValue, dtype: npt.DTypeLike | None = np.bool_) -> np.d
             except KeyError:
                 if default is not None:
                     return np.dtype(default)
-                raise ValueError(f"Can not determine dtype of {x!r}")
+                raise ValueError(DTYPE_UNDETERMINED.format(value=x))
 
     dtype = np.dtype(dtype)
     if is_held_by_dtype(x, dtype):
@@ -207,7 +208,7 @@ def resolve_answer_dtype(
     dtype: npt.DTypeLike | None,
     func_str: str | Callable[..., AScalar],
     a: Any,  # an array of any dtype, or the one python scalar standing for it
-    n: int | tuple[int, ...] | None,
+    n_rows: int,
 ) -> np.dtype:
     if is_scalar_input(a):
         check_scalar_input(func_str)
@@ -215,17 +216,17 @@ def resolve_answer_dtype(
     else:
         a_dtype = a.dtype
 
-    return resolve_output_dtype(dtype, func_str, a_dtype, n)
+    return resolve_output_dtype(dtype, func_str, a_dtype, n_rows)
 
 
 def resolve_output_dtype(
     dtype: npt.DTypeLike | None,
     func_str: str | Callable[..., AScalar],
     a_dtype: np.dtype,
-    n: int | tuple[int, ...] | None,
+    n_rows: int,
 ) -> np.dtype:
     """The dtype resolution of ``resolve_answer_dtype`` given the input dtype directly
-    (``n`` is the number of values, needed by the ``sum`` overflow guesses).
+    (``n_rows`` is the number of values, needed by the ``sum`` overflow guesses).
     """
     if is_string_dtype(a_dtype):
         # strings are counted, ordered and handed out, and nothing is computed
@@ -279,12 +280,12 @@ def resolve_output_dtype(
         if np.issubdtype(a_dtype, np.integer):
             # summing path arrives with a flat count, one-out-per-in never
             # reaches this branch
-            maxval = np.iinfo(a_dtype).max * cast("int", n)
+            maxval = np.iinfo(a_dtype).max * n_rows
             return minimum_dtype(maxval, a_dtype)
         if np.issubdtype(a_dtype, np.bool_):
             # a sum of flags counts the true ones: a number from the first
             # step on, even where it counts no more than one flag
-            return minimum_dtype(n, np.int8)
+            return minimum_dtype(n_rows, np.int8)
         # floating, inexact, whatever
         return a_dtype
 
@@ -447,22 +448,18 @@ def resolve_narrowing(
     dtype (checked against it before) - its default resolved, a whole float
     the integer it is.  Memoized - the ladder of the sums asks numpy for a
     dtype per step - for a hashable fill, whose type is part of the key, as
-    ``5 == 5.0``; an unhashable argument fails the lookup with a TypeError,
-    answered without the memo.
+    ``5 == 5.0``; an argument without a hash is answered without the memo.
     """
     if dtype is None:
         return None
     try:
-        return _resolve_narrowing_cached(
-            func,
-            cast("Hashable", dtype),
-            a_dtype,
-            n_rows,
-            cast("Hashable", fill_value),
-            cast("Hashable", type(fill_value)),
-        )
-    except TypeError:
+        hash((func, dtype, fill_value))
+    except (TypeError, ValueError):
+        # an unhashable fill or dtype, a duration of numpy's generic unit (#333)
         return _resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value)
+    return _resolve_narrowing_cached(
+        func, cast("Hashable", dtype), a_dtype, n_rows, cast("Hashable", fill_value), cast("Hashable", type(fill_value))
+    )
 
 
 @functools.lru_cache(maxsize=256)
@@ -512,7 +509,10 @@ def cast_into_requested(ret: AResult, requested: np.dtype) -> AResult:
 
 
 def answer_with_placeholders(
-    compute: Callable[[np.dtype, AFillValue], AResult], narrowing: Narrowing, func: str, fill_value: AFillValue
+    compute: Callable[[np.dtype, AFillValue], AResult],
+    narrowing: Narrowing,
+    func: str | Callable[..., AScalar],
+    fill_value: AFillValue,
 ) -> AResult:
     """The answer of a narrowing call whose computing dtype does not hold the
     fill - a negative fill of the max of uint64 values asked for in int64, a

@@ -5,19 +5,18 @@ has no object arrays); the python-level ``aggregate()`` assembles that list into
 an object array, so it matches the numpy implementation's result exactly.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.npg_numba.grouped.place import place_values
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import build_custom_kernel
 from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
 from numpy_groupies.npg_numba.kernel.rules import rule_object
-from numpy_groupies.npg_numba.steps import group_count, group_place, group_starts
 from numpy_groupies.npg_numpy import aggregate as aggregate_np
 from numpy_groupies.npg_numpy.ops.collect import blocks_to_object_array
-from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
 
 # the dtypes the compiled driver can place: the other operations let numba
 # refuse a dtype it cannot take (a clean NumbaNotImplementedError), while this
@@ -40,7 +39,7 @@ _PLACEABLE = frozenset(
 )
 
 
-def _placeable(dtype: np.dtype | None) -> bool:
+def _is_placeable(dtype: np.dtype | None) -> bool:
     """Whether the compiled driver can place this dtype.
 
     No float16 - the numpy implementation copies those values around unchanged.
@@ -57,11 +56,6 @@ def _array_driver_factory(nans: bool) -> Callable[..., list[npt.NDArray[np.gener
     absent group holds an empty array: a custom fill value is applied by the
     post hook, which knows the groups that received no value.
     """
-    # every operation builds its own copies of the shared helpers - one compiled
-    # specialization must not reach into another (see kernel.build.build_kernel)
-    _count = njit_stable(group_count)
-    _starts = njit_stable(group_starts)
-    _place = njit_stable(group_place)
 
     def driver(
         group_idx: npt.NDArray[np.integer],
@@ -75,43 +69,11 @@ def _array_driver_factory(nans: bool) -> Callable[..., list[npt.NDArray[np.gener
         # the fill value and the dtypes are of no use - the sequences carry the
         # dtype of the values
         n_groups = resolve_max_groups(group_idx, n_groups_requested)
-        counts = _count(group_idx, n_groups, skip_negative_idx)
-        starts = _starts(counts)
-        values = np.empty(group_idx.shape[0], a.dtype)
-        _place(group_idx, a, starts.copy(), values)
+        counts, starts, values = place_values(group_idx, a, n_groups, skip_negative_idx)
         return [values[s : s + c] for s, c in zip(starts, counts)]
 
-    # the name carries the variant: numba mangles the symbol from module,
-    # qualname and signature, so the plain and nan variants of one operation
-    # must not share it (see kernel.build.build_kernel)
-    return njit_stable(driver, name=f"{'nan' if nans else ''}array_driver")
-
-
-def _collect_with_numpy(
-    group_idx: npt.NDArray[np.integer],
-    a: AValue,
-    func: str,
-    size: int | Sequence[int] | None,
-    fill_value: AFillValue,
-    order: RavelOrder,
-    dtype: npt.DTypeLike | None,
-    axis: int | None,
-    skip_negative_idx: bool = False,
-) -> AResult:
-    """The values of a dtype numba has none for - a float16, an object, a
-    float128 - collected by the numpy implementation: the one call of this
-    backend that another one answers."""
-    return aggregate_np(
-        group_idx,
-        a,
-        "array",
-        size=size,
-        fill_value=fill_value,
-        order=order,
-        dtype=dtype,
-        axis=axis,
-        skip_negative_idx=skip_negative_idx,
-    )
+    # (array has no nan variant)
+    return njit_stable(driver, name="array_driver")
 
 
 array_k = build_custom_kernel(
@@ -120,10 +82,11 @@ array_k = build_custom_kernel(
     rule=rule_object,
     fill_default=0,
     nans=False,
-    fallback=_collect_with_numpy,
+    # the values of a dtype numba has none for (float16, object, float128)
+    fallback=aggregate_np,
     # the placeable dtypes, and the assembly of the result into the caller's
     # object array
-    placeable=_placeable,
+    placeable=_is_placeable,
     post=blocks_to_object_array,
     assembles=True,
     # an absent group holds an empty sequence - the kernel says so instead of

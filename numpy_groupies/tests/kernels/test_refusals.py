@@ -14,6 +14,8 @@ from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.tests.kernels.helpers import BOOL_A, FLOAT_A, GROUP_IDX, INT_A
 from numpy_groupies.validation import (
     EMPTY_GROUP_IDX,
+    FILL_NOT_COUNT,
+    FILL_NOT_POSITION,
     LENGTH_MISMATCH,
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
@@ -326,15 +328,18 @@ def _fill_caller(kernel_name):
 
 @pytest.mark.parametrize("style", ["python", "jitted"])
 @pytest.mark.parametrize(
-    ("kernel_name", "answer"),
-    [("argmax", "the position of a row"), ("nanargmin", "the position of a row"), ("len", "a count of rows")],
+    ("kernel_name", "message"),
+    [("argmax", FILL_NOT_POSITION), ("nanargmin", FILL_NOT_POSITION), ("len", FILL_NOT_COUNT)],
+    ids=["argmax", "nanargmin", "len"],
 )
-def test_kernel_refuses_duration_as_fill_of_position_or_count(kernel_name, answer, style):
+def test_kernel_refuses_duration_as_fill_of_position_or_count(kernel_name, message, style):
     """A kernel called on its own refuses a duration as the fill of a position
     or a count of durations, in the words of the integer rule: no temporal
     operation stands before a kernel, as it stands before ``aggregate()`` and
     refuses it in words of its own, and the tick would be read as the fill."""
-    with pytest.raises(TypeError, match=f"answers {answer} - fill_value must be an integer"):
+    # (jitted code names the fill by its type, python by its value)
+    words = message.partition("{fill!r}")[0].format(func=kernel_name)
+    with pytest.raises(TypeError, match=re.escape(words)):
         _call_kernel(style, kernel_name, FLOAT_A.astype("m8[s]"), np.timedelta64(5, "s"))
 
 
@@ -520,7 +525,7 @@ def test_size_too_small_raises():
     def caller(group_idx, a, size):
         return npg_numba.sum(group_idx, a, size, None)
 
-    with pytest.raises(ValueError, match="too large"):
+    with pytest.raises(ValueError, match=re.escape(TOO_LARGE_FOR_SIZE.format(size=1))):
         caller(GROUP_IDX, FLOAT_A, 1)
 
 

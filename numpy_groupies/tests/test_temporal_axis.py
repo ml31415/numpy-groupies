@@ -22,12 +22,11 @@ import pytest
 from numpy_groupies.functions import answers_count, answers_flag, answers_one_per_item, answers_position
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.registry import function_names
+from numpy_groupies.temporal import NAT_TICK as NAT
 from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
 from numpy_groupies.tests.helpers import assert_refuses_alike, not_purepy, numba_only
 
 pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
-
-NAT = np.iinfo(np.int64).min
 
 # without a fill the numba kernels take the temporal values as they are; a
 # fill that is a number sends the call to the ticks.  A dtype of numbers is
@@ -165,28 +164,14 @@ def test_labels_of_more_dimensions_answer_as_reference(impl, func, call, kind, o
     _assert_same_answer(actual, desired)
 
 
-@pytest.mark.parametrize(("func", "call", "kind"), _REFUSED_BY_RULE)
+@pytest.mark.parametrize(("func", "call", "kind"), _REFUSED_BY_RULE + _NO_PLACE_IN_MATRIX)
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
 def test_labels_of_more_dimensions_refuse_as_reference(impl, func, call, kind, order, skip):
     # the call the rule refuses is refused as the group loop refuses it, in
-    # its words - a dtype of the topk, which it takes none of, as well (#269)
-    labels = _labels(skip)
-    a = _values(kind).ravel()[:7]
-    kwargs = {**_kwargs(func, call), "size": (3, 2), "order": order, "skip_negative_idx": skip}
-    assert_refuses_alike(
-        partial(impl.aggregate, labels, a, func=func, **kwargs),
-        partial(aggregate_ref, labels, a, func=func, **kwargs),
-    )
-
-
-@pytest.mark.parametrize(("func", "call", "kind"), _NO_PLACE_IN_MATRIX)
-@pytest.mark.parametrize("order", ["C", "F"])
-@pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
-def test_labels_of_more_dimensions_refuse_what_has_no_place_in_matrix(impl, func, call, kind, order, skip):
-    # an answer per value has no place in a matrix of groups, nor has the
-    # topk a place for its k, where the number of the values is not the one
-    # of the cells: refused as the group loop refuses it, in its words
+    # its words - a dtype of the topk, which it takes none of, as well (#269);
+    # so is an answer per value, which has no place in a matrix of groups, and
+    # the topk, which has no place for its k there
     labels = _labels(skip)
     a = _values(kind).ravel()[:7]
     kwargs = {**_kwargs(func, call), "size": (3, 2), "order": order, "skip_negative_idx": skip}

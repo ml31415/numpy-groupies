@@ -103,7 +103,6 @@ import argparse
 import contextlib
 import math
 import os
-import signal
 import statistics
 import subprocess
 import sys
@@ -113,19 +112,15 @@ import numba as nb
 import numpy as np
 
 from numpy_groupies import npg_numba
-from numpy_groupies.benchmarks import _release_numba_resources, read_cpu_model
+from numpy_groupies.benchmarks import read_cpu_model, run_command_line
 from numpy_groupies.functions import func_extras
 from numpy_groupies.npg_numba import mt as package_mt
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.call import StateLayout
-from numpy_groupies.npg_numba.mt import logical_core_count, physical_core_count
+from numpy_groupies.npg_numba.mt import MT_MAX_RATIO, MT_MIN_VALUES, logical_core_count, physical_core_count
 from numpy_groupies.npg_numba.ops import averaging, distinct, order, reductions, sorting
 
 BYTES_PER_ELEMENT = 16.0  # a float64 value and an int64 index
-
-# the thresholds of the decision, as the package carries them
-MT_MIN_VALUES = 100_000
-MT_MAX_RATIO = 0.8
 
 # the chunked reductions that are measured.  The cheap ones decide - their
 # state weighs most against the pass over the values - and the mean and the
@@ -180,23 +175,14 @@ GROUP_OPS = ("median", "sort", "nunique", "topk", "mode")
 
 # the cost of a value of the group operations, as the package carries it -
 # the tool measures its own and compares the two
-_PACKAGE_NS_PER_VALUE: dict[str, float] = {}
-
-
-def _package_ns_per_value() -> dict[str, float]:
-    """The cost of a value of the group operations, as the package carries it."""
-    global _PACKAGE_NS_PER_VALUE
-    if _PACKAGE_NS_PER_VALUE:
-        return _PACKAGE_NS_PER_VALUE
-    _PACKAGE_NS_PER_VALUE = {
-        "median": order.NS_PER_VALUE_SELECT,
-        "quantile": order.NS_PER_VALUE_SELECT,
-        "sort": sorting.NS_PER_VALUE_SORT,
-        "nunique": distinct.NS_PER_VALUE_NUNIQUE,
-        "topk": sorting.NS_PER_VALUE_TOPK,
-        "mode": distinct.NS_PER_VALUE_MODE,
-    }
-    return _PACKAGE_NS_PER_VALUE
+PACKAGE_NS_PER_VALUE: dict[str, float] = {
+    "median": order.NS_PER_VALUE_SELECT,
+    "quantile": order.NS_PER_VALUE_SELECT,
+    "sort": sorting.NS_PER_VALUE_SORT,
+    "nunique": distinct.NS_PER_VALUE_NUNIQUE,
+    "topk": sorting.NS_PER_VALUE_TOPK,
+    "mode": distinct.NS_PER_VALUE_MODE,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -461,36 +447,32 @@ def measure_turns(turns: dict, budget: float) -> dict:
     return {key: (min(values) * 1e6, statistics.median(values) * 1e6) for key, values in times.items()}
 
 
+@contextlib.contextmanager
+def _sequential(pool: int):
+    """A pool of one thread inside, the pool of ``pool`` threads after."""
+    nb.set_num_threads(1)
+    try:
+        yield
+    finally:
+        nb.set_num_threads(pool)
+
+
 def _forced_turn(call, n_threads: int, pool: int):
     """The turn of a call with exactly so many threads - one is the
     sequential path, more are forced upon the plan of the package."""
 
     def turn() -> float:
-        if n_threads < 2:
-            nb.set_num_threads(1)
-            try:
-                return time_call(call)
-            finally:
-                nb.set_num_threads(pool)
-        with package_mt.forced_threads(n_threads):
+        with _sequential(pool) if n_threads < 2 else package_mt.forced_threads(n_threads):
             return time_call(call)
 
     return turn
 
 
 def _cold_us(call, n_threads: int, pool: int) -> float:
-    """The fastest cold call with so many threads forced - zero leaves the
-    count to the package."""
-    if n_threads == 1:
-        nb.set_num_threads(1)
-        try:
-            return measure_cold(call, COLD_REPEAT)[0]
-        finally:
-            nb.set_num_threads(pool)
-    if n_threads >= 2:
-        with package_mt.forced_threads(n_threads):
-            return measure_cold(call, COLD_REPEAT)[0]
-    return measure_cold(call, COLD_REPEAT)[0]
+    """The fastest cold call: one thread for ``n_threads=1``, the count of
+    the package for 0."""
+    with _sequential(pool) if n_threads == 1 else contextlib.nullcontext():
+        return measure_cold(call, COLD_REPEAT)[0]
 
 
 # ---------------------------------------------------------------------------
@@ -653,11 +635,10 @@ def run_group_grid(sizes, group_counts, thread_counts, rounds: int, cold: bool):
                         )
 
                     nb.set_num_threads(n_threads)
-                    seq_us = mt_us = float("inf")
-                    seq_median = mt_median = 0.0
-                    for _ in range(rounds):
-                        (seq_us, seq_median), (mt_us, mt_median) = measure_pair(seq, par, repeat)
+                    pairs = [measure_pair(seq, par, repeat) for _ in range(rounds)]
                     nb.set_num_threads(pool)
+                    seq_us, seq_median = min(pair[0] for pair in pairs)
+                    mt_us, mt_median = min(pair[1] for pair in pairs)
 
                     row = {
                         "path": "group",
@@ -718,11 +699,10 @@ def run_gather_grid(sizes, thread_counts, rounds: int, cold: bool):
                 raise SystemExit(f"the parallel gather differs from the sequential one at {n_values} values")
 
             nb.set_num_threads(n_threads)
-            seq_us = mt_us = float("inf")
-            seq_median = mt_median = 0.0
-            for _ in range(rounds):
-                (seq_us, seq_median), (mt_us, mt_median) = measure_pair(seq_call, mt_call, repeat)
+            pairs = [measure_pair(seq_call, mt_call, repeat) for _ in range(rounds)]
             nb.set_num_threads(pool)
+            seq_us, seq_median = min(pair[0] for pair in pairs)
+            mt_us, mt_median = min(pair[1] for pair in pairs)
 
             row = {
                 "path": "gather",
@@ -757,12 +737,14 @@ def run_overhead(thread_counts, rounds: int) -> list:
         if n_threads > pool:
             continue
         nb.set_num_threads(n_threads)
-        warm_us = cold_us = float("inf")
-        warm_median = cold_median = 0.0
+        warm_rounds = []
+        cold_rounds = []
         for _ in range(rounds):
-            warm_us, warm_median = measure(lambda: empty_parallel(warm), 200)
-            cold_us, cold_median = measure_cold(lambda: empty_parallel(warm), COLD_REPEAT)
+            warm_rounds.append(measure(lambda: empty_parallel(warm), 200))
+            cold_rounds.append(measure_cold(lambda: empty_parallel(warm), COLD_REPEAT))
         nb.set_num_threads(pool)
+        warm_us, warm_median = min(warm_rounds)
+        cold_us, cold_median = min(cold_rounds)
         rows.append(
             {
                 "n_threads": n_threads,
@@ -1008,17 +990,12 @@ def _spread(rows: list) -> tuple[float, float]:
     was busy and that the numbers below are worth nothing - the tool says so
     instead of reporting them as if they were good.
     """
-    spreads = []
-    for row in rows:
-        fastest = row.get("seq_median_us")
-        if not fastest:
-            continue
-        medians = row.get("mt_median_us") or 0.0
-        for value in (row.get("seq_us"), row.get("mt_us")):
-            if value:
-                spreads.append(medians / value if value else 1.0)
-        if row.get("seq_median_us"):
-            spreads.append(row["seq_median_us"] / row["seq_us"] if row.get("seq_us") else 1.0)
+    spreads = [
+        row[median_key] / row[fastest_key]
+        for row in rows
+        for fastest_key, median_key in (("seq_us", "seq_median_us"), ("mt_us", "mt_median_us"))
+        if row.get(fastest_key) and row.get(median_key)
+    ]
     if not spreads:
         return 1.0, 1.0
     spreads.sort()
@@ -1126,7 +1103,7 @@ def report_chunked(rows: list, plan_rows: list, verbose: bool) -> None:
             mark = "  the model promises more than was measured"
         elif measured <= MT_MAX_RATIO < modelled and measured < modelled * (1.0 - MODEL_TOLERANCE):
             mark = "  the model is the cautious one"
-        if modelled != modelled:
+        if math.isnan(modelled):
             print(f"      {n_threads:>9} {cases:>6} {measured:>9.2f} {'-':>7}  beyond the cores, not planned")
             continue
         print(f"      {n_threads:>9} {cases:>6} {measured:>9.2f} {modelled:>7.2f}{mark}")
@@ -1225,7 +1202,7 @@ def report(rows: list, plan_rows: list, overhead_rows: list, verbose: bool) -> N
             group_model, loss_value = fit_group(observations, warm_overhead)
             warm_cross, warm_below = crossover(observations, "seq_us", "mt_us", MT_MAX_RATIO)
             cold_cross, cold_below = crossover(observations, "seq_cold_us", "mt_cold_us", MT_MAX_RATIO)
-            package_ns = _package_ns_per_value().get(op)
+            package_ns = PACKAGE_NS_PER_VALUE.get(op)
             print(f"    {op}:")
             print(f"      NS_PER_VALUE = {group_model.ns_per_value:<12.6g} # ns a value costs")
             print(f"      NS_PER_GROUP = {group_model.ns_per_group:<12.6g} # ns a group costs")
@@ -1297,7 +1274,7 @@ def _package_decision(row: dict) -> tuple[bool | None, float]:
         # takes that many for worth it, which is what the measurement of
         # that many answers
         modelled = modelled_ratio(row, package_mt.machine_limits())
-        if modelled != modelled:
+        if math.isnan(modelled):
             # more threads than cores: nothing the plan decides about
             return None, modelled
         decision = bool(n >= package_mt.MT_MIN_VALUES and modelled <= package_mt.MT_MAX_RATIO)
@@ -1307,7 +1284,7 @@ def _package_decision(row: dict) -> tuple[bool | None, float]:
         )
         modelled = package_mt.estimate_mt_ratio(0, t, n, 0)
     else:
-        ns = _PACKAGE_NS_PER_VALUE.get(row.get("op"))
+        ns = PACKAGE_NS_PER_VALUE.get(row.get("op"))
         if ns is None:
             return None, float("nan")
         decision = bool(package_mt.should_use_group_mt(g, t, n, ns))
@@ -1315,9 +1292,9 @@ def _package_decision(row: dict) -> tuple[bool | None, float]:
     return decision, modelled
 
 
-# the calibration of the machine is a run of minutes, and an interrupt has
-# to end it cleanly - the mechanism for that lives in the ``__main__`` block
-# at the end of this module, where the run is started.
+def _parse_ints(text: str) -> list[int]:
+    """The numbers of a comma-separated list."""
+    return [int(number) for number in text.split(",")]
 
 
 def main(argv=None) -> int:
@@ -1387,7 +1364,7 @@ def main(argv=None) -> int:
     np.random.seed(args.seed)
     pool = nb.get_num_threads()
     if args.threads:
-        thread_counts = [int(t) for t in args.threads.split(",")]
+        thread_counts = _parse_ints(args.threads)
     else:
         thread_counts = default_thread_counts(pool, physical_core_count())
     # measured from the pool downwards: a pool that grows launches workers of
@@ -1395,11 +1372,11 @@ def main(argv=None) -> int:
     # process - one that happened while a grid runs would swallow it until
     # the next measurement arms the handler again
     thread_counts.reverse()
-    sizes = [int(s) for s in args.sizes.split(",")]
-    group_sizes = [int(s) for s in args.group_sizes.split(",")]
-    gather_sizes = [int(s) for s in args.gather_sizes.split(",")]
-    group_counts = [int(g) for g in args.groups.split(",")]
-    chunked_groups = [int(g) for g in args.chunked_groups.split(",")]
+    sizes = _parse_ints(args.sizes)
+    group_sizes = _parse_ints(args.group_sizes)
+    gather_sizes = _parse_ints(args.gather_sizes)
+    group_counts = _parse_ints(args.groups)
+    chunked_groups = _parse_ints(args.chunked_groups)
     ops = [op for op in args.funcs.split(",") if op]
     unknown = [op for op in ops if op not in CHUNKED_OPS]
     if unknown:
@@ -1412,12 +1389,10 @@ def main(argv=None) -> int:
     print(f"  measured thread counts      {thread_counts}")
     print()
 
-    package_ns = _package_ns_per_value()
-    if package_ns:
-        print("the cost of a value, as the package carries it:")
-        for op, ns in package_ns.items():
-            print(f"  {op:<10} {ns:6.1f} ns")
-        print()
+    print("the cost of a value, as the package carries it:")
+    for op, ns in PACKAGE_NS_PER_VALUE.items():
+        print(f"  {op:<10} {ns:6.1f} ns")
+    print()
 
     cold = not args.no_cold
     rows: list = []
@@ -1436,35 +1411,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    if hasattr(signal, "SIGPIPE"):
-        # a reader that went away (``| head``) ends the run quietly, as it
-        # does for any other command line filter; left alone, python prints
-        # a traceback of the broken pipe on the way out
-        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
-
-    def _on_interrupt(signum: int, frame: object) -> None:
-        """End the run at once, on an interrupt.
-
-        A KeyboardInterrupt raised from the handler would not arrive: the
-        interrupt reaches the compiled kernels, and the ctypes callbacks of
-        numba swallow the exceptions raised inside them - the run would go
-        on, and llvmlite would print a complaint about it.  Leaving the
-        process is the only way out that works from within such a callback,
-        and the exit code says what happened.
-
-        The semaphore of the threading-layer initialization of numba is
-        released before that, so that the resource tracker of
-        multiprocessing has nothing to complain about on the way out.
-        """
-        with contextlib.suppress(Exception):
-            _release_numba_resources()
-        os._exit(130)
-
-    signal.signal(signal.SIGINT, _on_interrupt)
-    try:
-        raise SystemExit(main())
-    except BrokenPipeError:
-        pass
-    except KeyboardInterrupt:
-        # an interrupt that arrives outside of a compiled kernel
-        pass
+    run_command_line(main)

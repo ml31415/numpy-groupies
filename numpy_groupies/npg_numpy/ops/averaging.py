@@ -1,6 +1,7 @@
 """The averaging operations of the numpy implementation: the mean, the variance,
 the standard deviation and the trapezoidal integration."""
 
+from collections.abc import Callable
 from typing import cast
 
 import numpy as np
@@ -8,15 +9,29 @@ import numpy.typing as npt
 
 from numpy_groupies.dtypes import is_complex_input
 from numpy_groupies.exact import exact_integer_group_mean
-from numpy_groupies.npg_numpy.ops.reductions import first_op
+from numpy_groupies.npg_numpy.ops.reductions import first_op, sum_complex_groups
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import (
     EXACT_FLOAT64_INTEGER_LIMIT,
+    MEAN_OF_SCALAR,
     MOMENTS_NOT_FOR_COMPLEX,
+    VARIANCE_OF_SCALAR,
     check_integer_mean_overflow,
     check_integer_variance_span_overflow,
     is_scalar_input,
 )
+
+
+def _integer_bound(a: npt.NDArray[np.number]) -> int:
+    """The largest magnitude among the integer values ``a``, which are not empty."""
+    return max(int(a.max()), -int(a.min()))
+
+
+def _sum_groups(
+    group_idx: npt.NDArray[np.integer], weights: npt.NDArray[np.floating], size: int
+) -> npt.NDArray[np.floating]:
+    """The sum of the float ``weights`` of every group, by ``np.bincount``."""
+    return cast("npt.NDArray[np.floating]", np.bincount(group_idx, weights=weights, minlength=size))
 
 
 def mean_op(
@@ -27,30 +42,25 @@ def mean_op(
     dtype: npt.DTypeLike | None = np.dtype(np.float64),
 ) -> npt.NDArray[np.inexact]:
     if is_scalar_input(a):
-        raise ValueError("cannot take mean with scalar a")
-    if a.dtype.kind in "iu" and a.size:
-        # the sums go through float64, which rounds once the integer sums
-        # leave the +/-2**53 window - the limb sums answer the mean exactly
-        # instead, in the dtype the caller asks for
-        bound = max(int(a.max()), -int(a.min()))
-        if a.size * bound > EXACT_FLOAT64_INTEGER_LIMIT:
-            return cast(
-                "npt.NDArray[np.inexact]",
-                exact_integer_group_mean(
-                    group_idx,
-                    cast("npt.NDArray[np.integer]", a),
-                    size,
-                    fill_value,
-                    np.dtype(dtype),
-                ),
-            )
+        raise ValueError(MEAN_OF_SCALAR)
+    # the sums go through float64, which rounds once the integer sums leave
+    # the +/-2**53 window - the limb sums answer the mean exactly instead, in
+    # the dtype the caller asks for
+    if a.dtype.kind in "iu" and a.size and a.size * _integer_bound(a) > EXACT_FLOAT64_INTEGER_LIMIT:
+        return cast(
+            "npt.NDArray[np.inexact]",
+            exact_integer_group_mean(
+                group_idx,
+                cast("npt.NDArray[np.integer]", a),
+                size,
+                fill_value,
+                np.dtype(dtype),
+            ),
+        )
     counts = np.bincount(group_idx, minlength=size)
+    sums: npt.NDArray[np.number]
     if is_complex_input(a):
-        # np.bincount takes no complex weights - the floating views of the real
-        # and imaginary parts are accumulated separately instead
-        sums = np.empty(size, dtype=dtype)
-        sums.real = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", a.real), minlength=size)
-        sums.imag = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", a.imag), minlength=size)
+        sums = sum_complex_groups(group_idx, a, size, dtype)
     else:
         sums = np.bincount(
             group_idx,
@@ -85,40 +95,59 @@ def _central_moments(
     # the input can lose its sign
     devs = a.astype(np.float64, copy=False) - origins[group_idx].astype(np.float64, copy=False)
     with np.errstate(divide="ignore", invalid="ignore"):
-        means = (
-            np.bincount(
-                group_idx,
-                weights=cast("npt.NDArray[np.integer] | npt.NDArray[np.floating] | npt.NDArray[np.bool_]", devs),
-                minlength=size,
-            )
-            / counts
-        )
+        means = _sum_groups(group_idx, devs, size) / counts
     devs = devs - means[group_idx]
-    # bincount takes floats as weights, the signature only says generic -
-    # numpy 2.4 types the result int, 2.5 float; floats either way.
-    s2 = cast(
-        "npt.NDArray[np.floating]",
-        np.bincount(
-            group_idx, weights=cast("npt.NDArray[np.integer] | npt.NDArray[np.floating]", devs * devs), minlength=size
-        ),
-    )
-    s3 = cast(
-        "npt.NDArray[np.floating]",
-        np.bincount(
-            group_idx,
-            weights=cast("npt.NDArray[np.integer] | npt.NDArray[np.floating]", devs * devs * devs),
-            minlength=size,
-        ),
-    )
-    s4 = cast(
-        "npt.NDArray[np.floating]",
-        np.bincount(
-            group_idx,
-            weights=cast("npt.NDArray[np.integer] | npt.NDArray[np.floating]", devs * devs * devs * devs),
-            minlength=size,
-        ),
-    )
+    squares = devs * devs
+    s2 = _sum_groups(group_idx, squares, size)
+    s3 = _sum_groups(group_idx, squares * devs, size)
+    s4 = _sum_groups(group_idx, squares * devs * devs, size)
     return counts, s2, s3, s4
+
+
+def _moment_op(
+    group_idx: npt.NDArray[np.integer],
+    a: npt.NDArray[np.number],
+    size: int,
+    fill_value: AScalar,
+    dtype: npt.DTypeLike | None,
+    order: int,
+    formula: Callable[[npt.NDArray[np.floating], npt.NDArray[np.floating], npt.NDArray[np.floating]], np.ndarray],
+) -> npt.NDArray[np.floating]:
+    """``formula(n, s2, s_order)`` of every group of at least ``order`` values,
+    ``s_k`` the sum of the k-th powers of the deviations; nan below, 0.0 for a
+    group without spread."""
+    if is_complex_input(a):
+        # the moments of the complex deviations are complex, their ratio
+        # meaningless
+        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
+    if a.dtype.kind in "iu" and a.size:
+        # the powers leave the exact float64 window - refuse, not round
+        check_integer_mean_overflow(a.size, _integer_bound(a))
+    counts, s2, s3, s4 = _central_moments(group_idx, a, size)
+    present = counts > 0
+    enough = counts >= order
+    with np.errstate(divide="ignore", invalid="ignore"):
+        values = formula(counts.astype(np.float64), s2, s3 if order == 3 else s4)
+    # a group without spread answers zero, pandas-corrected
+    values = np.where(enough & (s2 == 0), 0.0, values)
+    values = np.where(enough, values, np.nan)
+    ret = np.full(size, fill_value, dtype=np.float64)
+    ret[present] = values[present]
+    return ret.astype(dtype, copy=False)
+
+
+def _skewness(n: npt.NDArray[np.floating], s2: npt.NDArray[np.floating], s3: npt.NDArray[np.floating]) -> np.ndarray:
+    skewness: npt.NDArray[np.floating] = n * np.sqrt(n - 1) / (n - 2) * s3 / s2**1.5
+    return skewness
+
+
+def _excess_kurtosis(
+    n: npt.NDArray[np.floating], s2: npt.NDArray[np.floating], s4: npt.NDArray[np.floating]
+) -> np.ndarray:
+    kurtosis: npt.NDArray[np.floating] = n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / (
+        (n - 2) * (n - 3)
+    )
+    return kurtosis
 
 
 def skew_op(
@@ -129,26 +158,7 @@ def skew_op(
     dtype: npt.DTypeLike | None = np.dtype(np.float64),
 ) -> npt.NDArray[np.floating]:
     """The skewness of the values of every group, pandas-corrected for size."""
-    if is_complex_input(a):
-        # the moments of the complex deviations are complex, their ratio
-        # meaningless
-        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
-    if a.dtype.kind in "iu" and a.size:
-        # the cubes leave the exact float64 window - refuse, not round
-        bound = max(int(a.max()), -int(a.min()))
-        check_integer_mean_overflow(a.size, bound)
-    counts, s2, s3, _ = _central_moments(group_idx, a, size)
-    present = counts > 0
-    enough = present & (counts >= 3)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        n = counts.astype(np.float64)
-        values = n * np.sqrt(n - 1) / (n - 2) * s3 / s2**1.5
-    # a group without spread answers zero, pandas-corrected
-    values = np.where(enough & (s2 == 0), 0.0, values)
-    values = np.where(enough, values, np.nan)
-    ret = np.full(size, fill_value, dtype=np.float64)
-    ret[present] = values[present]
-    return ret.astype(dtype, copy=False)
+    return _moment_op(group_idx, a, size, fill_value, dtype, 3, _skewness)
 
 
 def kurt_op(
@@ -159,22 +169,7 @@ def kurt_op(
     dtype: npt.DTypeLike | None = np.dtype(np.float64),
 ) -> npt.NDArray[np.floating]:
     """The excess kurtosis of the values of every group, pandas-corrected."""
-    if is_complex_input(a):
-        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
-    if a.dtype.kind in "iu" and a.size:
-        bound = max(int(a.max()), -int(a.min()))
-        check_integer_mean_overflow(a.size, bound)
-    counts, s2, _, s4 = _central_moments(group_idx, a, size)
-    present = counts > 0
-    enough = present & (counts >= 4)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        n = counts.astype(np.float64)
-        values = n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
-    values = np.where(enough & (s2 == 0), 0.0, values)
-    values = np.where(enough, values, np.nan)
-    ret = np.full(size, fill_value, dtype=np.float64)
-    ret[present] = values[present]
-    return ret.astype(dtype, copy=False)
+    return _moment_op(group_idx, a, size, fill_value, dtype, 4, _excess_kurtosis)
 
 
 def var_op(
@@ -187,7 +182,7 @@ def var_op(
     ddof: int = 0,
 ) -> npt.NDArray[np.floating]:
     if is_scalar_input(a):
-        raise ValueError("cannot take variance with scalar a")
+        raise ValueError(VARIANCE_OF_SCALAR)
     if a.dtype.kind in "iu" and a.size:
         # centered on the first value, the deviations stay exact in int64 -
         # a large common offset cannot erase small ones after the float64 cast
@@ -204,11 +199,9 @@ def var_op(
             else:
                 a = a.astype(np.int64) - origins.astype(np.int64)[group_idx]
     counts = np.bincount(group_idx, minlength=size)
+    sums: npt.NDArray[np.number]
     if is_complex_input(a):
-        # np.bincount takes no complex weights - the floating views of the
-        # real and imaginary parts are accumulated separately
-        sums = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", a.real), minlength=size)
-        sums = sums + 1j * np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", a.imag), minlength=size)
+        sums = sum_complex_groups(group_idx, a, size, np.complex128)
     else:
         sums = np.bincount(
             group_idx,

@@ -7,6 +7,8 @@ they answer for numbers - the others refuse it by name.  A group without a
 value holds the string of nothing, ``""``: a result of strings holds no nan.
 """
 
+import re
+
 import numba as nb
 import numpy as np
 import pytest
@@ -15,7 +17,19 @@ from numpy_groupies import LossyConversionError, npg_numba
 from numpy_groupies.functions import FUNCTIONS
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import is_purepy, not_numba, not_purepy, numba_only
-from numpy_groupies.validation import is_string_dtype
+from numpy_groupies.validation import (
+    BYTES_NOT_TAKEN,
+    DTYPE_OBJECT_NOT_ANSWERED,
+    FILL_IS_STRING_OF_ARRAY,
+    FILL_NOT_A_STRING,
+    FILL_NOT_COUNT,
+    FILL_STRING_TOO_LONG,
+    STRING_DTYPE_NEEDED,
+    STRING_DTYPE_TOO_NARROW,
+    STRINGS_NOT_COMPILED,
+    STRINGS_NOT_TAKEN,
+    is_string_dtype,
+)
 
 STRING_FUNCS = sorted(name for name, spec in FUNCTIONS.items() if spec.strings)
 OTHER_FUNCS = sorted(set(FUNCTIONS) - set(STRING_FUNCS))
@@ -168,7 +182,7 @@ def test_fill_value_widens_no_result_of_numbers_or_arrays(impl):
     """Only a group that is answered with one of its strings is filled with one."""
     blocks = impl.aggregate(np.array([0, 2]), np.array(["a", "b"]), func="array", fill_value="none")
     assert blocks[0].dtype == np.dtype("U1")
-    with pytest.raises(TypeError, match="answers a count of rows - fill_value"):
+    with pytest.raises(TypeError, match=re.escape(FILL_NOT_COUNT.format(func="len", fill="none"))):
         impl.aggregate(GROUP_IDX, VALUES, func="len", fill_value="none")
 
 
@@ -179,7 +193,9 @@ def test_dtype_of_wider_strings_widens_result(impl):
         assert actual.dtype == np.dtype("U10")
         np.testing.assert_array_equal(actual, DESIRED[func])
     # the caller named the width: the fill has to fit it
-    with pytest.raises(LossyConversionError, match="longer than the strings of the result"):
+    with pytest.raises(
+        LossyConversionError, match=re.escape(FILL_STRING_TOO_LONG.format(fill="much too long", width=6))
+    ):
         impl.aggregate(GROUP_IDX, VALUES, func="min", dtype="U6", fill_value="much too long")
     # a count keeps the dtype of numbers it is asked for
     assert impl.aggregate(GROUP_IDX, VALUES, func="len", dtype=np.int32).dtype == np.int32
@@ -188,25 +204,26 @@ def test_dtype_of_wider_strings_widens_result(impl):
 @not_purepy("the pure python backend answers a list")
 @pytest.mark.parametrize(
     ("dtype", "message"),
-    [(float, "is one of strings, not float64"), (object, "answers no objects"), ("U2", "narrower")],
+    [(float, STRING_DTYPE_NEEDED), (object, DTYPE_OBJECT_NOT_ANSWERED), ("U2", STRING_DTYPE_TOO_NARROW)],
     ids=["float", "object", "narrower"],
 )
 def test_dtype_no_result_of_strings_has_is_refused(impl, dtype, message):
     """No string is a number, and none is cut short without a word."""
     for func in ("min", "first"):
-        with pytest.raises(TypeError, match=message):
+        words = message.format(func=func, dtype=np.dtype(dtype), width=VALUES.dtype.itemsize // 4)
+        with pytest.raises(TypeError, match=re.escape(words)):
             impl.aggregate(GROUP_IDX, VALUES, func=func, dtype=dtype)
 
 
 @not_purepy("a list holds whatever it is filled with")
 def test_sequence_as_fill_value_of_strings_is_refused(impl):
-    with pytest.raises(ValueError, match="is a string, not"):
+    with pytest.raises(ValueError, match=re.escape(FILL_NOT_A_STRING.format(fill=["x"]))):
         impl.aggregate(GROUP_IDX, VALUES, func="min", fill_value=["x"])
 
 
 @pytest.mark.parametrize("fill_value", [5, np.nan], ids=["number", "nan"])
 def test_fill_value_no_result_of_strings_holds_is_refused(impl, fill_value):
-    with pytest.raises(ValueError, match="fill value"):
+    with pytest.raises(ValueError, match=re.escape(FILL_NOT_A_STRING.format(fill=fill_value))):
         aggregate_strings(impl, GROUP_IDX, VALUES, func="min", fill_value=fill_value)
 
 
@@ -222,7 +239,7 @@ def test_callable_over_strings_keeps_fill_of_every_other_column(impl):
 def test_bytes_are_refused(impl):
     values = [b"pear", b"apple"] if is_purepy(impl) else np.array([b"pear", b"apple"])
     for func in ("first", "min", "len", "sort"):
-        with pytest.raises(TypeError, match="byte strings are not taken"):
+        with pytest.raises(TypeError, match=re.escape(BYTES_NOT_TAKEN)):
             impl.aggregate([0, 0] if is_purepy(impl) else np.array([0, 0]), values, func=func)
 
 
@@ -251,7 +268,7 @@ def test_strings_with_two_dimensional_labels(impl):
 def test_function_that_computes_refuses_strings(impl, func):
     """Nothing is computed with a string: the sum, the mean and the others say
     so by name, and name the functions that take one."""
-    with pytest.raises(TypeError, match=f"{func} is not defined for strings.*first, last"):
+    with pytest.raises(TypeError, match=re.escape(STRINGS_NOT_TAKEN.partition("{known}")[0].format(func=func))):
         aggregate_strings(impl, GROUP_IDX, VALUES, func=func)
 
 
@@ -290,7 +307,7 @@ def test_kernel_answers_strings_from_jitted_code(impl):
     def call_sum(group_idx, values):
         return npg_numba.sum(group_idx, values)
 
-    with pytest.raises(nb.TypingError, match="sum is not defined for strings"):
+    with pytest.raises(nb.TypingError, match=re.escape(STRINGS_NOT_TAKEN.partition("{known}")[0].format(func="sum"))):
         call_sum(GROUP_IDX, VALUES)
 
 
@@ -305,7 +322,7 @@ def test_jitted_kernel_refuses_element_of_string_array_as_fill(impl):
     def call_with_element(group_idx, values):
         return npg_numba.first(group_idx, values, -1, values[0])
 
-    with pytest.raises(TypeError, match=r"hand it over as str\(value\)"):
+    with pytest.raises(TypeError, match=re.escape(FILL_IS_STRING_OF_ARRAY)):
         call_with_element(group_idx, values)
 
 
@@ -325,14 +342,14 @@ def test_kernel_not_compiled_for_strings_refuses_them(impl, kernel):
     """``aggregate()`` hands these columns to the numpy implementation; the
     kernel itself says that it has no strings."""
     function = getattr(npg_numba, kernel)
-    with pytest.raises(TypeError, match="is not compiled for strings"):
+    with pytest.raises(TypeError, match=re.escape(STRINGS_NOT_COMPILED.format(func=kernel))):
         function(GROUP_IDX, VALUES)
 
     @nb.njit
     def call(group_idx, values):
         return function(group_idx, values)
 
-    with pytest.raises(nb.TypingError, match="is not compiled for strings"):
+    with pytest.raises(nb.TypingError, match=re.escape(STRINGS_NOT_COMPILED.format(func=kernel))):
         call(GROUP_IDX, VALUES)
 
 

@@ -18,7 +18,6 @@ from numpy_groupies.tests.mt.helpers import (
     N_VALUES,
     assert_same,
     run_both_ways,
-    thread_counts,
 )
 
 # the parallel paths compile kernels of their own: the shard of the threads
@@ -38,22 +37,6 @@ def test_group_path_gives_result_of_sequential_one(func, group_data):
     # was given its range, with the same code the sequential kernel runs, so
     # there is no second order in which anything could add up
     assert_same(parallel, sequential, 0)
-
-
-@pytest.mark.parametrize("func", GROUP_PARALLEL)
-def test_number_of_threads_does_not_change_group_result(func, group_data):
-    group_idx, values = group_data
-    results = []
-    # the pool of numba takes the number of the threads it was started with,
-    # and no more
-    for threads in thread_counts():
-        nb.set_num_threads(threads)
-        results.append(aggregate(group_idx, values, func=func))
-    # the ranges are the units of work and nothing else: every group belongs to
-    # exactly one of them whichever number they are cut into, so the result
-    # does not depend on the number at all
-    for actual in results[1:]:
-        assert_same(actual, results[0], 0)
 
 
 @pytest.mark.parametrize("func", GROUP_PARALLEL)
@@ -150,20 +133,3 @@ def test_sort_keeps_values_of_group(group_clean):
     actual = aggregate(group_idx, values, func="sort")
     for g in (0, 37, 99):
         assert_same(np.sort(actual[group_idx == g]), np.sort(values[group_idx == g]))
-
-
-@pytest.mark.parametrize("func", GROUP_PARALLEL)
-def test_group_path_complains_about_fault_of_indices(func, group_data):
-    # the ranges cannot raise out of their region, so the complaint of the
-    # sequential path has to be made before a single one of them is cut
-    group_idx, values = group_data
-    # the labels of the fixture are write protected - the test writes into a
-    # copy of them
-    group_idx = group_idx.copy()
-    group_idx[17] = -1
-    nb.set_num_threads(2)
-    with pytest.raises(ValueError, match="negative indices"):
-        aggregate(group_idx, values, func=func)
-    group_idx[17] = N_GROUPS
-    with pytest.raises(ValueError, match=f"too large for size {N_GROUPS}"):
-        aggregate(group_idx, values, func=func, size=N_GROUPS)

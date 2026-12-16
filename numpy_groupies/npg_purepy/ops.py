@@ -23,11 +23,17 @@ _Ordered = TypeVar("_Ordered")
 ARITHMETIC_WARNINGS = "(invalid value|overflow|divide by zero) encountered"
 
 
+def _exact_integers(x: Sequence[Any]) -> list[int] | None:
+    """The values as python ints where all are integers or flags, else None: python ints do not wrap,
+    and a sum, a running sum or a product of flags is an integer (#302)."""
+    if all(_is_integer(val) for val in x):
+        return [int(val) for val in x]
+    return None
+
+
 def _sum(x: Sequence[Any]) -> Any:
-    # python ints do not wrap, numpy integer scalars do (np.bool_ is not Integral)
-    if all(isinstance(val, numbers.Integral) for val in x):
-        return sum(int(val) for val in x)
-    return sum(x)
+    ints = _exact_integers(x)
+    return sum(x) if ints is None else sum(ints)
 
 
 def _nunique(x: Sequence[Any]) -> int:
@@ -55,10 +61,8 @@ def _array(x: Sequence[Any]) -> Sequence[Any]:
 
 
 def _mean(x: Sequence[Any]) -> Any:
-    # python ints stay exact, numpy integer scalars would wrap (NEP 50)
-    if all(isinstance(val, numbers.Integral) for val in x):
-        return sum(int(val) for val in x) / len(x)
-    return sum(x) / len(x)
+    ints = _exact_integers(x)
+    return sum(x) / len(x) if ints is None else sum(ints) / len(x)
 
 
 def _median(x: Sequence[Any]) -> Any:
@@ -183,9 +187,10 @@ def _var(x: Sequence[Any], ddof: int = 0) -> Any:
     if len(x) - ddof <= 0:
         # no degrees of freedom - the group takes the fill value
         return None
-    if all(isinstance(val, numbers.Integral) for val in x):
-        origin = int(x[0])
-        devs = [int(val) - origin for val in x]
+    ints = _exact_integers(x)
+    if ints is not None:
+        origin = ints[0]
+        devs = [val - origin for val in ints]
         mean = sum(devs) / len(devs)
         return sum(abs(dev - mean) ** 2 for dev in devs) / (len(x) - ddof)
     mean = _mean(x)
@@ -200,9 +205,10 @@ def _std(x: Sequence[Any], ddof: int = 0) -> Any:
 
 
 def _sum_of_squares(x: Sequence[Any]) -> Any:
-    """The sum of the squared values of one group, exact for python ints."""
-    if all(isinstance(val, numbers.Integral) for val in x):
-        return sum(int(val) * int(val) for val in x)
+    """The sum of the squared magnitudes of the group, exact for python ints."""
+    ints = _exact_integers(x)
+    if ints is not None:
+        return sum(val * val for val in ints)
     return sum(abs(xx) ** 2 for xx in x)
 
 
@@ -245,17 +251,11 @@ def _multiplication_of(values: Sequence[Any]) -> Callable[[Any, Any], Any]:
 
 
 def _prod(x: Sequence[Any]) -> Any:
-    # the multiplicative counterpart of _sum: python ints do not wrap
-    if all(isinstance(val, numbers.Integral) for val in x):
-        r = 1
-        for xx in x:
-            r *= int(xx)
-        return r
-    # numpy's product of a group starts at the identity 1+0j and multiplies
-    # every value into it, unlike its running product.  For a complex value
-    # multiplying the 1+0j in changes it - (1+0j) * (inf+infj) is nan+nanj,
-    # (1+0j) * (-0-2j) is 0-2j; for a real one it does not, and the first
-    # value keeps its type
+    # python ints do not wrap
+    ints = _exact_integers(x)
+    if ints is not None:
+        return math.prod(ints)
+    # numpy's complex product starts at 1+0j (``_multiply``)
     if any(_is_complex(val) for val in x):
         return functools.reduce(_multiply, x, 1 + 0j)
     return functools.reduce(operator.mul, x)
@@ -469,11 +469,9 @@ def _is_integer(value: Any) -> bool:
 
 
 def _widened(x: Sequence[Any]) -> list[Any]:
-    """the values of a group, the integers and bools as python integers, which
-    do not wrap and add up."""
-    if all(_is_integer(val) for val in x):
-        return [int(val) for val in x]
-    return list(x)
+    """The values of the group, integers and flags as python ints."""
+    ints = _exact_integers(x)
+    return list(x) if ints is None else ints
 
 
 def _cumsum(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:

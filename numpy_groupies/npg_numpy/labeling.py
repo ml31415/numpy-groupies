@@ -35,7 +35,21 @@ from typing import Any, NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.validation import OutOfRangeError
+from numpy_groupies.validation import (
+    COMBINED_LABELS_TOO_MANY,
+    DATETIMES_NOT_1D,
+    DATETIMES_NOT_DATETIME,
+    FREQUENCY_UNKNOWN,
+    LABEL_VECTORS_LENGTHS,
+    LABEL_VECTORS_NONE,
+    LABEL_VECTORS_NOT_1D,
+    LABELS_DO_NOT_FIT,
+    LABELS_DTYPE_NOT_INTEGER,
+    MASK_WITHOUT_GROUP_0,
+    STRATA_NOT_1D,
+    VALUES_NOT_1D,
+    OutOfRangeError,
+)
 
 __all__ = [
     "Factorization",
@@ -84,7 +98,7 @@ def label_dtype(dtype: npt.DTypeLike) -> np.dtype[np.integer[Any]]:
     """The dtype of the labels asked for: an integer one, signed or not."""
     resolved = np.dtype(dtype)
     if resolved.kind not in "iu":
-        raise TypeError(f"the labels must be of an integer dtype, got {resolved!r}.")
+        raise TypeError(LABELS_DTYPE_NOT_INTEGER.format(dtype=resolved))
     return cast("np.dtype[np.integer[Any]]", resolved)
 
 
@@ -92,7 +106,7 @@ def check_label_room(rows: int, dtype: np.dtype[np.integer[Any]]) -> None:
     """Refuse a dtype of the labels too narrow for the rows: every row may be
     a value of its own, and the labels count up to the rows less one."""
     if rows - 1 > np.iinfo(dtype).max:
-        raise OutOfRangeError(f"the labels of {rows} values do not fit into {dtype}.")
+        raise OutOfRangeError(LABELS_DO_NOT_FIT.format(rows=rows, dtype=dtype))
 
 
 def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = np.intp) -> Factorization:
@@ -137,7 +151,7 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike
     """
     arr = np.asanyarray(values)
     if arr.ndim != 1:
-        raise ValueError("the values must be a 1d array.")
+        raise ValueError(VALUES_NOT_1D)
     labels_dtype = label_dtype(dtype)
     check_label_room(arr.shape[0], labels_dtype)
     if arr.dtype.kind == "O":
@@ -247,7 +261,7 @@ def relabel_dense(strata: npt.ArrayLike) -> npt.NDArray[np.intp]:
     """
     arr = np.asanyarray(strata)
     if arr.ndim != 1:
-        raise ValueError("the strata must be a 1d array.")
+        raise ValueError(STRATA_NOT_1D)
     return np.unique(arr, return_inverse=True)[1].astype(np.intp, copy=False)
 
 
@@ -263,7 +277,7 @@ def relabel_masked(group_idx: npt.ArrayLike, keep_group: npt.ArrayLike) -> npt.N
     idx = np.asanyarray(group_idx)
     keep = np.asanyarray(keep_group).astype(bool, copy=False)
     if keep.size == 0:
-        raise ValueError("the mask must have a group 0.")
+        raise ValueError(MASK_WITHOUT_GROUP_0)
     if not keep[0]:  # ensuring keep[0] is True makes life easier
         # the copy belongs here, to the one write of its own, and not to a flag
         # that has to read the element it is about to change
@@ -286,7 +300,7 @@ def label_contiguous(values: npt.ArrayLike) -> npt.NDArray[np.intp]:
     """
     arr = np.asanyarray(values)
     if arr.ndim != 1:
-        raise ValueError("the values must be a 1d array.")
+        raise ValueError(VALUES_NOT_1D)
     if arr.size == 0:
         return np.zeros(0, dtype=np.intp)
 
@@ -349,17 +363,17 @@ def combine_labels(label_arrays: Sequence[npt.ArrayLike]) -> npt.NDArray[np.int6
     :func:`relabel_dense` closes the gaps where they are in the way.
     """
     if len(label_arrays) == 0:
-        raise ValueError("at least one label vector is needed.")
+        raise ValueError(LABEL_VECTORS_NONE)
     columns: list[tuple[npt.NDArray[np.int64], int]] = []
     length: int | None = None
     for labels in label_arrays:
         arr = np.asanyarray(labels)
         if arr.ndim != 1:
-            raise ValueError("the label vectors must be 1d arrays.")
+            raise ValueError(LABEL_VECTORS_NOT_1D)
         if length is None:
             length = arr.shape[0]
         elif arr.shape[0] != length:
-            raise ValueError("the label vectors must have the same lengths.")
+            raise ValueError(LABEL_VECTORS_LENGTHS)
         columns.append(_dense_codes(arr))
     combined = np.zeros(length if length is not None else 0, dtype=np.int64)
     stride = 1
@@ -367,7 +381,7 @@ def combine_labels(label_arrays: Sequence[npt.ArrayLike]) -> npt.NDArray[np.int6
     # columns as they are given
     for codes, radix in reversed(columns):
         if radix > 1 and stride > np.iinfo(np.int64).max // radix:
-            raise OutOfRangeError("the combined labels do not fit into an int64.")
+            raise OutOfRangeError(COMBINED_LABELS_TOO_MANY)
         combined += codes * stride
         stride *= radix
     return combined
@@ -398,9 +412,9 @@ def label_periods(values: npt.ArrayLike, freq: str = "day") -> Factorization:
     """
     arr = np.asanyarray(values)
     if arr.ndim != 1:
-        raise ValueError("the datetimes must be a 1d array.")
+        raise ValueError(DATETIMES_NOT_1D)
     if arr.dtype.kind != "M":
-        raise ValueError(f"the datetimes must be of a datetime dtype, got {arr.dtype!r}.")
+        raise ValueError(DATETIMES_NOT_DATETIME.format(dtype=arr.dtype))
     periods = _period_start(arr, freq)
     uniques, labels = np.unique(periods, return_inverse=True)
     return Factorization(labels=labels.astype(np.intp, copy=False), uniques=uniques)
@@ -445,7 +459,7 @@ def _period_start(values: npt.NDArray[np.generic], freq: str) -> npt.NDArray[np.
     unit = _PERIOD_UNITS.get(name)
     if unit is None:
         known = sorted({*_PERIOD_UNITS, "quarter", "week"})
-        raise ValueError(f"unknown frequency {freq!r}, known are: {', '.join(known)}.")
+        raise ValueError(FREQUENCY_UNKNOWN.format(freq=freq, known=", ".join(known)))
     return values.astype(f"datetime64[{unit}]")
 
 

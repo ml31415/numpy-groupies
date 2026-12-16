@@ -8,7 +8,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import object_nan_mask
-from numpy_groupies.npg_numpy.steps import GroupOrder, group_order
+from numpy_groupies.npg_numpy.steps import GroupOrder, gather_groups
 from numpy_groupies.typing import AScalar
 
 # the running value of an array along an axis, in the signature of np.cumsum:
@@ -53,7 +53,7 @@ def _group_accumulate(
     dtype: npt.DTypeLike | None,
 ) -> npt.NDArray[np.number]:
     """The running value of every group, at the positions of the input."""
-    order = group_order(group_idx, a)
+    order = gather_groups(group_idx, a)
     ret_srt = _accumulate_sorted(order, accumulate, dtype)
     ret = np.empty_like(ret_srt)
     ret[order.sortidx] = ret_srt
@@ -75,7 +75,7 @@ def _group_cumprod_leaving_nans_out(
     product of the latest of them up to it in its group - counted by a
     cumsum of the rows that are no nan, the 1 where there is none.
     """
-    order = group_order(group_idx, a)
+    order = gather_groups(group_idx, a)
     kept_srt = ~nans[order.sortidx]
     kept_counts = np.add.reduceat(kept_srt, order.starts, dtype=np.intp)
     kept_starts = np.cumsum(kept_counts) - kept_counts

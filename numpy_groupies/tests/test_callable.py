@@ -2,20 +2,23 @@
 its compiled loop is built once.
 """
 
+import re
+
 import numpy as np
 import pytest
 
 from numpy_groupies import npg_numba
 from numpy_groupies.npg_numba import aggregate, dispatching
+from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_FOR_SIZE
 
 
 def test_custom_callable_checks_indices():
     """The custom callable groups the values with the counting sort, which
     checks the group indices on the way."""
     a = np.arange(4.0)
-    with pytest.raises(ValueError, match="negative"):
+    with pytest.raises(ValueError, match=NEGATIVE_INDICES):
         aggregate(np.array([0, -1, 0, 1]), a, func=np.sum)
-    with pytest.raises(ValueError, match="too large"):
+    with pytest.raises(ValueError, match=re.escape(TOO_LARGE_FOR_SIZE.format(size=1))):
         aggregate(np.array([0, 1, 0, 1]), a, func=np.sum, size=1)
 
 

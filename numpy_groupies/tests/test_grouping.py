@@ -1,7 +1,5 @@
 """The groupby over named columns, without a dataframe library: a mapping of arrays."""
 
-from __future__ import annotations
-
 import subprocess
 import sys
 

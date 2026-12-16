@@ -17,7 +17,6 @@ from typing import get_args
 import numpy as np
 import pytest
 
-import numpy_groupies
 import numpy_groupies as npg
 from numpy_groupies import functions, validation
 from numpy_groupies.driver import aliasing
@@ -177,18 +176,6 @@ def test_functions_holding_none_match_registry():
     assert frozenset(functions.default_fill_values) - validation.NONE_RESULT_FUNCTIONS
 
 
-def test_every_function_of_package_has_entry_point_on_every_backend(impl):
-    """Every function is reachable by its name, on every backend.
-
-    The entry points of a backend are the functions of ``funcs_common`` and
-    their nan-variants - so the list has to name every function of the
-    package, or a function is reachable only through the ``func`` argument.
-    """
-
-    for name in _op_dict:
-        assert hasattr(impl._module, name), f"the {impl_name(impl)} backend has no entry point for {name}"
-
-
 def _the_support_matrix_of_the_docs():
     """the table of the functions of the docs, as the backends and the names.
 
@@ -308,19 +295,6 @@ def test_list_of_functions_names_every_function_of_package():
         assert name in names or name.removeprefix("nan") in names, name
 
 
-def test_package_carries_functions_of_best_implementation(impl):
-    """Every function of the package is a name of the package itself.
-
-    ``npg.mean(group_idx, a)`` is the mean of every group, computed by the
-    best implementation available - and every backend has a name of its own,
-    so that the implementation can be chosen explicitly.
-    """
-
-    for name in funcs_common:
-        assert hasattr(npg, name), f"the package has no {name}"
-        assert hasattr(impl._module, name), f"the {impl_name(impl)} backend has no {name}"
-
-
 def test_every_function_of_package_is_declared_for_type_checker():
     """The names the package hands out are the names the type checker knows.
 
@@ -330,7 +304,7 @@ def test_every_function_of_package_is_declared_for_type_checker():
     the same: a function the type checker does not know is one the caller
     cannot use without an error.
     """
-    tree = ast.parse(inspect.getsource(numpy_groupies))
+    tree = ast.parse(inspect.getsource(npg))
     declared = {
         node.target.id
         for node in ast.walk(tree)

@@ -27,7 +27,7 @@ in a team of that size (``team_limit``, ``run_in_team``).
 
 import contextlib
 import os
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
 
@@ -664,7 +664,7 @@ MACHINE = MachineLimits(cache_size_bytes(), physical_core_count(), 0)
 
 
 @contextlib.contextmanager
-def forced_threads(threads: int) -> Any:
+def forced_threads(threads: int) -> Iterator[None]:
     """Make the parallel path use exactly so many threads, and not what the
     model decides about it.
 

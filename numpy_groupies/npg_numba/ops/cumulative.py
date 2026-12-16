@@ -148,7 +148,7 @@ cumprod_k = build_kernel(
 )
 
 
-def _cummax_init(
+def _running_extreme_init(
     n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
@@ -195,7 +195,7 @@ def _cummax_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_va
 
 cummax_k = build_kernel(
     "cummax",
-    init=_cummax_init,
+    init=_running_extreme_init,
     update=_cummax_update,
     update_nan=_cummax_update_nan,
     rule=rule_same,
@@ -203,22 +203,6 @@ cummax_k = build_kernel(
     nton=True,
     doc="Running maximum within every group",
 )
-
-
-def _cummin_init(
-    n_groups: int,
-    n_input: int,
-    out_dtype: np.dtype,
-    aux_dtype: np.dtype,
-    in_dtype: np.dtype,
-    fill_value: float,
-    forced_fill: float,
-) -> CumulativeState:
-    return CumulativeState(
-        np.full(n_groups, fill_value, aux_dtype),
-        np.full(n_input, fill_value, out_dtype),
-        np.ones(n_groups, np.bool_),
-    )
 
 
 def _cummin_update(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
@@ -248,7 +232,7 @@ def _cummin_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_va
 
 cummin_k = build_kernel(
     "cummin",
-    init=_cummin_init,
+    init=_running_extreme_init,
     update=_cummin_update,
     update_nan=_cummin_update_nan,
     rule=rule_same,

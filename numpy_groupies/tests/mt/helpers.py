@@ -39,6 +39,21 @@ GROUP_PARALLEL = [
     "mode",
 ]
 
+# the operations whose chunks fold in the order of their index: the first and
+# the last value, and the position of the best one
+ORDERED = ["first", "last", "nanfirst", "nanlast"]
+ARGUMENTS = ["argmax", "argmin", "nanargmax", "nanargmin"]
+
+# the moments, whose chunks merge their running central moments
+MOMENTS = ["skew", "kurt", "nanskew", "nankurt"]
+
+# callables of the caller, which take the path over the groups
+CUSTOM = [
+    lambda x: x.sum(),
+    lambda x: float(np.sort(x)[len(x) // 2]),
+    lambda x: x.max() - x.min(),
+]
+
 N_GROUPS = 100
 N_VALUES = 200_000
 

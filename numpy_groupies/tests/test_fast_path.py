@@ -9,7 +9,6 @@ the size is enough - takes the slow path, which is the yardstick here.
 import numpy as np
 import pytest
 
-from numpy_groupies import npg_numba
 from numpy_groupies.dtypes import resolve_output_dtype
 from numpy_groupies.npg_numba import aggregate
 from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when
@@ -80,7 +79,7 @@ def test_matches_slow_path(rng, func, adtype):
     lambda func: func in ("len", "prod", "sumofsquares", "trapezoid", "anynan", "allnan"),
     reason="no separate nan variant, or measured elsewhere",
 )
-def test_nan_variants(rng, func, adtype):
+def test_nan_variants(rng, func):
     group_idx = rng.integers(0, 6, 300)
     a = rng.random(300)
     a[group_idx == 2] = np.nan
@@ -138,23 +137,21 @@ def test_integer_argreductions_along_axis(rng, func):
 # lengths it only compares for routing: the tests of the kernels ask those of
 # both entry points of the one driver, so this one does not ask twice
 @pytest.mark.parametrize(
-    "args,kwargs",
+    "group_idx,a,size",
     [
         # 1D group_idx and 2D a with mismatched trailing dim
-        ((np.array([0, 1, 2]), np.array([[10.0, 20.0, 30.0]])), {"func": "sum"}),
+        (np.array([0, 1, 2]), np.array([[10.0, 20.0, 30.0]]), 3),
         # non-integer group_idx dtype
-        ((np.array([0.5, 1.2]), np.array([10.0, 20.0])), {"func": "sum"}),
+        (np.array([0.5, 1.2]), np.array([10.0, 20.0]), 2),
         # datetime64 values
-        ((np.array([0, 1]), np.array(["2000-01-01", "2000-01-02"], dtype="datetime64[D]")), {"func": "sum"}),
+        (np.array([0, 1]), np.array(["2000-01-01", "2000-01-02"], dtype="datetime64[D]"), 2),
         # object values
-        ((np.array([0, 1]), np.array(["a", "b"])), {"func": "sum"}),
-        # labels that do not fit the size the caller asked for, python int and
-        # numpy int64 alike
-        ((np.arange(5), np.arange(5.0)), {"func": "sum", "size": 3}),
-        ((np.arange(5), np.arange(5.0)), {"func": "sum", "size": np.int64(3)}),
+        (np.array([0, 1]), np.array(["a", "b"]), 2),
+        # labels that do not fit the size the caller asked for
+        (np.arange(5), np.arange(5.0), 3),
     ],
 )
-def test_errors_match_slow_path(args, kwargs):
+def test_errors_match_slow_path(group_idx, a, size):
     """Both paths of the wrapper answer a refused input in the same words.
 
     The fast path is a shortcut around the checks of the slow one, not around
@@ -162,13 +159,10 @@ def test_errors_match_slow_path(args, kwargs):
     back is the one the slow path would have written - not one less, and never
     two.
     """
-    group_idx, a = args
-    func = kwargs.get("func", "sum")
-    kwargs = {**kwargs, "func": func}
-
+    # a numpy-integer size bypasses the fast path and runs the full machinery
     assert_refuses_alike(
-        lambda: aggregate(group_idx, a, **kwargs),
-        lambda: npg_numba.aggregate(group_idx, a, **kwargs),
+        lambda: aggregate(group_idx, a, func="sum", size=size),
+        lambda: aggregate(group_idx, a, func="sum", size=np.int64(size)),
     )
 
 

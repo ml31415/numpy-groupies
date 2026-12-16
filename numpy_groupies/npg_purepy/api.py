@@ -9,14 +9,14 @@ import numbers
 import operator
 import warnings
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_fill_kind,
+    check_result_fill_value,
     resolve_call_fill_value,
     resolve_fill_value,
-    resolve_result_fill_value,
     unwrap_scalar_fill,
 )
 from numpy_groupies.functions import (
@@ -51,12 +51,19 @@ from numpy_groupies.validation import (
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
     NON_INTEGER_GROUP_IDX,
+    OUT_ONLY_NUMBA,
     OUTPUT_SIZE_NOT_SCALAR,
+    PUREPY_INVALID_LABEL,
+    PUREPY_NO_AXIS,
+    PUREPY_NO_NDIM_IDX,
+    PUREPY_NO_NDIM_INDEXED,
+    PUREPY_NO_SIZE_SEQUENCE,
     PYTHON_KINDS,
     TEMPORAL_KINDS,
     TEMPORAL_VALUES_NOT_SUPPORTED,
     TOO_LARGE_FOR_SIZE,
     TOPK_NEEDS_FLAT_GROUP_IDX,
+    VALUES_NOT_ONE_DIMENSIONAL,
     LossyConversionError,
     OutOfRangeError,
     check_complex_dtype,
@@ -76,8 +83,16 @@ from numpy_groupies.validation import (
     temporal_kind,
 )
 
-if TYPE_CHECKING:
+try:
     import numpy as np
+
+    from numpy_groupies.dtypes import resolve_narrowing_dtype, resolve_output_dtype, widen_for_fill
+
+    HAS_NUMPY = True
+except ImportError:  # numpy is optional to this implementation
+    HAS_NUMPY = False
+
+if TYPE_CHECKING:
     import numpy.typing as npt
 
     from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
@@ -96,7 +111,7 @@ def unpack(group_idx: npt.NDArray[np.integer] | Sequence[Any], ret: AResult | li
     return [ret[int(ix)] for ix in group_idx]
 
 
-def _a_dtype(a: Sequence[Any]) -> type:
+def _infer_python_type(a: Sequence[Any]) -> type:
     # the element types decide what a numpy array of these values would have
     # made of them; numpy scalars are recognised by their dtype, since e.g.
     # complex64 is no subclass of complex
@@ -113,7 +128,7 @@ def _a_dtype(a: Sequence[Any]) -> type:
     return dtype
 
 
-def _values_dtype(a: Sequence[Any]) -> Any:
+def _find_values_dtype(a: Sequence[Any]) -> Any:
     """The dtype of the values, as far as it can be told without numpy: the
     dtype of the sequence itself, or the one its first value carries.
     """
@@ -129,7 +144,7 @@ def _values_dtype(a: Sequence[Any]) -> Any:
 
 def _check_integer_precision(a: Sequence[Any]) -> None:
     """The backend-uniform overflow gate of the integer var and std."""
-    if _a_dtype(a) is not int or len(a) == 0:
+    if _infer_python_type(a) is not int or len(a) == 0:
         return
     values = [int(val) for val in a]
     check_integer_variance_span_overflow(min(values), max(values))
@@ -155,14 +170,12 @@ def _is_flat(values: Sequence[Any]) -> bool:
     return not isinstance(first, (list, tuple)) and getattr(first, "ndim", 0) == 0
 
 
-def _dtype_of_values(vals: Sequence[Any]) -> Any:
+def _resolve_numpy_dtype(vals: Sequence[Any]) -> Any:
     """The dtype numpy makes of a sequence of values, the one the other
     backends ask the rules of - the python type of the values where numpy is
     not there."""
-    try:
-        import numpy as np  # noqa: PLC0415 - numpy is optional to this implementation
-    except ImportError:
-        return _a_dtype(vals)
+    if not HAS_NUMPY:
+        return _infer_python_type(vals)
     return np.asarray(vals).dtype
 
 
@@ -211,22 +224,13 @@ def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value
     of a sum is derived from: the rows of the call, skipped ones included, as
     every backend counts them.
     """
-    try:
-        # imported here, not at the top: this implementation has to work
-        # without numpy, and only asks it where it is there
-        import numpy as np  # noqa: PLC0415 - numpy is optional to this implementation
-
-        from numpy_groupies.dtypes import (  # noqa: PLC0415 - the dtypes are numpy's
-            resolve_output_dtype,
-            widen_for_fill,
-        )
-    except ImportError:
+    if not HAS_NUMPY:
         return
     values_dtype = np.asarray(vals).dtype
     if values_dtype.kind not in "biufc":
         return
     derived = resolve_output_dtype(None, funcname, values_dtype, n)
-    resolve_result_fill_value(fill_value, widen_for_fill(funcname, derived, fill_value), func=funcname, requested=False)
+    check_result_fill_value(fill_value, widen_for_fill(funcname, derived, fill_value), func=funcname, requested=False)
 
 
 def _check_narrowed_answer(funcname: str, dtype: npt.DTypeLike, vals: Sequence[Any], n: int, ret: list[Any]) -> None:
@@ -238,17 +242,66 @@ def _check_narrowed_answer(funcname: str, dtype: npt.DTypeLike, vals: Sequence[A
     without numpy, and no range either: nothing is refused there.  ``n`` is
     the number of the rows of the call, skipped ones included.
     """
-    try:
-        # imported here, not at the top: this implementation has to work
-        # without numpy, and only asks it where it is there
-        import numpy as np  # noqa: PLC0415 - numpy is optional to this implementation
-
-        from numpy_groupies.dtypes import resolve_narrowing_dtype  # noqa: PLC0415 - the dtypes are numpy's
-    except ImportError:
+    if not HAS_NUMPY:
         return
     if not ret or resolve_narrowing_dtype(funcname, dtype, np.asarray(vals).dtype, n) is None:
         return
     check_integer_answers(ret, dtype)
+
+
+def _resolve_size(idx: Sequence[Any], size: int | Sequence[int] | None, is_topk: bool) -> int:
+    """The number of groups: ``size``, or counted of the labels; labels of two
+    dimensions and a sequence of sizes are refused."""
+    if size is None:
+        try:
+            return count_groups(idx)
+        except (TypeError, ValueError):
+            if is_topk:
+                # the matrix of the topk is a rule of every backend
+                raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX) from None
+            raise NotImplementedError(PUREPY_NO_NDIM_IDX)
+    if isinstance(size, Sequence):
+        if is_topk:
+            if getattr(idx, "ndim", 1) <= 1 and not hasattr(idx[0], "__len__"):
+                raise ValueError(OUTPUT_SIZE_NOT_SCALAR)
+            raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX)
+        # a sequence of sizes is a multidimensional result, which this
+        # implementation does not do
+        raise NotImplementedError(PUREPY_NO_SIZE_SEQUENCE)
+    # a size is a number of groups - anything that counts is one
+    return operator.index(size)
+
+
+def _refuse_label_of_no_number(value: Any, is_topk: bool) -> NoReturn:
+    """Refuse a label ``int()`` cannot read: a row of labels, or no label at all."""
+    if is_topk:
+        raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX) from None
+    if isinstance(value, (list, tuple)):
+        raise NotImplementedError(PUREPY_NO_NDIM_IDX)
+    try:
+        len(value)
+    except TypeError:
+        raise ValueError(PUREPY_INVALID_LABEL.format(value=value)) from None
+    raise NotImplementedError(PUREPY_NO_NDIM_INDEXED)
+
+
+def _check_labels(idx: Sequence[Any], size: int, skip_negative_idx: bool, is_topk: bool) -> None:
+    """Refuse a label that names no group of ``size``: no integer, negative
+    (unless skipped), or too large."""
+    for value in idx:
+        try:
+            i = int(value)
+        except (TypeError, ValueError):
+            _refuse_label_of_no_number(value, is_topk)
+        if isinstance(value, bool) or not isinstance(value, numbers.Integral):
+            # a whole float names no group, it is not rounded
+            raise TypeError(NON_INTEGER_GROUP_IDX)
+        if i < 0:
+            if skip_negative_idx:
+                continue
+            raise ValueError(NEGATIVE_INDICES)
+        if i >= size:
+            raise ValueError(TOO_LARGE_FOR_SIZE.format(size=size))
 
 
 def aggregate(
@@ -270,9 +323,9 @@ def aggregate(
     idx: Sequence[Any] = cast(Sequence[Any], group_idx)
     vals: Sequence[Any] = cast(Sequence[Any], a)
     if axis is not None:
-        raise NotImplementedError("axis arg not supported in purepy implementation.")
+        raise NotImplementedError(PUREPY_NO_AXIS)
     if out is not None:
-        raise NotImplementedError("out= is only supported by the numba implementation")
+        raise NotImplementedError(OUT_ONLY_NUMBA)
 
     # the func is resolved before anything is measured of the labels or the
     # sizes, so a refused call speaks in the words of the package, not of
@@ -297,10 +350,11 @@ def aggregate(
     fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(vals, "dtype", None))
     check_function_arguments(funcname, kwargs)
 
-    if len(idx) == 0:
+    n_rows = len(idx)
+    if n_rows == 0:
         raise ValueError(EMPTY_GROUP_IDX)
     if not is_scalar_input(vals) and not _is_flat(vals):
-        raise ValueError("a must be scalar or 1 dimensional, use .ravel to flatten. Alternatively specify axis.")
+        raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
     # the shape of the labels is asked before what they are made of, as in every
     # other path: labels of more than two dimensions name no group in any
     # implementation, so this is the one complaint every backend says in the very
@@ -313,69 +367,25 @@ def aggregate(
     if labels_dtype is not None and not is_integer_dtype(labels_dtype):
         raise TypeError(NON_INTEGER_GROUP_IDX)
 
-    # Check for 2d group_idx
-    if size is None:
-        try:
-            size = count_groups(idx)
-        except (TypeError, ValueError):
-            if op is _topk:
-                # the matrix of the topk is a rule of every backend
-                raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX) from None
-            raise NotImplementedError("pure python implementation doesn't accept ndim idx input.")
-    else:
-        if isinstance(size, Sequence):
-            if op is _topk:
-                if getattr(idx, "ndim", 1) <= 1 and not hasattr(idx[0], "__len__"):
-                    raise ValueError(OUTPUT_SIZE_NOT_SCALAR)
-                raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX)
-            # a sequence of sizes is a multidimensional result, which this
-            # implementation does not do
-            raise NotImplementedError("pure python implementation doesn't accept a sequence of sizes.")
-        # a size is a number of groups - anything that counts is one
-        size = operator.index(size)
-
+    size = _resolve_size(idx, size, is_topk=op is _topk)
     k = 0
     largest = True
     if op is _topk:
         k = resolve_topk_count(kwargs.get("k", func_argument_default("topk", "k")))
         largest = kwargs.get("largest", func_argument_default("topk", "largest"))
 
-    for value in idx:
-        try:
-            i = int(value)
-        except (TypeError, ValueError):
-            if op is _topk:
-                raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX) from None
-            if isinstance(value, (list, tuple)):
-                raise NotImplementedError("pure python implementation doesn't accept ndim idx input.")
-            else:
-                try:
-                    len(value)
-                except TypeError:
-                    raise ValueError(f"invalid value found in group_idx: {value}")
-                else:
-                    raise NotImplementedError("pure python implementation doesn't accept ndim indexed input.")
-        else:
-            if isinstance(value, bool) or not isinstance(value, numbers.Integral):
-                # a whole float names no group, it is not rounded
-                raise TypeError(NON_INTEGER_GROUP_IDX)
-            if i < 0:
-                if skip_negative_idx:
-                    continue
-                raise ValueError(NEGATIVE_INDICES)
-            if i >= size:
-                raise ValueError(TOO_LARGE_FOR_SIZE.format(size=size))
+    _check_labels(idx, size, skip_negative_idx, is_topk=op is _topk)
 
     if is_scalar_input(vals):
         check_scalar_input(funcname)
         # [()] is the dtype preserving way to get the value out of a 0d array
-        vals = [cast(Any, vals)[()] if hasattr(vals, "shape") else vals] * len(idx)
-    elif len(idx) != len(vals):
+        vals = [cast(Any, vals)[()] if hasattr(vals, "shape") else vals] * n_rows
+    elif n_rows != len(vals):
         raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
 
     # dates and durations are no values this implementation computes with: it
     # reads its values as python objects and has no numpy to reach their ticks
-    values_dtype = _values_dtype(vals)
+    values_dtype = _find_values_dtype(vals)
     kind = getattr(values_dtype, "kind", None)
     if isinstance(kind, str) and kind in TEMPORAL_KINDS:
         raise NotImplementedError(TEMPORAL_VALUES_NOT_SUPPORTED)
@@ -385,12 +395,12 @@ def aggregate(
     if values_dtype is None and temporal_kind(fill_value) is not None:
         # a date or a duration is a scalar of numpy, and numpy is there to say
         # what the values are made of, as it says it for the other backends
-        check_fill_kind(fill_value, _dtype_of_values(vals))
-    check_fill_kind(fill_value, values_dtype if values_dtype is not None else _a_dtype(vals))
+        check_fill_kind(fill_value, _resolve_numpy_dtype(vals))
+    check_fill_kind(fill_value, values_dtype if values_dtype is not None else _infer_python_type(vals))
 
     # nan is only a sensible default where the output datatype can hold it;
     # the averaging functions answer floats, the squared sums stay exact
-    result_dtype = _a_dtype(vals)
+    result_dtype = _infer_python_type(vals)
     # the values of an object column are whatever they are: its strings are
     # ordered as python orders them, and no rule of a column of strings holds
     is_object_column = getattr(values_dtype, "kind", None) == "O"
@@ -438,29 +448,25 @@ def aggregate(
     if dtype is not None and isinstance(funcname, str):
         # the rules of the values, asked again of a sequence of python values;
         # the one place where this implementation has to reject a non-complex dtype
-        check_requested_dtype(funcname, dtype, values_dtype if values_dtype is not None else _dtype_of_values(vals))
-        check_complex_dtype(_a_dtype(vals), dtype, funcname)
+        check_requested_dtype(funcname, dtype, values_dtype if values_dtype is not None else _resolve_numpy_dtype(vals))
+        check_complex_dtype(_infer_python_type(vals), dtype, funcname)
     elif isinstance(funcname, str) and not is_object_column and not is_default_fill:
         # (a pass over the values, paid only for a fill of the caller's own:
         # the default fill fits every derived dtype)
-        _check_fill_of_derived_result(funcname, vals, fill_value, len(idx))
+        _check_fill_of_derived_result(funcname, vals, fill_value, n_rows)
 
     # the rows of a skipped negative label are in no group - taken out after
     # the dtypes and the checks are asked of all of the values: the positions
     # the others had in the input are kept, and the rows of an answer per row
-    n_rows = len(vals)
-    kept_rows: list[int] | None = None
+    pos: Sequence[int] = range(n_rows)
     if skip_negative_idx and any(int(value) < 0 for value in idx):
-        kept_rows = [row for row, value in enumerate(idx) if int(value) >= 0]
-        idx = [idx[row] for row in kept_rows]
-        vals = [vals[row] for row in kept_rows]
+        pos = [row for row, value in enumerate(idx) if int(value) >= 0]
+        idx = [idx[row] for row in pos]
+        vals = [vals[row] for row in pos]
         if op is _sort and (fill_value is None or isinstance(fill_value, list)):
             # the sort fills no hole of its own: a skipped row of strings is
             # an empty one, of numbers a zero
             fill_value = "" if result_dtype is str else 0
-
-    # the positions have to be taken before the nan filter shortens the input
-    pos: Sequence[int] = range(len(vals)) if kept_rows is None else kept_rows
 
     # the nan variants of the running values leave the nan in place, so they
     # are not shortened
@@ -480,24 +486,16 @@ def aggregate(
         answer = apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows)
     ret = _answer_in(answer_type, answer)
     if answer_type is int and isinstance(funcname, str):
-        _check_narrowed_answer(funcname, cast("npt.DTypeLike", dtype), vals, len(group_idx), ret)
+        _check_narrowed_answer(funcname, cast("npt.DTypeLike", dtype), vals, n_rows, ret)
     return ret
 
 
 aggregate.__doc__ = (
     """
-    This is the pure python implementation of aggregate. It is terribly slow.
-    Using the numpy version is highly recommended.
-
-    It computes with python numbers and needs no numpy.  Every function of
-    the package is there except the temporal values, the temporal fill
-    values of the other kind and the multidimensional output: axis, a
-    sequence of sizes, datetime64 and timedelta64 are refused.  It answers
-    in a list of python numbers - with ``dtype`` the ones of its kind
-    (``bool``, ``int``, ``float``, ``complex``, a python type of them taken
-    without numpy).  Its integers are exact and wrap in no dtype: an answer
-    a narrower integer dtype cannot hold is refused by the rule of the other
-    backends, checked on the exact answer.
+    The pure python implementation of aggregate: slow, needs no numpy, answers a list of python numbers
+    (with ``dtype``, the python numbers of its kind). Temporal values, ``axis``, ``out`` and a sequence
+    of sizes are refused. Integers are exact and wrap in no dtype; a narrower integer dtype is
+    range-checked on the exact answer.
     """
     + aggregate_common_doc
 )

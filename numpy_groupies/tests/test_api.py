@@ -6,6 +6,7 @@ function, and whatever is not a plain group reduction (a list, a callable, a
 single value instead of a column) behaves like it does in numpy.
 """
 
+import re
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -23,7 +24,16 @@ from numpy_groupies.tests.helpers import (
     func_list,
     is_numba,
     is_purepy,
+    not_numba,
+    numba_only,
     random_values,
+)
+from numpy_groupies.validation import (
+    EMPTY_GROUP_IDX,
+    FILL_NONE_NOT_HELD,
+    FILL_NOT_COUNT,
+    FILL_NOT_POSITION,
+    TEMPORAL_VALUES_NOT_SUPPORTED,
 )
 
 # the one-out-per-item functions (the cumulative ones, sort) have nothing to fill an absent
@@ -354,7 +364,7 @@ def test_custom_callable_gets_values_in_order_of_input(impl):
 
 
 @dataclass
-class _spread:
+class _Spread:
     """The spread of a group, written as an object of one's own.
 
     A dataclass has its ``__hash__`` taken away by the ``__eq__`` that
@@ -366,7 +376,7 @@ class _spread:
         return float(np.max(x) - np.min(x))
 
 
-class _spread_object:
+class _SpreadObject:
     """The same aggregation as an object of one's own that is hashable.
 
     Hashable enough to be a key of the table, and still no function that numba
@@ -377,47 +387,41 @@ class _spread_object:
         return float(np.max(x) - np.min(x))
 
 
-@pytest.mark.parametrize("dtype", [None, np.int64])
-def test_unhashable_callable(impl, dtype):
-    # not being a key of the dispatch table is no mistake of the func, it is what
-    # makes it one of the caller's own: numpy and pure python run it, and numba,
-    # which compiles its func, says which kind of func it compiles instead - with
-    # a dtype asked for as well
+# (callable object, keywords of the call): an unhashable object is no key of
+# the dispatch table, which is no mistake of the func - it makes it one of the
+# caller's own, with a dtype asked for and along an axis as well, where the
+# axis path names the function it validates against; a hashable object is a
+# key of the table and still no function numba could compile
+_CALLABLE_OBJECTS = [
+    (_Spread, {"size": 2}),
+    (_Spread, {"size": 2, "dtype": np.int64}),
+    (_Spread, {"axis": 0}),
+    (_SpreadObject, {"size": 2}),
+]
+# the words of numba for each of them
+_NUMBA_WORDS = ["can only compile a function"] * 3 + ["is not a function"]
+
+
+@not_numba("numba compiles functions only")
+@pytest.mark.parametrize(("factory", "kwargs"), _CALLABLE_OBJECTS)
+def test_callable_object_of_caller_is_run(impl, factory, kwargs):
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1.0, 3.0, 7.0, 2.0])
-    if is_numba(impl):
-        with pytest.raises(TypeError, match="can only compile a function"):
-            impl.aggregate(group_idx, a, func=_spread(), size=2, dtype=dtype)
-    else:
-        actual = np.asarray(impl.aggregate(group_idx, a, func=_spread(), size=2, dtype=dtype))
-        np.testing.assert_allclose(actual, [2.0, 5.0])
+    actual = np.asarray(impl.aggregate(group_idx, a, func=factory(), **kwargs))
+    np.testing.assert_allclose(actual, [2.0, 5.0])
 
 
-def test_unhashable_callable_along_axis(impl):
-    # the axis path names the function it validates against, and a func that
-    # names no function is the caller's own there as anywhere else
+@numba_only
+@pytest.mark.parametrize(
+    ("factory", "kwargs", "words"), [(*call, words) for call, words in zip(_CALLABLE_OBJECTS, _NUMBA_WORDS)]
+)
+def test_callable_object_is_no_function_for_numba(impl, factory, kwargs, words):
+    # numba says which kind of func it compiles instead, in its own words,
+    # which name the object it was handed rather than the table
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1.0, 3.0, 7.0, 2.0])
-    if is_numba(impl):
-        with pytest.raises(TypeError, match="can only compile a function"):
-            impl.aggregate(group_idx, a, func=_spread(), axis=0)
-    else:
-        actual = np.asarray(impl.aggregate(group_idx, a, func=_spread(), axis=0))
-        np.testing.assert_allclose(actual, [2.0, 5.0])
-
-
-def test_callable_object_is_no_function_for_numba(impl):
-    # what ran before keeps running in numpy and pure python, and numba refuses
-    # the hashable object as it refused the other one - in its own words, which
-    # name the object it was handed rather than the table that could not hold it
-    group_idx = np.array([0, 0, 1, 1])
-    a = np.array([1.0, 3.0, 7.0, 2.0])
-    if is_numba(impl):
-        with pytest.raises(TypeError):
-            impl.aggregate(group_idx, a, func=_spread_object(), size=2)
-    else:
-        actual = np.asarray(impl.aggregate(group_idx, a, func=_spread_object(), size=2))
-        np.testing.assert_allclose(actual, [2.0, 5.0])
+    with pytest.raises(TypeError, match=words):
+        impl.aggregate(group_idx, a, func=factory(), **kwargs)
 
 
 @pytest.mark.parametrize(
@@ -451,7 +455,7 @@ def test_no_negative_indices(impl):
 
 
 def test_empty_group_idx_raises(impl):
-    with pytest.raises(ValueError, match="must not be empty"):
+    with pytest.raises(ValueError, match=EMPTY_GROUP_IDX):
         impl.aggregate(np.array([], dtype=int), np.array([], dtype=float))
 
 
@@ -613,7 +617,7 @@ def test_pure_python_path_refuses_temporal_values(dtype):
     # it computes with python objects and has no numpy to reach their ticks
     group_idx = np.array([0, 0, 1])
     a = np.array([10, 20, 30], dtype=np.int64).view(dtype)
-    with pytest.raises(NotImplementedError, match="doesn't accept datetime64"):
+    with pytest.raises(NotImplementedError, match=re.escape(TEMPORAL_VALUES_NOT_SUPPORTED)):
         npg_purepy.aggregate(group_idx, a, func="min", size=2)
 
 
@@ -825,8 +829,8 @@ def test_reference_takes_an_integer_fill_alone(func, dtype, fill_value, refusal)
             aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
         assert str(actual.value) == str(desired.value)
         return
-    answer = "the position of a row" if answers_position(func) else "a count of rows"
-    with pytest.raises(refusal, match=f"answers {answer} - fill_value must be"):
+    message = FILL_NOT_POSITION if answers_position(func) else FILL_NOT_COUNT
+    with pytest.raises(refusal, match=re.escape(message.format(func=func, fill=fill_value))):
         aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
 
 
@@ -844,5 +848,5 @@ def test_none_is_refused_where_no_result_holds_it(impl, func):
     """
     labels = np.array([0, 2])
     a = np.array([1.0, 2.0])  # group 1 is never named
-    with pytest.raises(TypeError, match="fills an object result"):
+    with pytest.raises(TypeError, match=re.escape(FILL_NONE_NOT_HELD)):
         impl.aggregate(labels, a, func=func, size=3, fill_value=None)

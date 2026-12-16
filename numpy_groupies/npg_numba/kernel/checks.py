@@ -10,12 +10,8 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import (
-    TEMPORAL_KINDS,
-    resolve_held_fill,
-    widen_for_fill,
-)
-from numpy_groupies.fills import resolve_fill_value, resolve_result_fill_value
+from numpy_groupies.driver import resolve_dtype_and_fill
+from numpy_groupies.dtypes import TEMPORAL_KINDS
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar
@@ -107,7 +103,7 @@ def _ndim(x: Any) -> int:
     return int(ndim)
 
 
-def kernel_inputs(group_idx: Any, a: Any) -> tuple[Any, Any]:
+def resolve_kernel_inputs(group_idx: Any, a: Any) -> tuple[Any, Any]:
     """The two arrays of a python call of a kernel, contiguous and checked.
 
     What the typing function answers for jitted code by type - a shape it can
@@ -135,7 +131,7 @@ def kernel_inputs(group_idx: Any, a: Any) -> tuple[Any, Any]:
     return group_idx, a
 
 
-def numpy_dtype(dtype: Any) -> np.dtype | None:
+def resolve_numpy_dtype(dtype: Any) -> np.dtype | None:
     """The numpy dtype of a dtype of either world (numba translates its element
     types, and the ``numpy_groupies.validation`` predicates ask the translated
     one)."""
@@ -146,7 +142,7 @@ def numpy_dtype(dtype: Any) -> np.dtype | None:
     return nb.np.numpy_support.as_dtype(dtype)
 
 
-def fill_type_is_integer(fill_type: Any) -> bool:
+def is_integer_fill_type(fill_type: Any) -> bool:
     """Whether the type of the fill value is an integer or a bool, or asks for
     the default - the fill of a position and of a count, as compiled code sees
     it.  A date and a duration are no integers here (numba keeps them apart)."""
@@ -215,10 +211,8 @@ def resolve_fill_plan(
 ) -> tuple[np.dtype, AFillValue]:
     """The dtype of the answer and the fill value as it holds it - the one check
     of a fill of the numba backend, asked by ``aggregate()`` and by the python
-    call of a kernel alike: the default of the function resolved, the derived
-    dtype widened for the fill where no dtype was requested
-    (``dtypes.widen_for_fill``) and the rule of ``validation`` asked of the two
-    (``fills.resolve_result_fill_value``).  A fill is never cut.
+    call of a kernel alike, by the rule of the numpy backend
+    (``driver.resolve_dtype_and_fill``).  A fill is never cut.
 
     Memoized for a hashable fill (a refusal is not, and is raised anew); its
     type is part of the key, as ``5 == 5.0`` and ``1 == True``.  The memo is
@@ -250,11 +244,7 @@ def _resolve_fill_plan_cached(
 def _resolve_fill_plan(
     func: str, out_dtype: np.dtype, fill_value: AFillValue, requested: bool
 ) -> tuple[np.dtype, AFillValue]:
-    resolved = resolve_fill_value(func, fill_value, out_dtype)
-    if not requested:
-        out_dtype = widen_for_fill(func, out_dtype, resolved)
-    resolve_result_fill_value(resolved, out_dtype, func=func, requested=requested)
-    held = resolve_held_fill(out_dtype, resolved)
+    out_dtype, held = resolve_dtype_and_fill(func, out_dtype, fill_value, requested)
     if type(held) is int and held > INT64_MAX:
         # numba types a python integer by its size, and converts one beyond
         # int64 to the int64 of a signature compiled for a smaller fill before,
@@ -294,7 +284,7 @@ def plan_fill(fill_type: Any, out_dtype: np.dtype) -> tuple[np.dtype, Callable[.
     name = name_numpy_dtype(out_dtype)
     if kind is None or kind not in HELD_FILL_KINDS[out_dtype.kind]:
         raise TypeError(FILL_NOT_HELD.format(fill=fill_type, fill_word=describe_fill_type(fill_type), dtype=name))
-    fill_dtype = cast("np.dtype", numpy_dtype(fill_type))
+    fill_dtype = cast("np.dtype", resolve_numpy_dtype(fill_type))
     if out_dtype.kind in "b" + INTEGER_KINDS:
         if kind == "b" or np.can_cast(fill_dtype, out_dtype):
             return out_dtype, take_fill, ()
@@ -351,7 +341,7 @@ def is_compiled_for(dtype: np.dtype | None) -> bool:
 
 
 @njit_stable
-def require_inputs(group_idx: Any, a: Any) -> None:
+def check_input_lengths(group_idx: Any, a: Any) -> None:
     """The two value checks a call of a kernel cannot be trusted to skip: an
     empty ``group_idx`` leaves the driver nothing to reduce, and a short ``a``
     has it read past the end of the array, which numba never catches.  The
@@ -438,8 +428,8 @@ def _narrowed_bounds(answer_type: Any, out_type: Any) -> tuple[np.integer, np.in
     narrowed: no integers, or a dtype that holds every answer."""
     if not isinstance(answer_type, nb.types.Integer) or not isinstance(out_type, nb.types.Integer):
         return None
-    answer_dtype = cast("np.dtype", numpy_dtype(answer_type))
-    narrow_dtype = cast("np.dtype", numpy_dtype(out_type))
+    answer_dtype = cast("np.dtype", resolve_numpy_dtype(answer_type))
+    narrow_dtype = cast("np.dtype", resolve_numpy_dtype(out_type))
     if np.can_cast(answer_dtype, narrow_dtype):
         return None
     low, high = cast("tuple[int, int]", resolve_integer_range(narrow_dtype))
@@ -493,7 +483,7 @@ def _raise_answer_out_of_range_overload(out: Any, answer: Any) -> Callable[..., 
 
         return _hold
 
-    narrow_dtype = cast("np.dtype", numpy_dtype(out.dtype))
+    narrow_dtype = cast("np.dtype", resolve_numpy_dtype(out.dtype))
     low, high = cast("tuple[int, int]", resolve_integer_range(narrow_dtype))
     head, tail = ANSWER_OUT_OF_RANGE.format(
         answer="{answer}", dtype=name_numpy_dtype(narrow_dtype), low=low, high=high
@@ -580,7 +570,7 @@ def fit_string_fill(fill_value: str, plan: tuple[int, str, str]) -> str:
 
 
 @functools.cache
-def array_type(dtype: np.dtype) -> nb.types.Type:
+def resolve_array_type(dtype: np.dtype) -> nb.types.Type:
     """The numba type of a contiguous 1d array of *dtype*.
 
     The dtype rules are read through this type from the python call too, so the
