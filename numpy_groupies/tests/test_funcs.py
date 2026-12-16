@@ -143,15 +143,6 @@ def test_reductions_pointing_at_value(impl, group_idx, a, desired_by_func):
         np.testing.assert_array_equal(actual, desired, err_msg=func)
 
 
-def test_cumsum(impl):
-    group_idx = np.array([4, 3, 3, 4, 4, 1, 1, 1, 7, 8, 7, 4, 3, 3, 1, 1])
-    a = np.array([3, 4, 1, 3, 9, 9, 6, 7, 7, 0, 8, 2, 1, 8, 9, 8])
-    desired = np.array([3, 4, 5, 6, 15, 9, 15, 22, 7, 0, 15, 17, 6, 14, 31, 39])
-
-    actual = impl.aggregate(group_idx, a, func="cumsum")
-    np.testing.assert_array_equal(actual, desired)
-
-
 def test_cumsum_accuracy(impl):
     array = np.array([0.00000000e00, 0.00000000e00, 0.00000000e00, 3.27680000e04, 9.99999975e-06])
     group_idx = np.array([0, 0, 0, 0, 1])
@@ -159,15 +150,6 @@ def test_cumsum_accuracy(impl):
     actual = impl.aggregate(group_idx, array, axis=-1, func="cumsum")
     desired = array
     np.testing.assert_allclose(actual, desired)
-
-
-def test_cummax(impl):
-    group_idx = np.array([4, 3, 3, 4, 4, 1, 1, 1, 7, 8, 7, 4, 3, 3, 1, 1])
-    a = np.array([3, 4, 1, 3, 9, 9, 6, 7, 7, 0, 8, 2, 1, 8, 9, 8])
-    desired = np.array([3, 4, 4, 3, 9, 9, 9, 9, 7, 0, 8, 9, 4, 8, 9, 9])
-
-    actual = impl.aggregate(group_idx, a, func="cummax")
-    np.testing.assert_array_equal(actual, desired)
 
 
 # the running values of a group, over values of every kind: a nan at the start
