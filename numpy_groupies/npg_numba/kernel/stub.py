@@ -259,22 +259,27 @@ def is_float16_fill(fill_value: Any) -> bool:
     return not is_beyond_float_range(fill_value, np.float16)
 
 
-def round_float16(ret: Any) -> AResult | list[AResult]:
-    """The result of a kernel that ran on the float32 its float16 input was
-    widened to: float results are rounded back to the input dtype (every
-    float16 survives the widening exactly), other kinds pass through - and the
-    collecting function's list of group arrays, rounded entry by entry.  A
-    result beyond the largest float16 is its infinity, no fault of the call
+def round_float16(ret: AResult) -> AResult:
+    """The answer of a kernel that ran on the float32 its float16 input was
+    widened to: a float answer rounded back to the input dtype (every float16
+    survives the widening exactly), an answer of another kind as it is.  An
+    answer beyond the largest float16 is its infinity, no fault of the call
     to warn about."""
+    if ret.dtype.kind != "f":
+        return ret
     with np.errstate(over="ignore"):
-        if isinstance(ret, np.ndarray):
-            return ret.astype(np.float16) if ret.dtype.kind == "f" else ret
-        return [one.astype(np.float16) if one.dtype.kind == "f" else one for one in ret]
+        return cast("AResult", ret.astype(np.float16))
+
+
+def round_float16_groups(groups: list[AResult]) -> list[AResult]:
+    """The group arrays of the collecting kernel, each rounded back as ``round_float16`` rounds an answer."""
+    return [round_float16(group) for group in groups]
 
 
 def _call_kernel_stub(
     call: Callable[..., AResult | list[AResult]],
     resolve: _PythonPrologue,
+    round_answer: Callable[[Any], AResult | list[AResult]],
     group_idx: Any,
     a: Any,
     size: int,
@@ -284,14 +289,15 @@ def _call_kernel_stub(
 ) -> AResult | list[AResult]:
     """The answer of the python call of a kernel, the own arguments of the
     operation handed to the drivers as one tuple.  A float16 input is widened
-    to float32 for the driver (exactly) and the answer rounded back.
+    to float32 for the driver (exactly) and the answer rounded back by
+    ``round_answer``, the one of an answer array or of a list of group arrays.
     """
     is16 = getattr(a, "dtype", None) == np.float16
     if is16:
         a = a.astype(np.float32)
     group_idx, a, out_dtype, aux_dtype, fill = resolve(group_idx, a, size, fill_value)
     ret = call(group_idx, a, size, out_dtype, aux_dtype, fill, extra_args, skip_negative_idx)
-    return round_float16(ret) if is16 and is_float16_fill(fill) else ret
+    return round_answer(ret) if is16 and is_float16_fill(fill) else ret
 
 
 # the stub, the typing function and its implementation, written out per
@@ -300,7 +306,7 @@ def _call_kernel_stub(
 # the operation, so they cannot be a ``*args``.  ``_kernel_builder`` fills the
 # signature from ``functions.FUNC_EXTRAS`` into the one source.
 _KERNEL_SOURCE = """
-def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_nat):
+def build(name, driver, call, resolve, round_answer, prepare, tick, tick_python, default_is_nat):
     def stub(
         group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None, skip_negative_idx: bool = False
     ) -> Any:
@@ -312,7 +318,9 @@ def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_na
             ticks = a.view(np.int64)
             fill = tick_fill(fill_value, a.dtype, default_is_nat)
             return tick_python(group_idx, ticks, {names}size, fill, skip_negative_idx).view(a.dtype)
-        return _call_kernel_stub(call, resolve, group_idx, a, size, fill_value, skip_negative_idx{arguments})
+        return _call_kernel_stub(
+            call, resolve, round_answer, group_idx, a, size, fill_value, skip_negative_idx{arguments}
+        )
 
     def typing(
         group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None, skip_negative_idx: bool = False
@@ -409,6 +417,7 @@ def make_stub(
     reject_fill: bool = False,
     tick: Callable[..., Any] | None = None,
     tick_python: Callable[..., Any] | None = None,
+    assembles: bool = False,
 ) -> Callable[..., Any]:
     """The kernel of one variant: the function named after its operation
     (``mean``, ``nanmean``) with its signature (own arguments first, ``size``
@@ -419,7 +428,8 @@ def make_stub(
     ``@overload`` resolves them at compile time (``_typing_prologue``) and
     calls the sequential driver.  ``tick`` and ``tick_python`` are the same
     two ways to the kernel of the ticks.  ``fill_value=None`` asks for the
-    default of the function.
+    default of the function.  ``assembles``: the driver answers a list of
+    group arrays (the collecting kernel), rounded back from float32 as such.
     """
 
     # a nan fill of dates or durations is the kernel's default, as for
@@ -427,8 +437,9 @@ def make_stub(
     default_is_nat = fill_default != fill_default
     resolve = _python_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name)
     prepare = _typing_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name, tick)
+    round_answer = round_float16_groups if assembles else round_float16
     stub, typing = _kernel_builder(func_extras(stub_name))(
-        stub_name, driver, call, resolve, prepare, tick, tick_python, default_is_nat
+        stub_name, driver, call, resolve, round_answer, prepare, tick, tick_python, default_is_nat
     )
     _TYPING_FUNCTIONS[stub_name] = typing
 

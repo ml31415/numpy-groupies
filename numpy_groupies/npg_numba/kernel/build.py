@@ -463,6 +463,7 @@ def build_kernel(
             doc,
             tick=tick_call(op_name, tick, nan_variant),
             tick_python=tick_python_call(tick, nan_variant),
+            assembles=assembles,
         )
         return KernelHandle(
             call=call,
@@ -543,6 +544,7 @@ def build_custom_kernel(
             reject_fill,
             tick=tick_call(stub_name_variant, tick, nan_variant),
             tick_python=tick_python_call(tick, nan_variant),
+            assembles=assembles,
         )
         return KernelHandle(
             call=call,
