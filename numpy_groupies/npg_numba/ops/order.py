@@ -11,7 +11,7 @@ few places that read such an element state the type of the local instead.
 import functools
 import math
 from collections.abc import Callable
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import numpy as np
 import numpy.typing as npt
@@ -105,6 +105,39 @@ def _interpolate(lower: _Neighbour, upper: _Neighbour, gamma: float) -> np.numbe
     return extrapolated
 
 
+@njit_stable
+def _largest_ahead(a_sorted: npt.NDArray[Any], begin: int, count: int) -> Any:
+    """The largest of ``a_sorted[begin:begin+count]``: the neighbour below the
+    value a selection placed at ``begin + count``."""
+    lower = a_sorted[begin]
+    for i in range(begin + 1, begin + count):
+        if is_less(lower, a_sorted[i]):
+            lower = a_sorted[i]
+    return lower
+
+
+@njit_stable
+def _rank_positions(q: float, m: int, method: str) -> tuple[int, int, float]:
+    """The positions of the two neighbours of the quantile ``q`` of ``m``
+    values and the fraction between them, by numpy's ``method``: the virtual
+    index ``q * (m - 1)`` rounded down and up (``lower``, ``higher``: both the
+    same one; ``nearest``: halves to even), the fraction 0.5 for ``midpoint``.
+    """
+    pos = q * (m - 1)
+    if method == "lower":
+        lower_index = int(np.floor(pos))
+        return lower_index, lower_index, 0.0
+    if method == "higher":
+        upper_index = min(int(np.ceil(pos)), m - 1)
+        return upper_index, upper_index, 0.0
+    if method == "nearest":
+        nearest_index = min(int(np.round(pos)), m - 1)
+        return nearest_index, nearest_index, 0.0
+    lower_index = int(np.floor(pos))
+    upper_index = min(int(np.ceil(pos)), m - 1)
+    return lower_index, upper_index, 0.5 if method == "midpoint" else pos - lower_index
+
+
 @functools.lru_cache(maxsize=2)
 def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
     """the middle value(s) of the block at ``a_sorted[begin:begin+m]``.
@@ -130,10 +163,7 @@ def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
             return upper
         # the lower middle is the largest of the left half, which the
         # selection left in place
-        lower = a_sorted[begin]
-        for i in range(begin + 1, begin + k):
-            if is_less(lower, a_sorted[i]):
-                lower = a_sorted[i]
+        lower = _largest_ahead(a_sorted, begin, k)
         if ticks:
             # the ticks are integers - the exact mean of two of them is one
             return _tick_pair_average(int(lower), int(upper))
@@ -234,28 +264,16 @@ def _quantile_at(a_sorted: npt.NDArray[np.number], begin: int, m: int, q: float,
     methods of numpy run here - the branch on the method happens once per
     group, and a group costs far more than the branch.
     """
-    pos = q * (m - 1)
-    if method == "lower":
-        return select_value(a_sorted, begin, begin + m, begin + int(np.floor(pos)))
-    if method == "higher":
-        return select_value(a_sorted, begin, begin + m, begin + min(int(np.ceil(pos)), m - 1))
-    if method == "nearest":
-        # numpy rounds the position to the nearest element, halves to even
-        return select_value(a_sorted, begin, begin + m, begin + min(int(np.round(pos)), m - 1))
-    lower_index = int(np.floor(pos))
-    upper_index = min(int(np.ceil(pos)), m - 1)
+    lower_index, upper_index, gamma = _rank_positions(q, m, method)
     upper = select_value(a_sorted, begin, begin + m, begin + upper_index)
     if lower_index == upper_index:
         # the quantile is one of the values of the group
         return upper
     # the value below: the largest of the elements the selection left in
     # front of the one it picked - the ones below it
-    lower = a_sorted[begin]
-    for i in range(begin + 1, begin + lower_index + 1):
-        if is_less(lower, a_sorted[i]):
-            lower = a_sorted[i]
+    lower = _largest_ahead(a_sorted, begin, upper_index)
     # the value between the two, the rule of every backend
-    between: np.number = _interpolate(lower, upper, 0.5 if method == "midpoint" else pos - lower_index)
+    between: np.number = _interpolate(lower, upper, gamma)
     return between
 
 
@@ -381,25 +399,15 @@ def _quantile_at_ticks(a_sorted: npt.NDArray[np.int64], begin: int, m: int, q: f
     package does not follow it.  ``lower``, ``higher``, ``nearest`` (halves to
     even) and ``midpoint`` name the neighbours in numpy's way.
     """
-    pos = q * (m - 1)
-    if method == "lower":
-        return int(select_value(a_sorted, begin, begin + m, begin + int(np.floor(pos))))
-    if method == "higher":
-        return int(select_value(a_sorted, begin, begin + m, begin + min(int(np.ceil(pos)), m - 1)))
-    if method == "nearest":
-        return int(select_value(a_sorted, begin, begin + m, begin + min(int(np.round(pos)), m - 1)))
-    lower_index = int(np.floor(pos))
-    upper_index = int(np.ceil(pos))
+    lower_index, upper_index, gamma = _rank_positions(q, m, method)
     upper = int(select_value(a_sorted, begin, begin + m, begin + upper_index))
     if lower_index == upper_index:
         # the quantile is one of the ticks of the group
         return upper
     # the tick below: the largest of the elements the selection left in
     # front of the one it picked
-    lower = int(a_sorted[begin])
-    for i in range(begin + 1, begin + lower_index + 1):
-        lower = max(lower, int(a_sorted[i]))
-    return _interpolate_ticks(lower, upper, 0.5 if method == "midpoint" else pos - lower_index)
+    lower = int(_largest_ahead(a_sorted, begin, upper_index))
+    return _interpolate_ticks(lower, upper, gamma)
 
 
 @functools.lru_cache(maxsize=4)
