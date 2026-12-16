@@ -263,24 +263,22 @@ def is_float16_fill(fill_value: Any) -> bool:
     return not is_beyond_float_range(fill_value, np.float16)
 
 
-def round_float16(ret: Any) -> AResult | list[AResult]:
+def round_float16(ret: AResult) -> AResult:
     """The result of a kernel that ran on the float32 its float16 input was
     widened to: float results are rounded back to the input dtype (every
-    float16 survives the widening exactly), other kinds pass through - and the
-    collecting function's list of group arrays, rounded entry by entry.  A
+    float16 survives the widening exactly), other kinds pass through.  A
     result beyond the largest float16 is its infinity, no fault of the call
     to warn about."""
     with np.errstate(over="ignore"):
-        if isinstance(ret, np.ndarray):
-            return ret.astype(np.float16) if ret.dtype.kind == "f" else ret
-        return [one.astype(np.float16) if one.dtype.kind == "f" else one for one in ret]
+        return ret.astype(np.float16) if ret.dtype.kind == "f" else ret
 
 
-def view_float16_bits(a: npt.NDArray[np.float16]) -> npt.NDArray[np.uint16]:
+def view_float16_bits(a: npt.ArrayLike) -> npt.NDArray[np.uint16]:
     """The float16 values of the collecting function as the uint16 of their
     bits, a view: it moves its values and computes nothing with them, so they
-    pass compiled code, which has no float16, with every bit unchanged."""
-    return a.view(np.uint16)
+    pass compiled code, which has no float16, with every bit unchanged.  Taken
+    through ``np.asarray``: a pandas Series has no ``view``."""
+    return np.asarray(a).view(np.uint16)
 
 
 def view_float16_groups(groups: Iterable[AResult]) -> list[AResult]:
@@ -312,7 +310,7 @@ def _call_kernel_stub(
     ret = call(group_idx, a, size, out_dtype, aux_dtype, fill, extra_args, skip_negative_idx)
     if is16 and assembles:
         return view_float16_groups(ret)
-    return round_float16(ret) if is16 and is_float16_fill(fill) else ret
+    return round_float16(cast("AResult", ret)) if is16 and is_float16_fill(fill) else ret
 
 
 # the stub, the typing function and its implementation, written out per

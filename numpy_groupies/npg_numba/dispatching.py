@@ -297,13 +297,14 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             fill_value = "" if is_string_dtype(getattr(a, "dtype", None)) else 0
         a = widen_strings(a, func, fill_value, dtype)
         # numba has no float16: the values are widened to float32 exactly and
-        # the answer rounded back after the kernel; the collecting function
-        # collects their bits and hands the values out as they are
+        # the answer rounded back after the kernel (``is16``); the collecting
+        # function collects their bits and hands the values out as they are
+        # (``bits16``)
         is_float16 = getattr(a, "dtype", None) == np.float16
         bits16 = is_float16 and handle.assembles
         is16 = is_float16 and not handle.assembles
         if bits16:
-            a = view_float16_bits(cast("npt.NDArray[np.float16]", a))
+            a = view_float16_bits(a)
         elif is16:
             a = cast("npt.NDArray[np.number]", a).astype(np.float32)
         # the dtype asked for (the slow path resolves ``dtype`` in place)
