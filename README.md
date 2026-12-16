@@ -146,6 +146,7 @@ npg.aggregate(group_idx, a, axis=1)
 
 ```python
 import pandas as pd
+import numpy_groupies as npg
 
 group_idx = np.array([3, 0, 0, 1, 0, 3, 5, 5, 0, 4])
 a = np.array([13.2, 3.5, 3.5, -8.2, 3.0, 13.4, 99.2, -7.1, 0.0, 53.7])
@@ -204,6 +205,8 @@ The [function reference](https://github.com/ml31415/numpy-groupies/blob/master/d
 Every function is also a name of its own, with the function in the name instead of in the `func` argument. The name takes the arguments of its function — the `ddof` of the variance, the `q` of the quantile, the `dx` of the trapezoid, the `reverse` of the sort, the `k` and the `largest` of the topk — and the rest like `aggregate` itself:
 
 ```python
+import numpy_groupies as npg
+
 npg.mean(group_idx, a)              # the best implementation available
 npg.quantile(group_idx, a, q=0.9)   # the same as func="quantile", q=0.9
 ```
@@ -222,6 +225,8 @@ The Numba module carries the kernels there, and a kernel is a leaner thing than 
 `uaggregate(group_idx, a, ...)` takes the same arguments as `aggregate` but broadcasts the result back to the size of `a`, so every element carries the result of its own group — `aggregate(...)[group_idx]` in one call:
 
 ```python
+import numpy_groupies as npg
+
 group_idx = np.array([3, 0, 0, 1, 0, 3, 5, 5, 0, 4])
 a = np.array([13.2, 3.5, 3.5, -8.2, 3.0, 13.4, 99.2, -7.1, 0.0, 53.7])
 
@@ -242,6 +247,8 @@ A kernel is compiled anew when its identity changes: its source and the helpers,
 `npg.purge_cache()` removes the cache, and the leftovers of the versions that cached next to their source, and returns the number of the files it removed. It takes no lock, so purge with no other process of the package running:
 
 ```python
+import numpy_groupies as npg
+
 npg.purge_cache()   # the compiled kernels are gone, the next call compiles them anew
 ```
 
@@ -260,7 +267,7 @@ npg.mean(group_idx, a)                    # one of its functions
 
 In the Numba module, the functions are the kernels — the compiled drivers, which are leaner than the aggregate of the module and are the ones jitted code can reach.
 
-The older names are kept: `aggregate_np`, `aggregate_nb` (`None` without numba) and `aggregate_py` are the aggregates of the three implementations, and the modules `aggregate_numpy`, `aggregate_numba` and `aggregate_purepy` are `npg_numpy`, `npg_numba` and `npg_purepy`.
+The older names are kept: `aggregate_np`, `aggregate_nb` (`None` without numba) and `aggregate_py` are the aggregates of the three implementations.
 
 ```python
 from numpy_groupies import aggregate_nb as aggregate  # numba
