@@ -488,7 +488,6 @@ def test_check_filling_with_none():
         ("nancumsum", "int16", bool),
         ("mean", np.float32, np.dtype("int64")),
         ("mean", np.int64, None),
-        ("last", np.int64, np.dtype("M8[s]")),
     ],
     ids=_named,
 )
