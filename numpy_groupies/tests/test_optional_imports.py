@@ -13,9 +13,11 @@ import sys
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from numpy_groupies.tests.helpers import compose_import_blocker
 
-_SCRIPT = textwrap.dedent(
+_SCRIPT_WITHOUT_NUMPY = textwrap.dedent(
     """
     import math
 
@@ -56,20 +58,6 @@ _SCRIPT = textwrap.dedent(
 )
 
 
-def test_import_and_aggregate_without_numpy(tmp_path):
-    (tmp_path / "sitecustomize.py").write_text(compose_import_blocker("numpy"))
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT],
-        capture_output=True,
-        text=True,
-        check=False,  # the returncode is asserted below, with stderr in the message
-        cwd=Path(__file__).parents[2],
-        env={**os.environ, "PYTHONPATH": str(tmp_path)},
-    )
-    assert result.returncode == 0, result.stderr
-    assert "ok" in result.stdout
-
-
 _SCRIPT_WITHOUT_NUMBA = textwrap.dedent(
     """
     import numpy as np
@@ -105,10 +93,11 @@ _SCRIPT_WITHOUT_NUMBA = textwrap.dedent(
 )
 
 
-def test_import_and_aggregate_without_numba(tmp_path):
-    (tmp_path / "sitecustomize.py").write_text(compose_import_blocker("numba"))
+@pytest.mark.parametrize(("blocked", "script"), [("numpy", _SCRIPT_WITHOUT_NUMPY), ("numba", _SCRIPT_WITHOUT_NUMBA)])
+def test_import_and_aggregate_without(tmp_path, blocked, script):
+    (tmp_path / "sitecustomize.py").write_text(compose_import_blocker(blocked))
     result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT_WITHOUT_NUMBA],
+        [sys.executable, "-c", script],
         capture_output=True,
         text=True,
         check=False,  # the returncode is asserted below, with stderr in the message
