@@ -115,5 +115,5 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 - Message strings are pinned in `tests/test_validation.py` only.
 - The two sides of a comparison are `actual` and `desired`, in that order, as in `numpy.testing` (#337).
 - A test for some backends alone is marked `@numba_only`, `@numpy_only`, `@not_purepy` or `@not_numba` (`tests/helpers.py`), a whole module by `pytestmark = not_purepy`: it is collected for those backends, not skipped in the others; the mark of a test wins over the one of its module. The reason goes into the mark as its optional argument (`@not_numba("numba has no object columns")`), not into a comment above it.
-- A case that cannot run is not collected or deselected, not skipped: `@deselect_when(<predicate of its parameters>, reason=...)` (`tests/helpers.py`).
+- A case that can never exist (a dtype of numpy for the pure Python backend, an axis it does not take) is not collected or deselected, not skipped: `@deselect_when(<predicate of its parameters>, reason=...)` (`tests/helpers.py`). What depends on the environment (an optional package, the number of threads) keeps pytest's usual `importorskip` / `skipif`.
 - Small findings without an issue of their own are collected in #343.
