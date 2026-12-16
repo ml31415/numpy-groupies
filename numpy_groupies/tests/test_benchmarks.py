@@ -353,6 +353,12 @@ def test_decision_of_package_matches_model():
         and package_mt.estimate_mt_ratio(0, 6, 1_000_000, 0) <= package_mt.MT_MAX_RATIO
     )
 
+    row = {"path": "group", "op": "median", "n_values": 500_000, "n_groups": 1000, "n_threads": 4}
+    decision, modelled = mt._package_decision(row)
+    ns_per_value = mt.PACKAGE_NS_PER_VALUE["median"]
+    assert decision == package_mt.should_use_group_mt(1000, 4, 500_000, ns_per_value)
+    assert modelled == pytest.approx(package_mt.estimate_group_mt_ratio(1000, 4, 500_000, ns_per_value))
+
 
 def test_model_has_no_answer_beyond_cores():
     """The plan picks among the thread counts up to the physical cores: a

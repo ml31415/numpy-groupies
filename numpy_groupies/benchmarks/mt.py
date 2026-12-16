@@ -180,23 +180,14 @@ GROUP_OPS = ("median", "sort", "nunique", "topk", "mode")
 
 # the cost of a value of the group operations, as the package carries it -
 # the tool measures its own and compares the two
-_PACKAGE_NS_PER_VALUE: dict[str, float] = {}
-
-
-def _package_ns_per_value() -> dict[str, float]:
-    """The cost of a value of the group operations, as the package carries it."""
-    global _PACKAGE_NS_PER_VALUE
-    if _PACKAGE_NS_PER_VALUE:
-        return _PACKAGE_NS_PER_VALUE
-    _PACKAGE_NS_PER_VALUE = {
-        "median": order.NS_PER_VALUE_SELECT,
-        "quantile": order.NS_PER_VALUE_SELECT,
-        "sort": sorting.NS_PER_VALUE_SORT,
-        "nunique": distinct.NS_PER_VALUE_NUNIQUE,
-        "topk": sorting.NS_PER_VALUE_TOPK,
-        "mode": distinct.NS_PER_VALUE_MODE,
-    }
-    return _PACKAGE_NS_PER_VALUE
+PACKAGE_NS_PER_VALUE: dict[str, float] = {
+    "median": order.NS_PER_VALUE_SELECT,
+    "quantile": order.NS_PER_VALUE_SELECT,
+    "sort": sorting.NS_PER_VALUE_SORT,
+    "nunique": distinct.NS_PER_VALUE_NUNIQUE,
+    "topk": sorting.NS_PER_VALUE_TOPK,
+    "mode": distinct.NS_PER_VALUE_MODE,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -1220,7 +1211,7 @@ def report(rows: list, plan_rows: list, overhead_rows: list, verbose: bool) -> N
             group_model, loss_value = fit_group(observations, warm_overhead)
             warm_cross, warm_below = crossover(observations, "seq_us", "mt_us", MT_MAX_RATIO)
             cold_cross, cold_below = crossover(observations, "seq_cold_us", "mt_cold_us", MT_MAX_RATIO)
-            package_ns = _package_ns_per_value().get(op)
+            package_ns = PACKAGE_NS_PER_VALUE.get(op)
             print(f"    {op}:")
             print(f"      NS_PER_VALUE = {group_model.ns_per_value:<12.6g} # ns a value costs")
             print(f"      NS_PER_GROUP = {group_model.ns_per_group:<12.6g} # ns a group costs")
@@ -1302,7 +1293,7 @@ def _package_decision(row: dict) -> tuple[bool | None, float]:
         )
         modelled = package_mt.estimate_mt_ratio(0, t, n, 0)
     else:
-        ns = _PACKAGE_NS_PER_VALUE.get(row.get("op"))
+        ns = PACKAGE_NS_PER_VALUE.get(row.get("op"))
         if ns is None:
             return None, float("nan")
         decision = bool(package_mt.should_use_group_mt(g, t, n, ns))
@@ -1407,12 +1398,10 @@ def main(argv=None) -> int:
     print(f"  measured thread counts      {thread_counts}")
     print()
 
-    package_ns = _package_ns_per_value()
-    if package_ns:
-        print("the cost of a value, as the package carries it:")
-        for op, ns in package_ns.items():
-            print(f"  {op:<10} {ns:6.1f} ns")
-        print()
+    print("the cost of a value, as the package carries it:")
+    for op, ns in PACKAGE_NS_PER_VALUE.items():
+        print(f"  {op:<10} {ns:6.1f} ns")
+    print()
 
     cold = not args.no_cold
     rows: list = []
