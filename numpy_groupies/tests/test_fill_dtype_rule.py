@@ -128,6 +128,9 @@ _REFUSED_CALLS = [
         {"func": "mean", "dtype": np.int64},
     ),
     *_calls(COMPLEX)({"func": "prod", "dtype": np.int64}, {"func": "var", "dtype": np.int64}),
+    # a duration of the generic unit has no hash: a sequence of numbers asked
+    # for in a narrower dtype is refused without the memo of the narrowing
+    *_calls(INTS.tolist())({"func": "sum", "fill_value": INTS.astype("m8")[0], "dtype": np.int8}),
     *_calls(INTS)(
         {"func": "mean", "dtype": np.int64},
         {"func": "median", "dtype": int},
