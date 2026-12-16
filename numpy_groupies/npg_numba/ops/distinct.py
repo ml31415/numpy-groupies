@@ -21,18 +21,16 @@ from numpy_groupies.npg_numba.kernel.rules import rule_int64, rule_same
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.npg_numpy import aggregate as aggregate_np
 
-# the cost per value of the sequential kernels (see ``grouped.drivers``): the
-# distinct count and the mode count their values in a hash table, no ordering
-# needed
+# ns per value of the hash-table kernels (no ordering needed); mode keeps counts
+# and a tie-break besides
 NS_PER_VALUE_NUNIQUE = 13.0
-# the distinct count's table, with the counter and the tie-break besides
 NS_PER_VALUE_MODE = 14.0
 
 
 @njit_stable
 def _table_capacity(n: int) -> int:
-    """the slots for a block of ``n`` values - two per value, so the table is
-    never more than half full and the probing stays short."""
+    """Slots for ``n`` values: a power of two of at least 2n, so the table is
+    never more than half full."""
     capacity = 1
     while capacity < 2 * n:
         capacity *= 2
@@ -49,45 +47,36 @@ def _count_distinct(
     generation: int,
     mask: int,
 ) -> tuple[int, bool]:
-    """the number of distinct values of the block, and whether it holds a nan.
+    """The number of distinct values of the block and whether it holds a nan.
 
-    Counted in a hash table with open addressing: a slot that holds the value
-    already is a value seen before; the group's generation marks the slots in
-    use, so the table needs no clearing between groups.  The nans are not
-    counted - one value among themselves, added by the caller.
+    Open-addressing hash table; the group's generation marks slots in use, so
+    no clearing between groups.  Nans are not counted.
     """
     distinct = 0
     has_nan = False
     for i in range(begin, begin + n):
         v = values[i]
         if v != v:
-            # val != val - the nan of a complex value in either part
             has_nan = True
             continue
         h = hash_value(v) & mask
         while True:
             if gens[h] != generation:
-                # a free slot: the value is a new one
                 gens[h] = generation
                 slots[h] = v
                 distinct += 1
                 break
             if slots[h] == v:
-                break  # a value seen before
+                break
             h = (h + 1) & mask
     return distinct, has_nan
 
 
 @functools.lru_cache(maxsize=2)
 def _nunique_reduce_group_factory(nans: bool) -> Callable[..., None]:
-    """the number of the distinct values of one group of the placed values.
-
-    ``table`` - the slots and their generations - is the hash table of the
-    caller, one per parallel range: one thread writes into its own, none of
-    another; the group index is the generation, so no clearing between
-    groups.  The plain variant counts the nans of a group as one value, the
-    nan variant leaves them out.
-    """
+    """The distinct count of one group; the plain variant counts the nans as
+    one value, the nan variant leaves them out (a group of nothing else keeps
+    the fill).  ``table`` is the caller's, one per parallel range."""
 
     @njit_stable(name=f"{'nan' if nans else ''}nunique_reduce_group")
     def reduce_group(
@@ -103,17 +92,12 @@ def _nunique_reduce_group_factory(nans: bool) -> Callable[..., None]:
         n = counts[g]
         if n == 0:
             return  # untouched group, keeps the fill value
-        # this group's table holds only as many slots as it needs - the slots of
-        # the other groups are not touched
         mask = _table_capacity(n) - 1
         slots, gens = table
         distinct, has_nan = _count_distinct(a_sorted, starts[g], n, slots, gens, g, mask)
         if has_nan and not nans:
-            # the plain variant counts the nans of the group as one value
             distinct += 1
         elif nans and distinct == 0:
-            # nothing but nans, which the nan variant leaves out: no value is
-            # left, and the group keeps the fill value as an absent one does
             return
         out[g] = distinct
 
@@ -122,9 +106,7 @@ def _nunique_reduce_group_factory(nans: bool) -> Callable[..., None]:
 
 @njit_stable
 def _nunique_scratch(largest: int, dtype: np.dtype) -> tuple[npt.NDArray[np.number], npt.NDArray[np.int32]]:
-    """the hash table of the distinct count, for blocks of up to ``largest``
-    values: the slots of the values and the generation that says which group
-    wrote a slot - scratch that every group clears by its generation."""
+    """The slots and generations of the table for blocks of up to ``largest`` values."""
     capacity = _table_capacity(largest)
     return np.empty(capacity, dtype), np.full(capacity, -1, np.int32)
 
@@ -149,14 +131,8 @@ nunique_k = build_custom_kernel(
 
 
 # ---------------------------------------------------------------------------
-# the most frequent value of every group - counted, not ordered: the
-# distinct count's hash table with the counts kept and the best value tracked
-# besides.  A tie hands the answer to the smallest of the highest-count
-# values, the way ``scipy.stats.mode`` breaks one.  The missing values (nan,
-# NaT, detected by ``val != val``) are in no selection; a group of nothing
-# but them has no mode and keeps the fill value, and a temporal answer is a
-# value of the input as given.
-# ---------------------------------------------------------------------------
+# mode: counted, not ordered - the hash table of nunique with counts and the
+# best value tracked
 
 
 @njit_stable
@@ -170,32 +146,23 @@ def _mode_reduce_group(
     table: tuple[npt.NDArray[np.number], npt.NDArray[np.int32], npt.NDArray[np.int64]],
     extra: ExtraSlot,
 ) -> None:
-    """The most frequent value of one group of the placed values, into row ``g``.
-
-    ``table`` - the slots, their generations and their counts - is the table
-    of the caller, one per parallel range; the group index is the generation,
-    so no clearing between groups - a stale slot is overwritten at the first
-    touch.
-    """
+    """The most frequent value of one group into ``out[g]``: a tie goes to the
+    smallest value (as ``scipy.stats.mode``); missing values (nan, NaT) are in
+    no selection, and a group of nothing else keeps the fill."""
     n = counts[g]
     if n == 0:
         return  # untouched group, keeps the fill value
     slots, gens, slot_counts = table
-    # the table of this group holds only as many slots as the group needs -
-    # the slots of the other groups are not touched
     mask = _table_capacity(n) - 1
     best_count = 0
     best_value = a_sorted[starts[g]]
     for i in range(starts[g], starts[g] + n):
         v = a_sorted[i]
         if v != v:
-            # the missing value of the numbers - in either part of a complex
-            # value - and the NaT of the temporal ones: in no selection
             continue
         h = hash_value(v) & mask
         while True:
             if gens[h] != g:
-                # a free slot: the value is a new one
                 gens[h] = g
                 slots[h] = v
                 slot_counts[h] = 1
@@ -206,11 +173,8 @@ def _mode_reduce_group(
                 seen = slot_counts[h]
                 break
             h = (h + 1) & mask
-        # a higher count takes over, an even count only for the smaller value
-        # - the smallest of the most frequent ones wins.  An equal value
-        # leaves the answer alone, so it stays the first of the equal ones
-        # and a zero keeps its sign - the numpy backend's first of the
-        # longest run agrees on that
+        # a higher count wins, an equal count only for the smaller value; an
+        # equal value leaves the answer alone, so a zero keeps its sign
         if seen > best_count:
             best_count = seen
             if v != best_value:
@@ -225,8 +189,7 @@ def _mode_reduce_group(
 def _mode_scratch(
     largest: int, dtype: np.dtype
 ) -> tuple[npt.NDArray[np.number], npt.NDArray[np.int32], npt.NDArray[np.int64]]:
-    """the hash table of the mode: the one of the distinct count, with the
-    count of every slot beside it"""
+    """The table of nunique with a count beside every slot."""
     capacity = _table_capacity(largest)
     return np.empty(capacity, dtype), np.full(capacity, -1, np.int32), np.empty(capacity, np.int64)
 
@@ -250,8 +213,6 @@ mode_k = build_custom_kernel(
 )
 
 
-# the kernels of the module by the name of their function: the table the
-# backend is put together from
 KERNELS = {
     "nunique": nunique_k,
     "mode": mode_k,

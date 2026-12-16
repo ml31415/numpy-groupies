@@ -1,9 +1,6 @@
-"""Collecting the values of every group - the ``array`` function.
-
-One sequence of values per group, returned as a reflected list of arrays (numba
-has no object arrays); the python-level ``aggregate()`` assembles that list into
-an object array, so it matches the numpy implementation's result exactly.
-"""
+"""The ``array`` function: one array of the values per group, returned as a
+reflected list (numba has no object arrays); ``blocks_to_object_array``
+assembles it into the object array of the numpy implementation."""
 
 from collections.abc import Callable
 
@@ -18,11 +15,8 @@ from numpy_groupies.npg_numba.kernel.rules import rule_object
 from numpy_groupies.npg_numpy import aggregate as aggregate_np
 from numpy_groupies.npg_numpy.ops.collect import blocks_to_object_array
 
-# the dtypes the compiled driver can place: the other operations let numba
-# refuse a dtype it cannot take (a clean NumbaNotImplementedError), while this
-# one hands the values to the numpy implementation - the driver would refuse a
-# float128 mid-frontend, with its own source in the traceback.  No float16:
-# numba has none, and this operation hands the values out unchanged.
+# the dtypes the compiled driver places; others go to the numpy implementation
+# (float16: numba has none, float128: the driver would refuse mid-frontend)
 _PLACEABLE = frozenset(
     map(
         np.dtype,
@@ -40,22 +34,14 @@ _PLACEABLE = frozenset(
 
 
 def _is_placeable(dtype: np.dtype | None) -> bool:
-    """Whether the compiled driver can place this dtype.
-
-    No float16 - the numpy implementation copies those values around unchanged.
-    """
+    """Whether the compiled driver places this dtype."""
     return dtype in _PLACEABLE
 
 
 def _array_driver_factory(nans: bool) -> Callable[..., list[npt.NDArray[np.generic]]]:
-    """The compiled driver of the collecting function.
-
-    A group's values are placed in a contiguous block, in input order, so the
-    sequence of a group is a slice of one array; handed out as a list of arrays
-    - the reflected list numba holds where it cannot hold an object array.  An
-    absent group holds an empty array: a custom fill value is applied by the
-    post hook, which knows the groups that received no value.
-    """
+    """The driver of ``array``: the values placed group by group, each
+    sequence a slice of one array, as a list of arrays.  An absent group holds
+    an empty array (the post hook applies the fill)."""
 
     def driver(
         group_idx: npt.NDArray[np.integer],
@@ -66,8 +52,6 @@ def _array_driver_factory(nans: bool) -> Callable[..., list[npt.NDArray[np.gener
         fill_value: float,
         skip_negative_idx: bool,
     ) -> list[npt.NDArray[np.generic]]:
-        # the fill value and the dtypes are of no use - the sequences carry the
-        # dtype of the values
         n_groups = resolve_max_groups(group_idx, n_groups_requested)
         counts, starts, values = place_values(group_idx, a, n_groups, skip_negative_idx)
         return [values[s : s + c] for s, c in zip(starts, counts)]
@@ -84,20 +68,15 @@ array_k = build_custom_kernel(
     nans=False,
     # the values of a dtype numba has none for (float16, object, float128)
     fallback=aggregate_np,
-    # the placeable dtypes, and the assembly of the result into the caller's
-    # object array
     placeable=_is_placeable,
     post=blocks_to_object_array,
     assembles=True,
-    # an absent group holds an empty sequence - the kernel says so instead of
-    # ignoring the fill argument
+    # an absent group holds an empty sequence: a fill is refused, not ignored
     reject_fill=True,
     doc="The values of every group, one sequence per group",
 )
 
 
-# the kernels of the module by the name of their function: the table the
-# backend is put together from
 KERNELS = {
     "array": array_k,
 }
