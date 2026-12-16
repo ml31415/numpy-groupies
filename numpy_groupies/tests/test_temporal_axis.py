@@ -185,15 +185,14 @@ def test_labels_of_more_dimensions_refuse_as_reference(impl, func, call, kind, o
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
 def test_labels_of_more_dimensions_refuse_what_has_no_place_in_matrix(impl, func, call, kind, order, skip):
     # an answer per value has no place in a matrix of groups, nor has the
-    # topk a place for its k: refused in every backend as for numbers, where
-    # the number of the values is not the one of the cells - of integers,
-    # which take the integer dtype of the call (#344)
+    # topk a place for its k, where the number of the values is not the one
+    # of the cells: refused as the group loop refuses it, in its words
     labels = _labels(skip)
     a = _values(kind).ravel()[:7]
-    kwargs = {**_kwargs(func, call), "skip_negative_idx": skip}
+    kwargs = {**_kwargs(func, call), "size": (3, 2), "order": order, "skip_negative_idx": skip}
     assert_refuses_alike(
-        partial(impl.aggregate, labels, a, func=func, size=(3, 2), order=order, **kwargs),
-        partial(impl.aggregate, labels, np.arange(7), func=func, size=(3, 2), order=order, **kwargs),
+        partial(impl.aggregate, labels, a, func=func, **kwargs),
+        partial(aggregate_ref, labels, a, func=func, **kwargs),
     )
 
 

@@ -7,12 +7,15 @@ The backends are measured against the group loop of the reference module by
 the sweeps of the suite - this module holds the rules of the topk itself.
 """
 
+import re
+
 import numpy as np
 import pytest
 
 import numpy_groupies as npg
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.tests.helpers import deselect_when, is_purepy, not_purepy, numba_only
+from numpy_groupies.validation import TOPK_NEEDS_FLAT_GROUP_IDX
 
 
 def _rows(answer):
@@ -154,14 +157,15 @@ def test_more_than_matrix_is_refused_by_reference():
     Labels of more than one dimension - and with them the sequence of sizes
     they ask for - and an axis of a value of more than one dimension would all
     place the rows of the selection over more than one dimension, which the
-    package refuses as well.  The reference refuses them instead of flattening
-    the groups into the rows of a matrix it has no right to expect.
+    package refuses as well.  The reference refuses them in the words of the
+    package instead of flattening the groups into the rows of a matrix it has
+    no right to expect.
     """
     group_idx = np.array([[0, 0, 1, 1], [0, 1, 0, 1]])
     a = np.array([5.0, 9.0, 1.0, 7.0])
-    with pytest.raises(NotImplementedError, match="the topk answers a matrix"):
+    with pytest.raises(ValueError, match=re.escape(TOPK_NEEDS_FLAT_GROUP_IDX)):
         aggregate_ref(group_idx, a, func="topk", size=(2, 2), k=2)
-    with pytest.raises(NotImplementedError, match="the topk answers a matrix"):
+    with pytest.raises(ValueError, match=re.escape(TOPK_NEEDS_FLAT_GROUP_IDX)):
         aggregate_ref_along_axis(np.array([0, 1, 0]), np.zeros((3, 2)), func="topk", axis=0, k=2)
 
 
