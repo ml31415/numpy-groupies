@@ -862,47 +862,43 @@ def _seed_extrema(st: "MomentState | StdState", a: npt.NDArray[np.number]) -> No
         st.high[0] = a[0]
 
 
-def _moment_update(st: MomentState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    """Accumulate one value into the running central moments - Welford, so a
-    large offset cannot erase the small deviations the higher moments are
-    made of."""
-    if isinstance(val, complex):
-        # the moments of complex deviations would be complex, their ratio
-        # meaningless
-        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
-    st.counts[ri] += 1
-    n = st.counts[ri]
-    delta = val - st.m1[ri]
-    delta_n = delta / n
-    term1 = delta * delta_n * (n - 1)
-    st.m4[ri] += (
-        term1 * delta_n * delta_n * (n * n - 3 * n + 3) + 6 * delta_n * delta_n * st.m2[ri] - 4 * delta_n * st.m3[ri]
-    )
-    st.m3[ri] += term1 * delta_n * (n - 2) - 3 * delta_n * st.m2[ri]
-    st.m2[ri] += term1
-    st.m1[ri] += delta_n
-    _track_extrema(val, st.low, st.high)
+def _moment_update_factory(nans: bool) -> Callable[..., None]:
+    """The update of the moments, in its plain and its nan form - one body,
+    no call: a call would make the nan loop ten times slower than the plain
+    one."""
+
+    def _moment_update(st: MomentState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
+        """Accumulate one value into the running central moments - Welford, so a
+        large offset cannot erase the small deviations the higher moments are
+        made of."""
+        if nans and val != val:
+            return
+        if isinstance(val, complex):
+            # the moments of complex deviations would be complex, their ratio
+            # meaningless
+            raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
+        st.counts[ri] += 1
+        n = st.counts[ri]
+        delta = val - st.m1[ri]
+        delta_n = delta / n
+        term1 = delta * delta_n * (n - 1)
+        st.m4[ri] += (
+            term1 * delta_n * delta_n * (n * n - 3 * n + 3)
+            + 6 * delta_n * delta_n * st.m2[ri]
+            - 4 * delta_n * st.m3[ri]
+        )
+        st.m3[ri] += term1 * delta_n * (n - 2) - 3 * delta_n * st.m2[ri]
+        st.m2[ri] += term1
+        st.m1[ri] += delta_n
+        _track_extrema(val, st.low, st.high)
+
+    # the variants differ in their closure alone: a name each (see ``njit_stable``)
+    _moment_update.__name__ = _moment_update.__qualname__ = f"{'nan' if nans else ''}moment_update"
+    return _moment_update
 
 
-def _moment_update_nan(st: MomentState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    """The same accumulation, with the nans left out - a copy on purpose: a
-    call would make the nan loop ten times slower than the plain one."""
-    if val != val:
-        return
-    if isinstance(val, complex):
-        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
-    st.counts[ri] += 1
-    n = st.counts[ri]
-    delta = val - st.m1[ri]
-    delta_n = delta / n
-    term1 = delta * delta_n * (n - 1)
-    st.m4[ri] += (
-        term1 * delta_n * delta_n * (n * n - 3 * n + 3) + 6 * delta_n * delta_n * st.m2[ri] - 4 * delta_n * st.m3[ri]
-    )
-    st.m3[ri] += term1 * delta_n * (n - 2) - 3 * delta_n * st.m2[ri]
-    st.m2[ri] += term1
-    st.m1[ri] += delta_n
-    _track_extrema(val, st.low, st.high)
+_moment_update = _moment_update_factory(False)
+_moment_update_nan = _moment_update_factory(True)
 
 
 def _moment_gate(st: MomentState, n_values: int) -> None:
