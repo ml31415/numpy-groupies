@@ -17,7 +17,6 @@ from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar
 from numpy_groupies.validation import (
     ANSWER_OUT_OF_RANGE,
-    EMPTY_GROUP_IDX,
     FILL_IS_STRING_OF_ARRAY,
     FILL_NOT_A_STRING,
     FILL_NOT_HELD,
@@ -279,11 +278,9 @@ def fill_differs(fill_value: Any, forced_fill: float) -> bool:
 
 @njit_stable
 def check_input_lengths(group_idx: Any, a: Any) -> None:
-    """Refuse an empty ``group_idx`` and an ``a`` of another length (a short
-    one would be read past its end) - in jitted code; the python call asks in
+    """Refuse an ``a`` of another length than ``group_idx`` (a short one would
+    be read past its end) - in jitted code; the python call asks in
     ``stub._check_input_lengths``."""
-    if len(group_idx) == 0:
-        raise ValueError(EMPTY_GROUP_IDX)
     if len(a) != len(group_idx):
         raise ValueError(LENGTH_MISMATCH)
 

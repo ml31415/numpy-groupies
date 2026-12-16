@@ -23,6 +23,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | `skip_negative_idx` is a bool; the marker of a missing label is `-1`. A skipped row leaves the call as if it had never been there. | #236 ff. | in force |
 | The one exception: the sum ladder (below) counts all rows of the call, skipped rows included. | #274 | in force |
 | `uaggregate` refuses `skip_negative_idx`. | | in force |
+| Empty labels answer: with `size=n` the fill of `n` groups, without a size an answer of no group, a function that answers per row an empty array - in every implementation, the reference and the kernels. | #364 | in force |
 
 ## The dtype of the answer
 

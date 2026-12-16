@@ -48,7 +48,6 @@ class LossyConversionError(DtypeValueError):
 # the words of the complaints - one spelling for every path of the package
 
 # the labels of a call
-EMPTY_GROUP_IDX = "group_idx must not be empty"
 NON_INTEGER_GROUP_IDX = "group_idx must be of integer type"
 # flat labels, or a row of labels per output dimension
 GROUP_IDX_TOO_MANY_DIMS = "group_idx must be 1-D, or 2-D with one row of labels per output dimension"
@@ -326,10 +325,13 @@ def _dtype_kind(dtype: Any) -> str | None:
 
 
 def count_groups(group_idx: npt.NDArray[np.integer] | Sequence[int]) -> int:
-    """The number of groups the labels name: one past the largest label, 0 where all are negative.
+    """The number of groups the labels name: one past the largest label, 0 where all are negative or there
+    is none.
 
     A python int, also for unsigned labels beyond int64.
     """
+    if len(group_idx) == 0:
+        return 0
     largest = int(max(group_idx) if isinstance(group_idx, Sequence) else group_idx.max())
     return max(largest + 1, 0)
 

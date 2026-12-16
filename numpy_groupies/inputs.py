@@ -17,7 +17,6 @@ from numpy_groupies.validation import (
     AXIS_LENGTH_MISMATCH,
     AXIS_SIZE_NOT_SCALAR,
     AXIS_TOO_LARGE,
-    EMPTY_GROUP_IDX,
     GROUP_IDX_TOO_MANY_DIMS,
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
@@ -183,16 +182,12 @@ def shape_answer(
         return ret
     if validated.unravel_shape is not None:
         mask = ret == position_marker(validated, fill_value)
-        ret[mask] = 0
+        found = ~mask
         # the axis is not None whenever the shape to unravel to is known
         assert axis is not None
-        # (in the dtype the operation answered in - the unraveling answers intp)
-        ret = cast(
-            "AResult",
-            np.unravel_index(cast("npt.NDArray[np.integer]", ret), validated.unravel_shape)[axis].astype(
-                ret.dtype, copy=False
-            ),
-        )
+        # the positions found alone: an absent group names none, and empty values have none to unravel
+        # into (written in the dtype the operation answered in - the unraveling answers intp)
+        ret[found] = np.unravel_index(cast("npt.NDArray[np.integer]", ret[found]), validated.unravel_shape)[axis]
         ret[mask] = cast("int | np.integer | np.bool_", fill_value)
     check_nton_shape(ret, validated.size, func)
     return cast("AResult", ret.reshape(validated.size, order=order))
@@ -308,8 +303,6 @@ def validate_input(
     if not isinstance(a, (int, float, complex)) and not is_duck_array(a):
         a = np.asanyarray(a)
 
-    if len(group_idx) == 0:
-        raise ValueError(EMPTY_GROUP_IDX)
     if not is_duck_array(group_idx):
         group_idx = np.asanyarray(group_idx)
 

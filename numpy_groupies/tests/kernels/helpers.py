@@ -14,6 +14,28 @@ from numpy_groupies.functions import (
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS
 
+# the kernels of ``make_stub``, which is where the input checks are written - as
+# many of the tests of the kernels ask them all.  ``step_count`` and ``step_indices`` are
+# jitted functions with a signature of their own, ``unpack`` and ``unpack_into``
+# gather a result back onto the input, ``aggregate`` is the python-level
+# dispatcher of the module and ``to_labels`` and ``factorize`` label the values
+# into the group labels the kernels take: none of them is such an entry point
+ALL_KERNELS = [
+    name
+    for name in npg_numba.__all__
+    if name
+    not in (
+        "aggregate",
+        "factorize",
+        "step_count",
+        "step_indices",
+        "to_labels",
+        "unpack",
+        "unpack_into",
+    )
+]
+
+
 GROUP_IDX = np.array([0, 0, 1, 1, 1, 3])  # group 2 stays empty
 
 

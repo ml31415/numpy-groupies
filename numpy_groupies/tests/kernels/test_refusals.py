@@ -11,9 +11,8 @@ import pytest
 
 from numpy_groupies import LossyConversionError, OutOfRangeError, aggregate, npg_numba
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.tests.kernels.helpers import BOOL_A, FLOAT_A, GROUP_IDX, INT_A
+from numpy_groupies.tests.kernels.helpers import ALL_KERNELS, BOOL_A, FLOAT_A, GROUP_IDX, INT_A
 from numpy_groupies.validation import (
-    EMPTY_GROUP_IDX,
     FILL_NOT_COUNT,
     FILL_NOT_POSITION,
     KERNEL_TEMPORAL_NOT_TAKEN,
@@ -23,30 +22,8 @@ from numpy_groupies.validation import (
     TOO_LARGE_FOR_SIZE,
 )
 
-# the kernels of ``make_stub``, which is where the input checks are written - as
-# many of the tests below ask them all.  ``step_count`` and ``step_indices`` are
-# jitted functions with a signature of their own, ``unpack`` and ``unpack_into``
-# gather a result back onto the input, ``aggregate`` is the python-level
-# dispatcher of the module and ``to_labels`` and ``factorize`` label the values
-# into the group labels the kernels take: none of them is such an entry point
-_ALL_KERNELS = [
-    name
-    for name in npg_numba.__all__
-    if name
-    not in (
-        "aggregate",
-        "factorize",
-        "step_count",
-        "step_indices",
-        "to_labels",
-        "unpack",
-        "unpack_into",
-    )
-]
-
-
 # the input checks are written once, in the stub of the operation: one kernel
-# of every family is asked; every kernel is asked for the empty labels
+# of every family is asked
 _FAULT_KERNELS = [
     "sum",
     "nansum",
@@ -126,7 +103,6 @@ _SAME_WORDS = [
     # the kernel and the python-level call do not say the very same thing
     # about a length that does not match: the call knows that a scalar is a
     # value of its own, the kernel does not
-    (GROUP_IDX[:0], FLOAT_A[:0], -1, EMPTY_GROUP_IDX, EMPTY_GROUP_IDX),
     (np.array([0, 1, 2]), FLOAT_A[:2], -1, LENGTH_MISMATCH, LENGTH_MISMATCH_OR_SCALAR),
     (GROUP_IDX, np.append(FLOAT_A, 1.0), -1, LENGTH_MISMATCH, LENGTH_MISMATCH_OR_SCALAR),
     (np.array([0, -1]), FLOAT_A[:2], -1, NEGATIVE_INDICES, NEGATIVE_INDICES),
@@ -199,21 +175,6 @@ _TEMPORAL_KERNELS = frozenset(
 _TEMPORAL_TIMEDELTA_KERNELS = frozenset({"cumsum", "median", "nancumsum", "nanmedian", "nansum", "sum"})
 
 
-@pytest.mark.parametrize("kernel_name", _ALL_KERNELS)
-def test_every_kernel_refuses_empty_labels(kernel_name):
-    """Every kernel of the backend refuses the empty labels.
-
-    The check is written in the stub of the operation, and every stub has it -
-    but a kernel that loses it would go unnoticed if only a few of them were
-    asked.  This test asks all of them, once; the jitted way into a kernel is
-    asked of the representatives of :data:`_FAULT_KERNELS`, where the whole
-    matrix of the faults is checked.
-    """
-    call = _styles(kernel_name)[0]
-    with pytest.raises(ValueError, match=EMPTY_GROUP_IDX):
-        call(GROUP_IDX[:0], FLOAT_A[:0], -1)
-
-
 @pytest.mark.parametrize("style", [0, 1, 2], ids=["python", "jitted", "aggregate()"])
 @pytest.mark.parametrize("kernel_name", _FAULT_KERNELS)
 @pytest.mark.parametrize("group_idx, values, size, kernel_words, call_words", _SAME_WORDS)
@@ -242,7 +203,7 @@ def test_every_kernel_refuses_unsupported_input(kernel_name, style, group_idx, v
 
 
 @pytest.mark.parametrize("style", [0, 1], ids=["python", "jitted"])
-@pytest.mark.parametrize("kernel_name", sorted(_ALL_KERNELS))
+@pytest.mark.parametrize("kernel_name", sorted(ALL_KERNELS))
 def test_every_kernel_says_whether_temporal_values_are_taken(kernel_name, style):
     """The temporal dtypes a kernel takes, and the ones it refuses.
 
