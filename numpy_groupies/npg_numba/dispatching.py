@@ -175,7 +175,7 @@ def _resolve_aux_dtype(
 
 def _should_fall_back(handle: KernelHandle, a: AValue) -> bool:
     """Whether the driver cannot take the values: ``handle.placeable`` says,
-    by default complex values (the median cannot partition them)."""
+    by default complex values (no kernel with a fallback relies on that default today)."""
     if handle.placeable is not None:
         return not handle.placeable(getattr(a, "dtype", None))
     return getattr(getattr(a, "dtype", None), "kind", "") == "c"
