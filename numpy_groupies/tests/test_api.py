@@ -315,14 +315,8 @@ def test_callable_of_caller_runs_as_is(impl):
     assert np.asarray(actual)[0] == 42.0
 
 
-def test_callable_of_caller_takes_no_ddof(impl):
-    """A callable of the caller is called with the values of a group alone, so a ``ddof`` is refused, not dropped."""
-
-    def spread(x):
-        return x.max() - x.min()
-
-    with pytest.raises(TypeError, match=re.escape(CALLABLE_TAKES_NO_DDOF.format(func="spread"))):
-        impl.aggregate(np.array([0, 0, 1]), np.array([1.0, 2.0, 3.0]), func=spread, ddof=1)
+def _first_value(group):
+    return group[0]
 
 
 def test_custom_callable_gets_values_in_order_of_input(impl):
@@ -543,6 +537,14 @@ _VALIDATION_CASES = [
         ValueError,
         "too large",
     ),
+    (
+        "ddof of a callable of the caller, called with the values of a group alone",
+        np.array([0, 0, 1]),
+        np.array([1.0, 2.0, 3.0]),
+        {"func": _first_value, "ddof": 1},
+        TypeError,
+        re.escape(CALLABLE_TAKES_NO_DDOF.format(func="_first_value")),
+    ),
 ]
 
 
@@ -554,7 +556,7 @@ _VALIDATION_CASES = [
 def test_refused_input_is_refused_in_words_of_package(impl, name, group_idx, a, kwargs, error, message):
     """Every backend refuses the input in the words of ``numpy_groupies.validation``."""
     with pytest.raises(error, match=message):
-        impl.aggregate(group_idx, a, func="sum", **kwargs)
+        impl.aggregate(group_idx, a, **{"func": "sum", **kwargs})
 
 
 @pytest.mark.parametrize(
