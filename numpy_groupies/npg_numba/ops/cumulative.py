@@ -1,8 +1,9 @@
 """Cumulative (N-to-N) operations: every input position gets an output.
 
-``running`` accumulates per group, ``record`` copies it to the output position
-of the value that just arrived - one pass in input order, hence order-sensitive
-(unlike the reductions).
+``running`` accumulates per group, and the factory writes it to the output
+position of the value that just arrived (``build.build_kernel``, range-checked
+into a narrower integer dtype) - one pass in input order, hence
+order-sensitive (unlike the reductions).
 """
 
 from typing import NamedTuple
@@ -18,8 +19,10 @@ from numpy_groupies.npg_numba.ordering import is_less
 
 
 class CumulativeState(NamedTuple):
-    """``running`` accumulates per group, ``out`` records it at every input
-    position, ``pending`` holds the groups that have not seen a value yet.
+    """``running`` accumulates per group in the aux dtype, ``out`` holds it at
+    every input position in the out dtype - a narrower integer one where the
+    call asks for it (#318) - and ``pending`` holds the groups that have not
+    seen a value yet.
 
     The first value of a pending group is stored as it is: a running extreme
     has no seed to start from, and 1 is no identity of the complex product -
@@ -47,7 +50,7 @@ def _cumsum_init(
     # so the first value of a group needs no pending flag; every position of
     # out is written in the same pass that fills running
     return CumulativeState(
-        -np.zeros(n_groups, out_dtype),
+        -np.zeros(n_groups, aux_dtype),
         np.full(n_input, fill_value, out_dtype),
         np.zeros(0, np.bool_),
     )
@@ -69,16 +72,11 @@ def _cumsum_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_va
         st.running[ri] += val
 
 
-def _cumsum_record(st: CumulativeState, ri: int, i: int) -> None:
-    st.out[i] = st.running[ri]
-
-
 cumsum_k = build_kernel(
     "cumsum",
     init=_cumsum_init,
     update=_cumsum_update,
     update_nan=_cumsum_update_nan,
-    record=_cumsum_record,
     rule=rule_widen_int,
     fill_default=0,
     nton=True,
@@ -97,7 +95,7 @@ def _cumprod_init(
 ) -> CumulativeState:
     # the rows of the nan form before the first value of a group hold the 1
     return CumulativeState(
-        np.ones(n_groups, out_dtype), np.full(n_input, fill_value, out_dtype), np.ones(n_groups, np.bool_)
+        np.ones(n_groups, aux_dtype), np.full(n_input, fill_value, out_dtype), np.ones(n_groups, np.bool_)
     )
 
 
@@ -138,16 +136,11 @@ def _cumprod_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_v
         st.running[ri] *= val
 
 
-def _cumprod_record(st: CumulativeState, ri: int, i: int) -> None:
-    st.out[i] = st.running[ri]
-
-
 cumprod_k = build_kernel(
     "cumprod",
     init=_cumprod_init,
     update=_cumprod_update,
     update_nan=_cumprod_update_nan,
-    record=_cumprod_record,
     rule=rule_widen_int,
     fill_default=0,
     nton=True,
@@ -165,7 +158,7 @@ def _cummax_init(
     forced_fill: float,
 ) -> CumulativeState:
     return CumulativeState(
-        np.full(n_groups, fill_value, out_dtype),
+        np.full(n_groups, fill_value, aux_dtype),
         np.full(n_input, fill_value, out_dtype),
         np.ones(n_groups, np.bool_),
     )
@@ -200,16 +193,11 @@ def _cummax_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_va
     st.running[ri] = val if (valid & (first | best)) else cur
 
 
-def _cummax_record(st: CumulativeState, ri: int, i: int) -> None:
-    st.out[i] = st.running[ri]
-
-
 cummax_k = build_kernel(
     "cummax",
     init=_cummax_init,
     update=_cummax_update,
     update_nan=_cummax_update_nan,
-    record=_cummax_record,
     rule=rule_same,
     fill_default=0,
     nton=True,
@@ -227,7 +215,7 @@ def _cummin_init(
     forced_fill: float,
 ) -> CumulativeState:
     return CumulativeState(
-        np.full(n_groups, fill_value, out_dtype),
+        np.full(n_groups, fill_value, aux_dtype),
         np.full(n_input, fill_value, out_dtype),
         np.ones(n_groups, np.bool_),
     )
@@ -258,16 +246,11 @@ def _cummin_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_va
     st.running[ri] = val if (valid & (first | best)) else cur
 
 
-def _cummin_record(st: CumulativeState, ri: int, i: int) -> None:
-    st.out[i] = st.running[ri]
-
-
 cummin_k = build_kernel(
     "cummin",
     init=_cummin_init,
     update=_cummin_update,
     update_nan=_cummin_update_nan,
-    record=_cummin_record,
     rule=rule_same,
     fill_default=0,
     nton=True,

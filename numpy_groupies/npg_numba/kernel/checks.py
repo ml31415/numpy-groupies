@@ -18,8 +18,9 @@ from numpy_groupies.dtypes import (
 from numpy_groupies.fills import check_fill_value, resolve_fill_value
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
-from numpy_groupies.typing import AFillScalar, AFillValue, AScalar
+from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar
 from numpy_groupies.validation import (
+    ANSWER_OUT_OF_RANGE,
     EMPTY_GROUP_IDX,
     FILL_IS_STRING_OF_ARRAY,
     FILL_NOT_A_STRING,
@@ -28,6 +29,7 @@ from numpy_groupies.validation import (
     FILL_STRING_TOO_LONG,
     FILL_WORDS,
     HELD_FILL_KINDS,
+    INT64_MIN,
     INTEGER_KINDS,
     KIND_WORDS,
     LENGTH_MISMATCH,
@@ -404,6 +406,139 @@ def _fit_integer_fill_overload(fill_value: Any, plan: Any) -> Callable[..., Any]
         return fill_value
 
     return _fit_signed
+
+
+# What compiled code does with an answer it writes into a narrower integer
+# dtype than the one it computed it in (#318): one store, and the answer
+# checked against the range of the narrower dtype - the running kernels at the
+# write of every row (``build.build_kernel``), the answers of the groups in one
+# pass after the kernel (``narrow_answers``).  The first answer beyond it is
+# refused in the words of ``validation.ANSWER_OUT_OF_RANGE``, by the loop that
+# met it: raised in a function handed the array, the check would make numba
+# count the references of the array for every value (measured ten times
+# slower).
+
+
+def write_narrowed(out: npt.NDArray[np.integer], i: int, answer: Any) -> bool:
+    """Write an answer into ``out[i]`` and tell whether it is beyond the range
+    of the dtype of ``out`` - checked where that one is a narrower integer
+    dtype than the one of the answer (#318), a plain store answering False
+    everywhere else, decided when the caller is compiled.  The function
+    itself is never called - jitted code reaches the implementation of the
+    overload below.
+    """
+    raise NotImplementedError("the overload of write_narrowed provides the implementation")
+
+
+def _narrowed_bounds(answer_type: Any, out_type: Any) -> tuple[np.integer, np.integer, bool, bool] | None:
+    """The bounds of the narrower dtype of ``out`` in the type of the answer,
+    and whether each end can be passed at all - None where nothing is
+    narrowed: no integers, or a dtype that holds every answer."""
+    if not isinstance(answer_type, nb.types.Integer) or not isinstance(out_type, nb.types.Integer):
+        return None
+    answer_dtype = cast("np.dtype", numpy_dtype(answer_type))
+    narrow_dtype = cast("np.dtype", numpy_dtype(out_type))
+    if np.can_cast(answer_dtype, narrow_dtype):
+        return None
+    low, high = cast("tuple[int, int]", resolve_integer_range(narrow_dtype))
+    answer_low, answer_high = cast("tuple[int, int]", resolve_integer_range(answer_dtype))
+    # (the bounds in the type of the answer, compared without a float)
+    return (
+        answer_dtype.type(max(low, answer_low)),
+        answer_dtype.type(min(high, answer_high)),
+        low > answer_low,
+        high < answer_high,
+    )
+
+
+@register_overload(write_narrowed, inline="always")
+def _write_narrowed_overload(out: Any, i: Any, answer: Any) -> Callable[..., bool]:
+    bounds = _narrowed_bounds(answer, out.dtype)
+    if bounds is None:
+
+        def _store(out: Any, i: Any, answer: Any) -> bool:
+            out[i] = answer
+            return False
+
+        return _store
+
+    low, high, is_low_checked, is_high_checked = bounds
+
+    def _store_checked(out: Any, i: Any, answer: Any) -> bool:
+        out[i] = answer
+        # (no short circuit: a branch per answer keeps the loop of a pass
+        # from being vectorized)
+        is_beyond: bool = (is_high_checked & (answer > high)) | (is_low_checked & (answer < low))
+        return is_beyond
+
+    return _store_checked
+
+
+def raise_answer_out_of_range(out: npt.NDArray[np.integer], answer: Any) -> None:
+    """The complaint about an answer beyond the range of the narrower integer
+    dtype of ``out`` - replaced per dtype by the overload below, whose words
+    are formatted while the caller is compiled."""
+    raise NotImplementedError("the overload of raise_answer_out_of_range provides the implementation")
+
+
+@register_overload(raise_answer_out_of_range)
+def _raise_answer_out_of_range_overload(out: Any, answer: Any) -> Callable[..., None]:
+    if _narrowed_bounds(answer, out.dtype) is None:
+        # (no answer is beyond a dtype that holds every answer: the caller
+        # never reaches this)
+        def _hold(out: Any, answer: Any) -> None:
+            pass
+
+        return _hold
+
+    narrow_dtype = cast("np.dtype", numpy_dtype(out.dtype))
+    low, high = cast("tuple[int, int]", resolve_integer_range(narrow_dtype))
+    head, tail = ANSWER_OUT_OF_RANGE.format(
+        answer="{answer}", dtype=name_numpy_dtype(narrow_dtype), low=low, high=high
+    ).split("{answer}")
+    answer_type: Any = answer
+    if answer_type.signed and answer_type.bitwidth == 64:
+        # numba's str() negates int64-min internally and fails to size the
+        # string - that one value is spelled out
+        def _raise_int64(out: Any, answer: Any) -> None:
+            text = "-9223372036854775808" if answer == INT64_MIN else str(answer)
+            raise ValueError(head + text + tail)
+
+        return _raise_int64
+
+    def _raise(out: Any, answer: Any) -> None:
+        raise ValueError(head + str(answer) + tail)
+
+    return _raise
+
+
+@njit_stable
+def _write_narrowed_answers(out: npt.NDArray[np.integer], answers: npt.NDArray[np.integer]) -> None:
+    """The answers written into the narrower dtype of ``out``, one after
+    another, the first beyond its range refused (``write_narrowed``) - asked
+    of every answer at once, and looked for where one is: a branch per
+    answer keeps the loop from being vectorized (measured three times
+    slower)."""
+    is_beyond = False
+    for i in range(answers.shape[0]):
+        is_beyond |= write_narrowed(out, i, answers[i])
+    if is_beyond:
+        for i in range(answers.shape[0]):
+            if write_narrowed(out, i, answers[i]):
+                raise_answer_out_of_range(out, answers[i])
+
+
+def narrow_answers(answers: AResult, requested: np.dtype) -> AResult:
+    """The answers of a call computed in the derived dtype, in the narrower
+    integer dtype the caller asked for - one compiled pass that checks the
+    range and writes (#318), in the order of the memory of the answers, which
+    the operation wrote them in.  The answers of an operation that writes
+    into the narrower dtype itself (``KernelHandle.narrows_at_write``) never
+    come through here."""
+    integers = cast("npt.NDArray[np.integer]", answers)
+    out = np.empty_like(integers, dtype=requested)
+    _write_narrowed_answers(out.reshape(-1, order="A"), integers.reshape(-1, order="A"))
+    return cast("AResult", out)
 
 
 @njit_stable

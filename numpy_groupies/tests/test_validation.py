@@ -25,7 +25,7 @@ from numpy_groupies.validation import (
     check_fill_of_result,
     check_filling_with_none,
     check_function_arguments,
-    check_integer_answer,
+    check_integer_answers,
     check_position_or_count_fill,
     check_quantile_arguments,
     check_requested_dtype,
@@ -675,12 +675,17 @@ def test_check_complex_dtype_refuses(func, a_dtype, dtype):
 @pytest.mark.parametrize(
     ("answers", "dtype", "message"),
     [
+        # the first answer beyond the range, whichever end it passes
         (
-            (-3, 300),
+            (6, 300, -200),
             np.int8,
             "the answer 300 is out of the range of int8, -128 to 127 - ask for a wider dtype or for none",
         ),
-        ((-3, 6), "uint8", "the answer -3 is out of the range of uint8, 0 to 255 - ask for a wider dtype or for none"),
+        (
+            (6, -3, 300),
+            "uint8",
+            "the answer -3 is out of the range of uint8, 0 to 255 - ask for a wider dtype or for none",
+        ),
         (
             (np.uint64(0), np.uint64(2**63)),
             np.int64,
@@ -692,12 +697,12 @@ def test_check_complex_dtype_refuses(func, a_dtype, dtype):
     ],
     ids=_named,
 )
-def test_check_integer_answer_refuses(answers, dtype, message):
-    """An integer answer a narrower integer dtype cannot hold is refused with a
-    ``ValueError``, not wrapped (#318)."""
-    lowest, highest = answers
+def test_check_integer_answers_refuses(answers, dtype, message):
+    """The first integer answer a narrower integer dtype cannot hold is
+    refused with a ``ValueError``, not wrapped (#318) - in the order of the
+    answer, the one compiled code meets first."""
     with pytest.raises(ValueError) as raised:
-        check_integer_answer(lowest, highest, dtype)
+        check_integer_answers(answers, dtype)
     assert str(raised.value) == message
 
 

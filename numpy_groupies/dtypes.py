@@ -28,7 +28,7 @@ from numpy_groupies.validation import (
     STRING_DTYPE_TOO_NARROW,
     TEMPORAL_KINDS,
     check_complex_dtype,
-    check_integer_answer,
+    check_integer_answers,
     check_requested_dtype,
     check_scalar_input,
     check_string_function,
@@ -496,11 +496,16 @@ def _resolve_narrowing(
 def cast_into_requested(ret: AResult, requested: np.dtype) -> AResult:
     """The answer of a call computed in the derived dtype, cast into the
     narrower integer dtype the caller asked for (#318) - refused where that
-    dtype does not hold it (``validation.check_integer_answer``), never
+    dtype does not hold it (``validation.check_integer_answers``), never
     wrapped.  Example: a sum of ``[100, 100, 100]`` in int8 is refused, of
     ``[1, 2, 3]`` it is ``6``."""
-    if ret.size:
-        check_integer_answer(ret.min(), ret.max(), requested)
+    low, high = cast("tuple[int, int]", resolve_integer_range(requested))
+    answers = cast("npt.NDArray[np.integer]", ret)
+    if answers.size and (answers.min() < low or answers.max() > high):
+        # the first answer beyond the range in the order of the answer - the
+        # order of its memory, which the operation wrote it in
+        flat = answers.ravel(order="K")
+        check_integer_answers(flat[(flat < low) | (flat > high)][:1], requested)
     return cast("AResult", ret.astype(requested))
 
 

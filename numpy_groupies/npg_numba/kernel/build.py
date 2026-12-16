@@ -14,8 +14,10 @@ from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.call import StateLayout, build_driver_call
 from numpy_groupies.npg_numba.kernel.checks import (
     fill_differs,
+    raise_answer_out_of_range,
     raise_too_large_for_size,
     resolve_max_groups,
+    write_narrowed,
 )
 from numpy_groupies.npg_numba.kernel.stub import make_stub
 from numpy_groupies.npg_numba.kernel.temporal import TickKernel, tick_call, tick_handle, tick_python_call
@@ -135,6 +137,15 @@ def first_in_group(group_idx: npt.NDArray[np.integer]) -> int:
     return n_rows
 
 
+# the faults a kernel of ``build_kernel`` returns: a negative index, an index
+# beyond the size, and a running answer beyond the narrower integer dtype of
+# the answer, whose row the code carries above the three bits (#318)
+_FAULT_NEGATIVE = 1
+_FAULT_TOO_LARGE = 2
+_FAULT_BEYOND = 4
+_FAULT_ROW_SHIFT = 3
+
+
 @njit_stable
 def _raise_fault(fault: int, n_groups: int, skip_negative_idx: bool) -> None:
     """The complaint about the indices a kernel of ``build_kernel`` returned,
@@ -146,9 +157,9 @@ def _raise_fault(fault: int, n_groups: int, skip_negative_idx: bool) -> None:
     operation's, so its symbol, cache entry and specialization are shared
     like the ones of the unnamed no-ops of ``build_kernel``.
     """
-    if fault & 1 and not skip_negative_idx:
+    if fault & _FAULT_NEGATIVE and not skip_negative_idx:
         raise ValueError(NEGATIVE_INDICES)
-    if fault & 2:
+    if fault & _FAULT_TOO_LARGE:
         raise_too_large_for_size(n_groups)
 
 
@@ -220,6 +231,10 @@ class KernelHandle(NamedTuple):
     # the kernel on the int64 ticks of temporal values, for the functions
     # whose numeric kernel is not exact on them (see ``kernel.temporal``)
     tick: "KernelHandle | None" = None
+    # whether the driver writes its answer into a narrower integer out dtype
+    # itself, range-checked, while it computes in the aux dtype (#318): the
+    # running kernels of ``build_kernel``, at the write of every row
+    narrows_at_write: bool = False
 
 
 class KernelPair(NamedTuple):
@@ -249,7 +264,6 @@ def build_kernel(
     fill_default: AScalar = 0,
     forced_fill: float | None = None,
     seed: Callable[..., None] | None = None,
-    record: Callable[..., None] | None = None,
     gate: Callable[..., None] | None = None,
     finish: Callable[..., Any] | None = None,
     untouched: Callable[..., npt.NDArray[np.bool_]] | None = None,
@@ -325,8 +339,27 @@ def build_kernel(
     def _seed_none(st: Any, a: Any) -> None:
         pass
 
-    def _record_none(st: Any, ri: int, i: int) -> None:
+    def _record_none(st: Any, ri: int, i: int) -> bool:
+        return False
+
+    def _raise_beyond_none(st: Any, group_idx: Any, fault: int) -> None:
         pass
+
+    def record_running(st: Any, ri: int, i: int) -> bool:
+        # the one write of a running kernel: the running value of the group,
+        # computed in the aux dtype, into the row of the answer in the out
+        # dtype - range-checked where that one is a narrower integer dtype
+        # (#318), a plain store otherwise, decided when the driver is
+        # compiled.  Every running kernel writes here, none on its own; the
+        # kernel stops at the first answer beyond the range
+        is_beyond: bool = write_narrowed(st.out, i, st.running[ri])
+        return is_beyond
+
+    def raise_beyond_running(st: Any, group_idx: Any, fault: int) -> None:
+        # the running value of the row the kernel stopped at is the answer
+        # beyond the range: the kernel returned right after it was computed
+        if fault & _FAULT_BEYOND:
+            raise_answer_out_of_range(st.out, st.running[group_idx[fault >> _FAULT_ROW_SHIFT]])
 
     def _gate_none(st: Any, n_values: int) -> None:
         pass
@@ -343,7 +376,12 @@ def build_kernel(
     # other function, correct types and wrong results (caught for ``last``
     # against ``nanlast``, both taking an int64 and a float64 array)
     seed_c = njit_stable(seed) if seed is not None else njit_stable(_seed_none)
-    record_c = njit_stable(record) if record is not None else njit_stable(_record_none)
+    # (the running kernels - ``nton`` - keep the running value of a group in
+    # ``running`` and the answer of a row in ``out``)
+    record_c = njit_stable(record_running, name=f"{name}_record") if nton else njit_stable(_record_none)
+    raise_beyond_c = (
+        njit_stable(raise_beyond_running, name=f"{name}_raise_beyond") if nton else njit_stable(_raise_beyond_none)
+    )
     gate_c = njit_stable(gate) if gate is not None else njit_stable(_gate_none)
     finish_c = njit_stable(finish) if finish is not None else njit_stable(_finish_none)
     if untouched is not None:
@@ -429,13 +467,14 @@ def build_kernel(
             for i in range(group_idx.shape[0]):
                 ri = group_idx[i]
                 if ri < 0:
-                    fault |= 1
+                    fault |= _FAULT_NEGATIVE
                     continue
                 if ri >= n_groups:
-                    fault |= 2
+                    fault |= _FAULT_TOO_LARGE
                     continue
                 update_(st, ri, i, a[i], fill_value, extra)
-                record_c(st, ri, i)
+                if record_c(st, ri, i):
+                    return fault | _FAULT_BEYOND | (i << _FAULT_ROW_SHIFT)
             return fault
 
         # the sequential driver (see the contract at the top of the module).
@@ -460,6 +499,7 @@ def build_kernel(
             seed_c(st, a[first_in_group(group_idx) :])
             fault = kernel(group_idx, a, st, fill_value, extra, n_groups)
             _raise_fault(fault, n_groups, skip_negative_idx)
+            raise_beyond_c(st, group_idx, fault)
             return finish_pass(st, n_groups, len(group_idx), fill_value, extra)
 
         mt_driver = None
@@ -579,6 +619,7 @@ def build_kernel(
             mt_min_values=MT_MIN_VALUES if mt_driver is not None else 0,
             state_bytes_per_group_of=state_bytes_per_group_of,
             plans_threads=mt_driver is not None,
+            narrows_at_write=nton,
         )
 
     plain = build(False)
