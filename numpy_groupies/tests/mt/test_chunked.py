@@ -9,6 +9,8 @@ was read once, when the wrappers of the kernels were built at the import of
 the package, so the tests that steer it were comparing a call with itself.
 """
 
+import re
+
 import numba as nb
 import numpy as np
 import pytest
@@ -27,6 +29,7 @@ from numpy_groupies.tests.mt.helpers import (
     run_both_ways,
     thread_counts,
 )
+from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_FOR_SIZE
 
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
@@ -249,11 +252,11 @@ def test_fault_of_indices_is_complained_about(rng):
     values = rng.random(200_000)
     group_idx[17] = -1
     nb.set_num_threads(2)
-    with pytest.raises(ValueError, match="negative indices"):
+    with pytest.raises(ValueError, match=NEGATIVE_INDICES):
         aggregate(group_idx, values, func="sum")
     # an index beyond the size that was asked for
     group_idx[17] = 100
-    with pytest.raises(ValueError, match="too large for size 100"):
+    with pytest.raises(ValueError, match=re.escape(TOO_LARGE_FOR_SIZE.format(size=100))):
         aggregate(group_idx, values, func="sum", size=100)
 
 

@@ -7,11 +7,15 @@ interpolated the way numpy interpolates them.  The tests compare against
 computes one group at a time.
 """
 
+import re
+
 import numpy as np
 import pytest
 
+from numpy_groupies.functions import QUANTILE_METHODS
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, assert_matches_the_group_loop_values
+from numpy_groupies.validation import PERCENTILE_OUT_OF_RANGE, QUANTILE_METHOD_UNKNOWN, QUANTILE_OUT_OF_RANGE
 
 _QUANTILES = (0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0)
 _METHODS = ("linear", "lower", "higher", "midpoint", "nearest")
@@ -65,15 +69,16 @@ def test_nan_percentile_skips_nans(impl, block):
 
 def test_q_out_of_range_is_refused(impl, block):
     """A quantile below 0 or above 1 is not a quantile."""
-    with pytest.raises(ValueError, match="range"):
+    with pytest.raises(ValueError, match=re.escape(QUANTILE_OUT_OF_RANGE)):
         impl.aggregate(block.group_idx, block.a, func="quantile", q=1.5, size=block.size)
-    with pytest.raises(ValueError, match="range"):
+    with pytest.raises(ValueError, match=re.escape(PERCENTILE_OUT_OF_RANGE)):
         impl.aggregate(block.group_idx, block.a, func="percentile", q=-1.0, size=block.size)
 
 
 def test_unknown_interpolation_method_is_refused(impl, block):
     """A method numpy does not know is not one this package knows either."""
-    with pytest.raises(ValueError, match="interpolation"):
+    message = QUANTILE_METHOD_UNKNOWN.format(method="cubic", known=sorted(QUANTILE_METHODS))
+    with pytest.raises(ValueError, match=re.escape(message)):
         impl.aggregate(block.group_idx, block.a, func="quantile", q=0.5, method="cubic", size=block.size)
 
 

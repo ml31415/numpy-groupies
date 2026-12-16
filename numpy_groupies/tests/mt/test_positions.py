@@ -9,6 +9,7 @@ import pytest
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.npg_numba import aggregate
 from numpy_groupies.tests.mt.helpers import N_GROUPS, assert_same, is_planned_parallel, run_both_ways
+from numpy_groupies.validation import NEGATIVE_INDICES
 
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
@@ -125,7 +126,7 @@ def test_arguments_complain_about_fault_of_indices(func, data):
     group_idx = group_idx.copy()
     group_idx[17] = -1
     nb.set_num_threads(2)
-    with pytest.raises(ValueError, match="negative indices"):
+    with pytest.raises(ValueError, match=NEGATIVE_INDICES):
         aggregate(group_idx, values, func=func)
 
 

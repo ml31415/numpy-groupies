@@ -36,6 +36,7 @@ from numpy_groupies.tests.helpers import (
     is_purepy,
     not_purepy,
 )
+from numpy_groupies.validation import ONE_PER_ITEM_NO_PLACE
 
 float_funcs = [np.std, np.var, np.mean, np.median, np.nanmedian]
 if hasattr(np, "trapezoid"):
@@ -629,7 +630,7 @@ def test_resolve_answer_dtype():
 def test_check_nton_shape_complains_about_missing_entries():
     """A one-out-per-in function that cannot fill a hole says how many entries are missing."""
     ret = np.arange(2)
-    with pytest.raises(ValueError, match=r"'sort' gives one value per input item and cannot fill the 1 absent group"):
+    with pytest.raises(ValueError, match=re.escape(ONE_PER_ITEM_NO_PLACE.format(func="sort", absent=1, size=(3,)))):
         check_nton_shape(ret, 3, "sort")
 
 

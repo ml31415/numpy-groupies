@@ -17,6 +17,7 @@ import pytest
 from numpy_groupies import npg_numba
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import not_numba, numba_only
+from numpy_groupies.validation import OBJECT_COLUMN_NOT_FOR_NUMBA
 
 # the labels of the tests below: two groups with values, one without
 GROUP_IDX = np.array([0, 0, 1])
@@ -155,7 +156,7 @@ def test_running_sum_of_text_column(impl, func):
 @numba_only
 def test_numba_refuses_object_column(impl):
     a = _object([1, 2, 3])
-    with pytest.raises(TypeError, match="object column"):
+    with pytest.raises(TypeError, match=OBJECT_COLUMN_NOT_FOR_NUMBA):
         impl.aggregate(GROUP_IDX, a, func="min", size=SIZE)
 
 
@@ -170,5 +171,5 @@ def test_numba_collects_object_column(impl):
 
 def test_bare_kernel_refuses_object_column():
     a = _object([1, 2, 3])
-    with pytest.raises(TypeError, match="object column"):
+    with pytest.raises(TypeError, match=OBJECT_COLUMN_NOT_FOR_NUMBA):
         npg_numba.min(GROUP_IDX, a, SIZE)

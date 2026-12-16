@@ -15,14 +15,16 @@ The exact arithmetic of the ticks has a module of its own
 another (:mod:`.kernels.test_temporal`).
 """
 
+import re
 from functools import partial
 
 import numpy as np
 import pytest
 
-from numpy_groupies.functions import answers_one_per_item
+from numpy_groupies.functions import QUANTILE_METHODS, answers_one_per_item
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when, impl_name, not_purepy, numpy_only
+from numpy_groupies.validation import QUANTILE_METHOD_UNKNOWN
 
 pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 
@@ -370,7 +372,8 @@ def test_temporal_quantile_refuses_unknown_method(impl):
     # the methods numpy knows are the ones the package knows
     group_idx = np.array([0, 0])
     a = np.array(["2020-01-01", "2020-02-01"], dtype="M8[s]")
-    with pytest.raises(ValueError, match="unknown interpolation method"):
+    message = QUANTILE_METHOD_UNKNOWN.format(method="weibull", known=sorted(QUANTILE_METHODS))
+    with pytest.raises(ValueError, match=re.escape(message)):
         impl.aggregate(group_idx, a, func="quantile", q=0.5, method="weibull", size=1)
 
 

@@ -8,6 +8,7 @@ from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.npg_numba import aggregate
 from numpy_groupies.npg_numba.ops import averaging
 from numpy_groupies.tests.mt.helpers import N_GROUPS, is_planned_parallel, run_both_ways
+from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX
 
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
@@ -167,5 +168,5 @@ def test_moments_refuse_complex_input(func, rng):
     values = rng.random(1000) + 1j * rng.random(1000)
     for threads in (1, 2):
         nb.set_num_threads(threads)
-        with pytest.raises(TypeError, match="not defined for complex values"):
+        with pytest.raises(TypeError, match=MOMENTS_NOT_FOR_COMPLEX):
             aggregate(group_idx, values, func=func)

@@ -6,6 +6,8 @@ groups hides a group that no range worked on - which is where a range that is
 one group too short, or one too long, would show.
 """
 
+import re
+
 import numba as nb
 import numpy as np
 import pytest
@@ -20,6 +22,7 @@ from numpy_groupies.tests.mt.helpers import (
     run_both_ways,
     thread_counts,
 )
+from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_FOR_SIZE
 
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
@@ -162,8 +165,8 @@ def test_group_path_complains_about_fault_of_indices(func, group_data):
     group_idx = group_idx.copy()
     group_idx[17] = -1
     nb.set_num_threads(2)
-    with pytest.raises(ValueError, match="negative indices"):
+    with pytest.raises(ValueError, match=NEGATIVE_INDICES):
         aggregate(group_idx, values, func=func)
     group_idx[17] = N_GROUPS
-    with pytest.raises(ValueError, match=f"too large for size {N_GROUPS}"):
+    with pytest.raises(ValueError, match=re.escape(TOO_LARGE_FOR_SIZE.format(size=N_GROUPS))):
         aggregate(group_idx, values, func=func, size=N_GROUPS)

@@ -1,5 +1,6 @@
 """The parallel path of the callable of the caller: the generic aggregation loop."""
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -9,6 +10,7 @@ import pytest
 
 from numpy_groupies.npg_numba import aggregate, mt
 from numpy_groupies.tests.mt.helpers import N_GROUPS, assert_same, thread_counts
+from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_FOR_SIZE
 
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
@@ -86,10 +88,10 @@ def test_callable_of_caller_complains_about_fault_of_indices(func, group_data):
     group_idx, values = group_data
     group_idx = group_idx.copy()
     group_idx[17] = -1
-    with pytest.raises(ValueError, match="negative indices"):
+    with pytest.raises(ValueError, match=NEGATIVE_INDICES):
         aggregate(group_idx, values, func=func)
     group_idx[17] = N_GROUPS
-    with pytest.raises(ValueError, match="too large"):
+    with pytest.raises(ValueError, match=re.escape(TOO_LARGE_FOR_SIZE.format(size=N_GROUPS))):
         aggregate(group_idx, values, func=func, size=N_GROUPS)
 
 

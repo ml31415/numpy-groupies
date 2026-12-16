@@ -10,6 +10,7 @@ module, which the other test modules use as well.
 """
 
 import itertools
+import re
 
 import numpy as np
 import pytest
@@ -17,6 +18,7 @@ import pytest
 from numpy_groupies.npg_numba import aggregate
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_same_result
+from numpy_groupies.validation import NEGATIVE_INDICES, SCALAR_INPUT_REFUSED, TOO_LARGE_FOR_SIZE
 
 
 @pytest.mark.parametrize("func", ["array", list])
@@ -124,19 +126,19 @@ def test_keeps_values_of_block(impl, block, values):
 def test_scalar_is_refused(impl):
     # a scalar stands for one value, which the collecting function cannot take
     group_idx = np.array([0, 1, 1])
-    with pytest.raises(ValueError, match="scalar inputs"):
+    with pytest.raises(ValueError, match=re.escape(SCALAR_INPUT_REFUSED)):
         impl.aggregate(group_idx, 1.0, func="array")
 
 
 def test_negative_labels_are_refused(impl):
     group_idx = np.array([0, 1, 1])
     a = np.arange(3.0)
-    with pytest.raises(ValueError, match="negative"):
+    with pytest.raises(ValueError, match=NEGATIVE_INDICES):
         impl.aggregate(group_idx - 1, a, func="array")
 
 
 def test_collecting_refuses_index_beyond_size():
     group_idx = np.array([0, 1, 1])
     a = np.arange(3.0)
-    with pytest.raises(ValueError, match="too large"):
+    with pytest.raises(ValueError, match=re.escape(TOO_LARGE_FOR_SIZE.format(size=1))):
         aggregate(group_idx, a, func="array", size=1)

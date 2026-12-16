@@ -11,10 +11,13 @@ The tests compare against the group loop of :mod:`numpy_groupies.reference`, whi
 the distinct values one group at a time.
 """
 
+import re
+
 import numpy as np
 import pytest
 
 from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values
+from numpy_groupies.validation import FILL_NOT_COUNT
 
 
 def _compare(impl, group_idx, a, func, size=None, **kwargs):
@@ -97,5 +100,5 @@ def test_unconvertible_fill_value_is_refused(impl):
     is no whole one (#344)."""
     group_idx = np.array([0, 0])
     a = np.array([1.0, 2.0])
-    with pytest.raises(ValueError, match="answers a count of rows"):
+    with pytest.raises(ValueError, match=re.escape(FILL_NOT_COUNT.format(func="nunique", fill=np.nan))):
         impl.aggregate(group_idx, a, func="nunique", size=3, fill_value=np.nan)

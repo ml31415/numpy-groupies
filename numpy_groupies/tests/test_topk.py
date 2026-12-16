@@ -15,7 +15,7 @@ import pytest
 import numpy_groupies as npg
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.tests.helpers import deselect_when, is_purepy, not_purepy, numba_only
-from numpy_groupies.validation import TOPK_NEEDS_FLAT_GROUP_IDX
+from numpy_groupies.validation import TOPK_K_NEGATIVE, TOPK_K_NOT_WHOLE, TOPK_NEEDS_FLAT_GROUP_IDX
 
 
 def _rows(answer):
@@ -87,9 +87,9 @@ def test_negative_k_is_refused(impl):
     """No group answers a negative number of values, in the same words."""
     group_idx = np.array([0, 0, 1])
     a = np.array([5.0, 9.0, 4.0])
-    with pytest.raises(ValueError, match="k must not be negative"):
+    with pytest.raises(ValueError, match=re.escape(TOPK_K_NEGATIVE.format(k=-1))):
         impl.aggregate(group_idx, a, func="topk", k=-1)
-    with pytest.raises(ValueError, match="k must not be negative"):
+    with pytest.raises(ValueError, match=re.escape(TOPK_K_NEGATIVE.format(k=-1))):
         aggregate_ref(group_idx, a, func="topk", k=-1)
 
 
@@ -130,9 +130,9 @@ def test_axis_of_multidimensional_value_is_refused(impl):
     as the value has, and the rows of the topk are groups of one.
     """
     a = np.arange(12.0).reshape(6, 2)
-    with pytest.raises(ValueError, match="the topk needs a flat group index"):
+    with pytest.raises(ValueError, match=re.escape(TOPK_NEEDS_FLAT_GROUP_IDX)):
         impl.aggregate(np.array([0, 0, 1, 1, 1, 2]), a, func="topk", k=1, axis=0)
-    with pytest.raises(ValueError, match="the topk needs a flat group index"):
+    with pytest.raises(ValueError, match=re.escape(TOPK_NEEDS_FLAT_GROUP_IDX)):
         impl.aggregate(np.array([0, 1]), a, func="topk", k=1, axis=-1)
 
 
@@ -198,7 +198,7 @@ def test_flat_group_index_rule_is_same_in_every_backend(impl, group_idx, a, kwar
     implementation knows no axis at all, and says so before any rule of a
     function is asked.
     """
-    with pytest.raises(ValueError, match="the topk needs a flat group index"):
+    with pytest.raises(ValueError, match=re.escape(TOPK_NEEDS_FLAT_GROUP_IDX)):
         impl.aggregate(group_idx, a, func="topk", k=1, **kwargs)
 
 
@@ -215,9 +215,9 @@ def test_k_naming_no_count_is_refused_in_same_words(impl, k):
     failed to type it in a wall of their own talk, and the pure python one
     multiplied a list by it - three complaints, and none of them about k.
     """
-    with pytest.raises(TypeError, match="k must be a whole number of values"):
+    with pytest.raises(TypeError, match=re.escape(TOPK_K_NOT_WHOLE.format(k=k))):
         impl.aggregate(np.array([0, 0, 1]), np.array([5.0, 9.0, 4.0]), func="topk", k=k)
-    with pytest.raises(TypeError, match="k must be a whole number of values"):
+    with pytest.raises(TypeError, match=re.escape(TOPK_K_NOT_WHOLE.format(k=k))):
         aggregate_ref(np.array([0, 0, 1]), np.array([5.0, 9.0, 4.0]), func="topk", k=k)
 
 

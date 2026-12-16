@@ -6,6 +6,7 @@ function, and whatever is not a plain group reduction (a list, a callable, a
 single value instead of a column) behaves like it does in numpy.
 """
 
+import re
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -24,6 +25,13 @@ from numpy_groupies.tests.helpers import (
     is_numba,
     is_purepy,
     random_values,
+)
+from numpy_groupies.validation import (
+    EMPTY_GROUP_IDX,
+    FILL_NONE_NOT_HELD,
+    FILL_NOT_COUNT,
+    FILL_NOT_POSITION,
+    TEMPORAL_VALUES_NOT_SUPPORTED,
 )
 
 # the one-out-per-item functions (the cumulative ones, sort) have nothing to fill an absent
@@ -451,7 +459,7 @@ def test_no_negative_indices(impl):
 
 
 def test_empty_group_idx_raises(impl):
-    with pytest.raises(ValueError, match="must not be empty"):
+    with pytest.raises(ValueError, match=EMPTY_GROUP_IDX):
         impl.aggregate(np.array([], dtype=int), np.array([], dtype=float))
 
 
@@ -613,7 +621,7 @@ def test_pure_python_path_refuses_temporal_values(dtype):
     # it computes with python objects and has no numpy to reach their ticks
     group_idx = np.array([0, 0, 1])
     a = np.array([10, 20, 30], dtype=np.int64).view(dtype)
-    with pytest.raises(NotImplementedError, match="doesn't accept datetime64"):
+    with pytest.raises(NotImplementedError, match=re.escape(TEMPORAL_VALUES_NOT_SUPPORTED)):
         npg_purepy.aggregate(group_idx, a, func="min", size=2)
 
 
@@ -825,8 +833,8 @@ def test_reference_takes_an_integer_fill_alone(func, dtype, fill_value, refusal)
             aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
         assert str(actual.value) == str(desired.value)
         return
-    answer = "the position of a row" if answers_position(func) else "a count of rows"
-    with pytest.raises(refusal, match=f"answers {answer} - fill_value must be"):
+    message = FILL_NOT_POSITION if answers_position(func) else FILL_NOT_COUNT
+    with pytest.raises(refusal, match=re.escape(message.format(func=func, fill=fill_value))):
         aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
 
 
@@ -844,5 +852,5 @@ def test_none_is_refused_where_no_result_holds_it(impl, func):
     """
     labels = np.array([0, 2])
     a = np.array([1.0, 2.0])  # group 1 is never named
-    with pytest.raises(TypeError, match="fills an object result"):
+    with pytest.raises(TypeError, match=re.escape(FILL_NONE_NOT_HELD)):
         impl.aggregate(labels, a, func=func, size=3, fill_value=None)

@@ -16,6 +16,7 @@ import pytest
 
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values
+from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX
 
 # no implementation warns about the nan of a group's arithmetic (#291)
 pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
@@ -126,7 +127,7 @@ def test_complex_values_are_refused(impl, dtype):
     group_idx = np.array([0, 0, 0, 0])
     a = np.array([1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j], dtype=dtype)
     for func in ("skew", "kurt"):
-        with pytest.raises(TypeError, match="complex"):
+        with pytest.raises(TypeError, match=MOMENTS_NOT_FOR_COMPLEX):
             impl.aggregate(group_idx, a, func=func)
 
 
