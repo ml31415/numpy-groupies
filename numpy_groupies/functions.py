@@ -264,139 +264,75 @@ def func_argument_default(func: str, argument: str) -> ExtraValue:
 
 aggregate_common_doc = """
     See readme file at https://github.com/ml31415/numpy-groupies for a full
-    description.  Below we reproduce the "Full description of inputs"
-    section from that readme, note that the text below makes references to
-    other portions of the readme that are not shown here.
+    description.
 
     group_idx:
-        this is an array of non-negative integers, to be used as the "labels"
-        with which to group the values in ``a`` (a negative one only with
-        ``skip_negative_idx=True``, which skips its row). Although we have so far
-        assumed that ``group_idx`` is one-dimensional, and the same length as
-        ``a``, it can in fact be two-dimensional (or some form of nested
-        sequences that can be converted to 2D).  When ``group_idx`` is 2D, the
-        size of the 0th dimension corresponds to the number of dimensions in
-        the output, i.e. ``group_idx[i,j]`` gives the index into the ith
-        dimension in the output
-        for ``a[j]``.  Note that ``a`` should still be 1D (or scalar), with
-        length matching ``group_idx.shape[1]``, and that nothing deeper than
-        two dimensions names a group without an ``axis``.
+        an array of non-negative integers, the labels of the groups of the values
+        in ``a`` (a negative one only with ``skip_negative_idx=True``).  It can be
+        2D: ``group_idx[i, j]`` is the index into the ith output dimension of
+        ``a[j]``; ``a`` is still 1D (or scalar), of length ``group_idx.shape[1]``.
+        Nothing deeper than two dimensions names a group without an ``axis``.
     a:
-        this is the array of values to be aggregated.  See above for a
-        simple demonstration of what this means.  ``a`` will normally be a
-        one-dimensional array, however it can also be a scalar in some cases.
+        the values to aggregate: a one-dimensional array, or a scalar for
+        ``sum``, ``prod`` and ``len``.
     func: default='sum'
-        the function to use for aggregation.  See the section above for
-        details. Note that the simplest way to specify the function is using a
-        string (e.g. ``func='max'``) however a number of aliases are also
-        defined (e.g. you can use the ``func=np.max``, or even ``func=max``,
-        where ``max`` is the
-        builtin function).  To check the available aliases see ``registry.py``.
+        the function, by name (``func='max'``) or by an alias such as ``np.max``
+        or the builtin ``max`` (see ``registry.py``), or a callable.
     size: default=None
-        the shape of the output array. If ``None``, the maximum value in
-        ``group_idx`` will set the size of the output.  Note that for
-        multidimensional output you need to list the size of each dimension
-        here, or give ``None``.
+        the shape of the output.  ``None``: the largest label sets it.  For
+        multidimensional output, the size of each dimension, or ``None``.
     fill_value: default=DEFAULT_FILL_VALUE
-        in the example above, group 2 does not have any data, so requires some
-        kind of filling value.  By default the value is chosen per function,
-        following what the corresponding numpy function returns for an empty
-        slice: ``0`` for sums and counts, ``1`` for products, ``False`` for the
-        boolean functions, ``nan`` for the averaging ones (mean, median, var,
-        std, and min/max/first/last on floating input), ``0`` for the
-        trapezoidal integral (as it is for a single sample), ``-1`` for
-        argmax/argmin, and an empty sequence for array/sort.  Integer output
-        cannot hold ``nan``, so those functions fall back to ``0``.  For complex
-        output the default ``nan`` fills with a nan in *both* parts, so that an
-        empty group looks the same in every implementation.  Use
-        ``npg.default_fill_value(func, dtype)`` to query the value, or pass
-        your own.  ``None`` is a value and not a request: it fills the object
-        result of ``array`` and is refused for every other function, since the
-        request for a default is made with ``DEFAULT_FILL_VALUE``.  A fill is
-        never cut: without a ``dtype`` the answer is derived from the values
-        and the fill together, and widens for a fill the values do not hold -
-        a fraction takes integers to floats, a whole number out of their
-        range to wider integers, a float beyond the range of a float dtype to
-        a wider float; with a ``dtype`` nothing widens, and the fill is a
-        value of it - a fill of another type raises a ``TypeError``, one out
-        of its range an ``OutOfRangeError`` (an ``OverflowError`` too), one
-        inside it that the dtype holds only with a loss (``3.5`` or a nan
-        among integers) a ``LossyConversionError`` - both a
-        ``DtypeValueError``, which is a ``ValueError``.  The flags take
-        ``True``, ``False``, ``1`` or ``0``.  The fill is checked before the
-        input.
+        the value of a group without data.  By default per function, as numpy answers for an empty
+        slice: ``0`` for sums, counts and ``trapezoid``, ``1`` for products, ``False`` for flags,
+        ``nan`` for the averages and for min/max/first/last of floats (``0`` where the dtype holds no
+        nan), ``-1`` for argmax/argmin, an empty list for array/sort; a complex default is nan in both
+        parts.  ``npg.default_fill_value(func, dtype)`` returns it.  ``None`` fills only the object
+        result of ``array``.  Without ``dtype`` the answer widens to hold the fill (a fraction: floats;
+        a large whole number: wider integers; a float beyond range: a wider float); with ``dtype`` a
+        fill of another type raises ``TypeError``, one out of range ``OutOfRangeError`` (an
+        ``OverflowError`` too), one the dtype holds only with a loss (``3.5`` or a nan among
+        integers) ``LossyConversionError`` - both a ``DtypeValueError``, which is a ``ValueError``.
+        The flags take ``True``, ``False``, ``1`` or ``0``.  Checked before the input.
     order: default='C'
-        this is relevant only for multidimensional output.  It controls the
-        layout of the output array in memory, can be ``'F'`` for fortran-style.
+        the memory layout of a multidimensional output, ``'F'`` for fortran-style.
     dtype: default=None
-        the ``dtype`` of the output.  By default something sensible is chosen
-        based on the input, aggregation function, and ``fill_value``.  A sum
-        of flags counts the true ones in an integer dtype, never a ``bool``.
-        Complex input keeps the complex dtype wherever the result is complex
-        (sum, prod, mean, median, trapezoid, first, last, sort, cumsum), while
-        var, std and sumofsquares measure squared magnitudes and return a real
-        dtype - matching numpy.  Requesting a non-complex ``dtype`` for complex
-        input is refused for every function that does return a complex result,
-        since the imaginary part would be lost.  The order-dependent functions
-        (min, max, argmax, argmin and their ``nan`` counterparts) follow numpy's
-        lexicographic ordering - the real part decides, the imaginary part only
-        breaks a tie - in every implementation, including numba, which compares
-        the two parts itself because neither python nor numba orders complex
-        numbers.  A ``dtype`` of another kind than the answer is refused
-        before anything is computed: the positions and the counts take an
-        integer dtype, the flags ``bool``, a temporal dtype is the one of a
-        value of temporal values, a dtype of strings the one of strings, and
-        ``object`` the one of ``array`` and of a custom function alone.  The
-        ``sort`` and the ``topk`` answer in the dtype of the values and take
-        no ``dtype`` at all.
+        the dtype of the output; by default derived from the values, the function and ``fill_value``.
+        A sum of flags counts in an integer dtype.  Complex input keeps its dtype where the result is
+        complex (sum, prod, mean, median, trapezoid, first, last, sort, cumsum), and a non-complex
+        ``dtype`` is refused for it; var, std and sumofsquares return the real dtype.  min, max,
+        argmax, argmin (and nan forms) order complex values lexicographically in every implementation.
+        A dtype of another kind than the answer is refused before computing: integer for positions and
+        counts, ``bool`` for flags, the dtype of the values for temporal values, a string dtype for
+        strings, ``object`` for ``array`` and callables only.  ``sort`` and ``topk`` take no ``dtype``.
     axis: default=None
-        allows aggregation to be performed along a single axis of a
-        multi-dimensional array ``a``.  In that case ``group_idx`` must be 1D
-        with length matching ``a.shape[axis]``, or have the same
-        dimensionality as ``a`` with a shape broadcastable to ``a.shape``
-        (e.g. to use separate group labels for each row).  In either case the
-        groups are broadcast out along the remaining axes of ``a``.  Not
-        supported by the pure python implementation.
+        aggregate along one axis of a multi-dimensional ``a``.  ``group_idx`` is
+        1D of length ``a.shape[axis]``, or of the dimensionality of ``a`` and
+        broadcastable to it (labels per row).  Not in the pure python implementation.
     skip_negative_idx: default=False
-        what a negative label in ``group_idx`` does: refused with a
-        ``ValueError`` by default, its row is skipped with ``True`` - the row
-        is in no group, as if it had never been there, for every function
-        alike (a missing key, not a missing value: ``nan`` in ``a`` is the
-        business of the ``nan`` functions) - but the derived dtype of a sum,
-        which counts the rows of the call, skipped ones included.  With ``size=None`` the largest label that is
-        not negative sets the size - no group where every label is negative.
-        The functions that answer per row (``cumsum``, ``sort``, ...) give a
-        skipped row the ``fill_value`` - the ``sort``, which fills no hole of
-        its own, a zero, an empty string or a ``NaT`` by default; the
-        positions of ``argmax``/``argmin`` stay the ones of the input.  With a
-        row of labels per output dimension, a row is skipped where any of its
-        labels is negative.  The numba implementation skips them in its loops, the
-        numpy one takes them out of the call first.
+        a negative label raises ``ValueError``; with ``True`` its row is in no group, for every
+        function (``nan`` in ``a`` is a matter for the nan functions).  The derived dtype of a sum
+        still counts the skipped rows.  With ``size=None`` the largest non-negative label sets the
+        size.  Functions answering per row (``cumsum``, ``sort``, ...) give a skipped row the
+        ``fill_value`` (``sort``: 0, an empty string or NaT by default); argmax/argmin keep input
+        positions.  With a row of labels per output dimension, a row is skipped where any label is
+        negative.
     reverse: default=False
-        only relevant for ``func='sort'`` - sorts the items within each group
-        in descending order instead of ascending.
+        ``func='sort'`` only: sort each group in descending order.
     k: default=5
-        only relevant for ``func='topk'`` - how many values of every group the
-        answer holds.  The answer is a matrix with one row per group and k
-        columns.
+        ``func='topk'`` only: the number of values per group; the answer has a
+        row per group and k columns.
     largest: default=True
-        only relevant for ``func='topk'`` - keeps the largest values of every
-        group, or the smallest ones when it is false.
+        ``func='topk'`` only: the largest values, or the smallest ones.
     ddof: default=0
-        passed through into calculations of variance and standard deviation
-        (see above).
+        the delta degrees of freedom of ``var`` and ``std``.
     dx: default=1.0
-        passed through into the calculation of the trapezoidal integral
-        ``trapezoid`` (see above), where it is the sample spacing.
+        the sample spacing of ``trapezoid``.
     q: default=0.5
-        the quantile to compute - a number between 0 and 1 for
-        ``func='quantile'``, between 0 and 100 for ``func='percentile'``.  The
-        median is the quantile 0.5, which is what the two functions answer
-        when no quantile is asked for.
+        the quantile, in [0, 1] for ``quantile``, in [0, 100] for ``percentile``
+        (default: the median).
     method: default='linear'
-        how to interpolate between the two values a quantile falls between:
-        'linear', 'lower', 'higher', 'midpoint' or 'nearest', as in
-        ``np.quantile``.
+        the interpolation between two neighbours of a quantile: 'linear',
+        'lower', 'higher', 'midpoint' or 'nearest', as in ``np.quantile``.
 """
 
 
