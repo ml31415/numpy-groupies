@@ -12,8 +12,8 @@ from numpy_groupies.tests.mt.helpers import N_GROUPS, N_VALUES
 
 @pytest.fixture(scope="module")
 def data(rng_mod):
-    group_idx = rng_mod.integers(0, 100, 200_000)
-    values = rng_mod.random(200_000)
+    group_idx = rng_mod.integers(0, N_GROUPS, N_VALUES)
+    values = rng_mod.random(N_VALUES)
     write_protect(group_idx, values)
     return group_idx, values
 

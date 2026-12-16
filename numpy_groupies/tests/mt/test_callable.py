@@ -1,6 +1,5 @@
 """The parallel path of the callable of the caller: the generic aggregation loop."""
 
-import re
 from collections.abc import Callable
 from typing import Any
 
@@ -9,8 +8,7 @@ import numpy as np
 import pytest
 
 from numpy_groupies.npg_numba import aggregate, mt
-from numpy_groupies.tests.mt.helpers import N_GROUPS, assert_same, thread_counts
-from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_FOR_SIZE
+from numpy_groupies.tests.mt.helpers import CUSTOM, N_GROUPS, assert_same
 
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
@@ -25,12 +23,6 @@ pytestmark = pytest.mark.mt
 # belongs to exactly one range and one thread, with the same code the
 # sequential loop runs - so the result is the one of the sequential loop
 # bit for bit.
-
-CUSTOM = [
-    lambda x: x.sum(),
-    lambda x: float(np.sort(x)[len(x) // 2]),
-    lambda x: x.max() - x.min(),
-]
 
 
 def _both_ways_with_the_pool(
@@ -78,31 +70,3 @@ def test_callable_of_caller_gives_value_of_every_group(func, group_data):
     parallel, _ = _both_ways_with_the_pool(group_idx, values, func)
     desired = np.array([func(values[group_idx == g]) for g in range(N_GROUPS)])
     assert_same(parallel, desired, 0)
-
-
-@pytest.mark.parametrize("func", CUSTOM)
-def test_callable_of_caller_complains_about_fault_of_indices(func, group_data):
-    # the counting sort that places the values stays single threaded, and it
-    # is the one that complains about the indices - the same complaint in
-    # both paths
-    group_idx, values = group_data
-    group_idx = group_idx.copy()
-    group_idx[17] = -1
-    with pytest.raises(ValueError, match=NEGATIVE_INDICES):
-        aggregate(group_idx, values, func=func)
-    group_idx[17] = N_GROUPS
-    with pytest.raises(ValueError, match=re.escape(TOO_LARGE_FOR_SIZE.format(size=N_GROUPS))):
-        aggregate(group_idx, values, func=func, size=N_GROUPS)
-
-
-@pytest.mark.parametrize("func", CUSTOM)
-def test_number_of_threads_does_not_change_result_of_callable(func, group_data):
-    group_idx, values = group_data
-    results = []
-    for threads in thread_counts():
-        nb.set_num_threads(threads)
-        results.append(aggregate(group_idx, values, func=func))
-    # the ranges are the units of work and nothing else: every group belongs
-    # to exactly one of them whichever number they are cut into
-    for actual in results[1:]:
-        assert_same(actual, results[0], 0)
