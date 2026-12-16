@@ -50,6 +50,7 @@ class LossyConversionError(DtypeValueError):
 # the labels of a call
 EMPTY_GROUP_IDX = "group_idx must not be empty"
 NON_INTEGER_GROUP_IDX = "group_idx must be of integer type"
+LABEL_OUT_OF_RANGE = "group_idx holds the label {label}, beyond the largest label of int64, {high}"
 # flat labels, or a row of labels per output dimension
 GROUP_IDX_TOO_MANY_DIMS = "group_idx must be 1-D, or 2-D with one row of labels per output dimension"
 NEGATIVE_INDICES = "negative indices not supported - skip_negative_idx=True skips their rows"
@@ -297,6 +298,7 @@ EXACT_FLOAT64_INTEGER_LIMIT = 2**53
 # the largest deviation from a group's first value an int64 holds (the variance)
 INT64_DEVIATION_LIMIT = 2**63 - 1
 INT64_MIN = -(2**63)
+INT64_MAX = 2**63 - 1
 
 
 class DefaultFillMarker:
@@ -324,9 +326,12 @@ def _dtype_kind(dtype: Any) -> str | None:
 def count_groups(group_idx: npt.NDArray[np.integer] | Sequence[int]) -> int:
     """The number of groups the labels name: one past the largest label, 0 where all are negative.
 
-    A python int, also for unsigned labels beyond int64.
+    A python int.  A label of uint64 beyond int64, which the backends read the labels as, is an
+    ``OutOfRangeError``; python integers in a list have no such bound.
     """
     largest = int(max(group_idx) if isinstance(group_idx, Sequence) else group_idx.max())
+    if largest > INT64_MAX and getattr(getattr(group_idx, "dtype", None), "kind", None) == "u":
+        raise OutOfRangeError(LABEL_OUT_OF_RANGE.format(label=largest, high=INT64_MAX))
     return max(largest + 1, 0)
 
 

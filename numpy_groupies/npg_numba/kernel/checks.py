@@ -28,6 +28,7 @@ from numpy_groupies.validation import (
     INT64_MIN,
     INTEGER_KINDS,
     KIND_WORDS,
+    LABEL_OUT_OF_RANGE,
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
@@ -519,10 +520,38 @@ def raise_too_large_for_size(n_groups: int) -> None:
     raise ValueError(TOO_LARGE_SIZE_PREFIX + str(n_groups))
 
 
+# the largest label of uint64 compiled code reads, as a uint64 (a comparison of
+# a uint64 with an int64 is one of floats, which rounds 2**63 - 1 up)
+_LARGEST_LABEL = np.uint64(INT64_MAX)
+# the sentence of validation.count_groups, for compiled code, which can only concatenate
+_LABEL_OUT_OF_RANGE_HEAD, _, _LABEL_OUT_OF_RANGE_TAIL = LABEL_OUT_OF_RANGE.partition("{label}")
+_LABEL_OUT_OF_RANGE_TAIL = _LABEL_OUT_OF_RANGE_TAIL.format(high=INT64_MAX)
+
+
+@njit_stable
+def raise_label_out_of_range(label: int) -> None:
+    """Raise the complaint about a label of uint64 beyond int64, as ``validation.count_groups``."""
+    raise OutOfRangeError(_LABEL_OUT_OF_RANGE_HEAD + str(label) + _LABEL_OUT_OF_RANGE_TAIL)
+
+
 @register_overload(count_groups, inline="always")
 def _count_groups_overload(group_idx: Any) -> Callable[..., int]:
     """``validation.count_groups`` in compiled code; inlined, so a parallel
-    caller spreads the scan over the threads."""
+    caller spreads the scan over the threads.  Labels of uint64 beyond int64
+    are refused on the largest label the scan finds anyway."""
+    if group_idx.dtype == nb.types.uint64:
+
+        def count_uint64(group_idx: Any) -> int:
+            # (an empty input along an axis has no label, and np.max no identity)
+            if group_idx.size == 0:
+                return 0
+            largest = np.max(group_idx)
+            if largest > _LARGEST_LABEL:
+                raise_label_out_of_range(largest)
+            n_groups: int = max(largest + 1, 0)
+            return n_groups
+
+        return count_uint64
 
     def count(group_idx: Any) -> int:
         # (an empty input along an axis has no label, and np.max no identity)

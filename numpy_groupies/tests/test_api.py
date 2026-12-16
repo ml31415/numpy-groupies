@@ -33,6 +33,7 @@ from numpy_groupies.validation import (
     FILL_NONE_NOT_HELD,
     FILL_NOT_COUNT,
     FILL_NOT_POSITION,
+    LABEL_OUT_OF_RANGE,
     TEMPORAL_VALUES_NOT_SUPPORTED,
 )
 
@@ -531,6 +532,14 @@ _VALIDATION_CASES = [
         {"size": 2},
         ValueError,
         "too large",
+    ),
+    (
+        "labels of uint64 beyond int64",
+        np.array([0, 2**63], dtype=np.uint64),
+        np.array([1.0, 2.0]),
+        {},
+        OutOfRangeError,
+        re.escape(LABEL_OUT_OF_RANGE.format(label=2**63, high=2**63 - 1)),
     ),
 ]
 

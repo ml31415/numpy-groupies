@@ -222,6 +222,8 @@ def _resolve_size(idx: Sequence[Any], size: int | Sequence[int] | None, is_topk:
     if size is None:
         try:
             return count_groups(idx)
+        except OutOfRangeError:
+            raise
         except (TypeError, ValueError):
             if is_topk:
                 # the matrix of the topk is a rule of every backend

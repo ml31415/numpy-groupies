@@ -37,6 +37,7 @@ from numpy_groupies.validation import (
     check_string_function,
     check_temporal_dtype,
     check_topk_input,
+    count_groups,
     fill_unit_refusal,
     name_dtype,
     name_numpy_dtype,
@@ -881,6 +882,17 @@ def test_check_topk_input():
     with pytest.raises(ValueError) as raised:
         check_topk_input(2)
     assert str(raised.value) == "the topk needs a flat group index, because its answer is a matrix with a row per group"
+
+
+def test_count_groups_refuses_label_of_uint64_beyond_int64():
+    assert count_groups(np.array([0, 2**63 - 1], dtype=np.uint64)) == 2**63
+    # python integers have no width
+    assert count_groups([0, 2**63]) == 2**63 + 1
+    with pytest.raises(OutOfRangeError) as raised:
+        count_groups(np.array([0, 2**63], dtype=np.uint64))
+    assert str(raised.value) == (
+        "group_idx holds the label 9223372036854775808, beyond the largest label of int64, 9223372036854775807"
+    )
 
 
 def test_check_scalar_input():
