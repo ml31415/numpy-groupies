@@ -1,11 +1,5 @@
-"""``to_labels``, asked of every backend that labels.
-
-The backends are the ones of the ``impl`` fixture; the one without a
-labelling - the pure python backend - is skipped by it.  The answers are held
-against the reference, which compares every value with every label
-(:func:`numpy_groupies.reference.to_labels_ref`), and the columns that
-are too big for that against the properties that make a labelling - in two
-scales, below the floor of the threads of the numba backend and above it.
+"""``to_labels`` of every backend that labels, against ``to_labels_ref`` and, for big
+columns, the properties of a labelling, below and above the thread floor of numba.
 """
 
 from __future__ import annotations

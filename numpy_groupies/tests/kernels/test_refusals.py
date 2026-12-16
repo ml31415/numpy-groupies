@@ -62,16 +62,10 @@ _FAULT_KERNELS = [
 
 
 def _make_jitted_caller(kernel, name):
-    """A jitted caller of one kernel, with the name the kernel has.
+    """A jitted caller of one kernel, named after it.
 
-    A caller that reaches a kernel from jitted code is a dispatcher of its
-    own and compiles the first time it is called, so the callers are built
-    once per kernel and shared by the tests - per test, every test would
-    compile its own copy of the very same wrapper, the most expensive thing
-    the suite does.  Every caller carries the name of the kernel it calls:
-    two callers that differ only in their closure share the symbol numba
-    mangles their code into, and one of them may bind the calls of the
-    other - the same types and the wrong kernel.
+    Built once per kernel, as a dispatcher compiles on its first call; the name keeps
+    two callers that differ only in their closure from sharing numba's mangled symbol.
     """
 
     def caller(group_idx, values, size):
@@ -111,13 +105,7 @@ def test_pure_python_call_refuses_fill_value_as_jitted_code_does():
 # style is built per kernel, as an overload cannot be passed into jitted code
 @cache
 def _styles(kernel_name):
-    """The three ways a caller reaches the kernel of ``kernel_name``.
-
-    The three of them are built once per kernel and shared by the tests: the
-    jitted one is a dispatcher of its own, and a dispatcher compiles the first
-    time it is called - built per test, every test would compile its own copy
-    of the very same wrapper.
-    """
+    """The three ways to the kernel of ``kernel_name``, built once per kernel."""
     kernel = getattr(npg_numba, kernel_name)
 
     def call_python(group_idx, values, size):
@@ -231,14 +219,8 @@ def test_every_kernel_refuses_empty_labels(kernel_name):
 def test_every_call_refuses_input_driver_cannot_read(
     kernel_name, style, group_idx, values, size, kernel_words, call_words
 ):
-    """The value checks of a kernel call, in both worlds and through aggregate().
-
-    The drivers take one value per label and numba never looks at the bounds
-    of what it reads, so the entry points of the kernel ask the two lengths
-    and the bounds of the labels before the driver runs - the same questions
-    ``validate_input`` asks the python-level call.  The words of the
-    complaint are the ones of ``numpy_groupies.validation``, and every way
-    of calling a kernel says the very same ones.
+    """The lengths and the bounds of the labels are checked before the driver runs, in the
+    words of ``validation``, by every way of calling a kernel.
     """
     call = _styles(kernel_name)[style]
     with pytest.raises(ValueError) as excinfo:
@@ -497,14 +479,8 @@ def test_size_too_small_raises():
 
 
 def test_float16_input_is_widened_from_python_and_refused_from_jit():
-    """The one dtype numba has no world for.
-
-    The python entry of a kernel widens float16 values to float32 ahead of
-    the driver and rounds an inexact result back - the float32 plan is the
-    one ``aggregate()`` runs them on as well.  From jitted code a float16
-    never arrives at a kernel, and the typing function says so: numba
-    answers the one numeric dtype it cannot place with a NotImplementedError
-    of its own.
+    """The python entry widens float16 to float32 and rounds back, as ``aggregate()``; from
+    jitted code numba refuses float16 with a ``NotImplementedError``.
     """
     values = FLOAT_A.astype(np.float16)
     actual = npg_numba.mean(GROUP_IDX, values)

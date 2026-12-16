@@ -144,11 +144,7 @@ def test_float_ops_match_layer2(name, kwargs):
 
 @pytest.mark.parametrize("name", ["percentile", "nanpercentile"])
 def test_percentile_is_quantile_in_percent(name):
-    """The percentile is the quantile in percent - and it is a kernel of its own.
-
-    The kernel of the percentile scales its argument down before it reaches
-    the selection, so that jitted code can call it like every other kernel.
-    """
+    """The percentile kernel is the quantile kernel in percent."""
     group_idx = np.array([0, 0, 1, 1])
     values = np.array([1.0, 3.0, 5.0, 7.0])
 
@@ -172,12 +168,7 @@ def test_bool_ops_match_layer2(name, kwargs):
 
 
 def test_collecting_kernel_matches_layer2():
-    """The collecting kernel hands out the sequences of the groups.
-
-    Its result is a list of arrays where every other kernel returns one
-    number per group - the python-level aggregate() collects them in an
-    object array, and the two hold the same sequences.
-    """
+    """The collecting kernel hands out the sequences of the groups ``aggregate()`` collects."""
     desired = npg_numba.aggregate(GROUP_IDX, FLOAT_A, func="array")
     # the jitted and the python call of the kernel hand out the same sequences
     for actual in (kernel_result("array", FLOAT_A), python_kernel_result("array", FLOAT_A)):
@@ -290,11 +281,9 @@ def test_fill_value_passthrough():
 # groups through ``aggregate`` are rows of test_dtypes
 @pytest.mark.parametrize("values", list(EXACT_MEAN_GROUPS.values()), ids=list(EXACT_MEAN_GROUPS))
 def test_integer_mean_is_exact_from_python_and_njit(values):
-    """The mean of integers is the float64 of the exact quotient, rounded
-    once - answered by the kernel itself, called from python and from jitted
-    code, where no fallback could step in (#320).  The nan form is the same
-    accumulation behind a test of the value, held against the exact answers
-    through ``aggregate`` in test_dtypes."""
+    """The mean of integers is the float64 of the exact quotient, from python and from
+    jitted code (#320).
+    """
     kernel = npg_numba.mean
 
     @njit_stable
