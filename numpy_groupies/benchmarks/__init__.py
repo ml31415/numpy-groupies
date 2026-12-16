@@ -1,19 +1,10 @@
-"""The benchmark suite of the aggregation implementations.
+"""Benchmark of the aggregate implementations: python -m numpy_groupies.benchmarks
 
-Run it with ``python -m numpy_groupies.benchmarks`` - the module measures every
-function of ``func_list`` once per implementation and prints the milliseconds
-per call as a Markdown table.  NumPy and Numba are always measured, ``--help``
-explains the columns to ask for, ``--all`` takes them all.  A single run, the
-default, prints its rows as they are measured; a repeated one reports a counter
-and then the fastest measurement of all runs.  ``--temporal`` measures the
-functions that take datetime64 and timedelta64 values instead, on data of their
-own - the plain functions on clean values, the nan ones with a fifth of them
-NaT - one block per dtype in the same table.
-
-``python -m numpy_groupies.benchmarks.mt`` is a tool of its own: it
-measures the parallel paths of the numba kernels against the sequential
-ones and holds the measurements against the cost models that decide between
-them.
+Prints milliseconds per call as a Markdown table, one column per
+implementation; numpy and numba are always measured, ``--help`` lists the
+optional columns.  ``--temporal``, ``--sort`` and ``--mt`` replace the numeric
+table by the datetime64/timedelta64 table, the series of group counts of
+``sort`` and the table of thread counts.
 """
 
 import argparse
@@ -41,45 +32,24 @@ from numpy_groupies.registry import (
 )
 
 # ---------------------------------------------------------------------------
-# the cleanup of the tools: an interrupt ends the run without the shutdown
-# of the interpreter, and the semaphore of the threading-layer
-# initialization of numba would then be reported as leaked by the resource
-# tracker of multiprocessing.  Releasing it is the shared business of both
-# tools, the benchmark and the calibration.
+# the command line of both tools, the benchmark and the calibration
 
 
 def _release_numba_resources() -> None:
-    """Release the semaphore the threading layer of numba leaves behind.
-
-    The lock of the threading-layer initialization is a semaphore of
-    multiprocessing, and the resource tracker of it reports the semaphore
-    as leaked when the process leaves without releasing it - an interrupt
-    leaves exactly like that.  The lock is dropped, and the finalizer that
-    multiprocessing registered when the lock was created then unlinks its
-    name from /dev/shm and unregisters it from the tracker - the very
-    cleanup the shutdown of a normal exit runs.
-    """
-    # dropping the reference of numba runs the dealloc of the lock, and the
-    # dealloc is what calls the finalizer - the finalizer of the lock is the
-    # one that unlinks and unregisters, and calling it here as well would
-    # unlink the name twice
+    """Drop the threading-layer lock of numba, a multiprocessing semaphore, so
+    that an interrupted run leaves none for the resource tracker to report."""
+    # the dealloc of the lock runs its finalizer, which unlinks and
+    # unregisters it; calling the finalizer here too would unlink it twice
     numba_parallel._backend_init_process_lock = None
     gc.collect()
 
 
 def _exit_on_interrupt(signum: int, frame: object) -> None:
-    """End the run at once, on an interrupt.
+    """Leave the process with exit code 130 on an interrupt.
 
-    A KeyboardInterrupt raised from the handler would not arrive: the
-    interrupt reaches the ctypes callbacks of the compiled kernels (numba,
-    numbagg), and ctypes swallows the exception that is raised in one of
-    them - the run would go on, and llvmlite would print a complaint about
-    it.  Leaving the process is the only way out that works from within
-    such a callback, and the exit code says what happened.
-
-    The semaphore of the threading-layer initialization of numba is
-    released before that, so that the resource tracker of multiprocessing
-    has nothing to complain about on the way out.
+    A KeyboardInterrupt raised inside a ctypes callback of a compiled kernel
+    (numba, numbagg) is swallowed and the run would go on, so the handler
+    leaves at once, after ``_release_numba_resources``.
     """
     with contextlib.suppress(Exception):
         _release_numba_resources()
@@ -142,45 +112,34 @@ def arbitrary(iterator):
 
 
 func_list = (
-    # the sums and the products
     np.sum,
     np.prod,
-    # the sum of the squares - the moment the variance is made of
     "sumofsquares",
-    # the extremes
     np.min,
     np.max,
-    # the counts
     len,
     "nunique",
-    # the flags
     np.all,
     np.any,
     "anynan",
     "allnan",
-    # the means
     np.mean,
-    # the order statistics
     np.median,
     "quantile",
     "mode",
-    # the dispersion and the moments
     np.trapezoid,
     np.std,
     np.var,
     "skew",
     "kurt",
-    # the positions
     "first",
     "last",
     "argmax",
     "argmin",
-    # the values of the group
     "sort",
     "topk",
     "array",
-    # the nan-variants - a block, in the order of the functions they are
-    # the variant of
+    # the nan variants, in the order of their plain functions
     np.nansum,
     np.nanprod,
     "nansumofsquares",
@@ -202,29 +161,23 @@ func_list = (
     "nanlast",
     "nanargmin",
     "nanargmax",
-    # the cumulations - a block
     "cumsum",
     "cumprod",
     "cummax",
     "cummin",
-    # the caller brings a function of its own
+    # a callable of the caller's own
     arbitrary,
 )
 
-# the functions that take datetime64 and timedelta64 values, and the ones that
-# take the durations beyond them - the sums and the accumulations and the
-# median are refused for the points in time, like numpy refuses them, and the
-# moments have no temporal unit anywhere.  The quantile and the percentile
-# numpy computes of both, so they are measured with the datetime64 block.
-# The names are the ones the table shows, and ``nan`` in the name is what
-# sends a function to the NaT data.
+# the functions of datetime64 values, and those of timedelta64 values beyond
+# them: sums, accumulations and the median are refused for datetime64 as in
+# numpy, and the moments have no temporal unit.  ``nan`` in the name sends a
+# function to the NaT data.
 temporal_datetime_funcs = (
-    # the extremes
     np.min,
     np.max,
     np.nanmin,
     np.nanmax,
-    # the positions
     "first",
     "last",
     "nanfirst",
@@ -233,23 +186,19 @@ temporal_datetime_funcs = (
     "argmax",
     "nanargmin",
     "nanargmax",
-    # the counts
     len,
     "nanlen",
     "nunique",
     "nannunique",
-    # the flags
     np.all,
     np.any,
     "allnan",
     "anynan",
-    # the means and the order statistics
     np.mean,
     "nanmean",
     "quantile",
     "nanquantile",
     "mode",
-    # the values of the group
     "sort",
     "array",
     "topk",
@@ -264,12 +213,8 @@ temporal_timedelta_funcs = temporal_datetime_funcs + (
     np.median,
     np.nanmedian,
 )
-# the temporal table, one block of rows per dtype
 TEMPORAL_TABLE = (("datetime64", "M", temporal_datetime_funcs), ("timedelta64", "m", temporal_timedelta_funcs))
-# the temporal data is measured in nanoseconds: the values gather around one
-# day after the epoch, in a window as wide as the data is long - a span that
-# the mean of the ticks sums exactly for every group of the default data, with
-# the falsy epoch values of the boolean functions included
+# nanosecond ticks one day after the epoch, see temporal_benchmark_data
 TEMPORAL_UNIT = "ns"
 TEMPORAL_BASE = "1970-01-02"
 
@@ -282,10 +227,8 @@ def benchmark_data(size=5e5, seed=100, groups=1000):
     nana = a.copy()
     nana[(nana < 0.2) & (nana != 0)] = np.nan
     if groups >= 100:
-        # a group of nans alone and a group without one: what a participant
-        # answers for the two tells a function that leaves the nans out from
-        # one that does something else with them.  Not with a handful of
-        # groups, where one of them is a share of the values that counts
+        # a group of nans alone and a group without one, which tell a function
+        # that leaves the nans out from one that does not
         nana[group_idx == 0] = np.nan
         nana[group_idx == 1] = a[group_idx == 1]
     nan_share = np.mean(np.isnan(nana))
@@ -294,15 +237,11 @@ def benchmark_data(size=5e5, seed=100, groups=1000):
 
 
 def temporal_benchmark_data(size=5e5, seed=100, groups=1000, *, kind):
-    """The temporal twin of the numeric data: a tick per value, a fifth of
+    """The temporal twin of ``benchmark_data``: a tick per value, a fifth of
     them the zero of the dtype and a fifth of the rest NaT in ``nana``.
 
-    The values gather one day after the epoch - close enough that the mean
-    of the ticks stays on the exact fast path of its kernel even with the
-    falsy epoch values in the group, which the ticks of the year 2020 would
-    push onto the slower exact fallback.  The durations stay below a
-    millisecond, so that the sums and the accumulations of every group stay
-    inside int64 - what the benchmark measures is the work, not a wraparound.
+    The ticks one day after the epoch keep the mean on the exact fast path
+    of its kernel; the durations below a millisecond keep every sum in int64.
     """
     rnd = np.random.RandomState(seed=seed)
     group_idx = rnd.randint(0, int(groups), int(size))
@@ -312,15 +251,12 @@ def temporal_benchmark_data(size=5e5, seed=100, groups=1000, *, kind):
         span = min(span, 1_000_000)
     ticks = base + rnd.randint(0, span, int(size))
     a = ticks.astype(np.dtype(f"{kind}8[{TEMPORAL_UNIT}]"))
-    # the falsy values: the epoch for a point in time, no duration for a
-    # duration - the tick 0 of either
+    # the tick 0: the epoch, or no duration
     zero = a.dtype.type(0, TEMPORAL_UNIT)
     nat = a.dtype.type("NaT", TEMPORAL_UNIT)
     a[ticks - base > int(span * 0.8)] = zero
     nana = a.copy()
-    # of the remaining values, those below 0.2 are NaT (about 20%), like the
-    # nans of the numeric data - the zeros stay, the falsy values are no
-    # missing ones
+    # about a fifth of the rest NaT, like the nans of the numeric data
     relative = nana.view(np.int64) - base
     nana[(relative < int(span * 0.2)) & (relative != -base)] = nat
     nat_share = np.mean(np.isnat(nana))
@@ -328,10 +264,8 @@ def temporal_benchmark_data(size=5e5, seed=100, groups=1000, *, kind):
     return a, nana, group_idx
 
 
-# the cases of the table of the thread counts: the values and the groups of
-# every case, and the state of the kernel grows with the groups - the case
-# that decides is the one whose state no longer fits the cache, and the one
-# beside it, whose state still does
+# the values and the groups of the cases of ``--mt``: the states grow with the
+# groups, from well inside the cache to beyond it
 MT_CASES = (
     (10_000_000, 1_000),
     (10_000_000, 10_000),
@@ -341,26 +275,14 @@ MT_CASES = (
     (100_000_000, 10_000_000),
 )
 
-# the sizes of the temporaries the participants ask for are of this order (an
-# arange over the input, the cast of the weights of bincount), so the ladder
-# reaches every one of them
+# the sizes of the temporaries of the participants
 _ALLOCATOR_WARMUP_MIN = 1 << 16
 _ALLOCATOR_WARMUP_MAX = 1 << 26
 
 
 def _warm_up_allocator() -> None:
-    """Let the memory of the process arrive before anything is measured.
-
-    The library allocator answers the first requests for a block size with
-    freshly mapped pages and keeps them only after a round or two: every one of
-    those pages has to be faulted in and zeroed, measured 2.2ms for the 4MB an
-    implementation fills per call, of a function that takes 0.5ms otherwise.
-    A measurement that starts before that has happened reports the kernel and
-    not the implementation, and it reports it differently for every row - the
-    first run of a table came out a third slower than the runs after it.
-
-    Walking the sizes once pays the faulting up front, for 18ms.
-    """
+    """Fault in the allocator's blocks of 64 kB to 64 MB once, so that the
+    first rows of a table do not pay for fresh pages."""
     itemsize = np.dtype(np.float64).itemsize
     size = _ALLOCATOR_WARMUP_MIN
     while size <= _ALLOCATOR_WARMUP_MAX:
@@ -372,32 +294,14 @@ def _warm_up_allocator() -> None:
 
 
 def _byte_snapshot(*arrays: np.ndarray) -> tuple[bytes, ...]:
-    """The bytes of the arrays, to see whether a call changed them.
-
-    The bytes themselves and not a digest of them, though the name suggests a
-    fingerprint: hashing measured 24x slower than the comparison it feeds (6ms
-    for the 4MB of one array against 0.3ms of the copy and the byte-by-byte
-    compare), and it is the memory the comparison has to cross either way that
-    costs the time.  Nor is it ``np.array_equal``, which compares NaN by value
-    and so reports a change for the untouched nan-data of this benchmark.
-
-    The participants must not write into the data: one that does would change
-    the results of the runs that follow, silently.  The snapshot is taken once
-    per run - the data is the same for every function and every participant -
-    and compared after every function, so the copy is paid once and not once
-    per cell of the table.
-    """
+    """The bytes of the arrays, for ``_restore`` to undo a participant that
+    wrote into the data.  Bytes, not a hash (24x slower) and not
+    ``np.array_equal`` (a NaN is not equal to itself)."""
     return tuple(array.tobytes() for array in arrays)
 
 
 def _restore(arrays: tuple[np.ndarray, ...], snapshot: tuple[bytes, ...]) -> bool:
-    """Put the data back as it was, and say whether it had changed.
-
-    The snapshot holds the bytes of the data as they were at the start of the
-    run, so the original values are still in it: a participant that wrote into
-    the data is undone, and the rest of the table is measured on the data the
-    benchmark meant to measure.
-    """
+    """Write the snapshot back into the arrays; True if any had changed."""
     changed = False
     for array, data in zip(arrays, snapshot):
         if array.tobytes() != data:
@@ -407,14 +311,8 @@ def _restore(arrays: tuple[np.ndarray, ...], snapshot: tuple[bytes, ...]) -> boo
 
 
 def _assert_same_result(got, want, func_name):
-    """Whether two results of the same function agree.
-
-    The collecting function hands out a sequence per group, which numpy's own
-    comparison cannot take in one go - the groups are compared one by one.
-    The temporal answers are compared for equality rather than closeness:
-    their ticks are int64 counts that float64 does not resolve, and NaT is
-    equal to itself there.
-    """
+    """Assert that two results of one function agree: group by group for the
+    collecting functions, exactly for temporal answers, else to 6 decimals."""
     if func_name in funcs_collecting:
         groups = list(got) if isinstance(got, list) else np.ravel(got)
         expected = list(want) if isinstance(want, list) else np.ravel(want)
@@ -436,10 +334,6 @@ def _func_name(func: Any) -> str:
     return getattr(func, "__name__", func)
 
 
-# the participants whose pool has been started already: the first call of a
-# participant in a process starts the threads of its pool and lets each of them
-# map the arena it allocates from, measured 2700 page faults for polars - none
-# of which belongs into a measurement, and the first timed call would show
 def single_run(
     implementations,
     group_idx,
@@ -452,20 +346,14 @@ def single_run(
     on_row=None,
     snapshot: tuple[bytes, ...] | None = None,
 ):
-    """One complete measurement pass - returns the table as
-    ``{func_name: [cell, ...]}``, where a cell is a float in
-    milliseconds, None for unavailable combinations or a marker string
-    ("ERROR"/"FAIL").
+    """One measurement pass: ``{func_name: [cell, ...]}`` with a cell in
+    milliseconds, None where the implementation has no such function, or
+    ``ERROR_CELL``/``FAIL_CELL``.
 
-    ``on_row(label, cells)`` is called after every function, so the caller can
-    report the row as it is measured instead of waiting for the pass.  ``repeat``
-    is the number of timed executions of a cell, capped per column by
-    ``MAX_REPEAT`` - the fastest of the executions is the one that counts.
-
-    ``snapshot`` is the bytes of the data as they were at the start of the run.
-    It is compared with the data after every function: a participant that wrote
-    into the data is undone, and the row it did it in is not reported, since
-    its numbers were measured on data that changed under it.
+    The fastest of ``repeat`` timed calls counts (capped per column by
+    ``MAX_REPEAT``).  ``on_row(func_name, cells)`` gets every row as it is
+    measured; a row in which a participant changed the data (against
+    ``snapshot``) is reported as errors.
     """
     table = {}
     for func in funcs:
@@ -490,25 +378,16 @@ def single_run(
                 try:
                     _assert_same_result(res, first_result, func_name)
                 except (AssertionError, TypeError, ValueError):
-                    # a disagreement of the answers, or two of them that the
-                    # comparison cannot put side by side - the group-by
-                    # wrappers answer temporal questions in dtypes of their
-                    # own, and None where their library refuses
+                    # a disagreement, or two answers that cannot be compared
                     cells.append(FAIL_CELL)
                 else:
-                    # The timed calls follow each other without a pause, and
-                    # the fastest of them is the one that counts: a call that
-                    # wakes the threads of a pool, or that the scheduler moves
-                    # to another core, is slower than the work itself and
-                    # says nothing about it - and a parallel implementation
-                    # needs a few calls in a row before it runs at its speed
+                    # the fastest of the calls in a row counts: a pool wake-up
+                    # or a move to another core is no part of the work
                     timer = timeit.Timer(lambda: aggregate_fn(group_idx, used_a, func=func))
                     n_repeats = min(repeat, MAX_REPEAT.get(name, repeat))
                     t0 = min(timer.repeat(repeat=n_repeats, number=1))
                     cells.append(t0 * 1000)
         if snapshot is not None and _restore((group_idx, a, nana), snapshot):
-            # a participant wrote into the data: the numbers of this row were
-            # measured on data that changed under it, so they are not reported
             print(
                 f"{func_name}: a participant changed the data - the row is not reported",
                 file=sys.stderr,
@@ -532,8 +411,7 @@ def _merge_runs(tables):
         for col in zip(*(t[func_name] for t in tables)):
             failures = [c for c in col if c in (ERROR_CELL, FAIL_CELL)]
             if failures:
-                # a run that failed speaks for all of them: the numbers of the
-                # other runs were measured against data that was not the same
+                # a run that failed speaks for all of them
                 merged.append(failures[0])
                 continue
             numbers = [c for c in col if isinstance(c, float)]
@@ -545,21 +423,18 @@ def _merge_runs(tables):
     return table
 
 
-# Width of every measured column: a Markdown table reads just as well in a
-# terminal when the cells are padded, and padding does not hurt the rendering.
+# the padded cells read in a terminal as well as rendered
 CELL_WIDTH = 12
 NO_IMPL = "----"
 ERROR_CELL = "ERROR"
 FAIL_CELL = "FAIL"
-# The reference paths are timed once whatever --repeat asks for: their number
-# is a ratio rather than a result this package competes on, and every further
-# execution only makes the whole measurement wait for them.
+# the reference paths are timed once whatever --repeat says: their number is
+# a ratio, not a result
 MAX_REPEAT = {"purepy": 1, "grouploop": 1}
 
 
 def _cell_text(cell):
-    """The cell as text: the milliseconds, ``NO_IMPL`` for a combination the
-    implementation does not offer, or the ERROR/FAIL marker."""
+    """The cell as text: the milliseconds, ``NO_IMPL`` or the marker."""
     if cell is None:
         return NO_IMPL
     if isinstance(cell, float):
@@ -572,8 +447,8 @@ def _table_row(label, cells, label_width):
 
 
 def _table_rule(header, implementations, label_width):
-    """The two Markdown lines that introduce a table - the numeric columns
-    carry a trailing colon, which is what right-aligns them."""
+    """The header and the rule of a Markdown table, the numeric columns
+    right-aligned."""
     names = [name for name, _ in implementations]
     return [
         "| " + " | ".join([header.ljust(label_width)] + [name.rjust(CELL_WIDTH) for name in names]) + " |",
@@ -590,12 +465,9 @@ def _table_lines(header, rows, implementations, label_width):
 
 
 def _open_report(header, implementations, labels, runs):
-    """How the measurement reports itself while it works.
-
-    A single run is its own report: the rows stream out as Markdown, header
-    first, and nothing is repeated at the end.  Every further run would print
-    the same table again, so a repeated measurement announces itself with a
-    counter alone and the merged minimum is the only output."""
+    """The stream the rows go to as they are measured, and the width of the
+    label column: stdout with the header printed for a single run, None for
+    several, whose merged table is printed at the end."""
     label_width = max(len(header), *(len(label) for label in labels))
     if runs > 1:
         return None, label_width
@@ -621,9 +493,8 @@ def read_cpu_model() -> str:
 
 
 def compose_threads_note(implementation_names: list[str]) -> str:
-    """The threads the participants of a run worked with, as far as they
-    have a pool: the team a call of the numba backend takes of its pool, the
-    pool of polars.  The other columns work on one thread."""
+    """The threads of the numba and the polars column; the other columns
+    work on one thread."""
     notes = []
     if "numba" in implementation_names:
         pool = numba.get_num_threads()
@@ -635,8 +506,7 @@ def compose_threads_note(implementation_names: list[str]) -> str:
 
 
 def compose_machine_note() -> str:
-    """The machine of a run and the software every run has: the processor,
-    its cores and hardware threads, the system, Python and NumPy."""
+    """The processor, its cores and hardware threads, the system, Python and NumPy."""
     return (
         f"{read_cpu_model()}, {npg_mt.physical_core_count()} cores, {npg_mt.logical_core_count()} hardware threads; "
         f"{platform.system()}({platform.machine()}), Python {sys.version.split()[0]}, Numpy {np.version.version}"
@@ -658,8 +528,7 @@ def _versions_line(implementations):
     threads = compose_threads_note(implementation_names)
     if threads:
         postfix += f"; {threads}"
-    # a line of its own below the table: Markdown takes a line that follows a
-    # table without an empty one for a row of it
+    # an empty line first, or Markdown takes it for a row of the table
     return f"\n*{compose_machine_note()}{postfix}*"
 
 
@@ -673,12 +542,7 @@ def _parse_function_names(names: str, known: dict[str, Any]) -> list[str]:
 
 
 def select_funcs(names: str | None) -> tuple[Any, ...]:
-    """The functions to measure, picked by name.
-
-    Without a selection every function of the table is measured.  The names
-    are the ones the table shows, so ``--funcs min,max`` measures the two
-    extremes and nothing else.
-    """
+    """The functions of ``func_list`` named in ``names`` (``--funcs``), or all of them."""
     if not names:
         return func_list
     known = {_func_name(func): func for func in func_list}
@@ -686,13 +550,9 @@ def select_funcs(names: str | None) -> tuple[Any, ...]:
 
 
 def select_temporal_funcs(names: str | None) -> dict[str, tuple[Any, ...]]:
-    """The temporal functions to measure, per dtype of their data.
-
-    The names are the ones the table shows, so ``--funcs min,sum`` measures
-    the minimum of both dtypes and the sum of the durations - a name a dtype
-    refuses (the sum of a datetime64 among them) is left out of its block
-    silently, and a name neither dtype knows is an error.
-    """
+    """The temporal functions named in ``names`` per dtype, or all of them; a
+    name one dtype lacks is left out of its block (``--funcs min,sum`` is the
+    sum of the durations only)."""
     known: dict[str, Any] = {}
     for _, _, kind_funcs in TEMPORAL_TABLE:
         known.update({_func_name(func): func for func in kind_funcs})
@@ -725,8 +585,6 @@ def _measure_table(implementations, header, blocks, *, repeat, raise_errors, run
     rows = []
     for prefix, make_data, funcs, label_of in blocks:
         a, nana, group_idx = make_data()
-        # the data as it is now: the participants must not write into it, and the
-        # snapshot is the one they are compared against after every function
         snapshot = _byte_snapshot(group_idx, a, nana)
         tables = []
         for run in range(runs):
@@ -764,10 +622,7 @@ def benchmark(implementations, repeat=10, size=5e5, seed=100, groups=1000, raise
     _measure_table(implementations, "function", [block], repeat=repeat, raise_errors=raise_errors, runs=runs)
 
 
-# The group counts of the ``--sort`` series - the default of the main table and
-# a hundredth and a hundred times it.  ``sort`` orders every group on its own,
-# so its cost turns on the group SIZE (a few large blocks against many small
-# ones) and the main table would only ever show one point of that curve.
+# the group counts of ``--sort``: the cost of a sort turns on the size of the groups
 SORT_GROUPS = (100, 1_000, 10_000, 100_000)
 
 
@@ -786,8 +641,7 @@ def sort_benchmark(implementations, *, repeat=10, size=5e5, seed=100, raise_erro
 
 
 def _mt_label(n_values: int, n_groups: int) -> str:
-    """The label of a case of the table of the thread counts: the values and
-    the groups, each in the unit that fits it."""
+    """The label of a case of ``--mt``: "10M x 1K"."""
     return f"{_mt_scaled(n_values)} x {_mt_scaled(n_groups)}"
 
 
@@ -801,13 +655,7 @@ def _mt_scaled(number: int) -> str:
 
 
 def mt_thread_counts(max_threads: int) -> tuple[int, ...]:
-    """The thread counts of the table: one, then the powers of two, and the
-    last one the pool has.
-
-    The powers of two, because the interesting counts are the ones that
-    double the work per thread; the last one, because the pool of the
-    machine is what a call can use at all.
-    """
+    """The thread counts of ``--mt``: one, the powers of two and ``max_threads``."""
     counts = [1]
     threads = 2
     while threads < max_threads:
@@ -821,12 +669,8 @@ def mt_thread_counts(max_threads: int) -> tuple[int, ...]:
 def _mt_case(
     aggregate: Any, n_values: int, n_groups: int, counts: tuple[int, ...], *, repeat: int, seed: int
 ) -> list[float]:
-    """The times of one case of the table of the thread counts.
-
-    The data of the case lives here and nowhere else: the cases run one
-    after the other, and the data of the largest of them does not fit beside
-    the data of the next one.
-    """
+    """The milliseconds of a sum per forced thread count; the data lives here
+    alone, the largest case does not fit beside the next."""
     rnd = np.random.RandomState(seed=seed)
     group_idx = rnd.randint(0, n_groups, n_values)
     a = rnd.random_sample(n_values)
@@ -834,11 +678,7 @@ def _mt_case(
     cells = []
     for threads in counts:
         numba.set_num_threads(threads)
-        # the threads are forced: the table measures what a number of threads
-        # does, and not what the model of the cost decides about it
         with npg_mt.forced_threads(threads):
-            # the fastest of the calls in a row counts, the waking of the
-            # pool in the first one is none of it
             timer = timeit.Timer(lambda: aggregate(group_idx, a, func="sum"))
             best = min(timer.repeat(repeat=repeat, number=1))
         cells.append(best * 1000)
@@ -846,23 +686,14 @@ def _mt_case(
 
 
 def mt_benchmark(aggregate: Any, *, repeat: int = 10, seed: int = 100, max_threads: int | None = None) -> None:
-    """The table of the thread counts: the sum of every case over the counts.
-
-    The sum is the kernel the table is about - it scatters every value into
-    the state of its group, and the state is what the parallel path holds
-    once per thread.  The cases run from a state that fits the cache of the
-    machine many times over to one that does not fit it at all, and the
-    columns are the thread counts: the time of a call is the time of the
-    work plus the traffic of the states of the threads beside it.
-    """
+    """Print the table of ``--mt``: the sum of every case of ``MT_CASES``, a
+    column per forced thread count."""
     _warm_up_allocator()
     if max_threads is None:
         max_threads = numba.get_num_threads()
     counts = mt_thread_counts(max_threads)
     columns = [(f"T={threads}", None) for threads in counts]
     labels = [_mt_label(n_values, n_groups) for n_values, n_groups in MT_CASES]
-    # the label column is as wide as its longest content - the labels of the
-    # cases, not only the head of the column
     label_width = max(len("case"), *(len(label) for label in labels))
     print(*_table_rule("case", columns, label_width), sep="\n", flush=True)
 
@@ -878,15 +709,8 @@ def mt_benchmark(aggregate: Any, *, repeat: int = 10, seed: int = 100, max_threa
 def temporal_benchmark(
     implementations, *, repeat=10, size=5e5, seed=100, groups=1000, raise_errors=False, runs=1, funcs=None
 ):
-    """Measure the temporal functions of ``TEMPORAL_TABLE``, one block of rows
-    per dtype: the datetime64 questions on ticks one day after the epoch, the
-    timedelta64 ones on the durations below a millisecond - ``funcs`` narrows
-    both blocks by name, the way ``--funcs`` names them.
-
-    The plain functions run on clean values, the nan ones on values with a
-    fifth of them NaT, like the numeric table runs its plain functions on
-    nan-free data.  Every row is labeled with the dtype it was measured on.
-    """
+    """Measure the functions of ``TEMPORAL_TABLE`` (narrowed by ``funcs``),
+    a block of rows per dtype; the nan functions run on the data with NaT."""
     by_kind = select_temporal_funcs(funcs) if funcs else {label: tuple(f) for label, _, f in TEMPORAL_TABLE}
     blocks = [
         (
@@ -900,22 +724,20 @@ def temporal_benchmark(
     _measure_table(implementations, "function", blocks, repeat=repeat, raise_errors=raise_errors, runs=runs)
 
 
-# The columns in the order they appear in the table.
 COLUMN_ORDER = ("numpy", "numba", "purepy", "grouploop", "numbagg", "polars", "pandas", "ufunc")
 # of those, the ones that have to be asked for
 OPTIONAL_COLUMNS = COLUMN_ORDER[2:]
 
 
 def _build_implementations(args):
-    """the participants as (column name, aggregate callable) pairs, in
-    ``COLUMN_ORDER``, the optional ones only when they were asked for"""
+    """The (column name, aggregate) pairs in ``COLUMN_ORDER``, the optional
+    ones where asked for."""
     aggregates = {
         "numpy": npg_numpy.aggregate,
         "numba": npg_numba.aggregate,
         "purepy": npg_purepy.aggregate,
         "grouploop": aggregate_ref,
         "ufunc": _ufunc.aggregate,
-        # the optional dependencies are None when they are not installed
         "numbagg": _numbagg.aggregate if _numbagg is not None else None,
         "pandas": _pandas.aggregate if _pandas is not None else None,
         "polars": _polars.aggregate if _polars is not None else None,
@@ -1027,9 +849,6 @@ reductions have nothing to split over the threads on flat values.""",
     )
     args = parser.parse_args(argv)
     if args.threads:
-        # the numba kernels split their data into as many chunks as there
-        # are threads - the flag sets the pool of numba, and the kernels use
-        # the threads they find there
         numba.set_num_threads(args.threads)
     if args.all:
         for column in OPTIONAL_COLUMNS:
@@ -1037,7 +856,6 @@ reductions have nothing to split over the threads on flat values.""",
     if args.mt + args.sort + args.temporal > 1:
         parser.error("choose one of --mt, --sort and --temporal - each replaces the numeric table on its own")
     if args.sort:
-        # the sort is measured on its own, over the group counts
         sort_benchmark(
             _build_implementations(args),
             repeat=args.repeat,
