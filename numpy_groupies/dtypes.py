@@ -350,12 +350,12 @@ def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.
     with ``fill_value=1.5`` float64; float32 values with ``fill_value=1e300``
     give float64.
     """
-    if (isinstance(func, str) and func in _forced_types) or dtype.kind not in "iufc":
-        return dtype
-    fill_value = resolve_fill_number(fill_value, dtype.kind)
     fill_kind = resolve_fill_kind(fill_value)
-    if fill_kind is None:
+    if (isinstance(func, str) and func in _forced_types) or dtype.kind not in "iufc" or fill_kind is None:
         return dtype
+    if fill_kind in ("f", "c"):
+        fill_value = resolve_fill_number(fill_value, dtype.kind)
+        fill_kind = cast("str", resolve_fill_kind(fill_value))
     if fill_kind not in HELD_FILL_KINDS["c" if dtype.kind == "c" else "f"]:
         return dtype
     if dtype.kind in "fc":
@@ -380,7 +380,9 @@ def resolve_held_fill(dtype: np.dtype, fill_value: AFillValue) -> AFillValue:
     integer of 64 bits and refuses a larger one, and the numpy operations ask
     a nan of it.  Every other fill is handed on as it is.
     """
-    fill_value = resolve_fill_number(fill_value, dtype.kind)
+    if isinstance(fill_value, (float, complex)) or getattr(fill_value, "dtype", None) is not None:
+        # (a python integer and the marker of the default are what they are)
+        fill_value = resolve_fill_number(fill_value, dtype.kind)
     if dtype.kind in "fc" and isinstance(fill_value, int) and not isinstance(fill_value, bool):
         held: np.inexact = dtype.type(fill_value)
         return held

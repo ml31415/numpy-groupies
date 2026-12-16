@@ -67,7 +67,6 @@ from numpy_groupies.validation import (
     check_topk_shape,
     is_scalar_input,
     is_string_dtype,
-    resolve_position_or_count_fill,
 )
 
 # the aliases with the numpy functions in it: they name the functions of
@@ -148,8 +147,7 @@ def aggregate_with(
     # the fill value, the dtype and the function's own arguments come before
     # the input, in every backend alike - the kind of the fill is asked of
     # values of a dtype here, of a sequence after its validation below
-    check_fill_and_dtype(funcname, fill_value, dtype, getattr(a, "dtype", None))
-    fill_value = resolve_position_or_count_fill(funcname, fill_value)
+    fill_value = check_fill_and_dtype(funcname, fill_value, dtype, getattr(a, "dtype", None))
     check_function_arguments(funcname, kwargs)
     if funcname == "topk":
         kwargs["k"] = check_topk_k(kwargs.get("k", func_argument_default("topk", "k")))

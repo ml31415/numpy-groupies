@@ -29,7 +29,6 @@ from numpy_groupies.validation import (
     check_function_arguments,
     check_topk_input,
     count_groups,
-    resolve_position_or_count_fill,
 )
 
 
@@ -152,8 +151,7 @@ def aggregate(
     # sequence after its validation - a fill of no dimension is the scalar it
     # holds
     fill_value = unwrap_scalar_fill(fill_value)
-    check_fill_and_dtype(funcname, fill_value, dtype, getattr(a, "dtype", None))
-    fill_value = resolve_position_or_count_fill(funcname, fill_value)
+    fill_value = check_fill_and_dtype(funcname, fill_value, dtype, getattr(a, "dtype", None))
     check_function_arguments(funcname, kwargs)
 
     a_dtype = getattr(a, "dtype", None)

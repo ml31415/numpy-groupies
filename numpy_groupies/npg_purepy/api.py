@@ -70,7 +70,6 @@ from numpy_groupies.validation import (
     is_scalar_input,
     resolve_dtype_kind,
     resolve_fill_number,
-    resolve_position_or_count_fill,
     temporal_kind,
 )
 
@@ -290,8 +289,7 @@ def aggregate(
     # here, a sequence of python values below; a fill of no dimension is the
     # scalar it holds
     fill_value = unwrap_scalar_fill(fill_value)
-    check_fill_and_dtype(funcname, fill_value, dtype, getattr(vals, "dtype", None))
-    fill_value = resolve_position_or_count_fill(funcname, fill_value)
+    fill_value = check_fill_and_dtype(funcname, fill_value, dtype, getattr(vals, "dtype", None))
     check_function_arguments(funcname, kwargs)
 
     if len(idx) == 0:

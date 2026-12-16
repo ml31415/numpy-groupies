@@ -42,7 +42,7 @@ from numpy_groupies.validation import (
     is_string_dtype,
     position_or_count_refusal,  # noqa: F401
     resolve_dtype_kind,
-    resolve_fill_number,
+    resolve_position_or_count_fill,
 )
 
 if TYPE_CHECKING:
@@ -204,9 +204,9 @@ def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.D
 
 def check_fill_and_dtype(
     func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None
-) -> None:
-    """The fill value and the dtype of a call, checked before its input in
-    every backend - the compiled one refuses a fill of the wrong type at
+) -> AFillValue:
+    """The fill value as the call takes it, the fill value and the dtype of
+    the call checked before its input in every backend - the compiled one refuses a fill of the wrong type at
     typing, before it sees any data, so the others do so too.
 
     The kind of the fill is asked of the values where they have a dtype
@@ -214,6 +214,8 @@ def check_fill_and_dtype(
     it), the integer rule of a position and of a count, the kind of the
     requested dtype against the answer of the function, and the fill against
     the requested dtype - and ``None`` first, where the result holds none.
+    The fill of a position or a count is the integer it is decided to be
+    (``validation.resolve_position_or_count_fill``), every other one as it is.
 
     Every call asks it, the plain one of the compiled backend too, so the
     answer is memoized for the hashable arguments (a refusal is not, and is
@@ -226,16 +228,15 @@ def check_fill_and_dtype(
         # a sequence of a fill, a dtype of a list, a duration of numpy's
         # generic unit (whose hash raises a ValueError, #333): asked without
         # the memo
-        _check_fill_and_dtype(func_name, fill_value, dtype, values_dtype)
-        return
-    _check_fill_and_dtype_cached(*cast("tuple[Hashable, ...]", key))
+        return _check_fill_and_dtype(func_name, fill_value, dtype, values_dtype)
+    return _check_fill_and_dtype_cached(*cast("tuple[Hashable, ...]", key))
 
 
 @functools.lru_cache(maxsize=256)
 def _check_fill_and_dtype_cached(
     func_name: Hashable, fill_value: Hashable, fill_type: Hashable, dtype: Hashable, values_dtype: Hashable
-) -> None:
-    _check_fill_and_dtype(
+) -> AFillValue:
+    return _check_fill_and_dtype(
         func_name,
         cast("AFillValue", fill_value),
         cast("npt.DTypeLike | None", dtype),
@@ -245,7 +246,7 @@ def _check_fill_and_dtype_cached(
 
 def _check_fill_and_dtype(
     func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None
-) -> None:
+) -> AFillValue:
     if fill_value is None:
         check_filling_with_none(fill_value_key(cast("str | Callable[..., AScalar]", func_name)))
     if values_dtype is not None:
@@ -257,6 +258,7 @@ def _check_fill_and_dtype(
     check_requested_dtype(func_name, dtype, values_dtype)
     check_temporal_dtype(func_name, dtype, values_dtype)
     check_requested_fill(func_name, fill_value, dtype)
+    return resolve_position_or_count_fill(func_name, fill_value)
 
 
 def check_fill_value(
@@ -276,5 +278,4 @@ def check_fill_value(
     if answers_flag(func):
         check_fill_of_result(fill_value, bool, requested=True)
         return None
-    check_fill_of_result(fill_value, dtype, requested)
-    return check_fill_value_for_dtype(resolve_fill_number(fill_value, resolve_dtype_kind(dtype)), dtype)
+    return check_fill_value_for_dtype(check_fill_of_result(fill_value, dtype, requested), dtype)
