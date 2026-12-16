@@ -648,6 +648,8 @@ def _tick_mean_update_factory(nans: bool) -> Callable[..., None]:
             if carry != 0:
                 st.high[ri] += carry
 
+    # the variants differ in their closure alone: a name each (see ``njit_stable``)
+    _tick_mean_update.__name__ = _tick_mean_update.__qualname__ = f"{'nan' if nans else ''}tick_mean_update"
     return _tick_mean_update
 
 
