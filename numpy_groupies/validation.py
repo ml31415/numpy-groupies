@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
 
 class DtypeValueError(ValueError):
-    """A value the dtype does not hold (#357)."""
+    """A value the dtype does not hold."""
 
 
 class OutOfRangeError(DtypeValueError, OverflowError):

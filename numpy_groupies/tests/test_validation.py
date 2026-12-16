@@ -232,7 +232,7 @@ def test_resolve_result_fill_number_takes(fill, dtype, requested):
             LossyConversionError,
             "fill_value 0.5 is no whole number, which a result of bool does not hold",
         ),
-        # an infinity is beyond every integer (#357)
+        # an infinity is beyond every integer
         (np.inf, np.int8, True, OutOfRangeError, "fill_value inf is out of the range of int8, -128 to 127"),
         (-np.inf, bool, True, OutOfRangeError, "fill_value -inf is out of the range of bool, 0 to 1"),
         (300.0, np.int8, True, OutOfRangeError, "fill_value 300.0 is out of the range of int8, -128 to 127"),
@@ -297,7 +297,7 @@ def test_resolve_result_fill_number_refuses(fill, dtype, requested, error, messa
     """A fill of another type than the result is a ``TypeError``, a number
     out of the range of an integer, a flag or a float an ``OutOfRangeError``,
     and one inside it that is no whole number among integers and flags a
-    ``LossyConversionError`` (#357)."""
+    ``LossyConversionError``."""
     with pytest.raises(error) as raised:
         resolve_result_fill_number(fill, dtype, requested)
     assert raised.type is error
@@ -358,7 +358,7 @@ def test_check_fill_kind_refuses(fill, values, words):
                 "the unit of the values - read in it, the fill would be cut"
             ),
         ),
-        # a tick beyond the int64 of the ticks (#357)
+        # a tick beyond the int64 of the ticks
         (
             tick_range_refusal,
             (np.timedelta64(2**62, "s"),),
@@ -462,7 +462,7 @@ def test_check_position_or_count_fill_takes(func, fill):
 def test_check_position_or_count_fill_refuses(func, fill, refuses_temporal, error, message):
     """The fill of a position and of a count is a whole number: a fill that is
     no number is a ``TypeError``, a number that is no whole one a
-    ``LossyConversionError`` (#344, #357)."""
+    ``LossyConversionError``."""
     assert position_or_count_refusal(func) is not None
     with pytest.raises(error) as raised:
         check_position_or_count_fill(func, fill, refuses_temporal)
@@ -777,7 +777,7 @@ def test_check_complex_dtype_refuses(func, a_dtype, dtype):
 )
 def test_check_integer_answers_refuses(answers, dtype, message):
     """The first integer answer a narrower integer dtype cannot hold is
-    refused with an ``OutOfRangeError``, not wrapped (#318, #357) - in the
+    refused with an ``OutOfRangeError``, not wrapped - in the
     order of the answer, the one compiled code meets first."""
     with pytest.raises(OutOfRangeError) as raised:
         check_integer_answers(answers, dtype)
@@ -797,7 +797,7 @@ def test_dtype_value_errors_are_one_public_family(error, bases):
     """A value a dtype does not hold is a ``DtypeValueError``, a ``ValueError``
     as it was since 0.16: out of its range an ``OutOfRangeError``, caught by
     ``except OverflowError`` as numpy's own was before, inside it but held
-    only with a loss a ``LossyConversionError`` (#357) - the classes of the
+    only with a loss a ``LossyConversionError`` - the classes of the
     rule book, public from the package."""
     assert error.__bases__ == bases
     assert getattr(validation, error.__name__) is error

@@ -345,7 +345,7 @@ def test_kernel_refuses_duration_as_fill_of_position_or_count(kernel_name, answe
 # widens by the fill: in compiled code by its type, which is known at typing (a
 # float among integers gives float64), while its value is known only at run
 # time - a value the answer cannot hold is refused there instead of widening
-# it, one out of its range with an ``OutOfRangeError`` (#357).  A fill of a
+# it, one out of its range with an ``OutOfRangeError``.  A fill of a
 # type the answer does not hold is refused at typing, with the exception and
 # the words of ``aggregate()``, the type of the fill in place of its value.
 _INT8_A = INT_A.astype(np.int8)
@@ -430,7 +430,7 @@ _FILL_REFUSALS = [
 # the float fills a position, a count or a flag does not hold by their value -
 # no whole number, or none of the two flags: the python call refuses them as
 # ``aggregate()`` does, with a LossyConversionError (an OutOfRangeError for a
-# flag, #357), and compiled code by their type, with a TypeError (#344)
+# flag), and compiled code by their type, with a TypeError
 _FILL_REFUSED_BY_VALUE = [
     ("argmax", FLOAT_A, 2.5),
     ("len", FLOAT_A, np.nan),
@@ -472,7 +472,7 @@ def test_kernel_answers_fill_as_aggregate_does(style, kernel_name, values, fill_
     ("kernel_name", "values", "fill_value", "error"),
     _FILL_ANSWERED_BY_VALUE
     + [(*row, TypeError) for row in _FILL_REFUSED_BY_VALUE]
-    # a duration whose tick in the unit of the values is beyond int64 (#357) -
+    # a duration whose tick in the unit of the values is beyond int64 -
     # numpy before 2.5 wraps the cast of ``aggregate()`` silently, which then
     # refuses it as no whole number of the ticks, so it stands here alone
     + [("max", INT_A.astype("m8[ns]"), np.timedelta64(2**62, "s"), OutOfRangeError)],

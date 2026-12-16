@@ -633,7 +633,7 @@ def test_pure_python_path_refuses_temporal_fill_of_numbers(fill):
 def test_pure_python_path_refuses_callable_answer_no_integer_holds(answer, error):
     """The answer of a callable of the caller's own in an integer dtype: a
     nan an integer holds only with a loss, an infinity is beyond every
-    integer (#357)."""
+    integer."""
     with pytest.raises(error) as refusal:
         npg_purepy.aggregate(np.array([0, 0]), [1.0, 2.0], func=lambda group: answer, dtype=int)
     assert refusal.type is error
@@ -758,7 +758,7 @@ _POSITION_FILLS = [
     (5 + 0j, None),
     (np.nan, LossyConversionError),
     (1.5, LossyConversionError),
-    # an infinity is beyond every integer (#357)
+    # an infinity is beyond every integer
     (np.inf, OutOfRangeError),
     (5 + 1j, TypeError),
     ("x", TypeError),

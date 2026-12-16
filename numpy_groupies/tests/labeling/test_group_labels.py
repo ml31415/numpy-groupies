@@ -100,7 +100,7 @@ def test_combine_labels_not_dense():
         (lambda: npg.combine_labels([[[0, 1]], [[0, 1]]]), ValueError, "1d"),
         (lambda: npg.combine_labels([[0, 1], [0]]), ValueError, "same lengths"),
         (lambda: npg.combine_labels([]), ValueError, "at least one"),
-        # 2**64 combinations of 64 columns of two labels each (#357)
+        # 2**64 combinations of 64 columns of two labels each
         (lambda: npg.combine_labels([[0, 1]] * 64), npg.OutOfRangeError, "do not fit into an int64"),
     ],
     ids=[
