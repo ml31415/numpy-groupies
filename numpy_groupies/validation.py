@@ -758,8 +758,9 @@ def is_beyond_float_range(fill_value: AFillValue, dtype: npt.DTypeLike) -> bool:
     return False
 
 
-def check_fill_of_result(fill_value: AFillValue, dtype: npt.DTypeLike, requested: bool) -> None:
-    """Refuse a fill a result of numbers or flags does not hold, in every
+def check_fill_of_result(fill_value: AFillValue, dtype: npt.DTypeLike, requested: bool) -> AFillValue:
+    """The fill as the number a result of numbers or flags holds it
+    (``resolve_fill_number``), refused where the result does not hold it, in every
     backend alike: a fill of another type with a ``TypeError`` - a complex
     number for floats or integers, a string or a byte string for any of them
     - and a number the result cannot hold with a ``ValueError``: one out of
@@ -782,13 +783,16 @@ def check_fill_of_result(fill_value: AFillValue, dtype: npt.DTypeLike, requested
     fill_kind = resolve_fill_kind(fill_value)
     result_kind = resolve_dtype_kind(dtype)
     if fill_kind is None or fill_kind in TEMPORAL_KINDS or result_kind not in NUMERIC_KINDS:
-        return
+        return fill_value
     words = {"fill": fill_value, "dtype": name_numpy_dtype(dtype)}
-    number = resolve_fill_number(fill_value, result_kind)
-    fill_kind = cast("str", resolve_fill_kind(number))
+    number = fill_value
+    if fill_kind in ("f", "c"):
+        # (an integer, a flag and a string are what they are)
+        number = resolve_fill_number(fill_value, result_kind)
+        fill_kind = cast("str", resolve_fill_kind(number))
     if fill_kind == "f" and result_kind in "b" + INTEGER_KINDS:
         if result_kind in INTEGER_KINDS and not requested:
-            return
+            return number
         raise ValueError(FILL_NOT_WHOLE.format(**words))
     if fill_kind not in HELD_FILL_KINDS[result_kind]:
         raise TypeError(FILL_NOT_HELD.format(fill_word=FILL_WORDS.get(fill_kind, "a value"), **words))
@@ -796,11 +800,12 @@ def check_fill_of_result(fill_value: AFillValue, dtype: npt.DTypeLike, requested
         bounds = resolve_integer_range(dtype)
         if bounds is not None and not bounds[0] <= int(cast("SupportsInt", number)) <= bounds[1]:
             raise ValueError(FILL_OUT_OF_RANGE.format(low=bounds[0], high=bounds[1], **words))
-        return
+        return number
     if is_beyond_float_range(number, dtype):
         low, high = cast("tuple[np.floating, np.floating]", resolve_float_range(dtype))
         # (as numpy writes a float of the dtype - formatted, it would be a float64)
         raise ValueError(FILL_OUT_OF_RANGE.format(low=str(low), high=str(high), **words))
+    return number
 
 
 # ---------------------------------------------------------------------------
