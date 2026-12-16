@@ -12,6 +12,7 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+from numba.extending import register_jitable
 
 from numpy_groupies.benchmarks._shared import (
     NO_POSITION,
@@ -21,6 +22,7 @@ from numpy_groupies.benchmarks._shared import (
     refuse_temporal,
     scatter_groups,
 )
+from numpy_groupies.validation import count_groups
 
 if int(pd.__version__.split(".")[0]) < 3:
     # the median, the moments, first and last of a groupby take ``skipna``
@@ -65,7 +67,7 @@ def _reduce_positions(
     is_nan = series.isna().to_numpy()
     kept = series[~is_nan]
     result = getattr(kept.groupby(group_idx[~is_nan], sort=False), method)()
-    ret = np.full(int(group_idx.max()) + 1, NO_POSITION, dtype=np.int64)
+    ret = np.full(count_groups(group_idx), NO_POSITION, dtype=np.int64)
     ret[result.index.to_numpy()] = result.to_numpy()
     if not is_nan_version:
         ret[group_idx[is_nan]] = NO_POSITION
@@ -77,17 +79,13 @@ _NOT_COMPILED: set[Callable[..., Any]] = set()
 
 
 @functools.cache
-def _compile_kernel(func: Callable[..., Any]) -> Callable[..., Any] | None:
+def _compile_kernel(func: Callable[..., Any]) -> Callable[..., Any]:
     """The callable as the kernel the numba engine of pandas compiles - the
-    values and the index of a group are its arguments - or None without numba.
+    values and the index of a group are its arguments.
 
     One kernel per callable: pandas keeps what it compiled by the kernel it
     was handed.
     """
-    try:
-        from numba.extending import register_jitable  # noqa: PLC0415 - numba is optional to this participant
-    except ImportError:
-        return None
     jitable = register_jitable(func)
 
     def kernel(values: Any, index: Any) -> Any:
@@ -140,7 +138,7 @@ def _topk(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArra
     labels = group_idx[ordered.index.to_numpy()]
     ranks = ordered.groupby(labels, sort=False).cumcount().to_numpy()
     is_kept = ranks < TOPK
-    ret = np.full((int(group_idx.max()) + 1, TOPK), np.nan)
+    ret = np.full((count_groups(group_idx), TOPK), np.nan)
     ret[labels[is_kept], ranks[is_kept]] = ordered.to_numpy()[is_kept]
     return ret
 
@@ -226,14 +224,14 @@ def aggregate(
         # walk over the groups themselves makes a Series of each (131ms
         # against 42ms for ten thousand groups)
         indices = _group(group_idx, a).indices
-        return collect_blocks(indices.keys(), (a[rows] for rows in indices.values()), int(group_idx.max()) + 1, a.dtype)
+        return collect_blocks(indices.keys(), (a[rows] for rows in indices.values()), count_groups(group_idx), a.dtype)
     if plain == "topk":
         return _topk(group_idx, a)
     if plain in ("argmax", "argmin"):
         return _reduce_positions(group_idx, a, "idxmax" if plain == "argmax" else "idxmin", is_nan_version)
     result = _reduce(group_idx, a, plain, is_nan_version, ddof)
     # the counts of the values leave a group of nans alone out
-    size = int(group_idx.max()) + 1 if plain == "mode" else None
+    size = count_groups(group_idx) if plain == "mode" else None
     ret = scatter_groups(result.index.to_numpy(), result.to_numpy(), name, size)
     if plain == "quantile" and not is_nan_version:
         # the quantile of pandas knows no ``skipna``: the groups that hold a

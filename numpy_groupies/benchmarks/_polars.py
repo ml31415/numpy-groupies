@@ -5,6 +5,7 @@ backend of it: the wrapper turns one call of ``aggregate`` into the query of
 polars that answers the same, and the answer back into an array.
 """
 
+import functools
 from collections.abc import Callable
 from typing import Any, Literal, cast
 
@@ -20,6 +21,7 @@ from numpy_groupies.benchmarks._shared import (
     refuse_temporal,
     scatter_groups,
 )
+from numpy_groupies.validation import count_groups
 
 # the engines of a lazy query, the ones polars knows since 1.29
 Engine = Literal["in-memory", "streaming"]
@@ -58,79 +60,79 @@ def _reduce_kept_position(descending: bool) -> pl.Expr:
 # polars leaves it out or orders it - the median, the quantile, the moments
 # - the group that holds one is answered with the nan afterwards (see
 # ``_POISONED_BY_NAN``)
-_EXPRESSIONS: dict[str, Callable[[], pl.Expr]] = {
-    "sum": lambda: _VALUES.sum(),
-    "prod": lambda: _VALUES.product(),
-    "sumofsquares": lambda: (_VALUES * _VALUES).sum(),
+_EXPRESSIONS: dict[str, pl.Expr] = {
+    "sum": _VALUES.sum(),
+    "prod": _VALUES.product(),
+    "sumofsquares": (_VALUES * _VALUES).sum(),
     # the mean of every pair of neighbours: the first value of a group has
     # none before it, and the null of that pair is no part of the sum
-    "trapezoid": lambda: ((_VALUES + _VALUES.shift(1)) / 2).sum(),
+    "trapezoid": ((_VALUES + _VALUES.shift(1)) / 2).sum(),
     # the values of a group in their order, a row per value like the
     # cumulations; a nan is the largest value to polars and goes last
-    "sort": lambda: _VALUES.sort(),
+    "sort": _VALUES.sort(),
     # the values of a group as they stand
-    "array": lambda: _VALUES,
+    "array": _VALUES,
     # the extremes that answer a nan where there is one
-    "min": lambda: _VALUES.nan_min(),
-    "max": lambda: _VALUES.nan_max(),
-    "mean": lambda: _VALUES.mean(),
-    "median": lambda: _VALUES.median(),
+    "min": _VALUES.nan_min(),
+    "max": _VALUES.nan_max(),
+    "mean": _VALUES.mean(),
+    "median": _VALUES.median(),
     # polars interpolates the quantile to the nearest value by default, while
     # numpy - and the package - interpolate it linearly
-    "quantile": lambda: _VALUES.quantile(0.5, interpolation="linear"),
+    "quantile": _VALUES.quantile(0.5, interpolation="linear"),
     # the moments of the deviations from the mean: polars computes the
     # biased ones (the moments of the population), the package - like pandas
     # - the corrected ones, so the correction is applied further down
-    "skew": lambda: _VALUES.skew(),
-    "kurt": lambda: _VALUES.kurtosis(),
-    "first": lambda: _VALUES.first(),
-    "last": lambda: _VALUES.last(),
-    "cumsum": lambda: _VALUES.cum_sum(),
-    "cumprod": lambda: _VALUES.cum_prod(),
-    "cummax": lambda: _VALUES.cum_max(),
-    "cummin": lambda: _VALUES.cum_min(),
+    "skew": _VALUES.skew(),
+    "kurt": _VALUES.kurtosis(),
+    "first": _VALUES.first(),
+    "last": _VALUES.last(),
+    "cumsum": _VALUES.cum_sum(),
+    "cumprod": _VALUES.cum_prod(),
+    "cummax": _VALUES.cum_max(),
+    "cummin": _VALUES.cum_min(),
     # a nan is no zero, so it is true
-    "all": lambda: (_VALUES != 0).all(),
-    "any": lambda: (_VALUES != 0).any(),
+    "all": (_VALUES != 0).all(),
+    "any": (_VALUES != 0).any(),
     # the length of a group is the number of its rows
-    "len": lambda: _VALUES.len(),
+    "len": _VALUES.len(),
     # polars counts the nans as a value of their own, like the package does
-    "nunique": lambda: _VALUES.n_unique(),
-    "anynan": lambda: _VALUES.is_nan().any(),
-    "allnan": lambda: _VALUES.is_nan().all(),
-    "argmax": lambda: _reduce_position(descending=True),
-    "argmin": lambda: _reduce_position(descending=False),
+    "nunique": _VALUES.n_unique(),
+    "anynan": _VALUES.is_nan().any(),
+    "allnan": _VALUES.is_nan().all(),
+    "argmax": _reduce_position(descending=True),
+    "argmin": _reduce_position(descending=False),
     # the functions that know no nan variant and leave the nans out all the
     # same: the most frequent of the values - the smallest of them where
     # several share the count - and the largest of them, in their order
-    "mode": lambda: _KEPT.mode().min(),
-    "topk": lambda: _KEPT.top_k(TOPK).sort(descending=True),
+    "mode": _KEPT.mode().min(),
+    "topk": _KEPT.top_k(TOPK).sort(descending=True),
 }
 
 # the expressions of the ``nan...`` functions: the values without their nans.
 # A group of nans alone is an empty one to them, and polars answers it with a
 # null - the nan of the floating answers, the fill value of the others
-_NAN_EXPRESSIONS: dict[str, Callable[[], pl.Expr]] = {
-    "sum": lambda: _KEPT.sum(),
-    "prod": lambda: _KEPT.product(),
-    "sumofsquares": lambda: (_KEPT * _KEPT).sum(),
-    "trapezoid": lambda: ((_KEPT + _KEPT.shift(1)) / 2).sum(),
-    "min": lambda: _KEPT.min(),
-    "max": lambda: _KEPT.max(),
-    "mean": lambda: _KEPT.mean(),
-    "median": lambda: _KEPT.median(),
-    "quantile": lambda: _KEPT.quantile(0.5, interpolation="linear"),
-    "skew": lambda: _KEPT.skew(),
-    "kurt": lambda: _KEPT.kurtosis(),
-    "first": lambda: _KEPT.first(),
-    "last": lambda: _KEPT.last(),
+_NAN_EXPRESSIONS: dict[str, pl.Expr] = {
+    "sum": _KEPT.sum(),
+    "prod": _KEPT.product(),
+    "sumofsquares": (_KEPT * _KEPT).sum(),
+    "trapezoid": ((_KEPT + _KEPT.shift(1)) / 2).sum(),
+    "min": _KEPT.min(),
+    "max": _KEPT.max(),
+    "mean": _KEPT.mean(),
+    "median": _KEPT.median(),
+    "quantile": _KEPT.quantile(0.5, interpolation="linear"),
+    "skew": _KEPT.skew(),
+    "kurt": _KEPT.kurtosis(),
+    "first": _KEPT.first(),
+    "last": _KEPT.last(),
     # no truth of a group of nans alone
-    "all": lambda: (_KEPT != 0).all() & _VALUES.is_not_nan().any(),
-    "any": lambda: (_KEPT != 0).any(),
-    "len": lambda: _VALUES.is_not_nan().sum(),
-    "nunique": lambda: _KEPT.n_unique(),
-    "argmax": lambda: _reduce_kept_position(descending=True),
-    "argmin": lambda: _reduce_kept_position(descending=False),
+    "all": (_KEPT != 0).all() & _VALUES.is_not_nan().any(),
+    "any": (_KEPT != 0).any(),
+    "len": _VALUES.is_not_nan().sum(),
+    "nunique": _KEPT.n_unique(),
+    "argmax": _reduce_kept_position(descending=True),
+    "argmin": _reduce_kept_position(descending=False),
 }
 
 
@@ -146,24 +148,20 @@ _POISONED_BY_NAN = frozenset(["median", "quantile", "argmax", "argmin", "skew", 
 # median, of 500k values in 1000 groups)
 _IN_MEMORY = frozenset(["prod", "median", "quantile"])
 
+# the lengths of the input whose positions are kept
+_CACHED_POSITIONS = 8
+
+
 # the positions of the values in the input, per length: the arg-reductions
 # name them, and building them anew for every call costs 4MB of memory and
 # 0.3ms of a cell of 4.6ms
-_POSITIONS: dict[int, npt.NDArray[np.intp]] = {}
-
-
+@functools.lru_cache(maxsize=_CACHED_POSITIONS)
 def _positions(size: int) -> npt.NDArray[np.intp]:
     """The position of every value in the input, cached per length."""
-    positions = _POSITIONS.get(size)
-    if positions is None:
-        if len(_POSITIONS) > 8:
-            _POSITIONS.clear()
-        positions = np.arange(size)
-        _POSITIONS[size] = positions
-    return positions
+    return np.arange(size)
 
 
-def _knows_engines() -> bool:
+def _has_engine_argument() -> bool:
     """Whether the polars in use can pick the engine of a query.
 
     The argument came with polars 1.29; before that the query knew a
@@ -176,7 +174,7 @@ def _knows_engines() -> bool:
     return True
 
 
-_HAS_ENGINES = _knows_engines()
+_HAS_ENGINES = _has_engine_argument()
 
 
 def _engine(plain: str) -> Engine:
@@ -215,7 +213,7 @@ def _expression(plain: str, is_nan_version: bool, ddof: int) -> pl.Expr:
     expressions = _NAN_EXPRESSIONS if is_nan_version else _EXPRESSIONS
     if plain not in expressions:
         raise NotImplementedError(f"the polars participant has no '{'nan' * is_nan_version}{plain}'")
-    return expressions[plain]()
+    return expressions[plain]
 
 
 def _correct_moment(plain: str, values: npt.NDArray[Any], counts: npt.NDArray[Any]) -> npt.NDArray[Any]:
@@ -308,7 +306,7 @@ def aggregate(
     if plain == "array":
         # a list per group: an array of arrays, as the package hands them out
         blocks = (values.to_numpy() for values in result["v"])
-        return collect_blocks(labels, blocks, int(group_idx.max()) + 1, a.dtype)
+        return collect_blocks(labels, blocks, count_groups(group_idx), a.dtype)
     if plain == "topk":
         # a row per group, the largest value first; a group of fewer values
         # has nulls behind them, the nan of the matrix
