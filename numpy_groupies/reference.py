@@ -37,8 +37,8 @@ import numpy.typing as npt
 
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
-    check_fill_value,
     default_fill_value,
+    resolve_result_fill_value,
 )
 from numpy_groupies.registry import FuncName
 from numpy_groupies.typing import RavelOrder
@@ -57,7 +57,6 @@ from numpy_groupies.validation import (
     TOO_LARGE_FOR_SIZE,
     check_fill_is_one_value,
     check_fill_kind,
-    check_fill_of_result,
     check_filling_with_none,
     check_function_arguments,
     check_integer_answers,
@@ -65,9 +64,10 @@ from numpy_groupies.validation import (
     check_requested_dtype,
     check_string_function,
     check_temporal_dtype,
-    check_topk_k,
     fill_unit_refusal,
     position_or_count_refusal,
+    resolve_result_fill_number,
+    resolve_topk_count,
     temporal_fill_refusal,
     temporal_kind,
     tick_range_refusal,
@@ -846,7 +846,7 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
             # read them, #333)
             held = held.view(np.int64).view(values_dtype)
     elif isinstance(fill_value, (bool, np.bool_, int, np.integer)):
-        check_fill_of_result(fill_value, np.int64, requested=True)
+        resolve_result_fill_number(fill_value, np.int64, requested=True)
         held = np.array(int(fill_value), dtype=np.int64).view(values_dtype)
     else:
         raise temporal_fill_refusal(fill_value, values_dtype)
@@ -898,7 +898,7 @@ def _refuse_a_fill_or_dtype(
         fill_value = default_fill_value(
             cast("FuncName", func), held_dtype if held_dtype is bool else np.dtype(held_dtype)
         )
-    check_fill_of_result(fill_value, held_dtype, requested=True)
+    resolve_result_fill_number(fill_value, held_dtype, requested=True)
 
 
 def _computing_dtype(
@@ -1024,7 +1024,7 @@ def aggregate_ref(
     # default of k is written down here on purpose: the reference measures
     # the package and must not import the defaults it judges
     if name in _REF_TOPK:
-        k = check_topk_k(kwargs.get("k", 5))
+        k = resolve_topk_count(kwargs.get("k", 5))
     if group_idx.ndim > 2:
         # labels as deep as these name no group; the package says so in its
         # own words, and the loop that measures it says so in the same ones
@@ -1130,7 +1130,7 @@ def aggregate_ref(
         # fill value, which is by default the values of no row: an empty array
         # of their dtype
         if fill_value is not DEFAULT_FILL_VALUE:
-            check_fill_value(fill_value, dtype or np.dtype(object), name, requested=dtype is not None)
+            resolve_result_fill_value(fill_value, dtype or np.dtype(object), name, requested=dtype is not None)
         flat = np.empty(n_groups, dtype=object)
         for group in range(n_groups):
             flat[group] = np.empty(0, dtype=a.dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
@@ -1148,7 +1148,7 @@ def aggregate_ref(
             fill = default_fill_value(fill_name, out_dtype)
         else:
             out_dtype = _holding_the_fill(out_dtype, fill_value)
-            check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
+            resolve_result_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
             fill = _as_a_number_of(out_dtype, fill_value)
         ret = np.full((n_groups, k), fill, dtype=out_dtype)
         for group, value in results.items():
@@ -1166,7 +1166,7 @@ def aggregate_ref(
         if fill_value is not DEFAULT_FILL_VALUE:
             if dtype is None:
                 out_dtype = _holding_the_fill(out_dtype, fill_value)
-            check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
+            resolve_result_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
             fill = _as_a_number_of(out_dtype, fill_value)
         elif name == "sort":
             # the sorted values of a group fill no place of it, so a skipped
@@ -1192,7 +1192,7 @@ def aggregate_ref(
             # among integers makes floats of them all, a number out of their
             # range wider ones
             out_dtype = _holding_the_fill(out_dtype, fill_value)
-        check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
+        resolve_result_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
         fill = _as_a_number_of(out_dtype, fill_value)
     ret = np.full(n_groups, fill, dtype=out_dtype)
     for group, value in results.items():

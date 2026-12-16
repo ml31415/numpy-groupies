@@ -29,7 +29,6 @@ from numpy_groupies.validation import (
     PYTHON_KINDS,
     check_fill_is_one_value,
     check_fill_kind,
-    check_fill_of_result,
     check_filling_with_none,
     check_position_or_count_fill,
     check_requested_dtype,
@@ -43,6 +42,7 @@ from numpy_groupies.validation import (
     position_or_count_refusal,  # noqa: F401
     resolve_dtype_kind,
     resolve_position_or_count_fill,
+    resolve_result_fill_number,
 )
 
 if TYPE_CHECKING:
@@ -146,7 +146,7 @@ def check_boolean(x: AFillValue) -> None:
         raise ValueError(FILL_NOT_BOOLEAN)
 
 
-def check_fill_value_for_dtype(
+def resolve_dtype_fill_value(
     fill_value: AFillValue, dtype: npt.DTypeLike
 ) -> AFillValue | np.generic | npt.NDArray[np.generic]:
     """The fill value as the output dtype holds it - a kernel's check, without
@@ -199,10 +199,10 @@ def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.D
 
         target = np.dtype(target)
     key = cast("str | Callable[..., AScalar]", func_name)
-    check_fill_of_result(resolve_fill_value(key, fill_value, target), target, requested=True)
+    resolve_result_fill_number(resolve_fill_value(key, fill_value, target), target, requested=True)
 
 
-def check_fill_and_dtype(
+def resolve_call_fill_value(
     func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None
 ) -> AFillValue:
     """The fill value as the call takes it, the fill value and the dtype of
@@ -228,15 +228,15 @@ def check_fill_and_dtype(
         # a sequence of a fill, a dtype of a list, a duration of numpy's
         # generic unit (whose hash raises a ValueError, #333): asked without
         # the memo
-        return _check_fill_and_dtype(func_name, fill_value, dtype, values_dtype)
-    return _check_fill_and_dtype_cached(*cast("tuple[Hashable, ...]", key))
+        return _resolve_call_fill_value(func_name, fill_value, dtype, values_dtype)
+    return _resolve_call_fill_value_cached(*cast("tuple[Hashable, ...]", key))
 
 
 @functools.lru_cache(maxsize=256)
-def _check_fill_and_dtype_cached(
+def _resolve_call_fill_value_cached(
     func_name: Hashable, fill_value: Hashable, fill_type: Hashable, dtype: Hashable, values_dtype: Hashable
 ) -> AFillValue:
-    return _check_fill_and_dtype(
+    return _resolve_call_fill_value(
         func_name,
         cast("AFillValue", fill_value),
         cast("npt.DTypeLike | None", dtype),
@@ -244,7 +244,7 @@ def _check_fill_and_dtype_cached(
     )
 
 
-def _check_fill_and_dtype(
+def _resolve_call_fill_value(
     func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None
 ) -> AFillValue:
     if fill_value is None:
@@ -261,7 +261,7 @@ def _check_fill_and_dtype(
     return resolve_position_or_count_fill(func_name, fill_value)
 
 
-def check_fill_value(
+def resolve_result_fill_value(
     fill_value: AFillValue,
     dtype: npt.DTypeLike,
     func: str | Callable[..., AScalar] | None = None,
@@ -269,13 +269,13 @@ def check_fill_value(
     requested: bool,
 ) -> AFillValue | np.generic | npt.NDArray[np.generic]:
     """The fill value as the result holds it, refused where it holds none of it
-    (``check_fill_of_result``) - ``requested`` says the dtype is the caller's.
+    (``resolve_result_fill_number``) - ``requested`` says the dtype is the caller's.
     A number is the one it is decided to be (``resolve_fill_number``): ``3.0``
     among integers is the integer 3.  A flag holds a flag, whatever the dtype,
     and no result of numbers or flags holds a sequence
     (``check_fill_is_one_value``)."""
     check_fill_is_one_value(func, fill_value, dtype)
     if answers_flag(func):
-        check_fill_of_result(fill_value, bool, requested=True)
+        resolve_result_fill_number(fill_value, bool, requested=True)
         return None
-    return check_fill_value_for_dtype(check_fill_of_result(fill_value, dtype, requested), dtype)
+    return resolve_dtype_fill_value(resolve_result_fill_number(fill_value, dtype, requested), dtype)

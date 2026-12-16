@@ -63,7 +63,7 @@ def _is_refused(func, call, kind):
         return True
     if answers_flag(func):
         # a dtype of bool alone (validation.check_requested_dtype), and a fill
-        # a bool holds (validation.check_fill_of_result)
+        # a bool holds (validation.resolve_result_fill_number)
         return "dtype" in CALLS[call] or CALLS[call].get("fill_value", 0) not in (0, 1)
     # (the collecting function answers objects, whatever the dtype)
     return "dtype" in CALLS[call] and not (answers_position(func) or answers_count(func) or func == "array")

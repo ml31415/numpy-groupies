@@ -102,6 +102,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 - A regression makes a pull request not mergeable: run time must not get worse by more than 5 %, measured per backend against master.
 - An optimization that is hard to read needs a clear win (more than 5 % for the function, or a large saving of memory).
 - Names: `n_groups` for the number of groups (`n_groups_requested`, `n_groups_counted`); functions start with a verb, checks with `is_` / `has_` / `should_`.
+- `check_<what>` checks and returns nothing; a check that hands back what it decided is `resolve_<what>`, and the name says what is resolved (`resolve_topk_count`, not `resolve_topk`) (#337).
 - The suffix `_c` is for one place only: inside a build function, where a compiled object needs a name apart from the Python function it is built from (`init_c = njit_stable(init)`). A function decorated where it is defined carries no suffix.
 - One central function per formula; preconditions are stated and held.
 - Docstrings: the first sentence says what the function returns, then the cases, then an example with numbers.

@@ -22,9 +22,9 @@ import numpy.typing as npt
 from numpy_groupies.dtypes import (
     answer_with_placeholders,
     cast_into_requested,
-    check_dtype,
     is_temporal_input,
     object_nan_mask,
+    resolve_answer_dtype,
     resolve_held_fill,
     resolve_narrowing,
     scalar_dtype,
@@ -33,10 +33,10 @@ from numpy_groupies.dtypes import (
 )
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
-    check_fill_and_dtype,
     check_fill_kind,
-    check_fill_value,
+    resolve_call_fill_value,
     resolve_fill_value,
+    resolve_result_fill_value,
     unwrap_scalar_fill,
 )
 from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
@@ -63,10 +63,10 @@ from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrd
 from numpy_groupies.validation import (
     check_function_arguments,
     check_topk_input,
-    check_topk_k,
     check_topk_shape,
     is_scalar_input,
     is_string_dtype,
+    resolve_topk_count,
 )
 
 # the aliases with the numpy functions in it: they name the functions of
@@ -147,10 +147,10 @@ def aggregate_with(
     # the fill value, the dtype and the function's own arguments come before
     # the input, in every backend alike - the kind of the fill is asked of
     # values of a dtype here, of a sequence after its validation below
-    fill_value = check_fill_and_dtype(funcname, fill_value, dtype, getattr(a, "dtype", None))
+    fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(a, "dtype", None))
     check_function_arguments(funcname, kwargs)
     if funcname == "topk":
-        kwargs["k"] = check_topk_k(kwargs.get("k", func_argument_default("topk", "k")))
+        kwargs["k"] = resolve_topk_count(kwargs.get("k", func_argument_default("topk", "k")))
     # the caller's dtype is the dtype of the answer, a derived one holds the fill
     requested = dtype is not None
 
@@ -253,14 +253,14 @@ def aggregate_with(
         # the overflow guess counts the rows of the call - the values of its
         # ladder hold no nan to filter; flat_size counts output groups and
         # can be much smaller
-        dtype = check_dtype(dtype, funcname, a, n_rows)
+        dtype = resolve_answer_dtype(dtype, funcname, a, n_rows)
         # the kind of a fill value is asked of the values and not of the
         # answer: no count, no position and no tick of another kind is a date
         check_fill_kind(fill_value, getattr(a, "dtype", None))
         fill_value = resolve_fill_value(funcname, fill_value, dtype)
         if not requested:
             dtype = widen_for_fill(funcname, dtype, fill_value)
-        check_fill_value(fill_value, dtype, func=funcname, requested=requested)
+        resolve_result_fill_value(fill_value, dtype, func=funcname, requested=requested)
         fill_value = resolve_held_fill(dtype, fill_value)
         marker = position_marker(validated, fill_value)
         op_fill = marker if keep is None else skipped_rows_marker(funcname, marker)
