@@ -1,5 +1,6 @@
 """The groupby over named columns, without a dataframe library: a mapping of arrays."""
 
+import re
 import subprocess
 import sys
 
@@ -8,6 +9,12 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies.grouping import KeyColumn, label_keys
+from numpy_groupies.validation import (
+    GROUPBY_FUNCTION_UNKNOWN,
+    GROUPBY_TYPE_UNKNOWN,
+    LABEL_KEYS_NOT_LABELS,
+    NEGATIVE_INDICES,
+)
 
 DATA = {
     "key": np.array(["b", "a", "b", "c", "a"]),
@@ -128,13 +135,17 @@ def test_groupby_takes_several_integer_keys_without_labelling():
     assert npg.groupby(data, ["a", "b"]).grouping.size == 4
 
 
-@pytest.mark.parametrize("keys", [[-1, 0, 1], [0, 10**9, 0], [0.0, 1.0, 0.0]], ids=["negative", "far", "floats"])
-def test_groupby_labels_keys_that_are_no_labels(keys):
+@pytest.mark.parametrize(
+    ("keys", "refusal"),
+    [([-1, 0, 1], NEGATIVE_INDICES), ([0, 10**9, 0], LABEL_KEYS_NOT_LABELS), ([0.0, 1.0, 0.0], LABEL_KEYS_NOT_LABELS)],
+    ids=["negative", "far", "floats"],
+)
+def test_groupby_labels_keys_that_are_no_labels(keys, refusal):
     data = {"key": np.array(keys), "i": np.arange(3)}
     grouped = npg.groupby(data, "key")
     assert grouped.grouping.group_idx is not data["key"]
     assert grouped["i"].sum()["key"].tolist() == sorted(set(keys))
-    with pytest.raises(ValueError, match="label=False|negative indices"):
+    with pytest.raises(ValueError, match=re.escape(refusal)):
         npg.groupby(data, "key", label=False).sum()
 
 
@@ -170,11 +181,13 @@ def test_groupby_labels_once():
 
 
 def test_groupby_refuses_bad_input():
-    with pytest.raises(TypeError, match="no grouping"):
+    with pytest.raises(TypeError, match=re.escape(GROUPBY_TYPE_UNKNOWN.format(type_name="list"))):
         npg.groupby([1, 2], "key")
     with pytest.raises(KeyError):
         npg.groupby(DATA, "key")["nope"]
-    with pytest.raises(ValueError, match="unknown function"):
+    with pytest.raises(
+        ValueError, match=re.escape(GROUPBY_FUNCTION_UNKNOWN.partition("{known}")[0].format(func="cumsum"))
+    ):
         npg.groupby(DATA, "key")["i"].agg("cumsum")
 
 

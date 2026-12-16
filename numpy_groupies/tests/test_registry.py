@@ -37,6 +37,7 @@ from numpy_groupies.tests.helpers import (
     impl_name,
     is_function_available,
 )
+from numpy_groupies.validation import FUNC_NOT_A_FUNCTION
 
 
 def test_names_of_literal_type_are_names_of_alias_table():
@@ -77,7 +78,7 @@ def test_name_is_resolved_without_asking_func_for_hash():
 
 def test_func_neither_name_nor_callable_is_reported():
     for func in (42, [1, 2], {"a": 1}, np.array([1.0])):
-        with pytest.raises(ValueError, match="neither a valid function string nor a callable object"):
+        with pytest.raises(ValueError, match=re.escape(FUNC_NOT_A_FUNCTION.format(func=func))):
             custom_callable(func)
 
 
@@ -136,7 +137,7 @@ def test_registry_answers_unhashable_func():
 def test_func_named_nothing_is_reported_by_factory():
     """The factory of the backend tells a func that named nothing from one that can be run."""
     registry = _registry()
-    with pytest.raises(ValueError, match="neither a valid function string nor a callable object"):
+    with pytest.raises(ValueError, match=re.escape(FUNC_NOT_A_FUNCTION.format(func=42))):
         registry[42]
 
 
@@ -361,5 +362,5 @@ def test_func_named_nothing():
     """
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1.0, 3.0, 7.0, 2.0])
-    with pytest.raises(ValueError, match="neither a valid function string"):
+    with pytest.raises(ValueError, match=re.escape(FUNC_NOT_A_FUNCTION.format(func="no_such_function"))):
         aggregate(group_idx, a, func="no_such_function", size=2)
