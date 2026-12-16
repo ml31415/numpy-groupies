@@ -429,8 +429,8 @@ _FILL_REFUSALS = [
 
 # the float fills a position, a count or a flag does not hold by their value -
 # no whole number, or none of the two flags: the python call refuses them as
-# ``aggregate()`` does, with a ValueError (an OutOfRangeError for a flag, #357),
-# and compiled code by their type, with a TypeError (#344)
+# ``aggregate()`` does, with a LossyConversionError (an OutOfRangeError for a
+# flag, #357), and compiled code by their type, with a TypeError (#344)
 _FILL_REFUSED_BY_VALUE = [
     ("argmax", FLOAT_A, 2.5),
     ("len", FLOAT_A, np.nan),

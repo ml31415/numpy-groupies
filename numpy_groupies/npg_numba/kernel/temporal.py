@@ -40,6 +40,7 @@ from numpy_groupies.validation import (
     FILL_CALENDAR_UNIT_NOT_COMPILED,
     FILL_NOT_A_TEMPORAL_VALUE,
     KIND_WORDS,
+    LossyConversionError,
     OutOfRangeError,
     fill_unit_refusal,
     tick_range_refusal,
@@ -229,7 +230,7 @@ def _fit_temporal_tick_overload(fill_value: Any, plan: Any) -> Callable[..., int
                 raise OutOfRangeError(plan[4])
             scaled = tick * plan[1]
             if scaled % plan[2] != 0:
-                raise ValueError(plan[5])
+                raise LossyConversionError(plan[5])
             return scaled // plan[2]
 
         return _fit_temporal

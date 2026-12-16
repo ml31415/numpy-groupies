@@ -201,7 +201,7 @@ def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype) -> None:
     refused in the words of the kinds, a tick beyond int64 as out of its
     range (an ``OutOfRangeError``), and a date or a duration of another unit
     that the unit of the values holds no whole number of ticks of with a
-    ``ValueError`` (``resolve_temporal_value_tick``).
+    ``LossyConversionError`` (``resolve_temporal_value_tick``).
     """
     _check_fill_kind(fill_value, a_dtype)
     if is_tick_number(fill_value):

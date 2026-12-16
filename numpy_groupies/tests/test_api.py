@@ -12,7 +12,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from numpy_groupies import npg_numpy, npg_purepy
+from numpy_groupies import LossyConversionError, npg_numpy, npg_purepy
 from numpy_groupies.fills import default_fill_value
 from numpy_groupies.functions import answers_position, default_fill_values
 from numpy_groupies.reference import aggregate_ref
@@ -742,8 +742,8 @@ _POSITION_FILLS = [
     (5.0, None),
     (np.float32(2), None),
     (5 + 0j, None),
-    (np.nan, ValueError),
-    (1.5, ValueError),
+    (np.nan, LossyConversionError),
+    (1.5, LossyConversionError),
     (5 + 1j, TypeError),
     ("x", TypeError),
     ([1], TypeError),
@@ -764,7 +764,7 @@ def test_position_or_count_takes_an_integer_fill_alone(impl, func, dtype, fill_v
     is the fill of a group without one: an integer of python or numpy, a bool,
     a whole float, a complex number without an imaginary part and an array of
     no dimension holding one fill it as the integer they are (#344, #304).  A
-    number that is no whole one is refused with a ``ValueError``, every other
+    number that is no whole one is refused with a ``LossyConversionError``, every other
     fill with a ``TypeError`` by every backend - a sequence and an array of
     numpy even where they hold one integer, a fraction and a duration (which
     numpy counts among its

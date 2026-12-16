@@ -18,8 +18,10 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
+from numpy_groupies import validation
 from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
+    LossyConversionError,
     OutOfRangeError,
     check_complex_dtype,
     check_fill_is_one_value,
@@ -192,13 +194,25 @@ def test_resolve_result_fill_number_takes(fill, dtype, requested):
 @pytest.mark.parametrize(
     ("fill", "dtype", "requested", "error", "message"),
     [
-        (1.5, np.int64, True, ValueError, "fill_value 1.5 is no whole number, which a result of int64 does not hold"),
-        (np.nan, "uint8", True, ValueError, "fill_value nan is no whole number, which a result of uint8 does not hold"),
+        (
+            1.5,
+            np.int64,
+            True,
+            LossyConversionError,
+            "fill_value 1.5 is no whole number, which a result of int64 does not hold",
+        ),
+        (
+            np.nan,
+            "uint8",
+            True,
+            LossyConversionError,
+            "fill_value nan is no whole number, which a result of uint8 does not hold",
+        ),
         (
             3.5 + 0j,
             np.int64,
             True,
-            ValueError,
+            LossyConversionError,
             "fill_value (3.5+0j) is no whole number, which a result of int64 does not hold",
         ),
         (
@@ -211,7 +225,13 @@ def test_resolve_result_fill_number_takes(fill, dtype, requested):
         (1j, "float32", True, TypeError, "fill_value 1j is a complex number, which a result of float32 does not hold"),
         (1j, np.int8, True, TypeError, "fill_value 1j is a complex number, which a result of int8 does not hold"),
         (2.0, bool, True, OutOfRangeError, "fill_value 2.0 is out of the range of bool, 0 to 1"),
-        (0.5, bool, False, ValueError, "fill_value 0.5 is no whole number, which a result of bool does not hold"),
+        (
+            0.5,
+            bool,
+            False,
+            LossyConversionError,
+            "fill_value 0.5 is no whole number, which a result of bool does not hold",
+        ),
         (300.0, np.int8, True, OutOfRangeError, "fill_value 300.0 is out of the range of int8, -128 to 127"),
         ("x", np.float64, False, TypeError, "fill_value 'x' is a string, which a result of float64 does not hold"),
         (b"1", np.int8, True, TypeError, "fill_value b'1' is a byte string, which a result of int8 does not hold"),
@@ -274,7 +294,7 @@ def test_resolve_result_fill_number_refuses(fill, dtype, requested, error, messa
     """A fill of another type than the result is a ``TypeError``, a number
     out of the range of an integer, a flag or a float an ``OutOfRangeError``,
     and one inside it that is no whole number among integers and flags a
-    ``ValueError`` (#357)."""
+    ``LossyConversionError`` (#357)."""
     with pytest.raises(error) as raised:
         resolve_result_fill_number(fill, dtype, requested)
     assert raised.type is error
@@ -329,7 +349,7 @@ def test_check_fill_kind_refuses(fill, values, words):
         (
             fill_unit_refusal,
             (np.timedelta64(-1500, "ms"), np.dtype("m8[s]")),
-            ValueError,
+            LossyConversionError,
             (
                 "fill_value np.timedelta64(-1500,'ms') is no whole number of the ticks of timedelta64[s], "
                 "the unit of the values - read in it, the fill would be cut"
@@ -387,21 +407,21 @@ def test_check_position_or_count_fill_takes(func, fill):
             "argmax",
             5.5,
             False,
-            ValueError,
+            LossyConversionError,
             "argmax answers the position of a row - fill_value must be an integer, not 5.5",
         ),
         (
             "nanargmin",
             np.nan,
             False,
-            ValueError,
+            LossyConversionError,
             "nanargmin answers the position of a row - fill_value must be an integer, not nan",
         ),
         (
             "len",
             1.5 + 0j,
             False,
-            ValueError,
+            LossyConversionError,
             "len answers a count of rows - fill_value must be an integer, not (1.5+0j)",
         ),
         (
@@ -432,10 +452,11 @@ def test_check_position_or_count_fill_takes(func, fill):
 def test_check_position_or_count_fill_refuses(func, fill, refuses_temporal, error, message):
     """The fill of a position and of a count is a whole number: a fill that is
     no number is a ``TypeError``, a number that is no whole one a
-    ``ValueError`` (#344)."""
+    ``LossyConversionError`` (#344, #357)."""
     assert position_or_count_refusal(func) is not None
     with pytest.raises(error) as raised:
         check_position_or_count_fill(func, fill, refuses_temporal)
+    assert raised.type is error
     assert str(raised.value) == message
 
 
@@ -753,13 +774,23 @@ def test_check_integer_answers_refuses(answers, dtype, message):
     assert str(raised.value) == message
 
 
-@pytest.mark.parametrize("caught", [ValueError, OverflowError, npg.OutOfRangeError], ids=_named)
-def test_out_of_range_error_is_caught_as_value_error_and_as_overflow_error(caught):
-    """A value out of the range of a dtype is refused with the public
-    ``npg.OutOfRangeError``, which ``except ValueError`` catches as it did
-    since 0.16 and ``except OverflowError`` as it caught numpy's own (#357)."""
-    with pytest.raises(caught):
-        check_integer_answers([300], np.int8)
+@pytest.mark.parametrize(
+    ("error", "bases"),
+    [
+        (npg.DtypeValueError, (ValueError,)),
+        (npg.OutOfRangeError, (npg.DtypeValueError, OverflowError)),
+        (npg.LossyConversionError, (npg.DtypeValueError,)),
+    ],
+    ids=_named,
+)
+def test_dtype_value_errors_are_one_public_family(error, bases):
+    """A value a dtype does not hold is a ``DtypeValueError``, a ``ValueError``
+    as it was since 0.16: out of its range an ``OutOfRangeError``, caught by
+    ``except OverflowError`` as numpy's own was before, inside it but held
+    only with a loss a ``LossyConversionError`` (#357) - the classes of the
+    rule book, public from the package."""
+    assert error.__bases__ == bases
+    assert getattr(validation, error.__name__) is error
 
 
 @pytest.mark.parametrize(

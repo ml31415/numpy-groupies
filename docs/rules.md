@@ -14,7 +14,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 3. **A refusal comes before the computation** and, wherever possible, depends on the dtypes and the arguments of the call alone, not on the data.
 4. **One rule for every implementation.** NumPy, Numba and pure Python answer alike; the group loop of `aggregate_ref` is the yardstick they are measured against. Where an implementation cannot follow, the exception is named on this page.
 5. **Rather uniform than documented.** A behaviour that explains itself is preferred over one that needs a paragraph.
-6. **A `TypeError` for the wrong kind, a `ValueError` for the wrong value, an `OutOfRangeError` for a value out of the range of a dtype.** A string as the fill of numbers is a `TypeError`; a number inside the range that the answer does not hold exactly (`3.5` or a nan among integers, `-1500 ms` among seconds) is a `ValueError`; a number out of the range of the dtype (`300` in `int8`, a tick beyond `int64`, an answer beyond a narrower integer dtype) is a `numpy_groupies.OutOfRangeError`, which is a `ValueError` and an `OverflowError` at once, so that either `except` catches it (#357).
+6. **A `TypeError` for the wrong kind, a `DtypeValueError` for a value the dtype does not hold.** A string as the fill of numbers is a `TypeError`. A number the dtype does not hold is one of two subclasses of `numpy_groupies.DtypeValueError`, itself a `ValueError`: out of the range of the dtype (`300` in `int8`, a tick beyond `int64`, an answer beyond a narrower integer dtype) an `OutOfRangeError`, which is an `OverflowError` as well, so that either `except` catches it; inside the range but held only with a loss (`3.5` or a nan among integers, `-1500 ms` among seconds) a `LossyConversionError`. All three are public from `numpy_groupies` (#357).
 
 ## Labels and skipped rows
 
@@ -46,11 +46,11 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | The fill is checked first, before the input, in every implementation. | #256 | in force |
 | **A fill is never cut.** | #268 | in force |
 | **The fill is decided by its value.** A number is taken if the dtype of the answer holds its value exactly: `3.0` among integers is the integer `3`. | #344 | in force |
-| Where the answer does not hold the fill: without `dtype=` the answer widens for it (`3.5` among integers answers `float64`; `300` among `int8` answers `int32`); with `dtype=` the call is refused: a number out of the range of the dtype with an `OutOfRangeError`, one inside it that the dtype does not hold exactly with a `ValueError`. | #268, #344, #357 | in force |
+| Where the answer does not hold the fill: without `dtype=` the answer widens for it (`3.5` among integers answers `float64`; `300` among `int8` answers `int32`); with `dtype=` the call is refused: a number out of the range of the dtype with an `OutOfRangeError`, one inside it that the dtype holds only with a loss with a `LossyConversionError`. | #268, #344, #357 | in force |
 | A fill that is no number (a string, a date among numbers) is a `TypeError`. | #249 | in force |
 | A fill is one value: a sequence is no fill of an answer of one number or flag per group, and a date or a duration no fill of a flag - a `TypeError` in every implementation. `array`, `sort` and `topk` have rules of their own. | #328 | in force |
 | "Exactly" is asked where the answer is an integer or a flag. A float fill of a float answer is rounded to its precision and checked for the range only. | #275 | in force |
-| Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `ValueError`. | #344 | in force |
+| Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `LossyConversionError`. | #344, #357 | in force |
 | A complex fill with a zero imaginary part is the real number it holds. | #344 | in force |
 | A 0-d array as fill is the scalar it holds. | #304 | in force |
 | A string fill longer than the strings widens the answer, for `sort` as for `topk` and `first`. | #268, #325 | in force |
@@ -64,7 +64,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | `mean`, `median` and interpolating quantiles are exact on the ticks and cut towards zero. `median` equals `quantile(0.5)`; this deviates from numpy on purpose, as pandas does (numpy/numpy#33692). | #282 | in force |
 | The mean of dates is supported (numpy's `np.mean` refuses it). | #340 | in force |
 | **The answer keeps the dtype of the values.** A `dtype=` other than that is a `TypeError`: no ticks in a numeric dtype, no other unit. Positions, counts and flags keep their own rule. | #340 | in force |
-| **A fill of another unit is decided by its value**, like a number: it is read in the unit of the values where that unit holds it exactly (`5000 ms` among seconds), and refused with a `ValueError` where not (`-1500 ms` among seconds). | #335 | in force |
+| **A fill of another unit is decided by its value**, like a number: it is read in the unit of the values where that unit holds it exactly (`5000 ms` among seconds), and refused with a `LossyConversionError` where not (`-1500 ms` among seconds), from `@njit` as well. | #335, #357 | in force |
 | Also taken as fill: a plain integer as a tick of the unit, NaT of any unit, a nan as "no fill". A fraction, an infinity, a string are a `TypeError`. A tick beyond `int64` is an `OutOfRangeError`, and so is a fill of a position or a count beyond `int64`, in every implementation. | #263, #264, #338, #357 | in force |
 | NaT in a plain `argmin` / `argmax` answers the `fill_value`. | #251 | in force |
 | The skipped row of a per-row answer holds the NaT tick. | #254 | in force |

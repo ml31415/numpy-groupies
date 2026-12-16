@@ -32,8 +32,8 @@ from numpy_groupies.functions import bind_functions
 from numpy_groupies.gathering import bind_uaggregate
 from numpy_groupies.registry import function_names
 
-# the refusal of a value out of the range of a dtype, for the caller to catch
-from numpy_groupies.validation import OutOfRangeError
+# the refusals of a value a dtype does not hold, for the caller to catch
+from numpy_groupies.validation import DtypeValueError, LossyConversionError, OutOfRangeError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence

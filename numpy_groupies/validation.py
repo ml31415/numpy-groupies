@@ -32,8 +32,16 @@ if TYPE_CHECKING:
     from numpy_groupies.typing import AFillValue, AScalar
 
 
-class OutOfRangeError(ValueError, OverflowError):
-    """A value out of the range of a dtype, caught by ``except ValueError`` and by ``except OverflowError`` (#357)."""
+class DtypeValueError(ValueError):
+    """A value the dtype does not hold (#357)."""
+
+
+class OutOfRangeError(DtypeValueError, OverflowError):
+    """A value out of the range of the dtype - an ``OverflowError`` too, as numpy's ``AxisError`` is an ``IndexError``."""
+
+
+class LossyConversionError(DtypeValueError):
+    """A value inside the range that the dtype holds only with a loss (3.5 or nan in an integer dtype)."""
 
 
 # ---------------------------------------------------------------------------
@@ -99,7 +107,7 @@ FILL_NOT_CONVERTIBLE = "fill_value must be convertible into {dtype}"
 MOMENTS_NOT_FOR_COMPLEX = "the skewness and the kurtosis are not defined for complex values"
 # the fill of a position and of a count: a whole number, as the position of
 # a row and the number of rows are one - a TypeError for a fill that is no
-# number, a ValueError for one that is no whole number
+# number, a LossyConversionError for one that is no whole number
 FILL_NOT_POSITION = "{func} answers the position of a row - fill_value must be an integer, not {fill!r}"
 FILL_NOT_COUNT = "{func} answers a count of rows - fill_value must be an integer, not {fill!r}"
 # a date or a duration of temporal values names neither the position of a row
@@ -501,11 +509,11 @@ def name_dtype(dtype: npt.DTypeLike) -> str:
 # dtype of the answer - asked of the backends and of the reference alike
 
 
-def fill_unit_refusal(fill: Any, a_dtype: Any) -> ValueError:
+def fill_unit_refusal(fill: Any, a_dtype: Any) -> LossyConversionError:
     """The complaint about a date or a duration of another unit that the unit
     of the values holds no whole number of ticks of - ``fill`` is the value,
     or its type where compiled code knows no more of it."""
-    return ValueError(FILL_UNIT_NOT_HELD.format(fill=fill, dtype=a_dtype))
+    return LossyConversionError(FILL_UNIT_NOT_HELD.format(fill=fill, dtype=a_dtype))
 
 
 def tick_range_refusal(fill: Any) -> OutOfRangeError:
@@ -671,7 +679,7 @@ def check_position_or_count_fill(func_name: object, fill_value: AFillValue, refu
     count, in every backend alike: the position of a row and the number of
     rows are whole numbers, and so is the fill of a group without one.  A
     number is decided by its value (#344): ``5.0`` is the position 5, while
-    ``1.5``, a nan and an infinity are a ``ValueError``; a sequence, a
+    ``1.5``, a nan and an infinity are a ``LossyConversionError``; a sequence, a
     string and a complex number with an imaginary part are no number of a
     position and a ``TypeError``.  A bool is the integer it is; the default
     is the package's own, ``None`` is refused where nothing can hold it.
@@ -695,7 +703,7 @@ def check_position_or_count_fill(func_name: object, fill_value: AFillValue, refu
     if resolve_fill_kind(number) in ("b", "i", "u") and not hasattr(number, "__len__"):
         return
     if resolve_fill_kind(number) == "f":
-        raise ValueError(refusal.format(func=func_name, fill=fill_value))
+        raise LossyConversionError(refusal.format(func=func_name, fill=fill_value))
     raise TypeError(refusal.format(func=func_name, fill=fill_value))
 
 
@@ -777,7 +785,7 @@ def resolve_result_fill_number(fill_value: AFillValue, dtype: npt.DTypeLike, req
     integer, a flag or a float, a finite float beyond the largest one of the
     dtype among them (``is_beyond_float_range``), with an
     ``OutOfRangeError``, and a float that is no whole number among integers
-    or flags with a ``ValueError``.  A number is
+    or flags with a ``LossyConversionError``.  A number is
     decided by its value (#344, ``resolve_fill_number``): ``3.0`` among
     integers is the integer 3, ``3+0j`` among floats the float 3.0.  A fill
     is never cut.
@@ -804,7 +812,7 @@ def resolve_result_fill_number(fill_value: AFillValue, dtype: npt.DTypeLike, req
     if fill_kind == "f" and result_kind in "b" + INTEGER_KINDS:
         if result_kind in INTEGER_KINDS and not requested:
             return number
-        raise ValueError(FILL_NOT_WHOLE.format(**words))
+        raise LossyConversionError(FILL_NOT_WHOLE.format(**words))
     if fill_kind not in HELD_FILL_KINDS[result_kind]:
         raise TypeError(FILL_NOT_HELD.format(fill_word=FILL_WORDS.get(fill_kind, "a value"), **words))
     if result_kind in "b" + INTEGER_KINDS:
