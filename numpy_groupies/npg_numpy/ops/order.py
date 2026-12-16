@@ -8,7 +8,7 @@ import numpy.typing as npt
 from numpy_groupies.exact import divide_towards_zero, interpolate_ticks
 from numpy_groupies.fills import nan_of
 from numpy_groupies.interpolation import interpolate
-from numpy_groupies.npg_numpy.steps import group_order
+from numpy_groupies.npg_numpy.steps import gather_groups
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import check_quantile_arguments
 
@@ -36,7 +36,7 @@ def median_op(
         return np.full(size, fill_value, dtype=dtype or np.result_type(a, np.float64))
     # every group's values in one contiguous block - any argsort kind works,
     # the median is insensitive to the order of equal group labels
-    order = group_order(group_idx, a)
+    order = gather_groups(group_idx, a)
     group_idx_srt, a_srt = order.group_idx, order.values
     starts, counts = order.starts, order.counts
     mids = counts // 2
@@ -96,7 +96,7 @@ def quantile_op(
         return np.full(size, fill_value, dtype=dtype or np.result_type(a, np.float64))
     # every group's values in one contiguous block - any argsort kind works,
     # the quantile is insensitive to the order of equal group labels
-    order = group_order(group_idx, a)
+    order = gather_groups(group_idx, a)
     group_idx_srt, a_srt = order.group_idx, order.values
     starts, counts = order.starts, order.counts
 

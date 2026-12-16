@@ -19,7 +19,7 @@ from numpy_groupies.npg_numpy.ops import (
     reductions,
     sorting,
 )
-from numpy_groupies.npg_numpy.ops.collect import generic_callable
+from numpy_groupies.npg_numpy.ops.collect import apply_callable_per_group
 from numpy_groupies.npg_numpy.temporal import build_temporal_ops
 from numpy_groupies.registry import (
     Registry,
@@ -51,7 +51,7 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
         dtype: npt.DTypeLike | None = None,
         **kwargs: Any,
     ) -> npt.NDArray[np.number]:
-        return generic_callable(group_idx, a, size, fill_value, func=callable_, dtype=dtype, **kwargs)
+        return apply_callable_per_group(group_idx, a, size, fill_value, func=callable_, dtype=dtype, **kwargs)
 
     return Resolved(callable_, op)
 

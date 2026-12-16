@@ -5,7 +5,7 @@ frequent one (``mode``).
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.npg_numpy.steps import group_order
+from numpy_groupies.npg_numpy.steps import gather_groups
 from numpy_groupies.typing import AScalar
 
 
@@ -33,7 +33,7 @@ def nunique_op(
     has_other = np.zeros(size, dtype=bool)
     if good.any():
         # the values of every group in one row, the nans left out
-        order = group_order(group_idx, a, good)
+        order = gather_groups(group_idx, a, good)
         group_idx_srt, a_srt = order.group_idx, order.values
         starts, counts = order.starts, order.counts
         # distinct values: those that differ from their predecessor in the
@@ -79,7 +79,7 @@ def mode_op(
         good = ~np.isnan(a)
         if not good.any():
             return ret
-    order = group_order(group_idx, a, good)
+    order = gather_groups(group_idx, a, good)
     values, starts, counts = order.values, order.starts, order.counts
     labels = order.group_idx
     vals = np.empty(starts.size, dtype=out_dtype)

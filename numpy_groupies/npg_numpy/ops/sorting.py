@@ -7,7 +7,7 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.npg_numpy.steps import group_order, sort_key
+from numpy_groupies.npg_numpy.steps import gather_groups, narrow_group_idx_for_sort
 from numpy_groupies.typing import AResult, AScalar
 from numpy_groupies.validation import is_string_dtype
 
@@ -41,7 +41,7 @@ def topk_op(
         good = ~np.isnan(a)
     elif a.dtype.kind in "mM":
         good = ~np.isnat(a)
-    order = group_order(group_idx, a, good)
+    order = gather_groups(group_idx, a, good)
     starts, counts, values = order.starts, order.counts, order.values
     labels = order.group_idx
     for grp in range(starts.size):
@@ -88,7 +88,7 @@ def sort_op(
             key = cast("npt.NDArray[np.floating]", -a)
     else:
         key = a
-    sort_group_idx = sort_key(group_idx)
+    sort_group_idx = narrow_group_idx_for_sort(group_idx)
     sortidx = np.lexsort((key, sort_group_idx))
     # unsort back into the original order, keeping the groupwise value sort:
     # scattering through the group-stable argsort is exactly the inverse

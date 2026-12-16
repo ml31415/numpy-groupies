@@ -40,7 +40,7 @@ class GroupOrder(NamedTuple):
     counts: npt.NDArray[np.intp]
 
 
-def sort_key(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.integer]:
+def narrow_group_idx_for_sort(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.integer]:
     """The group indices in the dtype the sorts work fastest with: numpy's
     radix sort works per byte of its key, int16 costs 8ms against 33ms per
     500k values of int64 - the order is the same, only narrower."""
@@ -51,7 +51,7 @@ def sort_key(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.integer]:
     return group_idx.astype(np.int16)
 
 
-def group_bounds(group_idx_srt: npt.NDArray[np.integer]) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
+def find_group_bounds(group_idx_srt: npt.NDArray[np.integer]) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
     """The start index and length of every group in the sorted indices - the
     groups are the runs of equal indices."""
     if group_idx_srt.size == 0:
@@ -64,7 +64,7 @@ def group_bounds(group_idx_srt: npt.NDArray[np.integer]) -> tuple[npt.NDArray[np
     return starts, counts
 
 
-def group_order(
+def gather_groups(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     good: npt.NDArray[np.bool_] | None = None,
@@ -79,14 +79,14 @@ def group_order(
     values).
     """
     if good is None:
-        sortidx = np.argsort(sort_key(group_idx), kind="stable")
+        sortidx = np.argsort(narrow_group_idx_for_sort(group_idx), kind="stable")
         group_idx_srt = group_idx[sortidx]
         a_srt = a[sortidx]
     else:
-        sortidx = np.argsort(sort_key(group_idx[good]), kind="stable")
+        sortidx = np.argsort(narrow_group_idx_for_sort(group_idx[good]), kind="stable")
         group_idx_srt = group_idx[good][sortidx]
         a_srt = a[good][sortidx]
-    starts, counts = group_bounds(group_idx_srt)
+    starts, counts = find_group_bounds(group_idx_srt)
     return GroupOrder(sortidx, group_idx_srt, a_srt, starts, counts)
 
 

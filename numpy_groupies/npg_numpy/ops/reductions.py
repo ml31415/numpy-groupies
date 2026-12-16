@@ -16,7 +16,7 @@ from numpy_groupies.dtypes import (
 from numpy_groupies.fills import check_boolean
 from numpy_groupies.functions import nan
 from numpy_groupies.typing import AFillScalar, AResult, AScalar
-from numpy_groupies.validation import is_scalar_input, is_string_dtype
+from numpy_groupies.validation import EXACT_FLOAT64_INTEGER_LIMIT, is_scalar_input, is_string_dtype
 
 
 def fold_at(
@@ -40,6 +40,17 @@ def fold_at(
     ufunc.at(ret, group_idx, a)
 
 
+def sum_complex_groups(
+    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int, dtype: npt.DTypeLike | None
+) -> npt.NDArray[np.inexact]:
+    """The sum of the complex values of every group, in ``dtype``: ``np.bincount``
+    takes no complex weights, so the real and imaginary parts are summed apart."""
+    ret = np.empty(size, dtype=dtype)
+    ret.real = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", a.real), minlength=size)
+    ret.imag = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", a.imag), minlength=size)
+    return ret
+
+
 def sum_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
@@ -61,13 +72,11 @@ def sum_op(
             # the kind test above established an integer dtype
             limits = np.iinfo(cast("np.dtype[np.integer]", a.dtype))
             bound = max(abs(int(limits.min)), int(limits.max))
-            if a.size * bound > 2**53:
+            if a.size * bound > EXACT_FLOAT64_INTEGER_LIMIT:
                 bound = max(abs(int(a.min(initial=0))), abs(int(a.max(initial=0))))
-                exact_integer = a.size * bound > 2**53
+                exact_integer = a.size * bound > EXACT_FLOAT64_INTEGER_LIMIT
         if is_complex_input(a):
-            ret = np.empty(size, dtype=dtype)
-            ret.real = np.bincount(group_idx, weights=a.real, minlength=size)
-            ret.imag = np.bincount(group_idx, weights=a.imag, minlength=size)
+            ret = sum_complex_groups(group_idx, a, size, dtype)
         elif exact_integer:
             # bincount converts weights to float64 - keep integer accumulation
             # while the partial sums are not exactly representable there
@@ -107,13 +116,11 @@ def len_op(
     fill_value: AScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.int64]:
-    # sum_op folds a scalar column of ones into its ndim-0 branch; the count of
-    # them is as wide as a pointer, not as wide as the ones summed here (whose
-    # own dtype would be the C long of the python integer 1)
-    return cast(
-        "npt.NDArray[np.int64]",
-        sum_op(group_idx, cast("npt.NDArray[np.number]", 1), size, fill_value, dtype=dtype or np.intp),
-    )
+    # the count is as wide as a pointer
+    ret = np.bincount(group_idx, minlength=size).astype(dtype or np.intp, copy=False)
+    if fill_value != 0:
+        fill_untouched(group_idx, ret, fill_value)
+    return ret
 
 
 def last_op(
@@ -234,6 +241,34 @@ def string_extreme(
     return ret
 
 
+def _extreme_op(
+    group_idx: npt.NDArray[np.integer],
+    a: AResult,
+    size: int,
+    fill_value: AFillScalar,
+    dtype: npt.DTypeLike | None,
+    is_min: bool,
+) -> AResult:
+    """The smallest (or largest) value of every group."""
+    if is_string_dtype(a.dtype):
+        return string_extreme(group_idx, cast("Any", a), size, fill_value, is_min=is_min)
+    dtype = a.dtype if dtype is None else np.dtype(dtype)
+    if a.dtype.kind == "O":
+        # the values of an object column have no dtype of their own: the seed
+        # of the reduction would be a finfo of a dtype that is not there
+        ret = object_extreme(group_idx, a, size, fill_value, is_min=is_min)
+        return cast("AResult", ret if dtype.kind == "O" else ret.astype(dtype))
+    # the minimum starts from the largest value, the maximum from the smallest
+    seed = maxval(dtype) if is_min else minval(dtype)
+    with np.errstate(invalid="ignore"):
+        ret = np.full(size, fill_value, dtype=dtype)
+    if fill_value != seed:
+        ret[group_idx] = seed
+    with np.errstate(invalid="ignore"):
+        fold_at(np.minimum if is_min else np.maximum, ret, group_idx, a)
+    return ret
+
+
 def min_op(
     group_idx: npt.NDArray[np.integer],
     a: AResult,
@@ -241,22 +276,7 @@ def min_op(
     fill_value: AFillScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> AResult:
-    if is_string_dtype(a.dtype):
-        return string_extreme(group_idx, cast(Any, a), size, fill_value, is_min=True)
-    dtype = a.dtype if dtype is None else np.dtype(dtype)
-    if a.dtype.kind == "O":
-        # the values of an object column have no dtype of their own: the seed
-        # of the reduction would be a finfo of a dtype that is not there
-        ret = object_extreme(group_idx, a, size, fill_value, is_min=True)
-        return cast(AResult, ret if dtype.kind == "O" else ret.astype(dtype))
-    dmax = maxval(dtype)
-    with np.errstate(invalid="ignore"):
-        ret = np.full(size, fill_value, dtype=dtype)
-    if fill_value != dmax:
-        ret[group_idx] = dmax  # min starts from maximum
-    with np.errstate(invalid="ignore"):
-        fold_at(np.minimum, ret, group_idx, a)
-    return ret
+    return _extreme_op(group_idx, a, size, fill_value, dtype, is_min=True)
 
 
 def max_op(
@@ -266,22 +286,7 @@ def max_op(
     fill_value: AFillScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> AResult:
-    if is_string_dtype(a.dtype):
-        return string_extreme(group_idx, cast(Any, a), size, fill_value, is_min=False)
-    dtype = a.dtype if dtype is None else np.dtype(dtype)
-    if a.dtype.kind == "O":
-        # the values of an object column have no dtype of their own: the seed
-        # of the reduction would be a finfo of a dtype that is not there
-        ret = object_extreme(group_idx, a, size, fill_value, is_min=False)
-        return cast(AResult, ret if dtype.kind == "O" else ret.astype(dtype))
-    dmin = minval(dtype)
-    with np.errstate(invalid="ignore"):
-        ret = np.full(size, fill_value, dtype=dtype)
-    if fill_value != dmin:
-        ret[group_idx] = dmin  # max starts from minimum
-    with np.errstate(invalid="ignore"):
-        fold_at(np.maximum, ret, group_idx, a)
-    return ret
+    return _extreme_op(group_idx, a, size, fill_value, dtype, is_min=False)
 
 
 def allnan_op(

@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.npg_numpy.steps import sort_key
+from numpy_groupies.npg_numpy.steps import narrow_group_idx_for_sort
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import ARRAY_FILL_NOT_EMPTY
 
@@ -20,7 +20,7 @@ def array_op(
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.object_]:
     """groups a into separate arrays, keeping the order intact."""
-    order_group_idx = np.argsort(sort_key(group_idx), kind="stable")
+    order_group_idx = np.argsort(narrow_group_idx_for_sort(group_idx), kind="stable")
     counts = np.bincount(group_idx, minlength=size)
     # a block per group - none where there is no group (``np.split`` would
     # answer the one empty block of no split)
@@ -30,13 +30,14 @@ def array_op(
     return blocks_to_object_array(blocks, group_idx, fill_value)
 
 
-def generic_callable(
+def apply_callable_per_group(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
     fill_value: AScalar | None,
     dtype: npt.DTypeLike | None = None,
-    func: Callable[..., AScalar] = lambda g: g,
+    *,
+    func: Callable[..., AScalar],
     **kwargs: Any,
 ) -> npt.NDArray[np.number]:
     """groups a by inds and applies func to each group in turn, into an array."""
