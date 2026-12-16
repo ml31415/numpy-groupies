@@ -115,7 +115,7 @@ def minimum_dtype(x: AFillValue, dtype: npt.DTypeLike | None = np.bool_) -> np.d
     least the value range of ``dtype``.
     """
 
-    def check_type(x: AFillValue, dtype: np.dtype) -> bool:
+    def is_held_by_dtype(x: AFillValue, dtype: np.dtype) -> bool:
         try:
             with np.errstate(invalid="ignore"):
                 converted = np.array(x).astype(dtype)
@@ -132,7 +132,7 @@ def minimum_dtype(x: AFillValue, dtype: npt.DTypeLike | None = np.bool_) -> np.d
         while True:
             try:
                 dtype = np.dtype(dtype_dict[dtype.name])
-                if check_type(x, dtype):
+                if is_held_by_dtype(x, dtype):
                     return np.dtype(dtype)
             except KeyError:
                 if default is not None:
@@ -140,7 +140,7 @@ def minimum_dtype(x: AFillValue, dtype: npt.DTypeLike | None = np.bool_) -> np.d
                 raise ValueError(f"Can not determine dtype of {x!r}")
 
     dtype = np.dtype(dtype)
-    if check_type(x, dtype):
+    if is_held_by_dtype(x, dtype):
         return dtype
 
     if np.issubdtype(dtype, np.inexact):
@@ -203,7 +203,7 @@ _forced_same_type = {
 }
 
 
-def check_dtype(
+def resolve_answer_dtype(
     dtype: npt.DTypeLike | None,
     func_str: str | Callable[..., AScalar],
     a: Any,  # an array of any dtype, or the one python scalar standing for it
@@ -224,7 +224,7 @@ def resolve_output_dtype(
     a_dtype: np.dtype,
     n: int | tuple[int, ...] | None,
 ) -> np.dtype:
-    """The dtype resolution of ``check_dtype`` given the input dtype directly
+    """The dtype resolution of ``resolve_answer_dtype`` given the input dtype directly
     (``n`` is the number of values, needed by the ``sum`` overflow guesses).
     """
     if is_string_dtype(a_dtype):
@@ -340,7 +340,7 @@ def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.
     - unchanged: a flag, a position, a count and the collection, which
       answer in a dtype of their own kind, and a fill of another kind (a
       complex number among real values, a string) - those are refused
-      (``fills.check_fill_of_result``), as is a fill beyond the widest float.
+      (``fills.resolve_result_fill_number``), as is a fill beyond the widest float.
 
     A number is decided by its value (``validation.resolve_fill_number``):
     ``3.0`` among integers is the integer 3, ``3+0j`` among floats the float

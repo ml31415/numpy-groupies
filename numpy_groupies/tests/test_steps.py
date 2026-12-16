@@ -15,9 +15,9 @@ def test_step_indices_length(impl, rng):
     group_idx = np.array([1, 1, 1, 2, 2, 3, 3, 4, 4, 2, 2], dtype=int)
     for _ in range(20):
         rng.shuffle(group_idx)
-        step_cnt_ref = np.count_nonzero(np.diff(group_idx))
-        assert impl.step_count(group_idx) == step_cnt_ref + 1
-        assert len(impl.step_indices(group_idx)) == step_cnt_ref + 2
+        desired_step_cnt = np.count_nonzero(np.diff(group_idx))
+        assert impl.step_count(group_idx) == desired_step_cnt + 1
+        assert len(impl.step_indices(group_idx)) == desired_step_cnt + 2
 
 
 def test_step_indices_fields(impl):

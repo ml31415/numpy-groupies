@@ -185,15 +185,15 @@ def test_every_dispatcher_caches_in_directory_of_package():
     installation directory of an installed package, where it survives the
     uninstallation and leaves a broken installation behind (numba #9312).
     """
-    wanted = numba_cache_dir()
+    desired = numba_cache_dir()
     checked = 0
     for dispatcher in _walk_dispatchers():
         cache = dispatcher._cache
         if isinstance(cache, NullCache):
             # the cache is switched off - there is nothing to check then
             continue
-        assert cache._cache_path == wanted
-        assert cache._cache_file._cache_path == wanted
+        assert cache._cache_path == desired
+        assert cache._cache_file._cache_path == desired
         checked += 1
     assert checked > 0
 

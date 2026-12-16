@@ -28,8 +28,8 @@ from numpy_groupies.dtypes import (
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_fill_kind,
-    check_fill_value,
     resolve_fill_value,
+    resolve_result_fill_value,
 )
 from numpy_groupies.functions import ExtraValues, func_extras
 from numpy_groupies.inputs import (
@@ -79,10 +79,10 @@ from numpy_groupies.validation import (
     check_quantile_arguments,
     check_scalar_input,
     check_topk_input,
-    check_topk_k,
     check_topk_shape,
     is_scalar_input,
     is_string_dtype,
+    resolve_topk_count,
 )
 
 # input dtypes whose 'sum' output dtype depends on the input length (the
@@ -195,24 +195,25 @@ def _driver_fill(handle: KernelHandle, fill_value: AFillValue) -> AFillScalar:
     return 0.0 if handle.assembles else cast("AFillScalar", fill_value)
 
 
-def _check_quantile(func: str) -> Callable[[tuple[Any, ...]], ExtraValues]:
-    """The check of the quantile and of its method - the quantile a fraction,
-    the percentile a percentage, whose kernel scales the argument down itself."""
+def _compose_quantile_arguments_resolver(func: str) -> Callable[[tuple[Any, ...]], ExtraValues]:
+    """The resolver of the arguments of a quantile: it checks the quantile and
+    its method - the quantile a fraction, the percentile a percentage, whose
+    kernel scales the argument down itself - and hands them back."""
 
-    def check(extra: tuple[Any, ...]) -> ExtraValues:
+    def resolve_quantile_arguments(extra: tuple[Any, ...]) -> ExtraValues:
         q, method = extra
         check_quantile_arguments(func, q, method)
         return extra
 
-    return check
+    return resolve_quantile_arguments
 
 
-def _check_topk(extra: tuple[Any, ...]) -> ExtraValues:
-    """The check of the number of the values of the topk: a fraction or a
-    negative k would fail to type inside the compiled driver, saying nothing a
-    caller can act on."""
+def _resolve_topk_arguments(extra: tuple[Any, ...]) -> ExtraValues:
+    """The arguments of the topk, the number of its values resolved to a whole
+    count: a fraction or a negative k would fail to type inside the compiled
+    driver, saying nothing a caller can act on."""
     k, largest = extra
-    return check_topk_k(k), largest
+    return resolve_topk_count(k), largest
 
 
 def _answer_with_placeholders(
@@ -241,14 +242,14 @@ def _answer_with_placeholders(
     return answer_with_placeholders(compute, narrowing, func, fill_value)
 
 
-# the checks of the arguments an operation has of its own, by the name of the
-# function - asked once per call, before the driver is reached
-# what a caller hands over is whatever the caller wrote: the check takes it
-# as it is, and answers the values the driver is called with
-_EXTRA_CHECKS: dict[str, Callable[[tuple[Any, ...]], ExtraValues]] = {
-    "quantile": _check_quantile("quantile"),
-    "percentile": _check_quantile("percentile"),
-    "topk": _check_topk,
+# the resolvers of the arguments an operation has of its own, by the name of
+# the function - asked once per call, before the driver is reached
+# what a caller hands over is whatever the caller wrote: the resolver takes it
+# as it is, checks it, and answers the values the driver is called with
+_EXTRA_ARGUMENT_RESOLVERS: dict[str, Callable[[tuple[Any, ...]], ExtraValues]] = {
+    "quantile": _compose_quantile_arguments_resolver("quantile"),
+    "percentile": _compose_quantile_arguments_resolver("percentile"),
+    "topk": _resolve_topk_arguments,
 }
 
 
@@ -267,7 +268,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
     extra_names = tuple(name for name, _annotation, _default in extras)
     extra_defaults = tuple(KERNEL_ARGUMENT_DEFAULTS.get(name, default) for name, _annotation, default in extras)
     extra_arguments = tuple(zip(extra_names, extra_defaults, strict=True))
-    check_extra = _EXTRA_CHECKS.get(func.removeprefix("nan").removeprefix("tick_"))
+    resolve_extra_arguments = _EXTRA_ARGUMENT_RESOLVERS.get(func.removeprefix("nan").removeprefix("tick_"))
     driver_call = handle.call
     # the sort emits one value per input item and never fills a hole: the
     # empty list the shared fill value resolution hands out for it becomes
@@ -293,8 +294,8 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         extra = extra_defaults
         if kwargs and extra_names:
             extra = tuple([kwargs.pop(name, default) for name, default in extra_arguments])
-            if check_extra is not None:
-                extra = check_extra(extra)
+            if resolve_extra_arguments is not None:
+                extra = resolve_extra_arguments(extra)
         if scalar_default_fill and fill_value is DEFAULT_FILL_VALUE:
             # of the dtype the driver is compiled for: a number, or a string
             fill_value = "" if is_string_dtype(getattr(a, "dtype", None)) else 0
@@ -449,7 +450,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             # backend grants and refuses
             check_topk_input(ndim_idx)
 
-        # TODO: The typecheck should be done by the wrapper itself, not by check_dtype
+        # TODO: The typecheck should be done by the wrapper itself, not by resolve_answer_dtype
         scalar = is_scalar_input(a)
         # a scalar reaches the compiled driver as a full column of that one
         # value, so its dtype is all that is left to resolve the plan from
@@ -629,7 +630,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         requested = dtype is not None
         dtype = np.dtype(dtype) if requested else np.dtype(np.float64)
         fill_value = resolve_fill_value(func, fill_value, dtype)
-        check_fill_value(fill_value, dtype, func=func, requested=requested)
+        resolve_result_fill_value(fill_value, dtype, func=func, requested=requested)
         ret = np.full(flat_size, fill_value, dtype=dtype)
         group_idx = np.ascontiguousarray(group_idx)
 

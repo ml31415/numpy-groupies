@@ -12,11 +12,11 @@ from numpy_groupies.npg_numba import aggregate
 def test_aggregate_out(rng):
     group_idx = rng.integers(0, 6, 300)
     a = rng.random(300)
-    ref = aggregate(group_idx, a, func="sum")
+    desired = aggregate(group_idx, a, func="sum")
     out = np.empty(6)
     ret = aggregate(group_idx, a, func="sum", out=out)
     assert ret is out
-    np.testing.assert_array_equal(out, ref)
+    np.testing.assert_array_equal(out, desired)
     # wrong shape or dtype is rejected
     with pytest.raises(TypeError, match="out must have shape"):
         aggregate(group_idx, a, func="sum", out=np.empty(5))
@@ -30,11 +30,11 @@ def test_aggregate_out(rng):
 def test_uaggregate_out(rng):
     group_idx = rng.integers(0, 6, 300)
     a = rng.random(300)
-    ref = uaggregate(group_idx, a, func="sum")
+    desired = uaggregate(group_idx, a, func="sum")
     out = np.empty(300)
     ret = uaggregate(group_idx, a, func="sum", out=out)
     assert ret is out
-    np.testing.assert_array_equal(out, ref)
+    np.testing.assert_array_equal(out, desired)
     # shape of ret[group_idx] is enforced
     with pytest.raises(ValueError, match="expected shape"):
         uaggregate(group_idx, a, func="sum", out=np.empty(299))
@@ -43,39 +43,39 @@ def test_uaggregate_out(rng):
     # multidimensional group_idx falls back to fancy indexing assignment
     group_idx_2d = rng.integers(0, 3, (2, 40))
     a2 = rng.random(40)
-    ref2 = uaggregate(group_idx_2d, a2, func="sum")
-    out2 = np.empty(ref2.shape)
+    desired2 = uaggregate(group_idx_2d, a2, func="sum")
+    out2 = np.empty(desired2.shape)
     ret2 = uaggregate(group_idx_2d, a2, func="sum", out=out2)
     assert ret2 is out2
-    np.testing.assert_array_equal(out2, ref2)
+    np.testing.assert_array_equal(out2, desired2)
 
 
 def test_aggregate_out_complex(rng):
     group_idx = rng.integers(0, 6, 300)
     a = rng.random(300) + 1j * rng.random(300)
-    ref = aggregate(group_idx, a, func="sum")
+    desired = aggregate(group_idx, a, func="sum")
     out = np.empty(6, dtype=np.complex128)
     ret = aggregate(group_idx, a, func="sum", out=out)
     assert ret is out
-    np.testing.assert_array_equal(out, ref)
+    np.testing.assert_array_equal(out, desired)
     # a real out= would throw the imaginary part away, so it is refused
     with pytest.raises(TypeError, match="dtype complex128"):
         aggregate(group_idx, a, func="sum", out=np.empty(6))
     # var measures a real squared magnitude, so a real out= is the right shape
-    ref_var = aggregate(group_idx, a, func="var")
+    desired_var = aggregate(group_idx, a, func="var")
     out_var = np.empty(6)
     aggregate(group_idx, a, func="var", out=out_var)
-    np.testing.assert_allclose(out_var, ref_var)
+    np.testing.assert_allclose(out_var, desired_var)
 
 
 def test_uaggregate_out_complex(rng):
     group_idx = rng.integers(0, 6, 300)
     a = rng.random(300) + 1j * rng.random(300)
-    ref = uaggregate(group_idx, a, func="sum")
+    desired = uaggregate(group_idx, a, func="sum")
     out = np.empty(300, dtype=np.complex128)
     ret = uaggregate(group_idx, a, out=out, func="sum")
     assert ret is out
-    np.testing.assert_array_equal(out, ref)
+    np.testing.assert_array_equal(out, desired)
     with pytest.raises(TypeError, match="does not match the result dtype"):
         uaggregate(group_idx, a, out=np.empty(300), func="sum")
 

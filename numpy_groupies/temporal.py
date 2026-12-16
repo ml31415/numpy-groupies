@@ -31,11 +31,11 @@ from numpy_groupies.validation import (
     FILL_TEMPORAL_NAMES_NO_ANSWER,
     TEMPORAL_FUNCTION_REFUSED,
     VALUES_DTYPE_FUNCTIONS,
-    check_fill_of_result,
     check_scalar_input,
     check_temporal_dtype,
     fill_kind_refusal,
     fill_unit_refusal,
+    resolve_result_fill_number,
     temporal_fill_refusal,
     tick_range_refusal,
 )
@@ -207,7 +207,7 @@ def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype) -> None:
     if is_tick_number(fill_value):
         # the ticks are int64 and widen for no fill: a tick beyond them is
         # out of their range, in every backend and every function
-        check_fill_of_result(fill_value, np.int64, requested=True)
+        resolve_result_fill_number(fill_value, np.int64, requested=True)
         return
     if is_temporal_scalar(fill_value):
         resolve_temporal_value_tick(fill_value, a_dtype)
@@ -227,7 +227,7 @@ def check_temporal_position_fill(func_name: object, fill_value: AFillValue, dtyp
     Example: ``argmax`` of dates with ``fill_value=2**63`` is a ``ValueError``.
     """
     if dtype is None and (answers_position(func_name) or answers_count(func_name)):
-        check_fill_of_result(fill_value, np.intp, requested=True)
+        resolve_result_fill_number(fill_value, np.intp, requested=True)
 
 
 def resolve_temporal_value_tick(fill_value: Any, a_dtype: np.dtype) -> int:

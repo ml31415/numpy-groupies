@@ -62,9 +62,9 @@ def test_to_labels_matches_pandas(impl):
     pd = pytest.importorskip("pandas")
     column = pd.Series(["b", "a", None, "b", None, "c"])
     codes, uniques = pd.factorize(column, use_na_sentinel=False)
-    result = impl.to_labels(column)
-    assert result.labels.tolist() == codes.tolist()
-    assert result.uniques.tolist()[:2] == list(uniques[:2])
+    actual = impl.to_labels(column)
+    assert actual.labels.tolist() == codes.tolist()
+    assert actual.uniques.tolist()[:2] == list(uniques[:2])
 
 
 def test_to_labels_objects(impl):
@@ -74,10 +74,10 @@ def test_to_labels_objects(impl):
     of the label is the one that appeared first.
     """
     values = np.array(["b", None, "a", None, np.nan, 1, 1.0, np.nan], dtype=object)
-    result = impl.to_labels(values)
-    assert result.labels.tolist() == [0, 1, 2, 1, 3, 4, 4, 3]
-    assert result.uniques[:3].tolist() == ["b", None, "a"]
-    assert type(result.uniques[4]) is int
+    actual = impl.to_labels(values)
+    assert actual.labels.tolist() == [0, 1, 2, 1, 3, 4, 4, 3]
+    assert actual.uniques[:3].tolist() == ["b", None, "a"]
+    assert type(actual.uniques[4]) is int
 
 
 def test_to_labels_refuses_sort_of_uncomparable_objects(impl):
@@ -135,10 +135,10 @@ def test_factorize_is_to_labels(impl, sort):
 
 
 def test_inverse(impl):
-    result = impl.to_labels(["b", "a", "b"])
-    assert result.inverse().tolist() == ["b", "a"]
-    assert result.inverse([1, 0, 1]).tolist() == ["a", "b", "a"]
-    assert result.inverse(result.labels).tolist() == ["b", "a", "b"]
+    actual = impl.to_labels(["b", "a", "b"])
+    assert actual.inverse().tolist() == ["b", "a"]
+    assert actual.inverse([1, 0, 1]).tolist() == ["a", "b", "a"]
+    assert actual.inverse(actual.labels).tolist() == ["b", "a", "b"]
 
 
 def test_labels_feed_aggregate(impl):

@@ -20,33 +20,33 @@ DATA = {
 
 
 def test_groupby_single_key():
-    result = npg.groupby(DATA, "key")["i"].sum()
-    assert result["key"].tolist() == ["a", "b", "c"]
-    assert result["i"].tolist() == [7, 4, 4]
+    actual = npg.groupby(DATA, "key")["i"].sum()
+    assert actual["key"].tolist() == ["a", "b", "c"]
+    assert actual["i"].tolist() == [7, 4, 4]
 
 
 def test_groupby_first_appearance_order():
-    result = npg.groupby(DATA, "key", sort=False)["i"].sum()
-    assert result["key"].tolist() == ["b", "a", "c"]
-    assert result["i"].tolist() == [4, 7, 4]
+    actual = npg.groupby(DATA, "key", sort=False)["i"].sum()
+    assert actual["key"].tolist() == ["b", "a", "c"]
+    assert actual["i"].tolist() == [4, 7, 4]
 
 
 def test_groupby_several_keys():
-    result = npg.groupby(DATA, ["key", "num"])["i"].sum()
-    assert result["key"].tolist() == ["a", "a", "b", "c"]
-    assert result["num"].tolist() == [1, 2, 2, 1]
-    assert result["i"].tolist() == [2, 5, 4, 4]
+    actual = npg.groupby(DATA, ["key", "num"])["i"].sum()
+    assert actual["key"].tolist() == ["a", "a", "b", "c"]
+    assert actual["num"].tolist() == [1, 2, 2, 1]
+    assert actual["i"].tolist() == [2, 5, 4, 4]
 
 
 def test_groupby_keys_as_array():
-    result = npg.groupby(DATA, DATA["num"] % 2)["i"].sum()
-    assert result["key_0"].tolist() == [0, 1]
-    assert result["i"].tolist() == [9, 6]
+    actual = npg.groupby(DATA, DATA["num"] % 2)["i"].sum()
+    assert actual["key_0"].tolist() == [0, 1]
+    assert actual["i"].tolist() == [9, 6]
 
 
 def test_groupby_all_columns_leaves_keys_and_non_numeric_out():
-    result = npg.groupby(DATA, "num").mean()
-    assert list(result) == ["num", "x", "i"]
+    actual = npg.groupby(DATA, "num").mean()
+    assert list(actual) == ["num", "x", "i"]
 
 
 @pytest.mark.parametrize("skipna, sums", [(True, [7.0, 1.0, 4.0]), (False, [7.0, np.nan, 4.0])])
@@ -111,10 +111,10 @@ def test_groupby_takes_integer_keys_as_labels():
     data = {"key": np.array([3, 0, 3, 5, 0]), "i": np.arange(5)}
     grouped = npg.groupby(data, "key")
     assert grouped.grouping.group_idx is data["key"]
-    result = grouped["i"].sum()
+    actual = grouped["i"].sum()
     # the labels no row has are no groups
-    assert result["key"].tolist() == [0, 3, 5]
-    assert result["i"].tolist() == [5, 2, 3]
+    assert actual["key"].tolist() == [0, 3, 5]
+    assert actual["i"].tolist() == [5, 2, 3]
     assert grouped.size()["size"].tolist() == [2, 2, 1]
     unsorted = npg.groupby(data, "key", sort=False)
     assert unsorted.grouping.group_idx is data["key"]
@@ -123,10 +123,10 @@ def test_groupby_takes_integer_keys_as_labels():
 
 def test_groupby_takes_several_integer_keys_without_labelling():
     data = {"a": np.array([1, 0, 1, 1]), "b": np.array([True, False, True, False]), "i": np.arange(4)}
-    result = npg.groupby(data, ["a", "b"])["i"].sum()
-    assert result["a"].tolist() == [0, 1, 1]
-    assert result["b"].tolist() == [False, False, True]
-    assert result["i"].tolist() == [1, 3, 2]
+    actual = npg.groupby(data, ["a", "b"])["i"].sum()
+    assert actual["a"].tolist() == [0, 1, 1]
+    assert actual["b"].tolist() == [False, False, True]
+    assert actual["i"].tolist() == [1, 3, 2]
     assert npg.groupby(data, ["a", "b"]).grouping.size == 4
 
 
@@ -143,8 +143,8 @@ def test_groupby_labels_keys_that_are_no_labels(keys):
 @pytest.mark.parametrize("sort", [True, False])
 def test_groupby_labels_negative_keys_among_several(sort):
     data = {"a": np.array([1, -1, 1, -1]), "b": np.array([0, 3, 0, 2]), "i": np.arange(4)}
-    result = npg.groupby(data, ["a", "b"], sort=sort)["i"].sum()
-    assert sorted(zip(result["a"].tolist(), result["b"].tolist(), result["i"].tolist())) == [
+    actual = npg.groupby(data, ["a", "b"], sort=sort)["i"].sum()
+    assert sorted(zip(actual["a"].tolist(), actual["b"].tolist(), actual["i"].tolist())) == [
         (-1, 2, 3),
         (-1, 3, 1),
         (1, 0, 2),

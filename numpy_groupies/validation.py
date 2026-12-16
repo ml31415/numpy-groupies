@@ -500,7 +500,7 @@ def fill_unit_refusal(fill: Any, a_dtype: Any) -> ValueError:
 
 def tick_range_refusal(fill: Any) -> ValueError:
     """The complaint about a fill whose tick in the unit of the values is
-    beyond the int64 of the ticks, in the words of ``check_fill_of_result``."""
+    beyond the int64 of the ticks, in the words of ``resolve_result_fill_number``."""
     low, high = cast("tuple[int, int]", resolve_integer_range("int64"))
     return ValueError(FILL_OUT_OF_RANGE.format(fill=fill, dtype="int64", low=low, high=high))
 
@@ -626,7 +626,7 @@ def resolve_fill_number(fill_value: AFillValue, result_kind: str) -> AFillValue:
     where the answer is real, and a whole float the python integer it is
     where the answer is an integer or a flag (#344).  Every other fill is
     handed on as it is - one the answer does not hold is refused by
-    ``check_fill_of_result``.
+    ``resolve_result_fill_number``.
 
     Example: ``3+0j`` among floats is ``3.0``, ``3.0`` and ``3+0j`` among
     integers are ``3``; ``3.5`` and ``3+1j`` stay what they are.
@@ -758,7 +758,7 @@ def is_beyond_float_range(fill_value: AFillValue, dtype: npt.DTypeLike) -> bool:
     return False
 
 
-def check_fill_of_result(fill_value: AFillValue, dtype: npt.DTypeLike, requested: bool) -> AFillValue:
+def resolve_result_fill_number(fill_value: AFillValue, dtype: npt.DTypeLike, requested: bool) -> AFillValue:
     """The fill as the number a result of numbers or flags holds it
     (``resolve_fill_number``), refused where the result does not hold it, in every
     backend alike: a fill of another type with a ``TypeError`` - a complex
@@ -1032,7 +1032,7 @@ def check_function_arguments(func: object, kwargs: dict[str, Any]) -> None:
             kwargs.get("method", func_argument_default(base, "method")),
         )
     elif base == "topk":
-        check_topk_k(kwargs.get("k", func_argument_default("topk", "k")))
+        resolve_topk_count(kwargs.get("k", func_argument_default("topk", "k")))
 
 
 # ---------------------------------------------------------------------------
@@ -1050,7 +1050,7 @@ def check_topk_input(ndim_idx: int) -> None:
         raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX)
 
 
-def check_topk_k(k: Any) -> int:
+def resolve_topk_count(k: Any) -> int:
     """``k`` must be a whole, non-negative count of values, asked for itself so
     all backends say the same thing before anything is computed.
     """

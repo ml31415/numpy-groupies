@@ -145,7 +145,7 @@ def test_axis_of_flat_value_changes_nothing(impl):
     plain = _rows(impl.aggregate(group_idx, a, func="topk", k=2))
     for axis in (0, -1):
         np.testing.assert_array_equal(_rows(impl.aggregate(group_idx, a, func="topk", k=2, axis=axis)), plain)
-    np.testing.assert_array_equal(_rows(aggregate_ref_along_axis(group_idx, a, func="topk", axis=0, k=2)), plain)
+    np.testing.assert_array_equal(plain, _rows(aggregate_ref_along_axis(group_idx, a, func="topk", axis=0, k=2)))
 
 
 def test_more_than_matrix_is_refused_by_reference():
@@ -269,14 +269,14 @@ def test_float16_runs_on_float32(impl):
 
 
 @pytest.mark.parametrize(
-    ("largest", "k", "expected"),
+    ("largest", "k", "desired"),
     [
         (True, 3, [[7.0, 7.0, 7.0], [9.0, 5.0, 5.0]]),
         (False, 2, [[1.0, 7.0], [5.0, 5.0]]),
     ],
     ids=["largest", "smallest"],
 )
-def test_border_values_come_from_group(impl, largest, k, expected):
+def test_border_values_come_from_group(impl, largest, k, desired):
     """The k-th value of the group is the border of the selection.
 
     A group whose values are equal at the border has as many of them as the
@@ -287,7 +287,7 @@ def test_border_values_come_from_group(impl, largest, k, expected):
     group_idx = np.array([0, 0, 0, 0, 1, 1, 1])
     a = np.array([7.0, 7.0, 7.0, 1.0, 5.0, 5.0, 9.0])
     answer = _rows(impl.aggregate(group_idx, a, func="topk", k=k, largest=largest))
-    for group, row in enumerate(expected):
+    for group, row in enumerate(desired):
         np.testing.assert_array_equal(answer[group], row)
 
 
@@ -323,6 +323,6 @@ def test_long_rows_match_reference(impl, rng, largest, dtype):
         a = a + 1j * rng.integers(0, 3, 400)
     if is_purepy(impl):
         group_idx, a = group_idx.tolist(), a.tolist()
-    got = impl.aggregate(group_idx, a, func="topk", k=40, largest=largest)
-    want = aggregate_ref(np.asarray(group_idx), np.asarray(a), func="topk", k=40, largest=largest)
-    np.testing.assert_array_equal(np.asarray(got), want)
+    actual = impl.aggregate(group_idx, a, func="topk", k=40, largest=largest)
+    desired = aggregate_ref(np.asarray(group_idx), np.asarray(a), func="topk", k=40, largest=largest)
+    np.testing.assert_array_equal(np.asarray(actual), desired)

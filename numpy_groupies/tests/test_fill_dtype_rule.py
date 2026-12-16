@@ -473,16 +473,16 @@ def _call_id(call):
     return f"{values_word}-{np.shape(group_idx)}-" + ",".join(words)
 
 
-def _assert_answers_alike(impl, got, want, dtype=None):
+def _assert_answers_alike(impl, actual, desired, dtype=None):
     """The answer of a backend is the one of the measure, in its values and,
     where the backend has one, in its dtype - the ``dtype`` the call asks
     for in every backend, pure python's in the python numbers of its kind,
     and of a flag in python's flags."""
-    np.testing.assert_array_equal(np.asarray(got, dtype=want.dtype), want)
+    np.testing.assert_array_equal(np.asarray(actual, dtype=desired.dtype), desired)
     if dtype is not None:
-        assert_requested_dtype(impl, got, want.dtype)
-    elif not is_purepy(impl) or want.dtype == bool:
-        assert np.asarray(got).dtype == want.dtype
+        assert_requested_dtype(impl, actual, desired.dtype)
+    elif not is_purepy(impl) or desired.dtype == bool:
+        assert np.asarray(actual).dtype == desired.dtype
 
 
 @pytest.mark.parametrize("call", _REFUSED_CALLS, ids=_call_id)
@@ -545,11 +545,13 @@ def test_derived_dtype_widens_for_fill_alike(impl, func, values, fill_value):
     every backend - the numba backend used to cut it to an integer.  The
     values are the ones of the group loop; the dtype is the one of the numpy
     backend, whose ladder of the sums the loop knows nothing of."""
-    want = aggregate_ref(GROUP_IDX, values, func=func, fill_value=fill_value)
-    got = impl.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value)
-    np.testing.assert_array_equal(np.asarray(got, dtype=np.float64), want.astype(np.float64))
+    desired = aggregate_ref(GROUP_IDX, values, func=func, fill_value=fill_value)
+    actual = impl.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value)
+    np.testing.assert_array_equal(np.asarray(actual, dtype=np.float64), desired.astype(np.float64))
     if not is_purepy(impl):
-        assert np.asarray(got).dtype == npg_numpy.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value).dtype
+        assert (
+            np.asarray(actual).dtype == npg_numpy.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value).dtype
+        )
 
 
 # the values and the fills out of the range of the dtype derived from them -
@@ -587,14 +589,16 @@ def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx,
     ladder of the package, which the loop knows nothing of: their dtype is
     the one of the numpy backend (``test_dtypes`` pins it)."""
     kwargs = {"func": func, "fill_value": fill_value, **kwargs}
-    want = aggregate_ref(group_idx, values, **kwargs)
-    got = impl.aggregate(group_idx, values, **kwargs)
+    desired = aggregate_ref(group_idx, values, **kwargs)
+    actual = impl.aggregate(group_idx, values, **kwargs)
     # (the python numbers of the pure python backend as the dtype of the loop holds them)
-    np.testing.assert_array_equal(np.asarray(got, dtype=want.dtype).astype(np.float64), want.astype(np.float64))
+    np.testing.assert_array_equal(
+        np.asarray(actual, dtype=desired.dtype).astype(np.float64), desired.astype(np.float64)
+    )
     if not is_purepy(impl):
-        assert np.asarray(got).dtype == npg_numpy.aggregate(group_idx, values, **kwargs).dtype
+        assert np.asarray(actual).dtype == npg_numpy.aggregate(group_idx, values, **kwargs).dtype
         if func in _HANDING_OUT:
-            assert np.asarray(got).dtype == want.dtype
+            assert np.asarray(actual).dtype == desired.dtype
 
 
 # the calls whose answer is wider than the values, computed in the dtype of
@@ -660,8 +664,8 @@ def test_wider_answer_is_computed_in_its_dtype(impl, call):
 def test_widened_answer_into_out():
     """The widened answer of the numba backend is the one its ``out=`` takes."""
     out = np.empty(3)
-    got = npg_numba.aggregate(GROUP_IDX, INTS, func="sum", fill_value=1.5, out=out)
-    assert got is out
+    actual = npg_numba.aggregate(GROUP_IDX, INTS, func="sum", fill_value=1.5, out=out)
+    assert actual is out
     np.testing.assert_array_equal(out, aggregate_ref(GROUP_IDX, INTS, func="sum", fill_value=1.5))
 
 
@@ -728,8 +732,8 @@ def test_derived_dtype_counts_all_rows_of_the_call(
     )
     if not is_purepy(impl):
         # (200 is no int8: a sum of int8 widens to int32 for it)
-        want = np.int32 if fill_value == 200 else ladder_dtype
-        assert np.asarray(impl.aggregate(group_idx, values, **kwargs)).dtype == want
+        desired = np.int32 if fill_value == 200 else ladder_dtype
+        assert np.asarray(impl.aggregate(group_idx, values, **kwargs)).dtype == desired
 
 
 @not_purepy("the pure python backend takes no labels of more dimensions and no axis")
@@ -752,7 +756,7 @@ def test_derived_dtype_counts_all_rows_of_the_call_beyond_one_dimension(impl, gr
     of more dimensions and along an axis as well: 120 of them in groups and
     10 or 20 skipped sum in int32, the dtype of 130 or 140 rows (#274)."""
     kwargs = {"func": "sum", "skip_negative_idx": True, **kwargs}
-    got = impl.aggregate(group_idx, values, **kwargs)
-    want = npg_numpy.aggregate(group_idx, values, **kwargs)
-    np.testing.assert_array_equal(got, want)
-    assert got.dtype == want.dtype == np.int32
+    actual = impl.aggregate(group_idx, values, **kwargs)
+    desired = npg_numpy.aggregate(group_idx, values, **kwargs)
+    np.testing.assert_array_equal(actual, desired)
+    assert actual.dtype == desired.dtype == np.int32

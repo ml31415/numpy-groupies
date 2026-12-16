@@ -58,15 +58,15 @@ def test_arg_alias_axis_coordinates(impl, rng, func, axis, order):
     labels = 1 - np.arange(a.shape[axis]) % 2
     output_shape = list(a.shape)
     output_shape[axis] = 3
-    expected = np.full(output_shape, -1)
+    desired = np.full(output_shape, -1)
     for index in np.ndindex(*output_shape):
         positions = np.flatnonzero(labels == index[normalized_axis])
         if positions.size:
             values = [a[index[:normalized_axis] + (int(p),) + index[normalized_axis + 1 :]] for p in positions]
-            expected[index] = positions[getattr(np, name)(values)]
+            desired[index] = positions[getattr(np, name)(values)]
 
     actual = impl.aggregate(labels, a, func=func, axis=axis, order=order, size=3)
-    np.testing.assert_array_equal(actual, expected)
+    np.testing.assert_array_equal(actual, desired)
 
 
 # The axis of the aggregation is what the case is about, not the function: the
@@ -121,8 +121,8 @@ def test_along_axis(impl, rng, func, size, axis):
     # rest answers one value per group, in the shape of the slices beside it
     assert actual.ndim == a.ndim + (1 if func == "topk" else 0)
 
-    expected = aggregate_ref_along_axis(group_idx, a, func=func, axis=axis, fill_value=fill_value)
-    assert_same_result(actual, expected, func)
+    desired = aggregate_ref_along_axis(group_idx, a, func=func, axis=axis, fill_value=fill_value)
+    assert_same_result(actual, desired, func)
 
 
 def test_not_last_axis_reduction(impl):
@@ -132,8 +132,8 @@ def test_not_last_axis_reduction(impl):
     fill_value = np.nan
     axis = 0
     actual = impl.aggregate(group_idx, a, axis=axis, func=func, fill_value=fill_value)
-    expected = np.array([[np.nan, 3.0], [8.0, 7.0], [5.0, 4.0]])
-    np.testing.assert_allclose(expected, actual)
+    desired = np.array([[np.nan, 3.0], [8.0, 7.0], [5.0, 4.0]])
+    np.testing.assert_allclose(actual, desired)
 
 
 @pytest.mark.parametrize("axis", (0, 1))
@@ -141,26 +141,26 @@ def test_along_axis_multidim(impl, axis):
     # https://github.com/ml31415/numpy-groupies/issues/74
     a = np.arange(15, dtype=float).reshape(3, 5)
     labels = np.array([1, 1, 0, 2, 2]) if axis == 1 else np.array([2, 0, 2])
-    ref = impl.aggregate(labels, a, axis=axis, func="sum")
+    desired = impl.aggregate(labels, a, axis=axis, func="sum")
 
     # a single row/column of labels broadcasts over the remaining axes,
     # so it must give identical results to the equivalent 1d group_idx
     group_idx = labels.reshape(1, -1) if axis == 1 else labels.reshape(-1, 1)
-    np.testing.assert_array_equal(impl.aggregate(group_idx, a, axis=axis, func="sum"), ref)
+    np.testing.assert_array_equal(impl.aggregate(group_idx, a, axis=axis, func="sum"), desired)
 
     # labels may also vary along the non-aggregated axes
     if axis == 1:
         group_idx = np.array([[0, 1, 1, 2, 2], [2, 2, 1, 1, 0], [1, 1, 0, 0, 2]])
-        expected = np.stack([np.bincount(row, weights=vals, minlength=3) for row, vals in zip(group_idx, a)])
+        desired = np.stack([np.bincount(row, weights=vals, minlength=3) for row, vals in zip(group_idx, a)])
     else:
         group_idx = np.array([[0, 1, 2, 2, 1], [1, 1, 0, 2, 1], [2, 0, 2, 0, 0]])
-        expected = np.zeros((3, 5))
+        desired = np.zeros((3, 5))
         for jj in range(a.shape[1]):
             for lbl in range(3):
                 mask = group_idx[:, jj] == lbl
                 if mask.any():
-                    expected[lbl, jj] = a[mask, jj].sum()
-    np.testing.assert_array_equal(impl.aggregate(group_idx, a, axis=axis, func="sum", size=3), expected)
+                    desired[lbl, jj] = a[mask, jj].sum()
+    np.testing.assert_array_equal(impl.aggregate(group_idx, a, axis=axis, func="sum", size=3), desired)
 
 
 @pytest.mark.parametrize(
@@ -173,7 +173,7 @@ def test_one_to_one_axis_shape(impl, func, axis, order):
     data = rows if axis == -1 else rows.T
     labels = np.array([0, 1, 0, 1])
     name = func if isinstance(func, str) else func.__name__
-    expected = np.empty_like(rows)
+    desired = np.empty_like(rows)
     for row in range(2):
         for group in range(2):
             positions = np.flatnonzero(labels == group)
@@ -183,13 +183,13 @@ def test_one_to_one_axis_shape(impl, func, axis, order):
                 values = operation.accumulate(values)
             else:
                 values = getattr(np, name)(values)
-            expected[row, positions] = values
+            desired[row, positions] = values
     if axis == 0:
-        expected = expected.T
+        desired = desired.T
 
     actual = impl.aggregate(labels, data, func=func, axis=axis, order=order)
 
-    np.testing.assert_allclose(actual, expected)
+    np.testing.assert_allclose(actual, desired)
     assert actual.shape == data.shape
 
 
@@ -203,7 +203,7 @@ def test_axis_output_order_preserves_groups(impl, shape, broadcast, func, order)
     if broadcast:
         labels = np.broadcast_to(labels, shape).copy()
         labels = (labels + np.arange(np.prod(shape[:-1])).reshape(shape[:-1] + (1,))) % 2
-    expected = np.empty(shape[:-1] + (2,))
+    desired = np.empty(shape[:-1] + (2,))
     for loc in np.ndindex(shape[:-1]):
         row_labels = labels[loc] if broadcast else labels
         for group in range(2):
@@ -213,11 +213,11 @@ def test_axis_output_order_preserves_groups(impl, shape, broadcast, func, order)
                 value = positions[np.argmax(values)]
             else:
                 value = getattr(np, func)(values)
-            expected[loc + (group,)] = value
+            desired[loc + (group,)] = value
 
     actual = impl.aggregate(labels, data, func=func, axis=-1, order=order)
 
-    np.testing.assert_allclose(actual, expected)
+    np.testing.assert_allclose(actual, desired)
     if func != "argmax":
         assert actual.flags.f_contiguous if order == "F" else actual.flags.c_contiguous
 
@@ -228,13 +228,13 @@ def test_ndim_indexing(impl, rng, ndim, order, outsize=10):
     outshape = tuple([outsize] * ndim)
     group_idx = random_group_idx(rng, (ndim, nindices), outsize)
     a = random_values(rng, group_idx.shape[1])
-    res = impl.aggregate(group_idx, a, size=outshape, order=order)
+    actual = impl.aggregate(group_idx, a, size=outshape, order=order)
     if ndim > 1 and order == "F":
         # 1d arrays always return False here
-        assert np.isfortran(res)
+        assert np.isfortran(actual)
     else:
-        assert not np.isfortran(res)
-    assert res.shape == outshape
+        assert not np.isfortran(actual)
+    assert actual.shape == outshape
 
 
 @pytest.mark.parametrize("size", [None, (10, 2)])
@@ -255,13 +255,13 @@ def test_ndim_group_idx(impl, size, order):
     assert counted.shape == (10, 2)
 
     # the coordinate a column of the labels names is the cell it fills
-    want = np.zeros((10, 2), dtype=int)
+    desired = np.zeros((10, 2), dtype=int)
     for col in range(group_idx.shape[1]):
-        want[group_idx[0, col], group_idx[1, col]] += 1
-    np.testing.assert_array_equal(counted, want)
+        desired[group_idx[0, col], group_idx[1, col]] += 1
+    np.testing.assert_array_equal(counted, desired)
 
     summed = impl.aggregate(group_idx, 2.5, func="sum", size=size, order=order, fill_value=0.0)
-    np.testing.assert_allclose(summed, want * 2.5)
+    np.testing.assert_allclose(summed, desired * 2.5)
 
 
 def test_more_than_a_row_per_dimension_is_refused_in_one_sentence(impl):
@@ -297,12 +297,12 @@ def test_holes_in_multidim_size(impl):
     group_idx = np.array(list(itertools.product(range(3), range(4)))).T
     group_idx, a = group_idx[:, :-1], np.arange(11, dtype=float)
 
-    for func, expected in (("sum", 0.0), ("prod", 1.0), ("mean", np.nan), ("argmax", -1)):
-        res = impl.aggregate(group_idx, a, func=func, size=(3, 4))
-        assert res[2, 3] == expected or expected != expected
+    for func, desired in (("sum", 0.0), ("prod", 1.0), ("mean", np.nan), ("argmax", -1)):
+        actual = impl.aggregate(group_idx, a, func=func, size=(3, 4))
+        assert actual[2, 3] == desired or desired != desired
 
-    res = impl.aggregate(group_idx, a, func="array", size=(3, 4))
-    assert len(res[2, 3]) == 0
+    actual = impl.aggregate(group_idx, a, func="array", size=(3, 4))
+    assert len(actual[2, 3]) == 0
 
 
 @pytest.mark.parametrize("func", ["sort", "cumsum", "cumprod"])
@@ -319,16 +319,16 @@ def test_argreduction_nD_array_1D_idx(impl):
     group_idx = np.array([0, 0, 2, 2, 2, 1, 1, 2, 2, 1, 1, 0], dtype=int)
     a = np.array([[1] * 12, [1] * 12])
     actual = impl.aggregate(group_idx, a, axis=-1, func="argmax")
-    expected = np.array([[0, 5, 2], [0, 5, 2]])
-    np.testing.assert_equal(actual, expected)
+    desired = np.array([[0, 5, 2], [0, 5, 2]])
+    np.testing.assert_equal(actual, desired)
 
 
 def test_argreduction_negative_fill_value(impl):
     group_idx = np.array([0, 0, 2, 2, 2, 1, 1, 2, 2, 1, 1, 0], dtype=int)
     a = np.array([[1] * 12, [np.nan] * 12])
     actual = impl.aggregate(group_idx, a, axis=-1, fill_value=-1, func="argmax")
-    expected = np.array([[0, 5, 2], [-1, -1, -1]])
-    np.testing.assert_equal(actual, expected)
+    desired = np.array([[0, 5, 2], [-1, -1, -1]])
+    np.testing.assert_equal(actual, desired)
 
 
 @pytest.mark.parametrize(["ndim", "order"], list(itertools.product([2, 3], ["C", "F"])))
@@ -343,10 +343,10 @@ def test_matches_group_loop(impl, block, ndim, order):
     size = (block.size, 2, 3)[:ndim]
     group_idx = np.vstack(rows)
 
-    got = impl.aggregate(group_idx, block.a, func="sum", size=size, order=order, fill_value=0)
-    want = aggregate_ref(group_idx, block.a, func="sum", size=size, fill_value=0)
-    assert got.shape == size
-    np.testing.assert_allclose(got, want, rtol=10**-10)
+    actual = impl.aggregate(group_idx, block.a, func="sum", size=size, order=order, fill_value=0)
+    desired = aggregate_ref(group_idx, block.a, func="sum", size=size, fill_value=0)
+    assert actual.shape == size
+    np.testing.assert_allclose(actual, desired, rtol=10**-10)
 
 
 @pytest.mark.parametrize("group_idx", [[[0, 1, 2], [0, 1, 1]], [0, 1, 2]], ids=["labels per row", "labels of axis"])
@@ -378,8 +378,10 @@ def test_axis_position_is_not_taken_for_fill_value(impl, func, fill_value, shape
     if "min" in func:
         a = -a
     a = a.astype(dtype)
-    got = impl.aggregate(np.array([0, 0, 1]), a, func=func, axis=axis, size=3, fill_value=fill_value, dtype=out_dtype)
+    actual = impl.aggregate(
+        np.array([0, 0, 1]), a, func=func, axis=axis, size=3, fill_value=fill_value, dtype=out_dtype
+    )
     fill = -1 if fill_value is DEFAULT_FILL_VALUE else fill_value
-    want = np.broadcast_to(np.array([1, 2, fill], dtype=out_dtype or np.intp), shape[:-1] + (3,))
+    desired = np.broadcast_to(np.array([1, 2, fill], dtype=out_dtype or np.intp), shape[:-1] + (3,))
     # (a bool fill is the integer it is, and turns no position into a bool)
-    np.testing.assert_array_equal(got, want, strict=True)
+    np.testing.assert_array_equal(actual, desired, strict=True)

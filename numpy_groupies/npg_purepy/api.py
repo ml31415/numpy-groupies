@@ -13,10 +13,10 @@ from typing import TYPE_CHECKING, Any, cast
 
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
-    check_fill_and_dtype,
     check_fill_kind,
-    check_fill_value,
+    resolve_call_fill_value,
     resolve_fill_value,
+    resolve_result_fill_value,
     unwrap_scalar_fill,
 )
 from numpy_groupies.functions import (
@@ -64,13 +64,13 @@ from numpy_groupies.validation import (
     check_requested_dtype,
     check_scalar_input,
     check_string_function,
-    check_topk_k,
     count_dimensions,
     count_groups,
     is_integer_dtype,
     is_scalar_input,
     resolve_dtype_kind,
     resolve_fill_number,
+    resolve_topk_count,
     temporal_kind,
 )
 
@@ -222,7 +222,7 @@ def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value
     if values_dtype.kind not in "biufc":
         return
     derived = resolve_output_dtype(None, funcname, values_dtype, n)
-    check_fill_value(fill_value, widen_for_fill(funcname, derived, fill_value), func=funcname, requested=False)
+    resolve_result_fill_value(fill_value, widen_for_fill(funcname, derived, fill_value), func=funcname, requested=False)
 
 
 def _check_narrowed_answer(funcname: str, dtype: npt.DTypeLike, vals: Sequence[Any], n: int, ret: list[Any]) -> None:
@@ -290,7 +290,7 @@ def aggregate(
     # here, a sequence of python values below; a fill of no dimension is the
     # scalar it holds
     fill_value = unwrap_scalar_fill(fill_value)
-    fill_value = check_fill_and_dtype(funcname, fill_value, dtype, getattr(vals, "dtype", None))
+    fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(vals, "dtype", None))
     check_function_arguments(funcname, kwargs)
 
     if len(idx) == 0:
@@ -333,7 +333,7 @@ def aggregate(
     k = 0
     largest = True
     if op is _topk:
-        k = check_topk_k(kwargs.get("k", func_argument_default("topk", "k")))
+        k = resolve_topk_count(kwargs.get("k", func_argument_default("topk", "k")))
         largest = kwargs.get("largest", func_argument_default("topk", "largest"))
 
     for value in idx:

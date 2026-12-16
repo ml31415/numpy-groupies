@@ -59,8 +59,8 @@ def test_python_and_jitted_signature_of_kernel_are_one():
 def test_kernel_carries_arguments_of_function_and_no_others():
     for name, typing_function in kernel_stub._TYPING_FUNCTIONS.items():
         extras = [extra for extra, _annotation, _default in func_extras(name)]
-        expected = ["group_idx", "a", *extras, "size", "fill_value", "skip_negative_idx"]
-        assert list(signature(typing_function).parameters) == expected, name
+        desired = ["group_idx", "a", *extras, "size", "fill_value", "skip_negative_idx"]
+        assert list(signature(typing_function).parameters) == desired, name
 
 
 def test_kernel_argument_matches_function_argument():
@@ -77,9 +77,9 @@ def test_kernel_argument_matches_function_argument():
         for extra, annotation, default in func_extras(name):
             parameter = parameters[extra]
             assert parameter.annotation.__name__ == annotation, name
-            expected = kernel_stub.KERNEL_ARGUMENT_DEFAULTS.get(extra, default)
-            assert parameter.default == expected, name
-            assert type(parameter.default) is type(expected), name
+            desired = kernel_stub.KERNEL_ARGUMENT_DEFAULTS.get(extra, default)
+            assert parameter.default == desired, name
+            assert type(parameter.default) is type(desired), name
 
 
 def test_python_call_answers_in_dtype_of_jitted_one():
@@ -97,7 +97,7 @@ def test_python_call_answers_in_dtype_of_jitted_one():
 
 
 @pytest.mark.parametrize(
-    "kernel_name, values, expected_dtype",
+    "kernel_name, values, desired_dtype",
     [
         ("mean", FLOAT_A.astype(np.float32), np.float32),
         ("mean", INT_A, np.float64),
@@ -107,24 +107,24 @@ def test_python_call_answers_in_dtype_of_jitted_one():
         ("min", INT_A, np.int64),
     ],
 )
-def test_dtype_rules(kernel_name, values, expected_dtype):
+def test_dtype_rules(kernel_name, values, desired_dtype):
     stub = getattr(npg_numba, kernel_name)
 
     @njit_stable
     def caller(group_idx, a):
         return stub(group_idx, a)
 
-    assert caller(GROUP_IDX, values).dtype == expected_dtype
+    assert caller(GROUP_IDX, values).dtype == desired_dtype
 
 
 def test_layer1_layer2_share_driver():
     """The python-level aggregate() and the kernels use one compiled artifact
     - spot-check that both paths return bit-identical values."""
     name, values = "var", FLOAT_A
-    expected = layer2_result(name, values, ddof=1)
-    result = kernel_result(name, values, ddof=1)
-    assert result.dtype == expected.dtype
-    assert result.tobytes() == expected.tobytes()
+    desired = layer2_result(name, values, ddof=1)
+    actual = kernel_result(name, values, ddof=1)
+    assert actual.dtype == desired.dtype
+    assert actual.tobytes() == desired.tobytes()
 
 
 def _all_drivers():
@@ -246,7 +246,7 @@ def _reference(name, group_idx, n_groups_requested, skip_negative_idx):
     size = None if n_groups_requested < 0 else n_groups_requested
     if "tick_" in name:
         durations = values.view("m8[ns]")
-        expected = aggregate_ref(
+        desired = aggregate_ref(
             group_idx,
             durations,
             func=name.replace("tick_", ""),
@@ -255,7 +255,7 @@ def _reference(name, group_idx, n_groups_requested, skip_negative_idx):
             skip_negative_idx=skip_negative_idx,
             **kwargs,
         )
-        return expected.view(np.int64)
+        return desired.view(np.int64)
     if name == "array":
         # the collecting function places no fill: a group without a value
         # holds the empty sequence, the default of the reference
@@ -265,17 +265,19 @@ def _reference(name, group_idx, n_groups_requested, skip_negative_idx):
     )
 
 
-def _assert_answer(name, result, expected):
+def _assert_answer(name, actual, desired):
     """The answer of a driver is the one of the reference - group by group for
     the collecting function, whose driver hands out the list of the groups."""
     if name == "array":
-        assert len(result) == len(expected)
-        for one, wanted in zip(result, expected):
+        assert len(actual) == len(desired)
+        for actual_group, desired_group in zip(actual, desired):
             # strict: an empty group is the empty sequence, not a scalar that
             # an empty array would broadcast against
-            np.testing.assert_array_equal(one, np.asarray(wanted, dtype=one.dtype), strict=True)
+            np.testing.assert_array_equal(
+                actual_group, np.asarray(desired_group, dtype=actual_group.dtype), strict=True
+            )
         return
-    np.testing.assert_allclose(result, expected, rtol=1e-12, equal_nan=True)
+    np.testing.assert_allclose(actual, desired, rtol=1e-12, equal_nan=True)
 
 
 @pytest.mark.parametrize("n_groups_requested", [-1, 4, 6], ids=["scanned", "resolved", "larger"])
@@ -285,8 +287,8 @@ def test_sequential_driver_resolves_n_groups_itself(name, n_groups_requested):
     groups the call asks for - -1: none, so one past the largest index - or
     from the one a parallel driver resolved already and hands on, which comes
     back without a scan: the answer of the reference to both."""
-    result = _call_sequential_driver(name, GROUP_IDX, n_groups_requested, False)
-    _assert_answer(name, result, _reference(name, GROUP_IDX, n_groups_requested, False))
+    actual = _call_sequential_driver(name, GROUP_IDX, n_groups_requested, False)
+    _assert_answer(name, actual, _reference(name, GROUP_IDX, n_groups_requested, False))
 
 
 @pytest.mark.parametrize(
@@ -311,5 +313,5 @@ def test_sequential_driver_skips_negative_indices_on_request(name):
     """A negative index the call asks to skip is no complaint: its row
     belongs to no group - the answer of the reference."""
     group_idx = np.where(np.arange(len(GROUP_IDX)) == 1, -1, GROUP_IDX)
-    result = _call_sequential_driver(name, group_idx, -1, True)
-    _assert_answer(name, result, _reference(name, group_idx, -1, True))
+    actual = _call_sequential_driver(name, group_idx, -1, True)
+    _assert_answer(name, actual, _reference(name, group_idx, -1, True))

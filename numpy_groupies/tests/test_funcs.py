@@ -28,25 +28,25 @@ pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_len(impl, group_size):
     group_idx = np.arange(0, 100, 2, dtype=int).repeat(group_size)
     a = np.arange(group_idx.size)
-    res = np.asarray(impl.aggregate(group_idx, a, func="len"))
-    ref = impl.aggregate(group_idx, 1, func="sum")
-    assert issubclass(res.dtype.type, np.integer)
-    np.testing.assert_array_equal(res, ref)
+    actual = np.asarray(impl.aggregate(group_idx, a, func="len"))
+    desired = impl.aggregate(group_idx, 1, func="sum")
+    assert issubclass(actual.dtype.type, np.integer)
+    np.testing.assert_array_equal(actual, desired)
     group_idx = np.arange(0, 100, dtype=int).repeat(group_size)
     a = np.arange(group_idx.size)
-    res = np.asarray(impl.aggregate(group_idx, a, func=len))
-    assert np.all(res == group_size)
+    actual = np.asarray(impl.aggregate(group_idx, a, func=len))
+    assert np.all(actual == group_size)
 
 
 @pytest.mark.parametrize("first_last", ["first", "last"])
 def test_first_last(impl, first_last):
     group_idx = np.arange(0, 100, 2, dtype=int).repeat(5)
     a = np.arange(group_idx.size)
-    res = impl.aggregate(group_idx, a, func=first_last, fill_value=-1)
-    ref = np.zeros(np.max(group_idx) + 1)
-    ref.fill(-1)
-    ref[::2] = np.arange(0 if first_last == "first" else 4, group_idx.size, 5, dtype=int)
-    np.testing.assert_array_equal(res, ref)
+    actual = impl.aggregate(group_idx, a, func=first_last, fill_value=-1)
+    desired = np.zeros(np.max(group_idx) + 1)
+    desired.fill(-1)
+    desired[::2] = np.arange(0 if first_last == "first" else 4, group_idx.size, 5, dtype=int)
+    np.testing.assert_array_equal(actual, desired)
 
 
 @pytest.mark.parametrize("size", [3, 20])
@@ -55,9 +55,9 @@ def test_first_last(impl, first_last):
 def test_ddof(impl, rng, func, ddof, dtype, size):
     group_idx = np.zeros(size, dtype=int)
     a = random_values(rng, group_idx.size).astype(dtype)
-    res = impl.aggregate(group_idx, a, func, ddof=ddof)
+    actual = impl.aggregate(group_idx, a, func, ddof=ddof)
     ref_func = {"std": np.std, "var": np.var}.get(func)
-    ref = ref_func(a.astype(np.float64), ddof=ddof)
+    desired = ref_func(a.astype(np.float64), ddof=ddof)
     # the tolerance follows the input precision - a float16 keeps roughly
     # three decimal digits, and the pure python implementation accumulates its
     # squares in float16 steps, so the reduced statistic may sit a hundredth
@@ -66,7 +66,7 @@ def test_ddof(impl, rng, func, ddof, dtype, size):
     # place off, 1.9e-6 at a value of 1.8 - the data of the test depends on
     # the tests the worker ran before it)
     tol = {np.float16: 1e-2, np.float32: 1e-5, np.float64: 1e-10}[dtype]
-    assert abs(res[0] - ref) < tol
+    assert abs(actual[0] - desired) < tol
 
 
 @pytest.mark.parametrize("func", ["var", "std", "nanvar", "nanstd"])
@@ -84,32 +84,32 @@ def test_group_without_degrees_of_freedom_takes_fill_value(impl, func, ddof, fil
     group_idx = np.array([0, 0, 1, 1, 1])
     a = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
     kwargs = {} if fill_value is None else {"fill_value": fill_value}
-    res = np.asarray(impl.aggregate(group_idx, a, func=func, ddof=ddof, **kwargs))
-    want = np.asarray(aggregate_ref(group_idx, a, func=func, ddof=ddof, **kwargs))
-    np.testing.assert_allclose(res, want, equal_nan=True)
+    actual = np.asarray(impl.aggregate(group_idx, a, func=func, ddof=ddof, **kwargs))
+    desired = np.asarray(aggregate_ref(group_idx, a, func=func, ddof=ddof, **kwargs))
+    np.testing.assert_allclose(actual, desired, equal_nan=True)
     # the group of two values has no degrees of freedom from a ddof of two on,
     # the group of three from a ddof of three on
     for group, count in ((0, 2), (1, 3)):
         if count - ddof <= 0:
             if fill_value is None:
-                assert np.isnan(res[group])
+                assert np.isnan(actual[group])
             else:
-                assert res[group] == fill_value
+                assert actual[group] == fill_value
 
 
 def test_mean(impl):
     group_idx = np.array([0, 0, 0, 0, 3, 3, 3, 3])
     a = np.arange(len(group_idx))
 
-    res = impl.aggregate(group_idx, a, func="mean")
-    np.testing.assert_allclose(res, [1.5, np.nan, np.nan, 5.5], equal_nan=True)
+    actual = impl.aggregate(group_idx, a, func="mean")
+    np.testing.assert_allclose(actual, [1.5, np.nan, np.nan, 5.5], equal_nan=True)
 
 
 # the reductions that name a value of a group: the position of the extreme and
 # the extreme itself - over the values that make the difference, an infinity
 # among them
 _REDUCTION_CASES = [
-    # (group_idx, a, {func: expected})
+    # (group_idx, a, {func: desired})
     (
         np.array([0, 0, 0, 0, 3, 3, 3, 3]),
         np.array([4, 4, 3, 1, 10, 9, 9, 11]),
@@ -130,26 +130,26 @@ _REDUCTION_CASES = [
 ]
 
 
-@pytest.mark.parametrize(("group_idx", "a", "expected"), _REDUCTION_CASES)
-def test_reductions_pointing_at_value(impl, group_idx, a, expected):
+@pytest.mark.parametrize(("group_idx", "a", "desired_by_func"), _REDUCTION_CASES)
+def test_reductions_pointing_at_value(impl, group_idx, a, desired_by_func):
     """The extreme of a group, and the position of it in the input.
 
     The position is one in the input, not one in an array the backend had to
     build on the way to it, and a group that is never named takes the fill
     value of the function.
     """
-    for func, want in expected.items():
-        res = impl.aggregate(group_idx, a, func=func, fill_value=-1)
-        np.testing.assert_array_equal(res, want, err_msg=func)
+    for func, desired in desired_by_func.items():
+        actual = impl.aggregate(group_idx, a, func=func, fill_value=-1)
+        np.testing.assert_array_equal(actual, desired, err_msg=func)
 
 
 def test_cumsum(impl):
     group_idx = np.array([4, 3, 3, 4, 4, 1, 1, 1, 7, 8, 7, 4, 3, 3, 1, 1])
     a = np.array([3, 4, 1, 3, 9, 9, 6, 7, 7, 0, 8, 2, 1, 8, 9, 8])
-    ref = np.array([3, 4, 5, 6, 15, 9, 15, 22, 7, 0, 15, 17, 6, 14, 31, 39])
+    desired = np.array([3, 4, 5, 6, 15, 9, 15, 22, 7, 0, 15, 17, 6, 14, 31, 39])
 
-    res = impl.aggregate(group_idx, a, func="cumsum")
-    np.testing.assert_array_equal(res, ref)
+    actual = impl.aggregate(group_idx, a, func="cumsum")
+    np.testing.assert_array_equal(actual, desired)
 
 
 def test_cumsum_accuracy(impl):
@@ -157,17 +157,17 @@ def test_cumsum_accuracy(impl):
     group_idx = np.array([0, 0, 0, 0, 1])
 
     actual = impl.aggregate(group_idx, array, axis=-1, func="cumsum")
-    expected = array
-    np.testing.assert_allclose(actual, expected)
+    desired = array
+    np.testing.assert_allclose(actual, desired)
 
 
 def test_cummax(impl):
     group_idx = np.array([4, 3, 3, 4, 4, 1, 1, 1, 7, 8, 7, 4, 3, 3, 1, 1])
     a = np.array([3, 4, 1, 3, 9, 9, 6, 7, 7, 0, 8, 2, 1, 8, 9, 8])
-    ref = np.array([3, 4, 4, 3, 9, 9, 9, 9, 7, 0, 8, 9, 4, 8, 9, 9])
+    desired = np.array([3, 4, 4, 3, 9, 9, 9, 9, 7, 0, 8, 9, 4, 8, 9, 9])
 
-    res = impl.aggregate(group_idx, a, func="cummax")
-    np.testing.assert_array_equal(res, ref)
+    actual = impl.aggregate(group_idx, a, func="cummax")
+    np.testing.assert_array_equal(actual, desired)
 
 
 # the running values of a group, over values of every kind: a nan at the start
@@ -207,11 +207,11 @@ def test_running_functions_match_reference(impl, func, values, call):
     if call.get("skip_negative_idx"):
         group_idx[[4, 10]] = -1
     a = _RUNNING_VALUES[values]
-    res = impl.aggregate(group_idx, a, func=func, **call)
+    actual = impl.aggregate(group_idx, a, func=func, **call)
     with np.errstate(all="ignore"):
-        ref = aggregate_ref(group_idx, a, func=func, **call)
-    np.testing.assert_allclose(np.asarray(res, dtype=np.float64), ref.astype(np.float64), equal_nan=True)
-    assert_result_dtype(impl, res, resolve_output_dtype(call.get("dtype"), func, a.dtype, a.size))
+        desired = aggregate_ref(group_idx, a, func=func, **call)
+    np.testing.assert_allclose(np.asarray(actual, dtype=np.float64), desired.astype(np.float64), equal_nan=True)
+    assert_result_dtype(impl, actual, resolve_output_dtype(call.get("dtype"), func, a.dtype, a.size))
 
 
 # a negative zero alone in its group: the running sum and product start at it,
@@ -229,11 +229,11 @@ _SIGNED_ZEROS = {
 def test_running_value_keeps_the_sign_of_a_zero(impl, func, values):
     a = _SIGNED_ZEROS[values]
     group_idx = np.zeros(a.size, dtype=int)
-    res = np.asarray(impl.aggregate(group_idx, a, func=func), dtype=a.dtype)
-    ref = aggregate_ref(group_idx, a, func=func)
-    np.testing.assert_array_equal(res, ref)
+    actual = np.asarray(impl.aggregate(group_idx, a, func=func), dtype=a.dtype)
+    desired = aggregate_ref(group_idx, a, func=func)
+    np.testing.assert_array_equal(actual, desired)
     for part in (np.real, np.imag):
-        np.testing.assert_array_equal(np.signbit(part(res)), np.signbit(part(ref)))
+        np.testing.assert_array_equal(np.signbit(part(actual)), np.signbit(part(desired)))
 
 
 def test_trapezoid(impl):
@@ -255,17 +255,17 @@ def test_trapezoid(impl):
 def test_sort(impl, order):
     group_idx = np.array([3, 3, 3, 2, 2, 2, 1, 1, 1])
     a = np.array([3, 2, 1, 3, 4, 5, 5, 10, 1])
-    ref_normal = np.array([1, 2, 3, 3, 4, 5, 1, 5, 10])
-    ref_reverse = np.array([3, 2, 1, 5, 4, 3, 10, 5, 1])
+    desired_normal = np.array([1, 2, 3, 3, 4, 5, 1, 5, 10])
+    desired_reverse = np.array([3, 2, 1, 5, 4, 3, 10, 5, 1])
     reverse = order == "reverse"
-    ref = ref_reverse if reverse else ref_normal
+    desired = desired_reverse if reverse else desired_normal
 
-    res = impl.aggregate(group_idx, a, func="sort", reverse=reverse)
-    np.testing.assert_array_equal(res, ref)
+    actual = impl.aggregate(group_idx, a, func="sort", reverse=reverse)
+    np.testing.assert_array_equal(actual, desired)
 
 
 @pytest.mark.parametrize(
-    ("a", "ref"),
+    ("a", "desired"),
     [
         (np.array([-128, 5, 0, -3], dtype=np.int8), [5, 0, -3, -128]),
         (np.array([3, 1, 0, 200], dtype=np.uint8), [200, 3, 1, 0]),
@@ -274,13 +274,13 @@ def test_sort(impl, order):
     ],
     ids=["int8-min", "uint8-zero", "uint64-zero", "bool"],
 )
-def test_sort_reverse_descends(impl, a, ref):
+def test_sort_reverse_descends(impl, a, desired):
     # reversing must not come from negating the values: the smallest value of a
     # signed dtype survives negation as itself, a zero of an unsigned one stays
     # the smallest key, and booleans cannot be negated at all
     group_idx = np.zeros(a.size, dtype=int)
-    res = impl.aggregate(group_idx, a, func="sort", reverse=True)
-    np.testing.assert_array_equal(np.asarray(res), ref)
+    actual = impl.aggregate(group_idx, a, func="sort", reverse=True)
+    np.testing.assert_array_equal(np.asarray(actual), desired)
 
 
 @pytest.mark.parametrize("size", [1, 2, 3, 8, 16, 31, 32, 33, 40, 500, 5000])
@@ -308,13 +308,13 @@ def test_sort_of_group_matches_reference(impl, rng, size, dtype):
     group_idx = np.zeros(size, dtype=int)
 
     for reverse in (False, True):
-        res = impl.aggregate(group_idx, a, func="sort", reverse=reverse)
-        ref = aggregate_ref(group_idx, a, func="sort", reverse=reverse)
-        np.testing.assert_array_equal(res, ref)
+        actual = impl.aggregate(group_idx, a, func="sort", reverse=reverse)
+        desired = aggregate_ref(group_idx, a, func="sort", reverse=reverse)
+        np.testing.assert_array_equal(actual, desired)
 
 
 def test_reference_answers_input_without_value():
     """The group loop has no group to ask for the dtype of an empty answer."""
-    got = aggregate_ref(np.array([], dtype=np.intp), np.array([], dtype=np.float32), func="cumsum", size=3)
-    assert got.shape == (0,)
-    assert got.dtype == np.float32
+    actual = aggregate_ref(np.array([], dtype=np.intp), np.array([], dtype=np.float32), func="cumsum", size=3)
+    assert actual.shape == (0,)
+    assert actual.dtype == np.float32

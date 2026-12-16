@@ -64,9 +64,9 @@ def test_skipped_rows_are_in_no_group(impl, rng, func, size):
     a[rng.random(80) < 0.1] = np.nan
     # the default fill of a skipped row, and the caller's
     for kwargs in ({}, _fill_of(func)) if answers_one_per_item(func) else ({},):
-        got = _call(impl, group_idx, a, func, size=size, skip_negative_idx=True, **kwargs)
-        want = aggregate_ref(group_idx, a, func=func, size=size, skip_negative_idx=True, **kwargs)
-        assert_same_result(got, want, func, atol=1e-12)
+        actual = _call(impl, group_idx, a, func, size=size, skip_negative_idx=True, **kwargs)
+        desired = aggregate_ref(group_idx, a, func=func, size=size, skip_negative_idx=True, **kwargs)
+        assert_same_result(actual, desired, func, atol=1e-12)
 
 
 @not_purepy
@@ -87,10 +87,10 @@ def test_skipped_rows_of_temporal_values(impl, func, unit):
     # (the mean and the median of the group 0 leave a half of a tick, cut
     # towards zero by numpy and the package alike - #282)
     a = np.array([3, 5, np.iinfo(np.int64).min, 2, 7, 4, 9]).view(unit)
-    got = impl.aggregate(group_idx, a, func, skip_negative_idx=True)
-    want = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True)
-    assert np.asarray(got).dtype == want.dtype
-    np.testing.assert_array_equal(got, want)
+    actual = impl.aggregate(group_idx, a, func, skip_negative_idx=True)
+    desired = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True)
+    assert np.asarray(actual).dtype == desired.dtype
+    np.testing.assert_array_equal(actual, desired)
 
 
 # ---------------------------------------------------------------------------
@@ -129,13 +129,13 @@ def test_every_label_negative(impl, func, a, labels):
     if answers_one_per_item(func):
         row_fill = a[0] if is_temporal else _ROW_FILL
         for kwargs in ({"fill_value": row_fill}, {}):
-            got = _call(impl, group_idx, a, func, skip_negative_idx=True, **kwargs)
-            want = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True, **kwargs)
-            assert_same_result(got, want, func)
+            actual = _call(impl, group_idx, a, func, skip_negative_idx=True, **kwargs)
+            desired = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True, **kwargs)
+            assert_same_result(actual, desired, func)
         return
     assert len(_call(impl, group_idx, a, func, skip_negative_idx=True)) == 0
-    got = _call(impl, group_idx, a, func, size=3, skip_negative_idx=True)
-    assert_same_result(got, aggregate_ref(group_idx, a, func=func, size=3, skip_negative_idx=True), func)
+    actual = _call(impl, group_idx, a, func, size=3, skip_negative_idx=True)
+    assert_same_result(actual, aggregate_ref(group_idx, a, func=func, size=3, skip_negative_idx=True), func)
 
 
 # ---------------------------------------------------------------------------
@@ -185,27 +185,32 @@ def test_refused(impl, case):
 @pytest.mark.parametrize(
     "case",
     [
-        {"group_idx": [0, -1, 1, 0], "a": 1, "func": "sum", "want": [2, 1]},
+        {"group_idx": [0, -1, 1, 0], "a": 1, "func": "sum", "desired": [2, 1]},
         {
             "group_idx": np.array([0, 2, 1, 2], np.uint32),
             "a": [1.0, 2.0, 3.0, 4.0],
             "func": "sum",
             "skip": (False, True),
-            "want": [1, 3, 6],
+            "desired": [1, 3, 6],
         },
-        {"group_idx": [0, -1, 1, 0], "a": np.array(["b", "zz", "a", "a"]), "func": "max", "want": ["b", "a"]},
-        {"group_idx": [0, -1, 1, 0], "a": np.array(["b", "zz", "a", "a"]), "func": "sort", "want": ["a", "", "a", "b"]},
+        {"group_idx": [0, -1, 1, 0], "a": np.array(["b", "zz", "a", "a"]), "func": "max", "desired": ["b", "a"]},
+        {
+            "group_idx": [0, -1, 1, 0],
+            "a": np.array(["b", "zz", "a", "a"]),
+            "func": "sort",
+            "desired": ["a", "", "a", "b"],
+        },
         {
             "group_idx": [0, -1, 1, 0, -2],
             "a": [1.0, 10.0, 2.0, 3.0, 20.0],
             "func": lambda v: np.sum(v) * 2,
-            "want": [8, 4],
+            "desired": [8, 4],
         },
         # a position is an integer: in the narrower integer dtype asked for, a float dtype is refused (#249)
-        {"group_idx": [0, -1, 0], "a": [1.0, 9.0, 3.0], "func": "argmax", "dtype": np.int32, "want": [2]},
+        {"group_idx": [0, -1, 0], "a": [1.0, 9.0, 3.0], "func": "argmax", "dtype": np.int32, "desired": [2]},
         # float64 rounds 2**62 + 513 to 2**62 + 1024: a mean of the rounded values says 512
-        {"group_idx": [0, 0, -1], "a": [2**62 + 513, -(2**62), 5], "func": "mean", "want": [256.5]},
-        {"group_idx": [0, -1, 1], "a": [1.0, 2.0, 3.0], "func": "sum", "out": True, "want": [1.0, 3.0]},
+        {"group_idx": [0, 0, -1], "a": [2**62 + 513, -(2**62), 5], "func": "mean", "desired": [256.5]},
+        {"group_idx": [0, -1, 1], "a": [1.0, 2.0, 3.0], "func": "sum", "out": True, "desired": [1.0, 3.0]},
     ],
     ids=[
         "scalar",
@@ -226,12 +231,12 @@ def test_forms_of_input(impl, case):
     a = case["a"] if np.isscalar(case["a"]) else np.asarray(case["a"])
     kwargs = {"dtype": case["dtype"]} if "dtype" in case else {}
     if case.get("out"):
-        kwargs["out"] = np.empty(len(case["want"]))
+        kwargs["out"] = np.empty(len(case["desired"]))
     for skip_negative_idx in case.get("skip", (True,)):
-        got = _call(impl, case["group_idx"], a, case["func"], skip_negative_idx=skip_negative_idx, **kwargs)
-        assert list(got) == case["want"]
+        actual = _call(impl, case["group_idx"], a, case["func"], skip_negative_idx=skip_negative_idx, **kwargs)
+        assert list(actual) == case["desired"]
         if case.get("out"):
-            assert got is kwargs["out"]
+            assert actual is kwargs["out"]
 
 
 @not_purepy("the pure python backend takes no axis and no labels of more dimensions")
@@ -253,10 +258,10 @@ def test_skipped_labels_along_axis(impl, rng, func, fill_value, dtype, shape, ax
     group_idx = rng.integers(-2, 3, a.shape[axis])
     group_idx[0], group_idx[-1] = -1, 2
     kwargs = {"axis": axis, "size": 4, "skip_negative_idx": True, "fill_value": fill_value, "dtype": dtype}
-    got = impl.aggregate(group_idx, a, func, order=order, **kwargs)
-    want = aggregate_ref_along_axis(group_idx, a, func=func, **kwargs)
-    np.testing.assert_allclose(got, want)
-    assert dtype is None or got.dtype == want.dtype == dtype
+    actual = impl.aggregate(group_idx, a, func, order=order, **kwargs)
+    desired = aggregate_ref_along_axis(group_idx, a, func=func, **kwargs)
+    np.testing.assert_allclose(actual, desired)
+    assert dtype is None or actual.dtype == desired.dtype == dtype
 
 
 _FIVE = np.array([1.0, 2.0, 4.0, 8.0, 16.0])
@@ -269,7 +274,7 @@ _BEYOND_EXACT_ROWS = np.array([[2**62, 5, 2**60, 2**62], [-(2**61), 7, 2**58, 2*
 
 @not_purepy("the pure python backend takes no axis and no labels of more dimensions")
 @pytest.mark.parametrize(
-    "group_idx, a, func, kwargs, want",
+    "group_idx, a, func, kwargs, desired",
     [
         ([[0, 1, -1, 1, 0], [0, 0, 1, -1, 1]], _FIVE, "sum", {}, [[1.0, 16.0], [2.0, 0.0]]),
         ([[0, 1, -1, 1, 0], [0, 0, 1, -1, 1]], _FIVE, "sum", {"size": (3, 2)}, [[1.0, 16.0], [2.0, 0.0], [0.0, 0.0]]),
@@ -298,24 +303,24 @@ _BEYOND_EXACT_ROWS = np.array([[2**62, 5, 2**60, 2**62], [-(2**61), 7, 2**58, 2*
         "exact mean along an axis",
     ],
 )
-def test_labels_of_more_dimensions(impl, group_idx, a, func, kwargs, want):
+def test_labels_of_more_dimensions(impl, group_idx, a, func, kwargs, desired):
     """A value whose label of any dimension is negative is in no group: its
     labels of the other dimensions set no size and are checked against none."""
-    got = impl.aggregate(np.array(group_idx), a, func, skip_negative_idx=True, **kwargs)
-    np.testing.assert_array_equal(got, want)
-    assert got.shape == np.shape(want)
+    actual = impl.aggregate(np.array(group_idx), a, func, skip_negative_idx=True, **kwargs)
+    np.testing.assert_array_equal(actual, desired)
+    assert actual.shape == np.shape(desired)
     if "size" in kwargs and not answers_position(func):
         # the reference takes labels of more dimensions with a size - it
         # answers the positions flat, the package per dimension
         np.testing.assert_array_equal(
-            want, aggregate_ref(np.array(group_idx), a, func=func, skip_negative_idx=True, **kwargs)
+            desired, aggregate_ref(np.array(group_idx), a, func=func, skip_negative_idx=True, **kwargs)
         )
     if "axis" in kwargs and np.ndim(group_idx) == 1:
         # (the reference knows no order of the memory)
-        want_ref = aggregate_ref_along_axis(
+        desired_along_axis = aggregate_ref_along_axis(
             np.array(group_idx), a, func=func, axis=kwargs["axis"], skip_negative_idx=True
         )
-        np.testing.assert_array_equal(want, want_ref)
+        np.testing.assert_array_equal(desired, desired_along_axis)
 
 
 @not_purepy
@@ -325,9 +330,11 @@ def test_temporal_fill_of_position(impl, dtype):
     no position can be is refused - whether rows are skipped or not.  An
     unsigned dtype holds no mark -1 of an absent group (#313)."""
     a = np.array(["2021-01-03", "2021-01-05", "2021-01-02"], dtype="datetime64[D]")
-    got = impl.aggregate(np.array([0, -1, 2]), a, "argmax", size=4, fill_value=7, skip_negative_idx=True, dtype=dtype)
-    np.testing.assert_array_equal(got, [0, 7, 2, 7])
-    assert dtype is None or got.dtype == dtype
+    actual = impl.aggregate(
+        np.array([0, -1, 2]), a, "argmax", size=4, fill_value=7, skip_negative_idx=True, dtype=dtype
+    )
+    np.testing.assert_array_equal(actual, [0, 7, 2, 7])
+    assert dtype is None or actual.dtype == dtype
     for group_idx in (np.array([0, 1, 2]), np.array([0, -1, 2])):
         with pytest.raises((TypeError, ValueError)):
             impl.aggregate(group_idx, a, "argmax", size=4, fill_value=a[0], skip_negative_idx=True)
@@ -338,7 +345,7 @@ def test_temporal_fill_of_position(impl, dtype):
 
 
 @pytest.mark.parametrize(
-    "labels, a, func, size, want",
+    "labels, a, func, size, desired",
     [
         ([-1, -1], [2**62, 5], "mean", 2, [np.nan, np.nan]),
         ([-1, -1], [2**62, 5], "var", 2, [np.nan, np.nan]),
@@ -348,14 +355,14 @@ def test_temporal_fill_of_position(impl, dtype):
     ],
     ids=["mean of no row", "var of no row", "std of no row", "skew of no row", "var beside a skipped extreme"],
 )
-def test_integer_gates_see_rows_in_groups_alone(labels, a, func, size, want):
+def test_integer_gates_see_rows_in_groups_alone(labels, a, func, size, desired):
     """The exactness gates of the integer averages start at a value in a
     group: no row in a group gives them nothing to refuse (asked many times,
     as a state left uninitialised would refuse at random), and a skipped
     extreme widens no span."""
     for _ in range(50):
-        got = npg_numba.aggregate(np.array(labels), np.array(a), func, size=size, skip_negative_idx=True)
-        np.testing.assert_allclose(got, want)
+        actual = npg_numba.aggregate(np.array(labels), np.array(a), func, size=size, skip_negative_idx=True)
+        np.testing.assert_allclose(actual, desired)
 
 
 def test_kernel_called_by_name():
@@ -372,8 +379,8 @@ def test_kernel_called_by_name():
     )
     np.testing.assert_array_equal(npg_numba.quantile(group_idx, a, 0.5, skip_negative_idx=True)[[0, 2]], [2.0, 2.0])
     dates = np.array(["2021-01-03", "2021-01-09", "2021-01-02", "2021-01-05"], "datetime64[D]")
-    got = npg_numba.max(group_idx, dates, skip_negative_idx=True)
-    np.testing.assert_array_equal(got[[0, 2]], np.array(["2021-01-05", "2021-01-02"], "datetime64[D]"))
+    actual = npg_numba.max(group_idx, dates, skip_negative_idx=True)
+    np.testing.assert_array_equal(actual[[0, 2]], np.array(["2021-01-05", "2021-01-02"], "datetime64[D]"))
     assert len(npg_numba.sum(np.array([-3, -5]), a[:2], skip_negative_idx=True)) == 0
 
 
@@ -431,10 +438,10 @@ def test_skipped_rows_on_parallel_path(rng, func, values):
         group_idx[: 3 * n // 4] = -1
         a = rng.integers(-1000, 1000, n)
         a[: 3 * n // 4] = np.iinfo(np.int64).min
-    got = npg_numba.aggregate(group_idx, a, func, skip_negative_idx=True)
-    want = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True)
+    actual = npg_numba.aggregate(group_idx, a, func, skip_negative_idx=True)
+    desired = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True)
     if answers_position(func):
         # the positions bit for bit
-        np.testing.assert_array_equal(got, want)
+        np.testing.assert_array_equal(actual, desired)
     else:
-        np.testing.assert_allclose(got, want)
+        np.testing.assert_allclose(actual, desired)

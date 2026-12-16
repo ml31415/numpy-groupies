@@ -33,9 +33,9 @@ def test_uint64_sum_kernel_keeps_integer_precision(name, large):
     groups = np.array([0, 0])
     values = np.array([large, 1], dtype=np.uint64)
     for call in (kernel, compiled):
-        result = call(groups, values, 3, 7)
-        assert result.dtype == np.uint64
-        assert [int(value) for value in result] == [large + 1, 7, 7]
+        actual = call(groups, values, 3, 7)
+        assert actual.dtype == np.uint64
+        assert [int(value) for value in actual] == [large + 1, 7, 7]
 
 
 # (kernel name, kwargs, values) - the kernels run inside a jitted caller and as a
@@ -140,9 +140,9 @@ _BOOL_OPS = [
 
 @pytest.mark.parametrize("name,kwargs", _FLOAT_OPS)
 def test_float_ops_match_layer2(name, kwargs):
-    expected = layer2_result(name, FLOAT_A, **kwargs)
-    np.testing.assert_allclose(kernel_result(name, FLOAT_A, **kwargs), expected, equal_nan=True)
-    np.testing.assert_allclose(python_kernel_result(name, FLOAT_A, **kwargs), expected, equal_nan=True)
+    desired = layer2_result(name, FLOAT_A, **kwargs)
+    np.testing.assert_allclose(kernel_result(name, FLOAT_A, **kwargs), desired, equal_nan=True)
+    np.testing.assert_allclose(python_kernel_result(name, FLOAT_A, **kwargs), desired, equal_nan=True)
 
 
 @pytest.mark.parametrize("name", ["percentile", "nanpercentile"])
@@ -162,16 +162,16 @@ def test_percentile_is_quantile_in_percent(name):
 
 @pytest.mark.parametrize("name,kwargs", _INT_OPS)
 def test_int_ops_match_layer2(name, kwargs):
-    expected = layer2_result(name, INT_A, **kwargs)
-    np.testing.assert_allclose(kernel_result(name, INT_A, **kwargs), expected)
-    np.testing.assert_allclose(python_kernel_result(name, INT_A, **kwargs), expected)
+    desired = layer2_result(name, INT_A, **kwargs)
+    np.testing.assert_allclose(kernel_result(name, INT_A, **kwargs), desired)
+    np.testing.assert_allclose(python_kernel_result(name, INT_A, **kwargs), desired)
 
 
 @pytest.mark.parametrize("name,kwargs", _BOOL_OPS)
 def test_bool_ops_match_layer2(name, kwargs):
-    expected = layer2_result(name, BOOL_A, **kwargs)
-    np.testing.assert_array_equal(kernel_result(name, BOOL_A, **kwargs), expected)
-    np.testing.assert_array_equal(python_kernel_result(name, BOOL_A, **kwargs), expected)
+    desired = layer2_result(name, BOOL_A, **kwargs)
+    np.testing.assert_array_equal(kernel_result(name, BOOL_A, **kwargs), desired)
+    np.testing.assert_array_equal(python_kernel_result(name, BOOL_A, **kwargs), desired)
 
 
 def test_collecting_kernel_matches_layer2():
@@ -181,15 +181,15 @@ def test_collecting_kernel_matches_layer2():
     number per group - the python-level aggregate() collects them in an
     object array, and the two hold the same sequences.
     """
-    expected = npg_numba.aggregate(GROUP_IDX, FLOAT_A, func="array")
+    desired = npg_numba.aggregate(GROUP_IDX, FLOAT_A, func="array")
     # the jitted and the python call of the kernel hand out the same sequences
-    for result in (kernel_result("array", FLOAT_A), python_kernel_result("array", FLOAT_A)):
-        assert len(result) == len(expected)
-        for got, other in zip(result, expected):
-            np.testing.assert_array_equal(got, other)
-            assert got.dtype == other.dtype
+    for actual in (kernel_result("array", FLOAT_A), python_kernel_result("array", FLOAT_A)):
+        assert len(actual) == len(desired)
+        for actual_group, desired_group in zip(actual, desired):
+            np.testing.assert_array_equal(actual_group, desired_group)
+            assert actual_group.dtype == desired_group.dtype
         # the group without values holds an empty sequence
-        assert len(result[2]) == 0
+        assert len(actual[2]) == 0
 
 
 def test_njit_composition():
@@ -201,8 +201,8 @@ def test_njit_composition():
         s = npg_numba.std(group_idx, values)
         return (values - m[group_idx]) / s[group_idx]
 
-    result = zscore(np.array([0, 0, 1, 1]), np.array([1.0, 3.0, 10.0, 14.0]))
-    np.testing.assert_allclose(result, [-1.0, 1.0, -1.0, 1.0])
+    actual = zscore(np.array([0, 0, 1, 1]), np.array([1.0, 3.0, 10.0, 14.0]))
+    np.testing.assert_allclose(actual, [-1.0, 1.0, -1.0, 1.0])
 
 
 def test_moments_answer_from_njit_like_reference():
@@ -321,10 +321,10 @@ def test_min_default_fill_depends_on_output_dtype():
         return npg_numba.min(group_idx, a)
 
     group_idx = np.array([0, 0, 2, 2])  # group 1 empty
-    result = caller(group_idx, np.array([5.0, 2.0, 7.0, 3.0]))
-    assert np.isnan(result[1])
-    result = caller(group_idx, np.array([5, 2, 7, 3], dtype=np.int64))
-    assert result[1] == 0
+    actual = caller(group_idx, np.array([5.0, 2.0, 7.0, 3.0]))
+    assert np.isnan(actual[1])
+    actual = caller(group_idx, np.array([5, 2, 7, 3], dtype=np.int64))
+    assert actual[1] == 0
     # the marker of aggregate()'s default asks a kernel for its own
     ints = np.array([5, 2, 7, 3], dtype=np.int64)
     np.testing.assert_array_equal(
@@ -339,8 +339,8 @@ def test_fill_value_passthrough():
     def caller(group_idx, a, fill_value):
         return npg_numba.sum(group_idx, a, -1, fill_value)
 
-    result = caller(GROUP_IDX, INT_A, 42)
-    assert result[2] == 42
+    actual = caller(GROUP_IDX, INT_A, 42)
+    assert actual[2] == 42
 
 
 # the groups of the exact mean (``EXACT_MEAN_GROUPS``), for the doors only

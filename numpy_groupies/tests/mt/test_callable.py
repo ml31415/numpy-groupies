@@ -74,8 +74,8 @@ def test_callable_of_caller_gives_value_of_every_group(func, group_data):
     # long way round
     group_idx, values = group_data
     parallel, _ = _both_ways_with_the_pool(group_idx, values, func)
-    wanted = np.array([func(values[group_idx == g]) for g in range(N_GROUPS)])
-    assert_same(parallel, wanted, 0)
+    desired = np.array([func(values[group_idx == g]) for g in range(N_GROUPS)])
+    assert_same(parallel, desired, 0)
 
 
 @pytest.mark.parametrize("func", CUSTOM)
@@ -102,5 +102,5 @@ def test_number_of_threads_does_not_change_result_of_callable(func, group_data):
         results.append(aggregate(group_idx, values, func=func))
     # the ranges are the units of work and nothing else: every group belongs
     # to exactly one of them whichever number they are cut into
-    for result in results[1:]:
-        assert_same(results[0], result, 0)
+    for actual in results[1:]:
+        assert_same(actual, results[0], 0)

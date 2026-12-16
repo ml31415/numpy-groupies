@@ -106,8 +106,8 @@ def test_number_of_threads_does_not_change_result(func, data):
     # changes with the number of the threads, so the sums of the floats add up
     # in a different order - the results agree to the last bits, and the
     # extremes, the counts and the logic agree exactly
-    for result in results[1:]:
-        np.testing.assert_allclose(results[0], result, rtol=1e-12, equal_nan=True)
+    for actual in results[1:]:
+        np.testing.assert_allclose(actual, results[0], rtol=1e-12, equal_nan=True)
 
 
 def test_too_few_values_take_sequential_path(rng):
@@ -209,7 +209,7 @@ def test_dispersion_keeps_result_of_integer_input(rng):
         one = aggregate(group_idx, values, func=func)
         nb.set_num_threads(2)
         many = aggregate(group_idx, values, func=func)
-        np.testing.assert_allclose(one, many, rtol=1e-12, equal_nan=True)
+        np.testing.assert_allclose(many, one, rtol=1e-12, equal_nan=True)
 
 
 @pytest.mark.parametrize(
@@ -264,7 +264,7 @@ def test_fewer_threads_than_pool_has_do_not_lose_chunk(func, data):
     few = aggregate(group_idx, values, func=func)
     nb.set_num_threads(nb.config.NUMBA_NUM_THREADS)
     many = aggregate(group_idx, values, func=func)
-    np.testing.assert_allclose(few, many, rtol=1e-12, equal_nan=True)
+    np.testing.assert_allclose(many, few, rtol=1e-12, equal_nan=True)
 
 
 def test_number_of_threads_of_call_reaches_kernel(data):

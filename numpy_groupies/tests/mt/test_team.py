@@ -91,7 +91,7 @@ def test_thread_count_ends_at_the_physical_cores():
 
 
 @pytest.mark.parametrize(
-    ("cores", "hardware_threads", "expected"),
+    ("cores", "hardware_threads", "desired"),
     [
         # every core with a second hardware thread: the cores, half of the cpus stay free anyway
         (6, 12, 6),
@@ -111,8 +111,8 @@ def test_thread_count_ends_at_the_physical_cores():
         (3, 6, 3),
     ],
 )
-def test_team_never_needs_every_cpu(cores, hardware_threads, expected):
-    assert mt.team_limit(cores, hardware_threads) == expected
+def test_team_never_needs_every_cpu(cores, hardware_threads, desired):
+    assert mt.team_limit(cores, hardware_threads) == desired
     assert mt.team_limit(cores, hardware_threads) < hardware_threads or hardware_threads == 1
 
 

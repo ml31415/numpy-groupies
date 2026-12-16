@@ -22,7 +22,6 @@ from numpy_groupies.validation import (
     check_complex_dtype,
     check_fill_is_one_value,
     check_fill_kind,
-    check_fill_of_result,
     check_filling_with_none,
     check_function_arguments,
     check_integer_answers,
@@ -33,7 +32,6 @@ from numpy_groupies.validation import (
     check_string_function,
     check_temporal_dtype,
     check_topk_input,
-    check_topk_k,
     fill_unit_refusal,
     name_dtype,
     name_numpy_dtype,
@@ -42,6 +40,8 @@ from numpy_groupies.validation import (
     resolve_fill_kind,
     resolve_fill_number,
     resolve_integer_range,
+    resolve_result_fill_number,
+    resolve_topk_count,
     string_width,
 )
 
@@ -182,8 +182,8 @@ def test_string_width():
     ],
     ids=_named,
 )
-def test_check_fill_of_result_takes(fill, dtype, requested):
-    check_fill_of_result(fill, dtype, requested)
+def test_resolve_result_fill_number_takes(fill, dtype, requested):
+    resolve_result_fill_number(fill, dtype, requested)
 
 
 @pytest.mark.parametrize(
@@ -261,12 +261,12 @@ def test_check_fill_of_result_takes(fill, dtype, requested):
     ],
     ids=_named,
 )
-def test_check_fill_of_result_refuses(fill, dtype, requested, error, message):
+def test_resolve_result_fill_number_refuses(fill, dtype, requested, error, message):
     """A fill of another type than the result is a ``TypeError``, a number the
     result does not hold - out of the range of an integer, a flag or a float,
     or no whole number among integers and flags - a ``ValueError``."""
     with pytest.raises(error) as raised:
-        check_fill_of_result(fill, dtype, requested)
+        resolve_result_fill_number(fill, dtype, requested)
     assert str(raised.value) == message
 
 
@@ -809,8 +809,8 @@ def test_check_quantile_arguments_checks_the_range_first():
     assert str(raised.value) == "Percentiles must be in the range [0, 100]"
 
 
-def test_check_topk_k_answers_the_whole_number():
-    assert check_topk_k(np.int8(4)) == 4
+def test_resolve_topk_count_answers_the_whole_number():
+    assert resolve_topk_count(np.int8(4)) == 4
 
 
 def test_check_topk_input():
@@ -873,7 +873,7 @@ def test_rule_book_imports_neither_numpy_nor_numba_nor_a_backend():
             assert "dtype must be an integer dtype" in str(err)
         else:
             raise AssertionError("a float dtype of a position should have been refused")
-        validation.check_fill_of_result(1.5, float, True)
+        validation.resolve_result_fill_number(1.5, float, True)
         print(sorted(name for name in sys.modules if name.startswith(("numpy", "numba"))))
         """
     )

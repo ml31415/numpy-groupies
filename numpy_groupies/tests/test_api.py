@@ -50,32 +50,32 @@ scalar_input_values = [
 
 
 def test_preserve_missing(impl):
-    res = impl.aggregate(np.array([0, 1, 3, 1, 3]), np.arange(101, 106, dtype=int))
-    np.testing.assert_array_equal(res, np.array([101, 206, 0, 208]))
+    actual = impl.aggregate(np.array([0, 1, 3, 1, 3]), np.arange(101, 106, dtype=int))
+    np.testing.assert_array_equal(actual, np.array([101, 206, 0, 208]))
     if not is_purepy(impl):
         # the pure python implementation derives no dtype of its own
-        assert "int" in res.dtype.name
+        assert "int" in actual.dtype.name
 
 
 @pytest.mark.parametrize("group_idx_type", [int, "uint32", "uint64"])
 def test_uint_group_idx(impl, group_idx_type):
     group_idx = np.array([1, 1, 2, 2, 2, 2, 4, 4], dtype=group_idx_type)
-    res = impl.aggregate(group_idx, np.ones(group_idx.size, dtype=int), dtype=int)
-    np.testing.assert_array_equal(res, np.array([0, 2, 4, 0, 2]))
-    assert_requested_dtype(impl, res, int)
+    actual = impl.aggregate(group_idx, np.ones(group_idx.size, dtype=int), dtype=int)
+    np.testing.assert_array_equal(actual, np.array([0, 2, 4, 0, 2]))
+    assert_requested_dtype(impl, actual, int)
 
 
 def test_start_with_offset_prod(impl):
     group_idx = np.array([2, 2, 4, 4, 4, 7, 7, 7])
-    res = impl.aggregate(group_idx, group_idx, func=np.prod, dtype=int)
-    np.testing.assert_array_equal(res, np.array([1, 1, 4, 1, 64, 1, 1, 343]))
+    actual = impl.aggregate(group_idx, group_idx, func=np.prod, dtype=int)
+    np.testing.assert_array_equal(actual, np.array([1, 1, 4, 1, 64, 1, 1, 343]))
 
 
 def test_create_lists(impl):
-    res = impl.aggregate(np.array([0, 1, 3, 1, 3]), np.arange(101, 106, dtype=int), func=list)
-    np.testing.assert_array_equal(np.array(res[0]), np.array([101]))
-    assert len(res[2]) == 0
-    np.testing.assert_array_equal(np.array(res[3]), np.array([103, 105]))
+    actual = impl.aggregate(np.array([0, 1, 3, 1, 3]), np.arange(101, 106, dtype=int), func=list)
+    np.testing.assert_array_equal(np.array(actual[0]), np.array([101]))
+    assert len(actual[2]) == 0
+    np.testing.assert_array_equal(np.array(actual[3]), np.array([103, 105]))
 
 
 def test_item_counting(impl):
@@ -85,13 +85,13 @@ def test_item_counting(impl):
     def more_than_one(x):
         return len(x) > 1
 
-    res = np.asarray(impl.aggregate(group_idx, a, func=more_than_one))
+    actual = np.asarray(impl.aggregate(group_idx, a, func=more_than_one))
     # group 7 is never named - a callable of the caller's own has a result of
     # its own making, and without a dtype of the caller the answer is read as
     # a float in every backend, so the absent group takes the nan of the
     # generic rule
-    wanted = np.array([0, 0, 0, 1, 1, 1, 0, np.nan, 1])
-    np.testing.assert_array_equal(res, wanted, err_msg="absent group")
+    desired = np.array([0, 0, 0, 1, 1, 1, 0, np.nan, 1])
+    np.testing.assert_array_equal(actual, desired, err_msg="absent group")
 
 
 @pytest.mark.parametrize("func", default_fill_funcs, ids=lambda x: getattr(x, "__name__", x))
@@ -109,23 +109,23 @@ def test_default_fill_value_of_float16_result(impl, func):
     group_idx = np.array([0, 0, 2, 2])
     a = np.array([1.0, 2.0, 4.0, 8.0], dtype=np.float16)
 
-    res = impl.aggregate(group_idx, a, func=func, size=3)
-    if isinstance(res, list) and isinstance(res[0], list):
+    actual = impl.aggregate(group_idx, a, func=func, size=3)
+    if isinstance(actual, list) and isinstance(actual[0], list):
         # the array function gives a list of lists, which no ndarray accepts
-        assert len(res[1]) == 0
+        assert len(actual[1]) == 0
         return
 
-    res = np.asarray(res)
-    expected = default_fill_value(func, res.dtype)
-    if isinstance(expected, list):
-        assert len(res[1]) == 0
+    actual = np.asarray(actual)
+    desired = default_fill_value(func, actual.dtype)
+    if isinstance(desired, list):
+        assert len(actual[1]) == 0
     else:
         # nan is only equal to itself in the eyes of this test
-        assert res[1] == expected or (res[1] != res[1] and expected != expected)
+        assert actual[1] == desired or (actual[1] != actual[1] and desired != desired)
 
 
 @pytest.mark.parametrize(
-    ["func", "dtype", "expected"],
+    ["func", "dtype", "desired"],
     [
         # the counts and the flags
         ("len", "int64", 0),
@@ -210,7 +210,7 @@ def test_default_fill_value_of_float16_result(impl, func):
         ("nancummin", "float64", 0),
     ],
 )
-def test_default_fill_value_table(func, dtype, expected):
+def test_default_fill_value_table(func, dtype, desired):
     """The default of every function of the package, written out.
 
     The table is the policy of the package: a nan where the answer can hold
@@ -221,7 +221,7 @@ def test_default_fill_value_table(func, dtype, expected):
     """
     # comparing by repr because neither nan nor the empty sequence compare
     # equal to themselves
-    assert repr(default_fill_value(func, dtype)) == repr(expected)
+    assert repr(default_fill_value(func, dtype)) == repr(desired)
 
 
 def test_every_function_of_registry_has_default():
@@ -239,13 +239,13 @@ def test_every_function_of_registry_has_default():
 @pytest.mark.parametrize(["func", "fill_value"], [(np.array, None), (np.sum, -1)], ids=["array", "sum"])
 def test_fill_value(impl, func, fill_value):
     group_idx = np.array([0, 2, 2], dtype=int)
-    res = impl.aggregate(
+    actual = impl.aggregate(
         group_idx,
         np.arange(len(group_idx), dtype=int),
         func=func,
         fill_value=fill_value,
     )
-    assert res[1] == fill_value
+    assert actual[1] == fill_value
 
 
 @pytest.mark.parametrize("fills", [(5, 5.0, 5 + 0j), (5 + 0j, 5.0, 5)], ids=["int first", "complex first"])
@@ -272,9 +272,9 @@ def test_scalar_input(impl, func, value):
         with pytest.raises((ValueError, NotImplementedError)):
             impl.aggregate(group_idx, value, func=func)
     else:
-        res = impl.aggregate(group_idx, value, func=func)
-        ref = impl.aggregate(group_idx, np.full(group_idx.size, value), func=func)
-        np.testing.assert_array_equal(res, ref)
+        actual = impl.aggregate(group_idx, value, func=func)
+        desired = impl.aggregate(group_idx, np.full(group_idx.size, value), func=func)
+        np.testing.assert_array_equal(actual, desired)
 
 
 @pytest.mark.parametrize(
@@ -312,11 +312,11 @@ def test_custom_callable(impl, rng):
     group_idx = np.zeros(size, dtype=int)
     a = random_values(rng, size)
 
-    expected = a.sum(axis=axis, keepdims=True)
+    desired = a.sum(axis=axis, keepdims=True)
     actual = impl.aggregate(group_idx, a, axis=axis, func=custom_callable, fill_value=0)
     assert actual.ndim == a.ndim
 
-    np.testing.assert_allclose(actual, expected)
+    np.testing.assert_allclose(actual, desired)
 
 
 def test_callable_of_caller_runs_as_is(impl):
@@ -334,8 +334,8 @@ def test_callable_of_caller_runs_as_is(impl):
 
     group_idx = np.array([0, 0, 1])
     a = np.array([1.0, 2.0, 3.0])
-    res = impl.aggregate(group_idx, a, func=len)
-    assert np.asarray(res)[0] == 42.0
+    actual = impl.aggregate(group_idx, a, func=len)
+    assert np.asarray(actual)[0] == 42.0
 
 
 def test_custom_callable_gets_values_in_order_of_input(impl):
@@ -389,8 +389,8 @@ def test_unhashable_callable(impl, dtype):
         with pytest.raises(TypeError, match="can only compile a function"):
             impl.aggregate(group_idx, a, func=_spread(), size=2, dtype=dtype)
     else:
-        res = np.asarray(impl.aggregate(group_idx, a, func=_spread(), size=2, dtype=dtype))
-        np.testing.assert_allclose(res, [2.0, 5.0])
+        actual = np.asarray(impl.aggregate(group_idx, a, func=_spread(), size=2, dtype=dtype))
+        np.testing.assert_allclose(actual, [2.0, 5.0])
 
 
 def test_unhashable_callable_along_axis(impl):
@@ -402,8 +402,8 @@ def test_unhashable_callable_along_axis(impl):
         with pytest.raises(TypeError, match="can only compile a function"):
             impl.aggregate(group_idx, a, func=_spread(), axis=0)
     else:
-        res = np.asarray(impl.aggregate(group_idx, a, func=_spread(), axis=0))
-        np.testing.assert_allclose(res, [2.0, 5.0])
+        actual = np.asarray(impl.aggregate(group_idx, a, func=_spread(), axis=0))
+        np.testing.assert_allclose(actual, [2.0, 5.0])
 
 
 def test_callable_object_is_no_function_for_numba(impl):
@@ -416,8 +416,8 @@ def test_callable_object_is_no_function_for_numba(impl):
         with pytest.raises(TypeError):
             impl.aggregate(group_idx, a, func=_spread_object(), size=2)
     else:
-        res = np.asarray(impl.aggregate(group_idx, a, func=_spread_object(), size=2))
-        np.testing.assert_allclose(res, [2.0, 5.0])
+        actual = np.asarray(impl.aggregate(group_idx, a, func=_spread_object(), size=2))
+        np.testing.assert_allclose(actual, [2.0, 5.0])
 
 
 @pytest.mark.parametrize(
@@ -675,13 +675,13 @@ def test_fill_value_matches_group_loop(impl, func, fill_value, block):
     labels, a = block.group_idx, block.a
     kwargs = {"func": func, "size": block.size, "fill_value": fill_value}
     try:
-        want = aggregate_ref(labels, a, **kwargs)
+        desired = aggregate_ref(labels, a, **kwargs)
     except (TypeError, ValueError) as refusal:
         # (a nan is no position and no count - a TypeError for both)
         with pytest.raises(type(refusal)):
             impl.aggregate(labels, a, **kwargs)
     else:
-        assert_same_result(impl.aggregate(labels, a, **kwargs), want, func)
+        assert_same_result(impl.aggregate(labels, a, **kwargs), desired, func)
 
 
 def test_callable_of_caller_fills_absent_group_like_result(impl):
@@ -701,13 +701,13 @@ def test_callable_of_caller_fills_absent_group_like_result(impl):
         return float(np.sum(x))
 
     for values in (np.array([1, 2, 4, 8]), np.array([1.0, 2.0, 4.0, 8.0])):
-        res = np.asarray(impl.aggregate(group_idx, values, func=total))
-        assert res[1] != res[1], "an absent group takes the nan of the generic rule"
+        actual = np.asarray(impl.aggregate(group_idx, values, func=total))
+        assert actual[1] != actual[1], "an absent group takes the nan of the generic rule"
 
     # the dtype of the caller is the one the fill has to fit
-    res = impl.aggregate(group_idx, np.array([1.0, 2.0, 4.0, 8.0]), func=total, dtype=np.int64)
-    np.testing.assert_array_equal(res, [3, 0, 12])
-    assert_requested_dtype(impl, res, np.int64)
+    actual = impl.aggregate(group_idx, np.array([1.0, 2.0, 4.0, 8.0]), func=total, dtype=np.int64)
+    np.testing.assert_array_equal(actual, [3, 0, 12])
+    assert_requested_dtype(impl, actual, np.int64)
 
 
 def test_arg_reductions_name_position_in_input(impl):
@@ -718,14 +718,14 @@ def test_arg_reductions_name_position_in_input(impl):
     """
     group_idx = np.array([1, 2, 0, 1, 0, 2])  # the labels are out of order and
     a = np.array([np.nan, 5.0, 3.0, 7.0, 1.0, 9.0])  # a nan poisons group 1
-    for func, expected in (
+    for func, desired in (
         ("argmin", [4, -1, 1]),  # group 0: 1.0 at 4, group 2: 5.0 at 1
         ("argmax", [2, -1, 5]),  # group 0: 3.0 at 2, group 2: 9.0 at 5
         ("nanargmin", [4, 3, 1]),  # group 1 keeps 7.0 at 3 once the nan is gone
         ("nanargmax", [2, 3, 5]),
     ):
-        got = np.asarray(impl.aggregate(group_idx, a, func=func, size=3))
-        np.testing.assert_array_equal(got, expected, err_msg=func)
+        actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=3))
+        np.testing.assert_array_equal(actual, desired, err_msg=func)
 
 
 # the fills of a position and of a count, and the exception they are refused
@@ -803,11 +803,11 @@ def test_reference_takes_an_integer_fill_alone(func, dtype, fill_value, refusal)
         return
     if isinstance(fill_value, np.timedelta64):
         # a duration by the rules of its kind, in the words the backends say
-        with pytest.raises(TypeError) as want:
+        with pytest.raises(TypeError) as desired:
             npg_numpy.aggregate(group_idx, a, func=func, fill_value=fill_value)
-        with pytest.raises(TypeError) as got:
+        with pytest.raises(TypeError) as actual:
             aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
-        assert str(got.value) == str(want.value)
+        assert str(actual.value) == str(desired.value)
         return
     answer = "the position of a row" if answers_position(func) else "a count of rows"
     with pytest.raises(refusal, match=f"answers {answer} - fill_value must be"):

@@ -40,12 +40,12 @@ def frame(rng_mod):
 KEYS = ["name", "num", "fkey", "cat", "day", ["name", "num"], ["cat", "fkey", "num"]]
 
 
-def assert_same_answer(got, want):
+def assert_same_answer(actual, desired):
     """The answer of pandas: the values (as floats), the index and the names."""
-    if isinstance(want, pd.Series):
-        pd.testing.assert_series_equal(got.astype(float), want.astype(float), check_index_type=False)
+    if isinstance(desired, pd.Series):
+        pd.testing.assert_series_equal(actual.astype(float), desired.astype(float), check_index_type=False)
     else:
-        pd.testing.assert_frame_equal(got.astype(float), want.astype(float), check_index_type=False)
+        pd.testing.assert_frame_equal(actual.astype(float), desired.astype(float), check_index_type=False)
 
 
 @pytest.mark.parametrize("dropna", [True, False])
@@ -55,9 +55,9 @@ def assert_same_answer(got, want):
 @pytest.mark.parametrize("func", FUNCS)
 def test_groupby_matches_pandas(frame, func, by, label, sort, dropna):
     values = ["x", "i", "nullable"]
-    got = getattr(frame.npg.groupby(by, sort=sort, dropna=dropna, label=label)[values], func)()
-    want = getattr(frame.groupby(by, sort=sort, dropna=dropna, observed=True)[values], func)()
-    assert_same_answer(got, want)
+    actual = getattr(frame.npg.groupby(by, sort=sort, dropna=dropna, label=label)[values], func)()
+    desired = getattr(frame.groupby(by, sort=sort, dropna=dropna, observed=True)[values], func)()
+    assert_same_answer(actual, desired)
 
 
 @pytest.mark.parametrize("by", KEYS, ids=str)
@@ -66,19 +66,19 @@ def test_groupby_size_matches_pandas(frame, by):
 
 
 def test_groupby_single_column_answers_series(frame):
-    got = npg.groupby(frame, "num")["x"].mean()
-    assert isinstance(got, pd.Series)
-    assert_same_answer(got, frame.groupby("num")["x"].mean())
+    actual = npg.groupby(frame, "num")["x"].mean()
+    assert isinstance(actual, pd.Series)
+    assert_same_answer(actual, frame.groupby("num")["x"].mean())
 
 
 def test_groupby_all_numeric_columns(frame):
-    got = frame.npg.groupby("num").mean()
-    assert_same_answer(got, frame.groupby("num").mean(numeric_only=True))
+    actual = frame.npg.groupby("num").mean()
+    assert_same_answer(actual, frame.groupby("num").mean(numeric_only=True))
 
 
 def test_groupby_poisons_without_skipna(frame):
-    got = frame.npg.groupby("num", skipna=False)["x"].sum()
-    assert_same_answer(got, frame.groupby("num")["x"].sum(skipna=False))
+    actual = frame.npg.groupby("num", skipna=False)["x"].sum()
+    assert_same_answer(actual, frame.groupby("num")["x"].sum(skipna=False))
 
 
 def test_groupby_agg_forms(frame):
@@ -93,10 +93,10 @@ def test_groupby_agg_forms(frame):
 
 
 def test_series_groupby(frame):
-    got = frame["x"].npg.groupby(frame["num"]).mean()
-    assert_same_answer(got, frame["x"].groupby(frame["num"]).mean())
-    got = npg.groupby(frame["x"], [frame["num"], frame["cat"]]).max()
-    assert_same_answer(got, frame["x"].groupby([frame["num"], frame["cat"]], observed=True).max())
+    actual = frame["x"].npg.groupby(frame["num"]).mean()
+    assert_same_answer(actual, frame["x"].groupby(frame["num"]).mean())
+    actual = npg.groupby(frame["x"], [frame["num"], frame["cat"]]).max()
+    assert_same_answer(actual, frame["x"].groupby([frame["num"], frame["cat"]], observed=True).max())
 
 
 def test_groupby_keys_as_array(frame):

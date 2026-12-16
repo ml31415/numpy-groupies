@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import cast_into_requested, is_temporal_input, resolve_narrowing, scalar_dtype
-from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_and_dtype, resolve_fill_value, unwrap_scalar_fill
+from numpy_groupies.fills import DEFAULT_FILL_VALUE, resolve_call_fill_value, resolve_fill_value, unwrap_scalar_fill
 from numpy_groupies.functions import aggregate_common_doc, answers_position
 from numpy_groupies.inputs import (
     position_marker,
@@ -151,7 +151,7 @@ def aggregate(
     # sequence after its validation - a fill of no dimension is the scalar it
     # holds
     fill_value = unwrap_scalar_fill(fill_value)
-    fill_value = check_fill_and_dtype(funcname, fill_value, dtype, getattr(a, "dtype", None))
+    fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(a, "dtype", None))
     check_function_arguments(funcname, kwargs)
 
     a_dtype = getattr(a, "dtype", None)

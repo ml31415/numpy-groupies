@@ -84,9 +84,9 @@ def test_operations_on_ticks_are_operations_of_backend():
     # it answers the ticks of a group
     group_idx = np.array([0, 0, 1])
     ticks = np.array([10, 20, 30], dtype=np.int64)
-    res = tick_ops["mean"](group_idx, ticks, 2)
-    assert res.dtype == np.int64
-    np.testing.assert_array_equal(res, np.array([15, 30], dtype=np.int64))
+    actual = tick_ops["mean"](group_idx, ticks, 2)
+    assert actual.dtype == np.int64
+    np.testing.assert_array_equal(actual, np.array([15, 30], dtype=np.int64))
 
 
 def test_temporal_operation_built_from_function(impl):
@@ -113,6 +113,6 @@ def test_numpy_backend_answers_temporal_input_on_ticks(impl):
     they are - every function of it is answered on the int64 ticks."""
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-01", "2011-01-03"], dtype="M8[s]")
-    res = npg_numpy.aggregate(group_idx, a, func="mean", size=1)
-    assert res.dtype == a.dtype
-    assert res[0] == np.datetime64("2011-01-02", "s")
+    actual = npg_numpy.aggregate(group_idx, a, func="mean", size=1)
+    assert actual.dtype == a.dtype
+    assert actual[0] == np.datetime64("2011-01-02", "s")

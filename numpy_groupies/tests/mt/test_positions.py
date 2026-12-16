@@ -76,8 +76,8 @@ def test_arguments_keep_first_of_two_equal_values(func, rng):
     values = np.round(rng.random(200_000) * 3)
     parallel, sequential = run_both_ways(group_idx, values, func)
     assert_same(parallel, sequential, 0)
-    wanted = _reference_arg(group_idx, values, func, N_GROUPS)
-    assert_same(parallel, wanted, 0)
+    desired = _reference_arg(group_idx, values, func, N_GROUPS)
+    assert_same(parallel, desired, 0)
 
 
 @pytest.mark.parametrize("func", ARGUMENTS)
@@ -86,8 +86,8 @@ def test_argument_of_every_group_is_index_of_best_value(func, group_data):
     # the group, and the first of them if there are several
     group_idx, values = group_data
     parallel, _ = run_both_ways(group_idx, values, func)
-    wanted = _reference_arg(group_idx, values, func, N_GROUPS)
-    assert_same(parallel, wanted, 0)
+    desired = _reference_arg(group_idx, values, func, N_GROUPS)
+    assert_same(parallel, desired, 0)
 
 
 @pytest.mark.parametrize("func", ARGUMENTS)

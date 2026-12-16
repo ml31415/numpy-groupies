@@ -66,28 +66,28 @@ def test_group_of_two_values_has_no_skewness(impl):
     """Two values have no skewness - the estimator needs three of them."""
     group_idx = np.array([0, 0, 1, 1, 1])
     a = np.array([1.0, 2.0, 1.0, 2.0, 5.0])
-    got = impl.aggregate(group_idx, a, func="skew")
-    assert np.isnan(got[0])
-    np.testing.assert_allclose(got[1], aggregate_ref(group_idx, a, func="skew")[1])
+    actual = impl.aggregate(group_idx, a, func="skew")
+    assert np.isnan(actual[0])
+    np.testing.assert_allclose(actual[1], aggregate_ref(group_idx, a, func="skew")[1])
 
 
 def test_group_of_three_values_has_no_kurtosis(impl):
     """Three values have no kurtosis - the estimator needs four of them."""
     group_idx = np.array([0, 0, 0, 1, 1, 1, 1])
     a = np.array([1.0, 2.0, 5.0, 1.0, 2.0, 3.0, 9.0])
-    got = impl.aggregate(group_idx, a, func="kurt")
-    assert np.isnan(got[0])
-    np.testing.assert_allclose(got[1], aggregate_ref(group_idx, a, func="kurt")[1])
+    actual = impl.aggregate(group_idx, a, func="kurt")
+    assert np.isnan(actual[0])
+    np.testing.assert_allclose(actual[1], aggregate_ref(group_idx, a, func="kurt")[1])
 
 
 def test_group_without_spread_has_no_moment(impl):
     """A group whose values are all the same has no spread - and no moment."""
     group_idx = np.array([0, 0, 0, 0, 1, 1, 1, 1])
     a = np.array([2.0, 2.0, 2.0, 2.0, 1.0, 2.0, 3.0, 4.0])
-    got = impl.aggregate(group_idx, a, func="skew")
-    assert got[0] == 0.0
-    got = impl.aggregate(group_idx, a, func="kurt")
-    assert got[0] == 0.0
+    actual = impl.aggregate(group_idx, a, func="skew")
+    assert actual[0] == 0.0
+    actual = impl.aggregate(group_idx, a, func="kurt")
+    assert actual[0] == 0.0
 
 
 def test_group_of_equal_values_has_no_moment_either(impl):
@@ -102,21 +102,21 @@ def test_group_of_equal_values_has_no_moment_either(impl):
     """
     group_idx = np.array([0, 0, 0])
     a = np.array([0.1, 0.1, 0.1])
-    got = impl.aggregate(group_idx, a, func="skew")
-    assert got[0] == 0.0
+    actual = impl.aggregate(group_idx, a, func="skew")
+    assert actual[0] == 0.0
     group_idx = np.array([0, 0, 0, 0, 0, 0])
     a = np.array([1.1] * 6)
-    got = impl.aggregate(group_idx, a, func="kurt")
-    assert got[0] == 0.0
+    actual = impl.aggregate(group_idx, a, func="kurt")
+    assert actual[0] == 0.0
 
 
 def test_absent_group_takes_fill_value(impl):
     """A group without values takes the fill value, like every other function."""
     group_idx = np.array([0, 0, 0, 2, 2, 2])
     a = np.array([1.0, 2.0, 5.0, 1.0, 2.0, 9.0])
-    got = impl.aggregate(group_idx, a, func="skew", size=4)
-    assert np.isnan(got[1])
-    assert np.isnan(got[3])
+    actual = impl.aggregate(group_idx, a, func="skew", size=4)
+    assert np.isnan(actual[1])
+    assert np.isnan(actual[3])
 
 
 @pytest.mark.parametrize("dtype", [np.complex128, np.complex64])
@@ -140,5 +140,5 @@ def test_kurtosis_is_excess_of_normal_distribution(impl, rng):
     # fail it
     group_idx = np.zeros(100_000, dtype=int)
     a = rng.normal(size=100_000)
-    got = impl.aggregate(group_idx, a, func="kurt")
-    assert abs(got[0]) < 0.1
+    actual = impl.aggregate(group_idx, a, func="kurt")
+    assert abs(actual[0]) < 0.1

@@ -462,10 +462,10 @@ def _call_kernel(style, kernel_name, values, fill_value):
     ids=_fill_case_id,
 )
 def test_kernel_answers_fill_as_aggregate_does(style, kernel_name, values, fill_value, jitted_dtype):
-    want = aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
-    got = _call_kernel(style, kernel_name, values, fill_value)
-    np.testing.assert_array_equal(got, want)
-    assert got.dtype == (want.dtype if jitted_dtype is None else jitted_dtype)
+    desired = aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
+    actual = _call_kernel(style, kernel_name, values, fill_value)
+    np.testing.assert_array_equal(actual, desired)
+    assert actual.dtype == (desired.dtype if jitted_dtype is None else jitted_dtype)
 
 
 @pytest.mark.parametrize(
@@ -491,9 +491,9 @@ def test_kernel_refuses_fill_as_aggregate_does(style, kernel_name, values, fill_
     if style == "jitted" and names_type:
         # (the value as a word of its own: the nan of a nanargmin is none)
         words = re.sub(rf"(?<!\w){re.escape(repr(fill_value))}(?!\w)", str(nb.typeof(fill_value)), words)
-    with pytest.raises(type(refusal.value)) as got:
+    with pytest.raises(type(refusal.value)) as actual:
         _call_kernel(style, kernel_name, values, fill_value)
-    assert str(got.value) == words
+    assert str(actual.value) == words
 
 
 def test_scalar_input_refused_in_own_words():
@@ -528,10 +528,10 @@ def test_float16_input_is_widened_from_python_and_refused_from_jit():
     of its own.
     """
     values = FLOAT_A.astype(np.float16)
-    result = npg_numba.mean(GROUP_IDX, values)
+    actual = npg_numba.mean(GROUP_IDX, values)
     widened = npg_numba.mean(GROUP_IDX, values.astype(np.float32))
-    assert result.dtype == np.float16
-    np.testing.assert_array_equal(result, widened.astype(np.float16))
+    assert actual.dtype == np.float16
+    np.testing.assert_array_equal(actual, widened.astype(np.float16))
 
     @njit_stable
     def caller(group_idx, a):
@@ -543,6 +543,6 @@ def test_float16_input_is_widened_from_python_and_refused_from_jit():
     # a fill beyond the range of float16 keeps the answer in float32, as it
     # does for aggregate()
     beyond = npg_numba.sum(GROUP_IDX, values, -1, 1e5)
-    want = aggregate(GROUP_IDX, values, func="sum", fill_value=1e5)
-    np.testing.assert_array_equal(beyond, want)
-    assert beyond.dtype == want.dtype == np.float32
+    desired = aggregate(GROUP_IDX, values, func="sum", fill_value=1e5)
+    np.testing.assert_array_equal(beyond, desired)
+    assert beyond.dtype == desired.dtype == np.float32

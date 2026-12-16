@@ -83,8 +83,8 @@ def test_select_finds_kth_and_partitions(rng, shape, size):
     before, behind = (10**6, -(10**6)) if block.dtype.kind == "i" else (np.inf, -np.inf)
     for k in sorted({0, size // 4, size // 2, size - 1}):
         work = np.concatenate([[before], block, [behind]]).astype(block.dtype)
-        got = select.select_value(work, 1, size + 1, k + 1)
-        assert got == ordered[k]
+        actual = select.select_value(work, 1, size + 1, k + 1)
+        assert actual == ordered[k]
         assert work[k + 1] == ordered[k]
         # the values of the block, each on its side of the k-th - and nothing written beside the block
         np.testing.assert_array_equal(np.sort(work[1 : size + 1]), ordered)

@@ -62,22 +62,22 @@ def frame(rng_mod):
 KEYS = ["name", "num", "fkey", "cat", "day", "inull", "flag", ["name", "num"], ["cat", "inull", "flag"]]
 
 
-def assert_same_answer(got, want):
+def assert_same_answer(actual, desired):
     """The answer of polars: the keys as they are, the values as floats - a null of polars is a nan here."""
-    assert got.columns == want.columns
-    assert got.height == want.height
-    for name in got.columns:
+    assert actual.columns == desired.columns
+    assert actual.height == desired.height
+    for name in actual.columns:
         if name in VALUES or name in ("size", "len"):
             np.testing.assert_allclose(
-                got[name].cast(pl.Float64).fill_null(np.nan).to_numpy(),
-                want[name].cast(pl.Float64).fill_null(np.nan).to_numpy(),
+                actual[name].cast(pl.Float64).fill_null(np.nan).to_numpy(),
+                desired[name].cast(pl.Float64).fill_null(np.nan).to_numpy(),
                 equal_nan=True,
                 # the sums of polars add in another order
                 atol=1e-12,
             )
         else:
-            assert got[name].dtype == want[name].dtype
-            assert got[name].to_list() == want[name].to_list()
+            assert actual[name].dtype == desired[name].dtype
+            assert actual[name].to_list() == desired[name].to_list()
 
 
 def group_with_polars(data, by, expressions, sort, dropna):
@@ -93,15 +93,15 @@ def group_with_polars(data, by, expressions, sort, dropna):
 @pytest.mark.parametrize("by", KEYS, ids=str)
 @pytest.mark.parametrize("func", EXPRESSIONS)
 def test_groupby_matches_polars(frame, func, by, sort, dropna):
-    got = getattr(frame.npg.groupby(by, sort=sort, dropna=dropna)[VALUES], func)()
-    want = group_with_polars(frame, by, [EXPRESSIONS[func](pl.col(name)) for name in VALUES], sort, dropna)
-    assert_same_answer(got, want)
+    actual = getattr(frame.npg.groupby(by, sort=sort, dropna=dropna)[VALUES], func)()
+    desired = group_with_polars(frame, by, [EXPRESSIONS[func](pl.col(name)) for name in VALUES], sort, dropna)
+    assert_same_answer(actual, desired)
 
 
 @pytest.mark.parametrize("by", KEYS, ids=str)
 def test_groupby_size_matches_polars(frame, by):
-    got = frame.npg.groupby(by).size()
-    assert_same_answer(got, group_with_polars(frame, by, [pl.len().alias("size")], True, True))
+    actual = frame.npg.groupby(by).size()
+    assert_same_answer(actual, group_with_polars(frame, by, [pl.len().alias("size")], True, True))
 
 
 def test_groupby_takes_integer_keys_as_labels(frame):
@@ -111,8 +111,8 @@ def test_groupby_takes_integer_keys_as_labels(frame):
 
 
 def test_groupby_all_numeric_columns(frame):
-    got = frame.npg.groupby("num").sum()
-    assert got.columns == ["num", "fkey", "inull", "flag", "x", "i", "nullable"]
+    actual = frame.npg.groupby("num").sum()
+    assert actual.columns == ["num", "fkey", "inull", "flag", "x", "i", "nullable"]
 
 
 def test_groupby_skipna_decides_about_nulls_and_nans():
@@ -124,19 +124,19 @@ def test_groupby_skipna_decides_about_nulls_and_nans():
 
 
 def test_groupby_agg_forms(frame):
-    got = frame.npg.groupby("num").agg(total=("x", "sum"), top=("i", "max"))
-    want = group_with_polars(
+    actual = frame.npg.groupby("num").agg(total=("x", "sum"), top=("i", "max"))
+    desired = group_with_polars(
         frame, "num", [pl.col("x").sum().alias("total"), pl.col("i").max().alias("top")], True, True
     )
-    np.testing.assert_allclose(got["total"].to_numpy(), want["total"].to_numpy())
-    assert got["top"].to_list() == want["top"].to_list()
+    np.testing.assert_allclose(actual["total"].to_numpy(), desired["total"].to_numpy())
+    assert actual["top"].to_list() == desired["top"].to_list()
     assert frame.npg.groupby("num").agg({"x": "mean"}).columns == ["num", "x"]
 
 
 def test_series_groupby(frame):
-    got = frame["i"].npg.groupby(frame["num"]).sum()
-    assert got.columns == ["num", "i"]
-    assert got["i"].to_list() == frame.group_by("num").agg(pl.col("i").sum()).sort("num")["i"].to_list()
+    actual = frame["i"].npg.groupby(frame["num"]).sum()
+    assert actual.columns == ["num", "i"]
+    assert actual["i"].to_list() == frame.group_by("num").agg(pl.col("i").sum()).sort("num")["i"].to_list()
     unnamed = npg.groupby(pl.Series([1.0, 2.0, 3.0]), np.array([1, 0, 1])).sum()
     assert unnamed.columns == ["key_0", "value"]
     assert unnamed["value"].to_list() == [2.0, 4.0]
