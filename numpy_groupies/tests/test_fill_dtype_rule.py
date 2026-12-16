@@ -1,27 +1,7 @@
-"""The rule of the fill value and the dtype, the same in every backend (#249,
-#268, #269, #274, #275, #265, #344, #318, #294, #305), and the fill checked
-before the input (#256).
+"""The fill and dtype rules of ``docs/rules.md``, measured against the group loop.
 
-Every call of the sweep is measured against the group loop of the reference,
-and sits in one of two lists: the calls the loop refuses, which every backend
-refuses with the same exception in the same words, and the calls it answers,
-which every backend answers alike.  A call that changes side fails its test.
-The loop and the backends share the rule book of the package
-(``numpy_groupies.validation``), whose rules and words are pinned in
-``test_validation``, so no word of a refusal is written down here.
-
-Without ``dtype=`` the dtype of the answer is derived from the values and the
-fill together, and a fill is never cut: a fraction takes integers to floats, a
-whole number out of their range to wider integers, a float beyond the range of
-a float dtype to a wider float - in every function, the skipped rows of an
-answer per row included.  With ``dtype=`` the fill is a value of that dtype,
-and the dtype one of the kind of the answer, refused before anything is
-computed: the sort and the topk take none, no function but the collecting
-one answers objects, and a float answer takes no integer dtype.  A number is
-decided by its value: ``3.0`` among integers is the integer 3.  A wider
-dtype is computed in, a narrower integer dtype is cast into with the range
-of the answer checked.  The fill, the dtype and the arguments of a function
-of its own come before the input.
+Every call sits in one list: refused (every backend refuses as the loop does, in its words) or
+answered (every backend answers alike). Words of a refusal are pinned in ``test_validation``.
 """
 
 import numpy as np
@@ -490,8 +470,7 @@ def _assert_answers_alike(impl, actual, desired, dtype=None):
 
 @pytest.mark.parametrize("call", _REFUSED_CALLS, ids=_call_id)
 def test_backend_refuses_what_the_reference_refuses(impl, call):
-    """Every backend refuses what the group loop refuses, with the same
-    exception in the same words - and the loop has to refuse it."""
+    """Every backend refuses what the group loop refuses, in the same words."""
     group_idx, values, kwargs = call
     assert_refuses_alike(
         lambda: impl.aggregate(group_idx, values, **kwargs),
@@ -501,8 +480,7 @@ def test_backend_refuses_what_the_reference_refuses(impl, call):
 
 @pytest.mark.parametrize("call", _ANSWERED_CALLS, ids=_call_id)
 def test_backend_answers_what_the_reference_answers(impl, call):
-    """Every backend answers what the group loop answers, the same values in
-    the same dtype."""
+    """Every backend answers what the group loop answers, in the same dtype."""
     group_idx, values, kwargs = call
     _assert_answers_alike(
         impl,
@@ -544,10 +522,8 @@ _WIDENED_CALLS = [
 @pytest.mark.parametrize(("func", "values"), _WIDENED_CALLS, ids=_named)
 @pytest.mark.parametrize("fill_value", [1.5, 0.1, 2.0, True, 7])
 def test_derived_dtype_widens_for_fill_alike(impl, func, values, fill_value):
-    """Without ``dtype=`` a fraction takes a result of integers to floats in
-    every backend - the numba backend used to cut it to an integer.  The
-    values are the ones of the group loop; the dtype is the one of the numpy
-    backend, whose ladder of the sums the loop knows nothing of."""
+    """Without ``dtype=`` a fraction takes a result of integers to floats: the
+    values of the group loop, the dtype of the numpy backend (the sum ladder)."""
     desired = aggregate_ref(GROUP_IDX, values, func=func, fill_value=fill_value)
     actual = impl.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value)
     np.testing.assert_array_equal(np.asarray(actual, dtype=np.float64), desired.astype(np.float64))
@@ -583,14 +559,9 @@ _HANDING_OUT = frozenset({"first", "last", "min", "max", "mode", "topk", "nanfir
 @pytest.mark.parametrize(("func", "group_idx", "kwargs"), _FILLING, ids=_named)
 @pytest.mark.parametrize(("values", "fill_value"), _OUT_OF_RANGE_FILLS, ids=_named)
 def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx, kwargs, values, fill_value):
-    """Without ``dtype=`` a fill out of the range of the dtype derived from
-    the values widens it, in every function and every backend - an integer
-    out of the range of integers, a float beyond the range of a float (#268,
-    #274, #275).  The values are the ones of the group loop; so is the dtype
-    of a value handed out of a group, which the loop derives from the dtype
-    of the values as the package does.  The sums take their dtype from the
-    ladder of the package, which the loop knows nothing of: their dtype is
-    the one of the numpy backend (``test_dtypes`` pins it)."""
+    """Without ``dtype=`` a fill out of the range of the derived dtype widens it
+    (#268, #274, #275): the values and the dtype of a value handed out of the
+    group loop, the dtype of a sum of the numpy backend (the sum ladder)."""
     kwargs = {"func": func, "fill_value": fill_value, **kwargs}
     desired = aggregate_ref(group_idx, values, **kwargs)
     actual = impl.aggregate(group_idx, values, **kwargs)
@@ -649,13 +620,9 @@ _COMPUTED_IN_THE_ANSWER = [
 @pytest.mark.filterwarnings("ignore:invalid value encountered")
 @pytest.mark.parametrize("call", _COMPUTED_IN_THE_ANSWER, ids=_call_id)
 def test_wider_answer_is_computed_in_its_dtype(impl, call):
-    """An answer wider than the values is computed in its dtype, the one asked
-    for and the one widened for the fill alike - numpy's and numba's
-    arithmetic in that dtype, and the reference's (#294, #305).  The real and
-    the imaginary parts are compared apart: a nan in either part is a nan of
-    the whole number to the comparison of complex arrays.  The pure python
-    backend computes with exact python numbers in the kind of the dtype, not
-    in its width (#276)."""
+    """An answer wider than the values is computed in its dtype, asked for or
+    widened for the fill (#294, #305); real and imaginary parts compared apart.
+    Pure python computes in the kind of the dtype, not its width (#276)."""
     group_idx, values, kwargs = call
     actual = impl.aggregate(group_idx, values, **kwargs)
     desired = aggregate_ref(group_idx, values, **kwargs)
@@ -675,10 +642,8 @@ def test_widened_answer_into_out():
 @numba_only
 @pytest.mark.parametrize("through_kernel", [False, True], ids=["aggregate", "kernel"])
 def test_fill_beyond_int64_after_a_smaller_one(impl, through_kernel):
-    """A uint64 fill beyond int64 is answered after a call with a smaller
-    fill as well - numba typed the large python integer as the int64 of the
-    signature the smaller one compiled before, and refused it (#317).  The
-    order of the two calls is the point, so they stand in one test."""
+    """A uint64 fill beyond int64 is answered after a call with a smaller fill
+    (#317); the order of the two calls is the point."""
     for fill_value in (7, 2**64 - 1):
         if through_kernel:
             actual = impl.max(GROUP_IDX, UINTS64, 3, fill_value)
@@ -719,14 +684,9 @@ _LADDER_EDGES = [
 def test_derived_dtype_counts_all_rows_of_the_call(
     impl, func, fill_value, size, values_dtype, in_groups, skipped, ladder_dtype, labels_dtype
 ):
-    """The dtype of a sum of flags or narrow integers is derived from the
-    number of all rows of the call, the skipped ones included, in every
-    backend (#274) - from the arguments, no label is read for it - and
-    widened for a fill it does not hold.  118 flags in groups beside 10
-    skipped rows sum in int32, the dtype of 128 rows; with ``fill_value=200``
-    nothing widens there, int32 holds it.  The ladder is the package's own,
-    so the numpy backend is the measure here, not the loop, and the dtype is
-    pinned."""
+    """The dtype of a sum of flags or narrow integers counts all rows of the
+    call, the skipped ones included (#274), and widens for a fill it does not
+    hold; the ladder is the package's own, so the numpy backend is the measure."""
     group_idx = np.r_[np.zeros(in_groups, int), -np.ones(skipped, int)].astype(labels_dtype)
     values = np.ones(in_groups + skipped, values_dtype)
     kwargs = {"func": func, "size": size, "skip_negative_idx": True, "fill_value": fill_value}
@@ -755,9 +715,7 @@ def test_derived_dtype_counts_all_rows_of_the_call(
     ids=["labels of two dimensions", "axis"],
 )
 def test_derived_dtype_counts_all_rows_of_the_call_beyond_one_dimension(impl, group_idx, values, kwargs):
-    """The dtype of the sum is derived from all rows of the call with labels
-    of more dimensions and along an axis as well: 120 of them in groups and
-    10 or 20 skipped sum in int32, the dtype of 130 or 140 rows (#274)."""
+    """All rows of the call count with labels of more dimensions and along an axis too (#274)."""
     kwargs = {"func": "sum", "skip_negative_idx": True, **kwargs}
     actual = impl.aggregate(group_idx, values, **kwargs)
     desired = npg_numpy.aggregate(group_idx, values, **kwargs)

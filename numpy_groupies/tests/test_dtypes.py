@@ -1,18 +1,5 @@
-"""The dtype and precision policy, uniform across backends.
-
-The output dtype is guessed from the input and the function, and a group
-reduction never wraps silently: narrow integer inputs widen, an integer sum
-stays exact beyond what float64 partial sums could represent, the mean of
-integers is exact for every size of value, and their variance either comes
-out exact or raises.  ``var`` and ``std`` center each group on its first
-value, so a large common offset can no longer erase small deviations - and
-when the values span the whole signed range, centering would itself wrap,
-which every backend refuses with an ``OverflowError``.  ``mean`` and
-``nanmean`` sum exactly beyond the +/-2**53 window that float64 represents
-exactly - in limbs in the numpy backend, in two words in the kernels of the
-numba backend - so the sums never depend on which backend computed them,
-and the float of their quotient is rounded once in both.
-"""
+"""The dtype policy across backends: narrow integers widen, integer sums and means are
+exact beyond 2**53, and an integer variance is exact or refused with an ``OverflowError``."""
 
 import re
 
@@ -46,13 +33,8 @@ if hasattr(np, "trapezoid"):
 @pytest.mark.parametrize("func", ["sumofsquares", "nansumofsquares"])
 @pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.int16, np.uint16, np.int32, np.uint32])
 def test_integer_sumofsquares(impl, func, dtype):
-    """The sum of the squares of the integers is exact in the accumulator of
-    their sign, in every backend.
-
-    The squares of unsigned values are unsigned - a negative sum of squares
-    is no answer at all, and the squares of the widest uint32 leave the
-    int64.
-    """
+    """The sum of the squares of integers is exact in the accumulator of their sign;
+    the squares of the widest uint32 leave the int64."""
     maximum = min(int(np.iinfo(dtype).max), 50000)
     a = np.array([maximum, maximum - 1, maximum // 2, 1], dtype=dtype)
     group_idx = np.array([0, 0, 1, 1])
@@ -121,16 +103,8 @@ def test_sum_bool_dtype_guess_ignores_empty_groups(impl):
 
 @not_purepy
 def test_integer_sums_wrap_in_accumulator(impl):
-    """The sums of the integers are computed in the accumulator of their
-    sign, and they wrap there - the way numpy's own sums wrap in int64 and
-    uint64.
-
-    The accumulator is the floor of the ladder: a narrow integer is widened
-    before it is summed, and the wide one wraps - quietly, as numpy does it.
-
-    The pure python implementation is the exception: it accumulates in the
-    python integers, which do not wrap - the widening there is exact.
-    """
+    """The sums of integers wrap in the accumulator of their sign, as numpy's do
+    (pure python, with python integers, does not wrap)."""
     # the uint64 accumulator wraps: the sum of the two largest values is the
     # largest value again, the one below the end of the range
     actual = impl.aggregate(np.array([0, 0]), np.array([2**64 - 1, 2**64 - 1], dtype=np.uint64), func="sum", size=1)
@@ -251,17 +225,8 @@ def test_median_narrow_dtypes_match_numpy(impl, rng, func, dtype):
 @pytest.mark.parametrize("fill_value", [0, 7])
 @pytest.mark.parametrize("explicit_output", [False, True])
 def test_wide_integer_grouped_sum(impl, func, dtype, fill_value, explicit_output):
-    """An integer group sum that fits the output dtype is exact, even when
-    the partial sums exceed float64 precision.
-
-    bincount accumulates its weights in float64, so a partial sum with a
-    magnitude above 2**53 loses integer precision before it completes. The
-    numpy backend routes wide-integer groups through an exact accumulation
-    in the resolved output dtype; the test runs the same expectation across
-    every backend so each impl proves it has not regressed to float64
-    partial sums - over int64/uint64 input and output dtypes, with and
-    without an explicit dtype request, and two fill values.
-    """
+    """An integer group sum that fits the output dtype is exact, also where the
+    partial sums exceed float64 precision."""
     groups = np.array([0, 2, 0, 2])
     values = np.array([2**60 + 1, 2**53 + 1, 2**60 + 2, 2**53 + 2], dtype=dtype)
     before = values.copy()
@@ -327,14 +292,7 @@ def test_integer_grouped_sum_axis(impl, func, axis):
 @pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax"])
 @pytest.mark.parametrize("axis", [None, -1])
 def test_uint64_argreductions_preserve_order(impl, base, func, axis):
-    """uint64 ordering is preserved through argmin/argmax and their nan
-    variants, even on value sets that float64 cannot distinguish.
-
-    The numpy backend used to lower the comparison dtype to float64 on
-    NaN-bearing paths, which folded all large uint64 values to the same
-    bucket and broke the argreduction. The invariant is shared across
-    backends so the test runs generically; purepy does not implement axis.
-    """
+    """The arg reductions keep the order of uint64 values float64 cannot tell apart."""
     group_idx = np.array([0, 0, 2, 2, 2, 2])
     a = np.array([base + 1, base, base + 2, base + 3, base + 2, base + 3], dtype=np.uint64)
     desired = np.array([1, -1, 2]) if func.endswith("min") else np.array([0, -1, 3])
@@ -467,9 +425,8 @@ def test_integer_mean_small_values_exact(impl):
 @pytest.mark.parametrize("func", ["min", "max", "argmin", "argmax", "sum", "cumsum", "prod"])
 def test_bool_min_max_and_arg_reductions(impl, func):
     # a bool input has a smallest and a largest value, and the arg reductions
-    # name their position - the numpy backend used to refuse the bool dtype
-    # with a ValueError from np.finfo; a sum, a running sum and a product of
-    # flags are integers (#302), python ints in the pure python backend
+    # name their position; a sum, a running sum and a product of flags are
+    # integers, python ints in the pure python backend
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([True, False, False, True])
     desired = {
@@ -493,17 +450,8 @@ INTEGER_DTYPES = ["bool", "int8", "int16", "int32", "int64", "uint8", "uint16", 
 @pytest.mark.parametrize("dtype", INTEGER_DTYPES)
 @pytest.mark.parametrize("n", [0, 1, 2, 8, 1000, 10**6])
 def test_sum_of_integers_answers_with_integer(dtype, n):
-    """The sum of integers answers with an integer, whatever the count.
-
-    The ladder of the output dtype climbs with the number of the values
-    (int8 -> int32 -> int64, uint8 -> uint32 -> uint64) and keeps the sign
-    of the input: a signed input never lands in an unsigned dtype, where a
-    negative sum would read as a huge positive one, and an unsigned one does
-    not become signed.  A sum of flags is a count of the true ones, signed
-    from int8 on, never a flag - not of no value and not of one (#302).
-    numpy keeps the sign as well (it sums into int64 or uint64), but it has
-    no ladder at all - the sum overflows there.
-    """
+    """The sum of integers answers an integer of the sign of the input, by the ladder
+    int8 -> int32 -> int64, uint8 -> uint32 -> uint64; a sum of flags is a count (#302)."""
     out = resolve_output_dtype(None, "sum", np.dtype(dtype), n)
     if dtype.startswith("u"):
         assert out.kind == "u", f"{dtype} at n={n} answers {out}"
@@ -513,12 +461,7 @@ def test_sum_of_integers_answers_with_integer(dtype, n):
 
 @pytest.mark.parametrize("dtype", ["bool", "int8", "int16", "int32", "uint8", "uint16", "uint32"])
 def test_ladder_ends_in_float64_and_never_in_float32(dtype):
-    """A value that fits into no integer dtype answers with float64.
-
-    The mantissa of float32 is 24 bits - too coarse for the sum it would
-    carry - and the ladder has no float before it.  The int64 and the uint64
-    are not part of the ladder: they keep their dtype and wrap, like numpy.
-    """
+    """A sum no integer dtype holds answers float64, never float32."""
     out = resolve_output_dtype(None, "sum", np.dtype(dtype), 10**30)
     assert out == np.dtype(np.float64)
 
@@ -587,16 +530,8 @@ def test_dtype_policy_of_running_values_and_products(dtype):
     ids=["sum", "cumsum", "prod", "sumofsquares"],
 )
 def test_narrow_integer_values_are_never_wrapped_in_their_own_dtype(impl, dtype, func, values_of, desired_of):
-    """No backend hands back a value that wrapped in the dtype of the input.
-
-    The answers of the narrow integers are widened before they are computed -
-    the values of the answer are the exact ones the step of the ladder holds,
-    whatever backend computed them.  The pure python backend accumulates in
-    python numbers and answers exact values of its own; the comparison here
-    is the value of the answer, not its dtype.  The int64 and the uint64 are
-    not part of this promise: they are the end of the ladder, and their wrap
-    is numpy's own.
-    """
+    """No backend answers a value wrapped in the narrow dtype of the input; the values
+    are compared, not the dtype (pure python answers python numbers)."""
     maximum = int(np.iinfo(dtype).max)
     values = values_of(maximum).astype(dtype)
     group_idx = np.zeros(values.size, dtype=int)
@@ -609,12 +544,7 @@ def test_narrow_integer_values_are_never_wrapped_in_their_own_dtype(impl, dtype,
     "func", ["len", "nanlen", "nunique", "nannunique", "argmax", "argmin", "nanargmin", "nanargmax"]
 )
 def test_counts_and_positions_are_of_the_platform_width(func):
-    """A count and a position are as wide as a pointer, on every platform.
-
-    The width of the index pandas answers with, and of numpy's own arg
-    reductions: on a 32 bit platform int32, never the int64 of a machine word
-    that does not exist there.
-    """
+    """A count and a position are ``intp``, as numpy's arg reductions."""
     assert resolve_output_dtype(None, func, np.dtype(np.float64), 4) == np.dtype(np.intp)
 
 

@@ -106,15 +106,7 @@ def test_item_counting(impl):
 
 @pytest.mark.parametrize("func", default_fill_funcs, ids=lambda x: getattr(x, "__name__", x))
 def test_default_fill_value_of_float16_result(impl, func):
-    """the default of a float16 result, the one dtype the sweep does not see.
-
-    The defaults of the float64 results are the business of the generic
-    sweep - it runs every function over the floating values of the block,
-    absent groups included - and the defaults of the integer results over
-    its integer values.  What neither sees is the narrow float: min, first
-    and their kind keep the dtype of float16 values, and the nan of their
-    default has to land in it, against every backend.
-    """
+    """The default fill of a float16 answer lands in float16 for every function."""
     # group 1 has no items at all, so it takes the function specific default
     group_idx = np.array([0, 0, 2, 2])
     a = np.array([1.0, 2.0, 4.0, 8.0], dtype=np.float16)
@@ -221,27 +213,15 @@ def test_default_fill_value_of_float16_result(impl, func):
     ],
 )
 def test_default_fill_value_table(func, dtype, desired):
-    """The default of every function of the package, written out.
-
-    The table is the policy of the package: a nan where the answer can hold
-    one, a zero where it cannot, and the value that makes the operation
-    neutral - the zero of a sum, the one of a product, the false of a flag.
-    Every function of the registry has an entry here, so a function that is
-    added without a default is a hole in the table.
-    """
+    """The default fill of every function: a nan where the answer holds one,
+    else the neutral value of the operation (0 of a sum, 1 of a product, False of a flag)."""
     # comparing by repr because neither nan nor the empty sequence compare
     # equal to themselves
     assert repr(default_fill_value(func, dtype)) == repr(desired)
 
 
 def test_every_function_of_registry_has_default():
-    """Every function of the package resolves to a default of its own.
-
-    The table above names them all - a function that is added to the registry
-    without a default would be answered with the nan of the generic rule,
-    which is no policy at all.  The nan variants share the default of the
-    function they skip the nans of.
-    """
+    """Every function of the registry has a default of its own; a nan variant shares the one of its plain form."""
     for name in function_names():
         assert fill_value_key(name) in default_fill_values, name
 
@@ -262,9 +242,7 @@ def test_fill_value(impl, func, fill_value):
 def test_fill_value_is_its_own_whatever_was_asked_before(impl, fills):
     """A fill value is asked as it is, after an equal one of another type as
     well - ``5 == 5.0 == 5 + 0j``, and a sum of integers in int64 takes each
-    of them as the integer 5 by its value (#344), in every backend as in the
-    group loop.  The numba backend once handed the fill of a call to the next
-    one from a cache, whatever its type."""
+    of them as the integer 5 by its value (#344)."""
     group_idx = np.array([0, 2])
     kwargs = {"func": "sum", "dtype": np.int64}
     for fill_value in fills:
@@ -292,12 +270,7 @@ def test_scalar_input(impl, func, value):
     ["sum", "mean", "min", "max", "median", "std", "var", "first", "last", "cumsum", "array", "sort"],
 )
 def test_input_arrays_are_not_touched(impl, rng, func):
-    """No implementation may write into the data it aggregates.
-
-    The data belongs to the caller, and a write into it would change the
-    results of the calls that follow - silently.  The promise holds whether
-    the caller hands out writable or read-only arrays.
-    """
+    """No implementation writes into the data it aggregates, writable or read-only."""
     group_idx = rng.integers(0, 4, 100)
     a = rng.random(100)
 
@@ -330,14 +303,7 @@ def test_custom_callable(impl, rng):
 
 
 def test_callable_of_caller_runs_as_is(impl):
-    """A callable of the caller is called, whatever its name is.
-
-    A func that is no key of the table of the aliases is the callable of the
-    caller, and every backend runs it as it is - a callable is asked for by
-    its identity, and its name names nothing.  The name of a function of the
-    package is no exception: a callable whose name is one of them is still
-    the callable of the caller, in every backend alike.
-    """
+    """A callable of the caller is called as it is, also one named like a function of the package."""
 
     def len(x):
         return 42.0
@@ -365,23 +331,14 @@ def test_custom_callable_gets_values_in_order_of_input(impl):
 
 @dataclass
 class _Spread:
-    """The spread of a group, written as an object of one's own.
-
-    A dataclass has its ``__hash__`` taken away by the ``__eq__`` that
-    ``eq=True`` gives it, so it can be no key of a dict - which is what makes it
-    interesting here: the dispatch table cannot be asked about it at all.
-    """
+    """The spread of a group as an unhashable object: a dataclass with ``eq=True`` has no ``__hash__``."""
 
     def __call__(self, x):
         return float(np.max(x) - np.min(x))
 
 
 class _SpreadObject:
-    """The same aggregation as an object of one's own that is hashable.
-
-    Hashable enough to be a key of the table, and still no function that numba
-    could compile: hashability is not the question numba asks.
-    """
+    """The spread of a group as a hashable object, still no function numba compiles."""
 
     def __call__(self, x):
         return float(np.max(x) - np.min(x))
@@ -584,12 +541,7 @@ _VALIDATION_CASES = [
     ids=[case[0] for case in _VALIDATION_CASES],
 )
 def test_refused_input_is_refused_in_words_of_package(impl, name, group_idx, a, kwargs, error, message):
-    """The validation of the input says the same thing in every path.
-
-    The words are the ones of ``numpy_groupies.validation`` - the negative
-    indices, the labels that are no numbers, the labels beyond the size - so
-    that a caller of any of the backends reads one complaint and not three.
-    """
+    """Every backend refuses the input in the words of ``numpy_groupies.validation``."""
     with pytest.raises(error, match=message):
         impl.aggregate(group_idx, a, func="sum", **kwargs)
 
@@ -600,14 +552,8 @@ def test_refused_input_is_refused_in_words_of_package(impl, name, group_idx, a, 
     ids=["dict", "set", "frozenset", "iterator", "generator"],
 )
 def test_pure_python_path_refuses_non_sequence_values(values):
-    """The values of a call are a sequence of values.
-
-    A mapping and a set are no such sequence: iterating over them yields
-    their keys, and the answer would be the one of the keys instead of the
-    one of the values - silently.  A generator is spent by the first look at
-    it.  The pure python path reads the values as a python sequence, so it
-    is the path that has to say so.
-    """
+    """The pure python path refuses values that are no sequence: a mapping or a set
+    yields its keys, a generator is spent by the first look."""
     with pytest.raises(ValueError, match="must be scalar or 1 dimensional"):
         npg_purepy.aggregate(np.array([0, 1]), values, func="sum", size=2)
 
@@ -644,11 +590,7 @@ def test_pure_python_path_refuses_callable_answer_no_integer_holds(answer, error
 
 
 def test_out_argument_is_of_numba_backend(impl):
-    """``out=`` is the numba business, and the others say so.
-
-    The protocol of the public ``aggregate`` promises it: only the numba
-    implementation honours the argument, the others raise it.
-    """
+    """Only the numba backend takes ``out=``; the others refuse it."""
     group_idx = np.array([0, 0, 1])
     a = np.array([1.0, 2.0, 3.0])
     out = np.empty(2)
@@ -681,15 +623,8 @@ _FILL_CASES = [
     ids=[f"{func}-{fill}" for func, fill in _FILL_CASES],
 )
 def test_fill_value_matches_group_loop(impl, func, fill_value, block):
-    """what an absent group is filled with, and which fill value is refused.
-
-    Only the calls the default does not answer anyway are collected here:
-    what is left is the override of the default and the value the result
-    cannot hold - the nan for a count, a flag or a position, which the
-    package refuses before it computes anything.  The one-out-per-item
-    functions are the business of :mod:`.test_axis` - they have no absent
-    group to fill at all.
-    """
+    """An absent group takes the fill value as the group loop fills it; a nan for a count,
+    a flag or a position is refused before anything is computed."""
     labels, a = block.group_idx, block.a
     kwargs = {"func": func, "size": block.size, "fill_value": fill_value}
     try:
@@ -703,16 +638,8 @@ def test_fill_value_matches_group_loop(impl, func, fill_value, block):
 
 
 def test_callable_of_caller_fills_absent_group_like_result(impl):
-    """the fill of a callable of the caller's own follows the dtype of the
-    result, and that one is the same in every backend.
-
-    Without a dtype of the caller the answer of a callable is read as a
-    float - the numpy based backends build their answer in float64 and the
-    numba one does the same now - so an absent group takes the nan of the
-    generic rule, whether the values were integers or floats.  The dtype
-    the caller asks for decides where the result cannot hold the nan: an
-    integer result is filled with 0.
-    """
+    """An absent group of a callable of the caller takes the fill of the answer's dtype:
+    float64 without ``dtype=``, so a nan; 0 in an integer dtype asked for."""
     group_idx = np.array([0, 0, 2, 2])  # group 1 is never named
 
     def total(x):
@@ -729,11 +656,7 @@ def test_callable_of_caller_fills_absent_group_like_result(impl):
 
 
 def test_arg_reductions_name_position_in_input(impl):
-    """the position an arg reduction reports is one in the input, not in an
-    array the backend had to build on the way to it, and a group holding a nan
-    has no extreme to point at - so it names no position at all and takes the
-    fill value of its function.
-    """
+    """An arg reduction names a position in the input; a group holding a nan takes the fill value."""
     group_idx = np.array([1, 2, 0, 1, 0, 2])  # the labels are out of order and
     a = np.array([np.nan, 5.0, 3.0, 7.0, 1.0, 9.0])  # a nan poisons group 1
     for func, desired in (
@@ -780,17 +703,9 @@ _POSITION_FILLS = [
 @pytest.mark.parametrize("dtype", ["float64", "datetime64[D]"])
 @pytest.mark.parametrize(("fill_value", "refusal"), _POSITION_FILLS, ids=[repr(f) for f, _ in _POSITION_FILLS])
 def test_position_or_count_takes_an_integer_fill_alone(impl, func, dtype, fill_value, refusal):
-    """The position of a row and the number of rows are whole numbers, and so
-    is the fill of a group without one: an integer of python or numpy, a bool,
-    a whole float, a complex number without an imaginary part and an array of
-    no dimension holding one fill it as the integer they are (#344, #304).  A
-    number that is no whole one is refused with a ``LossyConversionError``, every other
-    fill with a ``TypeError`` by every backend - a sequence and an array of
-    numpy even where they hold one integer, a fraction and a duration (which
-    numpy counts among its
-    integers), in one sentence where the kind of a temporal fill has none of
-    its own.  The values are numbers or dates alike: the fill is a position or
-    a count, not a value of them (#240)."""
+    """The fill of a position or a count is a whole number (#344, #304): a number that is no
+    whole one is a ``LossyConversionError``, any other fill (a sequence, a duration) a ``TypeError``.
+    The values are numbers or dates alike (#240)."""
     name = func if isinstance(func, str) else {np.argmax: "argmax", len: "len"}[func]
     is_position = answers_position(name)
     group_idx = np.array([0, 2])
@@ -836,16 +751,7 @@ def test_reference_takes_an_integer_fill_alone(func, dtype, fill_value, refusal)
 
 @pytest.mark.parametrize("func", ["sum", "mean", "all", "len", "argmax", "min", "sort"])
 def test_none_is_refused_where_no_result_holds_it(impl, func):
-    """``fill_value=None`` is a value, and only an object result holds one.
-
-    The sentinel that asks for the default of a function is ``DEFAULT_FILL_VALUE``
-    and the suite pins ``None`` as the value of an empty sequence result
-    (`test_fill_value`).  Asked of a number, a flag, a count, a position or the
-    values of a sort, the request used to be answered three different ways:
-    ``isnan`` of an object (numpy), a kernel that failed to type (numba) and a
-    ``None`` written into a column of floats (purepy, making the result an
-    object array).
-    """
+    """``fill_value=None`` is a value only an object answer holds; the default is ``DEFAULT_FILL_VALUE``."""
     labels = np.array([0, 2])
     a = np.array([1.0, 2.0])  # group 1 is never named
     with pytest.raises(TypeError, match=re.escape(FILL_NONE_NOT_HELD)):
