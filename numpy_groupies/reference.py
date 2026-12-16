@@ -52,9 +52,12 @@ from numpy_groupies.validation import (
     GROUP_IDX_TOO_MANY_DIMS,
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
+    ONE_PER_ITEM_NO_PLACE,
+    OUTPUT_SIZE_NOT_SCALAR,
     TEMPORAL_FUNCTION_REFUSED,
     TEMPORAL_KINDS,
     TOO_LARGE_FOR_SIZE,
+    TOPK_NEEDS_FLAT_GROUP_IDX,
     check_fill_is_one_value,
     check_fill_kind,
     check_filling_with_none,
@@ -728,16 +731,30 @@ def reference_names() -> list[str]:
 
 
 def _refuse_a_topk_out_of_a_matrix(name: str | None, ndim_answer: int) -> None:
-    """The topk answers a matrix, and the reference measures no answer of more.
+    """The topk answers a matrix, and no answer of more dimensions.
 
     A call that would place the rows over more than one dimension - labels of
-    more than one dimension, a sequence of sizes, an axis of a value of more
-    than one dimension - asks for an answer of more than the two dimensions
-    (a row per group, k columns) the selection answers with.  The package
-    refuses those, so the reference refuses them too.
+    more than one dimension, an axis of a value of more than one dimension -
+    asks for an answer of more than the two dimensions (a row per group, k
+    columns) the selection answers with.  The package refuses those, so the
+    reference refuses them too, in its words.
     """
     if name in _REF_TOPK and ndim_answer > 2:
-        raise NotImplementedError(f"the topk answers a matrix of groups by values, not {ndim_answer} dimensions")
+        raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX)
+
+
+def _refuse_an_answer_per_item_out_of_a_matrix(name: str | None, n_items: int, out_shape: tuple[int, ...]) -> None:
+    """An answer per input item has no group to fill in a matrix of cells.
+
+    Laid into the cells of a size of more dimensions, it has a place only
+    where there are as many cells as items; one cell more is an absent group
+    the answer has no value for, one cell less leaves an item without a
+    place.  The package refuses those, in the words of the absent cells,
+    so the reference refuses them too.
+    """
+    n_cells = int(np.prod(out_shape))
+    if name in _REF_ONE_PER_ITEM and len(out_shape) > 1 and n_items != n_cells:
+        raise ValueError(ONE_PER_ITEM_NO_PLACE.format(func=name, absent=n_cells - n_items, size=out_shape))
 
 
 # the functions that answer a flag of every group - True or False, and no
@@ -1036,6 +1053,10 @@ def aggregate_ref(
     if not skip_negative_idx and not in_group.all():
         raise ValueError(NEGATIVE_INDICES)
     rows = np.flatnonzero(in_group)
+    if group_idx.ndim <= 1 and size is not None and not isinstance(size, (int, np.integer)):
+        # labels of one dimension name groups of one dimension: the size is
+        # the number of them, and no sequence of sizes
+        raise ValueError(OUTPUT_SIZE_NOT_SCALAR)
     if group_idx.ndim > 1 and size is None:
         raise NotImplementedError("aggregate_ref needs a size for multi-dimensional labels")
 
@@ -1078,6 +1099,8 @@ def aggregate_ref(
             fill_value = _temporal_fill_ref(name, fill_value, a.dtype)
             dtype = None
 
+    # an answer per input item has a cell for every value, or no place
+    _refuse_an_answer_per_item_out_of_a_matrix(name, group_idx.shape[-1], out_shape)
     computing = _computing_dtype(name, call, a.dtype, dtype, fill_value)
 
     def _group_values(index: npt.NDArray[np.integer]) -> npt.NDArray[np.number]:

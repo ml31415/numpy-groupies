@@ -184,6 +184,11 @@ QUANTILE_METHOD_UNKNOWN = "unknown interpolation method '{method}' - use one of 
 INTERPOLATION_FRACTION_OUT_OF_RANGE = "the fraction of the way between two neighbours must be in the range [0, 1]"
 # a size that is no number of groups; only topk's flat rule refuses it otherwise
 OUTPUT_SIZE_NOT_SCALAR = "output size must be scalar or None"
+# an answer per input item laid into the cells of a size of more dimensions:
+# it has a cell for every value, or no place
+ONE_PER_ITEM_NO_PLACE = (
+    "'{func}' gives one value per input item and cannot fill the {absent} absent group entries of size {size}"
+)
 # topk answers a matrix with a row per group
 TOPK_NEEDS_FLAT_GROUP_IDX = "the topk needs a flat group index, because its answer is a matrix with a row per group"
 # the count of the values the topk keeps: a whole number, and none below zero

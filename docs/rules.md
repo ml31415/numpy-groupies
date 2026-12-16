@@ -82,10 +82,10 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 
 | Rule | Decided in | Status |
 |---|---|---|
-| A bare kernel checks its fill as `aggregate()` does, through one shared check. | #292 | decided (#327) |
+| A bare kernel checks its fill as `aggregate()` does, through one shared check. | #292 | in force |
 | Kernels stay callable from `@njit`; no Python call in a compiled path. | #272 | in force |
-| **From `@njit` the type of the fill decides, not its value**: a float fill among integers answers `float64`, also `5.0`. The dtype of the answer is fixed when the caller is compiled. This exception cannot be removed. | #292 | decided (#327) |
-| From `@njit` an integer fill, and a `float64` fill of `float32` values, keep the dtype of the answer and are range-checked when the call runs. A string fill longer than the values is a `ValueError`. | #292, #268 | decided (#327) |
+| **From `@njit` the type of the fill decides, not its value**: a float fill among integers answers `float64`, also `5.0`. The dtype of the answer is fixed when the caller is compiled. This exception cannot be removed. | #292 | in force |
+| From `@njit` an integer fill, and a `float64` fill of `float32` values, keep the dtype of the answer and are range-checked when the call runs. A string fill longer than the values is a `ValueError`. | #292, #268 | in force |
 | Known gap: a bare kernel computes straight into its output dtype and does not run the range check of a narrower integer dtype. | #318 | open |
 
 ## The pure Python implementation

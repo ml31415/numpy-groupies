@@ -19,6 +19,7 @@ from numpy_groupies.validation import (
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
     NON_INTEGER_GROUP_IDX,
+    ONE_PER_ITEM_NO_PLACE,
     OUTPUT_SIZE_NOT_SCALAR,
     TOO_LARGE_FOR_SIZE,
     DefaultFillMarker,
@@ -39,10 +40,7 @@ def check_nton_shape(
     prod = int(np.prod(size))
     if ret.size != prod:
         name = getattr(func, "__name__", func)
-        raise ValueError(
-            f"'{name}' gives one value per input item and cannot fill the "
-            f"{prod - ret.size} absent group entries of size {_size_tuple(size)}"
-        )
+        raise ValueError(ONE_PER_ITEM_NO_PLACE.format(func=name, absent=prod - ret.size, size=_size_tuple(size)))
 
 
 def reads_as_position(fill_value: AFillValue) -> bool:
