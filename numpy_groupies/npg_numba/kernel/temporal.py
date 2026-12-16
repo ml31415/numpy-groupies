@@ -23,9 +23,9 @@ from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.checks import (
     INT64_MAX,
     describe_fill_type,
-    numpy_dtype,
     resolve_fill_type,
     resolve_fill_type_kind,
+    resolve_numpy_dtype,
 )
 from numpy_groupies.temporal import (
     NAT_TICK,
@@ -145,7 +145,7 @@ def resolve_unit_ratio(fill_type: Any, out_dtype: np.dtype) -> tuple[int, int]:
     numpy's cast of the one unit into the other floors.  A generic unit names
     the tick of the values, as a plain integer does.  A date in years or months and a date in a shorter
     unit are no multiple of each other: refused."""
-    fill_dtype = cast("np.dtype", numpy_dtype(fill_type))
+    fill_dtype = cast("np.dtype", resolve_numpy_dtype(fill_type))
     fill_unit, fill_count = np.datetime_data(fill_dtype)
     unit, count = np.datetime_data(out_dtype)
     if fill_unit == "generic":
@@ -277,7 +277,7 @@ def fit_temporal_fill(fill_value: Any, plan: tuple[Any, ...]) -> Any:
 def is_temporal_type(a: Any) -> bool:
     """Whether the values of a call are temporal ones, read from the numpy dtype
     behind the numba type the overload's typing function sees."""
-    a_dtype = numpy_dtype(getattr(a, "dtype", None))
+    a_dtype = resolve_numpy_dtype(getattr(a, "dtype", None))
     return a_dtype is not None and a_dtype.kind in TEMPORAL_KINDS
 
 
@@ -321,7 +321,7 @@ def tick_call(name: str, tick: TickKernel | None, nans: bool) -> Callable[..., A
         return None
     call_name = f"{'nan' if nans else ''}tick_{name.removeprefix('nan')}_call"
     if func_extras(handle.name):
-        return make_tick_call_q(call_name, handle, tick.scale)
+        return make_quantile_tick_call(call_name, handle, tick.scale)
     return make_tick_call(call_name, handle)
 
 
@@ -370,7 +370,7 @@ def make_tick_call(name: str, handle: KernelHandle) -> Callable[..., Any]:
     return call
 
 
-def make_tick_call_q(name: str, handle: KernelHandle, scale: float = 1.0) -> Callable[..., Any]:
+def make_quantile_tick_call(name: str, handle: KernelHandle, scale: float = 1.0) -> Callable[..., Any]:
     """The call of a tick kernel that takes a quantile.
 
     ``scale`` is the factor the quantile is multiplied with first (the

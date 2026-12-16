@@ -28,17 +28,17 @@ from numpy_groupies.npg_numba.kernel.checks import (
     FLAT_INPUT,
     NO_FILL_REFUSAL,
     NUMERIC_VALUES,
-    array_type,
+    check_input_lengths,
     check_string_kernel,
-    fill_type_is_integer,
-    kernel_inputs,
-    numpy_dtype,
+    is_integer_fill_type,
     plan_fill,
-    require_inputs,
+    resolve_array_type,
     resolve_default_fill,
     resolve_fill_plan,
     resolve_fill_type,
     resolve_fill_type_kind,
+    resolve_kernel_inputs,
+    resolve_numpy_dtype,
     take_fill,
 )
 from numpy_groupies.npg_numba.kernel.rules import rule_same
@@ -94,9 +94,9 @@ _TypingPrologue = Callable[[Any, Any, Any], _TypingCall]
 _Kernel = tuple[Callable[..., Any], Callable[..., Any]]
 
 
-def _check_value_count(group_idx: Any, a: Any) -> None:
+def _check_input_lengths(group_idx: Any, a: Any) -> None:
     """Refuse an empty ``group_idx`` and an ``a`` of another length - the two
-    value checks of the python call, the twin of ``require_inputs``."""
+    value checks of the python call, the twin of ``check_input_lengths``."""
     if len(group_idx) == 0:
         raise ValueError(EMPTY_GROUP_IDX)
     if len(a) != len(group_idx):
@@ -106,8 +106,8 @@ def _check_value_count(group_idx: Any, a: Any) -> None:
 def _kernel_checks(group_idx: Any, a: Any) -> tuple[Any, Any]:
     """The checks every call of a kernel does: the flat input, the numeric
     values and the integer labels, plus the two value checks."""
-    group_idx, a = kernel_inputs(group_idx, a)
-    _check_value_count(group_idx, a)
+    group_idx, a = resolve_kernel_inputs(group_idx, a)
+    _check_input_lengths(group_idx, a)
     return group_idx, a
 
 
@@ -132,7 +132,7 @@ def _python_prologue(
         if fill_value is DEFAULT_FILL_VALUE:
             # the marker of aggregate()'s default asks for the kernel's own
             fill_value = None
-        group_idx, a = kernel_inputs(group_idx, a)
+        group_idx, a = resolve_kernel_inputs(group_idx, a)
         if a.dtype.kind in TEMPORAL_KINDS:
             temporal_gate(stub_name, a.dtype)
         elif is_string_dtype(a.dtype):
@@ -153,8 +153,8 @@ def _python_prologue(
             # this driver cannot place a fill value - saying so beats ignoring
             # the argument silently
             raise ValueError(NO_FILL_REFUSAL.format(name=stub_name))
-        _check_value_count(group_idx, a)
-        out_dtype, aux_dtype = rule(array_type(a.dtype))
+        _check_input_lengths(group_idx, a)
+        out_dtype, aux_dtype = rule(resolve_array_type(a.dtype))
         if fill_value is None:
             fill_value = resolve_default_fill(fill_default, out_dtype)
         elif out_dtype.kind in TEMPORAL_KINDS:
@@ -171,7 +171,7 @@ def _python_prologue(
     return resolve
 
 
-def _no_fill_value(fill_type: Any) -> bool:
+def _is_default_fill_type(fill_type: Any) -> bool:
     """Whether the argument of the signature asks for the default fill value -
     the None of the default arrives as the default itself, as the numba type
     of a None the caller passed, or as an omitted argument's value."""
@@ -193,7 +193,7 @@ def _typing_prologue(
 
     Shape and dtype are what a type knows, so the flat input, the numeric
     values and the integer labels are refused here; the two value checks go to
-    the implementation (``require_inputs``).  The fill value is decided as far
+    the implementation (``check_input_lengths``).  The fill value is decided as far
     as a type reaches - by the rule the python half asks of the value, stated
     on types (``plan_fill``, ``plan_temporal_fill``): a fill of a type the
     answer does not hold is refused here, with the exception and the words of
@@ -208,9 +208,9 @@ def _typing_prologue(
             raise nb.TypingError(FLAT_INPUT)
         # an index numba does not know: a float one is rounded by the caller,
         # a bool one is not an index at all
-        if not is_integer_dtype(numpy_dtype(getattr(group_idx, "dtype", None))):
+        if not is_integer_dtype(resolve_numpy_dtype(getattr(group_idx, "dtype", None))):
             raise nb.TypingError(NON_INTEGER_GROUP_IDX)
-        a_dtype = numpy_dtype(getattr(a, "dtype", None))
+        a_dtype = resolve_numpy_dtype(getattr(a, "dtype", None))
         if a_dtype is not None and a_dtype.kind == "O":
             # the compiled driver has no dtype for the values of an object
             # column - the complaint is the one of the package.  A call from
@@ -245,21 +245,21 @@ def _typing_prologue(
         # the fill of a position and of a count is an integer, as the python
         # half asks of the value - here a type, in the same words
         refusal = position_or_count_refusal(stub_name)
-        if refusal is not None and not fill_type_is_integer(fill_value):
+        if refusal is not None and not is_integer_fill_type(fill_value):
             raise TypeError(refusal.format(func=stub_name, fill=fill_type))
-        if reject_fill and not _no_fill_value(fill_value):
+        if reject_fill and not _is_default_fill_type(fill_value):
             raise nb.TypingError(NO_FILL_REFUSAL.format(name=stub_name))
         if temporal and tick is not None:
             # the tick kernel answers the ticks - viewed back into the unit -
             # and fills with a tick
             out_dtype, aux_dtype = rule_same(a)
             default_tick = resolve_temporal_fill_tick(None, out_dtype, default_is_nat)
-            if _no_fill_value(fill_value):
+            if _is_default_fill_type(fill_value):
                 return out_dtype, aux_dtype, default_tick, take_fill, ()
             plan = plan_temporal_fill(fill_value, out_dtype, default_is_nat)
             return out_dtype, aux_dtype, default_tick, fit_temporal_tick, plan
         out_dtype, aux_dtype = rule(a)
-        if reject_fill or _no_fill_value(fill_value):
+        if reject_fill or _is_default_fill_type(fill_value):
             return out_dtype, aux_dtype, resolve_default_fill(fill_default, out_dtype), take_fill, ()
         if out_dtype.kind in TEMPORAL_KINDS:
             default_fill = resolve_default_fill(fill_default, out_dtype)
@@ -373,7 +373,7 @@ def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_na
                 fill_value: float | None = None,
                 skip_negative_idx: bool = False,
             ) -> Any:
-                require_inputs(group_idx, a)
+                check_input_lengths(group_idx, a)
                 ticks = a.view(np.int64)
                 fill = default_fill if fill_value is None else fit(fill_value, plan)
                 return tick(group_idx, ticks, {names}size, fill, skip_negative_idx).view(a.dtype)
@@ -388,7 +388,7 @@ def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_na
             fill_value: float | None = None,
             skip_negative_idx: bool = False,
         ) -> Any:
-            require_inputs(group_idx, a)
+            check_input_lengths(group_idx, a)
             if fill_value is None:
                 return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill, skip_negative_idx{arguments})
             else:
@@ -436,7 +436,7 @@ def _kernel_builder(extras: Extras) -> Callable[..., _Kernel]:
         "is_temporal_type": is_temporal_type,
         "temporal_gate": temporal_gate,
         "_kernel_checks": _kernel_checks,
-        "require_inputs": require_inputs,
+        "check_input_lengths": check_input_lengths,
         "tick_fill": tick_fill,
     }
     namespace: dict[str, Any] = {}

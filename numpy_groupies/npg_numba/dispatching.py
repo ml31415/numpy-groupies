@@ -167,7 +167,9 @@ def _dtype_fill_plan(
         return _resolve_dtype_fill_plan(func, a_dtype, dtype, fill_value, n, scalar)
 
 
-def _aux_dtype(handle: KernelHandle, a_dtype: np.dtype, out_dtype: np.dtype, narrowing: Narrowing | None) -> np.dtype:
+def _resolve_aux_dtype(
+    handle: KernelHandle, a_dtype: np.dtype, out_dtype: np.dtype, narrowing: Narrowing | None
+) -> np.dtype:
     """The auxiliary (widened accumulation) dtype of the dispersion kernels,
     and the derived dtype a running kernel computes in where it writes into a
     narrower integer dtype (``KernelHandle.narrows_at_write``)."""
@@ -178,7 +180,7 @@ def _aux_dtype(handle: KernelHandle, a_dtype: np.dtype, out_dtype: np.dtype, nar
     return out_dtype
 
 
-def _needs_fallback(handle: KernelHandle, a: AValue) -> bool:
+def _should_fall_back(handle: KernelHandle, a: AValue) -> bool:
     """Whether the input is one the compiled driver cannot handle - the
     complex input by default, which the median cannot partition; an operation
     that knows more says so with the ``placeable`` of its handle."""
@@ -321,7 +323,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         # the dtype the caller asked for - the slow path resolves it in place
         user_dtype = dtype
         # dtypes the compiled driver cannot handle, handed to the numpy twin
-        if (handle.fallback is not None or handle.refusal is not None) and _needs_fallback(handle, a):
+        if (handle.fallback is not None or handle.refusal is not None) and _should_fall_back(handle, a):
             if handle.fallback is not None:
                 # the fallback (the numpy implementation) takes the arguments
                 # of the operation under their own names
@@ -390,7 +392,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                     a,
                     -1 if size is None else size,
                     plan_dtype,
-                    _aux_dtype(handle, a_key, plan_dtype, narrowing),
+                    _resolve_aux_dtype(handle, a_key, plan_dtype, narrowing),
                     _driver_fill(handle, plan_fill),
                     extra,
                     skip_negative_idx,
@@ -466,7 +468,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             a,
             flat_size,
             dtype,
-            _aux_dtype(handle, a_key, dtype, narrowing),
+            _resolve_aux_dtype(handle, a_key, dtype, narrowing),
             _driver_fill(handle, position_marker(validated, fill_value)),
             extra,
             skip_negative_idx,
@@ -700,7 +702,7 @@ def state_bytes_per_group(func: str, dtype: np.dtype = np.dtype("float64")) -> i
     return handle.state_bytes_per_group_of(StateLayout(dtype, dtype, dtype))
 
 
-def get_ops() -> dict[str, Callable[..., AResult]]:
+def build_ops() -> dict[str, Callable[..., AResult]]:
     """Create the wrapper function of every registered operation variant."""
     funcs: dict[str, Callable[..., AResult]] = {}
     for funcname, pair in _TABLE.items():
@@ -710,10 +712,10 @@ def get_ops() -> dict[str, Callable[..., AResult]]:
     return funcs
 
 
-_op_dict = get_ops()
+_op_dict = build_ops()
 
 
-def get_tick_ops() -> dict[str, Callable[..., AResult]]:
+def build_tick_ops() -> dict[str, Callable[..., AResult]]:
     """The operations of the backend on the int64 ticks of temporal values -
     for the functions whose numeric kernel is not exact on them: the float64
     mean rounds, the int64 median promotes to float64.
@@ -737,7 +739,7 @@ def get_tick_ops() -> dict[str, Callable[..., AResult]]:
     return ops
 
 
-_tick_ops = get_tick_ops()
+_tick_ops = build_tick_ops()
 
 
 def _call_operation(
@@ -757,7 +759,7 @@ def _call_operation(
     return op(group_idx, values, size, fill_value, order, dtype, None, **kwargs)
 
 
-def get_temporal_ops(
+def build_temporal_ops(
     op_dict: Mapping[str, Callable[..., AResult]],
     tick_ops: Mapping[str, Callable[..., AResult]],
 ) -> dict[str, Callable[..., tuple[AResult, AFillValue]]]:
@@ -784,7 +786,7 @@ def get_temporal_ops(
     return ops
 
 
-_temporal_ops = get_temporal_ops(_op_dict, _tick_ops)
+_temporal_ops = build_temporal_ops(_op_dict, _tick_ops)
 
 # alias (string or callable) -> (canonical name, wrapper function), every
 # alias of every known function and so one dict lookup on the call path -
