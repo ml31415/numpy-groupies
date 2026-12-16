@@ -58,7 +58,7 @@ def mean_op(
             ),
         )
     counts = np.bincount(group_idx, minlength=size)
-    sums: npt.NDArray[np.inexact]
+    sums: npt.NDArray[np.number]
     if is_complex_input(a):
         sums = sum_complex_groups(group_idx, a, size, dtype)
     else:
@@ -199,7 +199,7 @@ def var_op(
             else:
                 a = a.astype(np.int64) - origins.astype(np.int64)[group_idx]
     counts = np.bincount(group_idx, minlength=size)
-    sums: npt.NDArray[np.inexact]
+    sums: npt.NDArray[np.number]
     if is_complex_input(a):
         sums = sum_complex_groups(group_idx, a, size, np.complex128)
     else:

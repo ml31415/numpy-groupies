@@ -1005,7 +1005,7 @@ def _resolve_labels(
     # the rows of a label that is not negative in any dimension: the only ones
     # the groups gather, the only ones that set or are checked against a size.
     # A negative label is refused first, in the words of the package
-    in_group = (group_idx >= 0).all(axis=0) if group_idx.ndim > 1 else group_idx >= 0
+    in_group = cast("npt.NDArray[np.bool_]", (group_idx >= 0).all(axis=0) if group_idx.ndim > 1 else group_idx >= 0)
     if not skip_negative_idx and not in_group.all():
         raise ValueError(NEGATIVE_INDICES)
     rows = np.flatnonzero(in_group)
