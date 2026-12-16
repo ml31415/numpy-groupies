@@ -298,8 +298,9 @@ def not_purepy(test):
     """Collect ``test`` for the numpy and the numba backend.
 
     A test of what the pure python backend has no part in: the temporal
-    values, an axis and labels of more dimensions, a dtype of the answer
-    derived from the width of the values, a result of numpy's arrays.
+    values, an axis and labels of more dimensions, the width of a dtype (it
+    computes with python numbers, which wrap nowhere), the dtype of an answer
+    (it answers a list).
     """
     return collect_for_backends(test, [npg_numpy, npg_numba])
 

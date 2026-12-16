@@ -987,10 +987,10 @@ def aggregate_ref(
     is given, a position stays the one in the input, and an answer per row
     fills the skipped rows.
 
-    A size of more dimensions numbers its cells in ``order``, C or F: labels
-    of more dimensions name the cell of that number, and the groups of the
-    flat numbers are laid into the cells in that order - the cell (0, 1) of a
-    size (2, 3) is the group 1 in C order and the group 2 in F order.
+    Labels of more dimensions name their cell in ``order``, C or F: the cell
+    is numbered in that order, and the groups of the numbers are laid into
+    the cells of the size in that order - the cell (0, 1) of a size (2, 3) is
+    the group 1 in C order and the group 2 in F order.
     """
     # a sequence of python values has no dtype to ask before it is one
     values_dtype = getattr(a, "dtype", None)
