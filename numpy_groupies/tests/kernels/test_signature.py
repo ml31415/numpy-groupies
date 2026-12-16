@@ -29,17 +29,9 @@ from numpy_groupies.tests.kernels.helpers import (
 from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_FOR_SIZE
 
 
-# The outward signature of a kernel is one: the python call and the jitted
-# call take the same arguments under the same names.  It is the stub of the
-# kernel that spells it out for python and the typing function of its overload
-# that spells it out for jitted code - numba binds the arguments of a jitted
-# call against the signature of that typing function - and the two have to be
-# the same signature, down to the name of the argument an operation has of its
-# own.  An operation without such an argument has no extra argument at all.
-#
-# The arguments are the same; the return is not: the stub answers with the
-# result of the operation, the typing function with the implementation it
-# hands numba - which numba compiles and whose answer is the one of the stub.
+# the stub (python) and the typing function of its overload (jitted code) take
+# the same arguments under the same names; numba binds a jitted call against
+# the typing function
 def test_python_and_jitted_signature_of_kernel_are_one():
     for name, typing_function in kernel_stub._TYPING_FUNCTIONS.items():
         stub = getattr(npg_numba, name, None)

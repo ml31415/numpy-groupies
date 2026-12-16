@@ -1,18 +1,9 @@
-"""The datetime64 and timedelta64 support of the numpy and numba backends.
+"""datetime64 and timedelta64 values in the numpy and numba backends: NaT in the
+reductions, the order statistics and sums of durations, the dtype and fill of the
+answer, and the refusals numpy shares.  Pure python knows no temporal values.
 
-Temporal input never reaches the kernels as datetime values: the wrapper of
-``temporal`` takes it apart into its int64 ticks and turns the results back.
-The tests pin the semantics that emerge - the NaT propagation of the plain
-reductions, the skipping of the nan variants, the order statistics of the
-durations, the unit of the answer, and the refusals numpy shares - and they
-run them over the aggregate entry points of both numpy based backends.  The
-pure python backend knows no temporal types: without numpy there are none, and
-it refuses the values of the dtypes by name, so the tests here are not
-collected for it (``not_purepy``).
-
-The exact arithmetic of the ticks has a module of its own
-(:mod:`.test_temporal_ticks`), and the bare kernels of the numba backend
-another (:mod:`.kernels.test_temporal`).
+The exact arithmetic of the ticks: :mod:`.test_temporal_ticks`; the bare kernels:
+:mod:`.kernels.test_temporal`.
 """
 
 import re
@@ -140,21 +131,13 @@ def test_plain_argreductions_take_nat_like_nan_along_axis(impl, func, fill_value
     np.testing.assert_array_equal(actual, desired)
 
 
+# nanargmin/nanargmax skip NaT, as nanmin/nanmax do. numpy's nanarg forms do not
+# (numpy/numpy#5222); this deviation is on purpose.
+
+
 def test_nan_argreductions_of_temporal_group_skip_nat(impl):
-    # the nan forms skip the missing value, and that is a deliberate
-    # deviation from numpy: np.nanargmin and np.nanargmax do not skip a NaT
-    # of a datetime64, they answer its position like the plain forms, while
-    # np.nanmin and np.nanmax of the very same dtype do skip it.  numpy
-    # closed the report of that inconsistency as fixed (numpy/numpy#5222),
-    # while its own closing output still shows the nanarg forms answering
-    # the NaT position where the float nanarg skips - so the contract of the
-    # nan forms wins here: they skip, for every dtype.
     group_idx = np.array([0, 0, 0, 1, 1, 1])
     a = np.array(["2020-03-15", "NaT", "2020-01-01", "2020-05-05", "2020-02-02", "2020-04-04"], dtype="datetime64[s]")
-    # the nan forms name the extreme among the values that are left: the
-    # smallest of the group 0 is 2020-01-01 at the position 2, the largest
-    # is 2020-03-15 at the position 0 - and the group 1 holds no NaT, so it
-    # names the position of its own extremes, 2020-02-02 and 2020-05-05
     assert list(impl.aggregate(group_idx, a, func="nanargmin", size=2)) == [2, 4]
     assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == [0, 3]
     # and the float nanarg skips the nan as well - the two agree
@@ -166,32 +149,20 @@ def test_nan_argreductions_of_temporal_group_skip_nat(impl):
 
 
 def test_nan_argreductions_of_temporal_group_differ_from_numpy(impl):
-    # the deviation itself, pinned: numpy answers the position of the NaT
-    # for the nanarg forms of a datetime64, and the package names the
-    # extreme among the values that are left.  If numpy ever changes that,
-    # this test says so - and the deviation can go with it.
+    # the deviation pinned: should numpy change, this test says so
     group_idx = np.array([0, 0, 0])
     a = np.array(["2020-03-15", "NaT", "2020-01-01"], dtype="datetime64[s]")
     assert np.nanargmin(a) == 1  # numpy names the NaT
     assert np.nanmin(a) == np.datetime64("2020-01-01", "s")  # and skips it here
-    # the package skips it in both - the nanarg form names the smallest of
-    # the values that are left, the position 2
     assert list(impl.aggregate(group_idx, a, func="nanargmin", size=1)) == [2]
-    # the plain form deviates as well: numpy names the NaT, the package has
-    # no minimum to name and answers the fill value, as for a nan (#244)
+    # the plain form answers the fill value, as for a nan (#244)
     assert np.argmin(a) == 1
     assert list(impl.aggregate(group_idx, a, func="argmin", size=1)) == [-1]
 
 
 @pytest.mark.parametrize("trial", range(25))
 def test_nan_argreductions_of_temporal_group_match_reference(impl, rng, trial):
-    # the reference of the suite computes the nan argreductions the way the
-    # contract of the nan forms says: it filters the missing values out and
-    # takes the plain argmin over the values that are left, at the positions
-    # they sit at in the input - a construction numpy's own nanargmin of a
-    # datetime64 cannot stand for, since it does not skip.  Both backends
-    # match it over data drawn at random, NaT included, whole NaT groups
-    # included - those answer the fill value on both sides.
+    # random data, NaT and groups of NaT alone included
     n = int(rng.integers(1, 30))
     groups = int(rng.integers(1, 6))
     group_idx = rng.integers(0, groups, n)
@@ -224,18 +195,9 @@ def test_nan_argreductions_of_temporal_group_name_positions_of_input(impl, group
 
 
 def test_nan_argreductions_of_temporal_group_skip_nat_beside_extreme_ticks(impl, request):
-    # the numpy backend stands in a sentinel for the NaT of a row while it
-    # reduces - the smallest tick for the nanargmax and the largest one for
-    # the nanargmin - and both sentinels are timestamps of their own: the
-    # largest ns tick is 2262-04-11T23:47:16.854775807, the smallest one
-    # 1677-09-21T00:12:43.145224193.  A group that holds such a value gets
-    # the position of the NaT answered where the tie of the sentinel keeps
-    # the first of the equal values.  The numba backend has no sentinel: it
-    # skips the NaT where it finds it.
+    # the numpy backend stands in the extreme ticks for NaT, which are dates of
+    # their own; strict, so a fix makes the mark go
     if impl_name(impl) == "numpy":
-        # the mark is strict: should the backend answer the right positions
-        # one day, the test fails and asks for the mark to go - a silent
-        # xfail would hide the fix
         request.node.add_marker(
             pytest.mark.xfail(
                 strict=True,
@@ -248,9 +210,6 @@ def test_nan_argreductions_of_temporal_group_skip_nat_beside_extreme_ticks(impl,
         [np.datetime64(hi, "ns"), "NaT", "NaT", np.datetime64(lo + 1, "ns")],
         dtype="M8[ns]",
     )
-    # the nanargmin of the group 0 names the position of the largest tick -
-    # the one the sentinel of the backend would stand in for - and the
-    # nanargmax of the group 1 the one of the smallest tick but the NaT
     assert list(impl.aggregate(group_idx, a, func="nanargmin", size=2)) == [0, 3]
     assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == [0, 3]
 
@@ -338,14 +297,9 @@ def test_timedelta_median_nat_poisons(impl):
 @pytest.mark.parametrize("q", [0.0, 0.1, 0.25, 1 / 3, 0.5, 0.6, 0.75, 0.9, 1.0])
 @pytest.mark.parametrize("func", ["quantile", "percentile"])
 def test_temporal_quantile_matches_reference(impl, rng, func, method, q):
-    # the quantile of temporal values interpolates between the two ticks it
-    # falls between exactly, and cuts the fraction of a tick towards zero -
-    # the rule of the mean and the median, which the reference spells out on
-    # the python integers.  numpy's own quantile differs by a tick where it
-    # anchors at the upper tick (numpy/numpy#33692): [31s, 59s, 120s] at 0.75
-    # is 89s here, 90s in numpy.  Over ticks of every size - a nanosecond
-    # timestamp is around 1.6e18, far beyond float64 - and a group spanning
-    # more than int64 reaches; the percentile is the quantile in percent
+    # exact between two ticks and cut towards zero, as the mean and the median;
+    # numpy differs by a tick where it anchors at the upper one
+    # (numpy/numpy#33692): [31s, 59s, 120s] at 0.75 is 89s here, 90s in numpy
     ticks = np.r_[rng.integers(-(10**18), 10**18, 24), -6 * 10**18 - 7, 6 * 10**18 + 3, 120, 31, 59]
     group_idx = np.r_[rng.integers(0, 3, 24), 3, 3, 4, 4, 4]
     kwargs = {"q": 100 * q if func == "percentile" else q, "method": method, "size": 6}
@@ -586,11 +540,7 @@ NO_VALUE_FILL_FUNCS = ["cumsum", "sort", "max", "nanmax", "first", "mean", "nanm
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
 def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_value, skip):
     # a fraction of a tick, a string or a sequence is no date and no duration:
-    # refused with the TypeError of a fill of the wrong type, before any stage
-    # reads it, as the reference refuses it and for every function - numpy's
-    # words and a ValueError before, depending on backend and function
-    # (#262).  A position refuses it as no integer, and what numpy refuses for
-    # dates is refused for that first
+    # one TypeError before any stage reads it, as the reference refuses it (#262)
     group_idx = np.array([0, 1, 0, 1])
     if skip:
         group_idx[1] = -1
