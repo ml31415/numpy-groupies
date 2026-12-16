@@ -1148,8 +1148,65 @@ def _std_combine(acc: StdState, other: StdState, fill_value: float, extra: Extra
     _combine_std_states(acc, other, fill_value, extra)
 
 
+def _anchor_difference(later: float, earlier: float) -> float:
+    """The distance between the anchors of two chunks, ``later - earlier`` -
+    replaced per dtype by the overload below."""
+    raise NotImplementedError  # replaced by the overload below
+
+
+@register_overload(_anchor_difference)
+def _anchor_difference_overload(later: float, earlier: float) -> Callable[..., float]:
+    if isinstance(later, nb.types.Boolean):
+
+        def _impl_boolean(later: float, earlier: float) -> float:
+            # booleans are not centered (``_std_update``): their anchors are
+            # never written, and no distance lies between them
+            return 0.0
+
+        return _impl_boolean
+
+    if isinstance(later, nb.types.Integer):
+
+        def _impl_integer(later: float, earlier: float) -> float:
+            # the int64 difference is exact (the gate holds the span inside
+            # int64, a uint64 wraps into the right signed value); its square
+            # and its product with the count are not, so it goes on as a float
+            return np.float64(np.int64(later) - np.int64(earlier))
+
+        return _impl_integer
+
+    def _impl_inexact(later: float, earlier: float) -> float:
+        return later - earlier
+
+    return _impl_inexact
+
+
+def _anchor_correction(delta: float, other_dev: float, n_other: int) -> float:
+    """The correction of the sum of the squared deviations of a chunk moved
+    to an anchor ``delta`` away - replaced per dtype by the overload below."""
+    raise NotImplementedError  # replaced by the overload below
+
+
+@register_overload(_anchor_correction)
+def _anchor_correction_overload(delta: float, other_dev: float, n_other: int) -> Callable[..., float]:
+    if isinstance(delta, nb.types.Complex):
+
+        def _impl_complex(delta: float, other_dev: float, n_other: int) -> float:
+            # sum|v - a|^2 = sum|v - b|^2 + 2 Re(sum(v - b) conj(b - a)) + |b - a|^2 n
+            correction: float = 2 * (other_dev * np.conj(delta)).real + (delta.real**2 + delta.imag**2) * n_other
+            return correction
+
+        return _impl_complex
+
+    def _impl_real(delta: float, other_dev: float, n_other: int) -> float:
+        # sum((v - a)^2) = sum((v - b)^2) + 2 (b - a) sum(v - b) + (b - a)^2 n
+        return 2 * delta * other_dev + delta * delta * n_other
+
+    return _impl_real
+
+
 def _combine_std_states(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
-    """The fold of the two states - the integer and the inexact input differ."""
+    """The fold of the two states - replaced by the overload below."""
     raise NotImplementedError  # replaced by the overload below
 
 
@@ -1157,74 +1214,10 @@ def _combine_std_states(acc: StdState, other: StdState, fill_value: float, extra
 def _combine_std_states_overload(
     acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot
 ) -> Callable[..., None]:
-    # the dtype of the anchor field (the fourth) tells the cases apart - the
-    # fields are reached through their types in the typing of the overload,
-    # and the argument annotations must match the implementation's (numba
-    # checks the two signatures against each other, strict=True)
-    # the state's type in the typing of the overload - the checker knows no
-    # type of a numba type
-    acc_type: Any = acc
-    if isinstance(acc_type.types[3].dtype, nb.types.Integer):
-
-        def _impl_integer(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
-            # every chunk is centered on its own first value - the deviations
-            # and squares are corrected for the anchor difference:
-            #   sum(v - a)     = sum(v - b) + (b - a) * n
-            #   sum((v - a)^2) = sum((v - b)^2) + 2 (b - a) sum(v - b) + (b - a)^2 n
-            counts: np.ndarray = acc.counts
-            out: np.ndarray = acc.out
-            dev: np.ndarray = acc.dev
-            for g in range(counts.size):
-                n_other = other.counts[g]
-                if n_other == 0:
-                    continue
-                if counts[g] == 0:
-                    # the first chunk has no value of this group: take the
-                    # second chunk's anchor
-                    acc.first[g] = other.first[g]
-                else:
-                    delta = np.int64(other.first[g]) - np.int64(acc.first[g])
-                    out[g] += 2 * delta * other.dev[g] + delta * delta * n_other
-                    dev[g] += delta * n_other
-                out[g] += other.out[g]
-                dev[g] += other.dev[g]
-                counts[g] += n_other
-            _std_combine_extrema(acc, other)
-
-        return _impl_integer
-
-    if isinstance(acc_type.types[3].dtype, nb.types.Complex):
-
-        def _impl_complex(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
-            # the squared magnitudes are corrected with the conjugate of the
-            # anchor difference:
-            #   sum(v - a)    = sum(v - b) + (b - a) * n
-            #   sum|v - a|^2 = sum|v - b|^2 + 2 Re(sum(v - b) conj(b - a)) + |b - a|^2 n
-            counts: np.ndarray = acc.counts
-            out: np.ndarray = acc.out
-            dev: np.ndarray = acc.dev
-            for g in range(counts.size):
-                n_other = other.counts[g]
-                if n_other == 0:
-                    continue
-                if counts[g] == 0:
-                    acc.first[g] = other.first[g]
-                else:
-                    delta = other.first[g] - acc.first[g]
-                    out[g] += 2 * (other.dev[g] * np.conj(delta)).real + (delta.real**2 + delta.imag**2) * n_other
-                    dev[g] += delta * n_other
-                out[g] += other.out[g]
-                dev[g] += other.dev[g]
-                counts[g] += n_other
-            _std_combine_extrema(acc, other)
-
-        return _impl_complex
-
-    def _impl_inexact(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
+    def _impl(acc: StdState, other: StdState, fill_value: float, extra: ExtraSlot) -> None:
         # every chunk is centered on its own first value - the deviations
         # and squares are corrected for the anchor difference:
-        #   sum(v - a)     = sum(v - b) + (b - a) * n
-        #   sum((v - a)^2) = sum((v - b)^2) + 2 (b - a) sum(v - b) + (b - a)^2 n
+        #   sum(v - a) = sum(v - b) + (b - a) * n
         counts: np.ndarray = acc.counts
         out: np.ndarray = acc.out
         dev: np.ndarray = acc.dev
@@ -1233,17 +1226,19 @@ def _combine_std_states_overload(
             if n_other == 0:
                 continue
             if counts[g] == 0:
+                # the first chunk has no value of this group: take the
+                # second chunk's anchor
                 acc.first[g] = other.first[g]
             else:
-                delta = other.first[g] - acc.first[g]
-                out[g] += 2 * delta * other.dev[g] + delta * delta * n_other
+                delta = _anchor_difference(other.first[g], acc.first[g])
+                out[g] += _anchor_correction(delta, other.dev[g], n_other)
                 dev[g] += delta * n_other
             out[g] += other.out[g]
             dev[g] += other.dev[g]
             counts[g] += n_other
         _std_combine_extrema(acc, other)
 
-    return _impl_inexact
+    return _impl
 
 
 @njit_stable
