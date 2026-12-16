@@ -22,7 +22,7 @@ import pytest
 
 from numpy_groupies.functions import answers_one_per_item
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import assert_refuses_alike, impl_name, not_purepy, numpy_only
+from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when, impl_name, not_purepy, numpy_only
 
 # the pure python backend knows no datetime64 or timedelta64 values
 pytestmark = not_purepy
@@ -613,6 +613,8 @@ def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_va
     )
 
 
+# numpy refuses these functions of dates
+@deselect_when(lambda func, kind: kind.startswith("M") and func in ("cumsum", "nanmedian", "sum"))
 @pytest.mark.parametrize("func", [func for func in NO_VALUE_FILL_FUNCS if func != "argmax"])
 @pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
 @pytest.mark.parametrize(
@@ -624,8 +626,6 @@ def test_fill_naming_temporal_value_is_taken(impl, func, kind, fill_value):
     # whole number of ticks, a value of the same kind in another unit, and the
     # missing value as a nan - the empty group holds it, a row of a skipped
     # label of the answers per row
-    if kind.startswith("M") and func in ("cumsum", "nanmedian", "sum"):
-        pytest.skip("numpy refuses it for dates")
     if fill_value == "one second in ms":
         fill_value = np.array(1000).astype(kind.replace("[s]", "[ms]"))[()]
     group_idx = np.array([0, 2, 0, -1])

@@ -18,8 +18,8 @@ from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
 from numpy_groupies.tests.helpers import (
     assert_same_result,
+    deselect_when,
     func_list,
-    is_function_available,
     is_numba,
     is_purepy,
     not_purepy,
@@ -28,14 +28,6 @@ from numpy_groupies.validation import NEGATIVE_INDICES
 
 # the fill of the rows a function that answers per row skips
 _ROW_FILL = -7.0
-
-
-def _skip_unless(impl, func=None, axis=False):
-    """Skip what the backend does not do: the function, or an axis and labels of more dimensions."""
-    if isinstance(func, str) and not is_function_available(impl, func):
-        pytest.skip(f"{func} is not implemented by this backend")
-    if axis and is_purepy(impl):
-        pytest.skip("the pure python backend takes no axis and no labels of more dimensions")
 
 
 def _fill_of(func):
@@ -65,7 +57,6 @@ def _call(impl, group_idx, a, func, **kwargs):
 def test_skipped_rows_are_in_no_group(impl, rng, func, size):
     """With no size, the largest label that is not negative sets it - not
     the one of a skipped row larger in magnitude."""
-    _skip_unless(impl, func)
     group_idx = rng.integers(-3, 5, 80)
     # one label skipped and one not, whatever the draw
     group_idx[0], group_idx[-1] = -9, 4
@@ -79,6 +70,8 @@ def test_skipped_rows_are_in_no_group(impl, rng, func, size):
 
 
 @not_purepy
+# numpy refuses some functions of temporal values
+@deselect_when(lambda func, unit: _is_refused_temporal(func, np.dtype(unit)))
 @pytest.mark.parametrize(
     "func",
     ["max", "nanmax", "argmax", "argmin", "nanargmax", "nanargmin", "first", "mean", "sort", "len", "cumsum", "median"],
@@ -92,8 +85,6 @@ def test_skipped_rows_of_temporal_values(impl, func, unit):
     # (the mean and the median of the group 0 leave a half of a tick, cut
     # towards zero by numpy and the package alike - #282)
     a = np.array([3, 5, np.iinfo(np.int64).min, 2, 7, 4, 9]).view(unit)
-    if _is_refused_temporal(func, a.dtype):
-        pytest.skip(f"{func} refuses {unit} values as numpy does")
     got = impl.aggregate(group_idx, a, func, skip_negative_idx=True)
     want = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True)
     assert np.asarray(got).dtype == want.dtype
@@ -104,6 +95,8 @@ def test_skipped_rows_of_temporal_values(impl, func, unit):
 # no row in a group
 
 
+# the pure python backend knows no temporal values, and numpy refuses some functions of them
+@deselect_when(lambda impl, func, a: a.dtype.kind in "mM" and (is_purepy(impl) or _is_refused_temporal(func, a.dtype)))
 @pytest.mark.parametrize(
     "func",
     ["sum", "max", "argmax", "first", "median", "mean", "var", "std", "sort", "array", "topk", "len"]
@@ -127,12 +120,7 @@ def test_every_label_negative(impl, func, a, labels):
     reference fills a group of no row, in the dtype the values say.  An
     answer per row fills every row: with the caller's fill, and with the
     default one of the function."""
-    _skip_unless(impl, func)
     is_temporal = a.dtype.kind in "mM"
-    if is_temporal and is_purepy(impl):
-        pytest.skip("the pure python backend knows no temporal values")
-    if is_temporal and _is_refused_temporal(func, a.dtype):
-        pytest.skip(f"{func} refuses {a.dtype} values as numpy does")
     group_idx = np.array(labels)
     if answers_one_per_item(func):
         row_fill = a[0] if is_temporal else _ROW_FILL
@@ -150,6 +138,8 @@ def test_every_label_negative(impl, func, a, labels):
 # what is refused
 
 
+# the pure python backend takes no axis
+@deselect_when(lambda impl, case: case.get("axis", False) and is_purepy(impl))
 @pytest.mark.parametrize(
     "case",
     [
@@ -171,7 +161,6 @@ def test_refused(impl, case):
     a group of the row before; a skip leaves the refusal of a label beyond the
     size as it is; uaggregate answers every item by its group, which a
     skipped one has none of."""
-    _skip_unless(impl, axis=case.get("axis", False))
     group_idx = np.array(case["group_idx"])
     a = np.arange(float(group_idx.size)).reshape(group_idx.shape)
     # uaggregate is the package's own, bound to the backend it picks - its refusal is the same for every one
@@ -184,6 +173,8 @@ def test_refused(impl, case):
 # the forms of the input and of the answer
 
 
+# only the numba backend writes into an array of the caller
+@deselect_when(lambda impl, case: case.get("out", False) and not is_numba(impl))
 @pytest.mark.parametrize(
     "case",
     [
@@ -228,8 +219,6 @@ def test_forms_of_input(impl, case):
     a = case["a"] if np.isscalar(case["a"]) else np.asarray(case["a"])
     kwargs = {"dtype": case["dtype"]} if "dtype" in case else {}
     if case.get("out"):
-        if not is_numba(impl):
-            pytest.skip("only the numba backend writes into an array of the caller")
         kwargs["out"] = np.empty(len(case["want"]))
     for skip_negative_idx in case.get("skip", (True,)):
         got = _call(impl, case["group_idx"], a, case["func"], skip_negative_idx=skip_negative_idx, **kwargs)
@@ -238,6 +227,8 @@ def test_forms_of_input(impl, case):
             assert got is kwargs["out"]
 
 
+# the pure python backend takes no axis and no labels of more dimensions
+@not_purepy
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize(
     ("func", "fill_value", "dtype"),
@@ -252,7 +243,6 @@ def test_skipped_labels_along_axis(impl, rng, func, fill_value, dtype, shape, ax
     has no row, and its fill is a position in the values - of the positions an
     int and a bool equal to one (#241), in an unsigned dtype as well, up to
     the largest uint64 (#313, #315, #317)."""
-    _skip_unless(impl, func, axis=True)
     a = rng.random(shape)
     group_idx = rng.integers(-2, 3, a.shape[axis])
     group_idx[0], group_idx[-1] = -1, 2
@@ -271,6 +261,8 @@ _BEYOND_EXACT_MEANS = [[2.0**62, 13 * 2.0**57], [2.0**60, np.nan]]
 _BEYOND_EXACT_ROWS = np.array([[2**62, 5, 2**60, 2**62], [-(2**61), 7, 2**58, 2**61]])
 
 
+# the pure python backend takes no axis and no labels of more dimensions
+@not_purepy
 @pytest.mark.parametrize(
     "group_idx, a, func, kwargs, want",
     [
@@ -304,7 +296,6 @@ _BEYOND_EXACT_ROWS = np.array([[2**62, 5, 2**60, 2**62], [-(2**61), 7, 2**58, 2*
 def test_labels_of_more_dimensions(impl, group_idx, a, func, kwargs, want):
     """A value whose label of any dimension is negative is in no group: its
     labels of the other dimensions set no size and are checked against none."""
-    _skip_unless(impl, axis=True)
     got = impl.aggregate(np.array(group_idx), a, func, skip_negative_idx=True, **kwargs)
     np.testing.assert_array_equal(got, want)
     assert got.shape == np.shape(want)

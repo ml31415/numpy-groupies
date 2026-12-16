@@ -280,6 +280,20 @@ not_purepy = pytest.mark.backends("numpy", "numba")
 not_numba = pytest.mark.backends("purepy", "numpy")
 
 
+def deselect_when(predicate):
+    """The mark that deselects the cases of a test that cannot run at all.
+
+    ``predicate`` takes parameters of the case by name - ``impl`` the backend
+    module - and answers True for a case to deselect (the
+    ``pytest_collection_modifyitems`` of the conftest asks it), so the
+    decision is made at the collection and the case is not skipped at
+    runtime: ``@deselect_when(lambda impl, kwargs: is_purepy(impl) and "axis"
+    in kwargs)`` leaves the cases with an axis out for pure python.
+    """
+    # (with_args: a callable alone would be taken as the test to mark)
+    return pytest.mark.deselect_when.with_args(predicate)
+
+
 def assert_matches_the_group_loop_values(impl, group_idx, a, func, size=None, rtol=10**-10, **kwargs):
     """The result of a backend against the group loop, for the values of the
     caller - the arguments of the function (the quantile and its method) go

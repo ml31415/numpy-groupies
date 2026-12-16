@@ -12,7 +12,7 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
-from numpy_groupies.tests.helpers import is_purepy, not_purepy, numba_only
+from numpy_groupies.tests.helpers import deselect_when, is_purepy, not_purepy, numba_only
 
 
 def _rows(answer):
@@ -181,6 +181,8 @@ _BAD_GROUP_IDX = (
 )
 
 
+# the pure python implementation has no axis
+@deselect_when(lambda impl, kwargs: is_purepy(impl) and "axis" in kwargs)
 @pytest.mark.parametrize(("group_idx", "a", "kwargs"), _BAD_GROUP_IDX)
 def test_flat_group_index_rule_is_same_in_every_backend(impl, group_idx, a, kwargs):
     """A call the matrix of the topk cannot answer is refused alike.
@@ -191,8 +193,6 @@ def test_flat_group_index_rule_is_same_in_every_backend(impl, group_idx, a, kwar
     implementation knows no axis at all, and says so before any rule of a
     function is asked.
     """
-    if is_purepy(impl) and "axis" in kwargs:
-        pytest.skip("the pure python implementation has no axis")
     with pytest.raises(ValueError, match="the topk needs a flat group index"):
         impl.aggregate(group_idx, a, func="topk", k=1, **kwargs)
 
@@ -304,6 +304,8 @@ def test_group_index_of_more_than_one_dimension_is_refused(impl):
         impl.aggregate(group_idx, a, func="topk", k=1)
 
 
+# the pure python backend refuses temporal values
+@deselect_when(lambda impl, dtype: is_purepy(impl) and np.dtype(dtype).kind == "M")
 @pytest.mark.parametrize("largest", [True, False])
 @pytest.mark.parametrize("dtype", [np.float64, np.int64, np.complex128, "M8[ns]"])
 def test_long_rows_match_reference(impl, rng, largest, dtype):
@@ -311,8 +313,6 @@ def test_long_rows_match_reference(impl, rng, largest, dtype):
     backend orders them with the sort of its blocks."""
     group_idx = rng.integers(0, 4, 400)
     if np.dtype(dtype).kind == "M":
-        if is_purepy(impl):
-            pytest.skip("the pure python backend refuses temporal values")
         a = rng.integers(0, 50, 400).view("M8[ns]")
     else:
         a = rng.integers(0, 50, 400).astype(dtype)

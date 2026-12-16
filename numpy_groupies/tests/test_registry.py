@@ -38,6 +38,7 @@ from numpy_groupies.registry import (
 )
 from numpy_groupies.tests.helpers import (
     assert_same_result,
+    deselect_when,
     impl_name,
     is_function_available,
 )
@@ -399,13 +400,12 @@ def test_entry_point_passes_arguments_of_function(name, kwargs):
     assert_same_result(got, want, name)
 
 
+@deselect_when(lambda name, prefix: prefix and name in funcs_no_separate_nan)
 @pytest.mark.parametrize(("name", "kwargs"), _ENTRY_POINT_ARGUMENTS)
 @pytest.mark.parametrize("prefix", ["", "nan"])
 def test_entry_point_signature_names_arguments_of_function(name, kwargs, prefix):
     """The signature of the entry point names the arguments of its function,
     the one of the nan variant as well - the help of it is read off there."""
-    if prefix and name in funcs_no_separate_nan:
-        pytest.skip(f"{name} has no nan variant")
     parameters = inspect.signature(getattr(npg, prefix + name)).parameters
     assert set(kwargs) <= set(parameters)
     assert "func" not in parameters

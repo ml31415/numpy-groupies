@@ -30,7 +30,14 @@ import pytest
 from numpy_groupies import npg_numba, npg_numpy
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
-from numpy_groupies.tests.helpers import assert_refuses_alike, assert_requested_dtype, is_purepy, not_purepy, numba_only
+from numpy_groupies.tests.helpers import (
+    assert_refuses_alike,
+    assert_requested_dtype,
+    deselect_when,
+    is_purepy,
+    not_purepy,
+    numba_only,
+)
 
 GROUP_IDX = np.array([0, 0, 2])
 INTS = np.array([1, 2, 3])
@@ -565,6 +572,8 @@ _OUT_OF_RANGE_FILLS = [
 _HANDING_OUT = frozenset({"first", "last", "min", "max", "mode", "topk", "nanfirst", "nanlast", "nanmin", "nanmax"})
 
 
+# a flag handed out holds a flag
+@deselect_when(lambda func, values: values.dtype == bool and func not in _COMPUTING)
 @pytest.mark.parametrize(("func", "group_idx", "kwargs"), _FILLING, ids=_named)
 @pytest.mark.parametrize(("values", "fill_value"), _OUT_OF_RANGE_FILLS, ids=_named)
 def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx, kwargs, values, fill_value):
@@ -576,8 +585,6 @@ def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx,
     of the values as the package does.  The sums take their dtype from the
     ladder of the package, which the loop knows nothing of: their dtype is
     the one of the numpy backend (``test_dtypes`` pins it)."""
-    if values.dtype == bool and func not in _COMPUTING:
-        pytest.skip("a flag handed out holds a flag")
     kwargs = {"func": func, "fill_value": fill_value, **kwargs}
     want = aggregate_ref(group_idx, values, **kwargs)
     got = impl.aggregate(group_idx, values, **kwargs)

@@ -7,6 +7,7 @@ from numpy_groupies import npg_numba, npg_numpy
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
     assert_result_dtype,
+    deselect_when,
     impl_name,
     is_purepy,
 )
@@ -170,6 +171,8 @@ _PARTS_CASES = {
 }
 
 
+# numpy and numba read a list as the array of it
+@deselect_when(lambda impl, form: form == "list" and not is_purepy(impl))
 @pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["all-rows", "skipped-row"])
 @pytest.mark.parametrize(
     ("case", "dtype", "form"),
@@ -188,8 +191,6 @@ def test_products_and_running_functions_match_reference_in_both_parts(impl, case
     leaves it pending.  The values of the products and the running extremes
     as a list are python's numbers, which the pure python implementation
     multiplies by numpy's formula (#306) and orders by numpy's order as well."""
-    if form == "list" and not is_purepy(impl):
-        pytest.skip("numpy and numba read a list as the array of it")
     func, values = _PARTS_CASES[case]
     group_idx = np.zeros(len(values), dtype=int)
     if skip_negative_idx:
@@ -270,6 +271,8 @@ def test_median_of_poisoned_group(impl, a_dtype, poisoned_part):
     assert np.isnan(res[0].real) and np.isnan(res[0].imag), res[0]
 
 
+# numpy and numba read a list as the array of it
+@deselect_when(lambda impl, form: form == "list" and not is_purepy(impl))
 @pytest.mark.parametrize(
     ("a_dtype", "form"),
     [(np.complex64, "array"), (np.complex128, "array"), (np.complex128, "list")],
@@ -279,8 +282,6 @@ def test_median_of_poisoned_group(impl, a_dtype, poisoned_part):
 def test_sort(impl, a_dtype, form, reverse):
     # sorting follows numpy's lexicographic complex order - of a list of
     # python's complex numbers too, which python orders by no comparison
-    if form == "list" and not is_purepy(impl):
-        pytest.skip("numpy and numba read a list as the array of it")
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([3 + 1j, 1 + 2j, 1 - 5j, 1 + 5j]).astype(a_dtype)
 
@@ -576,6 +577,8 @@ def test_list_input(impl):
     assert_result_dtype(impl, res, np.complex128)
 
 
+# numpy and numba read a list as the array of it
+@deselect_when(lambda impl, form: form == "list" and not is_purepy(impl))
 @pytest.mark.parametrize("form", ["array", "list"])
 @pytest.mark.parametrize("func", complex_order_funcs + complex_arg_funcs)
 def test_order_functions_follow_numpy_lexicographic(impl, func, form):
@@ -583,8 +586,6 @@ def test_order_functions_follow_numpy_lexicographic(impl, func, form):
     # -0.0 against 0.0 pins that a tie keeps the first of the two, like np.min.
     # A list of python's complex numbers, which python orders by no
     # comparison, is ordered as numpy orders the array of them
-    if form == "list" and not is_purepy(impl):
-        pytest.skip("numpy and numba read a list as the array of it")
     group_idx = np.array([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
     a = np.array(
         [
