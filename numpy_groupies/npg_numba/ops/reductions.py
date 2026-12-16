@@ -352,11 +352,6 @@ any_k = build_kernel(
 )
 
 
-# the state_size argument of mt_thread_plan, which does not read it: the state
-# weighs by its bytes
-_ORDERED_MT_STATE_SIZE = 1
-
-
 # first/last run outside build_kernel like argmax/argmin (see argreductions):
 # one scan for both paths, the state arrays passed in
 
@@ -487,7 +482,7 @@ def _ordered_mt_driver_factory(
                 raise_too_large_for_size(n_groups_requested)
             n_groups = n_groups_requested
         n_values = group_idx.shape[0]
-        threads = mt_thread_plan(n_groups, n_threads, n_values, _ORDERED_MT_STATE_SIZE, state_bytes, machine)
+        threads = mt_thread_plan(n_groups, n_threads, n_values, state_bytes, machine)
         if threads < 2:
             # the sequential scan, without a second count of the groups
             out = np.full(n_groups, fill_value, out_dtype)

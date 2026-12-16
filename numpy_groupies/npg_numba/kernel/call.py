@@ -52,7 +52,7 @@ def build_driver_call(
         if machine.forced_threads >= 2:
             return min(machine.forced_threads, n_threads), machine
         if plans_threads and n_groups_requested >= 0:
-            threads = int(mt_thread_plan(n_groups_requested, n_threads, n_values, 1, state_bytes, machine))
+            threads = int(mt_thread_plan(n_groups_requested, n_threads, n_values, state_bytes, machine))
             if threads > 1:
                 machine = machine._replace(forced_threads=threads)
             return threads, machine

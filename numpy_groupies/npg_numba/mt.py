@@ -316,7 +316,6 @@ def mt_thread_plan(
     n_groups: int,
     n_threads: int,
     n_values: int,
-    state_size: int,
     state_bytes: int,
     machine: MachineLimits,
 ) -> int:
@@ -326,8 +325,7 @@ def mt_thread_plan(
     The candidates end at the physical cores (a thread sharing a core brought
     the cheap operations nothing).  The fewest threads within
     ``_THREAD_SLACK`` of the best ``estimate_thread_ratio`` are taken, and
-    none that does not promise ``MT_MAX_RATIO`` itself.  ``state_size`` is
-    not read: the bytes of the state say what it weighs.
+    none that does not promise ``MT_MAX_RATIO`` itself.
     """
     if n_threads < 2:
         return 1

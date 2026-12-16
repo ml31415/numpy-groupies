@@ -76,15 +76,11 @@ def _output_state_bytes(layout: StateLayout) -> int:
     return layout.out_dtype.itemsize
 
 
-def _proxy_state_bytes(state_size: int) -> Callable[..., int]:
-    """The bytes the state holds per group, guessed as its number of arrays
-    times the width of a float64 - wrong by a factor of two for float32 and
-    complex input, so the operations that can declare their own."""
-
-    def state_bytes(layout: StateLayout) -> int:
-        return state_size * 8
-
-    return state_bytes
+def _proxy_state_bytes(layout: StateLayout) -> int:
+    """The bytes the state holds per group, guessed as one float64 - wrong by
+    a factor of two for float32 and complex input, so the operations that can
+    declare their own."""
+    return 8
 
 
 @njit_stable
@@ -196,7 +192,6 @@ def build_kernel(
     update_nan: Callable[..., None] | None = None,
     combine: Callable[..., None] | None = None,
     combine_nan: Callable[..., None] | None = None,
-    state_size: int = 1,
     state_bytes: Callable[[StateLayout], int] | None = None,
     nans: bool = True,
     aux_widen: bool = False,
@@ -216,10 +211,10 @@ def build_kernel(
     keeps the loop vectorized), else skips a nan before ``update``.
     ``combine`` folds two chunk states and enables the parallel path.
     ``state_bytes`` declares the bytes of the state per group as a function of
-    the dtypes of the call; without it ``state_size`` counts its arrays.
+    the dtypes of the call; without it the state is guessed as one float64.
     """
     init_c = njit_stable(init)
-    state_bytes_per_group_of = state_bytes if state_bytes is not None else _proxy_state_bytes(state_size)
+    state_bytes_per_group_of = state_bytes if state_bytes is not None else _proxy_state_bytes
 
     update_c = njit_stable(update)
     update_nan_c = njit_stable(update_nan) if update_nan is not None else None
@@ -411,7 +406,7 @@ def build_kernel(
                 # over the threads)
                 n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx)
                 n_values = len(group_idx)
-                threads = mt_thread_plan(n_groups, n_threads, n_values, state_size, state_bytes, machine)
+                threads = mt_thread_plan(n_groups, n_threads, n_values, state_bytes, machine)
                 if threads < 2:
                     # the sequential path, bit for bit, called as the stub
                     # calls it

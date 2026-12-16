@@ -111,4 +111,4 @@ def is_planned_parallel(
     """
     weight = max(state_bytes, state_size * 8)
     machine = mt.MachineLimits(cache_size, n_threads, 0)
-    return bool(mt.mt_thread_plan(n_groups, n_threads, n_values, state_size, weight, machine) > 1)
+    return bool(mt.mt_thread_plan(n_groups, n_threads, n_values, weight, machine) > 1)
