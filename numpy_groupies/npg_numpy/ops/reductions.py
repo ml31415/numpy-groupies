@@ -27,11 +27,12 @@ def fold_at(
 
     ``ufunc.at`` takes its fast loop only for values of the dtype of the
     answer; values it has to cast on the way (``int8`` into an ``int64``
-    answer) cost twenty times as much.  Where the dtype of the answer holds
+    answer) cost many times as much.  Where the dtype of the answer holds
     every value, they are cast once before - the cast ``ufunc.at`` makes of
-    each of them.  The maximum of 500 000 ``int8`` values in ``int64``: 33 ms
-    folded as they are, 2 ms cast first.  A python number (a scalar input)
-    is one value and is folded as it is, a weak scalar to numpy.
+    each of them.  The cast is a copy of the values in the dtype of the
+    answer (eight times the memory of ``int8`` values in ``int64``), where
+    ``ufunc.at`` casts in buffers.  A python number (a scalar input) is one
+    value and is folded as it is, a weak scalar to numpy.
     """
     values_dtype = getattr(a, "dtype", None)
     if values_dtype is not None and np.can_cast(values_dtype, ret.dtype):

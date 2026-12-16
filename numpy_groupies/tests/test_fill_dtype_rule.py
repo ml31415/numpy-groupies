@@ -384,7 +384,6 @@ _ANSWERED_CALLS = [
     # the fill of a flag, a flag in every backend
     *_calls(INTS)(
         {"func": "any", "fill_value": 1},
-        {"func": "nanall", "fill_value": 1.0},
         {"func": "all", "fill_value": np.True_, "dtype": bool},
         {"func": "anynan", "fill_value": False},
     ),

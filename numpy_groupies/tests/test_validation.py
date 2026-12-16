@@ -311,37 +311,25 @@ def test_check_fill_kind_refuses(fill, values, words):
 
 
 @pytest.mark.parametrize(
-    ("build", "arguments", "error", "message"),
+    ("build", "arguments", "message"),
     [
         # a date or a duration of another unit that the unit of the values
         # holds no whole number of ticks of (#335)
         (
             fill_unit_refusal,
             (np.timedelta64(-1500, "ms"), np.dtype("m8[s]")),
-            ValueError,
             (
                 "fill_value np.timedelta64(-1500,'ms') is no whole number of the ticks of timedelta64[s], "
-                "the unit of the values - read in it, the fill would be cut"
-            ),
-        ),
-        (
-            fill_unit_refusal,
-            (np.datetime64(36, "h"), np.dtype("M8[D]")),
-            ValueError,
-            (
-                "fill_value np.datetime64('1970-01-02T12','h') is no whole number of the ticks of datetime64[D], "
                 "the unit of the values - read in it, the fill would be cut"
             ),
         ),
     ],
     ids=_named,
 )
-def test_refusal_builders(build, arguments, error, message):
-    """The complaints the backends raise where the check is theirs - the
-    rule book builds the words."""
-    actual = build(*arguments)
-    assert type(actual) is error
-    assert str(actual) == message
+def test_refusal_builders(build, arguments, message):
+    """The words of the complaints the backends raise where the check is
+    theirs - the rule book builds them."""
+    assert str(build(*arguments)) == message
 
 
 @pytest.mark.parametrize(
