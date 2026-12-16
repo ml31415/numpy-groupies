@@ -10,8 +10,7 @@ What the reference does not do is guess dtypes: a group reduction hands its
 values to the numpy function of the same name and takes the dtype that comes
 out of it.  The length dependent widening the package applies is its own
 policy, pinned by explicit expectations in the tests of the dtypes, and a reference
-that copied it would no longer be independent of the implementation.  The
-memory order of a multi-dimensional result is not part of it either.  An
+that copied it would no longer be independent of the implementation.  An
 answer of dates or durations is computed in their own dtype and takes no other.
 
 What it does share with the package is the rule book of a call
@@ -42,6 +41,7 @@ from numpy_groupies.fills import (
     default_fill_value,
 )
 from numpy_groupies.registry import FuncName
+from numpy_groupies.typing import RavelOrder
 
 # the rule book of the package: the checks of a call and their words, which
 # the loop shares with the backends - what it computes it computes itself
@@ -967,6 +967,7 @@ def aggregate_ref(
     fill_value: Any = DEFAULT_FILL_VALUE,
     dtype: np.dtype | None = None,
     skip_negative_idx: bool = False,
+    order: RavelOrder = "C",
     **kwargs: Any,
 ) -> npt.NDArray[np.number]:
     """``aggregate(group_idx, a, func=func, ...)`` computed one group at a time.
@@ -985,6 +986,11 @@ def aggregate_ref(
     the other rows alone, the largest of their labels sets the size where none
     is given, a position stays the one in the input, and an answer per row
     fills the skipped rows.
+
+    A size of more dimensions numbers its cells in ``order``, C or F: labels
+    of more dimensions name the cell of that number, and the groups of the
+    flat numbers are laid into the cells in that order - the cell (0, 1) of a
+    size (2, 3) is the group 1 in C order and the group 2 in F order.
     """
     # a sequence of python values has no dtype to ask before it is one
     values_dtype = getattr(a, "dtype", None)
@@ -1047,7 +1053,9 @@ def aggregate_ref(
         raise ValueError(TOO_LARGE_FOR_SIZE.format(size=n_groups))
     if a.ndim == 1 and a.shape[0] != group_idx.shape[-1]:
         raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
-    labels = group_idx[rows] if group_idx.ndim <= 1 else np.ravel_multi_index(group_idx[:, rows], out_shape)
+    labels = (
+        group_idx[rows] if group_idx.ndim <= 1 else np.ravel_multi_index(group_idx[:, rows], out_shape, order=order)
+    )
     if labels.size and int(labels.max()) >= n_groups:
         raise ValueError("a group index is too large for the requested size")
     if values_dtype is None:
@@ -1093,12 +1101,12 @@ def aggregate_ref(
 
     # one stable argsort gathers the groups, each of them in the order its
     # values had in the input - the arg reductions report an input position
-    order = rows[np.argsort(labels, kind="stable")]
+    rows_by_group = rows[np.argsort(labels, kind="stable")]
     bounds = np.r_[0, np.cumsum(np.bincount(labels, minlength=n_groups))]
     positions = {}
     results = {}
     for group in range(n_groups):
-        pos = order[bounds[group] : bounds[group + 1]]
+        pos = rows_by_group[bounds[group] : bounds[group + 1]]
         if not pos.size:
             continue
         if name in _REF_SEEDED_BY_FILL:
@@ -1123,13 +1131,12 @@ def aggregate_ref(
         # of their dtype
         if fill_value is not DEFAULT_FILL_VALUE:
             check_fill_value(fill_value, dtype or np.dtype(object), name, requested=dtype is not None)
-        ret = np.empty(out_shape, dtype=object)
-        flat = ret.reshape(-1)
+        flat = np.empty(n_groups, dtype=object)
         for group in range(n_groups):
             flat[group] = np.empty(0, dtype=a.dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
         for group, value in results.items():
             flat[group] = value
-        return ret
+        return flat.reshape(out_shape, order=order)
 
     if name in _REF_TOPK:
         # the result holds k values per group, so it is a matrix with a row per
@@ -1187,10 +1194,10 @@ def aggregate_ref(
             out_dtype = _holding_the_fill(out_dtype, fill_value)
         check_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
         fill = _as_a_number_of(out_dtype, fill_value)
-    ret = np.full(out_shape, fill, dtype=out_dtype)
+    ret = np.full(n_groups, fill, dtype=out_dtype)
     for group, value in results.items():
         ret.flat[group] = value
-    return ret
+    return ret.reshape(out_shape, order=order)
 
 
 def aggregate_ref_along_axis(

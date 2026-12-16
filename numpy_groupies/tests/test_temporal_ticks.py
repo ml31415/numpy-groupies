@@ -21,9 +21,7 @@ import pytest
 
 from numpy_groupies import npg_numba
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
-from numpy_groupies.tests.helpers import impl_name
-
-pytestmark = pytest.mark.usefixtures("skip_purepy")
+from numpy_groupies.tests.helpers import impl_name, not_purepy
 
 NAT = np.iinfo(np.int64).min
 INT64_MAX = np.iinfo(np.int64).max
@@ -66,6 +64,7 @@ CUTTING_CALLS = [
 ]
 
 
+@not_purepy
 @pytest.mark.parametrize(("func", "extra"), CUTTING_CALLS)
 @pytest.mark.parametrize("form", ["flat", "skipped label", "axis 0", "axis 1"])
 def test_cut_of_durations_matches_reference(impl, func, extra, form):
@@ -99,6 +98,7 @@ def test_cut_of_durations_matches_reference(impl, func, extra, form):
     np.testing.assert_array_equal(got, aggregate_ref(group_idx, a, func=func, **kwargs))
 
 
+@not_purepy
 @pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian"])
 @pytest.mark.parametrize("kind", ["M8[ns]", "m8[ns]"])
 def test_mean_and_median_of_extreme_ticks_are_exact(impl, rng, func, kind):
@@ -136,6 +136,7 @@ def test_mean_and_median_of_extreme_ticks_are_exact(impl, rng, func, kind):
         assert got == int(want.view(np.int64)[0]), (group, func)
 
 
+@not_purepy
 @pytest.mark.parametrize("pair", [[0, 3], [-3, 0]], ids=str)
 def test_quantile_sweep_is_monotonic_without_jump_at_half(impl, pair):
     # the quantile grows with q and has no jump at a half: numpy's anchor
@@ -152,6 +153,7 @@ def test_quantile_sweep_is_monotonic_without_jump_at_half(impl, pair):
     assert got[qs.index(0.49)] == got[qs.index(0.5)] == _cut_towards_zero(Fraction(sum(pair), 2))
 
 
+@not_purepy
 @pytest.mark.parametrize(
     ("values", "func", "q"),
     [
@@ -176,6 +178,7 @@ def test_temporal_quantile_answers_like_pandas(impl, values, func, q):
     np.testing.assert_array_equal(got, aggregate_ref(group_idx, a, func=func, q=q))
 
 
+@not_purepy
 @pytest.mark.parametrize("func", ["mean", "nanmean"])
 def test_mean_nat_semantics(impl, func):
     group_idx = np.array([0, 0, 0, 1, 1, 2])
@@ -188,6 +191,7 @@ def test_mean_nat_semantics(impl, func):
         np.testing.assert_array_equal(res, np.array(["2011-01-02", "2011-02-02", "NaT"], dtype=a.dtype))
 
 
+@not_purepy
 def test_timedelta_mean_nat_semantics(impl):
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1, "NaT", 3, 5], dtype="m8[s]")
@@ -197,6 +201,7 @@ def test_timedelta_mean_nat_semantics(impl):
     np.testing.assert_array_equal(impl.aggregate(group_idx, a, func="nanmean", size=2), np.array([1, 4], dtype=a.dtype))
 
 
+@not_purepy
 def test_mean_of_spanning_group_with_nat_answers_nat(impl):
     # a NaT and a value of this epoch: the span of the ticks alone leaves
     # int64, and the poison of the NaT survives the exact sum
@@ -215,6 +220,7 @@ def test_mean_of_spanning_group_with_nat_answers_nat(impl):
 # kernel of the numba backend, in limbs in the numpy backend.
 
 
+@not_purepy
 def test_mean_of_ticks_is_exact_and_centered(impl):
     # the values of a group are close to each other - their sum fits into
     # int64, and the mean of the ticks is the exact quotient of it
@@ -237,6 +243,7 @@ def test_mean_of_ticks_is_exact_and_centered(impl):
     )
 
 
+@not_purepy
 def test_mean_of_ticks_keeps_unit(impl):
     group_idx = np.array([0, 0, 0])
     a = np.array([1, 2, 4], dtype="m8[ns]")
@@ -246,6 +253,7 @@ def test_mean_of_ticks_keeps_unit(impl):
     np.testing.assert_array_equal(res, np.array([2], dtype="m8[ns]"))
 
 
+@not_purepy
 @pytest.mark.mt
 @pytest.mark.parametrize("func", ["mean", "nanmean"])
 @pytest.mark.parametrize("spread", ["close", "across int64"])
@@ -297,6 +305,7 @@ def test_bare_tick_mean_poisons_nat_of_group():
     np.testing.assert_array_equal(nan, np.array([10, 4], dtype=np.int64))
 
 
+@not_purepy
 @pytest.mark.mt
 def test_parallel_path_of_median_and_quantile_answers_same(impl, rng):
     # the groups are cut into ranges the threads work on alone - the answer

@@ -16,7 +16,14 @@ from numpy_groupies.functions import answers_one_per_item, answers_position
 from numpy_groupies.gathering import UAGGREGATE_SKIPS_NO_ROW
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
-from numpy_groupies.tests.helpers import assert_same_result, func_list, is_function_available, is_numba, is_purepy
+from numpy_groupies.tests.helpers import (
+    assert_same_result,
+    func_list,
+    is_function_available,
+    is_numba,
+    is_purepy,
+    not_purepy,
+)
 from numpy_groupies.validation import NEGATIVE_INDICES
 
 # the fill of the rows a function that answers per row skips
@@ -71,12 +78,13 @@ def test_skipped_rows_are_in_no_group(impl, rng, func, size):
         assert_same_result(got, want, func, atol=1e-12)
 
 
+@not_purepy
 @pytest.mark.parametrize(
     "func",
     ["max", "nanmax", "argmax", "argmin", "nanargmax", "nanargmin", "first", "mean", "sort", "len", "cumsum", "median"],
 )
 @pytest.mark.parametrize("unit", ["datetime64[D]", "timedelta64[s]"])
-def test_skipped_rows_of_temporal_values(impl, skip_purepy, func, unit):
+def test_skipped_rows_of_temporal_values(impl, func, unit):
     """A skipped row of a temporal answer per row takes the default fill of
     the function - a NaT for the sort, no duration for the running sum
     (#254)."""
@@ -314,8 +322,9 @@ def test_labels_of_more_dimensions(impl, group_idx, a, func, kwargs, want):
         np.testing.assert_array_equal(want, want_ref)
 
 
+@not_purepy
 @pytest.mark.parametrize("dtype", [None, np.uint8])
-def test_temporal_fill_of_position(impl, skip_purepy, dtype):
+def test_temporal_fill_of_position(impl, dtype):
     """The fill of an absent group of a position is the caller's, and a fill
     no position can be is refused - whether rows are skipped or not.  An
     unsigned dtype holds no mark -1 of an absent group (#313)."""

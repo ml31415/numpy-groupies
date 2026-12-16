@@ -15,13 +15,10 @@ import pytest
 from numpy_groupies import npg_numba, npg_numpy
 from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import build_temporal_op
-from numpy_groupies.tests.helpers import impl_name
-
-# the pure python backend knows no temporal types - the same reason the
-# other temporal modules of the suite leave it out, and the same fixture
-pytestmark = pytest.mark.usefixtures("skip_purepy")
+from numpy_groupies.tests.helpers import not_purepy, numpy_only
 
 
+@not_purepy
 def test_every_function_has_temporal_operation(impl):
     """The temporal operation of every function of the package is in the
     dispatch of the backend, beside the numeric one."""
@@ -32,6 +29,7 @@ def test_every_function_has_temporal_operation(impl):
         assert callable(temporal_op), name
 
 
+@not_purepy
 def test_temporal_operations_are_not_aliases(impl):
     """The temporal operations are no aliases of the public functions - they
     are the other half of the operation of a function, and they are reached
@@ -91,6 +89,7 @@ def test_operations_on_ticks_are_operations_of_backend():
     np.testing.assert_array_equal(res, np.array([15, 30], dtype=np.int64))
 
 
+@not_purepy
 def test_temporal_operation_built_from_function(impl):
     """The policy of a function is resolved when its operation is built, so
     that the call itself holds no questions about the function it answers."""
@@ -109,11 +108,10 @@ def test_temporal_operation_built_from_function(impl):
         temporal_op(np.array([0]), np.array([1], dtype="m8[s]"), 1)
 
 
+@numpy_only
 def test_numpy_backend_answers_temporal_input_on_ticks(impl):
     """The numpy backend has no kernel that takes the temporal values as
     they are - every function of it is answered on the int64 ticks."""
-    if impl_name(impl) != "numpy":
-        pytest.skip("the numpy backend is the one without a native kernel")
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-01", "2011-01-03"], dtype="M8[s]")
     res = npg_numpy.aggregate(group_idx, a, func="mean", size=1)

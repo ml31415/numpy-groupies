@@ -14,7 +14,7 @@ import pytest
 from numpy_groupies import npg_numba
 from numpy_groupies.functions import FUNCTIONS
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import is_numba, is_purepy, numba_only
+from numpy_groupies.tests.helpers import is_purepy, not_numba, not_purepy, numba_only
 from numpy_groupies.validation import is_string_dtype
 
 STRING_FUNCS = sorted(name for name, spec in FUNCTIONS.items() if spec.strings)
@@ -113,9 +113,9 @@ def test_sort_orders_strings_within_every_group(impl, rng, reverse, n_values):
         assert got[positions].tolist() == sorted(values[positions].tolist(), reverse=reverse)
 
 
+# the pure python backend gathers nothing
+@not_purepy
 def test_array_and_gather_take_many_strings(impl, rng):
-    if is_purepy(impl):
-        pytest.skip("the pure python backend gathers nothing")
     group_idx = rng.integers(0, 40, 250_000)
     values = compose_words(rng, 250_000, 60)
     blocks = impl.aggregate(group_idx, values, func="array", size=40)
@@ -134,9 +134,9 @@ def test_strings_are_ordered_by_their_characters(impl):
     assert aggregate_strings(impl, np.zeros(6, dtype=int), values, func="max")[0] == "Äpfel"
 
 
+# the pure python backend answers a list
+@not_purepy
 def test_result_of_strings_keeps_dtype_of_values(impl):
-    if is_purepy(impl):
-        pytest.skip("the pure python backend answers a list")
     for func in ("min", "first", "sort", "mode", "topk"):
         assert impl.aggregate(GROUP_IDX, VALUES, func=func).dtype == VALUES.dtype
 
@@ -165,19 +165,19 @@ def test_fill_value_longer_than_list_of_strings_widens_result(impl):
     assert list(got) == ["a", "none", "b"]
 
 
+# a list of python has no width
+@not_purepy
 def test_fill_value_widens_no_result_of_numbers_or_arrays(impl):
     """Only a group that is answered with one of its strings is filled with one."""
-    if is_purepy(impl):
-        pytest.skip("a list of python has no width")
     blocks = impl.aggregate(np.array([0, 2]), np.array(["a", "b"]), func="array", fill_value="none")
     assert blocks[0].dtype == np.dtype("U1")
     with pytest.raises(TypeError, match="answers a count of rows - fill_value"):
         impl.aggregate(GROUP_IDX, VALUES, func="len", fill_value="none")
 
 
+# the pure python backend answers a list
+@not_purepy
 def test_dtype_of_wider_strings_widens_result(impl):
-    if is_purepy(impl):
-        pytest.skip("the pure python backend answers a list")
     for func in ("min", "max", "first", "last", "mode"):
         got = impl.aggregate(GROUP_IDX, VALUES, func=func, dtype="U10")
         assert got.dtype == np.dtype("U10")
@@ -189,6 +189,8 @@ def test_dtype_of_wider_strings_widens_result(impl):
     assert impl.aggregate(GROUP_IDX, VALUES, func="len", dtype=np.int32).dtype == np.int32
 
 
+# the pure python backend answers a list
+@not_purepy
 @pytest.mark.parametrize(
     ("dtype", "message"),
     [(float, "is one of strings, not float64"), (object, "answers no objects"), ("U2", "narrower")],
@@ -196,16 +198,14 @@ def test_dtype_of_wider_strings_widens_result(impl):
 )
 def test_dtype_no_result_of_strings_has_is_refused(impl, dtype, message):
     """No string is a number, and none is cut short without a word."""
-    if is_purepy(impl):
-        pytest.skip("the pure python backend answers a list")
     for func in ("min", "first"):
         with pytest.raises(TypeError, match=message):
             impl.aggregate(GROUP_IDX, VALUES, func=func, dtype=dtype)
 
 
+# a list holds whatever it is filled with
+@not_purepy
 def test_sequence_as_fill_value_of_strings_is_refused(impl):
-    if is_purepy(impl):
-        pytest.skip("a list holds whatever it is filled with")
     with pytest.raises(ValueError, match="is a string, not"):
         impl.aggregate(GROUP_IDX, VALUES, func="min", fill_value=["x"])
 
@@ -216,11 +216,11 @@ def test_fill_value_no_result_of_strings_holds_is_refused(impl, fill_value):
         aggregate_strings(impl, GROUP_IDX, VALUES, func="min", fill_value=fill_value)
 
 
+# numba compiles no callable over strings
+@not_numba
 def test_callable_over_strings_keeps_fill_of_every_other_column(impl):
     """What a callable of the caller answers for strings is its own business:
     a group without a value is filled as for any other column."""
-    if is_numba(impl):
-        pytest.skip("numba compiles no callable over strings")
     got = aggregate_strings(impl, np.array([0, 2]), np.array(["a", "b"]), func=len)
     assert got[0] == got[2] == 1
     assert got[1] != ""
@@ -233,10 +233,10 @@ def test_bytes_are_refused(impl):
             impl.aggregate([0, 0] if is_purepy(impl) else np.array([0, 0]), values, func=func)
 
 
+# numba has no object columns
+@not_numba
 def test_strings_of_object_column_follow_rules_of_object_columns(impl):
     """An object column is asked for its values, not for a dtype of strings."""
-    if is_numba(impl):
-        pytest.skip("numba has no object columns")
     values = np.array(["a", "b", "a"], dtype=object)
     assert list(impl.aggregate(np.array([0, 0, 1]), values, func="nunique")) == [2, 1]
     assert list(impl.aggregate(np.array([0, 0, 1]), values, func="min")) == ["a", "a"]
@@ -247,9 +247,9 @@ def test_string_with_nul_inside_is_ordered_as_whole(impl):
     assert got[0] == "a\0b"
 
 
+# the pure python backend takes flat labels
+@not_purepy
 def test_strings_with_two_dimensional_labels(impl):
-    if is_purepy(impl):
-        pytest.skip("the pure python backend takes flat labels")
     group_idx = np.array([[0, 0, 1, 1, 1, 1], [0, 1, 0, 1, 0, 1]])
     got = impl.aggregate(group_idx, VALUES, func="min")
     np.testing.assert_array_equal(got, [["pear", "apple"], ["date", "fig"]])
@@ -264,9 +264,9 @@ def test_function_that_computes_refuses_strings(impl, func):
         aggregate_strings(impl, GROUP_IDX, VALUES, func=func)
 
 
+# the pure python backend knows no axis
+@not_purepy
 def test_strings_along_axis(impl):
-    if is_purepy(impl):
-        pytest.skip("the pure python backend knows no axis")
     values = VALUES.reshape(2, 3)
     group_idx = np.array([0, 0, 1])
     got = impl.aggregate(group_idx, values, func="max", axis=1)

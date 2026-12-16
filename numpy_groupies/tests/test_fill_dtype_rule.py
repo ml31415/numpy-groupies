@@ -30,7 +30,7 @@ import pytest
 from numpy_groupies import npg_numba, npg_numpy
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
-from numpy_groupies.tests.helpers import assert_refuses_alike, assert_requested_dtype, is_purepy, numba_only
+from numpy_groupies.tests.helpers import assert_refuses_alike, assert_requested_dtype, is_purepy, not_purepy, numba_only
 
 GROUP_IDX = np.array([0, 0, 2])
 INTS = np.array([1, 2, 3])
@@ -630,6 +630,7 @@ _COMPUTED_IN_THE_ANSWER = [
 ]
 
 
+@not_purepy
 @pytest.mark.filterwarnings("ignore:invalid value encountered")
 @pytest.mark.parametrize("call", _COMPUTED_IN_THE_ANSWER, ids=_call_id)
 def test_wider_answer_is_computed_in_its_dtype(impl, call):
@@ -640,8 +641,6 @@ def test_wider_answer_is_computed_in_its_dtype(impl, call):
     the whole number to the comparison of complex arrays.  The pure python
     backend computes with exact python numbers in the kind of the dtype, not
     in its width (#276)."""
-    if is_purepy(impl):
-        pytest.skip("pure python computes with exact python numbers, not in the dtype of the answer")
     group_idx, values, kwargs = call
     actual = impl.aggregate(group_idx, values, **kwargs)
     desired = aggregate_ref(group_idx, values, **kwargs)
@@ -725,6 +724,8 @@ def test_derived_dtype_counts_all_rows_of_the_call(
         assert np.asarray(impl.aggregate(group_idx, values, **kwargs)).dtype == want
 
 
+# the pure python backend takes no labels of more dimensions and no axis
+@not_purepy
 @pytest.mark.parametrize(
     ("group_idx", "values", "kwargs"),
     [
@@ -739,7 +740,7 @@ def test_derived_dtype_counts_all_rows_of_the_call(
     ],
     ids=["labels of two dimensions", "axis"],
 )
-def test_derived_dtype_counts_all_rows_of_the_call_beyond_one_dimension(impl, skip_purepy, group_idx, values, kwargs):
+def test_derived_dtype_counts_all_rows_of_the_call_beyond_one_dimension(impl, group_idx, values, kwargs):
     """The dtype of the sum is derived from all rows of the call with labels
     of more dimensions and along an axis as well: 120 of them in groups and
     10 or 20 skipped sum in int32, the dtype of 130 or 140 rows (#274)."""

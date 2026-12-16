@@ -4,9 +4,9 @@ The engine of the temporal values knows one row of labels beside one row of
 values: its corrections of the NaT and of the ticks are made on them.  A call
 along an axis answers what the group loop of the reference answers slice by
 slice (#277), and a call with a row of labels per output dimension what the
-one-dimensional call answers on the labels combined into one row - for every
-function, with the fill and the dtype that send it to the ticks as well as
-without them.
+group loop answers for the cells they name, in either order of the cells
+(#336) - for every function, with the fill and the dtype that send it to the
+ticks as well as without them.
 
 The calls the rule refuses and the calls that answer are parted once, at the
 collection, by the tables of the package (``_is_refused``), and each kind is
@@ -20,12 +20,10 @@ import numpy as np
 import pytest
 
 from numpy_groupies.functions import answers_count, answers_flag, answers_one_per_item, answers_position
-from numpy_groupies.reference import aggregate_ref_along_axis
+from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
-from numpy_groupies.tests.helpers import assert_refuses_alike, numba_only
-
-pytestmark = pytest.mark.usefixtures("skip_purepy")
+from numpy_groupies.tests.helpers import assert_refuses_alike, not_purepy, numba_only
 
 NAT = np.iinfo(np.int64).min
 
@@ -131,16 +129,13 @@ def _assert_same_answer(actual, expected):
     assert repr(actual.tolist()) == repr(expected.tolist())
 
 
-def _labels(order, skip):
-    """A row of labels per output dimension, and the one row of the cells'
-    flat numbers they name - in either order of the memory, and a row with a
-    negative label in no cell."""
+def _labels(skip):
+    """A row of labels per output dimension of a size (3, 2), with a
+    negative label in no cell where rows are skipped."""
     labels = np.array([[0, 1, 1, 0, 2, 2, 0], [0, 0, 1, 1, 0, 1, 1]])
     if skip:
         labels[1, 3] = -1
-    in_cells = (labels >= 0).all(axis=0)
-    combined = np.where(in_cells, np.ravel_multi_index(np.maximum(labels, 0), (3, 2), order=order), -1)
-    return labels, combined
+    return labels
 
 
 def _has_no_place_in_matrix(func):
@@ -153,37 +148,39 @@ _NO_PLACE_IN_MATRIX = [row for row in _ANSWERED_BY_RULE if _has_no_place_in_matr
 _ANSWERED_BY_LABELS = [row for row in _ANSWERED_BY_RULE if not _has_no_place_in_matrix(row[0])]
 
 
+@not_purepy
 @pytest.mark.parametrize(("func", "call", "kind"), _ANSWERED_BY_LABELS)
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
-def test_labels_of_more_dimensions_answer_as_combined_labels(impl, func, call, kind, order, skip):
-    # a row of labels per output dimension names the cell of the answer: the
-    # same as one row of the cells' flat numbers, reshaped - in either order
-    # of the memory, and a row with a negative label in no cell
-    labels, combined = _labels(order, skip)
+def test_labels_of_more_dimensions_answer_as_reference(impl, func, call, kind, order, skip):
+    # a row of labels per output dimension names the cell of the answer, as
+    # the group loop names it - in either order of the cells, and a row with a
+    # negative label in no cell
+    labels = _labels(skip)
     a = _values(kind).ravel()[:7]
-    kwargs = {**_kwargs(func, call), "skip_negative_idx": skip}
-    actual = impl.aggregate(labels, a, func=func, size=(3, 2), order=order, **kwargs)
-    flat = np.asarray(impl.aggregate(combined, a, func=func, size=6, **kwargs))
-    _assert_same_answer(actual, flat.reshape(3, 2, *flat.shape[1:], order=order))
+    kwargs = {**_kwargs(func, call), "size": (3, 2), "order": order, "skip_negative_idx": skip}
+    actual = impl.aggregate(labels, a, func=func, **kwargs)
+    desired = aggregate_ref(labels, a, func=func, **kwargs)
+    _assert_same_answer(actual, desired)
 
 
+@not_purepy
 @pytest.mark.parametrize(("func", "call", "kind"), _REFUSED_BY_RULE)
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
-def test_labels_of_more_dimensions_refuse_as_combined_labels(impl, func, call, kind, order, skip):
-    # the call the rule refuses is refused before its labels are read: as the
-    # one with the combined labels is - a dtype of the topk, which it takes
-    # none of, as well (#269)
-    labels, combined = _labels(order, skip)
+def test_labels_of_more_dimensions_refuse_as_reference(impl, func, call, kind, order, skip):
+    # the call the rule refuses is refused as the group loop refuses it, in
+    # its words - a dtype of the topk, which it takes none of, as well (#269)
+    labels = _labels(skip)
     a = _values(kind).ravel()[:7]
-    kwargs = {**_kwargs(func, call), "skip_negative_idx": skip}
+    kwargs = {**_kwargs(func, call), "size": (3, 2), "order": order, "skip_negative_idx": skip}
     assert_refuses_alike(
-        partial(impl.aggregate, labels, a, func=func, size=(3, 2), order=order, **kwargs),
-        partial(impl.aggregate, combined, a, func=func, size=6, **kwargs),
+        partial(impl.aggregate, labels, a, func=func, **kwargs),
+        partial(aggregate_ref, labels, a, func=func, **kwargs),
     )
 
 
+@not_purepy
 @pytest.mark.parametrize(("func", "call", "kind"), _NO_PLACE_IN_MATRIX)
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
@@ -192,7 +189,7 @@ def test_labels_of_more_dimensions_refuse_what_has_no_place_in_matrix(impl, func
     # topk a place for its k: refused in every backend as for numbers, where
     # the number of the values is not the one of the cells - of integers,
     # which take the integer dtype of the call (#344)
-    labels, _ = _labels(order, skip)
+    labels = _labels(skip)
     a = _values(kind).ravel()[:7]
     kwargs = {**_kwargs(func, call), "skip_negative_idx": skip}
     assert_refuses_alike(
@@ -224,6 +221,7 @@ _REFUSED_RUNNING, _ANSWERED_RUNNING = _sweep(
 )
 
 
+@not_purepy
 @pytest.mark.parametrize(("func", "call", "kind"), _ANSWERED_RUNNING)
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped labels"])
 def test_running_answers_of_ticks_match_native_kernel(impl, func, call, kind, skip):
@@ -239,6 +237,7 @@ def test_running_answers_of_ticks_match_native_kernel(impl, func, call, kind, sk
     np.testing.assert_array_equal(actual.view(np.int64), expected.view(np.int64))
 
 
+@not_purepy
 @pytest.mark.parametrize(("func", "call", "kind"), _REFUSED_RUNNING)
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped labels"])
 def test_running_refusals_of_ticks_match_native_kernel(impl, func, call, kind, skip):
@@ -261,6 +260,7 @@ _ANSWERED_AS_REFERENCE = [
 _REFUSED_AS_REFERENCE = [(*row, dims) for row in _REFUSED_BY_RULE for dims in _DIMS]
 
 
+@not_purepy
 @pytest.mark.parametrize(("func", "call", "kind", "dims"), _ANSWERED_AS_REFERENCE)
 def test_along_axis_answers_as_reference(impl, func, call, kind, dims):
     # every backend answers what the group loop answers slice by slice, along
@@ -270,6 +270,7 @@ def test_along_axis_answers_as_reference(impl, func, call, kind, dims):
         _assert_same_answer(impl.aggregate(group_idx, a, func=func, axis=axis, **kwargs), expected)
 
 
+@not_purepy
 @pytest.mark.parametrize(("func", "call", "kind", "dims"), _REFUSED_AS_REFERENCE)
 def test_along_axis_refuses_as_reference(impl, func, call, kind, dims):
     # every backend refuses what the group loop refuses, in its words

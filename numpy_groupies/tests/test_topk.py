@@ -12,7 +12,7 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
-from numpy_groupies.tests.helpers import is_purepy, numba_only
+from numpy_groupies.tests.helpers import is_purepy, not_purepy, numba_only
 
 
 def _rows(answer):
@@ -107,12 +107,10 @@ def test_integer_input_fills_with_zero(impl):
     np.testing.assert_array_equal(answer[1], [4, 0, 0])
 
 
+@not_purepy
 def test_orders_temporal_values(impl):
     """The temporal values are ordered like any other value, and their NaT is
     in no selection."""
-    if is_purepy(impl):
-        # the pure python backend knows no temporal types
-        pytest.skip("the pure python implementation has no temporal types")
     group_idx = np.array([0, 0, 0, 1])
     a = np.array(["2011-01-03", "NaT", "2011-01-01", "2011-01-05"], dtype="datetime64[s]")
     answer = _rows(impl.aggregate(group_idx, a, func="topk", k=2))
@@ -234,7 +232,8 @@ def test_function_answers_same_as_call(impl):
     np.testing.assert_array_equal(impl.topk(group_idx, a, k=2), impl.aggregate(group_idx, a, func="topk", k=2))
 
 
-def test_temporal_input_answers_its_ticks_as_a_view(impl, skip_purepy):
+@not_purepy
+def test_temporal_input_answers_its_ticks_as_a_view(impl):
     """The topk takes no dtype - the one of the ticks neither (#269): the
     ticks of the temporal values are the int64 view of the answer."""
     group_idx = np.array([0, 0, 1])

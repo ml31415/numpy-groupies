@@ -114,5 +114,5 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 - Refused calls and answering calls stand in separate lists with a parametrized test each.
 - Message strings are pinned in `tests/test_validation.py` only.
 - The two sides of a comparison are `actual` and `desired`, in that order, as in `numpy.testing` (#337).
-- A test of the Numba implementation alone is marked `@numba_only`.
+- A test for some backends alone is marked `@numba_only`, `@numpy_only`, `@not_purepy` or `@not_numba` (`tests/helpers.py`): it is collected for those backends, not skipped in the others.
 - Small findings without an issue of their own are collected in #343.

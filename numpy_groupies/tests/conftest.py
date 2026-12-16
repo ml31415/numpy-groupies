@@ -53,18 +53,6 @@ def impl(request):
     return _BackendProxy(request.param)
 
 
-@pytest.fixture
-def skip_purepy(impl):
-    """The pure python backend knows no datetime64 or timedelta64 values:
-    its arithmetic runs on python numbers, not on the ticks of temporal
-    values.  The temporal tests leave it out.  Not autouse: it would ask
-    for the backend of every test of the suite, and the tests that ask for
-    no backend at all would run three times over for nothing.
-    """
-    if impl_name(impl) == "purepy":
-        pytest.skip("the pure python backend knows no datetime64 or timedelta64 values")
-
-
 def _seeded_generator(request, name: str) -> np.random.Generator:
     """A generator seeded with ``--seed`` and the name of what asks for it.
 
