@@ -679,13 +679,15 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     ) -> AResult:
         # numba has no float16: the values survive the widening cast to
         # float32 exactly, an inexact result is rounded back to the dtype of
-        # the input
+        # the input - unless the fill is beyond the range of float16
         is16 = getattr(a, "dtype", None) == np.float16
         if is16:
             a = cast("npt.NDArray[np.number]", a).astype(np.float32)
         loop = _get_cached_generic(callable_)
         ret = loop(group_idx, a, size, fill_value, order, dtype, axis, **kwargs)
-        return cast("AResult", round_float16(ret)) if is16 and dtype is None else ret
+        if is16 and dtype is None and is_float16_fill(fill_value):
+            return cast("AResult", round_float16(ret))
+        return ret
 
     return Resolved(callable_, op)
 
