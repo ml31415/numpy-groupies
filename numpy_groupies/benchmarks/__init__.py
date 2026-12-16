@@ -482,7 +482,7 @@ def single_run(
             except Exception:
                 if raise_errors:
                     raise
-                cells.append("ERROR")
+                cells.append(ERROR_CELL)
             else:
                 # the first result is the one the others are compared to
                 if first_result is None:
@@ -494,7 +494,7 @@ def single_run(
                     # comparison cannot put side by side - the group-by
                     # wrappers answer temporal questions in dtypes of their
                     # own, and None where their library refuses
-                    cells.append("FAIL")
+                    cells.append(FAIL_CELL)
                 else:
                     # The timed calls follow each other without a pause, and
                     # the fastest of them is the one that counts: a call that
@@ -503,8 +503,8 @@ def single_run(
                     # says nothing about it - and a parallel implementation
                     # needs a few calls in a row before it runs at its speed
                     timer = timeit.Timer(lambda: aggregate_fn(group_idx, used_a, func=func))
-                    number = min(repeat, MAX_REPEAT.get(name, repeat))
-                    t0 = min(timer.repeat(repeat=number, number=1))
+                    n_repeats = min(repeat, MAX_REPEAT.get(name, repeat))
+                    t0 = min(timer.repeat(repeat=n_repeats, number=1))
                     cells.append(t0 * 1000)
         if snapshot is not None and _restore((group_idx, a, nana), snapshot):
             # a participant wrote into the data: the numbers of this row were
@@ -514,7 +514,7 @@ def single_run(
                 file=sys.stderr,
                 flush=True,
             )
-            cells = ["ERROR"] * len(cells)
+            cells = [ERROR_CELL] * len(cells)
         table[func_name] = cells
         if on_row is not None:
             on_row(func_name, cells)
@@ -530,7 +530,7 @@ def _merge_runs(tables):
     for func_name in tables[0]:
         merged = []
         for col in zip(*(t[func_name] for t in tables)):
-            failures = [c for c in col if c in ("ERROR", "FAIL")]
+            failures = [c for c in col if c in (ERROR_CELL, FAIL_CELL)]
             if failures:
                 # a run that failed speaks for all of them: the numbers of the
                 # other runs were measured against data that was not the same
@@ -549,6 +549,8 @@ def _merge_runs(tables):
 # terminal when the cells are padded, and padding does not hurt the rendering.
 CELL_WIDTH = 12
 NO_IMPL = "----"
+ERROR_CELL = "ERROR"
+FAIL_CELL = "FAIL"
 # The reference paths are timed once whatever --repeat asks for: their number
 # is a ratio rather than a result this package competes on, and every further
 # execution only makes the whole measurement wait for them.
