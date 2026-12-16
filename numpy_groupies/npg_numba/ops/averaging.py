@@ -852,7 +852,7 @@ def _moment_state_bytes(layout: StateLayout) -> int:
     return 5 * layout.out_dtype.itemsize + 8
 
 
-def _moment_seed(st: MomentState, a: npt.NDArray[np.number]) -> None:
+def _seed_extrema(st: "MomentState | StdState", a: npt.NDArray[np.number]) -> None:
     # seed the global extrema scratch with the first value
     if len(a) > 0:
         st.low[0] = a[0]
@@ -1004,7 +1004,7 @@ skew_k = build_kernel(
     init=_moment_init,
     update=_moment_update,
     update_nan=_moment_update_nan,
-    seed=_moment_seed,
+    seed=_seed_extrema,
     gate=_moment_gate,
     finish=_skew_finish,
     combine=_moment_combine,
@@ -1025,7 +1025,7 @@ kurt_k = build_kernel(
     init=_moment_init,
     update=_moment_update,
     update_nan=_moment_update_nan,
-    seed=_moment_seed,
+    seed=_seed_extrema,
     gate=_moment_gate,
     finish=_kurt_finish,
     combine=_moment_combine,
@@ -1121,13 +1121,6 @@ def _std_state_bytes(layout: StateLayout) -> int:
     the deviations in the auxiliary dtype and the anchor in the dtype of the
     input."""
     return layout.out_dtype.itemsize + 8 + layout.aux_dtype.itemsize + layout.in_dtype.itemsize
-
-
-def _std_seed(st: StdState, a: npt.NDArray[np.number]) -> None:
-    # seed the global extrema scratch with the first value
-    if len(a) > 0:
-        st.low[0] = a[0]
-        st.high[0] = a[0]
 
 
 def _std_update(st: StdState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
@@ -1262,12 +1255,26 @@ def _std_combine_extrema(acc: StdState, other: StdState) -> None:
         high[0] = other.high[0]
 
 
+@njit_stable
+def _compute_variance(st: StdState, g: int, ddof: int) -> float:
+    """the variance of a group from the sums the kernel accumulated.
+
+    The one-pass formula cancels: a constant group leaves a tiny number that
+    is negative half the time, so it is clamped at zero; a nan-poisoned group
+    keeps its nan (``nan < 0`` is false).
+    """
+    m = st.dev[g]
+    mean2 = m.real * m.real + m.imag * m.imag
+    variance = float((st.out[g] - mean2 / st.counts[g]) / (st.counts[g] - ddof))
+    if variance < 0:
+        return 0.0
+    return variance
+
+
 def _std_finish(st: StdState, g: int, fill_value: float, ddof: int) -> float:
     if st.counts[g] > ddof:
-        m = st.dev[g]
-        mean2 = m.real * m.real + m.imag * m.imag
         # the standard deviation of the group
-        deviation: float = np.sqrt(_variance_of(st, g, mean2, ddof))
+        deviation: float = np.sqrt(_compute_variance(st, g, ddof))
         return deviation
     return fill_value
 
@@ -1276,7 +1283,7 @@ std_k = build_kernel(
     "std",
     init=_std_init,
     update=_std_update,
-    seed=_std_seed,
+    seed=_seed_extrema,
     gate=_std_gate,
     finish=_std_finish,
     combine=_std_combine,
@@ -1289,26 +1296,10 @@ std_k = build_kernel(
 )
 
 
-@njit_stable
-def _variance_of(st: StdState, g: int, mean2: float, ddof: int) -> float:
-    """the variance of a group from the sums the kernel accumulated.
-
-    The one-pass formula cancels: a constant group leaves a tiny number that
-    is negative half the time, so it is clamped at zero; a nan-poisoned group
-    keeps its nan (``nan < 0`` is false).
-    """
-    variance = float((st.out[g] - mean2 / st.counts[g]) / (st.counts[g] - ddof))
-    if variance < 0:
-        return 0.0
-    return variance
-
-
 def _var_finish(st: StdState, g: int, fill_value: float, ddof: int) -> float:
     if st.counts[g] > ddof:
-        m = st.dev[g]
-        mean2 = m.real * m.real + m.imag * m.imag
         # the variance of the group
-        variance: float = _variance_of(st, g, mean2, ddof)
+        variance: float = _compute_variance(st, g, ddof)
         return variance
     return fill_value
 
@@ -1317,7 +1308,7 @@ var_k = build_kernel(
     "var",
     init=_std_init,
     update=_std_update,
-    seed=_std_seed,
+    seed=_seed_extrema,
     gate=_std_gate,
     finish=_var_finish,
     combine=_std_combine,

@@ -67,6 +67,13 @@ def _reduction_state_bytes(layout: StateLayout) -> int:
     return layout.out_dtype.itemsize + 1
 
 
+@njit_stable
+def _allocate_untouched(n_groups: int, track: bool) -> npt.NDArray[np.bool_]:
+    """The flags of the groups without a value: all set where they are
+    tracked, none where not."""
+    return np.ones(n_groups, np.bool_) if track else np.empty(0, np.bool_)
+
+
 def _reduction_init_factory(seed: int, boolean: bool) -> Callable[..., ReductionState]:
     """The init of a streaming reduction: ``out`` seeded with zeros or with
     ones - of the output dtype, or the flags of the boolean reductions - and
@@ -92,8 +99,7 @@ def _reduction_init_factory(seed: int, boolean: bool) -> Callable[..., Reduction
             forced_fill: float,
         ) -> ReductionState:
             track = fill_differs(fill_value, forced_fill)
-            untouched = np.ones(n_groups, np.bool_) if track else np.empty(0, np.bool_)
-            return ReductionState(make(n_groups, np.bool_), untouched, track)
+            return ReductionState(make(n_groups, np.bool_), _allocate_untouched(n_groups, track), track)
 
     else:
 
@@ -107,8 +113,7 @@ def _reduction_init_factory(seed: int, boolean: bool) -> Callable[..., Reduction
             forced_fill: float,
         ) -> ReductionState:
             track = fill_differs(fill_value, forced_fill)
-            untouched = np.ones(n_groups, np.bool_) if track else np.empty(0, np.bool_)
-            return ReductionState(make(n_groups, out_dtype), untouched, track)
+            return ReductionState(make(n_groups, out_dtype), _allocate_untouched(n_groups, track), track)
 
     kind = ("true" if seed else "false") if boolean else ("ones" if seed else "zeros")
     init.__name__ = init.__qualname__ = f"reduction_init_{kind}"
@@ -164,8 +169,8 @@ def _combine_untouched(acc: ReductionState, other: ReductionState) -> None:
         untouched &= other.untouched
 
 
-def _sum_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
-    """Two chunk states folded into one: the sums add up."""
+def _combine_sums(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
+    """Two chunk states folded into one: the sums (and the counts) add up."""
     out: np.ndarray = acc.out
     out += other.out
     _combine_untouched(acc, other)
@@ -176,7 +181,7 @@ sum_k = build_kernel(
     init=_init_zeros,
     update=_sum_update,
     update_nan=_sum_update_nan,
-    combine=_sum_combine,
+    combine=_combine_sums,
     untouched=_untouched,
     forced_fill=0,
     fill_default=0,
@@ -201,8 +206,7 @@ def _prod_init(
     # the parallel path (see _prod_combine)
     track = fill_differs(fill_value, forced_fill)
     out = np.ones(n_groups, out_dtype)
-    untouched = np.ones(n_groups, np.bool_) if track or np.iscomplexobj(out) else np.empty(0, np.bool_)
-    return ReductionState(out, untouched, track)
+    return ReductionState(out, _allocate_untouched(n_groups, track or np.iscomplexobj(out)), track)
 
 
 def _prod_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
@@ -286,19 +290,12 @@ def _len_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value:
     st.out[ri] += 1 if valid else 0
 
 
-def _len_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
-    """Two chunk states folded into one: the counts add up."""
-    out: np.ndarray = acc.out
-    out += other.out
-    _combine_untouched(acc, other)
-
-
 len_k = build_kernel(
     "len",
     init=_init_zeros,
     update=_len_update,
     update_nan=_len_update_nan,
-    combine=_len_combine,
+    combine=_combine_sums,
     untouched=_untouched,
     forced_fill=0,
     fill_default=0,
@@ -320,7 +317,7 @@ def _all_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value:
     st.out[ri] &= (val != val) | bool(val)
 
 
-def _all_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
+def _combine_all(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
     """Two chunk states folded into one: a group is true only if it is true
     in both chunks."""
     out: np.ndarray = acc.out
@@ -333,7 +330,7 @@ all_k = build_kernel(
     init=_init_true,
     update=_all_update,
     update_nan=_all_update_nan,
-    combine=_all_combine,
+    combine=_combine_all,
     untouched=_untouched,
     forced_fill=1,
     fill_default=False,
@@ -356,7 +353,7 @@ def _any_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value:
     st.out[ri] |= bool(val) & valid
 
 
-def _any_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
+def _combine_any(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
     """Two chunk states folded into one: a group is true if it is true in one
     of the chunks."""
     out: np.ndarray = acc.out
@@ -369,7 +366,7 @@ any_k = build_kernel(
     init=_init_false,
     update=_any_update,
     update_nan=_any_update_nan,
-    combine=_any_combine,
+    combine=_combine_any,
     untouched=_untouched,
     forced_fill=0,
     fill_default=False,
@@ -620,19 +617,11 @@ def _allnan_update(st: ReductionState, ri: int, i: int, val: float, fill_value: 
     st.out[ri] &= val != val
 
 
-def _allnan_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
-    """Two chunk states folded into one: a group is all-nan only if both
-    chunks say so."""
-    out: np.ndarray = acc.out
-    out &= other.out
-    _combine_untouched(acc, other)
-
-
 allnan_k = build_kernel(
     "allnan",
     init=_init_true,
     update=_allnan_update,
-    combine=_allnan_combine,
+    combine=_combine_all,
     untouched=_untouched,
     forced_fill=1,
     fill_default=False,
@@ -649,19 +638,11 @@ def _anynan_update(st: ReductionState, ri: int, i: int, val: float, fill_value: 
     st.out[ri] |= val != val
 
 
-def _anynan_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
-    """Two chunk states folded into one: a group holds a nan if one of the
-    chunks holds one."""
-    out: np.ndarray = acc.out
-    out |= other.out
-    _combine_untouched(acc, other)
-
-
 anynan_k = build_kernel(
     "anynan",
     init=_init_false,
     update=_anynan_update,
-    combine=_anynan_combine,
+    combine=_combine_any,
     untouched=_untouched,
     forced_fill=0,
     fill_default=False,
@@ -672,7 +653,7 @@ anynan_k = build_kernel(
 )
 
 
-def _max_init(
+def _selection_init(
     n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
@@ -789,7 +770,7 @@ def _min_combine_nan(acc: SelectionState, other: SelectionState, fill_value: flo
 
 max_k = build_kernel(
     "max",
-    init=_max_init,
+    init=_selection_init,
     update=_max_update,
     update_nan=_max_update_nan,
     combine=_max_combine,
@@ -799,18 +780,6 @@ max_k = build_kernel(
     doc="Maximum value of every group",
     state_bytes=_reduction_state_bytes,
 )
-
-
-def _min_init(
-    n_groups: int,
-    n_input: int,
-    out_dtype: np.dtype,
-    aux_dtype: np.dtype,
-    in_dtype: np.dtype,
-    fill_value: float,
-    forced_fill: float,
-) -> SelectionState:
-    return SelectionState(np.full(n_groups, fill_value, out_dtype), np.ones(n_groups, np.bool_))
 
 
 def _min_update(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
@@ -839,7 +808,7 @@ def _min_update_nan(st: SelectionState, ri: int, i: int, val: float, fill_value:
 
 min_k = build_kernel(
     "min",
-    init=_min_init,
+    init=_selection_init,
     update=_min_update,
     update_nan=_min_update_nan,
     combine=_min_combine,
@@ -877,20 +846,12 @@ def _sumofsquares_update_nan(
         st.out[ri] += val.real * val.real + val.imag * val.imag
 
 
-def _sumofsquares_combine(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
-    """Two chunk states folded into one: the sums of the squared magnitudes
-    add up."""
-    out: np.ndarray = acc.out
-    out += other.out
-    _combine_untouched(acc, other)
-
-
 sumofsquares_k = build_kernel(
     "sumofsquares",
     init=_init_zeros,
     update=_sumofsquares_update,
     update_nan=_sumofsquares_update_nan,
-    combine=_sumofsquares_combine,
+    combine=_combine_sums,
     untouched=_untouched,
     forced_fill=0,
     fill_default=0,
