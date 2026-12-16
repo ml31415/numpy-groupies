@@ -205,6 +205,7 @@ COMPLEX_NOT_COMPARABLE = "can not compare float with complex"
 # the names of the functions, and what a backend has of them
 NO_NAN_VERSION = "{func} does not have a nan-version"
 FUNCTION_NOT_AVAILABLE = "No such function available"
+CALLABLE_TAKES_NO_DDOF = "ddof is an argument of var and std, not of the callable {func}"
 FUNC_NOT_A_FUNCTION = "func {func} is neither a valid function string nor a callable object"
 CALLABLE_NOT_COMPILED = (
     "numba can only compile a function as func, a callable object is not one of those "
@@ -956,7 +957,10 @@ def check_quantile_arguments(func: str, q: Any, method: Any) -> None:
 
 
 def check_function_arguments(func: object, kwargs: dict[str, Any]) -> None:
-    """Refuse the function's own arguments of the call: the quantile and its method, the ``k`` of the topk."""
+    """Refuse the function's own arguments of the call: the quantile and its method, the ``k`` of the topk,
+    a ``ddof`` of a callable of the caller (which is called with the values of a group alone)."""
+    if not isinstance(func, str) and "ddof" in kwargs:
+        raise TypeError(CALLABLE_TAKES_NO_DDOF.format(func=getattr(func, "__name__", func)))
     base = func.removeprefix("nan") if isinstance(func, str) else None
     if base in ("quantile", "percentile"):
         check_quantile_arguments(

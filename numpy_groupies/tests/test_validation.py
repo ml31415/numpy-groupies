@@ -856,6 +856,7 @@ def test_check_function_arguments_takes(func, kwargs):
         ("topk", {"k": -1}, ValueError, "k must not be negative, got -1"),
         ("topk", {"k": 1.5}, TypeError, "k must be a whole number of values, got 1.5"),
         ("topk", {"k": True}, TypeError, "k must be a whole number of values, got True"),
+        (np.ptp, {"ddof": 1}, TypeError, "ddof is an argument of var and std, not of the callable ptp"),
     ],
     ids=_named,
 )
