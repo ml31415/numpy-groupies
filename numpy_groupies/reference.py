@@ -159,10 +159,15 @@ def _temporal_mean_ref(values: npt.NDArray[np.generic], pos: npt.NDArray[np.inte
 
 
 def _mean_ref(values: np.ndarray, pos: npt.NDArray[np.integer]) -> Any:
-    """the mean of one group: numpy's - and of dates and durations the one of
-    ``_temporal_mean_ref``"""
+    """the mean of one group: numpy's - of integers and flags the exact
+    quotient of their sum as python integers, rounded once to a float64
+    (numpy adds their floats, which round beyond 2**53), and of dates and
+    durations the one of ``_temporal_mean_ref``"""
     if values.dtype.kind in TEMPORAL_KINDS:
         return _temporal_mean_ref(values, pos)
+    if values.dtype.kind in "biu":
+        # python divides two integers into the float nearest to their quotient
+        return np.float64(sum(values.tolist()) / len(values))
     return np.mean(values)
 
 
@@ -904,10 +909,13 @@ def _computing_dtype(
     value of it, or a complex one of real values (#294), and the dtype an
     answer widens to for its fill (#305) - an answer is computed in the dtype
     it is given in, not cast into it.  None where the values are computed
-    in as they are: a narrower dtype is cast into, and a position, a count, a
-    flag and an order hand out no value computed of the values."""
+    in as they are: a narrower dtype is cast into, a position, a count, a
+    flag and an order hand out no value computed of the values, and the mean
+    of integers is their exact quotient, rounded once to a float64 whatever
+    dtype it is handed out in (#312)."""
     if (
         name in _REF_POSITIONS_AND_COUNTS
+        or (name in ("mean", "nanmean") and values_dtype.kind in "biu")
         or name in _REF_FLAGS
         or name in _REF_COLLECTING
         or name in _REF_TOPK

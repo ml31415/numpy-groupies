@@ -2,8 +2,6 @@
 the python-level call and the reference.
 """
 
-from fractions import Fraction
-
 import numpy as np
 import pytest
 
@@ -362,6 +360,6 @@ def test_integer_mean_is_exact_from_python_and_njit(values):
         return kernel(group_idx, a, 2)
 
     group_idx = np.zeros(len(values), dtype=np.int64)
-    want = [float(Fraction(sum(int(value) for value in values), len(values))), np.nan]
+    desired = aggregate_ref(group_idx, values, func="mean", size=2)
     for call in (lambda g, a: kernel(g, a, 2), caller):
-        np.testing.assert_array_equal(call(group_idx, values), want)
+        np.testing.assert_array_equal(call(group_idx, values), desired)

@@ -21,6 +21,7 @@ from numpy_groupies.fills import (
 )
 from numpy_groupies.functions import (
     aggregate_common_doc,
+    answers_flag,
     answers_float_of_integers,
     func_argument_default,
     hands_out_values,
@@ -428,6 +429,10 @@ def aggregate(
     # the real one (#344)
     if isinstance(fill_dtype, type) and fill_dtype in PYTHON_KINDS:
         fill_value = resolve_fill_number(fill_value, PYTHON_KINDS[fill_dtype])
+    if answers_flag(funcname):
+        # the fill of a flag is a flag, as the answers of the groups are - the
+        # rules took a whole number of 0 and 1 only (a 1 is True)
+        fill_value = bool(fill_value)
     if dtype is not None and isinstance(funcname, str):
         # the rules of the values, asked again of a sequence of python values;
         # the one place where this implementation has to reject a non-complex dtype

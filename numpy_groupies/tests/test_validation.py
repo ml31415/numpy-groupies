@@ -34,6 +34,7 @@ from numpy_groupies.validation import (
     check_temporal_dtype,
     check_topk_input,
     check_topk_k,
+    fill_unit_refusal,
     name_dtype,
     name_numpy_dtype,
     position_or_count_refusal,
@@ -307,6 +308,40 @@ def test_check_fill_kind_refuses(fill, values, words):
     with pytest.raises(TypeError) as raised:
         check_fill_kind(fill, values)
     assert str(raised.value) == f"fill_value {fill!r} {words}"
+
+
+@pytest.mark.parametrize(
+    ("build", "arguments", "error", "message"),
+    [
+        # a date or a duration of another unit that the unit of the values
+        # holds no whole number of ticks of (#335)
+        (
+            fill_unit_refusal,
+            (np.timedelta64(-1500, "ms"), np.dtype("m8[s]")),
+            ValueError,
+            (
+                "fill_value np.timedelta64(-1500,'ms') is no whole number of the ticks of timedelta64[s], "
+                "the unit of the values - read in it, the fill would be cut"
+            ),
+        ),
+        (
+            fill_unit_refusal,
+            (np.datetime64(36, "h"), np.dtype("M8[D]")),
+            ValueError,
+            (
+                "fill_value np.datetime64('1970-01-02T12','h') is no whole number of the ticks of datetime64[D], "
+                "the unit of the values - read in it, the fill would be cut"
+            ),
+        ),
+    ],
+    ids=_named,
+)
+def test_refusal_builders(build, arguments, error, message):
+    """The complaints the backends raise where the check is theirs - the
+    rule book builds the words."""
+    actual = build(*arguments)
+    assert type(actual) is error
+    assert str(actual) == message
 
 
 @pytest.mark.parametrize(

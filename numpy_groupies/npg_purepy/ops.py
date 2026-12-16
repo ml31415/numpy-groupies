@@ -91,6 +91,32 @@ def _is_complex(value: Any) -> bool:
     return isinstance(value, complex) or getattr(getattr(value, "dtype", None), "kind", None) == "c"
 
 
+def _complex_order(value: Any) -> tuple[Any, Any]:
+    """The place of a number among complex ones, as numpy orders them: by the
+    real part, the imaginary part breaking the tie - a real number is one
+    without an imaginary part."""
+    return value.real, value.imag
+
+
+def _order_key(x: Sequence[Any]) -> Callable[[Any], Any] | None:
+    """The key that orders the values of a group as numpy orders them: the
+    lexicographic one where a complex number is among them, which python
+    orders by no comparison of its own - ``None`` where they compare as they
+    are.  Every order statistic asks it, once per group."""
+    # (one value of every type among them is asked: a group holds few types,
+    # and the scan of the types alone runs at the speed of C)
+    one_of_every_type = dict(zip(map(type, x), x)).values()
+    return _complex_order if any(_is_complex(val) for val in one_of_every_type) else None
+
+
+def _precedes(value: Any, other: Any, order: Callable[[Any], Any] | None) -> bool:
+    """Whether the value comes before the other one in the order of the
+    values of their group (``_order_key``)."""
+    if order is None:
+        return bool(value < other)
+    return bool(order(value) < order(other))
+
+
 def _skew(x: Sequence[Any]) -> Any:
     """The skewness of the values of one group, pandas-corrected for size."""
     if any(_is_complex(val) for val in x):
@@ -222,12 +248,30 @@ def _allnan(x: Sequence[Any]) -> bool:
     return all(xx != xx for xx in x)
 
 
+def _min(x: Sequence[Any]) -> Any:
+    return min(x, key=_order_key(x))
+
+
+def _max(x: Sequence[Any]) -> Any:
+    return max(x, key=_order_key(x))
+
+
+def _order_of_values(x_and_idx: Sequence[tuple[Any, Any]]) -> Callable[[tuple[Any, Any]], Any]:
+    """The key that orders pairs of a position and a value by the value, as
+    ``_order_key`` orders the values."""
+    value_of = operator.itemgetter(1)
+    order = _order_key(list(map(value_of, x_and_idx)))
+    if order is None:
+        return value_of
+    return lambda pair: order(pair[1])
+
+
 def _argmax(x_and_idx: Sequence[tuple[Any, Any]]) -> Any:
-    return max(x_and_idx, key=operator.itemgetter(1))[0]
+    return max(x_and_idx, key=_order_of_values(x_and_idx))[0]
 
 
 def _argmin(x_and_idx: Sequence[tuple[Any, Any]]) -> Any:
-    return min(x_and_idx, key=operator.itemgetter(1))[0]
+    return min(x_and_idx, key=_order_of_values(x_and_idx))[0]
 
 
 # the two that name a position take the index of the value as their first
@@ -246,7 +290,9 @@ def _sort(group_idx: Sequence[int], a: Sequence[Any], reverse: bool = False) -> 
     # wherever it sits; asking for the nan before the value settles every
     # comparison and moves the nans behind the values of the group
     poisoned = [val != val for val in a]
-    sortidx = _argsort(list(zip(group_idx, poisoned, a)))
+    order = _order_key(a)
+    keyed = a if order is None else [order(val) for val in a]
+    sortidx = _argsort(list(zip(group_idx, poisoned, keyed)))
     revidx = _argsort(_argsort(group_idx))
     a_srt = [a[si] for si in sortidx]
     if reverse:
@@ -276,7 +322,7 @@ def _topk(x: Sequence[Any], k: int, largest: bool, fill_value: Any) -> list[Any]
     the places it has none with the fill value.
     """
     values = [val for val in x if val == val]
-    ordered = sorted(values)
+    ordered = _sorted_values(values)
     if largest:
         ordered = ordered[::-1]
     if len(ordered) < k:
@@ -295,10 +341,12 @@ def _mode(x: Sequence[Any]) -> Any:
         if val != val:  # val != val - np.isnan does not cover ints and objects
             continue
         counts[val] = counts.get(val, 0) + 1
+    order = _order_key(list(counts))
     best_value = None
     best_count = 0
     for value, count in counts.items():
-        if count > best_count or (count == best_count and value < best_value):  # smallest on a tie
+        # smallest on a tie
+        if count > best_count or (count == best_count and _precedes(value, best_value, order)):
             best_value, best_count = value, count
     return best_value
 
@@ -320,9 +368,7 @@ def _propagate_nan(reduction: Callable[[Sequence[Any]], Any]) -> Callable[[Seque
 
 def _sorted_values(x: Sequence[Any]) -> list[Any]:
     """the values of a group, ordered like numpy does - complexes lexicographically."""
-    if any(_is_complex(val) for val in x):
-        return sorted(x, key=lambda val: (val.real, val.imag))
-    return sorted(x)
+    return sorted(x, key=_order_key(x))
 
 
 def _quantile_neighbours(count: int, q: float, method: str) -> tuple[int, int, float]:
@@ -436,6 +482,8 @@ def _cum_extreme(kind: str, skip_nan: bool) -> Callable[..., list[Any]]:
     """
 
     def one_group(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
+        order = _order_key(x)
+        is_beyond = operator.gt if kind == "max" else operator.lt
         out: list[Any] = []
         running: Any = fill_value
         seen = False
@@ -454,7 +502,7 @@ def _cum_extreme(kind: str, skip_nan: bool) -> Callable[..., list[Any]]:
                 seen = True
                 out.append(running)
                 continue
-            if not seen or (val > running if kind == "max" else val < running):
+            if not seen or (is_beyond(val, running) if order is None else is_beyond(order(val), order(running))):
                 running = val
             seen = True
             out.append(running)
@@ -474,8 +522,8 @@ _nancummax = _cum_extreme("max", skip_nan=True)
 # built from; the reductions hand out a scalar, the sorting and the collecting
 # function a sequence - hence Any
 OPS: dict[str, Callable[..., Any]] = {
-    "min": _propagate_nan(min),
-    "max": _propagate_nan(max),
+    "min": _propagate_nan(_min),
+    "max": _propagate_nan(_max),
     "sum": _sum,
     "prod": _prod,
     "last": _last,
