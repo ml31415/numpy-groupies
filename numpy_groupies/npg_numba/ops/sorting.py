@@ -281,7 +281,7 @@ sort_k = build_custom_kernel(
 # ---------------------------------------------------------------------------
 
 
-@njit_stable(name="compact_valid_numbers")
+@njit_stable
 def _compact_valid(block: npt.NDArray[np.number], begin: int, m: int) -> int:
     """The values of the block that are no missing value, pushed to its front;
     their number handed back.  The write index never runs ahead of the read
@@ -393,8 +393,6 @@ def _topk_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
     missing values pushed to the block's end, the k wanted ones selected out
     of what is left."""
 
-    compact = _compact_valid
-
     def driver(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
@@ -414,7 +412,7 @@ def _topk_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
             return out
         for g in range(n_groups):
             if counts[g] > 0:
-                m = compact(a_sorted, starts[g], counts[g])
+                m = _compact_valid(a_sorted, starts[g], counts[g])
                 if m > 0:
                     _topk_group(a_sorted, starts[g], m, out, g, k, largest)
         return out
@@ -428,8 +426,6 @@ def _topk_mt_driver_factory(
     """The parallel driver of the topk: the blocks cut into ranges, one group
     per range - no fold, no lock, the answer of the sequential path bit for
     bit."""
-
-    compact = _compact_valid
 
     def mt_driver(
         n_threads: int,
@@ -464,7 +460,7 @@ def _topk_mt_driver_factory(
                 # the sequential loop's step, on the block of a group no
                 # other thread has touched
                 if counts[g] > 0:
-                    m = compact(a_sorted, starts[g], counts[g])
+                    m = _compact_valid(a_sorted, starts[g], counts[g])
                     if m > 0:
                         _topk_group(a_sorted, starts[g], m, out, g, k, largest)
         return out

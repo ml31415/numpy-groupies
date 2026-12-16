@@ -15,7 +15,8 @@ from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.temporal import NAT_TICK
 
 
-def _group_valid_plain(
+@njit_stable
+def count_valid_plain(
     g: int,
     a_sorted: npt.NDArray[np.number],
     counts: npt.NDArray[np.int64],
@@ -38,7 +39,7 @@ def _group_valid_plain(
 
 
 @functools.lru_cache(maxsize=2)
-def valid_nan_scan_factory(ticks: bool) -> Callable[..., int]:
+def count_valid_nan_factory(ticks: bool) -> Callable[..., int]:
     """copy the usable values of group g into buf, returning their number.
 
     The missing value of the numbers is the nan (not equal to itself), of a
@@ -47,8 +48,8 @@ def valid_nan_scan_factory(ticks: bool) -> Callable[..., int]:
     apart and the one that does not belong to the call is not even typed.
     """
 
-    @njit_stable(name=f"{'tick_' if ticks else ''}valid_nan")
-    def valid_nan(
+    @njit_stable(name=f"{'tick_' if ticks else ''}count_valid_nan")
+    def count_valid_nan(
         g: int,
         a_sorted: npt.NDArray[np.number],
         counts: npt.NDArray[np.int64],
@@ -70,7 +71,7 @@ def valid_nan_scan_factory(ticks: bool) -> Callable[..., int]:
                     m += 1
         return m
 
-    return valid_nan
+    return count_valid_nan
 
 
 # The two ways a block is put into order: the selection of the k-th value
@@ -426,20 +427,13 @@ def sort_block(arr: npt.NDArray[Any], lo: int, hi: int) -> int:
 # like ``is_less``: numba cannot resolve an uncached callee from cached
 # caller code.
 
-# the same helpers serve the median and the quantile - one compiled artifact
-# for both
-valid_plain = njit_stable(_group_valid_plain)
-
 
 # the nan scan of the numbers - the temporal one is the same scan with the
-# NaT tick as the missing value (see ``valid_nan_scan_factory``)
-@njit_stable(name="tick_holds_nat")
-def holds_nat_tick(a_sorted: npt.NDArray[np.number], begin: int, m: int) -> bool:
+# NaT tick as the missing value (see ``count_valid_nan_factory``)
+@njit_stable
+def has_nat_tick(a_sorted: npt.NDArray[np.number], begin: int, m: int) -> bool:
     """Whether the block holds the NaT tick - the block is not ordered, so it is scanned."""
     for i in range(begin, begin + m):
         if a_sorted[i] == NAT_TICK:
             return True
     return False
-
-
-valid_nan = valid_nan_scan_factory(False)

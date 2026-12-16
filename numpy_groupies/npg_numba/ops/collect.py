@@ -39,7 +39,7 @@ _PLACEABLE = frozenset(
 )
 
 
-def _placeable(dtype: np.dtype | None) -> bool:
+def _is_placeable(dtype: np.dtype | None) -> bool:
     """Whether the compiled driver can place this dtype.
 
     No float16 - the numpy implementation copies those values around unchanged.
@@ -86,7 +86,7 @@ array_k = build_custom_kernel(
     fallback=aggregate_np,
     # the placeable dtypes, and the assembly of the result into the caller's
     # object array
-    placeable=_placeable,
+    placeable=_is_placeable,
     post=blocks_to_object_array,
     assembles=True,
     # an absent group holds an empty sequence - the kernel says so instead of
