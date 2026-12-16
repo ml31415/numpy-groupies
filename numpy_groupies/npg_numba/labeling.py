@@ -90,8 +90,13 @@ _MAX_LOAD_DEN = 5
 _FAST_GROWTH_BELOW = 1 << 20
 
 # the bits of the canonical nan, the one every nan is folded onto
-_NAN_BITS_64 = 9221120237041090560  # 0x7FF8000000000000
-_NAN_BITS_32 = 2143289344  # 0x7FC00000
+_NAN_BITS_64 = 0x7FF8000000000000
+_NAN_BITS_32 = 0x7FC00000
+
+# what a pass of the labelling answers instead of the number of the labels:
+# the table is full enough to grow, or a chunk of the parallel labelling gave up
+_TABLE_FULL = -1
+_GAVE_UP = -2
 
 
 def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = np.intp) -> Factorization:
@@ -446,7 +451,7 @@ def _label_keys_into(
     state = np.zeros(2, dtype=np.int64)
     while True:
         count = _label_values(keys, table, labels, first_row, state, cap, gave_up)
-        if count != -1:
+        if count != _TABLE_FULL:
             return count
         # the table is full enough: a bigger one keeps the probes short.  Only
         # the distinct keys move into it, so the work is the number of them and
@@ -469,7 +474,7 @@ def _label_patterns_into(
     state = np.zeros(2, dtype=np.int64)
     while True:
         count = _label_rows(patterns, table, labels, first_row, state)
-        if count >= 0:
+        if count != _TABLE_FULL:
             return count
         size = _grown(size)
         table = _rehash_patterns(table, size)
@@ -506,11 +511,11 @@ def _label_values(
             if lab == 0:
                 if next_label == cap or gave_up[0] != 0:
                     gave_up[0] = 1
-                    return -2
+                    return _GAVE_UP
                 if _MAX_LOAD_DEN * (next_label + 1) > _MAX_LOAD_NUM * (mask + 1):
                     state[0] = j
                     state[1] = next_label
-                    return -1
+                    return _TABLE_FULL
                 next_label += 1
                 table[slot, 0] = np.uint64(key)
                 table[slot, 1] = np.uint64(next_label)
@@ -637,7 +642,7 @@ def _label_rows(
                 if _MAX_LOAD_DEN * (next_label + 1) > _MAX_LOAD_NUM * (mask + 1):
                     state[0] = j
                     state[1] = next_label
-                    return -1
+                    return _TABLE_FULL
                 next_label += 1
                 table[slot, 0] = key
                 table[slot, 1] = np.uint64(next_label)
