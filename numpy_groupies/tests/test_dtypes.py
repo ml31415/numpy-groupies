@@ -426,12 +426,12 @@ def test_integer_mean_small_values_exact(impl):
 def test_bool_min_max_and_arg_reductions(impl, func):
     # a bool input has a smallest and a largest value, and the arg reductions
     # name their position; a sum, a running sum and a product of flags are
-    # integers, python ints in the pure python backend
+    # integers - python bools and ints in the pure python backend
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([True, False, False, True])
     desired = {
-        "min": [np.False_, np.False_],
-        "max": [np.True_, np.True_],
+        "min": [False, False],
+        "max": [True, True],
         "argmin": [1, 2],
         "argmax": [0, 3],
         "sum": [1, 1],

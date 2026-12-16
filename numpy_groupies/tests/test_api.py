@@ -611,6 +611,24 @@ def test_pure_python_path_refuses_callable_answer_no_integer_holds(answer, error
     assert refusal.type is error
 
 
+def _first_value(group):
+    return group[0]
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32, np.int64, np.uint8, np.bool_, np.complex128])
+@pytest.mark.parametrize(
+    "func",
+    ["sum", "mean", "first", "cumsum", "array", "topk", _first_value],
+    ids=["sum", "mean", "first", "cumsum", "array", "topk", "callable"],
+)
+def test_pure_python_path_answers_python_numbers(dtype, func):
+    """Without a dtype the pure python path answers the python numbers of the kind of the answers, not
+    the numpy scalars of the values - in the sequences of a group as well."""
+    actual = npg_purepy.aggregate(np.array([0, 0, 2]), np.array([1, 0, 1], dtype=dtype), func=func)
+    values = [value for answer in actual for value in (answer if isinstance(answer, list) else [answer])]
+    assert [value for value in values if isinstance(value, np.generic)] == []
+
+
 def test_out_argument_is_of_numba_backend(impl):
     """Only the numba backend takes ``out=``; the others refuse it."""
     group_idx = np.array([0, 0, 1])

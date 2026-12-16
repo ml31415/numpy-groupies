@@ -49,6 +49,7 @@ from numpy_groupies.validation import (
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
     NON_INTEGER_GROUP_IDX,
+    NUMERIC_KINDS,
     OUT_ONLY_NUMBA,
     OUTPUT_SIZE_NOT_SCALAR,
     PUREPY_INVALID_LABEL,
@@ -184,10 +185,21 @@ def _as_integer(answer: Any) -> int:
         raise
 
 
+def _as_python_value(value: Any) -> Any:
+    """A numpy number as the python number of its kind (``np.float32(1.5)`` is ``1.5``), the numbers of a
+    list (of ``array``, ``topk``) alike; any other value as it is."""
+    if isinstance(value, list):
+        return [_as_python_value(item) for item in value]
+    if getattr(value, "ndim", None) == 0 and value.dtype.kind in NUMERIC_KINDS:
+        return value.item()
+    return value
+
+
 def _answer_in(answer_type: type | None, ret: list[Any]) -> list[Any]:
-    """The answers of the groups as the python numbers of ``answer_type``."""
+    """The answers of the groups as the python numbers of ``answer_type``; without one as the python numbers
+    of the kind of the answers."""
     if answer_type is None:
-        return ret
+        return [_as_python_value(value) for value in ret]
     convert = _as_integer if answer_type is int else answer_type
     return [convert(value) for value in ret]
 
