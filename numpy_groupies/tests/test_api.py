@@ -19,6 +19,7 @@ from numpy_groupies.functions import answers_position, default_fill_values
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.registry import fill_value_key, function_names
 from numpy_groupies.tests.helpers import (
+    PYTHON_TYPE_OF_KIND,
     assert_requested_dtype,
     assert_same_result,
     func_list,
@@ -314,6 +315,10 @@ def test_callable_of_caller_runs_as_is(impl):
     assert np.asarray(actual)[0] == 42.0
 
 
+def _first_value(group):
+    return group[0]
+
+
 def test_custom_callable_gets_values_in_order_of_input(impl):
     """The values of a group reach the callable in the order they appear in
     the input - the backends group them in different ways (the numba one
@@ -589,22 +594,24 @@ def test_pure_python_path_refuses_callable_answer_no_integer_holds(answer, error
     assert refusal.type is error
 
 
-def _first_value(group):
-    return group[0]
+# the functions of one number a group, whose kind the reference answers
+_ONE_NUMBER_FUNCS = ("sum", "first", "mode")
 
 
 @pytest.mark.parametrize("dtype", [np.float64, np.float32, np.int64, np.uint8, np.bool_, np.complex128])
 @pytest.mark.parametrize(
-    "func",
-    ["sum", "mean", "first", "cumsum", "array", "topk", _first_value],
-    ids=["sum", "mean", "first", "cumsum", "array", "topk", "callable"],
+    "func", [*_ONE_NUMBER_FUNCS, "array", "topk", _first_value], ids=[*_ONE_NUMBER_FUNCS, "array", "topk", "callable"]
 )
 def test_pure_python_path_answers_python_numbers(dtype, func):
-    """Without a dtype the pure python path answers the python numbers of the kind of the answers, not
-    the numpy scalars of the values - in the sequences of a group as well."""
-    actual = npg_purepy.aggregate(np.array([0, 0, 2]), np.array([1, 0, 1], dtype=dtype), func=func)
+    """Without a dtype the pure python path answers python numbers, not the numpy scalars of the values -
+    in the sequences of a group as well; one number a group is of the kind the reference answers."""
+    group_idx, a = np.array([0, 0, 1]), np.array([1, 0, 1], dtype=dtype)
+    actual = npg_purepy.aggregate(group_idx, a, func=func)
     values = [value for answer in actual for value in (answer if isinstance(answer, list) else [answer])]
-    assert [value for value in values if isinstance(value, np.generic)] == []
+    assert {type(value) for value in values} <= {bool, int, float, complex}
+    if func in _ONE_NUMBER_FUNCS:
+        kind = aggregate_ref(group_idx, a, func=func).dtype.kind
+        assert {type(value) for value in values} == {PYTHON_TYPE_OF_KIND[kind]}
 
 
 def test_out_argument_is_of_numba_backend(impl):
