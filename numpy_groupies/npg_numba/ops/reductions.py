@@ -31,12 +31,9 @@ from numpy_groupies.validation import NEGATIVE_INDICES, count_groups
 
 
 class ReductionState(NamedTuple):
-    """The state of the streaming reductions: ``out`` accumulates and doubles
-    as the result, ``untouched`` marks the groups without a value (a custom
-    fill value is applied after the loop), and ``track`` says whether that
-    bookkeeping runs - only a non-default fill needs it (the default saves a
-    store per element, ~0.1ms per 500k).  The product of complex values keeps
-    it whatever the fill, for the fold of the parallel path (see
+    """The state of the streaming reductions: ``out`` accumulates and is the
+    answer; ``untouched`` marks the groups without a value, kept only if
+    ``track`` (a non-default fill needs it; the complex ``prod`` always, for
     ``_prod_combine``)."""
 
     out: npt.NDArray[np.number]
@@ -52,17 +49,10 @@ class SelectionState(NamedTuple):
     pending: npt.NDArray[np.bool_]
 
 
-# jitted building blocks: numba ignores these annotations, the type checker
-# needs them
 def _reduction_state_bytes(layout: StateLayout) -> int:
-    """The bytes the state of a reduction holds per group: the answer in the
-    output dtype, and the bookkeeping of the groups without a value - a byte
-    per group.
-
-    The bookkeeping is counted whether it runs or not: a fill value of its
-    own turns it on, and that is the usual case - the byte is of no weight
-    beside the answer, and the state is measured against the cache of the
-    machine, where the safe side is the bigger one."""
+    """The bytes of state per group: the answer and one byte for
+    ``untouched`` - counted even where that is off: the byte is of no weight,
+    and the safe side is the bigger one."""
     return layout.out_dtype.itemsize + 1
 
 
@@ -74,15 +64,11 @@ def _allocate_untouched(n_groups: int, track: bool) -> npt.NDArray[np.bool_]:
 
 
 def _reduction_init_factory(seed: int, boolean: bool) -> Callable[..., ReductionState]:
-    """The init of a streaming reduction: ``out`` seeded with zeros or with
-    ones - of the output dtype, or the flags of the boolean reductions - and
-    the bookkeeping of the groups without a value, where a fill value of the
-    caller's own asks for it (a custom fill value is applied after the loop).
+    """The init of a streaming reduction: ``out`` seeded with 0 or 1 (flags
+    for the boolean ones), ``untouched`` only where the fill is the caller's own.
 
-    One function per seed, whatever the operation: the four of them are named
-    after what they seed, and numba mangles the symbol of a function from its
-    module and its qualname - two that differed in their closure alone would
-    share a symbol (see ``njit_stable``).
+    One function per seed, named after it: numba mangles the symbol from
+    module and qualname (see ``njit_stable``).
     """
     make = np.ones if seed else np.zeros
 
@@ -119,9 +105,7 @@ def _reduction_init_factory(seed: int, boolean: bool) -> Callable[..., Reduction
     return init
 
 
-# the sums and the counts start at zero (the product at one, see
-# _prod_init); a group is all of something until a value says otherwise, and
-# any of it once one does
+# sums and counts start at 0, all at True, any at False
 _init_zeros = _reduction_init_factory(0, False)
 _init_false = _reduction_init_factory(0, True)
 _init_true = _reduction_init_factory(1, True)
@@ -139,12 +123,9 @@ def _sum_update(st: ReductionState, ri: int, i: int, val: float, fill_value: flo
 
 
 def _sum_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    # branchless select-form twin of _sum_update - nans contribute nothing
-    # and do not ready their group for a custom fill value; the guarded
-    # equivalent turns the loop scalar and compiles ~3x slower.  The 32 bit
-    # numpy scalars are named explicitly: numba maps python float/complex to
-    # the 64 bit variants only, and a float32/complex64 nan on the plain path
-    # would poison the accumulator
+    # branchless: nans add 0; the guarded form compiles ~3x slower.
+    # float32/complex64 are named: numba maps python float/complex to the
+    # 64-bit types only
     valid = val == val
     if st.track:
         st.untouched[ri] = st.untouched[ri] & (val != val)
@@ -199,10 +180,8 @@ def _prod_init(
     fill_value: float,
     forced_fill: float,
 ) -> ReductionState:
-    # the product starts at 1, as numpy's product does - of complex values
-    # too, where (1+0j) * (inf+infj) is nan+nanj; the groups without a value
-    # of a complex product are known whatever the fill value, for the fold of
-    # the parallel path (see _prod_combine)
+    # starts at 1 as numpy's does, also for complex ((1+0j)*(inf+infj) is
+    # nan+nanj); complex always tracks ``untouched`` for the fold of the parallel path
     track = fill_differs(fill_value, forced_fill)
     out = np.ones(n_groups, out_dtype)
     return ReductionState(out, _allocate_untouched(n_groups, track or np.iscomplexobj(out)), track)
@@ -226,10 +205,8 @@ def _prod_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value
     valid = val == val
     cur = st.out[ri]
     if isinstance(cur, (complex, np.complex64)):
-        # select-form twin of _prod_update - a nan is in no product: it leaves
-        # the product as it is, where times 1+0j an infinity would turn into
-        # a nan and a negative zero into a positive one; the product resolved
-        # into a local before the select
+        # a nan is in no product: it leaves it as is (times 1+0j an infinity
+        # would become nan)
         st.untouched[ri] = st.untouched[ri] & (val != val)
         product = multiply(cur, val)
         st.out[ri] = product if valid else cur
@@ -375,21 +352,13 @@ any_k = build_kernel(
 )
 
 
-# The parallel path of first/last: the chunks are folded in index order (the
-# first chunk with a value wins for the first, the last for the last), so the
-# result is the sequential one bit for bit.  A chunk state is one value array
-# and one flag per group - the weight of the sum's state in the cost model.
+# the state_size argument of mt_thread_plan, which does not read it: the state
+# weighs by its bytes
 _ORDERED_MT_STATE_SIZE = 1
 
 
-# The scan and the driver of the first and the last: neither reaches
-# build_kernel (the per-element update call costs more than the bodies save,
-# 1.06ms against 0.60ms on numba 0.68), and the loop lives in a function of
-# its own with the state arrays passed in - allocating them inside measures
-# ~25% slower, numba reloads the data pointers around every store.  ONE scan
-# serves both paths, so the scan direction and the nan handling are written
-# down once; the state is the value of every group and the groups that have
-# one.
+# first/last run outside build_kernel like argmax/argmin (see argreductions):
+# one scan for both paths, the state arrays passed in
 
 
 @functools.lru_cache(maxsize=4)
@@ -406,10 +375,9 @@ def _ordered_scan_factory(nans: bool, last: bool) -> Callable[..., int]:
     ) -> int:
         """The first (or last) value of every group, and the fault of the indices.
 
-        The last walks backwards: a forward walk would scatter-write every
-        value, which serializes the threads and is slower besides (813us
-        against 564us per million values).  The seen flag short-circuits the
-        rest: the value is only read while the group is still pending.
+        The last walks backwards (a forward walk writes every value: 813
+        against 564 us per million values); a value is read only while its
+        group is pending.
         """
         n = group_idx.shape[0]
         start, stop, step = (n - 1, -1, -1) if last else (0, n, 1)
@@ -433,9 +401,8 @@ def _ordered_scan_factory(nans: bool, last: bool) -> Callable[..., int]:
 
 
 def _ordered_driver_factory(nans: bool, last: bool) -> Callable[..., npt.NDArray[np.number]]:
-    """The compiled driver of the first (or the last): allocates the state,
-    runs the scan, raises the fault complaint the parallel path cannot raise
-    itself."""
+    """The sequential driver of the first (or the last): the state, the scan,
+    and the complaint about the indices."""
     scan = _ordered_scan_factory(nans, last)
     name = "last" if last else "first"
 
@@ -450,9 +417,6 @@ def _ordered_driver_factory(nans: bool, last: bool) -> Callable[..., npt.NDArray
     ) -> npt.NDArray[np.number]:
         n_groups = checked_max_groups(group_idx, n_groups_requested)
         out = np.full(n_groups, fill_value, out_dtype)
-        # the state is allocated here, not in the scan itself: inside the
-        # looping function it measures ~25% slower (numba reloads the data
-        # pointers around every store)
         seen = np.zeros(n_groups, np.bool_)
         fault = scan(group_idx, a, out, seen)
         if fault and not skip_negative_idx:
@@ -468,8 +432,8 @@ def _ordered_mt_driver_factory(
     last: bool,
 ) -> Callable[..., npt.NDArray[np.number]]:
     """The parallel driver of the first (or the last): the same scan per
-    chunk of the data, the chunk states folded in index order (first wins
-    for first, last for last)."""
+    chunk, the chunk states folded in index order - the sequential result
+    bit for bit."""
     scan = _ordered_scan_factory(nans, last)
     name = "last" if last else "first"
 
@@ -496,8 +460,7 @@ def _ordered_mt_driver_factory(
                     if other_flag[g] and not acc_flag[g]:
                         acc[g] = outs[c][g]
                         acc_flag[g] = True
-        # the result is a copy of the first chunk's row - the chunk
-        # states are released with the array they live in
+        # a copy: the chunk states are released with the array they live in
         return acc.copy()
 
     def mt_driver(
@@ -513,10 +476,8 @@ def _ordered_mt_driver_factory(
         machine: MachineLimits,
         state_bytes: int,
     ) -> npt.NDArray[np.number]:
-        # the count of the groups is inlined (``count_groups``): in this parallel
-        # function the compiler spreads its scan over the threads (5 million
-        # indices: 0.5 ms against 1.5 ms), and the sequential driver behind it
-        # is not asked to scan a second time
+        # count_groups is inlined here so prange spreads its scan (see
+        # _count_groups_overload)
         n_groups_counted = count_groups(group_idx)
         if n_groups_requested < 0:
             n_groups = n_groups_counted
@@ -528,30 +489,21 @@ def _ordered_mt_driver_factory(
         n_values = group_idx.shape[0]
         threads = mt_thread_plan(n_groups, n_threads, n_values, _ORDERED_MT_STATE_SIZE, state_bytes, machine)
         if threads < 2:
-            # not worth it, or one thread only: the scan of the sequential
-            # driver over the whole input, with its result bit for bit -
-            # and without its pass for the number of the groups, which is known here
+            # the sequential scan, without a second count of the groups
             out = np.full(n_groups, fill_value, out_dtype)
             done = np.zeros(n_groups, np.bool_)
             if scan(group_idx, a, out, done) and not skip_negative_idx:
                 raise ValueError(NEGATIVE_INDICES)
             return out
-        # one chunk per thread the plan asks for: the states of the chunks
-        # are the rows of the arrays below, and the threads of the pool
-        # beyond the plan idle
+        # one chunk per planned thread; the chunk states are rows of arrays,
+        # not a list (see argreductions)
         n_chunks = threads
         chunk = (n_values + n_chunks - 1) // n_chunks
-        # the chunk states are the rows of two arrays, not a list of
-        # arrays - a list inside the parallel region costs more than the
-        # region saves (160us against 96us per 200k values on four threads)
         outs = np.full((n_chunks, n_groups), fill_value, out_dtype)
         seen = np.zeros((n_chunks, n_groups), np.bool_)
-        # the fault of the indices of every chunk
         faults = np.zeros(n_chunks, np.int64)
         for c in nb.prange(n_chunks):
             start = c * chunk
-            # np.minimum and not min: the module global 'min' is the min
-            # kernel, not the builtin
             stop = np.minimum(start + chunk, n_values)
             faults[c] = scan(group_idx[start:stop], a[start:stop], outs[c], seen[c])
         if faults.any() and not skip_negative_idx:
@@ -638,47 +590,32 @@ def _selection_init(
 
 
 def _max_update(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    # select-form on purpose: the branchy equivalent compiles ~15x slower
-    # under numba >= 0.66 as a separate njit call, and out[ri] must be read
-    # into a local first (repeating the subscript keeps the slow codegen).
-    # val != val is tested explicitly: a nan compares neither smaller nor
-    # greater, so is_less alone would leave a group whose nan arrives
-    # late at the finite value, unlike np.max.  The nan variants run their
-    # own twin body instead (see _max_update_nan).  The extra comparison is
-    # the cheapest way: np.maximum (no numpy complex ordering) and the
-    # branchy form both measured ~45% slower, and LLVM folds it away for
-    # the integer dtypes
+    # select form: the branchy form compiles ~15x slower under numba >= 0.66;
+    # out[ri] and the comparison are read into locals first (a call in the
+    # select defeats it: 2.5 against 0.8 ms per 500k values).  val != val is
+    # tested: a nan compares neither way, so is_less would miss a late nan,
+    # unlike np.max; a NaT is the value not equal to itself.  No short
+    # circuit: a branch a fifth of the values take mispredicts
     first = st.pending[ri]
     st.pending[ri] = False
     cur = st.out[ri]
-    # the comparison becomes a local before the select - a call defeats the
-    # branchless form (2.5ms against 0.8ms per 500k values)
     best = is_less(cur, val)
-    # temporal: NaT takes its group over (ordered as the smallest tick, kept
-    # by the guard), and it is the value that is not equal to itself.  The
-    # condition is built without a short circuit: a branch that a fifth of
-    # the values take mispredicts
     st.out[ri] = val if (first | (val != val) | (best & (cur == cur))) else cur
 
 
 def _max_update_nan(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    # select-form twin of _max_update - nans neither win nor clear the
-    # pending flag
+    # nans neither win nor clear the pending flag
     valid = val == val
     first = st.pending[ri]
     st.pending[ri] = first & (val != val)
     cur = st.out[ri]
-    # the comparison becomes a local before the select - a call defeats the
-    # branchless form (2.5ms against 0.8ms per 500k values)
     best = is_less(cur, val)
     st.out[ri] = val if (valid & (first | best)) else cur
 
 
 def _max_combine(acc: SelectionState, other: SelectionState, fill_value: float, extra: ExtraSlot) -> None:
-    """The states of two chunks, folded in the order of the data - the result
-    of the sequential kernel, bit for bit.  The body repeats the select of
-    ``_max_update`` instead of calling it: a call defeats the branchless
-    form."""
+    """Fold two chunk states in data order - the sequential result bit for
+    bit.  The select is repeated, not called (a call defeats the branchless form)."""
     out: np.ndarray = acc.out
     pending = acc.pending
     other_out: np.ndarray = other.out
@@ -755,25 +692,20 @@ max_k = build_kernel(
 
 
 def _min_update(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    # select-form on purpose, see _max_update (why val != val is part of the
-    # condition and what it costs)
+    # select form, see _max_update
     first = st.pending[ri]
     st.pending[ri] = False
     cur = st.out[ri]
-    # the comparison becomes a local before the select - a call defeats the
-    # branchless form (2.5ms against 0.8ms per 500k values)
     best = is_less(val, cur)
     st.out[ri] = val if (first or val != val or best) else cur
 
 
 def _min_update_nan(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    # select-form twin of _min_update, see _max_update_nan
+    # see _max_update_nan
     valid = val == val
     first = st.pending[ri]
     st.pending[ri] = first & (val != val)
     cur = st.out[ri]
-    # the comparison becomes a local before the select - a call defeats the
-    # branchless form (2.5ms against 0.8ms per 500k values)
     best = is_less(val, cur)
     st.out[ri] = val if (valid & (first | best)) else cur
 
@@ -833,8 +765,6 @@ sumofsquares_k = build_kernel(
 )
 
 
-# the kernels of the module by the name of their function: the table the
-# backend is put together from
 KERNELS = {
     "sum": sum_k,
     "prod": prod_k,
