@@ -24,6 +24,7 @@ from numpy_groupies.benchmarks import (
     _byte_snapshot,
     _numbagg,
     _restore,
+    _ufunc,
     _versions_line,
     benchmark_data,
     compose_threads_note,
@@ -255,6 +256,25 @@ def test_numbagg_column_reports_missing_counterpart():
     # an error
     with pytest.raises(NotImplementedError):
         _numbagg.aggregate(np.array([0, 1]), np.array([1.0, 2.0]), func="median")
+
+
+@pytest.mark.parametrize("func", ["sum", "prod"])
+@pytest.mark.parametrize(
+    "values",
+    [
+        np.array([2**63, 1, 3], dtype=np.uint64),
+        np.array([100, 100, 3], dtype=np.uint8),
+        np.array([-100, 100, 3], dtype=np.int8),
+    ],
+    ids=["uint64", "uint8", "int8"],
+)
+def test_ufunc_column_accumulates_integers_exactly(func, values):
+    """The ufunc column sums and multiplies integers in the wide integer of
+    their sign, as the package does: no float64 for uint64."""
+    actual = _ufunc.aggregate(np.array([0, 0, 1]), values, func=func)
+    desired = aggregate_np(np.array([0, 0, 1]), values, func=func)
+    np.testing.assert_array_equal(actual, desired)
+    assert actual.dtype.kind == desired.dtype.kind
 
 
 # ---------------------------------------------------------------------------

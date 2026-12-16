@@ -19,18 +19,24 @@ from numpy_groupies.benchmarks._shared import name_function, refuse_temporal
 from numpy_groupies.validation import count_groups
 
 
+def _accumulator_dtype(dtype: np.dtype) -> np.dtype:
+    """The dtype a sum or a product of ``dtype`` accumulates in: the wide
+    integer of its sign for flags and integers, the dtype itself otherwise."""
+    if dtype.kind == "u":
+        return np.dtype(np.uint64)
+    if dtype.kind in "bi":
+        return np.dtype(np.int64)
+    return dtype
+
+
 def _sum(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray[Any]:
-    ret = np.zeros(
-        count_groups(group_idx), dtype=np.result_type(a.dtype, np.int64) if a.dtype.kind in "biu" else a.dtype
-    )
+    ret = np.zeros(count_groups(group_idx), dtype=_accumulator_dtype(a.dtype))
     np.add.at(ret, group_idx, a)
     return ret
 
 
 def _prod(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray[Any]:
-    ret = np.ones(
-        count_groups(group_idx), dtype=np.result_type(a.dtype, np.int64) if a.dtype.kind in "biu" else a.dtype
-    )
+    ret = np.ones(count_groups(group_idx), dtype=_accumulator_dtype(a.dtype))
     np.multiply.at(ret, group_idx, a)
     return ret
 
