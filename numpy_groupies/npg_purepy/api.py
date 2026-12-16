@@ -107,11 +107,13 @@ def unpack(group_idx: npt.NDArray[np.integer] | Sequence[Any], ret: AResult | li
 
 
 def _infer_python_type(a: Sequence[Any]) -> type:
-    # an array says its kind itself, also without a value; complex64 is no subclass of complex: numpy
-    # scalars are read by their dtype
+    # an array says its kind itself, also without a value, and an empty list is read as numpy reads it, as
+    # floats; complex64 is no subclass of complex: numpy scalars are read by their dtype
     array_kind = getattr(getattr(a, "dtype", None), "kind", None)
     if array_kind in ("U", "c", "f"):
         return {"U": str, "c": complex, "f": float}[array_kind]
+    if array_kind is None and len(a) == 0:
+        return float
     dtype: type = int
     for v in a:
         if isinstance(v, str):

@@ -444,28 +444,44 @@ def test_no_negative_indices(impl):
             impl.aggregate(group_idx, np.arange(len(group_idx)))
 
 
-def _is_untaken_empty_labels_case(impl, func, size, layout):
-    """Pure python takes no axis, the topk no labels of an axis, and the list of no rows of pure python
-    has no width of a row to compare."""
+# the empty labels and values of every kind: an empty list of labels names no label of
+# floats, numpy's dtype of it, but the empty labels; the dates and the strings are
+# asked of the functions that take every kind of value
+_EMPTY_INPUTS = {
+    "floats": (np.array([], dtype=int), np.array([], dtype=float)),
+    "lists": ([], []),
+    "dates": (np.array([], dtype=int), np.array([], dtype="M8[s]")),
+    "strings": (np.array([], dtype=int), np.array([], dtype="U3")),
+}
+_EVERY_KIND_FUNCS = ("min", "first", "argmax", "nunique", "len", "sort")
+
+
+def _is_untaken_empty_labels_case(impl, func, size, layout, values):
+    """Pure python takes no axis and no dates, the topk no labels of an axis, the list of no rows of
+    pure python has no width of a row to compare; the inputs but floats are asked of some functions."""
+    if values != "floats" and func not in _EVERY_KIND_FUNCS:
+        return True
+    if is_purepy(impl) and (layout == "along an axis" or values == "dates"):
+        return True
     if layout == "along an axis":
-        return is_purepy(impl) or func == "topk"
+        return func == "topk"
     return is_purepy(impl) and func == "topk" and size is None
 
 
-@deselect_when(_is_untaken_empty_labels_case, reason="no axis in pure python or for the topk, no width of no rows")
+@deselect_when(_is_untaken_empty_labels_case, reason="see _is_untaken_empty_labels_case")
+@pytest.mark.parametrize("values", list(_EMPTY_INPUTS))
 @pytest.mark.parametrize("layout", ["flat", "along an axis"])
 @pytest.mark.parametrize("size", [None, 3])
 @pytest.mark.parametrize("func", func_list)
-def test_empty_labels_answer_as_the_reference(impl, func, size, layout):
+def test_empty_labels_answer_as_the_reference(impl, func, size, layout, values):
     """Empty labels answer: the fill of every group of the size, no group without one, an empty array of
     a function that answers per row - flat and along an axis, where the other dimension stays."""
-    group_idx = np.array([], dtype=int)
+    group_idx, a = _EMPTY_INPUTS[values]
     if layout == "flat":
-        a = np.array([], dtype=float)
         actual = impl.aggregate(group_idx, a, func=func, size=size)
         desired = aggregate_ref(group_idx, a, func=func, size=size)
     else:
-        a = np.zeros((2, 0))
+        a = np.zeros((2, 0), dtype=np.asarray(a).dtype)
         actual = impl.aggregate(group_idx, a, func=func, size=size, axis=1)
         desired = aggregate_ref_along_axis(group_idx, a, func=func, size=size, axis=1)
     assert_same_result(actual, desired, func)

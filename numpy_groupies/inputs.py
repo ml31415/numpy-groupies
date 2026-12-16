@@ -305,7 +305,8 @@ def validate_input(
         a = np.asanyarray(a)
 
     if not is_duck_array(group_idx):
-        group_idx = np.asanyarray(group_idx)
+        # an empty sequence holds no label to take a dtype from: it is the empty labels, not floats
+        group_idx = np.asanyarray(group_idx) if len(group_idx) else np.empty(0, dtype=np.intp)
 
     ndim_idx = group_idx.ndim
     ndim_a = getattr(a, "ndim", 0)
