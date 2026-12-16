@@ -36,6 +36,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | **A float answer takes no integer dtype**: a `TypeError`. That holds for float values in any function, and for `mean`, `var`, `std`, `median`, `quantile` and their relatives of integers. (This takes back the cut towards zero of #284.) | #344 | in force |
 | A float answer in a narrower float dtype is rounded to it (`float64` values, `dtype=float32`): the same kind. An exact integer mean asked for in `float32` is rounded twice, through `float64`. | #312 | in force |
 | `dtype=object` is a `TypeError`, except for `array` and callables. | #265 | in force |
+| A callable of the caller answers `float64` without `dtype=`, and `float16` over `float16` values, as the named functions do, unless the fill is beyond the range of `float16`. | #364 | in force |
 | `sort` and `topk` take no `dtype`. | #269 | in force |
 | Positions and counts (`argmin`, `argmax`, `len`, `count`, `nunique`) answer integers and take an integer dtype only. | #249 | in force |
 
