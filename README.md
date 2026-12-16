@@ -88,11 +88,11 @@ npg.aggregate(np.array([0, 1, 0, 1, 0]), np.array([1, 2, 3, 4, 5]), func="cumsum
 **Custom functions.** Any callable works. Non-numeric output needs `dtype=object` (which no named function but `array` answers in), and since the default fill value of a custom function cannot be guessed, give one explicitly. Use the NumPy implementation for this: Numba can only compile numeric functions, so with Numba installed the plain `aggregate` fails on the string example below — and it compiles *functions*, so a callable object (a `functools.partial`, a dataclass with `__call__`) is for the NumPy implementation as well.
 
 ```python
-from numpy_groupies import npg_numpy
+import numpy_groupies.npg_numpy as npg
 
 group_idx = np.array([1, 0, 1, 4, 1])
 a = np.array([12.0, 3.2, -15, 88, 12.9])
-npg_numpy.aggregate(group_idx, a, func=lambda x: " or ".join(map(str, x)), fill_value="", dtype=object)
+npg.aggregate(group_idx, a, func=lambda x: " or ".join(map(str, x)), fill_value="", dtype=object)
 # array(['3.2', '12.0 or -15.0 or 12.9', '', '', '88.0'], dtype=object)
 ```
 
@@ -101,12 +101,12 @@ npg_numpy.aggregate(group_idx, a, func=lambda x: " or ".join(map(str, x)), fill_
 ```python
 import numba as nb
 import numpy as np
-from numpy_groupies import npg_numba
+import numpy_groupies.npg_numba as npg
 
 @nb.njit
 def zscore(group_idx, a):
-    mean = npg_numba.mean(group_idx, a)
-    std = npg_numba.std(group_idx, a)
+    mean = npg.mean(group_idx, a)
+    std = npg.std(group_idx, a)
     scale = np.where(std > 0, std, 1.0)
     return (a - mean[group_idx]) / scale[group_idx]
 ```
@@ -114,8 +114,8 @@ def zscore(group_idx, a):
 The same call from Python reaches the same compiled code — the same arguments, the same result, only no jitted caller around it. Called from Python a kernel takes the threads of the machine where that pays, like `aggregate()`; inside jitted code it runs on the thread of its caller:
 
 ```python
-npg_numba.mean(group_idx, a)              # the mean of every group
-npg_numba.std(group_idx, a, ddof=1)       # the argument the function has of its own, by its own name
+npg.mean(group_idx, a)              # the mean of every group
+npg.std(group_idx, a, ddof=1)       # the argument the function has of its own, by its own name
 ```
 
 A kernel is a lean thing: it takes flat 1-D input with integer indices and runs none of the validation and dtype resolution of `aggregate()` — the narrow integer sum always widens to `int64`, and `dtype`/`order`/`axis`/`out` are not its business. `aggregate()` — `npg_numba.aggregate`, or `npg.aggregate` of the package once Numba is installed — is the one that knows all of that.
@@ -211,8 +211,8 @@ npg.quantile(group_idx, a, q=0.9)   # the same as func="quantile", q=0.9
 The same names are the attributes of the module of every implementation, so an implementation can be chosen and used the same way:
 
 ```python
-from numpy_groupies import npg_numpy
-npg_numpy.mean(group_idx, a)        # the numpy implementation
+import numpy_groupies.npg_numpy as npg
+npg.mean(group_idx, a)              # the numpy implementation
 ```
 
 The Numba module carries the kernels there, and a kernel is a leaner thing than the aggregate of the module (see [above](#quickstart)).
@@ -279,7 +279,7 @@ All implementations share the calling syntax, support every function and produce
 | pandas         | numpy, pandas | For benchmarking only: wraps `groupby` (in `numpy_groupies.benchmarks`) and answers what the package answers - a group that holds a NaN with the NaN in the plain functions, without the NaNs in the `nan` ones. |
 | polars         | numpy, polars | For benchmarking only: wraps `group_by` (in `numpy_groupies.benchmarks`). |
 
-> **Gotchas:** with Numba installed, custom callables must be Numba-compilable (numeric code). For the cases that are not, call the NumPy implementation: `from numpy_groupies import npg_numpy`, then `npg_numpy.aggregate(group_idx, a, func=my_callable)`.
+> **Gotchas:** with Numba installed, custom callables must be Numba-compilable (numeric code). For the cases that are not, call the NumPy implementation: `import numpy_groupies.npg_numpy as npg`, then `npg.aggregate(group_idx, a, func=my_callable)`.
 
 ## Performance
 
