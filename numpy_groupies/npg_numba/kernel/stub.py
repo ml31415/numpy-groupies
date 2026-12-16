@@ -20,6 +20,7 @@ from numpy_groupies.fills import (
     check_position_or_count_fill,
     fill_kind_refusal,
     position_or_count_refusal,
+    unwrap_scalar_fill,
 )
 from numpy_groupies.functions import Extras, ExtraValue, func_extras
 from numpy_groupies.npg_numba.jit import register_overload
@@ -122,6 +123,8 @@ def _python_prologue(
     """
 
     def resolve(group_idx: Any, a: Any, size: int, fill_value: AFillScalar | None) -> _PythonCall:
+        # a fill of no dimension is the scalar it holds, as for aggregate()
+        fill_value = cast("AFillScalar | None", unwrap_scalar_fill(fill_value))
         if fill_value is DEFAULT_FILL_VALUE:
             # the marker of aggregate()'s default asks for the kernel's own
             fill_value = None
@@ -294,10 +297,13 @@ def round_float16(ret: Any) -> AResult | list[AResult]:
     """The result of a kernel that ran on the float32 its float16 input was
     widened to: float results are rounded back to the input dtype (every
     float16 survives the widening exactly), other kinds pass through - and the
-    collecting function's list of group arrays, rounded entry by entry."""
-    if isinstance(ret, np.ndarray):
-        return ret.astype(np.float16) if ret.dtype.kind == "f" else ret
-    return [one.astype(np.float16) if one.dtype.kind == "f" else one for one in ret]
+    collecting function's list of group arrays, rounded entry by entry.  A
+    result beyond the largest float16 is its infinity, no fault of the call
+    to warn about (#291)."""
+    with np.errstate(over="ignore"):
+        if isinstance(ret, np.ndarray):
+            return ret.astype(np.float16) if ret.dtype.kind == "f" else ret
+        return [one.astype(np.float16) if one.dtype.kind == "f" else one for one in ret]
 
 
 def _call_kernel_stub(

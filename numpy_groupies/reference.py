@@ -62,6 +62,7 @@ from numpy_groupies.validation import (
     check_function_arguments,
     check_position_or_count_fill,
     check_requested_dtype,
+    check_string_function,
     check_temporal_dtype,
     check_topk_k,
     fill_unit_refusal,
@@ -505,7 +506,9 @@ def _nan_cum_extreme(kind: str) -> Callable[..., Any]:
             if value != value:  # a nan - in either part of a complex value
                 out[index] = running
                 continue
-            if not seen or (value > running if kind == "max" else value < running):
+            # (a tie takes the later value, as numpy's running extreme of the
+            # plain form does - the sign of a zero is unspecified, #288)
+            if not seen or (value >= running if kind == "max" else value <= running):
                 running = value
             seen = True
             out[index] = running
@@ -836,6 +839,14 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
     return cast("np.generic", held[()])
 
 
+def _unwrap_scalar_fill(fill_value: Any) -> Any:
+    """the fill as the scalar an array of no dimension holds - it fills, widens
+    and is refused as that scalar does; any other fill as it is"""
+    if isinstance(fill_value, np.ndarray) and fill_value.ndim == 0:
+        return fill_value[()]
+    return fill_value
+
+
 def _refuse_a_fill_or_dtype(
     func: str | Callable[..., Any],
     name: str | None,
@@ -905,6 +916,7 @@ def aggregate_ref(
     """
     # a sequence of python values has no dtype to ask before it is one
     values_dtype = getattr(a, "dtype", None)
+    fill_value = _unwrap_scalar_fill(fill_value)
     group_idx = np.asarray(group_idx)
     a = np.asarray(a)
     # the loop knows the canonical names of the package and none of their
@@ -924,6 +936,10 @@ def aggregate_ref(
         # byte strings are no values of a function of the package: the
         # caller decodes them into strings
         raise TypeError(BYTES_NOT_TAKEN)
+    if a.dtype.kind == "U":
+        # strings are counted, ordered and handed out: a function that
+        # computes with its values is refused for them by name
+        check_string_function(func)
     # a name of the table of the reference is a name of the package
     fill_name = cast("FuncName", name)
     # the count of the values is a whole number, and none below zero.  The
@@ -1123,7 +1139,8 @@ def aggregate_ref_along_axis(
     a = np.asarray(a)
     name = func if isinstance(func, str) else getattr(func, "__name__", None)
     # the fill and the dtype of the call come before its shape, as in the package
-    _refuse_a_fill_or_dtype(func, name, kwargs.get("fill_value", DEFAULT_FILL_VALUE), kwargs.get("dtype"), a.dtype)
+    fill_value = _unwrap_scalar_fill(kwargs.get("fill_value", DEFAULT_FILL_VALUE))
+    _refuse_a_fill_or_dtype(func, name, fill_value, kwargs.get("dtype"), a.dtype)
     # the rows of the topk are the groups of the axis, the columns its values:
     # the slices beside the axis are the dimensions the answer gains over it
     _refuse_a_topk_out_of_a_matrix(name, a.ndim + 1)

@@ -243,10 +243,8 @@ def test_skipped_labels_along_axis(impl, rng, func, fill_value, dtype, shape, ax
     """The rows skipped along an axis, in either order of the memory.  Group 3
     has no row, and its fill is a position in the values - of the positions an
     int and a bool equal to one (#241), in an unsigned dtype as well, up to
-    the largest uint64 (#313)."""
+    the largest uint64 (#313, #315, #317)."""
     _skip_unless(impl, func, axis=True)
-    if is_numba(impl) and dtype is not None and (len(shape) > 1 or fill_value > np.iinfo(np.int64).max):
-        pytest.skip("numba: an unsigned position along an axis (#315), a fill beyond int64 (#317)")
     a = rng.random(shape)
     group_idx = rng.integers(-2, 3, a.shape[axis])
     group_idx[0], group_idx[-1] = -1, 2

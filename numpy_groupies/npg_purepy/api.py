@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 import numbers
 import operator
+import warnings
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
@@ -16,6 +17,7 @@ from numpy_groupies.fills import (
     check_fill_kind,
     check_fill_value,
     resolve_fill_value,
+    unwrap_scalar_fill,
 )
 from numpy_groupies.functions import (
     aggregate_common_doc,
@@ -28,6 +30,7 @@ from numpy_groupies.npg_purepy.compose import apply_to_groups
 from numpy_groupies.npg_purepy.dispatching import dispatch
 from numpy_groupies.npg_purepy.ops import (
     _ONE_PER_ITEM,
+    ARITHMETIC_WARNINGS,
     EXACT_OF_INTEGERS,
     _array,
     _is_integer,
@@ -259,7 +262,9 @@ def aggregate(
 
     # the fill value, the dtype and the function's own arguments come before
     # the input, in every backend alike - values of a dtype are asked of it
-    # here, a sequence of python values below
+    # here, a sequence of python values below; a fill of no dimension is the
+    # scalar it holds
+    fill_value = unwrap_scalar_fill(fill_value)
     check_fill_and_dtype(funcname, fill_value, dtype, getattr(vals, "dtype", None))
     check_function_arguments(funcname, kwargs)
 
@@ -444,7 +449,13 @@ def aggregate(
         # a float answer of integers asked for in an integer dtype is cut from
         # its exact value, not from a float rounded from it (#284)
         op = EXACT_OF_INTEGERS[op]
-    return _answer_in(answer_type, apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows))
+    # the values of an array are scalars of numpy, whose arithmetic warns
+    # about the nan or the infinity it makes: none of them is a fault of the
+    # call, and no implementation warns about them
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", ARITHMETIC_WARNINGS, RuntimeWarning)
+        answer = apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows)
+    return _answer_in(answer_type, answer)
 
 
 aggregate.__doc__ = (

@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import is_temporal_input
-from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_and_dtype, resolve_fill_value
+from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_and_dtype, resolve_fill_value, unwrap_scalar_fill
 from numpy_groupies.functions import aggregate_common_doc, answers_position
 from numpy_groupies.inputs import (
     position_marker,
@@ -140,7 +140,9 @@ def aggregate(
     # answer the compiler's TypingError instead.  The kind of a fill value is
     # asked of the values and not of the answer - no count, no position and no
     # tick of another kind is a date - of values of a dtype here, of a
-    # sequence after its validation
+    # sequence after its validation - a fill of no dimension is the scalar it
+    # holds
+    fill_value = unwrap_scalar_fill(fill_value)
     check_fill_and_dtype(funcname, fill_value, dtype, getattr(a, "dtype", None))
     check_function_arguments(funcname, kwargs)
 

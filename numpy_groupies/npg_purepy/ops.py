@@ -15,6 +15,10 @@ from typing import Any
 from numpy_groupies.interpolation import PythonNumber, interpolate
 from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX, check_quantile_arguments
 
+# the warnings the scalars of numpy give where their arithmetic makes a nan or
+# an infinity - the answer of a group, and no fault of the call (#291)
+ARITHMETIC_WARNINGS = "(invalid value|overflow|divide by zero) encountered"
+
 
 def _sum(x: Sequence[Any]) -> Any:
     # python ints do not wrap, numpy integer scalars do (np.bool_ is not Integral)
@@ -156,6 +160,44 @@ def _sum_of_squares(x: Sequence[Any]) -> Any:
     return sum(abs(xx) ** 2 for xx in x)
 
 
+# the numbers of python the formula of numpy takes - a bool is an int
+_PYTHON_NUMBERS = (int, float, complex)
+
+
+def _multiply(left: Any, right: Any) -> Any:
+    """The product of two values, a complex one by numpy's plain formula
+    ``(ac - bd) + (ad + bc)j`` (#306).
+
+    Python multiplies its complex numbers by a formula of its own, which from
+    3.14 on recovers an infinity: ``2 * (inf+infj)`` is ``inf+infj`` there and
+    ``nan+nanj`` in numpy.  Two python numbers are multiplied by numpy's
+    formula here; a scalar of numpy is asked first, since it multiplies by that
+    formula itself (python would ask a complex number of its own first, which
+    takes a float of numpy for one of python's).  A product without a complex
+    number of python is no business of python's complex arithmetic.
+    """
+    if type(left) is not complex and type(right) is not complex:
+        return left * right
+    if hasattr(right, "dtype"):
+        return right * left
+    if hasattr(left, "dtype") or not isinstance(left, _PYTHON_NUMBERS) or not isinstance(right, _PYTHON_NUMBERS):
+        # (a number of another kind - a fraction, a decimal - keeps the
+        # multiplication python gives it, or its refusal)
+        return left * right
+    left, right = complex(left), complex(right)
+    return complex(
+        left.real * right.real - left.imag * right.imag,
+        left.real * right.imag + left.imag * right.real,
+    )
+
+
+def _multiplication_of(values: Sequence[Any]) -> Callable[[Any, Any], Any]:
+    """The multiplication of the values of a group: ``_multiply`` where a
+    complex number of python is among them, python's own otherwise - asked
+    once per group, not per product."""
+    return _multiply if complex in map(type, values) else operator.mul
+
+
 def _prod(x: Sequence[Any]) -> Any:
     # the multiplicative counterpart of _sum: python ints do not wrap
     if all(isinstance(val, numbers.Integral) for val in x):
@@ -169,7 +211,7 @@ def _prod(x: Sequence[Any]) -> Any:
     # (1+0j) * (-0-2j) is 0-2j; for a real one it does not, and the first
     # value keeps its type
     if any(_is_complex(val) for val in x):
-        return functools.reduce(operator.mul, x, 1 + 0j)
+        return functools.reduce(_multiply, x, 1 + 0j)
     return functools.reduce(operator.mul, x)
 
 
@@ -451,7 +493,8 @@ def _cumprod(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
     # the first value starts the product as it is - 1 is no identity of the
     # complex product: (1+0j) * (inf+infj) is nan+nanj, and (1+0j) * (-0-2j)
     # loses the sign of the zero
-    return list(itertools.accumulate(_widened(x), operator.mul))
+    values = _widened(x)
+    return list(itertools.accumulate(values, _multiplication_of(values)))
 
 
 def _nancumprod(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
@@ -460,9 +503,11 @@ def _nancumprod(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[An
     out: list[Any] = []
     running: Any = 1
     seen = False
-    for val in _widened(x):
+    values = _widened(x)
+    multiply = _multiplication_of(values)
+    for val in values:
         if val == val:
-            running = running * val if seen else val
+            running = multiply(running, val) if seen else val
             seen = True
         out.append(running)
     return out

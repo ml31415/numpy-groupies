@@ -387,6 +387,8 @@ _FILL_ANSWERS = [
 # the type: the kernel, the values, the fill and the refusal of compiled code
 _FILL_ANSWERED_BY_VALUE = [
     ("max", _INT8_A, 300, ValueError),
+    # a 0-d array is the scalar it holds (#304) - compiled code knows it as an array
+    ("max", _INT8_A, np.array(300), TypeError),
     ("sum", _UINT64_A, -1, ValueError),
     ("max", INT_A, np.uint64(2**63), ValueError),
     ("sum", _FLOAT32_A, 1e300, ValueError),

@@ -741,6 +741,8 @@ _POSITION_FILLS = [
     (-1, True),
     (True, True),
     (np.bool_(True), True),
+    # a 0-d array is the scalar it holds (#304)
+    (np.array(5), True),
     (5.0, False),
     (np.nan, False),
     (1.5, False),
@@ -749,7 +751,6 @@ _POSITION_FILLS = [
     ("x", False),
     ([1], False),
     ((1,), False),
-    (np.array(5), False),
     (np.array([1]), False),
     (Fraction(5), False),
     (np.timedelta64(5, "s"), False),
@@ -764,9 +765,10 @@ _POSITION_FILLS = [
 def test_position_or_count_takes_an_integer_fill_alone(impl, func, dtype, fill_value, is_taken):
     """The position of a row and the number of rows are integers, and so is
     the fill of a group without one: an integer of python or numpy and a bool
-    fill it, every other fill is refused by every backend - a float even
-    where it is whole, a sequence and an array of numpy even where they hold
-    one integer, a fraction and a duration (which numpy counts among its
+    fill it, and so does an array of no dimension holding one; every other
+    fill is refused by every backend - a float even where it is whole, a
+    sequence and an array of numpy even where they hold one integer, a
+    fraction and a duration (which numpy counts among its
     integers), in one sentence where the kind of a temporal fill has none of
     its own.  The values are numbers or dates alike: the fill is a position or
     a count, not a value of them (#240)."""

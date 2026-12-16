@@ -78,6 +78,40 @@ def position_marker(validated: ValidatedInput, fill_value: AFillValue) -> AFillV
     return fill_value
 
 
+# the unsigned dtype and the fill of the caller of positions found in intp
+UnsignedPositions = tuple[np.dtype, AFillValue]
+
+
+def resolve_positions_dtype(
+    func_name: object, dtype: npt.DTypeLike | None, fill_value: AFillValue
+) -> tuple[npt.DTypeLike | None, AFillValue, UnsignedPositions | None]:
+    """The dtype and the fill the operation of a call answers in, and the
+    unsigned dtype and the fill of the caller its positions take once they
+    are shaped (``cast_unsigned_positions``) - ``None`` for every other call.
+
+    No unsigned dtype holds -1, the mark of an absent group beside the
+    positions (``skipped_rows_marker``, ``position_marker``), and intp holds no
+    fill beyond int64: the positions of an unsigned dtype are found in intp,
+    with -1 for every absent group (#313, #315).  The fill was checked
+    against the dtype of the caller before.
+    """
+    if dtype is None or not answers_position(func_name) or np.dtype(dtype).kind != "u":
+        return dtype, fill_value, None
+    return np.dtype(np.intp), -1, (np.dtype(dtype), fill_value)
+
+
+def cast_unsigned_positions(ret: AResult, unsigned_positions: UnsignedPositions | None) -> AResult:
+    """The positions found in intp in the unsigned dtype of the caller, its
+    fill where they mark an absent group with -1 (``resolve_positions_dtype``)."""
+    if unsigned_positions is None:
+        return ret
+    positions_dtype, positions_fill = unsigned_positions
+    absent = cast("npt.NDArray[np.intp]", ret) < 0
+    ret = cast("AResult", ret.astype(positions_dtype))
+    ret[absent] = cast("AScalar", positions_fill)
+    return ret
+
+
 def drop_skipped_rows(
     group_idx: npt.NDArray[np.integer], a: Any
 ) -> tuple[npt.NDArray[np.integer], Any, npt.NDArray[np.bool_] | None]:

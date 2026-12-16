@@ -8,7 +8,11 @@ from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
     assert_result_dtype,
     impl_name,
+    is_purepy,
 )
+
+# no implementation warns about the nan of a group's arithmetic (#291)
+pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
 
 # The functions with a well-defined complex result, following numpy semantics -
 # the order statistics included, as numpy orders complex values lexicographically.
@@ -124,9 +128,11 @@ def test_running_functions_match_reference(impl, dtype, func):
         ],
         dtype=dtype,
     )
-    res = np.asarray(impl.aggregate(group_idx, a, func=func, fill_value=3))
-    assert_result_dtype(impl, res, dtype)
-    np.testing.assert_allclose(res, aggregate_ref(group_idx, a, func=func, fill_value=3), rtol=1e-6, equal_nan=True)
+    actual = np.asarray(impl.aggregate(group_idx, a, func=func, fill_value=3))
+    assert_result_dtype(impl, actual, dtype)
+    with np.errstate(all="ignore"):
+        desired = aggregate_ref(group_idx, a, func=func, fill_value=3)
+    np.testing.assert_allclose(actual, desired, rtol=1e-6, equal_nan=True)
 
 
 # a group where a part of a complex value decides: an imaginary nan is carried
@@ -136,7 +142,9 @@ def test_running_functions_match_reference(impl, dtype, func):
 # (#259), and its nan form leaves a nan out instead of multiplying a 1 in for
 # it (#285); the products are numpy's plain formula on every python version,
 # not python's, which recovers an infinity from 3.14 on (#287) - numpy's
-# product of a group starts at 1 (#290), its running product at the first value
+# product of a group starts at 1 (#290), its running product at the first value;
+# a python list of them is multiplied by numpy's formula as well, an integer
+# among them included (#306)
 _INF = complex(np.inf, np.inf)
 _PARTS_CASES = {
     "cummax-imaginary-nan": ("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),
@@ -145,7 +153,7 @@ _PARTS_CASES = {
     "nancummin-imaginary-nan": ("nancummin", [3 + 0j, complex(2, np.nan), 1 + 0j]),
     "cumprod-infinity": ("cumprod", [_INF, _INF]),
     "nancumprod-infinity": ("nancumprod", [_INF, _INF]),
-    "cumprod-times-infinity": ("cumprod", [2 + 0j, _INF]),
+    "cumprod-times-infinity": ("cumprod", [2, _INF]),
     "cumprod-nan-times-infinity": ("cumprod", [complex(np.nan, 0.5), complex(-np.inf, -0.0)]),
     "nancumprod-nan-between": ("nancumprod", [complex(-np.inf, 0.5), complex(np.nan, 0), _INF, 1 + 0j]),
     "nancumprod-infinity-then-nan": ("nancumprod", [_INF, complex(np.nan, 0)]),
@@ -153,7 +161,7 @@ _PARTS_CASES = {
     "prod-infinity": ("prod", [_INF]),
     "prod-negative-zero": ("prod", [complex(-0.0, -2.0)]),
     "prod-imaginary-nan": ("prod", [complex(-2, np.nan)]),
-    "prod-times-infinity": ("prod", [2 + 0j, _INF]),
+    "prod-times-infinity": ("prod", [2, _INF]),
     "prod-nan-times-infinity": ("prod", [complex(np.nan, 0.5), complex(-np.inf, -0.0)]),
     "nanprod-negative-zero": ("nanprod", [complex(np.nan, 0), complex(-0.0, -2.0)]),
     "nanprod-infinity-then-nan": ("nanprod", [_INF, complex(np.nan, 0), 1 + 0j]),
@@ -162,26 +170,36 @@ _PARTS_CASES = {
 
 
 @pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["all-rows", "skipped-row"])
-@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
-@pytest.mark.parametrize("case", list(_PARTS_CASES))
-def test_products_and_running_functions_match_reference_in_both_parts(impl, dtype, case, skip_negative_idx):
+@pytest.mark.parametrize(
+    ("case", "dtype", "form"),
+    [(case, dtype, "array") for case in _PARTS_CASES for dtype in (np.complex64, np.complex128)]
+    + [(case, np.complex128, "list") for case, (func, _values) in _PARTS_CASES.items() if func.endswith("prod")],
+)
+def test_products_and_running_functions_match_reference_in_both_parts(impl, case, dtype, form, skip_negative_idx):
     """Each part of the answer against the group loop - a nan in one part of
     a complex value is a nan of the whole value to numpy's testing, whatever
     the other part holds, and a zero equals a negative zero, so the signs of
     the zeros are compared on their own.  A skipped row in front of the group
-    leaves it pending."""
+    leaves it pending.  The values of the products as a list are python's
+    numbers, which the pure python implementation multiplies by numpy's
+    formula as well (#306)."""
+    if form == "list" and not is_purepy(impl):
+        pytest.skip("numpy and numba read a list as the array of it")
     func, values = _PARTS_CASES[case]
     group_idx = np.zeros(len(values), dtype=int)
     if skip_negative_idx:
         group_idx = np.r_[-1, group_idx]
         values = [complex(5, 5), *values]
-    a = np.array(values, dtype=dtype)
-    res = np.asarray(impl.aggregate(group_idx, a, func=func, skip_negative_idx=skip_negative_idx), dtype=dtype)
-    ref = aggregate_ref(group_idx, a, func=func, skip_negative_idx=skip_negative_idx)
-    for res_part, ref_part in ((res.real, ref.real), (res.imag, ref.imag)):
-        np.testing.assert_array_equal(res_part, ref_part)
-        zeros = ref_part == 0
-        np.testing.assert_array_equal(np.signbit(res_part[zeros]), np.signbit(ref_part[zeros]))
+    a = values if form == "list" else np.array(values, dtype=dtype)
+    with np.errstate(all="ignore"):
+        desired = aggregate_ref(group_idx, a, func=func, skip_negative_idx=skip_negative_idx)
+    actual = np.asarray(
+        impl.aggregate(group_idx, a, func=func, skip_negative_idx=skip_negative_idx), dtype=desired.dtype
+    )
+    for actual_part, desired_part in ((actual.real, desired.real), (actual.imag, desired.imag)):
+        np.testing.assert_array_equal(actual_part, desired_part)
+        zeros = desired_part == 0
+        np.testing.assert_array_equal(np.signbit(actual_part[zeros]), np.signbit(desired_part[zeros]))
 
 
 # real values of every kind, asked for in a complex dtype: the products cast

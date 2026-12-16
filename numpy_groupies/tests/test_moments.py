@@ -17,6 +17,9 @@ import pytest
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values
 
+# no implementation warns about the nan of a group's arithmetic (#291)
+pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
+
 
 def _compare(impl, group_idx, a, func, size=None):
     """The result of the backend against the reference, group by group."""

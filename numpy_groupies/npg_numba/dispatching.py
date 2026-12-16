@@ -29,7 +29,13 @@ from numpy_groupies.fills import (
     resolve_fill_value,
 )
 from numpy_groupies.functions import ExtraValues, func_extras
-from numpy_groupies.inputs import position_marker, shape_answer, validate_input
+from numpy_groupies.inputs import (
+    cast_unsigned_positions,
+    position_marker,
+    resolve_positions_dtype,
+    shape_answer,
+    validate_input,
+)
 from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.checks import resolve_fill_plan
@@ -365,6 +371,9 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         # the kind of the fill, asked again of a sequence that had no dtype
         # to ask before its validation
         check_fill_kind(fill_value, a_key)
+        # the positions of an unsigned dtype are found in intp, and take the
+        # dtype and the fill of the caller once shaped
+        dtype, fill_value, unsigned_positions = resolve_positions_dtype(func, dtype, fill_value)
         try:
             # a dtype that is no key of the cache raises there, which is caught
             dtype, fill_value = _dtype_fill_plan(func, a_key, dtype, fill_value, n_key, scalar)
@@ -402,7 +411,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         ret = shape_answer(ret, validated, fill_value, order, axis, func)
         if is16 and user_dtype is None and is_float16_fill(fill_value):
             ret = cast(AResult, round_float16(ret))
-        return ret
+        return cast_unsigned_positions(ret, unsigned_positions)
 
     return aggregate
 
