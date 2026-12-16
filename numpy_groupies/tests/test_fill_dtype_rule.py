@@ -218,6 +218,11 @@ _REFUSED_CALLS = [
         {"func": "sum", "fill_value": np.timedelta64(1500, "ms")},
     ),
     *_calls(DATES)({"func": "max", "fill_value": np.datetime64(36, "h")}),
+    # a fill whose tick in the unit of the values is beyond int64, refused
+    # before numpy casts it: numpy before 2.5 wraps a duration silently, every
+    # numpy a date of months
+    *_calls(DURATIONS.astype("m8[ns]"))({"func": "max", "fill_value": np.timedelta64(2**62, "s")}),
+    *_calls(DATES.astype("M8[ns]"))({"func": "max", "fill_value": np.datetime64(2**40, "M")}),
     # byte strings are no values: they are decoded into strings first
     *_calls(np.array([b"a", b"bb", b"c"]))({"func": "topk", "k": 2}, {"func": "first"}),
     # strings are counted, ordered and handed out, nothing is computed of them (#341)

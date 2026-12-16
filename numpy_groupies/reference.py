@@ -9,6 +9,7 @@ It is no backend and is never picked by ``aggregate``. It lives in the package b
 use it (the ``grouploop`` column).
 """
 
+import datetime
 from collections.abc import Callable
 from fractions import Fraction
 from typing import Any, NamedTuple, cast
@@ -650,6 +651,38 @@ def _is_missing_fill(fill_value: Any) -> bool:
     )
 
 
+# the gregorian calendar repeats after 400 years of 146097 days
+_REF_DAYS_OF_400_YEARS = 146097
+# the seconds of the units of numpy; a duration of a year is the mean year of the calendar, of a month a
+# twelfth of it
+_REF_SECONDS_OF_UNIT: dict[str, Fraction] = {
+    "Y": Fraction(_REF_DAYS_OF_400_YEARS * 86400, 400),
+    "M": Fraction(_REF_DAYS_OF_400_YEARS * 86400, 400 * 12),
+    "W": Fraction(7 * 86400),
+    "D": Fraction(86400),
+    "h": Fraction(3600),
+    "m": Fraction(60),
+    "s": Fraction(1),
+    **{prefix + "s": Fraction(1, 1000**power) for power, prefix in enumerate("munpfa", start=1)},
+}
+
+
+def _seconds_of_tick_ref(tick: int, dtype: np.dtype) -> Fraction:
+    """The seconds a tick of a date or duration dtype stands for, since the epoch for a date.
+
+    A date in years or months starts on the first day of its year or month, counted in whole calendars of
+    400 years and the days of the rest.
+    """
+    unit, count = np.datetime_data(dtype)
+    ticks = tick * count
+    if dtype.kind == "M" and unit in ("Y", "M"):
+        cycles, month = divmod(ticks * 12 if unit == "Y" else ticks, 400 * 12)
+        first_day = datetime.date(1970 + month // 12, month % 12 + 1, 1)
+        days = cycles * _REF_DAYS_OF_400_YEARS + (first_day - datetime.date(1970, 1, 1)).days
+        return Fraction(days * 86400)
+    return ticks * _REF_SECONDS_OF_UNIT[unit]
+
+
 def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np.generic:
     """The fill as a scalar of the values' unit.
 
@@ -667,6 +700,12 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
         if fill.dtype == values_dtype or np.datetime_data(fill.dtype)[0] == "generic" or fill_value != fill_value:
             held = fill.view(np.int64).view(values_dtype)
         else:
+            # a tick beyond the int64 of the values' unit is refused before numpy casts it, which may wrap it:
+            # the cast cuts towards the earlier tick, so the fill lies from the first tick on up to the start
+            # of the one past the last
+            first, past_last = (_seconds_of_tick_ref(tick, values_dtype) for tick in (-(2**63) + 1, 2**63))
+            if not first <= _seconds_of_tick_ref(int(fill.view(np.int64)), fill.dtype) < past_last:
+                raise tick_range_refusal(fill_value)
             try:
                 held = fill.astype(values_dtype)
                 is_exact = bool(held.astype(fill.dtype) == fill)
