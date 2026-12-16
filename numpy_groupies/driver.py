@@ -107,6 +107,20 @@ def _drop_nans(
     return a, group_idx[good]
 
 
+def resolve_dtype_and_fill(
+    func: str, dtype: np.dtype, fill_value: AFillValue, requested: bool
+) -> tuple[np.dtype, AFillValue]:
+    """The dtype of the answer and the fill value as it holds it: the default
+    of the function resolved, the derived dtype widened for the fill where no
+    dtype was requested, and the fill refused where the answer does not hold
+    it.  A fill is never cut."""
+    fill_value = resolve_fill_value(func, fill_value, dtype)
+    if not requested:
+        dtype = widen_for_fill(func, dtype, fill_value)
+    check_result_fill_value(fill_value, dtype, func=func, requested=requested)
+    return dtype, resolve_held_fill(dtype, fill_value)
+
+
 def aggregate_with(
     dispatch: Registry,
     group_idx: npt.NDArray[np.integer],
@@ -258,11 +272,7 @@ def aggregate_with(
         # the kind of a fill value is asked of the values and not of the
         # answer: no count, no position and no tick of another kind is a date
         check_fill_kind(fill_value, getattr(a, "dtype", None))
-        fill_value = resolve_fill_value(funcname, fill_value, dtype)
-        if not requested:
-            dtype = widen_for_fill(funcname, dtype, fill_value)
-        check_result_fill_value(fill_value, dtype, func=funcname, requested=requested)
-        fill_value = resolve_held_fill(dtype, fill_value)
+        dtype, fill_value = resolve_dtype_and_fill(funcname, dtype, fill_value, requested)
         marker = position_marker(validated, fill_value)
         op_fill = marker if keep is None else skipped_rows_marker(funcname, marker)
         ret = op(group_idx, a, flat_size, fill_value=op_fill, dtype=dtype, **kwargs)

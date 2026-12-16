@@ -10,12 +10,8 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import (
-    TEMPORAL_KINDS,
-    resolve_held_fill,
-    widen_for_fill,
-)
-from numpy_groupies.fills import check_result_fill_value, resolve_fill_value
+from numpy_groupies.driver import resolve_dtype_and_fill
+from numpy_groupies.dtypes import TEMPORAL_KINDS
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar
@@ -215,10 +211,8 @@ def resolve_fill_plan(
 ) -> tuple[np.dtype, AFillValue]:
     """The dtype of the answer and the fill value as it holds it - the one check
     of a fill of the numba backend, asked by ``aggregate()`` and by the python
-    call of a kernel alike: the default of the function resolved, the derived
-    dtype widened for the fill where no dtype was requested
-    (``dtypes.widen_for_fill``) and the rule of ``validation`` asked of the two
-    (``fills.check_result_fill_value``).  A fill is never cut.
+    call of a kernel alike, by the rule of the numpy backend
+    (``driver.resolve_dtype_and_fill``).  A fill is never cut.
 
     Memoized for a hashable fill (a refusal is not, and is raised anew); its
     type is part of the key, as ``5 == 5.0`` and ``1 == True``.  The memo is
@@ -250,11 +244,7 @@ def _resolve_fill_plan_cached(
 def _resolve_fill_plan(
     func: str, out_dtype: np.dtype, fill_value: AFillValue, requested: bool
 ) -> tuple[np.dtype, AFillValue]:
-    resolved = resolve_fill_value(func, fill_value, out_dtype)
-    if not requested:
-        out_dtype = widen_for_fill(func, out_dtype, resolved)
-    check_result_fill_value(resolved, out_dtype, func=func, requested=requested)
-    held = resolve_held_fill(out_dtype, resolved)
+    out_dtype, held = resolve_dtype_and_fill(func, out_dtype, fill_value, requested)
     if type(held) is int and held > INT64_MAX:
         # numba types a python integer by its size, and converts one beyond
         # int64 to the int64 of a signature compiled for a smaller fill before,
