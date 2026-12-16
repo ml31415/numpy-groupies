@@ -504,7 +504,7 @@ def test_cache_revision_is_revision_of_file_names():
 # rather than processes: ``flock`` excludes separate open file descriptions,
 # which is what a writer holds, and a pytest worker is not safe to fork.
 
-_workers = min(4, os.cpu_count())
+_workers = min(4, os.cpu_count() or 1)
 
 
 _per_worker = 25

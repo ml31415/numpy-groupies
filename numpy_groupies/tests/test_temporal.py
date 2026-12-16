@@ -39,10 +39,6 @@ NAT_FILL_FUNCS = ["min", "max", "first", "last", "mean"]
 DURATION_FILL_FUNCS = [*NAT_FILL_FUNCS, "sum", "nansum"]
 
 
-def is_datetime(a):
-    return np.asarray(a).dtype.kind == "M"
-
-
 # ---------------------------------------------------------------------------
 # the reductions and their NaT semantics
 
@@ -205,32 +201,27 @@ def test_nan_argreductions_of_temporal_group_match_reference(impl, rng, trial):
         np.testing.assert_array_equal(ours, desired)
 
 
-def test_nan_argreductions_of_temporal_group_answer_fill_of_empty_one(impl):
-    # a group that holds nothing but NaT has nothing to name, and answers the
-    # fill value - like the plain forms of a group without any item
-    group_idx = np.array([0, 0, 1, 1])
-    a = np.array(["NaT", "NaT", "2020-01-01", "2020-02-01"], dtype="datetime64[s]")
-    # the group 0 holds nothing but NaT and answers the fill value - the
-    # group 1 holds 2020-01-01 at the position 2 and 2020-02-01 at the
-    # position 3, so it names the one of its extremes
-    assert list(impl.aggregate(group_idx, a, func="nanargmin", size=2)) == [-1, 2]
-    assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == [-1, 3]
+@pytest.mark.parametrize(
+    ("group_idx", "a", "desired_min", "desired_max"),
+    [
+        # a group that holds nothing but NaT has nothing to name, and answers
+        # the fill value - like the plain forms of a group without any item;
+        # the group 1 names the positions of its extremes
+        ([0, 0, 1, 1], ["NaT", "NaT", "2020-01-01", "2020-02-01"], [-1, 2], [-1, 3]),
+        # the positions are the ones of the input - the NaT at the position 3
+        # is skipped, and does not shift the positions behind it
+        ([0, 0, 1, 1, 1], ["NaT", "2020-01-01", "2020-03-01", "NaT", "2020-02-01"], [1, 4], [1, 2]),
+    ],
+    ids=["group of NaT alone", "positions of input"],
+)
+def test_nan_argreductions_of_temporal_group_name_positions_of_input(impl, group_idx, a, desired_min, desired_max):
+    group_idx = np.array(group_idx)
+    a = np.array(a, dtype="datetime64[s]")
+    assert list(impl.aggregate(group_idx, a, func="nanargmin", size=2)) == desired_min
+    assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == desired_max
 
 
-def test_nan_argreductions_of_temporal_group_keep_positions_of_input(impl, request):
-    # the positions the nan argreductions name are the ones of the input -
-    # the values they skip do not shift them
-    group_idx = np.array([0, 0, 1, 1, 1])
-    a = np.array(
-        ["NaT", "2020-01-01", "2020-03-01", "NaT", "2020-02-01"],
-        dtype="datetime64[s]",
-    )
-    # the group 0 holds 2020-01-01 at the position 1, the group 1 holds
-    # 2020-02-01 at the position 4 - the NaT of the group 1 at the position 3
-    # is skipped, and the position of 2020-03-01 at the position 2 is the
-    # largest of the values that are left
-    assert list(impl.aggregate(group_idx, a, func="nanargmin", size=2)) == [1, 4]
-    assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == [1, 2]
+def test_nan_argreductions_of_temporal_group_skip_nat_beside_extreme_ticks(impl, request):
     # the numpy backend stands in a sentinel for the NaT of a row while it
     # reduces - the smallest tick for the nanargmax and the largest one for
     # the nanargmin - and both sentinels are timestamps of their own: the

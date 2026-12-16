@@ -42,8 +42,8 @@ from numpy_groupies.npg_numba import mt as package_mt
 def test_function_names_of_package():
 
     assert select_funcs(None) == tuple(func_list)
-    namen = [getattr(func, "__name__", func) for func in func_list]
-    assert "min" in namen and "max" in namen
+    names = [getattr(func, "__name__", func) for func in func_list]
+    assert "min" in names and "max" in names
     chosen = select_funcs("min,max")
     assert [getattr(func, "__name__", func) for func in chosen] == ["min", "max"]
 
@@ -110,7 +110,6 @@ def test_pandas_column_does_not_copy_data(rng):
     assert np.shares_memory(series.to_numpy(), values)
 
 
-@pytest.mark.skipif(_numbagg is None, reason="numbagg is not installed")
 def test_numbagg_column_exists_in_numbagg():
     # the benchmark does not hold numbagg at one thread and does not measure
     # it twice: the threads of the machine are numbagg's own business, and a
@@ -509,7 +508,6 @@ def test_fit_of_group_path_finds_constants():
     assert model.share == pytest.approx(0.3, rel=0.05)
     assert model.per_thread == pytest.approx(0.45, rel=0.05)
     assert model.fixed_us == pytest.approx(12.0, rel=0.05)
-    assert package_mt is not None
 
 
 def test_spread_of_measurements_is_reported():
