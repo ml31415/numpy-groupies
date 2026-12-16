@@ -21,12 +21,10 @@ import pytest
 
 from numpy_groupies import npg_numba
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
-from numpy_groupies.tests.helpers import deselect_when, impl_name, not_purepy
+from numpy_groupies.temporal import NAT_TICK as NAT
+from numpy_groupies.tests.helpers import INT64, deselect_when, impl_name, not_purepy
 
 pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
-
-NAT = np.iinfo(np.int64).min
-INT64_MAX = np.iinfo(np.int64).max
 
 # the pairs of numpy/numpy#33692: numpy's median and quantile at a half differ
 # where the two middles are an odd number of ticks apart and sum above zero
@@ -36,10 +34,8 @@ ISSUE_33692_PAIRS = [[0, 1], [0, 3], [-1, 2], [-3, 0], [-2, 1]]
 HALVES = [*ISSUE_33692_PAIRS, [2, 5], [-5, -2], [1, 2, 4, 6], [-6, -4, -2, -1], [NAT, 3, 4], [-1, 0, 0], [7]]
 
 
-def _cut_towards_zero(fr):
-    # (``int`` of a fraction cuts it towards zero, as numpy cuts the quotient of
-    # a duration)
-    return int(fr)
+# ``int`` of a fraction cuts it towards zero, as numpy cuts the quotient of a
+# duration
 
 
 def _grouped(groups):
@@ -110,11 +106,11 @@ def test_mean_and_median_of_extreme_ticks_are_exact(impl, rng, func, kind):
     # int64 reaches, the mean of dates (#278) - and the half of a tick cut
     # towards zero on both sides of it.  The nan forms leave the NaT out
     groups = [
-        [INT64_MAX - 2, INT64_MAX - 1],
+        [INT64.max - 2, INT64.max - 1],
         [NAT + 1, NAT + 2],
         [NAT + 1, NAT + 2, NAT + 4],
-        [NAT + 1, INT64_MAX - 1],
-        [NAT + 1, NAT, INT64_MAX - 1],
+        [NAT + 1, INT64.max - 1],
+        [NAT + 1, NAT, INT64.max - 1],
         [2**62, 2**62 + 1, 2**62 + 3],
         [-(2**62), -(2**62) - 1],
         [-(2**62), 2**62 + 5],
@@ -145,10 +141,10 @@ def test_quantile_sweep_is_monotonic_without_jump_at_half(impl, pair):
     group_idx = np.array([0, 0])
     qs = sorted({*np.linspace(0, 1, 101).tolist(), 0.49, 0.5, 0.51})
     actual = [int(np.asarray(impl.aggregate(group_idx, a, func="quantile", q=q)).view(np.int64)[0]) for q in qs]
-    desired = [_cut_towards_zero(pair[0] + (pair[1] - pair[0]) * Fraction(q)) for q in qs]
+    desired = [int(pair[0] + (pair[1] - pair[0]) * Fraction(q)) for q in qs]
     assert actual == desired
     assert actual == sorted(actual)
-    assert actual[qs.index(0.49)] == actual[qs.index(0.5)] == _cut_towards_zero(Fraction(sum(pair), 2))
+    assert actual[qs.index(0.49)] == actual[qs.index(0.5)] == int(Fraction(sum(pair), 2))
 
 
 @pytest.mark.parametrize(
@@ -265,7 +261,7 @@ def test_parallel_path_of_mean_is_exact(impl, rng, func, spread):
         ticks = rng.integers(-(2**62), 2**62, size, dtype=np.int64)
         # every group spans past int64: one tick near each end
         ticks[:groups] = NAT + 1 + rng.integers(0, 2**40, groups)
-        ticks[groups : 2 * groups] = INT64_MAX - rng.integers(0, 2**40, groups)
+        ticks[groups : 2 * groups] = INT64.max - rng.integers(0, 2**40, groups)
         group_idx[: 2 * groups] = np.tile(np.arange(groups), 2)
     a = ticks.view("m8[ns]")
     # a NaT in the groups of the first half - the plain mean answers NaT there
@@ -281,7 +277,7 @@ def test_parallel_path_of_mean_is_exact(impl, rng, func, spread):
         if func == "mean" and has_nat[g]:
             assert actual[g] == NAT
         else:
-            assert int(actual[g]) == _cut_towards_zero(Fraction(int(sums[g]), int(counts[g])))
+            assert int(actual[g]) == int(Fraction(int(sums[g]), int(counts[g])))
 
 
 def test_bare_tick_mean_poisons_nat_of_group():

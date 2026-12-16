@@ -22,12 +22,11 @@ import pytest
 from numpy_groupies.functions import answers_count, answers_flag, answers_one_per_item, answers_position
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.registry import function_names
+from numpy_groupies.temporal import NAT_TICK as NAT
 from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
 from numpy_groupies.tests.helpers import assert_refuses_alike, not_purepy, numba_only
 
 pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
-
-NAT = np.iinfo(np.int64).min
 
 # without a fill the numba kernels take the temporal values as they are; a
 # fill that is a number sends the call to the ticks.  A dtype of numbers is
