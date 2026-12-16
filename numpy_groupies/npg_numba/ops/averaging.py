@@ -190,6 +190,9 @@ _ROUNDING_FLOOR = np.uint64(2**54)
 # it changes alone, lies in an array of its own (measured: a fifth faster than
 # the three numbers of a group side by side, at 100,000 groups)
 _COUNT, _LOW = 0, 1
+_TALLY_COLUMNS = 2
+# the bytes of an int64 of the state: a count or a word of a sum
+_INT64_BYTES = 8
 
 
 @njit_stable(name="bits_of_int64")
@@ -465,7 +468,7 @@ def _mean_state_overload(
             # (the answer is written whole by the gate - no zeros to write first)
             return IntegerMeanState(
                 np.empty(n_groups, out_dtype),
-                np.zeros((n_groups, 2), np.int64),
+                np.zeros((n_groups, _TALLY_COLUMNS), np.int64),
                 np.zeros(n_groups, np.int64),
                 np.full(1, fill_value, out_dtype),
             )
@@ -502,8 +505,8 @@ def _mean_state_bytes(layout: StateLayout) -> int:
     output dtype and the count in an int64 - the running sum of inexact
     values is the answer, the one of integers two words beside the count."""
     if layout.in_dtype.kind in "iub":
-        return layout.out_dtype.itemsize + 3 * 8
-    return layout.out_dtype.itemsize + 8
+        return layout.out_dtype.itemsize + 3 * _INT64_BYTES
+    return layout.out_dtype.itemsize + _INT64_BYTES
 
 
 def _word_of_value(val: float) -> tuple[int, int]:
@@ -701,7 +704,7 @@ def _tick_mean_init(
     return TickMeanState(
         # (the answer is written whole by the gate - no zeros to write first)
         np.empty(n_groups, np.int64),
-        np.zeros((n_groups, 2), np.int64),
+        np.zeros((n_groups, _TALLY_COLUMNS), np.int64),
         np.zeros(n_groups, np.int64),
         np.zeros(n_groups, np.bool_),
         np.full(1, fill_value, np.int64),
@@ -712,7 +715,7 @@ def _tick_mean_state_bytes(layout: StateLayout) -> int:
     """The bytes the state of the mean of the ticks holds per group: the
     answer, the count and the two words of the sum in eight bytes each, and
     the flag of the poisoned groups as a byte."""
-    return 4 * 8 + 1
+    return 4 * _INT64_BYTES + 1
 
 
 def _tick_mean_update_factory(nans: bool) -> Callable[..., None]:
@@ -849,7 +852,7 @@ def _moment_state_bytes(layout: StateLayout) -> int:
     """The bytes the state of the moments holds per group: the running mean
     and the four powers of the deviations in the output dtype, the count of
     the values always in an int64."""
-    return 5 * layout.out_dtype.itemsize + 8
+    return 5 * layout.out_dtype.itemsize + _INT64_BYTES
 
 
 def _seed_extrema(st: "MomentState | StdState", a: npt.NDArray[np.number]) -> None:
@@ -1120,7 +1123,7 @@ def _std_state_bytes(layout: StateLayout) -> int:
     squares in the output dtype, the count of the values always in an int64,
     the deviations in the auxiliary dtype and the anchor in the dtype of the
     input."""
-    return layout.out_dtype.itemsize + 8 + layout.aux_dtype.itemsize + layout.in_dtype.itemsize
+    return layout.out_dtype.itemsize + _INT64_BYTES + layout.aux_dtype.itemsize + layout.in_dtype.itemsize
 
 
 def _std_update(st: StdState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
