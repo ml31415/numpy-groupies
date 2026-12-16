@@ -487,11 +487,14 @@ def test_fit_of_group_path_finds_constants():
 
 
 def test_spread_of_measurements_is_reported():
-    """The quality of the measurements - the fastest against the median."""
+    """The quality of the measurements - each median against its own fastest
+    call, the sequential and the parallel one; a slow parallel path is no spread."""
     rows = [
         {"seq_us": 100.0, "mt_us": 50.0, "seq_median_us": 110.0, "mt_median_us": 60.0},
         {"seq_us": 200.0, "mt_us": 100.0, "seq_median_us": 600.0, "mt_median_us": 300.0},
+        {"seq_us": 10.0, "mt_us": 100.0, "seq_median_us": 10.0, "mt_median_us": 100.0},
     ]
-    median, worst = mt._spread(rows)
-    assert median >= 1.0
-    assert worst >= median
+    actual = mt._spread(rows)
+    # the spreads 1.1, 1.2, 3.0, 3.0, 1.0, 1.0
+    desired = (1.2, 3.0)
+    assert actual == pytest.approx(desired)

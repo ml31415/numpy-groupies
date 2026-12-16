@@ -1008,17 +1008,12 @@ def _spread(rows: list) -> tuple[float, float]:
     was busy and that the numbers below are worth nothing - the tool says so
     instead of reporting them as if they were good.
     """
-    spreads = []
-    for row in rows:
-        fastest = row.get("seq_median_us")
-        if not fastest:
-            continue
-        medians = row.get("mt_median_us") or 0.0
-        for value in (row.get("seq_us"), row.get("mt_us")):
-            if value:
-                spreads.append(medians / value if value else 1.0)
-        if row.get("seq_median_us"):
-            spreads.append(row["seq_median_us"] / row["seq_us"] if row.get("seq_us") else 1.0)
+    spreads = [
+        row[median_key] / row[fastest_key]
+        for row in rows
+        for fastest_key, median_key in (("seq_us", "seq_median_us"), ("mt_us", "mt_median_us"))
+        if row.get(fastest_key) and row.get(median_key)
+    ]
     if not spreads:
         return 1.0, 1.0
     spreads.sort()
