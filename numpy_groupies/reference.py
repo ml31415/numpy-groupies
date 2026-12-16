@@ -982,7 +982,12 @@ def aggregate_ref_along_axis(
         aggregate_ref(labels, moved[index], func=func, size=n_groups, **kwargs)
         for index in np.ndindex(*moved.shape[:-1])
     ]
-    first = results[0]
+    # an empty dimension beside the axis leaves no slice: one of zeros tells the shape and dtype of an answer
+    first = (
+        results[0]
+        if results
+        else aggregate_ref(labels, np.zeros(moved.shape[-1], dtype=a.dtype), func=func, size=n_groups, **kwargs)
+    )
     ret = np.empty(moved.shape[:-1] + first.shape, dtype=first.dtype)
     for index, values in zip(np.ndindex(*moved.shape[:-1]), results):
         ret[index] = values
