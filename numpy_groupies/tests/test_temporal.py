@@ -24,7 +24,7 @@ import pytest
 from numpy_groupies.functions import QUANTILE_METHODS, answers_one_per_item
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when, impl_name, not_purepy, numpy_only
-from numpy_groupies.validation import QUANTILE_METHOD_UNKNOWN
+from numpy_groupies.validation import QUANTILE_METHOD_UNKNOWN, TEMPORAL_FUNCTION_REFUSED
 
 pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 
@@ -669,62 +669,38 @@ def test_temporal_fill_of_numbers_is_refused(impl, func, dtype, fill):
         impl.aggregate(group_idx, a, func=func, size=3, fill_value=fill)
 
 
-def test_timedelta_std_is_refused_like_numpy(impl):
-    group_idx = np.array([0, 0])
-    a = np.array([1, 3], dtype="m8[s]")
-    with pytest.raises(TypeError, match="not supported"):
-        impl.aggregate(group_idx, a, func="std", size=1)
-
-
 # ---------------------------------------------------------------------------
 # the refusals - numpy raises for all of these as well
 
-
-@pytest.mark.parametrize(
-    "func",
-    [
-        "sum",
-        "prod",
-        "cumsum",
-        "cumprod",
-        "median",
-        "var",
-        "std",
-        "skew",
-        "kurt",
-        "trapezoid",
-        "sumofsquares",
-    ],
-)
-def test_datetime_refusals(impl, func):
-    # the quantile and the percentile are not among them: numpy computes
-    # them of a datetime64 (numpy/numpy#11620, closed with
-    # numpy/numpy#11627), while the median it cannot - it adds two
-    # middles, and numpy has no addition of datetime64 values
-    kwargs = {"q": 0.5} if func in ("quantile", "percentile") else {}
-    group_idx = np.array([0, 0])
-    a = np.array(["2011-01-01", "2011-03-01"], dtype="M8[s]")
-    with pytest.raises(TypeError, match="not supported"):
-        impl.aggregate(group_idx, a, func=func, size=1, **kwargs)
+# the quantile and the percentile are not among the refusals of dates: numpy
+# computes them of a datetime64 (numpy/numpy#11620, closed with
+# numpy/numpy#11627), while the median it cannot - it adds two middles, and
+# numpy has no addition of datetime64 values
+_DATETIME_REFUSED = [
+    "sum",
+    "prod",
+    "cumsum",
+    "cumprod",
+    "median",
+    "var",
+    "std",
+    "skew",
+    "kurt",
+    "trapezoid",
+    "sumofsquares",
+]
+_TIMEDELTA_REFUSED = ["prod", "cumprod", "var", "std", "skew", "kurt", "trapezoid", "sumofsquares"]
 
 
 @pytest.mark.parametrize(
-    "func",
-    [
-        "prod",
-        "cumprod",
-        "var",
-        "std",
-        "skew",
-        "kurt",
-        "trapezoid",
-        "sumofsquares",
-    ],
+    ("dtype", "func"),
+    [("M8[s]", func) for func in _DATETIME_REFUSED] + [("m8[s]", func) for func in _TIMEDELTA_REFUSED],
 )
-def test_timedelta_refusals(impl, func):
+def test_temporal_refusals(impl, dtype, func):
     group_idx = np.array([0, 0])
-    a = np.array([1, 3], dtype="m8[s]")
-    with pytest.raises(TypeError, match="not supported"):
+    a = np.array([1, 3], dtype=np.int64).view(dtype)
+    words = TEMPORAL_FUNCTION_REFUSED.partition(" - ")[0].format(func=func, dtype=a.dtype)
+    with pytest.raises(TypeError, match=re.escape(words)):
         impl.aggregate(group_idx, a, func=func, size=1)
 
 
