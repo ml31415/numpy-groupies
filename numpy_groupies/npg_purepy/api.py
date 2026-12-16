@@ -492,18 +492,10 @@ def aggregate(
 
 aggregate.__doc__ = (
     """
-    This is the pure python implementation of aggregate. It is terribly slow.
-    Using the numpy version is highly recommended.
-
-    It computes with python numbers and needs no numpy.  Every function of
-    the package is there except the temporal values, the temporal fill
-    values of the other kind and the multidimensional output: axis, a
-    sequence of sizes, datetime64 and timedelta64 are refused.  It answers
-    in a list of python numbers - with ``dtype`` the ones of its kind
-    (``bool``, ``int``, ``float``, ``complex``, a python type of them taken
-    without numpy).  Its integers are exact and wrap in no dtype: an answer
-    a narrower integer dtype cannot hold is refused by the rule of the other
-    backends, checked on the exact answer.
+    The pure python implementation of aggregate: slow, needs no numpy, answers a list of python numbers
+    (with ``dtype``, the python numbers of its kind). Temporal values, ``axis``, ``out`` and a sequence
+    of sizes are refused. Integers are exact and wrap in no dtype; a narrower integer dtype is
+    range-checked on the exact answer.
     """
     + aggregate_common_doc
 )
