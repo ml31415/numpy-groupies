@@ -163,12 +163,16 @@ def assert_requested_dtype(impl, actual, dtype):
 
 
 def assert_same_result(actual, desired, func, rtol=10**-10, atol=0.0):
-    """Compare two answers of ``func``: per-group sequences, dates and durations exactly, numbers with a tolerance.
+    """Compare two answers of ``func``: per-group sequences, strings, dates and durations exactly, numbers with a
+    tolerance.
 
     ``atol`` is for answers that are zero, where two ways of computing a variance leave different residues.
     """
     if func in funcs_collecting:
         _assert_same_groups(actual, desired)
+    elif np.asarray(desired).dtype.kind == "U":
+        # strings are equal or not (pure python answers them in a list, whose dtype numpy guesses)
+        np.testing.assert_array_equal(actual, desired)
     elif np.asarray(desired).dtype.kind in "mM":
         # dates and durations are ticks of a unit: no tolerance, the same unit
         assert np.asarray(actual).dtype == desired.dtype
