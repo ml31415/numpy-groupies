@@ -15,7 +15,6 @@ and the float of their quotient is rounded once in both.
 """
 
 import re
-from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -28,6 +27,7 @@ from numpy_groupies.dtypes import (
 )
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.inputs import check_nton_shape
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
     EXACT_MEAN_GROUPS,
     FLOAT_MAX,
@@ -421,25 +421,24 @@ MEAN_GROUPS = {"small": np.array([1, 2], dtype=np.int64), **EXACT_MEAN_GROUPS}
 @pytest.mark.parametrize("func", ["mean", "nanmean"])
 @pytest.mark.parametrize("values", list(MEAN_GROUPS.values()), ids=list(MEAN_GROUPS))
 @pytest.mark.parametrize(
-    ("dtype", "fill_value", "desired_fill"),
+    ("dtype", "fill_value"),
     [
-        (np.float64, DEFAULT_FILL_VALUE, np.nan),
-        (np.float32, 2.5, 2.5),
+        (np.float64, DEFAULT_FILL_VALUE),
+        (np.float32, 2.5),
         # the default of a complex answer is a nan in both parts
-        (np.complex128, DEFAULT_FILL_VALUE, complex(np.nan, np.nan)),
-        (np.complex64, 1j, 1j),
+        (np.complex128, DEFAULT_FILL_VALUE),
+        (np.complex64, 1j),
     ],
 )
-def test_integer_mean_beyond_exact_window_exact(impl, func, values, dtype, fill_value, desired_fill):
+def test_integer_mean_beyond_exact_window_exact(impl, func, values, dtype, fill_value):
     # the mean is the float64 of the exact quotient of the exact total,
     # rounded once; a float32 or a complex dtype takes that float64 as it
-    # casts it, and the fill in that dtype (#312)
-    actual = impl.aggregate(
-        np.zeros(len(values), dtype=int), values, func=func, size=2, dtype=dtype, fill_value=fill_value
-    )
+    # casts it, and the fill in that dtype (#312) - as the reference takes it
+    kwargs = {"func": func, "size": 2, "dtype": dtype, "fill_value": fill_value}
+    group_idx = np.zeros(len(values), dtype=int)
+    actual = impl.aggregate(group_idx, values, **kwargs)
     assert_requested_dtype(impl, actual, dtype)
-    mean = float(Fraction(sum(int(value) for value in values), len(values)))
-    desired = np.array([mean, desired_fill]).astype(dtype)
+    desired = aggregate_ref(group_idx, values, **kwargs)
     # (the pure python implementation answers the python numbers of the kind
     # and not of the width, cast here as the arrays are; the parts compared
     # apart, for any nan of a complex number is a nan to numpy)

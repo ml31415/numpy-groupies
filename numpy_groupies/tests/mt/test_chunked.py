@@ -9,8 +9,6 @@ was read once, when the wrappers of the kernels were built at the import of
 the package, so the tests that steer it were comparing a call with itself.
 """
 
-from fractions import Fraction
-
 import numba as nb
 import numpy as np
 import pytest
@@ -21,6 +19,7 @@ from numpy_groupies.npg_numba import aggregate, mt
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.ops import averaging, order
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.mt.helpers import (
     CHUNKABLE,
     assert_same,
@@ -229,13 +228,10 @@ def test_integer_mean_folds_exact_sums(rng, low, high, dtype):
     f64 = np.dtype(np.float64)
     state_bytes = averaging._mean_state_bytes(StateLayout(f64, f64, values.dtype))
     assert is_planned_parallel(100, 2, len(values), state_bytes=state_bytes)
-    sums = np.zeros(100, dtype=object)
-    np.add.at(sums, group_idx, values.astype(object))
-    counts = np.bincount(group_idx, minlength=100)
-    want = [float(Fraction(int(total), int(count))) for total, count in zip(sums, counts)]
+    desired = aggregate_ref(group_idx, values, func="mean")
     for threads in thread_counts():
         nb.set_num_threads(threads)
-        np.testing.assert_array_equal(aggregate(group_idx, values, func="mean"), want)
+        np.testing.assert_array_equal(aggregate(group_idx, values, func="mean"), desired)
 
 
 def test_fault_of_indices_is_complained_about(rng):

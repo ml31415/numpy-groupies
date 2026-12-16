@@ -144,7 +144,8 @@ def test_running_functions_match_reference(impl, dtype, func):
 # not python's, which recovers an infinity from 3.14 on (#287) - numpy's
 # product of a group starts at 1 (#290), its running product at the first value;
 # a python list of them is multiplied by numpy's formula as well, an integer
-# among them included (#306)
+# among them included (#306), and ordered lexicographically as numpy orders
+# its complex values (#343)
 _INF = complex(np.inf, np.inf)
 _PARTS_CASES = {
     "cummax-imaginary-nan": ("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),
@@ -173,16 +174,20 @@ _PARTS_CASES = {
 @pytest.mark.parametrize(
     ("case", "dtype", "form"),
     [(case, dtype, "array") for case in _PARTS_CASES for dtype in (np.complex64, np.complex128)]
-    + [(case, np.complex128, "list") for case, (func, _values) in _PARTS_CASES.items() if func.endswith("prod")],
+    + [
+        (case, np.complex128, "list")
+        for case, (func, _values) in _PARTS_CASES.items()
+        if func.endswith(("prod", "cummax", "cummin"))
+    ],
 )
 def test_products_and_running_functions_match_reference_in_both_parts(impl, case, dtype, form, skip_negative_idx):
     """Each part of the answer against the group loop - a nan in one part of
     a complex value is a nan of the whole value to numpy's testing, whatever
     the other part holds, and a zero equals a negative zero, so the signs of
     the zeros are compared on their own.  A skipped row in front of the group
-    leaves it pending.  The values of the products as a list are python's
-    numbers, which the pure python implementation multiplies by numpy's
-    formula as well (#306)."""
+    leaves it pending.  The values of the products and the running extremes
+    as a list are python's numbers, which the pure python implementation
+    multiplies by numpy's formula (#306) and orders by numpy's order as well."""
     if form == "list" and not is_purepy(impl):
         pytest.skip("numpy and numba read a list as the array of it")
     func, values = _PARTS_CASES[case]
@@ -265,14 +270,22 @@ def test_median_of_poisoned_group(impl, a_dtype, poisoned_part):
     assert np.isnan(res[0].real) and np.isnan(res[0].imag), res[0]
 
 
-@pytest.mark.parametrize("a_dtype", [np.complex64, np.complex128], ids=["complex64", "complex128"])
+@pytest.mark.parametrize(
+    ("a_dtype", "form"),
+    [(np.complex64, "array"), (np.complex128, "array"), (np.complex128, "list")],
+    ids=["complex64", "complex128", "complex128-list"],
+)
 @pytest.mark.parametrize("reverse", [False, True], ids=["ascending", "descending"])
-def test_sort(impl, a_dtype, reverse):
-    # sorting follows numpy's lexicographic complex order
+def test_sort(impl, a_dtype, form, reverse):
+    # sorting follows numpy's lexicographic complex order - of a list of
+    # python's complex numbers too, which python orders by no comparison
+    if form == "list" and not is_purepy(impl):
+        pytest.skip("numpy and numba read a list as the array of it")
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([3 + 1j, 1 + 2j, 1 - 5j, 1 + 5j]).astype(a_dtype)
 
-    res = np.asarray(impl.aggregate(group_idx, a, func="sort", reverse=reverse))
+    values = a.tolist() if form == "list" else a
+    res = np.asarray(impl.aggregate(group_idx, values, func="sort", reverse=reverse))
     assert_result_dtype(impl, res, a_dtype)
     order = slice(None, None, -1) if reverse else slice(None)
     expected = np.concatenate([np.sort(a[group_idx == grp])[order] for grp in range(2)])
@@ -563,10 +576,15 @@ def test_list_input(impl):
     assert_result_dtype(impl, res, np.complex128)
 
 
+@pytest.mark.parametrize("form", ["array", "list"])
 @pytest.mark.parametrize("func", complex_order_funcs + complex_arg_funcs)
-def test_order_functions_follow_numpy_lexicographic(impl, func):
+def test_order_functions_follow_numpy_lexicographic(impl, func, form):
     # the traps tell magnitude, real part alone and lexicographic order apart;
-    # -0.0 against 0.0 pins that a tie keeps the first of the two, like np.min
+    # -0.0 against 0.0 pins that a tie keeps the first of the two, like np.min.
+    # A list of python's complex numbers, which python orders by no
+    # comparison, is ordered as numpy orders the array of them
+    if form == "list" and not is_purepy(impl):
+        pytest.skip("numpy and numba read a list as the array of it")
     group_idx = np.array([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
     a = np.array(
         [
@@ -585,7 +603,8 @@ def test_order_functions_follow_numpy_lexicographic(impl, func):
         ]
     )
 
-    res = np.asarray(impl.aggregate(group_idx, a, func=func, size=6))
+    values = a.tolist() if form == "list" else a
+    res = np.asarray(impl.aggregate(group_idx, values, func=func, size=6))
     expected = aggregate_ref(group_idx, a, func=func, size=6)
     np.testing.assert_array_equal(res, np.asarray(expected))
 

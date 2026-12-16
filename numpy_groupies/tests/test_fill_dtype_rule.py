@@ -381,7 +381,7 @@ _ANSWERED_CALLS = [
         {"func": "argmin", "fill_value": 255, "dtype": np.uint8},
         {"func": "len", "fill_value": True, "dtype": np.int16},
     ),
-    # the fill of a flag
+    # the fill of a flag, a flag in every backend
     *_calls(INTS)(
         {"func": "any", "fill_value": 1},
         {"func": "all", "fill_value": np.True_, "dtype": bool},
@@ -469,11 +469,12 @@ def _call_id(call):
 def _assert_answers_alike(impl, got, want, dtype=None):
     """The answer of a backend is the one of the measure, in its values and,
     where the backend has one, in its dtype - the ``dtype`` the call asks
-    for in every backend, pure python's in the python numbers of its kind."""
+    for in every backend, pure python's in the python numbers of its kind,
+    and of a flag in python's flags."""
     np.testing.assert_array_equal(np.asarray(got, dtype=want.dtype), want)
     if dtype is not None:
         assert_requested_dtype(impl, got, want.dtype)
-    elif not is_purepy(impl):
+    elif not is_purepy(impl) or want.dtype == bool:
         assert np.asarray(got).dtype == want.dtype
 
 
@@ -618,6 +619,14 @@ _COMPUTED_IN_THE_ANSWER = [
     *_calls(BEYOND_2_53, np.array([0, 0, 0, -1]), skip_negative_idx=True)(
         {"func": "cumsum", "fill_value": 1.5}, {"func": "cumprod", "fill_value": 1.5}
     ),
+    # narrower values folded into the answer by ``ufunc.at``, cast to its
+    # dtype once before (a product int8 does not hold)
+    *_calls(np.array([100, -3, 5, 7], dtype=np.int8), np.array([0, 0, 0, 2]))(
+        {"func": "prod", "dtype": np.int64},
+        {"func": "max", "dtype": np.int64},
+        {"func": "nanmin", "dtype": np.float64},
+    ),
+    *_calls(FLOATS32)({"func": "max", "dtype": np.float64}),
 ]
 
 

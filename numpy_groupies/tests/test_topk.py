@@ -320,8 +320,6 @@ def test_long_rows_match_reference(impl, rng, largest, dtype):
     if np.dtype(dtype).kind == "c":
         a = a + 1j * rng.integers(0, 3, 400)
     if is_purepy(impl):
-        if np.dtype(dtype).kind == "c":
-            pytest.skip("python orders no complex values")
         group_idx, a = group_idx.tolist(), a.tolist()
     got = impl.aggregate(group_idx, a, func="topk", k=40, largest=largest)
     want = aggregate_ref(np.asarray(group_idx), np.asarray(a), func="topk", k=40, largest=largest)

@@ -19,6 +19,27 @@ from numpy_groupies.typing import AFillScalar, AResult, AScalar
 from numpy_groupies.validation import is_scalar_input, is_string_dtype
 
 
+def fold_at(
+    ufunc: np.ufunc, ret: npt.NDArray[np.generic], group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any] | AScalar
+) -> None:
+    """Fold the values into the answer of their groups in place, by
+    ``ufunc.at(ret, group_idx, a)``.
+
+    ``ufunc.at`` takes its fast loop only for values of the dtype of the
+    answer; values it has to cast on the way (``int8`` into an ``int64``
+    answer) cost many times as much.  Where the dtype of the answer holds
+    every value, they are cast once before - the cast ``ufunc.at`` makes of
+    each of them.  The cast is a copy of the values in the dtype of the
+    answer (eight times the memory of ``int8`` values in ``int64``), where
+    ``ufunc.at`` casts in buffers.  A python number (a scalar input) is one
+    value and is folded as it is, a weak scalar to numpy.
+    """
+    values_dtype = getattr(a, "dtype", None)
+    if values_dtype is not None and np.can_cast(values_dtype, ret.dtype):
+        a = cast("npt.NDArray[Any]", a).astype(ret.dtype, copy=False)
+    ufunc.at(ret, group_idx, a)
+
+
 def sum_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
@@ -75,7 +96,7 @@ def prod_op(
     ret = np.full(size, fill_value, dtype=dtype)
     if fill_value != 1:
         ret[group_idx] = 1  # product starts from 1
-    np.multiply.at(ret, group_idx, a)
+    fold_at(np.multiply, ret, group_idx, a)
     return ret
 
 
@@ -234,7 +255,7 @@ def min_op(
     if fill_value != dmax:
         ret[group_idx] = dmax  # min starts from maximum
     with np.errstate(invalid="ignore"):
-        np.minimum.at(ret, group_idx, a)
+        fold_at(np.minimum, ret, group_idx, a)
     return ret
 
 
@@ -259,7 +280,7 @@ def max_op(
     if fill_value != dmin:
         ret[group_idx] = dmin  # max starts from minimum
     with np.errstate(invalid="ignore"):
-        np.maximum.at(ret, group_idx, a)
+        fold_at(np.maximum, ret, group_idx, a)
     return ret
 
 

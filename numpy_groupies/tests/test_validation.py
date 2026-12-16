@@ -34,6 +34,7 @@ from numpy_groupies.validation import (
     check_temporal_dtype,
     check_topk_input,
     check_topk_k,
+    fill_unit_refusal,
     name_dtype,
     name_numpy_dtype,
     position_or_count_refusal,
@@ -307,6 +308,28 @@ def test_check_fill_kind_refuses(fill, values, words):
     with pytest.raises(TypeError) as raised:
         check_fill_kind(fill, values)
     assert str(raised.value) == f"fill_value {fill!r} {words}"
+
+
+@pytest.mark.parametrize(
+    ("build", "arguments", "message"),
+    [
+        # a date or a duration of another unit that the unit of the values
+        # holds no whole number of ticks of (#335)
+        (
+            fill_unit_refusal,
+            (np.timedelta64(-1500, "ms"), np.dtype("m8[s]")),
+            (
+                "fill_value np.timedelta64(-1500,'ms') is no whole number of the ticks of timedelta64[s], "
+                "the unit of the values - read in it, the fill would be cut"
+            ),
+        ),
+    ],
+    ids=_named,
+)
+def test_refusal_builders(build, arguments, message):
+    """The words of the complaints the backends raise where the check is
+    theirs - the rule book builds them."""
+    assert str(build(*arguments)) == message
 
 
 @pytest.mark.parametrize(
