@@ -13,7 +13,6 @@ import numpy as np
 import pytest
 
 from numpy_groupies.functions import QUANTILE_METHODS
-from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, assert_matches_the_group_loop_values
 from numpy_groupies.validation import PERCENTILE_OUT_OF_RANGE, QUANTILE_METHOD_UNKNOWN, QUANTILE_OUT_OF_RANGE
 
@@ -21,77 +20,63 @@ _QUANTILES = (0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0)
 _METHODS = ("linear", "lower", "higher", "midpoint", "nearest")
 
 
-def _compare(impl, block, func, **kwargs):
-    """The result of the backend against the reference, group by group."""
-    assert_matches_the_group_loop_values(impl, block.group_idx, block.a, func, block.size, rtol=1e-12, **kwargs)
-
-
 @pytest.mark.parametrize("q", _QUANTILES)
 @pytest.mark.parametrize("method", _METHODS)
 def test_answers_like_numpy(impl, block, q, method):
     """Every group answers with the quantile of its values, interpolated as numpy does."""
-    _compare(impl, block, "quantile", q=q, method=method)
+    assert_matches_the_group_loop_values(
+        impl, block.group_idx, block.a, "quantile", block.size, rtol=1e-12, q=q, method=method
+    )
 
 
 @pytest.mark.parametrize("q", _QUANTILES)
 def test_percentile_answers_like_numpy(impl, block, q):
     """The percentile is the quantile in percent."""
-    _compare(impl, block, "percentile", q=q)
+    assert_matches_the_group_loop_values(impl, block.group_idx, block.a, "percentile", block.size, rtol=1e-12, q=q)
 
 
 def test_without_q_asked_for_is_median(impl, block):
     """Without a quantile of its own the function answers the median."""
-    _compare(impl, block, "quantile")
+    assert_matches_the_group_loop_values(impl, block.group_idx, block.a, "quantile", block.size, rtol=1e-12)
 
 
-@pytest.mark.parametrize("func", ["quantile", "percentile"])
-def test_nan_poisons_group(impl, block, func):
-    """A nan in a group makes the whole group answer with a nan, like the median does."""
-    kwargs = {"q": 0.5} if func == "quantile" else {"q": 50.0}
-    actual = impl.aggregate(block.group_idx, block.a_nans, func=func, size=block.size, **kwargs)
-    desired = aggregate_ref(block.group_idx, block.a_nans, func=func, size=block.size, **kwargs)
-    np.testing.assert_allclose(actual, desired, rtol=1e-12, equal_nan=True)
+@pytest.mark.parametrize(
+    ("func", "values", "kwargs"),
+    [
+        # a nan in a group makes the whole group answer with a nan, like the
+        # median does
+        ("quantile", "a_nans", {"q": 0.5}),
+        ("percentile", "a_nans", {"q": 50.0}),
+        # the nan variants leave the nans out and answer for the values that
+        # are left
+        ("nanquantile", "a_nans", {"q": 0.5}),
+        ("nanpercentile", "a_nans", {"q": 25.0}),
+        # the complex groups are ordered lexicographically, like the median
+        # orders them, and keep their complex dtype
+        ("quantile", "a_complex", {"q": 0.5}),
+    ],
+)
+def test_values_of_block_answer_as_reference(impl, block, func, values, kwargs):
+    a = getattr(block, values)
+    assert_matches_the_group_loop_values(impl, block.group_idx, a, func, block.size, rtol=1e-12, **kwargs)
 
 
-def test_nan_variant_skips_nans(impl, block):
-    """The nan variant leaves the nans out and answers for the values that are left."""
-    actual = impl.aggregate(block.group_idx, block.a_nans, func="nanquantile", q=0.5, size=block.size)
-    desired = aggregate_ref(block.group_idx, block.a_nans, func="nanquantile", q=0.5, size=block.size)
-    np.testing.assert_allclose(actual, desired, rtol=1e-12, equal_nan=True)
-
-
-def test_nan_percentile_skips_nans(impl, block):
-    """The nan variant leaves the nans out and answers for the values that are left."""
-    actual = impl.aggregate(block.group_idx, block.a_nans, func="nanpercentile", q=25.0, size=block.size)
-    desired = aggregate_ref(block.group_idx, block.a_nans, func="nanpercentile", q=25.0, size=block.size)
-    np.testing.assert_allclose(actual, desired, rtol=1e-12, equal_nan=True)
-
-
-def test_q_out_of_range_is_refused(impl, block):
-    """A quantile below 0 or above 1 is not a quantile."""
-    with pytest.raises(ValueError, match=re.escape(QUANTILE_OUT_OF_RANGE)):
-        impl.aggregate(block.group_idx, block.a, func="quantile", q=1.5, size=block.size)
-    with pytest.raises(ValueError, match=re.escape(PERCENTILE_OUT_OF_RANGE)):
-        impl.aggregate(block.group_idx, block.a, func="percentile", q=-1.0, size=block.size)
-
-
-def test_unknown_interpolation_method_is_refused(impl, block):
-    """A method numpy does not know is not one this package knows either."""
-    message = QUANTILE_METHOD_UNKNOWN.format(method="cubic", known=sorted(QUANTILE_METHODS))
+@pytest.mark.parametrize(
+    ("func", "kwargs", "message"),
+    [
+        ("quantile", {"q": 1.5}, QUANTILE_OUT_OF_RANGE),
+        ("percentile", {"q": -1.0}, PERCENTILE_OUT_OF_RANGE),
+        (
+            "quantile",
+            {"q": 0.5, "method": "cubic"},
+            QUANTILE_METHOD_UNKNOWN.format(method="cubic", known=sorted(QUANTILE_METHODS)),
+        ),
+    ],
+    ids=["quantile beyond 1", "percentile below 0", "unknown method"],
+)
+def test_argument_out_of_its_range_is_refused(impl, block, func, kwargs, message):
     with pytest.raises(ValueError, match=re.escape(message)):
-        impl.aggregate(block.group_idx, block.a, func="quantile", q=0.5, method="cubic", size=block.size)
-
-
-def test_complex_group_keeps_complex_dtype(impl, block):
-    """The complex groups are ordered lexicographically, like the median orders them.
-
-    numpy's own quantile takes real values only, so the reference computes
-    the quantile of a complex group the way numpy orders the complex values
-    in its median.
-    """
-    actual = impl.aggregate(block.group_idx, block.a_complex, func="quantile", q=0.5, size=block.size)
-    desired = aggregate_ref(block.group_idx, block.a_complex, func="quantile", q=0.5, size=block.size)
-    np.testing.assert_allclose(actual, desired, rtol=1e-12, equal_nan=True)
+        impl.aggregate(block.group_idx, block.a, func=func, size=block.size, **kwargs)
 
 
 @pytest.mark.parametrize("method", ["linear", "midpoint"])

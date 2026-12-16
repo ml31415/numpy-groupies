@@ -20,63 +20,55 @@ from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values
 from numpy_groupies.validation import FILL_NOT_COUNT
 
 
-def _compare(impl, group_idx, a, func, size=None, **kwargs):
-    """The result of the backend against the reference, group by group."""
-    assert_matches_the_group_loop_values(impl, group_idx, a, func, size, **kwargs)
+@pytest.mark.parametrize(
+    ("func", "values"),
+    [
+        ("nunique", "a"),
+        # the nans of a group count once among themselves, like pandas counts
+        # them; the nan variant counts the values that are left
+        ("nunique", "a_nans"),
+        ("nannunique", "a_nans"),
+        # a nan in either part of a complex value is a nan
+        ("nunique", "a_complex"),
+        ("nannunique", "a_complex"),
+    ],
+)
+def test_distinct_values_of_every_group(impl, block, func, values):
+    assert_matches_the_group_loop_values(impl, block.group_idx, getattr(block, values), func, block.size)
 
 
-def test_distinct_values_of_every_group(impl, block):
-    """Every group answers with the number of the distinct values it holds."""
-    _compare(impl, block.group_idx, block.a, "nunique", block.size)
-
-
-def test_nans_of_group_are_one_value(impl, block):
-    """The nans of a group count once among themselves, like pandas counts them."""
-    _compare(impl, block.group_idx, block.a_nans, "nunique", block.size)
-
-
-def test_nan_variant_leaves_nans_out(impl, block):
-    """The nan variant counts the distinct values of the values that are left."""
-    _compare(impl, block.group_idx, block.a_nans, "nannunique", block.size)
-
-
-def test_distinct_values_of_complex_group(impl, block):
-    """A complex group counts its distinct values, a nan in either part being one."""
-    _compare(impl, block.group_idx, block.a_complex, "nunique", block.size)
-    _compare(impl, block.group_idx, block.a_complex, "nannunique", block.size)
-
-
-def test_equal_values_count_once(impl):
-    """The values that are equal are one value, whatever their type is."""
-    group_idx = np.zeros(6, dtype=int)
-    a = np.array([1.0, 1, 1.0, 0.0, -0.0, np.nan])
-    _compare(impl, group_idx, a, "nunique")
-
-
-def test_distinct_values_of_integers_and_booleans(impl):
-    """The integers and the booleans count as the numbers they are."""
-    group_idx = np.array([0, 0, 0, 1, 1, 1])
-    a = np.array([1, 2, 2, True, False, True])
-    _compare(impl, group_idx, a, "nunique")
+_NAN_GROUP_IDX = [0, 0, 0, 1, 2, 2]
+_FLOAT_NANS = [np.nan, np.nan, np.nan, 1.0, np.nan, 1.0]
+_COMPLEX_NANS = [np.nan + 0j, complex(1, np.nan), np.nan, 1 + 0j, complex(np.nan, 1), 1 + 0j]
 
 
 @pytest.mark.parametrize(
-    "a",
+    ("func", "group_idx", "a", "kwargs"),
     [
-        [np.nan, np.nan, np.nan, 1.0, np.nan, 1.0],
-        [np.nan + 0j, complex(1, np.nan), np.nan, 1 + 0j, complex(np.nan, 1), 1 + 0j],
+        # the values that are equal are one value, whatever their type is
+        ("nunique", [0] * 6, [1.0, 1, 1.0, 0.0, -0.0, np.nan], {}),
+        ("nunique", [0, 0, 0, 1, 1, 1], [1, 2, 2, True, False, True], {}),
+        # a group of nothing but nans keeps the fill value in the nan variant,
+        # as the group the labels never name does
+        ("nunique", _NAN_GROUP_IDX, _FLOAT_NANS, {"size": 4, "fill_value": 7}),
+        ("nannunique", _NAN_GROUP_IDX, _FLOAT_NANS, {"size": 4, "fill_value": 7}),
+        ("nunique", _NAN_GROUP_IDX, _COMPLEX_NANS, {"size": 4, "fill_value": 7}),
+        ("nannunique", _NAN_GROUP_IDX, _COMPLEX_NANS, {"size": 4, "fill_value": 7}),
+        # a group without values takes the fill value
+        ("nunique", [0, 0], [1.0, 2.0], {"size": 3}),
     ],
-    ids=["float", "complex"],
+    ids=[
+        "equal values",
+        "integers and flags",
+        "nans",
+        "nans of nan variant",
+        "complex nans",
+        "complex nans of nan variant",
+        "absent group",
+    ],
 )
-def test_group_of_nans_is_one_value(impl, a):
-    """The plain function counts the nans of a group as one value, the nan
-    variant leaves them out - and a group of nothing but nans keeps the fill
-    value there, as the group the labels never name does.  The fill is no
-    count: the default fill of zero hid what a group of nans answered."""
-    group_idx = np.array([0, 0, 0, 1, 2, 2])
-    a = np.array(a)
-    _compare(impl, group_idx, a, "nunique", size=4, fill_value=7)
-    _compare(impl, group_idx, a, "nannunique", size=4, fill_value=7)
+def test_distinct_values_of_group_answer_as_reference(impl, func, group_idx, a, kwargs):
+    assert_matches_the_group_loop_values(impl, np.array(group_idx), np.array(a), func, **kwargs)
 
 
 def test_result_is_count(impl):
@@ -85,14 +77,6 @@ def test_result_is_count(impl):
     a = np.array([1.0, 1.0, 2.0])
     actual = impl.aggregate(group_idx, a, func="nunique")
     assert np.issubdtype(np.asarray(actual).dtype, np.integer)
-
-
-def test_absent_group_takes_fill_value(impl):
-    """A group without values has no distinct values, and takes the fill value."""
-    group_idx = np.array([0, 0])
-    a = np.array([1.0, 2.0])
-    actual = impl.aggregate(group_idx, a, func="nunique", size=3)
-    np.testing.assert_array_equal(actual, [2, 0, 0])
 
 
 def test_unconvertible_fill_value_is_refused(impl):
