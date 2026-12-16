@@ -14,7 +14,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 3. **A refusal comes before the computation** and, wherever possible, depends on the dtypes and the arguments of the call alone, not on the data.
 4. **One rule for every implementation.** NumPy, Numba and pure Python answer alike; the group loop of `aggregate_ref` is the yardstick they are measured against. Where an implementation cannot follow, the exception is named on this page.
 5. **Rather uniform than documented.** A behaviour that explains itself is preferred over one that needs a paragraph.
-6. **A `TypeError` for the wrong kind, a `ValueError` for the wrong value.** A string as the fill of numbers is a `TypeError`; a number the answer cannot hold is a `ValueError`.
+6. **A `TypeError` for the wrong kind, a `ValueError` for the wrong value, an `OutOfRangeError` for a value out of the range of a dtype.** A string as the fill of numbers is a `TypeError`; a number inside the range that the answer does not hold exactly (`3.5` or a nan among integers, `-1500 ms` among seconds) is a `ValueError`; a number out of the range of the dtype (`300` in `int8`, a tick beyond `int64`, an answer beyond a narrower integer dtype) is a `numpy_groupies.OutOfRangeError`, which is a `ValueError` and an `OverflowError` at once, so that either `except` catches it (#357).
 
 ## Labels and skipped rows
 
@@ -32,7 +32,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | A sum of flags is an integer, never `bool`. | #302 | in force |
 | An overflow inside the derived dtype itself (a sum beyond `int64`) wraps silently, as in numpy. This is a design decision; the pure Python implementation computes with Python integers and stays exact. | #318 | in force |
 | **A wider dtype is computed in.** Where `dtype=` is wider than the derived dtype, the call computes in it from the start: `sum` of `int8` in `int64`, of `float32` in `float64`, real values in a complex dtype. | #294 | in force |
-| **A narrower integer dtype is cast into with a range check.** The call computes in the derived dtype; an answer the requested dtype cannot hold is a `ValueError`. `sum` of `[100, 100, 100]` in `int8` is refused, `sum` of `[1, 2, 3]` in `int8` is `6`. Positions and counts are checked on the answer, not on the number of rows. | #318 | in force |
+| **A narrower integer dtype is cast into with a range check.** The call computes in the derived dtype; an answer the requested dtype cannot hold is an `OutOfRangeError`. `sum` of `[100, 100, 100]` in `int8` is refused, `sum` of `[1, 2, 3]` in `int8` is `6`. Positions and counts are checked on the answer, not on the number of rows. | #318, #357 | in force |
 | **A float answer takes no integer dtype**: a `TypeError`. That holds for float values in any function, and for `mean`, `var`, `std`, `median`, `quantile` and their relatives of integers. (This takes back the cut towards zero of #284.) | #344 | in force |
 | A float answer in a narrower float dtype is rounded to it (`float64` values, `dtype=float32`): the same kind. An exact integer mean asked for in `float32` is rounded twice, through `float64`. | #312 | in force |
 | `dtype=object` is a `TypeError`, except for `array` and callables. | #265 | in force |
@@ -46,7 +46,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | The fill is checked first, before the input, in every implementation. | #256 | in force |
 | **A fill is never cut.** | #268 | in force |
 | **The fill is decided by its value.** A number is taken if the dtype of the answer holds its value exactly: `3.0` among integers is the integer `3`. | #344 | in force |
-| Where the answer does not hold the fill: without `dtype=` the answer widens for it (`3.5` among integers answers `float64`; `300` among `int8` answers `int32`); with `dtype=` the call is refused with a `ValueError`. | #268, #344 | in force |
+| Where the answer does not hold the fill: without `dtype=` the answer widens for it (`3.5` among integers answers `float64`; `300` among `int8` answers `int32`); with `dtype=` the call is refused: a number out of the range of the dtype with an `OutOfRangeError`, one inside it that the dtype does not hold exactly with a `ValueError`. | #268, #344, #357 | in force |
 | A fill that is no number (a string, a date among numbers) is a `TypeError`. | #249 | in force |
 | A fill is one value: a sequence is no fill of an answer of one number or flag per group, and a date or a duration no fill of a flag - a `TypeError` in every implementation. `array`, `sort` and `topk` have rules of their own. | #328 | in force |
 | "Exactly" is asked where the answer is an integer or a flag. A float fill of a float answer is rounded to its precision and checked for the range only. | #275 | in force |
@@ -65,7 +65,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | The mean of dates is supported (numpy's `np.mean` refuses it). | #340 | in force |
 | **The answer keeps the dtype of the values.** A `dtype=` other than that is a `TypeError`: no ticks in a numeric dtype, no other unit. Positions, counts and flags keep their own rule. | #340 | in force |
 | **A fill of another unit is decided by its value**, like a number: it is read in the unit of the values where that unit holds it exactly (`5000 ms` among seconds), and refused with a `ValueError` where not (`-1500 ms` among seconds). | #335 | in force |
-| Also taken as fill: a plain integer as a tick of the unit, NaT of any unit, a nan as "no fill". A fraction, an infinity, a string are a `TypeError`. A tick beyond `int64` is a `ValueError`, and so is a fill of a position or a count beyond `int64`, in every implementation. | #263, #264, #338 | in force |
+| Also taken as fill: a plain integer as a tick of the unit, NaT of any unit, a nan as "no fill". A fraction, an infinity, a string are a `TypeError`. A tick beyond `int64` is an `OutOfRangeError`, and so is a fill of a position or a count beyond `int64`, in every implementation. | #263, #264, #338, #357 | in force |
 | NaT in a plain `argmin` / `argmax` answers the `fill_value`. | #251 | in force |
 | The skipped row of a per-row answer holds the NaT tick. | #254 | in force |
 
@@ -85,7 +85,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | A bare kernel checks its fill as `aggregate()` does, through one shared check. | #292 | in force |
 | Kernels stay callable from `@njit`; no Python call in a compiled path. | #272 | in force |
 | **From `@njit` the type of the fill decides, not its value**: a float fill among integers answers `float64`, also `5.0`. The dtype of the answer is fixed when the caller is compiled. This exception cannot be removed. | #292 | in force |
-| From `@njit` an integer fill, and a `float64` fill of `float32` values, keep the dtype of the answer and are range-checked when the call runs. A string fill longer than the values is a `ValueError`. | #292, #268 | in force |
+| From `@njit` an integer fill, and a `float64` fill of `float32` values, keep the dtype of the answer and are range-checked when the call runs (an `OutOfRangeError`). A string fill longer than the values is a `ValueError`. | #292, #268 | in force |
 | Known gap: a bare kernel computes straight into its output dtype and does not run the range check of a narrower integer dtype. | #318 | open |
 
 ## The pure Python implementation

@@ -37,6 +37,7 @@ from numpy_groupies.validation import (
     OBJECT_COLUMN_NOT_FOR_NUMBA,
     STRINGS_NOT_COMPILED,
     TOO_LARGE_SIZE_PREFIX,
+    OutOfRangeError,
     check_string_function,
     count_groups,
     is_integer_dtype,
@@ -271,9 +272,9 @@ def plan_fill(fill_type: Any, out_dtype: np.dtype) -> tuple[np.dtype, Callable[.
     A kernel takes no dtype, so the answer widens by the type of the fill: a
     float fill of integers gives float64, whatever its value.  What depends on
     the value - an integer or a float beyond the range of the answer, a string
-    longer than the strings of the values - is asked at run time and refused
-    with a ``ValueError``: the answer cannot widen for a value compiled code
-    meets after its type is fixed.  What depends on the type alone is refused
+    longer than the strings of the values - is asked at run time and refused,
+    with an ``OutOfRangeError`` and a ``ValueError``: the answer cannot widen
+    for a value compiled code meets after its type is fixed.  What depends on the type alone is refused
     here, in the words of the python call - with the type where the value
     would stand.
     """
@@ -376,7 +377,7 @@ def take_fill(fill_value: Any, plan: tuple[()]) -> Any:
 def raise_fill_out_of_range(head: str, fill_value: Any, tail: str) -> None:
     """The complaint about an integer fill out of the range of the answer,
     built in a function of its own (see ``raise_too_large_for_size``)."""
-    raise ValueError(head + str(fill_value) + tail)
+    raise OutOfRangeError(head + str(fill_value) + tail)
 
 
 def fit_integer_fill(fill_value: Any, plan: tuple[int, int, str, str]) -> Any:
@@ -502,12 +503,12 @@ def _raise_answer_out_of_range_overload(out: Any, answer: Any) -> Callable[..., 
         # string - that one value is spelled out
         def _raise_int64(out: Any, answer: Any) -> None:
             text = "-9223372036854775808" if answer == INT64_MIN else str(answer)
-            raise ValueError(head + text + tail)
+            raise OutOfRangeError(head + text + tail)
 
         return _raise_int64
 
     def _raise(out: Any, answer: Any) -> None:
-        raise ValueError(head + str(answer) + tail)
+        raise OutOfRangeError(head + str(answer) + tail)
 
     return _raise
 
@@ -553,7 +554,7 @@ def fit_float32_fill(fill_value: Any, plan: tuple[str]) -> Any:
     """The float fill value of an answer of float32 or complex64, refused
     beyond the range of its finite values - ``plan`` holds the complaint."""
     if _is_beyond_float32(fill_value.real) or _is_beyond_float32(fill_value.imag):
-        raise ValueError(plan[0])
+        raise OutOfRangeError(plan[0])
     return fill_value
 
 

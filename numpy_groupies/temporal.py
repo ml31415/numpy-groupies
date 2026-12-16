@@ -199,9 +199,9 @@ def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype) -> None:
     type: numpy would refuse it in words of its own or cut the fraction off,
     depending on the stage that reads it first.  A fill of the other kind is
     refused in the words of the kinds, a tick beyond int64 as out of its
-    range, and a date or a duration of another unit that the unit of the
-    values holds no whole number of ticks of with a ``ValueError``
-    (``resolve_temporal_value_tick``).
+    range (an ``OutOfRangeError``), and a date or a duration of another unit
+    that the unit of the values holds no whole number of ticks of with a
+    ``ValueError`` (``resolve_temporal_value_tick``).
     """
     _check_fill_kind(fill_value, a_dtype)
     if is_tick_number(fill_value):
@@ -224,7 +224,7 @@ def check_temporal_position_fill(func_name: object, fill_value: AFillValue, dtyp
     mark, and the fill is written into the answer after it (#338).  A dtype
     the caller asked for has held the fill before (``fills.check_requested_fill``).
 
-    Example: ``argmax`` of dates with ``fill_value=2**63`` is a ``ValueError``.
+    Example: ``argmax`` of dates with ``fill_value=2**63`` is an ``OutOfRangeError``.
     """
     if dtype is None and (answers_position(func_name) or answers_count(func_name)):
         resolve_result_fill_number(fill_value, np.intp, requested=True)

@@ -319,7 +319,8 @@ aggregate_common_doc = """
         range to wider integers, a float beyond the range of a float dtype to
         a wider float; with a ``dtype`` nothing widens, and the fill is a
         value of it - a fill of another type raises a ``TypeError``, one out
-        of its range a ``ValueError``.  The flags take ``True``, ``False``,
+        of its range an ``OutOfRangeError`` (a ``ValueError`` and an
+        ``OverflowError``).  The flags take ``True``, ``False``,
         ``1`` or ``0``.  The fill is checked before the input.
     order: default='C'
         this is relevant only for multidimensional output.  It controls the
