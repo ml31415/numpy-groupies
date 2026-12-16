@@ -350,10 +350,12 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             a_key = a.dtype
             # a narrower integer dtype is cast into, with the range checked:
             # the call computes in the derived dtype (#318)
-            narrowing = resolve_narrowing(func, dtype, a_key, len(group_idx), fill_value) if dtype is not None else None
-            # a running kernel writes into the narrower dtype itself, every
-            # other answer is narrowed in one pass after the kernel (#318)
-            narrowing_after = None if handle.narrows_at_write else narrowing
+            narrowing = narrowing_after = None
+            if dtype is not None:
+                narrowing = resolve_narrowing(func, dtype, a_key, len(group_idx), fill_value)
+                # a running kernel writes into the narrower dtype itself, every
+                # other answer is narrowed in one pass after the kernel (#318)
+                narrowing_after = None if handle.narrows_at_write else narrowing
             if narrowing_after is not None and not narrowing_after.holds_fill:
                 return _answer_with_placeholders(
                     aggregate,
@@ -420,10 +422,10 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         group_idx, a, flat_size, ndim_idx = validated[:4]
         # a narrower integer dtype is cast into, with the range checked - the
         # rows of the call counted as the ladder of the sums counts them
-        narrowing = None
+        narrowing = narrowing_after = None
         if dtype is not None:
             narrowing = resolve_narrowing(func, dtype, scalar_dtype(a), len(group_idx), fill_value)
-        narrowing_after = None if handle.narrows_at_write else narrowing
+            narrowing_after = None if handle.narrows_at_write else narrowing
         if narrowing_after is not None:
             if not narrowing_after.holds_fill:
                 return _answer_with_placeholders(
