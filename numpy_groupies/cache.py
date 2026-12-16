@@ -1,26 +1,14 @@
 """The cache of the compiled kernels of the numba backend.
 
-Numba's own cache is never cleaned up and lives next to the source - in an
-installation directory, where it survives uninstallation and leaves a broken
-installation behind (numba #9312). This package therefore caches in a
-directory of its own (``NUMBA_CACHE_DIR``, else numba's user-wide cache
-directory); ``purge_cache()`` removes it and the next-to-source leftovers.
+Numba's cache lives next to the source and is never cleaned up (numba #9312), so the package caches in
+its own directory: ``NUMBA_CACHE_DIR``, else numba's user-wide cache directory.  ``purge_cache()``
+removes it and the leftovers next to the source.
 
-Numba never removes a compile either, and a compile that an older version of
-the package left behind is never read again: the names of the cache files
-carry the cache revision of the package (``npg_numba.jit``), which goes up
-whenever the files of the revision before must not be read any more.
-``sweep_old_revisions`` removes the files of the revisions before the running
-one, and the numba backend asks for it once per revision.
+The cache file names carry the cache revision of the package (``npg_numba.jit``) and the identity of
+the function (numba settings, numpy minor version, helpers).  ``sweep_old_revisions`` removes older
+revisions, once per revision; ``sweep_unused`` removes variants unused for a week, once a day.
 
-Within a revision, a compile is named by the identity of its function as
-well: a change of a numba setting, of the minor version of numpy or of a
-helper makes new names, and the files of the names before are read no more
-unless that setting or that numpy comes back.  ``sweep_unused`` removes the
-ones not used for a week, and the numba backend asks for it once a day.
-
-The module imports nothing but the standard library: the package has to be
-importable without numpy.
+Imports only the standard library: the package has to be importable without numpy.
 """
 
 import contextlib
@@ -41,11 +29,8 @@ except ImportError:  # pragma: no cover - windows
 
 
 def numba_cache_dir() -> Path:
-    """The directory the cached compiles of this package live in:
-    ``NUMBA_CACHE_DIR`` if set, numba's user-wide cache directory otherwise,
-    with a ``numpy_groupies`` subdirectory. Must be set before the import of
-    the package, when the kernels are compiled.
-    """
+    """The cache directory of the package: ``numpy_groupies`` below ``NUMBA_CACHE_DIR`` or numba's
+    user-wide cache directory.  Set before the import of the package."""
     root = os.environ.get("NUMBA_CACHE_DIR") or _user_cache_dir()
     return Path(root) / "numpy_groupies"
 
@@ -56,10 +41,7 @@ def _resolve_cache_dir(cache_dir: Path | None) -> Path:
 
 
 def _user_cache_dir() -> Path:
-    """The user-wide cache directory, the way numba and pip place it:
-    ``$XDG_CACHE_HOME``/``~/.cache`` on Linux, ``~/Library/Caches`` on macOS,
-    ``%LOCALAPPDATA%`` on Windows - plus ``numba``.
-    """
+    """Numba's user-wide cache directory: ``numba`` below the platform's cache directory."""
     if sys.platform == "darwin":
         base = Path.home() / "Library" / "Caches"
     elif sys.platform == "win32":
@@ -75,34 +57,21 @@ def _count_files(directory: Path) -> int:
 
 
 def package_dir() -> Path:
-    """The directory of the package - its source tree, which holds the
-    ``__pycache__`` leftovers of versions that cached next to their source.
-    """
+    """The source tree of the package, where older versions cached next to their source."""
     return Path(__file__).parent
 
 
 def purge_cache(cache_dir: Path | None = None, source_tree: Path | None = None) -> int:
-    """Remove the cached compiles of this package - the package cache directory
-    and the ``.nbi``/``.nbc`` leftovers in the source tree - leaving ``.pyc``
-    files and other packages' caches alone. Returns the number of files
-    removed.
+    """The number of files removed: the package cache directory and the ``.nbi``/``.nbc`` leftovers
+    in the source tree (both the package's by default).
 
-    The two directories are the ones of the package by default.  Both can be
-    named by the caller: the sweep is what a test of it asks for, and a test
-    that swept the real directories would take the compiles of a run in flight
-    away - the cache directory is the one every worker of that run writes into.
-
-    The purge takes no lock: a process of the package that compiles beside it
-    misses or does not cache that compile, but two of them writing the same
-    kernel at that moment may write it unguarded - purge with no other process
-    of the package running.
+    No lock is taken: purge with no other process of the package running.
     """
     removed = 0
     cache = _resolve_cache_dir(cache_dir)
     if cache.is_dir():
         before = _count_files(cache)
         shutil.rmtree(cache, ignore_errors=True)
-        # count only the files that are really gone
         removed += before - _count_files(cache)
     tree = package_dir() if source_tree is None else Path(source_tree)
     for path in tree.rglob("*"):
@@ -116,53 +85,39 @@ def purge_cache(cache_dir: Path | None = None, source_tree: Path | None = None) 
     return removed
 
 
-# the marker of a directory that was swept for a revision, the revision behind it
+# the marker of a sweep for a revision, the revision behind it
 _SWEEP_MARKER = ".swept-r"
 
-# the variant of a function a cache file belongs to: the name up to the uuid,
-# which the index, the data files and the lock of one variant share
+# the variant of a cache file: the name up to the uuid, shared by its index, data files and lock
 _FILE_VARIANT = re.compile(r"^(.*-r(\d+)-[0-9a-f]{16})\.")
 
 # the marker of the daily sweep of the variants not used for a while
 _UNUSED_MARKER = ".swept-unused"
 
-# the days a variant is kept without a use; the index of a variant is touched
-# by a hit of it (``npg_numba.jit``) once a day at most
+# the days a variant is kept unused; a hit touches its index (``npg_numba.jit``) once a day at most
 DEFAULT_MAX_UNUSED_DAYS = 7.0
 _DAY = 24 * 60 * 60.0
 
 
 def sweep_old_revisions(revision: int, cache_dir: Path | None = None) -> int:
-    """Remove the cached compiles of the cache revisions before ``revision``.
-    Returns the number of the files removed.
+    """The number of files removed: the compiles of the revisions before ``revision``.
 
-    A file that names no revision is no cached compile of the package and is
-    left alone, and so are the files of a later revision: they belong to a
-    newer version of the package that shares the directory.  A variant an
-    older version still reads or writes beside the sweep holds its lock and is
-    left to the daily sweep (``sweep_unused``).
+    Files of no or of a later revision stay; a variant locked by another process is left to
+    ``sweep_unused``.
     """
     cache = _resolve_cache_dir(cache_dir)
     return _sweep_variants(cache, lambda variant_revision, last_use: variant_revision < revision)
 
 
 def sweep_old_revisions_once(revision: int, cache_dir: Path | None = None) -> int:
-    """The sweep of the older revisions, once per revision and directory: a
-    marker file says that it ran.  Never raises - a directory that cannot be
-    written is a cache that is not swept.
-
-    An older version of the package that is still in use beside this one
-    compiles its kernels once more after the sweep, and keeps them: the next
-    sweep is the one of the next revision.
-    """
+    """``sweep_old_revisions`` once per revision and directory (a marker file); never raises."""
     cache = _resolve_cache_dir(cache_dir)
     marker = cache / f"{_SWEEP_MARKER}{revision}"
     if marker.exists():
         return 0
     try:
         cache.mkdir(parents=True, exist_ok=True)
-        # the marker first: the processes that start beside this one find it
-        # and leave the sweep to this one
+        # the marker first, so processes starting beside this one leave the sweep to it
         marker.touch()
         for other in cache.glob(f"{_SWEEP_MARKER}*"):
             swept = other.name[len(_SWEEP_MARKER) :]
@@ -174,10 +129,8 @@ def sweep_old_revisions_once(revision: int, cache_dir: Path | None = None) -> in
 
 
 def max_unused_days() -> float:
-    """The days a variant of a compile is kept without a use:
-    ``NUMPY_GROUPIES_CACHE_MAX_UNUSED_DAYS`` if set, 7 otherwise; 0 or less
-    keeps every variant, and so does ``inf``.  A value that is no number is
-    the default."""
+    """``NUMPY_GROUPIES_CACHE_MAX_UNUSED_DAYS``, 7 by default or for no number; 0 or less, or ``inf``,
+    keeps every variant."""
     try:
         days = float(os.environ.get("NUMPY_GROUPIES_CACHE_MAX_UNUSED_DAYS", DEFAULT_MAX_UNUSED_DAYS))
     except ValueError:
@@ -186,12 +139,7 @@ def max_unused_days() -> float:
 
 
 def is_current_lock(handle: IO[str], path: str | Path) -> bool:
-    """Whether the lock file a handle holds is still the one under its path.
-
-    The sweep removes the lock of a variant that has no files left: a process
-    that opened it before and was given the lock after holds a file no other
-    process opens any more, and has to open the path again.
-    """
+    """Whether the lock file a handle holds is still the one under its path (a sweep may have removed it)."""
     try:
         held, current = os.fstat(handle.fileno()), os.stat(path)
     except OSError:
@@ -225,17 +173,11 @@ def _try_exclusive_lock(path: Path) -> Iterator[bool]:
 
 
 def sweep_unused(revision: int, max_days: float, cache_dir: Path | None = None) -> int:
-    """Remove the variants of the compiles of ``revision`` not used for
-    ``max_days``.  Returns the number of the files removed.
+    """The number of files removed: the variants of ``revision`` unused for ``max_days``, and the ones of
+    older revisions.
 
-    A variant is the compile of one function with one identity - one numba
-    setting, one minor version of numpy, one state of the helpers: the names
-    of its files end in the same uuid.  Its index is touched by a use, so its
-    age is the time since the last use.  A variant in use beside the sweep
-    holds its lock and is left alone; the data files of a variant whose index
-    is gone go by their own age.  The files of the older revisions go as well
-    (the ones ``sweep_old_revisions`` found in use), the ones of a later
-    revision belong to a newer version of the package and stay.
+    A variant is the compile of one function with one identity (its files share a uuid); a use touches
+    its index.  A locked variant stays; files of a later revision stay.
     """
     cache = _resolve_cache_dir(cache_dir)
     limit = time.time() - max_days * _DAY
@@ -248,21 +190,14 @@ def sweep_unused(revision: int, max_days: float, cache_dir: Path | None = None) 
 
 
 def _sweep_variants(cache: Path, is_unused: Callable[[int, float], bool]) -> int:
-    """Remove the files of the variants ``is_unused`` names by their revision
-    and the time of their last use.  Returns the number of the files removed.
+    """The number of files removed: the variants ``is_unused`` names by revision and last use.
 
-    A variant goes under its lock, taken if no process holds it, and the lock
-    goes last, while it is held: a process that opened it before takes it
-    after the sweep, finds the file gone from its path and opens the path again
-    (``is_current_lock``) - so no two processes ever hold two locks of one
-    variant.  The time of the last use is read again under the lock: a save
-    beside the sweep makes the variant used.  A lock with no other file of its
-    variant goes the same way.
+    A variant goes under its lock (taken if free), the lock last, so a process that opened it before
+    reopens the path (``is_current_lock``).  The last use is read again under the lock.
     """
     try:
         entries = list(os.scandir(cache))
     except OSError:
-        # no directory, nothing cached
         return 0
     variants: dict[str, list[os.DirEntry[str]]] = {}
     revisions: dict[str, int] = {}
@@ -288,9 +223,7 @@ def _sweep_variants(cache: Path, is_unused: Callable[[int, float], bool]) -> int
 
 
 def _last_use(cache: Path, variant: str, files: list[os.DirEntry[str]]) -> float:
-    """The time a variant was used last: the time of its index, touched by a
-    use; without an index (a data file left behind, a lone lock), the time of
-    the newest of its files."""
+    """The time a variant was used last: of its index, else of its newest file."""
     try:
         return (cache / f"{variant}.nbi").stat().st_mtime
     except OSError:
@@ -315,11 +248,7 @@ def _modified(entry: os.DirEntry[str]) -> float:
 
 
 def sweep_unused_daily(revision: int, cache_dir: Path | None = None) -> int:
-    """The sweep of the variants not used for ``max_unused_days()``, and of
-    the ones of the older revisions that were in use at their sweep, once a
-    day per directory: the time of a marker file says when it ran.  Never
-    raises - a directory that cannot be written is a cache that is not swept.
-    """
+    """``sweep_unused`` with ``max_unused_days()`` once a day per directory (a marker file); never raises."""
     max_days = max_unused_days()
     if max_days <= 0:
         return 0
@@ -332,8 +261,7 @@ def sweep_unused_daily(revision: int, cache_dir: Path | None = None) -> int:
         pass  # never swept
     try:
         cache.mkdir(parents=True, exist_ok=True)
-        # the marker first: the processes that start beside this one find it
-        # and leave the sweep to this one
+        # the marker first, so processes starting beside this one leave the sweep to it
         marker.touch()
     except OSError:
         return 0

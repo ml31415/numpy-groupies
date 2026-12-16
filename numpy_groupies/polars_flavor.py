@@ -38,14 +38,8 @@ def _is_plain_number(column: pl.Series) -> bool:
 def _compose_key(name: Hashable, keys: pl.Series) -> KeyColumn:
     """The key column of a polars one.
 
-    The numbers without a null are the keys as they are - integers from zero
-    on are group labels then, and nothing is labelled.  Every other column -
-    the strings, the dates, the categories, the ones with a null - is labelled
-    through the ranks of its values, which polars counts in the order of the
-    sorted values; a null has no rank and is the missing key.  The nan of a
-    float column is a missing key as well, as it is where the column holds no
-    null and is read as it is: polars ranks it behind every number, so the
-    codes of the numbers do not move when it is taken out.
+    Numbers without a null are the keys as they are.  Every other column is labelled by the dense ranks
+    of its values; a null, and the nan of a float column, are the missing key (code -1).
     """
     if _is_plain_number(keys):
         return KeyColumn(name, keys.to_numpy())

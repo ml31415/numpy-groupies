@@ -4,20 +4,10 @@
 else numpy, else pure python); every function is also a name of its own
 (``npg.mean(group_idx, a)``).
 
-Implementations are reached in two ways, both kept:
-
-- their modules ``npg_numpy``, ``npg_numba``, ``npg_purepy``, carrying the
-  functions of the implementation as attributes; ``None`` where the needed
-  package is not installed.
-- the old names: ``aggregate_np``/``aggregate_nb``/``aggregate_py`` (the
-  aggregates themselves, documented in the readme) and
-  ``aggregate_numpy``/``aggregate_numba``/``aggregate_purepy`` (the modules
-  under their old names).
-
-Rule throughout: a name belonging to an implementation is ``None`` where that
-implementation is not there; pure python is always there.  The package's own
-functions behave like ``aggregate`` with the function name as ``func``;
-numba's kernels live only as attributes of the numba module.
+The implementations are the modules ``npg_numpy``, ``npg_numba``, ``npg_purepy`` and their aggregates
+``aggregate_np``, ``aggregate_nb``, ``aggregate_py``; ``aggregate_numpy``, ``aggregate_numba`` and
+``aggregate_purepy`` are the modules under their old names.  A name of an implementation is ``None``
+where its package is missing; pure python is always there.
 """
 
 from __future__ import annotations
@@ -319,10 +309,6 @@ if TYPE_CHECKING:
     nancumprod: EntryPoint
     nancummax: EntryPoint
     nancummin: EntryPoint
-
-
-# ``purge_cache()`` removes the cached compiles of the numba backend's cache
-# (see ``numpy_groupies.cache.numba_cache_dir``), which numba never cleans up.
 
 
 try:
