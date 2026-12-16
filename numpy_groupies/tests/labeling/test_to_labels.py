@@ -46,16 +46,15 @@ def test_to_labels_key_columns(impl, rng, shape, scale, sort):
         assert_valid_labelling(values, impl.to_labels(values, sort=sort), sort)
 
 
-def test_to_labels_first_appearance_order(impl):
-    labels, uniques = impl.to_labels(["b", "a", "b", "c"])
-    assert labels.tolist() == [0, 1, 0, 2]
-    assert uniques.tolist() == ["b", "a", "c"]
-
-
-def test_to_labels_sorted_order(impl):
-    labels, uniques = impl.to_labels(["b", "a", "b", "c"], sort=True)
-    assert labels.tolist() == [1, 0, 1, 2]
-    assert uniques.tolist() == ["a", "b", "c"]
+@pytest.mark.parametrize(
+    ("sort", "labels", "uniques"),
+    [(False, [0, 1, 0, 2], ["b", "a", "c"]), (True, [1, 0, 1, 2], ["a", "b", "c"])],
+    ids=["first appearance", "sorted"],
+)
+def test_to_labels_of_list(impl, sort, labels, uniques):
+    actual = impl.to_labels(["b", "a", "b", "c"], sort=sort)
+    assert actual.labels.tolist() == labels
+    assert actual.uniques.tolist() == uniques
 
 
 def test_to_labels_matches_pandas(impl):
@@ -80,19 +79,18 @@ def test_to_labels_objects(impl):
     assert type(actual.uniques[4]) is int
 
 
-def test_to_labels_refuses_sort_of_uncomparable_objects(impl):
-    with pytest.raises(TypeError, match="not supported between"):
-        impl.to_labels(np.array(["b", None, "a"], dtype=object), sort=True)
-
-
-def test_to_labels_refuses_unhashable_objects(impl):
-    with pytest.raises(TypeError, match="unhashable"):
-        impl.to_labels(np.array([[1], "a"], dtype=object))
-
-
-def test_to_labels_refuses_2d(impl):
-    with pytest.raises(ValueError, match="1d"):
-        impl.to_labels([[1, 2], [3, 4]])
+@pytest.mark.parametrize(
+    ("values", "kwargs", "error", "words"),
+    [
+        (np.array(["b", None, "a"], dtype=object), {"sort": True}, TypeError, "not supported between"),
+        (np.array([[1], "a"], dtype=object), {}, TypeError, "unhashable"),
+        ([[1, 2], [3, 4]], {}, ValueError, "1d"),
+    ],
+    ids=["sort of uncomparable objects", "unhashable objects", "2d"],
+)
+def test_to_labels_refuses(impl, values, kwargs, error, words):
+    with pytest.raises(error, match=words):
+        impl.to_labels(values, **kwargs)
 
 
 @_SORT
