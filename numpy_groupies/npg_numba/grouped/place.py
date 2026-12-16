@@ -14,13 +14,8 @@ from numpy_groupies.npg_numba.mt import group_chunk_count, should_use_group_mt
 from numpy_groupies.npg_numba.steps import group_count, group_place, group_ranges, group_starts
 from numpy_groupies.validation import NEGATIVE_INDICES
 
-# ---------------------------------------------------------------------------
-# the counting sort and the range cut, at the module level - the four blocks
-# below have no closure of their own (same source, same signature, same
-# specializations), so ONE compiled artifact serves every operation that uses
-# them; per-operation copies buy nothing (``njit_stable`` keys on source and
-# closure, and neither differs here - the note at ``kernel.build.build_kernel`` is
-# about the blocks whose closures do)
+# no closures, so one compiled artifact serves every operation (``njit_stable``
+# keys on source and closure)
 
 _count = njit_stable(group_count)
 _starts = njit_stable(group_starts)
@@ -32,13 +27,8 @@ _ranges = njit_stable(group_ranges)
 def place_values(
     group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], n_groups: int, skip_negative_idx: bool
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], npt.NDArray[np.number]]:
-    """The counting sort that places the values of every group in a block: the
-    counts, the block starts, and the values in input order (a stable
-    argsort's order, at a fraction of the cost).  The blocks it is built of
-    have no closure of their own, so one compiled artifact serves every
-    operation that uses them - and this one, the only place where they are
-    put together.
-    """
+    """The counting sort: the counts, the block starts and the values placed
+    group by group in input order."""
     counts = _count(group_idx, n_groups, skip_negative_idx)
     starts = _starts(counts)
     a_sorted = np.empty(group_idx.size, a.dtype)
@@ -46,12 +36,10 @@ def place_values(
     return counts, starts, a_sorted
 
 
-# the placement runs over the threads where the values are at least this many
-# times the counters it needs for it, one per group and thread: the counters
-# are eight bytes each, so they stay below four bytes a value
+# the placement runs over threads where there are at least 2 values per counter
+# (counters are 8 bytes: under 4 bytes a value)
 _PLACE_VALUES_PER_COUNTER = 2
-# the counters of two chunks are kept this many cells apart, so that no two
-# threads write into one cache line (two lines of 64 bytes)
+# counters of two chunks are 16 cells (two cache lines) apart
 _PLACE_PADDING = 16
 
 
@@ -59,18 +47,9 @@ _PLACE_PADDING = 16
 def place_values_mt(
     group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], n_groups: int, n_chunks: int, skip_negative_idx: bool
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], npt.NDArray[np.number]]:
-    """The counting sort of ``place_values`` over the threads, with its answer bit for bit.
-
-    The values are cut into ``n_chunks`` consecutive chunks.  Every chunk
-    counts its own values by group; the counts are then turned into the place
-    of the first value of every chunk in every block - the chunks of a block
-    one behind the other, so the values of a block keep the order of the
-    input - and every chunk scatters its values from there.  No two chunks
-    write into the same place.
-
-    The counters are ``n_chunks * n_groups`` cells of eight bytes beside the
-    values, which is what the caller weighs before it comes here.
-    """
+    """``place_values`` over threads, bit for bit: every chunk counts its
+    values by group, the counts become the first place of each chunk in each
+    block, every chunk scatters from there."""
     n_values = group_idx.size
     counters = np.zeros((n_chunks, n_groups + _PLACE_PADDING), np.int64)
     faults = np.zeros(n_chunks, np.int64)
@@ -109,7 +88,6 @@ def place_values_mt(
         for i in range(c * n_values // n_chunks, (c + 1) * n_values // n_chunks):
             g = group_idx[i]
             if g < 0:
-                # a skipped index - the others were refused above
                 continue
             a_sorted[cursor[g]] = a[i]
             cursor[g] += 1
@@ -117,9 +95,7 @@ def place_values_mt(
 
 
 class GroupMTSetup(NamedTuple):
-    """The shared setup of the parallel drivers that cut the GROUPS into ranges -
-    numba compiles the named tuple to the native struct a plain tuple becomes,
-    the field access resolves when the caller is compiled."""
+    """The shared setup of the parallel drivers that cut the groups into ranges."""
 
     counts: npt.NDArray[np.int64]  # the number of the values of every group
     starts: npt.NDArray[np.int64]  # where the block of every group starts
@@ -137,17 +113,10 @@ def group_mt_setup(
     n_threads: int,
     skip_negative_idx: bool,
 ) -> GroupMTSetup | None:
-    """the shared setup of the parallel drivers that cut the GROUPS into ranges.
-
-    Cost-model gate, counting sort and range cut in one body for every
-    operation of this shape; None keeps the call on the sequential path.
-    None is safe because the callers unpack the setup before their prange
-    loop and use plain variables in it: numba casts an Optional of a named
-    tuple to its payload with a runtime check that fires inside prange bodies
-    even when the value is valid - the cast belongs outside of the loop.
-    Jitted and disk cached like everything a compiled caller reaches into:
-    numba cannot resolve an uncached callee from cached caller code.
-    """
+    """Gate, counting sort and range cut for every operation of this shape;
+    None keeps the call sequential.  Callers unpack it before their prange:
+    numba's Optional-to-payload cast fires inside prange bodies even when the
+    value is valid."""
     n_values = group_idx.size
     if not should_use_group_mt(n_groups, n_threads, n_values, ns_per_value):
         return None
@@ -155,8 +124,7 @@ def group_mt_setup(
         counts, starts, a_sorted = place_values_mt(group_idx, a, n_groups, n_threads, skip_negative_idx)
     else:
         # too many groups for a counter per group and thread: their memory
-        # would come close to the one of the values, and the pass over them
-        # to the work of the counting it saves
+        # would approach the values'
         counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
     n_ranges = group_chunk_count(n_threads, n_groups)
     edges, largest = _ranges(counts, n_ranges)
