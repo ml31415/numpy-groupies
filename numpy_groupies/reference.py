@@ -704,7 +704,8 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
             # the cast cuts towards the earlier tick, so the fill lies from the first tick on up to the start
             # of the one past the last (the generic unit keeps the fill's ticks, see below)
             if np.datetime_data(values_dtype)[0] != "generic":
-                first, past_last = (_seconds_of_tick_ref(tick, values_dtype) for tick in (-(2**63) + 1, 2**63))
+                first = _seconds_of_tick_ref(-(2**63) + 1, values_dtype)
+                past_last = _seconds_of_tick_ref(2**63, values_dtype)
                 if not first <= _seconds_of_tick_ref(int(fill.view(np.int64)), fill.dtype) < past_last:
                     raise tick_range_refusal(fill_value)
             try:
