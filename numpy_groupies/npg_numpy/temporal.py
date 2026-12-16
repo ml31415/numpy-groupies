@@ -37,6 +37,16 @@ def _call_by_keyword(
     return op(group_idx, values, size, fill_value=fill_value, dtype=dtype, **kwargs)
 
 
+def _drop_nat_ticks(
+    group_idx: npt.NDArray[np.integer], ticks: npt.NDArray[np.int64]
+) -> tuple[npt.NDArray[np.integer], npt.NDArray[np.int64]]:
+    """The labels and the ticks of the rows that are no NaT."""
+    good = ticks != NAT_TICK
+    if good.all():
+        return group_idx, ticks
+    return group_idx[good], ticks[good]
+
+
 def _tick_mean(
     group_idx: npt.NDArray[np.integer],
     ticks: npt.NDArray[np.int64],
@@ -53,8 +63,7 @@ def _tick_mean(
     """
     if nan:
         # the NaT tick is the smallest one - left out, or the sums count it
-        good = ticks != NAT_TICK
-        ticks, group_idx = ticks[good], group_idx[good]
+        group_idx, ticks = _drop_nat_ticks(group_idx, ticks)
     return cast(
         "AResult",
         exact_integer_group_mean(group_idx, ticks, size, int(fill_value), np.dtype(np.int64)),
@@ -74,7 +83,9 @@ def _tick_median(
     rows of the NaT ticks before the selection, like the nan median of the
     numba backend does inside its kernel.
     """
-    return temporal_median(group_idx, ticks, size, fill_value=fill_value, nan=nan)
+    if nan:
+        group_idx, ticks = _drop_nat_ticks(group_idx, ticks)
+    return temporal_median(group_idx, ticks, size, int(fill_value))
 
 
 def _tick_quantile(
@@ -120,7 +131,7 @@ _TICK_OPS: dict[str, Callable[..., AResult]] = {
 }
 
 
-def _resolve(name: str) -> Callable[..., AResult] | None:
+def _resolve_flag_operation(name: str) -> Callable[..., AResult] | None:
     """The operation of the backend behind a name - the flags of the missing
     value are the plain any and all of the NaT mask."""
     if name == "any":
@@ -144,6 +155,6 @@ def build_temporal_ops(op_dict: Mapping[str, Callable[..., AResult]]) -> dict[st
             op_dict.get(name),
             tick_op=_TICK_OPS.get(name),
             call=_call_by_keyword,
-            resolve=_resolve,
+            resolve=_resolve_flag_operation,
         )
     return ops
