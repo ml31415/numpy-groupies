@@ -65,20 +65,23 @@ def test_hash_value_tells_parts_of_complex_apart():
     assert len({hash_value(value) for value in values}) == len(values)
 
 
-def test_hash_value_spreads_low_bits():
-    """The slot is the low end of the hash, whatever the number is carried in."""
-    for values in (range(1000), [float(key) for key in range(1000)], [np.float32(key) * 0.25 for key in range(1000)]):
-        slots = {hash_value(value) & 0xFFF for value in values}
-        assert len(slots) > 800
+def _hash_strings(words):
+    """The hashes of strings, as the rows of the matrix of their code points."""
+    code_points = np.array(words).view(np.uint32).reshape(len(words), -1)
+    return [hash_code_points(code_points, row) for row in range(len(words))]
 
 
-def test_hash_code_points_spreads_low_bits():
-    """The slot of a string depends on every code point: strings that differ
-    in one of them, at the front or the back, spread over the low bits."""
-    for words in ([f"{key:04d}" for key in range(1000)], [f"{key:04d}"[::-1] + "x" for key in range(1000)]):
-        rows = np.array(words)
-        code_points = rows.view(np.uint32).reshape(rows.shape[0], -1)
-        slots = {hash_code_points(code_points, row) & 0xFFF for row in range(rows.shape[0])}
+def test_hash_spreads_low_bits():
+    """The slot is the low end of the hash, whatever the number is carried in
+    and wherever two strings differ (at the front or the back)."""
+    for hashes in (
+        [hash_value(key) for key in range(1000)],
+        [hash_value(float(key)) for key in range(1000)],
+        [hash_value(np.float32(key) * 0.25) for key in range(1000)],
+        _hash_strings([f"{key:04d}" for key in range(1000)]),
+        _hash_strings([f"{key:04d}"[::-1] + "x" for key in range(1000)]),
+    ):
+        slots = {h & 0xFFF for h in hashes}
         assert len(slots) > 800
 
 

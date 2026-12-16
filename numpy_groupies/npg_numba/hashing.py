@@ -1,8 +1,8 @@
 """The hashes of the numba backend, for the hash tables of the labelling, the
 distinct count and the mode: :func:`hash_key` mixes a 64 bit key,
 :func:`hash_value` hashes a number, :func:`hash_pattern` the bytes of a
-pattern, :func:`hash_code_points` a string.  None depends on the process or
-the machine.
+pattern, :func:`hash_code_points` a string; :func:`rows_equal` compares two
+rows whose hashes met.  None depends on the process or the machine.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import numpy.typing as npt
 
 from numpy_groupies.npg_numba.jit import njit_stable
 
-__all__ = ["hash_code_points", "hash_key", "hash_pattern", "hash_value"]
+__all__ = ["hash_code_points", "hash_key", "hash_pattern", "hash_value", "rows_equal"]
 
 # the constants of the murmur3 (the 64 bit variant, the 128 bit output)
 _MURMUR_C1 = np.uint64(0x87C37B91114253D5)
@@ -80,6 +80,16 @@ def hash_code_points(code_points: npt.NDArray[np.uint32], row: int) -> int:
     for c in range(code_points.shape[1]):
         h = (h ^ np.uint64(code_points[row, c])) * _FNV_PRIME
     return hash_key(int(np.int64(h)))
+
+
+@njit_stable
+def rows_equal(rows: npt.NDArray[np.integer], first: int, second: int, width: int) -> bool:
+    """Whether the first ``width`` entries of two rows of a matrix are the
+    same: two byte patterns, or the code points of two strings."""
+    for column in range(width):
+        if rows[first, column] != rows[second, column]:
+            return False
+    return True
 
 
 @njit_stable

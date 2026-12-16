@@ -15,7 +15,7 @@ import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot, nan
 from numpy_groupies.npg_numba.grouped.drivers import group_driver_factories
-from numpy_groupies.npg_numba.hashing import hash_code_points, hash_value
+from numpy_groupies.npg_numba.hashing import hash_code_points, hash_value, rows_equal
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.build import (
     build_custom_kernel,
@@ -55,15 +55,6 @@ def _view_code_points(values: npt.NDArray[np.str_]) -> npt.NDArray[np.uint32]:
 
 
 @njit_stable
-def _rows_equal(rows: npt.NDArray[np.uint32], first: int, second: int) -> bool:
-    """Whether two rows of code points are one string."""
-    for c in range(rows.shape[1]):
-        if rows[first, c] != rows[second, c]:
-            return False
-    return True
-
-
-@njit_stable
 def _is_row_less(rows: npt.NDArray[np.uint32], first: int, second: int) -> bool:
     """Whether the string of one row comes before the one of another, by
     their code points as numpy orders strings."""
@@ -90,7 +81,7 @@ def _claim_row(
             gens[h] = generation
             slots[h] = i
             return h, True
-        if _rows_equal(rows, slots[h], i):
+        if rows_equal(rows, slots[h], i, rows.shape[1]):
             return h, False
         h = (h + 1) & mask
 
