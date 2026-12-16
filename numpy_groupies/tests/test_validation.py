@@ -138,10 +138,6 @@ def test_string_width():
     assert string_width(np.dtype("<U11")) == 11
 
 
-# ---------------------------------------------------------------------------
-# the fill of a result
-
-
 @pytest.mark.parametrize(
     ("fill", "dtype", "requested"),
     [
@@ -533,10 +529,6 @@ def test_check_filling_with_none():
     assert str(raised.value).startswith("fill_value=None fills an object result, which is what func='array' returns")
 
 
-# ---------------------------------------------------------------------------
-# the dtype asked for
-
-
 @pytest.mark.parametrize(
     ("func", "dtype", "values"),
     [
@@ -832,10 +824,6 @@ def test_resolve_fill_number(fill, kind, number):
     assert type(resolved) is type(number)
 
 
-# ---------------------------------------------------------------------------
-# the arguments of a function, the scalar input, the strings, the topk
-
-
 @pytest.mark.parametrize(
     ("func", "kwargs"),
     [
@@ -911,10 +899,6 @@ def test_check_string_function():
     assert str(raised.value).startswith(
         "sum is not defined for strings - they are counted, ordered and handed out, by: "
     )
-
-
-# ---------------------------------------------------------------------------
-# the rule book is light
 
 
 def test_rule_book_imports_neither_numpy_nor_numba_nor_a_backend():

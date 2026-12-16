@@ -29,17 +29,8 @@ def small_column_labels(small_columns):
 
 
 def pytest_collection_modifyitems(config, items):
-    """Deselect the tests of this package that ask the pure python backend.
-
-    It has no labelling at all - the labelling needs numpy - and a function a
-    backend does not have is not a test waiting to fail: the tests of the
-    functions are deselected the same way, by the collection hook of the suite.
-
-    The tests that ask a column in two scales (the ``scale`` parameter, see
-    ``COLUMN_SHAPES`` of the helpers) are marked ``mt`` at the large one, where
-    the numba backend takes the threads - a test without a backend of its own
-    is one of the numba backend.  The numpy backend has no threads, so its
-    large columns stay with the other tests, like the big size of the sweep.
+    """Deselect the cases of the pure python backend, which has no labelling, and mark
+    the large scale of the numba backend ``mt``.
     """
     removed, kept = [], []
     for item in items:

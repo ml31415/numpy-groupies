@@ -1,10 +1,5 @@
-"""Aggregating along an axis, and multi-dimensional labels.
-
-``group_idx`` may label the entries of one axis of ``a`` instead of its first
-dimension, and it may hold several rows of labels, which then address a group
-by coordinate.  Both are checked against the group loop of the reference,
-which is applied to the slices of the axis - over every axis, memory order
-and number of dimensions.
+"""Labels of one axis of ``a`` and labels of several rows (a group by coordinate), against
+the group loop applied to the slices, over every axis, memory order and dimension.
 """
 
 import itertools
@@ -44,13 +39,7 @@ from numpy_groupies.validation import GROUP_IDX_TOO_MANY_DIMS, ONE_PER_ITEM_NO_P
 @pytest.mark.parametrize("axis", [0, 1, 2, -1])
 @pytest.mark.parametrize("order", ["C", "F"])
 def test_arg_alias_axis_coordinates(impl, rng, func, axis, order):
-    """NumPy aliases report positions along the requested axis, including gaps.
-
-    Both spellings of every alias are asked, since the bug behind this test was
-    one code path resolving the name of a ``func`` and the path next to it not
-    doing it: the position has to come out along the axis that was asked for,
-    whether the caller wrote ``"argmin"`` or ``np.argmin``.
-    """
+    """numpy aliases report positions along the requested axis, gaps included, in both spellings."""
     a = np.array(rng.normal(size=(3, 4, 5)), order=order)
     name = func if isinstance(func, str) else func.__name__
     if name in ("nanargmin", "nanargmax"):
@@ -92,14 +81,8 @@ _AXIS_CASES = (
 
 @pytest.mark.parametrize(("size", "axis", "func"), _AXIS_CASES)
 def test_along_axis(impl, rng, func, size, axis):
-    """The labels of the axis address the groups of every slice beside it.
-
-    The expected answer comes from the group loop of the reference, applied to
-    the slices of the axis - so the answer of a slice is the one the group
-    loop gives for the labels of the axis, for every function of the package.
-    Group 2 has no item, and its fill is a position in the values: what marks
-    an absent group on its way through the backend has to come out as the fill
-    of the call (#241).
+    """The labels of the axis address the groups of every slice, as the group loop of the
+    slices answers; group 2 has no item and its fill is a position (#241).
     """
     group_idx = np.arange(size[axis]) % 4
     group_idx[group_idx == 2] = 3
@@ -241,14 +224,8 @@ def test_ndim_indexing(impl, rng, ndim, order, outsize=10):
 @pytest.mark.parametrize("size", [None, (10, 2)])
 @pytest.mark.parametrize("order", ["C", "F"])
 def test_ndim_group_idx(impl, size, order):
-    """A scalar value under labels of several rows counts the cells of the answer.
-
-    Without a size every row of the labels asks for a dimension of its own,
-    whose length is the highest label of that row plus one - the two rows here
-    reach ten and two, which the maximum over all of them (ten) would not
-    give.  The same answer has to come back from the size spelled out by the
-    caller, and a scalar value is the one value of every item, so the cell of
-    a group carries that value as often as the group has items.
+    """A scalar value under labels of several rows counts the cells; without a size every
+    row asks for a dimension of its highest label plus one.
     """
     group_idx = np.vstack((np.repeat(np.arange(10), 10), np.repeat([0, 1], 50)))
 
@@ -266,15 +243,8 @@ def test_ndim_group_idx(impl, size, order):
 
 
 def test_more_than_a_row_per_dimension_is_refused_in_one_sentence(impl):
-    """A label of three dimensions is refused in one sentence by every backend.
-
-    A row of labels per dimension of the answer is as deep as a label ever
-    goes, so a dimension beyond that names no group - a rule of the call and
-    not of one implementation.  Every backend states it in the sentence of
-    :mod:`numpy_groupies.validation` and no words of its own.  Asked of the
-    module behind the ``impl`` proxy: a refusal an implementation might mistake
-    for a gap of its own - a ``NotImplementedError``, which the proxy answers
-    with a skip - is a wrong answer here, and not a missing feature.
+    """Labels of three dimensions are refused in the sentence of ``validation`` by every
+    backend, asked of the module behind the proxy, so a ``NotImplementedError`` is no skip.
     """
     group_idx = np.zeros((2, 2, 3), dtype=int)
     aggregate = impl._module.aggregate
