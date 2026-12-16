@@ -286,7 +286,6 @@ FREQUENCY_UNKNOWN = "unknown frequency {freq!r}, known are: {known}."
 # the reference: the group loop of the tests, for the functions it knows
 REFERENCE_FUNCTION_UNKNOWN = "aggregate_ref does not know {func!r}"
 REFERENCE_NEEDS_SIZE = "aggregate_ref needs a size for multi-dimensional labels"
-REFERENCE_INDEX_TOO_LARGE = "a group index is too large for the requested size"
 
 # the groupby over named columns
 LABEL_KEYS_NONE = "label_keys: at least one key is needed."

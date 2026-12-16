@@ -30,7 +30,7 @@ sorted.
 
 from collections.abc import Callable
 from fractions import Fraction
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -39,6 +39,7 @@ from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_result_fill_value,
     default_fill_value,
+    unwrap_scalar_fill,
 )
 from numpy_groupies.registry import FuncName
 from numpy_groupies.typing import RavelOrder
@@ -55,7 +56,6 @@ from numpy_groupies.validation import (
     ONE_PER_ITEM_NO_PLACE,
     OUTPUT_SIZE_NOT_SCALAR,
     REFERENCE_FUNCTION_UNKNOWN,
-    REFERENCE_INDEX_TOO_LARGE,
     REFERENCE_NEEDS_SIZE,
     TEMPORAL_FUNCTION_REFUSED,
     TEMPORAL_KINDS,
@@ -92,7 +92,7 @@ def trapezoid_ref(*args: Any, **kwargs: Any) -> Any:
     raise AttributeError("numpy has neither a trapezoid nor a trapz")
 
 
-def _missing(values: np.ndarray) -> npt.NDArray[np.bool_]:
+def _mask_missing(values: np.ndarray) -> npt.NDArray[np.bool_]:
     """where the values miss: a nan - in either part, for a complex one - and
     a NaT.  A string is never missing"""
     if values.dtype.kind == "U":
@@ -101,13 +101,13 @@ def _missing(values: np.ndarray) -> npt.NDArray[np.bool_]:
     return missing
 
 
-def _not_nan(values: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
+def _drop_nans(values: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
     """the values a nan function may see: for a complex one, a nan in either part is a nan"""
-    kept: npt.NDArray[np.floating] = values[~_missing(values)]
+    kept: npt.NDArray[np.floating] = values[~_mask_missing(values)]
     return kept
 
 
-def _of(numpy_function: Callable[..., Any]) -> Callable[[np.ndarray, np.ndarray], Any]:
+def _ignore_positions(numpy_function: Callable[..., Any]) -> Callable[[np.ndarray, np.ndarray], Any]:
     """a function of the values of one group, ignoring where they sit"""
 
     def one_group(values: npt.NDArray[np.floating], pos: npt.NDArray[np.integer]) -> Any:
@@ -263,7 +263,7 @@ def _skip_nans(one_group: Callable[..., Any]) -> Callable[..., Any]:
     """
 
     def nan_variant(values: npt.NDArray[np.floating], pos: npt.NDArray[np.integer], **kwargs: Any) -> Any:
-        keep = ~_missing(values)
+        keep = ~_mask_missing(values)
         if not keep.any():
             return None
         return one_group(values[keep], pos[keep], **kwargs)
@@ -282,7 +282,7 @@ def _poisoned_by_a_nan(one_group: Callable[..., Any]) -> Callable[..., Any]:
     """
 
     def one_group_or_nothing(values: npt.NDArray[np.floating], pos: npt.NDArray[np.integer], **kwargs: Any) -> Any:
-        if _missing(values).any():
+        if _mask_missing(values).any():
             return None
         return one_group(values, pos, **kwargs)
 
@@ -308,7 +308,7 @@ def _sum_of_squares(values: npt.NDArray[np.floating], pos: npt.NDArray[np.intege
     squared wide, so the total cannot wrap in the dtype of the input.
     """
     if skip_nan:
-        values = _not_nan(values)
+        values = _drop_nans(values)
     if values.dtype.kind in "iub":
         return np.sum(values.astype(np.int64) ** 2)
     return np.sum(np.abs(values) ** 2)
@@ -428,7 +428,7 @@ def _cum_extreme(accumulate: Callable[..., Any]) -> Callable[..., Any]:
     return one_group
 
 
-def _rounds_to_infinity(number: Any, dtype: np.dtype) -> bool:
+def _is_rounded_to_infinity(number: Any, dtype: np.dtype) -> bool:
     """whether a finite real number is an infinity as a float of ``dtype`` (of
     the width of the parts of a complex one) - an integer of python too large
     for any float of python is one of every float"""
@@ -440,7 +440,7 @@ def _rounds_to_infinity(number: Any, dtype: np.dtype) -> bool:
         return bool(np.isfinite(value)) and bool(np.isinf(np.finfo(dtype).dtype.type(value)))
 
 
-def _holds(dtype: np.dtype, fill: Any) -> bool:
+def _is_fill_held(dtype: np.dtype, fill: Any) -> bool:
     """whether an answer of numbers of ``dtype`` holds the number ``fill`` as it
     is: integers a whole number of their range, floats any number that is no
     infinity as one of them (a nan and an infinity are floats, a number that
@@ -451,7 +451,7 @@ def _holds(dtype: np.dtype, fill: Any) -> bool:
         info = np.iinfo(dtype)
         return int(info.min) <= int(fill) <= int(info.max)
     parts = (fill.real, fill.imag) if isinstance(fill, (complex, np.complexfloating)) else (fill,)
-    return not any(_rounds_to_infinity(part, dtype) for part in parts)
+    return not any(_is_rounded_to_infinity(part, dtype) for part in parts)
 
 
 # the wider dtypes an answer of numbers takes for a fill it does not hold, in
@@ -464,7 +464,7 @@ _REF_WIDER_FLOATS = (np.dtype(np.float32), np.dtype(np.float64))
 _REF_WIDER_COMPLEX = (np.dtype(np.complex128),)
 
 
-def _as_a_number_of(dtype: np.dtype, fill: Any) -> Any:
+def _read_fill_in(dtype: np.dtype, fill: Any) -> Any:
     """the fill as a number of an answer of ``dtype``: a complex number with no
     imaginary part is the real number it holds, where the answer is real"""
     if isinstance(fill, (complex, np.complexfloating)) and fill.imag == 0 and dtype.kind in "biuf":
@@ -472,7 +472,7 @@ def _as_a_number_of(dtype: np.dtype, fill: Any) -> Any:
     return fill
 
 
-def _holding_the_fill(dtype: np.dtype, fill: Any) -> np.dtype:
+def _resolve_dtype_for_fill(dtype: np.dtype, fill: Any) -> np.dtype:
     """the dtype of an answer that holds its fill as well as its values, where
     no dtype is asked for - a fill is never cut.
 
@@ -488,13 +488,13 @@ def _holding_the_fill(dtype: np.dtype, fill: Any) -> np.dtype:
     """
     if dtype.kind == "U" and isinstance(fill, str):
         return np.dtype(f"U{max(len(fill), dtype.itemsize // np.dtype('U1').itemsize)}")
-    fill = _as_a_number_of(dtype, fill)
+    fill = _read_fill_in(dtype, fill)
     if dtype.kind not in "iufc" or np.ndim(fill) != 0 or isinstance(fill, (bool, np.bool_)):
         return dtype
     is_complex = isinstance(fill, (complex, np.complexfloating))
     if not isinstance(fill, (int, float, complex, np.number)) or (is_complex and dtype.kind != "c"):
         return dtype
-    if _holds(dtype, fill):
+    if _is_fill_held(dtype, fill):
         return dtype
     wider: tuple[np.dtype, ...]
     if dtype.kind in "iu":
@@ -505,10 +505,24 @@ def _holding_the_fill(dtype: np.dtype, fill: Any) -> np.dtype:
         wider = _REF_WIDER_COMPLEX if dtype.kind == "c" else _REF_WIDER_FLOATS
     candidates = [candidate for candidate in wider if np.can_cast(dtype, candidate) and candidate != dtype]
     for candidate in candidates:
-        if _holds(candidate, fill):
+        if _is_fill_held(candidate, fill):
             return candidate
     # beyond the widest of them: the rule book refuses the fill there
     return candidates[-1] if candidates else dtype
+
+
+def _resolve_fill_and_dtype(
+    name: FuncName, fill_value: Any, out_dtype: np.dtype, is_widened: bool, is_requested: bool
+) -> tuple[Any, np.dtype]:
+    """The fill of a group without an answer and the dtype of the answer: the
+    default of the function, or the caller's fill - ``out_dtype`` widened for
+    it where ``is_widened`` - refused where that dtype does not hold it."""
+    if fill_value is DEFAULT_FILL_VALUE:
+        return default_fill_value(name, out_dtype), out_dtype
+    if is_widened:
+        out_dtype = _resolve_dtype_for_fill(out_dtype, fill_value)
+    check_result_fill_value(fill_value, out_dtype, name, requested=is_requested)
+    return _read_fill_in(out_dtype, fill_value), out_dtype
 
 
 def _nan_cum_extreme(kind: str) -> Callable[..., Any]:
@@ -520,7 +534,7 @@ def _nan_cum_extreme(kind: str) -> Callable[..., Any]:
     """
 
     def one_group(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer], fill_value: Any = 0) -> Any:
-        out = np.empty(values.size, dtype=_holding_the_fill(values.dtype, fill_value))
+        out = np.empty(values.size, dtype=_resolve_dtype_for_fill(values.dtype, fill_value))
         running = out.dtype.type(fill_value)
         seen = False
         for index, value in enumerate(values):
@@ -587,7 +601,7 @@ def _topk_ref(
     The values that are missing are in no selection: a nan and a NaT are
     neither the largest nor the smallest value of a group.
     """
-    ordered = np.sort(values[~_missing(values)])
+    ordered = np.sort(values[~_mask_missing(values)])
     if largest:
         ordered = ordered[::-1]
     return ordered[:k]
@@ -616,7 +630,7 @@ def _mode_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> A
     return ordered[bounds[int(np.argmax(lengths))]]
 
 
-def _result_dtype(call: Callable[..., Any], in_dtype: np.dtype) -> np.dtype:
+def _resolve_result_dtype(call: Callable[..., Any], in_dtype: np.dtype) -> np.dtype:
     """the dtype the operation yields for values of ``in_dtype``, asked of numpy.
 
     One value is enough to ask, which keeps the reference free of a dtype policy
@@ -633,65 +647,70 @@ def _result_dtype(call: Callable[..., Any], in_dtype: np.dtype) -> np.dtype:
     return result_dtype
 
 
+def _quantile_of(
+    values: npt.NDArray[np.number], pos: npt.NDArray[np.integer], q: float = 0.5, method: str = "linear"
+) -> Any:
+    return _quantile_ref(values, q, method)
+
+
+def _percentile_of(
+    values: npt.NDArray[np.number], pos: npt.NDArray[np.integer], q: float = 50.0, method: str = "linear"
+) -> Any:
+    return _quantile_ref(values, q / 100.0, method)
+
+
+def _len_ref(values: np.ndarray, pos: npt.NDArray[np.integer]) -> int:
+    return len(values)
+
+
+def _first_ref(values: np.ndarray, pos: npt.NDArray[np.integer]) -> Any:
+    return values[0]
+
+
+def _last_ref(values: np.ndarray, pos: npt.NDArray[np.integer]) -> Any:
+    return values[-1]
+
+
 # the callables behind the string names of the aggregation functions, each
 # taking the values of one group and the positions those values sit at in the
 # input; a callable that returns None has no answer for the group, which is then
 # handled like an empty one - the plain arg reductions over a group with a nan,
 # and the nan counterparts over a group of nothing but nans
-_REF_ONE_PER_GROUP: dict[str, Callable[..., Any]] = {
-    "sum": _of(np.sum),
-    "prod": _of(np.prod),
+_REF_PLAIN_PER_GROUP: dict[str, Callable[..., Any]] = {
+    "sum": _ignore_positions(np.sum),
+    "prod": _ignore_positions(np.prod),
     "min": _extreme_ref(np.min, min),
     "max": _extreme_ref(np.max, max),
-    "all": _of(np.all),
-    "any": _of(np.any),
+    "all": _ignore_positions(np.all),
+    "any": _ignore_positions(np.any),
     "mean": _mean_ref,
     "median": _median_ref,
-    "quantile": lambda v, pos, q=0.5, method="linear": _quantile_ref(v, q, method),
-    "percentile": lambda v, pos, q=50.0, method="linear": _quantile_ref(v, q / 100.0, method),
+    "quantile": _quantile_of,
+    "percentile": _percentile_of,
     "std": _std_ref,
     "var": _var_ref,
     "trapezoid": _trapezoid_of,
     "sumofsquares": _sum_of_squares,
-    "len": lambda v, pos: len(v),
+    "len": _len_ref,
     "nunique": _nunique_ref,
-    "mode": _mode_ref,
     "skew": _skew_ref,
     "kurt": _kurt_ref,
-    "first": lambda v, pos: v[0],
-    "last": lambda v, pos: v[-1],
+    "first": _first_ref,
+    "last": _last_ref,
+}
+# the nan forms: the plain function over the values that are no nan, and the
+# arg reductions, whose plain forms a nan leaves without an answer
+_REF_FUNCS: dict[str, Callable[..., Any]] = {
+    **_REF_PLAIN_PER_GROUP,
+    **{"nan" + name: _skip_nans(one_group) for name, one_group in _REF_PLAIN_PER_GROUP.items()},
+    "mode": _mode_ref,
     "anynan": lambda v, pos: bool(np.isnan(v).any()),
     "allnan": lambda v, pos: bool(np.isnan(v).all()),
     "argmin": _poisoned_by_a_nan(_at_a_position(np.argmin)),
     "argmax": _poisoned_by_a_nan(_at_a_position(np.argmax)),
-    "nansum": _skip_nans(_of(np.sum)),
-    "nanprod": _skip_nans(_of(np.prod)),
-    "nanmin": _skip_nans(_extreme_ref(np.min, min)),
-    "nanmax": _skip_nans(_extreme_ref(np.max, max)),
-    "nanall": _skip_nans(_of(np.all)),
-    "nanany": _skip_nans(_of(np.any)),
-    "nanmean": _skip_nans(_mean_ref),
-    "nanmedian": _skip_nans(_median_ref),
-    "nanquantile": _skip_nans(lambda v, pos, q=0.5, method="linear": _quantile_ref(v, q, method)),
-    "nanpercentile": _skip_nans(lambda v, pos, q=50.0, method="linear": _quantile_ref(v, q / 100.0, method)),
-    "nanstd": _skip_nans(_std_ref),
-    "nanvar": _skip_nans(_var_ref),
-    "nantrapezoid": _skip_nans(_trapezoid_of),
-    "nansumofsquares": _skip_nans(_sum_of_squares),
-    "nanlen": _skip_nans(lambda v, pos: len(v)),
-    "nannunique": _skip_nans(_nunique_ref),
-    "nanskew": _skip_nans(_skew_ref),
-    "nankurt": _skip_nans(_kurt_ref),
-    "nanfirst": _skip_nans(lambda v, pos: v[0]),
-    "nanlast": _skip_nans(lambda v, pos: v[-1]),
     "nanargmin": _skip_nans(_at_a_position(np.argmin)),
     "nanargmax": _skip_nans(_at_a_position(np.argmax)),
-}
-
-# the functions that hand back one value per input item instead of one per
-# group, so they have nothing to fill an absent group with - only the rows
-# of a skipped negative label
-_REF_ONE_PER_ITEM: dict[str, Callable[..., Any]] = {
+    # one value per input item instead of one per group
     "cumsum": lambda v, pos: np.cumsum(v),
     "nancumsum": lambda v, pos: np.nancumsum(v),
     "cumprod": lambda v, pos: np.cumprod(v),
@@ -701,26 +720,21 @@ _REF_ONE_PER_ITEM: dict[str, Callable[..., Any]] = {
     "nancummin": _nan_cum_extreme("min"),
     "nancummax": _nan_cum_extreme("max"),
     "sort": lambda v, pos, reverse=False: _sort_ref(v, reverse=reverse),
+    # k values of every group: a matrix with a row per group
+    "topk": _topk_ref,
+    # the values of a group, collected: a sequence per group
+    "array": lambda v, pos: v,
 }
 
+# the functions that hand back one value per input item instead of one per
+# group, so they have nothing to fill an absent group with - only the rows
+# of a skipped negative label
+_REF_ONE_PER_ITEM = frozenset(
+    {"cumsum", "nancumsum", "cumprod", "cummin", "cummax", "nancumprod", "nancummin", "nancummax", "sort"}
+)
 # the functions whose answer depends on the fill value: the running extreme
 # starts at it, so the places before the first value of a group hold it
 _REF_SEEDED_BY_FILL = frozenset({"nancummin", "nancummax"})
-# the functions that keep k values of every group: their result is a matrix
-# with a row per group
-_REF_TOPK: dict[str, Callable[..., Any]] = {
-    "topk": _topk_ref,
-}
-
-_REF_FUNCS = {**_REF_ONE_PER_GROUP, **_REF_ONE_PER_ITEM, **_REF_TOPK}
-
-# the functions that collect the values of a group instead of reducing them:
-# their result is a sequence per group, and the object array of them is built
-# element by element
-_REF_COLLECTING: dict[str, Callable[..., Any]] = {
-    "array": lambda v, pos: v,
-}
-_REF_FUNCS.update(_REF_COLLECTING)
 
 
 def reference_names() -> list[str]:
@@ -742,7 +756,7 @@ def _refuse_a_topk_out_of_a_matrix(name: str | None, ndim_answer: int) -> None:
     columns) the selection answers with.  The package refuses those, so the
     reference refuses them too, in its words.
     """
-    if name in _REF_TOPK and ndim_answer > 2:
+    if name == "topk" and ndim_answer > 2:
         raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX)
 
 
@@ -768,7 +782,7 @@ _REF_FLAGS = frozenset({"all", "any", "nanall", "nanany", "allnan", "anynan"})
 # the functions that answer a position of a row or a count of rows - an
 # integer as wide as a pointer, whatever the fill: they and the flags are the
 # answers no fill widens, where no dtype is asked for.  Every other answer
-# holds its fill as it is (``_holding_the_fill``) - the loop's own words for
+# holds its fill as it is (``_resolve_dtype_for_fill``) - the loop's own words for
 # the package's rule (``dtypes.widen_for_fill``), measured by the same sweep
 _REF_POSITIONS_AND_COUNTS = frozenset(
     variant for name in ("argmax", "argmin", "len", "nunique") for variant in (name, "nan" + name)
@@ -837,9 +851,6 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
     epoch, no duration) where it starts from nothing: the sums and the
     running extremes.  Anything else names no date and no duration.
     """
-    if isinstance(fill_value, np.ndarray) and fill_value.ndim == 0:
-        # numpy reads a fill of no dimension as the scalar it holds
-        fill_value = fill_value[()]
     if _is_missing_fill(fill_value):
         default = default_fill_value(cast("FuncName", name), np.dtype(np.float64))
         is_nat = name == "sort" or default != default
@@ -872,14 +883,6 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
         raise temporal_fill_refusal(fill_value, values_dtype)
     # the fill as a scalar of numpy, as the values of a group are
     return cast("np.generic", held[()])
-
-
-def _unwrap_scalar_fill(fill_value: Any) -> Any:
-    """the fill as the scalar an array of no dimension holds - it fills, widens
-    and is refused as that scalar does; any other fill as it is"""
-    if isinstance(fill_value, np.ndarray) and fill_value.ndim == 0:
-        return fill_value[()]
-    return fill_value
 
 
 def _refuse_a_fill_or_dtype(
@@ -921,7 +924,7 @@ def _refuse_a_fill_or_dtype(
     resolve_result_fill_number(fill_value, held_dtype, requested=True)
 
 
-def _computing_dtype(
+def _resolve_computing_dtype(
     name: str, call: Callable[..., Any], values_dtype: np.dtype, dtype: npt.DTypeLike | None, fill_value: Any
 ) -> np.dtype | None:
     """the dtype the values of a group are computed in, where the answer is
@@ -937,19 +940,17 @@ def _computing_dtype(
         name in _REF_POSITIONS_AND_COUNTS
         or (name in ("mean", "nanmean") and values_dtype.kind in "biu")
         or name in _REF_FLAGS
-        or name in _REF_COLLECTING
-        or name in _REF_TOPK
-        or name == "sort"
+        or name in ("array", "topk", "sort")
         or values_dtype.kind not in "biufc"
     ):
         return None
-    own = _result_dtype(call, values_dtype)
+    own = _resolve_result_dtype(call, values_dtype)
     if dtype is not None:
         answer = np.dtype(dtype)
     elif fill_value is DEFAULT_FILL_VALUE:
         return None
     else:
-        answer = _holding_the_fill(own, fill_value)
+        answer = _resolve_dtype_for_fill(own, fill_value)
     if answer == own or answer.kind not in "iufc":
         return None
     if np.can_cast(own, answer) or (answer.kind == "c" and own.kind != "c"):
@@ -966,7 +967,7 @@ def _refuse_an_answer_out_of_range(
     in their order, of an answer per row in the order of the rows.  The
     collecting function answers the values of a group as objects, and the
     ticks of dates and durations are no answer computed of numbers"""
-    if dtype is None or np.dtype(dtype).kind not in "iu" or name in _REF_COLLECTING:
+    if dtype is None or np.dtype(dtype).kind not in "iu" or name == "array":
         return
     if name in _REF_ONE_PER_ITEM:
         rows = sorted(
@@ -976,6 +977,63 @@ def _refuse_an_answer_out_of_range(
     else:
         answers = [np.asarray(value) for value in results.values()]
     check_integer_answers((answer for answer in answers if answer.dtype.kind in "biu"), dtype)
+
+
+class _Labels(NamedTuple):
+    """The labels of a call, checked against its size and its values."""
+
+    in_group: npt.NDArray[np.bool_]  # the rows of a label that is not negative in any dimension
+    rows: npt.NDArray[np.intp]  # their positions
+    labels: npt.NDArray[np.integer]  # their group, numbered in ``order``
+    out_shape: tuple[int, ...]
+    n_groups: int
+
+
+def _resolve_labels(
+    group_idx: npt.NDArray[np.integer],
+    a: np.ndarray,
+    size: int | tuple[int, ...] | None,
+    skip_negative_idx: bool,
+    order: RavelOrder,
+) -> _Labels:
+    """The groups of the rows and the shape of the answer, the labels refused
+    in the words of the package where they name no group of the size."""
+    if group_idx.ndim > 2:
+        # labels as deep as these name no group; the package says so in its
+        # own words, and the loop that measures it says so in the same ones
+        raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
+    # the rows of a label that is not negative in any dimension: the only ones
+    # the groups gather, the only ones that set or are checked against a size.
+    # A negative label is refused first, in the words of the package
+    in_group = (group_idx >= 0).all(axis=0) if group_idx.ndim > 1 else group_idx >= 0
+    if not skip_negative_idx and not in_group.all():
+        raise ValueError(NEGATIVE_INDICES)
+    rows = np.flatnonzero(in_group)
+    if group_idx.ndim <= 1 and size is not None and not isinstance(size, (int, np.integer)):
+        # labels of one dimension name groups of one dimension: the size is
+        # the number of them, and no sequence of sizes
+        raise ValueError(OUTPUT_SIZE_NOT_SCALAR)
+    if group_idx.ndim > 1 and size is None:
+        raise NotImplementedError(REFERENCE_NEEDS_SIZE)
+
+    out_shape: tuple[int, ...]
+    if size is None:
+        n_groups = int(group_idx[rows].max()) + 1 if rows.size else 0
+        out_shape = (n_groups,)
+    elif isinstance(size, (int, np.integer)):
+        n_groups = int(size)
+        out_shape = (n_groups,)
+    else:
+        out_shape = tuple(int(dim) for dim in size)
+        n_groups = int(np.prod(out_shape))
+    if group_idx.ndim <= 1 and rows.size and int(group_idx[rows].max()) >= n_groups:
+        raise ValueError(TOO_LARGE_FOR_SIZE.format(size=n_groups))
+    if a.ndim == 1 and a.shape[0] != group_idx.shape[-1]:
+        raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
+    labels = (
+        group_idx[rows] if group_idx.ndim <= 1 else np.ravel_multi_index(group_idx[:, rows], out_shape, order=order)
+    )
+    return _Labels(in_group, rows, labels, out_shape, n_groups)
 
 
 def aggregate_ref(
@@ -1014,7 +1072,7 @@ def aggregate_ref(
     """
     # a sequence of python values has no dtype to ask before it is one
     values_dtype = getattr(a, "dtype", None)
-    fill_value = _unwrap_scalar_fill(fill_value)
+    fill_value = unwrap_scalar_fill(fill_value)
     group_idx = np.asarray(group_idx)
     a = np.asarray(a)
     # the loop knows the canonical names of the package and none of their
@@ -1043,45 +1101,8 @@ def aggregate_ref(
     # the count of the values is a whole number, and none below zero.  The
     # default of k is written down here on purpose: the reference measures
     # the package and must not import the defaults it judges
-    if name in _REF_TOPK:
-        k = resolve_topk_count(kwargs.get("k", 5))
-    if group_idx.ndim > 2:
-        # labels as deep as these name no group; the package says so in its
-        # own words, and the loop that measures it says so in the same ones
-        raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
-    # the rows of a label that is not negative in any dimension: the only ones
-    # the groups gather, the only ones that set or are checked against a size.
-    # A negative label is refused first, in the words of the package
-    in_group = (group_idx >= 0).all(axis=0) if group_idx.ndim > 1 else group_idx >= 0
-    if not skip_negative_idx and not in_group.all():
-        raise ValueError(NEGATIVE_INDICES)
-    rows = np.flatnonzero(in_group)
-    if group_idx.ndim <= 1 and size is not None and not isinstance(size, (int, np.integer)):
-        # labels of one dimension name groups of one dimension: the size is
-        # the number of them, and no sequence of sizes
-        raise ValueError(OUTPUT_SIZE_NOT_SCALAR)
-    if group_idx.ndim > 1 and size is None:
-        raise NotImplementedError(REFERENCE_NEEDS_SIZE)
-
-    out_shape: tuple[int, ...]
-    if size is None:
-        n_groups = int(group_idx[rows].max()) + 1 if rows.size else 0
-        out_shape = (n_groups,)
-    elif isinstance(size, (int, np.integer)):
-        n_groups = int(size)
-        out_shape = (n_groups,)
-    else:
-        out_shape = tuple(int(dim) for dim in size)
-        n_groups = int(np.prod(out_shape))
-    if group_idx.ndim <= 1 and rows.size and int(group_idx[rows].max()) >= n_groups:
-        raise ValueError(TOO_LARGE_FOR_SIZE.format(size=n_groups))
-    if a.ndim == 1 and a.shape[0] != group_idx.shape[-1]:
-        raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
-    labels = (
-        group_idx[rows] if group_idx.ndim <= 1 else np.ravel_multi_index(group_idx[:, rows], out_shape, order=order)
-    )
-    if labels.size and int(labels.max()) >= n_groups:
-        raise ValueError(REFERENCE_INDEX_TOO_LARGE)
+    k = resolve_topk_count(kwargs.get("k", 5)) if name == "topk" else 0
+    in_group, rows, labels, out_shape, n_groups = _resolve_labels(group_idx, a, size, skip_negative_idx, order)
     if values_dtype is None:
         # the rules of the values, asked of a sequence once it is an array
         check_requested_dtype(name, dtype, a.dtype)
@@ -1104,7 +1125,7 @@ def aggregate_ref(
 
     # an answer per input item has a cell for every value, or no place
     _refuse_an_answer_per_item_out_of_a_matrix(name, group_idx.shape[-1], out_shape)
-    computing = _computing_dtype(name, call, a.dtype, dtype, fill_value)
+    computing = _resolve_computing_dtype(name, call, a.dtype, dtype, fill_value)
 
     def _group_values(index: npt.NDArray[np.integer]) -> npt.NDArray[np.number]:
         """the values of one group, the arithmetic of the integers widened.
@@ -1114,7 +1135,7 @@ def aggregate_ref(
         are carried in the accumulator of their own sign (int64/uint64).
         The functions that only compare or hand the values out answer the
         very same values either way.  An answer wider than the one of the
-        values is computed in its own dtype (``_computing_dtype``).
+        values is computed in its own dtype (``_resolve_computing_dtype``).
         """
         values: npt.NDArray[np.number] = a[index]
         if computing is not None:
@@ -1150,7 +1171,7 @@ def aggregate_ref(
         results[group] = value
     _refuse_an_answer_out_of_range(name, results, positions, dtype)
 
-    if name in _REF_COLLECTING:
+    if name == "array":
         # the result is a sequence per group, so the object array of them is
         # built element by element - a group that received no value takes the
         # fill value, which is by default the values of no row: an empty array
@@ -1164,18 +1185,14 @@ def aggregate_ref(
             flat[group] = value
         return flat.reshape(out_shape, order=order)
 
-    if name in _REF_TOPK:
+    if name == "topk":
         # the result holds k values per group, so it is a matrix with a row per
         # group - the places of a group that received fewer than k values take
         # the fill value.  The values are handed out in their own dtype (the
         # topk takes none), which holds the fill as well
-        out_dtype = a.dtype
-        if fill_value is DEFAULT_FILL_VALUE:
-            fill = default_fill_value(fill_name, out_dtype)
-        else:
-            out_dtype = _holding_the_fill(out_dtype, fill_value)
-            check_result_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
-            fill = _as_a_number_of(out_dtype, fill_value)
+        fill, out_dtype = _resolve_fill_and_dtype(
+            fill_name, fill_value, a.dtype, is_widened=True, is_requested=dtype is not None
+        )
         ret = np.full((n_groups, k), fill, dtype=out_dtype)
         for group, value in results.items():
             ret[group, : len(value)] = value
@@ -1189,18 +1206,15 @@ def aggregate_ref(
         # without a dtype asked for both hold the fill of a skipped row too.
         # an input without a value has no group to ask for the dtype of the answer
         out_dtype = dtype or (np.asarray(next(iter(results.values()))).dtype if results else a.dtype)
-        if fill_value is not DEFAULT_FILL_VALUE:
-            if dtype is None:
-                out_dtype = _holding_the_fill(out_dtype, fill_value)
-            check_result_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
-            fill = _as_a_number_of(out_dtype, fill_value)
-        elif name == "sort":
+        if fill_value is DEFAULT_FILL_VALUE and name == "sort":
             # the sorted values of a group fill no place of it, so a skipped
             # row of them is nothing of its kind: no text, nought (and no date,
             # ``_temporal_fill_ref``)
             fill = "" if out_dtype.kind in "US" else 0
         else:
-            fill = default_fill_value(fill_name, out_dtype)
+            fill, out_dtype = _resolve_fill_and_dtype(
+                fill_name, fill_value, out_dtype, is_widened=dtype is None, is_requested=dtype is not None
+            )
         ret = np.empty(a.shape, dtype=out_dtype)
         if rows.size < a.size:
             # a skipped row has no value of its own: it takes the fill value
@@ -1209,17 +1223,16 @@ def aggregate_ref(
             ret[positions[group]] = values
         return ret
 
-    out_dtype = np.dtype(dtype) if dtype is not None else _result_dtype(call, a.dtype)
-    if fill_value is DEFAULT_FILL_VALUE:
-        fill = default_fill_value(fill_name, out_dtype)
-    else:
-        if dtype is None and name not in _REF_POSITIONS_AND_COUNTS:
-            # a group without values holds the fill as it is: a fraction
-            # among integers makes floats of them all, a number out of their
-            # range wider ones
-            out_dtype = _holding_the_fill(out_dtype, fill_value)
-        check_result_fill_value(fill_value, out_dtype, name, requested=dtype is not None)
-        fill = _as_a_number_of(out_dtype, fill_value)
+    out_dtype = np.dtype(dtype) if dtype is not None else _resolve_result_dtype(call, a.dtype)
+    # a group without values holds the fill as it is: a fraction among
+    # integers makes floats of them all, a number out of their range wider ones
+    fill, out_dtype = _resolve_fill_and_dtype(
+        fill_name,
+        fill_value,
+        out_dtype,
+        is_widened=dtype is None and name not in _REF_POSITIONS_AND_COUNTS,
+        is_requested=dtype is not None,
+    )
     ret = np.full(n_groups, fill, dtype=out_dtype)
     for group, value in results.items():
         ret.flat[group] = value
@@ -1250,7 +1263,7 @@ def aggregate_ref_along_axis(
     a = np.asarray(a)
     name = func if isinstance(func, str) else getattr(func, "__name__", None)
     # the fill and the dtype of the call come before its shape, as in the package
-    fill_value = _unwrap_scalar_fill(kwargs.get("fill_value", DEFAULT_FILL_VALUE))
+    fill_value = unwrap_scalar_fill(kwargs.get("fill_value", DEFAULT_FILL_VALUE))
     _refuse_a_fill_or_dtype(func, name, fill_value, kwargs.get("dtype"), a.dtype)
     # the rows of the topk are the groups of the axis, the columns its values:
     # the slices beside the axis are the dimensions the answer gains over it
