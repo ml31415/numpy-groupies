@@ -463,15 +463,27 @@ def test_integer_mean_small_values_exact(impl):
     np.testing.assert_array_equal(actual, [2.0, 5.0])
 
 
-@pytest.mark.parametrize("func", ["min", "max", "argmin", "argmax"])
+@pytest.mark.parametrize("func", ["min", "max", "argmin", "argmax", "sum", "cumsum", "prod"])
 def test_bool_min_max_and_arg_reductions(impl, func):
     # a bool input has a smallest and a largest value, and the arg reductions
     # name their position - the numpy backend used to refuse the bool dtype
-    # with a ValueError from np.finfo
+    # with a ValueError from np.finfo; a sum, a running sum and a product of
+    # flags are integers (#302), python ints in the pure python backend
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([True, False, False, True])
-    desired = {"min": [False, False], "max": [True, True], "argmin": [1, 2], "argmax": [0, 3]}[func]
-    np.testing.assert_array_equal(impl.aggregate(group_idx, a, func=func, size=2), desired)
+    desired = {
+        "min": [np.False_, np.False_],
+        "max": [np.True_, np.True_],
+        "argmin": [1, 2],
+        "argmax": [0, 3],
+        "sum": [1, 1],
+        "cumsum": [1, 1, 0, 1],
+        "prod": [0, 0],
+    }[func]
+    actual = impl.aggregate(group_idx, a, func=func, size=2)
+    np.testing.assert_array_equal(actual, desired)
+    if is_purepy(impl):
+        assert [type(value) for value in actual] == [type(value) for value in desired]
 
 
 INTEGER_DTYPES = ["bool", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"]
