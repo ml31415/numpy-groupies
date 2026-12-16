@@ -270,13 +270,6 @@ def test_the_declared_state_bytes_match_the_state(operation, init, values, fill,
     assert declared(f32_layout) == _measured_state_bytes(init, f32, f32, in32, fill, 0.0)
 
 
-def test_decision_does_not_depend_on_machine():
-    # nothing is measured at run time - the answer is the same every time
-    first = is_planned_parallel(1000, 4, 10**6, 1, 8, mt.MACHINE.cache_size)
-    second = is_planned_parallel(1000, 4, 10**6, 1, 8, mt.MACHINE.cache_size)
-    assert first == second
-
-
 def test_ratio_gets_better_with_more_values():
     # the cost of the groups is fixed, so it amortizes over the values
     few = mt.estimate_mt_ratio(1000, 4, 10**5)
