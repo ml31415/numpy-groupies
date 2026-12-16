@@ -254,7 +254,7 @@ def _ravel_group_idx(
     axis: int,
     size: Any,
     order: RavelOrder,
-    method: str = "ravel",
+    is_offset: bool = False,
     skip_negative_idx: bool = False,
 ) -> tuple[Any, Any]:
     ndim_a = a.ndim
@@ -269,7 +269,7 @@ def _ravel_group_idx(
     # the labels are collected per input dimension before ravel_multi_index folds them
     labels: list[npt.NDArray[np.integer]] = []
     size = []
-    ravel = method == "ravel"
+    ravel = not is_offset
     for ii, s in enumerate(a.shape):
         if ravel:
             if ii == axis:
@@ -293,8 +293,8 @@ def _ravel_group_idx(
         group_idx = np.full(a.shape, -1, dtype=np.intp)
     elif ravel:
         group_idx = np.ravel_multi_index(labels, size, order=order, mode="raise")
-    elif method == "offset":
-        group_idx = _offset_labels(group_idx_in, a.shape, axis, order, size_in)
+    else:
+        group_idx = _offset_labels(group_idx_in, a.shape, size_in)
     if skipped is not None:
         group_idx = np.where(skipped, -1, group_idx)
     return group_idx, size
@@ -325,23 +325,15 @@ def _skipped_cells(
     return np.broadcast_to(negative, shape)
 
 
-def _offset_labels(
-    group_idx: npt.NDArray[np.integer], inshape: tuple[int, ...], axis: int, order: RavelOrder, size: int
-) -> npt.NDArray[np.integer]:
-    """Offset group labels by dimension, for reductions over a subset of the
-    dimensions of group_idx (reduction dimensions flattened into the last one).
+def _offset_labels(group_idx: npt.NDArray[np.integer], inshape: tuple[int, ...], size: int) -> npt.NDArray[np.integer]:
+    """Offset group labels by dimension, for reductions along the last axis
+    of the values (the other dimensions flattened in front of it).
     From https://stackoverflow.com/questions/46256279
     """
 
     group_idx = np.broadcast_to(group_idx, inshape)
-    if axis not in (-1, len(inshape) - 1):
-        group_idx = np.moveaxis(group_idx, axis, -1)
     newshape = group_idx.shape[:-1] + (-1,)
-
-    group_idx = group_idx + np.arange(np.prod(newshape[:-1]), dtype=int).reshape(newshape) * size
-    if axis not in (-1, len(inshape) - 1):
-        return np.moveaxis(group_idx, -1, axis)
-    return group_idx
+    return group_idx + np.arange(np.prod(newshape[:-1]), dtype=int).reshape(newshape) * size
 
 
 def validate_input(
@@ -397,7 +389,7 @@ def validate_input(
         raise ValueError(NEGATIVE_INDICES)
 
     if axis is not None:
-        return _validate_along_axis(group_idx, a, size, order, axis, func_name, skip_negative_idx)
+        return _validate_along_axis(group_idx, a, size, order, axis, func_name, skip_negative_idx, check_bounds)
     return _validate_labels(group_idx, a, size, order, check_bounds, skip_negative_idx)
 
 
@@ -409,9 +401,11 @@ def _validate_along_axis(
     axis: int,
     func_name: str | None,
     skip_negative_idx: bool = False,
+    negatives_checked: bool = False,
 ) -> ValidatedInput:
     """The input of a call with an axis: the labels of one dimension become
-    labels of every dimension of the values, the groups along the axis."""
+    labels of every dimension of the values, the groups along the axis.
+    ``negatives_checked``: ``validate_input`` refused a negative label already."""
     ndim_idx = group_idx.ndim
     ndim_a = getattr(a, "ndim", 0)
     if axis >= ndim_a or axis < -ndim_a:
@@ -428,12 +422,11 @@ def _validate_along_axis(
             raise ValueError(
                 f"group_idx with shape {group_idx.shape} cannot be broadcast to a with shape {a.shape}"
             ) from err
-        ndim_idx = 1
     if group_idx.ndim == 1 and a.shape[axis] != group_idx.shape[0]:
         raise ValueError("a.shape[axis] doesn't match length of group_idx.")
     if size is not None and not np.isscalar(size):
         raise NotImplementedError("when using axis arg, size must be None or scalar.")
-    if not skip_negative_idx and np.any(group_idx < 0):
+    if not skip_negative_idx and not negatives_checked and np.any(group_idx < 0):
         # asked of every backend, as the one below: the labels of a row are
         # offset into the groups of the row, and a negative one would be a
         # group of the row before, where no kernel can tell it from one
@@ -445,20 +438,20 @@ def _validate_along_axis(
         scalar_size = cast("int | float | np.number", size)
         if np.any(group_idx > scalar_size - 1):
             raise ValueError(TOO_LARGE_FOR_SIZE.format(size=scalar_size))
-    is_form_3 = ndim_a > 1
-    orig_shape = a.shape if is_form_3 else group_idx.shape
+    is_multidim_values = ndim_a > 1
+    orig_shape = a.shape if is_multidim_values else group_idx.shape
     # one-dimensional values have nothing to unravel: a position in the raveled
     # values is the one along the axis, and ``shape_answer`` returns before it
     # writes the fill value behind the mark of an absent group (#241)
-    unravel_shape = orig_shape if answers_position(func_name) and is_form_3 else None
+    unravel_shape = orig_shape if answers_position(func_name) and is_multidim_values else None
 
-    method = "offset" if axis == ndim_a - 1 and order == "C" else "ravel"
+    is_offset = axis == ndim_a - 1 and order == "C"
     group_idx, size = _ravel_group_idx(
-        group_idx, a, axis, size, order, method=method, skip_negative_idx=skip_negative_idx
+        group_idx, a, axis, size, order, is_offset=is_offset, skip_negative_idx=skip_negative_idx
     )
     flat_size = np.prod(size)
     ndim_idx = ndim_a
-    one_to_one = is_form_3 and answers_one_per_item(func_name)
+    one_to_one = is_multidim_values and answers_one_per_item(func_name)
     size = orig_shape if one_to_one else size
     ravel_order = order if one_to_one else "C"
     return ValidatedInput(
