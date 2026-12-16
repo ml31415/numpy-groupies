@@ -58,6 +58,7 @@ from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numpy.labeling import Factorization, check_label_room, label_dtype, sort_labels
 from numpy_groupies.npg_numpy.labeling import to_labels as to_labels_np
+from numpy_groupies.validation import OutOfRangeError
 
 __all__ = ["factorize", "to_labels"]
 
@@ -348,7 +349,7 @@ def _new_labels(rows: int, labels_type: Any, labels_max: int, dtype_name: str) -
     """The labels of the rows to be written, refused where the dtype is too
     narrow for them - see :func:`numpy_groupies.npg_numpy.labeling.check_label_room`."""
     if rows - 1 > labels_max:
-        raise OverflowError("the labels of the values do not fit into " + dtype_name + ".")
+        raise OutOfRangeError("the labels of the values do not fit into " + dtype_name + ".")
     return np.empty(rows, dtype=labels_type)
 
 

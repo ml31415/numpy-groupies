@@ -11,6 +11,7 @@ import numba as nb
 import numpy as np
 import pytest
 
+from numpy_groupies import OutOfRangeError
 from numpy_groupies.npg_numba import labeling, mt
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.labeling import factorize, to_labels
@@ -102,7 +103,7 @@ def test_jitted_labels_of_dtype(small_columns, column, sort):
 
 def test_jitted_refuses_dtype_of_labels():
     assert _labels_int8_jitted(np.zeros(128)).dtype == np.int8
-    with pytest.raises(OverflowError, match="do not fit into int8"):
+    with pytest.raises(OutOfRangeError, match="do not fit into int8"):
         _labels_int8_jitted(np.zeros(129))
     with pytest.raises(nb.errors.TypingError, match="integer dtype"):
         _labels_float_jitted(np.zeros(2))

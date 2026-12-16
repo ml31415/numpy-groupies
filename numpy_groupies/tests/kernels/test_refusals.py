@@ -9,7 +9,7 @@ import numba as nb
 import numpy as np
 import pytest
 
-from numpy_groupies import OutOfRangeError, aggregate, npg_numba
+from numpy_groupies import LossyConversionError, OutOfRangeError, aggregate, npg_numba
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.tests.kernels.helpers import BOOL_A, FLOAT_A, GROUP_IDX, INT_A
 from numpy_groupies.validation import (
@@ -393,7 +393,7 @@ _FILL_ANSWERED_BY_VALUE = [
     ("max", INT_A, np.uint64(2**63), OutOfRangeError),
     ("sum", _FLOAT32_A, 1e300, OutOfRangeError),
     # a string longer than the strings of the values (#268)
-    ("max", _STRING_A, "long string", ValueError),
+    ("max", _STRING_A, "long string", LossyConversionError),
     # a month is a day of the calendar, which compiled code does not count
     ("max", _DAY_A, np.datetime64("1970-02", "M"), TypeError),
     # a number is decided by its value (#344) - in compiled code by its type:

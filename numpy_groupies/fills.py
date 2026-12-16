@@ -27,6 +27,7 @@ from numpy_groupies.validation import (
     FILL_STRING_TOO_LONG,
     NUMERIC_KINDS,
     PYTHON_KINDS,
+    LossyConversionError,
     check_fill_is_one_value,
     check_fill_kind,
     check_filling_with_none,
@@ -169,7 +170,7 @@ def resolve_dtype_fill_value(
             raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
         width = out_dtype.itemsize // np.dtype("U1").itemsize
         if len(fill_value) > width:
-            raise ValueError(FILL_STRING_TOO_LONG.format(fill=fill_value, width=width))
+            raise LossyConversionError(FILL_STRING_TOO_LONG.format(fill=fill_value, width=width))
         return str(fill_value)
     if issubclass(out_dtype.type, np.bool_) and not isinstance(fill_value, (list, tuple, np.ndarray)):
         # a sequence fill (the sorting function) is no boolean and need not be one

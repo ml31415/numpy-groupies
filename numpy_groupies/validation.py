@@ -679,9 +679,10 @@ def check_position_or_count_fill(func_name: object, fill_value: AFillValue, refu
     count, in every backend alike: the position of a row and the number of
     rows are whole numbers, and so is the fill of a group without one.  A
     number is decided by its value (#344): ``5.0`` is the position 5, while
-    ``1.5``, a nan and an infinity are a ``LossyConversionError``; a sequence, a
-    string and a complex number with an imaginary part are no number of a
-    position and a ``TypeError``.  A bool is the integer it is; the default
+    ``1.5`` and a nan are a ``LossyConversionError``, an infinity, beyond
+    every integer, an ``OutOfRangeError``; a sequence, a string and a complex
+    number with an imaginary part are no number of a position and a
+    ``TypeError``.  A bool is the integer it is; the default
     is the package's own, ``None`` is refused where nothing can hold it.
 
     A date and a duration are refused by the rules of their kind, in the
@@ -703,8 +704,16 @@ def check_position_or_count_fill(func_name: object, fill_value: AFillValue, refu
     if resolve_fill_kind(number) in ("b", "i", "u") and not hasattr(number, "__len__"):
         return
     if resolve_fill_kind(number) == "f":
+        if is_infinite(number):
+            raise OutOfRangeError(refusal.format(func=func_name, fill=fill_value))
         raise LossyConversionError(refusal.format(func=func_name, fill=fill_value))
     raise TypeError(refusal.format(func=func_name, fill=fill_value))
+
+
+def is_infinite(number: AFillValue) -> bool:
+    """Whether a float is an infinity - beyond the range of every integer
+    dtype, where a fraction and a nan are inside it."""
+    return abs(float(cast("float", number))) == float("inf")
 
 
 # the kinds of the fill a result of numbers or flags holds - an integer one
@@ -783,9 +792,9 @@ def resolve_result_fill_number(fill_value: AFillValue, dtype: npt.DTypeLike, req
     number for floats or integers, a string or a byte string for any of them
     - and a number the result cannot hold: one out of the range of an
     integer, a flag or a float, a finite float beyond the largest one of the
-    dtype among them (``is_beyond_float_range``), with an
-    ``OutOfRangeError``, and a float that is no whole number among integers
-    or flags with a ``LossyConversionError``.  A number is
+    dtype among them (``is_beyond_float_range``) and an infinity among
+    integers or flags, with an ``OutOfRangeError``, and a float that is no
+    whole number among integers or flags with a ``LossyConversionError``.  A number is
     decided by its value (#344, ``resolve_fill_number``): ``3.0`` among
     integers is the integer 3, ``3+0j`` among floats the float 3.0.  A fill
     is never cut.
@@ -812,6 +821,12 @@ def resolve_result_fill_number(fill_value: AFillValue, dtype: npt.DTypeLike, req
     if fill_kind == "f" and result_kind in "b" + INTEGER_KINDS:
         if result_kind in INTEGER_KINDS and not requested:
             return number
+        bounds = resolve_integer_range(dtype)
+        if is_infinite(number) and bounds is not None:
+            raise OutOfRangeError(FILL_OUT_OF_RANGE.format(low=bounds[0], high=bounds[1], **words))
+        if is_infinite(number):
+            # (the integers of python without numpy have no range to name)
+            raise OutOfRangeError(FILL_NOT_WHOLE.format(**words))
         raise LossyConversionError(FILL_NOT_WHOLE.format(**words))
     if fill_kind not in HELD_FILL_KINDS[result_kind]:
         raise TypeError(FILL_NOT_HELD.format(fill_word=FILL_WORDS.get(fill_kind, "a value"), **words))

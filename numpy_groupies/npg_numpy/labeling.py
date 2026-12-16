@@ -35,6 +35,8 @@ from typing import Any, NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.validation import OutOfRangeError
+
 __all__ = [
     "Factorization",
     "combine_labels",
@@ -90,7 +92,7 @@ def check_label_room(rows: int, dtype: np.dtype[np.integer[Any]]) -> None:
     """Refuse a dtype of the labels too narrow for the rows: every row may be
     a value of its own, and the labels count up to the rows less one."""
     if rows - 1 > np.iinfo(dtype).max:
-        raise OverflowError(f"the labels of {rows} values do not fit into {dtype}.")
+        raise OutOfRangeError(f"the labels of {rows} values do not fit into {dtype}.")
 
 
 def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = np.intp) -> Factorization:
@@ -128,7 +130,7 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike
     indices of numpy, unless another integer one is asked for: a narrower one
     saves the memory where it is wide enough to label every value differently,
     ``int32`` up to 2**31 values.  A dtype too narrow for the number of the
-    values is refused with an ``OverflowError``, one that is no integer one
+    values is refused with an ``OutOfRangeError`` (an ``OverflowError``), one that is no integer one
     with a ``TypeError``.  An unsigned one is taken as well; mind that numpy
     turns a ``uint64`` and an ``int64`` into floats in arithmetic, and that a
     difference of unsigned labels wraps around.
@@ -365,7 +367,7 @@ def combine_labels(label_arrays: Sequence[npt.ArrayLike]) -> npt.NDArray[np.int6
     # columns as they are given
     for codes, radix in reversed(columns):
         if radix > 1 and stride > np.iinfo(np.int64).max // radix:
-            raise OverflowError("the combined labels do not fit into an int64.")
+            raise OutOfRangeError("the combined labels do not fit into an int64.")
         combined += codes * stride
         stride *= radix
     return combined

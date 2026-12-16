@@ -11,7 +11,7 @@ import numba as nb
 import numpy as np
 import pytest
 
-from numpy_groupies import npg_numba
+from numpy_groupies import LossyConversionError, npg_numba
 from numpy_groupies.functions import FUNCTIONS
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import is_purepy, not_numba, not_purepy, numba_only
@@ -179,7 +179,7 @@ def test_dtype_of_wider_strings_widens_result(impl):
         assert actual.dtype == np.dtype("U10")
         np.testing.assert_array_equal(actual, DESIRED[func])
     # the caller named the width: the fill has to fit it
-    with pytest.raises(ValueError, match="longer than the strings of the result"):
+    with pytest.raises(LossyConversionError, match="longer than the strings of the result"):
         impl.aggregate(GROUP_IDX, VALUES, func="min", dtype="U6", fill_value="much too long")
     # a count keeps the dtype of numbers it is asked for
     assert impl.aggregate(GROUP_IDX, VALUES, func="len", dtype=np.int32).dtype == np.int32

@@ -232,6 +232,9 @@ def test_resolve_result_fill_number_takes(fill, dtype, requested):
             LossyConversionError,
             "fill_value 0.5 is no whole number, which a result of bool does not hold",
         ),
+        # an infinity is beyond every integer (#357)
+        (np.inf, np.int8, True, OutOfRangeError, "fill_value inf is out of the range of int8, -128 to 127"),
+        (-np.inf, bool, True, OutOfRangeError, "fill_value -inf is out of the range of bool, 0 to 1"),
         (300.0, np.int8, True, OutOfRangeError, "fill_value 300.0 is out of the range of int8, -128 to 127"),
         ("x", np.float64, False, TypeError, "fill_value 'x' is a string, which a result of float64 does not hold"),
         (b"1", np.int8, True, TypeError, "fill_value b'1' is a byte string, which a result of int8 does not hold"),
@@ -416,6 +419,13 @@ def test_check_position_or_count_fill_takes(func, fill):
             False,
             LossyConversionError,
             "nanargmin answers the position of a row - fill_value must be an integer, not nan",
+        ),
+        (
+            "argmax",
+            -np.inf,
+            False,
+            OutOfRangeError,
+            "argmax answers the position of a row - fill_value must be an integer, not -inf",
         ),
         (
             "len",

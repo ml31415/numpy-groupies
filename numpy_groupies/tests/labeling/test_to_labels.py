@@ -116,9 +116,9 @@ def test_to_labels_refuses_dtype_too_narrow_for_values(impl):
     number of the values, whatever the number of the distinct ones."""
     assert impl.to_labels(np.zeros(128), dtype=np.int8).labels.dtype == np.int8
     assert impl.to_labels(np.zeros(256), dtype=np.uint8).labels.dtype == np.uint8
-    with pytest.raises(OverflowError, match="do not fit into int8"):
+    with pytest.raises(npg.OutOfRangeError, match="do not fit into int8"):
         impl.to_labels(np.zeros(129), dtype=np.int8)
-    with pytest.raises(OverflowError, match="do not fit into uint8"):
+    with pytest.raises(npg.OutOfRangeError, match="do not fit into uint8"):
         impl.factorize(np.zeros(257, dtype=object), dtype=np.uint8)
 
 

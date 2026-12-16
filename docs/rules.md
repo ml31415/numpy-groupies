@@ -14,7 +14,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 3. **A refusal comes before the computation** and, wherever possible, depends on the dtypes and the arguments of the call alone, not on the data.
 4. **One rule for every implementation.** NumPy, Numba and pure Python answer alike; the group loop of `aggregate_ref` is the yardstick they are measured against. Where an implementation cannot follow, the exception is named on this page.
 5. **Rather uniform than documented.** A behaviour that explains itself is preferred over one that needs a paragraph.
-6. **A `TypeError` for the wrong kind, a `DtypeValueError` for a value the dtype does not hold.** A string as the fill of numbers is a `TypeError`. A number the dtype does not hold is one of two subclasses of `numpy_groupies.DtypeValueError`, itself a `ValueError`: out of the range of the dtype (`300` in `int8`, a tick beyond `int64`, an answer beyond a narrower integer dtype) an `OutOfRangeError`, which is an `OverflowError` as well, so that either `except` catches it; inside the range but held only with a loss (`3.5` or a nan among integers, `-1500 ms` among seconds) a `LossyConversionError`. All three are public from `numpy_groupies` (#357).
+6. **A `TypeError` for the wrong kind, a `DtypeValueError` for a value the dtype does not hold.** A string as the fill of numbers is a `TypeError`. A number the dtype does not hold is one of two subclasses of `numpy_groupies.DtypeValueError`, itself a `ValueError`: out of the range of the dtype (`300` in `int8`, an infinity among integers, a tick beyond `int64`, an answer beyond a narrower integer dtype, more labels than the dtype of the labels counts) an `OutOfRangeError`, which is an `OverflowError` as well, so that either `except` catches it; inside the range but held only with a loss (`3.5` or a nan among integers, `-1500 ms` among seconds, a string fill longer than the strings of an answer that does not widen) a `LossyConversionError`. All three are public from `numpy_groupies` (#357). The exactness checks of the integer `mean` and variance stay a plain `OverflowError`: a limit of the exact computation, no value a dtype does not hold.
 
 ## Labels and skipped rows
 
@@ -50,7 +50,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | A fill that is no number (a string, a date among numbers) is a `TypeError`. | #249 | in force |
 | A fill is one value: a sequence is no fill of an answer of one number or flag per group, and a date or a duration no fill of a flag - a `TypeError` in every implementation. `array`, `sort` and `topk` have rules of their own. | #328 | in force |
 | "Exactly" is asked where the answer is an integer or a flag. A float fill of a float answer is rounded to its precision and checked for the range only. | #275 | in force |
-| Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `LossyConversionError`. | #344, #357 | in force |
+| Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `LossyConversionError`, an infinity an `OutOfRangeError`. | #344, #357 | in force |
 | A complex fill with a zero imaginary part is the real number it holds. | #344 | in force |
 | A 0-d array as fill is the scalar it holds. | #304 | in force |
 | A string fill longer than the strings widens the answer, for `sort` as for `topk` and `first`. | #268, #325 | in force |
@@ -85,7 +85,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | A bare kernel checks its fill as `aggregate()` does, through one shared check. | #292 | in force |
 | Kernels stay callable from `@njit`; no Python call in a compiled path. | #272 | in force |
 | **From `@njit` the type of the fill decides, not its value**: a float fill among integers answers `float64`, also `5.0`. The dtype of the answer is fixed when the caller is compiled. This exception cannot be removed. | #292 | in force |
-| From `@njit` an integer fill, and a `float64` fill of `float32` values, keep the dtype of the answer and are range-checked when the call runs (an `OutOfRangeError`). A string fill longer than the values is a `ValueError`. | #292, #268 | in force |
+| From `@njit` an integer fill, and a `float64` fill of `float32` values, keep the dtype of the answer and are range-checked when the call runs (an `OutOfRangeError`). A string fill longer than the values is a `LossyConversionError`. | #292, #268, #357 | in force |
 | Known gap: a bare kernel computes straight into its output dtype and does not run the range check of a narrower integer dtype. | #318 | open |
 
 ## The pure Python implementation

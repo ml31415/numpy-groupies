@@ -12,7 +12,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from numpy_groupies import LossyConversionError, npg_numpy, npg_purepy
+from numpy_groupies import LossyConversionError, OutOfRangeError, npg_numpy, npg_purepy
 from numpy_groupies.fills import default_fill_value
 from numpy_groupies.functions import answers_position, default_fill_values
 from numpy_groupies.reference import aggregate_ref
@@ -625,6 +625,20 @@ def test_pure_python_path_refuses_temporal_fill_of_numbers(fill):
         npg_purepy.aggregate(group_idx, [1, 2, 3], func="sum", size=2, fill_value=fill)
 
 
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [(np.nan, LossyConversionError), (np.inf, OutOfRangeError), (-np.inf, OutOfRangeError)],
+    ids=["nan", "inf", "-inf"],
+)
+def test_pure_python_path_refuses_callable_answer_no_integer_holds(answer, error):
+    """The answer of a callable of the caller's own in an integer dtype: a
+    nan an integer holds only with a loss, an infinity is beyond every
+    integer (#357)."""
+    with pytest.raises(error) as refusal:
+        npg_purepy.aggregate(np.array([0, 0]), [1.0, 2.0], func=lambda group: answer, dtype=int)
+    assert refusal.type is error
+
+
 def test_out_argument_is_of_numba_backend(impl):
     """``out=`` is the numba business, and the others say so.
 
@@ -744,6 +758,8 @@ _POSITION_FILLS = [
     (5 + 0j, None),
     (np.nan, LossyConversionError),
     (1.5, LossyConversionError),
+    # an infinity is beyond every integer (#357)
+    (np.inf, OutOfRangeError),
     (5 + 1j, TypeError),
     ("x", TypeError),
     ([1], TypeError),
