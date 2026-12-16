@@ -215,32 +215,6 @@ def _resolve_topk_arguments(extra: tuple[Any, ...]) -> ExtraValues:
     return resolve_topk_count(k), largest
 
 
-def _answer_with_placeholders(
-    aggregate: Callable[..., AResult],
-    func: str,
-    narrowing: Narrowing,
-    group_idx: npt.NDArray[np.integer],
-    a: AValue,
-    size: int | tuple[int, ...] | npt.NDArray[np.integer] | None,
-    fill_value: AFillValue,
-    order: RavelOrder,
-    axis: int | None,
-    skip_negative_idx: bool,
-    arguments: dict[str, Any],
-) -> AResult:
-    """The answer of a call in a narrower integer dtype whose derived dtype
-    does not hold the fill (#318): the operation ``aggregate`` asked twice in
-    the derived dtype (``dtypes.answer_with_placeholders``) - the loops of the
-    kernels stay as they are."""
-
-    def compute(computing_dtype: np.dtype, computing_fill: AFillValue) -> AResult:
-        return aggregate(
-            group_idx, a, size, computing_fill, order, computing_dtype, axis, skip_negative_idx, **arguments
-        )
-
-    return answer_with_placeholders(compute, narrowing, func, fill_value)
-
-
 # the resolvers of the arguments an operation has of its own, by the name of
 # the function - asked once per call, before the driver is reached
 # what a caller hands over is whatever the caller wrote: the resolver takes it
@@ -273,6 +247,43 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
     # empty list the shared fill value resolution hands out for it becomes
     # the scalar the compiled driver expects
     scalar_default_fill = func == "sort"
+    # the dtype of a sum climbs with the rows of the call: they are a part of
+    # the key of the plan
+    is_row_count_dependent = func in _N_DEPENDENT_FUNCS
+
+    def resolve_narrowings(
+        dtype: npt.DTypeLike, a_dtype: np.dtype, n_rows: int, fill_value: AFillValue
+    ) -> tuple[Narrowing | None, Narrowing | None]:
+        """The narrowing into a requested integer dtype (#318), and the one
+        left to a pass after the kernel: a running kernel writes into the
+        narrower dtype itself."""
+        narrowing = resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value)
+        return narrowing, None if handle.narrows_at_write else narrowing
+
+    def answer_narrowed_with_placeholders(
+        narrowing: Narrowing,
+        group_idx: npt.NDArray[np.integer],
+        a: AValue,
+        size: int | tuple[int, ...] | npt.NDArray[np.integer] | None,
+        fill_value: AFillValue,
+        order: RavelOrder,
+        axis: int | None,
+        skip_negative_idx: bool,
+        extra: ExtraValues,
+        kwargs: dict[str, Any],
+    ) -> AResult:
+        """The answer of a call in a narrower integer dtype whose derived dtype
+        does not hold the fill (#318): the call asked twice in the derived
+        dtype (``dtypes.answer_with_placeholders``) - the loops of the kernels
+        stay as they are."""
+        arguments = {**dict(zip(extra_names, extra, strict=True)), **kwargs}
+
+        def compute(computing_dtype: np.dtype, computing_fill: AFillValue) -> AResult:
+            return aggregate(
+                group_idx, a, size, computing_fill, order, computing_dtype, axis, skip_negative_idx, **arguments
+            )
+
+        return answer_with_placeholders(compute, narrowing, func, fill_value)
 
     def aggregate(
         group_idx: npt.NDArray[np.integer],
@@ -352,27 +363,14 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             # the call computes in the derived dtype (#318)
             narrowing = narrowing_after = None
             if dtype is not None:
-                narrowing = resolve_narrowing(func, dtype, a_key, len(group_idx), fill_value)
-                # a running kernel writes into the narrower dtype itself, every
-                # other answer is narrowed in one pass after the kernel (#318)
-                narrowing_after = None if handle.narrows_at_write else narrowing
+                narrowing, narrowing_after = resolve_narrowings(dtype, a_key, len(group_idx), fill_value)
             if narrowing_after is not None and not narrowing_after.holds_fill:
-                return _answer_with_placeholders(
-                    aggregate,
-                    func,
-                    narrowing_after,
-                    group_idx,
-                    a,
-                    size,
-                    fill_value,
-                    order,
-                    axis,
-                    skip_negative_idx,
-                    {**dict(zip(extra_names, extra, strict=True)), **kwargs},
+                return answer_narrowed_with_placeholders(
+                    narrowing_after, group_idx, a, size, fill_value, order, axis, skip_negative_idx, extra, kwargs
                 )
             # the rows of the call, skipped ones included: the dtype of a sum
             # is derived from the arguments, and no label is read for it
-            n_key = len(group_idx) if (func in _N_DEPENDENT_FUNCS and a_key in _N_DEPENDENT_ADTYPES) else 0
+            n_key = len(group_idx) if (is_row_count_dependent and a_key in _N_DEPENDENT_ADTYPES) else 0
             try:
                 # a dtype that is no key of the cache raises there, which is caught
                 plan_dtype, plan_fill = _dtype_fill_plan(
@@ -424,22 +422,11 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         # rows of the call counted as the ladder of the sums counts them
         narrowing = narrowing_after = None
         if dtype is not None:
-            narrowing = resolve_narrowing(func, dtype, scalar_dtype(a), len(group_idx), fill_value)
-            narrowing_after = None if handle.narrows_at_write else narrowing
+            narrowing, narrowing_after = resolve_narrowings(dtype, scalar_dtype(a), len(group_idx), fill_value)
         if narrowing_after is not None:
             if not narrowing_after.holds_fill:
-                return _answer_with_placeholders(
-                    aggregate,
-                    func,
-                    narrowing_after,
-                    call_idx,
-                    call_a,
-                    size,
-                    fill_value,
-                    order,
-                    axis,
-                    skip_negative_idx,
-                    {**dict(zip(extra_names, extra, strict=True)), **kwargs},
+                return answer_narrowed_with_placeholders(
+                    narrowing_after, call_idx, call_a, size, fill_value, order, axis, skip_negative_idx, extra, kwargs
                 )
             dtype = narrowing_after.computing
         if func == "topk":
@@ -454,7 +441,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         # a scalar reaches the compiled driver as a full column of that one
         # value, so its dtype is all that is left to resolve the plan from
         a_key = scalar_dtype(a) if scalar else cast("npt.NDArray[np.generic]", a).dtype
-        n_key = len(group_idx) if (func in _N_DEPENDENT_FUNCS and a_key in _N_DEPENDENT_ADTYPES) else 0
+        n_key = len(group_idx) if (is_row_count_dependent and a_key in _N_DEPENDENT_ADTYPES) else 0
         # the kind of the fill, asked again of a sequence that had no dtype
         # to ask before its validation
         check_fill_kind(fill_value, a_key)
