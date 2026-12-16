@@ -425,7 +425,7 @@ def run_chunked_grid(sizes, group_counts, thread_counts, ops, budget: float, col
             best_threads = min([1, *counts], key=lambda t: times[t][0])
             picked = int(
                 package_mt.mt_thread_plan(
-                    n_groups, package_mt.mt_thread_count(), n_values, 1, state_bytes, package_mt.machine_limits()
+                    n_groups, package_mt.mt_thread_count(), n_values, state_bytes, package_mt.machine_limits()
                 )
             )
             plan_row = {
