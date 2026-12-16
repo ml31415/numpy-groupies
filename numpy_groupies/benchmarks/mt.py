@@ -118,14 +118,10 @@ from numpy_groupies.functions import func_extras
 from numpy_groupies.npg_numba import mt as package_mt
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.call import StateLayout
-from numpy_groupies.npg_numba.mt import logical_core_count, physical_core_count
+from numpy_groupies.npg_numba.mt import MT_MAX_RATIO, MT_MIN_VALUES, logical_core_count, physical_core_count
 from numpy_groupies.npg_numba.ops import averaging, distinct, order, reductions, sorting
 
 BYTES_PER_ELEMENT = 16.0  # a float64 value and an int64 index
-
-# the thresholds of the decision, as the package carries them
-MT_MIN_VALUES = 100_000
-MT_MAX_RATIO = 0.8
 
 # the chunked reductions that are measured.  The cheap ones decide - their
 # state weighs most against the pass over the values - and the mean and the
@@ -452,36 +448,32 @@ def measure_turns(turns: dict, budget: float) -> dict:
     return {key: (min(values) * 1e6, statistics.median(values) * 1e6) for key, values in times.items()}
 
 
+@contextlib.contextmanager
+def _sequential(pool: int):
+    """A pool of one thread inside, the pool of ``pool`` threads after."""
+    nb.set_num_threads(1)
+    try:
+        yield
+    finally:
+        nb.set_num_threads(pool)
+
+
 def _forced_turn(call, n_threads: int, pool: int):
     """The turn of a call with exactly so many threads - one is the
     sequential path, more are forced upon the plan of the package."""
 
     def turn() -> float:
-        if n_threads < 2:
-            nb.set_num_threads(1)
-            try:
-                return time_call(call)
-            finally:
-                nb.set_num_threads(pool)
-        with package_mt.forced_threads(n_threads):
+        with _sequential(pool) if n_threads < 2 else package_mt.forced_threads(n_threads):
             return time_call(call)
 
     return turn
 
 
 def _cold_us(call, n_threads: int, pool: int) -> float:
-    """The fastest cold call with so many threads forced - zero leaves the
-    count to the package."""
-    if n_threads == 1:
-        nb.set_num_threads(1)
-        try:
-            return measure_cold(call, COLD_REPEAT)[0]
-        finally:
-            nb.set_num_threads(pool)
-    if n_threads >= 2:
-        with package_mt.forced_threads(n_threads):
-            return measure_cold(call, COLD_REPEAT)[0]
-    return measure_cold(call, COLD_REPEAT)[0]
+    """The fastest cold call: one thread for ``n_threads=1``, the count of
+    the package for 0."""
+    with _sequential(pool) if n_threads == 1 else contextlib.nullcontext():
+        return measure_cold(call, COLD_REPEAT)[0]
 
 
 # ---------------------------------------------------------------------------
@@ -1112,7 +1104,7 @@ def report_chunked(rows: list, plan_rows: list, verbose: bool) -> None:
             mark = "  the model promises more than was measured"
         elif measured <= MT_MAX_RATIO < modelled and measured < modelled * (1.0 - MODEL_TOLERANCE):
             mark = "  the model is the cautious one"
-        if modelled != modelled:
+        if math.isnan(modelled):
             print(f"      {n_threads:>9} {cases:>6} {measured:>9.2f} {'-':>7}  beyond the cores, not planned")
             continue
         print(f"      {n_threads:>9} {cases:>6} {measured:>9.2f} {modelled:>7.2f}{mark}")
@@ -1283,7 +1275,7 @@ def _package_decision(row: dict) -> tuple[bool | None, float]:
         # takes that many for worth it, which is what the measurement of
         # that many answers
         modelled = modelled_ratio(row, package_mt.machine_limits())
-        if modelled != modelled:
+        if math.isnan(modelled):
             # more threads than cores: nothing the plan decides about
             return None, modelled
         decision = bool(n >= package_mt.MT_MIN_VALUES and modelled <= package_mt.MT_MAX_RATIO)
@@ -1304,6 +1296,11 @@ def _package_decision(row: dict) -> tuple[bool | None, float]:
 # the calibration of the machine is a run of minutes, and an interrupt has
 # to end it cleanly - the mechanism for that lives in the ``__main__`` block
 # at the end of this module, where the run is started.
+
+
+def _parse_ints(text: str) -> list[int]:
+    """The numbers of a comma-separated list."""
+    return [int(number) for number in text.split(",")]
 
 
 def main(argv=None) -> int:
@@ -1373,7 +1370,7 @@ def main(argv=None) -> int:
     np.random.seed(args.seed)
     pool = nb.get_num_threads()
     if args.threads:
-        thread_counts = [int(t) for t in args.threads.split(",")]
+        thread_counts = _parse_ints(args.threads)
     else:
         thread_counts = default_thread_counts(pool, physical_core_count())
     # measured from the pool downwards: a pool that grows launches workers of
@@ -1381,11 +1378,11 @@ def main(argv=None) -> int:
     # process - one that happened while a grid runs would swallow it until
     # the next measurement arms the handler again
     thread_counts.reverse()
-    sizes = [int(s) for s in args.sizes.split(",")]
-    group_sizes = [int(s) for s in args.group_sizes.split(",")]
-    gather_sizes = [int(s) for s in args.gather_sizes.split(",")]
-    group_counts = [int(g) for g in args.groups.split(",")]
-    chunked_groups = [int(g) for g in args.chunked_groups.split(",")]
+    sizes = _parse_ints(args.sizes)
+    group_sizes = _parse_ints(args.group_sizes)
+    gather_sizes = _parse_ints(args.gather_sizes)
+    group_counts = _parse_ints(args.groups)
+    chunked_groups = _parse_ints(args.chunked_groups)
     ops = [op for op in args.funcs.split(",") if op]
     unknown = [op for op in ops if op not in CHUNKED_OPS]
     if unknown:
