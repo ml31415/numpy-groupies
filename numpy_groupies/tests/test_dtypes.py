@@ -564,27 +564,18 @@ def test_dtype_policy_of_running_values_and_products(dtype):
         assert resolve_output_dtype(None, func, a_dtype, n) == a_dtype, func
 
 
-@pytest.mark.parametrize(
-    "dtype",
-    ["int8", "int16", "int32", "uint8", "uint16", "uint32"],
-)
-def _the_narrow_values(dtype):
-    """the values whose exact answer leaves the dtype of the input.
-
-    Three values whose sum does, a pair whose product does, and the widest
-    value of the dtype, whose square does.
-    """
-    a_dtype = np.dtype(dtype)
-    maximum = int(np.iinfo(a_dtype).max)
-    return a_dtype, maximum, np.array([maximum, maximum, maximum // 2], dtype=a_dtype)
-
-
 @pytest.mark.parametrize("dtype", ["int8", "int16", "int32", "uint8", "uint16", "uint32"])
 @pytest.mark.parametrize(
     ("func", "values_of", "desired_of"),
     [
         # the sum of the three values
         ("sum", lambda maximum: np.array([maximum, maximum, maximum // 2]), lambda maximum: 2 * maximum + maximum // 2),
+        # the running sum of the same values: its last value is the sum
+        (
+            "cumsum",
+            lambda maximum: np.array([maximum, maximum, maximum // 2]),
+            lambda maximum: [maximum, 2 * maximum, 2 * maximum + maximum // 2],
+        ),
         # the product of the widest value and two small ones - the wrap of the
         # input dtype would answer a 1
         ("prod", lambda maximum: np.array([maximum, 2, 3]), lambda maximum: 6 * maximum),
@@ -592,7 +583,7 @@ def _the_narrow_values(dtype):
         # leave the int64
         ("sumofsquares", lambda maximum: np.array([maximum]), lambda maximum: maximum**2),
     ],
-    ids=["sum", "prod", "sumofsquares"],
+    ids=["sum", "cumsum", "prod", "sumofsquares"],
 )
 def test_narrow_integer_values_are_never_wrapped_in_their_own_dtype(impl, dtype, func, values_of, desired_of):
     """No backend hands back a value that wrapped in the dtype of the input.
@@ -605,26 +596,12 @@ def test_narrow_integer_values_are_never_wrapped_in_their_own_dtype(impl, dtype,
     not part of this promise: they are the end of the ladder, and their wrap
     is numpy's own.
     """
-    a_dtype, maximum, _ = _the_narrow_values(dtype)
-    values = values_of(maximum).astype(a_dtype)
+    maximum = int(np.iinfo(dtype).max)
+    values = values_of(maximum).astype(dtype)
     group_idx = np.zeros(values.size, dtype=int)
     desired = desired_of(maximum)
     actual = impl.aggregate(group_idx, values, func=func, size=1)
     np.testing.assert_array_equal(np.asarray(actual), desired, err_msg=f"{func} over {dtype} wrapped")
-
-
-@pytest.mark.parametrize("dtype", ["int8", "int16", "int32", "uint8", "uint16", "uint32"])
-def test_narrow_running_sums_are_never_wrapped_in_their_own_dtype(impl, dtype):
-    """The running sum of the narrow integers is widened before it is computed.
-
-    The last value of the running sum is the sum of the group, and it is the
-    exact one the step of the ladder holds.
-    """
-    _a_dtype, maximum, values = _the_narrow_values(dtype)
-    group_idx = np.zeros(values.size, dtype=int)
-    desired = 2 * maximum + maximum // 2
-    actual = np.asarray(impl.aggregate(group_idx, values, func="cumsum", size=1))
-    np.testing.assert_array_equal(actual[-1], desired, err_msg=f"cumsum over {dtype} wrapped")
 
 
 @pytest.mark.parametrize(

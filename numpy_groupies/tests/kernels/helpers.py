@@ -76,11 +76,11 @@ def _jitted_caller(name, own):
     return _make_jitted_caller_with_extra(stub, own, name=f"caller_{name}_{own!r}")
 
 
-def kernel_result(name, values, **kwargs):
+def kernel_result(name, values, group_idx=GROUP_IDX, size=-1, **kwargs):
     """Call the kernel of ``name`` from jitted code (fill default via None)."""
     own = _kernel_arguments(name, kwargs)
     caller = _jitted_caller(name, own if own else None)
-    return caller(GROUP_IDX, values, -1, None)
+    return caller(group_idx, values, size, None)
 
 
 def python_kernel_result(name, values, **kwargs):

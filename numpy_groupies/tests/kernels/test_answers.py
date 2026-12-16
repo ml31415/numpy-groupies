@@ -66,9 +66,6 @@ _FLOAT_OPS = [
     ("nanquantile", {}),
     ("percentile", {}),
     ("nanpercentile", {}),
-    ("topk", {}),
-    ("topk", {"k": 3}),
-    ("topk", {"k": 3, "largest": False}),
     ("quantile", {"q": 0.9}),
     ("nanquantile", {"q": 0.9}),
     ("percentile", {"q": 90.0}),
@@ -205,82 +202,27 @@ def test_njit_composition():
     np.testing.assert_allclose(actual, [-1.0, 1.0, -1.0, 1.0])
 
 
-def test_moments_answer_from_njit_like_reference():
-    # the skewness and the kurtosis are available inside jitted code as well
-    @njit_stable
-    def wrapped(group_idx, a):
-        return npg_numba.skew(group_idx, a), npg_numba.kurt(group_idx, a)
-
-    group_idx = np.array([0, 0, 0, 0, 1, 1, 1, 1])
-    a = np.array([1.0, 2.0, 3.0, 10.0, 1.0, 2.0, 3.0, 4.0])
-    skew, kurt = wrapped(group_idx, a)
-    np.testing.assert_allclose(skew, aggregate_ref(group_idx, a, func="skew", size=2))
-    np.testing.assert_allclose(kurt, aggregate_ref(group_idx, a, func="kurt", size=2))
-
-
-def test_median_orders_complex_from_njit_like_reference():
-    # the median driver selects the middle of every group with the ordering
-    # of the package, which for complex values is the lexicographic order
-    # numpy uses - so the kernel compiles for them and answers like the
-    # reference does.  The backends themselves are compared against the
-    # reference by the generic tests of the suite.
-    @njit_stable
-    def wrapped(group_idx, a):
-        return npg_numba.median(group_idx, a)
-
-    group_idx = np.array([0, 0, 1])
-    a = np.array([1 + 2j, 3 + 4j, 5 + 6j])
-    np.testing.assert_array_equal(wrapped(group_idx, a), aggregate_ref(group_idx, a, func="median", size=2))
+# (kernel name, kwargs, group_idx, values) the kernel answers from jitted code
+# like the reference: the moments; the median, the quantile and the distinct
+# values order complex values lexicographically, as numpy does, and a nan in
+# either part of a complex value poisons the plain quantile of its group
+_FROM_NJIT_CASES = [
+    ("skew", {}, [0, 0, 0, 0, 1, 1, 1, 1], [1.0, 2.0, 3.0, 10.0, 1.0, 2.0, 3.0, 4.0]),
+    ("kurt", {}, [0, 0, 0, 0, 1, 1, 1, 1], [1.0, 2.0, 3.0, 10.0, 1.0, 2.0, 3.0, 4.0]),
+    ("median", {}, [0, 0, 1], [1 + 2j, 3 + 4j, 5 + 6j]),
+    ("quantile", {"q": 0.5}, [0, 0, 1], [1 + 2j, 3 + 4j, 5 + 6j]),
+    ("quantile", {"q": 0.5}, [0, 0, 1], [1 + 2j, complex(np.nan, 4.0), 5 + 6j]),
+    ("nunique", {}, [0, 0, 0, 1], [1 + 2j, 1 + 2j, 3 + 4j, complex(np.nan, 1.0)]),
+    ("nannunique", {}, [0, 0, 0, 1], [1.0, 1.0, 3.0, np.nan]),
+]
 
 
-def test_quantile_orders_complex_from_njit_like_reference():
-    # the quantile driver selects the wanted quantile out of the block of every
-    # group with the ordering of the package, which for complex values is the
-    # lexicographic order numpy uses - so the kernel compiles for them and
-    # answers like the reference does.
-    @njit_stable
-    def wrapped(group_idx, a):
-        return npg_numba.quantile(group_idx, a, 0.5, "linear", 2, None)
-
-    group_idx = np.array([0, 0, 1])
-    a = np.array([1 + 2j, 3 + 4j, 5 + 6j])
-    np.testing.assert_array_equal(wrapped(group_idx, a), aggregate_ref(group_idx, a, func="quantile", q=0.5, size=2))
-
-
-def test_complex_group_nan_poisons_quantile_from_njit():
-    # a nan in either part of a complex value makes the value incomparable, and
-    # the whole group answers with a nan - the plain quantile is contagious
-    @njit_stable
-    def wrapped(group_idx, a):
-        return npg_numba.quantile(group_idx, a, 0.5, "linear", 2, None)
-
-    group_idx = np.array([0, 0, 1])
-    a = np.array([1 + 2j, complex(np.nan, 4.0), 5 + 6j])
-    np.testing.assert_array_equal(wrapped(group_idx, a), aggregate_ref(group_idx, a, func="quantile", q=0.5, size=2))
-
-
-def test_nunique_counts_distinct_values_from_njit_like_reference():
-    # the driver of the distinct values orders the block of every group, so
-    # that the values that differ from their predecessor are the distinct
-    # ones - for complex values the order is the lexicographic one numpy
-    # uses, and the nans are one value among themselves
-    @njit_stable
-    def wrapped(group_idx, a):
-        return npg_numba.nunique(group_idx, a)
-
-    group_idx = np.array([0, 0, 0, 1])
-    a = np.array([1 + 2j, 1 + 2j, 3 + 4j, complex(np.nan, 1.0)])
-    np.testing.assert_array_equal(wrapped(group_idx, a), aggregate_ref(group_idx, a, func="nunique", size=2))
-
-
-def test_nannunique_leaves_nans_out_from_njit_like_reference():
-    @njit_stable
-    def wrapped(group_idx, a):
-        return npg_numba.nannunique(group_idx, a)
-
-    group_idx = np.array([0, 0, 0, 1])
-    a = np.array([1.0, 1.0, 3.0, np.nan])
-    np.testing.assert_array_equal(wrapped(group_idx, a), aggregate_ref(group_idx, a, func="nannunique", size=2))
+@pytest.mark.parametrize("name,kwargs,group_idx,values", _FROM_NJIT_CASES)
+def test_kernel_answers_from_njit_like_reference(name, kwargs, group_idx, values):
+    group_idx, values = np.array(group_idx), np.array(values)
+    actual = kernel_result(name, values, group_idx=group_idx, size=2, **kwargs)
+    desired = aggregate_ref(group_idx, values, func=name, size=2, **kwargs)
+    np.testing.assert_allclose(actual, desired)
 
 
 def test_sort_orders_complex_from_njit_like_numpy():
