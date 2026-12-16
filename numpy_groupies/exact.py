@@ -1,7 +1,7 @@
 """The exact mean of integers where float64 would round it, and the cut of an exact quotient
 towards zero that the mean, median and quantile of temporal values take."""
 
-from typing import Any, SupportsFloat, TypeVar, cast
+from typing import Any, TypeVar, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -84,8 +84,8 @@ def exact_integer_group_mean(
         negatives = np.bincount(group_idx, weights=u >= np.uint64(2**63), minlength=size)
         total -= negatives.astype(np.int64).astype(object) << 64
     present = counts > 0
-    is_default_fill = fill_value is None or isinstance(fill_value, DefaultFillMarker)
     if not np.issubdtype(dtype, np.integer):
+        is_default_fill = fill_value is None or isinstance(fill_value, DefaultFillMarker)
         # python's int / int is the float nearest to the exact quotient (#331)
         means = np.empty(size, dtype=np.float64)
         means[present] = total[present] / counts[present].astype(object)
@@ -98,17 +98,7 @@ def exact_integer_group_mean(
         np.floor_divide(total[present], counts[present].astype(object)),
         np.remainder(total[present], counts[present].astype(object)),
     )
-    # empty groups: 0 unless the caller asked for a number (nan and the marker ask for the default)
-    fill: int | float | None
-    if isinstance(fill_value, (float, np.floating)) and fill_value != fill_value:
-        fill = None  # a nan asks for the default
-    elif isinstance(fill_value, (bool, np.bool_, int, np.integer)):
-        fill = int(fill_value)
-    elif is_default_fill:
-        fill = None  # the marker of the call asks for the default
-    else:
-        fill = float(cast("SupportsFloat", fill_value))
     ret = cut_towards_zero(quotients, remainders != 0).astype(np.int64)
-    if fill is not None and fill != 0:
-        ret[~present] = fill
+    # (an integer dtype is the one of the ticks, whose fill is a tick)
+    ret[~present] = cast("int", fill_value)
     return ret
