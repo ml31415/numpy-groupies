@@ -56,7 +56,6 @@ from numpy_groupies.registry import (
     get_aliasing,
     get_numpy_aliasing,
     missing_impl_error,
-    resolve_name,
 )
 from numpy_groupies.temporal import check_temporal_position_fill
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
@@ -148,20 +147,20 @@ def aggregate_with(
     # the input, in every backend alike - the kind of the fill is asked of
     # values of a dtype here, of a sequence after its validation below
     fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(a, "dtype", None))
-    check_function_arguments(funcname, kwargs)
     if funcname == "topk":
         kwargs["k"] = resolve_topk_count(kwargs.get("k", func_argument_default("topk", "k")))
+    else:
+        check_function_arguments(funcname, kwargs)
     # the caller's dtype is the dtype of the answer, a derived one holds the fill
     requested = dtype is not None
 
-    # the name the function resolves to; the aliases are the ones of numpy
     validated = validate_input(
         group_idx,
         a,
         size=size,
         order=order,
         axis=axis,
-        func_name=resolve_name(func, aliasing),
+        func_name=funcname if isinstance(funcname, str) else None,
         skip_negative_idx=skip_negative_idx,
     )
     call_idx, call_a = group_idx, a
@@ -193,7 +192,7 @@ def aggregate_with(
                     **kwargs,
                 )
 
-            return answer_with_placeholders(compute, narrowing, cast("str", funcname), fill_value)
+            return answer_with_placeholders(compute, narrowing, funcname, fill_value)
         dtype = narrowing.computing
     # the rows of a skipped negative label: in no group, and out of the call
     keep = None
