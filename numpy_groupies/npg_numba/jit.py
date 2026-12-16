@@ -28,11 +28,8 @@ from numba.core import caching
 
 from numpy_groupies.cache import is_current_lock, numba_cache_dir
 
-# Overload implementations, keyed by the function they overload.  Numba compiles
-# the implementation body into the caller, so a dispatcher's identity (and cache
-# key) would not change when only the implementation does - the stale, correctly
-# typed but wrong kernel would be served.  The registry lets the fingerprint of
-# a dispatcher cover the implementations it may reach.
+# the overload implementations, keyed by the function they overload: numba
+# compiles them into the caller, so the fingerprint of a dispatcher covers them
 _OVERLOADS: dict[Any, Any] = {}
 
 # the decorated function is a dispatcher keeping the python signature - the
@@ -47,22 +44,13 @@ try:
 except ImportError:  # pragma: no cover - windows
     flock = None
 
-# Cache revision, folded into the on-disk cache file names below.  The identity
-# of a dispatcher (its uuid, also in the names) covers what numba compiles into
-# its machine code: its source, its closure, the helpers, overloads, classes
-# and constants it reaches (see _reached_sources), the major and minor version
-# of numpy and the settings of numba; numba itself keys by its version and the
-# machine.  An index naming a class that is gone is read as a miss
-# (_ProcessSafeCacheFile).  So a change of the sources makes new names by
-# itself, and the revision is no longer raised for that.  The files of the
-# names before are removed a week after their last use
-# (``numpy_groupies.cache.sweep_unused``).
-#
-# What is left for the revision: a change that no identity sees - a kernel
-# generated from a string, a function handed in at run time, a change in numba
-# or numpy that keeps their versions.  The files of the older revisions are
-# removed with the first import of the new one, the ones in use then with the
-# daily sweep after (``numpy_groupies.cache.sweep_old_revisions``).
+# the cache revision, in the names of the cache files.  A change of the sources
+# makes new names by itself (the uuid of ``njit_stable``); raise the revision
+# only for a change no fingerprint sees: a kernel generated from a string, a
+# function handed in at run time, a change in numba or numpy that keeps their
+# versions.  Older revisions are removed at the first import of a new one
+# (``cache.sweep_old_revisions``), unused names after a week
+# (``cache.sweep_unused``).
 _cache_revision = "21"
 
 
@@ -108,15 +96,11 @@ def _open_lock(path: str, shared: bool) -> IO[str]:
 class _ProcessSafeCacheFile(caching.IndexDataCacheFile):
     """Numba's index-and-data cache file with the writers of one machine excluded.
 
-    ``IndexDataCacheFile.save`` writes the index announcing a data file number
-    and only then the data file, so two processes missing the same signature
-    both pick number 1, and whichever index write came last names a key whose
-    ``.1.nbc`` holds the *other* process' machine - a correctly typed, silently
-    wrong kernel (it showed up as one or two mismatching cells in the numba
-    column of the test suite).  The lock covers all of ``save`` so index and
-    data are written as one transaction, and ``load`` shared so no writer
-    recycles a data file number (a source edit empties the index and makes
-    every number look free) while a reader is still reading it.
+    ``save`` writes the index before the data file, so two processes missing
+    the same signature can name a key whose data file holds the other's
+    machine code: a correctly typed, silently wrong kernel.  The lock makes
+    ``save`` one transaction, and ``load`` takes it shared, so no writer
+    recycles a data file number under a reader.
     """
 
     def _load_index(self) -> Any:
@@ -176,14 +160,8 @@ _TOUCH_INTERVAL = 24 * 60 * 60.0
 
 
 def register_overload(func: Any, **options: Any) -> Callable[[Any], Any]:
-    """``nb.extending.overload``, with the implementation remembered.
-
-    The registration itself is numba's, with its options (``inline``); the
-    package keeps the implementation so the identity of the dispatchers that
-    may reach it covers its body - without that, a change of the
-    implementation alone leaves the cache key untouched and the stale artifact
-    is served (see :data:`_OVERLOADS`).
-    """
+    """``nb.extending.overload`` with its options, the implementation kept in
+    :data:`_OVERLOADS` for the fingerprints of the dispatchers that reach it."""
 
     def register(implementation: Any) -> Any:
         _OVERLOADS[func] = implementation
@@ -353,12 +331,9 @@ def _describe_constant(value: Any) -> str | None:
 def _reached_sources(func: Callable[..., Any]) -> list[str]:
     """What the machine code of the function depends on beyond its own source.
 
-    Numba compiles what a function reaches into its machine code - the jitted
-    helpers it calls, the overload implementations, the classes of its states,
-    the values of the globals it reads - while the key of the cache covers the
-    bytecode of the function itself only.  A change of a helper alone would
-    keep serving the stale, correctly typed but wrong machine code of the
-    callers that inlined the old one.  So the identity of a dispatcher covers:
+    Numba compiles what a function reaches into its machine code, while the
+    key of its cache covers the bytecode of the function only.  So the
+    identity of a dispatcher covers:
 
     - the uuid of a dispatcher it calls that was pinned (which covers what that
       one reaches), else the source of the dispatcher's function, followed on;
@@ -525,28 +500,18 @@ def njit_stable(
     name: str | None = None,
     **options: Any,
 ) -> Any:
-    """``nb.njit`` plus a deterministic dispatcher identity.
+    """``nb.njit`` with disk caching and a uuid derived from a fingerprint.
 
-    A pinned content-derived uuid keeps closures over dispatchers hashing to the
-    same bytes in every process, so the on-disk cache of the enclosing function
-    hits instead of growing with duplicate entries (numba #6522; measured against
-    numba 0.68: a cached caller's index survives unpinned closures, but the
-    dispatcher-level keys do not - direct driver calls recompile in every
-    process).  The fingerprint covers module, qualname, source, options,
-    closure contents and what the function reaches (``_reached_sources``), so
-    dispatchers from the same factory lines for different operations get
-    distinct identities, while the unnamed no-ops of
-    ``kernel.build.build_kernel`` share one.  Usable as ``njit_stable(func,
-    **options)`` or ``@njit_stable`` / ``@njit_stable(**options)``; disk caching
-    on by default (``cache=True``), which is the point of this wrapper.
+    The fingerprint (module, qualname, source, options, closure,
+    ``_reached_sources``) is the same in every process, so closures over
+    dispatchers hash alike and the on-disk cache hits (numba #6522).  Usable as
+    ``njit_stable(func, **options)``, ``@njit_stable`` or
+    ``@njit_stable(**options)``.
 
-    A ``name`` keyword is not passed on to numba - it becomes the qualname,
-    before fingerprinting and before numba mangles the symbol from module,
-    qualname and signature.  Two functions that differ only in their closure
-    share a symbol, and a dispatcher loaded from the on-disk cache would then
-    bind its calls into the environment of the other - correct types, wrong
-    results.  Blocks that differ per operation pass their name; see
-    ``kernel.build.build_kernel``.
+    ``name`` becomes the qualname before the fingerprint and the mangled
+    symbol: two functions that differ only in their closure would share a
+    symbol, and a cached one would bind its calls into the other's
+    environment.  The blocks that differ per operation pass one.
     """
 
     def wrap(func: Callable[..., Any]) -> Any:
@@ -583,20 +548,12 @@ def njit_stable(
             )
             uuid = hashlib.sha256(fingerprint.encode()).hexdigest()[:16]
             disp._set_uuid(uuid)
-            # cache file names with the revision and the uuid: the numba
-            # defaults key by module and qualname only, and the machine code of
-            # a function depends on more than its own bytecode (see
-            # _reached_sources).  The uuid separates same-named functions
-            # whose sources or whose helpers changed - the
-            # index key only covers the bytecode and closure bytes, and two
-            # versions differing only in a constant (which lives in co_consts,
-            # not co_code) would otherwise share an index and load each other's
-            # compiled artifacts.
+            # the revision and the uuid in the file names: numba keys them by
+            # module and qualname only
             cache_impl = disp._cache._impl
             cache_impl._filename_base = f"{cache_impl._filename_base}-r{_cache_revision}-{uuid}"
-            # the cache lives in a package directory, not next to the source:
-            # numba never cleans its cache up, and beside an installed package
-            # it would survive uninstallation and break it (numba #9312).
+            # a cache directory of the package, not beside the source, which
+            # would outlive an uninstall (numba #9312)
             cache_path = numba_cache_dir()
             cache_path.mkdir(parents=True, exist_ok=True)
             disp._cache._cache_path = cache_path
