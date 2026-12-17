@@ -56,10 +56,14 @@ def nan_of(dtype: npt.DTypeLike | None) -> AScalar:
 
 
 def default_fill_value(func: FuncName | Callable[..., AScalar], dtype: npt.DTypeLike | None = None) -> AFillValue:
-    """The value ``aggregate`` uses for groups missing from ``group_idx``.
+    """The value ``aggregate`` uses for groups missing from ``group_idx``, in an answer of ``dtype``.
 
-    ``func`` may be a name, an alias or a callable; ``dtype=None`` assumes a
-    floating result.
+    ``dtype`` is the dtype of the answer, not of the values: the default has to fit the answer, so
+    the answer's dtype is decided first (``min`` of ``int32`` values answers ``int32`` and fills
+    ``0``, ``mean`` of them answers ``float64`` and fills a nan).  ``dtype=None`` assumes a float
+    answer.  The dtype is not checked against the function: ``mean`` with ``int32`` answers ``0``,
+    the fill of an integer answer, although ``aggregate`` refuses that dtype for ``mean``.  ``func``
+    may be a name, an alias or a callable.
     """
     return resolve_fill_value(func, DEFAULT_FILL_VALUE, float if dtype is None else dtype)
 
