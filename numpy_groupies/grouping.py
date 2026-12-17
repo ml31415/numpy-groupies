@@ -124,9 +124,21 @@ class SizeColumn(str):
         return name
 
 
+def _is_missing_object(value: object) -> bool:
+    """Whether an object is a missing value: None, or one not equal to itself (the nan, the NaT).
+
+    A value whose comparison answers no flag (the NA of pandas) is none, and left to the refusal of
+    ``aggregate``: ``pd.NA`` is no missing value, ``float("nan")`` is one.
+    """
+    if value is None:
+        return True
+    is_unequal = value != value
+    return isinstance(is_unequal, (bool, np.bool_)) and bool(is_unequal)
+
+
 def _find_missing_objects(values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
-    """The mask of the missing objects: None, and whatever is not equal to itself (the nan, the NaT)."""
-    return np.fromiter((value is None or value != value for value in values), dtype=bool, count=len(values))
+    """The mask of the missing objects (``_is_missing_object``)."""
+    return np.fromiter((_is_missing_object(value) for value in values), dtype=bool, count=len(values))
 
 
 def _find_missing(uniques: npt.NDArray[Any]) -> npt.NDArray[np.bool_] | None:

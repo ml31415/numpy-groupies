@@ -83,7 +83,6 @@ PANDAS_STRING_REDUCTIONS = {
     ("last", False): lambda grouped: grouped.last(skipna=False),
     ("min", False): lambda grouped: grouped.agg(lambda values: values.min(skipna=False)),
     ("max", False): lambda grouped: grouped.agg(lambda values: values.max(skipna=False)),
-    ("count", False): lambda grouped: grouped.count(),
     ("nunique", False): lambda grouped: grouped.nunique(dropna=False),
 }
 

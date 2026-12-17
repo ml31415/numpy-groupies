@@ -16,6 +16,7 @@ from numpy_groupies.validation import (
     GROUPBY_TYPE_UNKNOWN,
     LABEL_KEYS_NOT_LABELS,
     NEGATIVE_INDICES,
+    OBJECT_COLUMN_NOT_STRINGS,
 )
 
 DATA = {
@@ -216,6 +217,11 @@ def test_groupby_refuses_bad_input():
         TypeError, match=re.escape(FUNCTIONS_TAKE_NO_ARGUMENT.format(funcs="std and sum", argument="ddfo"))
     ):
         npg.groupby(DATA, "key").agg({"x": "std", "i": "sum"}, ddfo=0)
+    # the NA of pandas is no missing string of a mapping, and refused by its type
+    pd = pytest.importorskip("pandas")
+    data = {"key": [0, 0, 1], "word": np.array(["pear", pd.NA, "fig"], dtype=object)}
+    with pytest.raises(TypeError, match=re.escape(OBJECT_COLUMN_NOT_STRINGS.format(type_name="NAType"))):
+        npg.groupby(data, "key")["word"].first()
 
 
 def test_aliases():

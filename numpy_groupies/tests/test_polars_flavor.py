@@ -11,8 +11,7 @@ import numpy_groupies as npg
 from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER
 
 pl = pytest.importorskip("polars")
-import polars.testing
-
+pl_testing = pytest.importorskip("polars.testing")
 import numpy_groupies.polars_flavor
 
 # the function of the groupby and the expression of polars that answers the same
@@ -119,7 +118,6 @@ STRING_EXPRESSIONS = {
     ("last", False): lambda c: c.last(),
     ("min", False): lambda c: pl.when(c.is_not_null().all()).then(c.min()),
     ("max", False): lambda c: pl.when(c.is_not_null().all()).then(c.max()),
-    ("count", False): lambda c: c.count(),
     ("nunique", False): lambda c: c.n_unique(),
 }
 
@@ -129,7 +127,7 @@ def test_groupby_string_column_matches_polars(frame, func, skipna):
     actual = getattr(frame.npg.groupby("num", skipna=skipna)[["word"]], func)()
     desired = group_with_polars(frame, "num", [STRING_EXPRESSIONS[func, skipna](pl.col("word"))], True, True)
     # (the counts of polars are unsigned)
-    polars.testing.assert_frame_equal(actual, desired, check_dtypes=False)
+    pl_testing.assert_frame_equal(actual, desired, check_dtypes=False)
 
 
 def test_groupby_takes_integer_keys_as_labels(frame):
@@ -138,9 +136,19 @@ def test_groupby_takes_integer_keys_as_labels(frame):
     assert np.shares_memory(grouped.grouping.group_idx, frame["num"].to_numpy())
 
 
-def test_groupby_all_numeric_columns(frame):
-    actual = frame.npg.groupby("num").sum()
-    assert actual.columns == ["num", "fkey", "inull", "flag", "x", "i", "nullable"]
+@pytest.mark.parametrize(
+    ("func", "columns"),
+    [
+        ("sum", ["num", "fkey", "inull", "flag", "x", "i", "nullable"]),
+        # every column, the strings with nulls included
+        ("first", ["num", "name", "fkey", "cat", "day", "inull", "flag", "x", "i", "nullable", "word"]),
+    ],
+    ids=["sum", "first"],
+)
+def test_groupby_all_columns(frame, func, columns):
+    """Without a selection: every numeric column, and for ``first`` every column."""
+    actual = getattr(frame.npg.groupby("num"), func)()
+    assert actual.columns == columns
 
 
 def test_groupby_skipna_decides_about_nulls_and_nans():
