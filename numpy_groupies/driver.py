@@ -217,8 +217,7 @@ def aggregate_with(
             fill_value = fill_after_skipping(funcname, fill_value, answered_fill, keep)
         ret = restore_skipped_rows(ret, keep, funcname, fill_value, position_marker(validated, fill_value))
     elif not isinstance(funcname, str):
-        # a callable gets the requested dtype; without one the default fill assumes a float result
-        fill_value = resolve_fill_value(funcname, fill_value, dtype)
+        # a callable decides the dtype of its answer and its fill once it has answered (apply_callable_per_group)
         ret = op(group_idx, a, flat_size, fill_value=fill_value, dtype=dtype, **kwargs)
     else:
         if funcname.startswith("nan"):

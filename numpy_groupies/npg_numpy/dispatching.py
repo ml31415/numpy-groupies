@@ -29,7 +29,6 @@ from numpy_groupies.registry import (
     merge_tables,
 )
 from numpy_groupies.typing import AResult, AScalar
-from numpy_groupies.validation import is_beyond_float_range
 
 # the families of the functions, in the order of their registration
 _FAMILIES = (reductions, argreductions, averaging, order, integration, cumulative, sorting, distinct, collect)
@@ -49,13 +48,7 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
         dtype: npt.DTypeLike | None = None,
         **kwargs: Any,
     ) -> npt.NDArray[np.number]:
-        ret = apply_callable_per_group(group_idx, a, size, fill_value, func=callable_, dtype=dtype, **kwargs)
-        # float16 values answer float16 where no dtype was asked for, as the named functions and the
-        # numba implementation do - unless the fill is beyond the range of float16
-        if dtype is None and a.dtype == np.float16 and not is_beyond_float_range(fill_value, np.float16):
-            with np.errstate(over="ignore"):
-                return ret.astype(np.float16)
-        return ret
+        return apply_callable_per_group(group_idx, a, size, fill_value, func=callable_, dtype=dtype, **kwargs)
 
     return Resolved(callable_, op)
 

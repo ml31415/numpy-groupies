@@ -11,7 +11,7 @@ from typing import Any, NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.fills import resolve_fill_value
+from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_result_fill_value, resolve_fill_value
 from numpy_groupies.functions import (
     answers_count,
     answers_position,
@@ -130,6 +130,46 @@ def scalar_dtype(a: Any) -> np.dtype:
     """The dtype of the input data: of an array or a numpy scalar, or of the type of a python number."""
     dtype = getattr(a, "dtype", None)
     return np.dtype(type(a)) if dtype is None else np.dtype(dtype)
+
+
+def resolve_callable_dtype_and_fill(
+    func: Callable[..., AScalar],
+    dtype: npt.DTypeLike | None,
+    answer_dtype: np.dtype | None,
+    values_dtype: np.dtype,
+    fill_value: AFillValue,
+) -> tuple[np.dtype, AFillValue]:
+    """The dtype of the answer of a callable of the caller and the fill an absent group takes in it, as for a
+    named function whose default fill is a nan.
+
+    - ``dtype`` asked for: that dtype
+    - without one: the dtype of the callable's answers (``answer_dtype``; where it is ``None`` or no number,
+      the dtype of float and complex values and ``float64`` for all others), widened for a fill of the
+      caller as for the named functions (``widen_for_fill``)
+    - the default fill is the one of that dtype (``resolve_fill_value``): a nan where it holds one, else 0;
+      a fill of the caller the dtype does not hold is refused as for the named functions
+
+    Example: ``np.sum(x)`` of int64 values answers int64, an absent group 0; with ``fill_value=np.nan``
+    float64. ``len(x) > 1`` answers bool, an absent group False.
+    """
+    answer = _resolve_callable_answer_dtype(dtype, answer_dtype, values_dtype)
+    if fill_value is DEFAULT_FILL_VALUE:
+        return answer, resolve_fill_value(func, fill_value, answer)
+    if dtype is None:
+        answer = widen_for_fill(func, answer, fill_value)
+    check_result_fill_value(fill_value, answer, func=func, requested=dtype is not None)
+    return answer, fill_value
+
+
+def _resolve_callable_answer_dtype(
+    dtype: npt.DTypeLike | None, answer_dtype: np.dtype | None, values_dtype: np.dtype
+) -> np.dtype:
+    """The dtype asked for, else the dtype of the callable's answers, else the one of the values."""
+    if dtype is not None:
+        return np.dtype(dtype)
+    if answer_dtype is not None and answer_dtype.kind in "biufc":
+        return answer_dtype
+    return values_dtype if values_dtype.kind in "fc" else np.dtype(np.float64)
 
 
 # counts and positions are np.intp, like numpy's arg reductions and the index of pandas

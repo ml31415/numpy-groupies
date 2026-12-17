@@ -10,16 +10,18 @@ registry at the bottom builds a wrapper per registered operation, so that
 
 import functools
 from collections.abc import Callable, Mapping
-from typing import Any, TypeAlias, cast
+from typing import Any, NamedTuple, TypeAlias, cast
 
 import numba as nb
 import numpy as np
 import numpy.typing as npt
+from numba.np.numpy_support import as_dtype
 
 from numpy_groupies.driver import aliasing
 from numpy_groupies.dtypes import (
     Narrowing,
     answer_with_placeholders,
+    resolve_callable_dtype_and_fill,
     resolve_narrowing,
     resolve_output_dtype,
     scalar_dtype,
@@ -28,8 +30,6 @@ from numpy_groupies.dtypes import (
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_fill_kind,
-    check_result_fill_value,
-    resolve_fill_value,
 )
 from numpy_groupies.functions import ExtraValues, func_extras
 from numpy_groupies.inputs import (
@@ -451,11 +451,33 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
     return aggregate
 
 
-def _compiled_group_loop(func: Callable[..., AScalar]) -> tuple[Callable[..., None], Callable[..., None]]:
+class _CompiledGroupLoop(NamedTuple):
+    """The loops over the groups around a compiled callable of the caller, and the dtype of its answer."""
+
+    loop: Callable[..., None]
+    mt_loop: Callable[..., None]
+    answer_dtype: Callable[[np.dtype], np.dtype | None]
+
+
+def _compiled_group_loop(func: Callable[..., AScalar]) -> _CompiledGroupLoop:
     """The sequential and the parallel loop over the groups around a compiled
     callable of the caller; the parallel one cuts the groups into ranges, the
     counting sort before stays sequential."""
     nb_func = nb.njit(func)
+
+    @functools.cache
+    def answer_dtype(values_dtype: np.dtype) -> np.dtype | None:
+        """The dtype numba infers for the answer of the callable over a group of ``values_dtype``, compiled
+        for the very type the loop hands it; ``None`` for an answer that is no scalar of numpy.  Memoized:
+        asking numba costs more than a small call."""
+        args = (nb.types.Array(nb.from_dtype(values_dtype), 1, "C"),)
+        nb_func.compile(args)
+        (return_type,) = [sig.return_type for sig in nb_func.nopython_signatures if sig.args == args]
+        try:
+            return cast("np.dtype", as_dtype(return_type))
+        except NotImplementedError:
+            return None
+
     # the helpers compiled for this loop alone, apart from the dispatchers of
     # the operations
     count = nb.njit(group_count)
@@ -522,14 +544,14 @@ def _compiled_group_loop(func: Callable[..., AScalar]) -> tuple[Callable[..., No
         for r in nb.prange(n_ranges):
             apply_range(edges[r], edges[r + 1], counts, starts, a_sorted, ret)
 
-    return loop, mt_loop
+    return _CompiledGroupLoop(loop, mt_loop, answer_dtype)
 
 
 def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResult]:
     """The aggregation of a callable of the caller over the values of every
     group.  Not cached on disk: the captured callable has no stable key.
     """
-    jitfunc, mt_jitfunc = _compiled_group_loop(func)
+    jitfunc, mt_jitfunc, answer_dtype = _compiled_group_loop(func)
 
     def aggregate(
         group_idx: npt.NDArray[np.integer],
@@ -554,11 +576,10 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         )
         group_idx, a, flat_size = validated[:3]
 
-        # without a dtype the answer is float64, as in the numpy backend
-        requested = dtype is not None
-        dtype = np.dtype(dtype) if requested else np.dtype(np.float64)
-        fill_value = resolve_fill_value(func, fill_value, dtype)
-        check_result_fill_value(fill_value, dtype, func=func, requested=requested)
+        values_dtype = scalar_dtype(a)
+        dtype, fill_value = resolve_callable_dtype_and_fill(
+            func, dtype, answer_dtype(values_dtype) if dtype is None else None, values_dtype, fill_value
+        )
         ret = np.full(flat_size, fill_value, dtype=dtype)
         group_idx = np.ascontiguousarray(group_idx)
 
@@ -601,14 +622,15 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
         **kwargs: Any,
     ) -> AResult:
         # numba has no float16: the values survive the widening cast to
-        # float32 exactly, an inexact result is rounded back to the dtype of
-        # the input - unless the fill is beyond the range of float16
+        # float32 exactly, a float32 answer is rounded back to the dtype of
+        # the input - unless the fill is beyond the range of float16; an
+        # answer of another dtype is the callable's own
         is16 = getattr(a, "dtype", None) == np.float16
         if is16:
             a = cast("npt.NDArray[np.number]", a).astype(np.float32)
         loop = _get_cached_generic(callable_)
         ret = loop(group_idx, a, size, fill_value, order, dtype, axis, **kwargs)
-        if is16 and dtype is None and is_float16_fill(fill_value):
+        if is16 and dtype is None and getattr(ret, "dtype", None) == np.float32 and is_float16_fill(fill_value):
             return round_float16(ret)
         return ret
 

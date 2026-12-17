@@ -209,6 +209,27 @@ def _answer_in(answer_type: type | None, ret: list[Any]) -> list[Any]:
     return [convert(value) for value in ret]
 
 
+def _fill_absent_groups_of_callable(
+    func: Callable[..., AScalar], answer: list[Any], answered_groups: set[int]
+) -> list[Any]:
+    """The answers of a callable of the caller with the default fill of the kind of its answers in the absent
+    groups, as a named function whose default is a nan: a nan among floats, 0 among integers, False among
+    flags. Answers that are no numbers, or none at all, keep the fill they were answered with."""
+    answers = [answer[group] for group in sorted(answered_groups)]
+    if not answers:
+        return answer
+    kind: type = bool if all(_is_flag(value) for value in answers) else _infer_python_type(answers)
+    if kind not in PYTHON_KINDS:
+        return answer
+    fill = kind(resolve_fill_value(func, DEFAULT_FILL_VALUE, kind))
+    return [value if group in answered_groups else fill for group, value in enumerate(answer)]
+
+
+def _is_flag(value: Any) -> bool:
+    """Whether the value is a flag of python or of numpy."""
+    return isinstance(value, bool) or getattr(getattr(value, "dtype", None), "kind", None) == "b"
+
+
 def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value: AFillValue, n: int) -> None:
     """Refuse a fill no dtype numpy derives for these values holds, where no dtype was asked for; nothing
     without numpy. ``n`` is the number of rows of the call, skipped ones included.
@@ -423,6 +444,8 @@ def aggregate(
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", ARITHMETIC_WARNINGS, RuntimeWarning)
         answer = apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows)
+    if not isinstance(funcname, str) and is_default_fill and answer_type is None:
+        answer = _fill_absent_groups_of_callable(funcname, answer, {int(ix) for ix in idx})
     ret = _answer_in(answer_type, answer)
     if answer_type is int and isinstance(funcname, str):
         _check_narrowed_answer(funcname, cast("npt.DTypeLike", dtype), vals, n_rows, ret)
