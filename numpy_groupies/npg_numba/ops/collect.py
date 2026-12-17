@@ -10,7 +10,7 @@ import numpy.typing as npt
 from numpy_groupies.npg_numba.grouped.place import place_values
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import build_custom_kernel
-from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
+from numpy_groupies.npg_numba.kernel.checks import read_itemsize, resolve_max_groups
 from numpy_groupies.npg_numba.kernel.rules import rule_object
 from numpy_groupies.npg_numpy import aggregate as aggregate_np
 from numpy_groupies.npg_numpy.ops.collect import blocks_to_object_array
@@ -52,7 +52,7 @@ def _array_driver_factory(nans: bool) -> Callable[..., list[npt.NDArray[np.gener
         fill_value: float,
         skip_negative_idx: bool,
     ) -> list[npt.NDArray[np.generic]]:
-        n_groups = resolve_max_groups(group_idx, n_groups_requested, out_dtype)
+        n_groups = resolve_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
         counts, starts, values = place_values(group_idx, a, n_groups, skip_negative_idx)
         return [values[s : s + c] for s, c in zip(starts, counts)]
 

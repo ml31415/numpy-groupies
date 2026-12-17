@@ -376,9 +376,9 @@ def aggregate(
     if op not in _ONE_PER_ITEM:
         # (a list of k a group of a topk)
         if requested_size is None:
-            check_result_fits_memory(size, _LIST_ITEM_BYTES, ANSWER_OF_LABEL, size - 1, k)
+            check_result_fits_memory(size, _LIST_ITEM_BYTES * max(k, 1), ANSWER_OF_LABEL, size - 1)
         else:
-            check_result_fits_memory(size, _LIST_ITEM_BYTES, ANSWER_OF_SIZE, requested_size, k)
+            check_result_fits_memory(size, _LIST_ITEM_BYTES * max(k, 1), ANSWER_OF_SIZE, requested_size)
 
     if is_scalar_input(vals):
         check_scalar_input(funcname)

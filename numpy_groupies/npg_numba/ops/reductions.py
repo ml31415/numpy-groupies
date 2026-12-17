@@ -17,6 +17,7 @@ from numpy_groupies.npg_numba.kernel.checks import (
     checked_max_groups,
     fill_differs,
     raise_too_large_for_size,
+    read_itemsize,
 )
 from numpy_groupies.npg_numba.kernel.rules import (
     rule_bool,
@@ -410,7 +411,7 @@ def _ordered_driver_factory(nans: bool, last: bool) -> Callable[..., npt.NDArray
         fill_value: float,
         skip_negative_idx: bool,
     ) -> npt.NDArray[np.number]:
-        n_groups = checked_max_groups(group_idx, n_groups_requested, out_dtype)
+        n_groups = checked_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
         out = np.full(n_groups, fill_value, out_dtype)
         seen = np.zeros(n_groups, np.bool_)
         fault = scan(group_idx, a, out, seen)
@@ -474,9 +475,9 @@ def _ordered_mt_driver_factory(
         # count_groups is inlined here so prange spreads its scan (see
         # _count_groups_overload)
         if n_groups_requested < 0:
-            n_groups = count_groups(group_idx, out_dtype)
+            n_groups = count_groups(group_idx, read_itemsize(out_dtype))
         else:
-            check_size_fits_memory(group_idx, n_groups_requested, out_dtype)
+            check_size_fits_memory(group_idx, n_groups_requested, read_itemsize(out_dtype))
             # a requested number may be larger than the largest index, never smaller
             if count_groups(group_idx) > n_groups_requested:
                 raise_too_large_for_size(n_groups_requested)

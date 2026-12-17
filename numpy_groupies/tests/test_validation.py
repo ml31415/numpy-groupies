@@ -913,7 +913,7 @@ def test_count_groups_answers_a_python_int():
     assert count_groups(np.array([0, 2**63], dtype=np.uint64)) == 2**63 + 1
     assert count_groups([0, 2**64]) == 2**64 + 1
     assert count_groups(np.array([-1, -2])) == 0
-    assert count_groups(np.array([0, 2**20]), np.dtype(np.float64)) == 2**20 + 1
+    assert count_groups(np.array([0, 2**20]), 8) == 2**20 + 1
 
 
 # the end of every complaint about an answer beyond the memory: the memory of the machine the tests run on
@@ -924,21 +924,21 @@ _BEYOND_MEMORY = ", more than " + RESULT_BYTES_LIMIT_WORDS + ". Use npg.to_label
     ("call", "message"),
     [
         (
-            lambda: count_groups(np.array([0, 2**50]), np.dtype(np.float64)),
+            lambda: count_groups(np.array([0, 2**50]), 8),
             "group_idx holds the label 1125899906842624: the answer would take 9.0 PB",
         ),
         # one past the largest uint64, which no uint64 holds
         (
-            lambda: count_groups(np.array([0, 2**64 - 1], dtype=np.uint64), np.dtype(np.int64)),
+            lambda: count_groups(np.array([0, 2**64 - 1], dtype=np.uint64), 8),
             "group_idx holds the label 18446744073709551615: the answer would take 147.6 EB",
         ),
         (
-            lambda: check_size_fits_memory(np.array([0, 1]), 2**50, np.dtype(np.bool_)),
+            lambda: check_size_fits_memory(np.array([0, 1]), 2**50, 1),
             "size is 1125899906842624: the answer would take 1.1 PB",
         ),
         # a row of k values a group (a topk)
         (
-            lambda: check_size_fits_memory(np.array([0, 1]), 2**20, np.dtype(np.float64), 2**30),
+            lambda: check_size_fits_memory(np.array([0, 1]), 2**20, 8 * 2**30),
             "size is 1048576: the answer would take 9.0 PB",
         ),
         # the answer of a callable of the caller, in the dtype its answers decided

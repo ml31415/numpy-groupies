@@ -10,7 +10,7 @@ import numpy.typing as npt
 from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import build_custom_kernel
-from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_too_large_for_size
+from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_too_large_for_size, read_itemsize
 from numpy_groupies.npg_numba.kernel.rules import rule_int64
 from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
 from numpy_groupies.npg_numba.ordering import is_less
@@ -100,7 +100,7 @@ def _arg_driver_factory(nans: bool, greater: bool) -> Callable[..., npt.NDArray[
         fill_value: float,
         skip_negative_idx: bool,
     ) -> npt.NDArray[np.int64]:
-        n_groups = checked_max_groups(group_idx, n_groups_requested, out_dtype)
+        n_groups = checked_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
         out = np.full(n_groups, fill_value, out_dtype)
         running = np.empty(n_groups, a.dtype)
         pending = np.ones(n_groups, np.bool_)
@@ -183,9 +183,9 @@ def _arg_mt_driver_factory(
         # count_groups is inlined here so prange spreads its scan (see
         # _count_groups_overload)
         if n_groups_requested < 0:
-            n_groups = count_groups(group_idx, out_dtype)
+            n_groups = count_groups(group_idx, read_itemsize(out_dtype))
         else:
-            check_size_fits_memory(group_idx, n_groups_requested, out_dtype)
+            check_size_fits_memory(group_idx, n_groups_requested, read_itemsize(out_dtype))
             # a requested number may be larger than the largest index, never smaller
             if count_groups(group_idx) > n_groups_requested:
                 raise_too_large_for_size(n_groups_requested)

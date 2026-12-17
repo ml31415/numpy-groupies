@@ -202,7 +202,7 @@ def aggregate_with(
             fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
         check_temporal_position_fill(funcname, fill_value, dtype)
         # (an answer of dates or of their positions and counts: a tick a group)
-        check_call_result_fits_memory(validated, size, axis, funcname, scalar_dtype(a))
+        check_call_result_fits_memory(validated, size, axis, funcname, scalar_dtype(a).itemsize)
         marker = position_marker(validated, fill_value)
         ret, answered_fill = temporal_op(
             group_idx,
@@ -220,7 +220,7 @@ def aggregate_with(
     elif not isinstance(funcname, str):
         # a callable decides the dtype of its answer and its fill once it has answered (apply_callable_per_group)
         # the groups are collected first, a reference a group (the answer is checked in its dtype once known)
-        check_call_result_fits_memory(validated, size, axis, None, np.dtype(object))
+        check_call_result_fits_memory(validated, size, axis, None, np.dtype(object).itemsize)
         ret = op(group_idx, a, flat_size, fill_value=fill_value, dtype=dtype)
     else:
         if funcname.startswith("nan"):
@@ -233,7 +233,9 @@ def aggregate_with(
         check_fill_kind(fill_value, getattr(a, "dtype", None))
         dtype, fill_value = resolve_dtype_and_fill(funcname, dtype, fill_value, requested)
         # (a row of k values a group of a topk)
-        check_call_result_fits_memory(validated, size, axis, funcname, dtype, kwargs["k"] if funcname == "topk" else 1)
+        check_call_result_fits_memory(
+            validated, size, axis, funcname, dtype.itemsize * (kwargs["k"] if funcname == "topk" else 1)
+        )
         marker = position_marker(validated, fill_value)
         op_fill = marker if keep is None else skipped_rows_marker(funcname, marker)
         ret = op(group_idx, a, flat_size, fill_value=op_fill, dtype=dtype, **kwargs)

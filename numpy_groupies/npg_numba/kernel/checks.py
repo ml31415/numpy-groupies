@@ -39,7 +39,6 @@ from numpy_groupies.validation import (
     OutOfRangeError,
     check_size_fits_memory,
     compose_beyond_memory_message,
-    count_group_bytes,
     count_groups,
     count_groups_fitting_memory,
     format_bytes,
@@ -513,71 +512,72 @@ def _compose_beyond_memory_message_overload(cause: Any, n_bytes: Any) -> Callabl
 
 
 @register_overload(count_groups_fitting_memory, strict=False)
-def _count_groups_fitting_memory_overload(itemsize: Any, cells: Any = 1) -> Callable[..., int]:
+def _count_groups_fitting_memory_overload(itemsize: Any) -> Callable[..., int]:
     """``validation.count_groups_fitting_memory`` in compiled code: the python function itself, compiled."""
     return count_groups_fitting_memory
 
 
-@register_overload(count_group_bytes, strict=False)
-def _count_group_bytes_overload(itemsize: Any, cells: Any = 1) -> Callable[..., float]:
-    """``validation.count_group_bytes`` in compiled code: the python function itself, compiled."""
-    return count_group_bytes
-
-
 @njit_stable
-def raise_label_beyond_memory(largest: int, group_bytes: float) -> None:
-    """Raise the complaint about a label whose answer of ``group_bytes`` a group takes more than the
+def raise_label_beyond_memory(largest: int, itemsize: int) -> None:
+    """Raise the complaint about a label whose result array of ``itemsize`` bytes a group does not fit the
     memory, as ``validation.count_groups``; a function of its own, like ``raise_too_large_for_size``."""
     # (one past the label in floats: one past the largest uint64 is no integer of compiled code)
-    n_bytes = (float(largest) + 1.0) * group_bytes
+    n_bytes = (float(largest) + 1.0) * itemsize
     raise OutOfRangeError(compose_beyond_memory_message(ANSWER_OF_LABEL + str(largest) + THE_ANSWER, n_bytes))
 
 
 @njit_stable
-def raise_size_beyond_memory(group_idx: npt.NDArray[np.integer], size: int, group_bytes: float) -> None:
-    """Raise the complaint about a size whose answer of ``group_bytes`` a group takes more than the memory,
-    as ``validation.check_size_fits_memory``: a label beyond the size is the complaint first."""
+def raise_size_beyond_memory(group_idx: npt.NDArray[np.integer], size: int, itemsize: int) -> None:
+    """Raise the complaint about a size whose result array of ``itemsize`` bytes a group does not fit the
+    memory, as ``validation.check_size_fits_memory``: a label beyond the size is the complaint first."""
     if count_groups(group_idx) > size:
         raise_too_large_for_size(size)
-    raise OutOfRangeError(
-        compose_beyond_memory_message(ANSWER_OF_SIZE + str(size) + THE_ANSWER, float(size) * group_bytes)
-    )
+    n_bytes = float(size) * itemsize
+    raise OutOfRangeError(compose_beyond_memory_message(ANSWER_OF_SIZE + str(size) + THE_ANSWER, n_bytes))
 
 
-def _answer_itemsize(dtype: Any) -> int:
-    """The bytes of an element of the answer, of the numba type of its dtype argument (a dtype or a
-    scalar class)."""
+def read_itemsize(dtype: np.dtype) -> int:
+    """The bytes of an element of ``dtype`` - from compiled code of a dtype argument, read when it is
+    compiled (a dtype or a scalar class)."""
+    return np.dtype(dtype).itemsize
+
+
+@register_overload(read_itemsize)
+def _read_itemsize_overload(dtype: Any) -> Callable[..., int]:
     scalar = dtype.dtype if isinstance(dtype, nb.types.DType) else dtype.instance_type
-    return max(cast(np.dtype, resolve_numpy_dtype(scalar)).itemsize, 1)
+    itemsize = cast(np.dtype, resolve_numpy_dtype(scalar)).itemsize
+
+    def read(dtype: Any) -> int:
+        return itemsize
+
+    return read
 
 
 @register_overload(check_size_fits_memory)
-def _check_size_fits_memory_overload(group_idx: Any, size: Any, dtype: Any, cells: Any = 1) -> Callable[..., None]:
-    """``validation.check_size_fits_memory`` in compiled code; the bytes of an element of the dtype are known
-    when it is compiled, the cells of a group (the ``k`` of a topk) when it runs."""
-    itemsize = _answer_itemsize(dtype)
+def _check_size_fits_memory_overload(group_idx: Any, size: Any, itemsize: Any) -> Callable[..., None]:
+    """``validation.check_size_fits_memory`` in compiled code."""
 
-    def check(group_idx: Any, size: Any, dtype: Any, cells: Any = 1) -> None:
-        if size > count_groups_fitting_memory(itemsize, cells):
-            raise_size_beyond_memory(group_idx, size, count_group_bytes(itemsize, cells))
+    def check(group_idx: Any, size: Any, itemsize: Any) -> None:
+        if size > count_groups_fitting_memory(itemsize):
+            raise_size_beyond_memory(group_idx, size, itemsize)
 
     return check
 
 
 @register_overload(count_groups, inline="always")
-def _count_groups_overload(group_idx: Any, dtype: Any = None, cells: Any = 1) -> Callable[..., int]:
+def _count_groups_overload(group_idx: Any, itemsize: Any = None) -> Callable[..., int]:
     """``validation.count_groups`` in compiled code; inlined, so a parallel
     caller spreads the scan over the threads.
 
-    With the dtype of the answer, the largest label is compared with the
-    largest one an answer of that dtype (and ``cells`` values a group) may
-    hold, in the dtype of the labels: before the count is read as an int64,
-    which a label of uint64 beyond int64 would wrap (and a comparison of a
-    uint64 with an int64 is one of floats).
+    With the bytes of a group of the result, the largest label is compared
+    with the largest one a result array that fits the memory may hold, in the
+    dtype of the labels: before the count is read as an int64, which a label
+    of uint64 beyond int64 would wrap (and a comparison of a uint64 with an
+    int64 is one of floats).
     """
-    if dtype is None or isinstance(dtype, (nb.types.NoneType, nb.types.Omitted)):
+    if itemsize is None or isinstance(itemsize, (nb.types.NoneType, nb.types.Omitted)):
 
-        def count(group_idx: Any, dtype: Any = None, cells: Any = 1) -> int:
+        def count(group_idx: Any, itemsize: Any = None) -> int:
             # (empty labels are no group, and np.max has no identity)
             if group_idx.size == 0:
                 return 0
@@ -586,26 +586,25 @@ def _count_groups_overload(group_idx: Any, dtype: Any = None, cells: Any = 1) ->
 
         return count
 
-    itemsize = _answer_itemsize(dtype)
     if group_idx.dtype == nb.types.uint64:
 
-        def count_uint64(group_idx: Any, dtype: Any = None, cells: Any = 1) -> int:
+        def count_uint64(group_idx: Any, itemsize: Any = None) -> int:
             if group_idx.size == 0:
                 return 0
             largest = np.max(group_idx)
-            if largest > np.uint64(count_groups_fitting_memory(itemsize, cells) - 1):
-                raise_label_beyond_memory(largest, count_group_bytes(itemsize, cells))
+            if largest > np.uint64(count_groups_fitting_memory(itemsize) - 1):
+                raise_label_beyond_memory(largest, itemsize)
             n_groups: int = int(largest) + 1
             return n_groups
 
         return count_uint64
 
-    def count_checked(group_idx: Any, dtype: Any = None, cells: Any = 1) -> int:
+    def count_checked(group_idx: Any, itemsize: Any = None) -> int:
         if group_idx.size == 0:
             return 0
         largest = np.max(group_idx)
-        if largest > count_groups_fitting_memory(itemsize, cells) - 1:
-            raise_label_beyond_memory(int(largest), count_group_bytes(itemsize, cells))
+        if largest > count_groups_fitting_memory(itemsize) - 1:
+            raise_label_beyond_memory(int(largest), itemsize)
         n_groups: int = max(int(largest) + 1, 0)
         return n_groups
 
@@ -613,17 +612,17 @@ def _count_groups_overload(group_idx: Any, dtype: Any = None, cells: Any = 1) ->
 
 
 @njit_stable
-def checked_max_groups(group_idx: npt.NDArray[np.integer], n_groups_requested: int, out_dtype: np.dtype) -> int:
+def checked_max_groups(group_idx: npt.NDArray[np.integer], n_groups_requested: int, itemsize: int) -> int:
     """``n_groups`` with every index known to be below it: the counted one,
     or the requested one where it is no smaller.  The scan is taken in any
     case, for the loops that check only the sign of an index (first, last,
-    the arg reductions).  An answer of ``out_dtype`` beyond the memory of
-    the machine is refused (``validation.check_result_fits_memory``).
+    the arg reductions).  A result array of ``itemsize`` bytes a group that
+    does not fit the memory is refused (``validation.check_result_fits_memory``).
     """
     if n_groups_requested < 0:
-        n_groups: int = count_groups(group_idx, out_dtype)
+        n_groups: int = count_groups(group_idx, itemsize)
         return n_groups
-    check_size_fits_memory(group_idx, n_groups_requested, out_dtype)
+    check_size_fits_memory(group_idx, n_groups_requested, itemsize)
     # a requested number may be larger than the largest index, never smaller
     if count_groups(group_idx) > n_groups_requested:
         raise_too_large_for_size(n_groups_requested)
@@ -631,17 +630,14 @@ def checked_max_groups(group_idx: npt.NDArray[np.integer], n_groups_requested: i
 
 
 @njit_stable
-def resolve_max_groups(
-    group_idx: npt.NDArray[np.integer], n_groups_requested: int, out_dtype: np.dtype, cells: int = 1
-) -> int:
+def resolve_max_groups(group_idx: npt.NDArray[np.integer], n_groups_requested: int, itemsize: int) -> int:
     """``n_groups``: the requested one, or the counted one where none is
     requested (-1).  A requested number that is too small is refused by the
-    bounds check of the kernel; an answer of ``cells`` values of ``out_dtype``
-    a group beyond the memory of the machine is refused
-    (``validation.check_result_fits_memory``).
+    bounds check of the kernel; a result array of ``itemsize`` bytes a group
+    that does not fit the memory is refused (``validation.check_result_fits_memory``).
     """
     if n_groups_requested >= 0:
-        check_size_fits_memory(group_idx, n_groups_requested, out_dtype, cells)
+        check_size_fits_memory(group_idx, n_groups_requested, itemsize)
         return n_groups_requested
-    n_groups_counted: int = count_groups(group_idx, out_dtype, cells)
+    n_groups_counted: int = count_groups(group_idx, itemsize)
     return n_groups_counted

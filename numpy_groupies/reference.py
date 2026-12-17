@@ -636,14 +636,14 @@ def _resolve_dtype_before_the_loop(
     return _resolve_result_dtype(call, a.dtype)
 
 
-def _refuse_an_answer_beyond_memory(out_dtype: np.dtype, size: Any, n_groups: int, cells: int, largest: object) -> None:
-    """Refuse an answer of ``n_groups`` groups of ``cells`` values of ``out_dtype`` (a row of ``k`` a group
-    of a topk) whose cells take more than the memory of the machine; it names the ``size``, or the
-    ``largest`` label where no size is."""
+def _refuse_an_answer_beyond_memory(itemsize: int, size: Any, n_groups: int, largest: object) -> None:
+    """Refuse an answer of ``n_groups`` groups of ``itemsize`` bytes (``k`` values of a row of a topk) that
+    does not fit the memory of the machine; it names the ``size``, or the ``largest`` label where no size
+    is."""
     if size is None:
-        check_result_fits_memory(n_groups, out_dtype.itemsize, ANSWER_OF_LABEL, largest, cells)
+        check_result_fits_memory(n_groups, itemsize, ANSWER_OF_LABEL, largest)
     else:
-        check_result_fits_memory(n_groups, out_dtype.itemsize, ANSWER_OF_SIZE, size, cells)
+        check_result_fits_memory(n_groups, itemsize, ANSWER_OF_SIZE, size)
 
 
 # functions answering a flag, or a position/count: no fill widens their answer. Listed here, not read
@@ -975,7 +975,8 @@ def aggregate_ref(
     if name not in _REF_ONE_PER_ITEM:
         # an answer per item has no cell per group
         out_dtype = _resolve_dtype_before_the_loop(name, None if is_callers else call, a, dtype)
-        _refuse_an_answer_beyond_memory(out_dtype, size, n_groups, k if name == "topk" else 1, n_groups - 1)
+        itemsize = out_dtype.itemsize * (k if name == "topk" else 1)
+        _refuse_an_answer_beyond_memory(itemsize, size, n_groups, n_groups - 1)
     computing = None if is_callers else _resolve_computing_dtype(name, call, a.dtype, dtype, fill_value)
 
     def _group_values(index: npt.NDArray[np.integer]) -> npt.NDArray[np.number]:
@@ -1104,10 +1105,10 @@ def aggregate_ref_along_axis(
     n_groups = max(int(labels.max(initial=-1)) + 1, 0) if size is None else int(size)
     if name not in _REF_ONE_PER_ITEM:
         # the answer of all the slices: the groups along the axis in every cell across it
-        cells = resolve_topk_count(kwargs.get("k", 5)) if name == "topk" else 1
+        k = resolve_topk_count(kwargs.get("k", 5)) if name == "topk" else 1
         out_dtype = _resolve_dtype_before_the_loop(str(name), _REF_FUNCS.get(str(name)), a, kwargs.get("dtype"))
         n_cells = n_groups * int(np.prod(moved.shape[:-1]))
-        _refuse_an_answer_beyond_memory(out_dtype, size, n_cells, cells, n_groups - 1)
+        _refuse_an_answer_beyond_memory(out_dtype.itemsize * k, size, n_cells, n_groups - 1)
     results = [
         aggregate_ref(labels, moved[index], func=func, size=n_groups, **kwargs)
         for index in np.ndindex(*moved.shape[:-1])

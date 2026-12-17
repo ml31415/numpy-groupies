@@ -104,4 +104,4 @@ def test_machine_is_read_once_at_import(monkeypatch):
 
     monkeypatch.setattr(os, "sysconf", refuse)
     with pytest.raises(OutOfRangeError):
-        count_groups(np.array([0, 2**50]), np.dtype(np.float64))
+        count_groups(np.array([0, 2**50]), 8)

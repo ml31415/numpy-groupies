@@ -89,7 +89,7 @@ def _flat_temporal_answer(
         fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
     check_temporal_position_fill(funcname, fill_value, dtype)
     # (an answer of dates or of their positions and counts: a tick a group)
-    check_call_result_fits_memory(validated, size, axis, funcname, scalar_dtype(flat_a))
+    check_call_result_fits_memory(validated, size, axis, funcname, scalar_dtype(flat_a).itemsize)
     marker = position_marker(validated, fill_value)
     ret, _ = temporal_op(
         flat_idx,
@@ -158,7 +158,7 @@ def aggregate(
             )
         if size is None:
             # pinned before the nan variants drop their NaT rows; a tick a group
-            size = count_groups(group_idx, scalar_dtype(a))
+            size = count_groups(group_idx, scalar_dtype(a).itemsize)
         ret, _ = temporal_op(
             group_idx,
             a,
