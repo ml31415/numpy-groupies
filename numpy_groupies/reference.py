@@ -59,15 +59,6 @@ from numpy_groupies.validation import (
 )
 
 
-def trapezoid_ref(*args: Any, **kwargs: Any) -> Any:
-    """``np.trapezoid``, or ``np.trapz`` before numpy 2.0."""
-    for name in ("trapezoid", "trapz"):
-        func: Callable[..., Any] | None = getattr(np, name, None)
-        if func is not None:
-            return func(*args, **kwargs)
-    raise AttributeError("numpy has neither a trapezoid nor a trapz")
-
-
 def _mask_missing(values: np.ndarray) -> npt.NDArray[np.bool_]:
     """Mask of nan (either part of a complex value) and NaT; strings are never missing."""
     if values.dtype.kind == "U":
@@ -238,7 +229,7 @@ def _as_numbers(values: npt.NDArray[np.floating]) -> np.ndarray:
 
 
 def _trapezoid_of(values: npt.NDArray[np.floating], pos: npt.NDArray[np.integer], dx: float = 1.0) -> Any:
-    return trapezoid_ref(_as_numbers(values), dx=dx)
+    return np.trapezoid(_as_numbers(values), dx=dx)
 
 
 def _sum_of_squares(values: npt.NDArray[np.floating], pos: npt.NDArray[np.integer], skip_nan: bool = False) -> Any:

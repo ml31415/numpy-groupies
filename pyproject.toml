@@ -32,24 +32,24 @@ classifiers = [
 ]
 keywords = ["accumarray", "aggregate", "groupby", "grouping", "indexing"]
 requires-python = ">=3.11"
-dependencies = ["numpy"]
+dependencies = ["numpy>=2.0"]
 
 [project.optional-dependencies]
 fast = [
-    "numba",
+    "numba>=0.68",
 ]
 pandas = [
-    "pandas",
+    "pandas>=2.2",
 ]
 polars = [
-    "polars",
+    "polars>=2.0",
 ]
 dev = [
     "pytest",
     "pytest-xdist",
-    "numba",
-    "pandas",
-    "polars",
+    "numba>=0.68",
+    "pandas>=2.2",
+    "polars>=2.0",
     "numbagg",
     "mypy>=2.4",
     "pre-commit>=4",

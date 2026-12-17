@@ -76,7 +76,8 @@ def test_groupby_all_numeric_columns(frame):
 
 def test_groupby_poisons_without_skipna(frame):
     actual = frame.npg.groupby("num", skipna=False)["x"].sum()
-    assert_same_answer(actual, frame.groupby("num")["x"].sum(skipna=False))
+    # (the ``skipna`` of a grouped sum is pandas 3 on, the one of a Series older)
+    assert_same_answer(actual, frame.groupby("num")["x"].agg(lambda values: values.sum(skipna=False)))
 
 
 def test_groupby_agg_forms(frame):

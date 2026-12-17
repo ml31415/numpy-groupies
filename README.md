@@ -55,6 +55,8 @@ pip install "numpy_groupies[pandas]"  # + pandas for npg.groupby on DataFrames (
 conda install -c conda-forge numpy_groupies
 ```
 
+The minimum versions are NumPy 2.0, Numba 0.68, pandas 2.2 and Polars 2.0, on Python 3.11 or newer.
+
 NumPy is the only declared dependency. Numba is optional and only the fastest implementation needs it; the pure-Python implementation runs without Numba but still imports NumPy (see [Implementations](#implementations)).
 
 ## Quickstart

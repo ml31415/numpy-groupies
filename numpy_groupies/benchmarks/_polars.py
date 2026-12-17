@@ -18,7 +18,7 @@ from numpy_groupies.benchmarks._shared import (
 )
 from numpy_groupies.validation import count_groups
 
-# the engines of a lazy query, the ones polars knows since 1.29
+# the engines of a lazy query
 Engine = Literal["in-memory", "streaming"]
 
 # the values of a group, and the ones of them that are no nan
@@ -122,34 +122,9 @@ def _positions(size: int) -> npt.NDArray[np.intp]:
     return np.arange(size)
 
 
-def _has_engine_argument() -> bool:
-    """Whether ``collect`` takes ``engine=`` (polars 1.29 and later)."""
-    try:
-        pl.LazyFrame({"a": [1.0]}).collect(engine="in-memory")
-    except TypeError:
-        return False
-    return True
-
-
-_HAS_ENGINES = _has_engine_argument()
-
-
 def _engine(plain: str) -> Engine:
     """The faster engine for the aggregation of a function."""
     return "in-memory" if plain in _IN_MEMORY else "streaming"
-
-
-def _collect(query: pl.LazyFrame, engine: Engine) -> pl.DataFrame:
-    """The result of a lazy query, collected by ``engine`` where polars
-    knows engines (the eager frame always takes the slower in-memory one)."""
-    if _HAS_ENGINES:
-        return query.collect(engine=engine)
-    # before 1.29 a streaming flag, before 1.0 neither
-    collect: Any = query.collect
-    try:
-        return cast("pl.DataFrame", collect(streaming=engine == "streaming"))
-    except TypeError:
-        return cast("pl.DataFrame", collect())
 
 
 def _expression(plain: str, is_nan_version: bool, ddof: int) -> pl.Expr:
@@ -214,7 +189,7 @@ def aggregate(
             expression = pl.when(_VALUES.is_nan().cum_sum() > 0).then(float("nan")).otherwise(expression)
         window = query.with_columns(expression.over("g").alias("v"))
         # the in-memory engine keeps the order of the rows
-        return _collect(window, "in-memory")["v"].to_numpy()
+        return window.collect(engine="in-memory")["v"].to_numpy()
     # the groups a nan poisons, and the counts of the moments, come out of
     # the same aggregation
     poisoned = plain in _POISONED_BY_NAN and not is_nan_version
@@ -226,7 +201,7 @@ def aggregate(
         columns_of_agg.append(_VALUES.is_nan().any().alias("n"))
     if corrected:
         columns_of_agg.append((_VALUES.is_not_nan().sum() if is_nan_version else pl.len()).alias("c"))
-    result = _collect(grouped.agg(columns_of_agg), _engine(plain))
+    result = grouped.agg(columns_of_agg).collect(engine=_engine(plain))
 
     labels = result["g"].to_numpy()
     if plain == "array":
