@@ -89,6 +89,11 @@ def test_groupby_agg_forms(frame):
         frame.groupby("num").agg(total=("x", "sum"), top=("i", "max")),
     )
     assert_same_answer(frame.npg.groupby("num")["x"].quantile(0.3), frame.groupby("num")["x"].quantile(0.3))
+    # a keyword goes to the functions that take it (pandas hands it to none of a dict)
+    assert_same_answer(
+        frame.npg.groupby("num").agg({"x": "std", "i": "sum"}, ddof=0),
+        frame.groupby("num").agg(x=("x", lambda values: values.std(ddof=0)), i=("i", "sum")),
+    )
 
 
 def test_series_groupby(frame):

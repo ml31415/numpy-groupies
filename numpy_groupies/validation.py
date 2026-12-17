@@ -212,6 +212,7 @@ COMPLEX_NOT_COMPARABLE = "can not compare float with complex"
 NO_NAN_VERSION = "{func} does not have a nan-version"
 FUNCTION_NOT_AVAILABLE = "No such function available"
 FUNCTION_TAKES_NO_ARGUMENT = "{func} takes no argument {argument!r}"
+FUNCTIONS_TAKE_NO_ARGUMENT = "{funcs} take no argument {argument!r}"
 CALLABLE_TAKES_NO_ARGUMENT = (
     "the callable {func} takes no argument {argument!r}: it is called with the values of a group alone"
 )
