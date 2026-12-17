@@ -278,6 +278,12 @@ def assert_refuses_alike(call, measure):
 # numba backend (``MT_MIN_VALUES``)
 SWEEP_SIZES = {"small": 1_000, "large": 200_000}
 
+# the layouts of the labels a rule is asked in, one word each, which the tests
+# parametrize with and compare against: one dimension, one dimension along an
+# axis of the values, one dimension with rows skipped by a negative label, two
+# dimensions
+FLAT, ALONG_AXIS, SKIPPED_ROWS, TWO_DIMENSIONS = "flat", "along an axis", "skipped rows", "in two dimensions"
+
 # the ends of the ranges the interpolation of the order statistics is asked at
 INT64 = np.iinfo(np.int64)
 FLOAT_MAX = np.finfo(np.float64).max
