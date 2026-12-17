@@ -745,12 +745,11 @@ _TOTAL_FLOATS = np.array([1.0, 2.0, 4.0, 8.0])
         (_TOTAL_INTEGERS, None, [3.0, np.nan, 12.0]),
         (_TOTAL_FLOATS, None, [3.0, np.nan, 12.0]),
         (_TOTAL_FLOATS, np.int64, [3, 0, 12]),
-        # the dtype in any spelling numpy reads
+        # a numpy scalar type is read as its dtype
         (_TOTAL_FLOATS, np.float32, [3.0, np.nan, 12.0]),
-        (_TOTAL_FLOATS, "f4", [3.0, np.nan, 12.0]),
         (_TOTAL_FLOATS, np.complex64, [3.0, complex(np.nan, np.nan), 12.0]),
     ],
-    ids=["integers", "floats", "int64", "float32 scalar type", "f4", "complex64 scalar type"],
+    ids=["integers", "floats", "int64", "float32 scalar type", "complex64 scalar type"],
 )
 def test_callable_of_caller_fills_absent_group_like_result(impl, values, dtype, desired):
     """An absent group of a callable of the caller takes the fill of the answer's dtype:

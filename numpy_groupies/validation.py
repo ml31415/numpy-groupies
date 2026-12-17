@@ -321,7 +321,11 @@ DEFAULT_FILL_VALUE = DefaultFillMarker()
 
 def _dtype_kind(dtype: Any) -> str | None:
     """The kind of a numpy dtype, or of what ``np.dtype`` reads as one (``np.float32``, ``"f4"``, ``object``);
-    None for ``None``, for what numpy does not read, and without numpy."""
+    None for ``None``, for what numpy does not read, and without numpy.
+
+    A python class other than the plain numbers, ``str`` and ``bytes`` is an object, as numpy reads it -
+    a subclass of ``str`` or ``float`` as well.
+    """
     kind = getattr(dtype, "kind", None)
     if kind is not None or dtype is None:
         return kind
@@ -407,7 +411,8 @@ def is_numeric_dtype(dtype: Any) -> bool:
 
 
 def is_inexact_dtype(dtype: Any) -> bool:
-    """True for everything that can hold nan - numpy dtypes by kind, python types by identity."""
+    """True for everything that can hold nan - by kind where numpy reads the dtype, else names by
+    prefix and python types by subclass."""
     kind = _dtype_kind(dtype)
     if kind is not None:  # a numpy dtype
         return kind in "fc"
