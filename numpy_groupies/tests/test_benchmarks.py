@@ -125,7 +125,9 @@ PARTICIPANT_MIXED = PARTICIPANT_CLEAN.copy()
 PARTICIPANT_MIXED[[3, 6, 7, 10, 16, 17]] = np.nan
 
 
-# the functions a participant has no counterpart of - the rest it answers
+# the functions a participant has no counterpart of - the rest it answers;
+# a participant whose library is missing or too old for it (the pandas one
+# needs pandas 3) raises an ImportError and is skipped
 _UFUNC_FUNCS = {"sum", "prod", "min", "max", "len", "all", "any", "anynan", "allnan"}
 _NUMBAGG_FUNCS = {"len", "all", "any", "anynan", "allnan", "nansum", "nanprod", "nansumofsquares", "nanmin", "nanmax"}
 _NUMBAGG_FUNCS |= {"nanlen", "nanall", "nanany", "nanmean", "nanvar", "nanstd", "nanfirst", "nanlast"}
@@ -149,7 +151,7 @@ def test_participant_answers_what_package_answers(participant, func, values):
     participant says that it has no such function, where it has none.  The
     answer is the one of the first column of the benchmark, the one every
     answer is compared with: the numpy backend."""
-    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}")
+    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}", exc_type=ImportError)
     func_name = getattr(func, "__name__", func)
     if func_name in MISSING_FUNCS[participant]:
         with pytest.raises(NotImplementedError):
@@ -163,7 +165,7 @@ def test_participant_answers_what_package_answers(participant, func, values):
 def test_participant_refuses_temporal_values(participant):
     """The participants are measured on numbers: a temporal value is a
     function they do not have, and its cell shows "----"."""
-    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}")
+    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}", exc_type=ImportError)
     values = np.arange(4).astype("datetime64[ns]")
     with pytest.raises(NotImplementedError):
         module.aggregate(np.array([0, 0, 1, 1]), values, func="min")
@@ -171,7 +173,7 @@ def test_participant_refuses_temporal_values(participant):
 
 @pytest.mark.parametrize("participant", ["_pandas", "_polars"])
 def test_participant_answers_empty_array_for_group_without_value(participant):
-    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}")
+    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}", exc_type=ImportError)
     actual = module.aggregate(np.array([0, 2]), np.array([1.0, 2.0]), func="array")
     _assert_same_result(actual, aggregate_np(np.array([0, 2]), np.array([1.0, 2.0]), func="array"), "array")
 
@@ -184,7 +186,7 @@ def _sum_of_distinct(values):
 def test_pandas_callable_numba_refuses_runs_in_interpreter():
     """A callable the numba engine refused once is not handed to it again: a
     timed call would pay for the refusal every time."""
-    _pandas = pytest.importorskip("numpy_groupies.benchmarks._pandas")
+    _pandas = pytest.importorskip("numpy_groupies.benchmarks._pandas", exc_type=ImportError)
     labels, values = np.array([0, 0, 1]), np.array([1.0, 1.0, 2.0])
     for _ in range(2):
         np.testing.assert_array_equal(_pandas.aggregate(labels, values, func=_sum_of_distinct), [1.0, 2.0])

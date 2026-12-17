@@ -25,9 +25,7 @@ from numpy_groupies.tests.helpers import (
 )
 from numpy_groupies.validation import ONE_PER_ITEM_NO_PLACE
 
-float_funcs = [np.std, np.var, np.mean, np.median, np.nanmedian]
-if hasattr(np, "trapezoid"):
-    float_funcs.append(np.trapezoid)
+float_funcs = [np.std, np.var, np.mean, np.median, np.nanmedian, np.trapezoid]
 
 
 @pytest.mark.parametrize("func", ["sumofsquares", "nansumofsquares"])

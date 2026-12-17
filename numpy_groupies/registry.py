@@ -197,9 +197,8 @@ _NUMPY_ALIASES: dict[str, str] = {
 
 
 def get_numpy_aliasing(numpy_module: ModuleType) -> dict[str | Callable[..., object], str]:
-    """The functions of ``numpy_module`` that name a function of the package
-    (``np.trapezoid`` only where numpy has it, 2.0 on)."""
-    return {getattr(numpy_module, attr): name for attr, name in _NUMPY_ALIASES.items() if hasattr(numpy_module, attr)}
+    """The functions of ``numpy_module`` that name a function of the package."""
+    return {getattr(numpy_module, attr): name for attr, name in _NUMPY_ALIASES.items()}
 
 
 @functools.cache
