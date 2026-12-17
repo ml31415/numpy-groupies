@@ -502,6 +502,9 @@ def _count_groups_overload(group_idx: Any) -> Callable[..., int]:
     caller spreads the scan over the threads."""
 
     def count(group_idx: Any) -> int:
+        # (empty labels are no group, and np.max has no identity)
+        if group_idx.size == 0:
+            return 0
         n_groups: int = max(np.max(group_idx) + 1, 0)
         return n_groups
 
