@@ -20,17 +20,17 @@ from numpy_groupies.tests.labeling.helpers import (
 )
 from numpy_groupies.validation import LABELS_DO_NOT_FIT, LABELS_DTYPE_NOT_INTEGER
 
-_SORT = pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
+both_label_orders = pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
 
 
-@_SORT
+@both_label_orders
 @pytest.mark.parametrize("column", SMALL_COLUMN_NAMES)
 def test_to_labels_matches_reference(impl, small_columns, small_column_labels, column, sort):
     """Every dtype, with the values that are awkward in it: the labels and the values of the labels."""
     assert_same_labelling(impl.to_labels(small_columns[column], sort=sort), small_column_labels(column, sort))
 
 
-@_SORT
+@both_label_orders
 @pytest.mark.parametrize("scale", COLUMN_SCALES)
 @pytest.mark.parametrize("shape", COLUMN_SHAPES)
 def test_to_labels_key_columns(impl, rng, shape, scale, sort):
@@ -90,7 +90,7 @@ def test_to_labels_refuses(impl, values, kwargs, error, words):
         impl.to_labels(values, **kwargs)
 
 
-@_SORT
+@both_label_orders
 @pytest.mark.parametrize("dtype", [np.int16, np.uint16, np.int32, np.uint32, np.int64, np.uint64])
 @pytest.mark.parametrize("column", SMALL_COLUMN_NAMES)
 def test_to_labels_of_dtype(impl, small_columns, small_column_labels, column, dtype, sort):
@@ -123,7 +123,7 @@ def test_to_labels_refuses_dtype_that_is_no_integer_one(impl, dtype):
         impl.to_labels([1, 2], dtype=dtype)
 
 
-@_SORT
+@both_label_orders
 def test_factorize_is_to_labels(impl, sort):
     values = np.array(["b", "a", "b", "c"])
     assert_same_labelling(impl.factorize(values, sort=sort), impl.to_labels(values, sort=sort))

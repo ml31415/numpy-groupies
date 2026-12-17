@@ -69,10 +69,10 @@ def compose_words(rng, n_values, n_words):
 
 
 # the forms of a column of strings: numpy's strings, and the objects pandas hands over (cast into them)
-FORMS = pytest.mark.parametrize("form", [str, object], ids=["str", "object"])
+all_string_forms = pytest.mark.parametrize("form", [str, object], ids=["str", "object"])
 
 
-@FORMS
+@all_string_forms
 @pytest.mark.parametrize("func", sorted(DESIRED))
 def test_function_answers_strings(impl, func, form):
     actual = aggregate_strings(impl, GROUP_IDX, VALUES.astype(form), func=func)
@@ -94,13 +94,13 @@ def test_nan_function_answers_strings_like_plain_one(impl, func):
     ],
     ids=["largest", "smallest"],
 )
-@FORMS
+@all_string_forms
 def test_topk_answers_strings(impl, largest, desired, form):
     actual = aggregate_strings(impl, GROUP_IDX, VALUES.astype(form), func="topk", k=2, largest=largest)
     np.testing.assert_array_equal(actual, desired)
 
 
-@FORMS
+@all_string_forms
 def test_array_hands_out_strings_of_every_group(impl, form):
     actual = aggregate_strings(impl, GROUP_IDX, VALUES.astype(form), func="array")
     for group, desired in enumerate((["pear", "apple"], ["fig", "kiwi", "fig"], [], ["date"])):
@@ -108,10 +108,10 @@ def test_array_hands_out_strings_of_every_group(impl, form):
 
 
 # few values, and more than the numba backend spreads over its threads from
-SIZES = pytest.mark.parametrize("n_values", [500, 250_000], ids=["few", "many"])
+few_and_many_values = pytest.mark.parametrize("n_values", [500, 250_000], ids=["few", "many"])
 
 
-@SIZES
+@few_and_many_values
 @pytest.mark.parametrize(
     "func", ["min", "max", "first", "last", "argmin", "argmax", "len", "nunique", "mode", "nanmin", "nanmax"]
 )
@@ -122,7 +122,7 @@ def test_function_answers_strings_like_group_loop(impl, rng, func, n_values):
     np.testing.assert_array_equal(actual, aggregate_ref(group_idx, values, func=func, size=40))
 
 
-@SIZES
+@few_and_many_values
 @pytest.mark.parametrize("reverse", [False, True])
 def test_sort_orders_strings_within_every_group(impl, rng, reverse, n_values):
     group_idx = rng.integers(0, 10, n_values)
@@ -154,7 +154,7 @@ def test_strings_are_ordered_by_their_characters(impl):
 
 
 @not_purepy("the pure python backend answers a list")
-@FORMS
+@all_string_forms
 def test_result_of_strings_keeps_dtype_of_values(impl, form):
     for func in ("min", "first", "sort", "mode", "topk"):
         assert impl.aggregate(GROUP_IDX, VALUES.astype(form), func=func).dtype == VALUES.dtype
@@ -167,7 +167,7 @@ def test_fill_value_of_strings_is_a_string(impl):
     np.testing.assert_array_equal(aggregate_strings(impl, GROUP_IDX, VALUES, func="len", fill_value=-1), [2, 3, -1, 1])
 
 
-@FORMS
+@all_string_forms
 def test_fill_value_longer_than_strings_widens_result(impl, form):
     """The width of the strings is a fact of the data and no bound of the fill."""
     actual = aggregate_strings(impl, GROUP_IDX, VALUES.astype(form), func="min", fill_value="no value at all")
