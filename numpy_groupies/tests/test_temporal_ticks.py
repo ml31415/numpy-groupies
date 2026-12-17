@@ -14,7 +14,7 @@ import pytest
 from numpy_groupies import npg_numba
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.temporal import NAT_TICK as NAT
-from numpy_groupies.tests.helpers import INT64, deselect_when, impl_name, not_purepy
+from numpy_groupies.tests.helpers import ALONG_AXIS, FLAT, INT64, SKIPPED_ROWS, deselect_when, impl_name, not_purepy
 
 pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 
@@ -54,15 +54,19 @@ CUTTING_CALLS = [
 ]
 
 
+@deselect_when(
+    lambda layout, axis: (layout == ALONG_AXIS) == (axis is None),
+    reason="an axis belongs to the layout along an axis alone",
+)
 @pytest.mark.parametrize(("func", "extra"), CUTTING_CALLS)
-@pytest.mark.parametrize("form", ["flat", "skipped label", "axis 0", "axis 1"])
-def test_cut_of_durations_matches_reference(impl, func, extra, form):
+@pytest.mark.parametrize("axis", [None, 0, 1])
+@pytest.mark.parametrize("layout", [FLAT, SKIPPED_ROWS, ALONG_AXIS])
+def test_cut_of_durations_matches_reference(impl, func, extra, layout, axis):
     # the fraction of a tick is cut towards zero, as the reference cuts it (#280,
     # #282); the pairs of numpy/numpy#33692 are among the groups.  Flat, with a
     # skipped row, and along either axis
     kwargs = {**extra}
-    if form.startswith("axis"):
-        axis = int(form[-1])
+    if layout == ALONG_AXIS:
         ticks = np.array([[0, 3, -3, 0, 2, 5], [-5, -2, 1, 4, NAT, 7], [1, 2, -2, -1, 9, 9]], dtype=np.int64)
         a = ticks.view("m8[s]")
         group_idx = np.array([0, 0, 1, 1, 2, 2]) if axis == 1 else np.array([0, 0, 1])
@@ -72,7 +76,7 @@ def test_cut_of_durations_matches_reference(impl, func, extra, form):
         )
         return
     group_idx, ticks = _grouped(HALVES)
-    if form == "skipped label":
+    if layout == SKIPPED_ROWS:
         # a skipped row counted into the group 0 by mistake would move its
         # answer: 6 among [0, 1] makes its mean 2 and its middle 1, not 0
         group_idx, ticks = np.r_[-1, group_idx], np.r_[6, ticks]

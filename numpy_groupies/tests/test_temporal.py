@@ -14,7 +14,16 @@ import pytest
 
 from numpy_groupies.functions import QUANTILE_METHODS, answers_one_per_item
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when, impl_name, not_purepy, numpy_only
+from numpy_groupies.tests.helpers import (
+    ALONG_AXIS,
+    FLAT,
+    SKIPPED_ROWS,
+    assert_refuses_alike,
+    deselect_when,
+    impl_name,
+    not_purepy,
+    numpy_only,
+)
 from numpy_groupies.validation import QUANTILE_METHOD_UNKNOWN, TEMPORAL_FUNCTION_REFUSED
 
 pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
@@ -587,8 +596,8 @@ def test_fill_naming_temporal_value_is_taken(impl, func, kind, fill_value):
 
 
 @pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax", "len", "nunique"])
-@pytest.mark.parametrize("form", ["plain", "along an axis", "skipping rows"])
-def test_position_or_count_refuses_temporal_fill(impl, func, form):
+@pytest.mark.parametrize("layout", [FLAT, ALONG_AXIS, SKIPPED_ROWS])
+def test_position_or_count_refuses_temporal_fill(impl, func, layout):
     # duration names no position and no count - writing its tick into int64
     # answer, or bending answer into dtype of fill, would swallow explicit fill.
     # Along an axis of two dimensions and with skipped rows as well, where the
@@ -596,9 +605,9 @@ def test_position_or_count_refuses_temporal_fill(impl, func, form):
     group_idx = np.array([0, 0, 2])
     a = np.array([10, 20, 30], dtype=np.int64).view("m8[s]")
     kwargs = {}
-    if form == "along an axis":
+    if layout == ALONG_AXIS:
         a, kwargs = np.stack([a, a]), {"axis": 1}
-    elif form == "skipping rows":
+    elif layout == SKIPPED_ROWS:
         group_idx, kwargs = np.array([0, -1, 2]), {"skip_negative_idx": True}
     with pytest.raises(TypeError, match="names no"):
         impl.aggregate(group_idx, a, func=func, size=3, fill_value=np.timedelta64(5, "s"), **kwargs)
