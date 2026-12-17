@@ -29,24 +29,22 @@ from numpy_groupies.validation import (
     INT64_MIN,
     INTEGER_KINDS,
     KIND_WORDS,
-    LABEL_BEYOND_MEMORY,
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
-    RESULT_BYTES_LIMIT,
-    SIZE_BEYOND_MEMORY,
     TOO_LARGE_SIZE_PREFIX,
     LossyConversionError,
     OutOfRangeError,
     check_size_fits_memory,
     count_groups,
     count_groups_fitting_memory,
-    format_bytes,
     is_integer_dtype,
     is_numeric_dtype,
     is_string_dtype,
+    label_memory_refusal,
     name_numpy_dtype,
     resolve_float_range,
     resolve_integer_range,
+    size_memory_refusal,
     string_width,
 )
 
@@ -498,27 +496,35 @@ def raise_too_large_for_size(n_groups: int) -> None:
 
 
 # (strict=False: the annotations of the python function are strings, which numba compares with these)
-@register_overload(format_bytes, strict=False)
-def _format_bytes_overload(n_bytes: Any) -> Callable[..., str]:
-    """``validation.format_bytes`` in compiled code: the python function itself, compiled."""
-    return format_bytes
-
-
 @register_overload(count_groups_fitting_memory, strict=False)
 def _count_groups_fitting_memory_overload(itemsize: Any) -> Callable[..., int]:
     """``validation.count_groups_fitting_memory`` in compiled code: the python function itself, compiled."""
     return count_groups_fitting_memory
 
 
+class _LabelBeyondMemory(OutOfRangeError):
+    """What compiled code raises for a label whose result array does not fit the memory: the label and the
+    bytes, which python makes the ``OutOfRangeError`` of ``validation.label_memory_refusal`` - numba builds
+    the exception by calling the class, and ``__new__`` answers that exception.  Composing the words in
+    compiled code would compile them into every driver (twice the time of a cold compile)."""
+
+    def __new__(cls, label: int, n_bytes: float) -> OutOfRangeError:  # type: ignore[misc]
+        return label_memory_refusal(label, n_bytes)
+
+
+class _SizeBeyondMemory(OutOfRangeError):
+    """``_LabelBeyondMemory`` of a size (``validation.size_memory_refusal``)."""
+
+    def __new__(cls, size: int, n_bytes: float) -> OutOfRangeError:  # type: ignore[misc]
+        return size_memory_refusal(size, n_bytes)
+
+
 @njit_stable
 def raise_label_beyond_memory(largest: int, itemsize: int) -> None:
     """Raise the complaint about a label whose result array of ``itemsize`` bytes a group does not fit the
-    memory, as ``validation.count_groups``; a function of its own, like ``raise_too_large_for_size``.
-    Compiled code has no ``str.format``: the placeholders of the template are replaced one by one."""
+    memory, as ``validation.count_groups``; a function of its own, like ``raise_too_large_for_size``."""
     # (one past the label in floats: one past the largest uint64 is no integer of compiled code)
-    needed = format_bytes((float(largest) + 1.0) * itemsize)
-    message = LABEL_BEYOND_MEMORY.replace("{label}", str(largest)).replace("{needed}", needed)
-    raise OutOfRangeError(message.replace("{limit}", format_bytes(RESULT_BYTES_LIMIT)))
+    raise _LabelBeyondMemory(largest, (float(largest) + 1.0) * itemsize)
 
 
 @njit_stable
@@ -527,9 +533,7 @@ def raise_size_beyond_memory(group_idx: npt.NDArray[np.integer], size: int, item
     memory, as ``validation.check_size_fits_memory``: a label beyond the size is the complaint first."""
     if count_groups(group_idx) > size:
         raise_too_large_for_size(size)
-    needed = format_bytes(float(size) * itemsize)
-    message = SIZE_BEYOND_MEMORY.replace("{size}", str(size)).replace("{needed}", needed)
-    raise OutOfRangeError(message.replace("{limit}", format_bytes(RESULT_BYTES_LIMIT)))
+    raise _SizeBeyondMemory(size, float(size) * itemsize)
 
 
 def read_itemsize(dtype: np.dtype) -> int:

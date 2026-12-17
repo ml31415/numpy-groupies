@@ -393,19 +393,14 @@ _BYTE_UNITS = ("B", "kB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB")
 
 
 def format_bytes(n_bytes: float) -> str:
-    """A number of bytes in decimal units, to a tenth: ``13.6 GB`` for 13_600_000_008 bytes.
-
-    Plain arithmetic and concatenation only: compiled code calls it too (``npg_numba.kernel.checks``), and
-    names the bytes alike.
-    """
+    """A number of bytes in decimal units, to a tenth: ``13.6 GB`` for 13_600_000_008 bytes."""
     value = float(n_bytes)
     unit = 0
     # (a value that rounds to a thousand is one of the next unit)
     while value >= 999.95 and unit < len(_BYTE_UNITS) - 1:
         value /= 1000.0
         unit += 1
-    tenths = int(value * 10.0 + 0.5)
-    return str(tenths // 10) + "." + str(tenths % 10) + " " + _BYTE_UNITS[unit]
+    return f"{value:.1f} {_BYTE_UNITS[unit]}"
 
 
 # the bytes a result array may take: the memory of the machine (the smaller of the physical memory and the
@@ -436,11 +431,9 @@ def check_result_fits_memory(n_groups: int, itemsize: int, *, label: object = No
     """
     if not is_result_beyond_memory(n_groups, itemsize):
         return
-    needed = format_bytes(float(n_groups * itemsize))
-    limit = format_bytes(RESULT_BYTES_LIMIT)
     if size is None:
-        raise OutOfRangeError(LABEL_BEYOND_MEMORY.format(label=label, needed=needed, limit=limit))
-    raise OutOfRangeError(SIZE_BEYOND_MEMORY.format(size=size, needed=needed, limit=limit))
+        raise label_memory_refusal(label, float(n_groups * itemsize))
+    raise size_memory_refusal(size, float(n_groups * itemsize))
 
 
 def check_groups_fit_memory(n_groups: int, itemsize: int) -> None:
@@ -448,10 +441,23 @@ def check_groups_fit_memory(n_groups: int, itemsize: int) -> None:
     memory limit, naming its groups: where the dtype of the result is known only once the groups have been
     computed (a callable of the caller), and labels and size are not at hand."""
     if is_result_beyond_memory(n_groups, itemsize):
+        limit = format_bytes(RESULT_BYTES_LIMIT)
         needed = format_bytes(float(n_groups * itemsize))
-        raise OutOfRangeError(
-            GROUPS_BEYOND_MEMORY.format(n_groups=n_groups, needed=needed, limit=format_bytes(RESULT_BYTES_LIMIT))
-        )
+        raise OutOfRangeError(GROUPS_BEYOND_MEMORY.format(n_groups=n_groups, needed=needed, limit=limit))
+
+
+def label_memory_refusal(label: object, n_bytes: float) -> OutOfRangeError:
+    """The complaint about a ``label`` whose result array of ``n_bytes`` does not fit the machine's memory
+    limit; compiled code hands the numbers out for it (``npg_numba.kernel.checks``)."""
+    needed, limit = format_bytes(n_bytes), format_bytes(RESULT_BYTES_LIMIT)
+    return OutOfRangeError(LABEL_BEYOND_MEMORY.format(label=label, needed=needed, limit=limit))
+
+
+def size_memory_refusal(size: object, n_bytes: float) -> OutOfRangeError:
+    """The complaint about a ``size`` whose result array of ``n_bytes`` does not fit the machine's memory
+    limit; compiled code hands the numbers out for it (``npg_numba.kernel.checks``)."""
+    needed, limit = format_bytes(n_bytes), format_bytes(RESULT_BYTES_LIMIT)
+    return OutOfRangeError(SIZE_BEYOND_MEMORY.format(size=size, needed=needed, limit=limit))
 
 
 def is_integer_dtype(dtype: Any) -> bool:
