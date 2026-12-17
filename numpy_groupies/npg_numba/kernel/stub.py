@@ -5,7 +5,7 @@ its own, as a python function and as the typing function jitted code calls.
 import functools
 import linecache
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any, cast, overload
 
 import numba as nb
 import numpy as np
@@ -262,17 +262,23 @@ def is_float16_fill(fill_value: Any) -> bool:
     return not is_beyond_float_range(fill_value, np.float16)
 
 
-def round_float16(ret: Any) -> AResult | list[AResult]:
+@overload
+def round_float16(ret: AResult) -> AResult: ...
+@overload
+def round_float16(ret: list[AResult]) -> list[AResult]: ...
+def round_float16(ret: AResult | list[AResult]) -> AResult | list[AResult]:
     """The result of a kernel that ran on the float32 its float16 input was
     widened to: float results are rounded back to the input dtype (every
     float16 survives the widening exactly), other kinds pass through - and the
     collecting function's list of group arrays, rounded entry by entry.  A
     result beyond the largest float16 is its infinity, no fault of the call
     to warn about."""
+    if isinstance(ret, list):
+        return [round_float16(one) for one in ret]
+    if ret.dtype.kind != "f":
+        return ret
     with np.errstate(over="ignore"):
-        if isinstance(ret, np.ndarray):
-            return ret.astype(np.float16) if ret.dtype.kind == "f" else ret
-        return [one.astype(np.float16) if one.dtype.kind == "f" else one for one in ret]
+        return cast("AResult", ret.astype(np.float16))
 
 
 def _call_kernel_stub(

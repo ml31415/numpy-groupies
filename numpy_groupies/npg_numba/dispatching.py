@@ -370,7 +370,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                 else:
                     ret = cast(AResult, ret)
                 if is16 and dtype is None and is_float16_fill(plan_fill):
-                    ret = cast(AResult, round_float16(ret))
+                    ret = round_float16(ret)
                 if narrowing_after is not None:
                     ret = narrow_answers(ret, narrowing_after.requested)
                 return ret
@@ -442,7 +442,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             check_topk_shape(ret, flat_size, int(extra[0]))
         ret = shape_answer(ret, validated, fill_value, order, axis, func)
         if is16 and user_dtype is None and is_float16_fill(fill_value):
-            ret = cast(AResult, round_float16(ret))
+            ret = round_float16(ret)
         ret = cast_unsigned_positions(ret, unsigned_positions)
         if narrowing_after is not None:
             ret = narrow_answers(ret, narrowing_after.requested)
@@ -609,7 +609,7 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
         loop = _get_cached_generic(callable_)
         ret = loop(group_idx, a, size, fill_value, order, dtype, axis, **kwargs)
         if is16 and dtype is None and is_float16_fill(fill_value):
-            return cast("AResult", round_float16(ret))
+            return round_float16(ret)
         return ret
 
     return Resolved(callable_, op)
