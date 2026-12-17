@@ -768,6 +768,14 @@ def _values(number: float) -> str:
     return f"{number:,.0f} values"
 
 
+def compose_crossover(kind: str, cross: float, below: float) -> str:
+    """The crossover of the ``kind`` of call: where the parallel path pays, and the largest measured size
+    below it where it does not - or that it pays at every measured size, where none is below it."""
+    if below == 0 and cross != float("inf"):
+        return f"{kind} at {_values(cross)} (it pays at every measured size)"
+    return f"{kind} at {_values(cross)} (below {_values(below)} it does not pay)"
+
+
 def crossover(rows: list, key_seq: str, key_mt: str, margin: float) -> tuple[float, float]:
     """The size from which the median ratio of parallel to sequential time
     is at most ``margin`` (interpolated between the sizes that straddle it),
@@ -931,8 +939,8 @@ def report_chunked(rows: list, plan_rows: list, verbose: bool) -> None:
 
     warm_cross, warm_below = crossover(plan_rows, "seq_us", "own_us", MT_MAX_RATIO)
     cold_cross, cold_below = crossover(plan_rows, "seq_cold_us", "own_cold_us", MT_MAX_RATIO)
-    print(f"\n    the crossover: warm at {_values(warm_cross)} (below {_values(warm_below)} it does not pay)")
-    print(f"                   cold at {_values(cold_cross)} (below {_values(cold_below)} it does not pay)")
+    print(f"\n    the crossover: {compose_crossover('warm', warm_cross, warm_below)}")
+    print(f"                   {compose_crossover('cold', cold_cross, cold_below)}")
     print(f"    the floor of the package: {package_mt.MT_MIN_VALUES:,} values")
 
     if verbose:
@@ -1010,8 +1018,8 @@ def report(rows: list, plan_rows: list, overhead_rows: list, verbose: bool) -> N
             print(f"      PER_THREAD   = {group_model.per_thread:<12.6g} # what a thread beyond the first brings")
             print(f"      FIXED_US     = {group_model.fixed_us:<12.6g} # the fixed cost of the parallel path")
             print(f"      residual error (log RMS) = {math.sqrt(loss_value / (2 * len(observations))):.4f}")
-            print(f"      the crossover: warm at {_values(warm_cross)} (below {_values(warm_below)} it does not pay)")
-            print(f"                     cold at {_values(cold_cross)} (below {_values(cold_below)} it does not pay)")
+            print(f"      the crossover: {compose_crossover('warm', warm_cross, warm_below)}")
+            print(f"                     {compose_crossover('cold', cold_cross, cold_below)}")
         print(f"    the floor of the package: {package_mt.GROUP_MT_MIN_VALUES:,} values")
 
     # the gather
@@ -1021,8 +1029,8 @@ def report(rows: list, plan_rows: list, overhead_rows: list, verbose: bool) -> N
         cold_cross, cold_below = crossover(gather, "seq_cold_us", "mt_cold_us", MT_MAX_RATIO)
         print("    the gather follows the bandwidth model of the chunked path - it moves the")
         print("    values and holds no state, so it needs no constants of its own")
-        print(f"    the crossover: warm at {_values(warm_cross)} (below {_values(warm_below)} it does not pay)")
-        print(f"                   cold at {_values(cold_cross)} (below {_values(cold_below)} it does not pay)")
+        print(f"    the crossover: {compose_crossover('warm', warm_cross, warm_below)}")
+        print(f"                   {compose_crossover('cold', cold_cross, cold_below)}")
         print(f"    the floor of the package: {package_mt.GATHER_MT_MIN_VALUES:,} values")
 
     # the decisions of the package: what it takes against what the
