@@ -565,6 +565,10 @@ def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_va
     )
 
 
+# the fill of one second in milliseconds, built in the kind of the values of the case
+_ONE_SECOND_IN_MS = "one second in ms"
+
+
 @deselect_when(
     lambda func, kind: kind.startswith("M") and func in ("cumsum", "nanmedian", "sum"),
     reason="numpy refuses these functions of dates",
@@ -573,14 +577,14 @@ def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_va
 @pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
 @pytest.mark.parametrize(
     "fill_value",
-    [7, np.int32(7), True, np.nan, np.float32("nan"), np.array(7), np.array(np.nan), "one second in ms"],
+    [7, np.int32(7), True, np.nan, np.float32("nan"), np.array(7), np.array(np.nan), _ONE_SECOND_IN_MS],
 )
 def test_fill_naming_temporal_value_is_taken(impl, func, kind, fill_value):
     # what is a value of the input is taken as the reference reads it: a
     # whole number of ticks, a value of the same kind in another unit, and the
     # missing value as a nan - the empty group holds it, a row of a skipped
     # label of the answers per row
-    if fill_value == "one second in ms":
+    if fill_value == _ONE_SECOND_IN_MS:
         fill_value = np.array(1000).astype(kind.replace("[s]", "[ms]"))[()]
     group_idx = np.array([0, 2, 0, -1])
     a = np.array([3, 5, 1, 2]).astype(kind)

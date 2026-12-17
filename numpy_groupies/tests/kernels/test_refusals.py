@@ -11,7 +11,15 @@ import pytest
 
 from numpy_groupies import LossyConversionError, OutOfRangeError, aggregate, npg_numba
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.tests.kernels.helpers import ALL_KERNELS, BOOL_A, FLOAT_A, GROUP_IDX, INT_A
+from numpy_groupies.tests.kernels.helpers import (
+    ALL_KERNELS,
+    BOOL_A,
+    FLOAT_A,
+    FROM_JITTED,
+    FROM_PYTHON,
+    GROUP_IDX,
+    INT_A,
+)
 from numpy_groupies.validation import (
     FILL_NOT_COUNT,
     FILL_NOT_POSITION,
@@ -79,11 +87,15 @@ def test_pure_python_call_refuses_fill_value_as_jitted_code_does():
         npg_numba.array(GROUP_IDX, FLOAT_A, -1, 7.0)
 
 
+# the third way to a kernel, beside a python call and jitted code
+_THROUGH_AGGREGATE = "aggregate()"
+
+
 # the three ways to a kernel: a python call, jitted code, and aggregate(); a
 # style is built per kernel, as an overload cannot be passed into jitted code
 @cache
 def _styles(kernel_name):
-    """The three ways to the kernel of ``kernel_name``, built once per kernel."""
+    """The three ways to the kernel of ``kernel_name`` by the name of each, built once per kernel."""
     kernel = getattr(npg_numba, kernel_name)
 
     def call_python(group_idx, values, size):
@@ -94,7 +106,7 @@ def _styles(kernel_name):
     def call_aggregate(group_idx, values, size):
         return aggregate(group_idx, values, func=kernel_name, size=size)
 
-    return [call_python, call_jitted, call_aggregate]
+    return {FROM_PYTHON: call_python, FROM_JITTED: call_jitted, _THROUGH_AGGREGATE: call_aggregate}
 
 
 _SAME_WORDS = [
@@ -175,7 +187,7 @@ _TEMPORAL_KERNELS = frozenset(
 _TEMPORAL_TIMEDELTA_KERNELS = frozenset({"cumsum", "median", "nancumsum", "nanmedian", "nansum", "sum"})
 
 
-@pytest.mark.parametrize("style", [0, 1, 2], ids=["python", "jitted", "aggregate()"])
+@pytest.mark.parametrize("style", [FROM_PYTHON, FROM_JITTED, _THROUGH_AGGREGATE])
 @pytest.mark.parametrize("kernel_name", _FAULT_KERNELS)
 @pytest.mark.parametrize("group_idx, values, size, kernel_words, call_words", _SAME_WORDS)
 def test_every_call_refuses_input_driver_cannot_read(
@@ -187,22 +199,22 @@ def test_every_call_refuses_input_driver_cannot_read(
     call = _styles(kernel_name)[style]
     with pytest.raises(ValueError) as excinfo:
         call(group_idx, values, size)
-    assert str(excinfo.value) == (call_words if style == 2 else kernel_words)
+    assert str(excinfo.value) == (call_words if style == _THROUGH_AGGREGATE else kernel_words)
 
 
-@pytest.mark.parametrize("style", [0, 1], ids=["python", "jitted"])
+@pytest.mark.parametrize("style", [FROM_PYTHON, FROM_JITTED])
 @pytest.mark.parametrize("kernel_name", _FAULT_KERNELS)
 @pytest.mark.parametrize("group_idx, values, message, size, python_error", _STRICT_ONLY)
 def test_every_kernel_refuses_unsupported_input(kernel_name, style, group_idx, values, message, size, python_error):
     call = _styles(kernel_name)[style]
     # the jitted style is answered before anything runs, by the typing function
     # of the kernel, which knows the shape and the dtype at compile time
-    error = nb.TypingError if style == 1 else python_error
+    error = nb.TypingError if style == FROM_JITTED else python_error
     with pytest.raises(error, match=message):
         call(group_idx, values, size)
 
 
-@pytest.mark.parametrize("style", [0, 1], ids=["python", "jitted"])
+@pytest.mark.parametrize("style", [FROM_PYTHON, FROM_JITTED])
 @pytest.mark.parametrize("kernel_name", sorted(ALL_KERNELS))
 def test_every_kernel_says_whether_temporal_values_are_taken(kernel_name, style):
     """The temporal dtypes a kernel takes, and the ones it refuses.
@@ -250,7 +262,7 @@ def _fill_caller(kernel_name):
     return njit_stable(caller)
 
 
-@pytest.mark.parametrize("style", ["python", "jitted"])
+@pytest.mark.parametrize("style", [FROM_PYTHON, FROM_JITTED])
 @pytest.mark.parametrize(
     ("kernel_name", "message"),
     [("argmax", FILL_NOT_POSITION), ("nanargmin", FILL_NOT_POSITION), ("len", FILL_NOT_COUNT)],
@@ -374,15 +386,15 @@ def _fill_case_id(value):
 
 def _call_kernel(style, kernel_name, values, fill_value):
     """The answer of a kernel to a fill, called from python or from jitted code."""
-    if style == "python":
+    if style == FROM_PYTHON:
         return getattr(npg_numba, kernel_name)(GROUP_IDX, values, -1, fill_value)
     return _fill_caller(kernel_name)(GROUP_IDX, values, fill_value)
 
 
 @pytest.mark.parametrize(
     ("style", "kernel_name", "values", "fill_value", "jitted_dtype"),
-    [("python", *row[:3], None) for row in _FILL_ANSWERS + _FILL_ANSWERED_BY_VALUE]
-    + [("jitted", *row) for row in _FILL_ANSWERS],
+    [(FROM_PYTHON, *row[:3], None) for row in _FILL_ANSWERS + _FILL_ANSWERED_BY_VALUE]
+    + [(FROM_JITTED, *row) for row in _FILL_ANSWERS],
     ids=_fill_case_id,
 )
 def test_kernel_answers_fill_as_aggregate_does(style, kernel_name, values, fill_value, jitted_dtype):
@@ -399,21 +411,21 @@ def test_kernel_answers_fill_as_aggregate_does(style, kernel_name, values, fill_
 )
 def test_jitted_kernel_refuses_fill_its_answer_cannot_widen_for(kernel_name, values, fill_value, error):
     with pytest.raises(error) as refusal:
-        _call_kernel("jitted", kernel_name, values, fill_value)
+        _call_kernel(FROM_JITTED, kernel_name, values, fill_value)
     assert refusal.type is error
 
 
 @pytest.mark.parametrize(
     ("style", "kernel_name", "values", "fill_value", "names_type"),
-    [(style, *row) for row in _FILL_REFUSALS for style in ("python", "jitted")]
-    + [("python", *row, False) for row in _FILL_REFUSED_BY_VALUE],
+    [(style, *row) for row in _FILL_REFUSALS for style in (FROM_PYTHON, FROM_JITTED)]
+    + [(FROM_PYTHON, *row, False) for row in _FILL_REFUSED_BY_VALUE],
     ids=_fill_case_id,
 )
 def test_kernel_refuses_fill_as_aggregate_does(style, kernel_name, values, fill_value, names_type):
     with pytest.raises((TypeError, ValueError)) as refusal:
         aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
     words = str(refusal.value)
-    if style == "jitted" and names_type:
+    if style == FROM_JITTED and names_type:
         # (the value as a word of its own: the nan of a nanargmin is none)
         words = re.sub(rf"(?<!\w){re.escape(repr(fill_value))}(?!\w)", str(nb.typeof(fill_value)), words)
     with pytest.raises(type(refusal.value)) as actual:

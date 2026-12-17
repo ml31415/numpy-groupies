@@ -130,7 +130,11 @@ def test_dispersion_honours_ddof(rng):
         np.testing.assert_allclose(parallel, sequential, rtol=1e-12, equal_nan=True)
 
 
-@pytest.mark.parametrize("kind", ["small", "far-apart", "bool"])
+# the integer input of the dispersion: small integers, integers far apart, flags
+_SMALL, _FAR_APART, _FLAGS = "small", "far-apart", "bool"
+
+
+@pytest.mark.parametrize("kind", [_SMALL, _FAR_APART, _FLAGS])
 def test_dispersion_keeps_result_of_integer_input(rng, kind):
     # the integer input is centered on the first value of its group, and
     # every chunk has its own first value - the fold of the two states has
@@ -138,9 +142,9 @@ def test_dispersion_keeps_result_of_integer_input(rng, kind):
     # beyond 2**31.5; booleans are not centered at all (few groups: their
     # anchors were read unwritten, from memory that held other values)
     group_idx = rng.integers(0, 3, N_VALUES)
-    if kind == "small":
+    if kind == _SMALL:
         values = rng.integers(-1000, 1000, N_VALUES)
-    elif kind == "far-apart":
+    elif kind == _FAR_APART:
         values = rng.integers(-(10**12), 10**12, N_VALUES)
     else:
         values = rng.random(N_VALUES) < 0.3

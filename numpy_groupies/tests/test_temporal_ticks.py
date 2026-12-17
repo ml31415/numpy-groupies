@@ -228,9 +228,13 @@ def test_mean_of_ticks_keeps_unit(impl):
     np.testing.assert_array_equal(actual, np.array([2], dtype="m8[ns]"))
 
 
+# the spreads of the ticks of a group: close to each other, further apart than int64 reaches
+_CLOSE, _ACROSS_INT64 = "close", "across int64"
+
+
 @pytest.mark.mt
 @pytest.mark.parametrize("func", ["mean", "nanmean"])
-@pytest.mark.parametrize("spread", ["close", "across int64"])
+@pytest.mark.parametrize("spread", [_CLOSE, _ACROSS_INT64])
 def test_parallel_path_of_mean_is_exact(impl, rng, func, spread):
     # the parallel path splits the data into chunks, every chunk sums its
     # groups exactly and the chunks fold their sums - the mean must not depend
@@ -242,7 +246,7 @@ def test_parallel_path_of_mean_is_exact(impl, rng, func, spread):
     size = 300_000
     groups = 200
     group_idx = rng.integers(0, groups, size).astype(np.int64)
-    if spread == "close":
+    if spread == _CLOSE:
         ticks = rng.integers(2**62, 2**62 + 10**9, size, dtype=np.int64)
     else:
         ticks = rng.integers(-(2**62), 2**62, size, dtype=np.int64)

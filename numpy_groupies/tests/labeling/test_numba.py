@@ -20,6 +20,7 @@ from numpy_groupies.npg_numba.labeling import factorize, to_labels
 from numpy_groupies.tests.labeling.helpers import (
     COLUMN_SCALES,
     COLUMN_SHAPES,
+    EVERY_VALUE_ONCE,
     NO_NUMBA_TYPE,
     SMALL_COLUMN_NAMES,
     assert_same_labelling,
@@ -149,7 +150,7 @@ def test_pattern_table_growth(rng):
 @pytest.mark.parametrize("threads", [1, 2, 3, 6], indirect=True)
 @pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
 @pytest.mark.parametrize("scale", COLUMN_SCALES)
-@pytest.mark.parametrize("shape", [shape for shape in COLUMN_SHAPES if shape != "every value once"])
+@pytest.mark.parametrize("shape", [shape for shape in COLUMN_SHAPES if shape != EVERY_VALUE_ONCE])
 def test_labels_independent_of_threads(rng, threads, shape, scale, sort):
     """The labels are the ones of the sequential pass, whatever the number of the threads.
 
