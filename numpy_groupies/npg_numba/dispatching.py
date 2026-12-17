@@ -34,6 +34,7 @@ from numpy_groupies.fills import (
 from numpy_groupies.functions import ExtraValues, func_extras
 from numpy_groupies.inputs import (
     cast_unsigned_positions,
+    check_answer_memory_of_input,
     position_marker,
     resolve_positions_dtype,
     shape_answer,
@@ -417,6 +418,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         except TypeError:
             # unhashable dtype/fill_value - resolve without the cache
             dtype, fill_value = _resolve_dtype_fill_plan(func, a_key, dtype, fill_value, n_key, scalar)
+        check_answer_memory_of_input(validated, size, axis, func, np.dtype(dtype))
         if scalar:
             # (only sum, prod and len take a scalar; the plan refuses others)
             a = np.full(len(group_idx), a)
@@ -579,6 +581,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         dtype, fill_value = resolve_callable_dtype_and_fill(
             func, dtype, answer_dtype(values_dtype) if dtype is None else None, values_dtype, fill_value
         )
+        check_answer_memory_of_input(validated, size, axis, None, dtype)
         ret = np.full(flat_size, fill_value, dtype=dtype)
         group_idx = np.ascontiguousarray(group_idx)
 

@@ -25,6 +25,7 @@ from numba.np.ufunc import parallel as numba_parallel
 from numpy_groupies import npg_numba, npg_numpy, npg_purepy
 from numpy_groupies.benchmarks import _ufunc
 from numpy_groupies.dtypes import TEMPORAL_KINDS
+from numpy_groupies.machine import LOGICAL_CORES, PHYSICAL_CORES
 from numpy_groupies.npg_numba import mt as npg_mt
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.registry import (
@@ -508,7 +509,7 @@ def compose_threads_note(implementation_names: list[str]) -> str:
 def compose_machine_note() -> str:
     """The processor, its cores and hardware threads, the system, Python and NumPy."""
     return (
-        f"{read_cpu_model()}, {npg_mt.physical_core_count()} cores, {npg_mt.logical_core_count()} hardware threads; "
+        f"{read_cpu_model()}, {PHYSICAL_CORES} cores, {LOGICAL_CORES} hardware threads; "
         f"{platform.system()}({platform.machine()}), Python {sys.version.split()[0]}, Numpy {np.version.version}"
     )
 

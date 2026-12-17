@@ -52,7 +52,7 @@ def _array_driver_factory(nans: bool) -> Callable[..., list[npt.NDArray[np.gener
         fill_value: float,
         skip_negative_idx: bool,
     ) -> list[npt.NDArray[np.generic]]:
-        n_groups = resolve_max_groups(group_idx, n_groups_requested)
+        n_groups = resolve_max_groups(group_idx, n_groups_requested, out_dtype)
         counts, starts, values = place_values(group_idx, a, n_groups, skip_negative_idx)
         return [values[s : s + c] for s, c in zip(starts, counts)]
 

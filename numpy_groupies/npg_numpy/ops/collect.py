@@ -37,9 +37,11 @@ def apply_callable_per_group(
     dtype: npt.DTypeLike | None = None,
     *,
     func: Callable[..., AScalar],
+    check_memory: Callable[[np.dtype], None] | None = None,
 ) -> npt.NDArray[np.number]:
     """``func`` applied to the values of every group, into an array of the dtype of its answers
-    (``dtypes.resolve_callable_dtype_and_fill``)."""
+    (``dtypes.resolve_callable_dtype_and_fill``).  ``check_memory`` refuses an answer of that dtype larger
+    than the memory of the machine (``inputs.check_answer_memory_of_input``), before it is allocated."""
     groups = array_op(group_idx, a, size, ())
     answered = [i for i, grp in enumerate(groups) if np.ndim(grp) == 1 and len(grp) > 0]
     answers = [func(groups[i]) for i in answered]
@@ -47,6 +49,8 @@ def apply_callable_per_group(
     if dtype is None:
         answer_dtype = _resolve_answers_dtype(func, answers, scalar_dtype(a))
     dtype, fill_value = resolve_callable_dtype_and_fill(func, dtype, answer_dtype, scalar_dtype(a), fill_value)
+    if check_memory is not None:
+        check_memory(dtype)
     ret = np.full(size, fill_value, dtype=dtype)
 
     # an answer beyond a narrower float dtype is its infinity, as in the named functions

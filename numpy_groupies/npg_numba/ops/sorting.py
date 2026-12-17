@@ -21,7 +21,7 @@ from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
 from numpy_groupies.npg_numba.kernel.rules import rule_same
 from numpy_groupies.npg_numba.mt import MachineLimits
 from numpy_groupies.npg_numba.ordering import is_less
-from numpy_groupies.validation import count_groups
+from numpy_groupies.validation import check_size_memory, count_groups
 
 # ns per value of the sequential sort, measured 28-45 on one thread (100,000 to
 # 2 million values in 100 to 10,000 groups); the lower end keeps calls
@@ -172,7 +172,7 @@ def _sort_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
         skip_negative_idx: bool,
         reverse: bool,
     ) -> npt.NDArray[np.number]:
-        n_groups = resolve_max_groups(group_idx, n_groups_requested)
+        n_groups = resolve_max_groups(group_idx, n_groups_requested, out_dtype)
         counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
         _blocks(a_sorted, counts, starts, reverse)
         out = np.empty(group_idx.size, out_dtype)
@@ -206,7 +206,9 @@ def _sort_mt_driver_factory(
         reverse = extra
         # count_groups is inlined here so prange spreads its scan (see
         # _count_groups_overload)
-        n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx)
+        if n_groups_requested >= 0:
+            check_size_memory(n_groups_requested, out_dtype)
+        n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx, out_dtype)
         setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_SORT, n_threads, skip_negative_idx)
         if setup is None:
             return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, reverse)
@@ -336,7 +338,7 @@ def _topk_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
         k: int,
         largest: bool,
     ) -> npt.NDArray[np.number]:
-        n_groups = resolve_max_groups(group_idx, n_groups_requested)
+        n_groups = resolve_max_groups(group_idx, n_groups_requested, out_dtype)
         counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
         out = np.full((n_groups, k), fill_value, out_dtype)
         if k == 0:
@@ -372,7 +374,9 @@ def _topk_mt_driver_factory(
         k, largest = extra
         # count_groups is inlined here so prange spreads its scan (see
         # _count_groups_overload)
-        n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx)
+        if n_groups_requested >= 0:
+            check_size_memory(n_groups_requested, out_dtype)
+        n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx, out_dtype)
         setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_TOPK, n_threads, skip_negative_idx)
         if setup is None:
             return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, k, largest)

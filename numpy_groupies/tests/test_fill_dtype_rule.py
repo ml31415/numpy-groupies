@@ -290,6 +290,11 @@ _REFUSED_CALLS = [
         {"func": "argmax", "fill_value": np.datetime64(1, "D")},
     ),
     *_calls(["a", "bb", "c"])({"func": "first", "dtype": "U1"}),
+    # an answer larger than the memory of the machine, refused before it is
+    # allocated: of a label, of a size, of a label of uint64 beyond int64
+    *_calls(FLOATS[:2], np.array([0, 2**50]))({"func": "sum"}, {"func": "mean"}),
+    *_calls(FLOATS[:2], np.array([0, 1]))({"func": "sum", "size": 2**50}),
+    *_calls(FLOATS[:2], np.array([0, 2**63], dtype=np.uint64))({"func": "sum"}),
 ]
 
 # the calls of the sweep the reference answers

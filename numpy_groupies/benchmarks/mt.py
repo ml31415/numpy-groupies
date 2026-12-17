@@ -45,10 +45,11 @@ import numpy as np
 from numpy_groupies import npg_numba
 from numpy_groupies.benchmarks import read_cpu_model, run_command_line
 from numpy_groupies.functions import func_extras
+from numpy_groupies.machine import LOGICAL_CORES, PHYSICAL_CORES
 from numpy_groupies.npg_numba import mt as package_mt
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.call import StateLayout
-from numpy_groupies.npg_numba.mt import MT_MAX_RATIO, MT_MIN_VALUES, logical_core_count, physical_core_count
+from numpy_groupies.npg_numba.mt import MT_MAX_RATIO, MT_MIN_VALUES
 from numpy_groupies.npg_numba.ops import averaging, distinct, order, reductions, sorting
 
 BYTES_PER_ELEMENT = 16.0  # a float64 value and an int64 index
@@ -150,8 +151,8 @@ def _cgroup_quota() -> str:
 def machine_info() -> dict:
     return {
         "cpu_model": read_cpu_model(),
-        "physical_cores": physical_core_count(),
-        "hardware_threads": logical_core_count(),
+        "physical_cores": PHYSICAL_CORES,
+        "hardware_threads": LOGICAL_CORES,
         "cgroup_quota": _cgroup_quota(),
         "l3_bytes": _l3_bytes(),
         "python": sys.version.split()[0],
@@ -1165,7 +1166,7 @@ def main(argv=None) -> int:
     if args.threads:
         thread_counts = _parse_ints(args.threads)
     else:
-        thread_counts = default_thread_counts(pool, physical_core_count())
+        thread_counts = default_thread_counts(pool, PHYSICAL_CORES)
     # from the pool downwards: a growing pool launches openmp workers, and a
     # launch ignores the interrupt for the whole process
     thread_counts.reverse()

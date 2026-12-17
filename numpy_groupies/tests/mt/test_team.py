@@ -7,6 +7,7 @@ import threading
 import numba as nb
 import pytest
 
+from numpy_groupies.machine import CACHE_SIZE_BYTES, PHYSICAL_CORES
 from numpy_groupies.npg_numba import mt
 
 
@@ -83,7 +84,7 @@ def test_thread_count_ends_at_the_physical_cores():
         pytest.skip("the size of the pool is named in the environment")
     assert nb.get_num_threads() == start
     assert mt.mt_thread_count() == min(start, mt.TEAM_LIMIT)
-    assert mt.TEAM_LIMIT <= mt.physical_core_count()
+    assert mt.TEAM_LIMIT <= PHYSICAL_CORES
     assert mt.machine_limits() == mt.MACHINE
     # the benchmark of the thread counts asks for what it asks for, of every path
     with mt.forced_threads(2):
@@ -120,7 +121,7 @@ def test_pool_set_by_hand_is_taken_at_its_word():
     """A caller who narrows the pool to more threads than the machine has cores gets them, and the plan
     counts them as its cores - within them it still takes the fewest that come close to the best."""
     start = nb.config.NUMBA_NUM_THREADS
-    cores = mt.physical_core_count()
+    cores = PHYSICAL_CORES
     by_hand = cores + 1
     assert mt.TEAM_LIMIT <= cores
     if by_hand >= start:
@@ -150,56 +151,9 @@ def test_pool_of_the_start_is_nobodys_choice(monkeypatch):
     assert mt.is_pool_set_by_hand(start)
 
 
-_CPUINFO = """
-processor\t: 0
-physical id\t: 0
-core id\t\t: 0
-
-processor\t: 1
-physical id\t: 0
-core id\t\t: 1
-
-processor\t: 2
-physical id\t: 0
-core id\t\t: 0
-
-processor\t: 3
-physical id\t: 0
-core id\t\t: 1
-
-processor\t: 4
-physical id\t: 1
-core id\t\t: 0
-""".splitlines()
-
-
-def test_cores_are_counted_once_and_only_where_the_process_may_run():
-    # five hardware threads: two cores of two threads on one socket, a core of another socket
-    assert mt.count_cores(_CPUINFO, {0, 1, 2, 3, 4}) == 3
-    # the two threads of one core are one core
-    assert mt.count_cores(_CPUINFO, {0, 2}) == 1
-    # a processor the process may not run on is no core of it, with all its lines
-    assert mt.count_cores(_CPUINFO, {0, 1}) == 2
-    assert mt.count_cores(_CPUINFO, {4}) == 1
-    # a machine that names no cores: nothing counted, the caller guesses
-    assert mt.count_cores(["processor : 0", "model name : some arm"], {0}) == 0
-    assert mt.count_cores([], {0}) == 0
-
-
-def test_unknown_cores_are_guessed_below():
-    assert mt.guess_cores(12) == 6
-    assert mt.guess_cores(1) == 1
-    assert mt.guess_cores(0) == 1
-
-
-def test_cache_size_is_read_from_the_machine():
-    """The size of the last-level cache, as the machine names it."""
-    assert mt.cache_size_bytes() > 0
-    assert mt.MACHINE.cache_size == mt.cache_size_bytes()
-
-
-def test_core_counts_are_sane():
-    assert 1 <= mt.physical_core_count() <= mt.logical_core_count()
+def test_planner_reads_the_machine():
+    """The cost model takes the cache and the cores the machine module read."""
+    assert mt.MACHINE == mt.MachineLimits(CACHE_SIZE_BYTES, PHYSICAL_CORES, 0)
 
 
 def test_thread_count_is_within_pool():

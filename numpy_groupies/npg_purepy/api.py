@@ -42,6 +42,8 @@ from numpy_groupies.registry import (
     resolve_numpy_function,
 )
 from numpy_groupies.validation import (
+    ANSWER_OF_LABEL,
+    ANSWER_OF_SIZE,
     BYTES_NOT_TAKEN,
     FILL_NOT_A_STRING,
     GROUP_IDX_TOO_MANY_DIMS,
@@ -64,6 +66,7 @@ from numpy_groupies.validation import (
     VALUES_NOT_ONE_DIMENSIONAL,
     LossyConversionError,
     OutOfRangeError,
+    check_answer_memory,
     check_complex_dtype,
     check_function_arguments,
     check_integer_answers,
@@ -100,6 +103,8 @@ if TYPE_CHECKING:
 # the python type of every numeric kind: an answer with a dtype is of its kind, not of its width
 _PYTHON_TYPE_OF_KIND: dict[str, type] = {kind: python_type for python_type, kind in PYTHON_KINDS.items()} | {"u": int}
 NO_INTEGER_OF_ANSWER = "the answer {answer!r} of a group is no number an integer dtype holds - ask for a float dtype"
+# the bytes of a group of the answer: the list holds a reference to a python number per group
+_LIST_ITEM_BYTES = 8
 
 
 def unpack(group_idx: npt.NDArray[np.integer] | Sequence[Any], ret: AResult | list[Any]) -> list[Any]:
@@ -359,6 +364,7 @@ def aggregate(
     if labels_dtype is not None and not is_integer_dtype(labels_dtype):
         raise TypeError(NON_INTEGER_GROUP_IDX)
 
+    requested_size = size
     size = _resolve_size(idx, size, is_topk=op is _topk)
     k = 0
     largest = True
@@ -367,6 +373,11 @@ def aggregate(
         largest = kwargs.get("largest", func_argument_default("topk", "largest"))
 
     _check_labels(idx, size, skip_negative_idx, is_topk=op is _topk)
+    if op not in _ONE_PER_ITEM:
+        if requested_size is None:
+            check_answer_memory(size, _LIST_ITEM_BYTES, ANSWER_OF_LABEL, size - 1)
+        else:
+            check_answer_memory(size, _LIST_ITEM_BYTES, ANSWER_OF_SIZE, requested_size)
 
     if is_scalar_input(vals):
         check_scalar_input(funcname)

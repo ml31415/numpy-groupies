@@ -21,6 +21,7 @@ import numpy_groupies as npg
 from numpy_groupies import validation
 from numpy_groupies.tests.helpers import compose_import_blocker
 from numpy_groupies.validation import (
+    ANSWER_BYTES_LIMIT_WORDS,
     DEFAULT_FILL_VALUE,
     LossyConversionError,
     OutOfRangeError,
@@ -34,10 +35,13 @@ from numpy_groupies.validation import (
     check_quantile_arguments,
     check_requested_dtype,
     check_scalar_input,
+    check_size_memory,
     check_string_function,
     check_temporal_dtype,
     check_topk_input,
+    count_groups,
     fill_unit_refusal,
+    format_bytes,
     name_dtype,
     name_numpy_dtype,
     object_column_refusal,
@@ -901,6 +905,64 @@ def test_check_topk_input():
     with pytest.raises(ValueError) as raised:
         check_topk_input(2)
     assert str(raised.value) == "the topk needs a flat group index, because its answer is a matrix with a row per group"
+
+
+def test_count_groups_answers_a_python_int():
+    """One past the largest label, also beyond int64; without a dtype of the answer nothing is refused."""
+    assert count_groups(np.array([0, 2**63], dtype=np.uint64)) == 2**63 + 1
+    assert count_groups([0, 2**64]) == 2**64 + 1
+    assert count_groups(np.array([-1, -2])) == 0
+    assert count_groups(np.array([0, 2**20]), np.dtype(np.float64)) == 2**20 + 1
+
+
+# the end of every complaint about an answer beyond the memory: the memory of the machine the tests run on
+_BEYOND_MEMORY = (
+    ", more than " + ANSWER_BYTES_LIMIT_WORDS + " - npg.to_labels(group_idx) makes dense labels of sparse ones"
+)
+
+
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        (
+            lambda: count_groups(np.array([0, 2**50]), np.dtype(np.float64)),
+            "group_idx holds the label 1125899906842624: an answer of 1125899906842625 groups of 8 bytes takes 9.0 PB",
+        ),
+        # one past the largest uint64, which no uint64 holds
+        (
+            lambda: count_groups(np.array([0, 2**64 - 1], dtype=np.uint64), np.dtype(np.int64)),
+            (
+                "group_idx holds the label 18446744073709551615: an answer of 18446744073709551616 groups of 8 bytes "
+                "takes 147.6 EB"
+            ),
+        ),
+        (
+            lambda: check_size_memory(2**50, np.dtype(np.bool_)),
+            "size is 1125899906842624: an answer of 1125899906842624 groups of 1 byte takes 1.1 PB",
+        ),
+    ],
+    ids=["label", "label of uint64", "size"],
+)
+def test_answer_beyond_memory_is_refused_in_words(call, message):
+    with pytest.raises(OutOfRangeError) as raised:
+        call()
+    assert str(raised.value) == message + _BEYOND_MEMORY
+
+
+@pytest.mark.parametrize(
+    ("n_bytes", "words"),
+    [
+        (0, "0.0 B"),
+        (999, "999.0 B"),
+        (999_949, "999.9 kB"),
+        # a value that rounds to a thousand is one of the next unit
+        (999_950, "1.0 MB"),
+        (13_600_000_008, "13.6 GB"),
+        (2.0**64 * 8, "147.6 EB"),
+    ],
+)
+def test_format_bytes(n_bytes, words):
+    assert format_bytes(n_bytes) == words
 
 
 def test_check_scalar_input():

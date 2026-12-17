@@ -27,12 +27,12 @@ in a team of that size (``team_limit``, ``run_in_team``).
 
 import contextlib
 import os
-from collections.abc import Callable, Collection, Iterable, Iterator
-from pathlib import Path
+from collections.abc import Callable, Iterator
 from typing import Any, NamedTuple, TypeVar
 
 import numba as nb
 
+from numpy_groupies.machine import CACHE_SIZE_BYTES, DEFAULT_CACHE_SIZE, LOGICAL_CORES, PHYSICAL_CORES
 from numpy_groupies.npg_numba.jit import njit_stable
 
 TResult = TypeVar("TResult")
@@ -253,48 +253,6 @@ def estimate_thread_ratio(
     return ratio + (_REGION_US + _REGION_US_PER_THREAD * threads) / sequential_us
 
 
-# the size of the last-level cache of a machine that does not name its
-# caches, and of a caller that does not name the machine: 8 MiB, below the
-# caches of the machines the model was fitted on (12 and 16 MiB).  A larger
-# cache keeps more states in the cheap regime and lets more values count as
-# cached, so the small guess is the cautious one - fewer threads, not more.
-DEFAULT_CACHE_SIZE = 8 << 20
-
-
-def cache_size_bytes() -> int:
-    """The size of the last-level cache of the machine, in bytes.
-
-    Read from the sysfs of the processor: the largest cache of level 3, the
-    one the states of a kernel are measured against.  A machine that names
-    none there is taken for ``DEFAULT_CACHE_SIZE``.
-    """
-    try:
-        base = Path("/sys/devices/system/cpu/cpu0/cache")
-        largest = 0
-        for index in sorted(base.glob("index*")):
-            try:
-                level = int((index / "level").read_text().strip())
-                size = (index / "size").read_text().strip()
-            except (OSError, ValueError):
-                continue
-            if level != 3:
-                continue
-            # the size is named in kilobytes, or in megabytes on the bigger
-            # ones ("32768K", "128M")
-            unit = size[-1].upper()
-            value = int(size[:-1]) if len(size) > 1 and unit in "KM" else int(size)
-            if unit == "M":
-                value *= 1024 * 1024
-            elif unit == "K":
-                value *= 1024
-            largest = max(largest, value)
-        if largest:
-            return largest
-    except OSError:
-        pass
-    return DEFAULT_CACHE_SIZE
-
-
 class MachineLimits(NamedTuple):
     """What the cost model needs to know about the machine it runs on: the
     size of its last-level cache and the number of its physical cores.
@@ -368,8 +326,6 @@ def estimate_mt_ratio(n_groups: int, n_threads: int, n_values: int, state_size: 
 
 
 # --- the machine, for the number of threads ---
-
-_physical_cores: int | None = None
 
 
 def mt_thread_count() -> int:
@@ -448,72 +404,8 @@ def run_in_team(threads: int, call: Callable[..., TResult], *args: Any) -> TResu
         nb.set_num_threads(pool)
 
 
-def count_cores(cpuinfo: Iterable[str], allowed: Collection[int]) -> int:
-    """The physical cores among the processors the process may run on, as the
-    lines of ``/proc/cpuinfo`` name them - zero where they name none.
-
-    A processor is a hardware thread; the ones that share a core share its
-    ``physical id`` and ``core id``.  The processors outside ``allowed`` are
-    left out with all the lines that belong to them.
-    """
-    cores: set[tuple[str, str]] = set()
-    physical_id = ""
-    is_allowed = False
-    for line in cpuinfo:
-        key, _, value = line.partition(":")
-        key = key.strip()
-        value = value.strip()
-        if key == "processor":
-            physical_id = ""
-            try:
-                is_allowed = int(value) in allowed
-            except ValueError:
-                is_allowed = False
-        elif not is_allowed:
-            continue
-        elif key == "physical id":
-            physical_id = value
-        elif key == "core id":
-            cores.add((physical_id, value))
-    return len(cores)
-
-
-def guess_cores(hardware_threads: int) -> int:
-    """The physical cores of a machine that names its hardware threads only:
-    half of them.  Where every core has two threads that is the number, and
-    where the cores have one it is the cautious guess - fewer threads, not
-    more."""
-    return max(1, hardware_threads // 2)
-
-
-def physical_core_count() -> int:
-    """The number of physical cores the process may run on, read once from
-    ``/proc/cpuinfo``; ``guess_cores`` where it names none.  Hardware threads
-    sharing a core count once: they brought between nothing and a third of a
-    core.
-    """
-    global _physical_cores
-    if _physical_cores is not None:
-        return _physical_cores
-
-    try:
-        allowed = os.sched_getaffinity(0)
-    except AttributeError:  # not on linux
-        _physical_cores = guess_cores(os.cpu_count() or 1)
-        return _physical_cores
-
-    try:
-        with open("/proc/cpuinfo") as info:
-            cores = count_cores(info, allowed)
-    except OSError:
-        cores = 0
-
-    _physical_cores = cores or guess_cores(len(allowed))
-    return _physical_cores
-
-
 # the properties of the machine the process runs on, as the model needs them
-MACHINE = MachineLimits(cache_size_bytes(), physical_core_count(), 0)
+MACHINE = MachineLimits(CACHE_SIZE_BYTES, PHYSICAL_CORES, 0)
 
 
 @contextlib.contextmanager
@@ -529,13 +421,5 @@ def forced_threads(threads: int) -> Iterator[None]:
         MACHINE = before
 
 
-def logical_core_count() -> int:
-    """The number of hardware threads the process may run on."""
-    try:
-        return len(os.sched_getaffinity(0))
-    except AttributeError:  # not on linux
-        return os.cpu_count() or 1
-
-
 # the most threads a call takes of a pool nobody chose - see ``team_limit``
-TEAM_LIMIT = team_limit(physical_core_count(), logical_core_count())
+TEAM_LIMIT = team_limit(PHYSICAL_CORES, LOGICAL_CORES)

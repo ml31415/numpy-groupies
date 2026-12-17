@@ -17,6 +17,8 @@ from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar
 from numpy_groupies.validation import (
+    ANSWER_OF_LABEL,
+    ANSWER_OF_SIZE,
     ANSWER_OUT_OF_RANGE,
     FILL_IS_STRING_OF_ARRAY,
     FILL_NOT_A_STRING,
@@ -33,7 +35,11 @@ from numpy_groupies.validation import (
     TOO_LARGE_SIZE_PREFIX,
     LossyConversionError,
     OutOfRangeError,
+    check_size_memory,
+    compose_answer_beyond_memory,
     count_groups,
+    count_most_groups,
+    format_bytes,
     is_integer_dtype,
     is_numeric_dtype,
     is_string_dtype,
@@ -493,44 +499,149 @@ def raise_too_large_for_size(n_groups: int) -> None:
     raise ValueError(TOO_LARGE_SIZE_PREFIX + str(n_groups))
 
 
-@register_overload(count_groups, inline="always")
-def _count_groups_overload(group_idx: Any) -> Callable[..., int]:
-    """``validation.count_groups`` in compiled code; inlined, so a parallel
-    caller spreads the scan over the threads."""
+# (strict=False: the annotations of the python function are strings, which numba compares with these)
+@register_overload(format_bytes, strict=False)
+def _format_bytes_overload(n_bytes: Any) -> Callable[..., str]:
+    """``validation.format_bytes`` in compiled code: the python function itself, compiled."""
+    return format_bytes
 
-    def count(group_idx: Any) -> int:
-        # (empty labels are no group, and np.max has no identity)
-        if group_idx.size == 0:
-            return 0
-        n_groups: int = max(np.max(group_idx) + 1, 0)
-        return n_groups
 
-    return count
+@register_overload(compose_answer_beyond_memory, strict=False)
+def _compose_answer_beyond_memory_overload(
+    cause: Any, n_groups_text: Any, n_groups: Any, itemsize: Any
+) -> Callable[..., str]:
+    """``validation.compose_answer_beyond_memory`` in compiled code: the python function itself, compiled."""
+    return compose_answer_beyond_memory
+
+
+# the largest uint64: one past it is no uint64
+_UINT64_MAX = np.uint64(2**64 - 1)
 
 
 @njit_stable
-def checked_max_groups(group_idx: npt.NDArray[np.integer], n_groups_requested: int) -> int:
+def raise_label_beyond_memory(largest: int, itemsize: int) -> None:
+    """Raise the complaint about a label (an int64) whose answer takes more than the memory, as
+    ``validation.count_groups``; a function of its own, like ``raise_too_large_for_size``."""
+    # (one past the largest int64 is no int64)
+    n_groups_text = "9223372036854775808" if largest == INT64_MAX else str(largest + 1)
+    cause = ANSWER_OF_LABEL + str(largest)
+    raise OutOfRangeError(compose_answer_beyond_memory(cause, n_groups_text, float(largest) + 1.0, itemsize))
+
+
+@njit_stable
+def raise_uint64_label_beyond_memory(largest: np.uint64, itemsize: int) -> None:
+    """``raise_label_beyond_memory`` of a label of uint64, read as no int64."""
+    n_groups_text = "18446744073709551616" if largest == _UINT64_MAX else str(largest + np.uint64(1))
+    cause = ANSWER_OF_LABEL + str(largest)
+    raise OutOfRangeError(compose_answer_beyond_memory(cause, n_groups_text, float(largest) + 1.0, itemsize))
+
+
+@njit_stable
+def raise_size_beyond_memory(size: int, itemsize: int) -> None:
+    """Raise the complaint about a size whose answer takes more than the memory, as
+    ``validation.check_size_memory``."""
+    cause = ANSWER_OF_SIZE + str(size)
+    raise OutOfRangeError(compose_answer_beyond_memory(cause, str(size), float(size), itemsize))
+
+
+def _answer_itemsize(dtype: Any) -> int:
+    """The bytes of an element of the answer, of the numba type of its dtype argument (a dtype or a
+    scalar class)."""
+    scalar = dtype.dtype if isinstance(dtype, nb.types.DType) else dtype.instance_type
+    return max(cast(np.dtype, resolve_numpy_dtype(scalar)).itemsize, 1)
+
+
+@register_overload(check_size_memory)
+def _check_size_memory_overload(size: Any, dtype: Any) -> Callable[..., None]:
+    """``validation.check_size_memory`` in compiled code: the most groups of the dtype are known when it
+    is compiled."""
+    itemsize = _answer_itemsize(dtype)
+    most_groups = count_most_groups(itemsize)
+
+    def check(size: Any, dtype: Any) -> None:
+        if size > most_groups:
+            raise_size_beyond_memory(size, itemsize)
+
+    return check
+
+
+@register_overload(count_groups, inline="always")
+def _count_groups_overload(group_idx: Any, dtype: Any = None) -> Callable[..., int]:
+    """``validation.count_groups`` in compiled code; inlined, so a parallel
+    caller spreads the scan over the threads.
+
+    With the dtype of the answer, the largest label is compared with the
+    largest one an answer of that dtype may hold, in the dtype of the labels:
+    before the count is read as an int64, which a label of uint64 beyond
+    int64 would wrap (and a comparison of a uint64 with an int64 is one of
+    floats).
+    """
+    if dtype is None or isinstance(dtype, (nb.types.NoneType, nb.types.Omitted)):
+
+        def count(group_idx: Any, dtype: Any = None) -> int:
+            # (empty labels are no group, and np.max has no identity)
+            if group_idx.size == 0:
+                return 0
+            n_groups: int = max(np.max(group_idx) + 1, 0)
+            return n_groups
+
+        return count
+
+    itemsize = _answer_itemsize(dtype)
+    largest_label = count_most_groups(itemsize) - 1
+    if group_idx.dtype == nb.types.uint64:
+        largest_uint64_label = np.uint64(largest_label)
+
+        def count_uint64(group_idx: Any, dtype: Any = None) -> int:
+            if group_idx.size == 0:
+                return 0
+            largest = np.max(group_idx)
+            if largest > largest_uint64_label:
+                raise_uint64_label_beyond_memory(largest, itemsize)
+            n_groups: int = int(largest) + 1
+            return n_groups
+
+        return count_uint64
+
+    def count_checked(group_idx: Any, dtype: Any = None) -> int:
+        if group_idx.size == 0:
+            return 0
+        largest = np.max(group_idx)
+        if largest > largest_label:
+            raise_label_beyond_memory(int(largest), itemsize)
+        n_groups: int = max(int(largest) + 1, 0)
+        return n_groups
+
+    return count_checked
+
+
+@njit_stable
+def checked_max_groups(group_idx: npt.NDArray[np.integer], n_groups_requested: int, out_dtype: np.dtype) -> int:
     """``n_groups`` with every index known to be below it: the counted one,
     or the requested one where it is no smaller.  The scan is taken in any
     case, for the loops that check only the sign of an index (first, last,
-    the arg reductions).
+    the arg reductions).  An answer of ``out_dtype`` beyond the memory of
+    the machine is refused (``validation.check_answer_memory``).
     """
-    n_groups_counted: int = count_groups(group_idx)
     if n_groups_requested < 0:
-        return n_groups_counted
+        n_groups: int = count_groups(group_idx, out_dtype)
+        return n_groups
+    check_size_memory(n_groups_requested, out_dtype)
     # a requested number may be larger than the largest index, never smaller
-    if n_groups_counted > n_groups_requested:
+    if count_groups(group_idx) > n_groups_requested:
         raise_too_large_for_size(n_groups_requested)
     return n_groups_requested
 
 
 @njit_stable
-def resolve_max_groups(group_idx: npt.NDArray[np.integer], n_groups_requested: int) -> int:
+def resolve_max_groups(group_idx: npt.NDArray[np.integer], n_groups_requested: int, out_dtype: np.dtype) -> int:
     """``n_groups``: the requested one, or the counted one where none is
     requested (-1).  A requested number that is too small is refused by the
-    bounds check of the kernel.
+    bounds check of the kernel; an answer of ``out_dtype`` beyond the memory
+    of the machine is refused (``validation.check_answer_memory``).
     """
     if n_groups_requested >= 0:
+        check_size_memory(n_groups_requested, out_dtype)
         return n_groups_requested
-    n_groups_counted: int = count_groups(group_idx)
+    n_groups_counted: int = count_groups(group_idx, out_dtype)
     return n_groups_counted

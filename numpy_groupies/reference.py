@@ -26,6 +26,8 @@ from numpy_groupies.fills import (
 from numpy_groupies.registry import FuncName
 from numpy_groupies.typing import RavelOrder
 from numpy_groupies.validation import (
+    ANSWER_OF_LABEL,
+    ANSWER_OF_SIZE,
     BYTES_NOT_TAKEN,
     FILL_NOT_POSITION,
     FILL_TEMPORAL_NAMES_NO_ANSWER,
@@ -40,6 +42,7 @@ from numpy_groupies.validation import (
     TEMPORAL_KINDS,
     TOO_LARGE_FOR_SIZE,
     TOPK_NEEDS_FLAT_GROUP_IDX,
+    check_answer_memory,
     check_fill_is_one_value,
     check_fill_kind,
     check_filling_with_none,
@@ -616,6 +619,28 @@ def _refuse_an_answer_per_item_out_of_a_matrix(name: str | None, n_items: int, o
         raise ValueError(ONE_PER_ITEM_NO_PLACE.format(func=name, absent=n_cells - n_items, size=out_shape))
 
 
+def _refuse_an_answer_beyond_memory(
+    name: str | None, call: Callable[..., Any], a: np.ndarray, dtype: npt.DTypeLike | None, size: Any, n_groups: int
+) -> None:
+    """Refuse an answer of groups whose cells take more than the memory of the machine, before the loop: of
+    the dtype asked for, else the one of the values for a topk and dates, a reference for the collecting
+    function, and the one numpy answers otherwise.  An answer per item has no cell per group."""
+    if name in _REF_ONE_PER_ITEM:
+        return
+    if dtype is not None:
+        out_dtype = np.dtype(dtype)
+    elif name == "array":
+        out_dtype = np.dtype(object)
+    elif name == "topk" or a.dtype.kind in TEMPORAL_KINDS:
+        out_dtype = a.dtype
+    else:
+        out_dtype = _resolve_result_dtype(call, a.dtype)
+    if size is None:
+        check_answer_memory(n_groups, out_dtype.itemsize, ANSWER_OF_LABEL, n_groups - 1)
+    else:
+        check_answer_memory(n_groups, out_dtype.itemsize, ANSWER_OF_SIZE, size)
+
+
 # functions answering a flag, or a position/count: no fill widens their answer. Listed here, not read
 # from functions.py, so a disagreement shows in the sweep.
 _REF_FLAGS = frozenset({"all", "any", "nanall", "nanany", "allnan", "anynan"})
@@ -942,6 +967,7 @@ def aggregate_ref(
             dtype = None
 
     _refuse_an_answer_per_item_out_of_a_matrix(name, group_idx.shape[-1], out_shape)
+    _refuse_an_answer_beyond_memory(name, call, a, dtype, size, n_groups)
     computing = None if is_callers else _resolve_computing_dtype(name, call, a.dtype, dtype, fill_value)
 
     def _group_values(index: npt.NDArray[np.integer]) -> npt.NDArray[np.number]:

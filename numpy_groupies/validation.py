@@ -25,6 +25,7 @@ from numpy_groupies.functions import (
     hands_out_values,
     takes_strings,
 )
+from numpy_groupies.machine import MEMORY_BYTES
 
 if TYPE_CHECKING:
     import numpy as np
@@ -50,6 +51,12 @@ class LossyConversionError(DtypeValueError):
 
 # the labels of a call
 NON_INTEGER_GROUP_IDX = "group_idx must be of integer type"
+# what asks for an answer larger than the memory of the machine (``compose_answer_beyond_memory``),
+# followed by its number
+ANSWER_OF_LABEL = "group_idx holds the label "
+ANSWER_OF_SIZE = "size is "
+# the way out of an answer of sparse labels, the end of the complaint
+DENSE_LABELS_HINT = " - npg.to_labels(group_idx) makes dense labels of sparse ones"
 # flat labels, or a row of labels per output dimension
 GROUP_IDX_TOO_MANY_DIMS = "group_idx must be 1-D, or 2-D with one row of labels per output dimension"
 NEGATIVE_INDICES = "negative indices not supported - skip_negative_idx=True skips their rows"
@@ -305,6 +312,7 @@ EXACT_FLOAT64_INTEGER_LIMIT = 2**53
 # the largest deviation from a group's first value an int64 holds (the variance)
 INT64_DEVIATION_LIMIT = 2**63 - 1
 INT64_MIN = -(2**63)
+INT64_MAX = 2**63 - 1
 
 
 class DefaultFillMarker:
@@ -345,16 +353,105 @@ def _dtype_kind(dtype: Any) -> str | None:
         return None
 
 
-def count_groups(group_idx: npt.NDArray[np.integer] | Sequence[int]) -> int:
+def count_groups(group_idx: npt.NDArray[np.integer] | Sequence[int], dtype: np.dtype | None = None) -> int:
     """The number of groups the labels name: one past the largest label, 0 where all are negative or there
     is none.
 
-    A python int, also for unsigned labels beyond int64.
+    A python int, also for labels of uint64 beyond int64.  With the ``dtype`` of the answer, an answer of so
+    many groups that takes more than the memory of the machine is refused (``check_answer_memory``):
+    ``count_groups(np.array([0, 2**50]), np.dtype(np.float64))`` asks for 9.0 PB.
     """
     if len(group_idx) == 0:
         return 0
     largest = int(max(group_idx) if isinstance(group_idx, Sequence) else group_idx.max())
-    return max(largest + 1, 0)
+    n_groups = max(largest + 1, 0)
+    if dtype is not None:
+        check_answer_memory(n_groups, dtype.itemsize, ANSWER_OF_LABEL, largest)
+    return n_groups
+
+
+def check_size_memory(size: int, dtype: np.dtype) -> None:
+    """Refuse a ``size`` whose answer in ``dtype`` takes more than the memory of the machine
+    (``check_answer_memory``)."""
+    check_answer_memory(size, dtype.itemsize, ANSWER_OF_SIZE, size)
+
+
+# the decimal units of a number of bytes
+_BYTE_UNITS = ("B", "kB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB")
+
+
+def format_bytes(n_bytes: float) -> str:
+    """A number of bytes in decimal units, to a tenth: ``13.6 GB`` for 13_600_000_008 bytes.
+
+    Plain arithmetic and concatenation only: compiled code calls it too (``npg_numba.kernel.checks``), and
+    names the bytes alike.
+    """
+    value = float(n_bytes)
+    unit = 0
+    # (a value that rounds to a thousand is one of the next unit)
+    while value >= 999.95 and unit < len(_BYTE_UNITS) - 1:
+        value /= 1000.0
+        unit += 1
+    tenths = int(value * 10.0 + 0.5)
+    return str(tenths // 10) + "." + str(tenths % 10) + " " + _BYTE_UNITS[unit]
+
+
+# the bytes an answer may take: the physical memory of the machine, or the bytes an int64 counts where
+# the system does not name its memory; read once, with the machine (``machine.MEMORY_BYTES``)
+ANSWER_BYTES_LIMIT = MEMORY_BYTES if MEMORY_BYTES is not None else INT64_MAX
+ANSWER_BYTES_LIMIT_WORDS = (
+    "the " + format_bytes(ANSWER_BYTES_LIMIT) + " of memory of this machine"
+    if MEMORY_BYTES is not None
+    else "the " + format_bytes(ANSWER_BYTES_LIMIT) + " an int64 counts"
+)
+
+
+def compose_answer_beyond_memory(cause: str, n_groups_text: str, n_groups: float, itemsize: int) -> str:
+    """The complaint about an answer of ``n_groups`` groups of ``itemsize`` bytes that takes more than the
+    memory of the machine; ``cause`` names the label or the size that asks for it.
+
+    ``n_groups_text`` is the exact number, ``n_groups`` the one the bytes are counted of.  Concatenation
+    only: compiled code composes it too.  Example: "group_idx holds the label 1700000000: an answer of
+    1700000001 groups of 8 bytes takes 13.6 GB, more than the 7.6 GB of memory of this machine - npg.to_labels(group_idx)
+    makes dense labels of sparse ones".
+    """
+    return (
+        cause
+        + ": an answer of "
+        + n_groups_text
+        + " groups of "
+        + str(itemsize)
+        + (" byte" if itemsize == 1 else " bytes")
+        + " takes "
+        + format_bytes(n_groups * itemsize)
+        + ", more than "
+        + ANSWER_BYTES_LIMIT_WORDS
+        + DENSE_LABELS_HINT
+    )
+
+
+def count_most_groups(itemsize: int) -> int:
+    """The most groups of ``itemsize`` bytes an answer may have: as many as the memory of the machine
+    (``ANSWER_BYTES_LIMIT``) holds."""
+    return ANSWER_BYTES_LIMIT // max(itemsize, 1)
+
+
+def is_answer_beyond_memory(n_groups: int, itemsize: int) -> bool:
+    """Whether an answer of ``n_groups`` groups of ``itemsize`` bytes takes more than the memory of the
+    machine."""
+    return n_groups > count_most_groups(itemsize)
+
+
+def check_answer_memory(n_groups: int, itemsize: int, cause: str, named: object) -> None:
+    """Refuse an answer of ``n_groups`` groups of ``itemsize`` bytes that takes more than the memory of the
+    machine (``ANSWER_BYTES_LIMIT``) with an ``OutOfRangeError``, before anything is allocated: it would fail
+    in other words, or swap.  ``cause`` names what asks for so many groups, ``ANSWER_OF_LABEL`` or
+    ``ANSWER_OF_SIZE``, and ``named`` the label or the size (written out only for the complaint).
+    """
+    if is_answer_beyond_memory(n_groups, itemsize):
+        raise OutOfRangeError(
+            compose_answer_beyond_memory(cause + str(named), str(n_groups), float(n_groups), itemsize)
+        )
 
 
 def is_integer_dtype(dtype: Any) -> bool:

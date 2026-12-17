@@ -1,6 +1,7 @@
 """The validation of the input of a call (lists, duck arrays and scalars narrowed to arrays) and the
 shapes of the answers."""
 
+import math
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -12,6 +13,8 @@ from numpy_groupies.fills import resolve_fill_value
 from numpy_groupies.functions import answers_one_per_item, answers_position
 from numpy_groupies.typing import AFillValue, AResult, AScalar, RavelOrder, ValidatedInput
 from numpy_groupies.validation import (
+    ANSWER_OF_LABEL,
+    ANSWER_OF_SIZE,
     AXIS_GROUP_IDX_NDIM,
     AXIS_GROUP_IDX_NOT_BROADCAST,
     AXIS_LENGTH_MISMATCH,
@@ -28,7 +31,9 @@ from numpy_groupies.validation import (
     TOO_LARGE_FOR_SIZE,
     VALUES_NOT_ONE_DIMENSIONAL,
     DefaultFillMarker,
+    check_answer_memory,
     count_groups,
+    is_answer_beyond_memory,
     is_integer_dtype,
     object_column_refusal,
 )
@@ -463,3 +468,33 @@ def _validate_labels(
         raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
 
     return ValidatedInput(group_idx, a, flat_size, ndim_idx, size, None)
+
+
+def check_answer_memory_of_input(
+    validated: ValidatedInput,
+    size: Any,
+    axis: int | None,
+    func: str | Callable[..., AScalar] | None,
+    dtype: np.dtype,
+) -> None:
+    """Refuse the answer of a validated call that takes more than the memory of the machine
+    (``validation.check_answer_memory``): its groups - the cells of every dimension of the answer -
+    of ``dtype``.  An answer per row has no cell per group.
+
+    It names the ``size`` of the caller, or the largest label: along the axis, or of every row of
+    labels of more dimensions.  ``size=2**50`` of float64 is an answer of 9.0 PB.
+    """
+    if axis is None and validated.ndim_idx <= 1:
+        n_groups = int(validated.flat_size)
+        largest: object = n_groups - 1
+    else:
+        # (counted in python: numpy's product of the dimensions wraps)
+        dims = [int(dim) for dim in np.ravel(validated.size)]
+        n_groups = math.prod(dims)
+        largest = dims[axis] - 1 if axis is not None else tuple(dim - 1 for dim in dims)
+    if not is_answer_beyond_memory(n_groups, dtype.itemsize) or answers_one_per_item(func):
+        return
+    if size is None:
+        check_answer_memory(n_groups, dtype.itemsize, ANSWER_OF_LABEL, largest)
+    else:
+        check_answer_memory(n_groups, dtype.itemsize, ANSWER_OF_SIZE, size)

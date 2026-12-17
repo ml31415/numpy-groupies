@@ -27,6 +27,7 @@ from numpy_groupies.benchmarks import (
     temporal_benchmark_data,
 )
 from numpy_groupies.benchmarks._shared import scatter_groups
+from numpy_groupies.machine import PHYSICAL_CORES
 from numpy_groupies.npg_numba import mt as package_mt
 
 
@@ -225,7 +226,7 @@ def test_versions_line_names_machine_and_threads_of_participants():
     pytest.importorskip("polars")
     line = _versions_line([("numpy", None), ("numba", None), ("polars", None)])
     assert read_cpu_model() in line
-    assert f"{package_mt.physical_core_count()} cores" in line
+    assert f"{PHYSICAL_CORES} cores" in line
     assert compose_threads_note(["numpy", "numba", "polars"]) in line
     assert compose_threads_note(["numpy"]) == ""
     assert compose_threads_note(["numba"]).startswith("numba ")
