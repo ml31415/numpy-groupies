@@ -214,7 +214,7 @@ class _BackendsMark:
     """The mark that collects a test for the named backends alone; the closest mark wins.
 
     Used bare (``@not_numba``, ``pytestmark = not_purepy``) or with a reason for the
-    reader (``@not_numba("numba has no object columns")``), which is not read at run time.
+    reader (``@not_numba("numba compiles no callable over strings")``), which is not read at run time.
     """
 
     def __init__(self, *names):
@@ -240,8 +240,8 @@ numpy_only = _BackendsMark("numpy")
 # python numbers, which wrap nowhere), the dtype of an answer (it answers a
 # list)
 not_purepy = _BackendsMark("numpy", "numba")
-# what the numba backend compiles nothing for: an object column, a callable
-# of the caller over strings
+# what the numba backend compiles nothing for: a callable of the caller over
+# strings
 not_numba = _BackendsMark("purepy", "numpy")
 
 

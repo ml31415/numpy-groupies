@@ -10,11 +10,9 @@ from numpy_groupies.dtypes import (
     is_complex_input,
     maxval,
     minval,
-    object_nan_mask,
     scalar_dtype,
 )
 from numpy_groupies.fills import check_boolean
-from numpy_groupies.functions import nan
 from numpy_groupies.typing import AFillScalar, AResult, AScalar
 from numpy_groupies.validation import EXACT_FLOAT64_INTEGER_LIMIT, is_scalar_input, is_string_dtype
 
@@ -172,32 +170,6 @@ def any_op(
     return ret
 
 
-def object_extreme(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[Any],
-    size: int,
-    fill_value: AFillScalar,
-    is_min: bool,
-) -> npt.NDArray[Any]:
-    """The extreme of every group of an object column, in python's order; a nan of the group wins.
-
-    The nan is placed over the group, not compared (numpy's object loop raises for a text and a nan).
-    """
-    ret = np.full(size, fill_value, dtype=object)
-    nans = object_nan_mask(a)
-    keep = ~nans
-    groups = group_idx[keep]
-    values = a[keep]
-    if values.size:
-        # the first value of every group is the seed, the others are folded in
-        ret[groups[::-1]] = values[::-1]
-        op = np.minimum if is_min else np.maximum
-        op.at(ret, groups, values)
-    if nans.any():
-        ret[np.unique(group_idx[nans])] = nan
-    return ret
-
-
 def string_extreme(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.str_],
@@ -235,11 +207,6 @@ def _extreme_op(
     if is_string_dtype(a.dtype):
         return string_extreme(group_idx, cast("Any", a), size, fill_value, is_min=is_min)
     dtype = a.dtype if dtype is None else np.dtype(dtype)
-    if a.dtype.kind == "O":
-        # the values of an object column have no dtype of their own: the seed
-        # of the reduction would be a finfo of a dtype that is not there
-        ret = object_extreme(group_idx, a, size, fill_value, is_min=is_min)
-        return cast("AResult", ret if dtype.kind == "O" else ret.astype(dtype))
     # the minimum starts from the largest value, the maximum from the smallest
     seed = maxval(dtype) if is_min else minval(dtype)
     with np.errstate(invalid="ignore"):

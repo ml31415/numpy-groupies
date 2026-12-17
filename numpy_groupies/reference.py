@@ -50,6 +50,7 @@ from numpy_groupies.validation import (
     check_string_function,
     check_temporal_dtype,
     fill_unit_refusal,
+    object_column_refusal,
     position_or_count_refusal,
     resolve_result_fill_number,
     resolve_topk_count,
@@ -302,19 +303,6 @@ def _kurt_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> f
         return 0.0
     s4 = float((devs**4).sum())
     return n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
-
-
-def _cum_extreme(accumulate: Callable[..., Any]) -> Callable[..., Any]:
-    """Running extreme of a group; the first nan carries to the end of the group."""
-
-    def one_group(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> Any:
-        out = accumulate(values)
-        nans = np.flatnonzero(values != values)
-        if nans.size:
-            out[nans[0] :] = values[nans[0]]
-        return out
-
-    return one_group
 
 
 def _is_rounded_to_infinity(number: Any, dtype: np.dtype) -> bool:
@@ -581,8 +569,9 @@ _REF_FUNCS: dict[str, Callable[..., Any]] = {
     "cumsum": lambda v, pos: np.cumsum(v),
     "nancumsum": lambda v, pos: np.nancumsum(v),
     "cumprod": lambda v, pos: np.cumprod(v),
-    "cummin": _cum_extreme(np.minimum.accumulate),
-    "cummax": _cum_extreme(np.maximum.accumulate),
+    # (numpy's running extremes carry the first nan to the end of the group)
+    "cummin": lambda v, pos: np.minimum.accumulate(v),
+    "cummax": lambda v, pos: np.maximum.accumulate(v),
     "nancumprod": _nan_cumprod,
     "nancummin": _nan_cum_extreme("min"),
     "nancummax": _nan_cum_extreme("max"),
@@ -604,6 +593,14 @@ _REF_SEEDED_BY_FILL = frozenset({"nancummin", "nancummax"})
 def reference_names() -> list[str]:
     """The names of the functions the group loop computes."""
     return sorted(_REF_FUNCS)
+
+
+def _resolve_strings_of_object_column(values: np.ndarray) -> np.ndarray:
+    """The values of an object column as numpy's strings; the first value that is no string is refused."""
+    for value in values.flat:
+        if not isinstance(value, str):
+            raise object_column_refusal(value)
+    return values.astype(str)
 
 
 def _refuse_a_topk_out_of_a_matrix(name: str | None, ndim_answer: int) -> None:
@@ -913,6 +910,10 @@ def aggregate_ref(
         raise NotImplementedError(REFERENCE_FUNCTION_UNKNOWN.format(func=func))
     # any other callable is the caller's own, called with the values of a group as they are
     is_callers = name not in _REF_FUNCS
+    if a.dtype.kind == "O":
+        # an object column is taken as a column of strings only, before anything asks for its dtype
+        a = _resolve_strings_of_object_column(a)
+        values_dtype = None if values_dtype is None else a.dtype
     # fill, dtype and arguments before labels and values, as in the package
     _refuse_a_fill_or_dtype(func, name, fill_value, dtype, values_dtype)
     check_function_arguments(func if is_callers else name, kwargs)
@@ -1055,6 +1056,8 @@ def aggregate_ref_along_axis(
     """
     labels = _as_labels(group_idx).ravel()
     a = np.asarray(a)
+    if a.dtype.kind == "O":
+        a = _resolve_strings_of_object_column(a)
     name = func if isinstance(func, str) else getattr(func, "__name__", None)
     fill_value = unwrap_scalar_fill(kwargs.get("fill_value", DEFAULT_FILL_VALUE))
     _refuse_a_fill_or_dtype(func, name, fill_value, kwargs.get("dtype"), a.dtype)

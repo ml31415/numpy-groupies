@@ -12,6 +12,7 @@ import numpy.typing as npt
 
 from numpy_groupies.driver import resolve_dtype_and_fill
 from numpy_groupies.dtypes import TEMPORAL_KINDS
+from numpy_groupies.inputs import resolve_string_column
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar
@@ -29,7 +30,6 @@ from numpy_groupies.validation import (
     KIND_WORDS,
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
-    OBJECT_COLUMN_NOT_FOR_NUMBA,
     TOO_LARGE_SIZE_PREFIX,
     LossyConversionError,
     OutOfRangeError,
@@ -98,13 +98,10 @@ def resolve_kernel_inputs(group_idx: Any, a: Any) -> tuple[Any, Any]:
     if ndim_group_idx != 1 or ndim_a != 1:
         raise ValueError(f"{FLAT_INPUT} - use aggregate() for an axis or an indexed group_idx")
     group_idx = np.ascontiguousarray(group_idx)
-    a = np.ascontiguousarray(a)
+    a = resolve_string_column(np.ascontiguousarray(a))
     if not is_integer_dtype(group_idx.dtype):
         # the same complaint the python-level call makes about the labels
         raise TypeError(NON_INTEGER_GROUP_IDX)
-    if a.dtype.kind == "O":
-        # numba has no dtype for an object column
-        raise TypeError(OBJECT_COLUMN_NOT_FOR_NUMBA)
     if not is_numeric_dtype(a.dtype) and not is_string_dtype(a.dtype) and a.dtype.kind not in TEMPORAL_KINDS:
         raise ValueError(f"{NUMERIC_VALUES}, not {a.dtype}")
     return group_idx, a

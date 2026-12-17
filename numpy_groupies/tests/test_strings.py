@@ -242,14 +242,6 @@ def test_bytes_are_refused(impl):
             impl.aggregate([0, 0] if is_purepy(impl) else np.array([0, 0]), values, func=func)
 
 
-@not_numba("numba has no object columns")
-def test_strings_of_object_column_follow_rules_of_object_columns(impl):
-    """An object column is asked for its values, not for a dtype of strings."""
-    values = np.array(["a", "b", "a"], dtype=object)
-    assert list(impl.aggregate(np.array([0, 0, 1]), values, func="nunique")) == [2, 1]
-    assert list(impl.aggregate(np.array([0, 0, 1]), values, func="min")) == ["a", "a"]
-
-
 def test_string_with_nul_inside_is_ordered_as_whole(impl):
     actual = aggregate_strings(impl, np.zeros(2, dtype=int), np.array(["a\0b", "a"]), func="max")
     assert actual[0] == "a\0b"

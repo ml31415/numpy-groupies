@@ -63,6 +63,15 @@ def test_groupby_size_matches_pandas(frame, by):
     assert_same_answer(frame.npg.groupby(by).size(), frame.groupby(by, observed=True).size())
 
 
+@pytest.mark.parametrize("func", ["first", "last", "min", "max", "count", "nunique"])
+def test_groupby_string_column_matches_pandas(frame, func):
+    """A column of strings, which pandas hands over as an object array, in every backend - numba's too."""
+    words = frame.assign(word=pd.Series([f"w{value}" for value in frame["i"]], dtype="str", index=frame.index))
+    actual = getattr(words.npg.groupby("num")["word"], func)()
+    desired = getattr(words.groupby("num")["word"], func)()
+    pd.testing.assert_series_equal(actual, desired, check_index_type=False)
+
+
 def test_groupby_single_column_answers_series(frame):
     actual = npg.groupby(frame, "num")["x"].mean()
     assert isinstance(actual, pd.Series)

@@ -1,131 +1,79 @@
-"""Object columns: ordered as python orders them by numpy and pure python; numba has no
-dtype for them and refuses them.
+"""Object columns: taken as columns of strings only, in every backend and in the reference - cast into
+numpy's strings before anything else, and refused with a ``TypeError`` where they hold anything else.
 """
+
+from decimal import Decimal
 
 import numpy as np
 import pytest
 
-from numpy_groupies import npg_numba
+from numpy_groupies.functions import FUNCTIONS
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import not_numba, numba_only
-from numpy_groupies.validation import OBJECT_COLUMN_NOT_FOR_NUMBA
+from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when, is_numba, is_purepy
 
-# the labels of the tests below: two groups with values, one without
-GROUP_IDX = np.array([0, 0, 1])
-SIZE = 3
+GROUP_IDX = np.array([0, 0, 1, 3, 1])
+# group 2 holds no value
+WORDS = np.array(["pear", "apple", "fig", "date", "fig"], dtype=object)
+STRING_FUNCS = sorted(name for name, spec in FUNCTIONS.items() if spec.strings)
+
+_ANSWERED_CALLS = [
+    *[{"func": func} for func in STRING_FUNCS],
+    {"func": "nanmax"},
+    # a fill longer than the strings widens the answer, as for a column of strings
+    {"func": "first", "fill_value": "no value at all"},
+]
+
+# an object column holding something else than strings, and the first value of it
+_REFUSED_COLUMNS = {
+    "numbers": [3, 1, 2, 5, 4],
+    "mixed": ["pear", 3, "fig", "date", "fig"],
+    "None": ["pear", "apple", None, "date", "fig"],
+    "nan": ["pear", np.nan, "fig", "date", "fig"],
+    "Decimal": [Decimal("1.5"), "apple", "fig", "date", "fig"],
+    "bytes": ["pear", b"apple", "fig", "date", "fig"],
+    "bool": ["pear", "apple", "fig", True, "fig"],
+}
+_REFUSED_VALUES = [
+    *[np.array(values, dtype=object) for values in _REFUSED_COLUMNS.values()],
+    # a sequence numpy reads as objects
+    ["pear", "apple", None, "date", "fig"],
+]
+_REFUSED_IDS = [*_REFUSED_COLUMNS, "list with None"]
 
 
-def _object(values):
-    return np.array(values, dtype=object)
+def _listed(answer):
+    """The answer as a list, the sequence of a group (``array``, ``topk``) as a list too."""
+    return [list(item) if np.ndim(item) else item for item in answer]
 
 
-def _assert_same(actual, desired):
-    """Compare two answers of an object column: the nan of one of them is the
-    nan of the other - the values of an object column are compared one by one,
-    numpy's own comparison of two arrays knows no nan of an object dtype.
-    """
-    assert len(actual) == len(desired)
-    for one, other in zip(actual, desired):
-        if isinstance(one, float) and one != one:
-            assert isinstance(other, float) and other != other
-        else:
-            assert one == other
+def _call_id(kwargs):
+    return ",".join(f"{key}={value!r}" for key, value in kwargs.items())
 
 
-# (the reference answers no object column of numbers or texts: it fills with
-# the dtype of the values, so the answers are written down)
-@not_numba
-@pytest.mark.parametrize(
-    ("func", "values", "desired"),
-    [
-        # the values are ordered the way python orders them, and the group
-        # without values holds the nan an object column holds
-        ("min", [3, 1, 2], [1, 2, np.nan]),
-        ("max", [3, 1, 2], [3, 2, np.nan]),
-        ("min", ["b", "a", "c"], ["a", "c", np.nan]),
-        ("max", ["b", "a", "c"], ["b", "c", np.nan]),
-        # a nan of a group wins over its other values, like numpy's min and
-        # max; it is not compared with a text, which numpy's object loop would
-        # raise for
-        ("min", [1.0, np.nan, 3.0], [np.nan, 3.0, np.nan]),
-        ("min", ["a", np.nan, "c"], [np.nan, "c", np.nan]),
-        ("nanmin", [1.0, np.nan, 3.0], [1.0, 3.0, np.nan]),
-        ("nanmax", [1.0, np.nan, 3.0], [1.0, 3.0, np.nan]),
-        ("argmin", [3, 1, 2], [1, 2, -1]),
-        ("argmax", [3, 1, 2], [0, 2, -1]),
-        # a group holding a nan has no extreme to point at, the nan variants
-        # point at the extreme of the other values
-        ("argmin", [1.0, np.nan, 3.0], [-1, 2, -1]),
-        ("nanargmin", [1.0, np.nan, 3.0], [0, 2, -1]),
-    ],
+@pytest.mark.parametrize("kwargs", _ANSWERED_CALLS, ids=_call_id)
+def test_object_column_of_strings_answers_what_the_reference_answers(impl, kwargs):
+    """A column of strings, in the dtype of the reference's answer: strings, no objects."""
+    actual = impl.aggregate(GROUP_IDX, WORDS, **kwargs)
+    desired = aggregate_ref(GROUP_IDX, WORDS, **kwargs)
+    assert _listed(actual) == _listed(desired)
+    assert is_purepy(impl) or actual.dtype == desired.dtype
+
+
+@deselect_when(
+    lambda impl, door, values: (
+        (door == "kernel" and not is_numba(impl)) or (is_purepy(impl) and isinstance(values, list))
+    ),
+    reason="the kernels are numba's; a list holds the python values of the pure python backend",
 )
-def test_extremes_of_object_column(impl, func, values, desired):
-    _assert_same(list(impl.aggregate(GROUP_IDX, _object(values), func=func, size=SIZE)), desired)
+@pytest.mark.parametrize("values", _REFUSED_VALUES, ids=_REFUSED_IDS)
+@pytest.mark.parametrize("door", ["aggregate", "kernel"])
+def test_object_column_of_no_strings_is_refused_like_the_reference_refuses_it(impl, door, values):
+    """Refused by the first value that is no string, before anything is computed - by ``aggregate`` and
+    by the python call of a numba kernel."""
 
+    def call():
+        if door == "kernel":
+            return impl.first(GROUP_IDX, values, 4)
+        return impl.aggregate(GROUP_IDX, values, func="first")
 
-# a group that opens with a nan, one with a nan after its first value, and one
-# of nothing but nans
-_RUNNING_GROUP_IDX = np.array([0, 0, 1, 0, 1, 2, 1, 2])
-_RUNNING_NUMBERS = [np.nan, 2.5, 4.0, 3.0, np.nan, np.nan, 1.5, np.nan]
-
-
-@not_numba
-@pytest.mark.parametrize("call", [{}, {"fill_value": -1}], ids=["default", "fill"])
-@pytest.mark.parametrize("func", ["nancumsum", "nancumprod", "nancummax", "nancummin", "cummax", "cummin"])
-def test_running_functions_of_object_column(impl, func, call):
-    """The nan forms leave the nan of an object column out, the plain
-    extremes carry it to the end of its group; the rows of the nan
-    extremes before the first value of a group hold the fill value."""
-    a = _object(_RUNNING_NUMBERS)
-    actual = impl.aggregate(_RUNNING_GROUP_IDX, a, func=func, **call)
-    _assert_same(list(actual), list(aggregate_ref(_RUNNING_GROUP_IDX, a, func=func, **call)))
-
-
-@not_numba
-@pytest.mark.parametrize(
-    ("func", "desired"),
-    [
-        ("cummax", ["b", "b", "c", np.nan, "d", np.nan]),
-        ("cummin", ["b", "a", "c", np.nan, "c", np.nan]),
-        ("nancummax", ["b", "b", "c", "b", "d", "e"]),
-        ("nancummin", ["b", "a", "c", "a", "c", "a"]),
-    ],
-)
-def test_running_extremes_of_text_column(impl, func, desired):
-    # the nan is not compared with a text: numpy's object loop would raise
-    # for it
-    group_idx = np.array([0, 0, 1, 0, 1, 0])
-    a = _object(["b", "a", "c", np.nan, "d", "e"])
-    _assert_same(list(impl.aggregate(group_idx, a, func=func)), desired)
-
-
-@not_numba
-@pytest.mark.parametrize("func", ["cumsum", "nancumsum"])
-def test_running_sum_of_text_column(impl, func):
-    # the texts of a group are added the way python adds them, one after the
-    # other, like numpy's cumsum of an object column
-    group_idx = np.array([0, 1, 0, 0])
-    a = _object(["a", "x", "b", "c"])
-    _assert_same(list(impl.aggregate(group_idx, a, func=func)), ["a", "x", "ab", "abc"])
-
-
-@numba_only
-def test_numba_refuses_object_column(impl):
-    a = _object([1, 2, 3])
-    with pytest.raises(TypeError, match=OBJECT_COLUMN_NOT_FOR_NUMBA):
-        impl.aggregate(GROUP_IDX, a, func="min", size=SIZE)
-
-
-@numba_only
-def test_numba_collects_object_column(impl):
-    # the collecting function is the one call the numba backend hands to the
-    # numpy implementation
-    a = _object([1, 2, 3])
-    actual = impl.aggregate(GROUP_IDX, a, func="array", size=SIZE)
-    np.testing.assert_array_equal(actual[0], np.array([1, 2], dtype=object))
-
-
-def test_bare_kernel_refuses_object_column():
-    a = _object([1, 2, 3])
-    with pytest.raises(TypeError, match=OBJECT_COLUMN_NOT_FOR_NUMBA):
-        npg_numba.min(GROUP_IDX, a, SIZE)
+    assert_refuses_alike(call, lambda: aggregate_ref(GROUP_IDX, values, func="first"))

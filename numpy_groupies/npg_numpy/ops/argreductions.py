@@ -2,51 +2,17 @@
 of the smallest value of every group."""
 
 from functools import partial
-from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import (
-    maxval,
-    minval,
-    object_nan_mask,
-)
-from numpy_groupies.functions import nan
-from numpy_groupies.npg_numpy.ops.reductions import max_op, min_op, object_extreme
+from numpy_groupies.dtypes import maxval, minval
+from numpy_groupies.npg_numpy.ops.reductions import max_op, min_op
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import is_string_dtype
 
 # the seed of a string extreme; every group compared holds a value
 _NO_EXTREME_STRING = ""
-
-
-def _object_arg_extreme(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[Any],
-    size: int,
-    fill_value: AScalar,
-    dtype: npt.DTypeLike | None,
-    is_max: bool,
-    skip_nans: bool,
-) -> npt.NDArray[np.int64]:
-    """The position of the first extreme of every group of an object column; a group holding a nan keeps the
-    fill (the nan forms skip the nans).
-    """
-    nans = object_nan_mask(a)
-    groups = group_idx
-    values = a
-    if skip_nans:
-        keep = ~nans
-        groups = group_idx[keep]
-        values = a[keep]
-    extreme = object_extreme(groups, values, size, nan, is_min=not is_max)
-    is_extreme = (a == extreme[group_idx]) & ~nans
-    ret = np.full(size, fill_value, dtype=dtype)
-    group_idx_extreme = group_idx[is_extreme]
-    (positions,) = is_extreme.nonzero()
-    ret[group_idx_extreme[::-1]] = positions[::-1]  # reverse to ensure first value for each group wins
-    return ret
 
 
 def _arg_extreme(
@@ -59,8 +25,6 @@ def _arg_extreme(
     is_max: bool,
 ) -> npt.NDArray[np.int64]:
     """The position of the first largest (or smallest) value of every group."""
-    if a.dtype.kind == "O":
-        return _object_arg_extreme(group_idx, a, size, fill_value, dtype, is_max=is_max, skip_nans=skip_nans)
     # a nan is masked by the value that loses every comparison (minval/maxval); integers hold no nan
     if skip_nans and a.dtype.kind in "fc":
         a_ = np.where(np.isnan(a), minval(a.dtype) if is_max else maxval(a.dtype), a)

@@ -13,6 +13,7 @@ from numpy_groupies.fills import DEFAULT_FILL_VALUE, resolve_call_fill_value, re
 from numpy_groupies.functions import aggregate_common_doc, answers_position
 from numpy_groupies.inputs import (
     position_marker,
+    resolve_string_column,
     shape_answer,
     validate_input,
 )
@@ -24,7 +25,6 @@ from numpy_groupies.registry import (
 from numpy_groupies.temporal import check_temporal_position_fill
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
-    OBJECT_COLUMN_NOT_FOR_NUMBA,
     OUT_ONLY_NAMED,
     OUT_SHAPE_OR_DTYPE,
     check_function_arguments,
@@ -125,17 +125,14 @@ def aggregate(
     if op is None:
         raise missing_impl_error(funcname)
 
+    # an object column is a column of strings before anything asks for its dtype
+    a = resolve_string_column(a)
     # the fill, the dtype and the own arguments are checked before the input,
     # as in every backend; a fill of no dimension is the scalar it holds
     a_dtype = getattr(a, "dtype", None)
     fill_value = unwrap_scalar_fill(fill_value)
     fill_value = resolve_call_fill_value(funcname, fill_value, dtype, a_dtype)
     check_function_arguments(funcname, kwargs)
-
-    if a_dtype is not None and a_dtype.kind == "O" and funcname != "array":
-        # numba has no dtype for an object column; only the collecting
-        # function hands one to the numpy implementation
-        raise TypeError(OBJECT_COLUMN_NOT_FOR_NUMBA)
 
     # temporal values run on their int64 ticks
     if temporal_op is not None and is_temporal_input(a):

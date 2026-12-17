@@ -30,7 +30,25 @@ from numpy_groupies.validation import (
     DefaultFillMarker,
     count_groups,
     is_integer_dtype,
+    object_column_refusal,
 )
+
+
+def resolve_string_column(a: Any) -> Any:
+    """The values of a call, an object column cast into numpy's dtype of strings; any other values as they are.
+
+    An object column is taken as a column of strings only: one pass over it asks for the types of its
+    values, and the first value of another type is refused with a ``TypeError``.  ``["b", "a"]`` as
+    objects becomes ``array(['b', 'a'], dtype='<U1')``, ``["b", None]`` is refused.
+    """
+    if getattr(getattr(a, "dtype", None), "kind", None) != "O":
+        return a
+    values = np.asarray(a)
+    flat = values.ravel()
+    if not all(issubclass(value_type, str) for value_type in set(map(type, flat))):
+        raise object_column_refusal(next(value for value in flat if not isinstance(value, str)))
+    # (cast into the width of the longest string: faster than numpy's own search for it)
+    return values.astype(f"<U{max(map(len, flat), default=1)}")
 
 
 def check_nton_shape(
@@ -304,7 +322,8 @@ def validate_input(
     of labels per dimension where any is negative); without ``size`` the largest other label sets it.
     """
     if not isinstance(a, (int, float, complex)) and not is_duck_array(a):
-        a = np.asanyarray(a)
+        # a sequence numpy reads as objects follows the rule of an object column
+        a = resolve_string_column(np.asanyarray(a))
 
     if not is_duck_array(group_idx):
         # an empty sequence holds no label to take a dtype from: it is the empty labels, not floats

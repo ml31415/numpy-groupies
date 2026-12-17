@@ -16,7 +16,6 @@ from numpy_groupies.dtypes import (
     answer_with_placeholders,
     cast_into_requested,
     is_temporal_input,
-    object_nan_mask,
     resolve_answer_dtype,
     resolve_held_fill,
     resolve_narrowing,
@@ -39,6 +38,7 @@ from numpy_groupies.inputs import (
     fill_after_skipping,
     position_marker,
     resolve_positions_dtype,
+    resolve_string_column,
     restore_skipped_rows,
     shape_answer,
     skipped_rows_marker,
@@ -79,10 +79,7 @@ def _drop_nans(
         return a, group_idx
     if is_string_dtype(getattr(a, "dtype", None)):
         return a, group_idx
-    if getattr(getattr(a, "dtype", None), "kind", None) == "O":
-        good = ~object_nan_mask(cast("npt.NDArray[np.object_]", a))
-    else:
-        good = ~np.isnan(a)
+    good = ~np.isnan(a)
     if funcname != "nanlen":
         # (nanlen counts the labels alone)
         a = cast("npt.NDArray[np.generic]", a)[good]
@@ -136,6 +133,8 @@ def aggregate_with(
     if op is None:
         raise missing_impl_error(funcname)
 
+    # an object column is a column of strings before anything asks for its dtype
+    a = resolve_string_column(a)
     fill_value = unwrap_scalar_fill(fill_value)
     # the fill, the dtype and the function's own arguments are checked before the input, as in every backend
     fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(a, "dtype", None))
