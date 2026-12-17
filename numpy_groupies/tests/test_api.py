@@ -345,21 +345,6 @@ def test_custom_callable_gets_values_in_order_of_input(impl):
     np.testing.assert_allclose(actual, [31.0, 120.0])
 
 
-@pytest.mark.parametrize(
-    ("kwargs", "dtype"),
-    [({}, np.float16), ({"dtype": np.float64}, np.float64), ({"fill_value": 1e10}, np.float64)],
-    ids=["float16", "dtype asked for", "fill beyond float16"],
-)
-def test_callable_of_caller_on_float16_answers_float16(impl, kwargs, dtype):
-    """The answers of a callable of the caller over float16 values are float16, as those of the named
-    functions are; a dtype asked for, or a fill float16 does not hold, widens them."""
-    actual = impl.aggregate(
-        np.array([0, 0, 2]), np.array([1.0, 2.0, 4.0], dtype=np.float16), func=_first_value, **kwargs
-    )
-    assert_requested_dtype(impl, actual, dtype)
-    np.testing.assert_array_equal(np.asarray(actual)[[0, 2]], [1.0, 4.0])
-
-
 @dataclass
 class _Spread:
     """The spread of a group as an unhashable object: a dataclass with ``eq=True`` has no ``__hash__``."""
@@ -784,18 +769,26 @@ def test_callable_of_caller_fills_absent_group_like_result(impl, values, dtype, 
 @pytest.mark.parametrize(
     ("values_dtype", "kwargs", "dtype"),
     [
+        pytest.param(np.float16, {}, np.float16, id="float16"),
+        pytest.param(np.float16, {"dtype": np.float64}, np.float64, id="float16, dtype asked for"),
+        pytest.param(np.float16, {"fill_value": 1e10}, np.float64, id="float16, fill beyond float16"),
         pytest.param(np.complex128, {}, np.complex128, id="complex128"),
         # the wide type of the kind, as float32 values answer float64
         pytest.param(np.complex64, {}, np.complex128, id="complex64"),
         pytest.param(np.complex128, {"fill_value": 1j}, np.complex128, id="complex fill"),
         # a numpy scalar type asked for: its default fill is the nan of its dtype as well
-        pytest.param(np.complex128, {"dtype": np.complex64}, np.complex64, id="dtype asked for"),
+        pytest.param(np.complex128, {"dtype": np.complex64}, np.complex64, id="complex, dtype asked for"),
     ],
 )
-def test_callable_of_caller_on_complex_answers_complex(impl, values_dtype, kwargs, dtype):
-    """The answers of a callable of the caller over complex values keep their imaginary part, and an absent
-    group takes the fill of a complex answer as the named functions do: a nan in both parts by default."""
-    group_idx, a = np.array([0, 0, 2]), np.array([1 + 2j, 3 + 4j, 5 - 6j], dtype=values_dtype)
+def test_callable_of_caller_answers_dtype_of_values(impl, values_dtype, kwargs, dtype):
+    """The answers of a callable of the caller over float16 values are float16 and over complex values
+    complex128, as those of the named functions keep the kind; a dtype asked for, or a fill the dtype does
+    not hold, widens them. An absent group takes the fill of the answer: a nan in both parts by default."""
+    values = np.array([1 + 2j, 3 + 4j, 5 - 6j])
+    group_idx, a = (
+        np.array([0, 0, 2]),
+        (values if np.dtype(values_dtype).kind == "c" else values.real).astype(values_dtype),
+    )
     actual = impl.aggregate(group_idx, a, func=_first_value, **kwargs)
     assert_requested_dtype(impl, actual, dtype)
     desired = aggregate_ref(group_idx, a, func="first", **kwargs)
