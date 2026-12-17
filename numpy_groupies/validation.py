@@ -20,7 +20,7 @@ from numpy_groupies.functions import (
     answers_position,
     complex_real_result,
     func_argument_default,
-    func_extras,
+    func_argument_names,
     function_spec,
     hands_out_values,
     takes_strings,
@@ -988,16 +988,18 @@ def check_function_arguments(func: object, kwargs: dict[str, Any]) -> None:
 
     Example: ``sum`` refuses ``fill_valeu=-1``, ``var`` takes ``ddof=1`` and a callable refuses it.
     """
-    if kwargs:
-        if not isinstance(func, str):
+    if not isinstance(func, str):
+        if kwargs:
             raise TypeError(
                 CALLABLE_TAKES_NO_ARGUMENT.format(func=getattr(func, "__name__", func), argument=next(iter(kwargs)))
             )
-        own = [extra.name for extra in func_extras(func)]
-        for argument in kwargs:
-            if argument not in own:
-                raise TypeError(FUNCTION_TAKES_NO_ARGUMENT.format(func=func, argument=argument))
-    base = func.removeprefix("nan") if isinstance(func, str) else None
+        return
+    if kwargs:
+        own = func_argument_names(func)
+        if not own.issuperset(kwargs):
+            argument = next(argument for argument in kwargs if argument not in own)
+            raise TypeError(FUNCTION_TAKES_NO_ARGUMENT.format(func=func, argument=argument))
+    base = func.removeprefix("nan")
     if base in ("quantile", "percentile"):
         check_quantile_arguments(
             base,

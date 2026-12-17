@@ -210,6 +210,18 @@ def func_extras(name: str) -> Extras:
     return FUNC_EXTRAS.get(name.removeprefix("nan"), ())
 
 
+# the names of the own arguments of every function, for the check of the keywords of a call
+_FUNC_ARGUMENT_NAMES: dict[str, frozenset[str]] = {
+    name: frozenset(extra.name for extra in extras) for name, extras in FUNC_EXTRAS.items()
+}
+_NO_ARGUMENT_NAMES: frozenset[str] = frozenset()
+
+
+def func_argument_names(name: str) -> frozenset[str]:
+    """The names of the function's own arguments; nan variants share the plain form's."""
+    return _FUNC_ARGUMENT_NAMES.get(name.removeprefix("nan"), _NO_ARGUMENT_NAMES)
+
+
 def func_argument_default(func: str, argument: str) -> ExtraValue:
     """The default of one of the function's own arguments."""
     for name, _annotation, default in func_extras(func):
