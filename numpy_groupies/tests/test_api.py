@@ -597,7 +597,7 @@ _VALIDATION_CASES = [
         re.escape(FUNCTION_TAKES_NO_ARGUMENT.format(func="sum", argument="fill_valeu")),
     ),
     (
-        "an argument of the sort to the topk, a function of a path of its own",
+        "reverse, an argument of the sort, given to the topk (the numpy driver resolves its k apart)",
         np.array([0, 0, 1]),
         np.array([1.0, 2.0, 3.0]),
         {"func": "topk", "k": 1, "reverse": True},
@@ -605,12 +605,12 @@ _VALIDATION_CASES = [
         re.escape(FUNCTION_TAKES_NO_ARGUMENT.format(func="topk", argument="reverse")),
     ),
     (
-        "ddof of a callable of the caller, called with the values of a group alone",
+        "a keyword of a callable of the caller, called with the values of a group alone",
         np.array([0, 0, 1]),
         np.array([1.0, 2.0, 3.0]),
-        {"func": _first_value, "ddof": 1},
+        {"func": _first_value, "q": 0.5},
         TypeError,
-        re.escape(CALLABLE_TAKES_NO_ARGUMENT.format(func="_first_value", argument="ddof")),
+        re.escape(CALLABLE_TAKES_NO_ARGUMENT.format(func="_first_value", argument="q")),
     ),
 ]
 
