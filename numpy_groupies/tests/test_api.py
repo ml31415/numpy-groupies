@@ -556,7 +556,8 @@ _VALIDATION_CASES = [
 def test_refused_input_is_refused_in_words_of_package(impl, name, group_idx, a, kwargs, error, message):
     """Every backend refuses the input in the words of ``numpy_groupies.validation``."""
     with pytest.raises(error, match=message):
-        impl.aggregate(group_idx, a, **{"func": "sum", **kwargs})
+        kwargs = {"func": "sum"} | kwargs  # a row names its own func where it is not sum
+        impl.aggregate(group_idx, a, **kwargs)
 
 
 @pytest.mark.parametrize(
