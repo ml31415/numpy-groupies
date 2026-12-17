@@ -23,7 +23,7 @@ from numpy_groupies.tests.mt.helpers import (
     run_both_ways,
     thread_counts,
 )
-from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_FOR_SIZE
+from numpy_groupies.validation import NEGATIVE_INDICES, RESULT_BEYOND_MEMORY, TOO_LARGE_FOR_SIZE, OutOfRangeError
 
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
@@ -96,3 +96,7 @@ def test_fault_of_indices_is_complained_about(func, data):
     group_idx[17] = N_GROUPS
     with pytest.raises(ValueError, match=re.escape(TOO_LARGE_FOR_SIZE.format(size=N_GROUPS))):
         aggregate(group_idx, values, func=func, size=N_GROUPS)
+    # a label whose answer no memory holds, refused by the count before the parallel region
+    group_idx[17] = 2**50
+    with pytest.raises(OutOfRangeError, match=re.escape(RESULT_BEYOND_MEMORY)):
+        aggregate(group_idx, values, func=func)

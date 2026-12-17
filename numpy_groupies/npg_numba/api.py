@@ -12,6 +12,7 @@ from numpy_groupies.dtypes import cast_into_requested, is_temporal_input, resolv
 from numpy_groupies.fills import DEFAULT_FILL_VALUE, resolve_call_fill_value, resolve_fill_value, unwrap_scalar_fill
 from numpy_groupies.functions import aggregate_common_doc, answers_position
 from numpy_groupies.inputs import (
+    check_call_result_fits_memory,
     position_marker,
     resolve_string_column,
     shape_answer,
@@ -87,6 +88,8 @@ def _flat_temporal_answer(
         # for the unraveling along the axis
         fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
     check_temporal_position_fill(funcname, fill_value, dtype)
+    # (an answer of dates or of their positions and counts: a tick a group)
+    check_call_result_fits_memory(validated, size, axis, funcname, scalar_dtype(flat_a).itemsize)
     marker = position_marker(validated, fill_value)
     ret, _ = temporal_op(
         flat_idx,
@@ -154,8 +157,8 @@ def aggregate(
                 out,
             )
         if size is None:
-            # pinned before the nan variants drop their NaT rows
-            size = count_groups(group_idx)
+            # pinned before the nan variants drop their NaT rows; a tick a group
+            size = count_groups(group_idx, scalar_dtype(a).itemsize)
         ret, _ = temporal_op(
             group_idx,
             a,

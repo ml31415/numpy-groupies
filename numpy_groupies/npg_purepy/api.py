@@ -69,6 +69,7 @@ from numpy_groupies.validation import (
     check_integer_answers,
     check_integer_variance_span_overflow,
     check_requested_dtype,
+    check_result_fits_memory,
     check_scalar_input,
     check_string_function,
     count_dimensions,
@@ -100,6 +101,8 @@ if TYPE_CHECKING:
 # the python type of every numeric kind: an answer with a dtype is of its kind, not of its width
 _PYTHON_TYPE_OF_KIND: dict[str, type] = {kind: python_type for python_type, kind in PYTHON_KINDS.items()} | {"u": int}
 NO_INTEGER_OF_ANSWER = "the answer {answer!r} of a group is no number an integer dtype holds - ask for a float dtype"
+# the bytes of a group of the answer: the list holds a reference to a python number per group
+_LIST_ITEM_BYTES = 8
 
 
 def unpack(group_idx: npt.NDArray[np.integer] | Sequence[Any], ret: AResult | list[Any]) -> list[Any]:
@@ -367,6 +370,9 @@ def aggregate(
         largest = kwargs.get("largest", func_argument_default("topk", "largest"))
 
     _check_labels(idx, size, skip_negative_idx, is_topk=op is _topk)
+    if op not in _ONE_PER_ITEM:
+        # (a list of k a group of a topk)
+        check_result_fits_memory(size, _LIST_ITEM_BYTES * max(k, 1))
 
     if is_scalar_input(vals):
         check_scalar_input(funcname)

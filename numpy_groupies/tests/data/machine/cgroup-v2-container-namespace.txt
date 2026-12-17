@@ -1,0 +1,10 @@
+# a container with a cgroup namespace (Kubernetes, Docker 20.10+ on cgroup v2): its cgroup is the root of the mount - "v2" of https://github.com/golang/go/blob/master/src/internal/runtime/cgroup/cgroup_test.go
+[proc/self/cgroup]
+0::/
+[proc/self/mountinfo]
+22 1 8:1 / / rw,relatime - ext4 /dev/root rw
+20 22 0:19 / /proc rw,nosuid,nodev,noexec - proc proc rw
+21 22 0:20 / /sys rw,nosuid,nodev,noexec - sysfs sysfs rw
+25 21 0:22 / /sys/fs/cgroup rw,nosuid,nodev,noexec - cgroup2 cgroup2 rw
+[sys/fs/cgroup/memory.max]
+536870912

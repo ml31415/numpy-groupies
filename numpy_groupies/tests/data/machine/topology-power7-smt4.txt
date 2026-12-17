@@ -1,0 +1,20 @@
+# IBM POWER7, four threads a core - https://github.com/util-linux/util-linux/blob/master/tests/ts/lscpu/dumps/ppc64-POWER7.tar.gz
+[allowed]
+0-15
+[topology]
+0 0-3
+1 0-3
+2 0-3
+3 0-3
+4 4-7
+5 4-7
+6 4-7
+7 4-7
+8 8-11
+9 8-11
+10 8-11
+11 8-11
+12 12-15
+13 12-15
+14 12-15
+15 12-15

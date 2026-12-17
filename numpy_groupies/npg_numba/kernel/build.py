@@ -16,6 +16,7 @@ from numpy_groupies.npg_numba.kernel.checks import (
     fill_differs,
     raise_answer_out_of_range,
     raise_too_large_for_size,
+    read_itemsize,
     resolve_max_groups,
     write_narrowed,
 )
@@ -31,6 +32,7 @@ from numpy_groupies.typing import AResult, AScalar
 from numpy_groupies.validation import (
     NEGATIVE_INDICES,
     NO_NAN_VERSION,
+    check_size_fits_memory,
     count_groups,
 )
 
@@ -371,7 +373,7 @@ def build_kernel(
             skip_negative_idx: bool,
             extra: ExtraSlot = 0,
         ) -> AResult | list[AResult]:
-            n_groups = resolve_max_groups(group_idx, n_groups_requested)
+            n_groups = resolve_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
             st = init_c(n_groups, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
             seed_c(st, a[first_in_group(group_idx) :])
             fault = kernel(group_idx, a, st, fill_value, extra, n_groups)
@@ -404,7 +406,11 @@ def build_kernel(
             ) -> AResult | list[AResult]:
                 # (``count_groups`` is inlined: the compiler spreads its scan
                 # over the threads)
-                n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx)
+                if n_groups_requested >= 0:
+                    check_size_fits_memory(group_idx, n_groups_requested, read_itemsize(out_dtype))
+                n_groups = (
+                    n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx, read_itemsize(out_dtype))
+                )
                 n_values = len(group_idx)
                 threads = mt_thread_plan(n_groups, n_threads, n_values, state_bytes, machine)
                 if threads < 2:

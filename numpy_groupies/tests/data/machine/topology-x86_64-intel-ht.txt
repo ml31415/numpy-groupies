@@ -1,0 +1,8 @@
+# Intel Core i5 M 560, two cores of two threads - https://github.com/util-linux/util-linux/blob/master/tests/ts/lscpu/dumps/x86_64-dell_e4310.tar.gz
+[allowed]
+0-3
+[topology]
+0 0,2
+1 1,3
+2 0,2
+3 1,3

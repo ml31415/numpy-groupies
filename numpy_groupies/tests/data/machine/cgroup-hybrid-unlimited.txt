@@ -1,0 +1,14 @@
+# a hybrid systemd host (cgroup2 for systemd, v1 for the controllers): the v1 memory controller is read, "unlimited" as the page-aligned largest int64 - cgroup2Mountinfo of https://github.com/opencontainers/cgroups/blob/main/utils_test.go
+[proc/self/cgroup]
+4:memory:/user.slice
+1:name=systemd:/user.slice/user-1000.slice/session-1.scope
+0::/user.slice/user-1000.slice/session-1.scope
+[proc/self/mountinfo]
+18 64 0:18 / /sys rw,nosuid,nodev,noexec,relatime shared:6 - sysfs sysfs rw,seclabel
+25 18 0:23 / /sys/fs/cgroup ro,nosuid,nodev,noexec shared:8 - tmpfs tmpfs ro,seclabel,mode=755
+26 25 0:24 / /sys/fs/cgroup/systemd rw,nosuid,nodev,noexec,relatime shared:9 - cgroup2 cgroup rw
+30 25 0:28 / /sys/fs/cgroup/memory rw,nosuid,nodev,noexec,relatime shared:11 - cgroup cgroup rw,memory
+[sys/fs/cgroup/memory/user.slice/memory.limit_in_bytes]
+9223372036854771712
+[sys/fs/cgroup/memory/memory.limit_in_bytes]
+9223372036854771712

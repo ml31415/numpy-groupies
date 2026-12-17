@@ -33,7 +33,7 @@ from numba.core.serialize import dumps
 
 import numpy_groupies
 from numpy_groupies import cache as cache_module
-from numpy_groupies import npg_numba
+from numpy_groupies import npg_numba, validation
 from numpy_groupies.cache import (
     numba_cache_dir,
     package_dir,
@@ -45,6 +45,7 @@ from numpy_groupies.cache import (
 )
 from numpy_groupies.npg_numba import jit
 from numpy_groupies.npg_numba.jit import _OVERLOADS, _ProcessSafeCacheFile, cache_revision, njit_stable
+from numpy_groupies.npg_numba.kernel import checks
 from numpy_groupies.npg_numba.ops import averaging
 from numpy_groupies.tests.helpers import compose_import_blocker
 
@@ -689,6 +690,15 @@ def test_dispatcher_identity_covers_overload_body(monkeypatch):
     # the sources read before are kept by the package
     monkeypatch.setattr(jit, "_SOURCES", weakref.WeakKeyDictionary())
     assert njit_stable(averaging._std_combine)._uuid != plain
+
+
+def test_identity_of_dispatcher_covers_constant_of_function_compiled_by_its_overload(monkeypatch):
+    """An overload that compiles the python function it overloads compiles in the constants that function
+    reads: the memory of the machine the count of the groups is checked against is part of the identity,
+    so a cache shared between machines serves no other machine's limit."""
+    plain = njit_stable(checks.resolve_max_groups.py_func)._uuid
+    monkeypatch.setattr(validation, "RESULT_BYTES_LIMIT", validation.RESULT_BYTES_LIMIT + 1)
+    assert njit_stable(checks.resolve_max_groups.py_func)._uuid != plain
 
 
 def test_identity_of_dispatcher_covers_nested_overload(monkeypatch):

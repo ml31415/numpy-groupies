@@ -1,6 +1,7 @@
 """The validation of the input of a call (lists, duck arrays and scalars narrowed to arrays) and the
 shapes of the answers."""
 
+import math
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -28,8 +29,11 @@ from numpy_groupies.validation import (
     TOO_LARGE_FOR_SIZE,
     VALUES_NOT_ONE_DIMENSIONAL,
     DefaultFillMarker,
+    check_result_fits_memory,
+    check_size_fits_memory,
     count_groups,
     is_integer_dtype,
+    is_result_beyond_memory,
     object_column_refusal,
 )
 
@@ -463,3 +467,26 @@ def _validate_labels(
         raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
 
     return ValidatedInput(group_idx, a, flat_size, ndim_idx, size, None)
+
+
+def check_call_result_fits_memory(
+    validated: ValidatedInput,
+    size: Any,
+    axis: int | None,
+    func: str | Callable[..., AScalar] | None,
+    itemsize: int,
+) -> None:
+    """Refuse the result array of a validated call that does not fit the machine's memory limit
+    (``validation.check_result_fits_memory``): its groups - the cells of every dimension of the result - of
+    ``itemsize`` bytes (``k`` values of a row of a topk).  A result per row has no cell per group.
+    ``size=2**50`` of float64 asks for 9 PB.
+    """
+    is_flat = axis is None and validated.ndim_idx <= 1
+    # (counted in python: numpy's product of the dimensions wraps)
+    n_groups = int(validated.flat_size) if is_flat else math.prod(int(dim) for dim in np.ravel(validated.size))
+    if not is_result_beyond_memory(n_groups, itemsize) or answers_one_per_item(func):
+        return
+    if size is not None and is_flat:
+        # (a label beyond the size first, also where the caller left the bounds to the kernels)
+        check_size_fits_memory(validated.group_idx, n_groups, itemsize)
+    check_result_fits_memory(n_groups, itemsize)

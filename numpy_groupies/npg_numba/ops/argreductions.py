@@ -10,11 +10,11 @@ import numpy.typing as npt
 from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import build_custom_kernel
-from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_too_large_for_size
+from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_too_large_for_size, read_itemsize
 from numpy_groupies.npg_numba.kernel.rules import rule_int64
 from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
 from numpy_groupies.npg_numba.ordering import is_less
-from numpy_groupies.validation import NEGATIVE_INDICES, count_groups
+from numpy_groupies.validation import NEGATIVE_INDICES, check_size_fits_memory, count_groups
 
 # argmax/argmin run outside build_kernel (the per-element update call costs
 # more than the bodies: 1.06 against 0.60 ms, numba 0.68); one scan serves both
@@ -100,7 +100,7 @@ def _arg_driver_factory(nans: bool, greater: bool) -> Callable[..., npt.NDArray[
         fill_value: float,
         skip_negative_idx: bool,
     ) -> npt.NDArray[np.int64]:
-        n_groups = checked_max_groups(group_idx, n_groups_requested)
+        n_groups = checked_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
         out = np.full(n_groups, fill_value, out_dtype)
         running = np.empty(n_groups, a.dtype)
         pending = np.ones(n_groups, np.bool_)
@@ -182,12 +182,12 @@ def _arg_mt_driver_factory(
     ) -> npt.NDArray[np.int64]:
         # count_groups is inlined here so prange spreads its scan (see
         # _count_groups_overload)
-        n_groups_counted = count_groups(group_idx)
         if n_groups_requested < 0:
-            n_groups = n_groups_counted
+            n_groups = count_groups(group_idx, read_itemsize(out_dtype))
         else:
+            check_size_fits_memory(group_idx, n_groups_requested, read_itemsize(out_dtype))
             # a requested number may be larger than the largest index, never smaller
-            if n_groups_counted > n_groups_requested:
+            if count_groups(group_idx) > n_groups_requested:
                 raise_too_large_for_size(n_groups_requested)
             n_groups = n_groups_requested
         n_values = group_idx.shape[0]

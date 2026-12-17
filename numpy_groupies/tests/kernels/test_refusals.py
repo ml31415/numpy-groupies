@@ -27,6 +27,7 @@ from numpy_groupies.validation import (
     LENGTH_MISMATCH,
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
+    RESULT_BEYOND_MEMORY,
     TOO_LARGE_FOR_SIZE,
 )
 
@@ -109,6 +110,10 @@ def _styles(kernel_name):
     return {FROM_PYTHON: call_python, FROM_JITTED: call_jitted, _THROUGH_AGGREGATE: call_aggregate}
 
 
+# the answers of an order of magnitude no memory holds, of 8 bytes a group - as
+# every answer of the kernels of ``_FAULT_KERNELS`` of float64 values takes
+
+
 _SAME_WORDS = [
     # (group_idx, values, size, the words of the kernel, the words of aggregate())
     #
@@ -119,6 +124,10 @@ _SAME_WORDS = [
     (GROUP_IDX, np.append(FLOAT_A, 1.0), -1, LENGTH_MISMATCH, LENGTH_MISMATCH_OR_SCALAR),
     (np.array([0, -1]), FLOAT_A[:2], -1, NEGATIVE_INDICES, NEGATIVE_INDICES),
     (GROUP_IDX, FLOAT_A, 1, TOO_LARGE_FOR_SIZE.format(size=1), TOO_LARGE_FOR_SIZE.format(size=1)),
+    # an answer larger than the memory of the machine, refused before it is
+    # allocated
+    (np.array([0, 2**50]), FLOAT_A[:2], -1, RESULT_BEYOND_MEMORY, RESULT_BEYOND_MEMORY),
+    (GROUP_IDX, FLOAT_A, 2**50, RESULT_BEYOND_MEMORY, RESULT_BEYOND_MEMORY),
 ]
 
 

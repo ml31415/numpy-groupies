@@ -47,6 +47,7 @@ from numpy_groupies.validation import (
     check_integer_answers,
     check_position_or_count_fill,
     check_requested_dtype,
+    check_result_fits_memory,
     check_string_function,
     check_temporal_dtype,
     fill_unit_refusal,
@@ -616,6 +617,22 @@ def _refuse_an_answer_per_item_out_of_a_matrix(name: str | None, n_items: int, o
         raise ValueError(ONE_PER_ITEM_NO_PLACE.format(func=name, absent=n_cells - n_items, size=out_shape))
 
 
+def _resolve_dtype_before_the_loop(
+    name: str, call: Callable[..., Any] | None, a: np.ndarray, dtype: npt.DTypeLike | None
+) -> np.dtype:
+    """The dtype of the answer as far as the loop has not decided it yet: the one asked for, a reference for
+    the collecting function and for a callable of the caller (its answers decide its dtype, which is
+    measured again once they have), the one of the values for a topk and dates, and the one numpy answers
+    otherwise."""
+    if dtype is not None:
+        return np.dtype(dtype)
+    if name == "array" or call is None or name not in _REF_FUNCS:
+        return np.dtype(object)
+    if name == "topk" or a.dtype.kind in TEMPORAL_KINDS:
+        return a.dtype
+    return _resolve_result_dtype(call, a.dtype)
+
+
 # functions answering a flag, or a position/count: no fill widens their answer. Listed here, not read
 # from functions.py, so a disagreement shows in the sweep.
 _REF_FLAGS = frozenset({"all", "any", "nanall", "nanany", "allnan", "anynan"})
@@ -942,6 +959,10 @@ def aggregate_ref(
             dtype = None
 
     _refuse_an_answer_per_item_out_of_a_matrix(name, group_idx.shape[-1], out_shape)
+    if name not in _REF_ONE_PER_ITEM:
+        # an answer per item has no cell per group
+        out_dtype = _resolve_dtype_before_the_loop(name, None if is_callers else call, a, dtype)
+        check_result_fits_memory(n_groups, out_dtype.itemsize * (k if name == "topk" else 1))
     computing = None if is_callers else _resolve_computing_dtype(name, call, a.dtype, dtype, fill_value)
 
     def _group_values(index: npt.NDArray[np.integer]) -> npt.NDArray[np.number]:
@@ -1033,6 +1054,9 @@ def aggregate_ref(
         is_widened=dtype is None and name not in _REF_POSITIONS_AND_COUNTS,
         is_requested=dtype is not None,
     )
+    if is_callers:
+        # in the dtype its results decided
+        check_result_fits_memory(n_groups, out_dtype.itemsize)
     ret = np.full(n_groups, fill, dtype=out_dtype)
     # an answer beyond a narrower float is its infinity
     with np.errstate(over="ignore"):
@@ -1065,6 +1089,12 @@ def aggregate_ref_along_axis(
     axis = axis % a.ndim
     moved = np.moveaxis(a, axis, -1)
     n_groups = max(int(labels.max(initial=-1)) + 1, 0) if size is None else int(size)
+    if name not in _REF_ONE_PER_ITEM:
+        # the answer of all the slices: the groups along the axis in every cell across it
+        k = resolve_topk_count(kwargs.get("k", 5)) if name == "topk" else 1
+        out_dtype = _resolve_dtype_before_the_loop(str(name), _REF_FUNCS.get(str(name)), a, kwargs.get("dtype"))
+        n_cells = n_groups * int(np.prod(moved.shape[:-1]))
+        check_result_fits_memory(n_cells, out_dtype.itemsize * k)
     results = [
         aggregate_ref(labels, moved[index], func=func, size=n_groups, **kwargs)
         for index in np.ndindex(*moved.shape[:-1])

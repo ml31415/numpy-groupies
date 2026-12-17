@@ -1,0 +1,12 @@
+# Ubuntu 24.04 VM, a login session of systemd under cgroup v2, no limit at any level - /proc/self/cgroup and /proc/self/mountinfo of the machine this was written on
+[proc/self/cgroup]
+0::/user.slice/user-1001.slice/session-5.scope
+[proc/self/mountinfo]
+24 30 0:22 / /sys rw,nosuid,nodev,noexec,relatime shared:7 - sysfs sysfs rw
+33 24 0:28 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:9 - cgroup2 cgroup2 rw,nsdelegate,memory_recursiveprot
+[sys/fs/cgroup/user.slice/memory.max]
+max
+[sys/fs/cgroup/user.slice/user-1001.slice/memory.max]
+max
+[sys/fs/cgroup/user.slice/user-1001.slice/session-5.scope/memory.max]
+max

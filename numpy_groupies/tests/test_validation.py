@@ -33,10 +33,13 @@ from numpy_groupies.validation import (
     check_position_or_count_fill,
     check_quantile_arguments,
     check_requested_dtype,
+    check_result_fits_memory,
     check_scalar_input,
+    check_size_fits_memory,
     check_string_function,
     check_temporal_dtype,
     check_topk_input,
+    count_groups,
     fill_unit_refusal,
     name_dtype,
     name_numpy_dtype,
@@ -901,6 +904,36 @@ def test_check_topk_input():
     with pytest.raises(ValueError) as raised:
         check_topk_input(2)
     assert str(raised.value) == "the topk needs a flat group index, because its answer is a matrix with a row per group"
+
+
+def test_count_groups_returns_a_python_int():
+    """One past the largest label, also beyond int64; without the bytes of a group nothing is refused."""
+    assert count_groups(np.array([0, 2**63], dtype=np.uint64)) == 2**63 + 1
+    assert count_groups([0, 2**64]) == 2**64 + 1
+    assert count_groups(np.array([-1, -2])) == 0
+    assert count_groups(np.array([0, 2**20]), 8) == 2**20 + 1
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: count_groups(np.array([0, 2**50]), 8),
+        lambda: count_groups(np.array([0, 2**64 - 1], dtype=np.uint64), 8),
+        lambda: check_size_fits_memory(np.array([0, 1]), 2**50, 1),
+        # a row of k values a group (a topk)
+        lambda: check_size_fits_memory(np.array([0, 1]), 2**20, 8 * 2**30),
+        # the result of a callable of the caller, in the dtype its results decided
+        lambda: check_result_fits_memory(2**50, 8),
+    ],
+    ids=["label", "label of uint64", "size", "size of rows of k", "groups"],
+)
+def test_result_beyond_memory_is_refused_in_words(call):
+    with pytest.raises(OutOfRangeError) as raised:
+        call()
+    assert str(raised.value) == (
+        "the requested result would not fit the memory of this machine. Use npg.to_labels(group_idx) to compact "
+        "sparse labels."
+    )
 
 
 def test_check_scalar_input():

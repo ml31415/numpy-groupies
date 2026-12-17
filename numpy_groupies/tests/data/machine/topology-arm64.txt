@@ -1,0 +1,12 @@
+# ARM Cortex A510/A710/A715/X3, a thread a core - https://github.com/util-linux/util-linux/blob/master/tests/ts/lscpu/dumps/arm-A510-A710-A715-X3.tar.gz
+[allowed]
+0-7
+[topology]
+0 0
+1 1
+2 2
+3 3
+4 4
+5 5
+6 6
+7 7

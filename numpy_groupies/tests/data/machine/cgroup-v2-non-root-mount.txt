@@ -1,0 +1,12 @@
+# cgroup v2 mounted with a root below the root of the hierarchy, beside mounts that do not reach the cgroup - "non-root_mount" of https://github.com/golang/go/blob/master/src/internal/runtime/cgroup/cgroup_test.go
+[proc/self/cgroup]
+0::/sandbox/container
+[proc/self/mountinfo]
+22 1 8:1 / / rw,relatime - ext4 /dev/root rw
+25 21 0:22 /sand /unrelated/cgroup1 rw,nosuid,nodev,noexec - cgroup2 cgroup2 rw
+25 21 0:22 /stone /unrelated/cgroup2 rw,nosuid,nodev,noexec - cgroup2 cgroup2 rw
+25 21 0:22 /sandbox/container/group /sys/fs/cgroup/mygroup rw,nosuid,nodev,noexec - cgroup2 cgroup2 rw
+25 21 0:22 /sandbox /sys/fs/cgroup rw,nosuid,nodev,noexec - cgroup2 cgroup2 rw
+25 21 0:22 / /ignored/second/match rw,nosuid,nodev,noexec - cgroup2 cgroup2 rw
+[sys/fs/cgroup/container/memory.max]
+268435456
