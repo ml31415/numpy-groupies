@@ -437,12 +437,15 @@ def test_no_negative_indices(impl):
 # the empty labels and values of every kind: an empty list of labels names no label of
 # floats, numpy's dtype of it, but the empty labels; the dates and the strings are
 # asked of the functions that take every kind of value
+_FLOATS, _LISTS, _DATES, _STRINGS = "floats", "lists", "dates", "strings"
 _EMPTY_INPUTS = {
-    "floats": (np.array([], dtype=int), np.array([], dtype=float)),
-    "lists": ([], []),
-    "dates": (np.array([], dtype=int), np.array([], dtype="M8[s]")),
-    "strings": (np.array([], dtype=int), np.array([], dtype="U3")),
+    _FLOATS: (np.array([], dtype=int), np.array([], dtype=float)),
+    _LISTS: ([], []),
+    _DATES: (np.array([], dtype=int), np.array([], dtype="M8[s]")),
+    _STRINGS: (np.array([], dtype=int), np.array([], dtype="U3")),
 }
+# the layouts of the labels: one dimension, one dimension along an axis of the values, two dimensions
+_FLAT, _ALONG_AXIS, _TWO_DIMENSIONS = "flat", "along an axis", "in two dimensions"
 _EVERY_KIND_FUNCS = ("min", "first", "argmax", "nunique", "len", "sort")
 
 
@@ -450,16 +453,16 @@ def _is_untaken_empty_labels_case(impl, func, size, layout, values):
     """Whether no implementation takes the case, or another case asks it already."""
     # the values but floats are asked of the functions that take every kind of value, flat and along an
     # axis; the labels of two dimensions reach the same flat labels for every kind of value
-    if values != "floats" and (func not in _EVERY_KIND_FUNCS or layout == "in two dimensions"):
+    if values != _FLOATS and (func not in _EVERY_KIND_FUNCS or layout == _TWO_DIMENSIONS):
         return True
     # pure python takes no axis, no labels of two dimensions and no dates
-    if is_purepy(impl) and (layout != "flat" or values == "dates"):
+    if is_purepy(impl) and (layout != _FLAT or values == _DATES):
         return True
     # the topk takes no labels of an axis or of two dimensions
-    if layout != "flat" and func == "topk":
+    if layout != _FLAT and func == "topk":
         return True
     # an answer per row has no row for a cell of a size of two dimensions: refused
-    if layout == "in two dimensions" and answers_one_per_item(func) and size is not None:
+    if layout == _TWO_DIMENSIONS and answers_one_per_item(func) and size is not None:
         return True
     # the list of no rows of pure python has no width of a row to compare
     return is_purepy(impl) and func == "topk" and size is None
@@ -467,7 +470,7 @@ def _is_untaken_empty_labels_case(impl, func, size, layout, values):
 
 @deselect_when(_is_untaken_empty_labels_case, reason="see _is_untaken_empty_labels_case")
 @pytest.mark.parametrize("values", list(_EMPTY_INPUTS))
-@pytest.mark.parametrize("layout", ["flat", "along an axis", "in two dimensions"])
+@pytest.mark.parametrize("layout", [_FLAT, _ALONG_AXIS, _TWO_DIMENSIONS])
 @pytest.mark.parametrize("size", [None, 3])
 @pytest.mark.parametrize("func", func_list)
 def test_empty_labels_answer_as_the_reference(impl, func, size, layout, values):
@@ -475,10 +478,10 @@ def test_empty_labels_answer_as_the_reference(impl, func, size, layout, values):
     a function that answers per row - flat, along an axis, where the other dimension stays, and in two
     dimensions, a row of no label per dimension."""
     group_idx, a = _EMPTY_INPUTS[values]
-    if layout == "flat":
+    if layout == _FLAT:
         actual = impl.aggregate(group_idx, a, func=func, size=size)
         desired = aggregate_ref(group_idx, a, func=func, size=size)
-    elif layout == "in two dimensions":
+    elif layout == _TWO_DIMENSIONS:
         group_idx = np.empty((2, 0), dtype=int)
         size = None if size is None else (size, size + 1)
         actual = impl.aggregate(group_idx, a, func=func, size=size)
