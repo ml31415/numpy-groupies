@@ -822,7 +822,10 @@ def _resolve_labels(
         # the number of them, and no sequence of sizes
         raise ValueError(OUTPUT_SIZE_NOT_SCALAR)
     if group_idx.ndim > 1 and size is None:
-        raise NotImplementedError(REFERENCE_NEEDS_SIZE)
+        # labels of no column name no group in any of their dimensions (labels of no row name no dimension)
+        if group_idx.shape[1] or not group_idx.shape[0]:
+            raise NotImplementedError(REFERENCE_NEEDS_SIZE)
+        size = (0,) * group_idx.shape[0]
 
     out_shape: tuple[int, ...]
     if size is None:
@@ -979,6 +982,9 @@ def aggregate_ref(
             ret[~in_group] = fill
         for group, values in results.items():
             ret[positions[group]] = values
+        if len(out_shape) > 1:
+            # the rows laid into the cells of the size, as many as there are rows
+            return ret.reshape(out_shape, order=order)
         return ret
 
     out_dtype = np.dtype(dtype) if dtype is not None else _resolve_result_dtype(call, a.dtype)

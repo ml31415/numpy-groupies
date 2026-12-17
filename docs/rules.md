@@ -24,6 +24,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | The one exception: the sum ladder (below) counts all rows of the call, skipped rows included. | #274 | in force |
 | `uaggregate` refuses `skip_negative_idx`. | | in force |
 | Empty labels answer, an empty list of labels as well: with `size=n` the fill of `n` groups, without a size an answer of no group, a function that answers per row an empty array - in every implementation, the reference and the kernels. | #364 | in force |
+| Labels of two dimensions with no column (shape `(k, 0)`) answer as well: with `size=(n, m)` the fill of its cells, without a size an answer of a dimension of length 0 per row of labels (shape `(0, 0)` for two rows). A function that answers per row answers an empty array of that shape without a size and refuses a size, as for any labels of two dimensions. NumPy, Numba and the reference; pure Python takes no labels of two dimensions. | #343 | in force |
 
 ## The dtype of the answer
 
