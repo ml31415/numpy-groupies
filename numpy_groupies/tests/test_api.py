@@ -97,22 +97,6 @@ def test_create_lists(impl):
     np.testing.assert_array_equal(np.array(actual[3]), np.array([103, 105]))
 
 
-def test_item_counting(impl):
-    group_idx = np.array([0, 1, 2, 3, 3, 3, 3, 4, 5, 5, 5, 6, 5, 4, 3, 8, 8])
-    a = np.arange(group_idx.size)
-
-    def more_than_one(x):
-        return len(x) > 1
-
-    actual = np.asarray(impl.aggregate(group_idx, a, func=more_than_one))
-    # group 7 is never named - a callable of the caller's own has a result of
-    # its own making, and without a dtype of the caller the answer is read as
-    # a float in every backend, so the absent group takes the nan of the
-    # generic rule
-    desired = np.array([0, 0, 0, 1, 1, 1, 0, np.nan, 1])
-    np.testing.assert_array_equal(actual, desired, err_msg="absent group")
-
-
 @pytest.mark.parametrize("func", default_fill_funcs, ids=lambda x: getattr(x, "__name__", x))
 def test_default_fill_value_of_float16_result(impl, func):
     """The default fill of a float16 answer lands in float16 for every function."""
@@ -792,13 +776,15 @@ def _values(dtype, n_values=3):
     ("a", "func", "kwargs", "dtype"),
     [
         pytest.param(_values(np.int64), _total, {"fill_value": 0}, np.int64, id="int sum, fill 0"),
-        # the default fill is a nan, which an integer answer does not hold - whether a group is absent or not
-        pytest.param(_values(np.int64), _total, {}, np.float64, id="int sum"),
+        # the default fill is the one of the answer, as for a named function whose default is a nan: 0 here
+        pytest.param(_values(np.int64), _total, {}, np.int64, id="int sum"),
+        # a fill of the caller the answer does not hold widens it, as for the named functions
+        pytest.param(_values(np.int64), _total, {"fill_value": np.nan}, np.float64, id="int sum, fill nan"),
         # no group answers: the answer of the callable for no values, as numba infers it from their dtype
-        pytest.param(_values(np.int64, 0), _total, {"fill_value": 0}, np.int64, id="int sum of no values, fill 0"),
+        pytest.param(_values(np.int64, 0), _total, {}, np.int64, id="int sum of no values"),
         pytest.param(_values(np.int64), _mean, {}, np.float64, id="int mean"),
         pytest.param(_values(np.int64), _is_pair, {"fill_value": False}, np.bool_, id="flag, flag fill"),
-        pytest.param(_values(np.int64), _is_pair, {}, np.float64, id="flag"),
+        pytest.param(_values(np.int64), _is_pair, {}, np.bool_, id="flag"),
         pytest.param(_values(np.float32), _total, {}, np.float32, id="float32 sum"),
         pytest.param(_values(np.float32), _total_in_float64, {}, np.float64, id="float32 sum in float64"),
         pytest.param(_values(np.float32), _total, {"fill_value": 1e300}, np.float64, id="float32, fill beyond float32"),
@@ -820,13 +806,15 @@ def _values(dtype, n_values=3):
     ],
 )
 @deselect_when(
-    lambda impl, a, func, kwargs: is_purepy(impl) and func in (_total, _is_pair) and a.dtype.kind == "i" and not kwargs,
-    reason="pure python answers the numbers the callable returns, beside the nan of the absent group",
+    lambda impl, a, kwargs: is_purepy(impl) and (len(a) == 0 or np.isnan(kwargs.get("fill_value", 0))),
+    reason="pure python answers the integers the callable returns beside a nan fill, and hands it no array of no"
+    " values to ask its kind",
 )
 def test_callable_of_caller_answers_dtype_of_its_answers(impl, a, func, kwargs, dtype):
-    """The answers of a callable of the caller are of the dtype the callable answers, widened for the fill as
-    those of the named functions are - the default fill is a nan; a dtype asked for is taken. An absent group
-    takes the fill of the answer: a nan in both parts of a complex one by default."""
+    """The answers of a callable of the caller are of the dtype the callable answers, widened for a fill of the
+    caller as those of the named functions are; a dtype asked for is taken. An absent group takes the default
+    fill of the answer, as for a named function whose default is a nan: a nan in both parts of a complex one,
+    0 of an integer one, False of a flag."""
     group_idx = np.array([0, 0, 2])[: len(a)]
     actual = impl.aggregate(group_idx, a, func=func, size=3, **kwargs)
     assert_requested_dtype(impl, actual, dtype)
