@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import assert_same_result
+from numpy_groupies.tests.helpers import assert_same_result, not_purepy
 from numpy_groupies.validation import NEGATIVE_INDICES, SCALAR_INPUT_REFUSED, TOO_LARGE_FOR_SIZE
 
 
@@ -58,6 +58,7 @@ def test_fill_value(impl, fill_value):
         np.testing.assert_equal(actual[1], fill_value)
 
 
+@not_purepy("pure python hands out the python numbers of the values")
 @pytest.mark.parametrize("dtype", [np.float16, np.longdouble])
 def test_keeps_dtype(impl, dtype):
     # the values are handed out as they are - the float16 of the input is not
