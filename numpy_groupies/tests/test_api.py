@@ -15,7 +15,7 @@ import pytest
 
 from numpy_groupies import LossyConversionError, OutOfRangeError, npg_numpy, npg_purepy
 from numpy_groupies.fills import default_fill_value
-from numpy_groupies.functions import answers_position, default_fill_values
+from numpy_groupies.functions import answers_one_per_item, answers_position, default_fill_values
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.registry import fill_value_key, function_names
 from numpy_groupies.tests.helpers import (
@@ -447,29 +447,40 @@ _EVERY_KIND_FUNCS = ("min", "first", "argmax", "nunique", "len", "sort")
 
 
 def _is_untaken_empty_labels_case(impl, func, size, layout, values):
-    """Pure python takes no axis and no dates, the topk no labels of an axis, the list of no rows of
-    pure python has no width of a row to compare; the inputs but floats are asked of some functions."""
+    """Pure python takes no axis, no labels of two dimensions and no dates, the topk neither of them,
+    an answer per row fills no cell of a size of two dimensions, the list of no rows of pure python has
+    no width of a row to compare; the inputs but floats are asked of some functions, the labels of two
+    dimensions of an array."""
     if values != "floats" and func not in _EVERY_KIND_FUNCS:
         return True
-    if is_purepy(impl) and (layout == "along an axis" or values == "dates"):
+    if is_purepy(impl) and (layout != "flat" or values == "dates"):
         return True
     if layout == "along an axis":
         return func == "topk"
+    if layout == "in two dimensions":
+        return func == "topk" or values == "lists" or (answers_one_per_item(func) and size is not None)
     return is_purepy(impl) and func == "topk" and size is None
 
 
 @deselect_when(_is_untaken_empty_labels_case, reason="see _is_untaken_empty_labels_case")
 @pytest.mark.parametrize("values", list(_EMPTY_INPUTS))
-@pytest.mark.parametrize("layout", ["flat", "along an axis"])
+@pytest.mark.parametrize("layout", ["flat", "along an axis", "in two dimensions"])
 @pytest.mark.parametrize("size", [None, 3])
 @pytest.mark.parametrize("func", func_list)
 def test_empty_labels_answer_as_the_reference(impl, func, size, layout, values):
     """Empty labels answer: the fill of every group of the size, no group without one, an empty array of
-    a function that answers per row - flat and along an axis, where the other dimension stays."""
+    a function that answers per row - flat, along an axis, where the other dimension stays, and in two
+    dimensions, a row of no label per dimension."""
     group_idx, a = _EMPTY_INPUTS[values]
     if layout == "flat":
         actual = impl.aggregate(group_idx, a, func=func, size=size)
         desired = aggregate_ref(group_idx, a, func=func, size=size)
+    elif layout == "in two dimensions":
+        group_idx = np.empty((2, 0), dtype=int)
+        size = None if size is None else (size, 2)
+        actual = impl.aggregate(group_idx, a, func=func, size=size)
+        desired = aggregate_ref(group_idx, a, func=func, size=size)
+        assert actual.shape == desired.shape
     else:
         a = np.zeros((2, 0), dtype=np.asarray(a).dtype)
         actual = impl.aggregate(group_idx, a, func=func, size=size, axis=1)

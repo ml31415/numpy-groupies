@@ -251,6 +251,9 @@ def _ravel_group_idx(
 
 def _count_groups_per_row(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
     """``validation.count_groups`` of every row of labels: the size of every output dimension."""
+    if group_idx.shape[1] == 0:
+        # labels of no column name no group in any dimension (and numpy's max has no identity)
+        return np.zeros(group_idx.shape[0], dtype=np.intp)
     largest = np.max(group_idx, axis=1)
     if group_idx.dtype.kind != "u":
         largest = np.maximum(largest, -1)

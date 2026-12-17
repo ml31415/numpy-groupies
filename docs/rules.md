@@ -23,7 +23,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | `skip_negative_idx` is a bool; the marker of a missing label is `-1`. A skipped row leaves the call as if it had never been there. | #236 ff. | in force |
 | The one exception: the sum ladder (below) counts all rows of the call, skipped rows included. | #274 | in force |
 | `uaggregate` refuses `skip_negative_idx`. | | in force |
-| Empty labels answer, an empty list of labels as well: with `size=n` the fill of `n` groups, without a size an answer of no group, a function that answers per row an empty array - in every implementation, the reference and the kernels. | #364 | in force |
+| Empty labels answer, an empty list of labels as well: with `size=n` the fill of `n` groups, without a size an answer of no group, a function that answers per row an empty array - in every implementation, the reference and the kernels. Labels of two dimensions with no column (`group_idx` of shape `(k, 0)`) answer alike: with `size=(n, m)` the fill of its cells, without a size an answer of a dimension of length 0 per row of labels (one past their largest label: shape `(0, 0)` for two rows), a function that answers per row an empty array of that shape - in NumPy, Numba and the reference; pure Python takes no labels of two dimensions. | #364, #343 | in force |
 
 ## The dtype of the answer
 
