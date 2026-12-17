@@ -61,10 +61,10 @@ def aggregate_strings(impl, group_idx, values, **kwargs):
 ORDERED_WORDS = np.array(["", "a", "a\0b", "ab", "Zebra", "apple", "apple pie", "Äpfel"])
 
 
-def compose_words(rng, n_values, n_words):
-    """Random words of different length, some of them equal."""
-    letters = np.array(list("abcdefghij"))
-    words = np.array(["".join(rng.choice(letters, size=rng.integers(1, 7))) for _ in range(n_words)])
+def compose_words(rng, n_values, n_words, letters="abcdefghij", prefix=""):
+    """Random words of different length, some of them equal, all starting with ``prefix``."""
+    letters = np.array(list(letters))
+    words = np.array([prefix + "".join(rng.choice(letters, size=rng.integers(1, 7))) for _ in range(n_words)])
     return words[rng.integers(0, n_words, n_values)]
 
 
@@ -111,13 +111,25 @@ def test_array_hands_out_strings_of_every_group(impl, form):
 few_and_many_values = pytest.mark.parametrize("n_values", [500, 250_000], ids=["few", "many"])
 
 
-@few_and_many_values
+@pytest.mark.parametrize(
+    ("n_values", "letters", "prefix"),
+    [
+        (500, "abcdefghij", ""),
+        (250_000, "abcdefghij", ""),
+        # words longer than the numpy backend packs into one integer, tied over the first ones, with a
+        # nul inside, and code points of one, two and four bytes
+        (500, "ab\0", "sixteen letters "),
+        (500, "a\0Ä€", "€€€€"),
+        (500, "a\0😀", "😀😀"),
+    ],
+    ids=["few", "many", "long", "two-byte", "four-byte"],
+)
 @pytest.mark.parametrize(
     "func", ["min", "max", "first", "last", "argmin", "argmax", "len", "nunique", "mode", "nanmin", "nanmax"]
 )
-def test_function_answers_strings_like_group_loop(impl, rng, func, n_values):
+def test_function_answers_strings_like_group_loop(impl, rng, func, n_values, letters, prefix):
     group_idx = rng.integers(0, 40, n_values)
-    values = compose_words(rng, n_values, 60)
+    values = compose_words(rng, n_values, 60, letters, prefix)
     actual = aggregate_strings(impl, group_idx, values, func=func, size=40)
     np.testing.assert_array_equal(actual, aggregate_ref(group_idx, values, func=func, size=40))
 
