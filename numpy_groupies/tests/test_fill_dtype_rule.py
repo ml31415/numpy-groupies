@@ -300,6 +300,10 @@ _REFUSED_CALLS = [
     *_calls(FLOATS[:2], np.array([0, 2**63], dtype=np.uint64))({"func": "sum"}),
     *_calls(FLOATS[:2], np.array([0, 2**64 - 1], dtype=np.uint64))({"func": "sum"}),
     *_calls(FLOATS[:2], np.array([0, 2**63 - 1]))({"func": "sum"}),
+    # of a callable of the caller, whose groups are collected before it answers
+    *_calls(FLOATS[:2], np.array([0, 2**50]))({"func": lambda values: values.max()}),
+    # of labels of two dimensions with no column, by their size
+    *_calls(FLOATS[:0], np.empty((2, 0), dtype=int))({"func": "sum", "size": (2**30, 2**30)}),
 ]
 
 # the calls of the sweep the reference answers
