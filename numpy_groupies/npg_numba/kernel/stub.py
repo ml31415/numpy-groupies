@@ -54,7 +54,6 @@ from numpy_groupies.temporal import resolve_temporal_fill_tick
 from numpy_groupies.typing import AFillScalar, AResult, AScalar
 from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
-    EMPTY_GROUP_IDX,
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
     OBJECT_COLUMN_NOT_FOR_NUMBA,
@@ -87,10 +86,8 @@ _Kernel = tuple[Callable[..., Any], Callable[..., Any]]
 
 
 def _check_input_lengths(group_idx: Any, a: Any) -> None:
-    """Refuse an empty ``group_idx`` and an ``a`` of another length - the two
-    value checks of the python call, the twin of ``check_input_lengths``."""
-    if len(group_idx) == 0:
-        raise ValueError(EMPTY_GROUP_IDX)
+    """Refuse an ``a`` of another length than ``group_idx`` - the value check
+    of the python call, the twin of ``check_input_lengths``."""
     if len(a) != len(group_idx):
         raise ValueError(LENGTH_MISMATCH)
 

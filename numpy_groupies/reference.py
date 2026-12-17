@@ -844,6 +844,13 @@ def _resolve_labels(
     return _Labels(in_group, rows, labels, out_shape, n_groups)
 
 
+def _as_labels(group_idx: Any) -> npt.NDArray[np.integer]:
+    """The labels as an array; an empty list names no label, so it holds integers, not numpy's floats."""
+    if not isinstance(group_idx, np.ndarray) and len(group_idx) == 0:
+        return np.empty(0, dtype=np.intp)
+    return cast("npt.NDArray[np.integer]", np.asarray(group_idx))
+
+
 def aggregate_ref(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
@@ -866,7 +873,7 @@ def aggregate_ref(
     """
     values_dtype = getattr(a, "dtype", None)
     fill_value = unwrap_scalar_fill(fill_value)
-    group_idx = np.asarray(group_idx)
+    group_idx = _as_labels(group_idx)
     a = np.asarray(a)
     # canonical names only, no aliases; a numpy function stands for its name
     name = func if isinstance(func, str) else getattr(func, "__name__", None)
@@ -1001,7 +1008,7 @@ def aggregate_ref_along_axis(
 
     The axis dimension holds the groups; per-item functions keep it; topk needs a 1-d input.
     """
-    labels = np.asarray(group_idx).ravel()
+    labels = _as_labels(group_idx).ravel()
     a = np.asarray(a)
     name = func if isinstance(func, str) else getattr(func, "__name__", None)
     fill_value = unwrap_scalar_fill(kwargs.get("fill_value", DEFAULT_FILL_VALUE))

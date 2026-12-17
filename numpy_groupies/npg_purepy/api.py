@@ -43,7 +43,6 @@ from numpy_groupies.registry import (
 )
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
-    EMPTY_GROUP_IDX,
     FILL_NOT_A_STRING,
     GROUP_IDX_TOO_MANY_DIMS,
     LENGTH_MISMATCH_OR_SCALAR,
@@ -108,7 +107,13 @@ def unpack(group_idx: npt.NDArray[np.integer] | Sequence[Any], ret: AResult | li
 
 
 def _infer_python_type(a: Sequence[Any]) -> type:
-    # complex64 is no subclass of complex: numpy scalars are read by their dtype
+    # an array says its kind itself, also without a value, and an empty list is read as numpy reads it, as
+    # floats; complex64 is no subclass of complex: numpy scalars are read by their dtype
+    array_kind = getattr(getattr(a, "dtype", None), "kind", None)
+    if array_kind in ("U", "c", "f"):
+        return {"U": str, "c": complex, "f": float}[array_kind]
+    if array_kind is None and len(a) == 0:
+        return float
     dtype: type = int
     for v in a:
         if isinstance(v, str):
@@ -320,8 +325,6 @@ def aggregate(
     check_function_arguments(funcname, kwargs)
 
     n_rows = len(idx)
-    if n_rows == 0:
-        raise ValueError(EMPTY_GROUP_IDX)
     if not is_scalar_input(vals) and not _is_flat(vals):
         raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
     # labels of more than two dimensions are refused in every backend in the same words
