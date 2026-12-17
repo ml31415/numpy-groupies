@@ -218,6 +218,14 @@ _REFUSED_CALLS = [
         {"func": "sum", "fill_value": np.timedelta64(1500, "ms")},
     ),
     *_calls(DATES)({"func": "max", "fill_value": np.datetime64(36, "h")}),
+    # a fill whose tick in the unit of the values is beyond int64, refused
+    # before numpy casts it: numpy before 2.5 wraps a duration silently, every
+    # numpy a date of months
+    *_calls(DURATIONS.astype("m8[ns]"))({"func": "max", "fill_value": np.timedelta64(2**62, "s")}),
+    *_calls(DATES.astype("M8[ns]"))(
+        {"func": "max", "fill_value": np.datetime64(2**40, "M")},
+        {"func": "max", "fill_value": np.datetime64(-(2**40), "M")},
+    ),
     # byte strings are no values: they are decoded into strings first
     *_calls(np.array([b"a", b"bb", b"c"]))({"func": "topk", "k": 2}, {"func": "first"}),
     # strings are counted, ordered and handed out, nothing is computed of them (#341)
@@ -384,6 +392,8 @@ _ANSWERED_CALLS = [
         {"func": "len", "dtype": np.int16},
     ),
     *_calls(DURATIONS)({"func": "sum", "fill_value": np.timedelta64(5, "s")}),
+    # the last whole second the nanoseconds of int64 hold
+    *_calls(DURATIONS.astype("m8[ns]"))({"func": "max", "fill_value": np.timedelta64(9223372036, "s")}),
     # the fill and the dtype of dates the sweep along an axis does not ask
     # (``test_temporal_axis``): a fill in another unit, and the dtype of the
     # values, the one an answer of them takes (#340)

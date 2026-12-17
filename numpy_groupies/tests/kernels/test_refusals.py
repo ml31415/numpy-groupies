@@ -378,6 +378,8 @@ _FILL_REFUSALS = [
     # a fill the unit of the values holds no whole number of ticks of (#335)
     ("mean", _DURATION_A, np.timedelta64(-1500, "ms"), True),
     ("max", _DATE_A, np.uint64(2**63), True),
+    # a duration whose tick in the unit of the values is beyond int64
+    ("max", INT_A.astype("m8[ns]"), np.timedelta64(2**62, "s"), True),
 ]
 
 
@@ -424,12 +426,7 @@ def test_kernel_answers_fill_as_aggregate_does(style, kernel_name, values, fill_
 
 @pytest.mark.parametrize(
     ("kernel_name", "values", "fill_value", "error"),
-    _FILL_ANSWERED_BY_VALUE
-    + [(*row, TypeError) for row in _FILL_REFUSED_BY_VALUE]
-    # a duration whose tick in the unit of the values is beyond int64 -
-    # numpy before 2.5 wraps the cast of ``aggregate()`` silently, which then
-    # refuses it as no whole number of the ticks, so it stands here alone
-    + [("max", INT_A.astype("m8[ns]"), np.timedelta64(2**62, "s"), OutOfRangeError)],
+    _FILL_ANSWERED_BY_VALUE + [(*row, TypeError) for row in _FILL_REFUSED_BY_VALUE],
     ids=_fill_case_id,
 )
 def test_jitted_kernel_refuses_fill_its_answer_cannot_widen_for(kernel_name, values, fill_value, error):
