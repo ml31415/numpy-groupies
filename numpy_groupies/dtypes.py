@@ -132,6 +132,18 @@ def scalar_dtype(a: Any) -> np.dtype:
     return np.dtype(type(a)) if dtype is None else np.dtype(dtype)
 
 
+def resolve_callable_answer_dtype(dtype: npt.DTypeLike | None, values_dtype: np.dtype) -> np.dtype:
+    """The dtype the answers of a callable of the caller are written into: the dtype asked for; without one
+    ``complex128`` over complex values and ``float64`` over all others.
+
+    The callable's answer has no dtype known before the call, so it is taken in the widest float of its
+    kind: ``complex64`` values answer ``complex128`` as ``float32`` values answer ``float64``.
+    """
+    if dtype is not None:
+        return np.dtype(dtype)
+    return np.dtype(np.complex128) if values_dtype.kind == "c" else np.dtype(np.float64)
+
+
 # counts and positions are np.intp, like numpy's arg reductions and the index of pandas
 _count_dtype = np.intp
 

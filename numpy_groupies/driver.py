@@ -18,6 +18,7 @@ from numpy_groupies.dtypes import (
     is_temporal_input,
     object_nan_mask,
     resolve_answer_dtype,
+    resolve_callable_answer_dtype,
     resolve_held_fill,
     resolve_narrowing,
     scalar_dtype,
@@ -217,8 +218,8 @@ def aggregate_with(
             fill_value = fill_after_skipping(funcname, fill_value, answered_fill, keep)
         ret = restore_skipped_rows(ret, keep, funcname, fill_value, position_marker(validated, fill_value))
     elif not isinstance(funcname, str):
-        # a callable gets the requested dtype; without one the default fill assumes a float result
-        fill_value = resolve_fill_value(funcname, fill_value, dtype)
+        # the default fill is the one of the dtype the callable answers in (a nan in both parts of a complex one)
+        fill_value = resolve_fill_value(funcname, fill_value, resolve_callable_answer_dtype(dtype, scalar_dtype(a)))
         ret = op(group_idx, a, flat_size, fill_value=fill_value, dtype=dtype, **kwargs)
     else:
         if funcname.startswith("nan"):

@@ -781,6 +781,32 @@ def test_callable_of_caller_fills_absent_group_like_result(impl, values, dtype, 
     assert_requested_dtype(impl, actual, np.float64 if dtype is None else dtype)
 
 
+# (values dtype, keywords of the call, dtype of the answer): a callable over complex values answers complex128
+# without dtype=, complex64 values as well, as float32 values answer float64
+_CALLABLE_COMPLEX_CASES = [
+    (np.complex128, {}, np.complex128),
+    (np.complex64, {}, np.complex128),
+    (np.complex128, {"fill_value": 1j}, np.complex128),
+    (np.complex128, {"dtype": np.complex64}, np.complex64),
+]
+
+
+@pytest.mark.parametrize(
+    ("values_dtype", "kwargs", "dtype"),
+    _CALLABLE_COMPLEX_CASES,
+    ids=["complex128", "complex64", "complex fill", "dtype asked for"],
+)
+def test_callable_of_caller_on_complex_answers_complex(impl, values_dtype, kwargs, dtype):
+    """The answers of a callable of the caller over complex values keep their imaginary part, and an absent
+    group takes the fill of a complex answer as the named functions do: a nan in both parts by default."""
+    group_idx, a = np.array([0, 0, 2]), np.array([1 + 2j, 3 + 4j, 5 - 6j], dtype=values_dtype)
+    actual = impl.aggregate(group_idx, a, func=_first_value, **kwargs)
+    assert_requested_dtype(impl, actual, dtype)
+    desired = aggregate_ref(group_idx, a, func="first", **kwargs)
+    for part in (np.real, np.imag):
+        np.testing.assert_array_equal(part(np.asarray(actual)), part(desired))
+
+
 def test_arg_reductions_name_position_in_input(impl):
     """An arg reduction names a position in the input; a group holding a nan takes the fill value."""
     group_idx = np.array([1, 2, 0, 1, 0, 2])  # the labels are out of order and

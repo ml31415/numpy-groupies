@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.dtypes import resolve_callable_answer_dtype, scalar_dtype
 from numpy_groupies.npg_numpy.steps import narrow_group_idx_for_sort
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import ARRAY_FILL_NOT_EMPTY
@@ -39,9 +40,9 @@ def apply_callable_per_group(
     func: Callable[..., AScalar],
     **kwargs: Any,
 ) -> npt.NDArray[np.number]:
-    """``func`` applied to the values of every group, into an array."""
+    """``func`` applied to the values of every group, into an array of the dtype a callable answers in."""
     groups = array_op(group_idx, a, size, ())
-    ret = np.full(size, fill_value, dtype=dtype or np.float64)
+    ret = np.full(size, fill_value, dtype=resolve_callable_answer_dtype(dtype, scalar_dtype(a)))
 
     for i, grp in enumerate(groups):
         if np.ndim(grp) == 1 and len(grp) > 0:

@@ -20,6 +20,7 @@ from numpy_groupies.driver import aliasing
 from numpy_groupies.dtypes import (
     Narrowing,
     answer_with_placeholders,
+    resolve_callable_answer_dtype,
     resolve_narrowing,
     resolve_output_dtype,
     scalar_dtype,
@@ -554,9 +555,8 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         )
         group_idx, a, flat_size = validated[:3]
 
-        # without a dtype the answer is float64, as in the numpy backend
         requested = dtype is not None
-        dtype = np.dtype(dtype) if requested else np.dtype(np.float64)
+        dtype = resolve_callable_answer_dtype(dtype, scalar_dtype(a))
         fill_value = resolve_fill_value(func, fill_value, dtype)
         check_result_fill_value(fill_value, dtype, func=func, requested=requested)
         ret = np.full(flat_size, fill_value, dtype=dtype)
