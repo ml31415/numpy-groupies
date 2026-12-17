@@ -16,10 +16,13 @@ import numpy as np
 import numpy.typing as npt
 
 import numpy_groupies as npg
+from numpy_groupies.functions import func_argument_names
 from numpy_groupies.registry import FuncName
 from numpy_groupies.validation import (
     AGG_FUNCTION_NOT_NAMED,
     AGG_NOTHING_ASKED,
+    FUNCTION_TAKES_NO_ARGUMENT,
+    FUNCTIONS_TAKE_NO_ARGUMENT,
     GROUPBY_COLUMN_NOT_FOUND,
     GROUPBY_FUNCTION_UNKNOWN,
     GROUPBY_TYPE_UNKNOWN,
@@ -368,6 +371,27 @@ _REDUCTIONS: dict[str, tuple[FuncName, FuncName]] = {
 _DEFAULT_KWARGS: dict[str, dict[str, Any]] = {"std": {"ddof": 1}, "var": {"ddof": 1}}
 
 
+def _check_reduction_known(func: str) -> None:
+    """Refuse a function the groupby does not have."""
+    if func not in _REDUCTIONS:
+        raise ValueError(GROUPBY_FUNCTION_UNKNOWN.format(func=func, known=sorted([*_REDUCTIONS, "size"])))
+
+
+def _check_agg_arguments(funcs: Sequence[str], kwargs: Mapping[str, Any]) -> None:
+    """Refuse a keyword that none of the functions takes, in the names the caller wrote: ``sum``, not the
+    ``nansum`` a skipping groupby computes.
+
+    Example: ``{"x": "std", "y": "sum"}`` takes ``ddof=0`` (for std alone) and refuses ``ddfo=0``.
+    """
+    for argument in kwargs:
+        if not any(argument in func_argument_names(func) for func in funcs):
+            named = list(dict.fromkeys(funcs))
+            if len(named) == 1:
+                raise TypeError(FUNCTION_TAKES_NO_ARGUMENT.format(func=named[0], argument=argument))
+            listed = ", ".join(named[:-1]) + " and " + named[-1]
+            raise TypeError(FUNCTIONS_TAKE_NO_ARGUMENT.format(funcs=listed, argument=argument))
+
+
 def _reduce_by_name(name: str) -> Callable[..., Any]:
     def reduce(self: GroupBy[Any], *, skipna: bool | None = None, **kwargs: Any) -> Any:
         return self.agg(name, skipna=skipna, **kwargs)
@@ -448,8 +472,7 @@ class GroupBy(Generic[TResult]):
 
     def _reduce_column(self, name: Hashable, func: str, skipna: bool, kwargs: dict[str, Any]) -> npt.NDArray[Any]:
         """One function over one column, by the groups."""
-        if func not in _REDUCTIONS:
-            raise ValueError(GROUPBY_FUNCTION_UNKNOWN.format(func=func, known=sorted([*_REDUCTIONS, "size"])))
+        _check_reduction_known(func)
         values = self._frame.get_values(name)
         plain, skipping = _REDUCTIONS[func]
         # only the dtypes with a missing value have something to skip
@@ -466,7 +489,8 @@ class GroupBy(Generic[TResult]):
         ``func`` is the name of a function for every column, or a dict of the
         function per column.  Without it the keywords name the columns of the
         answer: ``agg(total=("x", "sum"), mean_y=("y", "mean"))``.  ``skipna``
-        overrides the one the groupby was made with.
+        overrides the one the groupby was made with.  With a dict, a keyword goes
+        to the functions that take it: ``agg({"x": "std", "y": "sum"}, ddof=0)``.
         """
         skip = self._skipna if skipna is None else skipna
         columns: dict[Hashable, npt.NDArray[Any]] = {}
@@ -477,11 +501,22 @@ class GroupBy(Generic[TResult]):
                 columns[out_name] = self._reduce_column(name, column_func, skip, {})
             return self._frame.build_result(self.grouping, columns, as_column=False)
         if isinstance(func, Mapping):
+            for column_func in func.values():
+                _check_reduction_known(column_func)
+            _check_agg_arguments(list(func.values()), kwargs)
             for name, column_func in func.items():
-                columns[name] = self._reduce_column(name, column_func, skip, kwargs)
+                own = {
+                    argument: value
+                    for argument, value in kwargs.items()
+                    if argument in func_argument_names(column_func)
+                }
+                columns[name] = self._reduce_column(name, column_func, skip, own)
             return self._frame.build_result(self.grouping, columns, as_column=False)
         if not isinstance(func, str):
             raise TypeError(AGG_FUNCTION_NOT_NAMED)
+        if func != "size":
+            _check_reduction_known(func)
+        _check_agg_arguments([func], kwargs)
         if func == "size":
             return self.size()
         for name in self._list_value_columns(numeric_only=func not in ("count", "nunique", "first", "last")):

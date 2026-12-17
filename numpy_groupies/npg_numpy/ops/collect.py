@@ -2,7 +2,6 @@
 group, and the callable of the caller, which sees one group at a time."""
 
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -38,7 +37,6 @@ def apply_callable_per_group(
     dtype: npt.DTypeLike | None = None,
     *,
     func: Callable[..., AScalar],
-    **kwargs: Any,
 ) -> npt.NDArray[np.number]:
     """``func`` applied to the values of every group, into an array of the dtype of its answers
     (``dtypes.resolve_callable_dtype_and_fill``)."""

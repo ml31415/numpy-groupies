@@ -2,7 +2,6 @@
 answers to, and the dispatch behind a name or a callable of the caller."""
 
 from collections.abc import Callable
-from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -46,9 +45,8 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
         size: int,
         fill_value: AScalar | None = None,
         dtype: npt.DTypeLike | None = None,
-        **kwargs: Any,
     ) -> npt.NDArray[np.number]:
-        return apply_callable_per_group(group_idx, a, size, fill_value, func=callable_, dtype=dtype, **kwargs)
+        return apply_callable_per_group(group_idx, a, size, fill_value, func=callable_, dtype=dtype)
 
     return Resolved(callable_, op)
 

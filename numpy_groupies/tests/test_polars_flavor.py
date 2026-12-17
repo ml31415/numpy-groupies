@@ -131,6 +131,11 @@ def test_groupby_agg_forms(frame):
     np.testing.assert_allclose(actual["total"].to_numpy(), desired["total"].to_numpy())
     assert actual["top"].to_list() == desired["top"].to_list()
     assert frame.npg.groupby("num").agg({"x": "mean"}).columns == ["num", "x"]
+    # a keyword goes to the functions that take it
+    assert_same_answer(
+        frame.npg.groupby("num").agg({"x": "std", "i": "sum"}, ddof=0),
+        group_with_polars(frame, "num", [pl.col("x").std(ddof=0), pl.col("i").sum()], True, True),
+    )
 
 
 def test_series_groupby(frame):

@@ -139,10 +139,9 @@ def aggregate_with(
     fill_value = unwrap_scalar_fill(fill_value)
     # the fill, the dtype and the function's own arguments are checked before the input, as in every backend
     fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(a, "dtype", None))
+    check_function_arguments(funcname, kwargs)
     if funcname == "topk":
         kwargs["k"] = resolve_topk_count(kwargs.get("k", func_argument_default("topk", "k")))
-    else:
-        check_function_arguments(funcname, kwargs)
     requested = dtype is not None
 
     validated = validate_input(
@@ -218,7 +217,7 @@ def aggregate_with(
         ret = restore_skipped_rows(ret, keep, funcname, fill_value, position_marker(validated, fill_value))
     elif not isinstance(funcname, str):
         # a callable decides the dtype of its answer and its fill once it has answered (apply_callable_per_group)
-        ret = op(group_idx, a, flat_size, fill_value=fill_value, dtype=dtype, **kwargs)
+        ret = op(group_idx, a, flat_size, fill_value=fill_value, dtype=dtype)
     else:
         if funcname.startswith("nan"):
             a, group_idx = _drop_nans(funcname, a, group_idx)

@@ -561,7 +561,6 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         order: RavelOrder = "C",
         dtype: npt.DTypeLike | None = None,
         axis: int | None = None,
-        ddof: float = 0,
         skip_negative_idx: bool = False,
     ) -> AResult:
         validated = validate_input(
@@ -619,7 +618,7 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
         order: RavelOrder = "C",
         dtype: npt.DTypeLike | None = None,
         axis: int | None = None,
-        **kwargs: Any,
+        skip_negative_idx: bool = False,
     ) -> AResult:
         # numba has no float16: the values survive the widening cast to
         # float32 exactly, a float32 answer is rounded back to the dtype of
@@ -629,7 +628,7 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
         if is16:
             a = cast("npt.NDArray[np.number]", a).astype(np.float32)
         loop = _get_cached_generic(callable_)
-        ret = loop(group_idx, a, size, fill_value, order, dtype, axis, **kwargs)
+        ret = loop(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx)
         if is16 and dtype is None and getattr(ret, "dtype", None) == np.float32 and is_float16_fill(fill_value):
             return round_float16(ret)
         return ret

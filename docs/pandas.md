@@ -89,6 +89,7 @@ The labelling of the keys is the larger part of the time of a groupby, so it is 
 - **`npg.count` is not the `count` of pandas.** As a function of the package it is `len` and counts every value; the `count` of the groupby object is `nanlen`.
 - **The nullable dtypes are computed as floats.** A column of `Int64` with missing values is aggregated as `float64` with nans, and the answer is of a numpy dtype.
 - **Functions are given by their names.** `agg` takes no callable and no list of functions, and there is no `apply` and no `transform`; `aggregate` with the labels of `g.grouping.group_idx` does what they would.
+- **A keyword of `agg` goes to the functions that take it.** `g.agg({"x": "std", "y": "sum"}, ddof=0)` computes the `std` with `ddof=0` and the `sum` without it (pandas hands the keywords of a dict to none of its functions); a keyword that none of the functions takes is a `TypeError`, named by the functions as written (`sum takes no argument 'ddof'`), and so is one a single function does not take (`g.sum(ddof=0)`).
 - **No `idxmax`/`idxmin`.** `npg.argmax` answers the position in the array, not the label of the index.
 - **Unused categories are no groups**, and `as_index=False` is not there: `result.reset_index()` does it.
 

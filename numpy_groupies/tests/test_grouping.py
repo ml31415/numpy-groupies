@@ -10,6 +10,8 @@ import pytest
 import numpy_groupies as npg
 from numpy_groupies.grouping import KeyColumn, label_keys
 from numpy_groupies.validation import (
+    FUNCTION_TAKES_NO_ARGUMENT,
+    FUNCTIONS_TAKE_NO_ARGUMENT,
     GROUPBY_FUNCTION_UNKNOWN,
     GROUPBY_TYPE_UNKNOWN,
     LABEL_KEYS_NOT_LABELS,
@@ -189,6 +191,16 @@ def test_groupby_refuses_bad_input():
         ValueError, match=re.escape(GROUPBY_FUNCTION_UNKNOWN.partition("{known}")[0].format(func="cumsum"))
     ):
         npg.groupby(DATA, "key")["i"].agg("cumsum")
+    # a keyword goes to the functions that take it, and is named by the function the caller wrote, not
+    # by the nan form a skipping groupby computes
+    with pytest.raises(TypeError, match=re.escape(FUNCTION_TAKES_NO_ARGUMENT.format(func="sum", argument="ddof"))):
+        npg.groupby(DATA, "key")["x"].sum(ddof=0)
+    with pytest.raises(TypeError, match=re.escape(FUNCTION_TAKES_NO_ARGUMENT.format(func="sum", argument="ddof"))):
+        npg.groupby(DATA, "key").agg({"x": "sum", "i": "sum"}, ddof=0)
+    with pytest.raises(
+        TypeError, match=re.escape(FUNCTIONS_TAKE_NO_ARGUMENT.format(funcs="std and sum", argument="ddfo"))
+    ):
+        npg.groupby(DATA, "key").agg({"x": "std", "i": "sum"}, ddfo=0)
 
 
 def test_aliases():

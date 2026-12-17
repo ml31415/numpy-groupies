@@ -176,7 +176,7 @@ def aggregate(
             raise NotImplementedError(OUT_ONLY_NAMED)
         return cast(
             "AResult",
-            op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs),
+            op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx),
         )
 
     ret = op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs)

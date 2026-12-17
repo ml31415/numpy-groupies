@@ -20,6 +20,7 @@ from numpy_groupies.functions import (
     answers_position,
     complex_real_result,
     func_argument_default,
+    func_argument_names,
     function_spec,
     hands_out_values,
     takes_strings,
@@ -210,7 +211,11 @@ COMPLEX_NOT_COMPARABLE = "can not compare float with complex"
 # the names of the functions, and what a backend has of them
 NO_NAN_VERSION = "{func} does not have a nan-version"
 FUNCTION_NOT_AVAILABLE = "No such function available"
-CALLABLE_TAKES_NO_DDOF = "ddof is an argument of var and std, not of the callable {func}"
+FUNCTION_TAKES_NO_ARGUMENT = "{func} takes no argument {argument!r}"
+FUNCTIONS_TAKE_NO_ARGUMENT = "{funcs} take no argument {argument!r}"
+CALLABLE_TAKES_NO_ARGUMENT = (
+    "the callable {func} takes no argument {argument!r}: it is called with the values of a group alone"
+)
 FUNC_NOT_A_FUNCTION = "func {func} is neither a valid function string nor a callable object"
 CALLABLE_NOT_COMPILED = (
     "numba can only compile a function as func, a callable object is not one of those "
@@ -978,11 +983,24 @@ def check_quantile_arguments(func: str, q: Any, method: Any) -> None:
 
 
 def check_function_arguments(func: object, kwargs: dict[str, Any]) -> None:
-    """Refuse the function's own arguments of the call: the quantile and its method, the ``k`` of the topk,
-    a ``ddof`` of a callable of the caller (which is called with the values of a group alone)."""
-    if not isinstance(func, str) and "ddof" in kwargs:
-        raise TypeError(CALLABLE_TAKES_NO_DDOF.format(func=getattr(func, "__name__", func)))
-    base = func.removeprefix("nan") if isinstance(func, str) else None
+    """Refuse a keyword that is no argument of the function, and an own argument it does not take: the
+    quantile and its method, the ``k`` of the topk.  A callable of the caller takes no keyword at all, it
+    is called with the values of a group alone.
+
+    Example: ``sum`` refuses ``fill_valeu=-1``, ``var`` takes ``ddof=1`` and a callable refuses it.
+    """
+    if not isinstance(func, str):
+        if kwargs:
+            raise TypeError(
+                CALLABLE_TAKES_NO_ARGUMENT.format(func=getattr(func, "__name__", func), argument=next(iter(kwargs)))
+            )
+        return
+    if kwargs:
+        own = func_argument_names(func)
+        if not own.issuperset(kwargs):
+            argument = next(argument for argument in kwargs if argument not in own)
+            raise TypeError(FUNCTION_TAKES_NO_ARGUMENT.format(func=func, argument=argument))
+    base = func.removeprefix("nan")
     if base in ("quantile", "percentile"):
         check_quantile_arguments(
             base,

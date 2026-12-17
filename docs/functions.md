@@ -40,6 +40,8 @@ aggregate(group_idx, a, func="sum", size=None, fill_value=DEFAULT_FILL_VALUE,
 | `k`          | Only for `topk`: how many values of every group to keep. Default 5. |
 | `largest`    | Only for `topk`: keep the largest values of every group (`True`, the default) or the smallest ones (`False`). |
 
+A keyword that is no parameter of `aggregate` and no argument of the function is a `TypeError` in every implementation (`sum takes no argument 'fill_valeu'`); a custom callable takes none, it is called with the values of a group alone.
+
 A `fill_value` a `dtype` does not hold, and a `dtype` of another kind than the answer, are refused rather than silently coerced - by the same exception in the same words in every implementation.
 
 The pure Python implementation answers a list of Python numbers. With `dtype` they are the numbers of its kind - `bool`, `int`, `float` or `complex` - and a group without a value takes the default fill of that dtype, as in the other implementations: `sum` of `[1, 2]` with `dtype=np.float32` is `[3.0]`. The kind is honoured, the width is not: the answer is a Python number of the kind - a `float32` one is not rounded, and the arithmetic runs in exact Python numbers, not in the dtype of the answer. The range of a narrower integer dtype is checked on the exact answer, by the rule of the other implementations: `sum` of `[100, 100, 100]` with `dtype=np.int8` raises the same `OutOfRangeError`. A float answer takes no integer dtype here either. A Python type works as a `dtype` without NumPy (`dtype=int`, `dtype=float`), whose integers have no range; without `dtype` the answer holds the Python numbers of the kind of the answer - `float` for `float32` values, also in the sequences of `array` and `topk`.

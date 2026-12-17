@@ -832,8 +832,8 @@ def test_resolve_fill_number(fill, kind, number):
         ("nanpercentile", {"q": 100}),
         ("topk", {"k": 0}),
         ("topk", {"k": np.int64(3)}),
-        ("sum", {"q": 7, "k": -1}),
-        (np.ptp, {"q": 7}),
+        ("nanvar", {"ddof": 1}),
+        (np.ptp, {}),
     ],
     ids=_named,
 )
@@ -856,7 +856,14 @@ def test_check_function_arguments_takes(func, kwargs):
         ("topk", {"k": -1}, ValueError, "k must not be negative, got -1"),
         ("topk", {"k": 1.5}, TypeError, "k must be a whole number of values, got 1.5"),
         ("topk", {"k": True}, TypeError, "k must be a whole number of values, got True"),
-        (np.ptp, {"ddof": 1}, TypeError, "ddof is an argument of var and std, not of the callable ptp"),
+        ("sum", {"fill_valeu": -1}, TypeError, "sum takes no argument 'fill_valeu'"),
+        ("nanquantile", {"q": 0.5, "ddof": 1}, TypeError, "nanquantile takes no argument 'ddof'"),
+        (
+            np.ptp,
+            {"ddof": 1},
+            TypeError,
+            "the callable ptp takes no argument 'ddof': it is called with the values of a group alone",
+        ),
     ],
     ids=_named,
 )
