@@ -782,47 +782,55 @@ def _is_pair(group):
     return len(group) > 1
 
 
+def _values(dtype, n_values=3):
+    """The first ``n_values`` of three values of ``dtype``, complex ones with an imaginary part."""
+    values = np.array([1 + 2j, 3 + 4j, 5 - 6j])
+    return (values if np.dtype(dtype).kind == "c" else values.real).astype(dtype)[:n_values]
+
+
 @pytest.mark.parametrize(
-    ("values_dtype", "func", "kwargs", "dtype"),
+    ("a", "func", "kwargs", "dtype"),
     [
-        pytest.param(np.int64, _total, {"fill_value": 0}, np.int64, id="int sum, fill 0"),
+        pytest.param(_values(np.int64), _total, {"fill_value": 0}, np.int64, id="int sum, fill 0"),
         # the default fill is a nan, which an integer answer does not hold - whether a group is absent or not
-        pytest.param(np.int64, _total, {}, np.float64, id="int sum"),
-        pytest.param(np.int64, _mean, {}, np.float64, id="int mean"),
-        pytest.param(np.int64, _is_pair, {"fill_value": False}, np.bool_, id="flag, flag fill"),
-        pytest.param(np.int64, _is_pair, {}, np.float64, id="flag"),
-        pytest.param(np.float32, _total, {}, np.float32, id="float32 sum"),
-        pytest.param(np.float32, _total_in_float64, {}, np.float64, id="float32 sum in float64"),
-        pytest.param(np.float32, _total, {"fill_value": 1e300}, np.float64, id="float32, fill beyond float32"),
-        pytest.param(np.float16, _first_value, {}, np.float16, id="float16"),
-        pytest.param(np.float16, _first_value, {"dtype": np.float64}, np.float64, id="float16, dtype asked for"),
+        pytest.param(_values(np.int64), _total, {}, np.float64, id="int sum"),
+        # no group answers: the answer of the callable for no values, as numba infers it from their dtype
+        pytest.param(_values(np.int64, 0), _total, {"fill_value": 0}, np.int64, id="int sum of no values, fill 0"),
+        pytest.param(_values(np.int64), _mean, {}, np.float64, id="int mean"),
+        pytest.param(_values(np.int64), _is_pair, {"fill_value": False}, np.bool_, id="flag, flag fill"),
+        pytest.param(_values(np.int64), _is_pair, {}, np.float64, id="flag"),
+        pytest.param(_values(np.float32), _total, {}, np.float32, id="float32 sum"),
+        pytest.param(_values(np.float32), _total_in_float64, {}, np.float64, id="float32 sum in float64"),
+        pytest.param(_values(np.float32), _total, {"fill_value": 1e300}, np.float64, id="float32, fill beyond float32"),
+        pytest.param(_values(np.float16), _first_value, {}, np.float16, id="float16"),
+        pytest.param(
+            _values(np.float16), _first_value, {"dtype": np.float64}, np.float64, id="float16, dtype asked for"
+        ),
         # the next wider float that holds the fill, as for the named functions
-        pytest.param(np.float16, _first_value, {"fill_value": 1e10}, np.float32, id="float16, fill beyond float16"),
-        pytest.param(np.complex64, _total, {}, np.complex64, id="complex64 sum"),
-        pytest.param(np.complex128, _first_value, {}, np.complex128, id="complex128"),
-        pytest.param(np.complex128, _first_value, {"fill_value": 1j}, np.complex128, id="complex fill"),
+        pytest.param(
+            _values(np.float16), _first_value, {"fill_value": 1e10}, np.float32, id="float16, fill beyond float16"
+        ),
+        pytest.param(_values(np.complex64), _total, {}, np.complex64, id="complex64 sum"),
+        pytest.param(_values(np.complex128), _first_value, {}, np.complex128, id="complex128"),
+        pytest.param(_values(np.complex128), _first_value, {"fill_value": 1j}, np.complex128, id="complex fill"),
         # a numpy scalar type asked for: its default fill is the nan of its dtype as well
-        pytest.param(np.complex128, _first_value, {"dtype": np.complex64}, np.complex64, id="complex, dtype asked for"),
+        pytest.param(
+            _values(np.complex128), _first_value, {"dtype": np.complex64}, np.complex64, id="complex, dtype asked for"
+        ),
     ],
 )
 @deselect_when(
-    lambda impl, values_dtype, func, kwargs: (
-        is_purepy(impl) and func in (_total, _is_pair) and values_dtype is np.int64 and not kwargs
-    ),
+    lambda impl, a, func, kwargs: is_purepy(impl) and func in (_total, _is_pair) and a.dtype.kind == "i" and not kwargs,
     reason="pure python answers the numbers the callable returns, beside the nan of the absent group",
 )
-def test_callable_of_caller_answers_dtype_of_its_answers(impl, values_dtype, func, kwargs, dtype):
+def test_callable_of_caller_answers_dtype_of_its_answers(impl, a, func, kwargs, dtype):
     """The answers of a callable of the caller are of the dtype the callable answers, widened for the fill as
     those of the named functions are - the default fill is a nan; a dtype asked for is taken. An absent group
     takes the fill of the answer: a nan in both parts of a complex one by default."""
-    values = np.array([1 + 2j, 3 + 4j, 5 - 6j])
-    group_idx, a = (
-        np.array([0, 0, 2]),
-        (values if np.dtype(values_dtype).kind == "c" else values.real).astype(values_dtype),
-    )
-    actual = impl.aggregate(group_idx, a, func=func, **kwargs)
+    group_idx = np.array([0, 0, 2])[: len(a)]
+    actual = impl.aggregate(group_idx, a, func=func, size=3, **kwargs)
     assert_requested_dtype(impl, actual, dtype)
-    desired = aggregate_ref(group_idx, a, func=func, **kwargs)
+    desired = aggregate_ref(group_idx, a, func=func, size=3, **kwargs)
     assert desired.dtype == np.dtype(dtype)
     for part in (np.real, np.imag):
         np.testing.assert_array_equal(part(np.asarray(actual)), part(desired))

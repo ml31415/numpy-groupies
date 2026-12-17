@@ -46,10 +46,8 @@ def apply_callable_per_group(
     answered = [i for i, grp in enumerate(groups) if np.ndim(grp) == 1 and len(grp) > 0]
     answers = [func(groups[i]) for i in answered]
     answer_dtype = None
-    if dtype is None and answers:
-        # the dtype numpy gives the answers together; one of a sequence per group is no answer dtype
-        answers_array = np.asarray(answers)
-        answer_dtype = answers_array.dtype if answers_array.ndim == 1 else None
+    if dtype is None:
+        answer_dtype = _resolve_answers_dtype(func, answers, scalar_dtype(a))
     dtype, fill_value = resolve_callable_dtype_and_fill(func, dtype, answer_dtype, scalar_dtype(a), fill_value)
     ret = np.full(size, fill_value, dtype=dtype)
 
@@ -58,6 +56,21 @@ def apply_callable_per_group(
         for i, answer in zip(answered, answers):
             ret[i] = answer
     return ret
+
+
+def _resolve_answers_dtype(
+    func: Callable[..., AScalar], answers: list[AScalar], values_dtype: np.dtype
+) -> np.dtype | None:
+    """The dtype numpy gives the answers of the callable together; where no group answers, the dtype of its
+    answer for no values, as numba infers it from the type of the values. ``None`` where the callable answers
+    no values with an exception (``x[0]``) or the answers are a sequence per group."""
+    if not answers:
+        try:
+            answers = [func(np.empty(0, dtype=values_dtype))]
+        except Exception:  # noqa: BLE001 - any refusal of no values by the callable of the caller
+            return None
+    answers_array = np.asarray(answers)
+    return answers_array.dtype if answers_array.ndim == 1 else None
 
 
 def blocks_to_object_array(

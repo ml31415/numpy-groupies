@@ -417,8 +417,8 @@ def _resolve_callers_fill_and_dtype(
 ) -> tuple[Any, np.dtype]:
     """The fill and the dtype of the answer of a callable of the caller.
 
-    The dtype asked for; without one the dtype numpy gives the answers together - where no group answers, or
-    the answers are no numbers, the dtype of float and complex values and float64 for other values - widened
+    The dtype asked for; without one the dtype numpy gives the answers together - where no group answers, the
+    dtype of the answer of the callable for no values; where it refuses them, or the answers are no numbers, the dtype of float and complex values and float64 for other values - widened
     for the fill. The fill is the caller's, or a nan: an integer answer does not hold it and is float64, a
     flag answer widens like an integer for a fill other than a flag, 0 or 1.
     Example: ``x.sum()`` of int64 values answers int64 with fill 0 and float64 without a fill.
@@ -428,6 +428,12 @@ def _resolve_callers_fill_and_dtype(
         fill = default_fill_value(func, out_dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
         check_result_fill_value(fill, out_dtype, func, requested=True)
         return _read_fill_in(out_dtype, fill), out_dtype
+    if not answers:
+        # no group answers: the callable asked for no values of their dtype, where it answers them
+        try:
+            answers = [func(np.empty(0, dtype=values_dtype))]
+        except Exception:  # noqa: BLE001 - any refusal of no values by the callable of the caller
+            answers = []
     answered = np.asarray(answers).dtype if answers else None
     if answered is not None and answered.kind in "biufc":
         out_dtype = answered
