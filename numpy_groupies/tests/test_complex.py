@@ -129,6 +129,9 @@ def test_running_functions_match_reference(impl, dtype, func):
     np.testing.assert_allclose(actual, desired, rtol=1e-6, equal_nan=True)
 
 
+# the forms of the values: a numpy array, a python list of python's complex numbers
+_ARRAY, _LIST = "array", "list"
+
 # groups where a part of a complex value decides: a nan carried in either part,
 # the running product seeded with the first value, numpy's product formula on
 # every python version, also for a python list (#257, #259, #285, #287, #290, #306)
@@ -157,14 +160,14 @@ _PARTS_CASES = {
 
 
 @deselect_when(
-    lambda impl, form: form == "list" and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
+    lambda impl, form: form == _LIST and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
 )
 @pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["all-rows", "skipped-row"])
 @pytest.mark.parametrize(
     ("case", "dtype", "form"),
-    [(case, dtype, "array") for case in _PARTS_CASES for dtype in (np.complex64, np.complex128)]
+    [(case, dtype, _ARRAY) for case in _PARTS_CASES for dtype in (np.complex64, np.complex128)]
     + [
-        (case, np.complex128, "list")
+        (case, np.complex128, _LIST)
         for case, (func, _values) in _PARTS_CASES.items()
         if func.endswith(("prod", "cummax", "cummin"))
     ],
@@ -182,7 +185,7 @@ def test_products_and_running_functions_match_reference_in_both_parts(impl, case
     if skip_negative_idx:
         group_idx = np.r_[-1, group_idx]
         values = [complex(5, 5), *values]
-    a = values if form == "list" else np.array(values, dtype=dtype)
+    a = values if form == _LIST else np.array(values, dtype=dtype)
     with np.errstate(all="ignore"):
         desired = aggregate_ref(group_idx, a, func=func, skip_negative_idx=skip_negative_idx)
     actual = np.asarray(
@@ -235,7 +238,11 @@ def test_median(impl, a_dtype):
     np.testing.assert_allclose(actual, desired, rtol=1e-5)
 
 
-@pytest.mark.parametrize("poisoned_part", ["real", "imag", "both"])
+# the parts of a complex value a nan poisons
+_REAL_PART, _IMAG_PART, _BOTH_PARTS = "real", "imag", "both"
+
+
+@pytest.mark.parametrize("poisoned_part", [_REAL_PART, _IMAG_PART, _BOTH_PARTS])
 @pytest.mark.parametrize("a_dtype", [np.complex64, np.complex128], ids=["complex64", "complex128"])
 def test_median_of_poisoned_group(impl, a_dtype, poisoned_part):
     """A group poisoned by one of its values answers a nan in every part.  ``median``
@@ -243,8 +250,8 @@ def test_median_of_poisoned_group(impl, a_dtype, poisoned_part):
     disagree, so the reference cannot decide it.
     """
     group_idx = np.zeros(3, dtype=int)
-    real = np.array([1.0, 5.0, np.nan if poisoned_part in ("real", "both") else 3.0])
-    imag = np.array([2.0, 1.0, np.nan if poisoned_part in ("imag", "both") else 3.0])
+    real = np.array([1.0, 5.0, np.nan if poisoned_part in (_REAL_PART, _BOTH_PARTS) else 3.0])
+    imag = np.array([2.0, 1.0, np.nan if poisoned_part in (_IMAG_PART, _BOTH_PARTS) else 3.0])
     a = (real + 1j * imag).astype(a_dtype)
 
     actual = np.asarray(impl.aggregate(group_idx, a, func="median", size=1))
@@ -253,11 +260,11 @@ def test_median_of_poisoned_group(impl, a_dtype, poisoned_part):
 
 
 @deselect_when(
-    lambda impl, form: form == "list" and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
+    lambda impl, form: form == _LIST and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
 )
 @pytest.mark.parametrize(
     ("a_dtype", "form"),
-    [(np.complex64, "array"), (np.complex128, "array"), (np.complex128, "list")],
+    [(np.complex64, _ARRAY), (np.complex128, _ARRAY), (np.complex128, _LIST)],
     ids=["complex64", "complex128", "complex128-list"],
 )
 @pytest.mark.parametrize("reverse", [False, True], ids=["ascending", "descending"])
@@ -267,7 +274,7 @@ def test_sort(impl, a_dtype, form, reverse):
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([3 + 1j, 1 + 2j, 1 - 5j, 1 + 5j]).astype(a_dtype)
 
-    values = a.tolist() if form == "list" else a
+    values = a.tolist() if form == _LIST else a
     actual = np.asarray(impl.aggregate(group_idx, values, func="sort", reverse=reverse))
     assert_result_dtype(impl, actual, a_dtype)
     order = slice(None, None, -1) if reverse else slice(None)
@@ -560,9 +567,9 @@ def test_list_input(impl):
 
 
 @deselect_when(
-    lambda impl, form: form == "list" and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
+    lambda impl, form: form == _LIST and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
 )
-@pytest.mark.parametrize("form", ["array", "list"])
+@pytest.mark.parametrize("form", [_ARRAY, _LIST])
 @pytest.mark.parametrize("func", complex_order_funcs + complex_arg_funcs)
 def test_order_functions_follow_numpy_lexicographic(impl, func, form):
     # the traps tell magnitude, real part alone and lexicographic order apart;
@@ -587,7 +594,7 @@ def test_order_functions_follow_numpy_lexicographic(impl, func, form):
         ]
     )
 
-    values = a.tolist() if form == "list" else a
+    values = a.tolist() if form == _LIST else a
     actual = np.asarray(impl.aggregate(group_idx, values, func=func, size=6))
     desired = aggregate_ref(group_idx, a, func=func, size=6)
     np.testing.assert_array_equal(actual, np.asarray(desired))

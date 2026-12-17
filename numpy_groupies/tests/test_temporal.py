@@ -14,7 +14,16 @@ import pytest
 
 from numpy_groupies.functions import QUANTILE_METHODS, answers_one_per_item
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when, impl_name, not_purepy, numpy_only
+from numpy_groupies.tests.helpers import (
+    ALONG_AXIS,
+    FLAT,
+    SKIPPED_ROWS,
+    assert_refuses_alike,
+    deselect_when,
+    impl_name,
+    not_purepy,
+    numpy_only,
+)
 from numpy_groupies.validation import QUANTILE_METHOD_UNKNOWN, TEMPORAL_FUNCTION_REFUSED
 
 pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
@@ -556,6 +565,10 @@ def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_va
     )
 
 
+# the fill of one second in milliseconds, built in the kind of the values of the case
+_ONE_SECOND_IN_MS = "one second in ms"
+
+
 @deselect_when(
     lambda func, kind: kind.startswith("M") and func in ("cumsum", "nanmedian", "sum"),
     reason="numpy refuses these functions of dates",
@@ -564,14 +577,14 @@ def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_va
 @pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
 @pytest.mark.parametrize(
     "fill_value",
-    [7, np.int32(7), True, np.nan, np.float32("nan"), np.array(7), np.array(np.nan), "one second in ms"],
+    [7, np.int32(7), True, np.nan, np.float32("nan"), np.array(7), np.array(np.nan), _ONE_SECOND_IN_MS],
 )
 def test_fill_naming_temporal_value_is_taken(impl, func, kind, fill_value):
     # what is a value of the input is taken as the reference reads it: a
     # whole number of ticks, a value of the same kind in another unit, and the
     # missing value as a nan - the empty group holds it, a row of a skipped
     # label of the answers per row
-    if fill_value == "one second in ms":
+    if fill_value == _ONE_SECOND_IN_MS:
         fill_value = np.array(1000).astype(kind.replace("[s]", "[ms]"))[()]
     group_idx = np.array([0, 2, 0, -1])
     a = np.array([3, 5, 1, 2]).astype(kind)
@@ -587,8 +600,8 @@ def test_fill_naming_temporal_value_is_taken(impl, func, kind, fill_value):
 
 
 @pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax", "len", "nunique"])
-@pytest.mark.parametrize("form", ["plain", "along an axis", "skipping rows"])
-def test_position_or_count_refuses_temporal_fill(impl, func, form):
+@pytest.mark.parametrize("layout", [FLAT, ALONG_AXIS, SKIPPED_ROWS])
+def test_position_or_count_refuses_temporal_fill(impl, func, layout):
     # duration names no position and no count - writing its tick into int64
     # answer, or bending answer into dtype of fill, would swallow explicit fill.
     # Along an axis of two dimensions and with skipped rows as well, where the
@@ -596,9 +609,9 @@ def test_position_or_count_refuses_temporal_fill(impl, func, form):
     group_idx = np.array([0, 0, 2])
     a = np.array([10, 20, 30], dtype=np.int64).view("m8[s]")
     kwargs = {}
-    if form == "along an axis":
+    if layout == ALONG_AXIS:
         a, kwargs = np.stack([a, a]), {"axis": 1}
-    elif form == "skipping rows":
+    elif layout == SKIPPED_ROWS:
         group_idx, kwargs = np.array([0, -1, 2]), {"skip_negative_idx": True}
     with pytest.raises(TypeError, match="names no"):
         impl.aggregate(group_idx, a, func=func, size=3, fill_value=np.timedelta64(5, "s"), **kwargs)

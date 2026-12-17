@@ -113,6 +113,8 @@ def key_columns(rng: np.random.Generator, rows: int, groups: int | None) -> dict
 # the shapes of the big key columns, (rows, groups) in two scales: below and at
 # or above ``mt.LABEL_MT_MIN_VALUES``; no number of groups makes every value its own
 COLUMN_SCALES = ("small", "large")
+# the shape of no number of groups, which the test of the threads leaves out
+EVERY_VALUE_ONCE = "every value once"
 COLUMN_SHAPES: dict[str, dict[str, tuple[int, int | None]]] = {
     # the two sides of the floor itself
     "few groups": {"small": (mt.LABEL_MT_MIN_VALUES - 1, 7), "large": (mt.LABEL_MT_MIN_VALUES, 7)},
@@ -121,7 +123,7 @@ COLUMN_SHAPES: dict[str, dict[str, tuple[int, int | None]]] = {
     # so many new values that the chunks of the parallel path give up
     "few rows a group": {"small": (25_000, 6_000), "large": (250_000, 60_000)},
     # the growth of the table the values are kept in
-    "every value once": {"small": (70_000, None), "large": (700_000, None)},
+    EVERY_VALUE_ONCE: {"small": (70_000, None), "large": (700_000, None)},
 }
 
 

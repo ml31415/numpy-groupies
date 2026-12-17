@@ -13,12 +13,12 @@ from numpy_groupies.validation import NEGATIVE_INDICES, SCALAR_INPUT_REFUSED, TO
 
 
 @pytest.mark.parametrize("func", ["array", list])
-@pytest.mark.parametrize("order", ["normal", "reverse"])
-def test_values_of_group_keep_order_of_input(impl, func, order):
+@pytest.mark.parametrize("reverse", [False, True], ids=["normal", "reverse"])
+def test_values_of_group_keep_order_of_input(impl, func, reverse):
     """The values of a group are handed out in the order of the input, whatever the backend groups them by."""
     group_idx = np.repeat(np.arange(5), 4)
     a = np.arange(group_idx.size)
-    if order == "reverse":
+    if reverse:
         a = a[::-1]
 
     actual = impl.aggregate(group_idx, a, func=func)
