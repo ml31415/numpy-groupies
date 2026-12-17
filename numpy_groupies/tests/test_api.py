@@ -447,18 +447,21 @@ _EVERY_KIND_FUNCS = ("min", "first", "argmax", "nunique", "len", "sort")
 
 
 def _is_untaken_empty_labels_case(impl, func, size, layout, values):
-    """Pure python takes no axis, no labels of two dimensions and no dates, the topk neither of them,
-    an answer per row fills no cell of a size of two dimensions, the list of no rows of pure python has
-    no width of a row to compare; the inputs but floats are asked of some functions, the labels of two
-    dimensions of an array."""
-    if values != "floats" and func not in _EVERY_KIND_FUNCS:
+    """Whether no implementation takes the case, or another case asks it already."""
+    # the values but floats are asked of the functions that take every kind of value, flat and along an
+    # axis; the labels of two dimensions reach the same flat labels for every kind of value
+    if values != "floats" and (func not in _EVERY_KIND_FUNCS or layout == "in two dimensions"):
         return True
+    # pure python takes no axis, no labels of two dimensions and no dates
     if is_purepy(impl) and (layout != "flat" or values == "dates"):
         return True
-    if layout == "along an axis":
-        return func == "topk"
-    if layout == "in two dimensions":
-        return func == "topk" or values == "lists" or (answers_one_per_item(func) and size is not None)
+    # the topk takes no labels of an axis or of two dimensions
+    if layout != "flat" and func == "topk":
+        return True
+    # an answer per row has no row for a cell of a size of two dimensions: refused
+    if layout == "in two dimensions" and answers_one_per_item(func) and size is not None:
+        return True
+    # the list of no rows of pure python has no width of a row to compare
     return is_purepy(impl) and func == "topk" and size is None
 
 
@@ -477,7 +480,7 @@ def test_empty_labels_answer_as_the_reference(impl, func, size, layout, values):
         desired = aggregate_ref(group_idx, a, func=func, size=size)
     elif layout == "in two dimensions":
         group_idx = np.empty((2, 0), dtype=int)
-        size = None if size is None else (size, 2)
+        size = None if size is None else (size, size + 1)
         actual = impl.aggregate(group_idx, a, func=func, size=size)
         desired = aggregate_ref(group_idx, a, func=func, size=size)
         assert actual.shape == desired.shape

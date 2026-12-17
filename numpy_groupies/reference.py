@@ -822,9 +822,9 @@ def _resolve_labels(
         # the number of them, and no sequence of sizes
         raise ValueError(OUTPUT_SIZE_NOT_SCALAR)
     if group_idx.ndim > 1 and size is None:
-        if group_idx.shape[1]:
+        # labels of no column name no group in any of their dimensions (labels of no row name no dimension)
+        if group_idx.shape[1] or not group_idx.shape[0]:
             raise NotImplementedError(REFERENCE_NEEDS_SIZE)
-        # labels of no column name no group in any dimension
         size = (0,) * group_idx.shape[0]
 
     out_shape: tuple[int, ...]
