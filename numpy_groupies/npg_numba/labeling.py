@@ -30,7 +30,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.npg_numba import mt
-from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern
+from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern, rows_equal
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numpy.labeling import Factorization, check_label_room, label_dtype, sort_labels
 from numpy_groupies.npg_numpy.labeling import to_labels as to_labels_np
@@ -591,7 +591,7 @@ def _label_rows(
                 first_row[next_label - 1] = j
                 lab = np.uint64(next_label)
                 break
-            if table[slot, 0] == key and _rows_equal(patterns, first_row[lab - 1], j, width):
+            if table[slot, 0] == key and rows_equal(patterns, first_row[lab - 1], j, width):
                 break
             slot = (slot + 1) & mask
         labels[j] = np.int64(lab - 1)
@@ -641,15 +641,6 @@ def _rehash_patterns(table: npt.NDArray[np.uint64], size: int) -> npt.NDArray[np
         new_table[target, 0] = key
         new_table[target, 1] = lab
     return new_table
-
-
-@njit_stable
-def _rows_equal(patterns: npt.NDArray[np.uint8], first: int, second: int, width: int) -> bool:
-    """Whether the two rows of the byte matrix are the same pattern."""
-    for column in range(width):
-        if patterns[first, column] != patterns[second, column]:
-            return False
-    return True
 
 
 @njit_stable
