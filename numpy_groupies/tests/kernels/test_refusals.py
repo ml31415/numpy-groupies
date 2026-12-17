@@ -21,17 +21,17 @@ from numpy_groupies.tests.kernels.helpers import (
     INT_A,
 )
 from numpy_groupies.validation import (
-    ANSWER_OF_LABEL,
-    ANSWER_OF_SIZE,
     FILL_NOT_COUNT,
     FILL_NOT_POSITION,
     KERNEL_TEMPORAL_NOT_TAKEN,
+    LABEL_BEYOND_MEMORY,
     LENGTH_MISMATCH,
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
-    THE_ANSWER,
+    RESULT_BYTES_LIMIT,
+    SIZE_BEYOND_MEMORY,
     TOO_LARGE_FOR_SIZE,
-    compose_beyond_memory_message,
+    format_bytes,
 )
 
 # the input checks are written once, in the stub of the operation: one kernel
@@ -115,8 +115,9 @@ def _styles(kernel_name):
 
 # the answers of an order of magnitude no memory holds, of 8 bytes a group - as
 # every answer of the kernels of ``_FAULT_KERNELS`` of float64 values takes
-_LABEL_BEYOND_MEMORY = compose_beyond_memory_message(ANSWER_OF_LABEL + str(2**50) + THE_ANSWER, (2**50 + 1) * 8.0)
-_SIZE_BEYOND_MEMORY = compose_beyond_memory_message(ANSWER_OF_SIZE + str(2**50) + THE_ANSWER, 2**50 * 8.0)
+_LIMIT = format_bytes(RESULT_BYTES_LIMIT)
+_LABEL_BEYOND_MEMORY = LABEL_BEYOND_MEMORY.format(label=2**50, needed="9.0 PB", limit=_LIMIT)
+_SIZE_BEYOND_MEMORY = SIZE_BEYOND_MEMORY.format(size=2**50, needed="9.0 PB", limit=_LIMIT)
 
 _SAME_WORDS = [
     # (group_idx, values, size, the words of the kernel, the words of aggregate())

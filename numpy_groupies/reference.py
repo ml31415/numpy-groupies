@@ -26,8 +26,6 @@ from numpy_groupies.fills import (
 from numpy_groupies.registry import FuncName
 from numpy_groupies.typing import RavelOrder
 from numpy_groupies.validation import (
-    ANSWER_OF_LABEL,
-    ANSWER_OF_SIZE,
     BYTES_NOT_TAKEN,
     FILL_NOT_POSITION,
     FILL_TEMPORAL_NAMES_NO_ANSWER,
@@ -636,14 +634,14 @@ def _resolve_dtype_before_the_loop(
     return _resolve_result_dtype(call, a.dtype)
 
 
-def _refuse_an_answer_beyond_memory(itemsize: int, size: Any, n_groups: int, largest: object) -> None:
-    """Refuse an answer of ``n_groups`` groups of ``itemsize`` bytes (``k`` values of a row of a topk) that
+def _refuse_a_result_beyond_memory(itemsize: int, size: Any, n_groups: int, largest: object) -> None:
+    """Refuse a result of ``n_groups`` groups of ``itemsize`` bytes (``k`` values of a row of a topk) that
     does not fit the memory of the machine; it names the ``size``, or the ``largest`` label where no size
     is."""
     if size is None:
-        check_result_fits_memory(n_groups, itemsize, ANSWER_OF_LABEL, largest)
+        check_result_fits_memory(n_groups, itemsize, label=largest)
     else:
-        check_result_fits_memory(n_groups, itemsize, ANSWER_OF_SIZE, size)
+        check_result_fits_memory(n_groups, itemsize, size=size)
 
 
 # functions answering a flag, or a position/count: no fill widens their answer. Listed here, not read
@@ -976,7 +974,7 @@ def aggregate_ref(
         # an answer per item has no cell per group
         out_dtype = _resolve_dtype_before_the_loop(name, None if is_callers else call, a, dtype)
         itemsize = out_dtype.itemsize * (k if name == "topk" else 1)
-        _refuse_an_answer_beyond_memory(itemsize, size, n_groups, n_groups - 1)
+        _refuse_a_result_beyond_memory(itemsize, size, n_groups, n_groups - 1)
     computing = None if is_callers else _resolve_computing_dtype(name, call, a.dtype, dtype, fill_value)
 
     def _group_values(index: npt.NDArray[np.integer]) -> npt.NDArray[np.number]:
@@ -1108,7 +1106,7 @@ def aggregate_ref_along_axis(
         k = resolve_topk_count(kwargs.get("k", 5)) if name == "topk" else 1
         out_dtype = _resolve_dtype_before_the_loop(str(name), _REF_FUNCS.get(str(name)), a, kwargs.get("dtype"))
         n_cells = n_groups * int(np.prod(moved.shape[:-1]))
-        _refuse_an_answer_beyond_memory(out_dtype.itemsize * k, size, n_cells, n_groups - 1)
+        _refuse_a_result_beyond_memory(out_dtype.itemsize * k, size, n_cells, n_groups - 1)
     results = [
         aggregate_ref(labels, moved[index], func=func, size=n_groups, **kwargs)
         for index in np.ndindex(*moved.shape[:-1])

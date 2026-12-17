@@ -17,8 +17,6 @@ from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar
 from numpy_groupies.validation import (
-    ANSWER_OF_LABEL,
-    ANSWER_OF_SIZE,
     ANSWER_OUT_OF_RANGE,
     FILL_IS_STRING_OF_ARRAY,
     FILL_NOT_A_STRING,
@@ -31,14 +29,15 @@ from numpy_groupies.validation import (
     INT64_MIN,
     INTEGER_KINDS,
     KIND_WORDS,
+    LABEL_BEYOND_MEMORY,
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
-    THE_ANSWER,
+    RESULT_BYTES_LIMIT,
+    SIZE_BEYOND_MEMORY,
     TOO_LARGE_SIZE_PREFIX,
     LossyConversionError,
     OutOfRangeError,
     check_size_fits_memory,
-    compose_beyond_memory_message,
     count_groups,
     count_groups_fitting_memory,
     format_bytes,
@@ -505,12 +504,6 @@ def _format_bytes_overload(n_bytes: Any) -> Callable[..., str]:
     return format_bytes
 
 
-@register_overload(compose_beyond_memory_message, strict=False)
-def _compose_beyond_memory_message_overload(cause: Any, n_bytes: Any) -> Callable[..., str]:
-    """``validation.compose_beyond_memory_message`` in compiled code: the python function itself, compiled."""
-    return compose_beyond_memory_message
-
-
 @register_overload(count_groups_fitting_memory, strict=False)
 def _count_groups_fitting_memory_overload(itemsize: Any) -> Callable[..., int]:
     """``validation.count_groups_fitting_memory`` in compiled code: the python function itself, compiled."""
@@ -520,10 +513,12 @@ def _count_groups_fitting_memory_overload(itemsize: Any) -> Callable[..., int]:
 @njit_stable
 def raise_label_beyond_memory(largest: int, itemsize: int) -> None:
     """Raise the complaint about a label whose result array of ``itemsize`` bytes a group does not fit the
-    memory, as ``validation.count_groups``; a function of its own, like ``raise_too_large_for_size``."""
+    memory, as ``validation.count_groups``; a function of its own, like ``raise_too_large_for_size``.
+    Compiled code has no ``str.format``: the placeholders of the template are replaced one by one."""
     # (one past the label in floats: one past the largest uint64 is no integer of compiled code)
-    n_bytes = (float(largest) + 1.0) * itemsize
-    raise OutOfRangeError(compose_beyond_memory_message(ANSWER_OF_LABEL + str(largest) + THE_ANSWER, n_bytes))
+    needed = format_bytes((float(largest) + 1.0) * itemsize)
+    message = LABEL_BEYOND_MEMORY.replace("{label}", str(largest)).replace("{needed}", needed)
+    raise OutOfRangeError(message.replace("{limit}", format_bytes(RESULT_BYTES_LIMIT)))
 
 
 @njit_stable
@@ -532,8 +527,9 @@ def raise_size_beyond_memory(group_idx: npt.NDArray[np.integer], size: int, item
     memory, as ``validation.check_size_fits_memory``: a label beyond the size is the complaint first."""
     if count_groups(group_idx) > size:
         raise_too_large_for_size(size)
-    n_bytes = float(size) * itemsize
-    raise OutOfRangeError(compose_beyond_memory_message(ANSWER_OF_SIZE + str(size) + THE_ANSWER, n_bytes))
+    needed = format_bytes(float(size) * itemsize)
+    message = SIZE_BEYOND_MEMORY.replace("{size}", str(size)).replace("{needed}", needed)
+    raise OutOfRangeError(message.replace("{limit}", format_bytes(RESULT_BYTES_LIMIT)))
 
 
 def read_itemsize(dtype: np.dtype) -> int:

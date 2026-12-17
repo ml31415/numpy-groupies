@@ -9,10 +9,8 @@ from numpy_groupies import machine
 from numpy_groupies.validation import (
     INT64_MAX,
     RESULT_BYTES_LIMIT,
-    RESULT_BYTES_LIMIT_WORDS,
     OutOfRangeError,
     count_groups,
-    format_bytes,
 )
 
 _CPUINFO = """
@@ -94,10 +92,8 @@ def test_machine_is_read_once_at_import(monkeypatch):
     if not known:
         assert machine.MEMORY_LIMIT_BYTES is None
         assert RESULT_BYTES_LIMIT == INT64_MAX
-        assert RESULT_BYTES_LIMIT_WORDS == "the 9.2 EB an int64 counts"
     else:
         assert RESULT_BYTES_LIMIT == machine.MEMORY_LIMIT_BYTES == min(known)
-        assert RESULT_BYTES_LIMIT_WORDS == f"the {format_bytes(min(known))} of memory of this machine"
 
     def refuse(name):
         raise AssertionError(f"the system was asked for {name} again")

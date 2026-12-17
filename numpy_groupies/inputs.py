@@ -13,8 +13,6 @@ from numpy_groupies.fills import resolve_fill_value
 from numpy_groupies.functions import answers_one_per_item, answers_position
 from numpy_groupies.typing import AFillValue, AResult, AScalar, RavelOrder, ValidatedInput
 from numpy_groupies.validation import (
-    ANSWER_OF_LABEL,
-    ANSWER_OF_SIZE,
     AXIS_GROUP_IDX_NDIM,
     AXIS_GROUP_IDX_NOT_BROADCAST,
     AXIS_LENGTH_MISMATCH,
@@ -496,9 +494,9 @@ def check_call_result_fits_memory(
     if not is_result_beyond_memory(n_groups, itemsize) or answers_one_per_item(func):
         return
     if size is None:
-        check_result_fits_memory(n_groups, itemsize, ANSWER_OF_LABEL, largest)
+        check_result_fits_memory(n_groups, itemsize, label=largest)
     elif axis is None and validated.ndim_idx <= 1:
         # (a label beyond the size first, also where the caller left the bounds to the kernels)
         check_size_fits_memory(validated.group_idx, n_groups, itemsize)
     else:
-        check_result_fits_memory(n_groups, itemsize, ANSWER_OF_SIZE, size)
+        check_result_fits_memory(n_groups, itemsize, size=size)

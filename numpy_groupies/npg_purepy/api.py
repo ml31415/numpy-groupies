@@ -42,8 +42,6 @@ from numpy_groupies.registry import (
     resolve_numpy_function,
 )
 from numpy_groupies.validation import (
-    ANSWER_OF_LABEL,
-    ANSWER_OF_SIZE,
     BYTES_NOT_TAKEN,
     FILL_NOT_A_STRING,
     GROUP_IDX_TOO_MANY_DIMS,
@@ -376,9 +374,9 @@ def aggregate(
     if op not in _ONE_PER_ITEM:
         # (a list of k a group of a topk)
         if requested_size is None:
-            check_result_fits_memory(size, _LIST_ITEM_BYTES * max(k, 1), ANSWER_OF_LABEL, size - 1)
+            check_result_fits_memory(size, _LIST_ITEM_BYTES * max(k, 1), label=size - 1)
         else:
-            check_result_fits_memory(size, _LIST_ITEM_BYTES * max(k, 1), ANSWER_OF_SIZE, requested_size)
+            check_result_fits_memory(size, _LIST_ITEM_BYTES * max(k, 1), size=requested_size)
 
     if is_scalar_input(vals):
         check_scalar_input(funcname)

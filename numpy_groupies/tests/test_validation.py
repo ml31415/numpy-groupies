@@ -22,7 +22,7 @@ from numpy_groupies import validation
 from numpy_groupies.tests.helpers import compose_import_blocker
 from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
-    RESULT_BYTES_LIMIT_WORDS,
+    RESULT_BYTES_LIMIT,
     LossyConversionError,
     OutOfRangeError,
     check_complex_dtype,
@@ -908,16 +908,12 @@ def test_check_topk_input():
     assert str(raised.value) == "the topk needs a flat group index, because its answer is a matrix with a row per group"
 
 
-def test_count_groups_answers_a_python_int():
-    """One past the largest label, also beyond int64; without a dtype of the answer nothing is refused."""
+def test_count_groups_returns_a_python_int():
+    """One past the largest label, also beyond int64; without the bytes of a group nothing is refused."""
     assert count_groups(np.array([0, 2**63], dtype=np.uint64)) == 2**63 + 1
     assert count_groups([0, 2**64]) == 2**64 + 1
     assert count_groups(np.array([-1, -2])) == 0
     assert count_groups(np.array([0, 2**20]), 8) == 2**20 + 1
-
-
-# the end of every complaint about an answer beyond the memory: the memory of the machine the tests run on
-_BEYOND_MEMORY = ", more than " + RESULT_BYTES_LIMIT_WORDS + ". Use npg.to_labels(group_idx) to compact sparse labels."
 
 
 @pytest.mark.parametrize(
@@ -925,34 +921,44 @@ _BEYOND_MEMORY = ", more than " + RESULT_BYTES_LIMIT_WORDS + ". Use npg.to_label
     [
         (
             lambda: count_groups(np.array([0, 2**50]), 8),
-            "group_idx holds the label 1125899906842624: the answer would take 9.0 PB",
+            (
+                "group_idx holds the label 1125899906842624: the result would take 9.0 PB, more than the {limit} of "
+                "memory of this machine. Use npg.to_labels(group_idx) to compact sparse labels."
+            ),
         ),
         # one past the largest uint64, which no uint64 holds
         (
             lambda: count_groups(np.array([0, 2**64 - 1], dtype=np.uint64), 8),
-            "group_idx holds the label 18446744073709551615: the answer would take 147.6 EB",
+            (
+                "group_idx holds the label 18446744073709551615: the result would take 147.6 EB, more than the {limit} "
+                "of memory of this machine. Use npg.to_labels(group_idx) to compact sparse labels."
+            ),
         ),
         (
             lambda: check_size_fits_memory(np.array([0, 1]), 2**50, 1),
-            "size is 1125899906842624: the answer would take 1.1 PB",
+            "size is 1125899906842624: the result would take 1.1 PB, more than the {limit} of memory of this machine.",
         ),
         # a row of k values a group (a topk)
         (
             lambda: check_size_fits_memory(np.array([0, 1]), 2**20, 8 * 2**30),
-            "size is 1048576: the answer would take 9.0 PB",
+            "size is 1048576: the result would take 9.0 PB, more than the {limit} of memory of this machine.",
         ),
-        # the answer of a callable of the caller, in the dtype its answers decided
+        # the result of a callable of the caller, in the dtype its results decided
         (
             lambda: check_groups_fit_memory(2**50, 8),
-            "an answer of 1125899906842624 groups would take 9.0 PB",
+            (
+                "a result of 1125899906842624 groups would take 9.0 PB, more than the {limit} of memory of this "
+                "machine. Use npg.to_labels(group_idx) to compact sparse labels."
+            ),
         ),
     ],
     ids=["label", "label of uint64", "size", "size of rows of k", "groups"],
 )
 def test_result_beyond_memory_is_refused_in_words(call, message):
+    """``{limit}``: the memory of the machine the tests run on."""
     with pytest.raises(OutOfRangeError) as raised:
         call()
-    assert str(raised.value) == message + _BEYOND_MEMORY
+    assert str(raised.value) == message.format(limit=format_bytes(RESULT_BYTES_LIMIT))
 
 
 @pytest.mark.parametrize(
