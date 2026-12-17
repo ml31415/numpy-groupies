@@ -25,8 +25,6 @@ from numpy_groupies.validation import (
     FILL_NOT_BOOLEAN,
     FILL_NOT_CONVERTIBLE,
     FILL_STRING_TOO_LONG,
-    NUMERIC_KINDS,
-    PYTHON_KINDS,
     LossyConversionError,
     check_fill_is_one_value,
     check_fill_kind,
@@ -41,7 +39,6 @@ from numpy_groupies.validation import (
     is_integer_dtype,
     is_string_dtype,
     position_or_count_refusal,  # noqa: F401
-    resolve_dtype_kind,
     resolve_position_or_count_fill,
     resolve_result_fill_number,
 )
@@ -59,10 +56,14 @@ def nan_of(dtype: npt.DTypeLike | None) -> AScalar:
 
 
 def default_fill_value(func: FuncName | Callable[..., AScalar], dtype: npt.DTypeLike | None = None) -> AFillValue:
-    """The value ``aggregate`` uses for groups missing from ``group_idx``.
+    """The value ``aggregate`` uses for groups missing from ``group_idx``, in an answer of ``dtype``.
 
-    ``func`` may be a name, an alias or a callable; ``dtype=None`` assumes a
-    floating result.
+    ``dtype`` is the dtype of the answer, not of the values: the default has to fit the answer, so
+    the answer's dtype is decided first (``min`` of ``int32`` values answers ``int32`` and fills
+    ``0``, ``mean`` of them answers ``float64`` and fills a nan).  ``dtype=None`` assumes a float
+    answer.  The dtype is not checked against the function: ``mean`` with ``int32`` answers ``0``,
+    the fill of an integer answer, although ``aggregate`` refuses that dtype for ``mean``.  ``func``
+    may be a name, an alias or a callable.
     """
     return resolve_fill_value(func, DEFAULT_FILL_VALUE, float if dtype is None else dtype)
 
@@ -166,11 +167,6 @@ def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.D
     target = dtype if dtype is not None else (bool if answers_flag(func_name) else None)
     if target is None or (dtype is None and fill_value is DEFAULT_FILL_VALUE):
         return
-    if not (isinstance(target, type) and target in PYTHON_KINDS) and resolve_dtype_kind(target) in NUMERIC_KINDS:
-        # (the default is resolved against the dtype, not its name or scalar type)
-        import numpy as np
-
-        target = np.dtype(target)
     key = cast("str | Callable[..., AScalar]", func_name)
     resolve_result_fill_number(resolve_fill_value(key, fill_value, target), target, requested=True)
 

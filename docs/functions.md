@@ -233,6 +233,8 @@ npg.default_fill_value("min", int)       # 0
 npg.default_fill_value("argmin")         # -1
 ```
 
+The `dtype` is the dtype of the answer, not of the values: decide it first (`mean` of integers answers `float64`), then ask for its fill. The dtype is not checked against the function: `npg.default_fill_value("mean", np.int32)` is `0`, the fill of an integer answer, although `aggregate` refuses an integer dtype for `mean`.
+
 ## Temporal values
 
 `datetime64` and `timedelta64` input answers in the unit of the input, and its missing value is `NaT`. A `NaT` behaves like the NaN of floats in the reductions, `all` and `any` included: the plain forms carry it, it is truthy, and the `nan` forms leave it out. The mean, the median and the quantiles are computed exactly on the ticks, the fraction of a tick cut towards zero as numpy cuts the mean - one rule for the three, so the median is the quantile at `q=0.5` (where numpy's quantile differs, numpy/numpy#33692). The position of a quantile, `q * (n - 1)`, is a float, and the answer is exact for that float position: a decimal `q` whose position lies a few ulp below a whole index answers the tick below it, as pandas does, where numpy anchors at the upper tick - `percentile(29)` of the 101 seconds `0s` to `100s` is `28s` (#310).
@@ -322,7 +324,7 @@ Small tools around `aggregate`, all exported from the package root. They need Nu
 | `to_labels(values, *, sort=False, dtype=np.intp)` | Labels the values by their equality, the labels counting in the order of the first appearance (as `pandas.factorize` does) or, with `sort=True`, in the sorted order of the values. Answers the labels and the values of the labels, the labels in the integer `dtype` asked for. `factorize` is the same function under the name of pandas. |
 | `combine_labels(label_arrays)`               | Combines several label vectors into one, every distinct combination getting an id of its own (a mixed radix code over the columns). |
 | `label_periods(values, freq="day")`       | Groups the datetimes into the periods of a calendar — `year`, `quarter`, `month`, `week`, `day`, `hour`, `minute`, `second` and the smaller ones. Answers the labels and the starts of the periods. |
-| `default_fill_value(func, dtype=None)`       | The `fill_value` `aggregate` would use for empty groups, see [Fill values](#fill-values). `func` may be a name, an alias or a callable; pass the `dtype` of your real output to get the value that would actually be used. |
+| `default_fill_value(func, dtype=None)`       | The `fill_value` `aggregate` would use for empty groups, see [Fill values](#fill-values). `func` may be a name, an alias or a callable; pass the `dtype` of the answer (not of the values) to get the value that would actually be used. |
 | `purge_cache()`                               | Removes the cached compiles of the Numba backend — the directory `$NUMBA_CACHE_DIR` (or `~/.cache/numba/numpy_groupies`) and the leftovers of the versions that cached next to their source. Returns the number of the files removed. Needs no NumPy. Pass `cache_dir` and `source_tree` to sweep other directories than the ones of the package. |
 
 `uaggregate` is the only one worth reaching for daily — it is `aggregate(...)[group_idx]` in one call, and a typical use is demeaning within groups:
