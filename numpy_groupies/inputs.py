@@ -476,10 +476,12 @@ def check_answer_memory_of_input(
     axis: int | None,
     func: str | Callable[..., AScalar] | None,
     dtype: np.dtype,
+    cells: int = 1,
 ) -> None:
     """Refuse the answer of a validated call that takes more than the memory of the machine
     (``validation.check_answer_memory``): its groups - the cells of every dimension of the answer -
-    of ``dtype``.  An answer per row has no cell per group.
+    of ``cells`` values of ``dtype`` (the row of ``k`` of a topk).  An answer per row has no cell per
+    group.
 
     It names the ``size`` of the caller, or the largest label: along the axis, or of every row of
     labels of more dimensions.  ``size=2**50`` of float64 is an answer of 9.0 PB.
@@ -492,9 +494,9 @@ def check_answer_memory_of_input(
         dims = [int(dim) for dim in np.ravel(validated.size)]
         n_groups = math.prod(dims)
         largest = dims[axis] - 1 if axis is not None else tuple(dim - 1 for dim in dims)
-    if not is_answer_beyond_memory(n_groups, dtype.itemsize) or answers_one_per_item(func):
+    if not is_answer_beyond_memory(n_groups, dtype.itemsize, cells) or answers_one_per_item(func):
         return
     if size is None:
-        check_answer_memory(n_groups, dtype.itemsize, ANSWER_OF_LABEL, largest)
+        check_answer_memory(n_groups, dtype.itemsize, ANSWER_OF_LABEL, largest, cells)
     else:
-        check_answer_memory(n_groups, dtype.itemsize, ANSWER_OF_SIZE, size)
+        check_answer_memory(n_groups, dtype.itemsize, ANSWER_OF_SIZE, size, cells)

@@ -418,7 +418,10 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         except TypeError:
             # unhashable dtype/fill_value - resolve without the cache
             dtype, fill_value = _resolve_dtype_fill_plan(func, a_key, dtype, fill_value, n_key, scalar)
-        check_answer_memory_of_input(validated, size, axis, func, np.dtype(dtype))
+        # (a row of k values a group of a topk)
+        check_answer_memory_of_input(
+            validated, size, axis, func, np.dtype(dtype), int(extra[0]) if func == "topk" else 1
+        )
         if scalar:
             # (only sum, prod and len take a scalar; the plan refuses others)
             a = np.full(len(group_idx), a)

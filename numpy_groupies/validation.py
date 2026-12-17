@@ -353,27 +353,30 @@ def _dtype_kind(dtype: Any) -> str | None:
         return None
 
 
-def count_groups(group_idx: npt.NDArray[np.integer] | Sequence[int], dtype: np.dtype | None = None) -> int:
+def count_groups(
+    group_idx: npt.NDArray[np.integer] | Sequence[int], dtype: np.dtype | None = None, cells: int = 1
+) -> int:
     """The number of groups the labels name: one past the largest label, 0 where all are negative or there
     is none.
 
     A python int, also for labels of uint64 beyond int64.  With the ``dtype`` of the answer, an answer of so
-    many groups that takes more than the memory of the machine is refused (``check_answer_memory``):
-    ``count_groups(np.array([0, 2**50]), np.dtype(np.float64))`` asks for 9.0 PB.
+    many groups of ``cells`` values (the ``k`` of a topk) that takes more than the memory of the machine is
+    refused (``check_answer_memory``): ``count_groups(np.array([0, 2**50]), np.dtype(np.float64))`` asks
+    for 9.0 PB.
     """
     if len(group_idx) == 0:
         return 0
     largest = int(max(group_idx) if isinstance(group_idx, Sequence) else group_idx.max())
     n_groups = max(largest + 1, 0)
     if dtype is not None:
-        check_answer_memory(n_groups, dtype.itemsize, ANSWER_OF_LABEL, largest)
+        check_answer_memory(n_groups, dtype.itemsize, ANSWER_OF_LABEL, largest, cells)
     return n_groups
 
 
-def check_size_memory(size: int, dtype: np.dtype) -> None:
-    """Refuse a ``size`` whose answer in ``dtype`` takes more than the memory of the machine
-    (``check_answer_memory``)."""
-    check_answer_memory(size, dtype.itemsize, ANSWER_OF_SIZE, size)
+def check_size_memory(size: int, dtype: np.dtype, cells: int = 1) -> None:
+    """Refuse a ``size`` whose answer of ``cells`` values of ``dtype`` a group takes more than the memory of
+    the machine (``check_answer_memory``)."""
+    check_answer_memory(size, dtype.itemsize, ANSWER_OF_SIZE, size, cells)
 
 
 # the decimal units of a number of bytes
@@ -412,8 +415,8 @@ def compose_answer_beyond_memory(cause: str, n_groups_text: str, n_groups: float
 
     ``n_groups_text`` is the exact number, ``n_groups`` the one the bytes are counted of.  Concatenation
     only: compiled code composes it too.  Example: "group_idx holds the label 1700000000: an answer of
-    1700000001 groups of 8 bytes takes 13.6 GB, more than the 7.6 GB of memory of this machine - npg.to_labels(group_idx)
-    makes dense labels of sparse ones".
+    1700000001 groups of 8 bytes takes 13.6 GB, more than the 7.6 GB of memory of this machine -
+    npg.to_labels(group_idx) makes dense labels of sparse ones".
     """
     return (
         cause
@@ -430,27 +433,30 @@ def compose_answer_beyond_memory(cause: str, n_groups_text: str, n_groups: float
     )
 
 
-def count_most_groups(itemsize: int) -> int:
-    """The most groups of ``itemsize`` bytes an answer may have: as many as the memory of the machine
-    (``ANSWER_BYTES_LIMIT``) holds."""
-    return ANSWER_BYTES_LIMIT // max(itemsize, 1)
+def count_most_groups(itemsize: int, cells: int = 1) -> int:
+    """The most groups of ``cells`` values of ``itemsize`` bytes an answer may have: as many as the memory
+    of the machine (``ANSWER_BYTES_LIMIT``) holds.  Divided twice, so that compiled code multiplies no
+    large ``cells`` beyond int64 (the same number)."""
+    return ANSWER_BYTES_LIMIT // max(itemsize, 1) // max(cells, 1)
 
 
-def is_answer_beyond_memory(n_groups: int, itemsize: int) -> bool:
-    """Whether an answer of ``n_groups`` groups of ``itemsize`` bytes takes more than the memory of the
-    machine."""
-    return n_groups > count_most_groups(itemsize)
+def is_answer_beyond_memory(n_groups: int, itemsize: int, cells: int = 1) -> bool:
+    """Whether an answer of ``n_groups`` groups of ``cells`` values of ``itemsize`` bytes takes more than the
+    memory of the machine."""
+    return n_groups > count_most_groups(itemsize, cells)
 
 
-def check_answer_memory(n_groups: int, itemsize: int, cause: str, named: object) -> None:
-    """Refuse an answer of ``n_groups`` groups of ``itemsize`` bytes that takes more than the memory of the
-    machine (``ANSWER_BYTES_LIMIT``) with an ``OutOfRangeError``, before anything is allocated: it would fail
-    in other words, or swap.  ``cause`` names what asks for so many groups, ``ANSWER_OF_LABEL`` or
-    ``ANSWER_OF_SIZE``, and ``named`` the label or the size (written out only for the complaint).
+def check_answer_memory(n_groups: int, itemsize: int, cause: str, named: object, cells: int = 1) -> None:
+    """Refuse an answer of ``n_groups`` groups of ``cells`` values of ``itemsize`` bytes (a row of ``k`` a
+    group of a topk) that takes more than the memory of the machine (``ANSWER_BYTES_LIMIT``) with an
+    ``OutOfRangeError``, before anything is allocated: it would fail in other words, or swap.  ``cause``
+    names what asks for so many groups, ``ANSWER_OF_LABEL`` or ``ANSWER_OF_SIZE``, and ``named`` the label or
+    the size (written out only for the complaint).
     """
-    if is_answer_beyond_memory(n_groups, itemsize):
+    if is_answer_beyond_memory(n_groups, itemsize, cells):
+        group_bytes = itemsize * max(cells, 1)
         raise OutOfRangeError(
-            compose_answer_beyond_memory(cause + str(named), str(n_groups), float(n_groups), itemsize)
+            compose_answer_beyond_memory(cause + str(named), str(n_groups), float(n_groups), group_bytes)
         )
 
 

@@ -374,10 +374,11 @@ def aggregate(
 
     _check_labels(idx, size, skip_negative_idx, is_topk=op is _topk)
     if op not in _ONE_PER_ITEM:
+        # (a list of k a group of a topk)
         if requested_size is None:
-            check_answer_memory(size, _LIST_ITEM_BYTES, ANSWER_OF_LABEL, size - 1)
+            check_answer_memory(size, _LIST_ITEM_BYTES, ANSWER_OF_LABEL, size - 1, k)
         else:
-            check_answer_memory(size, _LIST_ITEM_BYTES, ANSWER_OF_SIZE, requested_size)
+            check_answer_memory(size, _LIST_ITEM_BYTES, ANSWER_OF_SIZE, requested_size, k)
 
     if is_scalar_input(vals):
         check_scalar_input(funcname)

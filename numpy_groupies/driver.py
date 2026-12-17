@@ -236,7 +236,8 @@ def aggregate_with(
         # the kind of a fill is asked of the values, not of the answer
         check_fill_kind(fill_value, getattr(a, "dtype", None))
         dtype, fill_value = resolve_dtype_and_fill(funcname, dtype, fill_value, requested)
-        check_answer_memory_of_input(validated, size, axis, funcname, dtype)
+        # (a row of k values a group of a topk)
+        check_answer_memory_of_input(validated, size, axis, funcname, dtype, kwargs["k"] if funcname == "topk" else 1)
         marker = position_marker(validated, fill_value)
         op_fill = marker if keep is None else skipped_rows_marker(funcname, marker)
         ret = op(group_idx, a, flat_size, fill_value=op_fill, dtype=dtype, **kwargs)

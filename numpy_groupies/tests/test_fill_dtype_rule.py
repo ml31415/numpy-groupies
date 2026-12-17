@@ -291,10 +291,15 @@ _REFUSED_CALLS = [
     ),
     *_calls(["a", "bb", "c"])({"func": "first", "dtype": "U1"}),
     # an answer larger than the memory of the machine, refused before it is
-    # allocated: of a label, of a size, of a label of uint64 beyond int64
+    # allocated: of a label, of a size, of the rows of k of a topk, of a label
+    # of uint64 beyond int64 and of the largest labels, one past which no
+    # label dtype holds (the compiled count of numba sees them all)
     *_calls(FLOATS[:2], np.array([0, 2**50]))({"func": "sum"}, {"func": "mean"}),
     *_calls(FLOATS[:2], np.array([0, 1]))({"func": "sum", "size": 2**50}),
+    *_calls(FLOATS[:2], np.array([0, 2**20]))({"func": "topk", "k": 2**30}),
     *_calls(FLOATS[:2], np.array([0, 2**63], dtype=np.uint64))({"func": "sum"}),
+    *_calls(FLOATS[:2], np.array([0, 2**64 - 1], dtype=np.uint64))({"func": "sum"}),
+    *_calls(FLOATS[:2], np.array([0, 2**63 - 1]))({"func": "sum"}),
 ]
 
 # the calls of the sweep the reference answers
@@ -438,6 +443,8 @@ _REFUSED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3), int), {"func": "sort", "dtype": np.int64, "axis": 1}),
     # a position of dates beyond intp, which a mark stands in for along an axis (#338)
     (GROUP_IDX, np.ones((2, 3), int).astype("M8[D]"), {"func": "argmax", "fill_value": 2**63, "axis": 1}),
+    # an answer larger than the memory: the groups along the axis in every cell across it
+    (np.array([0, 2**50]), np.ones((3, 2)), {"func": "sum", "axis": 1}),
 ]
 _ANSWERED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "fill_value": 1.5, "axis": 1}),

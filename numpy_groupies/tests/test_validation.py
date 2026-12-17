@@ -940,8 +940,13 @@ _BEYOND_MEMORY = (
             lambda: check_size_memory(2**50, np.dtype(np.bool_)),
             "size is 1125899906842624: an answer of 1125899906842624 groups of 1 byte takes 1.1 PB",
         ),
+        # a row of k values a group (a topk)
+        (
+            lambda: check_size_memory(2**20, np.dtype(np.float64), 2**30),
+            "size is 1048576: an answer of 1048576 groups of 8589934592 bytes takes 9.0 PB",
+        ),
     ],
-    ids=["label", "label of uint64", "size"],
+    ids=["label", "label of uint64", "size", "size of rows of k"],
 )
 def test_answer_beyond_memory_is_refused_in_words(call, message):
     with pytest.raises(OutOfRangeError) as raised:

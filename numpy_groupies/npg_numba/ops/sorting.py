@@ -338,7 +338,8 @@ def _topk_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
         k: int,
         largest: bool,
     ) -> npt.NDArray[np.number]:
-        n_groups = resolve_max_groups(group_idx, n_groups_requested, out_dtype)
+        # (a row of k values a group)
+        n_groups = resolve_max_groups(group_idx, n_groups_requested, out_dtype, k)
         counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
         out = np.full((n_groups, k), fill_value, out_dtype)
         if k == 0:
@@ -375,8 +376,8 @@ def _topk_mt_driver_factory(
         # count_groups is inlined here so prange spreads its scan (see
         # _count_groups_overload)
         if n_groups_requested >= 0:
-            check_size_memory(n_groups_requested, out_dtype)
-        n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx, out_dtype)
+            check_size_memory(n_groups_requested, out_dtype, k)
+        n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx, out_dtype, k)
         setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_TOPK, n_threads, skip_negative_idx)
         if setup is None:
             return driver(group_idx, a, n_groups, out_dtype, aux_dtype, fill_value, skip_negative_idx, k, largest)

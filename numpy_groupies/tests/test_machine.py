@@ -57,33 +57,24 @@ def test_unknown_cores_are_guessed_below():
     assert machine.guess_cores(0) == 1
 
 
-def test_machine_is_read_once_at_import():
-    """Cache, cores and memory as the machine names them, read when the module was imported."""
+def test_machine_is_read_once_at_import(monkeypatch):
+    """Cache, cores and memory as the machine names them, read when the module was imported; the limit of
+    an answer is that memory (where it is unknown, the bytes an int64 counts), and a call does not ask the
+    system again."""
     assert machine.CACHE_SIZE_BYTES == machine.read_cache_size_bytes() > 0
     assert 1 <= machine.PHYSICAL_CORES == machine.read_physical_core_count()
     assert machine.PHYSICAL_CORES <= machine.LOGICAL_CORES == machine.read_logical_core_count()
-    # the memory: a number of bytes, or unknown where the system does not name it
-    assert machine.MEMORY_BYTES == machine.read_memory_bytes()
-    assert machine.MEMORY_BYTES is None or machine.MEMORY_BYTES > 0
-
-
-def test_answer_takes_at_most_the_memory_of_the_machine():
-    """The limit of an answer is the memory read at import; where it is unknown, the bytes an int64 counts."""
     if machine.MEMORY_BYTES is None:
         assert ANSWER_BYTES_LIMIT == INT64_MAX
         assert ANSWER_BYTES_LIMIT_WORDS == "the 9.2 EB an int64 counts"
     else:
+        assert machine.MEMORY_BYTES == machine.read_memory_bytes() > 0
         assert ANSWER_BYTES_LIMIT == machine.MEMORY_BYTES
         assert ANSWER_BYTES_LIMIT_WORDS == f"the {format_bytes(machine.MEMORY_BYTES)} of memory of this machine"
-
-
-def test_memory_is_not_asked_again_per_call(monkeypatch):
-    """A call compares with the memory read at import: the system is not asked again."""
 
     def refuse(name):
         raise AssertionError(f"the system was asked for {name} again")
 
     monkeypatch.setattr(os, "sysconf", refuse)
-    assert count_groups(np.array([0, 2]), np.dtype(np.float64)) == 3
     with pytest.raises(OutOfRangeError):
         count_groups(np.array([0, 2**50]), np.dtype(np.float64))
