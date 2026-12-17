@@ -16,6 +16,12 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 5. **Rather uniform than documented.** A behaviour that explains itself is preferred over one that needs a paragraph.
 6. **A `TypeError` for the wrong kind, a `DtypeValueError` for a value the dtype does not hold.** A string as the fill of numbers is a `TypeError`. A number the dtype does not hold is one of two subclasses of `numpy_groupies.DtypeValueError`, itself a `ValueError`: out of the range of the dtype (`300` in `int8`, an infinity among integers, a tick beyond `int64`, an answer beyond a narrower integer dtype, more labels than the dtype of the labels counts) an `OutOfRangeError`, which is an `OverflowError` as well, so that either `except` catches it; inside the range but held only with a loss (`3.5` or a nan among integers, `-1500 ms` among seconds, a string fill longer than the strings of an answer that does not widen) a `LossyConversionError`. All three are public from `numpy_groupies` (#357). The exactness checks of the integer `mean` and variance stay a plain `OverflowError`: a limit of the exact computation, no value a dtype does not hold.
 
+## Arguments
+
+| Rule | Decided in | Status |
+|---|---|---|
+| A keyword that is no argument of `aggregate` and none of the function is a `TypeError`, in every implementation: `sum` refuses `fill_valeu=-1`, `mean` refuses `q=0.5`. A callable of the caller takes no keyword at all; it is called with the values of a group alone. | #374, #378 | in force |
+
 ## Labels and skipped rows
 
 | Rule | Decided in | Status |

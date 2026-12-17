@@ -31,11 +31,12 @@ from numpy_groupies.tests.helpers import (
     random_values,
 )
 from numpy_groupies.validation import (
-    CALLABLE_TAKES_NO_DDOF,
+    CALLABLE_TAKES_NO_ARGUMENT,
     FILL_NONE_NOT_HELD,
     FILL_NOT_COUNT,
     FILL_NOT_POSITION,
     FUNC_NOT_A_FUNCTION,
+    FUNCTION_TAKES_NO_ARGUMENT,
     OUT_ONLY_NUMBA,
     TEMPORAL_VALUES_NOT_SUPPORTED,
 )
@@ -588,12 +589,28 @@ _VALIDATION_CASES = [
         "too large",
     ),
     (
+        "a misspelled argument",
+        np.array([0, 0, 1]),
+        np.array([1.0, 2.0, 3.0]),
+        {"fill_valeu": -1},
+        TypeError,
+        re.escape(FUNCTION_TAKES_NO_ARGUMENT.format(func="sum", argument="fill_valeu")),
+    ),
+    (
+        "an argument of the sort to the topk, a function of a path of its own",
+        np.array([0, 0, 1]),
+        np.array([1.0, 2.0, 3.0]),
+        {"func": "topk", "k": 1, "reverse": True},
+        TypeError,
+        re.escape(FUNCTION_TAKES_NO_ARGUMENT.format(func="topk", argument="reverse")),
+    ),
+    (
         "ddof of a callable of the caller, called with the values of a group alone",
         np.array([0, 0, 1]),
         np.array([1.0, 2.0, 3.0]),
         {"func": _first_value, "ddof": 1},
         TypeError,
-        re.escape(CALLABLE_TAKES_NO_DDOF.format(func="_first_value")),
+        re.escape(CALLABLE_TAKES_NO_ARGUMENT.format(func="_first_value", argument="ddof")),
     ),
 ]
 
