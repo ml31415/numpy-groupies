@@ -47,10 +47,10 @@ def _compose_key(name: Hashable, keys: pd.Series | pd.Index) -> KeyColumn:
     return KeyColumn(name, np.asarray(codes), restore=restore, is_missing=is_code_missing)
 
 
-def _compose_strings(values: npt.NDArray[np.object_]) -> Any:
-    """The strings of an answer with missing ones (None) in the dtype pandas gives a column of strings:
-    ``str`` from pandas 3 on, ``object`` before - also where every one of them is missing."""
-    return pd.array(values, dtype=pd.Series(np.array([""])).dtype)
+def _compose_strings(values: np.ma.MaskedArray[Any, Any]) -> Any:
+    """The strings of an answer with missing ones, missing where masked, in the dtype pandas gives a
+    column of numpy strings: ``str`` from pandas 3 on, ``object`` before."""
+    return pd.Series(values.data).mask(np.ma.getmaskarray(values)).array
 
 
 class PandasFrame(Frame[Any]):
@@ -105,7 +105,8 @@ class PandasFrame(Frame[Any]):
         else:
             index = pd.MultiIndex.from_arrays(grouping.keys, names=grouping.names)
         columns = {
-            name: _compose_strings(values) if values.dtype.kind == "O" else values for name, values in columns.items()
+            name: _compose_strings(values) if isinstance(values, np.ma.MaskedArray) else values
+            for name, values in columns.items()
         }
         if as_column or self._is_series:
             (name, values), *_ = columns.items()

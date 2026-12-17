@@ -49,6 +49,14 @@ g["x"].sum()
 # {'key': array(['a', 'b'], dtype='<U1'), 'x': array([2., 4.])}
 ```
 
+A missing string (`None`, or a `nan` in an object array) is skipped as in a frame. Where a group answers a missing string (`first`, `last`, `min`, `max`), the column is a masked array of numpy strings, masked at those groups:
+
+```python
+g = npg.groupby({"key": [0, 0, 1], "word": ["b", "a", None]}, "key")
+g["word"].min()
+# {'key': array([0, 1]), 'word': masked_array(data=['a', --], mask=[False,  True], ...)}
+```
+
 ## What is there
 
 | Call | Meaning |
@@ -81,7 +89,7 @@ The labelling of the keys is the larger part of the time of a groupby, so it is 
 | Several keys | a `MultiIndex` |
 | `std`, `var` | `ddof=1` - `npg.std` itself keeps `ddof=0` |
 | `count` | the values that are not missing; `size` counts the rows |
-| Missing strings (`None`, `nan`, `NA`) | the rows are skipped for that column alone, as the nans of numbers: `first`, `last`, `min`, `max` answer the other strings, and a missing value where a group has none; `count` and `nunique` count the others. `skipna=False`: `first` and `last` answer the missing value where the first or last row of the group has it, `nunique` counts it as one more value (`nunique(dropna=False)`) |
+| Missing strings (`None`, `nan`, `NA`) | the rows are skipped for that column alone, as the nans of numbers: `first`, `last`, `min`, `max` answer the other strings, and a missing value (`nan` in a `str` column) where a group has none; `count` and `nunique` count the others. `skipna=False`: `first` and `last` answer the missing value where the first or last row of the group has it, `nunique` counts it as one more value (`nunique(dropna=False)`) |
 | `size()` | a `Series` of the rows of every group - without a name, or with the name of the one column the groupby was narrowed to (`g["x"].size()`) |
 
 ## Where it differs

@@ -112,8 +112,8 @@ class PolarsFrame(Frame["pl.DataFrame"]):
         for name, values in columns.items():
             if name == SERIES_COLUMN:
                 name = self._data.name if isinstance(self._data, pl.Series) and self._data.name else _UNNAMED_VALUES
-            # strings with missing ones (None) are strings also where every one of them is missing
-            series.append(pl.Series(str(name), values, dtype=pl.String if values.dtype.kind == "O" else None))
+            # polars reads a masked answer (strings with missing ones) with a null where it is masked
+            series.append(pl.Series(str(name), values))
         return pl.DataFrame(series)
 
 

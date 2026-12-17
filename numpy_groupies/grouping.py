@@ -320,7 +320,8 @@ class Frame(Generic[TResult]):
     ) -> TResult:
         """The answer of the columns by group, ``as_column`` where a single column was asked for.
 
-        A column of objects is one of strings with missing ones, None.
+        A column of strings with missing answers is a masked array (``np.ma.MaskedArray``) of numpy
+        strings, masked where missing.
         """
         raise NotImplementedError
 
@@ -397,13 +398,13 @@ def _reduce_present_objects(
     """One function over the objects of a column that are not missing, by label.
 
     A missing string is skipped as a nan is: ``count`` and ``nunique`` count the other strings, and
-    ``first``, ``last``, ``min`` and ``max`` answer None for a group without another one.  Without
-    ``skipna`` these answer None as well where the first, the last or any string of the group is
-    missing, and ``nunique`` counts the missing ones as one more value.
+    ``first``, ``last``, ``min`` and ``max`` answer numpy strings, masked (``np.ma.MaskedArray``) for
+    a group without another one.  Without ``skipna`` they are masked as well where the first, the last
+    or any string of the group is missing, and ``nunique`` counts the missing ones as one more value.
 
     Example: the values ``["b", None, None, "a", None]`` by ``[0, 0, 1, 1, 2]`` answer the ``min``
-    ``["b", "a", None]`` and the ``count`` ``[1, 1, 0]``; without ``skipna`` the ``min`` is
-    ``[None, None, None]`` and the ``last`` ``[None, "a", None]``.
+    ``["b", "a", --]`` and the ``count`` ``[1, 1, 0]``; without ``skipna`` the ``min`` is
+    ``[--, --, --]`` and the ``last`` ``[--, "a", --]``.
     """
     group_idx, size = grouping.group_idx, grouping.size
     is_present = ~missing
@@ -418,9 +419,7 @@ def _reduce_present_objects(
     is_missing = _aggregate(group_idx, missing, "all" if skipna else _STRING_POISONED_BY[func], size, fill_value=False)
     if not is_missing.any():
         return answer
-    with_missing = answer.astype(object)
-    with_missing[is_missing] = None
-    return with_missing
+    return np.ma.MaskedArray(answer, mask=is_missing)
 
 
 def _check_reduction_known(func: str) -> None:

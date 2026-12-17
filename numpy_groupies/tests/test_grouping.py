@@ -62,16 +62,19 @@ def test_groupby_all_columns_leaves_keys_and_non_numeric_out():
     [
         ("x", "sum", True, [7.0, 1.0, 4.0]),
         ("x", "sum", False, [7.0, np.nan, 4.0]),
-        # a missing string (None, nan) is skipped as well, and a group of missing ones answers None
+        # a missing string (None, nan) is skipped as well; the answer is one of numpy strings, masked
+        # (None here) for a group of missing ones
         ("word", "min", True, ["apple", "fig", None]),
         ("word", "min", False, [None, "fig", None]),
     ],
 )
 def test_groupby_skipna(name, func, skipna, desired):
-    actual = getattr(npg.groupby(DATA, "key", skipna=skipna)[name], func)()[name]
-    np.testing.assert_array_equal(actual, desired)
-    actual = getattr(npg.groupby(DATA, "key")[name], func)(skipna=skipna)[name]
-    np.testing.assert_array_equal(actual, desired)
+    for actual in (
+        getattr(npg.groupby(DATA, "key", skipna=skipna)[name], func)()[name],
+        getattr(npg.groupby(DATA, "key")[name], func)(skipna=skipna)[name],
+    ):
+        assert actual.dtype.kind in "fU"
+        np.testing.assert_array_equal(np.ma.asarray(actual).tolist(), desired)
 
 
 def test_groupby_count_and_size():
