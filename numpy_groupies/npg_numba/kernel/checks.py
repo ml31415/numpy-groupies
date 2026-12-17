@@ -31,6 +31,7 @@ from numpy_groupies.validation import (
     KIND_WORDS,
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
+    RESULT_BEYOND_MEMORY,
     TOO_LARGE_SIZE_PREFIX,
     LossyConversionError,
     OutOfRangeError,
@@ -40,11 +41,9 @@ from numpy_groupies.validation import (
     is_integer_dtype,
     is_numeric_dtype,
     is_string_dtype,
-    label_memory_refusal,
     name_numpy_dtype,
     resolve_float_range,
     resolve_integer_range,
-    size_memory_refusal,
     string_width,
 )
 
@@ -502,38 +501,20 @@ def _count_groups_fitting_memory_overload(itemsize: Any) -> Callable[..., int]:
     return count_groups_fitting_memory
 
 
-class _LabelBeyondMemory(OutOfRangeError):
-    """What compiled code raises for a label whose result array does not fit the memory: the label and the
-    bytes, which python makes the ``OutOfRangeError`` of ``validation.label_memory_refusal`` - numba builds
-    the exception by calling the class, and ``__new__`` answers that exception.  Composing the words in
-    compiled code would compile them into every driver (twice the time of a cold compile)."""
-
-    def __new__(cls, label: int, n_bytes: float) -> OutOfRangeError:  # type: ignore[misc]
-        return label_memory_refusal(label, n_bytes)
-
-
-class _SizeBeyondMemory(OutOfRangeError):
-    """``_LabelBeyondMemory`` of a size (``validation.size_memory_refusal``)."""
-
-    def __new__(cls, size: int, n_bytes: float) -> OutOfRangeError:  # type: ignore[misc]
-        return size_memory_refusal(size, n_bytes)
+@njit_stable
+def raise_result_beyond_memory() -> None:
+    """Raise the complaint about a result array that does not fit the memory (``validation.RESULT_BEYOND_MEMORY``);
+    a function of its own, like ``raise_too_large_for_size``."""
+    raise OutOfRangeError(RESULT_BEYOND_MEMORY)
 
 
 @njit_stable
-def raise_label_beyond_memory(largest: int, itemsize: int) -> None:
-    """Raise the complaint about a label whose result array of ``itemsize`` bytes a group does not fit the
-    memory, as ``validation.count_groups``; a function of its own, like ``raise_too_large_for_size``."""
-    # (one past the label in floats: one past the largest uint64 is no integer of compiled code)
-    raise _LabelBeyondMemory(largest, (float(largest) + 1.0) * itemsize)
-
-
-@njit_stable
-def raise_size_beyond_memory(group_idx: npt.NDArray[np.integer], size: int, itemsize: int) -> None:
-    """Raise the complaint about a size whose result array of ``itemsize`` bytes a group does not fit the
-    memory, as ``validation.check_size_fits_memory``: a label beyond the size is the complaint first."""
+def raise_size_beyond_memory(group_idx: npt.NDArray[np.integer], size: int) -> None:
+    """``raise_result_beyond_memory`` for a size: a label beyond the size is the complaint first, as in every
+    implementation (``validation.check_size_fits_memory``)."""
     if count_groups(group_idx) > size:
         raise_too_large_for_size(size)
-    raise _SizeBeyondMemory(size, float(size) * itemsize)
+    raise_result_beyond_memory()
 
 
 def read_itemsize(dtype: np.dtype) -> int:
@@ -559,7 +540,7 @@ def _check_size_fits_memory_overload(group_idx: Any, size: Any, itemsize: Any) -
 
     def check(group_idx: Any, size: Any, itemsize: Any) -> None:
         if size > count_groups_fitting_memory(itemsize):
-            raise_size_beyond_memory(group_idx, size, itemsize)
+            raise_size_beyond_memory(group_idx, size)
 
     return check
 
@@ -593,7 +574,7 @@ def _count_groups_overload(group_idx: Any, itemsize: Any = None) -> Callable[...
                 return 0
             largest = np.max(group_idx)
             if largest > np.uint64(count_groups_fitting_memory(itemsize) - 1):
-                raise_label_beyond_memory(largest, itemsize)
+                raise_result_beyond_memory()
             n_groups: int = int(largest) + 1
             return n_groups
 
@@ -604,7 +585,7 @@ def _count_groups_overload(group_idx: Any, itemsize: Any = None) -> Callable[...
             return 0
         largest = np.max(group_idx)
         if largest > count_groups_fitting_memory(itemsize) - 1:
-            raise_label_beyond_memory(int(largest), itemsize)
+            raise_result_beyond_memory()
         n_groups: int = max(int(largest) + 1, 0)
         return n_groups
 

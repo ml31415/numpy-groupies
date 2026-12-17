@@ -479,24 +479,14 @@ def check_call_result_fits_memory(
     """Refuse the result array of a validated call that does not fit the machine's memory limit
     (``validation.check_result_fits_memory``): its groups - the cells of every dimension of the result - of
     ``itemsize`` bytes (``k`` values of a row of a topk).  A result per row has no cell per group.
-
-    It names the ``size`` of the caller, or the largest label: along the axis, or of every row of
-    labels of more dimensions.  ``size=2**50`` of float64 is an answer of 9.0 PB.
+    ``size=2**50`` of float64 asks for 9 PB.
     """
-    if axis is None and validated.ndim_idx <= 1:
-        n_groups = int(validated.flat_size)
-        largest: object = n_groups - 1
-    else:
-        # (counted in python: numpy's product of the dimensions wraps)
-        dims = [int(dim) for dim in np.ravel(validated.size)]
-        n_groups = math.prod(dims)
-        largest = dims[axis] - 1 if axis is not None else tuple(dim - 1 for dim in dims)
+    is_flat = axis is None and validated.ndim_idx <= 1
+    # (counted in python: numpy's product of the dimensions wraps)
+    n_groups = int(validated.flat_size) if is_flat else math.prod(int(dim) for dim in np.ravel(validated.size))
     if not is_result_beyond_memory(n_groups, itemsize) or answers_one_per_item(func):
         return
-    if size is None:
-        check_result_fits_memory(n_groups, itemsize, label=largest)
-    elif axis is None and validated.ndim_idx <= 1:
+    if size is not None and is_flat:
         # (a label beyond the size first, also where the caller left the bounds to the kernels)
         check_size_fits_memory(validated.group_idx, n_groups, itemsize)
-    else:
-        check_result_fits_memory(n_groups, itemsize, size=size)
+    check_result_fits_memory(n_groups, itemsize)

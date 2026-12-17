@@ -24,14 +24,11 @@ from numpy_groupies.validation import (
     FILL_NOT_COUNT,
     FILL_NOT_POSITION,
     KERNEL_TEMPORAL_NOT_TAKEN,
-    LABEL_BEYOND_MEMORY,
     LENGTH_MISMATCH,
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
-    RESULT_BYTES_LIMIT,
-    SIZE_BEYOND_MEMORY,
+    RESULT_BEYOND_MEMORY,
     TOO_LARGE_FOR_SIZE,
-    format_bytes,
 )
 
 # the input checks are written once, in the stub of the operation: one kernel
@@ -115,9 +112,7 @@ def _styles(kernel_name):
 
 # the answers of an order of magnitude no memory holds, of 8 bytes a group - as
 # every answer of the kernels of ``_FAULT_KERNELS`` of float64 values takes
-_LIMIT = format_bytes(RESULT_BYTES_LIMIT)
-_LABEL_BEYOND_MEMORY = LABEL_BEYOND_MEMORY.format(label=2**50, needed="9.0 PB", limit=_LIMIT)
-_SIZE_BEYOND_MEMORY = SIZE_BEYOND_MEMORY.format(size=2**50, needed="9.0 PB", limit=_LIMIT)
+
 
 _SAME_WORDS = [
     # (group_idx, values, size, the words of the kernel, the words of aggregate())
@@ -131,8 +126,8 @@ _SAME_WORDS = [
     (GROUP_IDX, FLOAT_A, 1, TOO_LARGE_FOR_SIZE.format(size=1), TOO_LARGE_FOR_SIZE.format(size=1)),
     # an answer larger than the memory of the machine, refused before it is
     # allocated
-    (np.array([0, 2**50]), FLOAT_A[:2], -1, _LABEL_BEYOND_MEMORY, _LABEL_BEYOND_MEMORY),
-    (GROUP_IDX, FLOAT_A, 2**50, _SIZE_BEYOND_MEMORY, _SIZE_BEYOND_MEMORY),
+    (np.array([0, 2**50]), FLOAT_A[:2], -1, RESULT_BEYOND_MEMORY, RESULT_BEYOND_MEMORY),
+    (GROUP_IDX, FLOAT_A, 2**50, RESULT_BEYOND_MEMORY, RESULT_BEYOND_MEMORY),
 ]
 
 

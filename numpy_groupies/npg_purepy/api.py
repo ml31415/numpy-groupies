@@ -362,7 +362,6 @@ def aggregate(
     if labels_dtype is not None and not is_integer_dtype(labels_dtype):
         raise TypeError(NON_INTEGER_GROUP_IDX)
 
-    requested_size = size
     size = _resolve_size(idx, size, is_topk=op is _topk)
     k = 0
     largest = True
@@ -373,10 +372,7 @@ def aggregate(
     _check_labels(idx, size, skip_negative_idx, is_topk=op is _topk)
     if op not in _ONE_PER_ITEM:
         # (a list of k a group of a topk)
-        if requested_size is None:
-            check_result_fits_memory(size, _LIST_ITEM_BYTES * max(k, 1), label=size - 1)
-        else:
-            check_result_fits_memory(size, _LIST_ITEM_BYTES * max(k, 1), size=requested_size)
+        check_result_fits_memory(size, _LIST_ITEM_BYTES * max(k, 1))
 
     if is_scalar_input(vals):
         check_scalar_input(funcname)

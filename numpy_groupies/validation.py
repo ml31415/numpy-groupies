@@ -51,16 +51,11 @@ class LossyConversionError(DtypeValueError):
 
 # the labels of a call
 NON_INTEGER_GROUP_IDX = "group_idx must be of integer type"
-# a result array larger than the memory of the machine, asked for by a label, a size or the groups of a
-# callable of the caller (``check_result_fits_memory``, ``check_groups_fit_memory``)
-LABEL_BEYOND_MEMORY = (
-    "group_idx holds the label {label}: the result would take {needed}, more than the {limit} of memory of this "
-    "machine. Use npg.to_labels(group_idx) to compact sparse labels."
-)
-SIZE_BEYOND_MEMORY = "size is {size}: the result would take {needed}, more than the {limit} of memory of this machine."
-GROUPS_BEYOND_MEMORY = (
-    "a result of {n_groups} groups would take {needed}, more than the {limit} of memory of this machine. Use "
-    "npg.to_labels(group_idx) to compact sparse labels."
+# a result array larger than the memory of the machine (``check_result_fits_memory``), asked for by a
+# label, a size or the groups of a callable of the caller alike
+RESULT_BEYOND_MEMORY = (
+    "the requested result would not fit the memory of this machine. Use npg.to_labels(group_idx) to compact "
+    "sparse labels."
 )
 # flat labels, or a row of labels per output dimension
 GROUP_IDX_TOO_MANY_DIMS = "group_idx must be 1-D, or 2-D with one row of labels per output dimension"
@@ -365,42 +360,27 @@ def count_groups(group_idx: npt.NDArray[np.integer] | Sequence[int], itemsize: i
     A python int, also for labels of uint64 beyond int64.  With the bytes of a group of the result,
     ``itemsize`` (its itemsize, ``k`` of them for a topk), a result array that does not fit the machine's
     memory limit is refused (``check_result_fits_memory``): ``count_groups(np.array([0, 2**50]), 8)`` asks
-    for 9.0 PB.
+    for 9 PB.
     """
     if len(group_idx) == 0:
         return 0
     largest = int(max(group_idx) if isinstance(group_idx, Sequence) else group_idx.max())
     n_groups = max(largest + 1, 0)
     if itemsize is not None:
-        check_result_fits_memory(n_groups, itemsize, label=largest)
+        check_result_fits_memory(n_groups, itemsize)
     return n_groups
 
 
 def check_size_fits_memory(group_idx: npt.NDArray[np.integer] | Sequence[int], size: int, itemsize: int) -> None:
     """Refuse a result array of ``size`` groups of ``itemsize`` bytes that does not fit the machine's memory
-    limit (``check_result_fits_memory``), naming the size.
+    limit (``check_result_fits_memory``).
 
     A label beyond the size is the complaint of such a call, as in every implementation: the labels are
     scanned for it only on the way to the refusal.
     """
     if is_result_beyond_memory(size, itemsize) and count_groups(group_idx) > size:
         raise ValueError(TOO_LARGE_FOR_SIZE.format(size=size))
-    check_result_fits_memory(size, itemsize, size=size)
-
-
-# the decimal units of a number of bytes
-_BYTE_UNITS = ("B", "kB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB")
-
-
-def format_bytes(n_bytes: float) -> str:
-    """A number of bytes in decimal units, to a tenth: ``13.6 GB`` for 13_600_000_008 bytes."""
-    value = float(n_bytes)
-    unit = 0
-    # (a value that rounds to a thousand is one of the next unit)
-    while value >= 999.95 and unit < len(_BYTE_UNITS) - 1:
-        value /= 1000.0
-        unit += 1
-    return f"{value:.1f} {_BYTE_UNITS[unit]}"
+    check_result_fits_memory(size, itemsize)
 
 
 # the bytes a result array may take: the memory of the machine (the smaller of the physical memory and the
@@ -421,43 +401,12 @@ def is_result_beyond_memory(n_groups: int, itemsize: int) -> bool:
     return n_groups > count_groups_fitting_memory(itemsize)
 
 
-def check_result_fits_memory(n_groups: int, itemsize: int, *, label: object = None, size: object = None) -> None:
+def check_result_fits_memory(n_groups: int, itemsize: int) -> None:
     """Refuse a result array of ``n_groups`` groups of ``itemsize`` bytes (``k`` values of a row of a topk)
-    that does not fit the machine's memory limit (``RESULT_BYTES_LIMIT``), naming the ``label`` or the
-    ``size`` that asks for so many groups.
-
-    An ``OutOfRangeError``, before anything is allocated: the allocation would fail in other words, or
-    swap.  The label is the largest one, a tuple of them for labels of more dimensions.
-    """
-    if not is_result_beyond_memory(n_groups, itemsize):
-        return
-    if size is None:
-        raise label_memory_refusal(label, float(n_groups * itemsize))
-    raise size_memory_refusal(size, float(n_groups * itemsize))
-
-
-def check_groups_fit_memory(n_groups: int, itemsize: int) -> None:
-    """Refuse a result array of ``n_groups`` values of ``itemsize`` bytes that does not fit the machine's
-    memory limit, naming its groups: where the dtype of the result is known only once the groups have been
-    computed (a callable of the caller), and labels and size are not at hand."""
+    that does not fit the machine's memory limit (``RESULT_BYTES_LIMIT``), with an ``OutOfRangeError``
+    before anything is allocated: the allocation would fail in other words, or swap."""
     if is_result_beyond_memory(n_groups, itemsize):
-        limit = format_bytes(RESULT_BYTES_LIMIT)
-        needed = format_bytes(float(n_groups * itemsize))
-        raise OutOfRangeError(GROUPS_BEYOND_MEMORY.format(n_groups=n_groups, needed=needed, limit=limit))
-
-
-def label_memory_refusal(label: object, n_bytes: float) -> OutOfRangeError:
-    """The complaint about a ``label`` whose result array of ``n_bytes`` does not fit the machine's memory
-    limit; compiled code hands the numbers out for it (``npg_numba.kernel.checks``)."""
-    needed, limit = format_bytes(n_bytes), format_bytes(RESULT_BYTES_LIMIT)
-    return OutOfRangeError(LABEL_BEYOND_MEMORY.format(label=label, needed=needed, limit=limit))
-
-
-def size_memory_refusal(size: object, n_bytes: float) -> OutOfRangeError:
-    """The complaint about a ``size`` whose result array of ``n_bytes`` does not fit the machine's memory
-    limit; compiled code hands the numbers out for it (``npg_numba.kernel.checks``)."""
-    needed, limit = format_bytes(n_bytes), format_bytes(RESULT_BYTES_LIMIT)
-    return OutOfRangeError(SIZE_BEYOND_MEMORY.format(size=size, needed=needed, limit=limit))
+        raise OutOfRangeError(RESULT_BEYOND_MEMORY)
 
 
 def is_integer_dtype(dtype: Any) -> bool:

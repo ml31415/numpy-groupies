@@ -44,7 +44,6 @@ from numpy_groupies.validation import (
     check_fill_kind,
     check_filling_with_none,
     check_function_arguments,
-    check_groups_fit_memory,
     check_integer_answers,
     check_position_or_count_fill,
     check_requested_dtype,
@@ -634,16 +633,6 @@ def _resolve_dtype_before_the_loop(
     return _resolve_result_dtype(call, a.dtype)
 
 
-def _refuse_a_result_beyond_memory(itemsize: int, size: Any, n_groups: int, largest: object) -> None:
-    """Refuse a result of ``n_groups`` groups of ``itemsize`` bytes (``k`` values of a row of a topk) that
-    does not fit the memory of the machine; it names the ``size``, or the ``largest`` label where no size
-    is."""
-    if size is None:
-        check_result_fits_memory(n_groups, itemsize, label=largest)
-    else:
-        check_result_fits_memory(n_groups, itemsize, size=size)
-
-
 # functions answering a flag, or a position/count: no fill widens their answer. Listed here, not read
 # from functions.py, so a disagreement shows in the sweep.
 _REF_FLAGS = frozenset({"all", "any", "nanall", "nanany", "allnan", "anynan"})
@@ -973,8 +962,7 @@ def aggregate_ref(
     if name not in _REF_ONE_PER_ITEM:
         # an answer per item has no cell per group
         out_dtype = _resolve_dtype_before_the_loop(name, None if is_callers else call, a, dtype)
-        itemsize = out_dtype.itemsize * (k if name == "topk" else 1)
-        _refuse_a_result_beyond_memory(itemsize, size, n_groups, n_groups - 1)
+        check_result_fits_memory(n_groups, out_dtype.itemsize * (k if name == "topk" else 1))
     computing = None if is_callers else _resolve_computing_dtype(name, call, a.dtype, dtype, fill_value)
 
     def _group_values(index: npt.NDArray[np.integer]) -> npt.NDArray[np.number]:
@@ -1067,8 +1055,8 @@ def aggregate_ref(
         is_requested=dtype is not None,
     )
     if is_callers:
-        # in the dtype its answers decided, named by its groups
-        check_groups_fit_memory(n_groups, out_dtype.itemsize)
+        # in the dtype its results decided
+        check_result_fits_memory(n_groups, out_dtype.itemsize)
     ret = np.full(n_groups, fill, dtype=out_dtype)
     # an answer beyond a narrower float is its infinity
     with np.errstate(over="ignore"):
@@ -1106,7 +1094,7 @@ def aggregate_ref_along_axis(
         k = resolve_topk_count(kwargs.get("k", 5)) if name == "topk" else 1
         out_dtype = _resolve_dtype_before_the_loop(str(name), _REF_FUNCS.get(str(name)), a, kwargs.get("dtype"))
         n_cells = n_groups * int(np.prod(moved.shape[:-1]))
-        _refuse_a_result_beyond_memory(out_dtype.itemsize * k, size, n_cells, n_groups - 1)
+        check_result_fits_memory(n_cells, out_dtype.itemsize * k)
     results = [
         aggregate_ref(labels, moved[index], func=func, size=n_groups, **kwargs)
         for index in np.ndindex(*moved.shape[:-1])
