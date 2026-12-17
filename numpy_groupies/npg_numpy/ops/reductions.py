@@ -201,17 +201,18 @@ def string_extreme(
     words = pack_string_words(a)
     ufunc, seed = (np.minimum, np.iinfo(np.uint64).max) if is_min else (np.maximum, 0)
     extreme = np.empty(size, dtype=np.uint64)
-    rows = np.arange(a.size)
+    # (None: every row is still tied, and the first word is read as a column, without a gather)
+    rows: npt.NDArray[np.intp] | None = None
     groups = group_idx
     for column in range(words.shape[1]):
-        word = words[rows, column].astype(np.uint64)
+        word = (words[:, column] if rows is None else words[rows, column]).astype(np.uint64)
         extreme[groups] = seed
         ufunc.at(extreme, groups, word)
         is_tied = word == extreme[groups]
-        rows = rows[is_tied]
+        rows = np.flatnonzero(is_tied) if rows is None else rows[is_tied]
         groups = groups[is_tied]
-    # the rows left of a group hold the same string
-    ret[groups] = a[rows]
+    # the rows still tied for a group hold the same string
+    ret[groups] = a if rows is None else a[rows]
     return ret
 
 
