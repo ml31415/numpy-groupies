@@ -34,7 +34,7 @@ from numpy_groupies.fills import (
 from numpy_groupies.functions import ExtraValues, func_extras
 from numpy_groupies.inputs import (
     cast_unsigned_positions,
-    check_answer_memory_of_input,
+    check_call_result_fits_memory,
     position_marker,
     resolve_positions_dtype,
     shape_answer,
@@ -419,7 +419,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             # unhashable dtype/fill_value - resolve without the cache
             dtype, fill_value = _resolve_dtype_fill_plan(func, a_key, dtype, fill_value, n_key, scalar)
         # (a row of k values a group of a topk)
-        check_answer_memory_of_input(
+        check_call_result_fits_memory(
             validated, size, axis, func, np.dtype(dtype), int(extra[0]) if func == "topk" else 1
         )
         if scalar:
@@ -584,7 +584,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         dtype, fill_value = resolve_callable_dtype_and_fill(
             func, dtype, answer_dtype(values_dtype) if dtype is None else None, values_dtype, fill_value
         )
-        check_answer_memory_of_input(validated, size, axis, None, dtype)
+        check_call_result_fits_memory(validated, size, axis, None, dtype)
         ret = np.full(flat_size, fill_value, dtype=dtype)
         group_idx = np.ascontiguousarray(group_idx)
 

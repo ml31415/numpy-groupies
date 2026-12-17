@@ -12,7 +12,7 @@ from numpy_groupies.dtypes import cast_into_requested, is_temporal_input, resolv
 from numpy_groupies.fills import DEFAULT_FILL_VALUE, resolve_call_fill_value, resolve_fill_value, unwrap_scalar_fill
 from numpy_groupies.functions import aggregate_common_doc, answers_position
 from numpy_groupies.inputs import (
-    check_answer_memory_of_input,
+    check_call_result_fits_memory,
     position_marker,
     resolve_string_column,
     shape_answer,
@@ -89,7 +89,7 @@ def _flat_temporal_answer(
         fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
     check_temporal_position_fill(funcname, fill_value, dtype)
     # (an answer of dates or of their positions and counts: a tick a group)
-    check_answer_memory_of_input(validated, size, axis, funcname, scalar_dtype(flat_a))
+    check_call_result_fits_memory(validated, size, axis, funcname, scalar_dtype(flat_a))
     marker = position_marker(validated, fill_value)
     ret, _ = temporal_op(
         flat_idx,

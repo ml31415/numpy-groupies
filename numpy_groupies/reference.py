@@ -42,14 +42,15 @@ from numpy_groupies.validation import (
     TEMPORAL_KINDS,
     TOO_LARGE_FOR_SIZE,
     TOPK_NEEDS_FLAT_GROUP_IDX,
-    check_answer_memory,
     check_fill_is_one_value,
     check_fill_kind,
     check_filling_with_none,
     check_function_arguments,
+    check_groups_fit_memory,
     check_integer_answers,
     check_position_or_count_fill,
     check_requested_dtype,
+    check_result_fits_memory,
     check_string_function,
     check_temporal_dtype,
     fill_unit_refusal,
@@ -640,9 +641,9 @@ def _refuse_an_answer_beyond_memory(out_dtype: np.dtype, size: Any, n_groups: in
     of a topk) whose cells take more than the memory of the machine; it names the ``size``, or the
     ``largest`` label where no size is."""
     if size is None:
-        check_answer_memory(n_groups, out_dtype.itemsize, ANSWER_OF_LABEL, largest, cells)
+        check_result_fits_memory(n_groups, out_dtype.itemsize, ANSWER_OF_LABEL, largest, cells)
     else:
-        check_answer_memory(n_groups, out_dtype.itemsize, ANSWER_OF_SIZE, size, cells)
+        check_result_fits_memory(n_groups, out_dtype.itemsize, ANSWER_OF_SIZE, size, cells)
 
 
 # functions answering a flag, or a position/count: no fill widens their answer. Listed here, not read
@@ -1067,8 +1068,8 @@ def aggregate_ref(
         is_requested=dtype is not None,
     )
     if is_callers:
-        # in the dtype its answers decided
-        _refuse_an_answer_beyond_memory(out_dtype, size, n_groups, 1, n_groups - 1)
+        # in the dtype its answers decided, named by its groups
+        check_groups_fit_memory(n_groups, out_dtype.itemsize)
     ret = np.full(n_groups, fill, dtype=out_dtype)
     # an answer beyond a narrower float is its infinity
     with np.errstate(over="ignore"):

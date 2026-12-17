@@ -45,11 +45,8 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
         size: int,
         fill_value: AScalar | None = None,
         dtype: npt.DTypeLike | None = None,
-        check_memory: Callable[[np.dtype], None] | None = None,
     ) -> npt.NDArray[np.number]:
-        return apply_callable_per_group(
-            group_idx, a, size, fill_value, func=callable_, dtype=dtype, check_memory=check_memory
-        )
+        return apply_callable_per_group(group_idx, a, size, fill_value, func=callable_, dtype=dtype)
 
     return Resolved(callable_, op)
 

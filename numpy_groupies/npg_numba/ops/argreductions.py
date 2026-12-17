@@ -14,7 +14,7 @@ from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_too
 from numpy_groupies.npg_numba.kernel.rules import rule_int64
 from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
 from numpy_groupies.npg_numba.ordering import is_less
-from numpy_groupies.validation import NEGATIVE_INDICES, check_size_memory, count_groups
+from numpy_groupies.validation import NEGATIVE_INDICES, check_size_fits_memory, count_groups
 
 # argmax/argmin run outside build_kernel (the per-element update call costs
 # more than the bodies: 1.06 against 0.60 ms, numba 0.68); one scan serves both
@@ -185,7 +185,7 @@ def _arg_mt_driver_factory(
         if n_groups_requested < 0:
             n_groups = count_groups(group_idx, out_dtype)
         else:
-            check_size_memory(group_idx, n_groups_requested, out_dtype)
+            check_size_fits_memory(group_idx, n_groups_requested, out_dtype)
             # a requested number may be larger than the largest index, never smaller
             if count_groups(group_idx) > n_groups_requested:
                 raise_too_large_for_size(n_groups_requested)

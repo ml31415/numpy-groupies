@@ -16,7 +16,7 @@ from numpy_groupies.npg_numba.grouped.place import group_mt_setup, place_values
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
 from numpy_groupies.npg_numba.mt import MachineLimits
-from numpy_groupies.validation import check_size_memory, count_groups
+from numpy_groupies.validation import check_size_fits_memory, count_groups
 
 # ns per value of the sequential kernel of every group-path operation
 # (``NS_PER_VALUE_*`` in ``ops``), measured on the machine of
@@ -135,7 +135,7 @@ def _group_drivers(
         # count_groups is inlined here so prange spreads its scan (see
         # _count_groups_overload)
         if n_groups_requested >= 0:
-            check_size_memory(group_idx, n_groups_requested, out_dtype)
+            check_size_fits_memory(group_idx, n_groups_requested, out_dtype)
         n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx, out_dtype)
         setup = group_mt_setup(group_idx, a, n_groups, ns_per_value, n_threads, skip_negative_idx)
         if setup is None:

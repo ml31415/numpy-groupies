@@ -29,8 +29,9 @@ from numpy_groupies.validation import (
     LENGTH_MISMATCH,
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
+    THE_ANSWER,
     TOO_LARGE_FOR_SIZE,
-    compose_answer_beyond_memory,
+    compose_beyond_memory_message,
 )
 
 # the input checks are written once, in the stub of the operation: one kernel
@@ -114,8 +115,8 @@ def _styles(kernel_name):
 
 # the answers of an order of magnitude no memory holds, of 8 bytes a group - as
 # every answer of the kernels of ``_FAULT_KERNELS`` of float64 values takes
-_LABEL_BEYOND_MEMORY = compose_answer_beyond_memory(ANSWER_OF_LABEL + str(2**50), (2**50 + 1) * 8.0)
-_SIZE_BEYOND_MEMORY = compose_answer_beyond_memory(ANSWER_OF_SIZE + str(2**50), 2**50 * 8.0)
+_LABEL_BEYOND_MEMORY = compose_beyond_memory_message(ANSWER_OF_LABEL + str(2**50) + THE_ANSWER, (2**50 + 1) * 8.0)
+_SIZE_BEYOND_MEMORY = compose_beyond_memory_message(ANSWER_OF_SIZE + str(2**50) + THE_ANSWER, 2**50 * 8.0)
 
 _SAME_WORDS = [
     # (group_idx, values, size, the words of the kernel, the words of aggregate())

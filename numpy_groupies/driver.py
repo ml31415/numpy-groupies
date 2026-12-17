@@ -34,7 +34,7 @@ from numpy_groupies.fills import (
 from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
 from numpy_groupies.inputs import (
     cast_unsigned_positions,
-    check_answer_memory_of_input,
+    check_call_result_fits_memory,
     drop_skipped_rows,
     fill_after_skipping,
     position_marker,
@@ -202,7 +202,7 @@ def aggregate_with(
             fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
         check_temporal_position_fill(funcname, fill_value, dtype)
         # (an answer of dates or of their positions and counts: a tick a group)
-        check_answer_memory_of_input(validated, size, axis, funcname, scalar_dtype(a))
+        check_call_result_fits_memory(validated, size, axis, funcname, scalar_dtype(a))
         marker = position_marker(validated, fill_value)
         ret, answered_fill = temporal_op(
             group_idx,
@@ -219,13 +219,9 @@ def aggregate_with(
         ret = restore_skipped_rows(ret, keep, funcname, fill_value, position_marker(validated, fill_value))
     elif not isinstance(funcname, str):
         # a callable decides the dtype of its answer and its fill once it has answered (apply_callable_per_group)
-
-        def check_callable_answer_memory(answer_dtype: np.dtype) -> None:
-            check_answer_memory_of_input(validated, size, axis, None, answer_dtype)
-
-        # the groups are collected first, a reference a group; the answer in its dtype once it is known
-        check_callable_answer_memory(np.dtype(object))
-        ret = op(group_idx, a, flat_size, fill_value=fill_value, dtype=dtype, check_memory=check_callable_answer_memory)
+        # the groups are collected first, a reference a group (the answer is checked in its dtype once known)
+        check_call_result_fits_memory(validated, size, axis, None, np.dtype(object))
+        ret = op(group_idx, a, flat_size, fill_value=fill_value, dtype=dtype)
     else:
         if funcname.startswith("nan"):
             a, group_idx = _drop_nans(funcname, a, group_idx)
@@ -237,7 +233,7 @@ def aggregate_with(
         check_fill_kind(fill_value, getattr(a, "dtype", None))
         dtype, fill_value = resolve_dtype_and_fill(funcname, dtype, fill_value, requested)
         # (a row of k values a group of a topk)
-        check_answer_memory_of_input(validated, size, axis, funcname, dtype, kwargs["k"] if funcname == "topk" else 1)
+        check_call_result_fits_memory(validated, size, axis, funcname, dtype, kwargs["k"] if funcname == "topk" else 1)
         marker = position_marker(validated, fill_value)
         op_fill = marker if keep is None else skipped_rows_marker(funcname, marker)
         ret = op(group_idx, a, flat_size, fill_value=op_fill, dtype=dtype, **kwargs)

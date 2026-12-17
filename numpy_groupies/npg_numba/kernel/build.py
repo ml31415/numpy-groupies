@@ -31,7 +31,7 @@ from numpy_groupies.typing import AResult, AScalar
 from numpy_groupies.validation import (
     NEGATIVE_INDICES,
     NO_NAN_VERSION,
-    check_size_memory,
+    check_size_fits_memory,
     count_groups,
 )
 
@@ -406,7 +406,7 @@ def build_kernel(
                 # (``count_groups`` is inlined: the compiler spreads its scan
                 # over the threads)
                 if n_groups_requested >= 0:
-                    check_size_memory(group_idx, n_groups_requested, out_dtype)
+                    check_size_fits_memory(group_idx, n_groups_requested, out_dtype)
                 n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx, out_dtype)
                 n_values = len(group_idx)
                 threads = mt_thread_plan(n_groups, n_threads, n_values, state_bytes, machine)

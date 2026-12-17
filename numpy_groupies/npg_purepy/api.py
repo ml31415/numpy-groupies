@@ -66,12 +66,12 @@ from numpy_groupies.validation import (
     VALUES_NOT_ONE_DIMENSIONAL,
     LossyConversionError,
     OutOfRangeError,
-    check_answer_memory,
     check_complex_dtype,
     check_function_arguments,
     check_integer_answers,
     check_integer_variance_span_overflow,
     check_requested_dtype,
+    check_result_fits_memory,
     check_scalar_input,
     check_string_function,
     count_dimensions,
@@ -376,9 +376,9 @@ def aggregate(
     if op not in _ONE_PER_ITEM:
         # (a list of k a group of a topk)
         if requested_size is None:
-            check_answer_memory(size, _LIST_ITEM_BYTES, ANSWER_OF_LABEL, size - 1, k)
+            check_result_fits_memory(size, _LIST_ITEM_BYTES, ANSWER_OF_LABEL, size - 1, k)
         else:
-            check_answer_memory(size, _LIST_ITEM_BYTES, ANSWER_OF_SIZE, requested_size, k)
+            check_result_fits_memory(size, _LIST_ITEM_BYTES, ANSWER_OF_SIZE, requested_size, k)
 
     if is_scalar_input(vals):
         check_scalar_input(funcname)

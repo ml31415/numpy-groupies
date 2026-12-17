@@ -7,9 +7,9 @@ import pytest
 
 from numpy_groupies import machine
 from numpy_groupies.validation import (
-    ANSWER_BYTES_LIMIT,
-    ANSWER_BYTES_LIMIT_WORDS,
     INT64_MAX,
+    RESULT_BYTES_LIMIT,
+    RESULT_BYTES_LIMIT_WORDS,
     OutOfRangeError,
     count_groups,
     format_bytes,
@@ -93,11 +93,11 @@ def test_machine_is_read_once_at_import(monkeypatch):
     assert all(limit > 0 for limit in known)
     if not known:
         assert machine.MEMORY_LIMIT_BYTES is None
-        assert ANSWER_BYTES_LIMIT == INT64_MAX
-        assert ANSWER_BYTES_LIMIT_WORDS == "the 9.2 EB an int64 counts"
+        assert RESULT_BYTES_LIMIT == INT64_MAX
+        assert RESULT_BYTES_LIMIT_WORDS == "the 9.2 EB an int64 counts"
     else:
-        assert ANSWER_BYTES_LIMIT == machine.MEMORY_LIMIT_BYTES == min(known)
-        assert ANSWER_BYTES_LIMIT_WORDS == f"the {format_bytes(min(known))} of memory of this machine"
+        assert RESULT_BYTES_LIMIT == machine.MEMORY_LIMIT_BYTES == min(known)
+        assert RESULT_BYTES_LIMIT_WORDS == f"the {format_bytes(min(known))} of memory of this machine"
 
     def refuse(name):
         raise AssertionError(f"the system was asked for {name} again")

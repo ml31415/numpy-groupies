@@ -21,7 +21,7 @@ from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
 from numpy_groupies.npg_numba.kernel.rules import rule_same
 from numpy_groupies.npg_numba.mt import MachineLimits
 from numpy_groupies.npg_numba.ordering import is_less
-from numpy_groupies.validation import check_size_memory, count_groups
+from numpy_groupies.validation import check_size_fits_memory, count_groups
 
 # ns per value of the sequential sort, measured 28-45 on one thread (100,000 to
 # 2 million values in 100 to 10,000 groups); the lower end keeps calls
@@ -207,7 +207,7 @@ def _sort_mt_driver_factory(
         # count_groups is inlined here so prange spreads its scan (see
         # _count_groups_overload)
         if n_groups_requested >= 0:
-            check_size_memory(group_idx, n_groups_requested, out_dtype)
+            check_size_fits_memory(group_idx, n_groups_requested, out_dtype)
         n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx, out_dtype)
         setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_SORT, n_threads, skip_negative_idx)
         if setup is None:
@@ -376,7 +376,7 @@ def _topk_mt_driver_factory(
         # count_groups is inlined here so prange spreads its scan (see
         # _count_groups_overload)
         if n_groups_requested >= 0:
-            check_size_memory(group_idx, n_groups_requested, out_dtype, k)
+            check_size_fits_memory(group_idx, n_groups_requested, out_dtype, k)
         n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx, out_dtype, k)
         setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_TOPK, n_threads, skip_negative_idx)
         if setup is None:

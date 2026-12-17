@@ -338,7 +338,8 @@ def _reached_sources(func: Callable[..., Any]) -> list[str]:
     - the uuid of a dispatcher it calls that was pinned (which covers what that
       one reaches), else the source of the dispatcher's function, followed on;
     - the body of an overload implementation it reaches, followed on (numba
-      inlines it into the same machine code);
+      inlines it into the same machine code), and the function of the package
+      it overloads, which the implementation may compile;
     - the source of a function or a class of the same package (the top level
       module), a function followed on;
     - the value of a constant (numba freezes it at the compile), and of an
@@ -372,7 +373,12 @@ def _reached_sources(func: Callable[..., Any]) -> list[str]:
             # it belongs to the identity too
             found[f"overload {label}"] = _source_of(implementation)
             pending.append((label, implementation))
-            return
+            if not (inspect.isfunction(obj) and is_of_package(obj)):
+                return
+            # an implementation may compile the python function it overloads
+            # (``kernel.checks``): its body and the constants it reads, the
+            # memory of the machine among them, belong to the identity as well,
+            # as the function of the package below
         # (a ufunc of numba keeps its dispatcher)
         obj = getattr(obj, "_dispatcher", obj)
         uuid = getattr(obj, "_uuid", None)

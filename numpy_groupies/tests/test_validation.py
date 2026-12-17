@@ -21,8 +21,8 @@ import numpy_groupies as npg
 from numpy_groupies import validation
 from numpy_groupies.tests.helpers import compose_import_blocker
 from numpy_groupies.validation import (
-    ANSWER_BYTES_LIMIT_WORDS,
     DEFAULT_FILL_VALUE,
+    RESULT_BYTES_LIMIT_WORDS,
     LossyConversionError,
     OutOfRangeError,
     check_complex_dtype,
@@ -30,12 +30,13 @@ from numpy_groupies.validation import (
     check_fill_kind,
     check_filling_with_none,
     check_function_arguments,
+    check_groups_fit_memory,
     check_integer_answers,
     check_position_or_count_fill,
     check_quantile_arguments,
     check_requested_dtype,
     check_scalar_input,
-    check_size_memory,
+    check_size_fits_memory,
     check_string_function,
     check_temporal_dtype,
     check_topk_input,
@@ -916,9 +917,7 @@ def test_count_groups_answers_a_python_int():
 
 
 # the end of every complaint about an answer beyond the memory: the memory of the machine the tests run on
-_BEYOND_MEMORY = (
-    ", more than " + ANSWER_BYTES_LIMIT_WORDS + " - npg.to_labels(group_idx) makes dense labels of sparse ones"
-)
+_BEYOND_MEMORY = ", more than " + RESULT_BYTES_LIMIT_WORDS + ". Use npg.to_labels(group_idx) to compact sparse labels."
 
 
 @pytest.mark.parametrize(
@@ -934,18 +933,23 @@ _BEYOND_MEMORY = (
             "group_idx holds the label 18446744073709551615: the answer would take 147.6 EB",
         ),
         (
-            lambda: check_size_memory(np.array([0, 1]), 2**50, np.dtype(np.bool_)),
+            lambda: check_size_fits_memory(np.array([0, 1]), 2**50, np.dtype(np.bool_)),
             "size is 1125899906842624: the answer would take 1.1 PB",
         ),
         # a row of k values a group (a topk)
         (
-            lambda: check_size_memory(np.array([0, 1]), 2**20, np.dtype(np.float64), 2**30),
+            lambda: check_size_fits_memory(np.array([0, 1]), 2**20, np.dtype(np.float64), 2**30),
             "size is 1048576: the answer would take 9.0 PB",
         ),
+        # the answer of a callable of the caller, in the dtype its answers decided
+        (
+            lambda: check_groups_fit_memory(2**50, 8),
+            "an answer of 1125899906842624 groups would take 9.0 PB",
+        ),
     ],
-    ids=["label", "label of uint64", "size", "size of rows of k"],
+    ids=["label", "label of uint64", "size", "size of rows of k", "groups"],
 )
-def test_answer_beyond_memory_is_refused_in_words(call, message):
+def test_result_beyond_memory_is_refused_in_words(call, message):
     with pytest.raises(OutOfRangeError) as raised:
         call()
     assert str(raised.value) == message + _BEYOND_MEMORY

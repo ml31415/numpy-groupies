@@ -1,7 +1,7 @@
 """The machine the package runs on: its memory and the limit of its cgroup, its last-level cache and its cores.
 
 Read once, when the module is imported, and queried from here afterwards: the refusal of an answer
-larger than the memory (``validation.check_answer_memory``) and the cost model of the parallel path
+larger than the memory (``validation.check_result_fits_memory``) and the cost model of the parallel path
 of the numba backend (``npg_numba.mt``) take their numbers from these constants.
 
 Imports only the standard library: the package has to be importable without numpy.
