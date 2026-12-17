@@ -87,6 +87,7 @@ The labelling of the keys is the larger part of the time of a groupby, so it is 
 
 - **The nans of the values are skipped or they poison, by name.** `skipna=True` (the default, as in pandas) calls `nansum`, `nanmean`, ...; `skipna=False` calls `sum`, `mean`, ... and a nan in a group makes the answer of the group a nan. The argument is taken by `groupby` and by every reduction. Nothing in between exists: there is no `min_count`.
 - **`npg.count` is not the `count` of pandas.** As a function of the package it is `len` and counts every value; the `count` of the groupby object is `nanlen`.
+- **A column of strings takes no missing value.** pandas hands a column of strings over as an `object` array, which `aggregate` takes as strings only: a `None` or a `nan` among them raises a `TypeError`, in `first()`, `last()`, `count()` and `nunique()` of the whole frame as well. Fill the missing strings, or drop their rows, first.
 - **The nullable dtypes are computed as floats.** A column of `Int64` with missing values is aggregated as `float64` with nans, and the answer is of a numpy dtype.
 - **Functions are given by their names.** `agg` takes no callable and no list of functions, and there is no `apply` and no `transform`; `aggregate` with the labels of `g.grouping.group_idx` does what they would.
 - **No `idxmax`/`idxmin`.** `npg.argmax` answers the position in the array, not the label of the index.

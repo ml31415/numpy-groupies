@@ -293,7 +293,8 @@ npg.aggregate(group_idx, a, func="nunique")  # [2, 2, 0, 1]
 An `object` column of values is taken as a column of strings only - the form in which pandas hands over a column of strings (`pd.Series(["a", "b"]).to_numpy()` is an `object` array). Every implementation casts it into NumPy's strings (`<U...`) before anything else, and from then on it is a [column of strings](#strings): the same functions, the same order, an answer of strings - in the Numba implementation as well.
 
 - **Strings only.** Every value of the column is a `str`. Anything else - a number, a `bool`, `None`, a `nan`, a `Decimal`, `bytes` - raises a `TypeError` that names the type of the first one, before anything is computed. Cast a column of numbers into a numeric dtype, and replace a missing string (`None`, `nan`) by a string, before the call.
-- **The cost** is one pass over the column that asks for the types of its values, and the cast into a copy of it.
+- **The cost** is one pass over the column that asks for the types of its values, one for the length of the longest string, and the cast into a copy of it.
+- **A list** that NumPy reads as objects (`["b", None]`) follows the same rule in the NumPy and the Numba implementation; the pure Python one takes a list as the Python values it holds.
 - **`dtype=object`** as the dtype of the answer is another rule: it is the dtype of `array` and of a callable of the caller, see `dtype` above.
 
 ```python

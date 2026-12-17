@@ -38,8 +38,9 @@ def resolve_string_column(a: Any) -> Any:
     """The values of a call, an object column cast into numpy's dtype of strings; any other values as they are.
 
     An object column is taken as a column of strings only: one pass over it asks for the types of its
-    values, and the first value of another type is refused with a ``TypeError``.  ``["b", "a"]`` as
-    objects becomes ``array(['b', 'a'], dtype='<U1')``, ``["b", None]`` is refused.
+    values, and the first value of another type is refused with a ``TypeError``; a column of strings is
+    cast into the width of the longest of them, found by a second pass.  ``["b", "a"]`` as objects
+    becomes ``array(['b', 'a'], dtype='<U1')``, ``["b", None]`` is refused.
     """
     if getattr(getattr(a, "dtype", None), "kind", None) != "O":
         return a

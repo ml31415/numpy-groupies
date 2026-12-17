@@ -48,10 +48,10 @@ DESIRED = {
 
 def aggregate_strings(impl, group_idx, values, **kwargs):
     """The call of a backend with a column of strings - the pure python one
-    takes the sequences of python."""
+    takes the sequences of python, or the object column it is given."""
     if not is_purepy(impl):
         return impl.aggregate(group_idx, values, **kwargs)
-    actual = impl.aggregate(group_idx.tolist(), values.tolist(), **kwargs)
+    actual = impl.aggregate(group_idx.tolist(), values if values.dtype == object else values.tolist(), **kwargs)
     # the groups of the collecting function are lists of different length
     return actual if kwargs.get("func") == "array" else np.array(actual)
 
@@ -68,9 +68,14 @@ def compose_words(rng, n_values, n_words):
     return words[rng.integers(0, n_words, n_values)]
 
 
+# the forms of a column of strings: numpy's strings, and the objects pandas hands over (cast into them)
+FORMS = pytest.mark.parametrize("form", [str, object], ids=["str", "object"])
+
+
+@FORMS
 @pytest.mark.parametrize("func", sorted(DESIRED))
-def test_function_answers_strings(impl, func):
-    actual = aggregate_strings(impl, GROUP_IDX, VALUES, func=func)
+def test_function_answers_strings(impl, func, form):
+    actual = aggregate_strings(impl, GROUP_IDX, VALUES.astype(form), func=func)
     np.testing.assert_array_equal(actual, DESIRED[func])
 
 
@@ -89,13 +94,15 @@ def test_nan_function_answers_strings_like_plain_one(impl, func):
     ],
     ids=["largest", "smallest"],
 )
-def test_topk_answers_strings(impl, largest, desired):
-    actual = aggregate_strings(impl, GROUP_IDX, VALUES, func="topk", k=2, largest=largest)
+@FORMS
+def test_topk_answers_strings(impl, largest, desired, form):
+    actual = aggregate_strings(impl, GROUP_IDX, VALUES.astype(form), func="topk", k=2, largest=largest)
     np.testing.assert_array_equal(actual, desired)
 
 
-def test_array_hands_out_strings_of_every_group(impl):
-    actual = aggregate_strings(impl, GROUP_IDX, VALUES, func="array")
+@FORMS
+def test_array_hands_out_strings_of_every_group(impl, form):
+    actual = aggregate_strings(impl, GROUP_IDX, VALUES.astype(form), func="array")
     for group, desired in enumerate((["pear", "apple"], ["fig", "kiwi", "fig"], [], ["date"])):
         assert list(actual[group]) == desired
 
@@ -147,9 +154,10 @@ def test_strings_are_ordered_by_their_characters(impl):
 
 
 @not_purepy("the pure python backend answers a list")
-def test_result_of_strings_keeps_dtype_of_values(impl):
+@FORMS
+def test_result_of_strings_keeps_dtype_of_values(impl, form):
     for func in ("min", "first", "sort", "mode", "topk"):
-        assert impl.aggregate(GROUP_IDX, VALUES, func=func).dtype == VALUES.dtype
+        assert impl.aggregate(GROUP_IDX, VALUES.astype(form), func=func).dtype == VALUES.dtype
 
 
 def test_fill_value_of_strings_is_a_string(impl):
@@ -159,9 +167,10 @@ def test_fill_value_of_strings_is_a_string(impl):
     np.testing.assert_array_equal(aggregate_strings(impl, GROUP_IDX, VALUES, func="len", fill_value=-1), [2, 3, -1, 1])
 
 
-def test_fill_value_longer_than_strings_widens_result(impl):
+@FORMS
+def test_fill_value_longer_than_strings_widens_result(impl, form):
     """The width of the strings is a fact of the data and no bound of the fill."""
-    actual = aggregate_strings(impl, GROUP_IDX, VALUES, func="min", fill_value="no value at all")
+    actual = aggregate_strings(impl, GROUP_IDX, VALUES.astype(form), func="min", fill_value="no value at all")
     np.testing.assert_array_equal(actual, ["apple", "fig", "no value at all", "date"])
     assert is_purepy(impl) or actual.dtype == np.dtype("U15")
     for func in ("first", "mode"):
