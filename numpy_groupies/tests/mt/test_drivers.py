@@ -113,6 +113,6 @@ def test_data_of_more_threads_takes_parallel_path(n_threads):
     every operation to its parallel region - the chunked ones by the forced
     plan, the ones that cut their groups by the cost model itself."""
     machine = mt.machine_limits()._replace(forced_threads=n_threads)
-    assert mt.mt_thread_plan(N_GROUPS + 2, n_threads, N_VALUES, 1, 8, machine) == n_threads
+    assert mt.mt_thread_plan(N_GROUPS + 2, n_threads, N_VALUES, 8, machine) == n_threads
     for ns_per_value in _GROUP_NS_PER_VALUE:
         assert mt.should_use_group_mt(N_GROUPS + 2, n_threads, N_VALUES, ns_per_value), ns_per_value

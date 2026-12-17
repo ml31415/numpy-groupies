@@ -30,7 +30,7 @@ _MACHINE = mt.MachineLimits(_CACHE, _CORES)
 
 
 def plan(n_groups, n_values, state_bytes=_BYTES_PER_GROUP, pool=_POOL, machine=_MACHINE):
-    return int(mt.mt_thread_plan(n_groups, pool, n_values, 1, state_bytes, machine))
+    return int(mt.mt_thread_plan(n_groups, pool, n_values, state_bytes, machine))
 
 
 # the plan of the chunked path against what was measured on the machine: the

@@ -16,11 +16,6 @@ from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.validation import NEGATIVE_INDICES, count_groups
 
-# the state_size argument of mt_thread_plan, which does not read it: the state
-# weighs by its bytes
-_ARG_MT_STATE_SIZE = 2
-
-
 # argmax/argmin run outside build_kernel (the per-element update call costs
 # more than the bodies: 1.06 against 0.60 ms, numba 0.68); one scan serves both
 # paths, with the state arrays passed in (allocated inside, ~25% slower: numba
@@ -196,7 +191,7 @@ def _arg_mt_driver_factory(
                 raise_too_large_for_size(n_groups_requested)
             n_groups = n_groups_requested
         n_values = group_idx.shape[0]
-        threads = mt_thread_plan(n_groups, n_threads, n_values, _ARG_MT_STATE_SIZE, state_bytes, machine)
+        threads = mt_thread_plan(n_groups, n_threads, n_values, state_bytes, machine)
         if threads < 2:
             # the sequential scan, without a second count of the groups
             out = np.full(n_groups, fill_value, out_dtype)
