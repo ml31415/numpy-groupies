@@ -1,0 +1,28 @@
+# ARM without a topology in sysfs: its cpuinfo names no core, half the threads are guessed - https://github.com/util-linux/util-linux/blob/master/tests/ts/lscpu/dumps/arm-A510-A710-A715-X3.tar.gz
+[allowed]
+0-7
+[proc/cpuinfo]
+processor	: 0
+CPU implementer	: 0x41
+CPU part	: 0xd46
+processor	: 1
+CPU implementer	: 0x41
+CPU part	: 0xd46
+processor	: 2
+CPU implementer	: 0x41
+CPU part	: 0xd46
+processor	: 3
+CPU implementer	: 0x41
+CPU part	: 0xd4d
+processor	: 4
+CPU implementer	: 0x41
+CPU part	: 0xd4d
+processor	: 5
+CPU implementer	: 0x41
+CPU part	: 0xd47
+processor	: 6
+CPU implementer	: 0x41
+CPU part	: 0xd47
+processor	: 7
+CPU implementer	: 0x41
+CPU part	: 0xd4e

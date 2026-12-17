@@ -1,0 +1,8 @@
+# StarFive VisionFive 2, a thread a core - https://github.com/util-linux/util-linux/blob/master/tests/ts/lscpu/dumps/rv64-visionfive2.tar.gz
+[allowed]
+0-3
+[topology]
+0 0
+1 1
+2 2
+3 3

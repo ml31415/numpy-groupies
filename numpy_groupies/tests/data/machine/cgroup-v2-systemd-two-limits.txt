@@ -1,0 +1,11 @@
+# the systemd session above with MemoryMax= on two of its slices: the smaller limit holds - /proc/self/cgroup and /proc/self/mountinfo of an Ubuntu 24.04 VM
+[proc/self/cgroup]
+0::/user.slice/user-1001.slice/session-5.scope
+[proc/self/mountinfo]
+33 24 0:28 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:9 - cgroup2 cgroup2 rw,nsdelegate,memory_recursiveprot
+[sys/fs/cgroup/user.slice/memory.max]
+8589934592
+[sys/fs/cgroup/user.slice/user-1001.slice/memory.max]
+4294967296
+[sys/fs/cgroup/user.slice/user-1001.slice/session-5.scope/memory.max]
+max

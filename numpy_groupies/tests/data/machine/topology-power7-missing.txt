@@ -1,0 +1,52 @@
+# IBM POWER7 with the topology of CPU 5 taken away: the cpuinfo of POWER names no core, so half the threads are guessed - https://github.com/util-linux/util-linux/blob/master/tests/ts/lscpu/dumps/ppc64-POWER7.tar.gz
+[allowed]
+0-15
+[topology]
+0 0-3
+1 0-3
+2 0-3
+3 0-3
+4 4-7
+6 4-7
+7 4-7
+8 8-11
+9 8-11
+10 8-11
+11 8-11
+12 12-15
+13 12-15
+14 12-15
+15 12-15
+[proc/cpuinfo]
+processor	: 0
+cpu		: POWER7 (architected), altivec supported
+processor	: 1
+cpu		: POWER7 (architected), altivec supported
+processor	: 2
+cpu		: POWER7 (architected), altivec supported
+processor	: 3
+cpu		: POWER7 (architected), altivec supported
+processor	: 4
+cpu		: POWER7 (architected), altivec supported
+processor	: 5
+cpu		: POWER7 (architected), altivec supported
+processor	: 6
+cpu		: POWER7 (architected), altivec supported
+processor	: 7
+cpu		: POWER7 (architected), altivec supported
+processor	: 8
+cpu		: POWER7 (architected), altivec supported
+processor	: 9
+cpu		: POWER7 (architected), altivec supported
+processor	: 10
+cpu		: POWER7 (architected), altivec supported
+processor	: 11
+cpu		: POWER7 (architected), altivec supported
+processor	: 12
+cpu		: POWER7 (architected), altivec supported
+processor	: 13
+cpu		: POWER7 (architected), altivec supported
+processor	: 14
+cpu		: POWER7 (architected), altivec supported
+processor	: 15
+cpu		: POWER7 (architected), altivec supported

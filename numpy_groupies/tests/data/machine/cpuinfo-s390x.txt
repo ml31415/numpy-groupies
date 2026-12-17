@@ -1,0 +1,23 @@
+# s390x without a topology in sysfs: "processor N:" lines name no core, half the threads are guessed - https://github.com/util-linux/util-linux/blob/master/tests/ts/lscpu/dumps/s390-lpar.tar.gz
+[allowed]
+1-5,8-19
+[proc/cpuinfo]
+vendor_id       : IBM/S390
+# processors    : 17
+processor 1: version = 00,  identification = 279F25,  machine = 2817
+processor 2: version = 00,  identification = 279F25,  machine = 2817
+processor 3: version = 00,  identification = 279F25,  machine = 2817
+processor 4: version = 00,  identification = 279F25,  machine = 2817
+processor 5: version = 00,  identification = 279F25,  machine = 2817
+processor 8: version = 00,  identification = 279F25,  machine = 2817
+processor 9: version = 00,  identification = 279F25,  machine = 2817
+processor 10: version = 00,  identification = 279F25,  machine = 2817
+processor 11: version = 00,  identification = 279F25,  machine = 2817
+processor 12: version = 00,  identification = 279F25,  machine = 2817
+processor 13: version = 00,  identification = 279F25,  machine = 2817
+processor 14: version = 00,  identification = 279F25,  machine = 2817
+processor 15: version = 00,  identification = 279F25,  machine = 2817
+processor 16: version = 00,  identification = 279F25,  machine = 2817
+processor 17: version = 00,  identification = 279F25,  machine = 2817
+processor 18: version = 00,  identification = 279F25,  machine = 2817
+processor 19: version = 00,  identification = 279F25,  machine = 2817

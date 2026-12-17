@@ -1,0 +1,20 @@
+# Intel Core i5 M 560 without a topology in sysfs - https://github.com/util-linux/util-linux/blob/master/tests/ts/lscpu/dumps/x86_64-dell_e4310.tar.gz
+[allowed]
+0-3
+[proc/cpuinfo]
+processor	: 0
+model name	: Intel(R) Core(TM) i5 CPU       M 560  @ 2.67GHz
+physical id	: 0
+core id		: 0
+processor	: 1
+model name	: Intel(R) Core(TM) i5 CPU       M 560  @ 2.67GHz
+physical id	: 0
+core id		: 2
+processor	: 2
+model name	: Intel(R) Core(TM) i5 CPU       M 560  @ 2.67GHz
+physical id	: 0
+core id		: 0
+processor	: 3
+model name	: Intel(R) Core(TM) i5 CPU       M 560  @ 2.67GHz
+physical id	: 0
+core id		: 2

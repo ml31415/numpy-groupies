@@ -8,6 +8,7 @@ Imports only the standard library: the package has to be importable without nump
 """
 
 import os
+import re
 from collections.abc import Collection, Iterable
 from pathlib import Path
 
@@ -36,34 +37,84 @@ def read_memory_bytes() -> int | None:
     return pages * page_size
 
 
-# a limit of cgroup v1 at or beyond this is none: v1 names "no limit" by the largest page-aligned int64
-_CGROUP_V1_NO_LIMIT = 2**62
+# a memory limit of a cgroup at or beyond this is none: v1 names "no limit" by the largest page-aligned int64
+_NO_CGROUP_LIMIT = 2**62
 
 
-def read_cgroup_memory_limit(root: Path = Path("/sys/fs/cgroup")) -> int | None:
-    """The memory limit of the cgroup of the process in bytes, None where it has none or names none.
+def _unescape_mount_path(path: str) -> str:
+    """A path of ``/proc/self/mountinfo`` as it is: the kernel writes a space, a tab, a newline and a
+    backslash as an octal escape."""
+    return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), path)
 
-    Linux names it in ``memory.max`` of cgroup v2 ("max": no limit), or in ``memory/memory.limit_in_bytes``
-    of cgroup v1 (a value near the largest int64: no limit); other systems have neither file.
+
+def _find_cgroup_directory(mountinfo: list[str], cgroup: str, is_v1: bool) -> tuple[Path, Path] | None:
+    """The directory of ``cgroup`` and the mount point of its hierarchy, in the first mount that reaches
+    it, as the Go runtime finds it (``internal/runtime/cgroup``): the mount root is a prefix of the
+    cgroup, and the cgroup is no ``/..`` outside the namespace of the mount.  Without such a mount, the
+    mount point of the hierarchy itself (a container whose cgroup the host names), None without any."""
+    fallback = None
+    for line in mountinfo:
+        fields = line.split()
+        if "-" not in fields:
+            continue
+        separator = fields.index("-")
+        fstype, options = fields[separator + 1], fields[separator + 3].split(",")
+        if (fstype, is_v1) not in (("cgroup2", False), ("cgroup", True)) or (is_v1 and "memory" not in options):
+            continue
+        root, mount_point = _unescape_mount_path(fields[3]), Path(_unescape_mount_path(fields[4]))
+        fallback = fallback or (mount_point, mount_point)
+        if root != "/" and cgroup != root and not cgroup.startswith(root + "/"):
+            continue
+        relative = cgroup if root == "/" else cgroup[len(root) :]
+        if relative == "/.." or relative.startswith("/../"):
+            continue
+        return mount_point / relative.lstrip("/"), mount_point
+    return fallback
+
+
+def read_cgroup_memory_limit(root: Path = Path("/")) -> int | None:
+    """The memory limit of the cgroup of the process in bytes: the smallest limit of its cgroup and of the
+    cgroups above it, None where none is limited or the system names none.
+
+    ``/proc/self/cgroup`` names the cgroup - of the memory controller of cgroup v1 where it is mounted
+    (hybrid systems), else of cgroup v2 - and ``/proc/self/mountinfo`` where its hierarchy is mounted;
+    the limits are ``memory.limit_in_bytes`` (v1) and ``memory.max`` (v2), "max" or a value near the
+    largest int64 for none.  ``root`` is the root of the files read (a test lays out a machine there).
     """
-    for path, no_limit in (
-        (root / "memory.max", None),
-        (root / "memory" / "memory.limit_in_bytes", _CGROUP_V1_NO_LIMIT),
-    ):
+    try:
+        cgroups = (root / "proc/self/cgroup").read_text().splitlines()
+        mountinfo = (root / "proc/self/mountinfo").read_text().splitlines()
+        for is_v1, name in ((True, "memory.limit_in_bytes"), (False, "memory.max")):
+            for line in cgroups:
+                hierarchy, _, rest = line.partition(":")
+                controllers, _, cgroup = rest.partition(":")
+                if (hierarchy == "0" and not controllers) == is_v1 or (
+                    is_v1 and "memory" not in controllers.split(",")
+                ):
+                    continue
+                found = _find_cgroup_directory(mountinfo, cgroup, is_v1)
+                if found is not None:
+                    return _read_smallest_limit(root, *found, name)
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _read_smallest_limit(root: Path, directory: Path, mount_point: Path, name: str) -> int | None:
+    """The smallest memory limit in ``directory`` and in the directories above it up to the mount point of
+    its hierarchy that have one."""
+    limits = []
+    parents = [directory, *directory.parents]
+    if mount_point in parents:
+        parents = parents[: parents.index(mount_point) + 1]
+    for parent in parents:
         try:
-            text = path.read_text().strip()
+            text = (root / parent.relative_to("/") / name).read_text().strip()
         except OSError:
             continue
-        if text == "max":
-            return None
-        try:
-            limit = int(text)
-        except ValueError:
-            return None
-        if limit <= 0 or (no_limit is not None and limit >= no_limit):
-            return None
-        return limit
-    return None
+        if text != "max" and 0 < int(text) < _NO_CGROUP_LIMIT:
+            limits.append(int(text))
+    return min(limits, default=None)
 
 
 def read_cache_size_bytes() -> int:
@@ -100,9 +151,33 @@ def read_cache_size_bytes() -> int:
     return DEFAULT_CACHE_SIZE
 
 
+def parse_cpu_list(text: str) -> set[int]:
+    """The CPUs of a list of the kernel: ``0-3,8-11`` is 0 to 3 and 8 to 11."""
+    cpus: set[int] = set()
+    for part in text.strip().split(","):
+        first, _, last = part.partition("-")
+        cpus.update(range(int(first), int(last or first) + 1))
+    return cpus
+
+
+def count_topology_cores(cpu_directory: Path, allowed: Collection[int]) -> int:
+    """The physical cores among the processors the process may run on, as the topology of sysfs names them
+    (every architecture, since 2008): a core is a set of ``thread_siblings_list``.  Zero where a processor
+    names none - a core of it would be missed."""
+    cores = set()
+    for cpu in allowed:
+        try:
+            siblings = (cpu_directory / f"cpu{cpu}" / "topology" / "thread_siblings_list").read_text()
+            cores.add(frozenset(parse_cpu_list(siblings)))
+        except (OSError, ValueError):
+            return 0
+    return len(cores)
+
+
 def count_cores(cpuinfo: Iterable[str], allowed: Collection[int]) -> int:
     """The physical cores among the processors the process may run on, as the
-    lines of ``/proc/cpuinfo`` name them - zero where they name none.
+    lines of ``/proc/cpuinfo`` name them - zero where they name none (ARM,
+    POWER, s390x name no core).
 
     A processor is a hardware thread; the ones that share a core share its
     ``physical id`` and ``core id``.  The processors outside ``allowed`` are
@@ -138,23 +213,24 @@ def guess_cores(hardware_threads: int) -> int:
     return max(1, hardware_threads // 2)
 
 
-def read_physical_core_count() -> int:
-    """The number of physical cores the process may run on, read from
-    ``/proc/cpuinfo``; ``guess_cores`` where it names none.  Hardware threads
-    sharing a core count once: they brought between nothing and a third of a
-    core.
+def read_physical_core_count(root: Path = Path("/"), allowed: Collection[int] | None = None) -> int:
+    """The number of physical cores the process may run on (``allowed``: its affinity): read from the
+    topology of sysfs, else from ``/proc/cpuinfo``, else ``guess_cores``.  Hardware threads sharing a core
+    count once: they brought between nothing and a third of a core.  ``root`` is the root of the files
+    read (a test lays out a machine there).
     """
-    try:
-        allowed = os.sched_getaffinity(0)
-    except AttributeError:  # not on linux
-        return guess_cores(os.cpu_count() or 1)
-
-    try:
-        with open("/proc/cpuinfo") as info:
-            cores = count_cores(info, allowed)
-    except OSError:
-        cores = 0
-
+    if allowed is None:
+        try:
+            allowed = os.sched_getaffinity(0)
+        except AttributeError:  # not on linux
+            return guess_cores(os.cpu_count() or 1)
+    cores = count_topology_cores(root / "sys/devices/system/cpu", allowed)
+    if not cores:
+        try:
+            with open(root / "proc/cpuinfo") as info:
+                cores = count_cores(info, allowed)
+        except (OSError, ValueError):
+            cores = 0
     return cores or guess_cores(len(allowed))
 
 

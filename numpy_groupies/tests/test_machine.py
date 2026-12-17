@@ -1,6 +1,7 @@
 """The machine the package runs on (``numpy_groupies.machine``): read once, when it is imported."""
 
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -55,27 +56,76 @@ def test_unknown_cores_are_guessed_below():
     assert machine.guess_cores(0) == 1
 
 
-@pytest.mark.parametrize(
-    ("files", "limit"),
-    [
-        ({"memory.max": "max\n"}, None),
-        ({"memory.max": "2147483648\n"}, 2147483648),
-        ({"memory/memory.limit_in_bytes": "1073741824\n"}, 1073741824),
-        # cgroup v1 names no limit by the largest page-aligned int64
-        ({"memory/memory.limit_in_bytes": "9223372036854771712\n"}, None),
-        # v2 is read before v1
-        ({"memory.max": "max\n", "memory/memory.limit_in_bytes": "1073741824\n"}, None),
-        ({"memory.max": "not a number\n"}, None),
-        ({}, None),
-    ],
-    ids=["v2 no limit", "v2", "v1", "v1 no limit", "v2 first", "unreadable", "no cgroup"],
-)
-def test_cgroup_memory_limit_is_read(tmp_path, files, limit):
-    for name, text in files.items():
-        path = tmp_path / name
+# the files of a machine (``data/machine``): its affinity, the topology of sysfs (a line ``cpu siblings``),
+# and any file below the root by its path; the first line names the source
+_MACHINES = Path(__file__).parent / "data" / "machine"
+
+# the physical cores and the memory limit of the cgroup every machine is read for
+_MACHINE_READINGS = {
+    "topology-x86_64-intel-ht": (2, None),
+    "topology-x86_64-amd-epyc": (4, None),
+    "topology-x86_64-intel-hybrid": (16, None),
+    "topology-arm64": (8, None),
+    "topology-power7-smt4": (4, None),
+    "topology-s390x-offline": (17, None),
+    "topology-riscv64": (4, None),
+    "topology-power7-missing": (8, None),
+    "cpuinfo-x86_64-intel-ht": (2, None),
+    "cpuinfo-x86_64-amd": (4, None),
+    "cpuinfo-arm64": (4, None),
+    "cpuinfo-s390x": (8, None),
+    # (a machine of a cgroup alone: one allowed processor, nothing that names its core)
+    "cgroup-v2-systemd-session": (1, None),
+    "cgroup-v2-systemd-two-limits": (1, 4294967296),
+    "cgroup-v2-container-namespace": (1, 536870912),
+    "cgroup-v2-non-root-mount": (1, 268435456),
+    "cgroup-v2-out-of-namespace": (1, 1073741824),
+    "cgroup-v1-docker-without-namespace": (1, 2147483648),
+    "cgroup-v1-non-root-mount": (1, 268435456),
+    "cgroup-hybrid-unlimited": (1, None),
+}
+
+
+def _lay_out_machine(name, root):
+    """The files of the machine ``name`` laid out below ``root``; its affinity, the first CPU where it
+    names none."""
+    sections = {}
+    for line in (_MACHINES / f"{name}.txt").read_text().splitlines()[1:]:
+        if line.startswith("[") and line.endswith("]"):
+            lines = sections[line[1:-1]] = []
+        else:
+            lines.append(line)
+    for cpu, siblings in (line.split() for line in sections.pop("topology", [])):
+        path = root / "sys/devices/system/cpu" / f"cpu{cpu}" / "topology" / "thread_siblings_list"
+        path.parent.mkdir(parents=True)
+        path.write_text(siblings + "\n")
+    allowed = machine.parse_cpu_list(sections.pop("allowed", ["0"])[0])
+    for name_of_file, lines in sections.items():
+        path = root / name_of_file
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-    assert machine.read_cgroup_memory_limit(tmp_path) == limit
+        path.write_text("\n".join(lines) + "\n")
+    return allowed
+
+
+def test_every_machine_file_is_read():
+    assert sorted(path.stem for path in _MACHINES.glob("*.txt")) == sorted(_MACHINE_READINGS)
+
+
+@pytest.mark.parametrize(("name", "readings"), _MACHINE_READINGS.items(), ids=list(_MACHINE_READINGS))
+def test_machine_is_read_from_its_files(tmp_path, name, readings):
+    """The physical cores of the topology of sysfs, else of ``/proc/cpuinfo``, else guessed; the memory
+    limit of the cgroup the process is in, through the mount of its hierarchy, the smallest one above."""
+    allowed = _lay_out_machine(name, tmp_path)
+    actual = (machine.read_physical_core_count(tmp_path, allowed), machine.read_cgroup_memory_limit(tmp_path))
+    assert actual == readings
+
+
+@pytest.mark.parametrize(
+    ("text", "cpus"),
+    [("3", {3}), ("0-1", {0, 1}), ("0,64", {0, 64}), ("0-3,8-11", {0, 1, 2, 3, 8, 9, 10, 11})],
+)
+def test_parse_cpu_list(text, cpus):
+    assert machine.parse_cpu_list(text) == cpus
 
 
 def test_machine_is_read_once_at_import(monkeypatch):

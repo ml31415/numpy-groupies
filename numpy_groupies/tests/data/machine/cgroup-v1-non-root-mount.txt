@@ -1,0 +1,16 @@
+# cgroup v1 and v2 mounted below the root of their hierarchies: the memory controller of v1 is read, its limit and the smaller one above it within the mount - "mixed_non-root" of https://github.com/golang/go/blob/master/src/internal/runtime/cgroup/cgroup_test.go
+[proc/self/cgroup]
+4:memory:/sandbox/container
+2:cpu,cpuacct:/sandbox/container
+0::/sandbox/container
+[proc/self/mountinfo]
+22 1 8:1 / / rw,relatime - ext4 /dev/root rw
+25 21 0:22 /sandbox /sys/fs/cgroup rw,nosuid,nodev,noexec - cgroup2 cgroup2 rw
+49 22 0:37 /sandbox /sys/fs/cgroup/memory rw - cgroup cgroup rw,memory
+56 22 0:40 /sandbox /sys/fs/cgroup/cpu rw - cgroup cgroup rw,cpu,cpuacct
+[sys/fs/cgroup/memory/container/memory.limit_in_bytes]
+536870912
+[sys/fs/cgroup/memory/memory.limit_in_bytes]
+268435456
+[sys/fs/cgroup/container/memory.max]
+max

@@ -1,0 +1,21 @@
+# IBM s390x LPAR, CPUs 0, 6 and 7 offline and without a topology - https://github.com/util-linux/util-linux/blob/master/tests/ts/lscpu/dumps/s390-lpar.tar.gz
+[allowed]
+1-5,8-19
+[topology]
+1 1
+2 2
+3 3
+4 4
+5 5
+8 8
+9 9
+10 10
+11 11
+12 12
+13 13
+14 14
+15 15
+16 16
+17 17
+18 18
+19 19
