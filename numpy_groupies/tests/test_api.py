@@ -47,6 +47,11 @@ from numpy_groupies.validation import (
 # test of the fill value against the group loop instead
 default_fill_funcs = tuple(fn for fn in func_list if "cum" not in fn and fn not in ("sort", "topk"))
 
+
+def _first_value(group):
+    return group[0]
+
+
 # every spelling of "one value instead of a column": python numbers carry no
 # dtype at all, numpy scalars and 0d arrays carry their own
 scalar_input_values = [
@@ -214,6 +219,13 @@ def test_default_fill_value_of_float16_result(impl, func):
         ("nancumprod", "float64", 1),
         ("nancummax", "float64", 0),
         ("nancummin", "float64", 0),
+        # the dtype in any spelling numpy reads: a scalar type, a short name, a python type
+        (_first_value, np.float32, np.nan),
+        (_first_value, np.complex64, complex(np.nan, np.nan)),
+        (_first_value, "f4", np.nan),
+        (_first_value, object, np.nan),
+        ("max", np.float16, np.nan),
+        ("mean", np.int32, 0),
     ],
 )
 def test_default_fill_value_table(func, dtype, desired):
@@ -316,10 +328,6 @@ def test_callable_of_caller_runs_as_is(impl):
     a = np.array([1.0, 2.0, 3.0])
     actual = impl.aggregate(group_idx, a, func=len)
     assert np.asarray(actual)[0] == 42.0
-
-
-def _first_value(group):
-    return group[0]
 
 
 def test_custom_callable_gets_values_in_order_of_input(impl):
@@ -727,22 +735,34 @@ def test_fill_value_matches_group_loop(impl, func, fill_value, block):
         assert_same_result(impl.aggregate(labels, a, **kwargs), desired, func)
 
 
-def test_callable_of_caller_fills_absent_group_like_result(impl):
+_TOTAL_INTEGERS = np.array([1, 2, 4, 8])
+_TOTAL_FLOATS = np.array([1.0, 2.0, 4.0, 8.0])
+
+
+@pytest.mark.parametrize(
+    ("values", "dtype", "desired"),
+    [
+        (_TOTAL_INTEGERS, None, [3.0, np.nan, 12.0]),
+        (_TOTAL_FLOATS, None, [3.0, np.nan, 12.0]),
+        (_TOTAL_FLOATS, np.int64, [3, 0, 12]),
+        # the dtype in any spelling numpy reads
+        (_TOTAL_FLOATS, np.float32, [3.0, np.nan, 12.0]),
+        (_TOTAL_FLOATS, "f4", [3.0, np.nan, 12.0]),
+        (_TOTAL_FLOATS, np.complex64, [3.0, complex(np.nan, np.nan), 12.0]),
+    ],
+    ids=["integers", "floats", "int64", "float32 scalar type", "f4", "complex64 scalar type"],
+)
+def test_callable_of_caller_fills_absent_group_like_result(impl, values, dtype, desired):
     """An absent group of a callable of the caller takes the fill of the answer's dtype:
-    float64 without ``dtype=``, so a nan; 0 in an integer dtype asked for."""
+    float64 without ``dtype=``, so a nan; 0 in an integer dtype asked for, whatever its spelling."""
     group_idx = np.array([0, 0, 2, 2])  # group 1 is never named
 
     def total(x):
         return float(np.sum(x))
 
-    for values in (np.array([1, 2, 4, 8]), np.array([1.0, 2.0, 4.0, 8.0])):
-        actual = np.asarray(impl.aggregate(group_idx, values, func=total))
-        assert actual[1] != actual[1], "an absent group takes the nan of the generic rule"
-
-    # the dtype of the caller is the one the fill has to fit
-    actual = impl.aggregate(group_idx, np.array([1.0, 2.0, 4.0, 8.0]), func=total, dtype=np.int64)
-    np.testing.assert_array_equal(actual, [3, 0, 12])
-    assert_requested_dtype(impl, actual, np.int64)
+    actual = impl.aggregate(group_idx, values, func=total, dtype=dtype)
+    np.testing.assert_array_equal(actual, desired)
+    assert_requested_dtype(impl, actual, np.float64 if dtype is None else dtype)
 
 
 def test_arg_reductions_name_position_in_input(impl):

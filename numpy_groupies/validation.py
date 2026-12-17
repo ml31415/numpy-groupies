@@ -316,12 +316,24 @@ DEFAULT_FILL_VALUE = DefaultFillMarker()
 # ---------------------------------------------------------------------------
 # the predicates that go with the words
 #
-# every predicate answers its question for numpy dtypes, dtype names and python types
+# every predicate answers its question for numpy dtypes, numpy scalar types, dtype names and python types
 
 
 def _dtype_kind(dtype: Any) -> str | None:
-    """The kind of a numpy dtype, or None for what is not one."""
-    return getattr(dtype, "kind", None)
+    """The kind of a numpy dtype, or of what ``np.dtype`` reads as one (``np.float32``, ``"f4"``, ``object``);
+    None for ``None``, for what numpy does not read, and without numpy."""
+    kind = getattr(dtype, "kind", None)
+    if kind is not None or dtype is None:
+        return kind
+    try:
+        import numpy as np  # noqa: PLC0415 - numpy is optional to this module
+    except ImportError:
+        # (the predicates read names and python types by themselves)
+        return None
+    try:
+        return str(np.dtype(dtype).kind)
+    except (TypeError, ValueError):
+        return None
 
 
 def count_groups(group_idx: npt.NDArray[np.integer] | Sequence[int]) -> int:
@@ -417,11 +429,7 @@ def is_complex_dtype(dtype: Any) -> bool:
         return kind == "c"
     if isinstance(dtype, str):
         return dtype.startswith("complex")
-    # NumPy's complex64 and clongdouble do not inherit from Python's complex.
-    # Inspect the public scalar base without importing the optional dependency.
-    return isinstance(dtype, type) and any(
-        base is complex or (base.__module__ == "numpy" and base.__name__ == "complexfloating") for base in dtype.__mro__
-    )
+    return isinstance(dtype, type) and issubclass(dtype, complex)
 
 
 # the functions a single value as ``a`` answers: they need no more than the number of rows
@@ -507,7 +515,7 @@ def string_width(dtype: npt.DTypeLike) -> int:
 
 def name_dtype(dtype: npt.DTypeLike) -> str:
     """The dtype as a complaint names it: a numpy dtype by its string, a type by its name."""
-    if _dtype_kind(dtype) is not None:
+    if getattr(dtype, "kind", None) is not None:
         return str(dtype)
     return str(getattr(dtype, "__name__", dtype))
 
