@@ -87,6 +87,13 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | No implementation warns about a nan or an infinity the arithmetic of a group produces: it is the answer, not a fault of the call. | #291 | in force |
 | Complex products use numpy's plain formula in every implementation, on every Python version. | #287, #306 | in force |
 
+## Object columns
+
+| Rule | Decided in | Status |
+|---|---|---|
+| An `object` column of values is taken as a column of strings only: every implementation and the reference cast it into NumPy's strings before anything else, and handle it as a column of strings from then on - the Numba implementation as well. | #370 | in force |
+| Any other value in an `object` column (a number, a `bool`, `None`, a `nan`, a `Decimal`, `bytes`) is a `TypeError` naming the type of the first one, before anything is computed. No special case: a caller casts numbers into a numeric dtype and replaces a missing string first. | #370 | in force |
+
 ## The kernels of the Numba implementation
 
 | Rule | Decided in | Status |
@@ -124,6 +131,6 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 - Refused calls and answering calls stand in separate lists with a parametrized test each.
 - Message strings are pinned in `tests/test_validation.py` only.
 - The two sides of a comparison are `actual` and `desired`, in that order, as in `numpy.testing` (#337).
-- A test for some backends alone is marked `@numba_only`, `@numpy_only`, `@not_purepy` or `@not_numba` (`tests/helpers.py`), a whole module by `pytestmark = not_purepy`: it is collected for those backends, not skipped in the others; the mark of a test wins over the one of its module. The reason goes into the mark as its optional argument (`@not_numba("numba has no object columns")`), not into a comment above it.
+- A test for some backends alone is marked `@numba_only`, `@numpy_only`, `@not_purepy` or `@not_numba` (`tests/helpers.py`), a whole module by `pytestmark = not_purepy`: it is collected for those backends, not skipped in the others; the mark of a test wins over the one of its module. The reason goes into the mark as its optional argument (`@not_numba("numba compiles no callable over strings")`), not into a comment above it.
 - A case that can never exist (a dtype of numpy for the pure Python backend, an axis it does not take) is not collected or deselected, not skipped: `@deselect_when(<predicate of its parameters>, reason=...)` (`tests/helpers.py`). What depends on the environment (an optional package, the number of threads) keeps pytest's usual `importorskip` / `skipif`.
 - Small findings without an issue of their own are collected in #343.

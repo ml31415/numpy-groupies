@@ -76,11 +76,6 @@ def is_temporal_scalar(value: Any) -> bool:
     return isinstance(value, TEMPORAL_SCALARS)
 
 
-def object_nan_mask(a: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
-    """The nan values of an object column: the values not equal to themselves."""
-    return np.array([not bool(value == value) for value in a], dtype=bool)
-
-
 def is_tick_number(value: Any) -> bool:
     """Whether the value is a plain bool or integer, no date or duration: a number that names a tick."""
     return isinstance(value, (bool, np.bool_, int, np.integer)) and not is_temporal_scalar(value)

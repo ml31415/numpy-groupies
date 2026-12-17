@@ -56,7 +56,6 @@ from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
-    OBJECT_COLUMN_NOT_FOR_NUMBA,
     check_string_function,
     is_beyond_float_range,
     is_integer_dtype,
@@ -191,12 +190,6 @@ def _typing_prologue(
         if not is_integer_dtype(resolve_numpy_dtype(getattr(group_idx, "dtype", None))):
             raise nb.TypingError(NON_INTEGER_GROUP_IDX)
         a_dtype = resolve_numpy_dtype(getattr(a, "dtype", None))
-        if a_dtype is not None and a_dtype.kind == "O":
-            # the compiled driver has no dtype for the values of an object
-            # column - the complaint is the one of the package.  A call from
-            # compiled code never reaches it: numba refuses the values of an
-            # object array itself, before the typing of the call is asked for
-            raise TypeError(OBJECT_COLUMN_NOT_FOR_NUMBA)
         temporal = a_dtype is not None and a_dtype.kind in TEMPORAL_KINDS
         if is_string_dtype(a_dtype):
             # strings are counted, ordered and handed out, by the kernels that

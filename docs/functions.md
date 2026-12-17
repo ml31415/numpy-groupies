@@ -215,12 +215,12 @@ Groups without any item are filled with `fill_value`. By default this matches wh
 | `all`, `any`, `allnan`, `anynan`                       | `False`            |
 | `mean`, `median`, `var`, `std`, `skew`, `kurt` (and `nan`-forms) | `nan`    |
 | `quantile`, `percentile` (and `nan`-forms)             | `nan`              |
-| `min`, `max`, `first`, `last` (and `nan`-forms)        | `nan` for floating or object input, `0` where the output is an integer type, which cannot hold `nan` |
+| `min`, `max`, `first`, `last` (and `nan`-forms)        | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |
 | `argmax`, `argmin` (and `nan`-forms)                   | `-1` — for a group without items, and for a group whose items include a NaN (an index cannot be a NaN, so there is nothing to name); `nanargmax` / `nanargmin` name an index for such a group, unless all of its items are NaN |
 | `trapezoid`, `nantrapezoid`                            | `0`, as for a single sample |
 | `array`, `sort`                                        | an empty sequence  |
-| `topk`                                                 | `nan` for floating or object input, `0` where the output is an integer type, which cannot hold `nan` |
-| `mode`                                                 | `nan` for floating or object input, `0` where the output is an integer type, which cannot hold `nan` |
+| `topk`                                                 | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |
+| `mode`                                                 | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |
 | a custom `func`                                        | `nan` for floating input, `0` otherwise |
 
 The cumulative functions and `sort` return one value per input item, so no group is ever empty in their output and `fill_value` fills only the rows of a skipped label - and for `nancummin` and `nancummax` the rows before the first value of a group that is not NaN (default `0`).
@@ -288,24 +288,21 @@ npg.aggregate(group_idx, a, func="nunique")  # [2, 2, 0, 1]
 - **The result has the dtype of the values** in the NumPy and in the Numba implementation; the pure Python one answers a list of strings. A `fill_value` that is longer than the longest string widens the result, and so does a `dtype` of wider strings - at the price of a copy of the values. A `dtype` that is none of strings, or a narrower one, raises a `TypeError`.
 - **The kernels of the Numba implementation** take strings from compiled code as they take numbers. A type is all compiled code knows of the result, so a fill value longer than the values raises a `LossyConversionError` there, where the Python call of the kernel widens them; compiled code hands in values of a width that holds the fill (`a.astype('U11')`).
 - **Large columns** of strings are not spread over the threads by the Numba implementation.
-- **Bytes** (`S...`) raise a `TypeError` - decode them into strings. The strings of an `object` column are the business of the next section.
+- **Bytes** (`S...`) raise a `TypeError` - decode them into strings. An `object` column of strings is cast into them, see the next section.
 
 ## Object columns
 
-An `object` column holds whatever it is given: the numbers of a mixed column, the strings of a text column, the `nan` of a float column wrapped in objects. Its dtype says nothing about the values, so the package asks the values themselves.
+An `object` column of values is taken as a column of strings only - the form in which pandas hands over a column of strings (`pd.Series(["a", "b"]).to_numpy()` is an `object` array). Every implementation casts it into NumPy's strings (`<U...`) before anything else, and from then on it is a [column of strings](#strings): the same functions, the same order, an answer of strings - in the Numba implementation as well.
 
-- **The order statistics** `min`, `max`, `argmin`, `argmax` and their `nan` counterparts order the values the way Python orders them, in the NumPy and in the pure Python implementation alike.
-- **A `nan` of a group wins** over its other values, as in NumPy: `min` and `max` answer it, `cummin` and `cummax` carry it from its row to the end of the group (NumPy's own object `maximum` and `minimum` would let the next value replace it), and the `nan` variants skip it. The `nan` is not compared with the other values, so a group of a text and a `nan` answers the `nan` and not a complaint of NumPy. A group that holds a `nan` has no extreme to point at, so `argmin` and `argmax` answer the fill value (`-1`) for it - the `nan` variants name an index, unless all of the items of the group are `nan`.
-- **A group without items** takes a `nan`: an object column holds one.
-- **The Numba implementation refuses** an object column with a `TypeError` - it compiles with the dtype of the values, and it has none for an object column. A call from compiled code never reaches that complaint: Numba has no object arrays at all and refuses the values itself. The collecting function `array` is the one call it hands to the NumPy implementation.
-- **The sums and the averages** need a dtype NumPy can cast to: the NumPy implementation refuses them, the pure Python one computes them. The running sums and products (`cumsum`, `cumprod` and their `nan` forms) are computed by both.
+- **Strings only.** Every value of the column is a `str`. Anything else - a number, a `bool`, `None`, a `nan`, a `Decimal`, `bytes` - raises a `TypeError` that names the type of the first one, before anything is computed. Cast a column of numbers into a numeric dtype, and replace a missing string (`None`, `nan`) by a string, before the call.
+- **The cost** is one pass over the column that asks for the types of its values, one for the length of the longest string, and the cast into a copy of it.
+- **A list** that NumPy reads as objects (`["b", None]`) follows the same rule in the NumPy and the Numba implementation; the pure Python one takes a list as the Python values it holds.
+- **`dtype=object`** as the dtype of the answer is another rule: it is the dtype of `array` and of a callable of the caller, see `dtype` above.
 
 ```python
-import numpy_groupies.npg_numpy as npg
-
-gi = np.array([0, 0, 0])
-npg.aggregate(gi, np.array([3, 1, 2], dtype=object), func="min")   # 1 - the values are ordered like python orders them
-npg.aggregate(gi, np.array([3, 1, 2], dtype=object), func="argmin") # 1 - the position of the smallest value
+gi = np.array([0, 0, 1])
+npg.aggregate(gi, np.array(["b", "a", "c"], dtype=object), func="min")   # ['a', 'c'], dtype '<U1'
+npg.aggregate(gi, np.array(["b", None, "c"], dtype=object), func="min")  # TypeError: ... a value of type NoneType ...
 ```
 
 ## Helper functions

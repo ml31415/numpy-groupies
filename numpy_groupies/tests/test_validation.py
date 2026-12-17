@@ -40,6 +40,7 @@ from numpy_groupies.validation import (
     fill_unit_refusal,
     name_dtype,
     name_numpy_dtype,
+    object_column_refusal,
     position_or_count_refusal,
     resolve_dtype_kind,
     resolve_fill_kind,
@@ -353,6 +354,17 @@ def test_check_fill_kind_refuses(fill, values, words):
             (
                 "fill_value np.timedelta64(-1500,'ms') is no whole number of the ticks of timedelta64[s], "
                 "the unit of the values - read in it, the fill would be cut"
+            ),
+        ),
+        # an object column of values holding no string
+        (
+            object_column_refusal,
+            (None,),
+            TypeError,
+            (
+                "an object column of values is taken as a column of strings only, and this one holds a value of "
+                "type NoneType - cast numbers into a numeric dtype and replace a missing value by a string before "
+                "the call"
             ),
         ),
         # a tick beyond the int64 of the ticks

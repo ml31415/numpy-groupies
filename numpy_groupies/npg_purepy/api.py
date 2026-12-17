@@ -85,6 +85,7 @@ try:
     import numpy as np
 
     from numpy_groupies.dtypes import resolve_narrowing_dtype, resolve_output_dtype, widen_for_fill
+    from numpy_groupies.inputs import resolve_string_column
 
     HAS_NUMPY = True
 except ImportError:  # numpy is optional to this implementation
@@ -340,6 +341,9 @@ def aggregate(
     if op is None:
         raise missing_impl_error(funcname)
 
+    if HAS_NUMPY:
+        # an object column is a column of strings before anything asks for its dtype
+        vals = resolve_string_column(vals)
     # fill, dtype and arguments before the input, as in every backend
     fill_value = unwrap_scalar_fill(fill_value)
     fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(vals, "dtype", None))
@@ -381,9 +385,7 @@ def aggregate(
     check_fill_kind(fill_value, values_dtype if values_dtype is not None else _infer_python_type(vals))
 
     result_dtype = _infer_python_type(vals)
-    # an object column follows no rule of a column of strings
-    is_object_column = getattr(values_dtype, "kind", None) == "O"
-    if isinstance(funcname, str) and not is_object_column:
+    if isinstance(funcname, str):
         if result_dtype is str:
             check_string_function(funcname)
             if (
@@ -399,14 +401,9 @@ def aggregate(
         result_dtype = float
     if result_dtype is int and not isinstance(funcname, str) and dtype is None:
         result_dtype = float
-    # an object column keeps its dtype (it holds the nan fill); a requested dtype is the one of the answer
+    # a requested dtype is the one of the answer
     answer_type = _resolve_answer_type(op, dtype)
-    if answer_type is not None:
-        fill_dtype: Any = answer_type
-    elif getattr(values_dtype, "kind", None) == "O":
-        fill_dtype = values_dtype
-    else:
-        fill_dtype = result_dtype
+    fill_dtype: Any = answer_type if answer_type is not None else result_dtype
     is_default_fill = fill_value is DEFAULT_FILL_VALUE
     fill_value = resolve_fill_value(funcname, fill_value, fill_dtype)
     # a fill is decided by its value (#344)
@@ -418,7 +415,7 @@ def aggregate(
     if dtype is not None and isinstance(funcname, str):
         check_requested_dtype(funcname, dtype, values_dtype if values_dtype is not None else _resolve_numpy_dtype(vals))
         check_complex_dtype(_infer_python_type(vals), dtype, funcname)
-    elif isinstance(funcname, str) and not is_object_column and not is_default_fill:
+    elif isinstance(funcname, str) and not is_default_fill:
         # a pass over the values, only for a fill of the caller's own
         _check_fill_of_derived_result(funcname, vals, fill_value, n_rows)
 

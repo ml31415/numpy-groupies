@@ -187,10 +187,6 @@ FILL_NONE_NOT_HELD = (
     "fill_value=None fills an object result, which is what func='array' returns and no other function does "
     "(the default of a function is asked for with DEFAULT_FILL_VALUE)"
 )
-OBJECT_COLUMN_NOT_FOR_NUMBA = (
-    "the values are an object column - the numba implementation compiles with the dtype of the values "
-    "and has none for an object column, the numpy implementation takes it"
-)
 
 # the shape of the input along an axis, and of a size per output dimension
 VALUES_NOT_ONE_DIMENSIONAL = "a must be scalar or 1 dimensional, use .ravel to flatten. Alternatively specify axis."
@@ -283,6 +279,10 @@ STRING_KINDS = "U"
 BYTES_KINDS = "S"
 STRINGS_NOT_TAKEN = "{func} is not defined for strings - they are counted, ordered and handed out, by: {known}"
 BYTES_NOT_TAKEN = "byte strings are not taken as values - decode them into strings (numpy's str dtype)"
+OBJECT_COLUMN_NOT_STRINGS = (
+    "an object column of values is taken as a column of strings only, and this one holds a value of type "
+    "{type_name} - cast numbers into a numeric dtype and replace a missing value by a string before the call"
+)
 STRING_DTYPE_NEEDED = "the dtype of a result of strings is one of strings, not {dtype}"
 STRING_DTYPE_TOO_NARROW = "the dtype {dtype} is narrower than the strings of the values ({width} characters)"
 FILL_IS_STRING_OF_ARRAY = "the fill value is the element of an array of strings - hand it over as str(value)"
@@ -528,6 +528,11 @@ def name_dtype(dtype: npt.DTypeLike) -> str:
     if getattr(dtype, "kind", None) is not None:
         return str(dtype)
     return str(getattr(dtype, "__name__", dtype))
+
+
+def object_column_refusal(value: object) -> TypeError:
+    """The complaint about an object column of values holding ``value``, which is no string."""
+    return TypeError(OBJECT_COLUMN_NOT_STRINGS.format(type_name=type(value).__name__))
 
 
 # ---------------------------------------------------------------------------
