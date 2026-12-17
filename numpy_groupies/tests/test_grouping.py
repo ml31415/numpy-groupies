@@ -23,6 +23,7 @@ DATA = {
     "num": np.array([2, 1, 2, 1, 2]),
     "x": np.array([1.0, 2.0, np.nan, 4.0, 5.0]),
     "i": np.array([1, 2, 3, 4, 5]),
+    "word": np.array(["pear", None, "fig", np.nan, "apple"], dtype=object),
 }
 
 
@@ -56,10 +57,21 @@ def test_groupby_all_columns_leaves_keys_and_non_numeric_out():
     assert list(actual) == ["num", "x", "i"]
 
 
-@pytest.mark.parametrize("skipna, sums", [(True, [7.0, 1.0, 4.0]), (False, [7.0, np.nan, 4.0])])
-def test_groupby_skipna(skipna, sums):
-    np.testing.assert_array_equal(npg.groupby(DATA, "key", skipna=skipna)["x"].sum()["x"], sums)
-    np.testing.assert_array_equal(npg.groupby(DATA, "key")["x"].sum(skipna=skipna)["x"], sums)
+@pytest.mark.parametrize(
+    "name, func, skipna, desired",
+    [
+        ("x", "sum", True, [7.0, 1.0, 4.0]),
+        ("x", "sum", False, [7.0, np.nan, 4.0]),
+        # a missing string (None, nan) is skipped as well, and a group of missing ones answers None
+        ("word", "min", True, ["apple", "fig", None]),
+        ("word", "min", False, [None, "fig", None]),
+    ],
+)
+def test_groupby_skipna(name, func, skipna, desired):
+    actual = getattr(npg.groupby(DATA, "key", skipna=skipna)[name], func)()[name]
+    np.testing.assert_array_equal(actual, desired)
+    actual = getattr(npg.groupby(DATA, "key")[name], func)(skipna=skipna)[name]
+    np.testing.assert_array_equal(actual, desired)
 
 
 def test_groupby_count_and_size():

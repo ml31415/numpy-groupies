@@ -27,8 +27,11 @@ def compose_frame(rng, rows=500):
             "nullable": pd.Series(rng.integers(0, 5, rows), dtype="Int64").where(rng.random(rows) > 0.1),
         }
     )
-    # a column of strings, which pandas hands over as an object array
-    frame["word"] = pd.Series(rng.choice(np.array(["pear", "fig", "apple", "date"]), rows), dtype="str")
+    # a column of strings, which pandas hands over as an object array, with missing ones: none in the group 0, all in the group 6
+    words = rng.choice(np.array(["pear", "fig", "apple", "date"], dtype=object), rows)
+    num = frame["num"].to_numpy()
+    words[(num == 6) | ((num != 0) & (rng.random(rows) < 0.2))] = None
+    frame["word"] = pd.Series(words, dtype="str")
     return frame
 
 
@@ -66,12 +69,31 @@ def test_groupby_size_matches_pandas(frame, by):
     assert_same_answer(frame.npg.groupby(by).size(), frame.groupby(by, observed=True).size())
 
 
-@pytest.mark.parametrize("func", ["first", "min", "count"])
-def test_groupby_string_column_matches_pandas(frame, func):
-    """A column of strings, which pandas hands over as an object array, in the default backend - numba's,
-    where numba is installed."""
-    actual = getattr(frame.npg.groupby("num")["word"], func)()
-    desired = getattr(frame.groupby("num")["word"], func)()
+# the reductions of a column of strings with missing ones, by ``skipna``, and the call of pandas that
+# answers the same; its grouped min and max skip a missing string even without ``skipna``, its Series
+# ones do not
+PANDAS_STRING_REDUCTIONS = {
+    ("first", True): lambda grouped: grouped.first(),
+    ("last", True): lambda grouped: grouped.last(),
+    ("min", True): lambda grouped: grouped.min(),
+    ("max", True): lambda grouped: grouped.max(),
+    ("count", True): lambda grouped: grouped.count(),
+    ("nunique", True): lambda grouped: grouped.nunique(),
+    ("first", False): lambda grouped: grouped.first(skipna=False),
+    ("last", False): lambda grouped: grouped.last(skipna=False),
+    ("min", False): lambda grouped: grouped.agg(lambda values: values.min(skipna=False)),
+    ("max", False): lambda grouped: grouped.agg(lambda values: values.max(skipna=False)),
+    ("count", False): lambda grouped: grouped.count(),
+    ("nunique", False): lambda grouped: grouped.nunique(dropna=False),
+}
+
+
+@pytest.mark.parametrize(("func", "skipna"), PANDAS_STRING_REDUCTIONS, ids=str)
+def test_groupby_string_column_matches_pandas(frame, func, skipna):
+    """A column of strings with missing ones, which pandas hands over as an object array, in the default
+    backend - numba's, where numba is installed."""
+    actual = getattr(frame.npg.groupby("num", skipna=skipna)["word"], func)()
+    desired = PANDAS_STRING_REDUCTIONS[func, skipna](frame.groupby("num")["word"])
     pd.testing.assert_series_equal(actual, desired, check_index_type=False)
 
 
@@ -81,9 +103,13 @@ def test_groupby_single_column_answers_series(frame):
     assert_same_answer(actual, frame.groupby("num")["x"].mean())
 
 
-def test_groupby_all_numeric_columns(frame):
-    actual = frame.npg.groupby("num").mean()
-    assert_same_answer(actual, frame.groupby("num").mean(numeric_only=True))
+@pytest.mark.parametrize(("func", "kwargs"), [("mean", {"numeric_only": True}), ("first", {})], ids=["mean", "first"])
+def test_groupby_all_columns(frame, func, kwargs):
+    """Without a selection: every numeric column, and for ``first`` every column, the strings with missing
+    ones included.  The categorical and the nullable column keep their dtype in pandas alone."""
+    actual = getattr(frame.npg.groupby("num"), func)()
+    desired = getattr(frame.groupby("num"), func)(**kwargs)
+    pd.testing.assert_frame_equal(actual, desired, check_index_type=False, check_dtype=False, check_categorical=False)
 
 
 def test_groupby_poisons_without_skipna(frame):

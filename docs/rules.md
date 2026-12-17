@@ -93,6 +93,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 |---|---|---|
 | An `object` column of values is taken as a column of strings only: every implementation and the reference cast it into NumPy's strings before anything else, and handle it as a column of strings from then on - the Numba implementation as well. | #370 | in force |
 | Any other value in an `object` column (a number, a `bool`, `None`, a `nan`, a `Decimal`, `bytes`) is a `TypeError` naming the type of the first one, before anything is computed. No special case: a caller casts numbers into a numeric dtype and replaces a missing string first. | #370 | in force |
+| `npg.groupby` skips the rows of a missing string (`None`, a `nan`, the `null` of polars) in a column of strings, for that column alone, as it skips a nan with `skipna`; a group without a string answers a missing value. Without `skipna` `first` and `last` answer it where the first or the last string of the group is missing, `min` and `max` where any is, and `nunique` counts it as one more value. `aggregate` itself keeps refusing it. | #398 | in force |
 
 ## The kernels of the Numba implementation
 

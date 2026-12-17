@@ -47,6 +47,12 @@ def _compose_key(name: Hashable, keys: pd.Series | pd.Index) -> KeyColumn:
     return KeyColumn(name, np.asarray(codes), restore=restore, is_missing=is_code_missing)
 
 
+def _compose_strings(values: npt.NDArray[np.object_]) -> Any:
+    """The strings of an answer with missing ones (None) in the dtype pandas gives a column of strings:
+    ``str`` from pandas 3 on, ``object`` before - also where every one of them is missing."""
+    return pd.array(values, dtype=pd.Series(np.array([""])).dtype)
+
+
 class PandasFrame(Frame[Any]):
     """The frame of a ``DataFrame``, or of a ``Series`` as its only column."""
 
@@ -88,11 +94,19 @@ class PandasFrame(Frame[Any]):
             return np.asarray(column.to_numpy(dtype=dtype.numpy_dtype))
         return np.asarray(column.to_numpy())
 
+    def find_missing_objects(self, name: Hashable, values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
+        column = self._data if self._is_series else self._data[name]
+        # the nan of ``str``, the NA of ``string`` and None alike
+        return np.asarray(column.isna().to_numpy(), dtype=bool)
+
     def build_result(self, grouping: Grouping, columns: dict[Hashable, npt.NDArray[Any]], *, as_column: bool) -> Any:
         if len(grouping.keys) == 1:
             index = pd.Index(grouping.keys[0], name=grouping.names[0])
         else:
             index = pd.MultiIndex.from_arrays(grouping.keys, names=grouping.names)
+        columns = {
+            name: _compose_strings(values) if values.dtype.kind == "O" else values for name, values in columns.items()
+        }
         if as_column or self._is_series:
             (name, values), *_ = columns.items()
             if self._is_series:

@@ -124,6 +124,11 @@ class SizeColumn(str):
         return name
 
 
+def _find_missing_objects(values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
+    """The mask of the missing objects: None, and whatever is not equal to itself (the nan, the NaT)."""
+    return np.fromiter((value is None or value != value for value in values), dtype=bool, count=len(values))
+
+
 def _find_missing(uniques: npt.NDArray[Any]) -> npt.NDArray[np.bool_] | None:
     """The mask of the missing values among the uniques, None where the dtype has none."""
     kind = uniques.dtype.kind
@@ -132,8 +137,7 @@ def _find_missing(uniques: npt.NDArray[Any]) -> npt.NDArray[np.bool_] | None:
     if kind in "mM":
         return np.asarray(np.isnat(uniques), dtype=bool)
     if kind == "O":
-        # None, and whatever is not equal to itself: the nan, the NaT
-        return np.fromiter((value is None or value != value for value in uniques), dtype=bool, count=len(uniques))
+        return _find_missing_objects(uniques)
     return None
 
 
@@ -307,10 +311,17 @@ class Frame(Generic[TResult]):
         """Whether the column is one of numbers."""
         return self.get_values(name).dtype.kind in NUMERIC_KINDS
 
+    def find_missing_objects(self, name: Hashable, values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
+        """The rows of a missing value in a column ``get_values`` hands over as objects."""
+        return _find_missing_objects(values)
+
     def build_result(
         self, grouping: Grouping, columns: dict[Hashable, npt.NDArray[Any]], *, as_column: bool
     ) -> TResult:
-        """The answer of the columns by group, ``as_column`` where a single column was asked for."""
+        """The answer of the columns by group, ``as_column`` where a single column was asked for.
+
+        A column of objects is one of strings with missing ones, None.
+        """
         raise NotImplementedError
 
 
@@ -369,6 +380,47 @@ _REDUCTIONS: dict[str, tuple[FuncName, FuncName]] = {
 }
 # the degrees of freedom a pandas user expects; ``aggregate`` itself keeps 0
 _DEFAULT_KWARGS: dict[str, dict[str, Any]] = {"std": {"ddof": 1}, "var": {"ddof": 1}}
+# the functions that answer one string of a group, and the function of the missing rows that tells,
+# without ``skipna``, where their answer is missing: as pandas documents it, where the first, the last
+# or any string of the group is
+_STRING_POISONED_BY: dict[str, FuncName] = {"first": "first", "last": "last", "min": "any", "max": "any"}
+
+
+def _reduce_present_objects(
+    grouping: Grouping,
+    values: npt.NDArray[np.object_],
+    missing: npt.NDArray[np.bool_],
+    func: str,
+    skipna: bool,
+    kwargs: dict[str, Any],
+) -> npt.NDArray[Any]:
+    """One function over the objects of a column that are not missing, by label.
+
+    A missing string is skipped as a nan is: ``count`` and ``nunique`` count the other strings, and
+    ``first``, ``last``, ``min`` and ``max`` answer None for a group without another one.  Without
+    ``skipna`` these answer None as well where the first, the last or any string of the group is
+    missing, and ``nunique`` counts the missing ones as one more value.
+
+    Example: the values ``["b", None, None, "a", None]`` by ``[0, 0, 1, 1, 2]`` answer the ``min``
+    ``["b", "a", None]`` and the ``count`` ``[1, 1, 0]``; without ``skipna`` the ``min`` is
+    ``[None, None, None]`` and the ``last`` ``[None, "a", None]``.
+    """
+    group_idx, size = grouping.group_idx, grouping.size
+    is_present = ~missing
+    core_func: FuncName = "len" if func == "count" else _REDUCTIONS[func][0]
+    answer = _aggregate(group_idx[is_present], values[is_present], core_func, size, **kwargs)
+    if func == "nunique" and not skipna:
+        answer += _aggregate(group_idx, missing, "any", size)
+        return answer
+    if func not in _STRING_POISONED_BY:
+        return answer
+    # the labels no row has keep the fill of ``aggregate``, as in a column without a missing string
+    is_missing = _aggregate(group_idx, missing, "all" if skipna else _STRING_POISONED_BY[func], size, fill_value=False)
+    if not is_missing.any():
+        return answer
+    with_missing = answer.astype(object)
+    with_missing[is_missing] = None
+    return with_missing
 
 
 def _check_reduction_known(func: str) -> None:
@@ -474,13 +526,17 @@ class GroupBy(Generic[TResult]):
         """One function over one column, by the groups."""
         _check_reduction_known(func)
         values = self._frame.get_values(name)
+        grouping = self.grouping
+        own = {**_DEFAULT_KWARGS.get(func, {}), **kwargs}
+        if values.dtype.kind == "O":
+            missing = self._frame.find_missing_objects(name, values)
+            if missing.any():
+                return grouping.select(_reduce_present_objects(grouping, values, missing, func, skipna, own))
         plain, skipping = _REDUCTIONS[func]
         # only the dtypes with a missing value have something to skip
         core_func = skipping if skipna and values.dtype.kind in _KINDS_WITH_MISSING else plain
         if func == "count" and values.dtype.kind not in _KINDS_WITH_MISSING:
             core_func = "len"
-        grouping = self.grouping
-        own = {**_DEFAULT_KWARGS.get(func, {}), **kwargs}
         return grouping.select(_aggregate(grouping.group_idx, values, core_func, grouping.size, **own))
 
     def agg(self, func: Any = None, *, skipna: bool | None = None, **kwargs: Any) -> TResult:
