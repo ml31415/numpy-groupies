@@ -7,6 +7,8 @@ this backend knows.
 
 from __future__ import annotations
 
+import re
+
 import numba as nb
 import numpy as np
 import pytest
@@ -25,6 +27,7 @@ from numpy_groupies.tests.labeling.helpers import (
     key_columns,
     shaped_key_columns,
 )
+from numpy_groupies.validation import LABELS_DO_NOT_FIT_PREFIX, LABELS_DTYPE_NOT_INTEGER, TO_LABELS_REFUSED
 
 
 @njit_stable
@@ -103,9 +106,10 @@ def test_jitted_labels_of_dtype(small_columns, column, sort):
 
 def test_jitted_refuses_dtype_of_labels():
     assert _labels_int8_jitted(np.zeros(128)).dtype == np.int8
-    with pytest.raises(OutOfRangeError, match="do not fit into int8"):
+    with pytest.raises(OutOfRangeError, match=re.escape(LABELS_DO_NOT_FIT_PREFIX + "int8.")):
         _labels_int8_jitted(np.zeros(129))
-    with pytest.raises(nb.errors.TypingError, match="integer dtype"):
+    refusal = TO_LABELS_REFUSED.format(error=LABELS_DTYPE_NOT_INTEGER.format(dtype=np.dtype(np.float64)))
+    with pytest.raises(nb.errors.TypingError, match=re.escape(refusal)):
         _labels_float_jitted(np.zeros(2))
 
 

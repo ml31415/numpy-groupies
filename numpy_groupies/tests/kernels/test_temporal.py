@@ -28,7 +28,7 @@ from numpy_groupies.npg_numba.ops.order import _interpolate_ticks, _tick_pair_av
 from numpy_groupies.temporal import NAT_TICK as NAT
 from numpy_groupies.temporal import resolve_temporal_fill_tick
 from numpy_groupies.tests.helpers import INT64
-from numpy_groupies.validation import INTERPOLATION_FRACTION_OUT_OF_RANGE
+from numpy_groupies.validation import INTERPOLATION_FRACTION_OUT_OF_RANGE, KERNEL_TEMPORAL_NOT_TAKEN
 
 # ---------------------------------------------------------------------------
 # the bare numba kernels, called directly and not through ``aggregate``
@@ -122,7 +122,9 @@ def test_bare_kernel_refuses_uncomputable_input(func):
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-03", "2011-01-01"], dtype="M8[s]")
     kernel = getattr(npg_numba, func)
-    with pytest.raises((TypeError, nb.TypingError), match="takes no datetime64"):
+    with pytest.raises(
+        (TypeError, nb.TypingError), match=re.escape(KERNEL_TEMPORAL_NOT_TAKEN.format(func=func, dtype=a.dtype.name))
+    ):
         kernel(group_idx, a, 2)
 
 
@@ -269,8 +271,9 @@ def test_sort_of_numba_makes_no_move_with_nat_in_values(unit):
     # degeneration of the sort is reported upstream as numba/numba#10981,
     # and when it is fixed, this test is the one that notices
     group_idx = np.array([0, 0, 0])
-    kind = "datetime64" if unit.startswith("M8") else "timedelta64"
-    with pytest.raises((TypeError, nb.TypingError), match="takes no " + kind):
+    with pytest.raises(
+        (TypeError, nb.TypingError), match=re.escape(KERNEL_TEMPORAL_NOT_TAKEN.format(func="sort", dtype=a.dtype.name))
+    ):
         npg_numba.sort(group_idx, a, 1)
 
 
