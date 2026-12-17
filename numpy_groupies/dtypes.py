@@ -167,7 +167,9 @@ def resolve_callable_dtype_and_fill(
             if answer.kind == "b" and not _is_flag_fill(fill_value):
                 answer = np.dtype(np.int8)
             answer = widen_for_fill(func, answer, fill_value)
-    fill_value = resolve_fill_value(func, fill_value, answer)
+    if fill_value is DEFAULT_FILL_VALUE:
+        # the default is chosen for the answer: nothing to check
+        return answer, resolve_fill_value(func, fill_value, answer)
     check_result_fill_value(fill_value, answer, func=func, requested=requested)
     return answer, fill_value
 
