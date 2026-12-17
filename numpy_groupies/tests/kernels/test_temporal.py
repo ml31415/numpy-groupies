@@ -338,12 +338,15 @@ def test_bare_kernel_reads_unit_of_fill(func):
 
 # ``int`` of a fraction cuts it towards zero, the rule of the ticks
 
+# the twins of the interpolation between two ticks: python's and numba's
+_INTERPOLATIONS = {"python": interpolate_ticks, "compiled": _interpolate_ticks}
 
-@pytest.mark.parametrize("interpolate", ["python", "compiled"])
+
+@pytest.mark.parametrize("interpolate", list(_INTERPOLATIONS))
 def test_interpolation_of_ticks_is_exact_over_whole_int64_range(rng, interpolate):
     # exact and cut towards zero over the corners of int64, spans beyond it and
     # random pairs; the middle is the one of ``_tick_pair_average``
-    kernel = interpolate_ticks if interpolate == "python" else _interpolate_ticks
+    kernel = _INTERPOLATIONS[interpolate]
     corners = [NAT, NAT + 1, -(2**62) - 5, -3, -1, 0, 1, 3, 2**53 + 1, 2**62, INT64.max - 1, INT64.max]
     gammas = [0.0, 1.0, 0.5, 0.25, 0.75, 1 / 3, 0.1, 0.9, 0.49, 0.51, 2.0**-60, 1 - 2.0**-53, 5e-324]
     pairs = [(a, b) for a in corners for b in corners]
@@ -356,12 +359,12 @@ def test_interpolation_of_ticks_is_exact_over_whole_int64_range(rng, interpolate
 
 
 @pytest.mark.parametrize("gamma", [-0.1, 1.5, -(2.0**-1074), 1 + 2.0**-52, np.nan, np.inf, -np.inf])
-@pytest.mark.parametrize("interpolate", ["python", "compiled"])
+@pytest.mark.parametrize("interpolate", list(_INTERPOLATIONS))
 def test_interpolation_of_ticks_refuses_fraction_outside_unit_interval(interpolate, gamma):
     # the fraction of the way between two ticks is in [0, 1]: one outside, a
     # nan or an infinity, would extrapolate or answer garbage - both twins
     # refuse it in the same words, the compiled one in compiled code too
-    kernel = interpolate_ticks if interpolate == "python" else _interpolate_ticks
+    kernel = _INTERPOLATIONS[interpolate]
     with pytest.raises(ValueError, match=re.escape(INTERPOLATION_FRACTION_OUT_OF_RANGE)):
         kernel(0, 10, gamma)
 

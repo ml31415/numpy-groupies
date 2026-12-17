@@ -38,6 +38,8 @@ AXES = [
     (np.array([0, 1, 1]), 0, 2),
     (np.array([0, -1, 2, 2]), 1, 3),
 ]
+# the dimensions of the values along an axis
+_TWO_D, _ONE_D = "2-D", "1-D"
 
 
 def _is_refused(func, call, kind):
@@ -91,13 +93,13 @@ def _kwargs(func, call):
     return kwargs
 
 
-def _calls_along_axis(func, call, kind, dims="2-D"):
+def _calls_along_axis(func, call, kind, dims=_TWO_D):
     """The calls of ``func`` along an axis of values of ``kind``: the values,
     the labels, the axis and the keywords - of values of two dimensions along
     every one of ``AXES``, or of values of one dimension, with a skipped label
     and without."""
     a = _values(kind)
-    if dims == "2-D":
+    if dims == _TWO_D:
         setups = [(a, *axes) for axes in AXES]
     else:
         setups = [(a[0], np.array([0, -1, 2, 2]), 0, 3), (a[1], np.array([1, 1, 0, 0]), -1, 2)]
@@ -221,9 +223,9 @@ def test_running_refusals_of_ticks_match_native_kernel(impl, func, call, kind, s
 # every backend against the reference, along an axis of values of two
 # dimensions and of one (#277) - the topk needs a flat group index, which an
 # axis of values of two dimensions does not make (refused in ``test_topk``)
-_DIMS = ("2-D", "1-D")
+_DIMS = (_TWO_D, _ONE_D)
 _ANSWERED_AS_REFERENCE = [
-    (*row, dims) for row in _ANSWERED_BY_RULE for dims in _DIMS if row[0] != "topk" or dims == "1-D"
+    (*row, dims) for row in _ANSWERED_BY_RULE for dims in _DIMS if row[0] != "topk" or dims == _ONE_D
 ]
 _REFUSED_AS_REFERENCE = [(*row, dims) for row in _REFUSED_BY_RULE for dims in _DIMS]
 
