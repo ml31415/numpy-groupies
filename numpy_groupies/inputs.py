@@ -32,6 +32,7 @@ from numpy_groupies.validation import (
     VALUES_NOT_ONE_DIMENSIONAL,
     DefaultFillMarker,
     check_answer_memory,
+    check_size_memory,
     count_groups,
     is_answer_beyond_memory,
     is_integer_dtype,
@@ -498,5 +499,8 @@ def check_answer_memory_of_input(
         return
     if size is None:
         check_answer_memory(n_groups, dtype.itemsize, ANSWER_OF_LABEL, largest, cells)
+    elif axis is None and validated.ndim_idx <= 1:
+        # (a label beyond the size first, also where the caller left the bounds to the kernels)
+        check_size_memory(validated.group_idx, n_groups, dtype, cells)
     else:
         check_answer_memory(n_groups, dtype.itemsize, ANSWER_OF_SIZE, size, cells)

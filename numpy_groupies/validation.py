@@ -25,7 +25,7 @@ from numpy_groupies.functions import (
     hands_out_values,
     takes_strings,
 )
-from numpy_groupies.machine import MEMORY_BYTES
+from numpy_groupies.machine import MEMORY_LIMIT_BYTES
 
 if TYPE_CHECKING:
     import numpy as np
@@ -373,9 +373,15 @@ def count_groups(
     return n_groups
 
 
-def check_size_memory(size: int, dtype: np.dtype, cells: int = 1) -> None:
+def check_size_memory(
+    group_idx: npt.NDArray[np.integer] | Sequence[int], size: int, dtype: np.dtype, cells: int = 1
+) -> None:
     """Refuse a ``size`` whose answer of ``cells`` values of ``dtype`` a group takes more than the memory of
-    the machine (``check_answer_memory``)."""
+    the machine (``check_answer_memory``).  A label beyond the size is the complaint of such a call, as in
+    every implementation: the labels are scanned for it only on the way to the refusal.
+    """
+    if is_answer_beyond_memory(size, dtype.itemsize, cells) and count_groups(group_idx) > size:
+        raise ValueError(TOO_LARGE_FOR_SIZE.format(size=size))
     check_answer_memory(size, dtype.itemsize, ANSWER_OF_SIZE, size, cells)
 
 
@@ -399,34 +405,29 @@ def format_bytes(n_bytes: float) -> str:
     return str(tenths // 10) + "." + str(tenths % 10) + " " + _BYTE_UNITS[unit]
 
 
-# the bytes an answer may take: the physical memory of the machine, or the bytes an int64 counts where
-# the system does not name its memory; read once, with the machine (``machine.MEMORY_BYTES``)
-ANSWER_BYTES_LIMIT = MEMORY_BYTES if MEMORY_BYTES is not None else INT64_MAX
+# the bytes an answer may take: the memory of the machine (the smaller of the physical memory and the
+# limit of its cgroup), or the bytes an int64 counts where the system names neither; read once, with the
+# machine (``machine.MEMORY_LIMIT_BYTES``)
+ANSWER_BYTES_LIMIT = MEMORY_LIMIT_BYTES if MEMORY_LIMIT_BYTES is not None else INT64_MAX
 ANSWER_BYTES_LIMIT_WORDS = (
     "the " + format_bytes(ANSWER_BYTES_LIMIT) + " of memory of this machine"
-    if MEMORY_BYTES is not None
+    if MEMORY_LIMIT_BYTES is not None
     else "the " + format_bytes(ANSWER_BYTES_LIMIT) + " an int64 counts"
 )
 
 
-def compose_answer_beyond_memory(cause: str, n_groups_text: str, n_groups: float, itemsize: int) -> str:
-    """The complaint about an answer of ``n_groups`` groups of ``itemsize`` bytes that takes more than the
-    memory of the machine; ``cause`` names the label or the size that asks for it.
+def compose_answer_beyond_memory(cause: str, n_bytes: float) -> str:
+    """The complaint about an answer of ``n_bytes`` that takes more than the memory of the machine;
+    ``cause`` names the label or the size that asks for it.
 
-    ``n_groups_text`` is the exact number, ``n_groups`` the one the bytes are counted of.  Concatenation
-    only: compiled code composes it too.  Example: "group_idx holds the label 1700000000: an answer of
-    1700000001 groups of 8 bytes takes 13.6 GB, more than the 7.6 GB of memory of this machine -
-    npg.to_labels(group_idx) makes dense labels of sparse ones".
+    Concatenation only: compiled code composes it too.  Example: "group_idx holds the label 1700000000:
+    the answer would take 13.6 GB, more than the 7.6 GB of memory of this machine - npg.to_labels(group_idx)
+    makes dense labels of sparse ones".
     """
     return (
         cause
-        + ": an answer of "
-        + n_groups_text
-        + " groups of "
-        + str(itemsize)
-        + (" byte" if itemsize == 1 else " bytes")
-        + " takes "
-        + format_bytes(n_groups * itemsize)
+        + ": the answer would take "
+        + format_bytes(n_bytes)
         + ", more than "
         + ANSWER_BYTES_LIMIT_WORDS
         + DENSE_LABELS_HINT
@@ -438,6 +439,12 @@ def count_most_groups(itemsize: int, cells: int = 1) -> int:
     of the machine (``ANSWER_BYTES_LIMIT``) holds.  Divided twice, so that compiled code multiplies no
     large ``cells`` beyond int64 (the same number)."""
     return ANSWER_BYTES_LIMIT // max(itemsize, 1) // max(cells, 1)
+
+
+def count_group_bytes(itemsize: int, cells: int = 1) -> float:
+    """The bytes of a group of ``cells`` values of ``itemsize`` bytes, as a float: the complaint names
+    them, and a float holds the bytes of any number of cells."""
+    return float(itemsize) * max(cells, 1)
 
 
 def is_answer_beyond_memory(n_groups: int, itemsize: int, cells: int = 1) -> bool:
@@ -454,10 +461,8 @@ def check_answer_memory(n_groups: int, itemsize: int, cause: str, named: object,
     the size (written out only for the complaint).
     """
     if is_answer_beyond_memory(n_groups, itemsize, cells):
-        group_bytes = itemsize * max(cells, 1)
-        raise OutOfRangeError(
-            compose_answer_beyond_memory(cause + str(named), str(n_groups), float(n_groups), group_bytes)
-        )
+        n_bytes = float(n_groups) * count_group_bytes(itemsize, cells)
+        raise OutOfRangeError(compose_answer_beyond_memory(cause + str(named), n_bytes))
 
 
 def is_integer_dtype(dtype: Any) -> bool:

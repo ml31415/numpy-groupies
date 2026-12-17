@@ -292,14 +292,13 @@ _REFUSED_CALLS = [
     *_calls(["a", "bb", "c"])({"func": "first", "dtype": "U1"}),
     # an answer larger than the memory of the machine, refused before it is
     # allocated: of a label, of a size, of the rows of k of a topk, of a label
-    # of uint64 beyond int64 and of the largest labels, one past which no
-    # label dtype holds (the compiled count of numba sees them all)
+    # of uint64 beyond int64 (the compiled count of numba sees it before any cast)
     *_calls(FLOATS[:2], np.array([0, 2**50]))({"func": "sum"}, {"func": "mean"}),
     *_calls(FLOATS[:2], np.array([0, 1]))({"func": "sum", "size": 2**50}),
     *_calls(FLOATS[:2], np.array([0, 2**20]))({"func": "topk", "k": 2**30}),
     *_calls(FLOATS[:2], np.array([0, 2**63], dtype=np.uint64))({"func": "sum"}),
-    *_calls(FLOATS[:2], np.array([0, 2**64 - 1], dtype=np.uint64))({"func": "sum"}),
-    *_calls(FLOATS[:2], np.array([0, 2**63 - 1]))({"func": "sum"}),
+    # a label beyond a size that is beyond the memory: the label is the complaint
+    *_calls(FLOATS[:2], np.array([0, 2**51]))({"func": "sum", "size": 2**50}),
     # of a callable of the caller, whose groups are collected before it answers
     *_calls(FLOATS[:2], np.array([0, 2**50]))({"func": lambda values: values.max()}),
     # of labels of two dimensions with no column, by their size

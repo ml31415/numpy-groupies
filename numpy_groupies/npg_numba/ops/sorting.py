@@ -207,7 +207,7 @@ def _sort_mt_driver_factory(
         # count_groups is inlined here so prange spreads its scan (see
         # _count_groups_overload)
         if n_groups_requested >= 0:
-            check_size_memory(n_groups_requested, out_dtype)
+            check_size_memory(group_idx, n_groups_requested, out_dtype)
         n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx, out_dtype)
         setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_SORT, n_threads, skip_negative_idx)
         if setup is None:
@@ -376,7 +376,7 @@ def _topk_mt_driver_factory(
         # count_groups is inlined here so prange spreads its scan (see
         # _count_groups_overload)
         if n_groups_requested >= 0:
-            check_size_memory(n_groups_requested, out_dtype, k)
+            check_size_memory(group_idx, n_groups_requested, out_dtype, k)
         n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx, out_dtype, k)
         setup = group_mt_setup(group_idx, a, n_groups, NS_PER_VALUE_TOPK, n_threads, skip_negative_idx)
         if setup is None:

@@ -1,4 +1,4 @@
-"""The machine the package runs on: its memory, its last-level cache and its cores.
+"""The machine the package runs on: its memory and the limit of its cgroup, its last-level cache and its cores.
 
 Read once, when the module is imported, and queried from here afterwards: the refusal of an answer
 larger than the memory (``validation.check_answer_memory``) and the cost model of the parallel path
@@ -34,6 +34,36 @@ def read_memory_bytes() -> int | None:
     if pages <= 0 or page_size <= 0:
         return None
     return pages * page_size
+
+
+# a limit of cgroup v1 at or beyond this is none: v1 names "no limit" by the largest page-aligned int64
+_CGROUP_V1_NO_LIMIT = 2**62
+
+
+def read_cgroup_memory_limit(root: Path = Path("/sys/fs/cgroup")) -> int | None:
+    """The memory limit of the cgroup of the process in bytes, None where it has none or names none.
+
+    Linux names it in ``memory.max`` of cgroup v2 ("max": no limit), or in ``memory/memory.limit_in_bytes``
+    of cgroup v1 (a value near the largest int64: no limit); other systems have neither file.
+    """
+    for path, no_limit in (
+        (root / "memory.max", None),
+        (root / "memory" / "memory.limit_in_bytes", _CGROUP_V1_NO_LIMIT),
+    ):
+        try:
+            text = path.read_text().strip()
+        except OSError:
+            continue
+        if text == "max":
+            return None
+        try:
+            limit = int(text)
+        except ValueError:
+            return None
+        if limit <= 0 or (no_limit is not None and limit >= no_limit):
+            return None
+        return limit
+    return None
 
 
 def read_cache_size_bytes() -> int:
@@ -138,6 +168,11 @@ def read_logical_core_count() -> int:
 
 # the machine the process runs on, read once
 MEMORY_BYTES = read_memory_bytes()
+CGROUP_MEMORY_LIMIT_BYTES = read_cgroup_memory_limit()
+# the memory the process may take: the smaller of the two that are known, None where neither is
+MEMORY_LIMIT_BYTES = min(
+    (limit for limit in (MEMORY_BYTES, CGROUP_MEMORY_LIMIT_BYTES) if limit is not None), default=None
+)
 CACHE_SIZE_BYTES = read_cache_size_bytes()
 PHYSICAL_CORES = read_physical_core_count()
 LOGICAL_CORES = read_logical_core_count()

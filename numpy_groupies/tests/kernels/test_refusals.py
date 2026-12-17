@@ -114,8 +114,8 @@ def _styles(kernel_name):
 
 # the answers of an order of magnitude no memory holds, of 8 bytes a group - as
 # every answer of the kernels of ``_FAULT_KERNELS`` of float64 values takes
-_LABEL_BEYOND_MEMORY = compose_answer_beyond_memory(ANSWER_OF_LABEL + str(2**50), str(2**50 + 1), 2**50 + 1, 8)
-_SIZE_BEYOND_MEMORY = compose_answer_beyond_memory(ANSWER_OF_SIZE + str(2**50), str(2**50), 2**50, 8)
+_LABEL_BEYOND_MEMORY = compose_answer_beyond_memory(ANSWER_OF_LABEL + str(2**50), (2**50 + 1) * 8.0)
+_SIZE_BEYOND_MEMORY = compose_answer_beyond_memory(ANSWER_OF_SIZE + str(2**50), 2**50 * 8.0)
 
 _SAME_WORDS = [
     # (group_idx, values, size, the words of the kernel, the words of aggregate())

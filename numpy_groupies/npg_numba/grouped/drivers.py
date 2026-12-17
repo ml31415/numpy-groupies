@@ -135,7 +135,7 @@ def _group_drivers(
         # count_groups is inlined here so prange spreads its scan (see
         # _count_groups_overload)
         if n_groups_requested >= 0:
-            check_size_memory(n_groups_requested, out_dtype)
+            check_size_memory(group_idx, n_groups_requested, out_dtype)
         n_groups = n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx, out_dtype)
         setup = group_mt_setup(group_idx, a, n_groups, ns_per_value, n_threads, skip_negative_idx)
         if setup is None:

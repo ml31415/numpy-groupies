@@ -926,24 +926,21 @@ _BEYOND_MEMORY = (
     [
         (
             lambda: count_groups(np.array([0, 2**50]), np.dtype(np.float64)),
-            "group_idx holds the label 1125899906842624: an answer of 1125899906842625 groups of 8 bytes takes 9.0 PB",
+            "group_idx holds the label 1125899906842624: the answer would take 9.0 PB",
         ),
         # one past the largest uint64, which no uint64 holds
         (
             lambda: count_groups(np.array([0, 2**64 - 1], dtype=np.uint64), np.dtype(np.int64)),
-            (
-                "group_idx holds the label 18446744073709551615: an answer of 18446744073709551616 groups of 8 bytes "
-                "takes 147.6 EB"
-            ),
+            "group_idx holds the label 18446744073709551615: the answer would take 147.6 EB",
         ),
         (
-            lambda: check_size_memory(2**50, np.dtype(np.bool_)),
-            "size is 1125899906842624: an answer of 1125899906842624 groups of 1 byte takes 1.1 PB",
+            lambda: check_size_memory(np.array([0, 1]), 2**50, np.dtype(np.bool_)),
+            "size is 1125899906842624: the answer would take 1.1 PB",
         ),
         # a row of k values a group (a topk)
         (
-            lambda: check_size_memory(2**20, np.dtype(np.float64), 2**30),
-            "size is 1048576: an answer of 1048576 groups of 8589934592 bytes takes 9.0 PB",
+            lambda: check_size_memory(np.array([0, 1]), 2**20, np.dtype(np.float64), 2**30),
+            "size is 1048576: the answer would take 9.0 PB",
         ),
     ],
     ids=["label", "label of uint64", "size", "size of rows of k"],
