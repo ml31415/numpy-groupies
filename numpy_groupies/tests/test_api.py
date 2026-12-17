@@ -30,6 +30,7 @@ from numpy_groupies.tests.helpers import (
     random_values,
 )
 from numpy_groupies.validation import (
+    CALLABLE_TAKES_NO_DDOF,
     EMPTY_GROUP_IDX,
     FILL_NONE_NOT_HELD,
     FILL_NOT_COUNT,
@@ -539,6 +540,14 @@ _VALIDATION_CASES = [
         ValueError,
         "too large",
     ),
+    (
+        "ddof of a callable of the caller, called with the values of a group alone",
+        np.array([0, 0, 1]),
+        np.array([1.0, 2.0, 3.0]),
+        {"func": _first_value, "ddof": 1},
+        TypeError,
+        re.escape(CALLABLE_TAKES_NO_DDOF.format(func="_first_value")),
+    ),
 ]
 
 
@@ -550,7 +559,8 @@ _VALIDATION_CASES = [
 def test_refused_input_is_refused_in_words_of_package(impl, name, group_idx, a, kwargs, error, message):
     """Every backend refuses the input in the words of ``numpy_groupies.validation``."""
     with pytest.raises(error, match=message):
-        impl.aggregate(group_idx, a, func="sum", **kwargs)
+        kwargs = {"func": "sum"} | kwargs  # a row names its own func where it is not sum
+        impl.aggregate(group_idx, a, **kwargs)
 
 
 @pytest.mark.parametrize(
