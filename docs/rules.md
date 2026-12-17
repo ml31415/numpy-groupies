@@ -38,10 +38,9 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | **A float answer takes no integer dtype**: a `TypeError`. That holds for float values in any function, and for `mean`, `var`, `std`, `median`, `quantile` and their relatives of integers. (This takes back the cut towards zero of #284.) | #344 | in force |
 | A float answer in a narrower float dtype is rounded to it (`float64` values, `dtype=float32`): the same kind. An exact integer mean asked for in `float32` is rounded twice, through `float64`. | #312 | in force |
 | `dtype=object` is a `TypeError`, except for `array` and callables. | #265 | in force |
-| A callable of the caller answers `float64` without `dtype=`, and `float16` over `float16` values, as the named functions do, unless the fill is beyond the range of `float16`. | #364 | in force |
+| **A callable of the caller answers the dtype of its answers.** Without `dtype=` the answer has the dtype the callable returns (numpy: the dtype numpy gives its answers together; numba: the return type numba infers for the values), widened for the fill as for the named functions; the default fill is a nan, so an integer or a flag answer is `float64` whether a group is absent or not, and keeps its dtype only with a fill it holds. Where no group answers (NumPy), float and complex values keep their dtype and other values answer `float64`. `float16` values: numba computes on `float32` and rounds a `float32` answer back. A fill the answer does not hold (a complex fill of real answers) is a `TypeError` - in the NumPy implementation after the callable has run, as only its answers tell the dtype. A `dtype=` asked for is taken. Known gap: the pure Python implementation answers the numbers the callable returns and takes such a fill (#343). | #364, #373 | in force |
 | `sort` and `topk` take no `dtype`. | #269 | in force |
 | Positions and counts (`argmin`, `argmax`, `len`, `count`, `nunique`) answer integers and take an integer dtype only. | #249 | in force |
-| A callable of the caller over complex values answers `complex128` without `dtype=`, `complex64` values as well: the wide type of the kind, as `float32` values answer `float64`; an absent group takes the fill of a complex answer, by default a nan in both parts. | #373 | in force |
 
 ## Fill values
 

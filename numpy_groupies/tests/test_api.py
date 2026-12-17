@@ -766,32 +766,64 @@ def test_callable_of_caller_fills_absent_group_like_result(impl, values, dtype, 
     assert_requested_dtype(impl, actual, np.float64 if dtype is None else dtype)
 
 
+def _total(group):
+    return np.sum(group)
+
+
+def _mean(group):
+    return np.mean(group)
+
+
+def _total_in_float64(group):
+    return np.float64(np.sum(group))
+
+
+def _is_pair(group):
+    return len(group) > 1
+
+
 @pytest.mark.parametrize(
-    ("values_dtype", "kwargs", "dtype"),
+    ("values_dtype", "func", "kwargs", "dtype"),
     [
-        pytest.param(np.float16, {}, np.float16, id="float16"),
-        pytest.param(np.float16, {"dtype": np.float64}, np.float64, id="float16, dtype asked for"),
-        pytest.param(np.float16, {"fill_value": 1e10}, np.float64, id="float16, fill beyond float16"),
-        pytest.param(np.complex128, {}, np.complex128, id="complex128"),
-        # the wide type of the kind, as float32 values answer float64
-        pytest.param(np.complex64, {}, np.complex128, id="complex64"),
-        pytest.param(np.complex128, {"fill_value": 1j}, np.complex128, id="complex fill"),
+        pytest.param(np.int64, _total, {"fill_value": 0}, np.int64, id="int sum, fill 0"),
+        # the default fill is a nan, which an integer answer does not hold - whether a group is absent or not
+        pytest.param(np.int64, _total, {}, np.float64, id="int sum"),
+        pytest.param(np.int64, _mean, {}, np.float64, id="int mean"),
+        pytest.param(np.int64, _is_pair, {"fill_value": False}, np.bool_, id="flag, flag fill"),
+        pytest.param(np.int64, _is_pair, {}, np.float64, id="flag"),
+        pytest.param(np.float32, _total, {}, np.float32, id="float32 sum"),
+        pytest.param(np.float32, _total_in_float64, {}, np.float64, id="float32 sum in float64"),
+        pytest.param(np.float32, _total, {"fill_value": 1e300}, np.float64, id="float32, fill beyond float32"),
+        pytest.param(np.float16, _first_value, {}, np.float16, id="float16"),
+        pytest.param(np.float16, _first_value, {"dtype": np.float64}, np.float64, id="float16, dtype asked for"),
+        # the next wider float that holds the fill, as for the named functions
+        pytest.param(np.float16, _first_value, {"fill_value": 1e10}, np.float32, id="float16, fill beyond float16"),
+        pytest.param(np.complex64, _total, {}, np.complex64, id="complex64 sum"),
+        pytest.param(np.complex128, _first_value, {}, np.complex128, id="complex128"),
+        pytest.param(np.complex128, _first_value, {"fill_value": 1j}, np.complex128, id="complex fill"),
         # a numpy scalar type asked for: its default fill is the nan of its dtype as well
-        pytest.param(np.complex128, {"dtype": np.complex64}, np.complex64, id="complex, dtype asked for"),
+        pytest.param(np.complex128, _first_value, {"dtype": np.complex64}, np.complex64, id="complex, dtype asked for"),
     ],
 )
-def test_callable_of_caller_answers_dtype_of_values(impl, values_dtype, kwargs, dtype):
-    """The answers of a callable of the caller over float16 values are float16 and over complex values
-    complex128, as those of the named functions keep the kind; a dtype asked for, or a fill the dtype does
-    not hold, widens them. An absent group takes the fill of the answer: a nan in both parts by default."""
+@deselect_when(
+    lambda impl, values_dtype, func, kwargs: (
+        is_purepy(impl) and func in (_total, _is_pair) and values_dtype is np.int64 and not kwargs
+    ),
+    reason="pure python answers the numbers the callable returns, beside the nan of the absent group",
+)
+def test_callable_of_caller_answers_dtype_of_its_answers(impl, values_dtype, func, kwargs, dtype):
+    """The answers of a callable of the caller are of the dtype the callable answers, widened for the fill as
+    those of the named functions are - the default fill is a nan; a dtype asked for is taken. An absent group
+    takes the fill of the answer: a nan in both parts of a complex one by default."""
     values = np.array([1 + 2j, 3 + 4j, 5 - 6j])
     group_idx, a = (
         np.array([0, 0, 2]),
         (values if np.dtype(values_dtype).kind == "c" else values.real).astype(values_dtype),
     )
-    actual = impl.aggregate(group_idx, a, func=_first_value, **kwargs)
+    actual = impl.aggregate(group_idx, a, func=func, **kwargs)
     assert_requested_dtype(impl, actual, dtype)
-    desired = aggregate_ref(group_idx, a, func="first", **kwargs)
+    desired = aggregate_ref(group_idx, a, func=func, **kwargs)
+    assert desired.dtype == np.dtype(dtype)
     for part in (np.real, np.imag):
         np.testing.assert_array_equal(part(np.asarray(actual)), part(desired))
 

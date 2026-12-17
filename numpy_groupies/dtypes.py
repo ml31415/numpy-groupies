@@ -11,7 +11,7 @@ from typing import Any, NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.fills import resolve_fill_value
+from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_result_fill_value, resolve_fill_value
 from numpy_groupies.functions import (
     answers_count,
     answers_position,
@@ -132,16 +132,50 @@ def scalar_dtype(a: Any) -> np.dtype:
     return np.dtype(type(a)) if dtype is None else np.dtype(dtype)
 
 
-def resolve_callable_answer_dtype(dtype: npt.DTypeLike | None, values_dtype: np.dtype) -> np.dtype:
-    """The dtype the answers of a callable of the caller are written into: the dtype asked for; without one
-    ``complex128`` over complex values and ``float64`` over all others.
+def resolve_callable_dtype_and_fill(
+    func: Callable[..., AScalar],
+    dtype: npt.DTypeLike | None,
+    answer_dtype: np.dtype | None,
+    values_dtype: np.dtype,
+    fill_value: AFillValue,
+) -> tuple[np.dtype, AFillValue]:
+    """The dtype of the answer of a callable of the caller and the fill an absent group takes in it.
 
-    The callable's answer has no dtype known before the call, so it is taken in the widest float of its
-    kind: ``complex64`` values answer ``complex128`` as ``float32`` values answer ``float64``.
+    - ``dtype`` asked for: that dtype, its fill checked as for the named functions
+    - without one: the dtype of the callable's answers (``answer_dtype``; where it is ``None`` or no number,
+      the dtype of float and complex values and ``float64`` for all others), widened for the fill as for the
+      named functions (``widen_for_fill``). The default fill is a nan, so an integer or a flag answer widens
+      to ``float64`` whether a group is absent or not; a flag answer widens along the integers for a fill
+      that is no flag.
+
+    Example: ``x.sum()`` of int64 values answers int64 with ``fill_value=0``, float64 with the default fill;
+    of float32 values it answers float32.
     """
-    if dtype is not None:
-        return np.dtype(dtype)
-    return np.dtype(np.complex128) if values_dtype.kind == "c" else np.dtype(np.float64)
+    requested = dtype is not None
+    if requested:
+        answer = np.dtype(dtype)
+    else:
+        if answer_dtype is not None and answer_dtype.kind in "biufc":
+            answer = answer_dtype
+        else:
+            answer = values_dtype if values_dtype.kind in "fc" else np.dtype(np.float64)
+        if fill_value is DEFAULT_FILL_VALUE:
+            # the default fill, a nan: a float or a complex answer holds it, an integer or a flag one widens
+            if answer.kind not in "fc":
+                answer = np.dtype(np.float64)
+        else:
+            if answer.kind == "b" and not _is_flag_fill(fill_value):
+                answer = np.dtype(np.int8)
+            answer = widen_for_fill(func, answer, fill_value)
+    fill_value = resolve_fill_value(func, fill_value, answer)
+    check_result_fill_value(fill_value, answer, func=func, requested=requested)
+    return answer, fill_value
+
+
+def _is_flag_fill(fill_value: AFillValue) -> bool:
+    """Whether a flag holds the fill: a flag, or the number 0 or 1."""
+    kind = resolve_fill_kind(fill_value)
+    return kind == "b" or (kind in ("i", "u", "f") and fill_value in (0, 1))
 
 
 # counts and positions are np.intp, like numpy's arg reductions and the index of pandas
