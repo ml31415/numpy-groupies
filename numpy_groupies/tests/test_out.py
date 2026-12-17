@@ -9,32 +9,35 @@ import pytest
 
 from numpy_groupies import uaggregate
 from numpy_groupies.npg_numba import aggregate
+from numpy_groupies.tests.helpers import TWO_DIMENSIONS
 from numpy_groupies.validation import OUT_ONLY_NAMED, OUT_SHAPE_OR_DTYPE, UNPACK_OUT_DTYPE, UNPACK_OUT_SHAPE
 
 _ENTRIES = {"aggregate": aggregate, "uaggregate": uaggregate}
+# the kinds of input: real or complex values, real values with labels of two dimensions
+_REAL, _COMPLEX = "real", "complex"
 
 
 def _compose_input(rng, kind):
     """Labels and values of ``kind``: real or complex values of six groups, or
     real values with labels of two dimensions."""
-    if kind == "labels of two dimensions":
+    if kind == TWO_DIMENSIONS:
         return rng.integers(0, 3, (2, 40)), rng.random(40)
     group_idx = rng.integers(0, 6, 300)
     a = rng.random(300)
-    return group_idx, a + 1j * rng.random(300) if kind == "complex" else a
+    return group_idx, a + 1j * rng.random(300) if kind == _COMPLEX else a
 
 
 @pytest.mark.parametrize(
     ("entry", "func", "kind", "out_dtype"),
     [
-        ("aggregate", "sum", "real", np.float64),
-        ("aggregate", "sum", "complex", np.complex128),
+        ("aggregate", "sum", _REAL, np.float64),
+        ("aggregate", "sum", _COMPLEX, np.complex128),
         # var measures a real squared magnitude, so a real out= takes it
-        ("aggregate", "var", "complex", np.float64),
-        ("uaggregate", "sum", "real", np.float64),
-        ("uaggregate", "sum", "complex", np.complex128),
+        ("aggregate", "var", _COMPLEX, np.float64),
+        ("uaggregate", "sum", _REAL, np.float64),
+        ("uaggregate", "sum", _COMPLEX, np.complex128),
         # multidimensional labels fall back to fancy indexing assignment
-        ("uaggregate", "sum", "labels of two dimensions", np.float64),
+        ("uaggregate", "sum", TWO_DIMENSIONS, np.float64),
     ],
 )
 def test_answer_is_written_into_out(rng, entry, func, kind, out_dtype):
@@ -53,7 +56,7 @@ def test_answer_is_written_into_out(rng, entry, func, kind, out_dtype):
         (
             "aggregate",
             "sum",
-            "real",
+            _REAL,
             np.empty(5),
             TypeError,
             OUT_SHAPE_OR_DTYPE.format(shape=(6,), dtype="float64", out_shape=(5,), out_dtype="float64"),
@@ -61,7 +64,7 @@ def test_answer_is_written_into_out(rng, entry, func, kind, out_dtype):
         (
             "aggregate",
             "sum",
-            "real",
+            _REAL,
             np.empty(6, dtype=np.float32),
             TypeError,
             OUT_SHAPE_OR_DTYPE.format(shape=(6,), dtype="float64", out_shape=(6,), out_dtype="float32"),
@@ -70,18 +73,18 @@ def test_answer_is_written_into_out(rng, entry, func, kind, out_dtype):
         (
             "aggregate",
             "sum",
-            "complex",
+            _COMPLEX,
             np.empty(6),
             TypeError,
             OUT_SHAPE_OR_DTYPE.format(shape=(6,), dtype="complex128", out_shape=(6,), out_dtype="float64"),
         ),
         # custom callables do not support out
-        ("aggregate", lambda x: np.sum(x), "real", np.empty(6), NotImplementedError, OUT_ONLY_NAMED),
+        ("aggregate", lambda x: np.sum(x), _REAL, np.empty(6), NotImplementedError, OUT_ONLY_NAMED),
         # the shape of ret[group_idx] is enforced
         (
             "uaggregate",
             "sum",
-            "real",
+            _REAL,
             np.empty(299),
             ValueError,
             UNPACK_OUT_SHAPE.format(out_shape=(299,), shape=(300,)),
@@ -89,7 +92,7 @@ def test_answer_is_written_into_out(rng, entry, func, kind, out_dtype):
         (
             "uaggregate",
             "sum",
-            "real",
+            _REAL,
             np.empty(300, dtype=np.int64),
             TypeError,
             UNPACK_OUT_DTYPE.format(out_dtype="int64", dtype="float64"),
@@ -97,7 +100,7 @@ def test_answer_is_written_into_out(rng, entry, func, kind, out_dtype):
         (
             "uaggregate",
             "sum",
-            "complex",
+            _COMPLEX,
             np.empty(300),
             TypeError,
             UNPACK_OUT_DTYPE.format(out_dtype="float64", dtype="complex128"),

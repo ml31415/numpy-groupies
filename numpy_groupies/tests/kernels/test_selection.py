@@ -70,6 +70,9 @@ SHAPES = [
     "complex falling",
     "float32",
 ]
+# a block without order, one rising and falling, one of few values: the shapes
+# the tests of the pass limit and of the stack of the partitions take
+PARTITION_SHAPES = ["no order", "rising then falling", "few values"]
 # around the lengths the selection decides at: the insertion, the probes of the order, the ninther
 SIZES = [1, 2, 3, 24, 25, 64, 65, 128, 129, 1000, 20_000]
 
@@ -118,7 +121,7 @@ def test_select_answers_same_every_call(rng):
     assert first[1234] == np.sort(block)[1234]
 
 
-@pytest.mark.parametrize("shape", ["no order", "rising then falling", "few values"])
+@pytest.mark.parametrize("shape", PARTITION_SHAPES)
 def test_select_orders_block_past_pass_limit(rng, shape, monkeypatch):
     """The net below the partitions: a block that runs out of passes is ordered as a whole.
 
@@ -174,7 +177,7 @@ def test_sort_block_orders_strings(rng):
     np.testing.assert_array_equal(work, np.sort(block))
 
 
-@pytest.mark.parametrize("shape", ["no order", "rising then falling", "few values"])
+@pytest.mark.parametrize("shape", PARTITION_SHAPES)
 @pytest.mark.parametrize("budget", [1, 3], ids=["whole block", "ranges"])
 def test_sort_block_orders_range_past_pass_limit(rng, shape, budget, monkeypatch):
     """The net below the partitions of the sort: a range that runs out of
@@ -189,7 +192,7 @@ def test_sort_block_orders_range_past_pass_limit(rng, shape, budget, monkeypatch
     np.testing.assert_array_equal(work, np.sort(block))
 
 
-@pytest.mark.parametrize("shape", ["no order", "few values", "rising then falling"])
+@pytest.mark.parametrize("shape", PARTITION_SHAPES)
 def test_sort_block_fits_its_stack(rng, shape, monkeypatch):
     """The larger half waits, the smaller one is worked on: the waiting ranges
     are fewer than the doublings of the length.  numba checks no bound of the

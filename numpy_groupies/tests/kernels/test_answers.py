@@ -14,6 +14,8 @@ from numpy_groupies.tests.kernels.helpers import (
     ALL_KERNELS,
     BOOL_A,
     FLOAT_A,
+    FROM_JITTED,
+    FROM_PYTHON,
     GROUP_IDX,
     INT_A,
     kernel_result,
@@ -223,17 +225,17 @@ _EMPTY_FROM_NJIT = frozenset({"sum", "median", "argmax", "cumsum", "array", "top
 
 
 @deselect_when(
-    lambda kernel_name, style: style == "jitted" and kernel_name not in _EMPTY_FROM_NJIT,
+    lambda kernel_name, style: style == FROM_JITTED and kernel_name not in _EMPTY_FROM_NJIT,
     reason="the jitted way is asked of one kernel of every kind of answer",
 )
-@pytest.mark.parametrize("style", ["python", "jitted"])
+@pytest.mark.parametrize("style", [FROM_PYTHON, FROM_JITTED])
 @pytest.mark.parametrize("size", [-1, 3], ids=["no size", "size 3"])
 @pytest.mark.parametrize("kernel_name", ALL_KERNELS)
 def test_every_kernel_answers_empty_labels_like_reference(kernel_name, size, style):
     """Empty labels answer: the fill of every group of a size, no group without one, an empty array of
     a kernel that answers per row."""
     group_idx, values = GROUP_IDX[:0], FLOAT_A[:0]
-    if style == "python":
+    if style == FROM_PYTHON:
         actual = getattr(npg_numba, kernel_name)(group_idx, values, size=size)
     else:
         actual = kernel_result(kernel_name, values, group_idx=group_idx, size=size)

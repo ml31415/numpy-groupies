@@ -208,7 +208,11 @@ def test_support_matrix_of_docs_agrees_with_backends(impl):
     _check_support_matrix_against_backend(impl, columns, rows)
 
 
-@pytest.mark.parametrize("disagreement", ["function missing from the backend", "docs mark the function unsupported"])
+# the two ways the table of the docs and a backend disagree
+_BACKEND_LACKS, _DOCS_LACK = "function missing from the backend", "docs mark the function unsupported"
+
+
+@pytest.mark.parametrize("disagreement", [_BACKEND_LACKS, _DOCS_LACK])
 def test_support_matrix_check_fails_where_docs_and_backend_disagree(impl, disagreement):
     """The check of the table of the docs reads the dispatch table of the
     backend: it fails for a backend that lacks a function the docs mark, and
@@ -216,7 +220,7 @@ def test_support_matrix_check_fails_where_docs_and_backend_disagree(impl, disagr
     columns, rows = _the_support_matrix_of_the_docs()
     # the row of the sum, which every backend has
     names, *marks = next(row for row in rows if "sum" in row[0])
-    if disagreement == "function missing from the backend":
+    if disagreement == _BACKEND_LACKS:
         impl = _compose_stub_backend(impl, without={"sum"})
     else:
         rows = [(names, *["-"] * len(marks)) if row[0] == names else row for row in rows]

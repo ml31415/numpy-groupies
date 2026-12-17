@@ -394,19 +394,24 @@ def test_jitted_kernel_skips_negative_label():
         _jitted_kernel_refusing(group_idx, a, False)
 
 
+# the values of the parallel path: floats with skipped rows among them, integers
+# of which whole chunks are skipped
+_FLOATS, _SKIPPED_CHUNK = "floats", "integers with a skipped chunk"
+
+
 @pytest.mark.mt
 @pytest.mark.parametrize(
     "func",
     ["sum", "mean", "var", "std", "first", "last", "argmax", "median", "sort", "cumsum", "nunique", "topk"]
     + ["nansum", "nanmean", "nanfirst", "nanargmax", "nanlen"],
 )
-@pytest.mark.parametrize("values", ["floats", "integers with a skipped chunk"])
+@pytest.mark.parametrize("values", [_FLOATS, _SKIPPED_CHUNK])
 def test_skipped_rows_on_parallel_path(rng, func, values):
     """The chunks of the threads skip the rows the reference leaves out -
     whole chunks of them as well, whose states hold no value and widen no
     integer gate."""
     n = 400_000
-    if values == "floats":
+    if values == _FLOATS:
         group_idx = rng.integers(-3, 50, n)
         a = rng.random(n)
         a[rng.random(n) < 0.05] = np.nan

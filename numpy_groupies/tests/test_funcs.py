@@ -215,13 +215,12 @@ def test_trapezoid(impl):
     )
 
 
-@pytest.mark.parametrize("order", ["normal", "reverse"])
-def test_sort(impl, order):
+@pytest.mark.parametrize("reverse", [False, True], ids=["normal", "reverse"])
+def test_sort(impl, reverse):
     group_idx = np.array([3, 3, 3, 2, 2, 2, 1, 1, 1])
     a = np.array([3, 2, 1, 3, 4, 5, 5, 10, 1])
     desired_normal = np.array([1, 2, 3, 3, 4, 5, 1, 5, 10])
     desired_reverse = np.array([3, 2, 1, 5, 4, 3, 10, 5, 1])
-    reverse = order == "reverse"
     desired = desired_reverse if reverse else desired_normal
 
     actual = impl.aggregate(group_idx, a, func="sort", reverse=reverse)

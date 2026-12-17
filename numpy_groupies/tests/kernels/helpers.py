@@ -36,6 +36,11 @@ ALL_KERNELS = [
 ]
 
 
+# the two ways to call a kernel, the words the tests that ask both parametrize
+# with: from python and from jitted code
+FROM_PYTHON, FROM_JITTED = "python", "jitted"
+
+
 GROUP_IDX = np.array([0, 0, 1, 1, 1, 3])  # group 2 stays empty
 
 
