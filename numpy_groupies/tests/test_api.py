@@ -225,7 +225,7 @@ def test_default_fill_value_of_float16_result(impl, func):
         (_first_value, "f4", np.nan),
         (_first_value, object, np.nan),
         ("max", np.float16, np.nan),
-        ("mean", np.int32, 0),
+        ("max", np.int32, 0),
     ],
 )
 def test_default_fill_value_table(func, dtype, desired):
