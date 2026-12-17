@@ -781,20 +781,16 @@ def test_callable_of_caller_fills_absent_group_like_result(impl, values, dtype, 
     assert_requested_dtype(impl, actual, np.float64 if dtype is None else dtype)
 
 
-# (values dtype, keywords of the call, dtype of the answer): a callable over complex values answers complex128
-# without dtype=, complex64 values as well, as float32 values answer float64
-_CALLABLE_COMPLEX_CASES = [
-    (np.complex128, {}, np.complex128),
-    (np.complex64, {}, np.complex128),
-    (np.complex128, {"fill_value": 1j}, np.complex128),
-    (np.complex128, {"dtype": np.complex64}, np.complex64),
-]
-
-
 @pytest.mark.parametrize(
     ("values_dtype", "kwargs", "dtype"),
-    _CALLABLE_COMPLEX_CASES,
-    ids=["complex128", "complex64", "complex fill", "dtype asked for"],
+    [
+        pytest.param(np.complex128, {}, np.complex128, id="complex128"),
+        # the wide type of the kind, as float32 values answer float64
+        pytest.param(np.complex64, {}, np.complex128, id="complex64"),
+        pytest.param(np.complex128, {"fill_value": 1j}, np.complex128, id="complex fill"),
+        # a numpy scalar type asked for: its default fill is the nan of its dtype as well
+        pytest.param(np.complex128, {"dtype": np.complex64}, np.complex64, id="dtype asked for"),
+    ],
 )
 def test_callable_of_caller_on_complex_answers_complex(impl, values_dtype, kwargs, dtype):
     """The answers of a callable of the caller over complex values keep their imaginary part, and an absent

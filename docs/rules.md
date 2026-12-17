@@ -41,7 +41,7 @@ Each rule names the issue or pull request that decided it. **Status** says wheth
 | A callable of the caller answers `float64` without `dtype=`, and `float16` over `float16` values, as the named functions do, unless the fill is beyond the range of `float16`. | #364 | in force |
 | `sort` and `topk` take no `dtype`. | #269 | in force |
 | Positions and counts (`argmin`, `argmax`, `len`, `count`, `nunique`) answer integers and take an integer dtype only. | #249 | in force |
-| A callable of the caller over complex values answers `complex128` without `dtype=`, `complex64` values as well, as real values answer `float64`; an absent group takes the fill of a complex answer, by default a nan in both parts. | #373 | in force |
+| A callable of the caller over complex values answers `complex128` without `dtype=`, `complex64` values as well: the wide type of the kind, as `float32` values answer `float64`; an absent group takes the fill of a complex answer, by default a nan in both parts. | #373 | in force |
 
 ## Fill values
 

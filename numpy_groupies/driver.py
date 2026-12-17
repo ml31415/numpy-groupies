@@ -218,7 +218,9 @@ def aggregate_with(
             fill_value = fill_after_skipping(funcname, fill_value, answered_fill, keep)
         ret = restore_skipped_rows(ret, keep, funcname, fill_value, position_marker(validated, fill_value))
     elif not isinstance(funcname, str):
-        # the default fill is the one of the dtype the callable answers in (a nan in both parts of a complex one)
+        # the default fill is the one of the dtype the callable answers in (a nan in both parts of a complex one);
+        # the op gets the caller's dtype as it is, None where none was asked for, and resolves the answer dtype
+        # itself: a rule of its own may read whether a dtype was asked for
         fill_value = resolve_fill_value(funcname, fill_value, resolve_callable_answer_dtype(dtype, scalar_dtype(a)))
         ret = op(group_idx, a, flat_size, fill_value=fill_value, dtype=dtype, **kwargs)
     else:
