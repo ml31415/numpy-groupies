@@ -10,6 +10,7 @@ from numpy_groupies.tests.helpers import (
     deselect_when,
     impl_name,
     is_purepy,
+    numpy_dtypes_not_purepy,
 )
 
 # no implementation warns about the nan of a group's arithmetic (#291)
@@ -405,8 +406,8 @@ def test_nan_in_either_part(impl, func):
 
 @pytest.mark.parametrize(
     "dtype",
-    [np.float64, bool],
-    ids=["float64", "bool"],
+    [float, bool],
+    ids=["float", "bool"],
 )
 @pytest.mark.parametrize("func", ["sum", "prod", "mean", "median", "first", "last", "trapezoid", "cumsum"])
 def test_rejects_non_complex_dtype(impl, func, dtype):
@@ -421,7 +422,8 @@ def test_rejects_non_complex_dtype(impl, func, dtype):
         assert "cannot aggregate complex values into the non-complex dtype" in str(raised.value)
 
 
-@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@numpy_dtypes_not_purepy
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128, complex])
 @pytest.mark.parametrize("func", ["sum", "prod", "mean"])
 @pytest.mark.parametrize("as_list", [False, True])
 def test_accepts_complex_scalar_dtype_classes(impl, dtype, func, as_list):
@@ -438,16 +440,17 @@ def test_accepts_complex_scalar_dtype_classes(impl, dtype, func, as_list):
     ("func", "dtype"),
     [
         ("var", np.float32),
-        ("std", np.float64),
+        ("std", float),
         ("sumofsquares", np.float64),
         ("nanvar", np.float64),
-        ("len", np.int64),
+        ("len", int),
         ("nunique", np.int64),
         ("nannunique", np.int64),
         ("argmax", np.int64),
         ("all", bool),
     ],
 )
+@numpy_dtypes_not_purepy
 def test_accepts_real_result_dtypes(impl, func, dtype):
     # var, std and sumofsquares measure a real squared magnitude, and the
     # counting and testing functions never were complex to begin with

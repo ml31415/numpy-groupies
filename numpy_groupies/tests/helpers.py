@@ -207,6 +207,15 @@ def is_purepy(impl):
     return impl_name(impl) == "purepy"
 
 
+def is_numpy_dtype_for_purepy(impl, dtype):
+    """True for a ``dtype`` the pure python implementation refuses: any but None and a python number type."""
+    return (
+        is_purepy(impl)
+        and dtype is not None
+        and not any(dtype is python_type for python_type in (bool, int, float, complex))
+    )
+
+
 def is_numba(impl):
     """True for the implementation that compiles a callable it is given as func."""
     return impl_name(impl) == "numba"
@@ -254,6 +263,11 @@ def deselect_when(predicate, reason=None):
     """
     # (with_args: a callable alone would be taken as the test to mark)
     return pytest.mark.deselect_when.with_args(predicate, reason=reason)
+
+
+# the cases of a test with a ``dtype`` parameter that the pure python backend refuses: a dtype of numpy,
+# where it takes the python number types alone
+numpy_dtypes_not_purepy = deselect_when(is_numpy_dtype_for_purepy, reason="pure python takes python number types alone")
 
 
 def assert_matches_the_group_loop_values(impl, group_idx, a, func, size=None, rtol=10**-10, **kwargs):

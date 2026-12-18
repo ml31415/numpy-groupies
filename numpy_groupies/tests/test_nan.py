@@ -13,6 +13,7 @@ import pytest
 
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
+    numpy_dtypes_not_purepy,
     random_values,
 )
 
@@ -148,7 +149,8 @@ def test_nancumsum(impl):
     np.testing.assert_array_equal(actual, desired)
 
 
-@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+@numpy_dtypes_not_purepy
+@pytest.mark.parametrize("dtype", [np.float32, float, np.complex64, complex])
 @pytest.mark.parametrize(
     "func", ["cumsum", "nancumsum", "cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"]
 )
@@ -163,8 +165,8 @@ def test_running_groups_are_independent(impl, dtype, func, large):
         a.imag = [large, 2, large, 3, 4, 5]
     original = a.copy()
     with np.errstate(all="ignore"):
-        desired = aggregate_ref(group_idx, a, func=func, dtype=np.dtype(dtype))
-    actual = np.asarray(impl.aggregate(group_idx, a, func=func, dtype=np.dtype(dtype)))
+        desired = aggregate_ref(group_idx, a, func=func, dtype=dtype)
+    actual = np.asarray(impl.aggregate(group_idx, a, func=func, dtype=dtype))
     np.testing.assert_array_equal(actual, desired)
     np.testing.assert_array_equal(a, original)
 

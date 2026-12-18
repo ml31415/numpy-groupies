@@ -20,8 +20,10 @@ from numpy_groupies.tests.helpers import (
     FLOAT_MAX,
     INT64,
     assert_requested_dtype,
+    deselect_when,
     is_purepy,
     not_purepy,
+    numpy_dtypes_not_purepy,
 )
 from numpy_groupies.validation import ONE_PER_ITEM_NO_PLACE
 
@@ -222,6 +224,10 @@ def test_median_narrow_dtypes_match_numpy(impl, rng, func, dtype):
 @pytest.mark.parametrize("dtype", [np.int64, np.uint64])
 @pytest.mark.parametrize("fill_value", [0, 7])
 @pytest.mark.parametrize("explicit_output", [False, True])
+@deselect_when(
+    lambda impl, explicit_output: is_purepy(impl) and explicit_output,
+    reason="pure python takes python number types alone",
+)
 def test_wide_integer_grouped_sum(impl, func, dtype, fill_value, explicit_output):
     """An integer group sum that fits the output dtype is exact, also where the
     partial sums exceed float64 precision."""
@@ -380,13 +386,14 @@ MEAN_GROUPS = {"small": np.array([1, 2], dtype=np.int64), **EXACT_MEAN_GROUPS}
 @pytest.mark.parametrize(
     ("dtype", "fill_value"),
     [
-        (np.float64, DEFAULT_FILL_VALUE),
+        (float, DEFAULT_FILL_VALUE),
         (np.float32, 2.5),
         # the default of a complex answer is a nan in both parts
-        (np.complex128, DEFAULT_FILL_VALUE),
+        (complex, DEFAULT_FILL_VALUE),
         (np.complex64, 1j),
     ],
 )
+@numpy_dtypes_not_purepy
 def test_integer_mean_beyond_exact_window_exact(impl, func, values, dtype, fill_value):
     # the mean is the float64 of the exact quotient of the exact total,
     # rounded once; a float32 or a complex dtype takes that float64 as it

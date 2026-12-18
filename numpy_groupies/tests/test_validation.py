@@ -50,6 +50,7 @@ from numpy_groupies.validation import (
     resolve_fill_kind,
     resolve_fill_number,
     resolve_integer_range,
+    resolve_python_number_type,
     resolve_result_fill_number,
     resolve_topk_count,
     string_width,
@@ -84,6 +85,35 @@ def _named(value):
 )
 def test_resolve_dtype_kind(dtype, kind):
     assert resolve_dtype_kind(dtype) == kind
+
+
+@pytest.mark.parametrize("dtype", [None, bool, int, float, complex], ids=_named)
+def test_resolve_python_number_type_takes(dtype):
+    assert resolve_python_number_type(dtype) is dtype
+
+
+@pytest.mark.parametrize(
+    ("dtype", "name"),
+    [
+        # (a numpy dtype equal to a python type, and a subclass of one: refused all the same)
+        (np.dtype("f8"), "dtype('float64')"),
+        (np.float64, "<class 'numpy.float64'>"),
+        (np.float32, "<class 'numpy.float32'>"),
+        ("float", "'float'"),
+        ("int64", "'int64'"),
+        (np.bool_, "<class 'numpy.bool'>"),
+        (str, "<class 'str'>"),
+        (object, "<class 'object'>"),
+    ],
+    ids=_named,
+)
+def test_resolve_python_number_type_refuses(dtype, name):
+    """The pure python implementation takes the python number types as dtype alone, no dtype of numpy."""
+    with pytest.raises(TypeError) as raised:
+        resolve_python_number_type(dtype)
+    assert str(raised.value) == (
+        f"the pure python implementation answers python numbers: dtype takes int, float, bool or complex, not {name}"
+    )
 
 
 @pytest.mark.parametrize(

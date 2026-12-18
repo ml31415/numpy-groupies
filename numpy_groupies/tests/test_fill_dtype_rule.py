@@ -15,6 +15,7 @@ from numpy_groupies.tests.helpers import (
     assert_requested_dtype,
     deselect_when,
     is_numba,
+    is_numpy_dtype_for_purepy,
     is_purepy,
     not_purepy,
     numba_only,
@@ -77,6 +78,7 @@ _REFUSED_CALLS = [
     # a fill of another type than the dtype asked for, or out of its range
     *_calls(INTS)(
         {"func": "sum", "fill_value": 1.5, "dtype": np.int64},
+        {"func": "sum", "fill_value": 1.5, "dtype": int},
         {"func": "sum", "fill_value": 300, "dtype": np.int8},
         {"func": "sum", "fill_value": -1, "dtype": np.uint8},
         {"func": "nansum", "fill_value": 300, "dtype": np.int8},
@@ -104,6 +106,7 @@ _REFUSED_CALLS = [
     # values in any function, of a function that answers a float of integers
     *_calls(FLOATS)(
         {"func": "sum", "dtype": np.int64},
+        {"func": "max", "dtype": int},
         {"func": "max", "dtype": np.uint8},
         {"func": "cumsum", "dtype": np.int32},
         {"func": "mean", "dtype": np.int64},
@@ -327,9 +330,13 @@ _ANSWERED_CALLS = [
         {"func": "max", "fill_value": -128, "dtype": np.int8},
     ),
     *_calls(FLOATS)({"func": "mean", "fill_value": 1.5, "dtype": np.complex128}),
-    # the default fill of the dtype asked for, a python type as the dtype (#276)
+    # the default fill of the dtype asked for, a python type as the dtype (#276, #389)
     *_calls(INTS)(
-        {"func": "first", "dtype": np.int16}, {"func": "max", "dtype": np.float64}, {"func": "sum", "dtype": int}
+        {"func": "first", "dtype": np.int16},
+        {"func": "max", "dtype": np.float64},
+        {"func": "sum", "dtype": int},
+        {"func": "max", "dtype": float},
+        {"func": "sum", "dtype": complex},
     ),
     # a number is decided by its value (#344): a whole float among integers
     # asked for, a complex number without an imaginary part among real
@@ -519,8 +526,11 @@ def _assert_answers_alike(impl, actual, desired, dtype=None):
 
 
 @deselect_when(
-    lambda impl, call: is_numba(impl) and call[2]["func"] is np.ptp,
-    reason="numba compiles no function of numpy and says so before the fill (test_api)",
+    lambda impl, call: (
+        (is_numba(impl) and call[2]["func"] is np.ptp) or is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
+    ),
+    reason="numba compiles no function of numpy and says so before the fill (test_api); pure python takes python "
+    "number types alone",
 )
 @pytest.mark.parametrize("call", _REFUSED_CALLS, ids=_call_id)
 def test_backend_refuses_what_the_reference_refuses(impl, call):
@@ -534,8 +544,11 @@ def test_backend_refuses_what_the_reference_refuses(impl, call):
 
 @pytest.mark.parametrize("call", _ANSWERED_CALLS, ids=_call_id)
 @deselect_when(
-    lambda impl, call: is_numba(impl) and call[1].dtype.kind in "mM" and np.datetime_data(call[1].dtype)[1] > 1,
-    reason="numba has no type of a date or duration unit with a count",
+    lambda impl, call: (
+        (is_numba(impl) and call[1].dtype.kind in "mM" and np.datetime_data(call[1].dtype)[1] > 1)
+        or is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
+    ),
+    reason="numba has no type of a date or duration unit with a count; pure python takes python number types alone",
 )
 def test_backend_answers_what_the_reference_answers(impl, call):
     """Every backend answers what the group loop answers, in the same dtype."""

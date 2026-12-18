@@ -273,7 +273,7 @@ npg.mean(group_idx, a)                    # one of its functions
 
 In the Numba module, the functions are the kernels — the compiled drivers, which are leaner than the aggregate of the module and are the ones jitted code can reach.
 
-All implementations share the calling syntax, support every function and produce the same results up to floating-point error. An input or an argument an implementation does not take raises `NotImplementedError` - `out=` outside the Numba implementation, and temporal values, `axis` and labels of more dimensions in the pure Python one. The pure Python implementation answers a list of Python numbers, with a `dtype` the ones of its kind (`int` for `int64`, `float` for `float32`), not its width.
+All implementations share the calling syntax, support every function and produce the same results up to floating-point error. An input or an argument an implementation does not take raises `NotImplementedError` - `out=` outside the Numba implementation, and temporal values, `axis` and labels of more dimensions in the pure Python one. The pure Python implementation answers a list of Python numbers; its `dtype` takes the Python types `int`, `float`, `bool` and `complex`, and a dtype of NumPy is a `TypeError`, as Python numbers have no width.
 
 | Implementation | Needs        | Notes |
 | -------------- | ------------ | ----- |

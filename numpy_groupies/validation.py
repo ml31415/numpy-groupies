@@ -233,6 +233,9 @@ PUREPY_NO_NDIM_IDX = "pure python implementation doesn't accept ndim idx input."
 PUREPY_NO_NDIM_INDEXED = "pure python implementation doesn't accept ndim indexed input."
 PUREPY_NO_SIZE_SEQUENCE = "pure python implementation doesn't accept a sequence of sizes."
 PUREPY_INVALID_LABEL = "invalid value found in group_idx: {value}"
+PUREPY_DTYPE_NOT_PYTHON_NUMBER = (
+    "the pure python implementation answers python numbers: dtype takes int, float, bool or complex, not {dtype!r}"
+)
 
 # the array of the caller an answer is written or gathered into
 OUT_ONLY_NUMBA = "out= is only supported by the numba implementation"
@@ -556,6 +559,22 @@ def resolve_dtype_kind(dtype: npt.DTypeLike) -> str:
     import numpy as np  # noqa: PLC0415 - numpy is optional to this module
 
     return str(np.dtype(dtype).kind)
+
+
+def resolve_python_number_type(dtype: npt.DTypeLike | None) -> type | None:
+    """The python number type a dtype of the pure python implementation names, or None without one; anything
+    else, a numpy dtype and any spelling of one included, is a TypeError: that implementation answers python
+    numbers, which have no width.
+
+    Example: ``float`` is ``float``, ``np.float64`` and ``"f8"`` are refused.
+    """
+    if dtype is None:
+        return None
+    # (a numpy dtype compares equal to the python type of its kind: asked by identity)
+    for python_type in PYTHON_KINDS:
+        if dtype is python_type:
+            return python_type
+    raise TypeError(PUREPY_DTYPE_NOT_PYTHON_NUMBER.format(dtype=dtype))
 
 
 def resolve_fill_kind(value: Any) -> str | None:
