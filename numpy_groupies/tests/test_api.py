@@ -455,11 +455,13 @@ def _is_untaken_empty_labels_case(impl, func, size, layout, values):
 def test_empty_labels_answer_as_the_reference(impl, func, size, layout, values):
     """Empty labels answer: the fill of every group of the size, no group without one, an empty array of
     a function that answers per row - flat, along an axis, where the other dimension stays, and in two
-    dimensions, a row of no label per dimension."""
+    dimensions, a row of no label per dimension. Pure python answers the fill in the kind of the answer."""
     group_idx, a = _EMPTY_INPUTS[values]
     if layout == FLAT:
         actual = impl.aggregate(group_idx, a, func=func, size=size)
         desired = aggregate_ref(group_idx, a, func=func, size=size)
+        if is_purepy(impl):
+            assert_requested_dtype(impl, actual, desired.dtype)
     elif layout == TWO_DIMENSIONS:
         group_idx = np.empty((2, 0), dtype=int)
         size = None if size is None else (size, size + 1)
