@@ -303,6 +303,9 @@ _REFUSED_CALLS = [
     *_calls(FLOATS[:2], np.array([0, 2**50]))({"func": lambda values: values.max()}),
     # of labels of two dimensions with no column, by their size
     *_calls(FLOATS[:0], np.empty((2, 0), dtype=int))({"func": "sum", "size": (2**30, 2**30)}),
+    # labels of two dimensions with no row name no dimension of the result
+    *_calls(FLOATS[:0], np.empty((0, 0), dtype=int))({"func": "sum", "size": ()}, {"func": "sum"}),
+    *_calls(FLOATS, np.empty((0, 3), dtype=int))({"func": "sum"}),
 ]
 
 # the calls of the sweep the reference answers

@@ -29,6 +29,7 @@ from numpy_groupies.validation import (
     TOO_LARGE_FOR_SIZE,
     VALUES_NOT_ONE_DIMENSIONAL,
     DefaultFillMarker,
+    check_group_idx_rows,
     check_result_fits_memory,
     check_size_fits_memory,
     count_groups,
@@ -344,6 +345,7 @@ def validate_input(
             raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
         if ndim_idx > 2:
             raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
+        check_group_idx_rows(group_idx.shape)
 
     # equivalent to np.issubdtype(group_idx.dtype, np.integer), just cheaper
     if not is_integer_dtype(group_idx.dtype):

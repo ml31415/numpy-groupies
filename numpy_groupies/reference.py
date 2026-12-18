@@ -30,6 +30,7 @@ from numpy_groupies.validation import (
     FILL_NOT_POSITION,
     FILL_TEMPORAL_NAMES_NO_ANSWER,
     GROUP_IDX_TOO_MANY_DIMS,
+    GROUP_IDX_WITHOUT_ROWS,
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
     ONE_PER_ITEM_NO_PLACE,
@@ -854,6 +855,9 @@ def _resolve_labels(
         # labels as deep as these name no group; the package says so in its
         # own words, and the loop that measures it says so in the same ones
         raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
+    if group_idx.ndim == 2 and not group_idx.shape[0]:
+        # labels of no row name no dimension of the answer
+        raise ValueError(GROUP_IDX_WITHOUT_ROWS)
     # a negative label is refused before the size is checked
     in_group = cast("npt.NDArray[np.bool_]", (group_idx >= 0).all(axis=0) if group_idx.ndim > 1 else group_idx >= 0)
     if not skip_negative_idx and not in_group.all():
@@ -864,8 +868,8 @@ def _resolve_labels(
         # the number of them, and no sequence of sizes
         raise ValueError(OUTPUT_SIZE_NOT_SCALAR)
     if group_idx.ndim > 1 and size is None:
-        # labels of no column name no group in any of their dimensions (labels of no row name no dimension)
-        if group_idx.shape[1] or not group_idx.shape[0]:
+        # labels of no column name no group in any of their dimensions
+        if group_idx.shape[1]:
             raise NotImplementedError(REFERENCE_NEEDS_SIZE)
         size = (0,) * group_idx.shape[0]
 

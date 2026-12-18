@@ -59,6 +59,7 @@ RESULT_BEYOND_MEMORY = (
 )
 # flat labels, or a row of labels per output dimension
 GROUP_IDX_TOO_MANY_DIMS = "group_idx must be 1-D, or 2-D with one row of labels per output dimension"
+GROUP_IDX_WITHOUT_ROWS = "group_idx of two dimensions needs one row of labels per output dimension, it has none"
 NEGATIVE_INDICES = "negative indices not supported - skip_negative_idx=True skips their rows"
 TOO_LARGE = "one or more indices are too large"
 TOO_LARGE_FOR_SIZE = f"{TOO_LARGE} for size {{size}}"
@@ -1076,6 +1077,13 @@ def check_topk_input(ndim_idx: int) -> None:
     """Refuse labels of more than one dimension: the topk answers a matrix with a row per group."""
     if ndim_idx > 1:
         raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX)
+
+
+def check_group_idx_rows(idx_shape: Sequence[int]) -> None:
+    """Refuse labels of two dimensions with no row: they name no dimension of the result.  The labels of
+    shape ``(0, 3)`` are refused, ``(2, 0)`` and ``(0,)`` are taken."""
+    if len(idx_shape) == 2 and idx_shape[0] == 0:
+        raise ValueError(GROUP_IDX_WITHOUT_ROWS)
 
 
 def resolve_topk_count(k: Any) -> int:
