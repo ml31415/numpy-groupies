@@ -174,19 +174,23 @@ pandas and polars are no dependencies and are not imported by the package itself
 
 ## Input forms
 
-`aggregate(group_idx, a, func="sum", size=None, fill_value=DEFAULT, order="C", dtype=None, axis=None, ddof=0, ...)` accepts five combinations of input shapes:
+`aggregate(group_idx, a, func="sum", size=None, fill_value=DEFAULT, order="C", dtype=None, axis=None, **kwargs)` accepts five combinations of input shapes. `kwargs` are the arguments of the function itself (`ddof` of `var` and `std`, `q` of `quantile`, `k` of `topk`, ...); a keyword the function does not take is a `TypeError`.
 
 | Form | `group_idx`                          | `a`        | `axis`  | Output                                          |
 | :--: | ------------------------------------ | ---------- | ------- | ----------------------------------------------- |
 |  1   | 1-D, length *n*                      | 1-D, len *n* | —     | 1-D, one value per group                        |
-|  2   | 1-D                                  | scalar     | —       | like form 1, scalar broadcast (e.g. counting)   |
+|  2   | 1-D                                  | scalar     | —       | like form 1, scalar broadcast (`sum`, `prod` and `len` only) |
 |  3   | 1-D, length `a.shape[axis]` (or broadcastable to `a.shape`) | N-D | required | `a`'s shape with `axis` replaced by the groups |
 |  4   | 2-D, shape *(d, n)*                  | 1-D, len *n* | —     | *d*-dimensional; `group_idx[:, i]` is the position of `a[i]` |
 |  5   | 2-D                                  | scalar     | —       | like form 4, scalar broadcast                   |
 
 ![Diagram of the five input forms](https://github.com/ml31415/numpy-groupies/raw/master/docs/diagrams/aggregate_dims.png)
 
-Output size defaults to `max(group_idx) + 1` per dimension; pass `size=` to fix it. Without an `axis`, a `group_idx` deeper than two dimensions names no group and is refused; `axis` beside a 2-D `group_idx` is form 3 rather than a deeper form 4: the rows are then broadcast labels, and the answer keeps the shape of `a` beside `axis`. Full parameter descriptions, plus notes on memory layout and performance, are in the [reference](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md).
+Output size defaults to `max(group_idx) + 1` per dimension; pass `size=` to fix it. Without an `axis`, a `group_idx` deeper than two dimensions names no group and is refused; `axis` beside a 2-D `group_idx` is form 3 rather than a deeper form 4: the rows are then broadcast labels, and the answer keeps the shape of `a` beside `axis`. The pure-Python implementation takes forms 1 and 2 only.
+
+Empty input is answered, not refused: empty labels give the fill of every group of `size`, or an empty answer without one; 2-D labels with no column give an empty answer of shape `(0,) * d`; values with an empty dimension beside `axis` give an empty answer with that dimension. An answer that would not fit the memory of the machine (the smaller of its physical memory and the limit of its cgroup) is refused with an `OutOfRangeError` before anything is allocated - sparse labels such as ids or timestamps are the usual cause, and `npg.to_labels` makes them dense.
+
+Full parameter descriptions, plus notes on memory layout and performance, are in the [reference](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md).
 
 ## Functions
 
