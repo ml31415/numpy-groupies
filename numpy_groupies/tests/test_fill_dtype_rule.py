@@ -594,7 +594,7 @@ _WIDENED_CALLS = [
 @pytest.mark.parametrize("fill_value", [1.5, 0.1, 2.0, True, 7])
 def test_derived_dtype_widens_for_fill_alike(impl, func, values, fill_value):
     """Without ``dtype=`` a fraction takes a result of integers to floats: the
-    values of the group loop, the dtype of the numpy backend (the sum ladder)."""
+    values of the group loop, the dtype of the numpy backend (the widening of the integer sums)."""
     desired = aggregate_ref(GROUP_IDX, values, func=func, fill_value=fill_value)
     actual = impl.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value)
     np.testing.assert_array_equal(np.asarray(actual, dtype=np.float64), desired.astype(np.float64))
@@ -632,7 +632,7 @@ _HANDING_OUT = frozenset({"first", "last", "min", "max", "mode", "topk", "nanfir
 def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx, kwargs, values, fill_value):
     """Without ``dtype=`` a fill out of the range of the derived dtype widens it:
     the values and the dtype of a value handed out of the
-    group loop, the dtype of a sum of the numpy backend (the sum ladder)."""
+    group loop, the dtype of a sum of the numpy backend (the widening of the integer sums)."""
     kwargs = {"func": func, "fill_value": fill_value, **kwargs}
     desired = aggregate_ref(group_idx, values, **kwargs)
     actual = impl.aggregate(group_idx, values, **kwargs)
@@ -725,7 +725,7 @@ def test_fill_beyond_int64_after_a_smaller_one(impl, through_kernel):
         assert actual.dtype == desired.dtype
 
 
-# the edges of a step of the ladder of the sums: the count of all rows of the
+# the edges of the widening of the integer sums by the rows: the count of all rows of the
 # call decides, the skipped ones among them, on either side of the edge -
 # the values, the rows in groups, the rows skipped, the dtype of the sum
 _LADDER_EDGES = [
@@ -757,7 +757,7 @@ def test_derived_dtype_counts_all_rows_of_the_call(
 ):
     """The dtype of a sum of flags or narrow integers counts all rows of the
     call, the skipped ones included, and widens for a fill it does not
-    hold; the ladder is the package's own, so the numpy backend is the measure."""
+    hold; the widening is the package's own, so the numpy backend is the measure."""
     group_idx = np.r_[np.zeros(in_groups, int), -np.ones(skipped, int)].astype(labels_dtype)
     values = np.ones(in_groups + skipped, values_dtype)
     kwargs = {"func": func, "size": size, "skip_negative_idx": True, "fill_value": fill_value}

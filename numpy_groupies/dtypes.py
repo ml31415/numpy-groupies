@@ -1,7 +1,10 @@
-"""The dtypes: sum ladders, output dtype rules, result fill values, temporal facts.
+"""The dtypes: output dtype rules, the widening of integer sums by the number of rows, result fill
+values, temporal facts.
 
-The result dtype of a group depends on the input dtype, the function and the
-requested dtype; the ladders are the steps integer sums climb.
+The result dtype of a group depends on the input dtype, the function and the requested dtype. A sum or
+running sum of flags or of integers narrower than 64 bits widens to the narrowest of the dtype of the
+values, int32 and int64 (uint32 and uint64 for unsigned values) that holds the number of rows times the
+largest value of the dtype, float64 where no integer dtype holds it (``minimum_dtype``).
 """
 
 import functools
@@ -114,7 +117,7 @@ def minimum_dtype(x: AFillValue, dtype: npt.DTypeLike | None = np.bool_) -> np.d
 
     if np.issubdtype(dtype, np.inexact):
         return type_loop(x, dtype, _next_float_dtype)
-    # the last step of the ladder: the value fits no integer type - float64, and
+    # the value fits no integer type - float64, and
     # never float32 (24-bit mantissa is too coarse); numpy itself wraps here
     return type_loop(x, dtype, _next_int_dtype, default=np.float64)
 
@@ -229,7 +232,7 @@ def resolve_output_dtype(
     n_rows: int,
 ) -> np.dtype:
     """The dtype of the result of ``func_str`` of values of ``a_dtype``: ``resolve_answer_dtype`` given the
-    dtype of the values (``n_rows`` is the number of values, which the ``sum`` ladder needs).
+    dtype of the values (``n_rows`` is the number of values, by which the integer sums widen).
     """
     if is_string_dtype(a_dtype):
         check_string_function(func_str)
@@ -268,7 +271,7 @@ def resolve_output_dtype(
         return np.dtype(np.float64)
 
     if func_str in ("sum", "nansum", "cumsum", "nancumsum"):
-        # running sums climb the same ladder (linear growth, count known)
+        # running sums widen by the number of rows as the sums do (linear growth, count known)
         if a_dtype.kind in TEMPORAL_KINDS:
             # the sum of durations is a duration, in the input's unit
             return a_dtype
@@ -284,7 +287,7 @@ def resolve_output_dtype(
         return a_dtype
 
     if func_str in ("prod", "nanprod", "cumprod", "nancumprod"):
-        # no ladder (products grow exponentially): the wide accumulator of the input's sign
+        # no widening by the rows (products grow exponentially): the wide accumulator of the input's sign
         if a_dtype.kind in TEMPORAL_KINDS:
             return a_dtype
         if a_dtype.kind in "iub":
@@ -313,7 +316,7 @@ _wider_float_dtype = {"float16": np.float32, "float32": np.float64, "complex64":
 def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.dtype:
     """The derived dtype widened so that it holds the fill value; asked only where no dtype was requested.
 
-    - integers: the next step of the ladder that holds the fill (``minimum_dtype``), signed for a negative
+    - integers: the narrowest wider integer dtype that holds the fill (``minimum_dtype``), signed for a negative
       fill among unsigned values; float64 for a fraction, a nan, an infinity or a number no integer holds
     - floats: the next wider float where the fill would be an infinity (a fill that only rounds stays)
     - unchanged: flags, positions, counts, the collection, and fills of another kind

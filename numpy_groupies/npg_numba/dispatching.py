@@ -146,7 +146,7 @@ def _dtype_fill_plan(
     scalar: bool,
 ) -> tuple[np.dtype, AFillValue]:
     """``_resolve_dtype_fill_plan``, memoized.  ``n`` is the number of the
-    rows for the sum ladder, else 0.  An unhashable argument raises a
+    rows by which the integer sums widen, else 0.  An unhashable argument raises a
     TypeError for the caller to resolve without the memo; a duration of the
     generic unit, whose hash raises a ValueError, is resolved without
     it here.

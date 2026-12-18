@@ -29,8 +29,8 @@ class Block(typing.NamedTuple):
     positions with nans (the complex one in one part, the other, or both).
     ``a_ints``, ``a_ints8`` and ``a_uints`` carry three integer dtypes: the wide
     signed one, the narrow signed one (kept by the reductions that preserve the
-    values of the group) and the narrow unsigned one (widened by the dtype
-    ladder).  ``size`` names two groups more than the labels use, so an absent
+    values of the group) and the narrow unsigned one (widened by the number
+    of rows in the sums).  ``size`` names two groups more than the labels use, so an absent
     group is part of every comparison.
     """
 

@@ -163,7 +163,7 @@ _RUNNING_VALUES = {
 )
 def test_running_functions_match_reference(impl, func, values, call):
     # the running sum, product and extremes of every group against the group
-    # loop, in the dtype the package resolves for them: the ladder of the sum,
+    # loop, in the dtype the package resolves for them: the sum widened by the rows,
     # the wide accumulator of the input's sign for the product, the dtype of
     # the values for the extremes - a bool is counted, not or-ed
     group_idx = _RUNNING_LABELS.copy()
