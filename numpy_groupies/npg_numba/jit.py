@@ -482,6 +482,20 @@ def _reached_sources(func: Callable[..., Any]) -> list[str]:
     return [f"{label}: {found[label]}" for label in sorted(found)]
 
 
+def intrinsic_stable(definition: Callable[..., Any]) -> Any:
+    """``nb.extending.intrinsic`` with a uuid derived from its definition.
+
+    Numba draws the uuid of an intrinsic from ``uuid.uuid1()`` and pickles it
+    with every closure that reaches the intrinsic, so the index key of each
+    cached caller would differ per process and never hit (the same as for a
+    dispatcher, see ``njit_stable``).
+    """
+    intrinsic: Any = nb.extending.intrinsic(definition)
+    fingerprint = "\n".join([definition.__module__, definition.__qualname__, inspect.getsource(definition)])
+    intrinsic._set_uuid(hashlib.sha256(fingerprint.encode()).hexdigest()[:16])
+    return intrinsic
+
+
 def _describe_options(options: dict[str, Any]) -> str:
     """The options of a dispatcher, the same in every process: a value is
     described as a closure cell is (a set of the fast math flags sorted - its

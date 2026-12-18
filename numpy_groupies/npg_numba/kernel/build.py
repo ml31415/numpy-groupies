@@ -3,16 +3,14 @@ from its building blocks, behind the stub of its signature.
 """
 
 from collections.abc import Callable
-from typing import Any, NamedTuple, cast
+from typing import Any, NamedTuple
 
 import numba as nb
 import numpy as np
 import numpy.typing as npt
-from llvmlite import ir as llvm_ir
-from numba.core import cgutils
-from numba.extending import intrinsic
 
 from numpy_groupies.functions import ExtraSlot, func_extras
+from numpy_groupies.npg_numba.hints import expect_rare
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.call import StateLayout, build_driver_call
 from numpy_groupies.npg_numba.kernel.checks import (
@@ -98,25 +96,6 @@ def first_in_group(group_idx: npt.NDArray[np.integer]) -> int:
             return i
     n_rows: int = group_idx.shape[0]
     return n_rows
-
-
-def _expect_rare_definition(typingctx: Any, condition: Any) -> tuple[Any, Callable[..., Any]]:
-    """The typing and the code of ``expect_rare``."""
-
-    def codegen(context: Any, builder: Any, signature: Any, args: Any) -> Any:
-        flag = llvm_ir.IntType(1)
-        expect_type = llvm_ir.FunctionType(flag, [flag, flag])
-        expect = cgutils.get_or_insert_function(builder.module, expect_type, "llvm.expect.i1")
-        return builder.call(expect, [args[0], llvm_ir.Constant(flag, 0)])
-
-    return nb.types.boolean(nb.types.boolean), codegen
-
-
-# the condition, marked for the compiler as rarely true (``llvm.expect``): the
-# blocks it guards are laid out apart from the hot path of a loop.  (numba's
-# annotation gives the intrinsic the signature of its definition, the typing
-# context included)
-expect_rare = cast("Callable[[bool], bool]", intrinsic(_expect_rare_definition))
 
 
 # the faults a kernel of ``build_kernel`` returns: a negative index, an index
@@ -357,19 +336,26 @@ def build_kernel(
             fill_value: float,
             extra: ExtraSlot,
             n_groups: int,
+            skip_negative_idx: bool,
         ) -> int:
             # a function of its own: arrays allocated in the caller's frame make
             # the loop ~12% slower (numba reloads the data pointers).  A fault
             # is returned as a number, not raised (an exception out of a
             # parallel region arrives mangled) and not stored in an array (that
-            # keeps the loop from vectorizing).  The refused rows are marked rare:
-            # laid out in line, their blocks put a taken branch behind every row,
-            # and the loop's speed then depends on where it lands mod 64 bytes
-            # (len up to ~15% between two builds on Zen 3)
+            # keeps the loop from vectorizing)
             fault = 0
             for i in range(group_idx.shape[0]):
                 ri = group_idx[i]
-                if expect_rare(ri < 0):
+                # the refused rows are marked rare: laid out in line, their
+                # blocks put a taken branch behind every row, and the loop's
+                # speed then depends on where it lands mod 64 bytes.  A skipped
+                # row is routine and needs no fault: it is not marked, a rare
+                # block per skipped row would cost two taken branches (the
+                # compiler makes one loop of each case)
+                if skip_negative_idx:
+                    if ri < 0:
+                        continue
+                elif expect_rare(ri < 0):
                     fault |= _FAULT_NEGATIVE
                     continue
                 if expect_rare(ri >= n_groups):
@@ -398,7 +384,7 @@ def build_kernel(
             n_groups = resolve_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
             st = init_c(n_groups, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
             seed_c(st, a[first_in_group(group_idx) :])
-            fault = kernel(group_idx, a, st, fill_value, extra, n_groups)
+            fault = kernel(group_idx, a, st, fill_value, extra, n_groups, skip_negative_idx)
             _raise_fault(fault, n_groups, skip_negative_idx)
             raise_beyond_c(st, group_idx, fault)
             return finish_pass(st, n_groups, len(group_idx), fill_value, extra)
@@ -463,7 +449,9 @@ def build_kernel(
                         if seed_from >= stop:
                             seed_from = first
                         seed_c(state, a[seed_from:])
-                        faults[c] = kernel(group_idx[start:stop], a[start:stop], state, fill_value, extra, n_groups)
+                        faults[c] = kernel(
+                            group_idx[start:stop], a[start:stop], state, fill_value, extra, n_groups, skip_negative_idx
+                        )
                 # the states, folded in the order of their index
                 acc = states[0]
                 for c in range(1, n_chunks):
