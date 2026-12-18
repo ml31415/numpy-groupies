@@ -227,8 +227,8 @@ _REFUSED_CALLS = [
         {"func": "max", "fill_value": np.datetime64(2**40, "M")},
         {"func": "max", "fill_value": np.datetime64(-(2**40), "M")},
     ),
-    # a fill near the lower end of int64 the unit of the values holds only with a loss: no tick beyond
-    # int64, read exactly where numpy's cast back overflows (#367)
+    # a fill near the lower end of int64, inside the range of the seconds but no whole second: lossy,
+    # not out of range, where numpy's cast back overflows (#367)
     *_calls(DURATIONS)({"func": "max", "fill_value": np.timedelta64(-(2**63) + 1, "ms")}),
     # byte strings are no values: they are decoded into strings first
     *_calls(np.array([b"a", b"bb", b"c"]))({"func": "topk", "k": 2}, {"func": "first"}),

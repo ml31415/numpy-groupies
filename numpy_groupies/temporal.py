@@ -226,10 +226,13 @@ def resolve_temporal_value_tick(fill_value: Any, a_dtype: np.dtype) -> int:
     """
     fill = np.asarray(fill_value)
     fill_tick = int(fill.view(np.int64))
-    if fill.dtype == a_dtype or np.datetime_data(fill.dtype)[0] == "generic" or fill_value != fill_value:
-        return fill_tick
-    if np.datetime_data(a_dtype)[0] == "generic":
-        # the generic unit keeps the ticks of the fill
+    # a NaT, a fill of the generic unit and any fill among values of the generic unit keep their ticks
+    if (
+        fill.dtype == a_dtype
+        or np.datetime_data(fill.dtype)[0] == "generic"
+        or fill_value != fill_value
+        or np.datetime_data(a_dtype)[0] == "generic"
+    ):
         return fill_tick
     attoseconds = _count_attoseconds(fill_tick, fill.dtype)
     tick = _floor_tick_of_attoseconds(attoseconds, a_dtype)
