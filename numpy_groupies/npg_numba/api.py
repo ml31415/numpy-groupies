@@ -14,7 +14,7 @@ from numpy_groupies.functions import aggregate_common_doc, answers_position
 from numpy_groupies.inputs import (
     check_call_result_fits_memory,
     position_marker,
-    resolve_string_column,
+    resolve_value_column,
     shape_answer,
     validate_input,
 )
@@ -128,8 +128,9 @@ def aggregate(
     if op is None:
         raise missing_impl_error(funcname)
 
-    # an object column is a column of strings before anything asks for its dtype
-    a = resolve_string_column(a)
+    # an object column is a column of strings, any other one in native byte order, before anything asks for
+    # its dtype
+    a = resolve_value_column(a)
     # the fill, the dtype and the own arguments are checked before the input,
     # as in every backend; a fill of no dimension is the scalar it holds
     a_dtype = getattr(a, "dtype", None)

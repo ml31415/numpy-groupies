@@ -107,10 +107,6 @@ def test_array_hands_out_strings_of_every_group(impl, form):
         assert list(actual[group]) == desired
 
 
-# few values, and more than the numba backend spreads over its threads from
-few_and_many_values = pytest.mark.parametrize("n_values", [500, 250_000], ids=["few", "many"])
-
-
 @deselect_when(
     lambda impl, byteorder: is_numba(impl) and byteorder == ">", reason="numba takes no column of another byte order"
 )
@@ -140,11 +136,18 @@ def test_function_answers_strings_like_group_loop(impl, rng, func, n_values, let
     np.testing.assert_array_equal(actual, aggregate_ref(group_idx, values, func=func, size=40))
 
 
-@few_and_many_values
+@pytest.mark.parametrize(
+    ("n_values", "byteorder"),
+    # few values, and more than the numba backend spreads over its threads from; a big-endian column,
+    # which numpy's lexsort misorders (numpy/numpy#33747)
+    [(500, "="), (250_000, "="), (500, ">")],
+    ids=["few", "many", "big-endian"],
+)
 @pytest.mark.parametrize("reverse", [False, True])
-def test_sort_orders_strings_within_every_group(impl, rng, reverse, n_values):
+def test_sort_orders_strings_within_every_group(impl, rng, reverse, n_values, byteorder):
     group_idx = rng.integers(0, 10, n_values)
     values = compose_words(rng, n_values, 30)
+    values = values.astype(values.dtype.newbyteorder(byteorder), copy=False)
     actual = aggregate_strings(impl, group_idx, values, func="sort", reverse=reverse)
     for group in range(10):
         positions = np.flatnonzero(group_idx == group)
