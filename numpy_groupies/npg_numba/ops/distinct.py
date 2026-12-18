@@ -39,9 +39,14 @@ def _table_capacity(n: int) -> int:
     return capacity
 
 
+def _read_value_type(dtype: nb.types.Type) -> nb.types.Type:
+    """The numba type of one value, from the type of the values or of a dtype of them."""
+    return getattr(dtype, "dtype", dtype)
+
+
 def _is_string_type(dtype: nb.types.Type) -> bool:
     """Whether the numba type of the values (or of a dtype of them) is a string."""
-    return isinstance(getattr(dtype, "dtype", dtype), nb.types.UnicodeCharSeq)
+    return isinstance(_read_value_type(dtype), nb.types.UnicodeCharSeq)
 
 
 # the strings of a block: the table holds the row of a string in the matrix of
@@ -104,8 +109,9 @@ def _make_slots(capacity: int, dtype: np.dtype) -> Slots:
 
 @register_overload(_make_slots)
 def _make_slots_overload(capacity: Any, dtype: Any) -> Callable[..., Slots]:
-    if _is_string_type(dtype):
-        width = getattr(dtype, "dtype", dtype).count
+    value_type = _read_value_type(dtype)
+    if isinstance(value_type, nb.types.UnicodeCharSeq):
+        width = value_type.count
 
         def make_rows(capacity: Any, dtype: Any) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.uint64]]:
             return np.empty(capacity, np.int64), make_position_multipliers(width)
