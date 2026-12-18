@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import math
 import numbers
 import operator
@@ -258,12 +259,24 @@ def _as_python_value(value: Any) -> Any:
     return value
 
 
-def _answer_in(answer_type: type | None, ret: list[Any]) -> list[Any]:
+def _as_derived_number(as_type: Callable[[Any], Any], value: Any) -> Any:
+    """``as_type(value)`` for a number numpy reads (a python bool, int, float or complex, a numpy number); any
+    other value as it is, so that a number numpy has no kind of (a ``Decimal``, a ``Fraction``) is not cut.
+    Example: ``Decimal("2.5")`` stays, ``np.int64(2)`` among floats is ``2.0``."""
+    if isinstance(value, (int, float, complex)) or hasattr(value, "dtype"):
+        return as_type(value)
+    return value
+
+
+def _answer_in(answer_type: type | None, ret: list[Any], is_requested: bool = True) -> list[Any]:
     """The answers of the groups as the python numbers of ``answer_type``, the numbers in the rows of a
-    ``topk`` alike; without one as the python values they are."""
+    ``topk`` alike; without one as the python values they are. A type derived, not ``is_requested``, converts
+    only the numbers numpy reads (``_as_derived_number``)."""
     if answer_type not in PYTHON_KINDS:
         return [_as_python_value(value) for value in ret]
-    convert = _as_integer if answer_type is int else answer_type
+    convert: Callable[[Any], Any] = _as_integer if answer_type is int else answer_type
+    if not is_requested:
+        convert = functools.partial(_as_derived_number, convert)
     return [[convert(item) for item in value] if isinstance(value, list) else convert(value) for value in ret]
 
 
@@ -515,7 +528,7 @@ def aggregate(
     if isinstance(funcname, str) and funcname.startswith("nan") and op not in _ONE_PER_ITEM:
         kept = [(p, ix, val) for p, ix, val in zip(pos, idx, vals) if val == val]
         if not kept:
-            return _answer_in(number_type, [fill_value] * size)
+            return _answer_in(number_type, [fill_value] * size, is_requested=dtype is not None)
         pos, idx, vals = zip(*kept)
     if op in (_var, _std):
         _check_integer_precision(vals)
@@ -526,7 +539,7 @@ def aggregate(
     if not isinstance(funcname, str) and dtype is None:
         callers_fill = DEFAULT_FILL_VALUE if is_default_fill else fill_value
         answer, number_type = _resolve_callable_result(funcname, answer, {int(ix) for ix in idx}, callers_fill)
-    ret = _answer_in(number_type, answer)
+    ret = _answer_in(number_type, answer, is_requested=dtype is not None)
     if answer_type is int and isinstance(funcname, str):
         _check_narrowed_answer(funcname, cast("npt.DTypeLike", dtype), vals, n_rows, ret)
     return ret
