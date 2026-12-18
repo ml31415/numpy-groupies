@@ -59,6 +59,7 @@ RESULT_BEYOND_MEMORY = (
 )
 # flat labels, or a row of labels per output dimension
 GROUP_IDX_TOO_MANY_DIMS = "group_idx must be 1-D, or 2-D with one row of labels per output dimension"
+GROUP_IDX_WITHOUT_ROWS = "group_idx of two dimensions needs one row of labels per output dimension, it has none"
 NEGATIVE_INDICES = "negative indices not supported - skip_negative_idx=True skips their rows"
 TOO_LARGE = "one or more indices are too large"
 TOO_LARGE_FOR_SIZE = f"{TOO_LARGE} for size {{size}}"
@@ -355,16 +356,18 @@ def _dtype_kind(dtype: Any) -> str | None:
 
 def count_groups(group_idx: npt.NDArray[np.integer] | Sequence[int], itemsize: int | None = None) -> int:
     """The number of groups the labels name: one past the largest label, 0 where all are negative or there
-    is none.
+    is none (an array of no element, of shape ``(2, 0)`` as well).
 
     A python int, also for labels of uint64 beyond int64.  With the bytes of a group of the result,
     ``itemsize`` (its itemsize, ``k`` of them for a topk), a result array that does not fit the machine's
     memory limit is refused (``check_result_fits_memory``): ``count_groups(np.array([0, 2**50]), 8)`` asks
     for 9 PB.
     """
-    if len(group_idx) == 0:
-        return 0
-    largest = int(max(group_idx) if isinstance(group_idx, Sequence) else group_idx.max())
+    # (no label counts as the largest label -1: no group)
+    if isinstance(group_idx, Sequence):
+        largest = int(max(group_idx)) if len(group_idx) else -1
+    else:
+        largest = int(group_idx.max()) if group_idx.size else -1
     n_groups = max(largest + 1, 0)
     if itemsize is not None:
         check_result_fits_memory(n_groups, itemsize)
@@ -1076,6 +1079,13 @@ def check_topk_input(ndim_idx: int) -> None:
     """Refuse labels of more than one dimension: the topk answers a matrix with a row per group."""
     if ndim_idx > 1:
         raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX)
+
+
+def check_group_idx_rows(idx_shape: Sequence[int]) -> None:
+    """Refuse labels of two dimensions with no row: they name no dimension of the result.  The labels of
+    shape ``(0, 3)`` are refused, ``(2, 0)`` and ``(0,)`` are taken."""
+    if len(idx_shape) == 2 and idx_shape[0] == 0:
+        raise ValueError(GROUP_IDX_WITHOUT_ROWS)
 
 
 def resolve_topk_count(k: Any) -> int:

@@ -66,6 +66,7 @@ from numpy_groupies.validation import (
     OutOfRangeError,
     check_complex_dtype,
     check_function_arguments,
+    check_group_idx_rows,
     check_integer_answers,
     check_integer_variance_span_overflow,
     check_requested_dtype,
@@ -359,6 +360,7 @@ def aggregate(
     # labels of more than two dimensions are refused in every backend in the same words
     if count_dimensions(idx) > 2:
         raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
+    check_group_idx_rows(getattr(idx, "shape", ()))
     labels_dtype = getattr(idx, "dtype", None)
     if labels_dtype is not None and not is_integer_dtype(labels_dtype):
         raise TypeError(NON_INTEGER_GROUP_IDX)

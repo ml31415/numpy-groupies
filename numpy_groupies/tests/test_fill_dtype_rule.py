@@ -303,6 +303,9 @@ _REFUSED_CALLS = [
     *_calls(FLOATS[:2], np.array([0, 2**50]))({"func": lambda values: values.max()}),
     # of labels of two dimensions with no column, by their size
     *_calls(FLOATS[:0], np.empty((2, 0), dtype=int))({"func": "sum", "size": (2**30, 2**30)}),
+    # labels of two dimensions with no row name no dimension of the result
+    *_calls(FLOATS[:0], np.empty((0, 0), dtype=int))({"func": "sum", "size": ()}, {"func": "sum"}),
+    *_calls(FLOATS, np.empty((0, 3), dtype=int))({"func": "sum"}),
 ]
 
 # the calls of the sweep the reference answers
@@ -448,6 +451,9 @@ _REFUSED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3), int).astype("M8[D]"), {"func": "argmax", "fill_value": 2**63, "axis": 1}),
     # an answer larger than the memory: the groups along the axis in every cell across it
     (np.array([0, 2**50]), np.ones((3, 2)), {"func": "sum", "axis": 1}),
+    # (along an axis that is not the last one, cells beyond int64; a label of uint64 beyond int64)
+    (np.array([0, 2**62, 1]), np.ones((3, 2)), {"func": "sum", "axis": 0}),
+    (np.array([0, 2**63, 1], dtype=np.uint64), np.ones((2, 3)), {"func": "sum", "axis": 1}),
 ]
 _ANSWERED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "fill_value": 1.5, "axis": 1}),
@@ -464,6 +470,8 @@ _ANSWERED_CALLS_ALONG_AXIS = [
         {"func": "nanargmin", "dtype": np.int8, "axis": 1},
     ),
     (GROUP_IDX, np.ones((2, 3), int), {"func": "sum", "dtype": np.int8, "fill_value": 3.0, "axis": 1}),
+    # labels of two dimensions with no column and no size: no group along the axis
+    (np.empty((2, 0), dtype=int), np.ones((2, 0)), {"func": "sum", "axis": 1}),
 ]
 
 

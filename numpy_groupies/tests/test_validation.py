@@ -29,6 +29,7 @@ from numpy_groupies.validation import (
     check_fill_kind,
     check_filling_with_none,
     check_function_arguments,
+    check_group_idx_rows,
     check_integer_answers,
     check_position_or_count_fill,
     check_quantile_arguments,
@@ -893,6 +894,14 @@ def test_check_quantile_arguments_checks_the_range_first():
     with pytest.raises(ValueError) as raised:
         check_quantile_arguments("percentile", 101, "cubic")
     assert str(raised.value) == "Percentiles must be in the range [0, 100]"
+
+
+def test_check_group_idx_rows():
+    check_group_idx_rows((2, 0))
+    check_group_idx_rows((0,))
+    with pytest.raises(ValueError) as raised:
+        check_group_idx_rows((0, 3))
+    assert str(raised.value) == "group_idx of two dimensions needs one row of labels per output dimension, it has none"
 
 
 def test_resolve_topk_count_answers_the_whole_number():
