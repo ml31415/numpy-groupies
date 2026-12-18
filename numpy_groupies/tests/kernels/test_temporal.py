@@ -179,7 +179,7 @@ def test_bare_kernel_answers_mean_and_median_of_durations_on_ticks(func):
 )
 def test_bare_kernel_refuses_fill_naming_no_duration(func, fill_value, error, words):
     # a fraction of a tick names no duration: refused in the words of
-    # aggregate() (#262)
+    # aggregate()
     group_idx = np.array([0, 0])
     a = np.array([1, 2], dtype="m8[s]")
     kwargs = {} if func == "cumsum" else {"size": 3}
@@ -206,7 +206,7 @@ def test_bare_kernel_refuses_fill_naming_no_duration(func, fill_value, error, wo
     ],
 )
 def test_fill_tick_is_read_alike_by_engine_and_kernels(fill_value, a_dtype, default_is_nat, tick):
-    # one reading of the fill for aggregate() (#266) and the kernels (#300): an
+    # one reading of the fill for aggregate() and the kernels: an
     # integer names its tick, no fill or a nan is NaT or zero by the function, a
     # date or a duration is read in the unit of the values
     a_dtype = np.dtype(a_dtype)
@@ -422,7 +422,7 @@ for group in groups:
 @pytest.mark.parametrize("count", [2, 3])
 def test_bare_tick_mean_is_exact_for_every_span(rng, count):
     # the tick mean sums a group exactly in two words, also with the ends of
-    # int64 apart (#295), against python integers in one call
+    # int64 apart, against python integers in one call
     corners = [NAT + 1, NAT + 2, -(2**62) - 5, -(2**62), -1, 0, 1, 2**62, 2**62 + 5, INT64.max - 1, INT64.max]
     groups = [[a, b, b][:count] for a in corners for b in corners]
     groups += [[int(v) for v in rng.integers(NAT + 1, INT64.max, count, dtype=np.int64)] for _ in range(500)]

@@ -410,7 +410,7 @@ def resolve_narrowing(
     try:
         hash((func, dtype, fill_value))
     except (TypeError, ValueError):
-        # an unhashable fill or dtype, a duration of numpy's generic unit (#333)
+        # an unhashable fill or dtype; a duration of numpy's generic unit does not hash
         return _resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value)
     return _resolve_narrowing_cached(
         func, cast("Hashable", dtype), a_dtype, n_rows, cast("Hashable", fill_value), cast("Hashable", type(fill_value))

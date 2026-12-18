@@ -377,7 +377,7 @@ def test_integer_mean_extreme_cancellation_exact(impl, func):
 
 
 # the groups of the exact mean, and a small one inside the window of float64,
-# which answers in the requested dtype alike (#312)
+# which answers in the requested dtype alike
 MEAN_GROUPS = {"small": np.array([1, 2], dtype=np.int64), **EXACT_MEAN_GROUPS}
 
 
@@ -397,7 +397,7 @@ MEAN_GROUPS = {"small": np.array([1, 2], dtype=np.int64), **EXACT_MEAN_GROUPS}
 def test_integer_mean_beyond_exact_window_exact(impl, func, values, dtype, fill_value):
     # the mean is the float64 of the exact quotient of the exact total,
     # rounded once; a float32 or a complex dtype takes that float64 as it
-    # casts it, and the fill in that dtype (#312) - as the reference takes it
+    # casts it, and the fill in that dtype - as the reference takes it
     kwargs = {"func": func, "size": 2, "dtype": dtype, "fill_value": fill_value}
     group_idx = np.zeros(len(values), dtype=int)
     actual = impl.aggregate(group_idx, values, **kwargs)

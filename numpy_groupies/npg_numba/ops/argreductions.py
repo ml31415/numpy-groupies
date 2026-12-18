@@ -70,10 +70,10 @@ def _arg_scan_factory(nans: bool, greater: bool) -> Callable[..., int]:
                     pending[ri] = False
                     running[ri] = val
                     # poisoned by nan/NaT: the group falls back to the fill
-                    # value (numpy names the position of the first one, gh-14717)
+                    # value (numpy names the position of the first one, numpy/numpy#14717)
                     out[ri] = fill_value
                 # the nan variant skips the NaT too, unlike np.nanargmin
-                # (numpy/numpy#5222, #14717)
+                # (numpy/numpy#5222, numpy/numpy#14717)
                 continue
             if pending[ri] or best:
                 # the first value of a group wins a tie

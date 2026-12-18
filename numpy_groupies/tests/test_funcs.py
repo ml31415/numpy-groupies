@@ -14,7 +14,7 @@ from numpy_groupies.tests.helpers import (
     random_values,
 )
 
-# no implementation warns about the nan of a group's arithmetic (#291)
+# no implementation warns about the nan of a group's arithmetic
 pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
 
 
@@ -102,8 +102,7 @@ _REDUCTION_CASES = [
         np.array([4, 4, 3, 1, 10, 9, 9, 11]),
         {"argmax": [0, -1, -1, 7], "argmin": [3, -1, -1, 5]},
     ),
-    # https://github.com/ml31415/numpy-groupies/issues/40 - an infinity is a
-    # value of its own, and the extreme of a group of them is the infinity
+    # an infinity is a value of its own, and the extreme of a group of them is the infinity
     (
         np.array([0, 1, 2, 0, 1, 2]),
         np.array([-np.inf, 0, -np.inf, -np.inf, 0, 0]),
@@ -179,7 +178,7 @@ def test_running_functions_match_reference(impl, func, values, call):
 
 
 # a negative zero alone in its group: the running sum and product start at it,
-# 0 + -0.0 and (1+0j) * (-0-2j) would lose its sign (#259)
+# 0 + -0.0 and (1+0j) * (-0-2j) would lose its sign
 _SIGNED_ZEROS = {
     "float64": np.array([-0.0]),
     "float32": np.array([-0.0], dtype=np.float32),
@@ -201,8 +200,7 @@ def test_running_value_keeps_the_sign_of_a_zero(impl, func, values):
 
 
 def test_trapezoid(impl):
-    # https://github.com/ml31415/numpy-groupies/issues/54 - the integral
-    # follows the order the samples appear in, one sample integrates to zero
+    # the integral follows the order the samples appear in, one sample integrates to zero
     group_idx = np.array([0, 0, 0, 1, 1, 2, 4, 4, 4])
     a = np.array([1.0, 5.0, 2.0, 2.0, 8.0, 7.0, 9.0, 3.0, 4.0])
     np.testing.assert_allclose(

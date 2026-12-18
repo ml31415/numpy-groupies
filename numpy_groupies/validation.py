@@ -102,7 +102,7 @@ FILL_WORDS = {
     "U": "a string",
     "S": "a byte string",
 }
-# #344: a float among integers or flags is taken where it is whole
+# a float among integers or flags is taken where it is whole
 FILL_NOT_WHOLE = "fill_value {fill!r} is no whole number, which a result of {dtype} does not hold"
 FILL_NOT_CONVERTIBLE = "fill_value must be convertible into {dtype}"
 MOMENTS_NOT_FOR_COMPLEX = "the skewness and the kurtosis are not defined for complex values"
@@ -138,7 +138,7 @@ FILL_CALENDAR_UNIT_NOT_COMPILED = (
     "fill_value {fill!r} is a date of {fill_dtype}, the values are dates of {dtype} - compiled code "
     "reads no date between years or months and a shorter unit: hand over the fill in the unit of the values"
 )
-# #335: a fill in another unit is read in the unit of the values where that is exact
+# a fill in another unit is read in the unit of the values where that is exact
 FILL_UNIT_NOT_HELD = (
     "fill_value {fill!r} is no whole number of the ticks of {dtype}, the unit of the values - "
     "read in it, the fill would be cut"
@@ -148,12 +148,12 @@ DTYPE_NOT_POSITION = "{func} answers the position of a row - dtype must be an in
 DTYPE_NOT_COUNT = "{func} answers a count of rows - dtype must be an integer dtype, not {dtype}"
 DTYPE_NOT_FLAG = "{func} answers a flag - dtype must be bool, not {dtype}"
 DTYPE_BOOL_NOT_HELD = "function {func} requires a more complex datatype than bool"
-# #344: a float or complex answer takes no integer dtype
+# a float or complex result takes no integer dtype
 DTYPE_FLOAT_ANSWER_NOT_INTEGER = (
     "{func} of {values} values answers a {answer} - dtype {dtype} is an integer dtype, which holds no fraction, "
     "no nan and no infinity: cast the values before the call or the answer after it"
 )
-# #318: an answer the requested narrower integer dtype does not hold is refused, not wrapped
+# a result the requested narrower integer dtype does not hold is refused, not wrapped
 ANSWER_OUT_OF_RANGE = (
     "the answer {answer} is out of the range of {dtype}, {low} to {high} - ask for a wider dtype or for none"
 )
@@ -161,7 +161,7 @@ DTYPE_TEMPORAL_NOT_ANSWERED = (
     "{func} of {values} values answers no {kind_word} - dtype {dtype} is the dtype of a function "
     "that answers a value of temporal values of its kind"
 )
-# #340: an answer of dates or durations keeps their dtype
+# a result of dates or durations keeps their dtype
 DTYPE_TEMPORAL_ANSWER_KEPT = (
     "an answer of {values} values keeps their dtype - {func} takes no dtype {dtype}: "
     "cast the answer for their ticks or another unit"

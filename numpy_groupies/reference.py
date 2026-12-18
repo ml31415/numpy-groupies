@@ -433,7 +433,7 @@ def _nan_cum_extreme(kind: str) -> Callable[..., Any]:
             if value != value:  # a nan - in either part of a complex value
                 out[index] = running
                 continue
-            # a tie takes the later value, as numpy's plain running extreme does (#288)
+            # a tie takes the later value, as numpy's plain running extreme does
             if not seen or (value >= running if kind == "max" else value <= running):
                 running = value
             seen = True
@@ -753,7 +753,7 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
         held = np.array("NaT" if is_nat else 0).astype(values_dtype)
     elif temporal_kind(fill_value) is not None:
         # a NaT of any unit and a duration of the generic unit are taken as they are, and so is any fill
-        # among values of the generic unit, which reads its ticks as ticks of the values (#333); another unit
+        # among values of the generic unit, which reads its ticks as ticks of the values; another unit
         # is read in the values' unit where it holds it exactly, else refused
         fill = np.asarray(fill_value)
         if (

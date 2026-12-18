@@ -125,7 +125,6 @@ def test_not_last_axis_reduction(impl):
 
 @pytest.mark.parametrize("axis", (0, 1))
 def test_along_axis_multidim(impl, axis):
-    # https://github.com/ml31415/numpy-groupies/issues/74
     a = np.arange(15, dtype=float).reshape(3, 5)
     labels = np.array([1, 1, 0, 2, 2]) if axis == 1 else np.array([2, 0, 2])
     desired = impl.aggregate(labels, a, axis=axis, func="sum")
@@ -267,7 +266,7 @@ def test_the_reference_refuses_more_than_a_row_per_dimension_in_the_same_sentenc
 
 def test_holes_in_multidim_size(impl):
     # multidimensional labels with the last column cut off, leaving group
-    # (2, 3) without any item (issue #32)
+    # (2, 3) without any item
     group_idx = np.array(list(itertools.product(range(3), range(4)))).T
     group_idx, a = group_idx[:, :-1], np.arange(11, dtype=float)
 
@@ -290,7 +289,6 @@ def test_one_out_per_in_cannot_fill(impl, func):
 
 
 def test_argreduction_nD_array_1D_idx(impl):
-    # https://github.com/ml31415/numpy-groupies/issues/41
     group_idx = np.array([0, 0, 2, 2, 2, 1, 1, 2, 2, 1, 1, 0], dtype=int)
     a = np.array([[1] * 12, [1] * 12])
     actual = impl.aggregate(group_idx, a, axis=-1, func="argmax")

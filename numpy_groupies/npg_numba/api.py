@@ -78,7 +78,7 @@ def _flat_temporal_answer(
     if funcname == "topk":
         # a group index of more dimensions is refused, as in the numpy backend
         check_topk_input(ndim_idx)
-    # a position or a count in a narrower integer dtype (#318): computed in
+    # a position or a count in a narrower integer dtype: computed in
     # intp and checked once shaped, along the axis
     narrowing = resolve_narrowing(funcname, dtype, scalar_dtype(flat_a), len(flat_idx), fill_value)
     if narrowing is not None:

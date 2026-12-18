@@ -16,7 +16,7 @@ from numpy_groupies.validation import check_quantile_arguments
 _OrderKey = Callable[[Any], Any]
 _Ordered = TypeVar("_Ordered")
 
-# the warnings of numpy scalars about a nan or an infinity their arithmetic makes (#291)
+# the warnings of numpy scalars about a nan or an infinity their arithmetic makes
 ARITHMETIC_WARNINGS = "(invalid value|overflow|divide by zero) encountered"
 
 

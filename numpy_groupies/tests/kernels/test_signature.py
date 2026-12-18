@@ -203,9 +203,9 @@ def test_plain_and_nan_variant_of_one_operation_are_distinct():
         assert drivers[f"nan{name}"].py_func.__qualname__ == f"nan{name}_driver"
 
 
-# the ticks of the kernels of the ticks, the ones of #280: the mean of the group
+# the ticks of the kernels of the ticks: the mean of the group
 # 1 is 14/3, cut towards zero by the tick mean as numpy's mean of the
-# durations cuts it (#282)
+# durations cuts it
 _TICKS = np.array([3, 1, 7, 2, 5, 4], dtype=np.int64)
 
 

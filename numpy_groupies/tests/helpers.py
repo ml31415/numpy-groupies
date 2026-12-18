@@ -305,7 +305,7 @@ INT64 = np.iinfo(np.int64)
 FLOAT_MAX = np.finfo(np.float64).max
 
 # groups of integers whose sums float64 does not hold exactly: totals beyond
-# 2**53, means a hair beside the half of a float (#331), uint64 beyond int64
+# 2**53, means a hair beside the half of a float, uint64 beyond int64
 EXACT_MEAN_GROUPS = {
     "beyond 2**53": np.array([2**53 + 1, 0, 0], dtype=np.int64),
     "beyond 2**60": np.array([2**60, 2**60 + 1], dtype=np.int64),

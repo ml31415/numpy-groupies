@@ -186,7 +186,7 @@ def resolve_call_fill_value(
     try:
         hash(key)
     except (TypeError, ValueError):
-        # unhashable fill or dtype, or a generic-unit timedelta (#333): no memo
+        # an unhashable fill or dtype, or a timedelta of the generic unit, which does not hash: no memo
         return _resolve_call_fill_value(func_name, fill_value, dtype, values_dtype)
     return _resolve_call_fill_value_cached(*cast("tuple[Hashable, ...]", key))
 

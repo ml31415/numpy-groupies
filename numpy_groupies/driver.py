@@ -159,7 +159,7 @@ def aggregate_with(
     group_idx, a, flat_size, ndim_idx = validated[:4]
     # rows of the call, skipped ones included: the dtype of a sum counts them (all backends)
     n_rows = len(group_idx)
-    # a narrower integer dtype: computed in the derived dtype, range checked, then cast (#318)
+    # a narrower integer dtype: computed in the derived dtype, range checked, then cast
     narrowing = None
     if dtype is not None:
         narrowing = resolve_narrowing(funcname, dtype, scalar_dtype(a), n_rows, fill_value)

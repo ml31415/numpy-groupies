@@ -94,7 +94,7 @@ def test_mode_skips_nat(impl, unit):
 def test_argmin_and_argmax_fill_group_holding_nat(impl, unit):
     # a group holding a NaT has no minimum or maximum to name, so the plain
     # argreductions answer the fill value for it, like for a nan - and the
-    # nan variants skip it (#244)
+    # nan variants skip it
     group_idx = np.array([0, 0, 0, 1, 1])
     a = np.array(["2011-01-03", "NaT", "2011-01-01", "NaT", "2011-02-01"], dtype=f"M8[{unit}]")
     assert list(impl.aggregate(group_idx, a, func="argmin", size=2)) == [-1, -1]
@@ -110,7 +110,7 @@ def test_argmin_and_argmax_fill_group_holding_nat(impl, unit):
 def test_plain_argreductions_take_nat_like_nan(impl, func, kind):
     # a NaT and a nan answer the same: the group holding one takes the fill
     # value, the others the position of their extreme - wherever the missing
-    # value sits in its group, first, last or between (#244)
+    # value sits in its group, first, last or between
     group_idx = np.array([0, 0, 0, 1, 1, 1, 2, 2, 3, 4, 4, 4])
     ticks = np.array([15, -1, 1, 5, 2, 4, 6, -1, -1, -1, 3, 2])
     missing = ticks == -1
@@ -130,7 +130,7 @@ def test_plain_argreductions_take_nat_like_nan(impl, func, kind):
 @pytest.mark.parametrize("func", ["argmin", "argmax"])
 def test_plain_argreductions_take_nat_like_nan_along_axis(impl, func, fill_value):
     # every slice beside the axis has groups of its own: a NaT poisons the
-    # group of its slice and no other (#244)
+    # group of its slice and no other
     group_idx = np.array([0, 0, 1, 2])
     ticks = np.array([[1, 5, 3, 2], [4, -1, 6, -1], [-1, 7, 8, 9]])
     missing = ticks == -1
@@ -165,7 +165,7 @@ def test_nan_argreductions_of_temporal_group_differ_from_numpy(impl):
     assert np.nanargmin(a) == 1  # numpy names the NaT
     assert np.nanmin(a) == np.datetime64("2020-01-01", "s")  # and skips it here
     assert list(impl.aggregate(group_idx, a, func="nanargmin", size=1)) == [2]
-    # the plain form answers the fill value, as for a nan (#244)
+    # the plain form answers the fill value, as for a nan
     assert np.argmin(a) == 1
     assert list(impl.aggregate(group_idx, a, func="argmin", size=1)) == [-1]
 
@@ -238,7 +238,7 @@ def test_allnan_and_anynan_read_nat(impl, unit):
 def test_all_and_any_take_nat_as_truthy_like_nan(impl, func, kind, skip):
     # a NaT is true like the nan of floats, and like numpy reads it - the zero
     # duration and the epoch are the false values - and the nan forms leave
-    # it out as they leave a nan out (#281).  The floats with a nan in the
+    # it out as they leave a nan out.  The floats with a nan in the
     # place of the NaT, and the reference, which asks numpy, are the measure
     nat = np.iinfo(np.int64).min
     group_idx = np.array([0, 0, 1, 1, 2, 3, 3, 4, 4, 5])
@@ -284,7 +284,7 @@ def test_timedelta_median(impl):
     assert actual.dtype == a.dtype
     np.testing.assert_array_equal(actual, np.array([59, 1], dtype=a.dtype))
     # an even group averages its middles exactly and cuts the half towards
-    # zero, as np.median does (#282): (1 + 4) / 2 is 2, (2 + 5) / 2 is 3, and
+    # zero, as np.median does: (1 + 4) / 2 is 2, (2 + 5) / 2 is 3, and
     # (-5 + -2) / 2 is -3
     for pair, middle in (([1, 4], 2), ([2, 5], 3), ([-5, -2], -3)):
         values = np.array(pair, dtype="m8[s]")
@@ -427,7 +427,7 @@ def test_user_fill_value_int_is_tick(impl):
 
 
 # np.timedelta64 subclasses np.integer: as a number it reaches int(), which
-# drops its unit and refuses NaT and units coarser than nanoseconds (#205)
+# drops its unit and refuses NaT and units coarser than nanoseconds
 @pytest.mark.parametrize("func", DURATION_FILL_FUNCS)
 def test_duration_fill_reads_own_unit(impl, func):
     group_idx = np.array([0, 0])
@@ -550,7 +550,7 @@ NO_VALUE_FILL_FUNCS = ["cumsum", "sort", "max", "nanmax", "first", "mean", "nanm
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
 def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_value, skip):
     # a fraction of a tick, a string or a sequence is no date and no duration:
-    # one TypeError before any stage reads it, as the reference refuses it (#262)
+    # one TypeError before any stage reads it, as the reference refuses it
     group_idx = np.array([0, 1, 0, 1])
     if skip:
         group_idx[1] = -1

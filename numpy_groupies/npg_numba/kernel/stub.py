@@ -422,7 +422,7 @@ def make_stub(
     """
 
     # a nan fill of dates or durations is the kernel's default, as for
-    # aggregate() (#300)
+    # aggregate()
     default_is_nat = fill_default != fill_default
     resolve = _python_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name)
     prepare = _typing_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name, tick)

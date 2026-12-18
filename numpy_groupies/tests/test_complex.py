@@ -13,7 +13,7 @@ from numpy_groupies.tests.helpers import (
     numpy_dtypes_not_purepy,
 )
 
-# no implementation warns about the nan of a group's arithmetic (#291)
+# no implementation warns about the nan of a group's arithmetic
 pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
 
 # The functions with a well-defined complex result, following numpy semantics -
@@ -135,7 +135,7 @@ _ARRAY, _LIST = "array", "list"
 
 # groups where a part of a complex value decides: a nan carried in either part,
 # the running product seeded with the first value, numpy's product formula on
-# every python version, also for a python list (#257, #259, #285, #287, #290, #306)
+# every python version, also for a python list
 _INF = complex(np.inf, np.inf)
 _PARTS_CASES = {
     "cummax-imaginary-nan": ("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),

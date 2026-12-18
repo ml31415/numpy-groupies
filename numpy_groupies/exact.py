@@ -86,7 +86,7 @@ def exact_integer_group_mean(
     present = counts > 0
     if not np.issubdtype(dtype, np.integer):
         is_default_fill = fill_value is None or isinstance(fill_value, DefaultFillMarker)
-        # python's int / int is the float nearest to the exact quotient (#331)
+        # python's int / int is the float nearest to the exact quotient
         means = np.empty(size, dtype=np.float64)
         means[present] = total[present] / counts[present].astype(object)
         ret = means.astype(dtype, copy=False)

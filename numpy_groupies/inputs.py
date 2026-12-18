@@ -386,7 +386,7 @@ def _validate_along_axis(
         raise ValueError(AXIS_TOO_LARGE)
     axis = axis if axis >= 0 else ndim_a + axis  # negative indexing
     if ndim_idx > 1:
-        # labels per row, broadcast across the other dimensions (#74)
+        # labels per row, broadcast across the other dimensions
         if ndim_idx != ndim_a:
             raise ValueError(AXIS_GROUP_IDX_NDIM)
         try:
@@ -407,7 +407,7 @@ def _validate_along_axis(
             raise ValueError(TOO_LARGE_FOR_SIZE.format(size=scalar_size))
     is_multidim_values = ndim_a > 1
     orig_shape = a.shape if is_multidim_values else group_idx.shape
-    # 1-D values have nothing to unravel (#241)
+    # 1-D values have nothing to unravel
     unravel_shape = orig_shape if answers_position(func_name) and is_multidim_values else None
 
     n_groups = count_groups(group_idx) if size is None else size

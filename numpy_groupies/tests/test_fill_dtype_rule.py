@@ -87,7 +87,7 @@ _REFUSED_CALLS = [
         {"func": "sum", "fill_value": 1j, "dtype": "f4"},
         # None fills the collecting function alone
         {"func": "sum", "fill_value": None},
-        # a group holds one value, and a sequence names one per place (#328)
+        # a group holds one value, and a sequence names one per place
         {"func": "sum", "fill_value": [1, 2]},
     ),
     *_calls(FLOATS)(
@@ -96,13 +96,13 @@ _REFUSED_CALLS = [
         {"func": "max", "fill_value": b"1.5"},
         {"func": "sum", "fill_value": 5 + 1j},
     ),
-    # a number is decided by its value (#344): no whole number among
+    # a number is decided by its value: no whole number among
     # integers asked for (the fill of a position and of a count: test_api)
     *_calls(INTS)(
         {"func": "max", "fill_value": 3.5, "dtype": np.int64},
         {"func": "first", "fill_value": 3.5 + 0j, "dtype": np.int8},
     ),
-    # a float answer takes no integer dtype (#344): of float or complex
+    # a float answer takes no integer dtype: of float or complex
     # values in any function, of a function that answers a float of integers
     *_calls(FLOATS)(
         {"func": "sum", "dtype": np.int64},
@@ -125,7 +125,7 @@ _REFUSED_CALLS = [
         {"func": "skew", "dtype": np.int32},
     ),
     *_calls(BOOLS)({"func": "nanmean", "dtype": np.int8}, {"func": "var", "dtype": np.int64}),
-    # an answer a narrower integer dtype cannot hold (#318): computed in the
+    # an answer a narrower integer dtype cannot hold: computed in the
     # derived dtype, its range checked - never wrapped
     *_calls(INTS * 100)(
         {"func": "sum", "dtype": np.int8},
@@ -148,7 +148,7 @@ _REFUSED_CALLS = [
         {"func": "len", "dtype": np.int8}, {"func": "nanargmax", "dtype": np.int8}
     ),
     # a finite fill beyond the range of a float dtype: the one of the caller
-    # refuses it (#275) - beyond the widest float no dtype holds it
+    # refuses it - beyond the widest float no dtype holds it
     *_calls(FLOATS)(
         {"func": "first", "fill_value": 1e300, "dtype": np.float32},
         {"func": "mean", "fill_value": -1e39, "dtype": "f4"},
@@ -158,7 +158,7 @@ _REFUSED_CALLS = [
         {"func": "mean", "fill_value": -65520.0, "dtype": np.float16},
     ),
     *_calls(INTS)({"func": "sum", "fill_value": 2**1100}, {"func": "mode", "fill_value": -(2**1100)}),
-    # sort and topk take no dtype, the one of the values neither (#269)
+    # sort and topk take no dtype, the one of the values neither
     *_calls(INTS)(
         {"func": "sort", "dtype": np.float32},
         {"func": "sort", "dtype": np.int64},
@@ -167,7 +167,7 @@ _REFUSED_CALLS = [
     ),
     *_calls(DATES)({"func": "sort", "dtype": np.int64}, {"func": "topk", "dtype": "M8[D]"}),
     *_calls(STRINGS)({"func": "sort", "dtype": "U5"}),
-    # an object answer is the collecting function's alone (#265)
+    # an object answer is the collecting function's alone
     *[
         (GROUP_IDX, values, {"func": func, "dtype": dtype})
         for func in ("sum", "max", "first", "mode", "mean", "argmax", "len", "any", "cumsum")
@@ -206,9 +206,9 @@ _REFUSED_CALLS = [
         {"func": "max", "fill_value": 1.5, "dtype": np.int64},
         {"func": "max", "fill_value": np.timedelta64(5, "s")},
         {"func": "any", "fill_value": 2.0},
-        # a date is no flag, and no sequence one value (#328)
+        # a date is no flag, and no sequence one value
         {"func": "anynan", "fill_value": np.datetime64(1, "s")},
-        # an answer of dates keeps their dtype: no ticks, no other unit (#340)
+        # an answer of dates keeps their dtype: no ticks, no other unit
         {"func": "last", "dtype": np.int64},
         {"func": "mean", "dtype": np.float64},
         {"func": "first", "fill_value": 7, "dtype": "M8[s]"},
@@ -218,7 +218,7 @@ _REFUSED_CALLS = [
         {"func": "argmax", "fill_value": np.timedelta64(5, "s")},
         {"func": "max", "dtype": np.int64},
         # a fill the unit of the values holds no whole number of ticks of,
-        # which their unit would cut (#335)
+        # which their unit would cut
         {"func": "sum", "fill_value": np.timedelta64(1500, "ms")},
     ),
     *_calls(DATES)({"func": "max", "fill_value": np.datetime64(36, "h")}),
@@ -231,11 +231,11 @@ _REFUSED_CALLS = [
         {"func": "max", "fill_value": np.datetime64(-(2**40), "M")},
     ),
     # a fill near the lower end of int64, inside the range of the seconds but no whole second: lossy,
-    # not out of range, where numpy's cast back overflows (#367)
+    # not out of range, where numpy's cast back overflows
     *_calls(DURATIONS)({"func": "max", "fill_value": np.timedelta64(-(2**63) + 1, "ms")}),
     # byte strings are no values: they are decoded into strings first
     *_calls(np.array([b"a", b"bb", b"c"]))({"func": "topk", "k": 2}, {"func": "first"}),
-    # strings are counted, ordered and handed out, nothing is computed of them (#341)
+    # strings are counted, ordered and handed out, nothing is computed of them
     *_calls(STRINGS)({"func": "sum"}, {"func": "anynan"}),
     # a tick beyond int64, which the ticks of dates and durations widen for
     # no fill
@@ -243,7 +243,7 @@ _REFUSED_CALLS = [
         {"func": "sort", "fill_value": 2**63},
         {"func": "topk", "fill_value": -(2**70)},
         {"func": "max", "fill_value": 2**63},
-        # and a position or a count beyond intp (#338)
+        # and a position or a count beyond intp
         {"func": "argmax", "fill_value": 2**63},
     ),
     *_calls(DATES)({"func": "len", "fill_value": 2**63}),
@@ -330,7 +330,7 @@ _ANSWERED_CALLS = [
         {"func": "max", "fill_value": -128, "dtype": np.int8},
     ),
     *_calls(FLOATS)({"func": "mean", "fill_value": 1.5, "dtype": np.complex128}),
-    # the default fill of the dtype asked for, a python type as the dtype (#276, #389)
+    # the default fill of the dtype asked for, a python type as the dtype
     *_calls(INTS)(
         {"func": "first", "dtype": np.int16},
         {"func": "max", "dtype": np.float64},
@@ -338,7 +338,7 @@ _ANSWERED_CALLS = [
         {"func": "max", "dtype": float},
         {"func": "sum", "dtype": complex},
     ),
-    # a number is decided by its value (#344): a whole float among integers
+    # a number is decided by its value: a whole float among integers
     # asked for, a complex number without an imaginary part among real
     # values (the fill of a position and of a count: test_api)
     *_calls(INTS)(
@@ -351,7 +351,7 @@ _ANSWERED_CALLS = [
     *_calls(FLOATS)(
         {"func": "sum", "fill_value": 5 + 0j}, {"func": "first", "fill_value": 5 - 0j, "dtype": np.float32}
     ),
-    # a narrower integer dtype holds the answer (#318): computed in the
+    # a narrower integer dtype holds the answer: computed in the
     # derived dtype, its range checked, cast - a fill it holds as well
     *_calls(INTS)(
         {"func": "sum", "dtype": np.int8},
@@ -374,7 +374,7 @@ _ANSWERED_CALLS = [
     *_calls(FLOATS)({"func": "sum"}),
     *_calls(BOOLS)({"func": "first"}),
     # the derived dtype: a nan and a fraction take the integers to floats, in
-    # every function - a fill is never cut (#268)
+    # every function - a fill is never cut
     *_calls(INTS)({"func": "sum", "fill_value": np.nan}, {"func": "mode", "fill_value": np.inf}),
     *[
         (group_idx, values, {"func": func, "fill_value": fill_value, **kwargs})
@@ -384,8 +384,8 @@ _ANSWERED_CALLS = [
     ],
     # (an answer per row holds the fill where it fills no row, too)
     *_calls(INTS)({"func": "cumsum", "fill_value": 1.5}, {"func": "sort", "fill_value": 1.5}),
-    # a finite fill beyond the range of a float dtype: a derived one widens
-    # (#275), and a fill that rounds is held
+    # a finite fill beyond the range of a float dtype: a derived one widens,
+    # and a fill that rounds is held
     *[
         (group_idx, FLOATS32, {"func": func, "fill_value": 1e300, **kwargs})
         for func, group_idx, kwargs in _FILLING
@@ -399,7 +399,7 @@ _ANSWERED_CALLS = [
         {"func": "min", "fill_value": np.inf, "dtype": np.float32},
     ),
     # a whole number out of the range of integers handed out: wider integers -
-    # a 0-d array is the scalar it holds (#304)
+    # a 0-d array is the scalar it holds
     *_calls(INTS8)(
         {"func": "max", "fill_value": 300},
         {"func": "topk", "k": 2, "fill_value": -200},
@@ -431,29 +431,29 @@ _ANSWERED_CALLS = [
     # the last whole second the nanoseconds of int64 hold
     *_calls(DURATIONS.astype("m8[ns]"))({"func": "max", "fill_value": np.timedelta64(9223372036, "s")}),
     # fills of another unit the unit of the values holds exactly, near the lower end of int64 or of a
-    # unit with a count, read exactly where numpy's casts overflow (#367)
+    # unit with a count, read exactly where numpy's casts overflow
     *_calls(DURATIONS.astype("m8[ns]"))({"func": "max", "fill_value": np.timedelta64(-9223372036, "s")}),
     *_calls(DATES.astype("M8[ns]"))({"func": "max", "fill_value": np.datetime64("1677-09-22", "D")}),
     *_calls(DURATIONS.astype("m8[7s]"))({"func": "max", "fill_value": np.timedelta64(7 * 2**60, "2s")}),
     # the fill and the dtype of dates the sweep along an axis does not ask
     # (``test_temporal_axis``): a fill in another unit, and the dtype of the
-    # values, the one an answer of them takes (#340)
+    # values, the one an answer of them takes
     *_calls(DATES)(
         {"func": "max", "fill_value": np.datetime64(48, "h")},
         {"func": "mean", "dtype": "M8[D]"},
     ),
     # the skipped rows of a running answer hold a fill of a finer unit, read
-    # in the unit of the values (#254, #335)
+    # in the unit of the values
     *_calls(DURATIONS, NEGATIVE, skip_negative_idx=True)({"func": "cumsum", "fill_value": np.timedelta64(7000, "ms")}),
     *_calls(DATES, NEGATIVE, skip_negative_idx=True)({"func": "nancummin", "fill_value": np.datetime64(48, "h")}),
     # the mean of ticks float64 does not hold: exact, cut towards zero
     *_calls((2**62 + np.array([1, 2, 4])).view("M8[ns]"))({"func": "mean"}),
     # a duration of another unit among durations of numpy's generic unit: its
-    # ticks (#333)
+    # ticks
     *_calls(INTS.astype("m8"))({"func": "max", "fill_value": np.timedelta64(5, "s")}),
     # strings: handed out in a dtype of strings as wide as they are, ordered,
-    # and widened for a longer fill (#279), the one of the skipped rows of the
-    # sort too (#325)
+    # and widened for a longer fill, the one of the skipped rows of the
+    # sort too
     *_calls(STRINGS)(
         {"func": "first", "dtype": "U5", "fill_value": "zz"},
         {"func": "max", "fill_value": "long string"},
@@ -461,7 +461,7 @@ _ANSWERED_CALLS = [
         {"func": "topk", "k": 2, "fill_value": "long string"},
     ),
     *_calls(STRINGS, NEGATIVE, skip_negative_idx=True)({"func": "sort", "fill_value": "long string"}),
-    # the running product of flags is one of integers, like numpy's (#258)
+    # the running product of flags is one of integers, like numpy's
     *_calls(BOOLS)({"func": "nancumprod"}),
 ]
 
@@ -472,7 +472,7 @@ _REFUSED_CALLS_ALONG_AXIS = [
     (np.zeros(200, dtype=int), np.ones((2, 200), int), {"func": "len", "dtype": np.int8, "axis": 1}),
     (GROUP_IDX, np.ones((4, 2)), {"func": "len", "dtype": np.float64, "axis": 0}),
     (GROUP_IDX, np.ones((2, 3), int), {"func": "sort", "dtype": np.int64, "axis": 1}),
-    # a position of dates beyond intp, which a mark stands in for along an axis (#338)
+    # a position of dates beyond intp, which a mark stands in for along an axis
     (GROUP_IDX, np.ones((2, 3), int).astype("M8[D]"), {"func": "argmax", "fill_value": 2**63, "axis": 1}),
     # an answer larger than the memory: the groups along the axis in every cell across it
     (np.array([0, 2**50]), np.ones((3, 2)), {"func": "sum", "axis": 1}),
@@ -647,9 +647,9 @@ def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx,
 
 
 # the calls whose answer is wider than the values, computed in the dtype of
-# the answer from the start (#294, #305): the products of real values in a
+# the answer from the start: the products of real values in a
 # complex dtype, where (1+0j) * (inf+0j) is inf+nanj and the nan forms leave a
-# nan before an infinity out (#285), and the sums and products of integers
+# nan before an infinity out, and the sums and products of integers
 # widened to float64 for a fraction fill, which round every partial sum beyond
 # 2**53 - the reference casts the values of a group to the answer first
 _REAL_VALUES_IN_A_COMPLEX_DTYPE = [
@@ -732,10 +732,10 @@ _LADDER_EDGES = [
     (np.bool_, 127, 0, np.int8),
     (np.bool_, 117, 10, np.int8),
     (np.bool_, 118, 10, np.int32),
-    # the call of #274: the dtype of 130 rows
+    # a sum of 130 rows of flags widens past int8
     (np.bool_, 120, 10, np.int32),
     (np.bool_, 128, 0, np.int32),
-    # a sum of one flag and of none counts them as well (#302)
+    # a sum of one flag and of none counts them as well
     (np.bool_, 1, 0, np.int8),
     (np.bool_, 0, 1, np.int8),
     (np.int8, 1, 0, np.int8),

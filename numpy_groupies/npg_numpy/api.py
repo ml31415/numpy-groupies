@@ -34,7 +34,7 @@ def aggregate(
     **kwargs: Any,
 ) -> AResult:
     # a nan or an infinity the arithmetic of a group makes is its answer, and
-    # no fault of the call: no implementation warns about it (#291)
+    # no fault of the call: no implementation warns about it
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
         return aggregate_with(
             dispatch,

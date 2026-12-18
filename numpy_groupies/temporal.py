@@ -393,7 +393,7 @@ def build_temporal_op(
         )
     )
     # the patches of the answers on the ticks: the plain argmin/argmax answer the fill for a group with
-    # a NaT (numpy names the first NaT, gh-14717); the sort puts NaT last (numpy/numpy#12629)
+    # a NaT (numpy names the first NaT, numpy/numpy#14717); the sort puts NaT last (numpy/numpy#12629)
     if base in ("argmin", "argmax") and not is_nan:
         patch = _NatPatch.ARG
     elif base in TEMPORAL_NAT_POISON and not is_nan and not handles_nat:

@@ -99,7 +99,7 @@ def first_in_group(group_idx: npt.NDArray[np.integer]) -> int:
 
 # the faults a kernel of ``build_kernel`` returns: a negative index, an index
 # beyond the size, and a running answer beyond the narrower integer dtype of
-# the answer, whose row the code carries above the three bits (#318)
+# the answer, whose row the code carries above the three bits
 _FAULT_NEGATIVE = 1
 _FAULT_TOO_LARGE = 2
 _FAULT_BEYOND = 4
@@ -158,7 +158,7 @@ class KernelHandle(NamedTuple):
     # the kernel on the int64 ticks of temporal values (``kernel.temporal``)
     tick: "KernelHandle | None" = None
     # the driver writes into a narrower integer out dtype itself, range-checked,
-    # computing in the aux dtype (#318): the running kernels of ``build_kernel``
+    # computing in the aux dtype: the running kernels of ``build_kernel``
     narrows_at_write: bool = False
 
 
@@ -223,9 +223,8 @@ def build_kernel(
 
     # no-ops for the unused blocks, inlined and folded away: one shared
     # function each (same source, no closure), so symbol, cache entry and
-    # specialization are shared.  Should "'descr' is NULL" in
-    # NRT_adapt_ndarray_to_python ever come back (#129), give them a name per
-    # operation.
+    # specialization are shared.  If "'descr' is NULL" in
+    # NRT_adapt_ndarray_to_python appears, give them a name per operation.
     def _seed_none(st: Any, a: Any) -> None:
         pass
 
@@ -238,8 +237,8 @@ def build_kernel(
     def record_running(st: Any, ri: int, i: int) -> bool:
         # the one write of a running kernel: the running value of the group,
         # computed in the aux dtype, into the row of the answer in the out
-        # dtype - range-checked where that one is a narrower integer dtype
-        # (#318), a plain store otherwise, decided when the driver is
+        # dtype - range-checked where that one is a narrower integer dtype,
+        # a plain store otherwise, decided when the driver is
         # compiled.  Every running kernel writes here, none on its own; the
         # kernel stops at the first answer beyond the range
         is_beyond: bool = write_narrowed(st.out, i, st.running[ri])

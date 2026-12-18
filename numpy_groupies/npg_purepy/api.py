@@ -485,7 +485,7 @@ def aggregate(
     fill_dtype: Any = answer_type if answer_type is not None else result_type
     is_default_fill = fill_value is DEFAULT_FILL_VALUE
     fill_value = resolve_fill_value(funcname, fill_value, fill_dtype)
-    # a fill is decided by its value (#344)
+    # the kind of a fill is read from its value, whatever its type
     if isinstance(fill_dtype, type) and fill_dtype in PYTHON_KINDS:
         fill_value = resolve_fill_number(fill_value, PYTHON_KINDS[fill_dtype])
     if answers_flag(funcname):
@@ -521,7 +521,7 @@ def aggregate(
         pos, idx, vals = zip(*kept)
     if op in (_var, _std):
         _check_integer_precision(vals)
-    # no warning about a nan or an infinity the arithmetic makes (#291)
+    # a nan or an infinity that the arithmetic of a group makes is a result, not a warning
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", ARITHMETIC_WARNINGS, RuntimeWarning)
         answer = apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows)

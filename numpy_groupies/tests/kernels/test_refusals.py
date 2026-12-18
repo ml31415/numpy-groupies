@@ -288,7 +288,7 @@ def test_kernel_refuses_duration_as_fill_of_position_or_count(kernel_name, messa
         _call_kernel(style, kernel_name, FLOAT_A.astype("m8[s]"), np.timedelta64(5, "s"))
 
 
-# the fill rule of ``aggregate()`` holds for a kernel called on its own (#292);
+# the fill rule of ``aggregate()`` holds for a kernel called on its own;
 # compiled code widens by the type of the fill and range-checks its value at
 # run time (an ``OutOfRangeError``)
 _INT8_A = INT_A.astype(np.int8)
@@ -312,7 +312,7 @@ _FILL_ANSWERS = [
     # a position and a count take an integer and a bool
     ("argmax", FLOAT_A, 7, None),
     ("len", FLOAT_A, True, None),
-    # a nan is the default of the function (#297, #300): the NaT, and the
+    # a nan is the default of the function: the NaT, and the
     # zero of the sum
     ("mean", _DURATION_A, np.nan, None),
     ("sum", _DURATION_A, np.nan, None),
@@ -323,7 +323,7 @@ _FILL_ANSWERS = [
     ("max", _DURATION_A, np.timedelta64(1, "Y"), None),
     ("max", _DATE_A, np.datetime64("1970-01-02"), None),
     ("last", _DATE_A, np.datetime64("NaT", "ms"), None),
-    # near the lower end of int64, where numpy's cast back overflows (#367)
+    # near the lower end of int64, where numpy's cast back overflows
     ("max", INT_A.astype("M8[ns]"), np.datetime64("1677-09-22", "D"), None),
     ("max", INT_A.astype("m8[ns]"), np.timedelta64(-9223372036, "s"), None),
 ]
@@ -333,16 +333,16 @@ _FILL_ANSWERS = [
 # the type: the kernel, the values, the fill and the refusal of compiled code
 _FILL_ANSWERED_BY_VALUE = [
     ("max", _INT8_A, 300, OutOfRangeError),
-    # a 0-d array is the scalar it holds (#304) - compiled code knows it as an array
+    # a 0-d array is the scalar it holds - compiled code knows it as an array
     ("max", _INT8_A, np.array(300), TypeError),
     ("sum", _UINT64_A, -1, OutOfRangeError),
     ("max", INT_A, np.uint64(2**63), OutOfRangeError),
     ("sum", _FLOAT32_A, 1e300, OutOfRangeError),
-    # a string longer than the strings of the values (#268)
+    # a string longer than the strings of the values
     ("max", _STRING_A, "long string", LossyConversionError),
     # a month is a day of the calendar, which compiled code does not count
     ("max", _DAY_A, np.datetime64("1970-02", "M"), TypeError),
-    # a number is decided by its value (#344) - in compiled code by its type:
+    # a number is decided by its value - in compiled code by its type:
     # a whole float of a position and of a flag, a complex number without an
     # imaginary part among floats
     ("argmax", FLOAT_A, 2.0, TypeError),
@@ -362,12 +362,12 @@ _FILL_REFUSALS = [
     ("max", _STRING_A, 5, True),
     ("sum", FLOAT_A, np.datetime64(1, "s"), True),
     ("max", _DATE_A, np.timedelta64(5, "s"), True),
-    # a fraction of a tick names no date and no duration (#297): on the ticks
+    # a fraction of a tick names no date and no duration: on the ticks
     # and on the values as they are
     ("mean", _DURATION_A, 2.5, True),
     ("max", _DURATION_A, 2.5, True),
     ("sum", _DURATION_A, "5", True),
-    # a fill the unit of the values holds no whole number of ticks of (#335)
+    # a fill the unit of the values holds no whole number of ticks of
     ("mean", _DURATION_A, np.timedelta64(-1500, "ms"), True),
     ("max", _DATE_A, np.uint64(2**63), True),
     # a duration whose tick in the unit of the values is beyond int64

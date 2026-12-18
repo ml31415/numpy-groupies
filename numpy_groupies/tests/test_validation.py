@@ -202,7 +202,7 @@ def test_string_width():
         # them for one that is no whole number of their range
         (1.5, np.int64, False),
         (2.0, np.int8, False),
-        # a number is decided by its value (#344): a whole float among
+        # a number is decided by its value: a whole float among
         # integers and flags, a complex number without an imaginary part
         # among real values
         (3.0, np.int64, True),
@@ -380,7 +380,7 @@ def test_check_fill_kind_refuses(fill, values, words):
     ("build", "arguments", "error", "message"),
     [
         # a date or a duration of another unit that the unit of the values
-        # holds no whole number of ticks of (#335)
+        # holds no whole number of ticks of
         (
             fill_unit_refusal,
             (np.timedelta64(-1500, "ms"), np.dtype("m8[s]")),
@@ -435,7 +435,7 @@ def test_refusal_builders(build, arguments, error, message):
         ("argmax", np.timedelta64(5, "s")),
         ("sum", 1.5),
         (np.ptp, 1.5),
-        # a number is decided by its value (#344)
+        # a number is decided by its value
         ("argmax", 5.0),
         ("nanlen", np.float32(2.0)),
         ("argmin", 3 + 0j),
@@ -599,7 +599,7 @@ def test_check_filling_with_none():
         (np.ptp, object, np.dtype("float64")),
         ("sort", None, np.dtype("int64")),
         # an integer answer takes an integer dtype - a narrower one too, which
-        # is checked on the answer (#318) - and a float one of integers a float dtype
+        # is checked on the answer - and a float one of integers a float dtype
         ("max", np.int8, np.dtype("int64")),
         ("sumofsquares", np.uint8, np.dtype("int64")),
         ("nancumsum", "int16", bool),
@@ -687,7 +687,7 @@ def test_check_requested_dtype_takes(func, dtype, values):
             np.dtype("M8[s]"),
             "sort answers in the dtype of the values and takes no dtype, not int64 - cast or view the answer instead",
         ),
-        # an answer of dates or durations keeps their dtype (#340)
+        # an answer of dates or durations keeps their dtype
         (
             "mean",
             np.float64,
@@ -734,7 +734,7 @@ def test_check_requested_dtype_takes(func, dtype, values):
             np.dtype(object),
             "first answers no objects - dtype object_ is the dtype of func='array' and of a callable of the caller's own",
         ),
-        # a float answer takes no integer dtype (#344), nor a complex one: of
+        # a float answer takes no integer dtype, nor a complex one: of
         # float or complex values, and of a function that answers a float of
         # integers
         (
@@ -772,7 +772,7 @@ def test_check_requested_dtype_refuses(func, dtype, values, message):
     and so is one of an answer of dates or durations that is not theirs."""
     with pytest.raises(TypeError) as raised:
         check_requested_dtype(func, dtype, values)
-        # (reached by the rows of an answer of dates or durations alone, #340)
+        # (reached by the rows of an answer of dates or durations alone)
         check_temporal_dtype(func, dtype, values)
     assert str(raised.value) == message
 
