@@ -19,8 +19,11 @@ from numpy_groupies.fills import (
 )
 from numpy_groupies.functions import (
     aggregate_common_doc,
+    answers_count,
     answers_flag,
     answers_float_of_integers,
+    answers_position,
+    forced_real_float_types,
     func_argument_default,
     hands_out_values,
 )
@@ -38,7 +41,6 @@ from numpy_groupies.npg_purepy.ops import (
 from numpy_groupies.registry import (
     FuncName,
     missing_impl_error,
-    resolve_name,
     resolve_numpy_function,
 )
 from numpy_groupies.validation import (
@@ -77,6 +79,7 @@ from numpy_groupies.validation import (
     is_integer_dtype,
     is_scalar_input,
     resolve_dtype_kind,
+    resolve_fill_kind,
     resolve_fill_number,
     resolve_topk_count,
     temporal_kind,
@@ -100,6 +103,10 @@ if TYPE_CHECKING:
 
 # the python type of every numeric kind: an answer with a dtype is of its kind, not of its width
 _PYTHON_TYPE_OF_KIND: dict[str, type] = {kind: python_type for python_type, kind in PYTHON_KINDS.items()} | {"u": int}
+# the python numbers, each holding the values of the ones before it
+_WIDENING_ORDER: tuple[type, ...] = (bool, int, float, complex)
+# the functions that compute a number of flags rather than hand one out (and their nan forms): an integer
+_INTEGER_OF_FLAGS = frozenset({"sum", "prod", "cumsum", "cumprod", "sumofsquares"})
 NO_INTEGER_OF_ANSWER = "the answer {answer!r} of a group is no number an integer dtype holds - ask for a float dtype"
 # the bytes of a group of the answer: the list holds a reference to a python number per group
 _LIST_ITEM_BYTES = 8
@@ -128,6 +135,53 @@ def _infer_python_type(a: Sequence[Any]) -> type:
         if isinstance(v, float) or kind == "f":
             dtype = float
     return dtype
+
+
+def _infer_values_type(a: Sequence[Any]) -> type:
+    """The python type numpy reads the values as: flags where every value is one (an array of flags, also
+    empty), else ``_infer_python_type``. Example: ``[True, False]`` are flags, ``[True, 2]`` integers."""
+    python_type = _infer_python_type(a)
+    if python_type is not int:
+        return python_type
+    array_kind = getattr(getattr(a, "dtype", None), "kind", None)
+    is_flags = array_kind == "b" if array_kind is not None else all(_is_flag(value) for value in a)
+    return bool if is_flags else int
+
+
+def _resolve_result_type(funcname: str | Callable[..., AScalar], values_type: type) -> type:
+    """The python type of the answer where no dtype is asked for: the kind numpy derives from the function and
+    the values (``dtypes.resolve_output_dtype``), without its width; strings for strings. A callable of the
+    caller answers the type of its answers; before they are known its absent
+    groups take the fill of floats, of complex values the one of complex numbers.
+    Example: the mean of integers is a float, the sum of flags an integer, the variance of complex values a float.
+    """
+    if not isinstance(funcname, str):
+        return values_type if values_type in (float, complex, str) else float
+    if answers_flag(funcname):
+        return bool
+    if answers_position(funcname) or answers_count(funcname):
+        return int
+    if values_type is complex and funcname in forced_real_float_types:
+        return float
+    if values_type in (bool, int) and answers_float_of_integers(funcname):
+        return float
+    if values_type is bool and funcname.removeprefix("nan") in _INTEGER_OF_FLAGS:
+        return int
+    return values_type
+
+
+def _widen_type_for_fill(result_type: type, fill_value: AFillValue) -> type:
+    """The python type of an answer of ``result_type`` whose absent groups hold ``fill_value``: ``result_type``
+    where it holds the fill, else the type of the fill, as ``dtypes.widen_for_fill`` widens a dtype, without
+    its width. A type of no number and a fill of no number leave it as it is.
+    Example: integers with the fill ``2.5`` are floats, with ``2**70`` integers; flags with the fill ``1`` flags.
+    """
+    fill_type = _PYTHON_TYPE_OF_KIND.get(resolve_fill_kind(fill_value) or "")
+    if result_type not in _WIDENING_ORDER or fill_type is None:
+        return result_type
+    if result_type is bool and fill_value in (0, 1):
+        return bool
+    return max(result_type, fill_type, key=_WIDENING_ORDER.index)
 
 
 def _find_values_dtype(a: Sequence[Any]) -> Any:
@@ -205,12 +259,12 @@ def _as_python_value(value: Any) -> Any:
 
 
 def _answer_in(answer_type: type | None, ret: list[Any]) -> list[Any]:
-    """The answers of the groups as the python numbers of ``answer_type``; without one as the python numbers
-    of the kind of the answers."""
-    if answer_type is None:
+    """The answers of the groups as the python numbers of ``answer_type``, the numbers in the rows of a
+    ``topk`` alike; without one as the python values they are."""
+    if answer_type not in PYTHON_KINDS:
         return [_as_python_value(value) for value in ret]
     convert = _as_integer if answer_type is int else answer_type
-    return [convert(value) for value in ret]
+    return [[convert(item) for item in value] if isinstance(value, list) else convert(value) for value in ret]
 
 
 def _fill_absent_groups_of_callable(
@@ -390,9 +444,9 @@ def aggregate(
         check_fill_kind(fill_value, _resolve_numpy_dtype(vals))
     check_fill_kind(fill_value, values_dtype if values_dtype is not None else _infer_python_type(vals))
 
-    result_dtype = _infer_python_type(vals)
+    values_type = _infer_values_type(vals)
     if isinstance(funcname, str):
-        if result_dtype is str:
+        if values_type is str:
             check_string_function(funcname)
             if (
                 hands_out_values(funcname)
@@ -401,15 +455,12 @@ def aggregate(
                 and not isinstance(fill_value, str)
             ):
                 raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
-        elif result_dtype is int and any(isinstance(value, bytes) for value in vals):
+        elif values_type is int and any(isinstance(value, bytes) for value in vals):
             raise TypeError(BYTES_NOT_TAKEN)
-    if result_dtype is int and answers_float_of_integers(resolve_name(funcname)):
-        result_dtype = float
-    if result_dtype is int and not isinstance(funcname, str) and dtype is None:
-        result_dtype = float
+    result_type = _resolve_result_type(funcname, values_type)
     # a requested dtype is the one of the answer
     answer_type = _resolve_answer_type(op, dtype)
-    fill_dtype: Any = answer_type if answer_type is not None else result_dtype
+    fill_dtype: Any = answer_type if answer_type is not None else result_type
     is_default_fill = fill_value is DEFAULT_FILL_VALUE
     fill_value = resolve_fill_value(funcname, fill_value, fill_dtype)
     # a fill is decided by its value (#344)
@@ -424,6 +475,10 @@ def aggregate(
     elif isinstance(funcname, str) and not is_default_fill:
         # a pass over the values, only for a fill of the caller's own
         _check_fill_of_derived_result(funcname, vals, fill_value, n_rows)
+    # the python numbers of the answer: of the dtype asked for, else of the derived one widened for the fill
+    number_type = answer_type
+    if dtype is None and op is not _array and isinstance(funcname, str):
+        number_type = _widen_type_for_fill(result_type, fill_value)
 
     # skipped rows leave after the checks; the others keep their input positions
     pos: Sequence[int] = range(n_rows)
@@ -433,13 +488,13 @@ def aggregate(
         vals = [vals[row] for row in pos]
         if op is _sort and (fill_value is None or isinstance(fill_value, list)):
             # a skipped row of a sort holds an empty string or zero
-            fill_value = "" if result_dtype is str else 0
+            fill_value = "" if values_type is str else 0
 
     # the running nan forms keep the nan rows
     if isinstance(funcname, str) and funcname.startswith("nan") and op not in _ONE_PER_ITEM:
         kept = [(p, ix, val) for p, ix, val in zip(pos, idx, vals) if val == val]
         if not kept:
-            return _answer_in(answer_type, [fill_value] * size)
+            return _answer_in(number_type, [fill_value] * size)
         pos, idx, vals = zip(*kept)
     if op in (_var, _std):
         _check_integer_precision(vals)
@@ -449,7 +504,7 @@ def aggregate(
         answer = apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows)
     if not isinstance(funcname, str) and is_default_fill and answer_type is None:
         answer = _fill_absent_groups_of_callable(funcname, answer, {int(ix) for ix in idx})
-    ret = _answer_in(answer_type, answer)
+    ret = _answer_in(number_type, answer)
     if answer_type is int and isinstance(funcname, str):
         _check_narrowed_answer(funcname, cast("npt.DTypeLike", dtype), vals, n_rows, ret)
     return ret
