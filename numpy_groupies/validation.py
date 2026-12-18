@@ -356,16 +356,18 @@ def _dtype_kind(dtype: Any) -> str | None:
 
 def count_groups(group_idx: npt.NDArray[np.integer] | Sequence[int], itemsize: int | None = None) -> int:
     """The number of groups the labels name: one past the largest label, 0 where all are negative or there
-    is none, in an array of more dimensions with no column as well.
+    is none (an array of no element, of shape ``(2, 0)`` as well).
 
     A python int, also for labels of uint64 beyond int64.  With the bytes of a group of the result,
     ``itemsize`` (its itemsize, ``k`` of them for a topk), a result array that does not fit the machine's
     memory limit is refused (``check_result_fits_memory``): ``count_groups(np.array([0, 2**50]), 8)`` asks
     for 9 PB.
     """
-    if (len(group_idx) if isinstance(group_idx, Sequence) else group_idx.size) == 0:
-        return 0
-    largest = int(max(group_idx) if isinstance(group_idx, Sequence) else group_idx.max())
+    # (no label counts as the largest label -1: no group)
+    if isinstance(group_idx, Sequence):
+        largest = int(max(group_idx)) if len(group_idx) else -1
+    else:
+        largest = int(group_idx.max()) if group_idx.size else -1
     n_groups = max(largest + 1, 0)
     if itemsize is not None:
         check_result_fits_memory(n_groups, itemsize)
