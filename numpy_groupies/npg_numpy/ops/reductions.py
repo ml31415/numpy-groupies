@@ -170,6 +170,23 @@ def any_op(
     return ret
 
 
+def pack_string_words(a: npt.NDArray[np.str_]) -> npt.NDArray[np.unsignedinteger]:
+    """The strings of ``a`` as rows of 64-bit words that order as the strings do: the code points in the
+    narrowest big-endian width that holds the largest of them, several to a word, padded with nuls as numpy
+    pads a shorter string.
+    """
+    n_chars = a.dtype.itemsize // 4
+    native = np.ascontiguousarray(a, dtype=a.dtype.newbyteorder("="))
+    codes = native.view(np.uint32).reshape(a.size, n_chars)
+    largest = int(codes.max(initial=0))
+    width = 1 if largest < 1 << 8 else 2 if largest < 1 << 16 else 4
+    chars_per_word = 8 // width
+    n_words = -(-n_chars // chars_per_word)
+    padded = np.zeros((a.size, n_words * chars_per_word), dtype=f">u{width}")
+    padded[:, :n_chars] = codes
+    return padded.view(">u8")
+
+
 def string_extreme(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.str_],
@@ -177,21 +194,25 @@ def string_extreme(
     fill_value: AFillScalar,
     is_min: bool,
 ) -> npt.NDArray[np.str_]:
-    """The first or last string of every group in string order, by a sort within the groups (numpy has no
-    minimum of strings).
+    """The smallest (or largest) string of every group: numpy has no minimum of strings, so the extreme
+    word of every group is folded word by word, over the rows still tied with it (``pack_string_words``).
     """
     ret = np.full(size, fill_value, dtype=a.dtype)
-    if a.size == 0:
-        # (no value: no group starts, and the end of the last would be found before the first)
-        return ret
-    order = np.lexsort((a, group_idx))
-    groups = group_idx[order]
-    is_start = np.empty(groups.size, dtype=bool)
-    is_start[:1] = True
-    is_start[1:] = groups[1:] != groups[:-1]
-    starts = np.flatnonzero(is_start)
-    picked = starts if is_min else np.append(starts[1:], groups.size) - 1
-    ret[groups[picked]] = a[order[picked]]
+    words = pack_string_words(a)
+    ufunc, seed = (np.minimum, np.iinfo(np.uint64).max) if is_min else (np.maximum, 0)
+    extreme = np.empty(size, dtype=np.uint64)
+    # (None: every row is still tied, and the first word is read as a column, without a gather)
+    rows: npt.NDArray[np.intp] | None = None
+    groups = group_idx
+    for column in range(words.shape[1]):
+        word = (words[:, column] if rows is None else words[rows, column]).astype(np.uint64)
+        extreme[groups] = seed
+        ufunc.at(extreme, groups, word)
+        is_tied = word == extreme[groups]
+        rows = np.flatnonzero(is_tied) if rows is None else rows[is_tied]
+        groups = groups[is_tied]
+    # the rows still tied for a group hold the same string
+    ret[groups] = a if rows is None else a[rows]
     return ret
 
 

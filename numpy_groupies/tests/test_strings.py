@@ -11,7 +11,7 @@ import pytest
 from numpy_groupies import LossyConversionError, npg_numba
 from numpy_groupies.functions import FUNCTIONS
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import is_purepy, not_numba, not_purepy, numba_only
+from numpy_groupies.tests.helpers import deselect_when, is_numba, is_purepy, not_numba, not_purepy, numba_only
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
     DTYPE_OBJECT_NOT_ANSWERED,
@@ -61,10 +61,10 @@ def aggregate_strings(impl, group_idx, values, **kwargs):
 ORDERED_WORDS = np.array(["", "a", "a\0b", "ab", "Zebra", "apple", "apple pie", "Äpfel"])
 
 
-def compose_words(rng, n_values, n_words):
-    """Random words of different length, some of them equal."""
-    letters = np.array(list("abcdefghij"))
-    words = np.array(["".join(rng.choice(letters, size=rng.integers(1, 7))) for _ in range(n_words)])
+def compose_words(rng, n_values, n_words, letters="abcdefghij", prefix=""):
+    """Random words of different length, some of them equal, all starting with ``prefix``."""
+    letters = np.array(list(letters))
+    words = np.array([prefix + "".join(rng.choice(letters, size=rng.integers(1, 7))) for _ in range(n_words)])
     return words[rng.integers(0, n_words, n_values)]
 
 
@@ -111,13 +111,31 @@ def test_array_hands_out_strings_of_every_group(impl, form):
 few_and_many_values = pytest.mark.parametrize("n_values", [500, 250_000], ids=["few", "many"])
 
 
-@few_and_many_values
+@deselect_when(
+    lambda impl, byteorder: is_numba(impl) and byteorder == ">", reason="numba takes no column of another byte order"
+)
+@pytest.mark.parametrize(
+    ("n_values", "letters", "prefix", "byteorder"),
+    [
+        (500, "abcdefghij", "", "="),
+        (250_000, "abcdefghij", "", "="),
+        # words longer than the numpy backend packs into one integer, tied over the first ones, with a
+        # nul inside, and code points of one, two and four bytes
+        (500, "ab\0", "sixteen letters ", "="),
+        (500, "a\0Ä€", "€€€€", "="),
+        (500, "a\0😀", "😀😀", "="),
+        # the two-byte words in a big-endian column, whose code points the numpy backend reads
+        (500, "a\0Ä€", "€€€€", ">"),
+    ],
+    ids=["few", "many", "long", "two-byte", "four-byte", "big-endian"],
+)
 @pytest.mark.parametrize(
     "func", ["min", "max", "first", "last", "argmin", "argmax", "len", "nunique", "mode", "nanmin", "nanmax"]
 )
-def test_function_answers_strings_like_group_loop(impl, rng, func, n_values):
+def test_function_answers_strings_like_group_loop(impl, rng, func, n_values, letters, prefix, byteorder):
     group_idx = rng.integers(0, 40, n_values)
-    values = compose_words(rng, n_values, 60)
+    values = compose_words(rng, n_values, 60, letters, prefix)
+    values = values.astype(values.dtype.newbyteorder(byteorder), copy=False)
     actual = aggregate_strings(impl, group_idx, values, func=func, size=40)
     np.testing.assert_array_equal(actual, aggregate_ref(group_idx, values, func=func, size=40))
 
