@@ -7,7 +7,7 @@ matrix of the code points of the strings.
 
 import functools
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeAlias
 
 import numba as nb
 import numpy as np
@@ -15,7 +15,7 @@ import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot, nan
 from numpy_groupies.npg_numba.grouped.drivers import group_driver_factories
-from numpy_groupies.npg_numba.hashing import hash_code_points, hash_value, rows_equal
+from numpy_groupies.npg_numba.hashing import hash_code_points, hash_value, make_position_multipliers, rows_equal
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.build import (
     build_custom_kernel,
@@ -39,13 +39,19 @@ def _table_capacity(n: int) -> int:
     return capacity
 
 
+def _read_value_type(dtype: nb.types.Type) -> nb.types.Type:
+    """The numba type of one value, from the type of the values or of a dtype of them."""
+    return getattr(dtype, "dtype", dtype)
+
+
 def _is_string_type(dtype: nb.types.Type) -> bool:
     """Whether the numba type of the values (or of a dtype of them) is a string."""
-    return isinstance(getattr(dtype, "dtype", dtype), nb.types.UnicodeCharSeq)
+    return isinstance(_read_value_type(dtype), nb.types.UnicodeCharSeq)
 
 
 # the strings of a block: the table holds the row of a string in the matrix of
-# the code points of the block, and compares the rows
+# the code points of the block and compares the rows; its slots come with the
+# multipliers of the positions the rows are hashed with
 
 
 @njit_stable
@@ -64,40 +70,51 @@ def _is_row_less(rows: npt.NDArray[np.uint32], first: int, second: int) -> bool:
     return False
 
 
-@njit_stable
+# inlined: as a compiled call, with the arrays of the table among its
+# arguments, it took longer than the hash of a short string
+@njit_stable(inline="always")
 def _claim_row(
     rows: npt.NDArray[np.uint32],
     i: int,
-    slots: npt.NDArray[np.int64],
+    slot_rows: npt.NDArray[np.int64],
+    multipliers: npt.NDArray[np.uint64],
     gens: npt.NDArray[np.int32],
     generation: int,
     mask: int,
 ) -> tuple[int, bool]:
     """The slot of the string of row ``i`` in the table of a group, and
     whether the string is new there: it claims an empty slot."""
-    h = hash_code_points(rows, i) & mask
+    h = hash_code_points(rows, i, multipliers) & mask
     while True:
         if gens[h] != generation:
             gens[h] = generation
-            slots[h] = i
+            slot_rows[h] = i
             return h, True
-        if rows_equal(rows, slots[h], i, rows.shape[1]):
+        if rows_equal(rows, slot_rows[h], i, rows.shape[1]):
             return h, False
         h = (h + 1) & mask
 
 
-def _make_slots(capacity: int, dtype: np.dtype) -> npt.NDArray[np.number]:
-    """The slots of the table: the values of numbers, the rows of strings.
+# the slots of a table: the values of numbers, or the rows of strings with the
+# multipliers of their positions
+Slots: TypeAlias = npt.NDArray[np.number] | tuple[npt.NDArray[np.int64], npt.NDArray[np.uint64]]
+
+
+def _make_slots(capacity: int, dtype: np.dtype) -> Slots:
+    """The slots of the table: the values of numbers; the rows of strings,
+    with the multipliers of the positions of a string of the dtype.
     Implemented by the overload below."""
     raise NotImplementedError("the overload of _make_slots provides the implementation")
 
 
 @register_overload(_make_slots)
-def _make_slots_overload(capacity: Any, dtype: Any) -> Callable[..., npt.NDArray[np.number]]:
-    if _is_string_type(dtype):
+def _make_slots_overload(capacity: Any, dtype: Any) -> Callable[..., Slots]:
+    value_type = _read_value_type(dtype)
+    if isinstance(value_type, nb.types.UnicodeCharSeq):
+        width = value_type.count
 
-        def make_rows(capacity: Any, dtype: Any) -> npt.NDArray[np.number]:
-            return np.empty(capacity, np.int64)
+        def make_rows(capacity: Any, dtype: Any) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.uint64]]:
+            return np.empty(capacity, np.int64), make_position_multipliers(width)
 
         return make_rows
 
@@ -111,7 +128,7 @@ def _count_distinct(
     values: npt.NDArray[np.generic],
     begin: int,
     n: int,
-    slots: npt.NDArray[np.number],
+    slots: Slots,
     gens: npt.NDArray[np.int32],
     generation: int,
     mask: int,
@@ -137,9 +154,10 @@ def _count_distinct_strings(
 ) -> tuple[int, bool]:
     """``_count_distinct`` of strings, which hold no nan."""
     rows = _view_code_points(values)
+    slot_rows, multipliers = slots
     distinct = 0
     for i in range(begin, begin + n):
-        _slot, is_new = _claim_row(rows, i, slots, gens, generation, mask)
+        _slot, is_new = _claim_row(rows, i, slot_rows, multipliers, gens, generation, mask)
         if is_new:
             distinct += 1
     return distinct, False
@@ -183,7 +201,7 @@ def _nunique_reduce_group_factory(nans: bool) -> Callable[..., None]:
         starts: npt.NDArray[np.int64],
         out: npt.NDArray[np.integer],
         fill_value: Any,
-        table: tuple[npt.NDArray[np.number], npt.NDArray[np.int32]],
+        table: tuple[Slots, npt.NDArray[np.int32]],
         extra: ExtraSlot,
     ) -> None:
         n = counts[g]
@@ -202,7 +220,7 @@ def _nunique_reduce_group_factory(nans: bool) -> Callable[..., None]:
 
 
 @njit_stable
-def _nunique_scratch(largest: int, dtype: np.dtype) -> tuple[npt.NDArray[np.number], npt.NDArray[np.int32]]:
+def _nunique_scratch(largest: int, dtype: np.dtype) -> tuple[Slots, npt.NDArray[np.int32]]:
     """The slots and generations of the table for blocks of up to ``largest`` values."""
     capacity = _table_capacity(largest)
     return _make_slots(capacity, dtype), np.full(capacity, -1, np.int32)
@@ -236,7 +254,7 @@ def _mode_reduce_group(
     starts: npt.NDArray[np.int64],
     out: npt.NDArray[np.number],
     fill_value: Any,
-    table: tuple[npt.NDArray[np.number], npt.NDArray[np.int32], npt.NDArray[np.int64]],
+    table: tuple[Slots, npt.NDArray[np.int32], npt.NDArray[np.int64]],
     extra: ExtraSlot,
 ) -> None:
     """The most frequent value of one group into ``out[g]``: a tie goes to the
@@ -256,7 +274,7 @@ def _find_mode(
     values: npt.NDArray[np.generic],
     begin: int,
     n: int,
-    slots: npt.NDArray[np.number],
+    slots: Slots,
     gens: npt.NDArray[np.int32],
     slot_counts: npt.NDArray[np.int64],
     generation: int,
@@ -280,10 +298,11 @@ def _find_mode_of_strings(
 ) -> tuple[int, Any]:
     """``_find_mode`` of strings: a tie goes to the smaller row of code points."""
     rows = _view_code_points(values)
+    slot_rows, multipliers = slots
     best_count = 0
     best = begin
     for i in range(begin, begin + n):
-        h, is_new = _claim_row(rows, i, slots, gens, generation, mask)
+        h, is_new = _claim_row(rows, i, slot_rows, multipliers, gens, generation, mask)
         if is_new:
             slot_counts[h] = 1
         else:
@@ -331,9 +350,7 @@ def _find_mode_of_numbers(
 
 
 @njit_stable
-def _mode_scratch(
-    largest: int, dtype: np.dtype
-) -> tuple[npt.NDArray[np.number], npt.NDArray[np.int32], npt.NDArray[np.int64]]:
+def _mode_scratch(largest: int, dtype: np.dtype) -> tuple[Slots, npt.NDArray[np.int32], npt.NDArray[np.int64]]:
     """The table of nunique with a count beside every slot."""
     capacity = _table_capacity(largest)
     return _make_slots(capacity, dtype), np.full(capacity, -1, np.int32), np.empty(capacity, np.int64)

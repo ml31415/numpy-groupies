@@ -5,7 +5,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from numpy_groupies.npg_numba.hashing import hash_code_points, hash_key, hash_pattern, hash_value
+from numpy_groupies.npg_numba.hashing import (
+    hash_code_points,
+    hash_key,
+    hash_pattern,
+    hash_value,
+    make_position_multipliers,
+)
 from numpy_groupies.npg_numba.jit import njit_stable
 
 
@@ -68,7 +74,8 @@ def test_hash_value_tells_parts_of_complex_apart():
 def _hash_strings(words):
     """The hashes of strings, as the rows of the matrix of their code points."""
     code_points = np.array(words).view(np.uint32).reshape(len(words), -1)
-    return [hash_code_points(code_points, row) for row in range(len(words))]
+    multipliers = make_position_multipliers(code_points.shape[1])
+    return [hash_code_points(code_points, row, multipliers) for row in range(len(words))]
 
 
 def test_hash_spreads_low_bits():

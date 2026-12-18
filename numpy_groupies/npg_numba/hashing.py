@@ -1,8 +1,9 @@
 """The hashes of the numba backend, for the hash tables of the labelling, the
 distinct count and the mode: :func:`hash_key` mixes a 64 bit key,
 :func:`hash_value` hashes a number, :func:`hash_pattern` the bytes of a
-pattern, :func:`hash_code_points` a string; :func:`rows_equal` compares two
-rows whose hashes met.  None depends on the process or the machine.
+pattern, :func:`hash_code_points` a string with the multipliers of
+:func:`make_position_multipliers`; :func:`rows_equal` compares two rows whose
+hashes met.  None depends on the process or the machine.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import numpy.typing as npt
 
 from numpy_groupies.npg_numba.jit import njit_stable
 
-__all__ = ["hash_code_points", "hash_key", "hash_pattern", "hash_value", "rows_equal"]
+__all__ = ["hash_code_points", "hash_key", "hash_pattern", "hash_value", "make_position_multipliers", "rows_equal"]
 
 # the constants of the murmur3 (the 64 bit variant, the 128 bit output)
 _MURMUR_C1 = np.uint64(0x87C37B91114253D5)
@@ -40,10 +41,11 @@ def hash_key(key: int) -> int:
 # the bits of -0.0 - the two zeros are one value, so they have one hash
 _NEGATIVE_ZERO_BITS = np.int64(-9223372036854775808)
 
-# the odd constant the hash of the imaginary part is spread with before the
-# two parts are mixed: the golden ratio of the 64 bits, so that a value and
-# its mirror (1+2j, 2+1j) do not meet in one slot
-_PART_SPREAD = -7046029254386353131  # 0x9E3779B97F4A7C15
+# the golden ratio of the 64 bits, an odd constant: the hash of the imaginary
+# part is spread with it before the two parts are mixed, so that a value and
+# its mirror (1+2j, 2+1j) do not meet in one slot; and the positions of a
+# string with it into their multipliers
+_GOLDEN_RATIO = -7046029254386353131  # 0x9E3779B97F4A7C15
 
 
 @njit_stable
@@ -61,24 +63,39 @@ def hash_value(v: Any) -> int:
     a complex value by the bits of both parts, an integer as it is, mixed by
     :func:`hash_key`."""
     if isinstance(v, (complex, np.complex64, np.complex128)):
-        return hash_key(_float_bits(v.real) ^ (hash_key(_float_bits(v.imag)) * _PART_SPREAD))
+        return hash_key(_float_bits(v.real) ^ (hash_key(_float_bits(v.imag)) * _GOLDEN_RATIO))
     if isinstance(v, (float, np.float32, np.float64)):
         return hash_key(_float_bits(v))
     return hash_key(int(np.int64(v)))
 
 
-# the offset basis and the prime of the 64 bit FNV-1a hash
-_FNV_OFFSET = np.uint64(0xCBF29CE484222325)
-_FNV_PRIME = np.uint64(0x100000001B3)
+@njit_stable
+def make_position_multipliers(width: int) -> npt.NDArray[np.uint64]:
+    """The multipliers of the ``width`` positions of a string for
+    :func:`hash_code_points`: the multiples of the golden ratio mixed by
+    :func:`hash_key`, so that the positions differ in all their bits, and
+    odd, so that a code point changed at one position always changes the
+    sum.  Made once for a column, not for every string.
+    """
+    multipliers = np.empty(width, np.uint64)
+    for c in range(width):
+        multipliers[c] = np.uint64(hash_key((c + 1) * _GOLDEN_RATIO) | 1)
+    return multipliers
 
 
 @njit_stable
-def hash_code_points(code_points: npt.NDArray[np.uint32], row: int) -> int:
-    """The hash of a string, a row of a matrix of code points: FNV-1a over
-    the code points instead of the bytes, mixed by :func:`hash_key`."""
-    h = _FNV_OFFSET
+def hash_code_points(code_points: npt.NDArray[np.uint32], row: int, multipliers: npt.NDArray[np.uint64]) -> int:
+    """The hash of a string, a row of a matrix of code points: the sum of its
+    code points, each times the multiplier of its position, mixed by
+    :func:`hash_key`.
+
+    The products do not wait for each other, so the sum over the whole width
+    of a wide dtype runs in vector registers, not in one chain of
+    multiplications; the nuls that pad a short string add nothing to it.
+    """
+    h = np.uint64(0)
     for c in range(code_points.shape[1]):
-        h = (h ^ np.uint64(code_points[row, c])) * _FNV_PRIME
+        h += np.uint64(code_points[row, c]) * multipliers[c]
     return hash_key(int(np.int64(h)))
 
 
