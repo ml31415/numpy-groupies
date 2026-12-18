@@ -3,7 +3,8 @@
 Numba draws a dispatcher's uuid lazily from ``uuid.uuid4()`` and embeds it in its
 cloudpickle representation, so closures over dispatchers hash to new bytes in
 every process and the on-disk cache of the enclosing function never hits
-(numba #6522).  Every jitted callable of this package goes through ``njit_stable``.
+(numba #6522).  Every jitted callable of this package goes through ``njit_stable``, except the loops
+around a callable of the caller (``dispatching``), which are not cached on disk.
 """
 
 import builtins

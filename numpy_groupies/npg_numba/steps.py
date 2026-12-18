@@ -26,7 +26,7 @@ def step_count(group_idx: npt.NDArray[np.integer]) -> int:
 
 @njit_stable
 def step_indices(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
-    """Return the edges of areas within group_idx, which are filled with the same value."""
+    """The edges of the runs of equal labels in ``group_idx``: the start of every run, then ``group_idx.size``."""
     ilen = step_count(group_idx) + 1
     indices = np.empty(ilen, np.intp)
     indices[0] = 0
@@ -41,8 +41,8 @@ def step_indices(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
     return indices
 
 
-# the counting sort, as plain functions: every operation compiles its own
-# named copies
+# the counting sort, as plain functions, compiled by their users
+# (``grouped.place``, ``dispatching``)
 
 
 def group_count(group_idx: npt.NDArray[np.integer], n_groups: int, skip_negative_idx: bool) -> npt.NDArray[np.int64]:

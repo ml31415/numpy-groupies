@@ -7,7 +7,7 @@
 [![Downloads](https://img.shields.io/pypi/dm/numpy-groupies.svg?style=flat)](https://pypi.org/project/numpy-groupies/)
 
 **Fast group-by aggregation on plain NumPy arrays.**
-Give it values and a group label for each value, get back one result per group — sum, mean, std, median, min/max, argmax, cumulative sums, custom functions and more. No DataFrame required, with an optional [Numba](https://numba.pydata.org/) backend for speed.
+Give it values and a group label for each value, get back one result per group — sum, mean, std, median, min/max, argmax, cumulative sums, custom functions and more. No DataFrame required, with an optional [Numba](https://numba.pydata.org/) implementation for speed.
 
 ```python
 import numpy as np
@@ -44,7 +44,7 @@ Group 2 never occurs in `group_idx`, so its slot is filled with `fill_value`.
 - **Array in, array out.** Plain NumPy arrays, no DataFrame and no index. The result is an array indexed by group label, with empty groups filled with the value you choose. Multi-dimensional output (N-D binning) and aggregation along an `axis` are built in.
 - **Usable inside your own jitted code.** Every Numba kernel is `@njit`-callable, so group statistics can sit inside your own compiled loops.
 - **Numerically careful.** Integer sums widen with the number of rows so they do not wrap where a wider integer exists, products accumulate in `int64` or `uint64`, NaN handling follows NumPy, and complex and `float16` input are supported. The rules are collected in [docs/rules.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/rules.md).
-- **Light on dependencies.** NumPy is the only requirement; Numba is optional and only makes things faster. A pure-Python implementation is included as a fallback.
+- **Light on dependencies.** NumPy is the only requirement; Numba is optional and only makes things faster. A pure Python implementation is included as a fallback.
 
 ## Installation
 
@@ -57,11 +57,11 @@ conda install -c conda-forge numpy_groupies
 
 The minimum versions are NumPy 2.0, Numba 0.68, pandas 2.2 and Polars 2.0, on Python 3.11 or newer.
 
-NumPy is the only declared dependency. Numba is optional and only the fastest implementation needs it; the pure-Python implementation runs without Numba but still imports NumPy (see [Implementations](#implementations)).
+NumPy is the only declared dependency. Numba is optional and only the fastest implementation needs it; the pure Python implementation runs without NumPy as well (see [Implementations](#implementations)).
 
 ## Quickstart
 
-**Counting, and other reductions.** The default function is `sum`; pass a scalar to count items per group (this is what `np.bincount` does under the hood in the NumPy implementation). Labels must be non-negative integers; `skip_negative_idx=True` skips the rows of a negative one instead of refusing it - the row is in no group. For strings or other objects, map them first with `np.unique(labels, return_inverse=True)` and pass the inverse as `group_idx`. `a` are the values that you want to run your reductions on.
+**Counting, and other reductions.** The default function is `sum`; pass a scalar to count items per group (this is what `np.bincount` does under the hood in the NumPy implementation). Labels must be non-negative integers; `skip_negative_idx=True` skips the rows of a negative one instead of refusing it - the row is in no group. For strings or other objects, map them first with `npg.to_labels(labels)` and pass its `labels` as `group_idx`. `a` are the values that you want to run your reductions on.
 
 ```python
 npg.aggregate(group_idx, 1)  # items per group
@@ -120,7 +120,7 @@ npg.mean(group_idx, a)              # the mean of every group
 npg.std(group_idx, a, ddof=1)       # the argument the function has of its own, by its own name
 ```
 
-A kernel is a lean thing: it takes flat 1-D input with integer indices and runs none of the validation and dtype resolution of `aggregate()` — the narrow integer sum always widens to `int64`, and `dtype`/`order`/`axis`/`out` are not its business. `aggregate()` — `npg.aggregate` of the Numba module, or `npg.aggregate` of the package once Numba is installed — is the one that knows all of that.
+A kernel takes flat 1-D input with integer indices and runs none of the validation and dtype resolution of `aggregate()` — the narrow integer sum always widens to `int64`, and `dtype`/`order`/`axis`/`out` are not its business. `aggregate()` — `npg.aggregate` of the Numba module, or `npg.aggregate` of the package once Numba is installed — is the one that knows all of that.
 
 **Multi-dimensional output.** Give `group_idx` one row per output dimension — here, 1000 values binned into a 15×15×15 cube:
 
@@ -174,7 +174,7 @@ pandas and polars are no dependencies and are not imported by the package itself
 
 ## Input forms
 
-`aggregate(group_idx, a, func="sum", size=None, fill_value=DEFAULT, order="C", dtype=None, axis=None, **kwargs)` accepts five combinations of input shapes. `kwargs` are the arguments of the function itself (`ddof` of `var` and `std`, `q` of `quantile`, `k` of `topk`, ...); a keyword the function does not take is a `TypeError`.
+`aggregate(group_idx, a, func="sum", size=None, fill_value=DEFAULT_FILL_VALUE, order="C", dtype=None, axis=None, **kwargs)` accepts five combinations of input shapes. `kwargs` are the arguments of the function itself (`ddof` of `var` and `std`, `q` of `quantile`, `k` of `topk`, ...); a keyword the function does not take is a `TypeError`.
 
 | Form | `group_idx`                          | `a`        | `axis`  | Output                                          |
 | :--: | ------------------------------------ | ---------- | ------- | ----------------------------------------------- |
@@ -186,7 +186,7 @@ pandas and polars are no dependencies and are not imported by the package itself
 
 ![Diagram of the five input forms](https://github.com/ml31415/numpy-groupies/raw/master/docs/diagrams/aggregate_dims.png)
 
-Output size defaults to `max(group_idx) + 1` per dimension; pass `size=` to fix it. Without an `axis`, a `group_idx` deeper than two dimensions names no group and is refused; `axis` beside a 2-D `group_idx` is form 3 rather than a deeper form 4: the rows are then broadcast labels, and the answer keeps the shape of `a` beside `axis`. The pure-Python implementation takes forms 1 and 2 only.
+Output size defaults to `max(group_idx) + 1` per dimension; pass `size=` to fix it. Without an `axis`, a `group_idx` deeper than two dimensions names no group and is refused; `axis` beside a 2-D `group_idx` is form 3 rather than a deeper form 4: the rows are then broadcast labels, and the answer keeps the shape of `a` beside `axis`. The pure Python implementation takes forms 1 and 2 only.
 
 Empty input is answered, not refused: empty labels give the fill of every group of `size`, or an empty answer without one; 2-D labels with no column give an empty answer of shape `(0,) * d`; values with an empty dimension beside `axis` give an empty answer with that dimension. An answer that would not fit the memory of the machine (the smaller of its physical memory and the limit of its cgroup) is refused with an `OutOfRangeError` before anything is allocated - sparse labels such as ids or timestamps are the usual cause, and `npg.to_labels` makes them dense.
 
@@ -198,13 +198,13 @@ Full parameter descriptions, plus notes on memory layout and performance, are in
 
 | Category                        | Functions |
 | ------------------------------- | --------- |
-| Reductions                      | `sum` `prod` `mean` `median` `quantile` `percentile` `var` `std` `skew` `kurt` `min` `max` `first` `last` `len` `nunique` `sumofsquares` `trapezoid` |
+| Reductions                      | `sum` `prod` `mean` `median` `quantile` `percentile` `var` `std` `skew` `kurt` `min` `max` `first` `last` `len` `nunique` `mode` `sumofsquares` `trapezoid` |
 | Index of extremes               | `argmin` `argmax` |
 | Boolean                         | `all` `any` `allnan` `anynan` |
-| NaN-skipping variants           | `nansum` `nanmean` `nanvar` `nanmax` … — a `nan` prefix on every reduction above except `allnan`/`anynan` |
+| NaN-skipping variants           | `nansum` `nanmean` `nanvar` `nanmax` … — a `nan` prefix on every reduction above except `allnan`, `anynan` and `mode` |
 | Cumulative (size of input)      | `cumsum` `cumprod` `cummin` `cummax` |
 | Sorting (size of input)         | `sort` (`reverse=True` for descending) |
-| Collect group members           | `array` |
+| Collect group members           | `array` `topk` |
 
 The [function reference](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md) has the exact semantics, default fill values, complex-number behaviour and a function × implementation matrix. The rules that hold across all functions and implementations (dtypes, fill values, dates, refusals) and the decisions behind them are collected in [docs/rules.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/rules.md).
 
@@ -242,11 +242,11 @@ npg.uaggregate(group_idx, a, func="mean")
 a - npg.uaggregate(group_idx, a, func="mean")  # demean within each group
 ```
 
-The rest of the exports are small and situational: `unpack` (broadcast a per-group result back) and `unpack_into` (the same, into a preallocated array — Numba only), `step_count` and `step_indices` (runs of equal labels), `multi_arange`, and the labelling of the values and of the group indices: `to_labels` (the labels of the strings, the floats, the dates, the objects of a pandas column — counted as `pandas.factorize` counts them, and reachable under that name as well), `relabel_dense` and `relabel_masked` (close gaps in sparse labels), `label_contiguous` (the labels of the contiguous blocks of equal values; the former names `label_contiguous_1d`, `relabel_groups_unique` and `relabel_groups_masked` are kept), `combine_labels` (several label vectors into one) and `label_periods` (the periods of a calendar); `default_fill_value` and `purge_cache` (remove the cached compiles of the Numba backend, see below). All of them are described in the [reference](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md#helper-functions).
+The rest of the exports are small and situational: `unpack` (broadcast a per-group result back) and `unpack_into` (the same, into a preallocated array — Numba only), `step_count` and `step_indices` (runs of equal labels), `multi_arange`, and the labelling of the values and of the group indices: `to_labels` (the labels of the strings, the floats, the dates, the objects of a pandas column — counted as `pandas.factorize` counts them, and reachable under that name as well), `relabel_dense` and `relabel_masked` (close gaps in sparse labels), `label_contiguous` (the labels of the contiguous blocks of equal values; `label_contiguous_1d`, `relabel_groups_unique` and `relabel_groups_masked` are aliases), `combine_labels` (several label vectors into one) and `label_periods` (the periods of a calendar); `default_fill_value` and `purge_cache` (remove the cached compiles of the Numba implementation, see below). All of them are described in the [reference](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md#helper-functions).
 
 ### The cache of the compiled kernels
 
-The Numba backend compiles its kernels on the first call and caches them on the disk, in `$NUMBA_CACHE_DIR` if that variable is set and in `~/.cache/numba/numpy_groupies` otherwise — not next to the source, where the cache would survive the uninstallation of the package ([numba #9312](https://github.com/numba/numba/issues/9312)).
+The Numba implementation compiles its kernels on the first call and caches them on the disk, in `$NUMBA_CACHE_DIR` if that variable is set and in `~/.cache/numba/numpy_groupies` otherwise — not next to the source, where the cache would survive the uninstallation of the package ([numba #9312](https://github.com/numba/numba/issues/9312)).
 
 A kernel is compiled anew when its identity changes: its source and the helpers, states and constants compiled into it, the minor version of NumPy, the version of Numba and the settings of Numba that change the machine code. A compile is removed a week after its last use (`NUMPY_GROUPIES_CACHE_MAX_UNUSED_DAYS` sets the days, 0 keeps it), and the first import of a new cache revision of the package removes the files of the older ones.
 
@@ -279,7 +279,7 @@ All implementations share the calling syntax, support every function and produce
 | -------------- | ------------ | ----- |
 | **numba**      | numpy, numba | Fastest. Default if numba is installed. |
 | **numpy**      | numpy        | Based on `np.bincount` and indexing tricks. Default without numba. |
-| **pure python** | numpy        | Plain Python loops, no Numba. Very slow; useful as a fallback or for porting. |
+| **pure python** | —            | Plain Python loops, no Numba. Very slow; useful as a fallback or for porting. |
 | numpy ufunc    | numpy        | For benchmarking only: built on `ufunc.at` (`np.add.at`, …), in `numpy_groupies.benchmarks`. Incomplete. |
 | pandas         | numpy, pandas | For benchmarking only: wraps `groupby` (in `numpy_groupies.benchmarks`) and answers what the package answers - a group that holds a NaN with the NaN in the plain functions, without the NaNs in the `nan` ones. |
 | polars         | numpy, polars | For benchmarking only: wraps `group_by` (in `numpy_groupies.benchmarks`). |

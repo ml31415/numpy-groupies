@@ -1,6 +1,7 @@
 """``median``, ``quantile`` and ``percentile``: the value at a rank is
 selected from the block of every group (O(n) on average), not sorted.
-Answers keep the dtype of the input; temporal ones are int64 ticks.
+The result is float64 for integer and boolean input and keeps the dtype of
+inexact input and of durations; the tick kernels return int64 ticks.
 """
 
 import functools
@@ -64,7 +65,7 @@ def _interpolate(lower: _Neighbour, upper: _Neighbour, gamma: float) -> np.numbe
     """The value a fraction ``gamma`` of the way from ``lower`` to ``upper`` -
     ``numpy_groupies.interpolation`` compiled."""
     if isinstance(lower, np.int64) or isinstance(lower, np.uint64):  # noqa: SIM101 - the two calls numba resolves
-        # 64-bit integers: exact like the python integers of the numpy backend
+        # 64-bit integers: exact like the python integers of the numpy implementation
         if gamma == 0.5:
             middle: np.number = np.float64(_middle_of_words(lower, upper))
             return middle
@@ -255,7 +256,7 @@ def _multiply_words(a: np.uint64, b: np.uint64) -> tuple[np.uint64, np.uint64]:
 @njit_stable(name="interpolate_ticks")
 def _interpolate_ticks(lower: int, upper: int, gamma: float) -> int:
     """``lower + (upper - lower) * gamma`` exactly, the fraction of a tick cut
-    towards zero (the compiled ``exact.interpolate_ticks``).
+    towards zero (the result of ``exact.interpolate_ticks``, in 64-bit words).
 
     ``gamma`` outside [0, 1] or nan: ``ValueError``.  0, 1 and 0.5 answer the
     ends and ``_tick_pair_average``; else ``gamma = mantissa * 2**-shift`` and
@@ -386,7 +387,7 @@ def _tick_quantile_reduce_group_factory(nans: bool) -> Callable[..., None]:
 
 
 # ns per value of the sequential selection: 7-8 ns over groups of 500 and more,
-# more over smaller ones; the lower end keeps small calls sequential
+# more over smaller ones; a low figure keeps small calls sequential
 NS_PER_VALUE_SELECT = 8.0
 
 

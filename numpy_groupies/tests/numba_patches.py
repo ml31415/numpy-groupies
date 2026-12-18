@@ -21,7 +21,8 @@ from numba.core import codegen
 
 
 def patch_pass_manager_disposal() -> bool:
-    """numba/llvmlite#1518, fixed in llvmlite 0.51: the module and the function
+    """Whether the pass manager disposal was patched: where the installed llvmlite still has the no-op
+    ``_dispose`` (numba/llvmlite#1518, fixed in llvmlite 0.51).  The module and the function
     pass manager inherit the no-op ``_dispose`` of ``ObjectRef`` instead of the
     one of ``NewPassManager``, so no pass manager is ever freed - the largest
     part of the memory a compile keeps."""
@@ -58,9 +59,9 @@ def _get_module_for_linking(self: codegen.CPUCodeLibrary) -> ll.ModuleRef:
 
 
 def patch_shared_module() -> bool:
-    """numba/numba#11052: every library linked into a caller or written to the
-    cache keeps a second copy of its optimized module in ``_shared_module``.
-    Patched where numba still stores it there."""
+    """Whether the shared module was patched: where numba still stores a second copy of the optimized
+    module of every library linked into a caller or written to the cache in ``_shared_module``
+    (numba/numba#11052)."""
     method = codegen.CPUCodeLibrary._get_module_for_linking
     stores = {ins.argval for ins in dis.get_instructions(method) if ins.opname == "STORE_ATTR"}
     if "_shared_module" not in stores:

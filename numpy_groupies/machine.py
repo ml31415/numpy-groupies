@@ -1,8 +1,8 @@
 """The machine the package runs on: its memory and the limit of its cgroup, its last-level cache and its cores.
 
-Read once, when the module is imported, and queried from here afterwards: the refusal of an answer
+Read once, when the module is imported, and queried from here afterwards: the refusal of a result
 larger than the memory (``validation.check_result_fits_memory``) and the cost model of the parallel path
-of the numba backend (``npg_numba.mt``) take their numbers from these constants.
+of the numba implementation (``npg_numba.mt``) take their numbers from these constants.
 
 Imports only the standard library: the package has to be importable without numpy.
 """
@@ -162,7 +162,7 @@ def parse_cpu_list(text: str) -> set[int]:
 
 def count_topology_cores(cpu_directory: Path, allowed: Collection[int]) -> int:
     """The physical cores among the processors the process may run on, as the topology of sysfs names them
-    (every architecture, since 2008): a core is a set of ``thread_siblings_list``.  Zero where a processor
+    (every architecture): a core is a set of ``thread_siblings_list``.  Zero where a processor
     names none - a core of it would be missed."""
     cores = set()
     for cpu in allowed:
@@ -216,7 +216,7 @@ def guess_cores(hardware_threads: int) -> int:
 def read_physical_core_count(root: Path = Path("/"), allowed: Collection[int] | None = None) -> int:
     """The number of physical cores the process may run on (``allowed``: its affinity): read from the
     topology of sysfs, else from ``/proc/cpuinfo``, else ``guess_cores``.  Hardware threads sharing a core
-    count once: they brought between nothing and a third of a core.  ``root`` is the root of the files
+    count once: a second thread adds far less than a core.  ``root`` is the root of the files
     read (a test lays out a machine there).
     """
     if allowed is None:

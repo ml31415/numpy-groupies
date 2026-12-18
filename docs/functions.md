@@ -1,6 +1,6 @@
 # aggregate: reference
 
-Full reference for `numpy_groupies.aggregate`. For an introduction see the [README](../README.md). The few remaining exports of the package are small tools around `aggregate`, collected under [Helper functions](#helper-functions).
+Full reference for `numpy_groupies.aggregate`. For an introduction see the [README](../README.md). The other exports of the package are small tools around `aggregate`, collected under [Helper functions](#helper-functions).
 
 **Contents:**
 [Signature and parameters](#signature-and-parameters) ·
@@ -31,7 +31,7 @@ aggregate(group_idx, a, func="sum", size=None, fill_value=DEFAULT_FILL_VALUE,
 | `fill_value` | Value for the groups that never occur in `group_idx`. By default chosen per function, see [Fill values](#fill-values); `DEFAULT_FILL_VALUE` stands for that default, and `None` is a fill of its own for the object answer of `array` only. A fill is one value - a sequence is a `TypeError`, except for `array`, `sort` and `topk` - and is decided by its value: `3.0` among integers is `3`, `3+0j` among real values `3.0`. A fill is never cut. Without `dtype` the answer widens for a fill it does not hold, and is computed in the widened dtype: a fraction or a `nan` takes integers to `float64`, `300` among `int8` to `int32`, `-1` among `uint8` to `int32`, `1e300` among `float32` to `float64`, while a float that merely rounds stays (`0.1` in `float16`). With `dtype` nothing widens: a number out of its range raises an `OutOfRangeError` (`300` for `int8`), one it holds only with a loss a `LossyConversionError` (`3.5` or a `nan` for an integer dtype); both are a `DtypeValueError`, which is a `ValueError`, and an `OutOfRangeError` is an `OverflowError` as well. A fill of another kind (a string among numbers, an imaginary part among real values) raises a `TypeError`, a number beyond `float64` an `OutOfRangeError`, with or without `dtype`. The flags, the positions and the counts answer in a dtype of their own that no fill widens: the positions and the counts take a whole number (`3.0`, not `3.5`), the flags `True`, `False`, `1`, `0`, `1.0` or `0.0`. The fill is checked before the input, in every implementation. The rules: [rules.md](rules.md#fill-values). |
 | `order`      | `'C'` (default) or `'F'`. Memory layout of multi-dimensional output. Hardly affects the speed of `aggregate`, but may matter for your downstream use of the result. |
 | `dtype`      | Output dtype. `None` derives it from `a`, `func` and `fill_value`: the sums and the running sums widen with the number of the rows of the call, skipped rows included, in steps of 32, then 64 bits, never across the sign (a sum of flags is an integer, never `bool`); the products and squared sums accumulate in `int64` or `uint64` by the sign of the input; the functions that hand out values of the group (`min`, `max`, `sort`, `cummin`, `cummax`, `topk`, `mode`, `first`, `last`) keep the dtype of the values; each widens for a `fill_value` it does not hold. `int64` and `uint64` input wrap as in numpy, except in the pure Python implementation. A `dtype` of another kind than the answer is a `TypeError` before anything is computed: positions and counts take an integer dtype, `bool` is for the flags alone, dates and durations keep the dtype of the values, strings take a dtype of strings, and `dtype=object` is for `array` and custom functions only; `sort` and `topk` take no `dtype`. A float answer takes no integer `dtype` (`mean`, `median`, `var`, … of integers included): cast the values before the call or the answer after it. A wider `dtype` is computed in from the start (`sum` of `int8` in `int64`, real values in a complex dtype); a narrower integer one is checked on the answer: `sum` of `[100, 100, 100]` in `int8` raises an `OutOfRangeError`, of `[1, 2, 3]` it is `6`. The pure Python implementation takes the Python number types alone (below). The rules: [rules.md](rules.md#the-dtype-of-the-answer). |
-| `axis`       | Aggregate along one axis of a multi-dimensional `a`. See form 3 below. Not supported by the pure-Python implementation. |
+| `axis`       | Aggregate along one axis of a multi-dimensional `a`. See form 3 below. Not supported by the pure Python implementation. |
 | `skip_negative_idx` | What a negative label in `group_idx` does: refused with a `ValueError` by default (`False`), its row skipped with `True` - the row is in no group, as if it had never been there, for every function alike. The one exception is the derived dtype of a sum, which counts the rows of the call, skipped ones included: it is derived from the arguments and reads no label, so the same data with the skipped rows removed by hand may sum one step of the ladder narrower. A missing key, not a missing value: `nan` in `a` is the business of the `nan` functions. With `size=None` the largest label that is not negative sets the size, and no group is left where every label is negative; the functions that answer per row (`cumsum`, `sort`, …) give a skipped row the `fill_value` (the `sort`, which fills no hole of its own, a zero, an empty string or a `NaT` by default - its ticks are the `.view("i8")` of the answer, since it takes no `dtype`; the running functions of dates or durations, `cumsum`, `cummax` and the others, read the fill as a value of the input), and the positions of `argmax`/`argmin` stay the ones of the input. With a row of labels per output dimension, a row is skipped where any of its labels is negative. The Numba implementation skips the rows in its loops, the NumPy one takes them out of the call first. Unsigned labels have nothing to skip. |
 | `out`        | An array the result is copied into, which has to match its shape and its dtype - the dtype of the answer, a wider one where the `fill_value` widened it (`float64` for a fraction among integers). Only the Numba implementation supports it, the others raise `NotImplementedError`. |
 | `ddof`       | Delta degrees of freedom for `var` and `std`; the divisor is `N - ddof`. Default 0. |
@@ -62,7 +62,7 @@ import numpy_groupies.npg_numpy as npg
 npg.mean(group_idx, a)                       # the numpy implementation
 ```
 
-The kernels of the numba implementation - the compiled functions behind them, callable from jitted code and from python - are the attributes of its module, `numpy_groupies.npg_numba`, which is the one place jitted code can reach them (numba cannot reach the attributes of a python object):
+The kernels of the Numba implementation - the compiled functions behind them, callable from jitted code and from python - are the attributes of its module, `numpy_groupies.npg_numba`, which is the one place jitted code can reach them (numba cannot reach the attributes of a python object):
 
 ```python
 import numba as nb
@@ -155,7 +155,7 @@ Always return booleans. Their treatment of NaN differs from the above.
 
 ### Cumulative and sorting
 
-These do not reduce the data; the output has the size of the input. There are no empty groups in the output, so `fill_value` fills no value of theirs - but the rows of a skipped label, and for `nancummin` and `nancummax`, whose running extreme starts at the fill value, the rows before the first value of a group that is not NaN. Like every fill it is held by the answer: without a `dtype` one the values do not hold widens it.
+These do not reduce the data; the output has the size of the input. There are no empty groups in the output, so `fill_value` fills no value of theirs - but the rows of a skipped label, and for `nancummin` and `nancummax`, whose running extreme starts at the fill value, the rows before the first value of a group that is not NaN. Like every fill it is held by the answer: without a `dtype` a fill the values do not hold widens it.
 
 | Function | Result |
 | -------- | ------ |
@@ -167,13 +167,13 @@ These do not reduce the data; the output has the size of the input. There are no
 | Function | Result |
 | -------- | ------ |
 | `array`  | The grouped items themselves, in the order they appear in `a` — one sequence per group. (aliases: `split`, `splice`) |
-| `topk`  | The `k` largest values of every group (`largest=False` for the `k` smallest ones), in the order of their rank — the largest one first. The output is a matrix with one row per group and `k` columns; a group with fewer than `k` values fills the places it has none with the fill value. The matrix is of the dtype of the values - the `topk` takes no `dtype` - or of a wider one that holds the fill. The missing values - the nans, the NaT of the temporal ones - are in no selection: they are neither the largest nor the smallest value of a group, the way the `sort` of a group puts them last. A group index of more than one dimension has no place in a matrix of groups, so the `topk` refuses it — and with it the `axis` of a multi-dimensional `a`, which is what makes such an index. The `axis` of a one-dimensional `a` leaves the labels flat and the answer a matrix, and is granted. |
+| `topk`  | The `k` largest values of every group (`largest=False` for the `k` smallest ones), in the order of their rank — the largest one first. The output is a matrix with one row per group and `k` columns; a group with fewer than `k` values fills the places it has none with the fill value. The matrix is of the dtype of the values - the `topk` takes no `dtype` - or of a wider one that holds the fill. The missing values - the nans, the NaT of the temporal ones - are in no selection: they are neither the largest nor the smallest value of a group, the way the `sort` of a group puts them last. A `group_idx` of more than one dimension has no place in a matrix of groups, so the `topk` refuses it — and with it the `axis` of a multi-dimensional `a`, which is what makes such an index. The `axis` of a one-dimensional `a` leaves the labels flat and the answer a matrix, and is granted. |
 
 The NumPy and the Numba implementation hand out an object array whose entries are the arrays of the groups; the pure Python one a list of lists. The `topk` hands out a matrix in the NumPy and the Numba implementation, and a list of lists in the pure Python one.
 
 ## Function × implementation matrix
 
-`x` = supported (checked by calling each implementation).
+`x` = supported (checked against the dispatch table of each implementation).
 The nan-variants are supported wherever the plain function is.
 
 | Function                       | numpy | numba | pure python |
@@ -218,10 +218,11 @@ Groups without any item are filled with `fill_value`. By default this matches wh
 | `min`, `max`, `first`, `last` (and `nan`-forms)        | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |
 | `argmax`, `argmin` (and `nan`-forms)                   | `-1` — for a group without items, and for a group whose items include a NaN (an index cannot be a NaN, so there is nothing to name); `nanargmax` / `nanargmin` name an index for such a group, unless all of its items are NaN |
 | `trapezoid`, `nantrapezoid`                            | `0`, as for a single sample |
-| `array`, `sort`                                        | an empty sequence  |
+| `array`                                                | an empty sequence  |
+| `sort`                                                 | `0` (`""` for strings, `NaT` for dates), for the rows of a skipped label only |
 | `topk`                                                 | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |
 | `mode`                                                 | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |
-| a custom `func`                                        | `nan` for floating input, `0` otherwise |
+| a custom `func`                                        | the default of the dtype of its results: `nan` for a float or complex result, `0` for an integer one, `False` for a flag |
 
 The cumulative functions and `sort` return one value per input item, so no group is ever empty in their output and `fill_value` fills only the rows of a skipped label - and for `nancummin` and `nancummax` the rows before the first value of a group that is not NaN (default `0`).
 
@@ -324,7 +325,7 @@ Small tools around `aggregate`, all exported from the package root. They need Nu
 | `combine_labels(label_arrays)`               | Combines several label vectors into one, every distinct combination getting an id of its own (a mixed radix code over the columns). |
 | `label_periods(values, freq="day")`       | Groups the datetimes into the periods of a calendar — `year`, `quarter`, `month`, `week`, `day`, `hour`, `minute`, `second` and the smaller ones. Answers the labels and the starts of the periods. |
 | `default_fill_value(func, dtype=None)`       | The `fill_value` `aggregate` would use for empty groups, see [Fill values](#fill-values). `func` may be a name, an alias or a callable; pass the `dtype` of the answer (not of the values) to get the value that would actually be used. |
-| `purge_cache()`                               | Removes the cached compiles of the Numba backend — the directory `$NUMBA_CACHE_DIR` (or `~/.cache/numba/numpy_groupies`) and the leftovers of the versions that cached next to their source. Returns the number of the files removed. Needs no NumPy. Pass `cache_dir` and `source_tree` to sweep other directories than the ones of the package. |
+| `purge_cache()`                               | Removes the cached compiles of the Numba implementation — the directory `$NUMBA_CACHE_DIR` (or `~/.cache/numba/numpy_groupies`) and the `.nbi`/`.nbc` leftovers next to the source. Returns the number of the files removed. Needs no NumPy. Pass `cache_dir` and `source_tree` to sweep other directories than the ones of the package. |
 
 `uaggregate` is the only one worth reaching for daily — it is `aggregate(...)[group_idx]` in one call, and a typical use is demeaning within groups:
 
@@ -346,7 +347,7 @@ npg.relabel_masked(group_idx, np.array([0, 1, 0, 1, 1, 1]))
 
 `keep_group[0]` is ignored — group 0 is where the dropped items go.
 
-The names these functions had before are kept: `label_contiguous_1d` and `relabel_groups_masked` are `label_contiguous` and `relabel_masked`, and `relabel_groups_unique` still answers as it did — it closes the gaps but keeps the label 0 for the group 0 whether an item is in it or not, where `relabel_dense` numbers the groups that are there from zero.
+`label_contiguous_1d`, `relabel_groups_masked` and `relabel_groups_unique` are aliases: the first two of `label_contiguous` and `relabel_masked`; `relabel_groups_unique` closes the gaps but keeps the label 0 for the group 0 whether an item is in it or not, where `relabel_dense` numbers the groups that are there from zero.
 
 `to_labels` is the way to the group labels of the values that carry none — the strings, the floats, the dates:
 
@@ -362,7 +363,7 @@ The labels count in the order the values appear first, as `pandas.factorize` cou
 
 Every dtype is taken: the integers, the floats, the complex values, the dates and the durations, the fixed-width strings and the objects — the strings of a pandas column, most of all. The objects are told apart by their hash and their equality, as a `dict` tells them apart, so they have to be hashable but need not compare (a `None` among strings is fine); only `sort=True` asks them to compare.
 
-The Numba backend labels the values with a hash table instead of a sort, which is faster where the values repeat; `npg_numba.to_labels` is that function, `npg_numpy.to_labels` the sorting one, and their labels are the same. Jitted code can call `npg_numba.to_labels` as well, for every dtype Numba has a type for.
+The Numba implementation labels the values with a hash table instead of a sort, which is faster where the values repeat; `npg_numba.to_labels` is that function, `npg_numpy.to_labels` the sorting one, and their labels are the same. Jitted code can call `npg_numba.to_labels` as well, for every dtype Numba has a type for.
 
 `combine_labels` puts several label vectors into one — every combination gets an id, the ones that do not occur included, so `relabel_dense` closes the gaps where they are in the way — and `label_periods` groups the datetimes into the periods of a calendar:
 
@@ -439,5 +440,5 @@ group_idx = np.array([1, 0, 1, 4, 1])
 a = np.array([12.0, 3.2, -15, 88, 12.9])
 npg.aggregate(group_idx, a, func=lambda x: " or maybe ".join(str(item) for item in x),
               fill_value="", dtype=object)
-# ['3.2', '12.0 or maybe -15.0 or maybe 12.9', '', '', '88.0']
+# array(['3.2', '12.0 or maybe -15.0 or maybe 12.9', '', '', '88.0'], dtype=object)
 ```

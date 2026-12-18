@@ -83,7 +83,7 @@ def test_nan_variants_give_same_result(rng):
     group_idx = rng.integers(0, N_GROUPS, N_VALUES)
     values = rng.random(N_VALUES)
     values[group_idx == 2] = np.nan
-    # allnan and anynan are the nan variants themselves - they have no twin
+    # allnan and anynan are the nan variants themselves - they have no nan form of their own
     for func in ("sum", "prod", "len", "all", "any", "max", "min", "mean", "var", "std"):
         parallel, sequential = run_both_ways(group_idx, values, "nan" + func)
         np.testing.assert_allclose(parallel, sequential, rtol=1e-12, equal_nan=True)

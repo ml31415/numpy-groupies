@@ -11,9 +11,9 @@ kernel takes the threads where that pays, as ``aggregate()`` does; from jitted
 code it runs on the thread of its caller (a compiled caller of a parallel
 function is not cached on disk).
 
-Every kernel takes ``(group_idx, a, size=-1, fill_value=<default>)`` plus the
-argument of its own (``ddof``, ``q``, ``dx``, ``reverse``, which sorts each
-group descending).  ``size=-1`` detects the group count from the data; the
+Every kernel takes ``(group_idx, a, <its own arguments>, size=-1, fill_value=<default>,
+skip_negative_idx=False)``; the own arguments are ``ddof``, ``q`` and ``method``, ``dx``, ``k`` and
+``largest``, or ``reverse`` (which sorts each group descending).  ``size=-1`` detects the group count from the data; the
 ``fill_value`` default is nan for inexact results, 0 otherwise, and None asks
 for it.  ``array`` hands out a list of the arrays of the groups (numba cannot
 hold an object array), an empty group an empty one - a custom fill value is
@@ -25,15 +25,15 @@ overflow guesses widen to int64, float16 is widened to float32 in the python
 entry (the values survive that cast exactly, an inexact result is rounded
 back once - from jitted code a float16 never arrives).  Datetime64 and
 timedelta64 run on their int64 ticks: the ``aggregate()`` entry composes the
-policy of ``numpy_groupies.temporal`` with the operations of this backend
+policy of ``numpy_groupies.temporal`` with the operations of this implementation
 (refusing what numpy refuses, carrying NaT, returning the unit), while the
 kernels whose arithmetic can take temporal values aggregate them directly
 (NaT is the smallest tick, ``val != val`` detects it) - the product and
 cumulative product, the sum of squares, the dispersion, the higher moments,
 the trapezoid, the truthiness and the sort refuse them by name, and the mean,
 the median and the quantiles answer on the ticks, the mean exact, cut towards
-zero like numpy.  What numpy refuses for a datetime64 alone - its sum and its
-median - the kernels refuse as well, like ``aggregate()``.
+zero like numpy.  What numpy refuses for a datetime64 alone - its sum, its
+cumulative sum and its median - the kernels refuse as well, like ``aggregate()``.
 """
 
 from numpy_groupies.cache import sweep_old_revisions_once, sweep_unused_daily
@@ -140,7 +140,7 @@ nancummin = cumulative.cummin_k.nan.stub
 
 
 def __dir__() -> list[str]:
-    """The names of the functions of the backend, among the module's own."""
+    """The names of the functions of the implementation, among the module's own."""
     return sorted(globals())
 
 

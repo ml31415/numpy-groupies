@@ -154,7 +154,7 @@ def _resolve_result_type(funcname: str | Callable[..., AScalar], values_type: ty
     """The python type of the answer where no dtype is asked for: the kind numpy derives from the function and
     the values (``dtypes.resolve_output_dtype``), without its width; strings for strings. A callable of the
     caller answers the type of its answers (``_resolve_callable_result``); before they are known, its absent
-    groups take the fill of floats, of complex values the one of complex numbers.
+    groups take the fill of floats (of complex numbers for complex values).
     Example: the mean of integers is a float, the sum of flags an integer, the variance of complex values a float.
     """
     if not isinstance(funcname, str):
@@ -199,7 +199,7 @@ def _find_values_dtype(a: Sequence[Any]) -> Any:
 
 
 def _check_integer_precision(a: Sequence[Any]) -> None:
-    """Refuse integer values whose var or std would leave the exact float64 range, as every backend does."""
+    """Refuse integer values whose var or std would leave the exact float64 range, as every implementation does."""
     if _infer_python_type(a) is not int or len(a) == 0:
         return
     values = [int(val) for val in a]
@@ -299,8 +299,9 @@ def _resolve_callable_result(
 
 
 def _check_fill_of_callable_result(func: Callable[..., AScalar], answers: list[Any], fill_value: AFillValue) -> None:
-    """Refuse a fill of the caller the dtype numpy gives the answers of a callable does not hold, widened for
-    the fill as for a named function: a complex fill of real answers, a nan among flags; nothing without numpy.
+    """Refuse a fill of the caller that the dtype numpy gives the answers of the callable cannot hold, widened
+    for the fill as for a named function: a complex fill of real answers, a nan among flags; nothing without
+    numpy.
     """
     if not HAS_NUMPY:
         return
@@ -327,14 +328,14 @@ def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value
 
 
 def _resolve_size(idx: Sequence[Any], size: int | Sequence[int] | None, is_topk: bool) -> int:
-    """The number of groups: ``size``, or counted of the labels; labels of two
+    """The number of groups: ``size``, or counted from the labels; labels of two
     dimensions and a sequence of sizes are refused."""
     if size is None:
         try:
             return count_groups(idx)
         except (TypeError, ValueError):
             if is_topk:
-                # the matrix of the topk is a rule of every backend
+                # the matrix of the topk is a rule of every implementation
                 raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX) from None
             raise NotImplementedError(PUREPY_NO_NDIM_IDX)
     if isinstance(size, Sequence):
@@ -419,7 +420,7 @@ def aggregate(
         # an object column is a column of strings, any other one in native byte order, before anything asks
         # for its dtype
         vals = resolve_value_column(vals)
-    # fill, dtype and arguments before the input, as in every backend
+    # fill, dtype and arguments before the input, as in every implementation
     fill_value = unwrap_scalar_fill(fill_value)
     fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(vals, "dtype", None))
     check_function_arguments(funcname, kwargs)
@@ -427,7 +428,7 @@ def aggregate(
     n_rows = len(idx)
     if not is_scalar_input(vals) and not _is_flat(vals):
         raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
-    # labels of more than two dimensions are refused in every backend in the same words
+    # labels of more than two dimensions are refused in every implementation in the same words
     if count_dimensions(idx) > 2:
         raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
     check_group_idx_rows(getattr(idx, "shape", ()))
@@ -444,7 +445,7 @@ def aggregate(
 
     _check_labels(idx, size, skip_negative_idx, is_topk=op is _topk)
     if op not in _ONE_PER_ITEM:
-        # (a list of k a group of a topk)
+        # (a topk holds a list of k items per group)
         check_result_fits_memory(size, _LIST_ITEM_BYTES * max(k, 1))
 
     if is_scalar_input(vals):
@@ -489,7 +490,7 @@ def aggregate(
     if isinstance(fill_dtype, type) and fill_dtype in PYTHON_KINDS:
         fill_value = resolve_fill_number(fill_value, PYTHON_KINDS[fill_dtype])
     if answers_flag(funcname):
-        # the fill of a flag is a flag (the rules took only 0 and 1)
+        # the fill of a flag is a flag (the fill rules accept only 0 and 1)
         fill_value = bool(fill_value)
     if dtype is not None and isinstance(funcname, str):
         check_requested_dtype(funcname, dtype, values_dtype if values_dtype is not None else _resolve_numpy_dtype(vals))

@@ -413,7 +413,7 @@ def test_integer_mean_beyond_exact_window_exact(impl, func, values, dtype, fill_
 def test_integer_mean_gate_boundary(impl):
     # 2 * 2**52 == 2**53 stays inside the exact window and returns the exact
     # mean; a third value leaves it and the answer stays exact as well - the
-    # window no longer decides between an answer and a refusal
+    # mean is exact whatever the size of the total
     values = np.array([2**52, 2**52], dtype=np.int64)
     np.testing.assert_array_equal(impl.aggregate(np.array([0, 0]), values, func="mean", size=1), [2**52])
     values = np.array([2**52, 2**52, 2**52], dtype=np.int64)

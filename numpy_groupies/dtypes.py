@@ -82,9 +82,7 @@ def is_tick_number(value: Any) -> bool:
 
 
 def minimum_dtype(x: AFillValue, dtype: npt.DTypeLike | None = np.bool_) -> np.dtype:
-    """Return the "most basic" dtype representing ``x`` properly, providing at
-    least the value range of ``dtype``.
-    """
+    """The narrowest dtype that holds ``x`` and the value range of ``dtype``."""
 
     def is_held_by_dtype(x: AFillValue, dtype: np.dtype) -> bool:
         try:
@@ -214,6 +212,7 @@ def resolve_answer_dtype(
     a: Any,  # an array of any dtype, or the one python scalar standing for it
     n_rows: int,
 ) -> np.dtype:
+    """The dtype of the result of ``func_str`` of the values ``a`` (an array, or a single value)."""
     if is_scalar_input(a):
         check_scalar_input(func_str)
         a_dtype = scalar_dtype(a)
@@ -229,8 +228,8 @@ def resolve_output_dtype(
     a_dtype: np.dtype,
     n_rows: int,
 ) -> np.dtype:
-    """The dtype resolution of ``resolve_answer_dtype`` given the input dtype directly
-    (``n_rows`` is the number of values, needed by the ``sum`` overflow guesses).
+    """The dtype of the result of ``func_str`` of values of ``a_dtype``: ``resolve_answer_dtype`` given the
+    dtype of the values (``n_rows`` is the number of values, which the ``sum`` ladder needs).
     """
     if is_string_dtype(a_dtype):
         check_string_function(func_str)
@@ -386,8 +385,8 @@ def resolve_narrowing_dtype(
 
 
 class Narrowing(NamedTuple):
-    """How a call answers in a narrower integer dtype: the computing dtype, the requested one,
-    and whether the computing one holds the fill."""
+    """The dtypes of a call computed in one integer dtype and cast into a narrower one: the computing
+    dtype, the requested one, and whether the computing one holds the fill."""
 
     computing: np.dtype
     requested: np.dtype
@@ -446,7 +445,7 @@ def _resolve_narrowing(
 
 
 def cast_into_requested(ret: AResult, requested: np.dtype) -> AResult:
-    """The answer cast into the requested narrower integer dtype, refused where it does not fit.
+    """The result cast into the requested narrower integer dtype, refused where it does not fit.
     Example: a sum of ``[100, 100, 100]`` in int8 is refused, of ``[1, 2, 3]`` it is ``6``."""
     low, high = cast("tuple[int, int]", resolve_integer_range(requested))
     answers = cast("npt.NDArray[np.integer]", ret)

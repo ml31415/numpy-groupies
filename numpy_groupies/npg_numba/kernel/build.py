@@ -80,8 +80,8 @@ def _output_state_bytes(layout: StateLayout) -> int:
 
 def _proxy_state_bytes(layout: StateLayout) -> int:
     """The bytes the state holds per group, guessed as one float64 - wrong by
-    a factor of two for float32 and complex input, so the operations that can
-    declare their own."""
+    a factor of two for float32 and complex input, which is why operations
+    can declare their own."""
     return 8
 
 
@@ -108,10 +108,10 @@ _FAULT_ROW_SHIFT = 3
 
 @njit_stable
 def _raise_fault(fault: int, n_groups: int, skip_negative_idx: bool) -> None:
-    """Raise the complaint about the indices a kernel of ``build_kernel``
-    returned; a skipped negative index is refused unless the call asked to
-    skip it.  One function for every operation: its symbol and cache entry
-    are shared, like the no-ops of ``build_kernel``.
+    """Raise for a fault a kernel of ``build_kernel`` returned: a negative
+    label (unless ``skip_negative_idx``) or a label beyond ``n_groups``.
+    One function for every operation: its symbol and cache entry are shared,
+    like the no-ops of ``build_kernel``.
     """
     if fault & _FAULT_NEGATIVE and not skip_negative_idx:
         raise ValueError(NEGATIVE_INDICES)
@@ -260,8 +260,7 @@ def build_kernel(
 
     # the blocks that differ per operation carry its name: two functions of
     # one module, qualname and signature share numba's symbol, and a cached
-    # driver would bind its callees into the other's environment (caught for
-    # ``last`` against ``nanlast``)
+    # driver would bind its callees into the other's environment
     seed_c = njit_stable(seed) if seed is not None else njit_stable(_seed_none)
     # (the running kernels - ``nton`` - keep the running value of a group in
     # ``running`` and the answer of a row in ``out``)
@@ -292,9 +291,9 @@ def build_kernel(
 
     @njit_stable(name=f"{name}_finish_pass")
     def finish_pass(st: Any, n_groups: int, n_values: int, fill_value: float, extra: ExtraSlot) -> AResult:
-        """The gate, the per-group finishing pass and the fill of the untouched
-        groups - the same last third of an aggregation's work in the sequential
-        and the parallel path."""
+        """The result array after the gate, the per-group finishing pass and the
+        fill of the untouched groups; shared by the sequential and the parallel
+        driver."""
         gate_c(st, n_values)
         # the state array is bound to a local: a write through the field of a
         # state that came out of a list lands in a copy of it and is lost
@@ -307,7 +306,6 @@ def build_kernel(
     def build(nan_variant: bool) -> KernelHandle:
         # plain and nan variant are two compiled artifacts of the same source
         # block - without the name prefix their drivers share a symbol too
-        # (caught for ``last`` and ``nanlast``)
         op_name = name if not nan_variant else f"nan{name}"
         if nan_variant:
             if update_nan_c is not None:

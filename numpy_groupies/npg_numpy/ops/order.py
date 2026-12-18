@@ -112,7 +112,7 @@ def percentile_op(
     q: float = 50.0,
     method: str = "linear",
 ) -> npt.NDArray[np.inexact]:
-    """The quantile in percent."""
+    """The percentile of every group: the quantile with ``q`` in percent."""
     check_quantile_arguments("percentile", q, method)
     return quantile_op(group_idx, a, size, fill_value, dtype=dtype, q=q / 100.0, method=method)
 

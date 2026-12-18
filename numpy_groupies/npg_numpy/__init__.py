@@ -23,13 +23,13 @@ __all__ = [
 ]
 
 
-# the functions of the backend by name, e.g. ``npg_numpy.sum``
+# the functions of the implementation by name, e.g. ``npg_numpy.sum``
 
 _functions = bind_functions(aggregate, function_names())
 
 
 def __getattr__(name: str) -> Any:
-    """The function of the backend, by its name."""
+    """The function of the implementation, by its name."""
     try:
         return _functions[name]
     except KeyError:
@@ -37,5 +37,5 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> list[str]:
-    """The names of the functions of the backend, among the module's own."""
+    """The names of the functions of the implementation, among the module's own."""
     return sorted(set(globals()) | set(_functions))

@@ -79,7 +79,7 @@ def blocks_to_object_array(
     fill_value: AScalar | Sequence[AScalar] | None,
 ) -> npt.NDArray[np.object_]:
     """The blocks as an object array, one sequence per group, built element by element (``np.asanyarray``
-    would stack equal-length blocks). Empty groups take the fill. The numba backend collects with it too.
+    would stack equal-length blocks). Empty groups take the fill. The numba implementation collects with it too.
     """
     if fill_value is not None and not (
         np.isscalar(fill_value) or (isinstance(fill_value, Sequence) and len(fill_value) == 0)

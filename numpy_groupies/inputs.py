@@ -1,5 +1,5 @@
 """The validation of the input of a call (lists, duck arrays and scalars narrowed to arrays) and the
-shapes of the answers."""
+shapes of the results."""
 
 import math
 from collections.abc import Callable, Iterable
@@ -43,7 +43,7 @@ def resolve_value_column(a: Any) -> Any:
     """The values of a call in native byte order, an object column cast into numpy's dtype of strings;
     any other values as they are.
 
-    A column of another byte order is cast into the native one, so every backend answers it as the
+    A column of another byte order is cast into the native one, so every implementation answers it as the
     native column of the same values: numba compiles no other byte order, and numpy's ``lexsort``
     misorders strings of it (numpy/numpy#33747).  ``array([2.5], dtype='>f8')`` becomes
     ``array([2.5])``.
@@ -131,7 +131,8 @@ def drop_skipped_rows(
     """The labels of the rows in a group, their values, and the mask of them (None where all are).
 
     For operations that cannot skip a negative label themselves: numpy's (``np.bincount``) and the
-    numpy parts of the temporal engine.  ``restore_skipped_rows`` gives the answer the rows back.
+    numpy parts of the temporal operation (``temporal.build_temporal_op``).  ``restore_skipped_rows`` gives the
+    result the rows back.
     """
     keep = group_idx >= 0
     if keep.all():
@@ -159,8 +160,8 @@ def fill_after_skipping(
     answered_fill: AFillValue,
     keep: npt.NDArray[np.bool_] | None,
 ) -> AFillValue:
-    """The fill value of a temporal answer as the operation read it; the caller's, its default resolved,
-    where a position was asked with the mark -1 (``skipped_rows_marker``)."""
+    """The fill of a temporal result: the caller's fill, its default resolved, where a position was asked
+    with the mark -1 (``skipped_rows_marker``), else ``answered_fill``, the fill the operation read."""
     if keep is not None and isinstance(func_name, str) and answers_position(func_name):
         return resolve_fill_value(func_name, fill_value, np.dtype(np.intp))
     return answered_fill
@@ -308,7 +309,7 @@ def _skipped_cells(
 
 
 def _offset_labels(group_idx: npt.NDArray[np.integer], inshape: tuple[int, ...], size: int) -> npt.NDArray[np.integer]:
-    """Offset group labels by dimension, for reductions along the last axis
+    """The group labels offset by dimension, for reductions along the last axis
     of the values (the other dimensions flattened in front of it).
     From https://stackoverflow.com/questions/46256279
     """
@@ -347,7 +348,7 @@ def validate_input(
     ndim_idx = group_idx.ndim
     ndim_a = getattr(a, "ndim", 0)
 
-    # shape checks of a call without axis, same order in every backend: values 1-D, labels at most 2-D
+    # shape checks of a call without axis, same order in every implementation: values 1-D, labels at most 2-D
     if axis is None:
         if ndim_a > 1:
             raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)

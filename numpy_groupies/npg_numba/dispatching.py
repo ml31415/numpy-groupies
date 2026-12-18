@@ -104,7 +104,7 @@ _HashableFillValue: TypeAlias = AFillScalar | None | tuple[AScalar, ...] | Defau
 _FillTypes: TypeAlias = type | tuple[type, ...]
 
 
-# the median's cost per value stands in for a callable of unknown cost
+# a cost per value above the median's (``NS_PER_VALUE_SELECT``), for a callable of unknown cost
 _NS_PER_VALUE_CUSTOM = 18.0
 
 
@@ -175,8 +175,8 @@ def _resolve_aux_dtype(
 
 
 def _should_fall_back(handle: KernelHandle, a: AValue) -> bool:
-    """Whether the driver cannot take the values: ``handle.placeable`` says,
-    by default complex values (no kernel with a fallback relies on that default today)."""
+    """Whether the driver cannot take the values: ``handle.placeable`` says, by default complex values
+    (``array`` sets ``placeable``; ``skew`` and ``kurt`` rely on the default for their refusal)."""
     if handle.placeable is not None:
         return not handle.placeable(getattr(a, "dtype", None))
     return getattr(getattr(a, "dtype", None), "kind", "") == "c"
@@ -400,7 +400,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             dtype = narrowing_after.computing
         if func == "topk":
             # a group index of more dimensions is refused, as in the numpy
-            # backend
+            # implementation
             check_topk_input(ndim_idx)
 
         scalar = is_scalar_input(a)
@@ -511,7 +511,7 @@ def _compiled_group_loop(func: Callable[..., AScalar]) -> _CompiledGroupLoop:
         a_sorted: npt.NDArray[np.number],
         ret: npt.NDArray[np.number],
     ) -> None:
-        """Apply the callable to the values of every group of a range."""
+        """Write the result of the callable for every group of a range into ``ret``."""
         for g in range(first, last):
             n = counts[g]
             if n > 0:
@@ -708,8 +708,8 @@ def _call_operation(
     order: RavelOrder,
     **kwargs: Any,
 ) -> AResult:
-    """Call an operation of this backend with flat values along no axis (the
-    place of ``order`` in the signature is the backend's)."""
+    """Call an operation of this implementation with flat values along no axis (the
+    place of ``order`` in the signature is the implementation's)."""
     return op(group_idx, values, size, fill_value, order, dtype, None, **kwargs)
 
 
@@ -718,7 +718,7 @@ def build_temporal_ops(
     tick_ops: Mapping[str, Callable[..., AResult]],
 ) -> dict[str, Callable[..., tuple[AResult, AFillValue]]]:
     """The temporal operation of every function: the policy of the package
-    composed with the operations of this backend, whose kernels take
+    composed with the operations of this implementation, whose kernels take
     temporal values as they are."""
     ops: dict[str, Callable[..., tuple[AResult, AFillValue]]] = {}
     for name in function_names():

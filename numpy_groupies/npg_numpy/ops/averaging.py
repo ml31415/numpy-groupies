@@ -1,5 +1,5 @@
 """The averaging operations of the numpy implementation: the mean, the variance,
-the standard deviation and the trapezoidal integration."""
+the standard deviation, the skewness and the kurtosis."""
 
 from collections.abc import Callable
 from typing import cast
@@ -23,7 +23,7 @@ from numpy_groupies.validation import (
 
 
 def _integer_bound(a: npt.NDArray[np.number]) -> int:
-    """The largest magnitude among the integer values ``a``, which are not empty."""
+    """The largest magnitude in the non-empty integer array ``a``."""
     return max(int(a.max()), -int(a.min()))
 
 
@@ -79,8 +79,8 @@ def _central_moments(
     a: npt.NDArray[np.number],
     size: int,
 ) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.floating], npt.NDArray[np.floating], npt.NDArray[np.floating]]:
-    """The counts and the sums of the 2nd, 3rd and 4th powers of the deviations from the group mean,
-    centered on the first value of the group first.
+    """The counts, and the sums of the 2nd, 3rd and 4th powers of the deviations from the group mean;
+    the deviations are first taken from the first value of the group.
     """
     counts = np.bincount(group_idx, minlength=size)
     origins = first_op(group_idx, a, size, 0, dtype=a.dtype)

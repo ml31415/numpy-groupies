@@ -66,7 +66,7 @@ array_k = build_custom_kernel(
     rule=rule_object,
     fill_default=0,
     nans=False,
-    # the values of a dtype numba has none for (float16, object, float128)
+    # the dtypes the driver does not place (float16, float128, objects, strings, dates and durations)
     fallback=aggregate_np,
     placeable=_is_placeable,
     post=blocks_to_object_array,

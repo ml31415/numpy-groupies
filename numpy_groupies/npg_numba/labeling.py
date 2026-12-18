@@ -11,11 +11,11 @@ The keys of the table (``npg_numba.hashing``):
   merges nothing.
 
 What numba cannot read (objects, long double, void) goes to the numpy
-backend.  From python the keys of a big column are labelled in chunks across
+implementation.  From python the keys of a big column are labelled in chunks across
 the threads (``mt.LABEL_MT_MIN_VALUES``), bit for bit as the sequential pass;
 byte patterns and jitted calls are sequential.  The table wins where values
 repeat or arrive unsorted; on a sorted column of distinct values the sort of
-the numpy backend is quicker.
+the numpy implementation is quicker.
 
 The labels are non-negative, dense and the same in every process.
 """
@@ -78,7 +78,7 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike
     :func:`numpy_groupies.npg_numpy.labeling.to_labels` counts them;
     ``sort=True`` counts them in the sorted order of the distinct values.  The
     labels are of ``dtype`` (``intp`` by default; from jitted code a numpy
-    integer type or its dtype).  Every dtype of the numpy backend is taken,
+    integer type or its dtype).  Every dtype of the numpy implementation is taken,
     from jitted code those numba has a type for.
 
         >>> to_labels([3, 1, 3, 2]).labels
@@ -115,7 +115,7 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike
     elif kind in "SU":
         labels, first_row, count = _label_pattern_column(_byte_patterns(arr, width), labels_dtype)
     else:
-        # the objects, which numba cannot read and the numpy backend hashes,
+        # the objects, which numba cannot read and the numpy implementation hashes,
         # and the dtypes without a numba type
         return to_labels_np(arr, sort=sort, dtype=labels_dtype)
     # the value of every label is the value it appeared with first
@@ -195,8 +195,7 @@ def _complex_patterns(
 
 
 def factorize(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = np.intp) -> Factorization:
-    """:func:`to_labels` under the name of ``pandas.factorize``, which labels
-    alike."""
+    """:func:`to_labels`, named like ``pandas.factorize``, which labels alike."""
     return to_labels(values, sort=sort, dtype=dtype)
 
 
@@ -304,7 +303,7 @@ def _factorize_overload(values: Any, sort: bool = False, dtype: Any = None) -> C
 
 @njit_stable
 def _new_labels(rows: int, labels_type: Any, labels_max: int, dtype_name: str) -> npt.NDArray[np.integer[Any]]:
-    """The labels of the rows to be written, refused where the dtype is too
+    """An empty labels array of ``rows`` entries, refused where the dtype is too
     narrow for them - see :func:`numpy_groupies.npg_numpy.labeling.check_label_room`."""
     if rows - 1 > labels_max:
         raise OutOfRangeError(LABELS_DO_NOT_FIT_PREFIX + dtype_name + ".")
@@ -333,7 +332,7 @@ def _ranked(labels: npt.NDArray[np.integer[Any]], order: npt.NDArray[np.int64]) 
 
 @njit_stable
 def _rank_of(order: npt.NDArray[np.int64]) -> npt.NDArray[np.int64]:
-    """The place of every position in the order - the order undone."""
+    """The place of every position in the order: the inverse of the permutation ``order``."""
     rank = np.empty(order.shape[0], dtype=np.int64)
     for i in range(order.shape[0]):
         rank[order[i]] = i
@@ -438,9 +437,9 @@ def _label_values(
     the label of an empty slot is 0, so no key value needs a reserved marker.
     Two fifths of the slots stay empty, which ends every probe.
 
-    The pass stops with a -1 where the table is three fifths full - the caller
+    The pass returns -1 where the table is three fifths full - the caller
     then hands a bigger table over and the pass continues where it stopped -
-    and with a -2 where a new value is one more than the cap allows, or where
+    and -2 where a new value is one more than the cap allows, or where
     another chunk of the parallel labelling has given up already: the flag is
     shared, and looked at only where a new value turns up."""
     mask = table.shape[0] - 1
@@ -569,7 +568,7 @@ def _label_rows(
     compared byte by byte, so a collision of the hashes costs a comparison and
     merges nothing.
 
-    The pass gives up with a -1 where the table is three fifths full - the
+    The pass returns -1 where the table is three fifths full - the
     caller then hands a bigger table over and the pass continues where it
     stopped."""
     mask = table.shape[0] - 1
@@ -683,7 +682,7 @@ def _complex_patterns128(values: npt.NDArray[np.complex128]) -> npt.NDArray[np.u
 
 @njit_stable
 def _complex_patterns64(values: npt.NDArray[np.complex64]) -> npt.NDArray[np.uint8]:
-    """The complex64 values as the rows of a byte matrix: the bits of their two parts."""
+    """The complex64 values as the rows of a byte matrix: the folded bits of their two parts."""
     parts = np.ascontiguousarray(values).view(np.float32)
     bits = parts.view(np.int32).copy()
     _fold_complex(parts, bits, _NAN_BITS_32)

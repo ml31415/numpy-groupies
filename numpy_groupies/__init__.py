@@ -6,7 +6,7 @@ else numpy, else pure python); every function is also a name of its own
 
 The implementations are the modules ``npg_numpy``, ``npg_numba``, ``npg_purepy`` and their aggregates
 ``aggregate_np``, ``aggregate_nb``, ``aggregate_py``; ``aggregate_numpy``, ``aggregate_numba`` and
-``aggregate_purepy`` are the modules under their old names.  A name of an implementation is ``None``
+``aggregate_purepy`` are the same modules, kept as aliases.  A name of an implementation is ``None``
 where its package is missing; pure python is always there.
 """
 
@@ -105,7 +105,7 @@ if TYPE_CHECKING:
     factorize: ToLabels | None
     to_labels_np: ToLabels | None
     to_labels_nb: ToLabels | None
-    # the names the functions of the group indices had before
+    # aliases of the labelling functions
     label_contiguous_1d: Callable[[npt.NDArray[np.number]], npt.NDArray[np.intp]] | None
     relabel_groups_unique: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
     relabel_groups_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
@@ -116,9 +116,9 @@ if TYPE_CHECKING:
 
 
 # ---------------------------------------------------------------------------
-# the backends
+# the implementations
 #
-# A backend is the module of its implementation: aggregate and per-function
+# An implementation is a module: aggregate and per-function
 # entry points as attributes (the numba kernels too, which jitted code can
 # reach; a plain python object is no numba type, a module attribute is).
 
@@ -131,11 +131,11 @@ aggregate: Aggregate
 aggregate_np: Aggregate | None
 aggregate_nb: Aggregate | None
 # pure python is always there and keeps its own type: it answers with a list
-# where the numpy based backends answer with an array
+# where the numpy and numba implementations answer with an array
 aggregate_py = npg_purepy.aggregate
 aggregate_purepy = npg_purepy
 
-# old module name kept in sys.modules, so the import path stays
+# registered so that ``import numpy_groupies.aggregate_purepy`` works
 sys.modules["numpy_groupies.aggregate_purepy"] = npg_purepy
 
 try:
@@ -162,7 +162,7 @@ except ImportError:
     step_count = None
     step_indices = None
 
-    # pure python is the only backend: it answers with a list and gathers a list
+    # pure python is the only implementation: it answers with a list and gathers a list
     aggregate = cast("Aggregate", aggregate_py)
     from numpy_groupies.npg_purepy import unpack
 else:
@@ -195,7 +195,7 @@ else:
 try:
     import numba
 except ImportError:
-    # no numba, no numba backend (the benchmarks ask for the old name first)
+    # no numba, no numba implementation
     npg_numba = None
     aggregate_nb = None
     aggregate_numba = None
@@ -207,7 +207,7 @@ else:
     from numpy_groupies.npg_numba import aggregate, step_count, step_indices, unpack, unpack_into
     from numpy_groupies.npg_numba.labeling import factorize, to_labels
 
-    # numba wins as the aggregate of the package
+    # numba is the default aggregate of the package
     aggregate_nb = aggregate
     aggregate_numba = npg_numba
     to_labels_nb = to_labels
@@ -231,7 +231,8 @@ _functions = bind_functions(aggregate, function_names())
 globals().update(_functions)
 
 # the names a pandas user looks for: ``count`` and ``size`` are the ``len`` -
-# every value of the group, the nans as well (``nanlen`` leaves them out)
+# every value of the group, the nans as well (``nanlen`` leaves them out, and so does ``GroupBy.count``,
+# as in pandas)
 agg = aggregate
 count = _functions["len"]
 size = _functions["len"]

@@ -626,7 +626,8 @@ def test_position_or_count_refuses_temporal_fill(impl, func, layout):
 def test_temporal_fill_of_numbers_is_refused(impl, func, dtype, fill):
     # answer of functions over numbers holds no date and no duration: numpy
     # casts one into the other (five seconds into 5, date into seconds since
-    # the epoch), numba refused with TypingError - which is no TypeError
+    # the epoch), and a compiled kernel would refuse it with a TypingError,
+    # which is no TypeError
     group_idx = np.array([0, 0, 2])
     a = np.array([1, 2, 3], dtype=dtype)
     with pytest.raises(TypeError, match="is no number"):

@@ -39,6 +39,6 @@ def test_numba_callable_cache_construction(monkeypatch):
     for _ in range(3):
         npg_numba.aggregate(group_idx, a, func=func)
 
-    # the loop is built once and reused - the cache of the backend is bounded
-    # and holds it (dict.setdefault used to build it on every call)
+    # the loop is built once and reused - the cache of the implementation is
+    # bounded and holds it
     assert len(constructed) == 1

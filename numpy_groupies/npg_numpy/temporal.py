@@ -1,5 +1,5 @@
-"""The temporal operations of the numpy backend, one per function, built from the policy of
-``numpy_groupies.temporal`` and the operations of the backend. Mean, median and quantile have exact
+"""The temporal operations of the numpy implementation, one per function, built from the policy of
+``numpy_groupies.temporal`` and the operations of the implementation. Mean, median and quantile have exact
 tick operations here; every other function is exact on the ticks with its numeric operation.
 """
 
@@ -27,7 +27,7 @@ def _call_by_keyword(
     order: RavelOrder,
     **kwargs: Any,
 ) -> AResult:
-    """Call an operation of this backend, the arguments after the values by keyword."""
+    """Call an operation of this implementation, the arguments after the values by keyword."""
     return op(group_idx, values, size, fill_value=fill_value, dtype=dtype, **kwargs)
 
 
@@ -99,7 +99,8 @@ def _nan_tick_op(op: Callable[..., AResult]) -> Callable[..., AResult]:
     return nan_op
 
 
-# the tick operations by function name; the nan forms set the flag of the missing value
+# the tick operations by function name; the nan forms of mean and median set the nan flag, the policy drops
+# the NaT rows of the quantile ones
 _TICK_OPS: dict[str, Callable[..., AResult]] = {
     "mean": _tick_mean,
     "nanmean": _nan_tick_op(_tick_mean),
@@ -122,7 +123,7 @@ def _resolve_flag_operation(name: str) -> Callable[..., AResult] | None:
 
 
 def build_temporal_ops(op_dict: Mapping[str, Callable[..., AResult]]) -> dict[str, Callable[..., tuple[AResult, Any]]]:
-    """The temporal operation of every function, also of the ones the backend lacks (the temporal policy
+    """The temporal operation of every function, also of the ones the implementation lacks (the temporal policy
     refuses those first).
     """
     ops: dict[str, Callable[..., tuple[AResult, Any]]] = {}

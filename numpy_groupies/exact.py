@@ -1,5 +1,6 @@
-"""The exact mean of integers where float64 would round it, and the cut of an exact quotient
-towards zero that the mean, median and quantile of temporal values take."""
+"""The exact mean of integers where float64 would round it, the cut of an exact quotient towards zero
+that the mean, median and quantile of temporal values take, and the tick between two ticks
+(``interpolate_ticks``)."""
 
 from typing import Any, TypeVar, cast
 
@@ -54,7 +55,8 @@ def exact_integer_group_mean(
     fill_value: AScalar | DefaultFillMarker,
     dtype: np.dtype,
 ) -> npt.NDArray[np.inexact] | npt.NDArray[np.integer]:
-    """Per-group mean of integer values, exact where float64 would round (e.g. datetime64 ticks beyond +/-2**53).
+    """The mean of every group of integer values, exact where float64 would round it (e.g. datetime64 ticks
+    beyond +/-2**53).
 
     32-bit limbs (16-bit above 2**21 values, so that limb sums stay exact in float64) are summed with
     ``bincount`` and combined as python integers.  An integer dtype (the ticks of dates and durations)

@@ -18,10 +18,6 @@ from numpy_groupies.npg_numba.kernel.checks import read_itemsize, resolve_max_gr
 from numpy_groupies.npg_numba.mt import MachineLimits
 from numpy_groupies.validation import check_size_fits_memory, count_groups
 
-# ns per value of the sequential kernel of every group-path operation
-# (``NS_PER_VALUE_*`` in ``ops``), measured on the machine of
-# docs/benchmarks.md; it enters the gate through the fixed cost of the parallel path
-
 # the scratch of a ``reduce_group``, by the size of the largest block and the
 # dtype of the values: a buffer, or a few of them; the slots of the string
 # tables of nunique and mode are a pair, the rows of the slots and the
@@ -59,6 +55,9 @@ def _group_drivers(
     dtype)`` allocates what it needs beside the block.  The parallel driver
     cuts the groups into ranges (``group_mt_setup``), one scratch per range,
     so nothing is folded and the result equals the sequential one bit for bit.
+    ``ns_per_value`` is the cost per value of the sequential kernel (``NS_PER_VALUE_*`` in ``ops``),
+    measured on the machine of docs/benchmarks.md; it enters the gate through the fixed cost of the
+    parallel path.
     """
     n_extras = len(func_extras(name))
 

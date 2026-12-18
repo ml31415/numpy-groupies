@@ -41,8 +41,9 @@ def _arg_scan_factory(nans: bool, greater: bool) -> Callable[..., int]:
         fill_value: float,
         start: int,
     ) -> int:
-        """The index of the best value of every group, and the fault of the
-        indices (a number: an exception cannot leave the parallel region).
+        """The fault of the indices (a number: an exception cannot leave the
+        parallel region); the position of the best value of every group is
+        written into ``out``.
 
         ``out`` holds positions of the whole input (``start`` is the offset of
         the chunk), ``running`` the best value, ``pending`` the groups without
@@ -121,7 +122,7 @@ def _arg_mt_driver_factory(
     driver: Callable[..., npt.NDArray[np.int64]],
     greater: bool,
 ) -> Callable[..., npt.NDArray[np.int64]]:
-    """The parallel driver of the argmax (the greater one) and the argmin."""
+    """The parallel driver of the argmax (``greater=True``) or the argmin."""
     scan = _arg_scan_factory(nans, greater)
     name = "argmax" if greater else "argmin"
 

@@ -2,7 +2,7 @@
 operation, the output dtype and the fill value, runs the operation and shapes the answer.
 
 The operation table is the caller's, so the comparison backends of the benchmarks (pandas, polars,
-ufuncs) use it too.  The numba backend validates in its own operations and does not come through here
+ufuncs) use it too.  The numba implementation validates in its own operations and does not come through here
 (``npg_numba.dispatching``).  ``aliasing`` (the numpy aliases) is defined here as well.
 """
 
@@ -117,12 +117,13 @@ def aggregate_with(
     skip_negative_idx: bool = False,
     **kwargs: Any,
 ) -> AResult:
-    """The answer of one call of a numpy based backend.
+    """The result of one call through the operation table ``dispatch``: the one of the numpy implementation,
+    or of a comparison backend of the benchmarks.
 
     Rows of a skipped negative label are taken out before the operation and given back after
     (``inputs.drop_skipped_rows``).
     """
-    # out= exists for signature parity with the numba backend
+    # out= exists for signature parity with the numba implementation
     if out is not None:
         raise NotImplementedError(OUT_ONLY_NUMBA)
 
@@ -139,7 +140,7 @@ def aggregate_with(
     # its dtype
     a = resolve_value_column(a)
     fill_value = unwrap_scalar_fill(fill_value)
-    # the fill, the dtype and the function's own arguments are checked before the input, as in every backend
+    # the fill, the dtype and the function's own arguments are checked before the input, as in every implementation
     fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(a, "dtype", None))
     check_function_arguments(funcname, kwargs)
     if funcname == "topk":
@@ -157,7 +158,7 @@ def aggregate_with(
     )
     call_idx, call_a = group_idx, a
     group_idx, a, flat_size, ndim_idx = validated[:4]
-    # rows of the call, skipped ones included: the dtype of a sum counts them (all backends)
+    # rows of the call, skipped ones included: the dtype of a sum counts them (all implementations)
     n_rows = len(group_idx)
     # a narrower integer dtype: computed in the derived dtype, range checked, then cast
     narrowing = None
@@ -223,8 +224,9 @@ def aggregate_with(
         if is_scalar_input(a):
             # (a callable is handed the values of a group, which one value is not)
             check_scalar_input(funcname)
-        # a callable decides the dtype of its answer and its fill once it has answered (apply_callable_per_group)
-        # the groups are collected first, a reference a group (the answer is checked in its dtype once known)
+        # a callable decides the dtype and the fill of its result once it has run (apply_callable_per_group):
+        # the groups are collected first, one reference per group, and the result is checked in its dtype
+        # once that is known
         check_call_result_fits_memory(validated, size, axis, None, np.dtype(object).itemsize)
         ret = op(group_idx, a, flat_size, fill_value=fill_value, dtype=dtype)
     else:

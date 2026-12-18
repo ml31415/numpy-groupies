@@ -1,5 +1,5 @@
 """The entry point of the numpy implementation: ``aggregate`` behind the driver
-the numpy based backends share.
+(``driver.aggregate_with``) it shares with the comparison backends of the benchmarks.
 """
 
 from collections.abc import Callable, Sequence
@@ -54,7 +54,7 @@ def aggregate(
 
 aggregate.__doc__ = (
     """
-    This is the pure numpy implementation of aggregate.
+    This is the numpy implementation of aggregate.
     """
     + aggregate_common_doc
 )

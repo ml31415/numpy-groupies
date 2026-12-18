@@ -605,8 +605,8 @@ def test_order_functions_follow_numpy_lexicographic(impl, func, form):
 
 @pytest.mark.parametrize("func", complex_order_funcs + complex_arg_funcs)
 def test_order_functions_are_not_rejected_by_numba(func):
-    # the numba kernels used to refuse complex values here; they compare the two
-    # parts themselves now, so they have to agree with the numpy implementation
+    # the numba kernels compare the two parts themselves, so they agree with the
+    # numpy implementation
     group_idx = np.array([0, 0, 1, 1, 2, 2])
     a = np.array([1 + 9j, 1 - 1j, 3 + 0j, 2 + 5j, -0.0 + 0j, 0.0 - 0j])
 

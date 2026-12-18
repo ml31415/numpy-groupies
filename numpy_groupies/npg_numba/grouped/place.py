@@ -37,7 +37,7 @@ def place_values(
 
 
 # the placement runs over threads where there are at least 2 values per counter
-# (counters are 8 bytes: under 4 bytes a value)
+# (one 8-byte counter per two values is 4 bytes of counters per value)
 _PLACE_VALUES_PER_COUNTER = 2
 # counters of two chunks are 16 cells (two cache lines) apart
 _PLACE_PADDING = 16
@@ -113,8 +113,8 @@ def group_mt_setup(
     n_threads: int,
     skip_negative_idx: bool,
 ) -> GroupMTSetup | None:
-    """Gate, counting sort and range cut for every operation of this shape;
-    None keeps the call sequential.  Callers unpack it before their prange:
+    """The counts, block starts, placed values, range edges and largest blocks of an operation of this
+    shape (``GroupMTSetup``), or ``None`` where the call stays sequential.  Callers unpack it before their prange:
     numba's Optional-to-payload cast fires inside prange bodies even when the
     value is valid."""
     n_values = group_idx.size

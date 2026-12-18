@@ -815,9 +815,8 @@ def test_check_complex_dtype_refuses(func, a_dtype, dtype):
     ids=_named,
 )
 def test_check_integer_answers_refuses(answers, dtype, message):
-    """The first integer answer a narrower integer dtype cannot hold is
-    refused with an ``OutOfRangeError``, not wrapped - in the
-    order of the answer, the one compiled code meets first."""
+    """The first integer answer, in the order of the rows, that a narrower integer dtype cannot hold
+    is refused with an ``OutOfRangeError``, not wrapped."""
     with pytest.raises(OutOfRangeError) as raised:
         check_integer_answers(answers, dtype)
     assert str(raised.value) == message
@@ -833,11 +832,9 @@ def test_check_integer_answers_refuses(answers, dtype, message):
     ids=_named,
 )
 def test_dtype_value_errors_are_one_public_family(error, bases):
-    """A value a dtype does not hold is a ``DtypeValueError``, a ``ValueError``
-    as it was since 0.16: out of its range an ``OutOfRangeError``, caught by
-    ``except OverflowError`` as numpy's own was before, inside it but held
-    only with a loss a ``LossyConversionError`` - the classes of the
-    rule book, public from the package."""
+    """A value a dtype does not hold is a ``DtypeValueError``, a ``ValueError``: out of its range an
+    ``OutOfRangeError``, also an ``OverflowError``, inside it but held only with a loss a
+    ``LossyConversionError`` - the classes of the rule book, public from the package."""
     assert error.__bases__ == bases
     assert getattr(validation, error.__name__) is error
 

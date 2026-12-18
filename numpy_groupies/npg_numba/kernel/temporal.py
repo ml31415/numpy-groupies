@@ -257,7 +257,7 @@ class TickKernel(NamedTuple):
 
     ``pair``   the tick kernel: its ``nan`` form leaves a NaT out, the
                ``plain`` one answers NaT for its group
-    ``scale``  the factor on the quantile (the percentile argues in percent)
+    ``scale``  the factor on the quantile (the percentile takes percent)
     """
 
     pair: KernelPair

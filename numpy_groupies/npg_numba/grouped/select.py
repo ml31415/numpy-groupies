@@ -20,7 +20,7 @@ def count_valid_plain(
     counts: npt.NDArray[np.int64],
     starts: npt.NDArray[np.int64],
 ) -> int:
-    """The number of usable values of group g, 0 if a nan poisons the group.
+    """The number of usable values of group g, 0 if the block holds a nan.
     The block is scanned in place (a copy would write every value twice)."""
     begin: int = starts[g]
     size_g: int = counts[g]
@@ -189,7 +189,7 @@ def _partition_hoare(arr: npt.NDArray[Any], lo: int, hi: int, pivot: Any) -> int
     """Two pointers, swapping what stands on the wrong side of the pivot.
 
     Afterwards ``arr[lo:j+1]`` is at most the pivot and ``arr[j+1:hi]`` at
-    least it; ``j`` is handed back.
+    least it; returns ``j``.
     """
     i = lo - 1
     j = hi
@@ -234,7 +234,7 @@ def _gather_equal(arr: npt.NDArray[Any], lo: int, hi: int, pivot: Any) -> int:
 
 @njit_stable
 def _order_by_insertion(arr: npt.NDArray[Any], lo: int, hi: int) -> None:
-    """A short range in order, by insertion."""
+    """Order ``arr[lo:hi]`` in place by insertion."""
     for i in range(lo + 1, hi):
         v = arr[i]
         j = i - 1

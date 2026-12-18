@@ -338,7 +338,7 @@ def test_bare_kernel_reads_unit_of_fill(func):
 
 # ``int`` of a fraction cuts it towards zero, the rule of the ticks
 
-# the twins of the interpolation between two ticks: python's and numba's
+# the two forms of the interpolation between two ticks: python's and numba's
 _INTERPOLATIONS = {"python": interpolate_ticks, "compiled": _interpolate_ticks}
 
 
@@ -362,7 +362,7 @@ def test_interpolation_of_ticks_is_exact_over_whole_int64_range(rng, interpolate
 @pytest.mark.parametrize("interpolate", list(_INTERPOLATIONS))
 def test_interpolation_of_ticks_refuses_fraction_outside_unit_interval(interpolate, gamma):
     # the fraction of the way between two ticks is in [0, 1]: one outside, a
-    # nan or an infinity, would extrapolate or answer garbage - both twins
+    # nan or an infinity, would extrapolate or answer garbage - both forms
     # refuse it in the same words, the compiled one in compiled code too
     kernel = _INTERPOLATIONS[interpolate]
     with pytest.raises(ValueError, match=re.escape(INTERPOLATION_FRACTION_OUT_OF_RANGE)):

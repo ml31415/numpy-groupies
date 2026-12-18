@@ -92,7 +92,7 @@ def test_hash_spreads_low_bits():
         assert len(slots) > 800
 
 
-# the vectors of the reference implementation, MurmurHash3_x64_128 with the
+# the published test vectors of MurmurHash3_x64_128 with the
 # seed 0: the first half of the hash of the text
 _MURMUR3_VECTORS = [
     (b"", 0x0000000000000000),

@@ -17,7 +17,7 @@ def _trapezoid_state_bytes(layout: StateLayout) -> int:
 
 
 class TrapezoidState(NamedTuple):
-    """``out`` is the integral and the answer, ``prev`` the previous sample,
+    """``out`` is the integral, the result array, ``prev`` the previous sample,
     ``pending`` the groups awaiting their first sample, ``untouched`` the
     groups without values."""
 

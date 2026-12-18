@@ -42,7 +42,7 @@ def bind_uaggregate(
         **kwargs: Any,
     ) -> AResult | list[Any]:
         """
-        The aggregate of the group of every element of ``a``: ``aggregate(...)[group_idx]``.
+        The aggregate of the group of every item of ``a``: ``aggregate(...)[group_idx]``.
         Takes the arguments of ``aggregate``; ``skip_negative_idx=True`` is refused (a skipped item has no group).
 
         By example:

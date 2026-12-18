@@ -1,7 +1,7 @@
 """The table of the functions of the package (``FUNCTIONS``) and what is asked of it.
 
-Per function: default fill, result type, own arguments, shape of the answer.  Also ``bind_functions``,
-which binds names to the aggregate of a backend.  Must not import numpy: the pure python
+Per function: default fill, result type, own arguments, shape of the result.  Also ``bind_functions``,
+which binds names to the aggregate of an implementation.  Must not import numpy: the pure python
 implementation is loaded before numpy is known to be available.
 """
 
@@ -65,7 +65,7 @@ class FunctionSpec(NamedTuple):
 
 _DDOF = (Extra("ddof", "int", 0),)
 
-# the functions of the package, in the order they are listed in
+# the functions of the package (the dict keeps their order)
 FUNCTIONS: dict[str, FunctionSpec] = {
     "sum": FunctionSpec(0),
     "prod": FunctionSpec(1),
@@ -142,8 +142,8 @@ def takes_strings(name: object) -> bool:
 
 
 def hands_out_values(name: object) -> bool:
-    """Whether a group is answered with one of its values (first, min, mode, ...), so the result has
-    their type; ``sort`` and ``topk`` hand out values too, in a shape of their own (not counted here)."""
+    """Whether a group is answered with one of its values (first, min, mode, topk, ...), so the result has
+    their type; ``sort`` is not counted here (it answers one value per item)."""
     spec = function_spec(name)
     return spec is not None and spec.result is None and not spec.one_per_item and spec.strings
 
@@ -241,8 +241,8 @@ aggregate_common_doc = """
         ``a[j]``; ``a`` is still 1D (or scalar), of length ``group_idx.shape[1]``.
         Nothing deeper than two dimensions names a group without an ``axis``.
     a:
-        the values to aggregate: a one-dimensional array, or a scalar for
-        ``sum``, ``prod`` and ``len``.
+        the values to aggregate: a one-dimensional array, a multi-dimensional one
+        with ``axis``, or a scalar for ``sum``, ``prod`` and ``len``.
     func: default='sum'
         the function, by name (``func='max'``) or by an alias such as ``np.max``
         or the builtin ``max`` (see ``registry.py``), or a callable.
@@ -309,7 +309,7 @@ def bind_functions(
     names: Iterable[str],
     doc: str | None = None,
 ) -> dict[str, Callable[..., Any]]:
-    """One entry point per function name: the backend's ``aggregate`` with ``func`` bound."""
+    """One entry point per function name: the implementation's ``aggregate`` with ``func`` bound."""
     return {name: _bind_one(func, name, doc) for name in names}
 
 

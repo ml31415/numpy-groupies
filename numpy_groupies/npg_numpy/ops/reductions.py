@@ -1,5 +1,5 @@
-"""The streaming reductions of the numpy implementation: one number per group,
-without the values in any particular order."""
+"""The reductions of the numpy implementation: one number per group, computed in
+one pass over the values, without sorting them."""
 
 from typing import Any, cast
 

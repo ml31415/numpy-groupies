@@ -85,8 +85,8 @@ try:
     import polars
 except ImportError:  # pragma: no cover - polars is optional
     polars = None
-# why an optional participant is not there: the library is missing, or it is
-# one the participant cannot answer the package with
+# why an optional participant is missing: its library is not installed, or it
+# cannot take the calls of the package
 _MISSING_PARTICIPANTS: dict[str, str] = {}
 try:
     from numpy_groupies.benchmarks import _numbagg
@@ -238,7 +238,7 @@ def benchmark_data(size=5e5, seed=100, groups=1000):
 
 
 def temporal_benchmark_data(size=5e5, seed=100, groups=1000, *, kind):
-    """The temporal twin of ``benchmark_data``: a tick per value, a fifth of
+    """The temporal counterpart of ``benchmark_data``: a tick per value, a fifth of
     them the zero of the dtype and a fifth of the rest NaT in ``nana``.
 
     The ticks one day after the epoch keep the mean on the exact fast path
@@ -412,7 +412,7 @@ def _merge_runs(tables):
         for col in zip(*(t[func_name] for t in tables)):
             failures = [c for c in col if c in (ERROR_CELL, FAIL_CELL)]
             if failures:
-                # a run that failed speaks for all of them
+                # one failed run marks the cell
                 merged.append(failures[0])
                 continue
             numbers = [c for c in col if isinstance(c, float)]
@@ -429,8 +429,8 @@ CELL_WIDTH = 12
 NO_IMPL = "----"
 ERROR_CELL = "ERROR"
 FAIL_CELL = "FAIL"
-# the reference paths are timed once whatever --repeat says: their number is
-# a ratio, not a result
+# the pure python implementation and the reference are slow: timed once whatever
+# --repeat says, only their ratio to the others is of interest
 MAX_REPEAT = {"purepy": 1, "grouploop": 1}
 
 
@@ -552,8 +552,8 @@ def select_funcs(names: str | None) -> tuple[Any, ...]:
 
 def select_temporal_funcs(names: str | None) -> dict[str, tuple[Any, ...]]:
     """The temporal functions named in ``names`` per dtype, or all of them; a
-    name one dtype lacks is left out of its block (``--funcs min,sum`` is the
-    sum of the durations only)."""
+    name one dtype lacks is left out of its block (``--funcs min,sum`` leaves
+    the sum out of the datetime64 block)."""
     known: dict[str, Any] = {}
     for _, _, kind_funcs in TEMPORAL_TABLE:
         known.update({_func_name(func): func for func in kind_funcs})
@@ -776,12 +776,12 @@ reductions have nothing to split over the threads on flat values.""",
     parser.add_argument(
         "--purepy",
         action="store_true",
-        help="the pure-Python implementation, the reference the others are checked against",
+        help="the pure-Python implementation",
     )
     parser.add_argument(
         "--grouploop",
         action="store_true",
-        help="the reference implementation, the group loop the backends are measured against",
+        help="the reference, a plain group loop the implementations are measured against",
     )
     parser.add_argument(
         "--ufunc", action="store_true", help="the ufunc.at-based implementation, incomplete and for comparison only"

@@ -1,7 +1,7 @@
-"""The fill values of the package: the ``DEFAULT_FILL_VALUE`` sentinel, the
-per-function defaults and the resolution of a fill value against a dtype.
+"""The fill values of the package: the per-function defaults and the resolution of a fill value
+(``DEFAULT_FILL_VALUE``, defined in ``validation``, among them) against a dtype.
 
-This module must not import numpy: the pure python implementation is loaded
+This module must not import numpy at import time: the pure python implementation is loaded
 before numpy is known to be available, and has to work without it.
 """
 
@@ -32,7 +32,7 @@ from numpy_groupies.validation import (
     check_position_or_count_fill,
     check_requested_dtype,
     check_temporal_dtype,
-    # (the kernels of the numba backend ask the words of a fill of another kind here)
+    # (re-exported for the kernels of the numba implementation)
     fill_kind_refusal,  # noqa: F401
     holds_nan,
     is_complex_dtype,
@@ -114,7 +114,7 @@ def resolve_fill_value(
         and key not in forced_real_float_types
     ):
         # a nan of a complex output has to be a nan in both parts, so the
-        # backends agree with the numpy kernels (nan+nanj for an empty sum)
+        # implementations agree with the numpy kernels (nan+nanj for an empty sum)
         value = nan_of(dtype)
     return list(value) if isinstance(value, list) else value
 
