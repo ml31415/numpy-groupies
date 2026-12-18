@@ -2,7 +2,7 @@
 shapes of the answers."""
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, cast
 
 import numpy as np
@@ -226,17 +226,27 @@ def _size_tuple(size: int | tuple[int, ...] | npt.NDArray[np.integer]) -> tuple[
     return tuple(int(s) for s in size)
 
 
+def _check_cells_fit_memory(dims: Iterable[Any], func_name: str | None) -> None:
+    """Refuse a result of the dimensions ``dims`` whose cells would not fit the machine's memory limit at one
+    byte each, and so in no dtype, before ``np.ravel_multi_index`` counts them in intp and refuses them in
+    numpy's words; ``check_call_result_fits_memory`` asks again with the bytes of the answer.  A result per
+    row has no cell per group.  Labels ``[[0, 2**63], [0, 1]]`` of uint64 ask for ``2**64 + 2`` cells.
+    """
+    if not answers_one_per_item(func_name):
+        # (counted in python: numpy's product of the dimensions wraps)
+        check_result_fits_memory(math.prod(int(dim) for dim in dims), 1)
+
+
 def _ravel_group_idx(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     axis: int,
-    size: Any,
+    n_groups: Any,
     order: RavelOrder,
     is_offset: bool = False,
     skip_negative_idx: bool = False,
 ) -> tuple[Any, Any]:
     ndim_a = a.ndim
-    size_in = count_groups(group_idx) if size is None else size
     group_idx_in = group_idx
     # the cells of a skipped negative label, which raveling would put into another row
     skipped = _skipped_cells(group_idx, a.shape, axis) if skip_negative_idx else None
@@ -260,28 +270,17 @@ def _ravel_group_idx(
                 ii_shape[ii] = s
                 ii_idx = np.arange(s).reshape(ii_shape)
             labels.append(ii_idx)
-        size.append(size_in if ii == axis else s)
-    if ravel and skipped is not None and size_in == 0:
+        size.append(n_groups if ii == axis else s)
+    if ravel and skipped is not None and n_groups == 0:
         # every label is skipped: there is no group to ravel into
         group_idx = np.full(a.shape, -1, dtype=np.intp)
     elif ravel:
         group_idx = np.ravel_multi_index(labels, size, order=order, mode="raise")
     else:
-        group_idx = _offset_labels(group_idx_in, a.shape, size_in)
+        group_idx = _offset_labels(group_idx_in, a.shape, n_groups)
     if skipped is not None:
         group_idx = np.where(skipped, -1, group_idx)
     return group_idx, size
-
-
-def _count_groups_per_row(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
-    """``validation.count_groups`` of every row of labels: the size of every output dimension."""
-    if group_idx.shape[1] == 0:
-        # labels of no column name no group in any dimension (and numpy's max has no identity)
-        return np.zeros(group_idx.shape[0], dtype=np.intp)
-    largest = np.max(group_idx, axis=1)
-    if group_idx.dtype.kind != "u":
-        largest = np.maximum(largest, -1)
-    return cast("npt.NDArray[np.intp]", largest.astype(np.intp) + 1)
 
 
 def _skipped_cells(
@@ -356,7 +355,7 @@ def validate_input(
 
     if axis is not None:
         return _validate_along_axis(group_idx, a, size, order, axis, func_name, skip_negative_idx, check_bounds)
-    return _validate_labels(group_idx, a, size, order, check_bounds, skip_negative_idx)
+    return _validate_labels(group_idx, a, size, order, check_bounds, func_name, skip_negative_idx)
 
 
 def _validate_along_axis(
@@ -402,9 +401,12 @@ def _validate_along_axis(
     # 1-D values have nothing to unravel (#241)
     unravel_shape = orig_shape if answers_position(func_name) and is_multidim_values else None
 
+    n_groups = count_groups(group_idx) if size is None else size
+    # the groups along the axis in every cell across it
+    _check_cells_fit_memory((*a.shape[:axis], n_groups, *a.shape[axis + 1 :]), func_name)
     is_offset = axis == ndim_a - 1 and order == "C"
     group_idx, size = _ravel_group_idx(
-        group_idx, a, axis, size, order, is_offset=is_offset, skip_negative_idx=skip_negative_idx
+        group_idx, a, axis, n_groups, order, is_offset=is_offset, skip_negative_idx=skip_negative_idx
     )
     flat_size = np.prod(size)
     ndim_idx = ndim_a
@@ -427,6 +429,7 @@ def _validate_labels(
     size: Any,
     order: RavelOrder,
     check_bounds: bool,
+    func_name: str | None,
     skip_negative_idx: bool = False,
 ) -> ValidatedInput:
     """The input of a call without an axis: flat labels, or a row of labels per output dimension raveled."""
@@ -450,7 +453,9 @@ def _validate_labels(
         if skipped is not None:
             group_idx = np.where(skipped, -1, group_idx)
         if size is None:
-            size = _count_groups_per_row(group_idx)
+            # the size of every output dimension, in python ints: a uint64 label beyond int64 wraps in intp
+            size = tuple(count_groups(row) for row in group_idx)
+            _check_cells_fit_memory(size, func_name)
         else:
             if np.isscalar(size):
                 raise ValueError(OUTPUT_SIZE_LENGTH.format(n_dims=len(group_idx)))

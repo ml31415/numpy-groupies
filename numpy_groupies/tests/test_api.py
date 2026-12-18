@@ -41,6 +41,7 @@ from numpy_groupies.validation import (
     FUNC_NOT_A_FUNCTION,
     FUNCTION_TAKES_NO_ARGUMENT,
     OUT_ONLY_NUMBA,
+    RESULT_BEYOND_MEMORY,
     TEMPORAL_VALUES_NOT_SUPPORTED,
 )
 
@@ -548,6 +549,16 @@ _VALIDATION_CASES = [
         {"size": (2, 2, 2)},
         ValueError,
         "or 2-D with one row",
+    ),
+    # the cells of labels of two dimensions beyond memory, counted before numpy counts them in intp: the
+    # reference needs a size for them
+    (
+        "labels of two dimensions of uint64 beyond the memory",
+        np.array([[0, 2**63], [0, 1]], dtype=np.uint64),
+        np.array([1.0, 2.0]),
+        {},
+        OutOfRangeError,
+        re.escape(RESULT_BEYOND_MEMORY),
     ),
     (
         "labels that are no numbers",

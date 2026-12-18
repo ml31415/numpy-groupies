@@ -1092,7 +1092,11 @@ def aggregate_ref_along_axis(
     _refuse_a_topk_out_of_a_matrix(name, a.ndim + 1)
     axis = axis % a.ndim
     moved = np.moveaxis(a, axis, -1)
-    n_groups = max(int(labels.max(initial=-1)) + 1, 0) if size is None else int(size)
+    if size is None:
+        # (no initial -1 for the max: uint64 labels do not hold it)
+        n_groups = max(int(labels.max()) + 1, 0) if labels.size else 0
+    else:
+        n_groups = int(size)
     if name not in _REF_ONE_PER_ITEM:
         # the answer of all the slices: the groups along the axis in every cell across it
         k = resolve_topk_count(kwargs.get("k", 5)) if name == "topk" else 1

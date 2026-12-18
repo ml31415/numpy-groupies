@@ -451,6 +451,9 @@ _REFUSED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3), int).astype("M8[D]"), {"func": "argmax", "fill_value": 2**63, "axis": 1}),
     # an answer larger than the memory: the groups along the axis in every cell across it
     (np.array([0, 2**50]), np.ones((3, 2)), {"func": "sum", "axis": 1}),
+    # (along an axis that is not the last one, cells beyond int64; a label of uint64 beyond int64)
+    (np.array([0, 2**62, 1]), np.ones((3, 2)), {"func": "sum", "axis": 0}),
+    (np.array([0, 2**63, 1], dtype=np.uint64), np.ones((2, 3)), {"func": "sum", "axis": 1}),
 ]
 _ANSWERED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "fill_value": 1.5, "axis": 1}),
