@@ -171,14 +171,14 @@ def _temporal_quantile_ref(values: npt.NDArray[np.generic], q: float, method: st
 def _quantile_ref(values: npt.NDArray[np.number], q: float = 0.5, method: str = "linear") -> Any:
     """Quantile of a group as numpy computes it.
 
-    Complex values are ordered by real part, then imaginary part; dates and durations: ``_temporal_quantile_ref``.
+    Flags are the numbers 0 and 1; complex values are ordered by real part, then imaginary part; dates and durations: ``_temporal_quantile_ref``.
     """
     if values.dtype.kind in "mM":
         return _temporal_quantile_ref(values, q, method)
     if values.dtype.kind != "c":
         # the method is one of the names numpy knows - numpy says so where it is not
         quantile: Callable[..., Any] = np.quantile
-        return quantile(values, q, method=method)
+        return quantile(_as_numbers(values), q, method=method)
     if np.isnan(values).any():
         # a nan in either part makes the value incomparable, and the group
         # answers with a nan, like the median of a complex group does
@@ -226,8 +226,8 @@ def _poisoned_by_a_nan(one_group: Callable[..., Any]) -> Callable[..., Any]:
     return one_group_or_nothing
 
 
-def _as_numbers(values: npt.NDArray[np.floating]) -> np.ndarray:
-    """The values as numbers to integrate; flags as float64 (numpy adds flags as a logical or)."""
+def _as_numbers(values: np.ndarray) -> np.ndarray:
+    """The values as numbers; flags as float64 (numpy adds flags as a logical or and subtracts none)."""
     return values.astype(np.float64) if values.dtype.kind == "b" else values
 
 

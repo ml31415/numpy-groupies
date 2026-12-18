@@ -47,6 +47,9 @@ def test_without_q_asked_for_is_median(impl, block):
         # the complex groups are ordered lexicographically, like the median
         # orders them, and keep their complex dtype
         ("quantile", "a_complex", {"q": 0.5}),
+        # flags are the numbers 0 and 1, which numpy's own quantile refuses
+        ("quantile", "a_flags", {"q": 0.3}),
+        ("nanquantile", "a_flags", {"q": 0.5, "method": "midpoint"}),
     ],
 )
 def test_values_of_block_answer_as_reference(impl, block, func, values, kwargs):
