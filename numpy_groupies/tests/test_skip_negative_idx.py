@@ -21,6 +21,7 @@ from numpy_groupies.tests.helpers import (
     deselect_when,
     func_list,
     is_numba,
+    is_numpy_dtype_for_purepy,
     is_purepy,
     not_purepy,
 )
@@ -162,8 +163,10 @@ def test_refused(impl, case):
 
 
 @deselect_when(
-    lambda impl, case: case.get("out", False) and not is_numba(impl),
-    reason="only the numba backend writes into an array of the caller",
+    lambda impl, case: (
+        (case.get("out", False) and not is_numba(impl)) or is_numpy_dtype_for_purepy(impl, case.get("dtype"))
+    ),
+    reason="only the numba backend writes into an array of the caller; pure python takes python number types alone",
 )
 @pytest.mark.parametrize(
     "case",

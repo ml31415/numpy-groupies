@@ -28,6 +28,7 @@ from numpy_groupies.tests.helpers import (
     deselect_when,
     func_list,
     is_numba,
+    is_numpy_dtype_for_purepy,
     is_purepy,
     not_numba,
     numba_only,
@@ -42,6 +43,7 @@ from numpy_groupies.validation import (
     FUNC_NOT_A_FUNCTION,
     FUNCTION_TAKES_NO_ARGUMENT,
     OUT_ONLY_NUMBA,
+    PUREPY_DTYPE_NOT_PYTHON_NUMBER,
     RESULT_BEYOND_MEMORY,
     TEMPORAL_VALUES_NOT_SUPPORTED,
 )
@@ -250,12 +252,12 @@ def test_fill_value_is_its_own_whatever_was_asked_before(impl, fills):
     well - ``5 == 5.0 == 5 + 0j``, and a sum of integers in int64 takes each
     of them as the integer 5 by its value."""
     group_idx = np.array([0, 2])
-    kwargs = {"func": "sum", "dtype": np.int64}
+    kwargs = {"func": "sum", "dtype": int}
     for fill_value in fills:
         actual = impl.aggregate(group_idx, np.array([1, 2]), fill_value=fill_value, **kwargs)
         desired = aggregate_ref(group_idx, np.array([1, 2]), fill_value=fill_value, **kwargs)
         np.testing.assert_array_equal(actual, desired)
-        assert_requested_dtype(impl, actual, np.int64)
+        assert_requested_dtype(impl, actual, int)
 
 
 @pytest.mark.parametrize("value", scalar_input_values)
@@ -358,7 +360,7 @@ class _SpreadObject:
 # function numba could compile
 _CALLABLE_OBJECTS = [
     (_Spread, {"size": 2}),
-    (_Spread, {"size": 2, "dtype": np.int64}),
+    (_Spread, {"size": 2, "dtype": int}),
     (_Spread, {"axis": 0}),
     (_SpreadObject, {"size": 2}),
     (lambda: np.ptp, {"size": 2}),
@@ -683,6 +685,15 @@ def test_pure_python_path_refuses_callable_answer_no_integer_holds(answer, error
     assert refusal.type is error
 
 
+@pytest.mark.parametrize("dtype", [np.float64, "int64"], ids=["float64", "int64 by name"])
+@pytest.mark.parametrize("func", ["sum", "array", _first_value], ids=["sum", "array", "callable"])
+def test_pure_python_path_refuses_numpy_dtype(func, dtype):
+    """A dtype of numpy is refused for every function, also where it names a python number type's kind
+    (``np.float64`` is a ``float``): the answer is python numbers, which have no width."""
+    with pytest.raises(TypeError, match=re.escape(PUREPY_DTYPE_NOT_PYTHON_NUMBER.format(dtype=np.dtype(dtype)))):
+        npg_purepy.aggregate(np.array([0, 0]), [1.0, 2.0], func=func, dtype=dtype)
+
+
 # the functions of one number a group, whose kind the reference answers
 _ONE_NUMBER_FUNCS = ("sum", "first", "mode")
 
@@ -760,12 +771,15 @@ _TOTAL_FLOATS = np.array([1.0, 2.0, 4.0, 8.0])
     [
         (_TOTAL_INTEGERS, None, [3.0, np.nan, 12.0]),
         (_TOTAL_FLOATS, None, [3.0, np.nan, 12.0]),
-        (_TOTAL_FLOATS, np.int64, [3, 0, 12]),
+        (_TOTAL_FLOATS, int, [3, 0, 12]),
         # a numpy scalar type is read as its dtype
         (_TOTAL_FLOATS, np.float32, [3.0, np.nan, 12.0]),
         (_TOTAL_FLOATS, np.complex64, [3.0, complex(np.nan, np.nan), 12.0]),
     ],
-    ids=["integers", "floats", "int64", "float32 scalar type", "complex64 scalar type"],
+    ids=["integers", "floats", "int", "float32 scalar type", "complex64 scalar type"],
+)
+@deselect_when(
+    lambda impl, dtype: is_numpy_dtype_for_purepy(impl, dtype), reason="pure python takes python number types alone"
 )
 def test_callable_of_caller_fills_absent_group_like_result(impl, values, dtype, desired):
     """An absent group of a callable of the caller takes the fill of the answer's dtype:
@@ -823,9 +837,7 @@ def _values(dtype, n_values=3):
         pytest.param(_values(np.float32), _total_in_float64, {}, np.float64, id="float32 sum in float64"),
         pytest.param(_values(np.float32), _total, {"fill_value": 1e300}, np.float64, id="float32, fill beyond float32"),
         pytest.param(_values(np.float16), _first_value, {}, np.float16, id="float16"),
-        pytest.param(
-            _values(np.float16), _first_value, {"dtype": np.float64}, np.float64, id="float16, dtype asked for"
-        ),
+        pytest.param(_values(np.float16), _first_value, {"dtype": float}, np.float64, id="float16, dtype asked for"),
         # the next wider float that holds the fill, as for the named functions
         pytest.param(
             _values(np.float16), _first_value, {"fill_value": 1e10}, np.float32, id="float16, fill beyond float16"
@@ -842,8 +854,8 @@ def _values(dtype, n_values=3):
     ],
 )
 @deselect_when(
-    lambda impl, a: is_purepy(impl) and len(a) == 0,
-    reason="pure python hands the callable no array of no values to ask its kind",
+    lambda impl, a, kwargs: (is_purepy(impl) and len(a) == 0) or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype")),
+    reason="pure python hands the callable no array of no values to ask its kind, and takes python number types alone",
 )
 def test_callable_of_caller_answers_dtype_of_its_answers(impl, a, func, kwargs, dtype):
     """The answers of a callable of the caller are of the dtype the callable answers, widened for a fill of the

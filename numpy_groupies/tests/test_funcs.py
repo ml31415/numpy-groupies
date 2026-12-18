@@ -155,7 +155,7 @@ _RUNNING_VALUES = {
 
 @pytest.mark.parametrize(
     "call",
-    [{}, {"fill_value": 1}, {"dtype": np.float64}, {"skip_negative_idx": True}],
+    [{}, {"fill_value": 1}, {"dtype": float}, {"skip_negative_idx": True}],
     ids=["default", "fill", "dtype", "skip"],
 )
 @pytest.mark.parametrize("values", list(_RUNNING_VALUES))

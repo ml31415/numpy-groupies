@@ -71,7 +71,6 @@ from numpy_groupies.validation import (
     check_complex_dtype,
     check_function_arguments,
     check_group_idx_rows,
-    check_integer_answers,
     check_integer_variance_span_overflow,
     check_requested_dtype,
     check_result_fits_memory,
@@ -81,9 +80,9 @@ from numpy_groupies.validation import (
     count_groups,
     is_integer_dtype,
     is_scalar_input,
-    resolve_dtype_kind,
     resolve_fill_kind,
     resolve_fill_number,
+    resolve_python_number_type,
     resolve_topk_count,
     temporal_kind,
 )
@@ -91,7 +90,7 @@ from numpy_groupies.validation import (
 try:
     import numpy as np
 
-    from numpy_groupies.dtypes import resolve_narrowing_dtype, resolve_output_dtype, widen_for_fill
+    from numpy_groupies.dtypes import resolve_output_dtype, widen_for_fill
     from numpy_groupies.inputs import resolve_value_column
 
     HAS_NUMPY = True
@@ -104,7 +103,7 @@ if TYPE_CHECKING:
     from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 
 
-# the python type of every numeric kind: an answer with a dtype is of its kind, not of its width
+# the python type of every numeric kind: a number of numpy is read as the python number of its kind
 _PYTHON_TYPE_OF_KIND: dict[str, type] = {kind: python_type for python_type, kind in PYTHON_KINDS.items()} | {"u": int}
 # the python numbers, each holding the values of the ones before it
 _WIDENING_ORDER: tuple[type, ...] = (bool, int, float, complex)
@@ -230,15 +229,6 @@ def _resolve_numpy_dtype(vals: Sequence[Any]) -> Any:
     return np.asarray(vals).dtype
 
 
-def _resolve_answer_type(op: Callable[..., Any], dtype: npt.DTypeLike | None) -> type | None:
-    """The python type to answer in for the requested dtype's kind; None without a dtype, for a dtype of no
-    number (strings, objects) and for ``array``.
-    """
-    if dtype is None or op is _array:
-        return None
-    return _PYTHON_TYPE_OF_KIND.get(resolve_dtype_kind(dtype))
-
-
 def _as_integer(answer: Any) -> int:
     """``int(answer)``, cut towards zero; a nan is a LossyConversionError, an infinity an OutOfRangeError."""
     try:
@@ -336,17 +326,6 @@ def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value
     check_result_fill_value(fill_value, widen_for_fill(funcname, derived, fill_value), func=funcname, requested=False)
 
 
-def _check_narrowed_answer(funcname: str, dtype: npt.DTypeLike, vals: Sequence[Any], n: int, ret: list[Any]) -> None:
-    """Refuse an integer answer the narrower requested dtype cannot hold, checked on the exact python
-    answer; nothing without numpy. ``n`` is the number of rows of the call, skipped ones included.
-    """
-    if not HAS_NUMPY:
-        return
-    if not ret or resolve_narrowing_dtype(funcname, dtype, np.asarray(vals).dtype, n) is None:
-        return
-    check_integer_answers(ret, dtype)
-
-
 def _resolve_size(idx: Sequence[Any], size: int | Sequence[int] | None, is_topk: bool) -> int:
     """The number of groups: ``size``, or counted of the labels; labels of two
     dimensions and a sequence of sizes are refused."""
@@ -422,6 +401,8 @@ def aggregate(
         raise NotImplementedError(PUREPY_NO_AXIS)
     if out is not None:
         raise NotImplementedError(OUT_ONLY_NUMBA)
+    # python numbers have no width: a dtype is a python number type, no dtype of numpy
+    python_dtype = resolve_python_number_type(dtype)
 
     # the function first, so a refused call speaks in the words of the package; a numpy function is the
     # function it names
@@ -498,8 +479,8 @@ def aggregate(
             # by the kind of the values, as the other implementations: also of no value and of a nan
             raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
     result_type = _resolve_result_type(funcname, values_type)
-    # a requested dtype is the one of the answer
-    answer_type = _resolve_answer_type(op, dtype)
+    # a requested dtype is the one of the answer, except for the values of ``array``, kept as they are
+    answer_type = None if op is _array else python_dtype
     fill_dtype: Any = answer_type if answer_type is not None else result_type
     is_default_fill = fill_value is DEFAULT_FILL_VALUE
     fill_value = resolve_fill_value(funcname, fill_value, fill_dtype)
@@ -546,18 +527,15 @@ def aggregate(
     if not isinstance(funcname, str) and dtype is None:
         callers_fill = DEFAULT_FILL_VALUE if is_default_fill else fill_value
         answer, number_type = _resolve_callable_result(funcname, answer, {int(ix) for ix in idx}, callers_fill)
-    ret = _answer_in(number_type, answer, is_requested=dtype is not None)
-    if answer_type is int and isinstance(funcname, str):
-        _check_narrowed_answer(funcname, cast("npt.DTypeLike", dtype), vals, n_rows, ret)
-    return ret
+    return _answer_in(number_type, answer, is_requested=dtype is not None)
 
 
 aggregate.__doc__ = (
     """
-    The pure python implementation of aggregate: slow, needs no numpy, answers a list of python numbers
-    (with ``dtype``, the python numbers of its kind). Temporal values, ``axis``, ``out`` and a sequence
-    of sizes are refused. Integers are exact and wrap in no dtype; a narrower integer dtype is
-    range-checked on the exact answer.
+    The pure python implementation of aggregate: slow, needs no numpy, answers a list of python numbers.
+    ``dtype`` takes the python types ``int``, ``float``, ``bool`` and ``complex`` and answers the numbers of
+    that type; a numpy dtype is refused with a TypeError, as python numbers have no width. Temporal values,
+    ``axis``, ``out`` and a sequence of sizes are refused. Integers are exact and wrap in no dtype.
     """
     + aggregate_common_doc
 )
