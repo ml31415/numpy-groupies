@@ -11,7 +11,7 @@ import pytest
 from numpy_groupies import LossyConversionError, npg_numba
 from numpy_groupies.functions import FUNCTIONS
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import deselect_when, is_numba, is_purepy, not_numba, not_purepy, numba_only
+from numpy_groupies.tests.helpers import is_purepy, not_numba, not_purepy, numba_only
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
     DTYPE_OBJECT_NOT_ANSWERED,
@@ -107,9 +107,6 @@ def test_array_hands_out_strings_of_every_group(impl, form):
         assert list(actual[group]) == desired
 
 
-@deselect_when(
-    lambda impl, byteorder: is_numba(impl) and byteorder == ">", reason="numba takes no column of another byte order"
-)
 @pytest.mark.parametrize(
     ("n_values", "letters", "prefix", "byteorder"),
     [
