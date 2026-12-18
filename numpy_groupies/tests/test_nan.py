@@ -13,8 +13,7 @@ import pytest
 
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
-    deselect_when,
-    is_numpy_dtype_for_purepy,
+    numpy_dtypes_not_purepy,
     random_values,
 )
 
@@ -150,9 +149,7 @@ def test_nancumsum(impl):
     np.testing.assert_array_equal(actual, desired)
 
 
-@deselect_when(
-    lambda impl, dtype: is_numpy_dtype_for_purepy(impl, dtype), reason="pure python takes python number types alone"
-)
+@numpy_dtypes_not_purepy
 @pytest.mark.parametrize("dtype", [np.float32, float, np.complex64, complex])
 @pytest.mark.parametrize(
     "func", ["cumsum", "nancumsum", "cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"]

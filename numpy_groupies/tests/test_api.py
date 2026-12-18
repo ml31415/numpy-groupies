@@ -32,6 +32,7 @@ from numpy_groupies.tests.helpers import (
     is_purepy,
     not_numba,
     numba_only,
+    numpy_dtypes_not_purepy,
     random_values,
 )
 from numpy_groupies.validation import (
@@ -685,13 +686,12 @@ def test_pure_python_path_refuses_callable_answer_no_integer_holds(answer, error
     assert refusal.type is error
 
 
-@pytest.mark.parametrize("dtype", [np.float64, "int64"], ids=["float64", "int64 by name"])
 @pytest.mark.parametrize("func", ["sum", "array", _first_value], ids=["sum", "array", "callable"])
-def test_pure_python_path_refuses_numpy_dtype(func, dtype):
-    """A dtype of numpy is refused for every function, also where it names a python number type's kind
-    (``np.float64`` is a ``float``): the answer is python numbers, which have no width."""
-    with pytest.raises(TypeError, match=re.escape(PUREPY_DTYPE_NOT_PYTHON_NUMBER.format(dtype=np.dtype(dtype)))):
-        npg_purepy.aggregate(np.array([0, 0]), [1.0, 2.0], func=func, dtype=dtype)
+def test_pure_python_path_refuses_numpy_dtype(func):
+    """A dtype of numpy is refused for every function, a named one, the collecting one and a callable of the
+    caller alike: the answer is python numbers, which have no width."""
+    with pytest.raises(TypeError, match=re.escape(PUREPY_DTYPE_NOT_PYTHON_NUMBER.format(dtype=np.float64))):
+        npg_purepy.aggregate(np.array([0, 0]), [1.0, 2.0], func=func, dtype=np.float64)
 
 
 # the functions of one number a group, whose kind the reference answers
@@ -778,9 +778,7 @@ _TOTAL_FLOATS = np.array([1.0, 2.0, 4.0, 8.0])
     ],
     ids=["integers", "floats", "int", "float32 scalar type", "complex64 scalar type"],
 )
-@deselect_when(
-    lambda impl, dtype: is_numpy_dtype_for_purepy(impl, dtype), reason="pure python takes python number types alone"
-)
+@numpy_dtypes_not_purepy
 def test_callable_of_caller_fills_absent_group_like_result(impl, values, dtype, desired):
     """An absent group of a callable of the caller takes the fill of the answer's dtype:
     float64 without ``dtype=``, so a nan; 0 in an integer dtype asked for, whatever its spelling."""

@@ -265,6 +265,11 @@ def deselect_when(predicate, reason=None):
     return pytest.mark.deselect_when.with_args(predicate, reason=reason)
 
 
+# the cases of a test with a ``dtype`` parameter that the pure python backend refuses: a dtype of numpy,
+# where it takes the python number types alone
+numpy_dtypes_not_purepy = deselect_when(is_numpy_dtype_for_purepy, reason="pure python takes python number types alone")
+
+
 def assert_matches_the_group_loop_values(impl, group_idx, a, func, size=None, rtol=10**-10, **kwargs):
     """Compare the answer of a backend for the values of the caller against the group loop; ``kwargs`` go to both."""
     actual = impl.aggregate(group_idx, a, func=func, size=size, **kwargs)

@@ -234,7 +234,7 @@ PUREPY_NO_NDIM_INDEXED = "pure python implementation doesn't accept ndim indexed
 PUREPY_NO_SIZE_SEQUENCE = "pure python implementation doesn't accept a sequence of sizes."
 PUREPY_INVALID_LABEL = "invalid value found in group_idx: {value}"
 PUREPY_DTYPE_NOT_PYTHON_NUMBER = (
-    "the pure python implementation answers python numbers: dtype takes int, float, bool or complex, not {dtype}"
+    "the pure python implementation answers python numbers: dtype takes int, float, bool or complex, not {dtype!r}"
 )
 
 # the array of the caller an answer is written or gathered into
@@ -574,7 +574,7 @@ def resolve_python_number_type(dtype: npt.DTypeLike | None) -> type | None:
     for python_type in PYTHON_KINDS:
         if dtype is python_type:
             return python_type
-    raise TypeError(PUREPY_DTYPE_NOT_PYTHON_NUMBER.format(dtype=name_dtype(dtype)))
+    raise TypeError(PUREPY_DTYPE_NOT_PYTHON_NUMBER.format(dtype=dtype))
 
 
 def resolve_fill_kind(value: Any) -> str | None:

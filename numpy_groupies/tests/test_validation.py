@@ -95,13 +95,15 @@ def test_resolve_python_number_type_takes(dtype):
 @pytest.mark.parametrize(
     ("dtype", "name"),
     [
-        (np.float32, "float32"),
-        (np.dtype("f8"), "float64"),
-        ("f4", "f4"),
-        ("int64", "int64"),
-        (np.bool_, "bool"),
-        (str, "str"),
-        (object, "object"),
+        # (a numpy dtype equal to a python type, and a subclass of one: refused all the same)
+        (np.dtype("f8"), "dtype('float64')"),
+        (np.float64, "<class 'numpy.float64'>"),
+        (np.float32, "<class 'numpy.float32'>"),
+        ("float", "'float'"),
+        ("int64", "'int64'"),
+        (np.bool_, "<class 'numpy.bool'>"),
+        (str, "<class 'str'>"),
+        (object, "<class 'object'>"),
     ],
     ids=_named,
 )

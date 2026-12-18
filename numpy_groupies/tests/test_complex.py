@@ -9,8 +9,8 @@ from numpy_groupies.tests.helpers import (
     assert_result_dtype,
     deselect_when,
     impl_name,
-    is_numpy_dtype_for_purepy,
     is_purepy,
+    numpy_dtypes_not_purepy,
 )
 
 # no implementation warns about the nan of a group's arithmetic (#291)
@@ -422,9 +422,7 @@ def test_rejects_non_complex_dtype(impl, func, dtype):
         assert "cannot aggregate complex values into the non-complex dtype" in str(raised.value)
 
 
-@deselect_when(
-    lambda impl, dtype: is_numpy_dtype_for_purepy(impl, dtype), reason="pure python takes python number types alone"
-)
+@numpy_dtypes_not_purepy
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128, complex])
 @pytest.mark.parametrize("func", ["sum", "prod", "mean"])
 @pytest.mark.parametrize("as_list", [False, True])
@@ -452,9 +450,7 @@ def test_accepts_complex_scalar_dtype_classes(impl, dtype, func, as_list):
         ("all", bool),
     ],
 )
-@deselect_when(
-    lambda impl, dtype: is_numpy_dtype_for_purepy(impl, dtype), reason="pure python takes python number types alone"
-)
+@numpy_dtypes_not_purepy
 def test_accepts_real_result_dtypes(impl, func, dtype):
     # var, std and sumofsquares measure a real squared magnitude, and the
     # counting and testing functions never were complex to begin with

@@ -401,8 +401,6 @@ def aggregate(
         raise NotImplementedError(PUREPY_NO_AXIS)
     if out is not None:
         raise NotImplementedError(OUT_ONLY_NUMBA)
-    # python numbers have no width: a dtype is a python number type, no dtype of numpy
-    python_dtype = resolve_python_number_type(dtype)
 
     # the function first, so a refused call speaks in the words of the package; a numpy function is the
     # function it names
@@ -413,6 +411,9 @@ def aggregate(
         funcname, op, _temporal_op = dispatch.custom(func)
     if op is None:
         raise missing_impl_error(funcname)
+    # python numbers have no width: a dtype is a python number type, no dtype of numpy - before the dtype is
+    # asked against the function, so a dtype of numpy is refused in these words for every function
+    python_dtype = resolve_python_number_type(dtype)
 
     if HAS_NUMPY:
         # an object column is a column of strings, any other one in native byte order, before anything asks

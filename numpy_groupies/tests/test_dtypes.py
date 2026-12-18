@@ -21,9 +21,9 @@ from numpy_groupies.tests.helpers import (
     INT64,
     assert_requested_dtype,
     deselect_when,
-    is_numpy_dtype_for_purepy,
     is_purepy,
     not_purepy,
+    numpy_dtypes_not_purepy,
 )
 from numpy_groupies.validation import ONE_PER_ITEM_NO_PLACE
 
@@ -393,9 +393,7 @@ MEAN_GROUPS = {"small": np.array([1, 2], dtype=np.int64), **EXACT_MEAN_GROUPS}
         (np.complex64, 1j),
     ],
 )
-@deselect_when(
-    lambda impl, dtype: is_numpy_dtype_for_purepy(impl, dtype), reason="pure python takes python number types alone"
-)
+@numpy_dtypes_not_purepy
 def test_integer_mean_beyond_exact_window_exact(impl, func, values, dtype, fill_value):
     # the mean is the float64 of the exact quotient of the exact total,
     # rounded once; a float32 or a complex dtype takes that float64 as it
