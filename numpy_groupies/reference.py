@@ -32,6 +32,7 @@ from numpy_groupies.validation import (
     GROUP_IDX_TOO_MANY_DIMS,
     GROUP_IDX_WITHOUT_ROWS,
     LENGTH_MISMATCH_OR_SCALAR,
+    MOMENTS_NOT_FOR_COMPLEX,
     NEGATIVE_INDICES,
     ONE_PER_ITEM_NO_PLACE,
     OUTPUT_SIZE_NOT_SCALAR,
@@ -953,6 +954,9 @@ def aggregate_ref(
         _refuse_a_temporal_fill_of_a_position(name, fill_value, a.dtype)
 
     _refuse_a_topk_out_of_a_matrix(name, len(out_shape) + 1)
+    if name.removeprefix("nan") in ("skew", "kurt") and a.dtype.kind == "c":
+        # a complex value has no skewness and no kurtosis, a column of them none, also of no value
+        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
 
     call = _callers_call(cast("Callable[..., Any]", func)) if is_callers else _REF_FUNCS[name]
     # dates and durations: computed in their own dtype, the fill read in it

@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Any, TypeVar
 
 from numpy_groupies.interpolation import interpolate
-from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX, check_quantile_arguments
+from numpy_groupies.validation import check_quantile_arguments
 
 _OrderKey = Callable[[Any], Any]
 _Ordered = TypeVar("_Ordered")
@@ -120,8 +120,6 @@ def _precedes(value: Any, other: Any, order: _OrderKey | None) -> bool:
 
 def _skew(x: Sequence[Any]) -> Any:
     """The skewness of the values of one group, pandas-corrected for size."""
-    if any(_is_complex(val) for val in x):
-        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
     n = len(x)
     if n < 3:
         return float("nan")
@@ -135,8 +133,6 @@ def _skew(x: Sequence[Any]) -> Any:
 
 def _kurt(x: Sequence[Any]) -> Any:
     """The excess kurtosis of the values of one group, pandas-corrected."""
-    if any(_is_complex(val) for val in x):
-        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
     n = len(x)
     if n < 4:
         return float("nan")

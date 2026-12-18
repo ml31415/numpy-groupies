@@ -5,8 +5,8 @@ against the group loop.
 import numpy as np
 import pytest
 
-from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values
-from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX
+from numpy_groupies.reference import aggregate_ref
+from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values, assert_refuses_alike
 
 # no implementation warns about the nan of a group's arithmetic (#291)
 pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
@@ -51,15 +51,26 @@ def test_moments_of_group_answer_as_reference(impl, func, group_idx, a, size):
     assert_matches_the_group_loop_values(impl, np.array(group_idx), a, func, size)
 
 
-@pytest.mark.parametrize("dtype", [np.complex128, np.complex64])
-def test_complex_values_are_refused(impl, dtype):
-    """The moments of a complex value are not defined - the backends say so,
-    of the narrow complex as well, which is no python complex."""
-    group_idx = np.array([0, 0, 0, 0])
-    a = np.array([1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j], dtype=dtype)
-    for func in ("skew", "kurt"):
-        with pytest.raises(TypeError, match=MOMENTS_NOT_FOR_COMPLEX):
-            impl.aggregate(group_idx, a, func=func)
+@pytest.mark.parametrize(
+    ("dtype", "values"),
+    [
+        (np.complex128, [1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j]),
+        (np.complex64, [1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j]),
+        (np.complex128, []),
+    ],
+    ids=["complex128", "complex64", "no value"],
+)
+@pytest.mark.parametrize("func", _MOMENTS)
+def test_complex_values_are_refused(impl, func, dtype, values):
+    """The moments of a complex value are not defined - the backends say so
+    as the reference does, by the dtype of the values: of the narrow complex
+    as well, which is no python complex, and of no value at all."""
+    a = np.array(values, dtype=dtype)
+    group_idx = np.zeros(len(a), dtype=int)
+    assert_refuses_alike(
+        lambda: impl.aggregate(group_idx, a, func=func, size=1),
+        lambda: aggregate_ref(group_idx, a, func=func, size=1),
+    )
 
 
 # the sample is big enough for the parallel path of the numba backend

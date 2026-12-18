@@ -49,6 +49,7 @@ from numpy_groupies.validation import (
     FILL_NOT_A_STRING,
     GROUP_IDX_TOO_MANY_DIMS,
     LENGTH_MISMATCH_OR_SCALAR,
+    MOMENTS_NOT_FOR_COMPLEX,
     NEGATIVE_INDICES,
     NON_INTEGER_GROUP_IDX,
     NUMERIC_KINDS,
@@ -493,6 +494,9 @@ def aggregate(
                 raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
         elif values_type is int and any(isinstance(value, bytes) for value in vals):
             raise TypeError(BYTES_NOT_TAKEN)
+        elif values_type is complex and funcname.removeprefix("nan") in ("skew", "kurt"):
+            # by the kind of the values, as the other implementations: also of no value and of a nan
+            raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
     result_type = _resolve_result_type(funcname, values_type)
     # a requested dtype is the one of the answer
     answer_type = _resolve_answer_type(op, dtype)
