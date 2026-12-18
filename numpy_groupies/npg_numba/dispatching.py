@@ -579,6 +579,8 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
             skip_negative_idx=skip_negative_idx,
         )
         group_idx, a, flat_size = validated[:3]
+        if is_scalar_input(a):
+            check_scalar_input(func)
 
         values_dtype = scalar_dtype(a)
         dtype, fill_value = resolve_callable_dtype_and_fill(
