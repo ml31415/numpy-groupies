@@ -11,6 +11,7 @@ import numpy_groupies as npg
 from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER
 
 pl = pytest.importorskip("polars")
+pl_testing = pytest.importorskip("polars.testing")
 import numpy_groupies.polars_flavor
 
 # the function of the groupby and the expression of polars that answers the same
@@ -33,7 +34,7 @@ VALUES = ["x", "i", "nullable"]
 
 
 def compose_frame(rng, rows=500):
-    return pl.DataFrame(
+    frame = pl.DataFrame(
         {
             "name": pl.Series(
                 rng.choice(np.array(["a", "b", "c", None], dtype=object), rows).tolist(), dtype=pl.String
@@ -51,6 +52,11 @@ def compose_frame(rng, rows=500):
             "nullable": pl.Series([None if value == 4 else int(value) for value in rng.integers(0, 5, rows)]),
         }
     )
+    # a column of strings with nulls: none in the group 0, all in the group 6
+    words = rng.choice(np.array(["pear", "fig", "apple", "date"], dtype=object), rows)
+    num = frame["num"].to_numpy()
+    words[(num == 6) | ((num != 0) & (rng.random(rows) < 0.2))] = None
+    return frame.with_columns(word=pl.Series(words.tolist(), dtype=pl.String))
 
 
 @pytest.fixture(scope="module")
@@ -104,15 +110,45 @@ def test_groupby_size_matches_polars(frame, by):
     assert_same_answer(actual, group_with_polars(frame, by, [pl.len().alias("size")], True, True))
 
 
+# the reductions of a column of strings with nulls, by ``skipna``, and the expression of polars that
+# answers the same; without ``skipna`` a null makes the min and the max of its group a null
+STRING_EXPRESSIONS = {
+    **{(func, True): EXPRESSIONS[func] for func in ["first", "last", "min", "max", "count", "nunique"]},
+    ("first", False): lambda c: c.first(),
+    ("last", False): lambda c: c.last(),
+    ("min", False): lambda c: pl.when(c.is_not_null().all()).then(c.min()),
+    ("max", False): lambda c: pl.when(c.is_not_null().all()).then(c.max()),
+    ("nunique", False): lambda c: c.n_unique(),
+}
+
+
+@pytest.mark.parametrize(("func", "skipna"), STRING_EXPRESSIONS, ids=str)
+def test_groupby_string_column_matches_polars(frame, func, skipna):
+    actual = getattr(frame.npg.groupby("num", skipna=skipna)[["word"]], func)()
+    desired = group_with_polars(frame, "num", [STRING_EXPRESSIONS[func, skipna](pl.col("word"))], True, True)
+    # (the counts of polars are unsigned)
+    pl_testing.assert_frame_equal(actual, desired, check_dtypes=False)
+
+
 def test_groupby_takes_integer_keys_as_labels(frame):
     """The integer column of polars is the group_idx itself: a view, and nothing labelled."""
     grouped = npg.groupby(frame, "num")
     assert np.shares_memory(grouped.grouping.group_idx, frame["num"].to_numpy())
 
 
-def test_groupby_all_numeric_columns(frame):
-    actual = frame.npg.groupby("num").sum()
-    assert actual.columns == ["num", "fkey", "inull", "flag", "x", "i", "nullable"]
+@pytest.mark.parametrize(
+    ("func", "columns"),
+    [
+        ("sum", ["num", "fkey", "inull", "flag", "x", "i", "nullable"]),
+        # every column, the strings with nulls included
+        ("first", ["num", "name", "fkey", "cat", "day", "inull", "flag", "x", "i", "nullable", "word"]),
+    ],
+    ids=["sum", "first"],
+)
+def test_groupby_all_columns(frame, func, columns):
+    """Without a selection: every numeric column, and for ``first`` every column."""
+    actual = getattr(frame.npg.groupby("num"), func)()
+    assert actual.columns == columns
 
 
 def test_groupby_skipna_decides_about_nulls_and_nans():

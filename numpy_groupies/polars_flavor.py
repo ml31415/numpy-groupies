@@ -100,6 +100,9 @@ class PolarsFrame(Frame["pl.DataFrame"]):
             return np.asarray(column.cast(pl.Float64).to_numpy())
         return np.asarray(column.to_numpy())
 
+    def find_missing_objects(self, name: Hashable, values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
+        return np.asarray(self._get_column(name).is_null().to_numpy(), dtype=bool)
+
     def build_result(
         self, grouping: Grouping, columns: dict[Hashable, npt.NDArray[Any]], *, as_column: bool
     ) -> pl.DataFrame:
@@ -109,6 +112,7 @@ class PolarsFrame(Frame["pl.DataFrame"]):
         for name, values in columns.items():
             if name == SERIES_COLUMN:
                 name = self._data.name if isinstance(self._data, pl.Series) and self._data.name else _UNNAMED_VALUES
+            # polars reads a masked answer (strings with missing ones) with a null where it is masked
             series.append(pl.Series(str(name), values))
         return pl.DataFrame(series)
 

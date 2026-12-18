@@ -33,7 +33,7 @@ df.npg.groupby(["key", "day"]).mean()      # the namespace, registered as the ac
 
 polars is no dependency either (`numpy-groupies[polars]` installs the two together), and the module is `numpy_groupies.polars_flavor`. What is said below about the functions, the options and the labelling holds for polars as well, with these differences:
 
-- **A `null` is a nan.** The values are handed to `aggregate` as numpy arrays, which know one missing value. `skipna=True` skips both and `skipna=False` lets both poison the group - polars itself skips the nulls and lets the nans through. An integer column with nulls is computed as `float64`, and a group without a value answers a nan and not a null.
+- **A `null` is a nan.** The values are handed to `aggregate` as numpy arrays, which know one missing value. `skipna=True` skips both and `skipna=False` lets both poison the group - polars itself skips the nulls and lets the nans through. An integer column with nulls is computed as `float64`, and a group without a value answers a nan and not a null. A null string is skipped as the missing strings of pandas are, and a group without a string answers a null.
 - **The groups are sorted by their keys** unless `sort=False` asks for the order of their first appearance (the `maintain_order=True` of polars). The rows of a null key are left out; `dropna=False` keeps them as the last group.
 - **No `LazyFrame` and no expressions.** The functions are given by their names; collect a lazy frame first.
 - **The key columns.** Numbers and booleans without a null are read as they are, without a copy - integers from zero on are group labels already. Every other key column (strings, categories, dates, columns with a null) is labelled through the ranks polars gives its values.
@@ -47,6 +47,14 @@ The same groupby takes a mapping of names to arrays and answers a dict of the ke
 g = npg.groupby({"key": ["b", "a", "b"], "x": [1.0, 2.0, 3.0]}, "key")
 g["x"].sum()
 # {'key': array(['a', 'b'], dtype='<U1'), 'x': array([2., 4.])}
+```
+
+A missing string (`None`, or a `nan` in an object array) is skipped as in a frame. Where a group answers a missing string (`first`, `last`, `min`, `max`), the column is a masked array of numpy strings, masked at those groups:
+
+```python
+g = npg.groupby({"key": [0, 0, 1], "word": ["b", "a", None]}, "key")
+g["word"].min()
+# {'key': array([0, 1]), 'word': masked_array(data=['a', --], mask=[False,  True], ...)}
 ```
 
 ## What is there
@@ -81,13 +89,14 @@ The labelling of the keys is the larger part of the time of a groupby, so it is 
 | Several keys | a `MultiIndex` |
 | `std`, `var` | `ddof=1` - `npg.std` itself keeps `ddof=0` |
 | `count` | the values that are not missing; `size` counts the rows |
+| Missing strings (`None`, `nan`, `NA`) | the rows are skipped for that column alone, as the nans of numbers: `first`, `last`, `min`, `max` answer the other strings, and a missing value (`nan` in a `str` column) where a group has none; `count` and `nunique` count the others. `skipna=False`: `first` and `last` answer the missing value where the first or last row of the group has it, `nunique` counts it as one more value (`nunique(dropna=False)`) |
 | `size()` | a `Series` of the rows of every group - without a name, or with the name of the one column the groupby was narrowed to (`g["x"].size()`) |
 
 ## Where it differs
 
 - **The nans of the values are skipped or they poison, by name.** `skipna=True` (the default, as in pandas) calls `nansum`, `nanmean`, ...; `skipna=False` calls `sum`, `mean`, ... and a nan in a group makes the answer of the group a nan. The argument is taken by `groupby` and by every reduction. Nothing in between exists: there is no `min_count`.
 - **`npg.count` is not the `count` of pandas.** As a function of the package it is `len` and counts every value; the `count` of the groupby object is `nanlen`.
-- **A column of strings takes no missing value.** pandas hands a column of strings over as an `object` array, which `aggregate` takes as strings only: a `None` or a `nan` among them raises a `TypeError`, in `first()`, `last()`, `count()` and `nunique()` of the whole frame as well. Fill the missing strings, or drop their rows, first.
+- **`min` and `max` of strings without `skipna` answer a missing value** where a string of the group is missing, as pandas documents its `skipna` and as for numbers; the grouped `min` and `max` of pandas skip a missing string even with `skipna=False`.
 - **The nullable dtypes are computed as floats.** A column of `Int64` with missing values is aggregated as `float64` with nans, and the answer is of a numpy dtype.
 - **Functions are given by their names.** `agg` takes no callable and no list of functions, and there is no `apply` and no `transform`; `aggregate` with the labels of `g.grouping.group_idx` does what they would.
 - **A keyword of `agg` goes to the functions that take it.** `g.agg({"x": "std", "y": "sum"}, ddof=0)` computes the `std` with `ddof=0` and the `sum` without it (pandas hands the keywords of a dict to none of its functions); a keyword that none of the functions takes is a `TypeError`, named by the functions as written (`sum takes no argument 'ddof'`), and so is one a single function does not take (`g.sum(ddof=0)`).
