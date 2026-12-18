@@ -741,6 +741,15 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
                 past_last = _seconds_of_tick_ref(2**63, values_dtype)
                 if not first <= _seconds_of_tick_ref(int(fill.view(np.int64)), fill.dtype) < past_last:
                     raise tick_range_refusal(fill_value)
+            values_unit = np.datetime_data(values_dtype)[0]
+            if values_unit != "generic" and not (values_dtype.kind == "M" and values_unit in ("Y", "M")):
+                # read from the seconds: numpy's cast back to the unit of the fill wraps near the ends of int64
+                tick, rest = divmod(
+                    _seconds_of_tick_ref(int(fill.view(np.int64)), fill.dtype), _seconds_of_tick_ref(1, values_dtype)
+                )
+                if rest:
+                    raise fill_unit_refusal(fill_value, values_dtype)
+                return cast("np.generic", np.array(tick, dtype=np.int64).view(values_dtype)[()])
             try:
                 held = fill.astype(values_dtype)
                 is_exact = bool(held.astype(fill.dtype) == fill)

@@ -454,6 +454,36 @@ def test_date_fill_reads_own_unit(impl, func):
     assert actual[1] == fine
 
 
+# a fill near the lower end of int64 is read exactly: numpy's cast back into the unit of the fill wraps
+# there (#367)
+@pytest.mark.parametrize(
+    ("dtype", "fill", "desired_ticks"),
+    [
+        ("M8[ns]", np.datetime64("1677-09-22", "D"), -9223286400000000000),
+        ("m8[ns]", np.timedelta64(-9223372036, "s"), -9223372036000000000),
+    ],
+)
+@pytest.mark.parametrize("func", NAT_FILL_FUNCS)
+def test_fill_near_int64_end_is_read_exactly(impl, func, dtype, fill, desired_ticks):
+    group_idx = np.array([0, 0, 2])
+    a = np.array([1, 2, 3], dtype=np.int64).view(dtype)
+    actual = impl.aggregate(group_idx, a, func=func, fill_value=fill)
+    assert actual.dtype == a.dtype
+    assert actual.view(np.int64)[1] == desired_ticks
+    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, a, func=func, fill_value=fill))
+
+
+# numpy's cast multiplies a tick by the count of the unit before it divides: the product overflows (#367)
+@numpy_only("the compiled kernels of the numba backend know no unit with a count")
+def test_fill_in_unit_with_count_is_read_exactly(impl):
+    group_idx = np.array([0, 0, 2])
+    a = np.array([1, 2, 3], dtype=np.int64).view("m8[7s]")
+    fill = np.timedelta64(7 * 2**60, "2s")
+    actual = impl.aggregate(group_idx, a, func="max", fill_value=fill)
+    assert actual.view(np.int64)[1] == 2**61
+    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, a, func="max", fill_value=fill))
+
+
 @pytest.mark.parametrize("dtype", ["m8[s]", "M8[s]", "m8[ns]"])
 @pytest.mark.parametrize("func", NAT_FILL_FUNCS)
 def test_nat_fill_is_missing_tick(impl, func, dtype):

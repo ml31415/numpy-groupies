@@ -192,12 +192,17 @@ def _count_attoseconds(tick: int, dtype: np.dtype) -> int:
     """
     unit, count = np.datetime_data(dtype)
     ticks = tick * count
-    if dtype.kind == "M" and unit in _CALENDAR_CYCLE_TICKS:
+    if _is_calendar_date(dtype):
         cycles, rest = divmod(ticks, _CALENDAR_CYCLE_TICKS[unit])
         rest_date = np.array(rest, dtype=np.int64).view(f"M8[{unit}]")
         rest_days = int(rest_date.astype("M8[D]").view(np.int64))
         return (cycles * _CALENDAR_CYCLE_DAYS + rest_days) * _ATTOSECONDS_PER_UNIT["D"]
     return ticks * _ATTOSECONDS_PER_UNIT[unit]
+
+
+def _is_calendar_date(dtype: np.dtype) -> bool:
+    """Whether the dtype counts dates in years or months."""
+    return dtype.kind == "M" and np.datetime_data(dtype)[0] in _CALENDAR_CYCLE_TICKS
 
 
 def _check_fill_tick_range(fill_value: Any, a_dtype: np.dtype) -> None:
@@ -229,6 +234,12 @@ def resolve_temporal_value_tick(fill_value: Any, a_dtype: np.dtype) -> int:
     if fill.dtype == a_dtype or np.datetime_data(fill.dtype)[0] == "generic" or fill_value != fill_value:
         return int(fill.view(np.int64))
     _check_fill_tick_range(fill_value, a_dtype)
+    if np.datetime_data(a_dtype)[0] != "generic" and not _is_calendar_date(a_dtype):
+        # read from the attoseconds, as numpy's cast back to the unit of the fill wraps near the ends of int64
+        tick, rest = divmod(_count_attoseconds(int(fill.view(np.int64)), fill.dtype), _count_attoseconds(1, a_dtype))
+        if rest:
+            raise fill_unit_refusal(fill_value, a_dtype)
+        return tick
     try:
         held = fill.astype(a_dtype)
         is_exact = bool(held.astype(fill.dtype) == fill)
