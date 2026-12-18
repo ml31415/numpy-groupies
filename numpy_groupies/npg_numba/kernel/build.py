@@ -3,11 +3,14 @@ from its building blocks, behind the stub of its signature.
 """
 
 from collections.abc import Callable
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 import numba as nb
 import numpy as np
 import numpy.typing as npt
+from llvmlite import ir as llvm_ir
+from numba.core import cgutils
+from numba.extending import intrinsic
 
 from numpy_groupies.functions import ExtraSlot, func_extras
 from numpy_groupies.npg_numba.jit import njit_stable
@@ -95,6 +98,25 @@ def first_in_group(group_idx: npt.NDArray[np.integer]) -> int:
             return i
     n_rows: int = group_idx.shape[0]
     return n_rows
+
+
+def _expect_rare_definition(typingctx: Any, condition: Any) -> tuple[Any, Callable[..., Any]]:
+    """The typing and the code of ``expect_rare``."""
+
+    def codegen(context: Any, builder: Any, signature: Any, args: Any) -> Any:
+        flag = llvm_ir.IntType(1)
+        expect_type = llvm_ir.FunctionType(flag, [flag, flag])
+        expect = cgutils.get_or_insert_function(builder.module, expect_type, "llvm.expect.i1")
+        return builder.call(expect, [args[0], llvm_ir.Constant(flag, 0)])
+
+    return nb.types.boolean(nb.types.boolean), codegen
+
+
+# the condition, marked for the compiler as rarely true (``llvm.expect``): the
+# blocks it guards are laid out apart from the hot path of a loop.  (numba's
+# annotation gives the intrinsic the signature of its definition, the typing
+# context included)
+expect_rare = cast("Callable[[bool], bool]", intrinsic(_expect_rare_definition))
 
 
 # the faults a kernel of ``build_kernel`` returns: a negative index, an index
@@ -340,14 +362,17 @@ def build_kernel(
             # the loop ~12% slower (numba reloads the data pointers).  A fault
             # is returned as a number, not raised (an exception out of a
             # parallel region arrives mangled) and not stored in an array (that
-            # keeps the loop from vectorizing)
+            # keeps the loop from vectorizing).  The refused rows are marked rare:
+            # laid out in line, their blocks put a taken branch behind every row,
+            # and the loop's speed then depends on where it lands mod 64 bytes
+            # (len up to ~15% between two builds on Zen 3)
             fault = 0
             for i in range(group_idx.shape[0]):
                 ri = group_idx[i]
-                if ri < 0:
+                if expect_rare(ri < 0):
                     fault |= _FAULT_NEGATIVE
                     continue
-                if ri >= n_groups:
+                if expect_rare(ri >= n_groups):
                     fault |= _FAULT_TOO_LARGE
                     continue
                 update_(st, ri, i, a[i], fill_value, extra)

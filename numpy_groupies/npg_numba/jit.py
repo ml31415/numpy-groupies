@@ -343,6 +343,8 @@ def _reached_sources(func: Callable[..., Any]) -> list[str]:
       it overloads, which the implementation may compile;
     - the source of a function or a class of the same package (the top level
       module), a function followed on;
+    - the definition of an intrinsic of the package (numba emits the code it
+      generates into the machine code), followed on;
     - the value of a constant (numba freezes it at the compile), and of an
       array;
     - for a module of the package, the objects of the attributes the code reads;
@@ -404,6 +406,13 @@ def _reached_sources(func: Callable[..., Any]) -> list[str]:
             reach(f"{label}.func", obj.func, attributes, modules)
             for position, argument in enumerate((*obj.args, *obj.keywords.values())):
                 reach(f"{label}.{position}", argument, attributes, modules)
+            return
+        definition = getattr(obj, "_defn", None)
+        if inspect.isfunction(definition) and is_of_package(definition):
+            # an intrinsic of the package: numba emits the code its definition
+            # generates into the caller
+            found[f"intrinsic {label}"] = _source_of(definition)
+            pending.append((label, definition))
             return
         if inspect.isfunction(obj) or isinstance(obj, type):
             if is_of_package(obj):

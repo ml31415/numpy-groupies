@@ -765,6 +765,9 @@ def _import_probe(tmp_path: Path, answer: Callable[[ModuleType], str]) -> str:
 _HELPERS = (
     "from typing import NamedTuple\n"
     "\n"
+    "from numba import types\n"
+    "from numba.extending import intrinsic\n"
+    "\n"
     "from numpy_groupies.npg_numba.jit import njit_stable\n"
     "\n"
     "SCALE = 2.0\n"
@@ -778,6 +781,12 @@ _HELPERS = (
     "\n"
     "def plain(x):\n"
     "    return x * 3.0\n"
+    "\n"
+    "@intrinsic\n"
+    "def doubled(typingctx, x):\n"
+    "    def codegen(context, builder, signature, args):\n"
+    "        return builder.fadd(args[0], args[0])\n"
+    "    return types.float64(types.float64), codegen\n"
 )
 
 _MAIN = (
@@ -785,12 +794,12 @@ _MAIN = (
     "import numpy as np\n"
     "\n"
     "from probe_pkg import helpers\n"
-    "from probe_pkg.helpers import SCALE, State, pinned\n"
+    "from probe_pkg.helpers import SCALE, State, doubled, pinned\n"
     "\n"
     "unpinned = nb.njit(helpers.plain)\n"
     "\n"
     "def caller(x):\n"
-    "    return State(np.sqrt(pinned(x) * SCALE) + unpinned(x)).total\n"
+    "    return State(np.sqrt(pinned(x) * SCALE) + unpinned(x) + doubled(x)).total\n"
     "\n"
     "def through_module(x):\n"
     "    return helpers.pinned(x)\n"
@@ -806,9 +815,9 @@ _MAIN = (
 
 
 def test_identity_of_dispatcher_covers_what_it_reaches(tmp_path):
-    """A change of a helper the dispatcher calls - pinned or not -, of the class
-    of its state or of a constant it reads changes its identity; a change of a
-    function it does not reach does not."""
+    """A change of a helper the dispatcher calls - pinned or not, or an
+    intrinsic -, of the class of its state or of a constant it reads changes its
+    identity; a change of a function it does not reach does not."""
     plain = _probe_identity(tmp_path, {"helpers": _HELPERS, "main": _MAIN})
     assert _probe_identity(tmp_path, {"helpers": _HELPERS, "main": _MAIN}) == plain
     changes = {
@@ -816,6 +825,7 @@ def test_identity_of_dispatcher_covers_what_it_reaches(tmp_path):
         "unpinned helper": ("return x * 3.0", "return x * 4.0"),
         "class of the state": ("total: float", "total: float  # the sum"),
         "constant": ("SCALE = 2.0", "SCALE = 3.0"),
+        "intrinsic": ("builder.fadd(args[0], args[0])", "builder.fmul(args[0], args[0])"),
     }
     for change, (old, new) in changes.items():
         changed = _probe_identity(tmp_path, {"helpers": _HELPERS.replace(old, new), "main": _MAIN})
