@@ -464,6 +464,8 @@ _ANSWERED_CALLS_ALONG_AXIS = [
         {"func": "nanargmin", "dtype": np.int8, "axis": 1},
     ),
     (GROUP_IDX, np.ones((2, 3), int), {"func": "sum", "dtype": np.int8, "fill_value": 3.0, "axis": 1}),
+    # labels of two dimensions with no column and no size: no group along the axis
+    (np.empty((2, 0), dtype=int), np.ones((2, 0)), {"func": "sum", "axis": 1}),
 ]
 
 
