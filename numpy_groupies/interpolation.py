@@ -1,12 +1,12 @@
 """The value between the two neighbours of a median or a quantile, for the numpy and the pure python
-backend: numpy's ``_lerp``, made exact.
+implementation: numpy's ``_lerp``, made exact.
 
 - the neighbours are python numbers: integers neither wrap nor round before their sum or difference
 - the middle of two integers is their exact sum, halved and rounded once
 - below a half the value grows from the lower neighbour, from a half on it shrinks from the upper one
 - where the difference overflows (an infinity, floats too far apart), the weighted sum is taken
 
-The numba twin is ``npg_numba.ops.order``.  No numpy import: the pure python backend runs without it.
+The numba counterpart is ``npg_numba.ops.order``.  No numpy import: the pure python implementation runs without it.
 """
 
 import cmath

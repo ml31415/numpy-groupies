@@ -81,7 +81,7 @@ def _reverse_block(arr: npt.NDArray[Any], lo: int, hi: int) -> None:
 
 @njit_stable
 def _order_block(a_sorted: npt.NDArray[np.number], begin: int, size_g: int, reverse: bool) -> npt.NDArray[np.number]:
-    """Order ``a_sorted[begin:begin+size_g]`` ascending (descending with
+    """``a_sorted``, with ``a_sorted[begin:begin+size_g]`` ordered in place ascending (descending with
     ``reverse``), nans last; ``size_g`` >= 2.
 
     Short blocks by insertion, long ones by ``sort_block``, complex ones by

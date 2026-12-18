@@ -80,8 +80,8 @@ def _output_state_bytes(layout: StateLayout) -> int:
 
 def _proxy_state_bytes(layout: StateLayout) -> int:
     """The bytes the state holds per group, guessed as one float64 - wrong by
-    a factor of two for float32 and complex input, so the operations that can
-    declare their own."""
+    a factor of two for float32 and complex input, which is why operations
+    can declare their own."""
     return 8
 
 
@@ -99,7 +99,7 @@ def first_in_group(group_idx: npt.NDArray[np.integer]) -> int:
 
 # the faults a kernel of ``build_kernel`` returns: a negative index, an index
 # beyond the size, and a running answer beyond the narrower integer dtype of
-# the answer, whose row the code carries above the three bits (#318)
+# the answer, whose row the code carries above the three bits
 _FAULT_NEGATIVE = 1
 _FAULT_TOO_LARGE = 2
 _FAULT_BEYOND = 4
@@ -108,10 +108,10 @@ _FAULT_ROW_SHIFT = 3
 
 @njit_stable
 def _raise_fault(fault: int, n_groups: int, skip_negative_idx: bool) -> None:
-    """Raise the complaint about the indices a kernel of ``build_kernel``
-    returned; a skipped negative index is refused unless the call asked to
-    skip it.  One function for every operation: its symbol and cache entry
-    are shared, like the no-ops of ``build_kernel``.
+    """Raise for a fault a kernel of ``build_kernel`` returned: a negative
+    label (unless ``skip_negative_idx``) or a label beyond ``n_groups``.
+    One function for every operation: its symbol and cache entry are shared,
+    like the no-ops of ``build_kernel``.
     """
     if fault & _FAULT_NEGATIVE and not skip_negative_idx:
         raise ValueError(NEGATIVE_INDICES)
@@ -158,7 +158,7 @@ class KernelHandle(NamedTuple):
     # the kernel on the int64 ticks of temporal values (``kernel.temporal``)
     tick: "KernelHandle | None" = None
     # the driver writes into a narrower integer out dtype itself, range-checked,
-    # computing in the aux dtype (#318): the running kernels of ``build_kernel``
+    # computing in the aux dtype: the running kernels of ``build_kernel``
     narrows_at_write: bool = False
 
 
@@ -223,9 +223,8 @@ def build_kernel(
 
     # no-ops for the unused blocks, inlined and folded away: one shared
     # function each (same source, no closure), so symbol, cache entry and
-    # specialization are shared.  Should "'descr' is NULL" in
-    # NRT_adapt_ndarray_to_python ever come back (#129), give them a name per
-    # operation.
+    # specialization are shared.  If "'descr' is NULL" in
+    # NRT_adapt_ndarray_to_python appears, give them a name per operation.
     def _seed_none(st: Any, a: Any) -> None:
         pass
 
@@ -238,8 +237,8 @@ def build_kernel(
     def record_running(st: Any, ri: int, i: int) -> bool:
         # the one write of a running kernel: the running value of the group,
         # computed in the aux dtype, into the row of the answer in the out
-        # dtype - range-checked where that one is a narrower integer dtype
-        # (#318), a plain store otherwise, decided when the driver is
+        # dtype - range-checked where that one is a narrower integer dtype,
+        # a plain store otherwise, decided when the driver is
         # compiled.  Every running kernel writes here, none on its own; the
         # kernel stops at the first answer beyond the range
         is_beyond: bool = write_narrowed(st.out, i, st.running[ri])
@@ -261,8 +260,7 @@ def build_kernel(
 
     # the blocks that differ per operation carry its name: two functions of
     # one module, qualname and signature share numba's symbol, and a cached
-    # driver would bind its callees into the other's environment (caught for
-    # ``last`` against ``nanlast``)
+    # driver would bind its callees into the other's environment
     seed_c = njit_stable(seed) if seed is not None else njit_stable(_seed_none)
     # (the running kernels - ``nton`` - keep the running value of a group in
     # ``running`` and the answer of a row in ``out``)
@@ -293,9 +291,9 @@ def build_kernel(
 
     @njit_stable(name=f"{name}_finish_pass")
     def finish_pass(st: Any, n_groups: int, n_values: int, fill_value: float, extra: ExtraSlot) -> AResult:
-        """The gate, the per-group finishing pass and the fill of the untouched
-        groups - the same last third of an aggregation's work in the sequential
-        and the parallel path."""
+        """The result array after the gate, the per-group finishing pass and the
+        fill of the untouched groups; shared by the sequential and the parallel
+        driver."""
         gate_c(st, n_values)
         # the state array is bound to a local: a write through the field of a
         # state that came out of a list lands in a copy of it and is lost
@@ -308,7 +306,6 @@ def build_kernel(
     def build(nan_variant: bool) -> KernelHandle:
         # plain and nan variant are two compiled artifacts of the same source
         # block - without the name prefix their drivers share a symbol too
-        # (caught for ``last`` and ``nanlast``)
         op_name = name if not nan_variant else f"nan{name}"
         if nan_variant:
             if update_nan_c is not None:

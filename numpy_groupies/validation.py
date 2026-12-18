@@ -47,7 +47,7 @@ class LossyConversionError(DtypeValueError):
 
 
 # ---------------------------------------------------------------------------
-# the words of the complaints - one spelling for every path of the package
+# the messages of the refusals - one spelling for every path of the package
 
 # the labels of a call
 NON_INTEGER_GROUP_IDX = "group_idx must be of integer type"
@@ -102,7 +102,7 @@ FILL_WORDS = {
     "U": "a string",
     "S": "a byte string",
 }
-# #344: a float among integers or flags is taken where it is whole
+# a float among integers or flags is taken where it is whole
 FILL_NOT_WHOLE = "fill_value {fill!r} is no whole number, which a result of {dtype} does not hold"
 FILL_NOT_CONVERTIBLE = "fill_value must be convertible into {dtype}"
 MOMENTS_NOT_FOR_COMPLEX = "the skewness and the kurtosis are not defined for complex values"
@@ -138,22 +138,22 @@ FILL_CALENDAR_UNIT_NOT_COMPILED = (
     "fill_value {fill!r} is a date of {fill_dtype}, the values are dates of {dtype} - compiled code "
     "reads no date between years or months and a shorter unit: hand over the fill in the unit of the values"
 )
-# #335: a fill in another unit is read in the unit of the values where that is exact
+# a fill in another unit is read in the unit of the values where that is exact
 FILL_UNIT_NOT_HELD = (
     "fill_value {fill!r} is no whole number of the ticks of {dtype}, the unit of the values - "
     "read in it, the fill would be cut"
 )
-# a requested dtype of another kind than the answer
+# a requested dtype of another kind than the result
 DTYPE_NOT_POSITION = "{func} answers the position of a row - dtype must be an integer dtype, not {dtype}"
 DTYPE_NOT_COUNT = "{func} answers a count of rows - dtype must be an integer dtype, not {dtype}"
 DTYPE_NOT_FLAG = "{func} answers a flag - dtype must be bool, not {dtype}"
 DTYPE_BOOL_NOT_HELD = "function {func} requires a more complex datatype than bool"
-# #344: a float or complex answer takes no integer dtype
+# a float or complex result takes no integer dtype
 DTYPE_FLOAT_ANSWER_NOT_INTEGER = (
     "{func} of {values} values answers a {answer} - dtype {dtype} is an integer dtype, which holds no fraction, "
     "no nan and no infinity: cast the values before the call or the answer after it"
 )
-# #318: an answer the requested narrower integer dtype does not hold is refused, not wrapped
+# a result the requested narrower integer dtype does not hold is refused, not wrapped
 ANSWER_OUT_OF_RANGE = (
     "the answer {answer} is out of the range of {dtype}, {low} to {high} - ask for a wider dtype or for none"
 )
@@ -161,7 +161,7 @@ DTYPE_TEMPORAL_NOT_ANSWERED = (
     "{func} of {values} values answers no {kind_word} - dtype {dtype} is the dtype of a function "
     "that answers a value of temporal values of its kind"
 )
-# #340: an answer of dates or durations keeps their dtype
+# a result of dates or durations keeps their dtype
 DTYPE_TEMPORAL_ANSWER_KEPT = (
     "an answer of {values} values keeps their dtype - {func} takes no dtype {dtype}: "
     "cast the answer for their ticks or another unit"
@@ -212,7 +212,7 @@ DTYPE_UNDETERMINED = "Can not determine dtype of {value!r}"
 ARRAY_FILL_NOT_EMPTY = "fill_value must be None, a scalar or an empty sequence"
 COMPLEX_NOT_COMPARABLE = "can not compare float with complex"
 
-# the names of the functions, and what a backend has of them
+# the names of the functions, and what an implementation has of them
 NO_NAN_VERSION = "{func} does not have a nan-version"
 FUNCTION_NOT_AVAILABLE = "No such function available"
 FUNCTION_TAKES_NO_ARGUMENT = "{func} takes no argument {argument!r}"
@@ -331,7 +331,7 @@ DEFAULT_FILL_VALUE = DefaultFillMarker()
 
 
 # ---------------------------------------------------------------------------
-# the predicates that go with the words
+# the predicates that go with the messages
 #
 # every predicate answers its question for numpy dtypes, numpy scalar types, dtype names and python types
 
@@ -416,7 +416,7 @@ def check_result_fits_memory(n_groups: int, itemsize: int) -> None:
 
 
 def is_integer_dtype(dtype: Any) -> bool:
-    """Whether the labels are of an integer dtype (a bool is not: labels index groups)."""
+    """Whether the dtype is an integer dtype (a bool is not: labels index groups)."""
     kind = _dtype_kind(dtype)
     if kind is not None:
         return kind in INTEGER_KINDS
@@ -620,7 +620,7 @@ def object_column_refusal(value: object) -> TypeError:
 
 
 # ---------------------------------------------------------------------------
-# the checks of the fill value of a call, asked of the backends and of the reference
+# the checks of the fill value of a call, asked of the implementations and of the reference
 
 
 def fill_unit_refusal(fill: Any, a_dtype: Any) -> LossyConversionError:
@@ -1044,7 +1044,7 @@ def answer_range_refusal(answer: SupportsInt, dtype: npt.DTypeLike) -> OutOfRang
 
 
 def check_integer_answers(answers: Iterable[SupportsInt], dtype: npt.DTypeLike) -> None:
-    """Refuse the first answer, in the order of the answer, that the integer dtype does not hold;
+    """Refuse the first answer, in the order given, that the integer dtype does not hold;
     never wraps.  Does nothing without numpy.
 
     Example: sums ``[300, 2, -200]`` in int8 are refused for 300.
@@ -1059,7 +1059,7 @@ def check_integer_answers(answers: Iterable[SupportsInt], dtype: npt.DTypeLike) 
 
 
 # ---------------------------------------------------------------------------
-# the arguments a function has of its own, checked before the input in every backend
+# the arguments a function has of its own, checked before the input in every implementation
 
 
 def check_quantile_arguments(func: str, q: Any, method: Any) -> None:
@@ -1131,6 +1131,6 @@ def resolve_topk_count(k: Any) -> int:
 
 
 def check_topk_shape(ret: Any, size: int, k: int) -> None:
-    """The shape the answer of the topk has: a row per group, k columns."""
+    """Refuse a topk result whose shape is not ``(size, k)``: a row per group, k columns."""
     if ret.shape != (size, k):
         raise ValueError(f"the topk of {size} groups with k={k} has the shape {ret.shape}")

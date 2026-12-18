@@ -1,4 +1,4 @@
-"""The cache of the compiled kernels of the numba backend.
+"""The cache of the compiled kernels of the numba implementation.
 
 Numba's cache lives next to the source and is never cleaned up (numba #9312), so the package caches in
 its own directory: ``NUMBA_CACHE_DIR``, else numba's user-wide cache directory.  ``purge_cache()``
@@ -6,7 +6,8 @@ removes it and the leftovers next to the source.
 
 The cache file names carry the cache revision of the package (``npg_numba.jit``) and the identity of
 the function (numba settings, numpy minor version, helpers).  ``sweep_old_revisions`` removes older
-revisions, once per revision; ``sweep_unused`` removes variants unused for a week, once a day.
+revisions (once per revision: ``sweep_old_revisions_once``); ``sweep_unused`` removes variants unused for
+``max_unused_days()`` days, 7 by default (once a day: ``sweep_unused_daily``).
 
 Imports only the standard library: the package has to be importable without numpy.
 """
@@ -57,12 +58,12 @@ def _count_files(directory: Path) -> int:
 
 
 def package_dir() -> Path:
-    """The source tree of the package, where older versions cached next to their source."""
+    """The source tree of the package, where numba's own cache writes its ``.nbi``/``.nbc`` files."""
     return Path(__file__).parent
 
 
 def purge_cache(cache_dir: Path | None = None, source_tree: Path | None = None) -> int:
-    """The number of files removed: the package cache directory and the ``.nbi``/``.nbc`` leftovers
+    """The number of files removed: the package cache directory and the ``.nbi``, ``.nbc`` and ``.nbi.lock`` leftovers
     in the source tree (both the package's by default).
 
     No lock is taken: purge with no other process of the package running.
@@ -231,7 +232,7 @@ def _last_use(cache: Path, variant: str, files: list[os.DirEntry[str]]) -> float
 
 
 def _is_removed(path: Path) -> bool:
-    """Remove a file, whether it was removed."""
+    """Whether the file was removed (it is removed here)."""
     try:
         path.unlink()
     except OSError:  # pragma: no cover - the file is gone, or in use (windows)

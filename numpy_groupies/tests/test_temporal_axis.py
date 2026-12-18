@@ -20,7 +20,6 @@ pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelt
 # without a fill the numba kernels take the temporal values as they are; a
 # fill that is a number sends the call to the ticks.  A dtype of numbers is
 # one of a position and a count alone: an answer of the values keeps theirs
-# (#340)
 CALLS = {
     "default": {},
     "fill": {"fill_value": 5},
@@ -158,7 +157,7 @@ def test_labels_of_more_dimensions_answer_as_reference(impl, func, call, kind, o
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
 def test_labels_of_more_dimensions_refuse_as_reference(impl, func, call, kind, order, skip):
     # the call the rule refuses is refused as the group loop refuses it, in
-    # its words - a dtype of the topk, which it takes none of, as well (#269);
+    # its words - a dtype of the topk, which it takes none of, as well;
     # so is an answer per value, which has no place in a matrix of groups, and
     # the topk, which has no place for its k there
     labels = _labels(skip)
@@ -221,7 +220,7 @@ def test_running_refusals_of_ticks_match_native_kernel(impl, func, call, kind, s
 
 
 # every backend against the reference, along an axis of values of two
-# dimensions and of one (#277) - the topk needs a flat group index, which an
+# dimensions and of one - the topk needs a flat group index, which an
 # axis of values of two dimensions does not make (refused in ``test_topk``)
 _DIMS = (_TWO_D, _ONE_D)
 _ANSWERED_AS_REFERENCE = [

@@ -17,7 +17,7 @@ top of ``kernel.build``:
 ``gate(state, n_values)``
     optional pass over the whole state after the accumulation
 ``finish(state, g, fill_value, extra) -> value``
-    optional per-group second pass (mean, std, var)
+    optional per-group second pass (mean, std, var, skew, kurt)
 ``untouched(state) -> bool array``
     the groups that received no value, for a fill other than the forced default
 ``combine(acc, other, fill_value, extra)``

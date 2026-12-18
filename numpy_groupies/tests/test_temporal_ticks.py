@@ -20,10 +20,10 @@ pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelt
 
 # the pairs of numpy/numpy#33692: numpy's median and quantile at a half differ
 # where the two middles are an odd number of ticks apart and sum above zero
-ISSUE_33692_PAIRS = [[0, 1], [0, 3], [-1, 2], [-3, 0], [-2, 1]]
+NUMPY_MEDIAN_PAIRS = [[0, 1], [0, 3], [-1, 2], [-3, 0], [-2, 1]]
 # groups of durations whose mean, middle or quantile leaves a half or a third
 # of a tick, on both sides of zero, one with a NaT among them
-HALVES = [*ISSUE_33692_PAIRS, [2, 5], [-5, -2], [1, 2, 4, 6], [-6, -4, -2, -1], [NAT, 3, 4], [-1, 0, 0], [7]]
+HALVES = [*NUMPY_MEDIAN_PAIRS, [2, 5], [-5, -2], [1, 2, 4, 6], [-6, -4, -2, -1], [NAT, 3, 4], [-1, 0, 0], [7]]
 
 
 # ``int`` of a fraction cuts it towards zero, as numpy cuts the quotient of a
@@ -62,8 +62,8 @@ CUTTING_CALLS = [
 @pytest.mark.parametrize("axis", [None, 0, 1])
 @pytest.mark.parametrize("layout", [FLAT, SKIPPED_ROWS, ALONG_AXIS])
 def test_cut_of_durations_matches_reference(impl, func, extra, layout, axis):
-    # the fraction of a tick is cut towards zero, as the reference cuts it (#280,
-    # #282); the pairs of numpy/numpy#33692 are among the groups.  Flat, with a
+    # the fraction of a tick is cut towards zero, as the reference cuts it;
+    # the pairs of numpy/numpy#33692 are among the groups.  Flat, with a
     # skipped row, and along either axis
     kwargs = {**extra}
     if layout == ALONG_AXIS:
@@ -95,7 +95,7 @@ def test_mean_and_median_of_extreme_ticks_are_exact(impl, rng, func, kind):
     # the reference, which sums the python integers: the ends of int64,
     # random ns timestamps around 2**62 and before 1970 (the limb sums,
     # corrected by the count of the negatives), groups spanning more than
-    # int64 reaches, the mean of dates (#278) - and the half of a tick cut
+    # int64 reaches, the mean of dates - and the half of a tick cut
     # towards zero on both sides of it.  The nan forms leave the NaT out
     groups = [
         [INT64.max - 2, INT64.max - 1],
@@ -142,7 +142,7 @@ def test_quantile_sweep_is_monotonic_without_jump_at_half(impl, pair):
 @pytest.mark.parametrize(
     ("values", "func", "q"),
     [
-        *[pytest.param(pair, "quantile", 0.5, id=f"{pair}-0.5") for pair in ISSUE_33692_PAIRS],
+        *[pytest.param(pair, "quantile", 0.5, id=f"{pair}-0.5") for pair in NUMPY_MEDIAN_PAIRS],
         pytest.param(list(range(101)), "quantile", 0.29, id="0..100-0.29"),
         pytest.param(list(range(101)), "percentile", 58, id="0..100-percentile-58"),
     ],
@@ -152,8 +152,7 @@ def test_temporal_quantile_answers_like_pandas(impl, values, func, q):
     # quantile at a half is the median, where numpy's rounds a positive half
     # up - and the answer is exact for the float q, whose position may lie a
     # few ulp below a whole index (0.29 * 100 is 28.999999999999996, and 28
-    # is the answer, where numpy anchors at the upper tick and answers 29 -
-    # #310 asks whether to snap such a position)
+    # is the answer, where numpy anchors at the upper tick and answers 29)
     pd = pytest.importorskip("pandas")
     a = np.array(values, dtype=np.int64).view("m8[ns]")
     group_idx = np.zeros(len(values), dtype=int)

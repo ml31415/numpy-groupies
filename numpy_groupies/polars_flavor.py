@@ -4,7 +4,7 @@ This is the one module of the package that imports polars.  The package
 imports it the first time a polars object is grouped; importing it by hand
 registers the ``npg`` namespace of the ``DataFrame`` and the ``Series``.
 
-The answers are a ``DataFrame`` with the keys as its first columns, as polars
+The results are a ``DataFrame`` with the keys as its first columns, as polars
 answers its own ``group_by``.  The frames are the eager ones, and the functions
 are given by their names - no ``LazyFrame`` and no expressions.
 
@@ -126,7 +126,7 @@ def groupby(
     skipna: bool = True,
     label: bool | None = None,
 ) -> GroupBy[pl.DataFrame]:
-    """Group the rows of a ``DataFrame`` or a ``Series`` by the keys ``by``.
+    """The groupby of the rows of a ``DataFrame`` or a ``Series`` by the keys ``by``.
 
     ``by`` is the name of a column, a ``Series`` or an array of keys, or a
     list of them.  See :func:`numpy_groupies.grouping.groupby`.
@@ -155,7 +155,7 @@ class _Namespace:
     def groupby(
         self, by: Any, *, sort: bool = True, dropna: bool = True, skipna: bool = True, label: bool | None = None
     ) -> GroupBy[pl.DataFrame]:
-        """Group the rows by the keys ``by`` - see :func:`numpy_groupies.groupby`."""
+        """The groupby of the rows by the keys ``by`` - see :func:`numpy_groupies.groupby`."""
         return groupby(self._data, by, sort=sort, dropna=dropna, skipna=skipna, label=label)
 
 

@@ -3,7 +3,7 @@
 The mean of integers is exact: every group sum is kept in two int64 words and
 divided once.  Var, std, skew and kurt of integers check, between the passes,
 that the exact centering fits int64 (``OverflowError``, the same inputs in
-every backend).
+every implementation).
 """
 
 import math
@@ -32,8 +32,8 @@ from numpy_groupies.validation import (
 )
 
 
-# A function with an @register_overload twin has no body of its own: numba
-# compiles the twin for the argument types.  numba compares the signature of an
+# A function with an @register_overload implementation has no body of its own: numba
+# compiles the implementation for the argument types.  numba compares the signature of an
 # @overload with that of the implementation it returns, annotations included:
 # the shim, its overload and every implementation are spelled alike.
 def _track_extrema(val: float, low: npt.NDArray[np.number], high: npt.NDArray[np.number]) -> None:
@@ -59,7 +59,7 @@ def _track_extrema_overload(
     return _impl_inexact
 
 
-# compiled twins of ``validation``'s message builders - numba cannot call a
+# compiled copies of ``validation``'s message builders - numba cannot call a
 # python function, but it can compile one
 _mean_overflow_message: Callable[[int, int], str] = njit_stable(mean_overflow_message, name="mean_overflow_message")
 _span_message: Callable[[str, int], str] = njit_stable(
@@ -69,7 +69,8 @@ _span_message: Callable[[str, int], str] = njit_stable(
 
 @njit_stable
 def _span_overflow_message(low: int, high: int) -> str:
-    """The numba twin of ``check_integer_variance_span_overflow``."""
+    """The message of ``check_integer_variance_span_overflow``, compiled: ``variance_span_overflow_message``
+    with int64-min spelled out."""
     # numba's str() negates int64-min internally, wraps, and then fails to
     # size the string buffer - spell that one value out
     low_text = "-9223372036854775808" if low == INT64_MIN else str(low)
@@ -354,8 +355,8 @@ def _answer_means_of_tallies(
 
 
 class MeanState(NamedTuple):
-    """``out`` is the running sum until the finish divides it by ``tallies``;
-    ``high`` stays empty, the finish takes the call's fill.  Its fields are
+    """``out`` holds the running sums until the finish divides them by ``tallies``;
+    ``high`` is empty (no wide sums for inexact input); ``fill`` holds the call's fill.  Its fields are
     those of ``IntegerMeanState``, so the blocks are typed once for both."""
 
     out: npt.NDArray[np.inexact]

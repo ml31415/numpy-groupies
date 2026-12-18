@@ -194,7 +194,7 @@ def resolve_fill_plan(
         hash(fill_value)
     except (TypeError, ValueError):
         # a sequence of a fill, a duration of numpy's generic unit (whose hash
-        # raises a ValueError, #333): asked without the memo
+        # raises a ValueError): asked without the memo
         return _resolve_fill_plan(func, out_dtype, fill_value, requested)
     return _resolve_fill_plan_cached(func, out_dtype, cast("Hashable", fill_value), fill_types, requested)
 
@@ -213,7 +213,7 @@ def _resolve_fill_plan(
     out_dtype, held = resolve_dtype_and_fill(func, out_dtype, fill_value, requested)
     if type(held) is int and held > INT64_MAX:
         # numba would convert an integer beyond int64 to the int64 of a
-        # signature compiled before (#317): it is handed over as a uint64
+        # signature compiled before: it is handed over as a uint64
         return out_dtype, np.uint64(held)
     return out_dtype, held
 
@@ -328,11 +328,12 @@ def _fit_integer_fill_overload(fill_value: Any, plan: Any) -> Callable[..., Any]
     return _fit_signed
 
 
-# an answer written into a narrower integer dtype than it was computed in
-# (#318): the running kernels check it at every row, the others in one pass
-# after the kernel (``narrow_answers``).  The loop that meets one beyond the
-# range raises: a function handed the array would make numba count its
-# references for every value (ten times slower)
+# an answer written into a narrower integer dtype than it was computed in:
+# the running kernels check it at every row, the others in one pass after the
+# kernel (``narrow_answers``).  A running kernel stops at the first row beyond
+# the range and returns it as a fault; the check is an inlined overload, as a
+# function handed the array would make numba count its references for every
+# value (ten times slower)
 
 
 def write_narrowed(out: npt.NDArray[np.integer], i: int, answer: Any) -> bool:

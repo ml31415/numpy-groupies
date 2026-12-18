@@ -1,7 +1,10 @@
-"""The dtypes: sum ladders, output dtype rules, result fill values, temporal facts.
+"""The dtypes: output dtype rules, the widening of integer sums by the number of rows, result fill
+values, temporal facts.
 
-The result dtype of a group depends on the input dtype, the function and the
-requested dtype; the ladders are the steps integer sums climb.
+The result dtype of a group depends on the input dtype, the function and the requested dtype. A sum or
+running sum of flags or of integers narrower than 64 bits widens to the narrowest of the dtype of the
+values, int32 and int64 (uint32 and uint64 for unsigned values) that holds the number of rows times the
+largest value of the dtype, float64 where no integer dtype holds it (``minimum_dtype``).
 """
 
 import functools
@@ -82,9 +85,7 @@ def is_tick_number(value: Any) -> bool:
 
 
 def minimum_dtype(x: AFillValue, dtype: npt.DTypeLike | None = np.bool_) -> np.dtype:
-    """Return the "most basic" dtype representing ``x`` properly, providing at
-    least the value range of ``dtype``.
-    """
+    """The narrowest dtype that holds ``x`` and the value range of ``dtype``."""
 
     def is_held_by_dtype(x: AFillValue, dtype: np.dtype) -> bool:
         try:
@@ -116,7 +117,7 @@ def minimum_dtype(x: AFillValue, dtype: npt.DTypeLike | None = np.bool_) -> np.d
 
     if np.issubdtype(dtype, np.inexact):
         return type_loop(x, dtype, _next_float_dtype)
-    # the last step of the ladder: the value fits no integer type - float64, and
+    # the value fits no integer type - float64, and
     # never float32 (24-bit mantissa is too coarse); numpy itself wraps here
     return type_loop(x, dtype, _next_int_dtype, default=np.float64)
 
@@ -214,6 +215,7 @@ def resolve_answer_dtype(
     a: Any,  # an array of any dtype, or the one python scalar standing for it
     n_rows: int,
 ) -> np.dtype:
+    """The dtype of the result of ``func_str`` of the values ``a`` (an array, or a single value)."""
     if is_scalar_input(a):
         check_scalar_input(func_str)
         a_dtype = scalar_dtype(a)
@@ -229,8 +231,8 @@ def resolve_output_dtype(
     a_dtype: np.dtype,
     n_rows: int,
 ) -> np.dtype:
-    """The dtype resolution of ``resolve_answer_dtype`` given the input dtype directly
-    (``n_rows`` is the number of values, needed by the ``sum`` overflow guesses).
+    """The dtype of the result of ``func_str`` of values of ``a_dtype``: ``resolve_answer_dtype`` given the
+    dtype of the values (``n_rows`` is the number of values, by which the integer sums widen).
     """
     if is_string_dtype(a_dtype):
         check_string_function(func_str)
@@ -269,7 +271,7 @@ def resolve_output_dtype(
         return np.dtype(np.float64)
 
     if func_str in ("sum", "nansum", "cumsum", "nancumsum"):
-        # running sums climb the same ladder (linear growth, count known)
+        # running sums widen by the number of rows as the sums do (linear growth, count known)
         if a_dtype.kind in TEMPORAL_KINDS:
             # the sum of durations is a duration, in the input's unit
             return a_dtype
@@ -285,7 +287,7 @@ def resolve_output_dtype(
         return a_dtype
 
     if func_str in ("prod", "nanprod", "cumprod", "nancumprod"):
-        # no ladder (products grow exponentially): the wide accumulator of the input's sign
+        # no widening by the rows (products grow exponentially): the wide accumulator of the input's sign
         if a_dtype.kind in TEMPORAL_KINDS:
             return a_dtype
         if a_dtype.kind in "iub":
@@ -314,7 +316,7 @@ _wider_float_dtype = {"float16": np.float32, "float32": np.float64, "complex64":
 def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.dtype:
     """The derived dtype widened so that it holds the fill value; asked only where no dtype was requested.
 
-    - integers: the next step of the ladder that holds the fill (``minimum_dtype``), signed for a negative
+    - integers: the narrowest wider integer dtype that holds the fill (``minimum_dtype``), signed for a negative
       fill among unsigned values; float64 for a fraction, a nan, an infinity or a number no integer holds
     - floats: the next wider float where the fill would be an infinity (a fill that only rounds stays)
     - unchanged: flags, positions, counts, the collection, and fills of another kind
@@ -386,8 +388,8 @@ def resolve_narrowing_dtype(
 
 
 class Narrowing(NamedTuple):
-    """How a call answers in a narrower integer dtype: the computing dtype, the requested one,
-    and whether the computing one holds the fill."""
+    """The dtypes of a call computed in one integer dtype and cast into a narrower one: the computing
+    dtype, the requested one, and whether the computing one holds the fill."""
 
     computing: np.dtype
     requested: np.dtype
@@ -410,7 +412,7 @@ def resolve_narrowing(
     try:
         hash((func, dtype, fill_value))
     except (TypeError, ValueError):
-        # an unhashable fill or dtype, a duration of numpy's generic unit (#333)
+        # an unhashable fill or dtype; a duration of numpy's generic unit does not hash
         return _resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value)
     return _resolve_narrowing_cached(
         func, cast("Hashable", dtype), a_dtype, n_rows, cast("Hashable", fill_value), cast("Hashable", type(fill_value))
@@ -446,7 +448,7 @@ def _resolve_narrowing(
 
 
 def cast_into_requested(ret: AResult, requested: np.dtype) -> AResult:
-    """The answer cast into the requested narrower integer dtype, refused where it does not fit.
+    """The result cast into the requested narrower integer dtype, refused where it does not fit.
     Example: a sum of ``[100, 100, 100]`` in int8 is refused, of ``[1, 2, 3]`` it is ``6``."""
     low, high = cast("tuple[int, int]", resolve_integer_range(requested))
     answers = cast("npt.NDArray[np.integer]", ret)

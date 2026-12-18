@@ -16,7 +16,7 @@ from numpy_groupies.validation import check_quantile_arguments
 _OrderKey = Callable[[Any], Any]
 _Ordered = TypeVar("_Ordered")
 
-# the warnings of numpy scalars about a nan or an infinity their arithmetic makes (#291)
+# the warnings of numpy scalars about a nan or an infinity their arithmetic makes
 ARITHMETIC_WARNINGS = "(invalid value|overflow|divide by zero) encountered"
 
 
@@ -186,7 +186,7 @@ _PYTHON_NUMBERS = (int, float, complex)
 
 def _multiply(left: Any, right: Any) -> Any:
     """Product of two values; python complex numbers use numpy's plain formula ``(ac - bd) + (ad + bc)j``,
-    since python 3.14 multiplies them differently. 1 is no identity of that product:
+    where python 3.14 and later multiply differently. 1 is no identity of that product:
     ``(1+0j) * (inf+infj)`` is ``nan+nanj``.
     """
     if type(left) is not complex and type(right) is not complex:
@@ -331,7 +331,8 @@ _most_frequent = _in_numpy_order(_most_frequent_in)
 
 
 def _propagate_nan(reduction: Callable[[Sequence[Any]], Any]) -> Callable[[Sequence[Any]], Any]:
-    """A reduction whose answer is the first nan of the group, if any (as np.min and np.max)."""
+    """A reduction that returns the first nan of the group, if there is one (as np.min and np.max do), else the
+    reduction."""
 
     def reduction_with_nan(values: Sequence[Any]) -> Any:
         for val in values:
@@ -377,19 +378,19 @@ def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
     values = _sorted_values(x)
     lower_index, upper_index, gamma = _quantile_neighbours(len(values), q, method)
     if lower_index == upper_index:
-        # a value of the group, as a float like the other backends answer it
+        # a value of the group, as a float like the other implementations answer it
         return values[lower_index] * 1.0
     # exact for integers (``interpolation``)
     return interpolate(values[lower_index], values[upper_index], gamma)
 
 
 def _percentile(x: Sequence[Any], q: float = 50.0, method: str = "linear") -> Any:
-    """The quantile in percent."""
+    """The percentile of the values of a group: the quantile with ``q`` in percent."""
     return _quantile(x, q / 100.0, method=method)
 
 
 def _is_integer(value: Any) -> bool:
-    """Whether the value is an integer, a numpy bool included (no Integral, adds as a logical or)."""
+    """Whether the value is an integer; a numpy bool counts as one although it is no ``numbers.Integral``."""
     return isinstance(value, numbers.Integral) or getattr(getattr(value, "dtype", None), "kind", None) == "b"
 
 
@@ -432,8 +433,8 @@ def _nancumprod(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[An
 
 
 def _cum_extreme(kind: str, skip_nan: bool) -> Callable[..., list[Any]]:
-    """The running extreme of a group, started by the fill value; the nan form skips nans, so places before
-    the first value hold the fill.
+    """The running extreme of a group; the nan form skips nans, so rows before the first value hold the
+    fill.
     """
 
     def one_group(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:

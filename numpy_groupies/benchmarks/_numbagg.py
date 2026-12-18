@@ -6,8 +6,7 @@ import numpy as np
 
 from numpy_groupies.benchmarks._shared import NO_POSITION, name_function, refuse_temporal
 
-# numbagg has nan-guarded reductions only: the ``nan...`` functions.  Its
-# threads have nothing to split on flat input, so it is measured once.
+# numbagg has nan-guarded reductions only: the ``nan...`` functions.
 funcs = {
     "nansum": numbagg.group_nansum,
     "nanprod": numbagg.group_nanprod,

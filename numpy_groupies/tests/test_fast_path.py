@@ -204,7 +204,7 @@ def test_slow_path_reachable(rng):
 def test_float16_follows_float32_plan():
     # numba has no float16: the input is widened to float32, the kernel runs
     # in the float32 plan and an inexact result is rounded back once.  The
-    # numpy twin instead rounds after every step in float16, so on values
+    # numpy counterpart instead rounds after every step in float16, so on values
     # whose partial sums a float16 cannot represent the two legitimately
     # differ - this pins the float32 plan as the numba behaviour.
     group_idx = np.array([0, 0, 0, 0, 1, 1])

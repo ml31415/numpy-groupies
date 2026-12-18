@@ -145,7 +145,7 @@ def _label_objects(values: npt.NDArray[np.object_]) -> tuple[npt.NDArray[np.intp
     rows = values.shape[0]
     first_rows: dict[Any, int] = {}
     # setdefault answers the row a value was seen in first; the map and the
-    # method are both compiled, so no python code runs per value
+    # method are both implemented in C, so no python code runs per value
     seen_in = np.fromiter(map(first_rows.setdefault, values.tolist(), range(rows)), dtype=np.intp, count=rows)
     first_index = np.fromiter(first_rows.values(), dtype=np.intp, count=len(first_rows))
     # the rows of the first appearances ascend, so their rank is their label
@@ -187,7 +187,7 @@ def relabel_dense(strata: npt.ArrayLike) -> npt.NDArray[np.intp]:
 
 
 def relabel_masked(group_idx: npt.ArrayLike, keep_group: npt.ArrayLike) -> npt.NDArray[np.intp]:
-    """Relabel the groups without the ones the mask drops, filling the gaps and keeping the order.
+    """The group labels without the ones the mask drops, the gaps filled and the order kept.
 
     The group 0 is always kept. Example: dropping group 2 of ``[0 3 3 0 2 5]`` relabels 3 and 5 to 2 and 4.
     """
@@ -195,7 +195,7 @@ def relabel_masked(group_idx: npt.ArrayLike, keep_group: npt.ArrayLike) -> npt.N
     keep = np.asanyarray(keep_group).astype(bool, copy=False)
     if keep.size == 0:
         raise ValueError(MASK_WITHOUT_GROUP_0)
-    if not keep[0]:  # ensuring keep[0] is True makes life easier
+    if not keep[0]:  # the group 0 is always kept
         keep = keep.copy()
         keep[0] = True
 
@@ -233,7 +233,7 @@ def label_contiguous(values: npt.ArrayLike) -> npt.NDArray[np.intp]:
 
 
 def relabel_groups_unique(group_idx: npt.ArrayLike) -> npt.NDArray[np.intp]:
-    """Fill the gaps in the group labels, keeping the order and the group 0 even if it is empty
+    """The group labels with the gaps filled, the order kept and the group 0 kept even if it is empty
     (``relabel_dense`` counts from zero).
     """
     idx = np.asanyarray(group_idx)
@@ -243,7 +243,7 @@ def relabel_groups_unique(group_idx: npt.ArrayLike) -> npt.NDArray[np.intp]:
     return relabel_masked(idx, keep_group)
 
 
-# former names, kept
+# aliases of the two functions above
 label_contiguous_1d = label_contiguous
 relabel_groups_masked = relabel_masked
 

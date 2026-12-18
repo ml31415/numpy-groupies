@@ -1,5 +1,5 @@
-"""``sort`` orders the values of every group in place of their group, ``topk``
-selects the k largest or smallest of them.
+"""``sort`` returns the values ordered within their group, at the positions of the group;
+``topk`` returns the k largest or smallest of every group.
 """
 
 from typing import Any, cast

@@ -8,7 +8,7 @@ import pytest
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values, assert_refuses_alike
 
-# no implementation warns about the nan of a group's arithmetic (#291)
+# no implementation warns about the nan of a group's arithmetic
 pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
 
 

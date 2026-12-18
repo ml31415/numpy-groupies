@@ -218,7 +218,7 @@ def resolve_numpy_function(func: object) -> str | None:
 
 def get_aliasing(*extra: dict[str | Callable[..., object], str]) -> dict[str | Callable[..., object], str]:
     """The canonical function name of every alias, with the nan forms (``alias['add'] = 'sum'``,
-    ``alias[sorted] = 'sort'``).  Import time only."""
+    ``alias[sorted] = 'sort'``).  Built at import."""
     alias: dict[str | Callable[..., object], str] = {k: k for k in funcs_common}
     alias.update(_alias_str)
     alias.update(_alias_builtin)
@@ -230,7 +230,7 @@ def get_aliasing(*extra: dict[str | Callable[..., object], str]) -> dict[str | C
     return alias
 
 
-# the aliases without numpy functions, for the pure python backend
+# the aliases without numpy functions, for the pure python implementation
 aliasing_py = get_aliasing()
 
 
@@ -262,7 +262,7 @@ def function_names() -> list[str]:
 
 
 def merge_tables(families: Sequence[Any], table: str) -> dict[str, Any]:
-    """The tables named ``table`` of the families of a backend in one; a name registered twice is refused."""
+    """The tables named ``table`` of the families of an implementation in one; a name registered twice is refused."""
     merged: dict[str, Any] = {}
     for family in families:
         for name, operation in getattr(family, table, {}).items():
@@ -284,7 +284,7 @@ def add_nan_forms(op_dict: Mapping[str, Callable[..., Any]]) -> dict[str, Callab
 
 
 def missing_impl_error(name: str | Callable[..., AScalar]) -> Exception:
-    """The error for a known function this backend does not implement."""
+    """The error for a known function this implementation does not implement."""
     if isinstance(name, str) and name.startswith("nan") and name[3:] in funcs_no_separate_nan:
         return ValueError(NO_NAN_VERSION.format(func=name[3:]))
     return NotImplementedError(FUNCTION_NOT_AVAILABLE)
@@ -318,8 +318,8 @@ class Resolved(NamedTuple):
 
 
 class Registry(dict[str | Callable[..., object], Resolved]):
-    """The dispatch of one backend: one lookup answers names and callables (``__missing__``);
-    ``custom`` answers funcs that cannot be dict keys."""
+    """The dispatch of one implementation: one lookup resolves names and callables (``__missing__``);
+    ``custom`` resolves funcs that cannot be dict keys."""
 
     def __init__(
         self,

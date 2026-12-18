@@ -103,9 +103,9 @@ cut_towards_zero_c: Callable[[int, bool], int] = njit_stable(cut_towards_zero, n
 # ---------------------------------------------------------------------------
 # the fill of an answer of dates or durations in compiled code: the rule of
 # ``temporal.check_temporal_fill`` asked of the type of the fill.  A value of
-# the kind of the values is read in their unit where it holds it exactly
-# (#335), an integer is a tick, a nan the default, another float refused at
-# run time (#297, #300); every other type is refused at compile time.
+# the kind of the values is read in their unit where it holds it exactly,
+# an integer is a tick, a nan the default, another float refused at run
+# time; every other type is refused at compile time.
 
 # the units of the calendar: a date of them is no fixed number of days
 _CALENDAR_UNITS = ("Y", "M")
@@ -257,7 +257,7 @@ class TickKernel(NamedTuple):
 
     ``pair``   the tick kernel: its ``nan`` form leaves a NaT out, the
                ``plain`` one answers NaT for its group
-    ``scale``  the factor on the quantile (the percentile argues in percent)
+    ``scale``  the factor on the quantile (the percentile takes percent)
     """
 
     pair: KernelPair

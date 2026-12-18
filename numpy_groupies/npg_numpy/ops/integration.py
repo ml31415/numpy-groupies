@@ -19,7 +19,7 @@ def trapezoid_op(
     dx: float = 1.0,
 ) -> npt.NDArray[np.number]:
     """The trapezoidal integral of every group in input order: with a constant ``dx`` it is
-    ``dx * (sum(y) - (y[0] + y[-1]) / 2)``, so no sort is needed. Groups of fewer than two values give 0.
+    ``dx * (sum(y) - (y[0] + y[-1]) / 2)``, so no sort is needed. Groups of one value give 0, empty groups the fill.
     """
     # complex samples integrate to complex values, real ones stay float64
     dtype = dtype or (a.dtype if is_complex_input(a) else np.float64)

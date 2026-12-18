@@ -46,7 +46,7 @@ _MIN_DIRECT_SPAN = 1024
 
 
 def _to_labels(values: npt.NDArray[Any], sort: bool) -> tuple[npt.NDArray[np.intp], npt.NDArray[Any]]:
-    """The labels and uniques of the values, by the labelling of the best backend."""
+    """The labels and uniques of the values, by ``npg.to_labels``."""
     to_labels = npg.to_labels
     assert to_labels is not None
     labels, uniques = to_labels(values, sort=sort)
@@ -219,6 +219,7 @@ def _take_observed(group_idx: npt.NDArray[Any], size: int, n_labels: int, sort: 
 
 
 def _as_labels(values: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    """The values as labels: a bool column is viewed as int8."""
     return values.view(np.int8) if values.dtype.kind == "b" else values
 
 
@@ -335,7 +336,7 @@ class Frame(Generic[TResult]):
     def build_result(
         self, grouping: Grouping, columns: dict[Hashable, npt.NDArray[Any]], *, as_column: bool
     ) -> TResult:
-        """The answer of the columns by group, ``as_column`` where a single column was asked for.
+        """The result of the columns by group, ``as_column`` where a single column was asked for.
 
         A column of strings with missing answers is a masked array (``np.ma.MaskedArray``) of numpy
         strings, masked where missing.
@@ -556,7 +557,7 @@ class GroupBy(Generic[TResult]):
         return grouping.select(_aggregate(grouping.group_idx, values, core_func, grouping.size, **own))
 
     def agg(self, func: Any = None, *, skipna: bool | None = None, **kwargs: Any) -> TResult:
-        """Aggregate the selected columns.
+        """The selected columns aggregated by group, as the result type of the frame.
 
         ``func`` is the name of a function for every column, or a dict of the
         function per column.  Without it the keywords name the columns of the

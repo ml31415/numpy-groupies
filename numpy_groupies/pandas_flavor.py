@@ -4,7 +4,7 @@ This is the one module of the package that imports pandas.  The package
 imports it the first time a pandas object is grouped; importing it by hand
 registers the ``npg`` accessor of the ``DataFrame`` and the ``Series``.
 
-The answers are a ``Series`` or a ``DataFrame`` with the keys as the index,
+The results are a ``Series`` or a ``DataFrame`` with the keys as the index,
 as pandas answers its own groupby.  What differs is said in ``docs/pandas.md``.
 """
 
@@ -33,7 +33,7 @@ def _compose_key(name: Hashable, keys: pd.Series | pd.Index) -> KeyColumn:
         codes = keys.cat.codes if isinstance(keys, pd.Series) else keys.codes
 
         def restore(uniques: npt.NDArray[Any]) -> Any:
-            # the code of a missing key is -1 in pandas as well
+            # pandas gives a missing key the code -1
             return pd.Categorical.from_codes(uniques, dtype=dtype)
 
     else:
@@ -129,7 +129,7 @@ def groupby(
     skipna: bool = True,
     label: bool | None = None,
 ) -> GroupBy[Any]:
-    """Group the rows of a ``DataFrame`` or a ``Series`` by the keys ``by``.
+    """The groupby of the rows of a ``DataFrame`` or a ``Series`` by the keys ``by``.
 
     ``by`` is the name of a column, a ``Series`` or an array of keys, or a
     list of them.  See :func:`numpy_groupies.grouping.groupby`.
@@ -156,7 +156,7 @@ class _Accessor:
     def groupby(
         self, by: Any, *, sort: bool = True, dropna: bool = True, skipna: bool = True, label: bool | None = None
     ) -> GroupBy[Any]:
-        """Group the rows by the keys ``by`` - see :func:`numpy_groupies.groupby`."""
+        """The groupby of the rows by the keys ``by`` - see :func:`numpy_groupies.groupby`."""
         return groupby(self._data, by, sort=sort, dropna=dropna, skipna=skipna, label=label)
 
 

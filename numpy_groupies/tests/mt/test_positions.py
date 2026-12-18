@@ -90,7 +90,7 @@ def test_argument_of_every_group_is_index_of_best_value(func, group_data):
 def test_arguments_of_temporal_values_answer_as_floats(func, kind, group_data):
     # the NaT stands where the nan stood: it poisons the group of the plain
     # forms in every chunk and in the fold of the chunks, and the nan forms
-    # leave it out - the answer is the one of the floats (#244)
+    # leave it out - the answer is the one of the floats
     group_idx, floats = group_data
     ticks = np.where(np.isnan(floats), np.iinfo(np.int64).min, floats).astype(np.int64)
     temporal = ticks.view(kind)

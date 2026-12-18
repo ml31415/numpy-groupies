@@ -81,7 +81,7 @@ def test_skipped_rows_of_temporal_values(impl, func, unit):
     the function - a NaT for the sort, no duration for the running sum."""
     group_idx = np.array([0, -1, 1, 0, -2, 2, 1])
     # (the mean and the median of the group 0 leave a half of a tick, cut
-    # towards zero by numpy and the package alike - #282)
+    # towards zero by numpy and the package alike)
     a = np.array([3, 5, np.iinfo(np.int64).min, 2, 7, 4, 9]).view(unit)
     actual = impl.aggregate(group_idx, a, func, skip_negative_idx=True)
     desired = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True)
@@ -192,7 +192,7 @@ def test_refused(impl, case):
             "func": lambda v: np.sum(v) * 2,
             "desired": [8, 4],
         },
-        # a position is an integer: in the narrower integer dtype asked for, a float dtype is refused (#249)
+        # a position is an integer: in the narrower integer dtype asked for, a float dtype is refused
         {"group_idx": [0, -1, 0], "a": [1.0, 9.0, 3.0], "func": "argmax", "dtype": np.int32, "desired": [2]},
         # float64 rounds 2**62 + 513 to 2**62 + 1024: a mean of the rounded values says 512
         {"group_idx": [0, 0, -1], "a": [2**62 + 513, -(2**62), 5], "func": "mean", "desired": [256.5]},
@@ -230,7 +230,7 @@ def test_forms_of_input(impl, case):
     ("func", "fill_value", "dtype"),
     # (the cumsum answers per row, and fills the skipped rows)
     [("sum", 3, None), ("max", 3, None), ("cumsum", _ROW_FILL, None), ("argmax", 3, None), ("argmax", True, None)]
-    # positions in an unsigned dtype, which holds no mark -1 of an absent group (#313)
+    # positions in an unsigned dtype, which holds no mark -1 of an absent group
     + [("argmax", 3, np.uint8), ("nanargmin", 2**64 - 1, np.uint64)],
 )
 @pytest.mark.parametrize(("shape", "axis"), [((5, 6), 0), ((5, 6), 1), ((6,), 0), ((6,), -1)])
@@ -269,7 +269,7 @@ _BEYOND_EXACT_ROWS = np.array([[2**62, 5, 2**60, 2**62], [-(2**61), 7, 2**58, 2*
         ([[0, -1, 1, 0], [1, 1, -1, 0]], np.arange(8.0).reshape(2, 4), "sum", {"axis": 1}, [[3.0, 2.0], [7.0, 9.0]]),
         ([-1, -2], np.arange(6.0).reshape(2, 3), "sum", {"axis": 0}, np.empty((0, 3))),
         ([-3, -5], np.arange(6.0).reshape(2, 3), "sum", {"axis": 0, "order": "F"}, np.empty((0, 3))),
-        # the exact mean of integers whose sums leave the +/-2**53 window (#311)
+        # the exact mean of integers whose sums leave the +/-2**53 window
         ([[0, 1, -1, 0, 0], [0, 0, 1, 1, 1]], _BEYOND_EXACT, "mean", {"size": (2, 2)}, _BEYOND_EXACT_MEANS),
         ([0, -1, 1, 0], _BEYOND_EXACT_ROWS, "mean", {"axis": 1}, [[2.0**62, 2.0**60], [0.0, 2.0**58]]),
     ],

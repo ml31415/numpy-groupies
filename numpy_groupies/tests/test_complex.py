@@ -13,7 +13,7 @@ from numpy_groupies.tests.helpers import (
     numpy_dtypes_not_purepy,
 )
 
-# no implementation warns about the nan of a group's arithmetic (#291)
+# no implementation warns about the nan of a group's arithmetic
 pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
 
 # The functions with a well-defined complex result, following numpy semantics -
@@ -135,7 +135,7 @@ _ARRAY, _LIST = "array", "list"
 
 # groups where a part of a complex value decides: a nan carried in either part,
 # the running product seeded with the first value, numpy's product formula on
-# every python version, also for a python list (#257, #259, #285, #287, #290, #306)
+# every python version, also for a python list
 _INF = complex(np.inf, np.inf)
 _PARTS_CASES = {
     "cummax-imaginary-nan": ("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),
@@ -605,8 +605,8 @@ def test_order_functions_follow_numpy_lexicographic(impl, func, form):
 
 @pytest.mark.parametrize("func", complex_order_funcs + complex_arg_funcs)
 def test_order_functions_are_not_rejected_by_numba(func):
-    # the numba kernels used to refuse complex values here; they compare the two
-    # parts themselves now, so they have to agree with the numpy implementation
+    # the numba kernels compare the two parts themselves, so they agree with the
+    # numpy implementation
     group_idx = np.array([0, 0, 1, 1, 2, 2])
     a = np.array([1 + 9j, 1 - 1j, 3 + 0j, 2 + 5j, -0.0 + 0j, 0.0 - 0j])
 

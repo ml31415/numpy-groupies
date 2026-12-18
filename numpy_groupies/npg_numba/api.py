@@ -1,6 +1,6 @@
 """The entry point of the numba implementation: ``aggregate`` resolves the
 function, hands temporal values to the temporal operation and the others to
-the operation of the backend."""
+the operation of the implementation."""
 
 from collections.abc import Callable, Sequence
 from typing import Any, cast
@@ -61,7 +61,7 @@ def _flat_temporal_answer(
     kwargs: dict[str, Any],
 ) -> AResult:
     """The answer of temporal values along an axis or with labels of more
-    dimensions: asked of the flat labels and values (the temporal engine knows
+    dimensions: asked of the flat labels and values (the temporal operation knows
     one row of each) and shaped after.  The rows of a negative label keep it
     and are skipped in the kernels.
     """
@@ -76,9 +76,9 @@ def _flat_temporal_answer(
     )
     flat_idx, flat_a, flat_size, ndim_idx = validated[:4]
     if funcname == "topk":
-        # a group index of more dimensions is refused, as in the numpy backend
+        # a group index of more dimensions is refused, as in the numpy implementation
         check_topk_input(ndim_idx)
-    # a position or a count in a narrower integer dtype (#318): computed in
+    # a position or a count in a narrower integer dtype: computed in
     # intp and checked once shaped, along the axis
     narrowing = resolve_narrowing(funcname, dtype, scalar_dtype(flat_a), len(flat_idx), fill_value)
     if narrowing is not None:
@@ -132,7 +132,7 @@ def aggregate(
     # its dtype
     a = resolve_value_column(a)
     # the fill, the dtype and the own arguments are checked before the input,
-    # as in every backend; a fill of no dimension is the scalar it holds
+    # as in every implementation; a fill of no dimension is the scalar it holds
     a_dtype = getattr(a, "dtype", None)
     fill_value = unwrap_scalar_fill(fill_value)
     fill_value = resolve_call_fill_value(funcname, fill_value, dtype, a_dtype)

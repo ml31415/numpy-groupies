@@ -1,11 +1,12 @@
-"""``aggregate`` as a plain group loop: the reference the backends are tested and benchmarked against.
+"""``aggregate`` as a plain group loop: the reference the implementations are tested and benchmarked against.
 
 One numpy call per group; no bincount, no ufunc trick, no compiled kernel. Dtypes come from the numpy
 function of the same name, not from the package's widening policy, so the loop stays independent of
-the code it measures. Fills, dtypes, arguments and refusal texts come from ``numpy_groupies.validation``,
-so a refused call is refused in the same words.
+the code it measures. The checks of fills, dtypes and arguments and the refusal texts come from
+``numpy_groupies.validation``, the default fills and their checks from ``numpy_groupies.fills``, so a refused call
+is refused in the same words.
 
-It is no backend and is never picked by ``aggregate``. It lives in the package because the benchmarks
+It is not an implementation of ``aggregate`` and is never picked by it. It lives in the package because the benchmarks
 use it (the ``grouploop`` column).
 """
 
@@ -260,7 +261,7 @@ def _std_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer], ddof:
 
 
 def _nunique_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> int:
-    """Distinct values of a group; all nans (either part of a complex value) count as one."""
+    """The number of distinct values of a group; all nans (either part of a complex value) count as one."""
     if values.dtype.kind in "fc":
         nans = np.isnan(values)
         usable = values[~nans]
@@ -433,7 +434,7 @@ def _nan_cum_extreme(kind: str) -> Callable[..., Any]:
             if value != value:  # a nan - in either part of a complex value
                 out[index] = running
                 continue
-            # a tie takes the later value, as numpy's plain running extreme does (#288)
+            # a tie takes the later value, as numpy's plain running extreme does
             if not seen or (value >= running if kind == "max" else value <= running):
                 running = value
             seen = True
@@ -589,7 +590,7 @@ _REF_FUNCS: dict[str, Callable[..., Any]] = {
 _REF_ONE_PER_ITEM = frozenset(
     {"cumsum", "nancumsum", "cumprod", "cummin", "cummax", "nancumprod", "nancummin", "nancummax", "sort"}
 )
-# the running extreme starts at the fill
+# the nan forms of the running extremes: rows before the first value take the fill
 _REF_SEEDED_BY_FILL = frozenset({"nancummin", "nancummax"})
 
 
@@ -753,7 +754,7 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
         held = np.array("NaT" if is_nat else 0).astype(values_dtype)
     elif temporal_kind(fill_value) is not None:
         # a NaT of any unit and a duration of the generic unit are taken as they are, and so is any fill
-        # among values of the generic unit, which reads its ticks as ticks of the values (#333); another unit
+        # among values of the generic unit, which reads its ticks as ticks of the values; another unit
         # is read in the values' unit where it holds it exactly, else refused
         fill = np.asarray(fill_value)
         if (
@@ -866,8 +867,7 @@ def _resolve_labels(
 ) -> _Labels:
     """The groups of the rows and the shape of the answer; labels that name no group of the size are refused."""
     if group_idx.ndim > 2:
-        # labels as deep as these name no group; the package says so in its
-        # own words, and the loop that measures it says so in the same ones
+        # labels as deep as these name no group; the refusal text is the package's
         raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
     if group_idx.ndim == 2 and not group_idx.shape[0]:
         # labels of no row name no dimension of the answer
@@ -1045,7 +1045,7 @@ def aggregate_ref(
         # one slot per input item; skipped rows take the fill
         out_dtype = dtype or (np.asarray(next(iter(results.values()))).dtype if results else a.dtype)
         if fill_value is DEFAULT_FILL_VALUE and name == "sort":
-            # a skipped row of a sort holds no text, nought (a date: ``_temporal_fill_ref``)
+            # a skipped row of a sort holds an empty string or zero (a date: ``_temporal_fill_ref``)
             fill = "" if out_dtype.kind in "US" else 0
         else:
             fill, out_dtype = _resolve_fill_and_dtype(
@@ -1175,7 +1175,7 @@ def _sort_key(value: Any) -> tuple[Any, ...]:
 def to_labels_ref(values: npt.ArrayLike, sort: bool = False) -> tuple[npt.NDArray[np.intp], np.ndarray]:
     """``to_labels`` as a quadratic loop: every value is compared with the first value of every label so far.
 
-    Shares no hash or sort with the backends; for small columns only. ``sort`` numbers the labels in the
+    Shares no hash or sort with the implementations; for small columns only. ``sort`` numbers the labels in the
     order of their sorted values.
     """
     arr = np.asarray(values)

@@ -20,7 +20,7 @@ def _as_np_dtype(a_type: nb.types.Type) -> np.dtype:
 
 
 def rule_same(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
-    """min/max/first/last: the input dtype passes through."""
+    """min/max/first/last, sort, topk, mode, cummax/cummin: the input dtype passes through."""
     dt = _as_np_dtype(a_type)
     return dt, dt
 
@@ -37,7 +37,7 @@ def rule_widen_int(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
 
 
 def rule_float(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
-    """mean/median/trapezoid: inexact input and the durations keep their dtype
+    """mean/median/quantile/percentile/trapezoid/skew/kurt: inexact input and the durations keep their dtype
     (a timedelta64 mean is a timedelta64, like numpy's mean), otherwise
     everything widens to float64."""
     dt = _as_np_dtype(a_type)
@@ -77,17 +77,18 @@ def rule_sumofsquares(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
 
 
 def rule_bool(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
+    """The flags (all/any and their relatives): bool."""
     out = np.dtype(np.bool_)
     return out, out
 
 
 def rule_object(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
-    """array: the result is a sequence per group, carried as an object-dtype
-    collection of the sequences themselves - not numbers."""
+    """array: an object dtype, one sequence per group."""
     out = np.dtype(object)
     return out, out
 
 
 def rule_int64(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
+    """Positions, counts and the ticks of temporal values: int64."""
     out = np.dtype(np.int64)
     return out, out

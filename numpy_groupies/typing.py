@@ -3,7 +3,7 @@
 The aliases name the values that travel through the dispatchers in one
 place, so modules that only need a type can import it under
 ``TYPE_CHECKING`` without pulling in numpy. The one value without a type of
-its own - the default-fill marker - lives with the fill values.
+its own - the default-fill marker - lives in ``validation``.
 
 Despite the name this module does not shadow the stdlib ``typing``: the
 imports of the package are absolute.
@@ -44,15 +44,15 @@ RavelOrder: TypeAlias = Literal["C", "F"]
 class ValidatedInput(NamedTuple):
     """The input of a call, validated and flattened for an operation."""
 
-    # the raveled integer indices
+    # the raveled labels
     group_idx: npt.NDArray[np.integer]
     # the values - possibly the one python scalar that stands for all of them
     a: AValue
-    # the number of the groups of the flat answer
+    # the number of the groups of the flat result
     flat_size: int
-    # the dimensions of the answer
+    # the number of dimensions of the labels (along an axis: of the values)
     ndim_idx: int
-    # the size of the answer, shaped where the answer is
+    # the size of the result, shaped where the result is
     size: int | tuple[int, ...] | npt.NDArray[np.integer]
     # the shape an arg reduction along an axis unravels its positions with
     unravel_shape: tuple[int, ...] | None

@@ -377,7 +377,7 @@ def test_integer_mean_extreme_cancellation_exact(impl, func):
 
 
 # the groups of the exact mean, and a small one inside the window of float64,
-# which answers in the requested dtype alike (#312)
+# which answers in the requested dtype alike
 MEAN_GROUPS = {"small": np.array([1, 2], dtype=np.int64), **EXACT_MEAN_GROUPS}
 
 
@@ -397,7 +397,7 @@ MEAN_GROUPS = {"small": np.array([1, 2], dtype=np.int64), **EXACT_MEAN_GROUPS}
 def test_integer_mean_beyond_exact_window_exact(impl, func, values, dtype, fill_value):
     # the mean is the float64 of the exact quotient of the exact total,
     # rounded once; a float32 or a complex dtype takes that float64 as it
-    # casts it, and the fill in that dtype (#312) - as the reference takes it
+    # casts it, and the fill in that dtype - as the reference takes it
     kwargs = {"func": func, "size": 2, "dtype": dtype, "fill_value": fill_value}
     group_idx = np.zeros(len(values), dtype=int)
     actual = impl.aggregate(group_idx, values, **kwargs)
@@ -413,7 +413,7 @@ def test_integer_mean_beyond_exact_window_exact(impl, func, values, dtype, fill_
 def test_integer_mean_gate_boundary(impl):
     # 2 * 2**52 == 2**53 stays inside the exact window and returns the exact
     # mean; a third value leaves it and the answer stays exact as well - the
-    # window no longer decides between an answer and a refusal
+    # mean is exact whatever the size of the total
     values = np.array([2**52, 2**52], dtype=np.int64)
     np.testing.assert_array_equal(impl.aggregate(np.array([0, 0]), values, func="mean", size=1), [2**52])
     values = np.array([2**52, 2**52, 2**52], dtype=np.int64)
@@ -455,7 +455,7 @@ INTEGER_DTYPES = ["bool", "int8", "int16", "int32", "int64", "uint8", "uint16", 
 @pytest.mark.parametrize("dtype", INTEGER_DTYPES)
 @pytest.mark.parametrize("n", [0, 1, 2, 8, 1000, 10**6])
 def test_sum_of_integers_answers_with_integer(dtype, n):
-    """The sum of integers answers an integer of the sign of the input, by the ladder
+    """The sum of integers answers an integer of the sign of the input, widened by the number of rows
     int8 -> int32 -> int64, uint8 -> uint32 -> uint64; a sum of flags is a count."""
     out = resolve_output_dtype(None, "sum", np.dtype(dtype), n)
     if dtype.startswith("u"):
@@ -473,7 +473,7 @@ def test_ladder_ends_in_float64_and_never_in_float32(dtype):
 
 @not_purepy
 def test_sum_of_small_integers_answers_with_ladder_dtype(impl):
-    """The dtype of the answer is the one of the ladder, in every backend.
+    """The dtype of the answer is the one widened by the number of rows, in every backend.
 
     The pure python implementation derives no dtype of its own - it answers
     with the python integers it accumulates.
@@ -486,22 +486,22 @@ def test_sum_of_small_integers_answers_with_ladder_dtype(impl):
 @pytest.mark.parametrize("dtype", INTEGER_DTYPES)
 def test_dtype_policy_of_running_values_and_products(dtype):
     """The dtype policy of the answers that accumulate: the running sums
-    climb the ladder of the sums (the same step for the same values), the
+    widen by the number of rows as the sums do (the same dtype for the same values), the
     products land in the accumulator of the input's own sign, and the
     functions that hand the values of the group out keep the dtype of the
-    values.  The ladder is numpy's accumulator (int64 for the signed values
+    values.  The widening ends in numpy's accumulator (int64 for the signed values
     and bool, uint64 for the unsigned ones) with a 32-bit step in the
-    middle, and the widening never crosses the sign: an unsigned input
+    middle, and it never crosses the sign: an unsigned input
     never lands in a signed dtype, where half of its range would read as
     negative.
     """
     a_dtype = np.dtype(dtype)
     n = 1000
-    # the running sums climb the ladder of the sums, whatever the size of a
+    # the running sums widen as the sums do, whatever the size of a
     # single group - their growth is linear, and the count is known
     for func in ("sum", "nansum", "cumsum", "nancumsum"):
         assert resolve_output_dtype(None, func, a_dtype, n) == resolve_output_dtype(None, "sum", a_dtype, n), func
-    # the products grow exponentially - no step of the ladder can promise
+    # the products grow exponentially - no widening by the rows can promise
     # them anything, and the wide accumulator of the input's own sign is the
     # floor
     accumulator = np.promote_types(a_dtype, np.uint if a_dtype.kind == "u" else np.int_)
@@ -594,8 +594,8 @@ def test_check_nton_shape_stays_quiet_for_agreeing_sizes():
         ("sum", np.int64, 1.5, np.float64),
         ("mode", np.int8, np.nan, np.float64),
         ("cumsum", np.int32, -np.inf, np.float64),
-        # a whole number out of their range: the next step of the ladder of
-        # the sums that holds it, signed for a negative one among unsigned values
+        # a whole number out of their range: the narrowest wider integer dtype
+        # that holds it, signed for a negative one among unsigned values
         ("max", np.int8, 300, np.int32),
         ("max", np.int8, -200, np.int32),
         ("max", np.int8, 300.0, np.int32),

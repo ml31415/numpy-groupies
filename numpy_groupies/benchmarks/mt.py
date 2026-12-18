@@ -20,7 +20,7 @@ fastest and the median call are apart.
                        PARTS(T)           = 1 + (T - 1) * PER_THREAD
 
                      and prints the constants beside the ones of the package.
-  the gather         the gather of ``unpack_into`` against its parallel twin.
+  the gather         the gather of ``unpack_into`` against its parallel form.
   the overhead       an empty parallel region, warm (the pool spinning) and
                      cold (the pool asleep after about ten milliseconds).
   the scaling        one process per thread count (--scaling).
@@ -457,7 +457,7 @@ def run_chunked_grid(sizes, group_counts, thread_counts, ops, budget: float, col
 
 
 def run_group_grid(sizes, group_counts, thread_counts, rounds: int, cold: bool):
-    """The measurements of the group path: the order statistics."""
+    """The measurements of the group path: the operations of ``GROUP_OPS``."""
     handles = _group_handles()
     rng = np.random.default_rng(100)
     rows = []

@@ -884,7 +884,7 @@ def test_arg_reductions_name_position_in_input(impl):
 
 
 # the fills of a position and of a count, and the exception they are refused
-# with - none for a fill that is taken: a whole number, of any type (#344)
+# with - none for a fill that is taken: a whole number, of any type
 _POSITION_FILLS = [
     (5, None),
     (np.int32(5), None),
@@ -892,7 +892,7 @@ _POSITION_FILLS = [
     (-1, None),
     (True, None),
     (np.bool_(True), None),
-    # a 0-d array is the scalar it holds (#304)
+    # a 0-d array is the scalar it holds
     (np.array(5), None),
     (5.0, None),
     (np.float32(2), None),

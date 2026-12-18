@@ -1,4 +1,4 @@
-"""The hashes of the numba backend, for the hash tables of the labelling, the
+"""The hashes of the numba implementation, for the hash tables of the labelling, the
 distinct count and the mode: :func:`hash_key` mixes a 64 bit key,
 :func:`hash_value` hashes a number, :func:`hash_pattern` the bytes of a
 pattern, :func:`hash_code_points` a string with the multipliers of
@@ -113,7 +113,7 @@ def rows_equal(rows: npt.NDArray[np.integer], first: int, second: int, width: in
 def hash_pattern(row: npt.NDArray[np.uint8], width: int) -> int:
     """The hash of the first ``width`` bytes of a row: the first half of
     ``MurmurHash3_x64_128`` with the seed 0, the blocks read little endian on
-    every machine; the tests hold it against the reference vectors.
+    every machine; the tests hold it against the published test vectors.
     """
     h1 = _MURMUR_SEED
     h2 = _MURMUR_SEED
@@ -204,7 +204,7 @@ def _rotl64(value: np.uint64, bits: int) -> np.uint64:
 
 @njit_stable
 def _fmix64(value: np.uint64) -> np.uint64:
-    """The finalizer of the murmur3, ``fmix64`` of the reference implementation."""
+    """The finalizer of the murmur3, ``fmix64`` of the MurmurHash3 C++ source."""
     value ^= value >> np.uint64(33)
     value *= np.uint64(0xFF51AFD7ED558CCD)
     value ^= value >> np.uint64(33)

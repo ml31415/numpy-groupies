@@ -1,6 +1,6 @@
-"""The temporal policy of the numpy based backends: refusals, NaT handling and fills of dates and durations.
+"""The temporal policy of the numpy and numba implementations: refusals, NaT handling and fills of dates and durations.
 
-``build_temporal_op`` composes it with the operations of a backend (numeric, on the int64 ticks, and the
+``build_temporal_op`` composes it with the operations of an implementation (numeric, on the int64 ticks, and the
 kernel that takes temporal values as they are) into the operation for temporal input.
 """
 
@@ -139,7 +139,7 @@ TEMPORAL_NAT_FILL = frozenset(
     {"min", "max", "mean", "median", "quantile", "percentile", "first", "last", "topk", "mode", "sort"}
 )
 
-# the functions answering a position, and a count: answers no date or duration names
+# the functions answering a position or a count: a date or duration fill names neither
 TEMPORAL_POSITION_FUNCS = frozenset(name for name in function_names() if answers_position(name))
 TEMPORAL_COUNT_FUNCS = frozenset(name for name in function_names() if answers_count(name))
 _TEMPORAL_COUNT_OR_POSITION_FUNCS = TEMPORAL_COUNT_FUNCS | TEMPORAL_POSITION_FUNCS
@@ -157,7 +157,7 @@ def _is_missing_answer(fill_value: Any) -> bool:
 def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype) -> None:
     """Refuse a fill that names no date or duration.
 
-    Taken: a same-kind temporal value (any unit), an int64 tick, or the default. A fraction, string or
+    Taken: a same-kind temporal value (any unit), an int64 tick, the default, ``None`` or a nan. A fraction, string or
     sequence is a TypeError; a tick beyond int64 is an OutOfRangeError, an inexact unit a
     LossyConversionError.
     """
@@ -321,14 +321,14 @@ class _NatPatch(enum.Enum):
 
 @dataclass(frozen=True)
 class _Policy:
-    """What the policy of one function says about temporal input."""
+    """The temporal policy of one function: its plain form, its operations, its refusals, fill and NaT patch."""
 
     funcname: str
     base: str  # the name of the plain form
     op: Callable[..., AResult]
     tick_op: Callable[..., AResult] | None  # the operation on the int64 ticks
     flag_op: Callable[..., AResult]
-    call: Callable[..., AResult]  # how a backend operation is called
+    call: Callable[..., AResult]  # how an operation of the implementation is called
     rejects_datetime: bool
     rejects_timedelta: bool
     is_native: bool  # the kernel takes temporal values as they are
@@ -363,10 +363,10 @@ def build_temporal_op(
 ) -> Callable[..., tuple[AResult, AFillValue]]:
     """The operation of ``funcname`` for temporal input.
 
-    ``op``: the backend operation on the values. ``call``: how the backend calls its operations,
+    ``op``: the operation of the implementation on the values. ``call``: how the implementation calls its operations,
     ``call(op, group_idx, values, size, fill_value, dtype, order, **kwargs)`` on flat values.
     ``tick_op``: the operation on the int64 ticks for mean, median and quantiles. ``native``: the kernel
-    takes temporal values as they are. ``resolve``: the backend operation behind ``"any"``/``"all"``, for
+    takes temporal values as they are. ``resolve``: the operation of the implementation behind ``"any"``/``"all"``, for
     the missing-value flags. ``tick_handles_nat``: ``tick_op`` applies the NaT policy itself, so no row is
     dropped and no answer patched.
     """
@@ -393,7 +393,7 @@ def build_temporal_op(
         )
     )
     # the patches of the answers on the ticks: the plain argmin/argmax answer the fill for a group with
-    # a NaT (numpy names the first NaT, gh-14717); the sort puts NaT last (numpy/numpy#12629)
+    # a NaT (numpy names the first NaT, numpy/numpy#14717); the sort puts NaT last (numpy/numpy#12629)
     if base in ("argmin", "argmax") and not is_nan:
         patch = _NatPatch.ARG
     elif base in TEMPORAL_NAT_POISON and not is_nan and not handles_nat:
@@ -447,9 +447,7 @@ def build_temporal_op(
 
     temporal_op.__name__ = f"temporal_{funcname}"
     temporal_op.__qualname__ = f"temporal_{funcname}"
-    temporal_op.__doc__ = (
-        f"The {funcname} of every group of temporal values - the answer of the ticks, in the unit of the input."
-    )
+    temporal_op.__doc__ = f"The {funcname} of every group of temporal values, in the unit of the input."
     return temporal_op
 
 
@@ -507,7 +505,7 @@ class _Context:
         dtype: npt.DTypeLike | None = None,
         **kwargs: Any,
     ) -> AResult:
-        """Call an operation of the backend; it skips the rows of a negative label itself."""
+        """Call an operation of the implementation; it skips the rows of a negative label itself."""
         if self.in_group is not None:
             kwargs["skip_negative_idx"] = True
         return self.policy.call(
@@ -668,14 +666,14 @@ def _nan_patches(ctx: _Context) -> None:
 
 
 class _TickAnswer(NamedTuple):
-    """The answer the engine computed on the ticks ahead of the kernel; ``answer`` is None where the kernel answers."""
+    """The result computed on the int64 ticks ahead of the kernel; ``answer`` is None where the kernel computes it."""
 
     answer: npt.NDArray[Any] | None
     is_temporal: bool
 
 
 def _tick_answer(ctx: _Context, **kwargs: Any) -> _TickAnswer:
-    """The answer of the backend's tick operation, a tick again, exact for every span of the ticks.
+    """The answer of the implementation's tick operation, a tick again, exact for every span of the ticks.
 
     The plain numba kernels poison the group of a NaT themselves, the nan ones leave it out.
     """
@@ -775,7 +773,7 @@ def _temporal_aggregation(
     Plain reductions carry NaT, nan forms skip it; mean, median and quantiles are exact on the ticks; an
     answer of values is in the unit of the input.
     """
-    # the engine asks the backend operations to skip the rows of a negative label
+    # the temporal operation asks the operations of the implementation to skip the rows of a negative label
     kwargs = dict(kwargs)
     skip_negative_idx = bool(kwargs.pop("skip_negative_idx", False))
     if policy.value_result:
@@ -784,7 +782,7 @@ def _temporal_aggregation(
     if values.ndim == 0:
         check_scalar_input(policy.funcname)
         values = np.full(len(group_idx), values)
-    # asked again of a sequence, which had no dtype before
+    # asked here for a sequence, which has no dtype before ``np.asarray``
     check_temporal_dtype(policy.funcname, dtype, values.dtype)
     answers_no_value = _resolve_non_temporal_answer(policy) is not None
     ctx = _Context(

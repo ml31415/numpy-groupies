@@ -148,5 +148,19 @@ ignore-words-list = "nd,"
 ignore-regex = ".*codespell-ignore$"
 
 [tool.rumdl]
-disable = ["MD013"]
 respect-gitignore = true
+
+# prose is wrapped at the line length of the source; tables, code blocks and
+# headings keep their lines
+[tool.rumdl.MD013]
+line-length = 120
+reflow = true
+tables = false
+code-blocks = false
+headings = false
+reflow-break-code-spans = false
+
+[tool.rumdl.per-file-ignores]
+# the output of the benchmarks: its lines of the machine and the versions are longer than 120 and
+# cannot be wrapped
+"docs/benchmarks.md" = ["MD013"]

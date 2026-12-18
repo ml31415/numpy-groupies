@@ -17,7 +17,7 @@ from numpy_groupies.tests.helpers import (
     random_values,
 )
 
-# no implementation warns about the nan of a group's arithmetic (#291)
+# no implementation warns about the nan of a group's arithmetic
 pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
 
 
@@ -127,8 +127,7 @@ def test_arg_reductions_of_group_with_nans(impl, group_idx, a, desired_by_func):
 
 
 def test_cumsum_nan(impl):
-    # https://github.com/ml31415/numpy-groupies/issues/91 - nans propagate
-    # within their own group only, other groups are unaffected
+    # nans propagate within their own group only, other groups are unaffected
     group_idx = np.array([1, 1, 1, 0, 0])
     a = np.array([[5.0, 6.0, 7.0, 8.0, 9.0], [0.0, 0.0, 0.0, np.nan, 0.0]])
     actual = impl.aggregate(group_idx, a, func="cumsum", axis=-1)
@@ -140,7 +139,6 @@ def test_cumsum_nan(impl):
 
 
 def test_nancumsum(impl):
-    # https://github.com/ml31415/numpy-groupies/issues/79
     group_idx = [0, 0, 0, 1, 1, 0, 0]
     a = [2, 2, np.nan, 2, 2, 2, 2]
     desired = [2.0, 4.0, 4.0, 2.0, 4.0, 6.0, 8.0]

@@ -277,7 +277,7 @@ len_k = build_kernel(
     forced_fill=0,
     fill_default=0,
     rule=rule_int64,
-    doc="Amount of values of every group",
+    doc="Number of values of every group",
     state_bytes=_reduction_state_bytes,
 )
 
@@ -369,7 +369,7 @@ def _ordered_scan_factory(nans: bool, last: bool) -> Callable[..., int]:
         out: npt.NDArray[np.number],
         seen: npt.NDArray[np.bool_],
     ) -> int:
-        """The first (or last) value of every group, and the fault of the indices.
+        """The fault of the indices (a number); the first (or last) value of every group is written into ``out``.
 
         The last walks backwards (a forward walk writes every value: 813
         against 564 us per million values); a value is read only while its
@@ -630,7 +630,7 @@ def _max_combine(acc: SelectionState, other: SelectionState, fill_value: float, 
 
 
 def _max_combine_nan(acc: SelectionState, other: SelectionState, fill_value: float, extra: ExtraSlot) -> None:
-    """The twin of ``_max_combine`` for the nan variant - nans neither win nor
+    """The counterpart of ``_max_combine`` for the nan variant - nans neither win nor
     clear the pending flag."""
     out: np.ndarray = acc.out
     pending = acc.pending
@@ -646,7 +646,7 @@ def _max_combine_nan(acc: SelectionState, other: SelectionState, fill_value: flo
 
 
 def _min_combine(acc: SelectionState, other: SelectionState, fill_value: float, extra: ExtraSlot) -> None:
-    """The twin of ``_max_combine`` for the minimum."""
+    """The counterpart of ``_max_combine`` for the minimum."""
     out: np.ndarray = acc.out
     pending = acc.pending
     other_out: np.ndarray = other.out
@@ -663,7 +663,7 @@ def _min_combine(acc: SelectionState, other: SelectionState, fill_value: float, 
 
 
 def _min_combine_nan(acc: SelectionState, other: SelectionState, fill_value: float, extra: ExtraSlot) -> None:
-    """The twin of ``_max_combine_nan`` for the minimum."""
+    """The counterpart of ``_max_combine_nan`` for the minimum."""
     for g in range(acc.out.size):
         if not other.pending[g]:
             if acc.pending[g]:

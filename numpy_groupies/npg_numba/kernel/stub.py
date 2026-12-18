@@ -86,14 +86,14 @@ _Kernel = tuple[Callable[..., Any], Callable[..., Any]]
 
 def _check_input_lengths(group_idx: Any, a: Any) -> None:
     """Refuse an ``a`` of another length than ``group_idx`` - the value check
-    of the python call, the twin of ``check_input_lengths``."""
+    of the python call, the counterpart of ``check_input_lengths``."""
     if len(a) != len(group_idx):
         raise ValueError(LENGTH_MISMATCH)
 
 
 def _kernel_checks(group_idx: Any, a: Any) -> tuple[Any, Any]:
     """The checks every call of a kernel does: the flat input, the numeric
-    values and the integer labels, plus the two value checks."""
+    values and the integer labels, plus the length check."""
     group_idx, a = resolve_kernel_inputs(group_idx, a)
     _check_input_lengths(group_idx, a)
     return group_idx, a
@@ -133,8 +133,8 @@ def _python_prologue(
         # duration as a position or a count - it is refused here)
         check_position_or_count_fill(stub_name, fill_value, refuses_temporal=True)
         if reject_fill and fill_value is not None:
-            # this driver cannot place a fill value - saying so beats ignoring
-            # the argument silently
+            # this driver cannot place a fill value - refusing is clearer than
+            # silently ignoring the argument
             raise ValueError(NO_FILL_REFUSAL.format(name=stub_name))
         _check_input_lengths(group_idx, a)
         out_dtype, aux_dtype = rule(resolve_array_type(a.dtype))
@@ -174,7 +174,7 @@ def _typing_prologue(
     fill and the fill plan the typing function of the overload resolves.
 
     What a type knows (shape, dtypes, the kind of the fill) is refused here in
-    the words of the python call; the two value checks go to the
+    the words of the python call; the length check goes to the
     implementation (``check_input_lengths``), and what depends on the value of
     the fill to the compiled function the plan names (``plan_fill``,
     ``plan_temporal_fill``).
@@ -422,7 +422,7 @@ def make_stub(
     """
 
     # a nan fill of dates or durations is the kernel's default, as for
-    # aggregate() (#300)
+    # aggregate()
     default_is_nat = fill_default != fill_default
     resolve = _python_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name)
     prepare = _typing_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name, tick)
@@ -445,7 +445,7 @@ def make_stub(
 
     # no cache option: the shim of an overload is compiled outside
     # ``njit_stable``, and its cache key misses the identity of the captured
-    # driver (a nanfirst once ran plain-first code); it compiles in
+    # driver (a nan form could run the code of the plain one); it compiles in
     # microseconds, the driver stays cached
     register_overload(stub)(typing)
 

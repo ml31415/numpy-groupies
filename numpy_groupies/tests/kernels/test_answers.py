@@ -184,7 +184,7 @@ def test_collecting_kernel_matches_layer2():
 
 
 def test_njit_composition():
-    """Kernels compose within jitted code - the motivating use case."""
+    """Kernels compose within jitted code."""
 
     @njit_stable
     def zscore(group_idx, values):
