@@ -38,15 +38,24 @@ from numpy_groupies.validation import (
 )
 
 
-def resolve_string_column(a: Any) -> Any:
-    """The values of a call, an object column cast into numpy's dtype of strings; any other values as they are.
+def resolve_value_column(a: Any) -> Any:
+    """The values of a call in native byte order, an object column cast into numpy's dtype of strings;
+    any other values as they are.
+
+    A column of another byte order is cast into the native one, so every backend answers it as the
+    native column of the same values: numba compiles no other byte order, and numpy's ``lexsort``
+    misorders strings of it (numpy/numpy#33747).  ``array([2.5], dtype='>f8')`` becomes
+    ``array([2.5])``.
 
     An object column is taken as a column of strings only: one pass over it asks for the types of its
     values, and the first value of another type is refused with a ``TypeError``; a column of strings is
     cast into the width of the longest of them, found by a second pass.  ``["b", "a"]`` as objects
     becomes ``array(['b', 'a'], dtype='<U1')``, ``["b", None]`` is refused.
     """
-    if getattr(getattr(a, "dtype", None), "kind", None) != "O":
+    dtype = getattr(a, "dtype", None)
+    if not getattr(dtype, "isnative", True):
+        return a.astype(a.dtype.newbyteorder("="))
+    if getattr(dtype, "kind", None) != "O":
         return a
     values = np.asarray(a)
     flat = values.ravel()
@@ -329,7 +338,7 @@ def validate_input(
     """
     if not isinstance(a, (int, float, complex)) and not is_duck_array(a):
         # a sequence numpy reads as objects follows the rule of an object column
-        a = resolve_string_column(np.asanyarray(a))
+        a = resolve_value_column(np.asanyarray(a))
 
     if not is_duck_array(group_idx):
         # an empty sequence holds no label to take a dtype from: it is the empty labels, not floats

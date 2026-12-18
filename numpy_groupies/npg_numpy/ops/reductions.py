@@ -173,11 +173,11 @@ def any_op(
 def pack_string_words(a: npt.NDArray[np.str_]) -> npt.NDArray[np.unsignedinteger]:
     """The strings of ``a`` as rows of 64-bit words that order as the strings do: the code points in the
     narrowest big-endian width that holds the largest of them, several to a word, padded with nuls as numpy
-    pads a shorter string.
+    pads a shorter string.  The strings are in native byte order, as the input casts them
+    (``inputs.resolve_value_column``).
     """
     n_chars = a.dtype.itemsize // 4
-    native = np.ascontiguousarray(a, dtype=a.dtype.newbyteorder("="))
-    codes = native.view(np.uint32).reshape(a.size, n_chars)
+    codes = np.ascontiguousarray(a).view(np.uint32).reshape(a.size, n_chars)
     largest = int(codes.max(initial=0))
     width = 1 if largest < 1 << 8 else 2 if largest < 1 << 16 else 4
     chars_per_word = 8 // width

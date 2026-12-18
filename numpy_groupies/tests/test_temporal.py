@@ -104,7 +104,8 @@ def test_argmin_and_argmax_fill_group_holding_nat(impl, unit):
     assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == [0, 4]
 
 
-@pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
+# a big-endian column of dates answers as the native one
+@pytest.mark.parametrize("kind", ["M8[s]", "m8[s]", ">M8[s]"])
 @pytest.mark.parametrize("func", ["argmin", "argmax"])
 def test_plain_argreductions_take_nat_like_nan(impl, func, kind):
     # a NaT and a nan answer the same: the group holding one takes the fill
@@ -114,7 +115,7 @@ def test_plain_argreductions_take_nat_like_nan(impl, func, kind):
     ticks = np.array([15, -1, 1, 5, 2, 4, 6, -1, -1, -1, 3, 2])
     missing = ticks == -1
     floats = np.where(missing, np.nan, ticks.astype(float))
-    temporal = np.where(missing, np.iinfo(np.int64).min, ticks).view(kind)
+    temporal = np.where(missing, np.iinfo(np.int64).min, ticks).astype(kind)
     # the default fill reaches the kernel that takes temporal values as they
     # are, a number the ticks, and a dtype of the caller the ticks as well
     for kwargs in ({}, {"fill_value": -1}, {"fill_value": 9}, {"fill_value": 9, "dtype": np.int32}):

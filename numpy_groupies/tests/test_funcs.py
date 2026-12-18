@@ -249,8 +249,9 @@ def test_sort_reverse_descends(impl, a, desired):
 @pytest.mark.parametrize("size", [1, 2, 3, 8, 16, 31, 32, 33, 40, 500, 5000])
 @pytest.mark.parametrize(
     "dtype",
-    [np.float64, np.float32, np.float16, np.int64, np.uint8, np.bool_],
-    ids=["float64", "float32", "float16", "int64", "uint8", "bool"],
+    # a big-endian column answers as the native one
+    [np.float64, np.dtype(">f8"), np.float32, np.float16, np.int64, np.uint8, np.bool_],
+    ids=["float64", "big-endian float64", "float32", "float16", "int64", "uint8", "bool"],
 )
 def test_sort_of_group_matches_reference(impl, rng, size, dtype):
     # a block of a few dozen values is ordered by insertion sort in the flat

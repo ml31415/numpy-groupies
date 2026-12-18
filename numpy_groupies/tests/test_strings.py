@@ -11,7 +11,7 @@ import pytest
 from numpy_groupies import LossyConversionError, npg_numba
 from numpy_groupies.functions import FUNCTIONS
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import deselect_when, is_numba, is_purepy, not_numba, not_purepy, numba_only
+from numpy_groupies.tests.helpers import is_purepy, not_numba, not_purepy, numba_only
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
     DTYPE_OBJECT_NOT_ANSWERED,
@@ -107,13 +107,6 @@ def test_array_hands_out_strings_of_every_group(impl, form):
         assert list(actual[group]) == desired
 
 
-# few values, and more than the numba backend spreads over its threads from
-few_and_many_values = pytest.mark.parametrize("n_values", [500, 250_000], ids=["few", "many"])
-
-
-@deselect_when(
-    lambda impl, byteorder: is_numba(impl) and byteorder == ">", reason="numba takes no column of another byte order"
-)
 @pytest.mark.parametrize(
     ("n_values", "letters", "prefix", "byteorder"),
     [
@@ -124,7 +117,7 @@ few_and_many_values = pytest.mark.parametrize("n_values", [500, 250_000], ids=["
         (500, "ab\0", "sixteen letters ", "="),
         (500, "a\0Ä€", "€€€€", "="),
         (500, "a\0😀", "😀😀", "="),
-        # the two-byte words in a big-endian column, whose code points the numpy backend reads
+        # the two-byte words in a big-endian column, which answers as the native one
         (500, "a\0Ä€", "€€€€", ">"),
     ],
     ids=["few", "many", "long", "two-byte", "four-byte", "big-endian"],
@@ -140,12 +133,21 @@ def test_function_answers_strings_like_group_loop(impl, rng, func, n_values, let
     np.testing.assert_array_equal(actual, aggregate_ref(group_idx, values, func=func, size=40))
 
 
-@few_and_many_values
+@pytest.mark.parametrize(
+    ("n_values", "byteorder"),
+    # few values, and more than the numba backend spreads over its threads from; a big-endian column,
+    # which numpy's lexsort misorders (numpy/numpy#33747)
+    [(500, "="), (250_000, "="), (500, ">")],
+    ids=["few", "many", "big-endian"],
+)
 @pytest.mark.parametrize("reverse", [False, True])
-def test_sort_orders_strings_within_every_group(impl, rng, reverse, n_values):
+def test_sort_orders_strings_within_every_group(impl, rng, reverse, n_values, byteorder):
     group_idx = rng.integers(0, 10, n_values)
     values = compose_words(rng, n_values, 30)
+    values = values.astype(values.dtype.newbyteorder(byteorder), copy=False)
     actual = aggregate_strings(impl, group_idx, values, func="sort", reverse=reverse)
+    # (in the native byte order whatever the one of the values)
+    assert actual.dtype.isnative
     for group in range(10):
         positions = np.flatnonzero(group_idx == group)
         assert actual[positions].tolist() == sorted(values[positions].tolist(), reverse=reverse)

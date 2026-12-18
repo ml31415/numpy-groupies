@@ -86,7 +86,7 @@ try:
     import numpy as np
 
     from numpy_groupies.dtypes import resolve_narrowing_dtype, resolve_output_dtype, widen_for_fill
-    from numpy_groupies.inputs import resolve_string_column
+    from numpy_groupies.inputs import resolve_value_column
 
     HAS_NUMPY = True
 except ImportError:  # numpy is optional to this implementation
@@ -345,8 +345,9 @@ def aggregate(
         raise missing_impl_error(funcname)
 
     if HAS_NUMPY:
-        # an object column is a column of strings before anything asks for its dtype
-        vals = resolve_string_column(vals)
+        # an object column is a column of strings, any other one in native byte order, before anything asks
+        # for its dtype
+        vals = resolve_value_column(vals)
     # fill, dtype and arguments before the input, as in every backend
     fill_value = unwrap_scalar_fill(fill_value)
     fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(vals, "dtype", None))
