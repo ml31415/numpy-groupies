@@ -17,7 +17,6 @@ from numpy_groupies.npg_numba.kernel.checks import (
     raise_answer_out_of_range,
     raise_too_large_for_size,
     read_itemsize,
-    resolve_max_groups,
     write_narrowed,
 )
 from numpy_groupies.npg_numba.kernel.stub import make_stub
@@ -373,7 +372,15 @@ def build_kernel(
             skip_negative_idx: bool,
             extra: ExtraSlot = 0,
         ) -> AResult | list[AResult]:
-            n_groups = resolve_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
+            # resolved here as in ``mt_driver``, not by a call of ``resolve_max_groups``: that call (too large
+            # for the compiler to inline since the memory check) shifted the copy of ``kernel`` linked into
+            # this driver, and its loop ran up to 15% slower from the cache on an AMD Zen 3 - the machine code
+            # of the loop was the same, its place in memory was not
+            if n_groups_requested >= 0:
+                check_size_fits_memory(group_idx, n_groups_requested, read_itemsize(out_dtype))
+            n_groups = (
+                n_groups_requested if n_groups_requested >= 0 else count_groups(group_idx, read_itemsize(out_dtype))
+            )
             st = init_c(n_groups, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
             seed_c(st, a[first_in_group(group_idx) :])
             fault = kernel(group_idx, a, st, fill_value, extra, n_groups)
