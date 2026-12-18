@@ -301,6 +301,12 @@ _REFUSED_CALLS = [
     *_calls(FLOATS[:2], np.array([0, 2**51]))({"func": "sum", "size": 2**50}),
     # of a callable of the caller, whose groups are collected before it answers
     *_calls(FLOATS[:2], np.array([0, 2**50]))({"func": lambda values: values.max()}),
+    # a fill of the caller the answers of a callable do not hold, known after it has run: a complex fill of
+    # integers, a nan among flags
+    *_calls(INTS)(
+        {"func": lambda values: values[0], "fill_value": 1j},
+        {"func": lambda values: len(values) > 1, "fill_value": np.nan},
+    ),
     # of labels of two dimensions with no column, by their size
     *_calls(FLOATS[:0], np.empty((2, 0), dtype=int))({"func": "sum", "size": (2**30, 2**30)}),
 ]

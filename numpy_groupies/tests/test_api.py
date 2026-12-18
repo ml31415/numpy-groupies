@@ -786,6 +786,10 @@ def _is_pair(group):
     return len(group) > 1
 
 
+def _real_of_a_pair(group):
+    return group[0].real if len(group) > 1 else group[0]
+
+
 def _values(dtype, n_values=3):
     """The first ``n_values`` of three values of ``dtype``, complex ones with an imaginary part."""
     values = np.array([1 + 2j, 3 + 4j, 5 - 6j])
@@ -819,6 +823,8 @@ def _values(dtype, n_values=3):
         pytest.param(_values(np.complex64), _total, {}, np.complex64, id="complex64 sum"),
         pytest.param(_values(np.complex128), _first_value, {}, np.complex128, id="complex128"),
         pytest.param(_values(np.complex128), _first_value, {"fill_value": 1j}, np.complex128, id="complex fill"),
+        # a real answer beside complex ones: the complex dtype of the answers together
+        pytest.param(_values(np.complex128), _real_of_a_pair, {}, np.complex128, id="complex, a real answer"),
         # a numpy scalar type asked for: its default fill is the nan of its dtype as well
         pytest.param(
             _values(np.complex128), _first_value, {"dtype": np.complex64}, np.complex64, id="complex, dtype asked for"
@@ -826,9 +832,8 @@ def _values(dtype, n_values=3):
     ],
 )
 @deselect_when(
-    lambda impl, a, kwargs: is_purepy(impl) and (len(a) == 0 or np.isnan(kwargs.get("fill_value", 0))),
-    reason="pure python answers the integers the callable returns beside a nan fill, and hands it no array of no"
-    " values to ask its kind",
+    lambda impl, a: is_purepy(impl) and len(a) == 0,
+    reason="pure python hands the callable no array of no values to ask its kind",
 )
 def test_callable_of_caller_answers_dtype_of_its_answers(impl, a, func, kwargs, dtype):
     """The answers of a callable of the caller are of the dtype the callable answers, widened for a fill of the

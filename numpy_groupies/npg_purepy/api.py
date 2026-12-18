@@ -151,7 +151,7 @@ def _infer_values_type(a: Sequence[Any]) -> type:
 def _resolve_result_type(funcname: str | Callable[..., AScalar], values_type: type) -> type:
     """The python type of the answer where no dtype is asked for: the kind numpy derives from the function and
     the values (``dtypes.resolve_output_dtype``), without its width; strings for strings. A callable of the
-    caller answers the type of its answers; before they are known its absent
+    caller answers the type of its answers (``_resolve_callable_result``); before they are known, its absent
     groups take the fill of floats, of complex values the one of complex numbers.
     Example: the mean of integers is a float, the sum of flags an integer, the variance of complex values a float.
     """
@@ -267,20 +267,40 @@ def _answer_in(answer_type: type | None, ret: list[Any]) -> list[Any]:
     return [[convert(item) for item in value] if isinstance(value, list) else convert(value) for value in ret]
 
 
-def _fill_absent_groups_of_callable(
-    func: Callable[..., AScalar], answer: list[Any], answered_groups: set[int]
-) -> list[Any]:
-    """The answers of a callable of the caller with the default fill of the kind of its answers in the absent
-    groups, as a named function whose default is a nan: a nan among floats, 0 among integers, False among
-    flags. Answers that are no numbers, or none at all, keep the fill they were answered with."""
+def _resolve_callable_result(
+    func: Callable[..., AScalar], answer: list[Any], answered_groups: set[int], fill_value: AFillValue
+) -> tuple[list[Any], type | None]:
+    """The answers of a callable of the caller with its absent groups filled, and the python type they are
+    brought to: the kind of the answers together, as numpy gives them a dtype, widened for a fill of the caller
+    as for a named function and refused where numpy refuses it (``_check_fill_of_callable_result``). The
+    default fill is the one of that kind, as of a named function whose default is a nan: a nan among floats, 0
+    among integers, False among flags. Answers that are no numbers, or none at all, keep the fill they were
+    answered with, and no type.
+    Example: ``x[0]`` of the integers ``[1, 2, 3]`` in the groups ``[0, 0, 2]`` answers ``[1, 0, 3]``, with
+    ``fill_value=np.nan`` the floats ``[1.0, nan, 3.0]``.
+    """
     answers = [answer[group] for group in sorted(answered_groups)]
-    if not answers:
-        return answer
-    kind: type = bool if all(_is_flag(value) for value in answers) else _infer_python_type(answers)
-    if kind not in PYTHON_KINDS:
-        return answer
-    fill = kind(resolve_fill_value(func, DEFAULT_FILL_VALUE, kind))
-    return [value if group in answered_groups else fill for group, value in enumerate(answer)]
+    kinds = {resolve_fill_kind(value) for value in answers}
+    if not answers or not kinds <= _PYTHON_TYPE_OF_KIND.keys():
+        return answer, None
+    kind = max((_PYTHON_TYPE_OF_KIND[cast("str", one)] for one in kinds), key=_WIDENING_ORDER.index)
+    if fill_value is DEFAULT_FILL_VALUE:
+        fill = kind(resolve_fill_value(func, DEFAULT_FILL_VALUE, kind))
+    else:
+        _check_fill_of_callable_result(func, answers, fill_value)
+        fill = resolve_fill_number(fill_value, PYTHON_KINDS[kind])
+    filled = [value if group in answered_groups else fill for group, value in enumerate(answer)]
+    return filled, _widen_type_for_fill(kind, fill)
+
+
+def _check_fill_of_callable_result(func: Callable[..., AScalar], answers: list[Any], fill_value: AFillValue) -> None:
+    """Refuse a fill of the caller the dtype numpy gives the answers of a callable does not hold, widened for
+    the fill as for a named function: a complex fill of real answers, a nan among flags; nothing without numpy.
+    """
+    if not HAS_NUMPY:
+        return
+    answers_dtype = np.asarray(answers).dtype
+    check_result_fill_value(fill_value, widen_for_fill(func, answers_dtype, fill_value), func=func, requested=False)
 
 
 def _is_flag(value: Any) -> bool:
@@ -476,6 +496,7 @@ def aggregate(
         # a pass over the values, only for a fill of the caller's own
         _check_fill_of_derived_result(funcname, vals, fill_value, n_rows)
     # the python numbers of the answer: of the dtype asked for, else of the derived one widened for the fill
+    # (of a callable of the caller: of its answers, below)
     number_type = answer_type
     if dtype is None and op is not _array and isinstance(funcname, str):
         number_type = _widen_type_for_fill(result_type, fill_value)
@@ -502,8 +523,9 @@ def aggregate(
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", ARITHMETIC_WARNINGS, RuntimeWarning)
         answer = apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows)
-    if not isinstance(funcname, str) and is_default_fill and answer_type is None:
-        answer = _fill_absent_groups_of_callable(funcname, answer, {int(ix) for ix in idx})
+    if not isinstance(funcname, str) and dtype is None:
+        callers_fill = DEFAULT_FILL_VALUE if is_default_fill else fill_value
+        answer, number_type = _resolve_callable_result(funcname, answer, {int(ix) for ix in idx}, callers_fill)
     ret = _answer_in(number_type, answer)
     if answer_type is int and isinstance(funcname, str):
         _check_narrowed_answer(funcname, cast("npt.DTypeLike", dtype), vals, n_rows, ret)
