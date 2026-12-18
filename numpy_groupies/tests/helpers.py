@@ -153,11 +153,13 @@ PYTHON_TYPE_OF_KIND = {"b": bool, "i": int, "u": int, "f": float, "c": complex}
 
 
 def assert_requested_dtype(impl, actual, dtype):
-    """The answer is an array of ``dtype``, or from pure python the python numbers of its kind."""
+    """The answer is an array of ``dtype``, or from pure python the python numbers of its kind, in the rows of a
+    ``topk`` as well."""
     if is_purepy(impl):
         python_type = PYTHON_TYPE_OF_KIND.get(np.dtype(dtype).kind)
+        numbers = [number for value in actual for number in (value if isinstance(value, list) else [value])]
         if python_type is not None:
-            assert [type(value) for value in actual] == [python_type] * len(actual), actual
+            assert [type(number) for number in numbers] == [python_type] * len(numbers), actual
     else:
         assert np.asarray(actual).dtype == np.dtype(dtype)
 

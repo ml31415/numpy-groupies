@@ -301,6 +301,12 @@ _REFUSED_CALLS = [
     *_calls(FLOATS[:2], np.array([0, 2**51]))({"func": "sum", "size": 2**50}),
     # of a callable of the caller, whose groups are collected before it answers
     *_calls(FLOATS[:2], np.array([0, 2**50]))({"func": lambda values: values.max()}),
+    # a fill of the caller the answers of a callable do not hold, known after it has run: a complex fill of
+    # integers, a nan among flags
+    *_calls(INTS)(
+        {"func": lambda values: values[0], "fill_value": 1j},
+        {"func": lambda values: len(values) > 1, "fill_value": np.nan},
+    ),
     # of labels of two dimensions with no column, by their size
     *_calls(FLOATS[:0], np.empty((2, 0), dtype=int))({"func": "sum", "size": (2**30, 2**30)}),
     # labels of two dimensions with no row name no dimension of the result
@@ -353,6 +359,9 @@ _ANSWERED_CALLS = [
         {"func": "max", "dtype": np.int8},
     ),
     *_calls(np.ones(300, dtype=np.int8), ROWS_300)({"func": "sum", "dtype": np.int16}),
+    # the default fill of an absent group in the derived dtype, not in the type of the default
+    *_calls(FLOATS)({"func": "sum"}),
+    *_calls(BOOLS)({"func": "first"}),
     # the derived dtype: a nan and a fraction take the integers to floats, in
     # every function - a fill is never cut (#268)
     *_calls(INTS)({"func": "sum", "fill_value": np.nan}, {"func": "mode", "fill_value": np.inf}),
@@ -490,14 +499,13 @@ def _call_id(call):
 
 
 def _assert_answers_alike(impl, actual, desired, dtype=None):
-    """The answer of a backend is the one of the measure, in its values and,
-    where the backend has one, in its dtype - the ``dtype`` the call asks
-    for in every backend, pure python's in the python numbers of its kind,
-    and of a flag in python's flags."""
+    """The answer of a backend is the one of the measure, in its values and
+    in its dtype - pure python's in the python numbers of the kind of that
+    dtype, all of one kind, with ``dtype`` and without."""
     np.testing.assert_array_equal(np.asarray(actual, dtype=desired.dtype), desired)
-    if dtype is not None:
+    if dtype is not None or is_purepy(impl):
         assert_requested_dtype(impl, actual, desired.dtype)
-    elif not is_purepy(impl) or desired.dtype == bool:
+    else:
         assert np.asarray(actual).dtype == desired.dtype
 
 
