@@ -14,6 +14,7 @@ from numpy_groupies.tests.helpers import (
     assert_refuses_alike,
     assert_requested_dtype,
     deselect_when,
+    is_numba,
     is_purepy,
     not_purepy,
     numba_only,
@@ -509,6 +510,10 @@ def _assert_answers_alike(impl, actual, desired, dtype=None):
         assert np.asarray(actual).dtype == desired.dtype
 
 
+@deselect_when(
+    lambda impl, call: is_numba(impl) and call[2]["func"] is np.ptp,
+    reason="numba compiles no function of numpy and says so before the fill (test_api)",
+)
 @pytest.mark.parametrize("call", _REFUSED_CALLS, ids=_call_id)
 def test_backend_refuses_what_the_reference_refuses(impl, call):
     """Every backend refuses what the group loop refuses, in the same words."""

@@ -9,6 +9,7 @@ registry at the bottom builds a wrapper per registered operation, so that
 """
 
 import functools
+import inspect
 from collections.abc import Callable, Mapping
 from typing import Any, NamedTuple, TypeAlias, cast
 
@@ -66,7 +67,6 @@ from numpy_groupies.npg_numba.steps import group_count, group_place, group_range
 from numpy_groupies.registry import (
     Registry,
     Resolved,
-    can_name_a_function,
     custom_callable,
     funcs_no_separate_nan,
     function_names,
@@ -615,7 +615,9 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     """The operation of a callable of the caller, compiled into a loop over
     the groups and memoized."""
     callable_ = custom_callable(func)
-    if not can_name_a_function(callable_):
+    # numba compiles a function of python alone: no callable object, no function of numpy or of C, none it
+    # compiled already
+    if not inspect.isfunction(callable_):
         raise TypeError(CALLABLE_NOT_COMPILED)
 
     def op(
