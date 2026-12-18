@@ -23,8 +23,8 @@ from numpy_groupies.validation import check_size_fits_memory, count_groups
 # docs/benchmarks.md; it enters the gate through the fixed cost of the parallel path
 
 # the scratch of a ``reduce_group``, by the size of the largest block and the
-# dtype of the values: a buffer, or a few of them
-Scratch: TypeAlias = npt.NDArray[np.number] | tuple[npt.NDArray[np.number], ...]
+# dtype of the values: a buffer, or a few of them (some of them paired)
+Scratch: TypeAlias = npt.NDArray[np.number] | tuple[npt.NDArray[np.number] | tuple[npt.NDArray[np.number], ...], ...]
 ScratchFactory: TypeAlias = Callable[[int, np.dtype], Scratch]
 
 

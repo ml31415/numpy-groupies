@@ -357,12 +357,14 @@ def test_kernel_sorts_strings_from_jitted_code(impl):
 @numba_only("only the numba backend has kernels")
 @pytest.mark.parametrize("jitted", [False, True], ids=["python", "jitted"])
 @pytest.mark.parametrize("kernel", ["nunique", "nannunique", "mode"])
-def test_hashing_kernel_answers_strings_like_group_loop(impl, rng, kernel, jitted):
+# the dtype of the longest word, and a wide one whose nuls pad every word
+@pytest.mark.parametrize("dtype", ["U9", "U100"])
+def test_hashing_kernel_answers_strings_like_group_loop(impl, rng, kernel, jitted, dtype):
     """The kernels that count in a hash table take strings from python and
     from compiled code; a tie of the mode goes to the smallest string, a
     skipped row counts nothing, a group without a value holds the fill."""
     group_idx = rng.integers(-1, 40, 500)
-    values = ORDERED_WORDS[rng.integers(0, len(ORDERED_WORDS), 500)]
+    values = ORDERED_WORDS.astype(dtype)[rng.integers(0, len(ORDERED_WORDS), 500)]
     function = getattr(npg_numba, kernel)
 
     @nb.njit
