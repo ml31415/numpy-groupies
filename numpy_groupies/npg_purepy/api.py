@@ -345,7 +345,8 @@ def aggregate(
         raise missing_impl_error(funcname)
 
     if HAS_NUMPY:
-        # an object column is a column of strings before anything asks for its dtype
+        # an object column is a column of strings, any other one in native byte order, before anything asks
+        # for its dtype
         vals = resolve_value_column(vals)
     # fill, dtype and arguments before the input, as in every backend
     fill_value = unwrap_scalar_fill(fill_value)

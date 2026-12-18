@@ -117,7 +117,7 @@ def test_array_hands_out_strings_of_every_group(impl, form):
         (500, "ab\0", "sixteen letters ", "="),
         (500, "a\0Ä€", "€€€€", "="),
         (500, "a\0😀", "😀😀", "="),
-        # the two-byte words in a big-endian column, whose code points the numpy backend reads
+        # the two-byte words in a big-endian column, which answers as the native one
         (500, "a\0Ä€", "€€€€", ">"),
     ],
     ids=["few", "many", "long", "two-byte", "four-byte", "big-endian"],
@@ -146,6 +146,8 @@ def test_sort_orders_strings_within_every_group(impl, rng, reverse, n_values, by
     values = compose_words(rng, n_values, 30)
     values = values.astype(values.dtype.newbyteorder(byteorder), copy=False)
     actual = aggregate_strings(impl, group_idx, values, func="sort", reverse=reverse)
+    # (in the native byte order whatever the one of the values)
+    assert actual.dtype.isnative
     for group in range(10):
         positions = np.flatnonzero(group_idx == group)
         assert actual[positions].tolist() == sorted(values[positions].tolist(), reverse=reverse)

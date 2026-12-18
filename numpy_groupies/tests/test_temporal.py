@@ -104,7 +104,7 @@ def test_argmin_and_argmax_fill_group_holding_nat(impl, unit):
     assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == [0, 4]
 
 
-# (a big-endian column of dates: numba reads native ticks only)
+# a big-endian column of dates answers as the native one
 @pytest.mark.parametrize("kind", ["M8[s]", "m8[s]", ">M8[s]"])
 @pytest.mark.parametrize("func", ["argmin", "argmax"])
 def test_plain_argreductions_take_nat_like_nan(impl, func, kind):
