@@ -323,6 +323,9 @@ _FILL_ANSWERS = [
     ("max", _DURATION_A, np.timedelta64(1, "Y"), None),
     ("max", _DATE_A, np.datetime64("1970-01-02"), None),
     ("last", _DATE_A, np.datetime64("NaT", "ms"), None),
+    # near the lower end of int64, where numpy's cast back overflows (#367)
+    ("max", INT_A.astype("M8[ns]"), np.datetime64("1677-09-22", "D"), None),
+    ("max", INT_A.astype("m8[ns]"), np.timedelta64(-9223372036, "s"), None),
 ]
 
 # the fills the python call answers by their value, widening the answer as

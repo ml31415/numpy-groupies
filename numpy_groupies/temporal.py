@@ -200,43 +200,44 @@ def _count_attoseconds(tick: int, dtype: np.dtype) -> int:
     return ticks * _ATTOSECONDS_PER_UNIT[unit]
 
 
-def _check_fill_tick_range(fill_value: Any, a_dtype: np.dtype) -> None:
-    """Refuse a date or duration of another unit whose tick in the unit of the values is beyond int64.
+def _floor_tick_of_attoseconds(attoseconds: int, dtype: np.dtype) -> int:
+    """The last tick of a date or duration dtype that starts no later than ``attoseconds``: the inverse of
+    ``_count_attoseconds``, cut towards the earlier tick.
 
-    Asked of the attoseconds of the fill and of the ticks the values' unit holds, before numpy casts the
-    fill: numpy before 2.5 wraps a duration silently, every numpy a date in years or months. Example:
-    ``np.timedelta64(2**62, "s")`` among ``m8[ns]`` is an OutOfRangeError.
+    A date in years or months counts the months of its day: whole cycles of 400 years, and numpy's months
+    of the days of the rest. Example: the attoseconds of 396 days and a second among ``M8[M]`` are the
+    tick 13, February 1971.
     """
-    if np.datetime_data(a_dtype)[0] == "generic":
-        # the cast into the generic unit keeps the ticks of the fill
-        return
-    # the cast cuts towards the earlier tick: the fill is held from the first tick on, up to the start of
-    # the one past the last
-    fill = np.asarray(fill_value)
-    first = _count_attoseconds(-_MAX_TICK, a_dtype)
-    past_last = _count_attoseconds(_MAX_TICK + 1, a_dtype)
-    if not first <= _count_attoseconds(int(fill.view(np.int64)), fill.dtype) < past_last:
-        raise tick_range_refusal(fill_value)
+    unit, count = np.datetime_data(dtype)
+    if dtype.kind == "M" and unit in _CALENDAR_CYCLE_TICKS:
+        cycles, rest_days = divmod(attoseconds // _ATTOSECONDS_PER_UNIT["D"], _CALENDAR_CYCLE_DAYS)
+        rest_date = np.array(rest_days, dtype=np.int64).view("M8[D]")
+        rest_ticks = int(rest_date.astype(f"M8[{unit}]").view(np.int64))
+        return (cycles * _CALENDAR_CYCLE_TICKS[unit] + rest_ticks) // count
+    return attoseconds // (_ATTOSECONDS_PER_UNIT[unit] * count)
 
 
 def resolve_temporal_value_tick(fill_value: Any, a_dtype: np.dtype) -> int:
     """The tick of a date or duration in the unit of the values.
 
     Another unit is read exactly or refused: 5000 ms among seconds is taken, -1500 ms is refused, and a
-    tick beyond int64 (``np.timedelta64(2**62, "s")`` among nanoseconds) is refused before that.
+    tick beyond int64 (``np.timedelta64(2**62, "s")`` among nanoseconds) is refused before that. The
+    fill is read in attoseconds, not through numpy's casts, which overflow or wrap near the ends of int64.
     """
     fill = np.asarray(fill_value)
+    fill_tick = int(fill.view(np.int64))
     if fill.dtype == a_dtype or np.datetime_data(fill.dtype)[0] == "generic" or fill_value != fill_value:
-        return int(fill.view(np.int64))
-    _check_fill_tick_range(fill_value, a_dtype)
-    try:
-        held = fill.astype(a_dtype)
-        is_exact = bool(held.astype(fill.dtype) == fill)
-    except OverflowError:
-        raise tick_range_refusal(fill_value) from None
-    if not is_exact:
+        return fill_tick
+    if np.datetime_data(a_dtype)[0] == "generic":
+        # the generic unit keeps the ticks of the fill
+        return fill_tick
+    attoseconds = _count_attoseconds(fill_tick, fill.dtype)
+    tick = _floor_tick_of_attoseconds(attoseconds, a_dtype)
+    if not -_MAX_TICK <= tick <= _MAX_TICK:
+        raise tick_range_refusal(fill_value)
+    if _count_attoseconds(tick, a_dtype) != attoseconds:
         raise fill_unit_refusal(fill_value, a_dtype)
-    return int(held.view(np.int64))
+    return tick
 
 
 def resolve_temporal_fill_tick(fill_value: AFillValue, a_dtype: np.dtype, default_is_nat: bool) -> int:

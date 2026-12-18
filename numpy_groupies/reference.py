@@ -717,6 +717,29 @@ def _seconds_of_tick_ref(tick: int, dtype: np.dtype) -> Fraction:
     return ticks * _REF_SECONDS_OF_UNIT[unit]
 
 
+def _tick_of_fill_ref(fill_value: Any, values_dtype: np.dtype) -> int:
+    """The tick of the values' unit a date or duration of another unit stands for.
+
+    The fill lies from the start of the first tick on up to the start of the one past the last, else it is
+    beyond int64. The tick it lies in is the last one that starts no later than the fill, sought by halving
+    the ticks; the fill is held only where that tick starts at the fill.
+    """
+    fill = np.asarray(fill_value)
+    seconds = _seconds_of_tick_ref(int(fill.view(np.int64)), fill.dtype)
+    first, past_last = -(2**63) + 1, 2**63
+    if not _seconds_of_tick_ref(first, values_dtype) <= seconds < _seconds_of_tick_ref(past_last, values_dtype):
+        raise tick_range_refusal(fill_value)
+    while past_last - first > 1:
+        middle = (first + past_last) // 2
+        if _seconds_of_tick_ref(middle, values_dtype) <= seconds:
+            first = middle
+        else:
+            past_last = middle
+    if _seconds_of_tick_ref(first, values_dtype) != seconds:
+        raise fill_unit_refusal(fill_value, values_dtype)
+    return first
+
+
 def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np.generic:
     """The fill as a scalar of the values' unit.
 
@@ -728,29 +751,19 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
         is_nat = name == "sort" or default != default
         held = np.array("NaT" if is_nat else 0).astype(values_dtype)
     elif temporal_kind(fill_value) is not None:
-        # a NaT of any unit and a duration of the generic unit are taken as they are; another unit is read
-        # in the values' unit if it comes back unchanged, else refused
+        # a NaT of any unit and a duration of the generic unit are taken as they are, and so is any fill
+        # among values of the generic unit, which reads its ticks as ticks of the values (#333); another unit
+        # is read in the values' unit where it holds it exactly, else refused
         fill = np.asarray(fill_value)
-        if fill.dtype == values_dtype or np.datetime_data(fill.dtype)[0] == "generic" or fill_value != fill_value:
+        if (
+            fill.dtype == values_dtype
+            or np.datetime_data(fill.dtype)[0] == "generic"
+            or fill_value != fill_value
+            or np.datetime_data(values_dtype)[0] == "generic"
+        ):
             held = fill.view(np.int64).view(values_dtype)
         else:
-            # a tick beyond the int64 of the values' unit is refused before numpy casts it, which may wrap it:
-            # the cast cuts towards the earlier tick, so the fill lies from the first tick on up to the start
-            # of the one past the last (the generic unit keeps the fill's ticks, see below)
-            if np.datetime_data(values_dtype)[0] != "generic":
-                first = _seconds_of_tick_ref(-(2**63) + 1, values_dtype)
-                past_last = _seconds_of_tick_ref(2**63, values_dtype)
-                if not first <= _seconds_of_tick_ref(int(fill.view(np.int64)), fill.dtype) < past_last:
-                    raise tick_range_refusal(fill_value)
-            try:
-                held = fill.astype(values_dtype)
-                is_exact = bool(held.astype(fill.dtype) == fill)
-            except OverflowError:
-                raise tick_range_refusal(fill_value) from None
-            if not is_exact:
-                raise fill_unit_refusal(fill_value, values_dtype)
-            # a cast into the generic unit keeps the fill's unit: its ticks are read as ticks of the values (#333)
-            held = held.view(np.int64).view(values_dtype)
+            held = np.array(_tick_of_fill_ref(fill_value, values_dtype), dtype=np.int64).view(values_dtype)
     elif isinstance(fill_value, (bool, np.bool_, int, np.integer)):
         resolve_result_fill_number(fill_value, np.int64, requested=True)
         held = np.array(int(fill_value), dtype=np.int64).view(values_dtype)

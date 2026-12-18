@@ -14,6 +14,7 @@ from numpy_groupies.tests.helpers import (
     assert_refuses_alike,
     assert_requested_dtype,
     deselect_when,
+    is_numba,
     is_purepy,
     not_purepy,
     numba_only,
@@ -226,6 +227,9 @@ _REFUSED_CALLS = [
         {"func": "max", "fill_value": np.datetime64(2**40, "M")},
         {"func": "max", "fill_value": np.datetime64(-(2**40), "M")},
     ),
+    # a fill near the lower end of int64 the unit of the values holds only with a loss: no tick beyond
+    # int64, read exactly where numpy's cast back overflows (#367)
+    *_calls(DURATIONS)({"func": "max", "fill_value": np.timedelta64(-(2**63) + 1, "ms")}),
     # byte strings are no values: they are decoded into strings first
     *_calls(np.array([b"a", b"bb", b"c"]))({"func": "topk", "k": 2}, {"func": "first"}),
     # strings are counted, ordered and handed out, nothing is computed of them (#341)
@@ -419,6 +423,11 @@ _ANSWERED_CALLS = [
     *_calls(DURATIONS)({"func": "sum", "fill_value": np.timedelta64(5, "s")}),
     # the last whole second the nanoseconds of int64 hold
     *_calls(DURATIONS.astype("m8[ns]"))({"func": "max", "fill_value": np.timedelta64(9223372036, "s")}),
+    # fills of another unit the unit of the values holds exactly, near the lower end of int64 or of a
+    # unit with a count, read exactly where numpy's casts overflow (#367)
+    *_calls(DURATIONS.astype("m8[ns]"))({"func": "max", "fill_value": np.timedelta64(-9223372036, "s")}),
+    *_calls(DATES.astype("M8[ns]"))({"func": "max", "fill_value": np.datetime64("1677-09-22", "D")}),
+    *_calls(DURATIONS.astype("m8[7s]"))({"func": "max", "fill_value": np.timedelta64(7 * 2**60, "2s")}),
     # the fill and the dtype of dates the sweep along an axis does not ask
     # (``test_temporal_axis``): a fill in another unit, and the dtype of the
     # values, the one an answer of them takes (#340)
@@ -520,6 +529,10 @@ def test_backend_refuses_what_the_reference_refuses(impl, call):
 
 
 @pytest.mark.parametrize("call", _ANSWERED_CALLS, ids=_call_id)
+@deselect_when(
+    lambda impl, call: is_numba(impl) and call[1].dtype.kind in "mM" and np.datetime_data(call[1].dtype)[1] > 1,
+    reason="numba has no type of a date or duration unit with a count",
+)
 def test_backend_answers_what_the_reference_answers(impl, call):
     """Every backend answers what the group loop answers, in the same dtype."""
     group_idx, values, kwargs = call
