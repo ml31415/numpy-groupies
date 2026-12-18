@@ -10,7 +10,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot, func_extras
-from numpy_groupies.npg_numba.hints import expect_rare
+from numpy_groupies.npg_numba.hints import align_function_and_loops, expect_rare
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.call import StateLayout, build_driver_call
 from numpy_groupies.npg_numba.kernel.checks import (
@@ -343,6 +343,10 @@ def build_kernel(
             # is returned as a number, not raised (an exception out of a
             # parallel region arrives mangled) and not stored in an array (that
             # keeps the loop from vectorizing)
+
+            # the function and its loops start on a fetch window, wherever the
+            # linker puts the function
+            align_function_and_loops()
             fault = 0
             for i in range(group_idx.shape[0]):
                 ri = group_idx[i]
