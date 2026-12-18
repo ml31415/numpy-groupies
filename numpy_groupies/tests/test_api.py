@@ -34,6 +34,7 @@ from numpy_groupies.tests.helpers import (
     random_values,
 )
 from numpy_groupies.validation import (
+    CALLABLE_NOT_COMPILED,
     CALLABLE_TAKES_NO_ARGUMENT,
     FILL_NONE_NOT_HELD,
     FILL_NOT_COUNT,
@@ -258,7 +259,7 @@ def test_fill_value_is_its_own_whatever_was_asked_before(impl, fills):
 
 
 @pytest.mark.parametrize("value", scalar_input_values)
-@pytest.mark.parametrize("func", ["sum", "prod", "mean"])
+@pytest.mark.parametrize("func", ["sum", "prod", "mean", pytest.param(_first_value, id="callable")])
 def test_scalar_input(impl, func, value):
     group_idx = np.arange(0, 100, dtype=int).repeat(5)
     if func not in ("sum", "prod"):
@@ -352,16 +353,16 @@ class _SpreadObject:
 # (callable object, keywords of the call): an unhashable object is no key of
 # the dispatch table, which is no mistake of the func - it makes it one of the
 # caller's own, with a dtype asked for and along an axis as well, where the
-# axis path names the function it validates against; a hashable object is a
-# key of the table and still no function numba could compile
+# axis path names the function it validates against; a hashable object and a
+# function of numpy no name stands for are keys of the table and still no
+# function numba could compile
 _CALLABLE_OBJECTS = [
     (_Spread, {"size": 2}),
     (_Spread, {"size": 2, "dtype": np.int64}),
     (_Spread, {"axis": 0}),
     (_SpreadObject, {"size": 2}),
+    (lambda: np.ptp, {"size": 2}),
 ]
-# the words of numba for each of them
-_NUMBA_WORDS = ["can only compile a function"] * 3 + ["is not a function"]
 
 
 @not_numba("numba compiles functions only")
@@ -374,15 +375,13 @@ def test_callable_object_of_caller_is_run(impl, factory, kwargs):
 
 
 @numba_only
-@pytest.mark.parametrize(
-    ("factory", "kwargs", "words"), [(*call, words) for call, words in zip(_CALLABLE_OBJECTS, _NUMBA_WORDS)]
-)
-def test_callable_object_is_no_function_for_numba(impl, factory, kwargs, words):
-    # numba says which kind of func it compiles instead, in its own words,
-    # which name the object it was handed rather than the table
+@pytest.mark.parametrize(("factory", "kwargs"), _CALLABLE_OBJECTS)
+def test_callable_object_is_no_function_for_numba(impl, factory, kwargs):
+    # the package says which kind of func numba compiles instead, of every
+    # object, before numba is handed it
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1.0, 3.0, 7.0, 2.0])
-    with pytest.raises(TypeError, match=words):
+    with pytest.raises(TypeError, match=re.escape(CALLABLE_NOT_COMPILED)):
         impl.aggregate(group_idx, a, func=factory(), **kwargs)
 
 

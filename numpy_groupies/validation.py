@@ -481,10 +481,20 @@ def is_inexact_dtype(dtype: Any) -> bool:
     return isinstance(dtype, type) and issubclass(dtype, (float, complex))
 
 
+def is_object_dtype(dtype: Any) -> bool:
+    """Whether the dtype is the object dtype of numpy - by kind where numpy reads the dtype, else its names
+    (``"O"``, ``"object"``) and the python classes numpy reads as objects (``_dtype_kind``)."""
+    kind = _dtype_kind(dtype)
+    if kind is not None:  # a numpy dtype
+        return kind == "O"
+    if isinstance(dtype, str):
+        return dtype.lstrip("<>=|").startswith(("O", "object"))
+    return isinstance(dtype, type) and dtype not in (bool, int, float, complex, str, bytes)
+
+
 def holds_nan(dtype: Any) -> bool:
     """Whether a dtype can hold a nan: the inexact ones and object."""
-    kind = _dtype_kind(dtype)
-    return kind == "O" or is_inexact_dtype(dtype)
+    return is_object_dtype(dtype) or is_inexact_dtype(dtype)
 
 
 def is_complex_dtype(dtype: Any) -> bool:

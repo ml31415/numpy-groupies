@@ -43,6 +43,11 @@ class Block(typing.NamedTuple):
     a_ints8: npt.NDArray[np.integer]
     a_uints: npt.NDArray[np.integer]
 
+    @property
+    def a_flags(self) -> npt.NDArray[np.bool_]:
+        """The values as flags, ``a > 0``."""
+        return self.a > 0
+
 
 @pytest.fixture(params=list(_BACKENDS.values()), ids=list(_BACKENDS))
 def impl(request):

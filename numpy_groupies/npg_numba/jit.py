@@ -227,7 +227,7 @@ _CONSTANT_TYPES = (bool, int, float, complex, str, bytes, type(None), np.generic
 # the opcodes that load a global and read an attribute, with the shift of their
 # argument to the index of the name (see _names_of_code)
 _EXTENDED_ARG = dis.opmap["EXTENDED_ARG"]
-_GLOBAL_LOADS = {dis.opmap["LOAD_GLOBAL"]: 1 if sys.version_info >= (3, 11) else 0, dis.opmap["LOAD_NAME"]: 0}
+_GLOBAL_LOADS = {dis.opmap["LOAD_GLOBAL"]: 1, dis.opmap["LOAD_NAME"]: 0}
 _ATTRIBUTE_LOADS = {dis.opmap["LOAD_ATTR"]: 1 if sys.version_info >= (3, 12) else 0}
 if "LOAD_METHOD" in dis.opmap:  # (an opcode of 3.11, a pseudo-op never in the bytes after it)
     _ATTRIBUTE_LOADS[dis.opmap["LOAD_METHOD"]] = 0

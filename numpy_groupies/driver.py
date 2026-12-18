@@ -57,6 +57,7 @@ from numpy_groupies.validation import (
     NAN_VERSION_SCALAR,
     OUT_ONLY_NUMBA,
     check_function_arguments,
+    check_scalar_input,
     check_topk_input,
     check_topk_shape,
     is_scalar_input,
@@ -219,6 +220,9 @@ def aggregate_with(
             fill_value = fill_after_skipping(funcname, fill_value, answered_fill, keep)
         ret = restore_skipped_rows(ret, keep, funcname, fill_value, position_marker(validated, fill_value))
     elif not isinstance(funcname, str):
+        if is_scalar_input(a):
+            # (a callable is handed the values of a group, which one value is not)
+            check_scalar_input(funcname)
         # a callable decides the dtype of its answer and its fill once it has answered (apply_callable_per_group)
         # the groups are collected first, a reference a group (the answer is checked in its dtype once known)
         check_call_result_fits_memory(validated, size, axis, None, np.dtype(object).itemsize)

@@ -22,6 +22,7 @@ _SCRIPT_WITHOUT_NUMPY = textwrap.dedent(
     import math
 
     from numpy_groupies import npg_purepy
+    from numpy_groupies.fills import default_fill_value
 
     try:
         import numpy
@@ -36,6 +37,8 @@ _SCRIPT_WITHOUT_NUMPY = textwrap.dedent(
     # a float group missing from group_idx takes the nan default, an integer one takes 0
     assert math.isnan(npg_purepy.aggregate([0], [1.5], func="min", size=2)[1])
     assert npg_purepy.aggregate([0], [1], func="min", size=2)[1] == 0
+    # an answer of objects holds a nan, as numpy reads the dtype
+    assert math.isnan(default_fill_value(lambda group: group[0], object))
     # a python type as dtype: the answer in the numbers of its kind, the
     # default fill of it, and no float answer in an integer dtype
     largest = npg_purepy.aggregate([0, 0, 2], [1, 2, 3], func="max", dtype=int)
