@@ -48,7 +48,7 @@ from numpy_groupies.validation import (
 # Three numbers of the groups: ``n_groups_requested`` (the ``size`` of the
 # call or a number resolved already, -1 for none), ``n_groups_counted`` (one
 # past the largest index, ``count_groups``) and ``n_groups`` (the one that
-# sizes arrays and bounds loops, ``resolve_max_groups``).  The arguments of the
+# sizes arrays and bounds loops, ``resolve_max_groups`` or its inline form).  The arguments of the
 # operation follow one by one, in the order of ``functions.FUNC_EXTRAS``: a
 # tuple holding a string costs the python call ~12 us to type.  A driver of
 # ``build_kernel`` has the one slot ``extra=0``, the only default of a driver.
@@ -372,10 +372,8 @@ def build_kernel(
             skip_negative_idx: bool,
             extra: ExtraSlot = 0,
         ) -> AResult | list[AResult]:
-            # resolved here as in ``mt_driver``, not by a call of ``resolve_max_groups``: that call (too large
-            # for the compiler to inline since the memory check) shifted the copy of ``kernel`` linked into
-            # this driver, and its loop ran up to 15% slower from the cache on an AMD Zen 3 - the machine code
-            # of the loop was the same, its place in memory was not
+            # resolved inline as in ``mt_driver``, not by a call of ``resolve_max_groups``: that out-of-line
+            # call changed the layout of the cached driver, and the len loop ran ~15% slower on one CPU (Zen 3)
             if n_groups_requested >= 0:
                 check_size_fits_memory(group_idx, n_groups_requested, read_itemsize(out_dtype))
             n_groups = (
