@@ -2,29 +2,51 @@
 condition through unchanged and the compiler receives the expected direction;
 the alignment hint reaches the machine code."""
 
+import re
+
 import numba as nb
 import numpy as np
 import pytest
 
-from numpy_groupies.npg_numba.hints import CODE_ALIGNMENT, align_function_and_loops, unlikely
+from numpy_groupies.npg_numba.hints import CODE_ALIGNMENT, align_function_and_loops, likely, unlikely
 from numpy_groupies.npg_numba.ops.reductions import KERNELS
 
 
-@pytest.mark.parametrize("condition", [True, False])
-def test_hint_passes_condition_and_reaches_compiler(condition):
-    """A hinted test takes the branch of its condition, and the branch carries
-    the weights of ``llvm.expect``."""
+def _compile_branch(hint):
+    """A function of one hinted test, and the weights ``llvm.expect`` left on its branch."""
 
     @nb.njit
     def branch(condition):
-        if unlikely(condition):
+        if hint(condition):
             return 1
         return 2
 
+    branch(True)
+    weights = re.search(
+        r'!"branch_weights", !"expected", i32 (\d+), i32 (\d+)', branch.inspect_llvm(branch.signatures[0])
+    )
+    return branch, weights and (int(weights[1]), int(weights[2]))
+
+
+@pytest.mark.parametrize("condition", [True, False])
+@pytest.mark.parametrize("hint", [likely, unlikely], ids=["likely", "unlikely"])
+def test_hint_passes_condition_and_reaches_compiler(hint, condition):
+    """A hinted test takes the branch of its condition, and the branch carries
+    the weights of ``llvm.expect``."""
+    branch, weights = _compile_branch(hint)
     actual = branch(condition)
     desired = 1 if condition else 2
     assert actual == desired
-    assert '!"branch_weights", !"expected"' in branch.inspect_llvm(branch.signatures[0])
+    assert weights is not None
+
+
+def test_likely_and_unlikely_weigh_branch_in_opposite_directions():
+    """The same test weighs its two sides one way round as likely, the other
+    way round as unlikely."""
+    actual = _compile_branch(likely)[1]
+    desired = _compile_branch(unlikely)[1][::-1]
+    assert actual == desired
+    assert actual[0] != actual[1]
 
 
 @nb.njit
