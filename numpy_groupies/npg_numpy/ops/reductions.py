@@ -297,6 +297,11 @@ def sumofsquares_op(
         # integer squares accumulate in the integer dtype: float64 weights would round
         ret = np.zeros(size, dtype=np.dtype(dtype))
         np.add.at(ret, group_idx, a.astype(np.dtype(dtype)) ** 2)
+    elif a.dtype.kind == "f" and a.dtype.itemsize < np.dtype(dtype).itemsize <= np.dtype(np.float64).itemsize:
+        # the square of a narrower float rounds, overflows or underflows in its
+        # own dtype - the wider dtype is computed in from the start (the
+        # weights of bincount are float64, which holds a float32 result too)
+        ret = np.bincount(group_idx, weights=np.square(a, dtype=np.float64), minlength=size)
     else:
         sq = a * a
         ret = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", sq), minlength=size)
