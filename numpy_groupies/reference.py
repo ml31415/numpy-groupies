@@ -243,6 +243,8 @@ def _sum_of_squares(values: npt.NDArray[np.floating], pos: npt.NDArray[np.intege
         values = _drop_nans(values)
     if values.dtype.kind in "iub":
         return np.sum(values.astype(np.int64) ** 2)
+    if np.iscomplexobj(values):
+        return np.sum(values.real**2 + values.imag**2)
     return np.sum(np.abs(values) ** 2)
 
 
@@ -830,6 +832,9 @@ def _resolve_computing_dtype(
     if computing == own or computing.kind not in "iufc":
         return None
     if np.can_cast(own, computing) or (computing.kind == "c" and own.kind != "c"):
+        if name in ("sumofsquares", "nansumofsquares") and values_dtype.kind == "c":
+            # Widen the components, not just the real part of each value.
+            return np.result_type(values_dtype, computing)
         return computing
     return None
 

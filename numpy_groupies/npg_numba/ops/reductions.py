@@ -729,11 +729,12 @@ def _sumofsquares_update(st: ReductionState, ri: int, i: int, val: float, fill_v
         st.untouched[ri] = False
     # squared magnitude - real for complex like np.var; bool keeps the plain
     # val * val product (isinstance resolves at compile time per dtype)
-    if isinstance(val, np.float32) and isinstance(st.out[ri], np.float64):
+    if isinstance(val, (np.float32, np.complex64)) and isinstance(st.out[ri], (np.float64, np.complex128)):
         # a wider dtype is computed in from the start: the square of a
         # float32 rounds, overflows or underflows in float32
-        wide = np.float64(val)
-        st.out[ri] += wide * wide
+        real = np.float64(val.real)
+        imag = np.float64(val.imag)
+        st.out[ri] += real * real + imag * imag
     elif isinstance(val, bool):
         st.out[ri] += val * val
     else:
@@ -746,11 +747,11 @@ def _sumofsquares_update_nan(
     valid = val == val
     if st.track:
         st.untouched[ri] = st.untouched[ri] & (val != val)
-    if isinstance(val, np.float32) and isinstance(st.out[ri], np.float64):
-        # widened before the square, see _sumofsquares_update - the select
-        # stays in float32, see _sum_update_nan
-        wide = np.float64(val if valid else np.float32(0))
-        st.out[ri] += wide * wide
+    if isinstance(val, (np.float32, np.complex64)) and isinstance(st.out[ri], (np.float64, np.complex128)):
+        # Select between two float64 values, keeping the conversion out of the select.
+        real = np.float64(val.real)
+        imag = np.float64(val.imag)
+        st.out[ri] += real * real + imag * imag if valid else np.float64(0)
     elif isinstance(val, bool):
         st.out[ri] += val * val
     elif isinstance(val, (float, complex, np.float32, np.complex64)):
