@@ -46,7 +46,7 @@ def apply_callable_per_group(
     results = [func(groups[i]) for i in groups_with_values]
     result_dtype = None
     if dtype is None:
-        result_dtype = _resolve_callable_results_dtype(func, results, scalar_dtype(a))
+        result_dtype = _resolve_dtype_of_callable_results(func, results, scalar_dtype(a))
     dtype, fill_value = resolve_callable_dtype_and_fill(func, dtype, result_dtype, scalar_dtype(a), fill_value)
     check_result_fits_memory(size, np.dtype(dtype).itemsize)
     ret = np.full(size, fill_value, dtype=dtype)
@@ -58,7 +58,7 @@ def apply_callable_per_group(
     return ret
 
 
-def _resolve_callable_results_dtype(
+def _resolve_dtype_of_callable_results(
     func: Callable[..., AScalar], results: list[AScalar], values_dtype: np.dtype
 ) -> np.dtype | None:
     """The dtype numpy gives the answers of the callable together; where no group answers, the dtype of its

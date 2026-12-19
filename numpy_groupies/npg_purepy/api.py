@@ -232,7 +232,7 @@ def _resolve_numpy_dtype(vals: Sequence[Any]) -> Any:
 
 
 def _as_integer(value: Any) -> int:
-    """``int(answer)``, cut towards zero; a nan is a LossyConversionError, an infinity an OutOfRangeError."""
+    """``int(value)``, cut towards zero; a nan is a LossyConversionError, an infinity an OutOfRangeError."""
     try:
         return int(value)
     except (ValueError, OverflowError):

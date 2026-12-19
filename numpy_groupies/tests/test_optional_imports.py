@@ -86,8 +86,8 @@ _SCRIPT_WITHOUT_NUMBA = textwrap.dedent(
     # the labelling and the groupby over named columns need no kernel
     labels, uniques = npg.to_labels(np.array(["b", "a", "b"]))
     assert labels.tolist() == [0, 1, 0] and uniques.tolist() == ["b", "a"]
-    answer = npg.groupby({"k": np.array([3, 3, 7]), "x": a}, "k").sum()
-    assert answer["k"].tolist() == [3, 7] and answer["x"].tolist() == [3.0, 5.0]
+    grouped = npg.groupby({"k": np.array([3, 3, 7]), "x": a}, "k").sum()
+    assert grouped["k"].tolist() == [3, 7] and grouped["x"].tolist() == [3.0, 5.0]
     # dates and durations are answered by the numpy implementation as well
     dates = np.array(["2020-01-01", "2020-01-03", "2021-01-01"], dtype="M8[D]")
     assert npg.aggregate(group_idx, dates, func="mean")[0] == np.datetime64("2020-01-02")

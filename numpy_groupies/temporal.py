@@ -547,7 +547,7 @@ def _resolve_position_or_count(policy: _Policy) -> str | None:
     return None
 
 
-def _temporal_fill_refusal(policy: _Policy, fill_value: Any, result_kind: str) -> TypeError:
+def _position_or_count_fill_refusal(policy: _Policy, fill_value: Any, result_kind: str) -> TypeError:
     """The TypeError for a temporal fill of a position or a count, which is int64."""
     what = "date" if fill_value.dtype.kind == "M" else "duration"
     return TypeError(
@@ -563,7 +563,7 @@ def _native_fill_value(ctx: _Context) -> Any:
     base = policy.base
     result_kind = _resolve_position_or_count(policy)
     if result_kind is not None and is_temporal_scalar(ctx.fill_value):
-        raise _temporal_fill_refusal(policy, ctx.fill_value, result_kind)
+        raise _position_or_count_fill_refusal(policy, ctx.fill_value, result_kind)
     if base in _TEMPORAL_COUNT_OR_POSITION_FUNCS:
         return resolve_fill_value(policy.funcname, ctx.fill_value, np.dtype(np.int64))
     if base in ("allnan", "anynan"):
@@ -728,7 +728,7 @@ def _kernel_result(ctx: _Context, computed: npt.NDArray[Any] | None, value_resul
         return ctx.call(policy.op, ctx.ticks, ctx.fill_tick, dtype=np.dtype(np.int64), **ctx.kwargs)
     result_kind = _resolve_position_or_count(policy)
     if result_kind is not None and is_temporal_scalar(ctx.fill_value):
-        raise _temporal_fill_refusal(policy, ctx.fill_value, result_kind)
+        raise _position_or_count_fill_refusal(policy, ctx.fill_value, result_kind)
     # a bool fill is the integer it is and turns no position into a bool
     out_dtype = ctx.user_dtype if ctx.user_dtype is not None else np.dtype(np.intp)
     return ctx.call(
