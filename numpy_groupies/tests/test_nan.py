@@ -41,15 +41,16 @@ def test_nan_input(impl, rng, func, dtype, groups):
 @not_purepy
 @pytest.mark.parametrize(
     ("dtype", "kwargs"),
-    [(np.float32, {}), (np.float32, {"dtype": np.float64}), (np.float64, {}), (np.complex64, {})],
-    ids=["float32", "float32 in float64", "float64", "complex64"],
+    [(np.float32, {}), (np.float32, {"dtype": np.float64}), (np.complex64, {})],
+    ids=["float32", "float32 in float64", "complex64"],
 )
 @pytest.mark.parametrize("func", ["nansum", "nanprod", "nansumofsquares", "nancumsum", "nancumprod"])
 def test_nan_counterparts_leave_nans_out(impl, rng, func, dtype, kwargs):
     # the nans at random rows, a group of nothing but nans among them; the
-    # counterparts skip them in the dtype of the values and in a wider one
-    # asked for.  The tolerance is a few units of float32 (the order and
-    # the width of the roundings differ between the backends)
+    # counterparts skip them in the narrower dtypes, which the sweep of
+    # float64 values does not reach.  The tolerance is a few units of float32
+    # and pins the nans left out, not the width the values are computed in
+    # (the order and the width of the roundings differ between the backends)
     group_idx = np.arange(0, 100, dtype=int).repeat(5)
     a = random_values(rng, group_idx.size).astype(dtype)
     a[rng.random(a.size) < 0.3] = np.nan
