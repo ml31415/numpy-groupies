@@ -298,7 +298,7 @@ def sumofsquares_op(
         ret = np.zeros(size, dtype=np.dtype(dtype))
         np.add.at(ret, group_idx, a.astype(np.dtype(dtype)) ** 2)
     else:
-        sq = a * a
+        sq = np.square(a, dtype=np.float64) if a.dtype == np.float32 and dtype == np.float64 else a * a
         ret = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", sq), minlength=size)
     if fill_value != 0:
         counts = np.bincount(group_idx, minlength=size)
