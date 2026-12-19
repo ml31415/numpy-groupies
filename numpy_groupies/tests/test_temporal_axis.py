@@ -140,7 +140,7 @@ _ANSWERED_BY_LABELS = [row for row in _ANSWERED_BY_RULE if not _has_no_place_in_
 @pytest.mark.parametrize(("func", "call", "kind"), _ANSWERED_BY_LABELS)
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
-def test_labels_of_more_dimensions_answer_as_reference(impl, func, call, kind, order, skip):
+def test_labels_of_more_dimensions_match_reference(impl, func, call, kind, order, skip):
     # a row of labels per output dimension names the cell of the answer, as
     # the group loop names it - in either order of the cells, and a row with a
     # negative label in no cell
@@ -194,7 +194,7 @@ _REFUSED_RUNNING, _ANSWERED_RUNNING = _sweep(
 
 @pytest.mark.parametrize(("func", "call", "kind"), _ANSWERED_RUNNING)
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped labels"])
-def test_running_answers_of_ticks_match_native_kernel(impl, func, call, kind, skip):
+def test_running_results_of_ticks_match_native_kernel(impl, func, call, kind, skip):
     # the running answers of the ticks carry the NaT like the kernels that take
     # the temporal values as they are: the plain ones and the running sums
     # from the first NaT of the group on, the running extremes of the nan
@@ -230,7 +230,7 @@ _REFUSED_AS_REFERENCE = [(*row, dims) for row in _REFUSED_BY_RULE for dims in _D
 
 
 @pytest.mark.parametrize(("func", "call", "kind", "dims"), _ANSWERED_AS_REFERENCE)
-def test_along_axis_answers_as_reference(impl, func, call, kind, dims):
+def test_along_axis_matches_reference(impl, func, call, kind, dims):
     # every backend answers what the group loop answers slice by slice, along
     # an axis of values of two dimensions and of one
     for a, group_idx, axis, kwargs in _calls_along_axis(func, call, kind, dims):
@@ -249,7 +249,7 @@ def test_along_axis_refuses_as_reference(impl, func, call, kind, dims):
 
 
 @numba_only("out= is an argument of the numba backend")
-def test_along_axis_answers_into_out(impl):
+def test_along_axis_writes_into_out(impl):
     # the answer of the flat call is written into the array the caller hands
     a = _values("M8[s]")
     out = np.empty((3, 3), dtype=a.dtype)

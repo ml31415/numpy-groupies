@@ -9,13 +9,13 @@ import numpy_groupies as npg
 from numpy_groupies.tests.helpers import not_purepy, numba_only
 
 
-def test_answers_most_frequent_value_of_every_group(impl):
+def test_returns_most_frequent_value_of_every_group(impl):
     group_idx = np.array([0, 0, 1, 1, 1, 2])
     a = np.array([3.0, 1.0, 2.0, 2.0, 1.0, 5.0])
     np.testing.assert_array_equal(impl.aggregate(group_idx, a, func="mode"), [1.0, 2.0, 5.0])
 
 
-def test_tie_answers_smallest_value(impl):
+def test_tie_returns_smallest_value(impl):
     """The values that share the highest count hand the answer to the
     smallest of them, like ``scipy.stats.mode`` breaks a tie."""
     group_idx = np.array([0, 0, 0, 0, 1, 1, 1])
@@ -103,7 +103,7 @@ def test_package_and_implementation_agree(impl):
     np.testing.assert_array_equal(npg.mode(group_idx, a), impl.mode(group_idx, a))
 
 
-def test_function_answers_same_as_call(impl):
+def test_function_is_the_same_as_call(impl):
     """The function of the implementation - the bare kernel of the numba one -
     and the call of the backend answer the same values."""
     group_idx = np.array([0, 0, 1, 1, 1, 2])
@@ -112,7 +112,7 @@ def test_function_answers_same_as_call(impl):
 
 
 @numba_only
-def test_out_argument_takes_answer_of_caller(impl):
+def test_out_argument_takes_mode_values(impl):
     """The out= of the numba backend takes the values of the mode."""
     group_idx = np.array([0, 0, 1, 1, 1, 2])
     a = np.array([3.0, 1.0, 2.0, 2.0, 1.0, 5.0])

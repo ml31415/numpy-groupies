@@ -112,7 +112,7 @@ def test_select_every_k_within_a_range(rng, size):
             np.testing.assert_array_equal(work[-5:], [-9.0] * 5)
 
 
-def test_select_answers_same_every_call(rng):
+def test_select_is_the_same_every_call(rng):
     block = compose_block(rng, "no order", 5000)
     first, second = block.copy(), block.copy()
     select.select_value(first, 0, 5000, 1234)
@@ -207,7 +207,7 @@ def test_sort_block_fits_its_stack(rng, shape, monkeypatch):
     np.testing.assert_array_equal(work, np.sort(block))
 
 
-def test_sort_block_answers_same_every_call(rng):
+def test_sort_block_is_the_same_every_call(rng):
     block = compose_block(rng, "no order", 5000)
     first, second = block.copy(), block.copy()
     select.sort_block(first, 0, 5000)

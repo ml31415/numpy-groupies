@@ -15,7 +15,7 @@ _METHODS = ("linear", "lower", "higher", "midpoint", "nearest")
 
 @pytest.mark.parametrize("q", _QUANTILES)
 @pytest.mark.parametrize("method", _METHODS)
-def test_answers_like_numpy(impl, block, q, method):
+def test_matches_group_loop(impl, block, q, method):
     """Every group answers with the quantile of its values, interpolated as numpy does."""
     assert_matches_the_group_loop_values(
         impl, block.group_idx, block.a, "quantile", block.size, rtol=1e-12, q=q, method=method
@@ -23,7 +23,7 @@ def test_answers_like_numpy(impl, block, q, method):
 
 
 @pytest.mark.parametrize("q", _QUANTILES)
-def test_percentile_answers_like_numpy(impl, block, q):
+def test_percentile_matches_group_loop(impl, block, q):
     """The percentile is the quantile in percent."""
     assert_matches_the_group_loop_values(impl, block.group_idx, block.a, "percentile", block.size, rtol=1e-12, q=q)
 
@@ -52,7 +52,7 @@ def test_without_q_asked_for_is_median(impl, block):
         ("nanquantile", "a_flags", {"q": 0.5, "method": "midpoint"}),
     ],
 )
-def test_values_of_block_answer_as_reference(impl, block, func, values, kwargs):
+def test_values_of_block_match_reference(impl, block, func, values, kwargs):
     a = getattr(block, values)
     assert_matches_the_group_loop_values(impl, block.group_idx, a, func, block.size, rtol=1e-12, **kwargs)
 
@@ -85,7 +85,7 @@ def test_argument_out_of_its_range_is_refused(impl, block, func, kwargs, message
     ],
     ids=["int8", "int8 beyond its sum", "uint8 beyond its sum"],
 )
-def test_integer_values_answer_float(impl, a, desired, method):
+def test_integer_values_return_float(impl, a, desired, method):
     """The quantile of integers is a float, as it is in numpy - the value
     itself at an exact rank, the middle of the two otherwise, neither of
     them doubled or summed in the dtype of the values."""

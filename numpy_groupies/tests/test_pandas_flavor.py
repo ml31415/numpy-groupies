@@ -96,7 +96,7 @@ def test_groupby_string_column_matches_pandas(frame, func, skipna):
     pd.testing.assert_series_equal(actual, desired, check_index_type=False)
 
 
-def test_groupby_single_column_answers_series(frame):
+def test_groupby_single_column_returns_series(frame):
     actual = npg.groupby(frame, "num")["x"].mean()
     assert isinstance(actual, pd.Series)
     assert_same_groupby_result(actual, frame.groupby("num")["x"].mean())

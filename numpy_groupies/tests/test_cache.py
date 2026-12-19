@@ -129,7 +129,7 @@ def test_package_hands_out_purge_cache():
     assert parameters["source_tree"].default is None
 
 
-def test_sweep_answers_where_backend_is_gone(tmp_path):
+def test_sweep_runs_without_numpy_and_numba(tmp_path):
     """The sweep runs and removes the cache with numpy and numba blocked, as after
     an uninstall of numba: the cache module needs the standard library alone."""
     (tmp_path / "sitecustomize.py").write_text(compose_import_blocker("numpy"))
@@ -236,7 +236,7 @@ def test_sweep_old_revisions_leaves_other_files_alone(tmp_path):
     assert other.exists()
 
 
-def test_sweep_old_revisions_answers_without_directory(tmp_path):
+def test_sweep_old_revisions_returns_zero_without_directory(tmp_path):
     assert sweep_old_revisions(13, tmp_path / "nothing") == 0
 
 

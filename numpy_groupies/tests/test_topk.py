@@ -21,7 +21,7 @@ def _rows(ret):
     return np.asarray(ret)
 
 
-def test_answers_largest_values_of_every_group(impl):
+def test_returns_largest_values_of_every_group(impl):
     group_idx = np.array([0, 0, 1, 1, 1, 2])
     a = np.array([5.0, 9.0, 1.0, 7.0, 3.0, 4.0])
     actual = _rows(impl.aggregate(group_idx, a, func="topk", k=2))
@@ -31,7 +31,7 @@ def test_answers_largest_values_of_every_group(impl):
     np.testing.assert_array_equal(actual[2], [4.0, np.nan])
 
 
-def test_answers_smallest_values_on_request(impl):
+def test_returns_smallest_values_on_request(impl):
     group_idx = np.array([0, 0, 1, 1, 1, 2])
     a = np.array([5.0, 9.0, 1.0, 7.0, 3.0, 4.0])
     actual = _rows(impl.aggregate(group_idx, a, func="topk", k=2, largest=False))
@@ -71,7 +71,7 @@ def test_missing_values_are_in_no_selection(impl):
     np.testing.assert_array_equal(actual[1], [np.nan, np.nan, np.nan])
 
 
-def test_k_of_zero_answers_no_value(impl):
+def test_k_of_zero_returns_no_value(impl):
     group_idx = np.array([0, 0, 1])
     a = np.array([5.0, 9.0, 4.0])
     actual = _rows(impl.aggregate(group_idx, a, func="topk", k=0))
@@ -201,7 +201,7 @@ def test_package_and_implementation_agree(impl):
     np.testing.assert_array_equal(npg.topk(group_idx, a, k=2), impl.topk(group_idx, a, k=2))
 
 
-def test_function_answers_same_as_call(impl):
+def test_function_is_the_same_as_call(impl):
     """The function of the implementation - the bare kernel of the numba one -
     and the call of the backend answer the same rows."""
     group_idx = np.array([0, 0, 1, 1, 1, 2])
@@ -210,7 +210,7 @@ def test_function_answers_same_as_call(impl):
 
 
 @not_purepy
-def test_temporal_input_answers_its_ticks_as_a_view(impl):
+def test_temporal_input_returns_its_ticks_as_a_view(impl):
     """The topk takes no dtype - the one of the ticks neither: the
     ticks of the temporal values are the int64 view of the answer."""
     group_idx = np.array([0, 0, 1])

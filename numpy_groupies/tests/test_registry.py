@@ -96,7 +96,7 @@ def _registry():
     return Registry(op_dict, aliasing, custom)
 
 
-def test_registry_answers_both_kinds_of_func_with_one_lookup():
+def test_registry_looks_up_both_kinds_of_func_at_once():
     """A known function and a callable of the caller come out of one lookup."""
     registry = _registry()
 
@@ -116,7 +116,7 @@ def test_registry_answers_both_kinds_of_func_with_one_lookup():
     assert temporal_op is None
 
 
-def test_registry_answers_unhashable_func():
+def test_registry_looks_up_unhashable_func():
     """A func that is no key (``__eq__`` without ``__hash__``) is answered as a callable."""
 
     @dataclass
@@ -228,7 +228,7 @@ def test_support_matrix_check_fails_where_docs_and_backend_disagree(impl, disagr
         _check_support_matrix_against_backend(impl, columns, rows)
 
 
-def test_is_function_available_answers_from_dispatch_table(impl):
+def test_is_function_available_reads_dispatch_table(impl):
     """``is_function_available`` reads the dispatch table; a callable or an unknown name is never missing."""
     assert all(is_function_available(impl, name) for name in function_names())
     assert is_function_available(impl, "nonexistent")
@@ -236,7 +236,7 @@ def test_is_function_available_answers_from_dispatch_table(impl):
 
 
 @pytest.mark.parametrize("missing", ["sum", "nanmean", "cummax", "topk"])
-def test_is_function_available_answers_false_for_function_backend_lacks(impl, missing):
+def test_is_function_available_returns_false_for_function_backend_lacks(impl, missing):
     """A stub of the backend that lacks one function lacks that one and no
     other: the table holds it without an operation."""
     stub = _compose_stub_backend(impl, without={missing})
@@ -275,7 +275,7 @@ def test_package_carries_every_function_of_registry(impl):
 
 
 @pytest.mark.parametrize("name", sorted(function_names()))
-def test_entry_point_of_package_answers_as_function(name):
+def test_entry_point_of_package_matches_function(name):
     """``npg.mean(group_idx, a)`` is ``npg.aggregate(group_idx, a, func="mean")``."""
 
     group_idx = np.array([0, 0, 1, 1, 1])
@@ -342,7 +342,7 @@ _ALIASES = sorted(alias for alias in aliasing if isinstance(alias, str)) + sorte
         for alias in _ALIASES
     ],
 )
-def test_every_alias_answers_like_named_function(impl, alias):
+def test_every_alias_matches_named_function(impl, alias):
     """Every alias (numpy's names, numpy's functions, the builtins) answers like the function it names."""
     canonical = aliasing[alias]
     group_idx = np.array([0, 0, 1, 1, 1])

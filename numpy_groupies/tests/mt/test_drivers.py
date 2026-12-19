@@ -96,7 +96,7 @@ def test_parallel_driver_on_one_thread_is_sequential_driver(name, n_groups_reque
 @pytest.mark.parametrize("n_threads", [2, 4])
 @pytest.mark.parametrize("n_groups_requested", [-1, N_GROUPS + 2], ids=["scanned", "given"])
 @pytest.mark.parametrize("name", sorted(_HANDLES))
-def test_parallel_driver_on_more_threads_gives_same_answer(name, n_groups_requested, n_threads, group_data):
+def test_parallel_driver_on_more_threads_gives_same_result(name, n_groups_requested, n_threads, group_data):
     """More threads, forced past the cost model, give the same answer - up to
     the order of the additions of the chunks."""
     sequential, parallel = _calls(name, *group_data)

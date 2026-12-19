@@ -409,7 +409,7 @@ def _call_kernel(style, kernel_name, values, fill_value):
     + [(FROM_JITTED, *row) for row in _FILLS_HELD],
     ids=_fill_case_id,
 )
-def test_kernel_answers_fill_as_aggregate_does(style, kernel_name, values, fill_value, jitted_dtype):
+def test_kernel_matches_aggregate_on_fill(style, kernel_name, values, fill_value, jitted_dtype):
     desired = aggregate(GROUP_IDX, values, func=kernel_name, fill_value=fill_value)
     actual = _call_kernel(style, kernel_name, values, fill_value)
     np.testing.assert_array_equal(actual, desired)
@@ -421,7 +421,7 @@ def test_kernel_answers_fill_as_aggregate_does(style, kernel_name, values, fill_
     _FILL_ANSWERED_BY_VALUE + [(*row, TypeError) for row in _FILL_REFUSED_BY_VALUE],
     ids=_fill_case_id,
 )
-def test_jitted_kernel_refuses_fill_its_answer_cannot_widen_for(kernel_name, values, fill_value, error):
+def test_jitted_kernel_refuses_fill_its_result_cannot_widen_for(kernel_name, values, fill_value, error):
     with pytest.raises(error) as refusal:
         _call_kernel(FROM_JITTED, kernel_name, values, fill_value)
     assert refusal.type is error

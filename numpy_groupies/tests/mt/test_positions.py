@@ -87,7 +87,7 @@ def test_argument_of_every_group_is_index_of_best_value(func, group_data):
 
 @pytest.mark.parametrize("kind", ["M8[ns]", "m8[ns]"])
 @pytest.mark.parametrize("func", ARGUMENTS)
-def test_arguments_of_temporal_values_answer_as_floats(func, kind, group_data):
+def test_arguments_of_temporal_values_match_floats(func, kind, group_data):
     # the NaT stands where the nan stood: it poisons the group of the plain
     # forms in every chunk and in the fold of the chunks, and the nan forms
     # leave it out - the answer is the one of the floats

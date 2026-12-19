@@ -58,7 +58,7 @@ _COMPLEX_NANS = [np.nan + 0j, complex(1, np.nan), np.nan, 1 + 0j, complex(np.nan
         "absent group",
     ],
 )
-def test_distinct_values_of_group_answer_as_reference(impl, func, group_idx, a, kwargs):
+def test_distinct_values_of_group_match_reference(impl, func, group_idx, a, kwargs):
     assert_matches_the_group_loop_values(impl, np.array(group_idx), np.array(a), func, **kwargs)
 
 

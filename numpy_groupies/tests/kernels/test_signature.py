@@ -74,7 +74,7 @@ def test_kernel_argument_matches_function_argument():
             assert type(parameter.default) is type(desired), name
 
 
-def test_python_call_answers_in_dtype_of_jitted_one():
+def test_python_call_returns_dtype_of_jitted_one():
     """The python call resolves the dtype as the jitted one does.
 
     The values are compared against the python-level aggregate() by the tests

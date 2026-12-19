@@ -393,7 +393,7 @@ def test_array_collects_values(impl):
 
 
 @pytest.mark.parametrize("unit", ["M8[s]", "M8[ns]", "m8[s]", "m8[ns]"])
-def test_unit_of_input_is_unit_of_answer(impl, unit):
+def test_unit_of_input_is_unit_of_result(impl, unit):
     group_idx = np.array([0, 0, 1, 1])
     if unit.startswith("M8"):
         a = np.array(["2011-01-01", "2011-06-01", "NaT", "2011-03-01"], dtype=unit)
@@ -403,7 +403,7 @@ def test_unit_of_input_is_unit_of_answer(impl, unit):
         assert impl.aggregate(group_idx, a, func=func, size=2).dtype == np.dtype(unit)
 
 
-def test_empty_groups_answer_nat_by_default(impl):
+def test_empty_groups_return_nat_by_default(impl):
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-01", "2011-02-01"], dtype="M8[s]")
     for func in ["min", "max", "mean", "first", "last"]:
@@ -491,7 +491,7 @@ def test_duration_fill_reaches_empty_groups_only(impl, func):
     assert actual[1] == np.timedelta64(5, "s")
 
 
-def test_nan_forms_of_all_nat_group_answer_fill(impl):
+def test_nan_forms_of_all_nat_group_return_fill(impl):
     # group of nothing but NaT is empty to nan forms and keeps caller fill,
     # where plain forms answer the NaT they found
     group_idx = np.array([0, 0, 1, 2])

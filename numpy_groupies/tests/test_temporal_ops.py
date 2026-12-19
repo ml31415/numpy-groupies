@@ -108,7 +108,7 @@ def test_temporal_operation_built_from_function(impl):
 
 
 @numpy_only
-def test_numpy_backend_answers_temporal_input_on_ticks(impl):
+def test_numpy_backend_computes_temporal_input_on_ticks(impl):
     """The numpy backend has no kernel that takes the temporal values as
     they are - every function of it is answered on the int64 ticks."""
     group_idx = np.array([0, 0])

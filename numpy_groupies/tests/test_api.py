@@ -455,7 +455,7 @@ def _is_untaken_empty_labels_case(impl, func, size, layout, values):
 @pytest.mark.parametrize("layout", [FLAT, ALONG_AXIS, TWO_DIMENSIONS])
 @pytest.mark.parametrize("size", [None, 3])
 @pytest.mark.parametrize("func", func_list)
-def test_empty_labels_answer_as_the_reference(impl, func, size, layout, values):
+def test_empty_labels_match_the_reference(impl, func, size, layout, values):
     """Empty labels answer: the fill of every group of the size, no group without one, an empty array of
     a function that answers per row - flat, along an axis, where the other dimension stays, and in two
     dimensions, a row of no label per dimension. Pure python answers the fill in the kind of the answer."""
@@ -677,7 +677,7 @@ def test_pure_python_path_refuses_temporal_fill_of_numbers(fill):
     [(np.nan, LossyConversionError), (np.inf, OutOfRangeError), (-np.inf, OutOfRangeError)],
     ids=["nan", "inf", "-inf"],
 )
-def test_pure_python_path_refuses_callable_answer_no_integer_holds(result, error):
+def test_pure_python_path_refuses_callable_result_no_integer_dtype_holds(result, error):
     """The answer of a callable of the caller's own in an integer dtype: a
     nan an integer holds only with a loss, an infinity is beyond every
     integer."""
@@ -702,7 +702,7 @@ _ONE_NUMBER_FUNCS = ("sum", "first", "mode")
 @pytest.mark.parametrize(
     "func", [*_ONE_NUMBER_FUNCS, "array", "topk", _first_value], ids=[*_ONE_NUMBER_FUNCS, "array", "topk", "callable"]
 )
-def test_pure_python_path_answers_python_numbers(dtype, func):
+def test_pure_python_path_returns_python_numbers(dtype, func):
     """Without a dtype the pure python path answers python numbers, not the numpy scalars of the values -
     in the sequences of a group as well; one number a group is of the kind the reference answers."""
     group_idx, a = np.array([0, 0, 1]), np.array([1, 0, 1], dtype=dtype)
@@ -855,7 +855,7 @@ def _values(dtype, n_values=3):
     lambda impl, a, kwargs: (is_purepy(impl) and len(a) == 0) or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype")),
     reason="pure python hands the callable no array of no values to ask its kind, and takes python number types alone",
 )
-def test_callable_of_caller_answers_dtype_of_its_answers(impl, a, func, kwargs, dtype):
+def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dtype):
     """The answers of a callable of the caller are of the dtype the callable answers, widened for a fill of the
     caller as those of the named functions are; a dtype asked for is taken. An absent group takes the default
     fill of the answer, as for a named function whose default is a nan: a nan in both parts of a complex one,
