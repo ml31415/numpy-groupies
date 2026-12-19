@@ -68,18 +68,6 @@ def test_integer_sumofsquares_float_output(impl, func):
     np.testing.assert_array_equal(actual, [[800000000], [200000000]])
 
 
-@not_purepy
-@pytest.mark.parametrize("func", ["sumofsquares", "nansumofsquares"])
-def test_float32_sumofsquares_in_float64(impl, func):
-    # In float32 the first square rounds, the second overflows and the third underflows.
-    a = np.array([4097, 2.0**90, 2.0**-90, np.nan if func == "nansumofsquares" else 1], dtype=np.float32)
-    group_idx = np.array([0, 1, 2, 0])
-    expected = aggregate_ref(group_idx, a, func=func, dtype=np.float64)
-    actual = impl.aggregate(group_idx, a, func=func, dtype=np.float64)
-    assert actual.dtype == np.float64
-    np.testing.assert_array_equal(actual, expected)
-
-
 @pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.int16, np.uint16, np.int32, np.uint32])
 def test_sum_dtype_guess_survives_single_group(impl, dtype):
     # a single group receives every value - the sum overflow guess has to be

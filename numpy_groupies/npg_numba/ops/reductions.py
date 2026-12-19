@@ -730,6 +730,8 @@ def _sumofsquares_update(st: ReductionState, ri: int, i: int, val: float, fill_v
     # squared magnitude - real for complex like np.var; bool keeps the plain
     # val * val product (isinstance resolves at compile time per dtype)
     if isinstance(val, np.float32) and isinstance(st.out[ri], np.float64):
+        # a wider dtype is computed in from the start: the square of a
+        # float32 rounds, overflows or underflows in float32
         wide = np.float64(val)
         st.out[ri] += wide * wide
     elif isinstance(val, bool):
@@ -745,6 +747,8 @@ def _sumofsquares_update_nan(
     if st.track:
         st.untouched[ri] = st.untouched[ri] & (val != val)
     if isinstance(val, np.float32) and isinstance(st.out[ri], np.float64):
+        # widened before the square, see _sumofsquares_update - the select
+        # stays in float32, see _sum_update_nan
         wide = np.float64(val if valid else np.float32(0))
         st.out[ri] += wide * wide
     elif isinstance(val, bool):
