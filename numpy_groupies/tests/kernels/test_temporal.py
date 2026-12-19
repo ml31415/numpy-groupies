@@ -142,7 +142,7 @@ def test_bare_kernel_refuses_uncomputable_input(func):
         ("nanpercentile", (50.0, "linear", 2), "2011-01-02T00:00:00"),
     ],
 )
-def test_bare_kernel_answers_temporal_input_on_ticks(func, args, desired):
+def test_bare_kernel_takes_temporal_input_on_ticks(func, args, desired):
     """The kernel of the mean and of the quantile answers the
     temporal input: it hands the ticks to the kernel of the ticks and views
     the answer back into the unit of the input."""
@@ -156,7 +156,7 @@ def test_bare_kernel_answers_temporal_input_on_ticks(func, args, desired):
 
 
 @pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian"])
-def test_bare_kernel_answers_mean_and_median_of_durations_on_ticks(func):
+def test_bare_kernel_returns_mean_and_median_of_durations_on_ticks(func):
     """The mean and the median of durations are answered on the ticks, the
     half of a tick cut towards zero on both sides of it, like ``np.mean`` and
     ``np.median`` - the median of dates is refused, by the kernel as
@@ -215,7 +215,7 @@ def test_fill_tick_is_read_alike_by_engine_and_kernels(fill_value, a_dtype, defa
     assert int(np.asarray(temporal_fill_scalar(fill_value, a_dtype, default_is_nat)).view(np.int64)) == tick
 
 
-def test_jitted_kernel_answers_temporal_input():
+def test_jitted_kernel_takes_temporal_input():
     """The kernels of the mean and the quantile are called from jitted code
     with temporal values - the ticks are the int64 the kernel works on, and
     the quantile at a half is the middle of the median there too."""
@@ -369,7 +369,7 @@ def test_interpolation_of_ticks_refuses_fraction_outside_unit_interval(interpola
         kernel(0, 10, gamma)
 
 
-def test_exact_arithmetic_of_ticks_answers_alike_uncompiled():
+def test_exact_arithmetic_of_ticks_matches_uncompiled():
     # the compiled building blocks answer alike uncompiled, on numpy's scalars of
     # fixed width; in a process of its own, with numpy's scalar warnings as errors
     script = """

@@ -16,11 +16,11 @@ import numpy.typing as npt
 
 from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_result_fill_value, resolve_fill_value
 from numpy_groupies.functions import (
-    answers_count,
-    answers_position,
     forced_float_types,
     forced_real_float_types,
     hands_out_values,
+    has_count_result,
+    has_position_result,
 )
 from numpy_groupies.typing import AFillValue, AResult, AScalar
 from numpy_groupies.validation import (
@@ -32,7 +32,7 @@ from numpy_groupies.validation import (
     STRING_DTYPE_TOO_NARROW,
     TEMPORAL_KINDS,
     check_complex_dtype,
-    check_integer_answers,
+    check_integers_fit_dtype,
     check_requested_dtype,
     check_scalar_input,
     check_string_function,
@@ -131,7 +131,7 @@ def scalar_dtype(a: Any) -> np.dtype:
 def resolve_callable_dtype_and_fill(
     func: Callable[..., AScalar],
     dtype: npt.DTypeLike | None,
-    answer_dtype: np.dtype | None,
+    result_dtype: np.dtype | None,
     values_dtype: np.dtype,
     fill_value: AFillValue,
 ) -> tuple[np.dtype, AFillValue]:
@@ -139,7 +139,7 @@ def resolve_callable_dtype_and_fill(
     named function whose default fill is a nan.
 
     - ``dtype`` asked for: that dtype
-    - without one: the dtype of the callable's answers (``answer_dtype``; where it is ``None`` or no number,
+    - without one: the dtype of the callable's answers (``result_dtype``; where it is ``None`` or no number,
       the dtype of float and complex values and ``float64`` for all others), widened for a fill of the
       caller as for the named functions (``widen_for_fill``)
     - the default fill is the one of that dtype (``resolve_fill_value``): a nan where it holds one, else 0;
@@ -148,23 +148,23 @@ def resolve_callable_dtype_and_fill(
     Example: ``np.sum(x)`` of int64 values answers int64, an absent group 0; with ``fill_value=np.nan``
     float64. ``len(x) > 1`` answers bool, an absent group False.
     """
-    answer = _resolve_callable_answer_dtype(dtype, answer_dtype, values_dtype)
+    resolved = _resolve_callable_result_dtype(dtype, result_dtype, values_dtype)
     if fill_value is DEFAULT_FILL_VALUE:
-        return answer, resolve_fill_value(func, fill_value, answer)
+        return resolved, resolve_fill_value(func, fill_value, resolved)
     if dtype is None:
-        answer = widen_for_fill(func, answer, fill_value)
-    check_result_fill_value(fill_value, answer, func=func, requested=dtype is not None)
-    return answer, fill_value
+        resolved = widen_for_fill(func, resolved, fill_value)
+    check_result_fill_value(fill_value, resolved, func=func, requested=dtype is not None)
+    return resolved, fill_value
 
 
-def _resolve_callable_answer_dtype(
-    dtype: npt.DTypeLike | None, answer_dtype: np.dtype | None, values_dtype: np.dtype
+def _resolve_callable_result_dtype(
+    dtype: npt.DTypeLike | None, result_dtype: np.dtype | None, values_dtype: np.dtype
 ) -> np.dtype:
     """The dtype asked for, else the dtype of the callable's answers, else the one of the values."""
     if dtype is not None:
         return np.dtype(dtype)
-    if answer_dtype is not None and answer_dtype.kind in "biufc":
-        return answer_dtype
+    if result_dtype is not None and result_dtype.kind in "biufc":
+        return result_dtype
     return values_dtype if values_dtype.kind in "fc" else np.dtype(np.float64)
 
 
@@ -209,7 +209,7 @@ _forced_same_type = {
 }
 
 
-def resolve_answer_dtype(
+def resolve_output_dtype_for_input(
     dtype: npt.DTypeLike | None,
     func_str: str | Callable[..., AScalar],
     a: Any,  # an array of any dtype, or the one python scalar standing for it
@@ -231,7 +231,7 @@ def resolve_output_dtype(
     a_dtype: np.dtype,
     n_rows: int,
 ) -> np.dtype:
-    """The dtype of the result of ``func_str`` of values of ``a_dtype``: ``resolve_answer_dtype`` given the
+    """The dtype of the result of ``func_str`` of values of ``a_dtype``: ``resolve_output_dtype_for_input`` given the
     dtype of the values (``n_rows`` is the number of values, by which the integer sums widen).
     """
     if is_string_dtype(a_dtype):
@@ -376,7 +376,7 @@ def resolve_narrowing_dtype(
     requested = np.dtype(dtype)
     if requested.kind not in INTEGER_KINDS:
         return None
-    if answers_position(func) or answers_count(func):
+    if has_position_result(func) or has_count_result(func):
         bounds = cast("tuple[int, int]", resolve_integer_range(requested))
         return None if n_rows <= bounds[1] else np.dtype(np.intp)
     if a_dtype.kind not in "b" + INTEGER_KINDS:
@@ -451,15 +451,15 @@ def cast_into_requested(ret: AResult, requested: np.dtype) -> AResult:
     """The result cast into the requested narrower integer dtype, refused where it does not fit.
     Example: a sum of ``[100, 100, 100]`` in int8 is refused, of ``[1, 2, 3]`` it is ``6``."""
     low, high = cast("tuple[int, int]", resolve_integer_range(requested))
-    answers = cast("npt.NDArray[np.integer]", ret)
-    if answers.size and (answers.min() < low or answers.max() > high):
+    integers = cast("npt.NDArray[np.integer]", ret)
+    if integers.size and (integers.min() < low or integers.max() > high):
         # the first answer beyond the range, in the order of memory
-        flat = answers.ravel(order="K")
-        check_integer_answers(flat[(flat < low) | (flat > high)][:1], requested)
+        flat = integers.ravel(order="K")
+        check_integers_fit_dtype(flat[(flat < low) | (flat > high)][:1], requested)
     return cast("AResult", ret.astype(requested))
 
 
-def answer_with_placeholders(
+def compose_result_with_placeholders(
     compute: Callable[[np.dtype, AFillValue], AResult],
     narrowing: Narrowing,
     func: str | Callable[..., AScalar],

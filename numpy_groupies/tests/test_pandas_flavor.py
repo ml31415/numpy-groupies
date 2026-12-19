@@ -44,7 +44,7 @@ def frame(rng_mod):
 KEYS = ["name", "num", "fkey", "cat", "day", ["name", "num"], ["cat", "fkey", "num"]]
 
 
-def assert_same_answer(actual, desired):
+def assert_same_groupby_result(actual, desired):
     """The answer of pandas: the values (as floats), the index and the names."""
     if isinstance(desired, pd.Series):
         pd.testing.assert_series_equal(actual.astype(float), desired.astype(float), check_index_type=False)
@@ -61,12 +61,12 @@ def test_groupby_matches_pandas(frame, func, by, label, sort, dropna):
     values = ["x", "i", "nullable"]
     actual = getattr(frame.npg.groupby(by, sort=sort, dropna=dropna, label=label)[values], func)()
     desired = getattr(frame.groupby(by, sort=sort, dropna=dropna, observed=True)[values], func)()
-    assert_same_answer(actual, desired)
+    assert_same_groupby_result(actual, desired)
 
 
 @pytest.mark.parametrize("by", KEYS, ids=str)
 def test_groupby_size_matches_pandas(frame, by):
-    assert_same_answer(frame.npg.groupby(by).size(), frame.groupby(by, observed=True).size())
+    assert_same_groupby_result(frame.npg.groupby(by).size(), frame.groupby(by, observed=True).size())
 
 
 # the reductions of a column of strings with missing ones, by ``skipna``, and the call of pandas that
@@ -96,10 +96,10 @@ def test_groupby_string_column_matches_pandas(frame, func, skipna):
     pd.testing.assert_series_equal(actual, desired, check_index_type=False)
 
 
-def test_groupby_single_column_answers_series(frame):
+def test_groupby_single_column_returns_series(frame):
     actual = npg.groupby(frame, "num")["x"].mean()
     assert isinstance(actual, pd.Series)
-    assert_same_answer(actual, frame.groupby("num")["x"].mean())
+    assert_same_groupby_result(actual, frame.groupby("num")["x"].mean())
 
 
 @pytest.mark.parametrize(("func", "kwargs"), [("mean", {"numeric_only": True}), ("first", {})], ids=["mean", "first"])
@@ -114,20 +114,20 @@ def test_groupby_all_columns(frame, func, kwargs):
 def test_groupby_poisons_without_skipna(frame):
     actual = frame.npg.groupby("num", skipna=False)["x"].sum()
     # (the ``skipna`` of a grouped sum is pandas 3 on, the one of a Series older)
-    assert_same_answer(actual, frame.groupby("num")["x"].agg(lambda values: values.sum(skipna=False)))
+    assert_same_groupby_result(actual, frame.groupby("num")["x"].agg(lambda values: values.sum(skipna=False)))
 
 
 def test_groupby_agg_forms(frame):
-    assert_same_answer(
+    assert_same_groupby_result(
         frame.npg.groupby("num").agg({"x": "sum", "i": "max"}), frame.groupby("num").agg({"x": "sum", "i": "max"})
     )
-    assert_same_answer(
+    assert_same_groupby_result(
         frame.npg.groupby("num").agg(total=("x", "sum"), top=("i", "max")),
         frame.groupby("num").agg(total=("x", "sum"), top=("i", "max")),
     )
-    assert_same_answer(frame.npg.groupby("num")["x"].quantile(0.3), frame.groupby("num")["x"].quantile(0.3))
+    assert_same_groupby_result(frame.npg.groupby("num")["x"].quantile(0.3), frame.groupby("num")["x"].quantile(0.3))
     # a keyword goes to the functions that take it (pandas hands it to none of a dict)
-    assert_same_answer(
+    assert_same_groupby_result(
         frame.npg.groupby("num").agg({"x": "std", "i": "sum"}, ddof=0),
         frame.groupby("num").agg(x=("x", lambda values: values.std(ddof=0)), i=("i", "sum")),
     )
@@ -135,14 +135,14 @@ def test_groupby_agg_forms(frame):
 
 def test_series_groupby(frame):
     actual = frame["x"].npg.groupby(frame["num"]).mean()
-    assert_same_answer(actual, frame["x"].groupby(frame["num"]).mean())
+    assert_same_groupby_result(actual, frame["x"].groupby(frame["num"]).mean())
     actual = npg.groupby(frame["x"], [frame["num"], frame["cat"]]).max()
-    assert_same_answer(actual, frame["x"].groupby([frame["num"], frame["cat"]], observed=True).max())
+    assert_same_groupby_result(actual, frame["x"].groupby([frame["num"], frame["cat"]], observed=True).max())
 
 
 def test_groupby_keys_as_array(frame):
     keys = frame["num"].to_numpy() % 2
-    assert_same_answer(frame.npg.groupby(keys)["i"].sum(), frame.groupby(keys)["i"].sum())
+    assert_same_groupby_result(frame.npg.groupby(keys)["i"].sum(), frame.groupby(keys)["i"].sum())
 
 
 def test_groupby_keeps_name_of_column_called_size():

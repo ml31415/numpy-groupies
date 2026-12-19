@@ -275,7 +275,7 @@ def test_sort_of_group_matches_reference(impl, rng, size, dtype):
         np.testing.assert_array_equal(actual, desired)
 
 
-def test_reference_answers_input_without_value():
+def test_reference_returns_empty_result_for_input_without_value():
     """The group loop has no group to ask for the dtype of an empty answer."""
     actual = aggregate_ref(np.array([], dtype=np.intp), np.array([], dtype=np.float32), func="cumsum", size=3)
     assert actual.shape == (0,)

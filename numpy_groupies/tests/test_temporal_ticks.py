@@ -147,7 +147,7 @@ def test_quantile_sweep_is_monotonic_without_jump_at_half(impl, pair):
         pytest.param(list(range(101)), "percentile", 58, id="0..100-percentile-58"),
     ],
 )
-def test_temporal_quantile_answers_like_pandas(impl, values, func, q):
+def test_temporal_quantile_matches_pandas(impl, values, func, q):
     # the decision of numpy/numpy#33692 and its limit, against pandas: the
     # quantile at a half is the median, where numpy's rounds a positive half
     # up - and the answer is exact for the float q, whose position may lie a
@@ -183,7 +183,7 @@ def test_timedelta_mean_nat_semantics(impl):
     np.testing.assert_array_equal(impl.aggregate(group_idx, a, func="nanmean", size=2), np.array([1, 4], dtype=a.dtype))
 
 
-def test_mean_of_spanning_group_with_nat_answers_nat(impl):
+def test_mean_of_spanning_group_with_nat_returns_nat(impl):
     # a NaT and a value of this epoch: the span of the ticks alone leaves
     # int64, and the poison of the NaT survives the exact sum
     group_idx = np.array([0, 0, 1])
@@ -283,7 +283,7 @@ def test_bare_tick_mean_poisons_nat_of_group():
 
 
 @pytest.mark.mt
-def test_parallel_path_of_median_and_quantile_answers_same(impl, rng):
+def test_parallel_path_of_median_and_quantile_is_the_same(impl, rng):
     # the groups are cut into ranges the threads work on alone - the answer
     # must not depend on where the cut falls: the median is the one of the
     # sequential kernel, the plain forms answer NaT for a group holding one,

@@ -8,7 +8,7 @@ from functools import partial
 import numpy as np
 import pytest
 
-from numpy_groupies.functions import answers_count, answers_flag, answers_one_per_item, answers_position
+from numpy_groupies.functions import has_count_result, has_flag_result, has_one_result_per_item, has_position_result
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import NAT_TICK as NAT
@@ -48,12 +48,12 @@ def _is_refused(func, call, kind):
     rejected = TEMPORAL_DATETIME_REJECTED if np.dtype(kind).kind == "M" else TEMPORAL_TIMEDELTA_REJECTED
     if func.removeprefix("nan") in rejected:
         return True
-    if answers_flag(func):
+    if has_flag_result(func):
         # a dtype of bool alone (validation.check_requested_dtype), and a fill
         # a bool holds (validation.resolve_result_fill_number)
         return "dtype" in CALLS[call] or CALLS[call].get("fill_value", 0) not in (0, 1)
     # (the collecting function answers objects, whatever the dtype)
-    return "dtype" in CALLS[call] and not (answers_position(func) or answers_count(func) or func == "array")
+    return "dtype" in CALLS[call] and not (has_position_result(func) or has_count_result(func) or func == "array")
 
 
 def _sweep(funcs, calls=tuple(CALLS)):
@@ -105,12 +105,12 @@ def _calls_along_axis(func, call, kind, dims=_TWO_D):
     for values, group_idx, axis, size in setups:
         kwargs = _kwargs(func, call)
         kwargs["skip_negative_idx"] = bool((group_idx < 0).any())
-        if not answers_one_per_item(func):
+        if not has_one_result_per_item(func):
             kwargs["size"] = size
         yield values, group_idx, axis, kwargs
 
 
-def _assert_same_answer(actual, desired):
+def _assert_same_array(actual, desired):
     actual, desired = np.asarray(actual), np.asarray(desired)
     assert actual.dtype == desired.dtype
     assert actual.shape == desired.shape
@@ -130,7 +130,7 @@ def _labels(skip):
 def _has_no_place_in_matrix(func):
     """Whether a matrix of groups has no place for the answer of ``func``: an
     answer per value, and the topk, whose rows of k values it would need."""
-    return func == "topk" or answers_one_per_item(func)
+    return func == "topk" or has_one_result_per_item(func)
 
 
 _NO_PLACE_IN_MATRIX = [row for row in _ANSWERED_BY_RULE if _has_no_place_in_matrix(row[0])]
@@ -140,7 +140,7 @@ _ANSWERED_BY_LABELS = [row for row in _ANSWERED_BY_RULE if not _has_no_place_in_
 @pytest.mark.parametrize(("func", "call", "kind"), _ANSWERED_BY_LABELS)
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
-def test_labels_of_more_dimensions_answer_as_reference(impl, func, call, kind, order, skip):
+def test_labels_of_more_dimensions_match_reference(impl, func, call, kind, order, skip):
     # a row of labels per output dimension names the cell of the answer, as
     # the group loop names it - in either order of the cells, and a row with a
     # negative label in no cell
@@ -149,7 +149,7 @@ def test_labels_of_more_dimensions_answer_as_reference(impl, func, call, kind, o
     kwargs = {**_kwargs(func, call), "size": (3, 2), "order": order, "skip_negative_idx": skip}
     actual = impl.aggregate(labels, a, func=func, **kwargs)
     desired = aggregate_ref(labels, a, func=func, **kwargs)
-    _assert_same_answer(actual, desired)
+    _assert_same_array(actual, desired)
 
 
 @pytest.mark.parametrize(("func", "call", "kind"), _REFUSED_BY_RULE + _NO_PLACE_IN_MATRIX)
@@ -194,7 +194,7 @@ _REFUSED_RUNNING, _ANSWERED_RUNNING = _sweep(
 
 @pytest.mark.parametrize(("func", "call", "kind"), _ANSWERED_RUNNING)
 @pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped labels"])
-def test_running_answers_of_ticks_match_native_kernel(impl, func, call, kind, skip):
+def test_running_results_of_ticks_match_native_kernel(impl, func, call, kind, skip):
     # the running answers of the ticks carry the NaT like the kernels that take
     # the temporal values as they are: the plain ones and the running sums
     # from the first NaT of the group on, the running extremes of the nan
@@ -230,12 +230,12 @@ _REFUSED_AS_REFERENCE = [(*row, dims) for row in _REFUSED_BY_RULE for dims in _D
 
 
 @pytest.mark.parametrize(("func", "call", "kind", "dims"), _ANSWERED_AS_REFERENCE)
-def test_along_axis_answers_as_reference(impl, func, call, kind, dims):
+def test_along_axis_matches_reference(impl, func, call, kind, dims):
     # every backend answers what the group loop answers slice by slice, along
     # an axis of values of two dimensions and of one
     for a, group_idx, axis, kwargs in _calls_along_axis(func, call, kind, dims):
         desired = aggregate_ref_along_axis(group_idx, a, func=func, axis=axis, **kwargs)
-        _assert_same_answer(impl.aggregate(group_idx, a, func=func, axis=axis, **kwargs), desired)
+        _assert_same_array(impl.aggregate(group_idx, a, func=func, axis=axis, **kwargs), desired)
 
 
 @pytest.mark.parametrize(("func", "call", "kind", "dims"), _REFUSED_AS_REFERENCE)
@@ -249,7 +249,7 @@ def test_along_axis_refuses_as_reference(impl, func, call, kind, dims):
 
 
 @numba_only("out= is an argument of the numba backend")
-def test_along_axis_answers_into_out(impl):
+def test_along_axis_writes_into_out(impl):
     # the answer of the flat call is written into the array the caller hands
     a = _values("M8[s]")
     out = np.empty((3, 3), dtype=a.dtype)

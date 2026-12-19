@@ -47,7 +47,7 @@ _GROUP_CASES = [
 
 
 @pytest.mark.parametrize(("func", "group_idx", "a", "size"), _GROUP_CASES)
-def test_moments_of_group_answer_as_reference(impl, func, group_idx, a, size):
+def test_moments_of_group_match_reference(impl, func, group_idx, a, size):
     assert_matches_the_group_loop_values(impl, np.array(group_idx), a, func, size)
 
 

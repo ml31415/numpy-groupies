@@ -145,7 +145,7 @@ MISSING_FUNCS = {
 @pytest.mark.parametrize("values", [PARTICIPANT_CLEAN, PARTICIPANT_MIXED], ids=["clean", "mixed"])
 @pytest.mark.parametrize("func", func_list, ids=lambda func: getattr(func, "__name__", func))
 @pytest.mark.parametrize("participant", sorted(MISSING_FUNCS))
-def test_participant_answers_what_package_answers(participant, func, values):
+def test_participant_matches_package(participant, func, values):
     """A number measured on another answer says nothing: a plain function
     answers a group that holds a nan with the nan, a nan function leaves the
     nans out, a group of nans alone is a group without values - or the
@@ -173,7 +173,7 @@ def test_participant_refuses_temporal_values(participant):
 
 
 @pytest.mark.parametrize("participant", ["_pandas", "_polars"])
-def test_participant_answers_empty_array_for_group_without_value(participant):
+def test_participant_returns_empty_array_for_group_without_value(participant):
     module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}", exc_type=ImportError)
     actual = module.aggregate(np.array([0, 2]), np.array([1.0, 2.0]), func="array")
     _assert_same_result(actual, aggregate_np(np.array([0, 2]), np.array([1.0, 2.0]), func="array"), "array")
@@ -377,7 +377,7 @@ def test_decision_of_package_matches_model():
     assert modelled == pytest.approx(package_mt.estimate_group_mt_ratio(1000, 4, 500_000, ns_per_value))
 
 
-def test_model_has_no_answer_beyond_cores():
+def test_model_has_no_estimate_beyond_cores():
     """The plan picks among the thread counts up to the physical cores: a
     measurement of more threads is reported, and compared with nothing."""
     machine = package_mt.MachineLimits(32 << 20, 4, 0)

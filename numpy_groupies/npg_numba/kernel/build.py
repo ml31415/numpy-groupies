@@ -15,7 +15,7 @@ from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.call import StateLayout, build_driver_call
 from numpy_groupies.npg_numba.kernel.checks import (
     fill_differs,
-    raise_answer_out_of_range,
+    raise_result_out_of_range,
     raise_too_large_for_size,
     read_itemsize,
     resolve_max_groups,
@@ -249,7 +249,7 @@ def build_kernel(
         # the running value of the row the kernel stopped at is the answer
         # beyond the range: the kernel returned right after it was computed
         if fault & _FAULT_BEYOND:
-            raise_answer_out_of_range(st.out, st.running[group_idx[fault >> _FAULT_ROW_SHIFT]])
+            raise_result_out_of_range(st.out, st.running[group_idx[fault >> _FAULT_ROW_SHIFT]])
 
     def _gate_none(st: Any, n_values: int) -> None:
         pass

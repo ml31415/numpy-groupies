@@ -13,12 +13,12 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import (
-    answer_with_placeholders,
     cast_into_requested,
+    compose_result_with_placeholders,
     is_temporal_input,
-    resolve_answer_dtype,
     resolve_held_fill,
     resolve_narrowing,
+    resolve_output_dtype_for_input,
     scalar_dtype,
     widen_for_fill,
     widen_strings,
@@ -31,7 +31,7 @@ from numpy_groupies.fills import (
     resolve_fill_value,
     unwrap_scalar_fill,
 )
-from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
+from numpy_groupies.functions import func_argument_default, has_one_result_per_item, has_position_result
 from numpy_groupies.inputs import (
     cast_unsigned_positions,
     check_call_result_fits_memory,
@@ -41,7 +41,7 @@ from numpy_groupies.inputs import (
     resolve_positions_dtype,
     resolve_value_column,
     restore_skipped_rows,
-    shape_answer,
+    shape_result,
     skipped_rows_marker,
     validate_input,
 )
@@ -77,7 +77,7 @@ def _drop_nans(
     """The input without its nan values; the cumulative functions and the arg reductions keep every row."""
     if is_scalar_input(a):
         raise ValueError(NAN_VERSION_SCALAR)
-    if answers_position(funcname) or answers_one_per_item(funcname):
+    if has_position_result(funcname) or has_one_result_per_item(funcname):
         return a, group_idx
     if is_string_dtype(getattr(a, "dtype", None)):
         return a, group_idx
@@ -182,7 +182,7 @@ def aggregate_with(
                     **kwargs,
                 )
 
-            return answer_with_placeholders(compute, narrowing, funcname, fill_value)
+            return compose_result_with_placeholders(compute, narrowing, funcname, fill_value)
         dtype = narrowing.computing
     keep = None
     if skip_negative_idx:
@@ -200,14 +200,14 @@ def aggregate_with(
 
     # temporal values run on their int64 ticks, through the package's own functions only
     if temporal_op is not None and is_temporal_input(a):
-        if answers_position(funcname):
+        if has_position_result(funcname):
             # resolved here so that absent groups are marked as for numbers
             fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
         check_temporal_position_fill(funcname, fill_value, dtype)
         # (an answer of dates or of their positions and counts: a tick a group)
         check_call_result_fits_memory(validated, size, axis, funcname, scalar_dtype(a).itemsize)
         marker = position_marker(validated, fill_value)
-        ret, answered_fill = temporal_op(
+        ret, fill_in_result = temporal_op(
             group_idx,
             a,
             flat_size,
@@ -218,7 +218,7 @@ def aggregate_with(
         )
         if marker is fill_value:
             # the fill as the temporal operation read it; the caller's where a mark stood in for it
-            fill_value = fill_after_skipping(funcname, fill_value, answered_fill, keep)
+            fill_value = fill_after_skipping(funcname, fill_value, fill_in_result, keep)
         ret = restore_skipped_rows(ret, keep, funcname, fill_value, position_marker(validated, fill_value))
     elif not isinstance(funcname, str):
         if is_scalar_input(a):
@@ -235,7 +235,7 @@ def aggregate_with(
 
         a = widen_strings(a, funcname, fill_value, dtype)
         # n_rows, not flat_size: the overflow guess counts rows
-        dtype = resolve_answer_dtype(dtype, funcname, a, n_rows)
+        dtype = resolve_output_dtype_for_input(dtype, funcname, a, n_rows)
         # the kind of a fill is asked of the values, not of the answer
         check_fill_kind(fill_value, getattr(a, "dtype", None))
         dtype, fill_value = resolve_dtype_and_fill(funcname, dtype, fill_value, requested)
@@ -250,7 +250,7 @@ def aggregate_with(
 
     if ndim_idx <= 1 and funcname == "topk":
         check_topk_shape(ret, flat_size, kwargs["k"])
-    ret = shape_answer(ret, validated, fill_value, order, axis, funcname)
+    ret = shape_result(ret, validated, fill_value, order, axis, funcname)
     ret = cast_unsigned_positions(ret, unsigned_positions)
     if narrowing is not None:
         ret = cast_into_requested(ret, narrowing.requested)

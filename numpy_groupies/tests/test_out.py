@@ -40,7 +40,7 @@ def _compose_input(rng, kind):
         ("uaggregate", "sum", TWO_DIMENSIONS, np.float64),
     ],
 )
-def test_answer_is_written_into_out(rng, entry, func, kind, out_dtype):
+def test_result_is_written_into_out(rng, entry, func, kind, out_dtype):
     call = _ENTRIES[entry]
     group_idx, a = _compose_input(rng, kind)
     desired = call(group_idx, a, func=func)

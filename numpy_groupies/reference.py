@@ -29,7 +29,7 @@ from numpy_groupies.typing import RavelOrder
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
     FILL_NOT_POSITION,
-    FILL_TEMPORAL_NAMES_NO_ANSWER,
+    FILL_TEMPORAL_NOT_POSITION_OR_COUNT,
     GROUP_IDX_TOO_MANY_DIMS,
     GROUP_IDX_WITHOUT_ROWS,
     LENGTH_MISMATCH_OR_SCALAR,
@@ -47,7 +47,7 @@ from numpy_groupies.validation import (
     check_fill_kind,
     check_filling_with_none,
     check_function_arguments,
-    check_integer_answers,
+    check_integers_fit_dtype,
     check_position_or_count_fill,
     check_requested_dtype,
     check_result_fits_memory,
@@ -404,22 +404,22 @@ def _callers_call(func: Callable[..., Any]) -> Callable[..., Any]:
     return one_group
 
 
-def _resolve_callers_dtype(func: Any, answers: list[Any], values_dtype: np.dtype) -> np.dtype:
+def _resolve_callers_dtype(func: Any, results: list[Any], values_dtype: np.dtype) -> np.dtype:
     """The dtype of the answer of a callable of the caller where none was asked for: the dtype numpy gives its
     answers together; where no group answers, the dtype of its answer for no values. Where the callable
     refuses no values, or the answers are no numbers, float and complex values keep their dtype and other
     values answer float64.
     Example: ``np.sum(x)`` of int64 values answers int64, ``np.mean(x)`` float64.
     """
-    if not answers:
+    if not results:
         # no group answers: the callable asked for no values of their dtype, where it answers them
         try:
-            answers = [func(np.empty(0, dtype=values_dtype))]
+            results = [func(np.empty(0, dtype=values_dtype))]
         except Exception:  # noqa: BLE001 - any refusal of no values by the callable of the caller
-            answers = []
-    answered: np.dtype | None = np.asarray(answers).dtype if answers else None
-    if answered is not None and answered.kind in "biufc":
-        return answered
+            results = []
+    results_dtype: np.dtype | None = np.asarray(results).dtype if results else None
+    if results_dtype is not None and results_dtype.kind in "biufc":
+        return results_dtype
     return values_dtype if values_dtype.kind in "fc" else np.dtype(np.float64)
 
 
@@ -607,13 +607,13 @@ def _resolve_strings_of_object_column(values: np.ndarray) -> np.ndarray:
     return values.astype(str)
 
 
-def _refuse_a_topk_out_of_a_matrix(name: str | None, ndim_answer: int) -> None:
+def _refuse_a_topk_out_of_a_matrix(name: str | None, ndim_result: int) -> None:
     """Refuse a topk whose answer would have more than two dimensions."""
-    if name == "topk" and ndim_answer > 2:
+    if name == "topk" and ndim_result > 2:
         raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX)
 
 
-def _refuse_an_answer_per_item_out_of_a_matrix(name: str | None, n_items: int, out_shape: tuple[int, ...]) -> None:
+def _refuse_one_per_item_out_of_a_matrix(name: str | None, n_items: int, out_shape: tuple[int, ...]) -> None:
     """Refuse an answer per item laid into a multi-dimensional size with a different number of cells than items."""
     n_cells = int(np.prod(out_shape))
     if name in _REF_ONE_PER_ITEM and len(out_shape) > 1 and n_items != n_cells:
@@ -649,9 +649,11 @@ def _refuse_a_temporal_fill_of_a_position(name: str | None, fill_value: Any, val
     refusal = position_or_count_refusal(name)
     fill_kind = temporal_kind(fill_value)
     if refusal is not None and fill_kind is not None and values_dtype.kind == fill_kind:
-        answer = "position" if refusal == FILL_NOT_POSITION else "count"
+        result_kind = "position" if refusal == FILL_NOT_POSITION else "count"
         what = "date" if fill_kind == "M" else "duration"
-        raise TypeError(FILL_TEMPORAL_NAMES_NO_ANSWER.format(func=name, answer=answer, fill=fill_value, what=what))
+        raise TypeError(
+            FILL_TEMPORAL_NOT_POSITION_OR_COUNT.format(func=name, result=result_kind, fill=fill_value, what=what)
+        )
 
 
 # what numpy refuses of dates and of durations, nan forms included
@@ -820,19 +822,19 @@ def _resolve_computing_dtype(
         return None
     own = _resolve_result_dtype(call, values_dtype)
     if dtype is not None:
-        answer = np.dtype(dtype)
+        computing = np.dtype(dtype)
     elif fill_value is DEFAULT_FILL_VALUE:
         return None
     else:
-        answer = _resolve_dtype_for_fill(own, fill_value)
-    if answer == own or answer.kind not in "iufc":
+        computing = _resolve_dtype_for_fill(own, fill_value)
+    if computing == own or computing.kind not in "iufc":
         return None
-    if np.can_cast(own, answer) or (answer.kind == "c" and own.kind != "c"):
-        return answer
+    if np.can_cast(own, computing) or (computing.kind == "c" and own.kind != "c"):
+        return computing
     return None
 
 
-def _refuse_an_answer_out_of_range(
+def _refuse_integer_result_out_of_range(
     name: str, results: dict[int, Any], positions: dict[int, Any], dtype: npt.DTypeLike | None
 ) -> None:
     """Refuse an integer answer the requested integer dtype cannot hold."""
@@ -842,10 +844,10 @@ def _refuse_an_answer_out_of_range(
         rows = sorted(
             (int(row), value) for group, values in results.items() for row, value in zip(positions[group], values)
         )
-        answers = [np.asarray(value) for _, value in rows]
+        arrays = [np.asarray(value) for _, value in rows]
     else:
-        answers = [np.asarray(value) for value in results.values()]
-    check_integer_answers((answer for answer in answers if answer.dtype.kind in "biu"), dtype)
+        arrays = [np.asarray(value) for value in results.values()]
+    check_integers_fit_dtype((array for array in arrays if array.dtype.kind in "biu"), dtype)
 
 
 class _Labels(NamedTuple):
@@ -979,7 +981,7 @@ def aggregate_ref(
             fill_value = _temporal_fill_ref(name, fill_value, a.dtype)
             dtype = None
 
-    _refuse_an_answer_per_item_out_of_a_matrix(name, group_idx.shape[-1], out_shape)
+    _refuse_one_per_item_out_of_a_matrix(name, group_idx.shape[-1], out_shape)
     if name not in _REF_ONE_PER_ITEM:
         # an answer per item has no cell per group
         out_dtype = _resolve_dtype_before_the_loop(name, None if is_callers else call, a, dtype)
@@ -1018,7 +1020,7 @@ def aggregate_ref(
             continue
         positions[group] = pos
         results[group] = value
-    _refuse_an_answer_out_of_range(name, results, positions, dtype)
+    _refuse_integer_result_out_of_range(name, results, positions, dtype)
 
     if name == "array":
         # a sequence per group, built element by element; the default fill is an empty array of the values' dtype

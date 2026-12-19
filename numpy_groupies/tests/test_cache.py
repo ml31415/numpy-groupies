@@ -129,7 +129,7 @@ def test_package_hands_out_purge_cache():
     assert parameters["source_tree"].default is None
 
 
-def test_sweep_answers_where_backend_is_gone(tmp_path):
+def test_sweep_runs_without_numpy_and_numba(tmp_path):
     """The sweep runs and removes the cache with numpy and numba blocked, as after
     an uninstall of numba: the cache module needs the standard library alone."""
     (tmp_path / "sitecustomize.py").write_text(compose_import_blocker("numpy"))
@@ -236,7 +236,7 @@ def test_sweep_old_revisions_leaves_other_files_alone(tmp_path):
     assert other.exists()
 
 
-def test_sweep_old_revisions_answers_without_directory(tmp_path):
+def test_sweep_old_revisions_returns_zero_without_directory(tmp_path):
     assert sweep_old_revisions(13, tmp_path / "nothing") == 0
 
 
@@ -364,7 +364,7 @@ def test_lock_removed_while_waited_for_is_opened_anew(tmp_path, monkeypatch):
     removed one, which would leave two processes in the variant at once."""
     path = tmp_path / "probe.nbi.lock"
     path.write_text("")
-    answers: list[bool] = []
+    is_locked_out: list[bool] = []
     opened = Event()
     open_lock = jit._open_lock
 
@@ -381,9 +381,9 @@ def test_lock_removed_while_waited_for_is_opened_anew(tmp_path, monkeypatch):
             try:
                 fcntl.flock(other.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
-                answers.append(True)
+                is_locked_out.append(True)
             else:
-                answers.append(False)
+                is_locked_out.append(False)
 
     with open(path, "a+") as sweep:
         fcntl.flock(sweep.fileno(), fcntl.LOCK_EX)
@@ -394,7 +394,7 @@ def test_lock_removed_while_waited_for_is_opened_anew(tmp_path, monkeypatch):
         path.unlink()
         fcntl.flock(sweep.fileno(), fcntl.LOCK_UN)
     waiter.join(timeout=10)
-    assert answers == [True]
+    assert is_locked_out == [True]
 
 
 def test_sweep_reads_last_use_again_under_lock(tmp_path):
@@ -669,8 +669,8 @@ def test_overload_implementations_are_registered():
         averaging._mean_state,
         averaging._word_of_value,
         averaging._add_to_mean,
-        averaging._answer_of_words,
-        averaging._answer_mean_groups,
+        averaging._mean_in_kind_of_fill,
+        averaging._write_integer_means,
         averaging._combine_mean_states,
         averaging._mean_of_group,
     ):
@@ -744,8 +744,8 @@ def _probe_identity(tmp_path: Path, files: dict[str, str], caller: str = "caller
     return _import_probe(tmp_path, lambda module: str(njit_stable(getattr(module, caller))._uuid))
 
 
-def _import_probe(tmp_path: Path, answer: Callable[[ModuleType], str]) -> str:
-    """The answer about ``probe_pkg.main`` imported from the files as they are
+def _import_probe(tmp_path: Path, read: Callable[[ModuleType], str]) -> str:
+    """What ``read`` takes from ``probe_pkg.main`` imported from the files as they are
     now: without the bytecode of an import before (python tells a file by its
     second and its size, a rewrite within the second with as many bytes would
     load the old code) and without the hashes of the modules the package
@@ -757,7 +757,7 @@ def _import_probe(tmp_path: Path, answer: Callable[[ModuleType], str]) -> str:
     dont_write_bytecode = sys.dont_write_bytecode
     sys.dont_write_bytecode = True
     try:
-        return answer(importlib.import_module("probe_pkg.main"))
+        return read(importlib.import_module("probe_pkg.main"))
     finally:
         sys.dont_write_bytecode = dont_write_bytecode
         sys.path.remove(str(tmp_path))
@@ -994,16 +994,16 @@ def test_identities_are_the_same_with_every_seed_of_the_hashes(tmp_path):
         uuids += sorted(str(o._uuid) for o in gc.get_objects() if isinstance(o, numba.core.registry.CPUDispatcher))
         print(' '.join(uuids))
         """)
-    answers = []
+    uuids_per_seed = []
     for seed in ("1", "2", "3"):
         environment = dict(os.environ, PYTHONHASHSEED=seed)
         run = subprocess.run(
             [sys.executable, "-c", script, str(probe)], check=False, capture_output=True, text=True, env=environment
         )
         assert run.returncode == 0, run.stderr
-        answers.append(run.stdout.split())
-    assert len(answers[0]) > 100
-    assert answers[0] == answers[1] == answers[2]
+        uuids_per_seed.append(run.stdout.split())
+    assert len(uuids_per_seed[0]) > 100
+    assert uuids_per_seed[0] == uuids_per_seed[1] == uuids_per_seed[2]
 
 
 def test_stable_content_of_containers_partials_and_options_is_the_same_in_every_process():

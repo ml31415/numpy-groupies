@@ -212,7 +212,7 @@ _FROM_NJIT_CASES = [
 
 
 @pytest.mark.parametrize("name,kwargs,group_idx,values", _FROM_NJIT_CASES)
-def test_kernel_answers_from_njit_like_reference(name, kwargs, group_idx, values):
+def test_kernel_from_njit_matches_reference(name, kwargs, group_idx, values):
     group_idx, values = np.array(group_idx), np.array(values)
     actual = kernel_result(name, values, group_idx=group_idx, size=2, **kwargs)
     desired = aggregate_ref(group_idx, values, func=name, size=2, **kwargs)
@@ -231,7 +231,7 @@ _EMPTY_FROM_NJIT = frozenset({"sum", "median", "argmax", "cumsum", "array", "top
 @pytest.mark.parametrize("style", [FROM_PYTHON, FROM_JITTED])
 @pytest.mark.parametrize("size", [-1, 3], ids=["no size", "size 3"])
 @pytest.mark.parametrize("kernel_name", ALL_KERNELS)
-def test_every_kernel_answers_empty_labels_like_reference(kernel_name, size, style):
+def test_every_kernel_matches_reference_on_empty_labels(kernel_name, size, style):
     """Empty labels answer: the fill of every group of a size, no group without one, an empty array of
     a kernel that answers per row."""
     group_idx, values = GROUP_IDX[:0], FLOAT_A[:0]

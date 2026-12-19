@@ -223,7 +223,7 @@ def _to_labels_overload(values: Any, sort: bool = False, dtype: Any = None) -> C
         def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_keys(values.astype(np.int64), labels)
-            return _answer(labels, values[first_row[:count]], sort)
+            return _compose_factorization(labels, values[first_row[:count]], sort)
 
     elif kind in "mM":
 
@@ -244,35 +244,35 @@ def _to_labels_overload(values: Any, sort: bool = False, dtype: Any = None) -> C
         def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_keys(_float_bits64(values), labels)
-            return _answer(labels, values[first_row[:count]], sort)
+            return _compose_factorization(labels, values[first_row[:count]], sort)
 
     elif kind == "f" and width == 4:
 
         def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_keys(_float_bits32(values), labels)
-            return _answer(labels, values[first_row[:count]], sort)
+            return _compose_factorization(labels, values[first_row[:count]], sort)
 
     elif kind == "c" and width == 16:
 
         def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_patterns(_complex_patterns128(values), labels)
-            return _answer(labels, values[first_row[:count]], sort)
+            return _compose_factorization(labels, values[first_row[:count]], sort)
 
     elif kind == "c" and width == 8:
 
         def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_patterns(_complex_patterns64(values), labels)
-            return _answer(labels, values[first_row[:count]], sort)
+            return _compose_factorization(labels, values[first_row[:count]], sort)
 
     elif kind in "SU":
 
         def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_patterns(_byte_patterns(values, width), labels)
-            return _answer(labels, values[first_row[:count]], sort)
+            return _compose_factorization(labels, values[first_row[:count]], sort)
 
     else:
         raise nb.errors.TypingError(TO_LABELS_NOT_COMPILED.format(dtype=values_dtype))
@@ -311,7 +311,9 @@ def _new_labels(rows: int, labels_type: Any, labels_max: int, dtype_name: str) -
 
 
 @njit_stable
-def _answer(labels: npt.NDArray[np.integer[Any]], uniques: npt.NDArray[np.generic], sort: bool) -> Factorization:
+def _compose_factorization(
+    labels: npt.NDArray[np.integer[Any]], uniques: npt.NDArray[np.generic], sort: bool
+) -> Factorization:
     """The answer of the labelling to a jitted caller; ``sort`` counts the
     labels in the sorted order of their values (the nan last)."""
     if sort:

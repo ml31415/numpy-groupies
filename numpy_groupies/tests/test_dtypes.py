@@ -8,8 +8,8 @@ import pytest
 
 from numpy_groupies.dtypes import (
     minimum_dtype,
-    resolve_answer_dtype,
     resolve_output_dtype,
+    resolve_output_dtype_for_input,
     widen_for_fill,
 )
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
@@ -454,7 +454,7 @@ INTEGER_DTYPES = ["bool", "int8", "int16", "int32", "int64", "uint8", "uint16", 
 
 @pytest.mark.parametrize("dtype", INTEGER_DTYPES)
 @pytest.mark.parametrize("n", [0, 1, 2, 8, 1000, 10**6])
-def test_sum_of_integers_answers_with_integer(dtype, n):
+def test_sum_of_integers_returns_integer(dtype, n):
     """The sum of integers answers an integer of the sign of the input, widened by the number of rows
     int8 -> int32 -> int64, uint8 -> uint32 -> uint64; a sum of flags is a count."""
     out = resolve_output_dtype(None, "sum", np.dtype(dtype), n)
@@ -472,7 +472,7 @@ def test_ladder_ends_in_float64_and_never_in_float32(dtype):
 
 
 @not_purepy
-def test_sum_of_small_integers_answers_with_ladder_dtype(impl):
+def test_sum_of_small_integers_returns_ladder_dtype(impl):
     """The dtype of the answer is the one widened by the number of rows, in every backend.
 
     The pure python implementation derives no dtype of its own - it answers
@@ -557,8 +557,8 @@ def test_counts_and_positions_are_of_the_platform_width(func):
 # ``aggregate``: the dtype policy asked directly, and the shape check
 
 
-def test_resolve_answer_dtype():
-    dtype = resolve_answer_dtype(None, "mean", np.arange(10, dtype=int), 10)
+def test_resolve_output_dtype_for_input():
+    dtype = resolve_output_dtype_for_input(None, "mean", np.arange(10, dtype=int), 10)
     assert np.issubdtype(dtype, np.floating)
 
 

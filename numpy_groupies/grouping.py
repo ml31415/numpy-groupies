@@ -427,17 +427,17 @@ def _reduce_present_objects(
     group_idx, size = grouping.group_idx, grouping.size
     is_present = ~missing
     core_func: FuncName = "len" if func == "count" else _REDUCTIONS[func][0]
-    answer = _aggregate(group_idx[is_present], values[is_present], core_func, size, **kwargs)
+    result = _aggregate(group_idx[is_present], values[is_present], core_func, size, **kwargs)
     if func == "nunique" and not skipna:
-        answer += _aggregate(group_idx, missing, "any", size)
-        return answer
+        result += _aggregate(group_idx, missing, "any", size)
+        return result
     if func not in _STRING_POISONED_BY:
-        return answer
+        return result
     # the labels no row has keep the fill of ``aggregate``, as in a column without a missing string
     is_missing = _aggregate(group_idx, missing, "all" if skipna else _STRING_POISONED_BY[func], size, fill_value=False)
     if not is_missing.any():
-        return answer
-    return np.ma.MaskedArray(answer, mask=is_missing)
+        return result
+    return np.ma.MaskedArray(result, mask=is_missing)
 
 
 def _check_reduction_known(func: str) -> None:

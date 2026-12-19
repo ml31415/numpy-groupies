@@ -30,7 +30,7 @@ from numpy_groupies.validation import (
     check_filling_with_none,
     check_function_arguments,
     check_group_idx_rows,
-    check_integer_answers,
+    check_integers_fit_dtype,
     check_position_or_count_fill,
     check_quantile_arguments,
     check_requested_dtype,
@@ -790,7 +790,7 @@ def test_check_complex_dtype_refuses(func, a_dtype, dtype):
 
 
 @pytest.mark.parametrize(
-    ("answers", "dtype", "message"),
+    ("values", "dtype", "message"),
     [
         # the first answer beyond the range, whichever end it passes
         (
@@ -814,11 +814,11 @@ def test_check_complex_dtype_refuses(func, a_dtype, dtype):
     ],
     ids=_named,
 )
-def test_check_integer_answers_refuses(answers, dtype, message):
+def test_check_integers_fit_dtype_refuses(values, dtype, message):
     """The first integer answer, in the order of the rows, that a narrower integer dtype cannot hold
     is refused with an ``OutOfRangeError``, not wrapped."""
     with pytest.raises(OutOfRangeError) as raised:
-        check_integer_answers(answers, dtype)
+        check_integers_fit_dtype(values, dtype)
     assert str(raised.value) == message
 
 
@@ -931,7 +931,7 @@ def test_check_group_idx_rows():
     assert str(raised.value) == "group_idx of two dimensions needs one row of labels per output dimension, it has none"
 
 
-def test_resolve_topk_count_answers_the_whole_number():
+def test_resolve_topk_count_returns_whole_number():
     assert resolve_topk_count(np.int8(4)) == 4
 
 

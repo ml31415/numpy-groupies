@@ -14,7 +14,7 @@ from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import is_purepy, not_numba, not_purepy, numba_only
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
-    DTYPE_OBJECT_NOT_ANSWERED,
+    DTYPE_OBJECT_NOT_TAKEN,
     FILL_IS_STRING_OF_ARRAY,
     FILL_NOT_A_STRING,
     FILL_NOT_COUNT,
@@ -74,13 +74,13 @@ all_string_forms = pytest.mark.parametrize("form", [str, object], ids=["str", "o
 
 @all_string_forms
 @pytest.mark.parametrize("func", sorted(DESIRED))
-def test_function_answers_strings(impl, func, form):
+def test_function_returns_strings(impl, func, form):
     actual = aggregate_strings(impl, GROUP_IDX, VALUES.astype(form), func=func)
     np.testing.assert_array_equal(actual, DESIRED[func])
 
 
 @pytest.mark.parametrize("func", ["nanlen", "nanfirst", "nanlast", "nanmin", "nanmax", "nanargmin", "nanargmax"])
-def test_nan_function_answers_strings_like_plain_one(impl, func):
+def test_nan_function_matches_plain_one_on_strings(impl, func):
     """A string is no missing value: the nan form answers what the plain one does."""
     actual = aggregate_strings(impl, GROUP_IDX, VALUES, func=func)
     np.testing.assert_array_equal(actual, DESIRED[func.removeprefix("nan")])
@@ -95,7 +95,7 @@ def test_nan_function_answers_strings_like_plain_one(impl, func):
     ids=["largest", "smallest"],
 )
 @all_string_forms
-def test_topk_answers_strings(impl, largest, desired, form):
+def test_topk_returns_strings(impl, largest, desired, form):
     actual = aggregate_strings(impl, GROUP_IDX, VALUES.astype(form), func="topk", k=2, largest=largest)
     np.testing.assert_array_equal(actual, desired)
 
@@ -125,7 +125,7 @@ def test_array_hands_out_strings_of_every_group(impl, form):
 @pytest.mark.parametrize(
     "func", ["min", "max", "first", "last", "argmin", "argmax", "len", "nunique", "mode", "nanmin", "nanmax"]
 )
-def test_function_answers_strings_like_group_loop(impl, rng, func, n_values, letters, prefix, byteorder):
+def test_function_matches_group_loop_on_strings(impl, rng, func, n_values, letters, prefix, byteorder):
     group_idx = rng.integers(0, 40, n_values)
     values = compose_words(rng, n_values, 60, letters, prefix)
     values = values.astype(values.dtype.newbyteorder(byteorder), copy=False)
@@ -232,7 +232,7 @@ def test_dtype_of_wider_strings_widens_result(impl):
 @not_purepy("the pure python backend answers a list")
 @pytest.mark.parametrize(
     ("dtype", "message"),
-    [(float, STRING_DTYPE_NEEDED), (object, DTYPE_OBJECT_NOT_ANSWERED), ("U2", STRING_DTYPE_TOO_NARROW)],
+    [(float, STRING_DTYPE_NEEDED), (object, DTYPE_OBJECT_NOT_TAKEN), ("U2", STRING_DTYPE_TOO_NARROW)],
     ids=["float", "object", "narrower"],
 )
 def test_dtype_no_result_of_strings_has_is_refused(impl, dtype, message):
@@ -304,7 +304,7 @@ def test_strings_along_axis(impl):
 
 
 @numba_only
-def test_kernel_answers_strings_from_jitted_code(impl):
+def test_kernel_takes_strings_from_jitted_code(impl):
     """The kernels of the numba backend take strings from compiled code as
     they take numbers."""
 
@@ -361,7 +361,7 @@ def test_kernel_sorts_strings_from_jitted_code(impl):
 @pytest.mark.parametrize("kernel", ["nunique", "nannunique", "mode"])
 # the dtype of the longest word, and a wide one whose nuls pad every word
 @pytest.mark.parametrize("dtype", ["U9", "U100"])
-def test_hashing_kernel_answers_strings_like_group_loop(impl, rng, kernel, jitted, dtype):
+def test_hashing_kernel_matches_group_loop_on_strings(impl, rng, kernel, jitted, dtype):
     """The kernels that count in a hash table take strings from python and
     from compiled code; a tie of the mode goes to the smallest string, a
     skipped row counts nothing, a group without a value holds the fill."""

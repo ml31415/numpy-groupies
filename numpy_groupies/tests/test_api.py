@@ -15,7 +15,7 @@ import pytest
 
 from numpy_groupies import LossyConversionError, OutOfRangeError, npg_numpy, npg_purepy
 from numpy_groupies.fills import default_fill_value
-from numpy_groupies.functions import answers_one_per_item, answers_position, default_fill_values
+from numpy_groupies.functions import default_fill_values, has_one_result_per_item, has_position_result
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.registry import fill_value_key, function_names
 from numpy_groupies.tests.helpers import (
@@ -444,7 +444,7 @@ def _is_untaken_empty_labels_case(impl, func, size, layout, values):
     if layout != FLAT and func == "topk":
         return True
     # an answer per row has no row for a cell of a size of two dimensions: refused
-    if layout == TWO_DIMENSIONS and answers_one_per_item(func) and size is not None:
+    if layout == TWO_DIMENSIONS and has_one_result_per_item(func) and size is not None:
         return True
     # the list of no rows of pure python has no width of a row to compare
     return is_purepy(impl) and func == "topk" and size is None
@@ -455,7 +455,7 @@ def _is_untaken_empty_labels_case(impl, func, size, layout, values):
 @pytest.mark.parametrize("layout", [FLAT, ALONG_AXIS, TWO_DIMENSIONS])
 @pytest.mark.parametrize("size", [None, 3])
 @pytest.mark.parametrize("func", func_list)
-def test_empty_labels_answer_as_the_reference(impl, func, size, layout, values):
+def test_empty_labels_match_the_reference(impl, func, size, layout, values):
     """Empty labels answer: the fill of every group of the size, no group without one, an empty array of
     a function that answers per row - flat, along an axis, where the other dimension stays, and in two
     dimensions, a row of no label per dimension. Pure python answers the fill in the kind of the answer."""
@@ -673,16 +673,16 @@ def test_pure_python_path_refuses_temporal_fill_of_numbers(fill):
 
 
 @pytest.mark.parametrize(
-    ("answer", "error"),
+    ("result", "error"),
     [(np.nan, LossyConversionError), (np.inf, OutOfRangeError), (-np.inf, OutOfRangeError)],
     ids=["nan", "inf", "-inf"],
 )
-def test_pure_python_path_refuses_callable_answer_no_integer_holds(answer, error):
+def test_pure_python_path_refuses_callable_result_no_integer_dtype_holds(result, error):
     """The answer of a callable of the caller's own in an integer dtype: a
     nan an integer holds only with a loss, an infinity is beyond every
     integer."""
     with pytest.raises(error) as refusal:
-        npg_purepy.aggregate(np.array([0, 0]), [1.0, 2.0], func=lambda group: answer, dtype=int)
+        npg_purepy.aggregate(np.array([0, 0]), [1.0, 2.0], func=lambda group: result, dtype=int)
     assert refusal.type is error
 
 
@@ -702,12 +702,12 @@ _ONE_NUMBER_FUNCS = ("sum", "first", "mode")
 @pytest.mark.parametrize(
     "func", [*_ONE_NUMBER_FUNCS, "array", "topk", _first_value], ids=[*_ONE_NUMBER_FUNCS, "array", "topk", "callable"]
 )
-def test_pure_python_path_answers_python_numbers(dtype, func):
+def test_pure_python_path_returns_python_numbers(dtype, func):
     """Without a dtype the pure python path answers python numbers, not the numpy scalars of the values -
     in the sequences of a group as well; one number a group is of the kind the reference answers."""
     group_idx, a = np.array([0, 0, 1]), np.array([1, 0, 1], dtype=dtype)
     actual = npg_purepy.aggregate(group_idx, a, func=func)
-    values = [value for answer in actual for value in (answer if isinstance(answer, list) else [answer])]
+    values = [value for group in actual for value in (group if isinstance(group, list) else [group])]
     assert {type(value) for value in values} <= {bool, int, float, complex}
     if func in _ONE_NUMBER_FUNCS:
         kind = aggregate_ref(group_idx, a, func=func).dtype.kind
@@ -855,7 +855,7 @@ def _values(dtype, n_values=3):
     lambda impl, a, kwargs: (is_purepy(impl) and len(a) == 0) or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype")),
     reason="pure python hands the callable no array of no values to ask its kind, and takes python number types alone",
 )
-def test_callable_of_caller_answers_dtype_of_its_answers(impl, a, func, kwargs, dtype):
+def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dtype):
     """The answers of a callable of the caller are of the dtype the callable answers, widened for a fill of the
     caller as those of the named functions are; a dtype asked for is taken. An absent group takes the default
     fill of the answer, as for a named function whose default is a nan: a nan in both parts of a complex one,
@@ -921,13 +921,13 @@ def test_position_or_count_takes_an_integer_fill_alone(impl, func, dtype, fill_v
     whole one is a ``LossyConversionError``, any other fill (a sequence, a duration) a ``TypeError``.
     The values are numbers or dates alike."""
     name = func if isinstance(func, str) else {np.argmax: "argmax", len: "len"}[func]
-    is_position = answers_position(name)
+    is_position = has_position_result(name)
     group_idx = np.array([0, 2])
     a = np.array([1, 2]).astype(dtype)
     if refusal is not None:
         # (a duration is refused by the rules of its kind, in their words)
-        answer = "the position of a row" if is_position else "a count of rows"
-        words = None if isinstance(fill_value, np.timedelta64) else f"answers {answer} - fill_value must be"
+        result_words = "the position of a row" if is_position else "a count of rows"
+        words = None if isinstance(fill_value, np.timedelta64) else f"answers {result_words} - fill_value must be"
         with pytest.raises(refusal, match=words):
             impl.aggregate(group_idx, a, func=func, fill_value=fill_value)
         return
@@ -958,7 +958,7 @@ def test_reference_takes_an_integer_fill_alone(func, dtype, fill_value, refusal)
             aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
         assert str(actual.value) == str(desired.value)
         return
-    message = FILL_NOT_POSITION if answers_position(func) else FILL_NOT_COUNT
+    message = FILL_NOT_POSITION if has_position_result(func) else FILL_NOT_COUNT
     with pytest.raises(refusal, match=re.escape(message.format(func=func, fill=fill_value))):
         aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
 

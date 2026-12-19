@@ -11,7 +11,7 @@ from numpy_groupies.tests.helpers import is_purepy, random_values
 
 
 @pytest.mark.parametrize("groups", [7, 1000], ids=["few groups", "many groups"])
-def test_unpack_answers_same(impl, rng, groups):
+def test_unpack_is_the_same(impl, rng, groups):
     """Every backend gathers the same, over labels in shuffled order and groups of equal size."""
     group_idx = np.repeat(np.arange(groups), 20)
     rng.shuffle(group_idx)
@@ -25,7 +25,7 @@ def test_unpack_answers_same(impl, rng, groups):
 
 
 @pytest.mark.mt
-def test_parallel_path_answers_same(rng):
+def test_parallel_path_is_the_same(rng):
     """The plain loop and the parallel path of the numba gather answer the same: every
     value writes one position of its own.
     """
