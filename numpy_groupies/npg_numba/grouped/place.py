@@ -8,6 +8,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.npg_numba.hints import unlikely
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.checks import raise_too_large_for_size
 from numpy_groupies.npg_numba.mt import group_chunk_count, should_use_group_mt
@@ -58,12 +59,19 @@ def place_values_mt(
         fault = 0
         for i in range(c * n_values // n_chunks, (c + 1) * n_values // n_chunks):
             g = group_idx[i]
-            if g < 0:
+            # the refused rows are marked unlikely: laid out in line, their blocks
+            # put a taken branch behind every row.  A skipped row is routine
+            # and not marked (as in the kernel loop of build_kernel)
+            if skip_negative_idx:
+                if g < 0:
+                    continue
+            elif unlikely(g < 0):
                 fault |= 1
-            elif g >= n_groups:
+                continue
+            if unlikely(g >= n_groups):
                 fault |= 2
-            else:
-                counter[g] += 1
+                continue
+            counter[g] += 1
         faults[c] = fault
     fault = 0
     for c in range(n_chunks):

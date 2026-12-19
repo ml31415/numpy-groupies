@@ -1,6 +1,7 @@
 """The hints of compiled code (``npg_numba.hints``): the branch hint passes its
-condition through unchanged and the compiler receives the expected direction;
-the alignment hint reaches the machine code."""
+condition through unchanged and the compiler receives the expected direction,
+also in the loops of the package that use it; the alignment hint reaches the
+machine code."""
 
 import re
 
@@ -8,6 +9,7 @@ import numba as nb
 import numpy as np
 import pytest
 
+from numpy_groupies.npg_numba.grouped import place
 from numpy_groupies.npg_numba.hints import CODE_ALIGNMENT, align_function_and_loops, likely, unlikely
 from numpy_groupies.npg_numba.ops.reductions import KERNELS
 
@@ -22,10 +24,13 @@ def _compile_branch(hint):
         return 2
 
     branch(True)
-    weights = re.search(
-        r'!"branch_weights", !"expected", i32 (\d+), i32 (\d+)', branch.inspect_llvm(branch.signatures[0])
-    )
-    return branch, weights and (int(weights[1]), int(weights[2]))
+    return branch, _read_weights(branch.inspect_llvm(branch.signatures[0]))
+
+
+def _read_weights(ir):
+    """The weights ``llvm.expect`` left on a branch of the IR ``ir``, None where there are none."""
+    weights = re.search(r'!"branch_weights", !"expected", i32 (\d+), i32 (\d+)', ir)
+    return weights and (int(weights[1]), int(weights[2]))
 
 
 @pytest.mark.parametrize("condition", [True, False])
@@ -62,12 +67,17 @@ def _caller_of_aligned_total(group_idx, a, out):
     return out[0]
 
 
+def _read_linking_module(dispatcher):
+    """The module numba links into callers, of the first compiled signature -
+    also for a dispatcher loaded from the cache, whose own code numba does not
+    let inspect."""
+    return dispatcher.overloads[dispatcher.signatures[0]].library._get_module_for_linking()
+
+
 def _emit_asm(dispatcher):
-    """The machine code of the first compiled signature, from the module numba
-    links into callers - also for a dispatcher loaded from the cache, whose
-    own code numba does not let inspect."""
+    """The machine code of the first compiled signature (see ``_read_linking_module``)."""
     library = dispatcher.overloads[dispatcher.signatures[0]].library
-    return str(library._codegen._tm.emit_assembly(library._get_module_for_linking().clone()))
+    return str(library._codegen._tm.emit_assembly(_read_linking_module(dispatcher).clone()))
 
 
 _GROUP_IDX = np.array([0, 1, 0])
@@ -91,3 +101,13 @@ def test_alignment_reaches_function_and_loops(compiled, args, n_aligned):
     compiled(*args)
     directive = f"\t.p2align\t{CODE_ALIGNMENT.bit_length() - 1}\n"
     assert _emit_asm(compiled).count(directive) >= n_aligned
+
+
+@pytest.mark.mt
+def test_hint_reaches_count_loop_of_place_values_mt():
+    """The refused labels of the count loop of ``place_values_mt`` are its only
+    hinted tests: its code carries the weights of ``unlikely``."""
+    place.place_values_mt(_GROUP_IDX, np.ones(3), 2, 2, False)
+    actual = _read_weights(str(_read_linking_module(place.place_values_mt)))
+    desired = _compile_branch(unlikely)[1]
+    assert actual == desired

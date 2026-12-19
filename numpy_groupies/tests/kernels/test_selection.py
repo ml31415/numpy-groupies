@@ -248,8 +248,11 @@ def test_place_values_skips_negative_index(rng, n_chunks):
 
 
 @pytest.mark.mt
-@pytest.mark.parametrize("bad, words", [(-1, "negative indices"), (3, "too large"), (40, "too large")])
-def test_place_values_mt_refuses_index_out_of_range(bad, words):
+@pytest.mark.parametrize(
+    "bad, skip_negative_idx, words",
+    [(-1, False, "negative indices"), (3, False, "too large"), (40, False, "too large"), (40, True, "too large")],
+)
+def test_place_values_mt_refuses_index_out_of_range(bad, skip_negative_idx, words):
     group_idx = np.array([0, 1, bad, 2] * 10)
     with pytest.raises(ValueError, match=words):
-        place.place_values_mt(group_idx, np.ones(40), 3, 4, False)
+        place.place_values_mt(group_idx, np.ones(40), 3, 4, skip_negative_idx)
