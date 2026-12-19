@@ -660,9 +660,10 @@ _REAL_VALUES_IN_A_COMPLEX_DTYPE = [
     np.array([True, True, False, True]),
 ]
 BEYOND_2_53 = np.array([2**53 + 1, 1, 1, 7])
-# the square of each of these leaves the float32 of the values: one rounds,
-# one overflows, one underflows there - one value per group, so each of the
-# three shows
+# the square of each of these leaves the dtype of the values: one rounds, one
+# overflows, one underflows there - one value per group, so each of the three
+# shows
+SQUARES16 = np.array([181.0, 300.0, 2.0**-14], dtype=np.float16)
 SQUARES32 = np.array([4097.0, 2.0**90, 2.0**-90], dtype=np.float32)
 _CALLS_COMPUTED_IN_RESULT_DTYPE = [
     *[
@@ -688,6 +689,11 @@ _CALLS_COMPUTED_IN_RESULT_DTYPE = [
         {"func": "nanmin", "dtype": np.float64},
     ),
     *_calls(FLOATS32)({"func": "max", "dtype": np.float64}),
+    *_calls(SQUARES16, np.array([0, 1, 2]))(
+        {"func": "sumofsquares", "dtype": np.float32},
+        {"func": "sumofsquares", "dtype": np.float64},
+        {"func": "nansumofsquares", "dtype": np.float64},
+    ),
     *_calls(SQUARES32, np.array([0, 1, 2]))(
         {"func": "sumofsquares", "dtype": np.float64},
         {"func": "nansumofsquares", "dtype": np.float64},
