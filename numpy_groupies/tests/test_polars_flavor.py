@@ -3,6 +3,7 @@
 import re
 import subprocess
 import sys
+import textwrap
 
 import numpy as np
 import pytest
@@ -189,11 +190,11 @@ def test_groupby_refuses_lazy_frame(frame):
 
 
 def test_package_does_not_import_polars():
-    code = (
-        "import sys, numpy_groupies as npg\n"
-        "npg.groupby({'k': [1, 1, 2], 'x': [1., 2., 3.]}, 'k').sum()\n"
-        "assert 'polars' not in sys.modules\n"
-    )
+    code = textwrap.dedent("""\
+        import sys, numpy_groupies as npg
+        npg.groupby({'k': [1, 1, 2], 'x': [1., 2., 3.]}, 'k').sum()
+        assert 'polars' not in sys.modules
+        """)
     subprocess.run([sys.executable, "-c", code], check=True)
 
 

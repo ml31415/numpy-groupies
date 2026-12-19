@@ -2,6 +2,7 @@
 assertions against the group loop and the shared data.
 """
 
+import textwrap
 from functools import wraps
 
 import numpy as np
@@ -33,16 +34,21 @@ def compose_import_blocker(*packages: str) -> str:
     packages starts a process of its own with this module on its path: the
     package was imported long ago in the process of the tests.
     """
-    return (
-        "import sys\n\n\n"
-        "class _BlockImports:\n"
-        f"    blocked = {packages!r}\n\n"
-        "    def find_spec(self, name, path=None, target=None):\n"
-        "        if name.split('.')[0] in self.blocked:\n"
-        "            raise ImportError(f'{name} is blocked for this test')\n"
-        "        return None\n\n\n"
-        "sys.meta_path.insert(0, _BlockImports())\n"
-    )
+    return textwrap.dedent(f"""\
+        import sys
+
+
+        class _BlockImports:
+            blocked = {packages!r}
+
+            def find_spec(self, name, path=None, target=None):
+                if name.split('.')[0] in self.blocked:
+                    raise ImportError(f'{{name}} is blocked for this test')
+                return None
+
+
+        sys.meta_path.insert(0, _BlockImports())
+        """)
 
 
 def write_protect(*arrays):
