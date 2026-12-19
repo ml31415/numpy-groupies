@@ -126,12 +126,15 @@ def _sum_update(st: ReductionState, ri: int, i: int, val: float, fill_value: flo
 def _sum_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # branchless: nans add 0; the guarded form compiles ~3x slower.
     # float32/complex64 are named: numba maps python float/complex to the
-    # 64-bit types only
+    # 64-bit types only.  The 0 is of the type of the value: a literal 0.0
+    # widens the select of a float32 to float64, and a select with a
+    # conversion in an arm is compiled into a branch, which a randomly placed
+    # nan mispredicts
     valid = val == val
     if st.track:
         st.untouched[ri] = st.untouched[ri] & (val != val)
     if isinstance(val, (float, complex, np.float32, np.complex64)):
-        st.out[ri] += val if valid else 0.0
+        st.out[ri] += val if valid else type(val)(0)
     elif isinstance(val, (np.datetime64, np.timedelta64)):
         # temporal: NaT contributes nothing (NaT - NaT is NaT, not zero) -
         # the plain variant adds it, which the addition propagates like numpy
@@ -215,7 +218,8 @@ def _prod_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value
     if st.track:
         st.untouched[ri] = st.untouched[ri] & (val != val)
     if isinstance(val, (float, np.float32)):
-        st.out[ri] *= val if valid else 1.0
+        # the 1 of the type of the value, see _sum_update_nan
+        st.out[ri] *= val if valid else type(val)(1)
     else:
         # integer and bool input have no nan, see _sum_update_nan
         st.out[ri] *= val
@@ -740,7 +744,9 @@ def _sumofsquares_update_nan(
     if isinstance(val, bool):
         st.out[ri] += val * val
     elif isinstance(val, (float, complex, np.float32, np.complex64)):
-        st.out[ri] += (val.real * val.real + val.imag * val.imag) if valid else 0.0
+        # the 0 of the type of the square, see _sum_update_nan
+        square = val.real * val.real + val.imag * val.imag
+        st.out[ri] += square if valid else type(square)(0)
     else:
         # integer input has no nan, see _sum_update_nan
         st.out[ri] += val.real * val.real + val.imag * val.imag
