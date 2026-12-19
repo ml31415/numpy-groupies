@@ -16,8 +16,8 @@ from numba.core import cgutils
 from numpy_groupies.npg_numba.jit import intrinsic_stable
 
 
-def _expect_rare_definition(typingctx: Any, condition: Any) -> tuple[Any, Callable[..., Any]]:
-    """The typing and the code of ``expect_rare``."""
+def _unlikely_definition(typingctx: Any, condition: Any) -> tuple[Any, Callable[..., Any]]:
+    """The typing and the code of ``unlikely``."""
 
     def codegen(context: Any, builder: Any, signature: Any, args: Any) -> Any:
         flag = llvm_ir.IntType(1)
@@ -31,7 +31,7 @@ def _expect_rare_definition(typingctx: Any, condition: Any) -> tuple[Any, Callab
 # the condition, marked for the compiler as rarely true: the blocks it guards
 # are laid out apart from the hot path of a loop.  (numba's annotation gives an
 # intrinsic the signature of its definition, the typing context included)
-expect_rare = cast("Callable[[bool], bool]", intrinsic_stable(_expect_rare_definition))
+unlikely = cast("Callable[[bool], bool]", intrinsic_stable(_unlikely_definition))
 
 
 # the bytes the front end of the processor fetches as one window: a loop that

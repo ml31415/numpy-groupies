@@ -6,7 +6,7 @@ import numba as nb
 import numpy as np
 import pytest
 
-from numpy_groupies.npg_numba.hints import CODE_ALIGNMENT, align_function_and_loops, expect_rare
+from numpy_groupies.npg_numba.hints import CODE_ALIGNMENT, align_function_and_loops, unlikely
 from numpy_groupies.npg_numba.ops.reductions import KERNELS
 
 
@@ -17,7 +17,7 @@ def test_hint_passes_condition_and_reaches_compiler(condition):
 
     @nb.njit
     def branch(condition):
-        if expect_rare(condition):
+        if unlikely(condition):
             return 1
         return 2
 

@@ -10,7 +10,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot, func_extras
-from numpy_groupies.npg_numba.hints import align_function_and_loops, expect_rare
+from numpy_groupies.npg_numba.hints import align_function_and_loops, unlikely
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.call import StateLayout, build_driver_call
 from numpy_groupies.npg_numba.kernel.checks import (
@@ -359,10 +359,10 @@ def build_kernel(
                 if skip_negative_idx:
                     if ri < 0:
                         continue
-                elif expect_rare(ri < 0):
+                elif unlikely(ri < 0):
                     fault |= _FAULT_NEGATIVE
                     continue
-                if expect_rare(ri >= n_groups):
+                if unlikely(ri >= n_groups):
                     fault |= _FAULT_TOO_LARGE
                     continue
                 update_(st, ri, i, a[i], fill_value, extra)
