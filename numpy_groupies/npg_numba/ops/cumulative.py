@@ -53,9 +53,10 @@ def _cumsum_update(st: CumulativeState, ri: int, i: int, val: float, fill_value:
 
 def _cumsum_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # select form: a nan counts as 0, as in nancumsum; no literal 0 for
-    # integers (it would unify uint64 and int64 into float64)
+    # integers (it would unify uint64 and int64 into float64); the 0 of the
+    # type of the value, see reductions._sum_update_nan
     if isinstance(val, (float, complex, np.float32, np.complex64)):
-        st.running[ri] += val if val == val else 0.0
+        st.running[ri] += val if val == val else type(val)(0)
     else:
         # integer and bool input have no nan, see _sum_update_nan
         st.running[ri] += val
@@ -113,7 +114,7 @@ def _cumprod_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_v
         product = multiply(cur, val)
         st.running[ri] = (val if first else product) if valid else cur
     elif isinstance(val, (float, np.float32)):
-        st.running[ri] *= val if val == val else 1.0
+        st.running[ri] *= val if val == val else type(val)(1)
     else:
         # integer and bool input have no nan, see _sum_update_nan
         st.running[ri] *= val
