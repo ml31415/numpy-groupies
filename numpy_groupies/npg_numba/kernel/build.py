@@ -10,6 +10,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot, func_extras
+from numpy_groupies.npg_numba.hints import align_function_and_loops, expect_rare
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.call import StateLayout, build_driver_call
 from numpy_groupies.npg_numba.kernel.checks import (
@@ -335,19 +336,33 @@ def build_kernel(
             fill_value: float,
             extra: ExtraSlot,
             n_groups: int,
+            skip_negative_idx: bool,
         ) -> int:
             # a function of its own: arrays allocated in the caller's frame make
             # the loop ~12% slower (numba reloads the data pointers).  A fault
             # is returned as a number, not raised (an exception out of a
             # parallel region arrives mangled) and not stored in an array (that
             # keeps the loop from vectorizing)
+
+            # the function and its loops start on a fetch window, wherever the
+            # linker puts the function
+            align_function_and_loops()
             fault = 0
             for i in range(group_idx.shape[0]):
                 ri = group_idx[i]
-                if ri < 0:
+                # the refused rows are marked rare: laid out in line, their
+                # blocks put a taken branch behind every row, and the loop's
+                # speed then depends on where it lands mod 64 bytes.  A skipped
+                # row is routine and needs no fault: it is not marked, a rare
+                # block per skipped row would cost two taken branches (the
+                # compiler makes one loop of each case)
+                if skip_negative_idx:
+                    if ri < 0:
+                        continue
+                elif expect_rare(ri < 0):
                     fault |= _FAULT_NEGATIVE
                     continue
-                if ri >= n_groups:
+                if expect_rare(ri >= n_groups):
                     fault |= _FAULT_TOO_LARGE
                     continue
                 update_(st, ri, i, a[i], fill_value, extra)
@@ -373,7 +388,7 @@ def build_kernel(
             n_groups = resolve_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
             st = init_c(n_groups, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
             seed_c(st, a[first_in_group(group_idx) :])
-            fault = kernel(group_idx, a, st, fill_value, extra, n_groups)
+            fault = kernel(group_idx, a, st, fill_value, extra, n_groups, skip_negative_idx)
             _raise_fault(fault, n_groups, skip_negative_idx)
             raise_beyond_c(st, group_idx, fault)
             return finish_pass(st, n_groups, len(group_idx), fill_value, extra)
@@ -438,7 +453,9 @@ def build_kernel(
                         if seed_from >= stop:
                             seed_from = first
                         seed_c(state, a[seed_from:])
-                        faults[c] = kernel(group_idx[start:stop], a[start:stop], state, fill_value, extra, n_groups)
+                        faults[c] = kernel(
+                            group_idx[start:stop], a[start:stop], state, fill_value, extra, n_groups, skip_negative_idx
+                        )
                 # the states, folded in the order of their index
                 acc = states[0]
                 for c in range(1, n_chunks):
