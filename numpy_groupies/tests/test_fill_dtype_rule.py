@@ -514,7 +514,7 @@ def _call_id(call):
     return f"{values_word}-{np.shape(group_idx)}-" + ",".join(words)
 
 
-def _assert_answers_alike(impl, actual, desired, dtype=None):
+def _assert_same_result_and_dtype(impl, actual, desired, dtype=None):
     """The answer of a backend is the one of the measure, in its values and
     in its dtype - pure python's in the python numbers of the kind of that
     dtype, all of one kind, with ``dtype`` and without."""
@@ -553,7 +553,7 @@ def test_backend_refuses_what_the_reference_refuses(impl, call):
 def test_backend_answers_what_the_reference_answers(impl, call):
     """Every backend answers what the group loop answers, in the same dtype."""
     group_idx, values, kwargs = call
-    _assert_answers_alike(
+    _assert_same_result_and_dtype(
         impl,
         impl.aggregate(group_idx, values, **kwargs),
         aggregate_ref(group_idx, values, **kwargs),
@@ -575,7 +575,7 @@ def test_backend_along_an_axis_refuses_what_the_reference_refuses(impl, call):
 def test_backend_along_an_axis_answers_what_the_reference_answers(impl, call):
     """The same answers along an axis, against the loop of the slices."""
     group_idx, values, kwargs = call
-    _assert_answers_alike(
+    _assert_same_result_and_dtype(
         impl, impl.aggregate(group_idx, values, **kwargs), aggregate_ref_along_axis(group_idx, values, **kwargs)
     )
 
@@ -660,7 +660,7 @@ _REAL_VALUES_IN_A_COMPLEX_DTYPE = [
     np.array([True, True, False, True]),
 ]
 BEYOND_2_53 = np.array([2**53 + 1, 1, 1, 7])
-_COMPUTED_IN_THE_ANSWER = [
+_CALLS_COMPUTED_IN_RESULT_DTYPE = [
     *[
         (np.array([0, 0, 1, 0]), values, {"func": func, "dtype": dtype})
         for values in _REAL_VALUES_IN_A_COMPLEX_DTYPE
@@ -689,7 +689,7 @@ _COMPUTED_IN_THE_ANSWER = [
 
 @not_purepy
 @pytest.mark.filterwarnings("ignore:invalid value encountered")
-@pytest.mark.parametrize("call", _COMPUTED_IN_THE_ANSWER, ids=_call_id)
+@pytest.mark.parametrize("call", _CALLS_COMPUTED_IN_RESULT_DTYPE, ids=_call_id)
 def test_wider_answer_is_computed_in_its_dtype(impl, call):
     """An answer wider than the values is computed in its dtype, asked for or
     widened for the fill; real and imaginary parts compared apart.
@@ -761,7 +761,7 @@ def test_derived_dtype_counts_all_rows_of_the_call(
     group_idx = np.r_[np.zeros(in_groups, int), -np.ones(skipped, int)].astype(labels_dtype)
     values = np.ones(in_groups + skipped, values_dtype)
     kwargs = {"func": func, "size": size, "skip_negative_idx": True, "fill_value": fill_value}
-    _assert_answers_alike(
+    _assert_same_result_and_dtype(
         impl, impl.aggregate(group_idx, values, **kwargs), npg_numpy.aggregate(group_idx, values, **kwargs)
     )
     if not is_purepy(impl):

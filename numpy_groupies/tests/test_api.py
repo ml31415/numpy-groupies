@@ -673,16 +673,16 @@ def test_pure_python_path_refuses_temporal_fill_of_numbers(fill):
 
 
 @pytest.mark.parametrize(
-    ("answer", "error"),
+    ("result", "error"),
     [(np.nan, LossyConversionError), (np.inf, OutOfRangeError), (-np.inf, OutOfRangeError)],
     ids=["nan", "inf", "-inf"],
 )
-def test_pure_python_path_refuses_callable_answer_no_integer_holds(answer, error):
+def test_pure_python_path_refuses_callable_answer_no_integer_holds(result, error):
     """The answer of a callable of the caller's own in an integer dtype: a
     nan an integer holds only with a loss, an infinity is beyond every
     integer."""
     with pytest.raises(error) as refusal:
-        npg_purepy.aggregate(np.array([0, 0]), [1.0, 2.0], func=lambda group: answer, dtype=int)
+        npg_purepy.aggregate(np.array([0, 0]), [1.0, 2.0], func=lambda group: result, dtype=int)
     assert refusal.type is error
 
 
@@ -707,7 +707,7 @@ def test_pure_python_path_answers_python_numbers(dtype, func):
     in the sequences of a group as well; one number a group is of the kind the reference answers."""
     group_idx, a = np.array([0, 0, 1]), np.array([1, 0, 1], dtype=dtype)
     actual = npg_purepy.aggregate(group_idx, a, func=func)
-    values = [value for answer in actual for value in (answer if isinstance(answer, list) else [answer])]
+    values = [value for group in actual for value in (group if isinstance(group, list) else [group])]
     assert {type(value) for value in values} <= {bool, int, float, complex}
     if func in _ONE_NUMBER_FUNCS:
         kind = aggregate_ref(group_idx, a, func=func).dtype.kind
@@ -926,8 +926,8 @@ def test_position_or_count_takes_an_integer_fill_alone(impl, func, dtype, fill_v
     a = np.array([1, 2]).astype(dtype)
     if refusal is not None:
         # (a duration is refused by the rules of its kind, in their words)
-        answer = "the position of a row" if is_position else "a count of rows"
-        words = None if isinstance(fill_value, np.timedelta64) else f"answers {answer} - fill_value must be"
+        result_words = "the position of a row" if is_position else "a count of rows"
+        words = None if isinstance(fill_value, np.timedelta64) else f"answers {result_words} - fill_value must be"
         with pytest.raises(refusal, match=words):
             impl.aggregate(group_idx, a, func=func, fill_value=fill_value)
         return

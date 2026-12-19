@@ -223,8 +223,8 @@ def _call_sequential_driver(name, group_idx, n_groups_requested, skip_negative_i
     extra = driver_arguments(name)
     # (the collecting function hands out the list of its groups, of the
     # object dtype of its rule)
-    answer = handle.stub(GROUP_IDX, _values_of(name), *extra)
-    out_dtype = answer.dtype if isinstance(answer, np.ndarray) else np.dtype(object)
+    stub_result = handle.stub(GROUP_IDX, _values_of(name), *extra)
+    out_dtype = stub_result.dtype if isinstance(stub_result, np.ndarray) else np.dtype(object)
     fill = out_dtype.type(0)
     return handle.driver(group_idx, values, n_groups_requested, out_dtype, out_dtype, fill, skip_negative_idx, *extra)
 
@@ -257,7 +257,7 @@ def _reference(name, group_idx, n_groups_requested, skip_negative_idx):
     )
 
 
-def _assert_answer(name, actual, desired):
+def _assert_matches_reference(name, actual, desired):
     """The answer of a driver is the one of the reference - group by group for
     the collecting function, whose driver hands out the list of the groups."""
     if name == "array":
@@ -280,7 +280,7 @@ def test_sequential_driver_resolves_n_groups_itself(name, n_groups_requested):
     from the one a parallel driver resolved already and hands on, which comes
     back without a scan: the answer of the reference to both."""
     actual = _call_sequential_driver(name, GROUP_IDX, n_groups_requested, False)
-    _assert_answer(name, actual, _reference(name, GROUP_IDX, n_groups_requested, False))
+    _assert_matches_reference(name, actual, _reference(name, GROUP_IDX, n_groups_requested, False))
 
 
 @pytest.mark.parametrize(
@@ -306,4 +306,4 @@ def test_sequential_driver_skips_negative_indices_on_request(name):
     belongs to no group - the answer of the reference."""
     group_idx = np.where(np.arange(len(GROUP_IDX)) == 1, -1, GROUP_IDX)
     actual = _call_sequential_driver(name, group_idx, -1, True)
-    _assert_answer(name, actual, _reference(name, group_idx, -1, True))
+    _assert_matches_reference(name, actual, _reference(name, group_idx, -1, True))

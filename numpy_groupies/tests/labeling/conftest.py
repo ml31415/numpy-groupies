@@ -18,12 +18,12 @@ def small_columns(rng_mod):
 @pytest.fixture(scope="module")
 def small_column_labels(small_columns):
     """The labelling of a small column as the reference spells it out - once, however many tests ask."""
-    answers = {}
+    labels_of = {}
 
     def label(column, sort):
-        if (column, sort) not in answers:
-            answers[column, sort] = to_labels_ref(small_columns[column], sort)
-        return answers[column, sort]
+        if (column, sort) not in labels_of:
+            labels_of[column, sort] = to_labels_ref(small_columns[column], sort)
+        return labels_of[column, sort]
 
     return label
 

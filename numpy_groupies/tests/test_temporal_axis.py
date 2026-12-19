@@ -110,7 +110,7 @@ def _calls_along_axis(func, call, kind, dims=_TWO_D):
         yield values, group_idx, axis, kwargs
 
 
-def _assert_same_answer(actual, desired):
+def _assert_same_array(actual, desired):
     actual, desired = np.asarray(actual), np.asarray(desired)
     assert actual.dtype == desired.dtype
     assert actual.shape == desired.shape
@@ -149,7 +149,7 @@ def test_labels_of_more_dimensions_answer_as_reference(impl, func, call, kind, o
     kwargs = {**_kwargs(func, call), "size": (3, 2), "order": order, "skip_negative_idx": skip}
     actual = impl.aggregate(labels, a, func=func, **kwargs)
     desired = aggregate_ref(labels, a, func=func, **kwargs)
-    _assert_same_answer(actual, desired)
+    _assert_same_array(actual, desired)
 
 
 @pytest.mark.parametrize(("func", "call", "kind"), _REFUSED_BY_RULE + _NO_PLACE_IN_MATRIX)
@@ -235,7 +235,7 @@ def test_along_axis_answers_as_reference(impl, func, call, kind, dims):
     # an axis of values of two dimensions and of one
     for a, group_idx, axis, kwargs in _calls_along_axis(func, call, kind, dims):
         desired = aggregate_ref_along_axis(group_idx, a, func=func, axis=axis, **kwargs)
-        _assert_same_answer(impl.aggregate(group_idx, a, func=func, axis=axis, **kwargs), desired)
+        _assert_same_array(impl.aggregate(group_idx, a, func=func, axis=axis, **kwargs), desired)
 
 
 @pytest.mark.parametrize(("func", "call", "kind", "dims"), _REFUSED_AS_REFERENCE)

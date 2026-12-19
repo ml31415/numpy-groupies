@@ -302,7 +302,7 @@ _DAY_A = INT_A.astype("M8[D]")
 # the fills the answer holds, from python and from compiled code alike: the
 # kernel, the values, the fill, and the dtype compiled code answers in where
 # the type of the fill decides it and ``aggregate()`` asks the value
-_FILL_ANSWERS = [
+_FILLS_HELD = [
     ("sum", INT_A, 1.5, None),
     # a whole float fills integers for aggregate(), a float for compiled code
     ("sum", INT_A, 5.0, np.float64),
@@ -405,8 +405,8 @@ def _call_kernel(style, kernel_name, values, fill_value):
 
 @pytest.mark.parametrize(
     ("style", "kernel_name", "values", "fill_value", "jitted_dtype"),
-    [(FROM_PYTHON, *row[:3], None) for row in _FILL_ANSWERS + _FILL_ANSWERED_BY_VALUE]
-    + [(FROM_JITTED, *row) for row in _FILL_ANSWERS],
+    [(FROM_PYTHON, *row[:3], None) for row in _FILLS_HELD + _FILL_ANSWERED_BY_VALUE]
+    + [(FROM_JITTED, *row) for row in _FILLS_HELD],
     ids=_fill_case_id,
 )
 def test_kernel_answers_fill_as_aggregate_does(style, kernel_name, values, fill_value, jitted_dtype):

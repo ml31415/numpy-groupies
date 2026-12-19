@@ -13,48 +13,48 @@ from numpy_groupies.tests.helpers import deselect_when, is_purepy, not_purepy, n
 from numpy_groupies.validation import TOPK_K_NEGATIVE, TOPK_K_NOT_WHOLE, TOPK_NEEDS_FLAT_GROUP_IDX
 
 
-def _rows(answer):
+def _rows(ret):
     """The answer as a matrix - the pure python backend hands out a list of
     lists, which is a matrix of its own."""
-    if isinstance(answer, list) and answer and isinstance(answer[0], list):
-        return np.array([np.asarray(row) for row in answer])
-    return np.asarray(answer)
+    if isinstance(ret, list) and ret and isinstance(ret[0], list):
+        return np.array([np.asarray(row) for row in ret])
+    return np.asarray(ret)
 
 
 def test_answers_largest_values_of_every_group(impl):
     group_idx = np.array([0, 0, 1, 1, 1, 2])
     a = np.array([5.0, 9.0, 1.0, 7.0, 3.0, 4.0])
-    answer = _rows(impl.aggregate(group_idx, a, func="topk", k=2))
-    assert answer.shape == (3, 2)
-    np.testing.assert_array_equal(answer[0], [9.0, 5.0])
-    np.testing.assert_array_equal(answer[1], [7.0, 3.0])
-    np.testing.assert_array_equal(answer[2], [4.0, np.nan])
+    actual = _rows(impl.aggregate(group_idx, a, func="topk", k=2))
+    assert actual.shape == (3, 2)
+    np.testing.assert_array_equal(actual[0], [9.0, 5.0])
+    np.testing.assert_array_equal(actual[1], [7.0, 3.0])
+    np.testing.assert_array_equal(actual[2], [4.0, np.nan])
 
 
 def test_answers_smallest_values_on_request(impl):
     group_idx = np.array([0, 0, 1, 1, 1, 2])
     a = np.array([5.0, 9.0, 1.0, 7.0, 3.0, 4.0])
-    answer = _rows(impl.aggregate(group_idx, a, func="topk", k=2, largest=False))
-    np.testing.assert_array_equal(answer[0], [5.0, 9.0])
-    np.testing.assert_array_equal(answer[1], [1.0, 3.0])
-    np.testing.assert_array_equal(answer[2], [4.0, np.nan])
+    actual = _rows(impl.aggregate(group_idx, a, func="topk", k=2, largest=False))
+    np.testing.assert_array_equal(actual[0], [5.0, 9.0])
+    np.testing.assert_array_equal(actual[1], [1.0, 3.0])
+    np.testing.assert_array_equal(actual[2], [4.0, np.nan])
 
 
 def test_group_with_too_few_values_fills_rest(impl):
     group_idx = np.array([0, 0, 1])
     a = np.array([5.0, 9.0, 4.0])
-    answer = _rows(impl.aggregate(group_idx, a, func="topk", k=3))
-    np.testing.assert_array_equal(answer[0], [9.0, 5.0, np.nan])
-    np.testing.assert_array_equal(answer[1], [4.0, np.nan, np.nan])
+    actual = _rows(impl.aggregate(group_idx, a, func="topk", k=3))
+    np.testing.assert_array_equal(actual[0], [9.0, 5.0, np.nan])
+    np.testing.assert_array_equal(actual[1], [4.0, np.nan, np.nan])
 
 
 def test_group_without_values_is_filled(impl):
     group_idx = np.array([0, 0])
     a = np.array([5.0, 9.0])
-    answer = _rows(impl.aggregate(group_idx, a, func="topk", k=2, size=3))
-    np.testing.assert_array_equal(answer[0], [9.0, 5.0])
-    np.testing.assert_array_equal(answer[1], [np.nan, np.nan])
-    np.testing.assert_array_equal(answer[2], [np.nan, np.nan])
+    actual = _rows(impl.aggregate(group_idx, a, func="topk", k=2, size=3))
+    np.testing.assert_array_equal(actual[0], [9.0, 5.0])
+    np.testing.assert_array_equal(actual[1], [np.nan, np.nan])
+    np.testing.assert_array_equal(actual[2], [np.nan, np.nan])
 
 
 def test_missing_values_are_in_no_selection(impl):
@@ -66,16 +66,16 @@ def test_missing_values_are_in_no_selection(impl):
     """
     group_idx = np.array([0, 0, 0, 1, 1])
     a = np.array([5.0, np.nan, 9.0, np.nan, np.nan])
-    answer = _rows(impl.aggregate(group_idx, a, func="topk", k=3))
-    np.testing.assert_array_equal(answer[0], [9.0, 5.0, np.nan])
-    np.testing.assert_array_equal(answer[1], [np.nan, np.nan, np.nan])
+    actual = _rows(impl.aggregate(group_idx, a, func="topk", k=3))
+    np.testing.assert_array_equal(actual[0], [9.0, 5.0, np.nan])
+    np.testing.assert_array_equal(actual[1], [np.nan, np.nan, np.nan])
 
 
 def test_k_of_zero_answers_no_value(impl):
     group_idx = np.array([0, 0, 1])
     a = np.array([5.0, 9.0, 4.0])
-    answer = _rows(impl.aggregate(group_idx, a, func="topk", k=0))
-    assert answer.shape == (2, 0)
+    actual = _rows(impl.aggregate(group_idx, a, func="topk", k=0))
+    assert actual.shape == (2, 0)
 
 
 def test_negative_k_is_refused(impl):
@@ -91,8 +91,8 @@ def test_negative_k_is_refused(impl):
 def test_keeps_dtype_of_values(impl):
     group_idx = np.array([0, 0, 1])
     a = np.array([5, 9, 4], dtype=np.int32)
-    answer = _rows(impl.aggregate(group_idx, a, func="topk", k=1))
-    np.testing.assert_array_equal(answer, [[9], [4]])
+    actual = _rows(impl.aggregate(group_idx, a, func="topk", k=1))
+    np.testing.assert_array_equal(actual, [[9], [4]])
 
 
 def test_integer_input_fills_with_zero(impl):
@@ -100,9 +100,9 @@ def test_integer_input_fills_with_zero(impl):
     filled with the zero the package fills an integer result with."""
     group_idx = np.array([0, 0, 1])
     a = np.array([5, 9, 4], dtype=np.int32)
-    answer = _rows(impl.aggregate(group_idx, a, func="topk", k=3))
-    np.testing.assert_array_equal(answer[0], [9, 5, 0])
-    np.testing.assert_array_equal(answer[1], [4, 0, 0])
+    actual = _rows(impl.aggregate(group_idx, a, func="topk", k=3))
+    np.testing.assert_array_equal(actual[0], [9, 5, 0])
+    np.testing.assert_array_equal(actual[1], [4, 0, 0])
 
 
 @not_purepy
@@ -111,9 +111,9 @@ def test_orders_temporal_values(impl):
     in no selection."""
     group_idx = np.array([0, 0, 0, 1])
     a = np.array(["2011-01-03", "NaT", "2011-01-01", "2011-01-05"], dtype="datetime64[s]")
-    answer = _rows(impl.aggregate(group_idx, a, func="topk", k=2))
-    np.testing.assert_array_equal(answer[0], np.array(["2011-01-03", "2011-01-01"], dtype="datetime64[s]"))
-    np.testing.assert_array_equal(answer[1], np.array(["2011-01-05", "NaT"], dtype="datetime64[s]"))
+    actual = _rows(impl.aggregate(group_idx, a, func="topk", k=2))
+    np.testing.assert_array_equal(actual[0], np.array(["2011-01-03", "2011-01-01"], dtype="datetime64[s]"))
+    np.testing.assert_array_equal(actual[1], np.array(["2011-01-05", "NaT"], dtype="datetime64[s]"))
 
 
 def test_axis_of_multidimensional_value_is_refused(impl):
@@ -227,8 +227,8 @@ def test_out_argument_takes_matrix_of_caller(impl):
     group_idx = np.array([0, 0, 1, 1, 1, 2])
     a = np.array([5.0, 9.0, 1.0, 7.0, 3.0, 4.0])
     out = np.empty((3, 2))
-    answer = impl.aggregate(group_idx, a, func="topk", k=2, out=out)
-    assert answer is out
+    actual = impl.aggregate(group_idx, a, func="topk", k=2, out=out)
+    assert actual is out
     np.testing.assert_array_equal(out[0], [9.0, 5.0])
     np.testing.assert_array_equal(out[2], [4.0, np.nan])
 
@@ -239,9 +239,9 @@ def test_float16_runs_on_float32(impl):
     rounded back - like the other operations of the backend."""
     group_idx = np.array([0, 0, 1])
     a = np.array([5.0, 9.0, 4.0], dtype=np.float16)
-    answer = impl.aggregate(group_idx, a, func="topk", k=1)
-    assert answer.dtype == np.float16
-    np.testing.assert_array_equal(answer, np.array([[9.0], [4.0]], dtype=np.float16))
+    actual = impl.aggregate(group_idx, a, func="topk", k=1)
+    assert actual.dtype == np.float16
+    np.testing.assert_array_equal(actual, np.array([[9.0], [4.0]], dtype=np.float16))
 
 
 @pytest.mark.parametrize(
@@ -262,9 +262,9 @@ def test_border_values_come_from_group(impl, largest, k, desired):
     """
     group_idx = np.array([0, 0, 0, 0, 1, 1, 1])
     a = np.array([7.0, 7.0, 7.0, 1.0, 5.0, 5.0, 9.0])
-    answer = _rows(impl.aggregate(group_idx, a, func="topk", k=k, largest=largest))
+    actual = _rows(impl.aggregate(group_idx, a, func="topk", k=k, largest=largest))
     for group, row in enumerate(desired):
-        np.testing.assert_array_equal(answer[group], row)
+        np.testing.assert_array_equal(actual[group], row)
 
 
 def test_group_index_of_more_than_one_dimension_is_refused(impl):

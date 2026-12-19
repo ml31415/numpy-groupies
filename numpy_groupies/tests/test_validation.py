@@ -790,7 +790,7 @@ def test_check_complex_dtype_refuses(func, a_dtype, dtype):
 
 
 @pytest.mark.parametrize(
-    ("answers", "dtype", "message"),
+    ("values", "dtype", "message"),
     [
         # the first answer beyond the range, whichever end it passes
         (
@@ -814,11 +814,11 @@ def test_check_complex_dtype_refuses(func, a_dtype, dtype):
     ],
     ids=_named,
 )
-def test_check_integer_answers_refuses(answers, dtype, message):
+def test_check_integer_answers_refuses(values, dtype, message):
     """The first integer answer, in the order of the rows, that a narrower integer dtype cannot hold
     is refused with an ``OutOfRangeError``, not wrapped."""
     with pytest.raises(OutOfRangeError) as raised:
-        check_integers_fit_dtype(answers, dtype)
+        check_integers_fit_dtype(values, dtype)
     assert str(raised.value) == message
 
 
