@@ -14,15 +14,15 @@ from typing import TYPE_CHECKING, Any, SupportsInt, cast
 from numpy_groupies.functions import (
     FUNCTIONS,
     QUANTILE_METHODS,
-    answers_count,
-    answers_flag,
-    answers_float_of_integers,
-    answers_position,
     complex_real_result,
     func_argument_default,
     func_argument_names,
     function_spec,
     hands_out_values,
+    has_count_result,
+    has_flag_result,
+    has_float_result_of_integers,
+    has_position_result,
     takes_strings,
 )
 from numpy_groupies.machine import MEMORY_LIMIT_BYTES
@@ -110,9 +110,9 @@ MOMENTS_NOT_FOR_COMPLEX = "the skewness and the kurtosis are not defined for com
 FILL_NOT_POSITION = "{func} answers the position of a row - fill_value must be an integer, not {fill!r}"
 FILL_NOT_COUNT = "{func} answers a count of rows - fill_value must be an integer, not {fill!r}"
 # a date or a duration as the fill of a position or a count of temporal values
-FILL_TEMPORAL_NAMES_NO_ANSWER = (
-    "aggregate {func!r} answers the {answer} of every group, not a temporal value - "
-    "fill_value {fill!r} is a {what}, which names no {answer}"
+FILL_TEMPORAL_NOT_POSITION_OR_COUNT = (
+    "aggregate {func!r} answers the {result} of every group, not a temporal value - "
+    "fill_value {fill!r} is a {what}, which names no {result}"
 )
 # a date or a duration among values of another kind
 FILL_NOT_A_VALUE_OF_THESE = (
@@ -149,24 +149,24 @@ DTYPE_NOT_COUNT = "{func} answers a count of rows - dtype must be an integer dty
 DTYPE_NOT_FLAG = "{func} answers a flag - dtype must be bool, not {dtype}"
 DTYPE_BOOL_NOT_HELD = "function {func} requires a more complex datatype than bool"
 # a float or complex result takes no integer dtype
-DTYPE_FLOAT_ANSWER_NOT_INTEGER = (
-    "{func} of {values} values answers a {answer} - dtype {dtype} is an integer dtype, which holds no fraction, "
+DTYPE_FLOAT_RESULT_NOT_INTEGER = (
+    "{func} of {values} values answers a {result} - dtype {dtype} is an integer dtype, which holds no fraction, "
     "no nan and no infinity: cast the values before the call or the answer after it"
 )
 # a result the requested narrower integer dtype does not hold is refused, not wrapped
-ANSWER_OUT_OF_RANGE = (
-    "the answer {answer} is out of the range of {dtype}, {low} to {high} - ask for a wider dtype or for none"
+RESULT_OUT_OF_RANGE = (
+    "the answer {value} is out of the range of {dtype}, {low} to {high} - ask for a wider dtype or for none"
 )
-DTYPE_TEMPORAL_NOT_ANSWERED = (
+DTYPE_TEMPORAL_NOT_TAKEN = (
     "{func} of {values} values answers no {kind_word} - dtype {dtype} is the dtype of a function "
     "that answers a value of temporal values of its kind"
 )
 # a result of dates or durations keeps their dtype
-DTYPE_TEMPORAL_ANSWER_KEPT = (
+DTYPE_TEMPORAL_KEPT = (
     "an answer of {values} values keeps their dtype - {func} takes no dtype {dtype}: "
     "cast the answer for their ticks or another unit"
 )
-DTYPE_STRING_NOT_ANSWERED = (
+DTYPE_STRING_NOT_TAKEN = (
     "{func} of {values} values answers no string - dtype {dtype} is the dtype of a function that hands out strings"
 )
 # sort and topk take no dtype, like numpy's sort and partition
@@ -174,7 +174,7 @@ DTYPE_NOT_TAKEN = (
     "{func} answers in the dtype of the values and takes no dtype, not {dtype} - cast or view the answer instead"
 )
 # only 'array' and callables answer objects
-DTYPE_OBJECT_NOT_ANSWERED = (
+DTYPE_OBJECT_NOT_TAKEN = (
     "{func} answers no objects - dtype {dtype} is the dtype of func='array' and of a callable of the caller's own"
 )
 # the arguments of the quantile and the percentile
@@ -699,7 +699,7 @@ def check_fill_is_one_value(func_name: object, fill_value: AFillValue, dtype: np
     """
     if function_spec(func_name) is None or func_name in OWN_FILL_SHAPE_FUNCTIONS:
         return
-    is_flag = answers_flag(func_name)
+    is_flag = has_flag_result(func_name)
     result_kind = "b" if is_flag else resolve_dtype_kind(dtype)
     if result_kind not in NUMERIC_KINDS:
         return
@@ -719,9 +719,9 @@ def check_fill_is_one_value(func_name: object, fill_value: AFillValue, dtype: np
 
 def position_or_count_refusal(func_name: object) -> str | None:
     """The message refusing a non-integer fill of a position or a count; ``None`` for other functions."""
-    if answers_position(func_name):
+    if has_position_result(func_name):
         return FILL_NOT_POSITION
-    if answers_count(func_name):
+    if has_count_result(func_name):
         return FILL_NOT_COUNT
     return None
 
@@ -964,7 +964,7 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
     - position, count: an integer dtype; flag: ``bool``; ``sort``, ``topk``: no dtype
     - strings handed out: a string dtype at least as wide as the values
     - temporal values: only a function answering temporal values takes their kind
-    - a float answer (``answers_float_of_integers``, or any function of float/complex values)
+    - a float answer (``has_float_result_of_integers``, or any function of float/complex values)
       takes no integer dtype: the mean of ``[1, 2]`` in int64 is refused, its sum is not
 
     ``values_dtype`` is None where the values have no dtype yet (a sequence before validation).
@@ -978,12 +978,12 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
     if func in VALUES_DTYPE_FUNCTIONS:
         raise TypeError(DTYPE_NOT_TAKEN.format(**words))
     if kind == "O":
-        raise TypeError(DTYPE_OBJECT_NOT_ANSWERED.format(**words))
-    if answers_position(func) or answers_count(func):
+        raise TypeError(DTYPE_OBJECT_NOT_TAKEN.format(**words))
+    if has_position_result(func) or has_count_result(func):
         if kind not in INTEGER_KINDS:
-            raise TypeError((DTYPE_NOT_POSITION if answers_position(func) else DTYPE_NOT_COUNT).format(**words))
+            raise TypeError((DTYPE_NOT_POSITION if has_position_result(func) else DTYPE_NOT_COUNT).format(**words))
         return
-    if answers_flag(func):
+    if has_flag_result(func):
         if kind != "b":
             raise TypeError(DTYPE_NOT_FLAG.format(**words))
         return
@@ -997,11 +997,11 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
         return
     values = name_dtype(values_dtype)
     if kind in INTEGER_KINDS and (
-        values_kind in "fc" or (values_kind in "b" + INTEGER_KINDS and answers_float_of_integers(func))
+        values_kind in "fc" or (values_kind in "b" + INTEGER_KINDS and has_float_result_of_integers(func))
     ):
         # (the squared magnitudes of complex values are real)
-        answer = "complex number" if values_kind == "c" and func not in complex_real_result else "float"
-        raise TypeError(DTYPE_FLOAT_ANSWER_NOT_INTEGER.format(values=values, answer=answer, **words))
+        result = "complex number" if values_kind == "c" and func not in complex_real_result else "float"
+        raise TypeError(DTYPE_FLOAT_RESULT_NOT_INTEGER.format(values=values, result=result, **words))
     if values_kind in STRING_KINDS and hands_out_values(func):
         # (python strings have no width)
         if kind not in STRING_KINDS:
@@ -1011,9 +1011,9 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
                 STRING_DTYPE_TOO_NARROW.format(dtype=name_numpy_dtype(dtype), width=string_width(values_dtype))
             )
     if kind in TEMPORAL_KINDS and values_kind != kind:
-        raise TypeError(DTYPE_TEMPORAL_NOT_ANSWERED.format(kind_word=KIND_WORDS[kind], values=values, **words))
+        raise TypeError(DTYPE_TEMPORAL_NOT_TAKEN.format(kind_word=KIND_WORDS[kind], values=values, **words))
     if kind in STRING_KINDS + BYTES_KINDS and values_kind not in STRING_KINDS:
-        raise TypeError(DTYPE_STRING_NOT_ANSWERED.format(values=values, **words))
+        raise TypeError(DTYPE_STRING_NOT_TAKEN.format(values=values, **words))
 
 
 def check_temporal_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None) -> None:
@@ -1031,19 +1031,19 @@ def check_temporal_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype
     # (a numpy dtype compares equal to any spelling of itself)
     if values_dtype != dtype:
         raise TypeError(
-            DTYPE_TEMPORAL_ANSWER_KEPT.format(values=name_dtype(values_dtype), func=func, dtype=name_numpy_dtype(dtype))
+            DTYPE_TEMPORAL_KEPT.format(values=name_dtype(values_dtype), func=func, dtype=name_numpy_dtype(dtype))
         )
 
 
-def answer_range_refusal(answer: SupportsInt, dtype: npt.DTypeLike) -> OutOfRangeError:
+def result_range_refusal(value: SupportsInt, dtype: npt.DTypeLike) -> OutOfRangeError:
     """The complaint about an integer answer the requested integer dtype does not hold."""
     low, high = cast("tuple[int, int]", resolve_integer_range(dtype))
     return OutOfRangeError(
-        ANSWER_OUT_OF_RANGE.format(answer=int(answer), dtype=name_numpy_dtype(dtype), low=low, high=high)
+        RESULT_OUT_OF_RANGE.format(value=int(value), dtype=name_numpy_dtype(dtype), low=low, high=high)
     )
 
 
-def check_integer_answers(answers: Iterable[SupportsInt], dtype: npt.DTypeLike) -> None:
+def check_integers_fit_dtype(values: Iterable[SupportsInt], dtype: npt.DTypeLike) -> None:
     """Refuse the first answer, in the order given, that the integer dtype does not hold;
     never wraps.  Does nothing without numpy.
 
@@ -1053,9 +1053,9 @@ def check_integer_answers(answers: Iterable[SupportsInt], dtype: npt.DTypeLike) 
     if bounds is None:
         return
     low, high = bounds
-    for answer in answers:
-        if not low <= int(answer) <= high:
-            raise answer_range_refusal(answer, dtype)
+    for value in values:
+        if not low <= int(value) <= high:
+            raise result_range_refusal(value, dtype)
 
 
 # ---------------------------------------------------------------------------

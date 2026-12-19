@@ -30,7 +30,7 @@ from numpy_groupies.validation import (
     check_filling_with_none,
     check_function_arguments,
     check_group_idx_rows,
-    check_integer_answers,
+    check_integers_fit_dtype,
     check_position_or_count_fill,
     check_quantile_arguments,
     check_requested_dtype,
@@ -818,7 +818,7 @@ def test_check_integer_answers_refuses(answers, dtype, message):
     """The first integer answer, in the order of the rows, that a narrower integer dtype cannot hold
     is refused with an ``OutOfRangeError``, not wrapped."""
     with pytest.raises(OutOfRangeError) as raised:
-        check_integer_answers(answers, dtype)
+        check_integers_fit_dtype(answers, dtype)
     assert str(raised.value) == message
 
 

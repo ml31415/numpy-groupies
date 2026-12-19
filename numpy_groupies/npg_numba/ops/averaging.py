@@ -313,19 +313,19 @@ def _int64_of_magnitude(negative: bool, magnitude: np.uint64) -> int:
     return _int64_of_bits(magnitude)
 
 
-_MeanAnswer = float  # int64 for the ticks of a temporal answer (the type of ``fill``)
+_MeanValue = float  # int64 for the ticks of a temporal answer (the type of ``fill``)
 
 
-def _answer_of_words(fill: float, high: int, low: int, count: int) -> _MeanAnswer:
+def _mean_in_kind_of_fill(fill: float, high: int, low: int, count: int) -> _MeanValue:
     """The mean of a group from the words of its sum, of the kind of ``fill``."""
     raise NotImplementedError
 
 
-@register_overload(_answer_of_words)
-def _answer_of_words_overload(fill: float, high: int, low: int, count: int) -> Callable[..., _MeanAnswer]:
+@register_overload(_mean_in_kind_of_fill)
+def _mean_in_kind_of_fill_overload(fill: float, high: int, low: int, count: int) -> Callable[..., _MeanValue]:
     if isinstance(fill, nb.types.Integer):
 
-        def _impl_tick(fill: float, high: int, low: int, count: int) -> _MeanAnswer:
+        def _impl_tick(fill: float, high: int, low: int, count: int) -> _MeanValue:
             if high == 0:
                 # a sum inside int64, the common case: its floor quotient, cut
                 return cut_towards_zero_c(low // count, low % count != 0)
@@ -334,14 +334,14 @@ def _answer_of_words_overload(fill: float, high: int, low: int, count: int) -> C
 
         return _impl_tick
 
-    def _impl_float(fill: float, high: int, low: int, count: int) -> _MeanAnswer:
+    def _impl_float(fill: float, high: int, low: int, count: int) -> _MeanValue:
         return _mean_of_words(high, low, count)
 
     return _impl_float
 
 
-@njit_stable(name="answer_means_of_tallies")
-def _answer_means_of_tallies(
+@njit_stable(name="write_means_of_tallies")
+def _write_means_of_tallies(
     out: npt.NDArray[np.number], tallies: npt.NDArray[np.int64], high: npt.NDArray[np.int64], fill: float
 ) -> None:
     """Write the mean of every group from its words into ``out`` (a float, or
@@ -349,7 +349,7 @@ def _answer_means_of_tallies(
     for g in range(tallies.shape[0]):
         count = tallies[g, _COUNT]
         if count > 0:
-            out[g] = _answer_of_words(fill, high[g], tallies[g, _LOW], count)
+            out[g] = _mean_in_kind_of_fill(fill, high[g], tallies[g, _LOW], count)
         else:
             out[g] = fill
 
@@ -497,19 +497,19 @@ def _mean_update(
     _add_to_mean(st, ri, val)
 
 
-def _answer_mean_groups(st: MeanState | IntegerMeanState) -> None:
+def _write_integer_means(st: MeanState | IntegerMeanState) -> None:
     """Write the answer of every group of integers into ``out``; inexact sums
     are left to the finish."""
     raise NotImplementedError
 
 
-@register_overload(_answer_mean_groups)
-def _answer_mean_groups_overload(st: MeanState | IntegerMeanState) -> Callable[..., None]:
+@register_overload(_write_integer_means)
+def _write_integer_means_overload(st: MeanState | IntegerMeanState) -> Callable[..., None]:
     state_type: Any = st
     if state_type.instance_class is IntegerMeanState:
 
         def _impl_integer(st: MeanState | IntegerMeanState) -> None:
-            _answer_means_of_tallies(st.out, st.tallies, st.high, st.fill[0])
+            _write_means_of_tallies(st.out, st.tallies, st.high, st.fill[0])
 
         return _impl_integer
 
@@ -523,10 +523,10 @@ def _mean_gate(st: MeanState | IntegerMeanState, n_values: int) -> None:
     # answers every group of integers in one loop: a finish call per group
     # counted the references of the state every time (100,000 small groups
     # took 2.5x as long, measured)
-    _answer_mean_groups(st)
+    _write_integer_means(st)
 
 
-def _mean_of_group(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanAnswer:
+def _mean_of_group(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
     """The answer of a group."""
     raise NotImplementedError
 
@@ -534,19 +534,19 @@ def _mean_of_group(st: MeanState | IntegerMeanState, g: int, fill_value: float, 
 @register_overload(_mean_of_group)
 def _mean_of_group_overload(
     st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot
-) -> Callable[..., _MeanAnswer]:
+) -> Callable[..., _MeanValue]:
     state_type: Any = st
     if state_type.instance_class is IntegerMeanState:
 
-        def _impl_integer(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanAnswer:
+        def _impl_integer(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
             # answered by the gate; one return (two count the references of
             # the state per group)
-            answer: _MeanAnswer = st.out[g]
-            return answer
+            mean: _MeanValue = st.out[g]
+            return mean
 
         return _impl_integer
 
-    def _impl_inexact(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanAnswer:
+    def _impl_inexact(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
         # ``extra`` is 0: the mean takes no argument of its own
         if st.tallies[g] > extra:
             mean: float = st.out[g] / st.tallies[g]
@@ -556,9 +556,9 @@ def _mean_of_group_overload(
     return _impl_inexact
 
 
-def _mean_finish(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanAnswer:
-    answer: _MeanAnswer = _mean_of_group(st, g, fill_value, extra)
-    return answer
+def _mean_finish(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
+    mean: _MeanValue = _mean_of_group(st, g, fill_value, extra)
+    return mean
 
 
 def _combine_mean_states(acc: MeanState | IntegerMeanState, other: MeanState | IntegerMeanState) -> None:
@@ -662,7 +662,7 @@ def _tick_mean_gate(st: TickMeanState, n_values: int) -> None:
     """Write the mean tick of every group, cut towards zero; the NaT for a
     poisoned group, the fill for an empty one."""
     out: np.ndarray = st.out
-    _answer_means_of_tallies(out, st.tallies, st.high, st.fill[0])
+    _write_means_of_tallies(out, st.tallies, st.high, st.fill[0])
     poisoned: np.ndarray = st.poisoned
     for g in range(out.size):
         if poisoned[g]:

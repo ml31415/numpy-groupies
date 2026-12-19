@@ -19,11 +19,11 @@ from numpy_groupies.fills import (
     resolve_fill_value,
     unwrap_scalar_fill,
 )
-from numpy_groupies.functions import answers_count, answers_position
+from numpy_groupies.functions import has_count_result, has_position_result
 from numpy_groupies.registry import function_names, missing_impl_error
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
 from numpy_groupies.validation import (
-    FILL_TEMPORAL_NAMES_NO_ANSWER,
+    FILL_TEMPORAL_NOT_POSITION_OR_COUNT,
     TEMPORAL_FUNCTION_REFUSED,
     VALUES_DTYPE_FUNCTIONS,
     check_fill_kind,
@@ -140,12 +140,12 @@ TEMPORAL_NAT_FILL = frozenset(
 )
 
 # the functions answering a position or a count: a date or duration fill names neither
-TEMPORAL_POSITION_FUNCS = frozenset(name for name in function_names() if answers_position(name))
-TEMPORAL_COUNT_FUNCS = frozenset(name for name in function_names() if answers_count(name))
+TEMPORAL_POSITION_FUNCS = frozenset(name for name in function_names() if has_position_result(name))
+TEMPORAL_COUNT_FUNCS = frozenset(name for name in function_names() if has_count_result(name))
 _TEMPORAL_COUNT_OR_POSITION_FUNCS = TEMPORAL_COUNT_FUNCS | TEMPORAL_POSITION_FUNCS
 
 
-def _is_missing_answer(fill_value: Any) -> bool:
+def _is_default_missing_fill(fill_value: Any) -> bool:
     """Whether the fill asks for the function's default missing answer: unnamed, None or nan."""
     return (
         fill_value is None
@@ -170,7 +170,7 @@ def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype) -> None:
     if is_temporal_scalar(fill_value):
         resolve_temporal_value_tick(fill_value, a_dtype)
         return
-    if _is_missing_answer(fill_value):
+    if _is_default_missing_fill(fill_value):
         return
     raise temporal_fill_refusal(fill_value, a_dtype)
 
@@ -180,7 +180,7 @@ def check_temporal_position_fill(func_name: object, fill_value: AFillValue, dtyp
 
     Example: argmax of dates with ``fill_value=2**63`` is an OutOfRangeError.
     """
-    if dtype is None and (answers_position(func_name) or answers_count(func_name)):
+    if dtype is None and (has_position_result(func_name) or has_count_result(func_name)):
         resolve_result_fill_number(fill_value, np.intp, requested=True)
 
 
@@ -247,7 +247,7 @@ def resolve_temporal_fill_tick(fill_value: AFillValue, a_dtype: np.dtype, defaul
     """The tick of a fill ``check_temporal_fill`` let through: the missing answer is NaT or 0 as
     ``default_is_nat`` says, an integer is a tick, a date or duration is read in the unit of the values.
     """
-    if _is_missing_answer(fill_value):
+    if _is_default_missing_fill(fill_value):
         return NAT_TICK if default_is_nat else 0
     if is_tick_number(fill_value):
         return int(cast("int | np.integer | np.bool_", fill_value))
@@ -535,7 +535,7 @@ def _reject_unsupported(ctx: _Context) -> None:
         )
 
 
-def _resolve_non_temporal_answer(policy: _Policy) -> str | None:
+def _resolve_position_or_count(policy: _Policy) -> str | None:
     """``"position"`` or ``"count"`` for the functions answering where or how many, else None.
 
     The flags are not named: their fill has to be a bool and says so itself.
@@ -547,11 +547,11 @@ def _resolve_non_temporal_answer(policy: _Policy) -> str | None:
     return None
 
 
-def _fill_names_no_answer_refusal(policy: _Policy, fill_value: Any, answer: str) -> TypeError:
+def _temporal_fill_refusal(policy: _Policy, fill_value: Any, result_kind: str) -> TypeError:
     """The TypeError for a temporal fill of a position or a count, which is int64."""
     what = "date" if fill_value.dtype.kind == "M" else "duration"
     return TypeError(
-        FILL_TEMPORAL_NAMES_NO_ANSWER.format(func=policy.funcname, answer=answer, fill=fill_value, what=what)
+        FILL_TEMPORAL_NOT_POSITION_OR_COUNT.format(func=policy.funcname, result=result_kind, fill=fill_value, what=what)
     )
 
 
@@ -561,9 +561,9 @@ def _native_fill_value(ctx: _Context) -> Any:
     """
     policy = ctx.policy
     base = policy.base
-    answer = _resolve_non_temporal_answer(policy)
-    if answer is not None and is_temporal_scalar(ctx.fill_value):
-        raise _fill_names_no_answer_refusal(policy, ctx.fill_value, answer)
+    result_kind = _resolve_position_or_count(policy)
+    if result_kind is not None and is_temporal_scalar(ctx.fill_value):
+        raise _temporal_fill_refusal(policy, ctx.fill_value, result_kind)
     if base in _TEMPORAL_COUNT_OR_POSITION_FUNCS:
         return resolve_fill_value(policy.funcname, ctx.fill_value, np.dtype(np.int64))
     if base in ("allnan", "anynan"):
@@ -665,14 +665,14 @@ def _nan_patches(ctx: _Context) -> None:
         )
 
 
-class _TickAnswer(NamedTuple):
-    """The result computed on the int64 ticks ahead of the kernel; ``answer`` is None where the kernel computes it."""
+class _TickResult(NamedTuple):
+    """The result computed on the int64 ticks ahead of the kernel; ``ticks`` is None where the kernel computes it."""
 
-    answer: npt.NDArray[Any] | None
+    ticks: npt.NDArray[Any] | None
     is_temporal: bool
 
 
-def _tick_answer(ctx: _Context, **kwargs: Any) -> _TickAnswer:
+def _compute_tick_result(ctx: _Context, **kwargs: Any) -> _TickResult:
     """The answer of the implementation's tick operation, a tick again, exact for every span of the ticks.
 
     The plain numba kernels poison the group of a NaT themselves, the nan ones leave it out.
@@ -681,26 +681,26 @@ def _tick_answer(ctx: _Context, **kwargs: Any) -> _TickAnswer:
     if policy.tick_op is None:
         raise missing_impl_error(policy.funcname)
     computed = ctx.call(policy.tick_op, ctx.ticks, ctx.fill_tick, dtype=np.dtype(np.int64), **kwargs)
-    return _TickAnswer(cast("npt.NDArray[Any]", computed), is_temporal=True)
+    return _TickResult(cast("npt.NDArray[Any]", computed), is_temporal=True)
 
 
-def _quantile_result(ctx: _Context) -> _TickAnswer:
+def _quantile_result(ctx: _Context) -> _TickResult:
     """The quantile of the ticks of every group, with the method of ``np.quantile``."""
     policy = ctx.policy
     fraction = ctx.kwargs.get("q", 50.0 if policy.base == "percentile" else 0.5)
     if policy.base == "percentile":
         fraction = fraction / 100.0
-    return _tick_answer(ctx, q=fraction, method=ctx.kwargs.get("method", "linear"))
+    return _compute_tick_result(ctx, q=fraction, method=ctx.kwargs.get("method", "linear"))
 
 
-def _ticks_result(ctx: _Context) -> _TickAnswer:
+def _ticks_result(ctx: _Context) -> _TickResult:
     """The tick answer of mean, median and quantiles; no answer for every other function."""
     policy = ctx.policy
     if policy.base in ("mean", "median"):
-        return _tick_answer(ctx, **ctx.kwargs)
+        return _compute_tick_result(ctx, **ctx.kwargs)
     if policy.base in ("quantile", "percentile"):
         return _quantile_result(ctx)
-    return _TickAnswer(None, is_temporal=policy.value_result)
+    return _TickResult(None, is_temporal=policy.value_result)
 
 
 def _array_result(ctx: _Context) -> tuple[AResult, AFillValue]:
@@ -710,10 +710,10 @@ def _array_result(ctx: _Context) -> tuple[AResult, AFillValue]:
     ret = ctx.call(policy.op, ctx.ticks, empty, **ctx.kwargs)
     groups = ret if isinstance(ret, np.ndarray) else np.asarray(ret, dtype=object)
     # filled one by one: np.array would stack groups of one length into a matrix
-    answer = np.empty(len(groups), dtype=object)
+    result = np.empty(len(groups), dtype=object)
     for index, one in enumerate(groups):
-        answer[index] = one.view(ctx.a_dtype) if isinstance(one, np.ndarray) and one.ndim == 1 else one
-    return cast("AResult", answer), ctx.fill_value
+        result[index] = one.view(ctx.a_dtype) if isinstance(one, np.ndarray) and one.ndim == 1 else one
+    return cast("AResult", result), ctx.fill_value
 
 
 def _kernel_result(ctx: _Context, computed: npt.NDArray[Any] | None, value_result: bool) -> AResult:
@@ -726,9 +726,9 @@ def _kernel_result(ctx: _Context, computed: npt.NDArray[Any] | None, value_resul
             # sort and topk take no dtype
             return ctx.call(policy.op, ctx.ticks, ctx.fill_tick, **ctx.kwargs)
         return ctx.call(policy.op, ctx.ticks, ctx.fill_tick, dtype=np.dtype(np.int64), **ctx.kwargs)
-    answer = _resolve_non_temporal_answer(policy)
-    if answer is not None and is_temporal_scalar(ctx.fill_value):
-        raise _fill_names_no_answer_refusal(policy, ctx.fill_value, answer)
+    result_kind = _resolve_position_or_count(policy)
+    if result_kind is not None and is_temporal_scalar(ctx.fill_value):
+        raise _temporal_fill_refusal(policy, ctx.fill_value, result_kind)
     # a bool fill is the integer it is and turns no position into a bool
     out_dtype = ctx.user_dtype if ctx.user_dtype is not None else np.dtype(np.intp)
     return ctx.call(
@@ -784,7 +784,7 @@ def _temporal_aggregation(
         values = np.full(len(group_idx), values)
     # asked here for a sequence, which has no dtype before ``np.asarray``
     check_temporal_dtype(policy.funcname, dtype, values.dtype)
-    answers_no_value = _resolve_non_temporal_answer(policy) is not None
+    is_position_or_count = _resolve_position_or_count(policy) is not None
     ctx = _Context(
         policy=policy,
         group_idx=group_idx,
@@ -792,7 +792,7 @@ def _temporal_aggregation(
         a_dtype=values.dtype,
         size=size,
         fill_value=fill_value,
-        user_dtype=np.dtype(dtype) if dtype is not None and answers_no_value else None,
+        user_dtype=np.dtype(dtype) if dtype is not None and is_position_or_count else None,
         kwargs=kwargs,
         order=order,
     )
@@ -807,7 +807,7 @@ def _temporal_aggregation(
     # a position or count, or a date or duration fill: the native kernel answers (numpy counts a
     # timedelta64 among the integers, so the temporal scalars are asked first); a plain integer fill
     # names a tick, so the ticks answer it
-    if policy.is_native and (answers_no_value or not is_tick_number(fill_value)):
+    if policy.is_native and (is_position_or_count or not is_tick_number(fill_value)):
         fill = _native_fill_value(ctx)
         ret = ctx.call(policy.op, ctx.values, fill, ctx.user_dtype, **kwargs)
         return ret, fill_value
@@ -829,12 +829,12 @@ def _temporal_aggregation(
     if policy.is_array:
         return _array_result(ctx)
 
-    ret = _kernel_result(ctx, computed.answer, computed.is_temporal)
+    ret = _kernel_result(ctx, computed.ticks, computed.is_temporal)
 
     ret = _patch_result(ctx, ret)
 
     if computed.is_temporal:
         # the fill tick as a value of the input: what a skipped row holds (``inputs.restore_skipped_rows``)
-        answered_fill = cast("AFillValue", np.asarray(ctx.fill_tick, dtype=np.int64).view(ctx.a_dtype)[()])
-        return np.asarray(ret).view(ctx.a_dtype), answered_fill
+        fill_in_result = cast("AFillValue", np.asarray(ctx.fill_tick, dtype=np.int64).view(ctx.a_dtype)[()])
+        return np.asarray(ret).view(ctx.a_dtype), fill_in_result
     return ret, fill_value

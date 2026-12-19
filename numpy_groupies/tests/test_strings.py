@@ -14,7 +14,7 @@ from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import is_purepy, not_numba, not_purepy, numba_only
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
-    DTYPE_OBJECT_NOT_ANSWERED,
+    DTYPE_OBJECT_NOT_TAKEN,
     FILL_IS_STRING_OF_ARRAY,
     FILL_NOT_A_STRING,
     FILL_NOT_COUNT,
@@ -232,7 +232,7 @@ def test_dtype_of_wider_strings_widens_result(impl):
 @not_purepy("the pure python backend answers a list")
 @pytest.mark.parametrize(
     ("dtype", "message"),
-    [(float, STRING_DTYPE_NEEDED), (object, DTYPE_OBJECT_NOT_ANSWERED), ("U2", STRING_DTYPE_TOO_NARROW)],
+    [(float, STRING_DTYPE_NEEDED), (object, DTYPE_OBJECT_NOT_TAKEN), ("U2", STRING_DTYPE_TOO_NARROW)],
     ids=["float", "object", "narrower"],
 )
 def test_dtype_no_result_of_strings_has_is_refused(impl, dtype, message):

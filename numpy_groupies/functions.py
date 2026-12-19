@@ -117,19 +117,19 @@ def function_spec(name: object) -> FunctionSpec | None:
     return FUNCTIONS.get(name.removeprefix("nan"))
 
 
-def answers_position(name: object) -> bool:
+def has_position_result(name: object) -> bool:
     """Whether the function answers positions in the input (the arg reductions)."""
     spec = function_spec(name)
     return spec is not None and spec.position
 
 
-def answers_count(name: object) -> bool:
+def has_count_result(name: object) -> bool:
     """Whether the function answers a count of rows (``len``, ``nunique``)."""
     spec = function_spec(name)
     return spec is not None and spec.result is int and not spec.position
 
 
-def answers_flag(name: object) -> bool:
+def has_flag_result(name: object) -> bool:
     """Whether the function answers a flag (``all``, ``any``, ``allnan``, ``anynan``)."""
     spec = function_spec(name)
     return spec is not None and spec.result is bool
@@ -148,7 +148,7 @@ def hands_out_values(name: object) -> bool:
     return spec is not None and spec.result is None and not spec.one_per_item and spec.strings
 
 
-def answers_one_per_item(name: object) -> bool:
+def has_one_result_per_item(name: object) -> bool:
     """Whether the function answers a value per input item (the cumulative ones, ``sort``)."""
     spec = function_spec(name)
     return spec is not None and spec.one_per_item
@@ -172,7 +172,7 @@ forced_real_float_types = set(_with_nan_variants(name for name, spec in FUNCTION
 _INTEGER_SQUARES = frozenset(_with_nan_variants(["sumofsquares"]))
 
 
-def answers_float_of_integers(name: object) -> bool:
+def has_float_result_of_integers(name: object) -> bool:
     """Whether the function answers a float of integer or flag values: every floating function but
     ``sumofsquares``.  Example: the mean of ``[1, 2]`` is ``1.5``, the sum of their squares ``5``."""
     return (

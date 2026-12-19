@@ -12,7 +12,7 @@ from functools import partial
 import numpy as np
 import pytest
 
-from numpy_groupies.functions import QUANTILE_METHODS, answers_one_per_item
+from numpy_groupies.functions import QUANTILE_METHODS, has_one_result_per_item
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
     ALONG_AXIS,
@@ -556,7 +556,7 @@ def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_va
         group_idx[1] = -1
     a = np.array([3, 5, 1, 2]).astype(kind)
     kwargs = {"skip_negative_idx": skip, "fill_value": fill_value}
-    if not answers_one_per_item(func):
+    if not has_one_result_per_item(func):
         kwargs["size"] = 3
     if func == "quantile":
         kwargs["q"] = 0.5
@@ -590,7 +590,7 @@ def test_fill_naming_temporal_value_is_taken(impl, func, kind, fill_value):
     group_idx = np.array([0, 2, 0, -1])
     a = np.array([3, 5, 1, 2]).astype(kind)
     kwargs = {"fill_value": fill_value, "skip_negative_idx": True}
-    if not answers_one_per_item(func):
+    if not has_one_result_per_item(func):
         kwargs["size"] = 3
     if func == "quantile":
         kwargs["q"] = 0.5

@@ -196,10 +196,10 @@ def var_op(
             minlength=size,
         )
     # no degrees of freedom: the group takes the fill
-    answerable = (counts > 0) & (counts > ddof)
+    has_degrees_of_freedom = (counts > 0) & (counts > ddof)
     with np.errstate(divide="ignore", invalid="ignore"):
         means = sums / counts
-        counts = np.where(answerable, counts - ddof, 0)
+        counts = np.where(has_degrees_of_freedom, counts - ddof, 0)
         devs = a - means[group_idx]
         if is_complex_input(a):
             # |dev|^2 is real, like np.var
@@ -212,7 +212,7 @@ def var_op(
     if sqrt:
         ret = np.sqrt(ret)
     # the fill is set after the square root, which would turn a negative fill into nan
-    ret[~answerable] = fill_value
+    ret[~has_degrees_of_freedom] = fill_value
     return ret.astype(dtype, copy=False)
 
 

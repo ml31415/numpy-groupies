@@ -21,7 +21,7 @@ from numba.np.numpy_support import as_dtype
 from numpy_groupies.driver import aliasing
 from numpy_groupies.dtypes import (
     Narrowing,
-    answer_with_placeholders,
+    compose_result_with_placeholders,
     resolve_callable_dtype_and_fill,
     resolve_narrowing,
     resolve_output_dtype,
@@ -38,12 +38,12 @@ from numpy_groupies.inputs import (
     check_call_result_fits_memory,
     position_marker,
     resolve_positions_dtype,
-    shape_answer,
+    shape_result,
     validate_input,
 )
 from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
 from numpy_groupies.npg_numba.kernel.call import StateLayout
-from numpy_groupies.npg_numba.kernel.checks import narrow_answers, resolve_fill_plan
+from numpy_groupies.npg_numba.kernel.checks import narrow_results, resolve_fill_plan
 from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS, is_float16_fill, round_float16
 from numpy_groupies.npg_numba.mt import (
     GROUP_MT_MIN_VALUES,
@@ -245,7 +245,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         narrowing = resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value)
         return narrowing, None if handle.narrows_at_write else narrowing
 
-    def answer_narrowed_with_placeholders(
+    def compose_narrowed_result_with_placeholders(
         narrowing: Narrowing,
         group_idx: npt.NDArray[np.integer],
         a: AValue,
@@ -259,7 +259,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
     ) -> AResult:
         """The answer of a call in a narrower integer dtype whose derived dtype
         does not hold the fill: the call asked twice in the derived
-        dtype (``dtypes.answer_with_placeholders``) - the loops of the kernels
+        dtype (``dtypes.compose_result_with_placeholders``) - the loops of the kernels
         stay as they are."""
         arguments = {**dict(zip(extra_names, extra, strict=True)), **kwargs}
 
@@ -268,7 +268,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                 group_idx, a, size, computing_fill, order, computing_dtype, axis, skip_negative_idx, **arguments
             )
 
-        return answer_with_placeholders(compute, narrowing, func, fill_value)
+        return compose_result_with_placeholders(compute, narrowing, func, fill_value)
 
     def aggregate(
         group_idx: npt.NDArray[np.integer],
@@ -337,7 +337,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             if dtype is not None:
                 narrowing, narrowing_after = resolve_narrowings(dtype, a_key, len(group_idx), fill_value)
             if narrowing_after is not None and not narrowing_after.holds_fill:
-                return answer_narrowed_with_placeholders(
+                return compose_narrowed_result_with_placeholders(
                     narrowing_after, group_idx, a, size, fill_value, order, axis, skip_negative_idx, extra, kwargs
                 )
             # the rows of the call, skipped ones included: the dtype of a sum
@@ -373,7 +373,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                 if is16 and dtype is None and is_float16_fill(plan_fill):
                     ret = round_float16(ret)
                 if narrowing_after is not None:
-                    ret = narrow_answers(ret, narrowing_after.requested)
+                    ret = narrow_results(ret, narrowing_after.requested)
                 return ret
 
         validated = validate_input(
@@ -394,7 +394,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             narrowing, narrowing_after = resolve_narrowings(dtype, scalar_dtype(a), len(group_idx), fill_value)
         if narrowing_after is not None:
             if not narrowing_after.holds_fill:
-                return answer_narrowed_with_placeholders(
+                return compose_narrowed_result_with_placeholders(
                     narrowing_after, call_idx, call_a, size, fill_value, order, axis, skip_negative_idx, extra, kwargs
                 )
             dtype = narrowing_after.computing
@@ -445,12 +445,12 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
 
         if ndim_idx <= 1 and func == "topk":
             check_topk_shape(ret, flat_size, int(extra[0]))
-        ret = shape_answer(ret, validated, fill_value, order, axis, func)
+        ret = shape_result(ret, validated, fill_value, order, axis, func)
         if is16 and user_dtype is None and is_float16_fill(fill_value):
             ret = round_float16(ret)
         ret = cast_unsigned_positions(ret, unsigned_positions)
         if narrowing_after is not None:
-            ret = narrow_answers(ret, narrowing_after.requested)
+            ret = narrow_results(ret, narrowing_after.requested)
         return ret
 
     return aggregate
@@ -461,7 +461,7 @@ class _CompiledGroupLoop(NamedTuple):
 
     loop: Callable[..., None]
     mt_loop: Callable[..., None]
-    answer_dtype: Callable[[np.dtype], np.dtype | None]
+    result_dtype: Callable[[np.dtype], np.dtype | None]
 
 
 def _compiled_group_loop(func: Callable[..., AScalar]) -> _CompiledGroupLoop:
@@ -471,7 +471,7 @@ def _compiled_group_loop(func: Callable[..., AScalar]) -> _CompiledGroupLoop:
     nb_func = nb.njit(func)
 
     @functools.cache
-    def answer_dtype(values_dtype: np.dtype) -> np.dtype | None:
+    def result_dtype(values_dtype: np.dtype) -> np.dtype | None:
         """The dtype numba infers for the answer of the callable over a group of ``values_dtype``, compiled
         for the very type the loop hands it; ``None`` for an answer that is no scalar of numpy.  Memoized:
         asking numba costs more than a small call."""
@@ -549,14 +549,14 @@ def _compiled_group_loop(func: Callable[..., AScalar]) -> _CompiledGroupLoop:
         for r in nb.prange(n_ranges):
             apply_range(edges[r], edges[r + 1], counts, starts, a_sorted, ret)
 
-    return _CompiledGroupLoop(loop, mt_loop, answer_dtype)
+    return _CompiledGroupLoop(loop, mt_loop, result_dtype)
 
 
 def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResult]:
     """The aggregation of a callable of the caller over the values of every
     group.  Not cached on disk: the captured callable has no stable key.
     """
-    jitfunc, mt_jitfunc, answer_dtype = _compiled_group_loop(func)
+    jitfunc, mt_jitfunc, result_dtype = _compiled_group_loop(func)
 
     def aggregate(
         group_idx: npt.NDArray[np.integer],
@@ -584,7 +584,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
 
         values_dtype = scalar_dtype(a)
         dtype, fill_value = resolve_callable_dtype_and_fill(
-            func, dtype, answer_dtype(values_dtype) if dtype is None else None, values_dtype, fill_value
+            func, dtype, result_dtype(values_dtype) if dtype is None else None, values_dtype, fill_value
         )
         check_call_result_fits_memory(validated, size, axis, None, dtype.itemsize)
         ret = np.full(flat_size, fill_value, dtype=dtype)
@@ -600,7 +600,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         else:
             jitfunc(group_idx, a, ret, skip_negative_idx)
 
-        return shape_answer(ret, validated, fill_value, order, axis, func)
+        return shape_result(ret, validated, fill_value, order, axis, func)
 
     return aggregate
 

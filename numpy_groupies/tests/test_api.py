@@ -15,7 +15,7 @@ import pytest
 
 from numpy_groupies import LossyConversionError, OutOfRangeError, npg_numpy, npg_purepy
 from numpy_groupies.fills import default_fill_value
-from numpy_groupies.functions import answers_one_per_item, answers_position, default_fill_values
+from numpy_groupies.functions import default_fill_values, has_one_result_per_item, has_position_result
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.registry import fill_value_key, function_names
 from numpy_groupies.tests.helpers import (
@@ -444,7 +444,7 @@ def _is_untaken_empty_labels_case(impl, func, size, layout, values):
     if layout != FLAT and func == "topk":
         return True
     # an answer per row has no row for a cell of a size of two dimensions: refused
-    if layout == TWO_DIMENSIONS and answers_one_per_item(func) and size is not None:
+    if layout == TWO_DIMENSIONS and has_one_result_per_item(func) and size is not None:
         return True
     # the list of no rows of pure python has no width of a row to compare
     return is_purepy(impl) and func == "topk" and size is None
@@ -921,7 +921,7 @@ def test_position_or_count_takes_an_integer_fill_alone(impl, func, dtype, fill_v
     whole one is a ``LossyConversionError``, any other fill (a sequence, a duration) a ``TypeError``.
     The values are numbers or dates alike."""
     name = func if isinstance(func, str) else {np.argmax: "argmax", len: "len"}[func]
-    is_position = answers_position(name)
+    is_position = has_position_result(name)
     group_idx = np.array([0, 2])
     a = np.array([1, 2]).astype(dtype)
     if refusal is not None:
@@ -958,7 +958,7 @@ def test_reference_takes_an_integer_fill_alone(func, dtype, fill_value, refusal)
             aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
         assert str(actual.value) == str(desired.value)
         return
-    message = FILL_NOT_POSITION if answers_position(func) else FILL_NOT_COUNT
+    message = FILL_NOT_POSITION if has_position_result(func) else FILL_NOT_COUNT
     with pytest.raises(refusal, match=re.escape(message.format(func=func, fill=fill_value))):
         aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
 

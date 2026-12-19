@@ -12,10 +12,10 @@ from collections.abc import Callable, Hashable
 from typing import TYPE_CHECKING, cast
 
 from numpy_groupies.functions import (
-    answers_flag,
     default_fill_values,
     forced_float_types,
     forced_real_float_types,
+    has_flag_result,
     nan,
 )
 from numpy_groupies.registry import FuncName, fill_value_key
@@ -164,7 +164,7 @@ def resolve_dtype_fill_value(
 def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None) -> None:
     """Refuse a fill the requested dtype does not hold, and a fill of a flag that is no flag:
     the two results known before the input.  Callables are held to their requested dtype too."""
-    target = dtype if dtype is not None else (bool if answers_flag(func_name) else None)
+    target = dtype if dtype is not None else (bool if has_flag_result(func_name) else None)
     if target is None or (dtype is None and fill_value is DEFAULT_FILL_VALUE):
         return
     key = cast("str | Callable[..., AScalar]", func_name)
@@ -211,7 +211,7 @@ def _resolve_call_fill_value(
     if values_dtype is not None:
         check_fill_kind(fill_value, values_dtype)
     check_position_or_count_fill(func_name, fill_value)
-    if answers_flag(func_name):
+    if has_flag_result(func_name):
         check_fill_is_one_value(func_name, fill_value, bool)
     check_requested_dtype(func_name, dtype, values_dtype)
     check_temporal_dtype(func_name, dtype, values_dtype)
@@ -229,7 +229,7 @@ def check_result_fill_value(
     """Refuse a fill value the result of ``dtype`` does not hold (``resolve_result_fill_number``);
     a flag's fill is checked against ``bool``.  ``requested``: the dtype is the caller's."""
     check_fill_is_one_value(func, fill_value, dtype)
-    if answers_flag(func):
+    if has_flag_result(func):
         resolve_result_fill_number(fill_value, bool, requested=True)
         return
     resolve_dtype_fill_value(resolve_result_fill_number(fill_value, dtype, requested), dtype)

@@ -8,7 +8,7 @@ from functools import partial
 import numpy as np
 import pytest
 
-from numpy_groupies.functions import answers_count, answers_flag, answers_one_per_item, answers_position
+from numpy_groupies.functions import has_count_result, has_flag_result, has_one_result_per_item, has_position_result
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import NAT_TICK as NAT
@@ -48,12 +48,12 @@ def _is_refused(func, call, kind):
     rejected = TEMPORAL_DATETIME_REJECTED if np.dtype(kind).kind == "M" else TEMPORAL_TIMEDELTA_REJECTED
     if func.removeprefix("nan") in rejected:
         return True
-    if answers_flag(func):
+    if has_flag_result(func):
         # a dtype of bool alone (validation.check_requested_dtype), and a fill
         # a bool holds (validation.resolve_result_fill_number)
         return "dtype" in CALLS[call] or CALLS[call].get("fill_value", 0) not in (0, 1)
     # (the collecting function answers objects, whatever the dtype)
-    return "dtype" in CALLS[call] and not (answers_position(func) or answers_count(func) or func == "array")
+    return "dtype" in CALLS[call] and not (has_position_result(func) or has_count_result(func) or func == "array")
 
 
 def _sweep(funcs, calls=tuple(CALLS)):
@@ -105,7 +105,7 @@ def _calls_along_axis(func, call, kind, dims=_TWO_D):
     for values, group_idx, axis, size in setups:
         kwargs = _kwargs(func, call)
         kwargs["skip_negative_idx"] = bool((group_idx < 0).any())
-        if not answers_one_per_item(func):
+        if not has_one_result_per_item(func):
             kwargs["size"] = size
         yield values, group_idx, axis, kwargs
 
@@ -130,7 +130,7 @@ def _labels(skip):
 def _has_no_place_in_matrix(func):
     """Whether a matrix of groups has no place for the answer of ``func``: an
     answer per value, and the topk, whose rows of k values it would need."""
-    return func == "topk" or answers_one_per_item(func)
+    return func == "topk" or has_one_result_per_item(func)
 
 
 _NO_PLACE_IN_MATRIX = [row for row in _ANSWERED_BY_RULE if _has_no_place_in_matrix(row[0])]

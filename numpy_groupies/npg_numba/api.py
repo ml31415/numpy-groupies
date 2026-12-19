@@ -10,12 +10,12 @@ import numpy.typing as npt
 
 from numpy_groupies.dtypes import cast_into_requested, is_temporal_input, resolve_narrowing, scalar_dtype
 from numpy_groupies.fills import DEFAULT_FILL_VALUE, resolve_call_fill_value, resolve_fill_value, unwrap_scalar_fill
-from numpy_groupies.functions import aggregate_common_doc, answers_position
+from numpy_groupies.functions import aggregate_common_doc, has_position_result
 from numpy_groupies.inputs import (
     check_call_result_fits_memory,
     position_marker,
     resolve_value_column,
-    shape_answer,
+    shape_result,
     validate_input,
 )
 from numpy_groupies.npg_numba.dispatching import dispatch
@@ -46,7 +46,7 @@ def _into_out(ret: AResult, out: AResult | None) -> AResult:
     return out
 
 
-def _flat_temporal_answer(
+def _aggregate_temporal_flat(
     temporal_op: Callable[..., tuple[AResult, AFillValue]],
     funcname: str,
     group_idx: npt.NDArray[np.integer],
@@ -83,7 +83,7 @@ def _flat_temporal_answer(
     narrowing = resolve_narrowing(funcname, dtype, scalar_dtype(flat_a), len(flat_idx), fill_value)
     if narrowing is not None:
         dtype = narrowing.computing
-    if answers_position(funcname):
+    if has_position_result(funcname):
         # the default of a position, resolved here, marks the absent groups
         # for the unraveling along the axis
         fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
@@ -102,7 +102,7 @@ def _flat_temporal_answer(
         skip_negative_idx=skip_negative_idx,
         **kwargs,
     )
-    ret = shape_answer(ret, validated, fill_value, order, axis, funcname)
+    ret = shape_result(ret, validated, fill_value, order, axis, funcname)
     return ret if narrowing is None else cast_into_requested(ret, narrowing.requested)
 
 
@@ -142,7 +142,7 @@ def aggregate(
     if temporal_op is not None and is_temporal_input(a):
         if axis is not None or np.ndim(a) > 1 or np.ndim(group_idx) > 1:
             return _into_out(
-                _flat_temporal_answer(
+                _aggregate_temporal_flat(
                     temporal_op,
                     cast("str", funcname),
                     group_idx,

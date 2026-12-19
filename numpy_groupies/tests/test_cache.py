@@ -669,8 +669,8 @@ def test_overload_implementations_are_registered():
         averaging._mean_state,
         averaging._word_of_value,
         averaging._add_to_mean,
-        averaging._answer_of_words,
-        averaging._answer_mean_groups,
+        averaging._mean_in_kind_of_fill,
+        averaging._write_integer_means,
         averaging._combine_mean_states,
         averaging._mean_of_group,
     ):

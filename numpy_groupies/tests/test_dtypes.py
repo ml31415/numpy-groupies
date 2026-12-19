@@ -8,8 +8,8 @@ import pytest
 
 from numpy_groupies.dtypes import (
     minimum_dtype,
-    resolve_answer_dtype,
     resolve_output_dtype,
+    resolve_output_dtype_for_input,
     widen_for_fill,
 )
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
@@ -558,7 +558,7 @@ def test_counts_and_positions_are_of_the_platform_width(func):
 
 
 def test_resolve_answer_dtype():
-    dtype = resolve_answer_dtype(None, "mean", np.arange(10, dtype=int), 10)
+    dtype = resolve_output_dtype_for_input(None, "mean", np.arange(10, dtype=int), 10)
     assert np.issubdtype(dtype, np.floating)
 
 

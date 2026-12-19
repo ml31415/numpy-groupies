@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from numpy_groupies import npg_numba, uaggregate
-from numpy_groupies.functions import answers_one_per_item, answers_position
+from numpy_groupies.functions import has_one_result_per_item, has_position_result
 from numpy_groupies.gathering import UAGGREGATE_SKIPS_NO_ROW
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
@@ -33,7 +33,7 @@ _ROW_FILL = -7.0
 
 def _fill_of(func):
     """The fill of the rows a function that answers per row skips, as the keywords of a call."""
-    return {"fill_value": _ROW_FILL} if answers_one_per_item(func) else {}
+    return {"fill_value": _ROW_FILL} if has_one_result_per_item(func) else {}
 
 
 def _is_refused_temporal(func, dtype):
@@ -60,7 +60,7 @@ def test_skipped_rows_are_in_no_group(impl, rng, func, size):
     a = rng.random(80)
     a[rng.random(80) < 0.1] = np.nan
     # the default fill of a skipped row, and the caller's
-    for kwargs in ({}, _fill_of(func)) if answers_one_per_item(func) else ({},):
+    for kwargs in ({}, _fill_of(func)) if has_one_result_per_item(func) else ({},):
         actual = _call(impl, group_idx, a, func, size=size, skip_negative_idx=True, **kwargs)
         desired = aggregate_ref(group_idx, a, func=func, size=size, skip_negative_idx=True, **kwargs)
         assert_same_result(actual, desired, func, atol=1e-12)
@@ -118,7 +118,7 @@ def test_every_label_negative(impl, func, a, labels):
     default one of the function."""
     is_temporal = a.dtype.kind in "mM"
     group_idx = np.array(labels)
-    if answers_one_per_item(func):
+    if has_one_result_per_item(func):
         row_fill = a[0] if is_temporal else _ROW_FILL
         for kwargs in ({"fill_value": row_fill}, {}):
             actual = _call(impl, group_idx, a, func, skip_negative_idx=True, **kwargs)
@@ -293,7 +293,7 @@ def test_labels_of_more_dimensions(impl, group_idx, a, func, kwargs, desired):
     actual = impl.aggregate(np.array(group_idx), a, func, skip_negative_idx=True, **kwargs)
     np.testing.assert_array_equal(actual, desired)
     assert actual.shape == np.shape(desired)
-    if "size" in kwargs and not answers_position(func):
+    if "size" in kwargs and not has_position_result(func):
         # the reference takes labels of more dimensions with a size - it
         # answers the positions flat, the package per dimension
         np.testing.assert_array_equal(
@@ -425,7 +425,7 @@ def test_skipped_rows_on_parallel_path(rng, func, values):
         a[: 3 * n // 4] = np.iinfo(np.int64).min
     actual = npg_numba.aggregate(group_idx, a, func, skip_negative_idx=True)
     desired = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True)
-    if answers_position(func):
+    if has_position_result(func):
         # the positions bit for bit
         np.testing.assert_array_equal(actual, desired)
     else:

@@ -10,7 +10,7 @@ import numpy.typing as npt
 
 from numpy_groupies.dtypes import is_duck_array
 from numpy_groupies.fills import resolve_fill_value
-from numpy_groupies.functions import answers_one_per_item, answers_position
+from numpy_groupies.functions import has_one_result_per_item, has_position_result
 from numpy_groupies.typing import AFillValue, AResult, AScalar, RavelOrder, ValidatedInput
 from numpy_groupies.validation import (
     AXIS_GROUP_IDX_NDIM,
@@ -91,7 +91,7 @@ def reads_as_position(fill_value: AFillValue) -> bool:
 def position_marker(validated: ValidatedInput, fill_value: AFillValue) -> AFillValue:
     """The fill value that marks the absent groups of an operation whose positions are unraveled
     afterwards: ``-1`` where the fill could be a position (``reads_as_position``), the fill itself
-    otherwise.  ``shape_answer`` tells absent groups by this value and writes the fill after unraveling.
+    otherwise.  ``shape_result`` tells absent groups by this value and writes the fill after unraveling.
     """
     if validated.unravel_shape is not None and reads_as_position(fill_value):
         return -1
@@ -109,7 +109,7 @@ def resolve_positions_dtype(
     ``cast_unsigned_positions``; ``None`` for every call but positions asked in an unsigned dtype.
     No unsigned dtype holds -1, the mark of an absent group, so those are found in intp.
     """
-    if dtype is None or not answers_position(func_name) or np.dtype(dtype).kind != "u":
+    if dtype is None or not has_position_result(func_name) or np.dtype(dtype).kind != "u":
         return dtype, fill_value, None
     return np.dtype(np.intp), -1, (np.dtype(dtype), fill_value)
 
@@ -147,7 +147,7 @@ def skipped_rows_marker(func_name: str | Callable[..., AScalar] | None, fill_val
     could be a position (the default, or ``reads_as_position``), every other fill as it is."""
     if (
         isinstance(func_name, str)
-        and answers_position(func_name)
+        and has_position_result(func_name)
         and (isinstance(fill_value, DefaultFillMarker) or reads_as_position(fill_value))
     ):
         return -1
@@ -157,14 +157,14 @@ def skipped_rows_marker(func_name: str | Callable[..., AScalar] | None, fill_val
 def fill_after_skipping(
     func_name: str | Callable[..., AScalar] | None,
     fill_value: AFillValue,
-    answered_fill: AFillValue,
+    fill_in_result: AFillValue,
     keep: npt.NDArray[np.bool_] | None,
 ) -> AFillValue:
     """The fill of a temporal result: the caller's fill, its default resolved, where a position was asked
-    with the mark -1 (``skipped_rows_marker``), else ``answered_fill``, the fill the operation read."""
-    if keep is not None and isinstance(func_name, str) and answers_position(func_name):
+    with the mark -1 (``skipped_rows_marker``), else ``fill_in_result``, the fill the operation read."""
+    if keep is not None and isinstance(func_name, str) and has_position_result(func_name):
         return resolve_fill_value(func_name, fill_value, np.dtype(np.intp))
-    return answered_fill
+    return fill_in_result
 
 
 def restore_skipped_rows(
@@ -181,14 +181,14 @@ def restore_skipped_rows(
     """
     if keep is None or not isinstance(func_name, str):
         return ret
-    if answers_position(func_name):
+    if has_position_result(func_name):
         positions = cast("npt.NDArray[np.integer]", ret)
         found = positions >= 0
         # (a position may be asked of in a float dtype)
         positions[found] = np.flatnonzero(keep)[positions[found].astype(np.intp)]
         positions[~found] = cast("int | np.integer | np.bool_", absent)
         return ret
-    if answers_one_per_item(func_name):
+    if has_one_result_per_item(func_name):
         row_fill: Any = fill_value
         if not np.isscalar(row_fill):
             # (the sort resolves no scalar fill: an empty string or a zero)
@@ -199,7 +199,7 @@ def restore_skipped_rows(
     return ret
 
 
-def shape_answer(
+def shape_result(
     ret: AResult,
     validated: ValidatedInput,
     fill_value: AFillValue,
@@ -242,7 +242,7 @@ def _check_cells_fit_memory(dims: Iterable[Any], func_name: str | None) -> None:
     numpy's words; ``check_call_result_fits_memory`` asks again with the bytes of the answer.  A result per
     row has no cell per group.  Labels ``[[0, 2**63], [0, 1]]`` of uint64 ask for ``2**64 + 2`` cells.
     """
-    if not answers_one_per_item(func_name):
+    if not has_one_result_per_item(func_name):
         # (counted in python: numpy's product of the dimensions wraps)
         check_result_fits_memory(math.prod(int(dim) for dim in dims), 1)
 
@@ -409,7 +409,7 @@ def _validate_along_axis(
     is_multidim_values = ndim_a > 1
     orig_shape = a.shape if is_multidim_values else group_idx.shape
     # 1-D values have nothing to unravel
-    unravel_shape = orig_shape if answers_position(func_name) and is_multidim_values else None
+    unravel_shape = orig_shape if has_position_result(func_name) and is_multidim_values else None
 
     n_groups = count_groups(group_idx) if size is None else size
     # the groups along the axis in every cell across it
@@ -420,7 +420,7 @@ def _validate_along_axis(
     )
     flat_size = np.prod(size)
     ndim_idx = ndim_a
-    one_to_one = is_multidim_values and answers_one_per_item(func_name)
+    one_to_one = is_multidim_values and has_one_result_per_item(func_name)
     size = orig_shape if one_to_one else size
     ravel_order = order if one_to_one else "C"
     return ValidatedInput(
@@ -501,7 +501,7 @@ def check_call_result_fits_memory(
     is_flat = axis is None and validated.ndim_idx <= 1
     # (counted in python: numpy's product of the dimensions wraps)
     n_groups = int(validated.flat_size) if is_flat else math.prod(int(dim) for dim in np.ravel(validated.size))
-    if not is_result_beyond_memory(n_groups, itemsize) or answers_one_per_item(func):
+    if not is_result_beyond_memory(n_groups, itemsize) or has_one_result_per_item(func):
         return
     if size is not None and is_flat:
         # (a label beyond the size first, also where the caller left the bounds to the kernels)

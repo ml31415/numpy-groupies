@@ -42,35 +42,35 @@ def apply_callable_per_group(
     (``dtypes.resolve_callable_dtype_and_fill``); an answer of that dtype larger than the memory of the
     machine is refused before it is allocated (``validation.check_result_fits_memory``)."""
     groups = array_op(group_idx, a, size, ())
-    answered = [i for i, grp in enumerate(groups) if np.ndim(grp) == 1 and len(grp) > 0]
-    answers = [func(groups[i]) for i in answered]
-    answer_dtype = None
+    groups_with_values = [i for i, grp in enumerate(groups) if np.ndim(grp) == 1 and len(grp) > 0]
+    results = [func(groups[i]) for i in groups_with_values]
+    result_dtype = None
     if dtype is None:
-        answer_dtype = _resolve_answers_dtype(func, answers, scalar_dtype(a))
-    dtype, fill_value = resolve_callable_dtype_and_fill(func, dtype, answer_dtype, scalar_dtype(a), fill_value)
+        result_dtype = _resolve_callable_results_dtype(func, results, scalar_dtype(a))
+    dtype, fill_value = resolve_callable_dtype_and_fill(func, dtype, result_dtype, scalar_dtype(a), fill_value)
     check_result_fits_memory(size, np.dtype(dtype).itemsize)
     ret = np.full(size, fill_value, dtype=dtype)
 
     # an answer beyond a narrower float dtype is its infinity, as in the named functions
     with np.errstate(over="ignore"):
-        for i, answer in zip(answered, answers):
-            ret[i] = answer
+        for i, result in zip(groups_with_values, results):
+            ret[i] = result
     return ret
 
 
-def _resolve_answers_dtype(
-    func: Callable[..., AScalar], answers: list[AScalar], values_dtype: np.dtype
+def _resolve_callable_results_dtype(
+    func: Callable[..., AScalar], results: list[AScalar], values_dtype: np.dtype
 ) -> np.dtype | None:
     """The dtype numpy gives the answers of the callable together; where no group answers, the dtype of its
     answer for no values, as numba infers it from the type of the values. ``None`` where the callable answers
     no values with an exception (``x[0]``) or the answers are a sequence per group."""
-    if not answers:
+    if not results:
         try:
-            answers = [func(np.empty(0, dtype=values_dtype))]
+            results = [func(np.empty(0, dtype=values_dtype))]
         except Exception:  # noqa: BLE001 - any refusal of no values by the callable of the caller
             return None
-    answers_array = np.asarray(answers)
-    return answers_array.dtype if answers_array.ndim == 1 else None
+    results_array = np.asarray(results)
+    return results_array.dtype if results_array.ndim == 1 else None
 
 
 def blocks_to_object_array(
