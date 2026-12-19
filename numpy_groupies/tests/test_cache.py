@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
 import weakref
 from collections.abc import Callable, Sequence
@@ -136,12 +137,12 @@ def test_sweep_answers_where_backend_is_gone(tmp_path):
     cache.mkdir(parents=True)
     (cache / "a.nbi").write_text("index")
     tree = _source_tree(tmp_path / "tree", ("old.nbi",))
-    script = (
-        "from pathlib import Path\n"
-        "import numpy_groupies as npg\n"
-        "assert npg.npg_numba is None, 'the backend should not be there'\n"
-        f"assert npg.purge_cache(cache_dir=Path({str(cache)!r}), source_tree=Path({str(tree)!r})) == 2\n"
-    )
+    script = textwrap.dedent(f"""\
+        from pathlib import Path
+        import numpy_groupies as npg
+        assert npg.npg_numba is None, 'the backend should not be there'
+        assert npg.purge_cache(cache_dir=Path({str(cache)!r}), source_tree=Path({str(tree)!r})) == 2
+        """)
     result = subprocess.run(
         [sys.executable, "-c", script],
         capture_output=True,
@@ -176,11 +177,11 @@ def test_every_dispatcher_caches_in_directory_of_package():
 
 def test_cache_of_kernel_lands_in_directory_and_is_used(tmp_path):
     """A kernel compiles into the directory, and the next process finds it there."""
-    script = (
-        "import numpy as np\n"
-        "from numpy_groupies.npg_numba import aggregate\n"
-        "aggregate(np.arange(1000), np.random.random(1000), func='sum')\n"
-    )
+    script = textwrap.dedent("""\
+        import numpy as np
+        from numpy_groupies.npg_numba import aggregate
+        aggregate(np.arange(1000), np.random.random(1000), func='sum')
+        """)
     env = {**os.environ, "NUMBA_CACHE_DIR": str(tmp_path)}
 
     def run() -> None:
@@ -617,16 +618,18 @@ def test_identity_of_dispatcher_is_same_in_every_process(tmp_path):
     a file, as the source of a function given on the command line cannot be read."""
     script = tmp_path / "probe_identity.py"
     script.write_text(
-        "from numpy_groupies.npg_numba.jit import njit_stable\n"
-        "\n"
-        "def build():\n"
-        "    def helper(x):\n"
-        "        return x + 1\n"
-        "\n"
-        "    def caller(x):\n"
-        "        return helper(x)\n"
-        "\n"
-        "    return njit_stable(caller, name='probe_stable')\n"
+        textwrap.dedent("""\
+            from numpy_groupies.npg_numba.jit import njit_stable
+
+            def build():
+                def helper(x):
+                    return x + 1
+
+                def caller(x):
+                    return helper(x)
+
+                return njit_stable(caller, name='probe_stable')
+            """)
     )
     sys.path.insert(0, str(tmp_path))
     try:
@@ -762,56 +765,56 @@ def _import_probe(tmp_path: Path, answer: Callable[[ModuleType], str]) -> str:
             del sys.modules[name]
 
 
-_HELPERS = (
-    "from typing import NamedTuple\n"
-    "\n"
-    "from numba import types\n"
-    "from numba.extending import intrinsic\n"
-    "\n"
-    "from numpy_groupies.npg_numba.jit import njit_stable\n"
-    "\n"
-    "SCALE = 2.0\n"
-    "\n"
-    "class State(NamedTuple):\n"
-    "    total: float\n"
-    "\n"
-    "@njit_stable\n"
-    "def pinned(x):\n"
-    "    return x + 1.0\n"
-    "\n"
-    "def plain(x):\n"
-    "    return x * 3.0\n"
-    "\n"
-    "@intrinsic\n"
-    "def doubled(typingctx, x):\n"
-    "    def codegen(context, builder, signature, args):\n"
-    "        return builder.fadd(args[0], args[0])\n"
-    "    return types.float64(types.float64), codegen\n"
-)
+_HELPERS = textwrap.dedent("""\
+    from typing import NamedTuple
 
-_MAIN = (
-    "import numba as nb\n"
-    "import numpy as np\n"
-    "\n"
-    "from probe_pkg import helpers\n"
-    "from probe_pkg.helpers import SCALE, State, doubled, pinned\n"
-    "\n"
-    "unpinned = nb.njit(helpers.plain)\n"
-    "\n"
-    "def caller(x):\n"
-    "    return State(np.sqrt(pinned(x) * SCALE) + unpinned(x) + doubled(x)).total\n"
-    "\n"
-    "def through_module(x):\n"
-    "    return helpers.pinned(x)\n"
-    "\n"
-    "def with_default(x, scale=helpers.SCALE):\n"
-    "    return x * scale\n"
-    "\n"
-    "HELPERS = (pinned, unpinned)\n"
-    "\n"
-    "def through_tuple(x):\n"
-    "    return HELPERS[0](x)\n"
-)
+    from numba import types
+    from numba.extending import intrinsic
+
+    from numpy_groupies.npg_numba.jit import njit_stable
+
+    SCALE = 2.0
+
+    class State(NamedTuple):
+        total: float
+
+    @njit_stable
+    def pinned(x):
+        return x + 1.0
+
+    def plain(x):
+        return x * 3.0
+
+    @intrinsic
+    def doubled(typingctx, x):
+        def codegen(context, builder, signature, args):
+            return builder.fadd(args[0], args[0])
+        return types.float64(types.float64), codegen
+    """)
+
+_MAIN = textwrap.dedent("""\
+    import numba as nb
+    import numpy as np
+
+    from probe_pkg import helpers
+    from probe_pkg.helpers import SCALE, State, doubled, pinned
+
+    unpinned = nb.njit(helpers.plain)
+
+    def caller(x):
+        return State(np.sqrt(pinned(x) * SCALE) + unpinned(x) + doubled(x)).total
+
+    def through_module(x):
+        return helpers.pinned(x)
+
+    def with_default(x, scale=helpers.SCALE):
+        return x * scale
+
+    HELPERS = (pinned, unpinned)
+
+    def through_tuple(x):
+        return HELPERS[0](x)
+    """)
 
 
 def test_identity_of_dispatcher_covers_what_it_reaches(tmp_path):
@@ -830,7 +833,11 @@ def test_identity_of_dispatcher_covers_what_it_reaches(tmp_path):
     for change, (old, new) in changes.items():
         changed = _probe_identity(tmp_path, {"helpers": _HELPERS.replace(old, new), "main": _MAIN})
         assert changed != plain, change
-    unreached = _HELPERS + "\ndef unreached(x):\n    return x\n"
+    unreached = _HELPERS + textwrap.dedent("""\
+
+        def unreached(x):
+            return x
+        """)
     assert _probe_identity(tmp_path, {"helpers": unreached, "main": _MAIN}) == plain
 
 
@@ -856,19 +863,19 @@ def test_identity_of_dispatcher_covers_helper_defined_further_down(tmp_path):
     """A helper defined below its caller is not there yet when the caller is
     jitted at the import: the whole module stands for it, with what it imported
     from the package - a change of either changes the identity."""
-    main = (
-        "from numpy_groupies.npg_numba.jit import njit_stable\n"
-        "\n"
-        "from probe_pkg.helpers import pinned\n"
-        "\n"
-        "@njit_stable\n"
-        "def caller(x):\n"
-        "    return below(x)\n"
-        "\n"
-        "@njit_stable\n"
-        "def below(x):\n"
-        "    return pinned(x)\n"
-    )
+    main = textwrap.dedent("""\
+        from numpy_groupies.npg_numba.jit import njit_stable
+
+        from probe_pkg.helpers import pinned
+
+        @njit_stable
+        def caller(x):
+            return below(x)
+
+        @njit_stable
+        def below(x):
+            return pinned(x)
+        """)
 
     def identity(helpers: str, main: str) -> str:
         package = tmp_path / "probe_pkg"
@@ -906,7 +913,12 @@ def test_index_naming_what_is_gone_is_a_miss(tmp_path):
     """An index whose pickle names a class that is gone (a rename) is read as an
     empty one - numba unpickles it before it checks the source stamp, and the
     error would break the call instead of compiling anew."""
-    (tmp_path / "probe_gone.py").write_text("class Gone:\n    pass\n")
+    (tmp_path / "probe_gone.py").write_text(
+        textwrap.dedent("""\
+            class Gone:
+                pass
+            """)
+    )
     sys.path.insert(0, str(tmp_path))
     try:
         gone = importlib.import_module("probe_gone")
@@ -960,26 +972,28 @@ def test_identities_are_the_same_with_every_seed_of_the_hashes(tmp_path):
     (the typing of mean and std), as a function of a user does."""
     probe = tmp_path / "probe_seed.py"
     probe.write_text(
-        "import numpy_groupies.npg_numba as npg_numba\n"
-        "\n"
-        "def zscore(group_idx, values):\n"
-        "    m = npg_numba.mean(group_idx, values)\n"
-        "    s = npg_numba.std(group_idx, values)\n"
-        "    return (values - m[group_idx]) / s[group_idx]\n"
+        textwrap.dedent("""\
+            import numpy_groupies.npg_numba as npg_numba
+
+            def zscore(group_idx, values):
+                m = npg_numba.mean(group_idx, values)
+                s = npg_numba.std(group_idx, values)
+                return (values - m[group_idx]) / s[group_idx]
+            """)
     )
-    script = (
-        "import gc, importlib.util, sys\n"
-        "import numba\n"
-        "spec = importlib.util.spec_from_file_location('numpy_groupies.probe_seed', sys.argv[1])\n"
-        "module = importlib.util.module_from_spec(spec)\n"
-        "sys.modules[spec.name] = module\n"
-        "spec.loader.exec_module(module)\n"
-        "from numpy_groupies.npg_numba.jit import njit_stable\n"
-        "uuids = [str(njit_stable(module.zscore)._uuid)]\n"
-        "gc.collect()\n"
-        "uuids += sorted(str(o._uuid) for o in gc.get_objects() if isinstance(o, numba.core.registry.CPUDispatcher))\n"
-        "print(' '.join(uuids))\n"
-    )
+    script = textwrap.dedent("""\
+        import gc, importlib.util, sys
+        import numba
+        spec = importlib.util.spec_from_file_location('numpy_groupies.probe_seed', sys.argv[1])
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        from numpy_groupies.npg_numba.jit import njit_stable
+        uuids = [str(njit_stable(module.zscore)._uuid)]
+        gc.collect()
+        uuids += sorted(str(o._uuid) for o in gc.get_objects() if isinstance(o, numba.core.registry.CPUDispatcher))
+        print(' '.join(uuids))
+        """)
     answers = []
     for seed in ("1", "2", "3"):
         environment = dict(os.environ, PYTHONHASHSEED=seed)

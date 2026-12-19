@@ -37,6 +37,7 @@ import os
 import statistics
 import subprocess
 import sys
+import textwrap
 import time
 
 import numba as nb
@@ -623,17 +624,17 @@ def run_scaling(sizes, thread_counts) -> None:
     """Print the time of a sum per thread count, one process each: the
     spinning pool of a finished region would disturb the next count in the
     same process."""
-    script = (
-        "import sys, timeit, numpy as np\n"
-        "from numpy_groupies import npg_numba\n"
-        "n = int(sys.argv[1])\n"
-        "rng = np.random.default_rng(0)\n"
-        "gi = rng.integers(0, 1000, n); a = rng.random(n)\n"
-        "call = lambda: npg_numba.aggregate(gi, a, func=np.sum)\n"
-        "for _ in range(3): call()\n"
-        "times = sorted(timeit.Timer(call).repeat(repeat=20, number=10))\n"
-        "print(min(times) * 1000 / 10, times[len(times) // 2] * 1000 / 10)\n"
-    )
+    script = textwrap.dedent("""\
+        import sys, timeit, numpy as np
+        from numpy_groupies import npg_numba
+        n = int(sys.argv[1])
+        rng = np.random.default_rng(0)
+        gi = rng.integers(0, 1000, n); a = rng.random(n)
+        call = lambda: npg_numba.aggregate(gi, a, func=np.sum)
+        for _ in range(3): call()
+        times = sorted(timeit.Timer(call).repeat(repeat=20, number=10))
+        print(min(times) * 1000 / 10, times[len(times) // 2] * 1000 / 10)
+        """)
     pool = nb.get_num_threads()
     print(f"--- the scaling of the threads: {len(thread_counts)} thread counts x {len(sizes)} sizes ---", flush=True)
     print("    one process per thread count - the pool spins after a region and would disturb the next one", flush=True)
