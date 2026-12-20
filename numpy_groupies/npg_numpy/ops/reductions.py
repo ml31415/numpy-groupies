@@ -7,6 +7,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import (
+    has_wide_longdouble,
     is_complex_input,
     maxval,
     minval,
@@ -27,6 +28,20 @@ def fold_at(
     if values_dtype is not None and np.can_cast(values_dtype, ret.dtype):
         a = cast("npt.NDArray[Any]", a).astype(ret.dtype, copy=False)
     ufunc.at(ret, group_idx, a)
+
+
+def sum_real_groups(
+    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int, dtype: npt.DTypeLike | None = None
+) -> npt.NDArray[np.floating]:
+    """The sum of the real values of every group. The weights of bincount are float64:
+    wider values or a wider answer need a longdouble accumulator."""
+    if has_wide_longdouble(a.dtype, dtype):
+        ret = np.zeros(size, dtype=np.longdouble)
+        np.add.at(ret, group_idx, a.astype(np.longdouble, copy=False))
+        return ret
+    return cast(
+        "npt.NDArray[np.floating]", np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", a), minlength=size)
+    )
 
 
 def sum_complex_groups(
@@ -70,9 +85,7 @@ def sum_op(
             ret = np.zeros(size, dtype=dtype)
             np.add.at(ret, group_idx, a.astype(dtype, copy=False))
         else:
-            ret = np.bincount(group_idx, weights=cast("npt.NDArray[np.integer]", a), minlength=size).astype(
-                dtype, copy=False
-            )
+            ret = sum_real_groups(group_idx, a, size, dtype).astype(dtype, copy=False)
 
     if fill_value != 0:
         fill_untouched(group_idx, ret, fill_value)
@@ -288,7 +301,12 @@ def sumofsquares_op(
 ) -> npt.NDArray[np.floating]:
     if np.issubdtype(a.dtype, np.integer):
         a = a.astype(dtype, copy=False)
-    if is_complex_input(a):
+    if has_wide_longdouble(a.dtype, dtype):
+        sq = np.square(a.real, dtype=np.longdouble)
+        if is_complex_input(a):
+            sq += np.square(a.imag, dtype=np.longdouble)
+        ret = sum_real_groups(group_idx, sq, size)
+    elif is_complex_input(a):
         # the squared magnitude |a|^2, real like np.var
         # Widen both components before squaring, without dropping the imaginary part.
         wide = a.dtype.type is np.complex64 and np.dtype(dtype).type in (np.float64, np.complex128)

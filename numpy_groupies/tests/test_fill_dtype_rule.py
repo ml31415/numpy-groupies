@@ -710,6 +710,23 @@ _CALLS_COMPUTED_IN_RESULT_DTYPE = [
         {"func": "nansumofsquares", "dtype": np.complex128},
     ),
 ]
+if np.dtype(np.longdouble).itemsize > np.dtype(np.float64).itemsize:
+    SQUARES64 = np.array([2.0**600, 3.0, 2.0**-600])
+    _CALLS_COMPUTED_IN_RESULT_DTYPE += [
+        # The first group sums to one more than float64 can hold exactly.
+        *_calls(np.array([2.0**53, 1.0, 3.0]), dtype=np.longdouble)({"func": "sum"}, {"func": "mean"}, {"func": "max"}),
+        *_calls(np.array([2**53 + 1, -(2**53), 3], dtype=np.longdouble))(
+            {"func": "sum"},
+            {"func": "sum", "dtype": np.float64},
+            {"func": "mean"},
+            {"func": "max"},
+            {"func": "var"},
+            {"func": "std"},
+            {"func": "sumofsquares"},
+        ),
+        *_calls(SQUARES64, np.array([0, 1, 2]))({"func": "sumofsquares", "dtype": np.longdouble}),
+        *_calls(1j * SQUARES64, np.array([0, 1, 2]))({"func": "nansumofsquares", "dtype": np.longdouble}),
+    ]
 
 
 @not_purepy

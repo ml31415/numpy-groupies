@@ -101,6 +101,8 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   `mean`, `var`, `std`, `median`, `quantile` and their relatives of integers.
 - A float result asked for in a narrower float dtype is rounded to it (`float64` values, `dtype=float32`), as it is of
   the same kind. An exact integer mean asked for in `float32` is rounded twice, through `float64`.
+- Where `longdouble` is wider than `float64`, Numba hands calls of `aggregate` with `longdouble` values or
+  `dtype=longdouble` to the NumPy implementation.
 - `dtype=object` is a `TypeError`, except for `array` and callables. `sort` and `topk` take no `dtype`.
 
 ### Callables of the caller

@@ -65,6 +65,15 @@ _next_float_dtype = {
 }
 
 TEMPORAL_SCALARS: tuple[type, ...] = (np.datetime64, np.timedelta64)
+_WIDE_LONGDOUBLE = np.dtype(np.longdouble).itemsize > np.dtype(np.float64).itemsize
+
+
+def has_wide_longdouble(values_dtype: np.dtype | None, dtype: npt.DTypeLike | None) -> bool:
+    """Whether the values or the requested dtype use a longdouble wider than float64."""
+    return _WIDE_LONGDOUBLE and (
+        (values_dtype is not None and values_dtype.type is np.longdouble)
+        or (dtype is not None and np.dtype(dtype).type is np.longdouble)
+    )
 
 
 def is_temporal_input(a: Any) -> bool:
