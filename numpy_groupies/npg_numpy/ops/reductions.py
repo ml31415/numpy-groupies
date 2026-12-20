@@ -290,14 +290,19 @@ def sumofsquares_op(
         a = a.astype(dtype, copy=False)
     if is_complex_input(a):
         # the squared magnitude |a|^2, real like np.var
-        sq = a.real**2
-        sq += a.imag**2
+        # Widen both components before squaring, without dropping the imaginary part.
+        wide = a.dtype.type is np.complex64 and np.dtype(dtype).type in (np.float64, np.complex128)
+        sq = np.square(a.real, dtype=np.float64 if wide else None)
+        sq += np.square(a.imag, dtype=np.float64 if wide else None)
         ret = np.bincount(group_idx, weights=sq, minlength=size)
     elif np.dtype(dtype).kind in "iu":
         # integer squares accumulate in the integer dtype: float64 weights would round
         ret = np.zeros(size, dtype=np.dtype(dtype))
         np.add.at(ret, group_idx, a.astype(np.dtype(dtype)) ** 2)
-    elif a.dtype.kind == "f" and a.dtype.itemsize < np.dtype(dtype).itemsize <= np.dtype(np.float64).itemsize:
+    elif a.dtype.kind == "f" and (
+        a.dtype.itemsize < np.dtype(dtype).itemsize <= np.dtype(np.float64).itemsize
+        or (a.dtype.itemsize < np.dtype(np.float64).itemsize and np.dtype(dtype).type is np.complex128)
+    ):
         # the square of a narrower float rounds, overflows or underflows in its
         # own dtype - the wider dtype is computed in from the start (the
         # weights of bincount are float64, which holds a float32 result too)

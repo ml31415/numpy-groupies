@@ -665,6 +665,7 @@ BEYOND_2_53 = np.array([2**53 + 1, 1, 1, 7])
 # shows
 SQUARES16 = np.array([181.0, 300.0, 2.0**-14], dtype=np.float16)
 SQUARES32 = np.array([4097.0, 2.0**90, 2.0**-90], dtype=np.float32)
+SQUARES_COMPLEX64 = np.array([1 + 3j, 1j * 2.0**90, 1j * 2.0**-90], dtype=np.complex64)
 _CALLS_COMPUTED_IN_RESULT_DTYPE = [
     *[
         (np.array([0, 0, 1, 0]), values, {"func": func, "dtype": dtype})
@@ -693,10 +694,20 @@ _CALLS_COMPUTED_IN_RESULT_DTYPE = [
         {"func": "sumofsquares", "dtype": np.float32},
         {"func": "sumofsquares", "dtype": np.float64},
         {"func": "nansumofsquares", "dtype": np.float64},
+        {"func": "sumofsquares", "dtype": np.complex128},
+        {"func": "nansumofsquares", "dtype": np.complex128},
+    ),
+    *_calls(SQUARES_COMPLEX64, np.array([0, 1, 2]))(
+        {"func": "sumofsquares", "dtype": np.float64},
+        {"func": "nansumofsquares", "dtype": np.float64},
+        {"func": "sumofsquares", "dtype": np.complex128},
+        {"func": "nansumofsquares", "dtype": np.complex128},
     ),
     *_calls(SQUARES32, np.array([0, 1, 2]))(
         {"func": "sumofsquares", "dtype": np.float64},
         {"func": "nansumofsquares", "dtype": np.float64},
+        {"func": "sumofsquares", "dtype": np.complex128},
+        {"func": "nansumofsquares", "dtype": np.complex128},
     ),
 ]
 
