@@ -301,6 +301,7 @@ def sumofsquares_op(
 ) -> npt.NDArray[np.floating]:
     if np.issubdtype(a.dtype, np.integer):
         a = a.astype(dtype, copy=False)
+    ret: npt.NDArray[np.number]
     if has_wide_longdouble(a.dtype, dtype):
         sq = np.square(a.real, dtype=np.longdouble)
         if is_complex_input(a):
