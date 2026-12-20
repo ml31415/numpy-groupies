@@ -330,6 +330,11 @@ _ANSWERED_CALLS = [
         {"func": "max", "fill_value": -128, "dtype": np.int8},
     ),
     *_calls(FLOATS)({"func": "mean", "fill_value": 1.5, "dtype": np.complex128}),
+    # The squares are real, but the fill of a complex result need not be.
+    *_calls(INTS)(
+        {"func": "sumofsquares", "dtype": np.complex128, "fill_value": 1j},
+        {"func": "nansumofsquares", "dtype": np.complex128, "fill_value": np.complex128(1j)},
+    ),
     # the default fill of the dtype asked for, a python type as the dtype
     *_calls(INTS)(
         {"func": "first", "dtype": np.int16},
