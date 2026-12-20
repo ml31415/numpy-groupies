@@ -195,8 +195,9 @@ def resolve_call_fill_value(
     key = (func_name, fill_key, type(fill_value), dtype, values_dtype)
     try:
         hash(key)
-    except (TypeError, ValueError):
-        # an unhashable fill or dtype: no memo
+    except (TypeError, ValueError, OverflowError):
+        # an unhashable fill or dtype, or a date or a duration that does not hash
+        # (an OverflowError): no memo
         return _resolve_call_fill_value(func_name, fill_value, dtype, values_dtype)
     return _resolve_call_fill_value_cached(*cast("tuple[Hashable, ...]", key))
 
@@ -213,7 +214,7 @@ def temporal_fill_key(fill_value: AFillValue) -> tuple[str, int] | None:
     """
     import numpy as np
 
-    held = cast("np.generic", fill_value)
+    held = cast("np.datetime64 | np.timedelta64", fill_value)
     if np.datetime_data(held.dtype)[0] == "generic":
         return None
     return held.dtype.str, int(held.view(np.int64))
