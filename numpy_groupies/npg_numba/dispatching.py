@@ -257,8 +257,10 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
     ) -> tuple[Narrowing | None, Narrowing | None]:
         """The narrowing into a requested narrower dtype, and the one
         left to a pass after the kernel: a running kernel writes into the
-        narrower dtype itself."""
-        narrowing = resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value)
+        narrower dtype itself.  An extreme of floats asked for in a wider
+        float dtype is computed in the dtype of the values as well: its
+        kernel compares values and result of one width."""
+        narrowing = resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value, widens_extremes=True)
         return narrowing, None if handle.narrows_at_write else narrowing
 
     def compose_narrowed_result_with_placeholders(

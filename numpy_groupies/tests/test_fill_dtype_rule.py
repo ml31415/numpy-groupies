@@ -466,6 +466,18 @@ _ANSWERED_CALLS = [
     ],
     *_calls(FLOATS32)({"func": "mean", "fill_value": -1e300}, {"func": "var", "fill_value": 1e39}),
     *_calls(FLOATS.astype(np.complex64))({"func": "first", "fill_value": 1e300j}),
+    # an extreme of float32 values asked for in float64, a nan among them: computed in float32 where it holds
+    # the fill, in float64 where it does not
+    *[
+        (
+            group_idx,
+            np.array([np.nan, 1.5, 3.0], dtype=np.float32),
+            {"func": func, **fill, **kwargs, "dtype": np.float64},
+        )
+        for func, group_idx, kwargs in _FILLING
+        if func.removeprefix("nan").removeprefix("cum") in ("min", "max")
+        for fill in ({}, {"fill_value": 0.1}, {"fill_value": 1e300})
+    ],
     *_calls(FLOATS)(
         {"func": "max", "fill_value": 0.1, "dtype": np.float32},
         {"func": "first", "fill_value": 3.4028235e38, "dtype": np.float32},

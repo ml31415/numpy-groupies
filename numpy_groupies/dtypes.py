@@ -423,9 +423,14 @@ def _resolve_float_narrowing_dtype(func: str, requested: np.dtype, a_dtype: np.d
     return np.promote_types(derived, requested)
 
 
+# the extremes, plain and running: a group is answered with one of its values, unchanged
+_EXTREMES = frozenset(prefix + name for prefix in ("", "nan") for name in ("min", "max", "cummin", "cummax"))
+
+
 class Narrowing(NamedTuple):
-    """The dtypes of a call computed in one dtype and cast into a narrower one: the computing
-    dtype, the requested one, and whether the computing one holds the fill."""
+    """The dtypes of a call computed in one dtype and cast into a narrower one (or into a wider one,
+    ``_resolve_extreme_widening``): the computing dtype, the requested one, and whether the computing one
+    holds the fill."""
 
     computing: np.dtype
     requested: np.dtype
@@ -438,8 +443,10 @@ def resolve_narrowing(
     a_dtype: np.dtype,
     n_rows: int,
     fill_value: AFillValue,
+    widens_extremes: bool = False,
 ) -> Narrowing | None:
-    """The narrowing of a call (``resolve_narrowing_dtype``), or ``None``.
+    """The narrowing of a call (``resolve_narrowing_dtype``), or ``None``; with ``widens_extremes`` an
+    extreme of floats asked for in a wider float dtype as well (``_resolve_extreme_widening``).
 
     Memoized for hashable arguments; the type of the fill is part of the key (``5 == 5.0``).
     """
@@ -449,9 +456,15 @@ def resolve_narrowing(
         hash((func, dtype, fill_value))
     except (TypeError, ValueError):
         # an unhashable fill or dtype; a duration of numpy's generic unit does not hash
-        return _resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value)
+        return _resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value, widens_extremes)
     return _resolve_narrowing_cached(
-        func, cast("Hashable", dtype), a_dtype, n_rows, cast("Hashable", fill_value), cast("Hashable", type(fill_value))
+        func,
+        cast("Hashable", dtype),
+        a_dtype,
+        n_rows,
+        cast("Hashable", fill_value),
+        cast("Hashable", type(fill_value)),
+        widens_extremes,
     )
 
 
@@ -463,16 +476,26 @@ def _resolve_narrowing_cached(
     n_rows: int,
     fill_value: Hashable,
     fill_type: Hashable,
+    widens_extremes: bool,
 ) -> Narrowing | None:
     # (``fill_type`` is a part of the key alone)
-    return _resolve_narrowing(func, cast("npt.DTypeLike", dtype), a_dtype, n_rows, cast("AFillValue", fill_value))
+    return _resolve_narrowing(
+        func, cast("npt.DTypeLike", dtype), a_dtype, n_rows, cast("AFillValue", fill_value), widens_extremes
+    )
 
 
 def _resolve_narrowing(
-    func: str | Callable[..., AScalar], dtype: npt.DTypeLike, a_dtype: np.dtype, n_rows: int, fill_value: AFillValue
+    func: str | Callable[..., AScalar],
+    dtype: npt.DTypeLike,
+    a_dtype: np.dtype,
+    n_rows: int,
+    fill_value: AFillValue,
+    widens_extremes: bool,
 ) -> Narrowing | None:
     computing = resolve_narrowing_dtype(func, dtype, a_dtype, n_rows)
     if computing is None:
+        if widens_extremes and func in _EXTREMES:
+            return _resolve_extreme_widening(cast("str", func), np.dtype(dtype), a_dtype, fill_value)
         return None
     requested = np.dtype(dtype)
     if requested.kind in "fc":
@@ -484,6 +507,29 @@ def _resolve_narrowing(
         return Narrowing(computing, requested, True)
     low, high = cast("tuple[int, int]", resolve_integer_range(computing))
     return Narrowing(computing, requested, low <= int(cast("int", fill)) <= high)
+
+
+def _resolve_extreme_widening(
+    func: str, requested: np.dtype, a_dtype: np.dtype, fill_value: AFillValue
+) -> Narrowing | None:
+    """The dtypes of an extreme of float values asked for in a wider float dtype: computed in the dtype of
+    the values, which holds every result exactly, and cast into the requested one. ``None`` where the dtype
+    of the values does not hold the fill exactly: such a call computes in the requested dtype.
+
+    A kernel that compares values and result of one width selects without a branch on the nan.
+    Example: the max of float32 values in float64 computes in float32, with a nan fill or ``0.5``;
+    with ``0.1`` or ``1e300`` in float64.
+    """
+    if a_dtype.kind != "f" or requested.kind != "f" or a_dtype == requested or not np.can_cast(a_dtype, requested):
+        return None
+    fill = resolve_fill_number(resolve_fill_value(func, fill_value, requested), requested.kind)
+    if resolve_fill_kind(fill) not in ("b", "i", "u", "f") or is_beyond_float_range(fill, requested):
+        # (a fill of another kind, or beyond the requested dtype: refused by the call in it)
+        return None
+    held = requested.type(fill)
+    with np.errstate(over="ignore"):
+        is_held = held != held or requested.type(a_dtype.type(held)) == held
+    return Narrowing(a_dtype, requested, True) if is_held else None
 
 
 def cast_into_requested(ret: AResult, requested: np.dtype) -> AResult:
