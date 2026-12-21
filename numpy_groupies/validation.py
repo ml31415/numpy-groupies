@@ -133,6 +133,10 @@ KERNEL_TEMPORAL_REFUSED = (
     f"{KERNEL_TEMPORAL_NOT_TAKEN} - numpy refuses {{base}} of datetime64 values as well, and so does aggregate()"
 )
 KERNEL_TEMPORAL_ON_TICKS = f"{KERNEL_TEMPORAL_NOT_TAKEN} - aggregate() aggregates temporal input on its int64 ticks"
+# a longdouble wider than float64, dates and durations of a unit with a count (M8[2s])
+KERNEL_NO_NUMBA_TYPE = (
+    "the kernels take no {dtype} values - numba has no type of them: aggregate() hands them to the numpy implementation"
+)
 # the compiled kernels convert no date between years or months and a shorter unit
 FILL_CALENDAR_UNIT_NOT_COMPILED = (
     "fill_value {fill!r} is a date of {fill_dtype}, the values are dates of {dtype} - compiled code "

@@ -103,7 +103,8 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   the same kind. An exact integer mean asked for in `float32` is rounded twice, through `float64`.
 - Where `longdouble` is wider than `float64`, it is computed in: NumPy sums, averages and squares `longdouble` and
   `clongdouble` values, or a result asked for in one of them, in that dtype. Numba has no type for them and hands such a
-  call of `aggregate` to the NumPy implementation.
+  call of `aggregate` to the NumPy implementation; the Python call of a kernel refuses values Numba has no type for
+  with a `NotImplementedError`.
 - `dtype=object` is a `TypeError`, except for `array` and callables. `sort` and `topk` take no `dtype`.
 
 ### Callables of the caller
@@ -158,6 +159,8 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   infinity or a string is a `TypeError`. A tick beyond `int64` is an `OutOfRangeError`, and so is a fill of a position
   or a count beyond `int64`, in every implementation.
 - A skipped row of a result with one value per row holds the NaT tick.
+- A unit with a count (`M8[2s]`, `m8[7s]`) is taken like a plain unit. Numba has no type for it and hands such a call
+  of `aggregate` to the NumPy implementation.
 
 ## NaN, zeros, warnings, complex values
 

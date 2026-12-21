@@ -12,6 +12,7 @@ from functools import partial
 import numpy as np
 import pytest
 
+from numpy_groupies import npg_numba
 from numpy_groupies.functions import QUANTILE_METHODS, has_one_result_per_item
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
@@ -24,7 +25,11 @@ from numpy_groupies.tests.helpers import (
     not_purepy,
     numpy_only,
 )
-from numpy_groupies.validation import QUANTILE_METHOD_UNKNOWN, TEMPORAL_FUNCTION_REFUSED
+from numpy_groupies.validation import (
+    KERNEL_NO_NUMBA_TYPE,
+    QUANTILE_METHOD_UNKNOWN,
+    TEMPORAL_FUNCTION_REFUSED,
+)
 
 pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 
@@ -667,6 +672,31 @@ def test_temporal_refusals(impl, dtype, func):
     words = TEMPORAL_FUNCTION_REFUSED.partition(" - ")[0].format(func=func, dtype=a.dtype)
     with pytest.raises(TypeError, match=re.escape(words)):
         impl.aggregate(group_idx, a, func=func, size=1)
+
+
+# a kernel that takes temporal values as they are, a count, a function answered on the ticks, and a
+# running one
+@pytest.mark.parametrize("dtype", ["M8[2s]", "m8[7s]"])
+@pytest.mark.parametrize("func", ["max", "len", "mean", "cummin"])
+def test_unit_with_count_matches_the_reference(impl, dtype, func):
+    """A unit with a count is answered by every implementation: numba, which has no type of it, hands the
+    call to numpy."""
+    group_idx = np.array([0, 0, 2, 2])
+    a = np.array([1, 3, 5, 4], dtype=np.int64).view(dtype)
+    fill_value = 0 if func == "len" else a[1]
+    actual = impl.aggregate(group_idx, a, func=func, fill_value=fill_value)
+    desired = aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
+    assert actual.dtype == desired.dtype
+    np.testing.assert_array_equal(actual, desired)
+
+
+@pytest.mark.parametrize("values", [np.array([1, 3, 5], dtype="M8[2s]"), np.array([1, 3, 5], dtype=np.longdouble)])
+def test_kernel_refuses_values_numba_has_no_type_of(values):
+    """The python call of a kernel takes no values numba has no type of, in the words of the package."""
+    if values.dtype == np.float64:
+        pytest.skip("the longdouble of this platform is a float64")
+    with pytest.raises(NotImplementedError, match=re.escape(KERNEL_NO_NUMBA_TYPE.format(dtype=values.dtype.name))):
+        npg_numba.max(np.array([0, 0, 1]), values)
 
 
 @numpy_only("the compiled callables of the numba backend take numeric values only")
