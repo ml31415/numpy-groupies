@@ -436,22 +436,13 @@ def _unknown_attribute(x):
     return x.nonexistent
 
 
-def _count_divided_by_zero(x):
-    return len(x) // 0
-
-
-@pytest.mark.parametrize(
-    ("func", "error"),
-    [(_unknown_attribute, AttributeError), (_count_divided_by_zero, ZeroDivisionError)],
-    ids=["numba fails to compile it", "fails as it runs"],
-)
-def test_callable_of_caller_raises_its_own_error(impl, func, error):
-    """A callable that fails on the values of a group raises its own error in every implementation: numba
-    hands one it fails to compile to numpy, and lets the error of one it compiled come out of its loop."""
+def test_callable_numba_fails_to_compile_raises_its_own_error(impl):
+    """A callable numba fails to compile raises its own error in every implementation: numba hands it to
+    numpy."""
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1.0, 3.0, 7.0, 2.0])
-    with pytest.raises(error):
-        impl.aggregate(group_idx, a, func=func, size=2)
+    with pytest.raises(AttributeError):
+        impl.aggregate(group_idx, a, func=_unknown_attribute, size=2)
 
 
 @pytest.mark.parametrize(

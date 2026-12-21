@@ -623,7 +623,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         # the input - unless the fill is beyond the range of float16; an
         # answer of another dtype is the callable's own
         is16 = scalar_dtype(a) == np.float16
-        rounds_to_float16 = is16 and dtype is None and is_float16_fill(fill_value)
+        should_round_to_float16 = is16 and dtype is None and is_float16_fill(fill_value)
         values_dtype = np.dtype(np.float32) if is16 else scalar_dtype(a)
         # dates and strings the loop takes from no function the caller compiled
         signature = (
@@ -656,7 +656,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
             jitfunc(group_idx, a, ret, skip_negative_idx)
 
         ret = shape_result(ret, validated, fill_value, order, axis, func)
-        if rounds_to_float16 and getattr(ret, "dtype", None) == np.float32:
+        if should_round_to_float16 and getattr(ret, "dtype", None) == np.float32:
             return round_float16(ret)
         return ret
 
