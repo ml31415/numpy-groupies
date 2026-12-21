@@ -65,14 +65,16 @@ _next_float_dtype = {
 }
 
 TEMPORAL_SCALARS: tuple[type, ...] = (np.datetime64, np.timedelta64)
-_WIDE_LONGDOUBLE = np.dtype(np.longdouble).itemsize > np.dtype(np.float64).itemsize
+# the longdouble and its complex number, where the platform has one wider than float64
+_WIDE_LONGDOUBLES: tuple[type, ...] = (
+    (np.longdouble, np.clongdouble) if np.dtype(np.longdouble).itemsize > np.dtype(np.float64).itemsize else ()
+)
 
 
 def has_wide_longdouble(values_dtype: np.dtype | None, dtype: npt.DTypeLike | None) -> bool:
-    """Whether the values or the requested dtype use a longdouble wider than float64."""
-    return _WIDE_LONGDOUBLE and (
-        (values_dtype is not None and values_dtype.type is np.longdouble)
-        or (dtype is not None and np.dtype(dtype).type is np.longdouble)
+    """Whether the values or the requested dtype are a longdouble wider than float64, real or complex."""
+    return (values_dtype is not None and values_dtype.type in _WIDE_LONGDOUBLES) or (
+        dtype is not None and np.dtype(dtype).type in _WIDE_LONGDOUBLES
     )
 
 

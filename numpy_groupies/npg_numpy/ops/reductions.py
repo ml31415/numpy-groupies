@@ -33,8 +33,8 @@ def fold_at(
 def sum_real_groups(
     group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int, dtype: npt.DTypeLike | None = None
 ) -> npt.NDArray[np.floating]:
-    """The sum of the real values of every group. The weights of bincount are float64:
-    wider values or a wider answer need a longdouble accumulator."""
+    """The sum of the real values of every group, by ``np.bincount``; its weights are float64, so
+    longdouble values or a longdouble result asked for in ``dtype`` are summed in longdouble."""
     if has_wide_longdouble(a.dtype, dtype):
         ret = np.zeros(size, dtype=np.longdouble)
         np.add.at(ret, group_idx, a.astype(np.longdouble, copy=False))
@@ -50,8 +50,8 @@ def sum_complex_groups(
     """The sum of the complex values of every group, in ``dtype``: ``np.bincount``
     takes no complex weights, so the real and imaginary parts are summed apart."""
     ret = np.empty(size, dtype=dtype)
-    ret.real = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", a.real), minlength=size)
-    ret.imag = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", a.imag), minlength=size)
+    ret.real = sum_real_groups(group_idx, a.real, size, dtype)
+    ret.imag = sum_real_groups(group_idx, a.imag, size, dtype)
     return ret
 
 
