@@ -121,9 +121,10 @@ def _moment_op(
     # a group without spread answers zero, as in pandas
     values = np.where(enough & (s2 == 0), 0.0, values)
     values = np.where(enough, values, np.nan)
-    ret = np.full(size, fill_value, dtype=np.float64)
+    # the fill is set in the dtype of the result: a complex one keeps its imaginary part
+    ret = np.full(size, fill_value, dtype=dtype)
     ret[present] = values[present]
-    return ret.astype(dtype, copy=False)
+    return ret
 
 
 def _skewness(n: npt.NDArray[np.floating], s2: npt.NDArray[np.floating], s3: npt.NDArray[np.floating]) -> np.ndarray:
@@ -211,9 +212,11 @@ def var_op(
         ret = np.bincount(group_idx, devs_sq, minlength=size) / counts
     if sqrt:
         ret = np.sqrt(ret)
-    # the fill is set after the square root, which would turn a negative fill into nan
-    ret[~has_degrees_of_freedom] = fill_value
-    return ret.astype(dtype, copy=False)
+    # the fill is set after the square root, which would turn a negative fill into nan, and in the
+    # dtype of the result: a complex one keeps its imaginary part
+    result = ret.astype(dtype, copy=False)
+    result[~has_degrees_of_freedom] = fill_value
+    return result
 
 
 def std_op(

@@ -310,10 +310,11 @@ def sumofsquares_op(
     else:
         sq = a * a
         ret = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", sq), minlength=size)
+    result = ret.astype(dtype, copy=False)
     if fill_value != 0:
         counts = np.bincount(group_idx, minlength=size)
-        ret[counts == 0] = fill_value
-    return ret.astype(dtype, copy=False)
+        result[counts == 0] = fill_value
+    return result
 
 
 def fill_untouched(idx: npt.NDArray[np.integer], ret: npt.NDArray[np.generic], fill_value: AScalar) -> None:
