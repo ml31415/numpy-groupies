@@ -39,6 +39,10 @@ MOMENTS_OF_HALVES = 2.0**23 + np.array([0.0, 1.0, 2.0, 9.0])
 MOMENTS_OF_HALVES32 = MOMENTS_OF_HALVES.astype(np.float32)
 # one group of their four rows
 ROWS_4 = np.zeros(4, dtype=int)
+# values float32 does not tell apart, with results exact in float64: a narrower float or complex dtype
+# asked for is computed in the derived dtype and rounded once
+NOT_IN_FLOAT32 = np.array([2.0**24 + 1, -(2.0**24), 3.0, 5.0])
+SPREAD_NOT_IN_FLOAT32 = 2.0**24 + np.array([1.0, 3.0, 5.0, 7.0])
 # the rows of one group beyond what a narrow integer dtype holds: their
 # positions, their count, their sums
 ROWS_300 = np.zeros(300, dtype=int)
@@ -415,6 +419,19 @@ _ANSWERED_CALLS = [
         {"func": "kurt", "dtype": np.complex64},
     ),
     *_calls(MOMENTS_OF_HALVES32, ROWS_4)({"func": "kurt"}, {"func": "nanskew"}),
+    *[
+        (ROWS_4, values, {"func": func, "dtype": dtype})
+        for values, dtype in (
+            (NOT_IN_FLOAT32, np.float32),
+            (NOT_IN_FLOAT32.astype(np.int64), np.float32),
+            (NOT_IN_FLOAT32 * (1 + 1j), np.complex64),
+        )
+        for func in ("sum", "nanprod", "mean", "nantrapezoid", "sumofsquares", "cumsum", "nancumprod")
+    ],
+    *_calls(SPREAD_NOT_IN_FLOAT32, ROWS_4, dtype=np.float32)({"func": "var"}, {"func": "nanstd"}),
+    *_calls(np.append(NOT_IN_FLOAT32, 7.0), np.array([0, 0, 0, 0, -1]), skip_negative_idx=True, dtype=np.float32)(
+        {"func": "nansum"}, {"func": "cumprod"}
+    ),
     *_calls(UINTS8)({"func": "sumofsquares"}),
     *_calls(UINTS64)({"func": "nansumofsquares", "fill_value": 2**64 - 1}),
     # the derived dtype: a nan and a fraction take the integers to floats, in
@@ -545,6 +562,15 @@ _ANSWERED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3), int), {"func": "sum", "dtype": np.int8, "fill_value": 3.0, "axis": 1}),
     # labels of two dimensions with no column and no size: no group along the axis
     (np.empty((2, 0), dtype=int), np.ones((2, 0)), {"func": "sum", "axis": 1}),
+    # a narrower float dtype: computed in the derived dtype and rounded once
+    *[
+        (
+            ROWS_4,
+            np.stack([NOT_IN_FLOAT32, -NOT_IN_FLOAT32]),
+            {"func": func, "dtype": np.float32, "axis": 1},
+        )
+        for func in ("mean", "nancumsum")
+    ],
 ]
 
 
@@ -773,6 +799,9 @@ if np.dtype(np.longdouble).itemsize > np.dtype(np.float64).itemsize:
         *_calls(LONGDOUBLES)(
             {"func": "sum"},
             {"func": "sum", "dtype": np.float64},
+            {"func": "nanprod", "dtype": np.float64},
+            {"func": "trapezoid", "dtype": np.float64},
+            {"func": "cumsum", "dtype": np.float64},
             {"func": "mean"},
             {"func": "max"},
             {"func": "var"},

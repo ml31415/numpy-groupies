@@ -252,7 +252,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
     def resolve_narrowings(
         dtype: npt.DTypeLike, a_dtype: np.dtype, n_rows: int, fill_value: AFillValue
     ) -> tuple[Narrowing | None, Narrowing | None]:
-        """The narrowing into a requested integer dtype, and the one
+        """The narrowing into a requested narrower dtype, and the one
         left to a pass after the kernel: a running kernel writes into the
         narrower dtype itself."""
         narrowing = resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value)
@@ -349,7 +349,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             and a.shape[0] == group_idx.size
         ):
             a_key = a.dtype
-            # a narrower integer dtype: computed in the derived one
+            # a narrower dtype: computed in the derived one
             narrowing = narrowing_after = None
             if dtype is not None:
                 narrowing, narrowing_after = resolve_narrowings(dtype, a_key, len(group_idx), fill_value)
@@ -405,7 +405,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         )
         call_idx, call_a = group_idx, a
         group_idx, a, flat_size, ndim_idx = validated[:4]
-        # a narrower integer dtype: computed in the derived one
+        # a narrower dtype: computed in the derived one
         narrowing = narrowing_after = None
         if dtype is not None:
             narrowing, narrowing_after = resolve_narrowings(dtype, scalar_dtype(a), len(group_idx), fill_value)

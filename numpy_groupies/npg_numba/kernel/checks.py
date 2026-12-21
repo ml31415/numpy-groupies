@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.driver import resolve_dtype_and_fill
-from numpy_groupies.dtypes import TEMPORAL_KINDS, has_wide_longdouble
+from numpy_groupies.dtypes import TEMPORAL_KINDS, cast_into_requested, has_wide_longdouble
 from numpy_groupies.inputs import resolve_value_column
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
@@ -451,8 +451,10 @@ def _write_narrowed_values(out: npt.NDArray[np.integer], values: npt.NDArray[np.
 
 
 def narrow_results(values: AResult, requested: np.dtype) -> AResult:
-    """The answers in the narrower integer dtype the caller asked for, range
-    checked in one compiled pass."""
+    """The answers in the narrower dtype the caller asked for: rounded into a
+    float or complex one, range checked in one compiled pass into an integer one."""
+    if requested.kind in "fc":
+        return cast_into_requested(values, requested)
     integers = cast("npt.NDArray[np.integer]", values)
     out = np.empty_like(integers, dtype=requested)
     _write_narrowed_values(out.reshape(-1, order="A"), integers.reshape(-1, order="A"))
