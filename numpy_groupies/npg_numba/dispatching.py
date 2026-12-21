@@ -485,7 +485,7 @@ class _CompiledGroupLoop(NamedTuple):
 
 
 @functools.lru_cache(maxsize=256)
-def _group_call_signature(nb_func: Dispatcher, values_dtype: np.dtype) -> Signature | None:
+def _resolve_group_call_signature(nb_func: Dispatcher, values_dtype: np.dtype) -> Signature | None:
     """The signature numba resolves for a call of the compiled callable from the loop over the groups, with
     a group of ``values_dtype``, compiled where the callable may compile; ``None`` where no compiled call takes
     such a group (an explicit signature that does not fit, a function of object mode).  Memoized: asking numba
@@ -502,9 +502,9 @@ def _compiled_group_loop(func: Callable[..., AScalar]) -> _CompiledGroupLoop:
     nb_func = func if isinstance(func, Dispatcher) else nb.njit(func)
 
     def result_dtype(values_dtype: np.dtype) -> np.dtype | None:
-        """The dtype numba infers for the answer of the callable over a group of ``values_dtype``, compiled
-        for the very type the loop hands it; ``None`` for an answer that is no scalar of numpy."""
-        signature = _group_call_signature(nb_func, values_dtype)
+        """The dtype numba infers for the answer of the callable over a group of ``values_dtype``, resolved
+        for the call from the loop; ``None`` for an answer that is no scalar of numpy."""
+        signature = _resolve_group_call_signature(nb_func, values_dtype)
         if signature is None:
             return None
         try:
@@ -661,17 +661,26 @@ def _compose_numpy_operation(func: Callable[..., AScalar]) -> Callable[..., ARes
     return op
 
 
+def _is_callable_in_group_loop(func: Callable[..., AScalar]) -> bool:
+    """Whether the compiled loop over the groups can call ``func``: a function of python, which numba
+    compiles, or one numba compiled already, but no parallel one - a parallel launch inside the parallel loop
+    aborts the process under the workqueue threading layer.  A callable object, a function of numpy or of C
+    cannot be called there."""
+    if isinstance(func, Dispatcher):
+        return not func.targetoptions.get("parallel")
+    return inspect.isfunction(func)
+
+
 def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     """The operation of a callable of the caller, compiled into a loop over
-    the groups and memoized; a callable numba cannot compile is handed to the
-    numpy implementation."""
+    the groups and memoized; a callable the loop cannot call is handed to the
+    numpy implementation, and so is a compiled function the loop cannot call
+    for the values of the call."""
     callable_ = custom_callable(func)
     numpy_op = _compose_numpy_operation(callable_)
-    # numba compiles a function of python and calls one it compiled already: a callable object and a function
-    # of numpy or of C go to numpy
-    is_compiled = isinstance(callable_, Dispatcher)
-    if not (is_compiled or inspect.isfunction(callable_)):
+    if not _is_callable_in_group_loop(callable_):
         return Resolved(callable_, numpy_op)
+    is_compiled = isinstance(callable_, Dispatcher)
 
     def op(
         group_idx: npt.NDArray[np.integer],
@@ -688,10 +697,14 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
         # the input - unless the fill is beyond the range of float16; an
         # answer of another dtype is the callable's own
         is16 = getattr(a, "dtype", None) == np.float16
-        # a compiled function no compiled call takes the groups of these values with (an explicit signature
-        # that does not fit them, a function of object mode) goes to numpy as it is
+        # a compiled function the loop cannot call for these values goes to numpy as it is: dates and strings,
+        # which the loop takes from no callable, an explicit signature that does not fit them, a function of
+        # object mode
         values_dtype = np.dtype(np.float32) if is16 else scalar_dtype(a)
-        if is_compiled and _group_call_signature(cast("Dispatcher", callable_), values_dtype) is None:
+        if is_compiled and (
+            values_dtype.kind not in "biufc"
+            or _resolve_group_call_signature(cast("Dispatcher", callable_), values_dtype) is None
+        ):
             return numpy_op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx)
         if is16:
             a = cast("npt.NDArray[np.number]", a).astype(np.float32)
