@@ -107,8 +107,8 @@ npg.aggregate(np.array([0, 1, 0, 1, 0]), np.array([1, 2, 3, 4, 5]), func="cumsum
 **Custom functions.** Any callable works. Non-numeric output needs `dtype=object` (which no named function but `array`
 answers in), and since the default fill value of a custom function cannot be guessed, give one explicitly. Use the NumPy
 implementation for this: Numba can only compile numeric functions, so with Numba installed the plain `aggregate` fails
-on the string example below — and it compiles *functions*, so a callable object (a `functools.partial`, a dataclass with
-`__call__`) it hands to the NumPy implementation.
+on the string example below — and it compiles *functions*, so Numba hands a callable object (a `functools.partial`, a
+dataclass with `__call__`) to the NumPy implementation.
 
 ```python
 import numpy_groupies.npg_numpy as npg

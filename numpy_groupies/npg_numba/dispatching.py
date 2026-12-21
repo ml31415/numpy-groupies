@@ -654,8 +654,8 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     the groups and memoized; a callable numba cannot compile is handed to the
     numpy implementation."""
     callable_ = custom_callable(func)
-    # numba compiles a function of python alone: no callable object, no function of numpy or of C, none it
-    # compiled already
+    # numba compiles a function of python alone: a callable object, a function of numpy or of C and one it
+    # compiled already go to numpy
     if not inspect.isfunction(callable_):
         return Resolved(callable_, _compose_numpy_operation(callable_))
 

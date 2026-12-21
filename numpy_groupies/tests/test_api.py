@@ -373,17 +373,15 @@ class _SpreadObject:
         return float(np.max(x) - np.min(x))
 
 
-# (callable object, keywords of the call): an unhashable object is no key of
-# the dispatch table, which is no mistake of the func - it makes it one of the
-# caller's own, with a dtype asked for and along an axis as well, where the
-# axis path names the function it validates against; a hashable object, a
-# partial and a function of numpy no name stands for are keys of the table and
-# still no function numba could compile: numba hands them to numpy
+# (callable object, keywords of the call): an unhashable object (no key of the
+# dispatch table), a hashable one, a partial and a numpy function no name stands
+# for; numba compiles none of them and hands them to numpy
 _CALLABLE_OBJECTS = [
     (_Spread, {"size": 2}),
     (_Spread, {"size": 2, "dtype": int}),
     (_Spread, {"axis": 0}),
     (_SpreadObject, {"size": 2}),
+    (_SpreadObject, {"size": 3, "fill_value": -1.0}),
     (lambda: np.ptp, {"size": 2}),
     (lambda: functools.partial(np.percentile, q=50), {"size": 2}),
 ]
@@ -395,7 +393,9 @@ def test_callable_object_of_caller_is_run(impl, factory, kwargs):
     a = np.array([1.0, 3.0, 7.0, 2.0])
     func = factory()
     actual = impl.aggregate(group_idx, a, func=func, **kwargs)
-    desired = aggregate_ref_along_axis(group_idx, a, func=func, **{"axis": 0, **kwargs})
+    # the flat call is the one along the axis of the 1-d values
+    along_axis = {"axis": 0, **kwargs}
+    desired = aggregate_ref_along_axis(group_idx, a, func=func, **along_axis)
     assert_requested_dtype(impl, actual, desired.dtype)
     np.testing.assert_array_equal(np.asarray(actual), desired)
 
