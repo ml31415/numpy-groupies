@@ -15,13 +15,7 @@ from numpy_groupies.dtypes import (
     resolve_narrowing,
     scalar_dtype,
 )
-from numpy_groupies.fills import (
-    DEFAULT_FILL_VALUE,
-    check_fill_kind,
-    resolve_call_fill_value,
-    resolve_fill_value,
-    unwrap_scalar_fill,
-)
+from numpy_groupies.fills import DEFAULT_FILL_VALUE, resolve_call_fill_value, resolve_fill_value, unwrap_scalar_fill
 from numpy_groupies.functions import aggregate_common_doc, has_position_result
 from numpy_groupies.inputs import (
     check_call_result_fits_memory,
@@ -154,11 +148,10 @@ def aggregate(
         raise NotImplementedError(OUT_ONLY_NAMED)
 
     # a sequence is read once, here, and taken as the array of it from then on: its dtype decides
-    # the path (dates, strings, a float16, a longdouble), and the kind of the fill is asked of it
+    # the path (dates, strings, a float16, a longdouble)
     if a_dtype is None and isinstance(a, (list, tuple)):
         a = resolve_value_column(np.asanyarray(a))
         a_dtype = a.dtype
-        check_fill_kind(fill_value, a_dtype)
     if has_wide_longdouble(a_dtype, dtype):
         # numba has no type of a longdouble: the numpy implementation answers (``out`` is taken here)
         ret = aggregate_np(

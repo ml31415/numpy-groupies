@@ -120,6 +120,9 @@ def _resolve_dtype_fill_plan(
     or the derived one widened for the fill (``resolve_fill_plan``)."""
     if scalar:
         check_scalar_input(func)
+    # the kind of the fill of a sequence, which had no dtype to ask before its validation: the entry
+    # reads it into its array, which may take the fast path
+    check_fill_kind(fill_value, a_dtype)
     out_dtype = resolve_output_dtype(dtype, func, a_dtype, n)
     return resolve_fill_plan(func, out_dtype, fill_value, requested=dtype is not None)
 
