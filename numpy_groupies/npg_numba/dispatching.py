@@ -31,9 +31,6 @@ from numpy_groupies.dtypes import (
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_fill_kind,
-    is_temporal_fill_type,
-    temporal_fill_from_key,
-    temporal_fill_key,
 )
 from numpy_groupies.functions import ExtraValues, func_extras
 from numpy_groupies.inputs import (
@@ -105,10 +102,6 @@ _HashableFillValue: TypeAlias = AFillScalar | None | tuple[AScalar, ...] | Defau
 # the type of the fill is part of the key: ``5 == 5 + 0j`` and ``1 == True``
 # hash alike
 _FillTypes: TypeAlias = type | tuple[type, ...]
-# a date or a duration in a key of the memo: its dtype string and its int64
-# ticks (``fills.temporal_fill_key``); the type of the fill is part of the key
-# beside it, so that it never equals a fill that is a tuple
-_TemporalKey: TypeAlias = tuple[str, int]
 
 
 # a cost per value above the median's (``NS_PER_VALUE_SELECT``), for a callable of unknown cost
@@ -141,9 +134,6 @@ def _dtype_fill_plan_cached(
     n: int,
     scalar: bool,
 ) -> tuple[np.dtype, AFillValue]:
-    if fill_types in (np.datetime64, np.timedelta64):
-        # the date or the duration its key stands for (``_dtype_fill_plan``)
-        fill_value = cast("_HashableFillValue", temporal_fill_from_key(cast("_TemporalKey", fill_value)))
     return _resolve_dtype_fill_plan(func, a_dtype, dtype, fill_value, n, scalar)
 
 
@@ -159,21 +149,9 @@ def _dtype_fill_plan(
     rows by which the integer sums widen, else 0.  An unhashable argument raises a
     TypeError for the caller to resolve without the memo; a duration of the
     generic unit, whose hash raises a ValueError, is resolved without
-    it here.  A date or a duration is keyed by its exact ticks, as in
-    ``fills.resolve_call_fill_value``: hashing or comparing one converts units,
-    which overflows near the ends of int64.
+    it here.
     """
-    if is_temporal_fill_type(type(fill_value)):
-        temporal_key = temporal_fill_key(fill_value)
-        if temporal_key is None:
-            # a date or a duration of numpy's generic unit: no memo
-            return _resolve_dtype_fill_plan(func, a_dtype, dtype, fill_value, n, scalar)
-        # the type of the fill stays in the key, so that the key of a date or a
-        # duration never equals the one of a fill that is a tuple
-        fill_types: _FillTypes = type(fill_value)
-        fill_value = cast("AFillValue", temporal_key)
-    else:
-        fill_types = tuple(map(type, fill_value)) if isinstance(fill_value, tuple) else type(fill_value)
+    fill_types: _FillTypes = tuple(map(type, fill_value)) if isinstance(fill_value, tuple) else type(fill_value)
     try:
         return _dtype_fill_plan_cached(
             func, a_dtype, cast("_KeyedDType", dtype), cast("_HashableFillValue", fill_value), fill_types, n, scalar

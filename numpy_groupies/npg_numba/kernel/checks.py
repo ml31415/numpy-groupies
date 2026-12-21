@@ -192,10 +192,9 @@ def resolve_fill_plan(
     )
     try:
         hash(fill_value)
-    except (TypeError, ValueError, OverflowError):
+    except (TypeError, ValueError):
         # a sequence of a fill, a duration of numpy's generic unit (whose hash
-        # raises a ValueError), a date or a duration near the ends of int64 in
-        # a unit with a count (an OverflowError): asked without the memo
+        # raises a ValueError): asked without the memo
         return _resolve_fill_plan(func, out_dtype, fill_value, requested)
     return _resolve_fill_plan_cached(func, out_dtype, cast("Hashable", fill_value), fill_types, requested)
 

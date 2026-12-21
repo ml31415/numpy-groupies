@@ -182,58 +182,20 @@ def resolve_call_fill_value(
     (``validation.resolve_position_or_count_fill``).  Memoized for hashable arguments, the type of the fill
     in the key (``5 == 5.0``); refusals are not cached.
     """
-    fill_key: Hashable = fill_value
-    if is_temporal_fill_type(type(fill_value)):
-        # a date or a duration is keyed by its exact ticks, not by itself: hashing and comparing
-        # one converts units, which overflows (a date near the int64 limit, a duration of years
-        # against another unit)
-        temporal_key = temporal_fill_key(fill_value)
-        if temporal_key is None:
-            # a date or a duration of numpy's generic unit (#333): no memo
-            return _resolve_call_fill_value(func_name, fill_value, dtype, values_dtype)
-        fill_key = temporal_key
-    key = (func_name, fill_key, type(fill_value), dtype, values_dtype)
+    key = (func_name, fill_value, type(fill_value), dtype, values_dtype)
     try:
         hash(key)
     except (TypeError, ValueError, OverflowError):
-        # an unhashable fill or dtype, or a date or a duration that does not hash
-        # (an OverflowError): no memo
+        # an unhashable fill or dtype, a duration of the generic unit (a ValueError), a date of a unit
+        # with a count whose hash overflows (an OverflowError): no memo
         return _resolve_call_fill_value(func_name, fill_value, dtype, values_dtype)
     return _resolve_call_fill_value_cached(*cast("tuple[Hashable, ...]", key))
-
-
-def is_temporal_fill_type(fill_type: type) -> bool:
-    """Whether ``fill_type`` is numpy's date or duration (asked without importing numpy)."""
-    return fill_type.__module__ == "numpy" and fill_type.__name__ in ("datetime64", "timedelta64")
-
-
-def temporal_fill_key(fill_value: AFillValue) -> tuple[str, int] | None:
-    """The exact identity of a date or a duration: its dtype string and its int64 ticks (a NaT is
-    the smallest tick, so it never shares a key with a value; two units never share one).  ``None``
-    for a date or a duration of numpy's generic unit, which stays out of the memo (#333).
-    """
-    import numpy as np
-
-    held = cast("np.datetime64 | np.timedelta64", fill_value)
-    if np.datetime_data(held.dtype)[0] == "generic":
-        return None
-    return held.dtype.str, int(held.view(np.int64))
-
-
-def temporal_fill_from_key(fill_key: tuple[str, int]) -> AFillValue:
-    """The date or the duration a ``temporal_fill_key`` stands for."""
-    import numpy as np
-
-    dtype_str, ticks = fill_key
-    return cast("AFillValue", np.array(ticks, dtype=np.int64).view(dtype_str)[()])
 
 
 @functools.lru_cache(maxsize=256)
 def _resolve_call_fill_value_cached(
     func_name: Hashable, fill_value: Hashable, fill_type: Hashable, dtype: Hashable, values_dtype: Hashable
 ) -> AFillValue:
-    if is_temporal_fill_type(cast("type", fill_type)):
-        fill_value = temporal_fill_from_key(cast("tuple[str, int]", fill_value))
     return _resolve_call_fill_value(
         func_name,
         cast("AFillValue", fill_value),
