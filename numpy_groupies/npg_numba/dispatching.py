@@ -82,6 +82,7 @@ from numpy_groupies.validation import (
     check_scalar_input,
     check_topk_input,
     check_topk_shape,
+    is_complex_dtype,
     is_scalar_input,
     is_string_dtype,
     resolve_topk_count,
@@ -177,6 +178,12 @@ def _resolve_aux_dtype(
     return out_dtype
 
 
+def _has_real_dtype(a: AValue) -> bool:
+    """Whether the values are an array of flags, integers or floats."""
+    kind = getattr(getattr(a, "dtype", None), "kind", None)
+    return kind is not None and kind in "biuf"
+
+
 def _should_fall_back(handle: KernelHandle, a: AValue) -> bool:
     """Whether the driver cannot take the values: ``handle.placeable`` says, by default complex values
     (``array`` sets ``placeable``; ``skew`` and ``kurt`` rely on the default for their refusal)."""
@@ -238,6 +245,9 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
     # the dtype of a sum climbs with the rows of the call: they are a part of
     # the key of the plan
     is_row_count_dependent = func in _N_DEPENDENT_FUNCS
+    # an extreme, plain or running: its kernel compares the values with the
+    # result of their group, which are of one dtype
+    is_extreme = func.removeprefix("nan").removeprefix("cum") in ("max", "min")
 
     def resolve_narrowings(
         dtype: npt.DTypeLike, a_dtype: np.dtype, n_rows: int, fill_value: AFillValue
@@ -300,6 +310,10 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         is16 = not handle.assembles and getattr(a, "dtype", None) == np.float16
         if is16:
             a = cast("npt.NDArray[np.number]", a).astype(np.float32)
+        if is_extreme and dtype is not None and is_complex_dtype(dtype) and _has_real_dtype(a):
+            # the extreme of real values asked for in a complex dtype is the
+            # one of the complex values of them
+            a = cast("npt.NDArray[np.number]", a).astype(dtype)
         # the dtype asked for (the slow path resolves ``dtype`` in place)
         user_dtype = dtype
         if (handle.fallback is not None or handle.refusal is not None) and _should_fall_back(handle, a):

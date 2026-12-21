@@ -214,6 +214,7 @@ MEAN_OF_SCALAR = "cannot take mean with scalar a"
 VARIANCE_OF_SCALAR = "cannot take variance with scalar a"
 DTYPE_UNDETERMINED = "Can not determine dtype of {value!r}"
 ARRAY_FILL_NOT_EMPTY = "fill_value must be None, a scalar or an empty sequence"
+COMPLEX_NOT_COMPARABLE = "can not compare float with complex"
 
 # the names of the functions, and what an implementation has of them
 NO_NAN_VERSION = "{func} does not have a nan-version"
