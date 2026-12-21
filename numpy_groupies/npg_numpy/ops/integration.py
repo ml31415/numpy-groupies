@@ -5,7 +5,7 @@ from typing import cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import is_complex_input
+from numpy_groupies.dtypes import is_complex_input, resolve_output_dtype
 from numpy_groupies.npg_numpy.ops.reductions import first_op, last_op, sum_op
 from numpy_groupies.typing import AScalar
 
@@ -22,11 +22,15 @@ def trapezoid_op(
     ``dx * (sum(y) - (y[0] + y[-1]) / 2)``, so no sort is needed. Groups of one value give 0, empty groups the fill.
     """
     # complex samples integrate to complex values, real ones stay float64
-    dtype = dtype or (a.dtype if is_complex_input(a) else np.float64)
-    total = sum_op(group_idx, a, size, 0, dtype=dtype)
-    first = cast("npt.NDArray[np.number]", first_op(group_idx, a, size, 0, dtype=dtype))
-    last = cast("npt.NDArray[np.number]", last_op(group_idx, a, size, 0, dtype=dtype))
-    ret = (total - 0.5 * (first + last)) * dx
+    dtype = np.dtype(dtype or (a.dtype if is_complex_input(a) else np.float64))
+    # integer samples add up in the integer dtype of their sum, which wraps in 64 bits as numpy's does, and turn
+    # into floats once; another dtype, asked for or widened for the fill, takes the samples, as in the reference
+    is_integer_sum = a.dtype.kind in "iu" and dtype == np.float64
+    adding_dtype = resolve_output_dtype(None, "sum", a.dtype, a.size) if is_integer_sum else dtype
+    total = sum_op(group_idx, a, size, 0, dtype=adding_dtype)
+    first = cast("npt.NDArray[np.number]", first_op(group_idx, a, size, 0, dtype=adding_dtype))
+    last = cast("npt.NDArray[np.number]", last_op(group_idx, a, size, 0, dtype=adding_dtype))
+    ret = (total.astype(dtype, copy=False) - 0.5 * (first + last).astype(dtype, copy=False)) * dx
 
     counts = np.bincount(group_idx, minlength=size)
     if np.any(counts < 2):

@@ -101,18 +101,30 @@ def test_sum_bool_dtype_guess_ignores_empty_groups(impl):
         assert actual.dtype == np.int8
 
 
+# the sums of the two largest values of the uint64 and the int64 accumulator, which wrap to the value
+# below the end of the range; the samples of the trapezoid, which wrap there as well, are rounded once
+# beyond 2**53 and are added in the accumulator, not in their own narrow dtype as by numpy's own
+_INTEGER_SUMS_IN_ACCUMULATOR = {
+    "sum uint64": ("sum", np.array([2**64 - 1, 2**64 - 1], dtype=np.uint64)),
+    "sum int64": ("sum", np.array([2**63 - 1, 2**63 - 1], dtype=np.int64)),
+    "trapezoid uint64": ("trapezoid", np.array([2**64 - 1, 1], dtype=np.uint64)),
+    "trapezoid int64": ("trapezoid", np.array([2**63 - 1, 1], dtype=np.int64)),
+    "trapezoid beyond 2**53": ("trapezoid", np.array([2**53 + 1, 2**53 + 2], dtype=np.int64)),
+    "trapezoid int8": ("trapezoid", np.array([127, 1], dtype=np.int8)),
+}
+
+
 @not_purepy
-def test_integer_sums_wrap_in_accumulator(impl):
+@pytest.mark.parametrize(
+    ("func", "values"), list(_INTEGER_SUMS_IN_ACCUMULATOR.values()), ids=list(_INTEGER_SUMS_IN_ACCUMULATOR)
+)
+def test_integer_sums_wrap_in_accumulator(impl, func, values):
     """The sums of integers wrap in the accumulator of their sign, as numpy's do
     (pure python, with python integers, does not wrap)."""
-    # the uint64 accumulator wraps: the sum of the two largest values is the
-    # largest value again, the one below the end of the range
-    actual = impl.aggregate(np.array([0, 0]), np.array([2**64 - 1, 2**64 - 1], dtype=np.uint64), func="sum", size=1)
-    np.testing.assert_array_equal(actual, [2**64 - 2])
-    # and so does the int64 one: the sum of the two largest signed values is
-    # the largest negative one
-    actual = impl.aggregate(np.array([0, 0]), np.array([2**63 - 1, 2**63 - 1], dtype=np.int64), func="sum", size=1)
-    np.testing.assert_array_equal(actual, [-2])
+    group_idx = np.zeros(values.size, dtype=int)
+    actual = impl.aggregate(group_idx, values, func=func, size=1)
+    desired = aggregate_ref(group_idx, values, func=func, size=1)
+    np.testing.assert_array_equal(actual, desired)
 
 
 @pytest.mark.parametrize("func", ["sum", "nansum"])
