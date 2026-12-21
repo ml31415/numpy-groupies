@@ -381,6 +381,12 @@ _ANSWERED_CALLS = [
     # the default fill of an absent group in the derived dtype, not in the type of the default
     *_calls(FLOATS)({"func": "sum"}),
     *_calls(BOOLS)({"func": "first"}),
+    # the moments of floats in their dtype, as their variance; the squares of unsigned integers in uint64, as
+    # their sum, which holds the largest fill of uint64
+    *_calls(FLOATS32)({"func": "skew"}, {"func": "nankurt"}),
+    *_calls(FLOATS16)({"func": "kurt"}),
+    *_calls(UINTS8)({"func": "sumofsquares"}),
+    *_calls(UINTS64)({"func": "nansumofsquares", "fill_value": 2**64 - 1}),
     # the derived dtype: a nan and a fraction take the integers to floats, in
     # every function - a fill is never cut
     *_calls(INTS)({"func": "sum", "fill_value": np.nan}, {"func": "mode", "fill_value": np.inf}),
