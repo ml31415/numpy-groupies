@@ -435,6 +435,10 @@ _ANSWERED_CALLS = [
     *_calls(DURATIONS.astype("m8[ns]"))({"func": "max", "fill_value": np.timedelta64(-9223372036, "s")}),
     *_calls(DATES.astype("M8[ns]"))({"func": "max", "fill_value": np.datetime64("1677-09-22", "D")}),
     *_calls(DURATIONS.astype("m8[7s]"))({"func": "max", "fill_value": np.timedelta64(7 * 2**60, "2s")}),
+    # dates of a unit with a count that numpy neither hashes nor prints (an OverflowError): the last
+    # tick of int64, and 2**47 whole days in ticks of two seconds as a fill of days
+    *_calls(DATES.astype("M8[2s]"))({"func": "max", "fill_value": np.datetime64(2**63 - 1, "2s")}),
+    *_calls(DATES)({"func": "max", "fill_value": np.datetime64(43200 * 2**47, "2s")}),
     # the fill and the dtype of dates the sweep along an axis does not ask
     # (``test_temporal_axis``): a fill in another unit, and the dtype of the
     # values, the one an answer of them takes
@@ -509,9 +513,17 @@ def _named(value):
 
 def _call_id(call):
     group_idx, values, kwargs = call
-    words = [f"{key}={getattr(value, '__name__', value)!r}" for key, value in kwargs.items()]
+    words = [f"{key}={_describe_keyword(value)}" for key, value in kwargs.items()]
     values_word = f"list{len(values)}" if isinstance(values, list) else f"{values.dtype}{values.shape}"
     return f"{values_word}-{np.shape(group_idx)}-" + ",".join(words)
+
+
+def _describe_keyword(value):
+    """A keyword in the id of a case; a date or a duration by its unit and its ticks, since the repr
+    of a date of a unit with a count overflows near the ends of int64."""
+    if isinstance(value, (np.datetime64, np.timedelta64)):
+        return f"{value.dtype}({value.view(np.int64)})"
+    return repr(getattr(value, "__name__", value))
 
 
 def _assert_same_result_and_dtype(impl, actual, desired, dtype=None):
