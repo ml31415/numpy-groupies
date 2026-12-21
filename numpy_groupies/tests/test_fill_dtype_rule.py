@@ -222,6 +222,15 @@ _REFUSED_CALLS = [
         {"func": "sum", "fill_value": np.timedelta64(1500, "ms")},
     ),
     *_calls(DATES)({"func": "max", "fill_value": np.datetime64(36, "h")}),
+    # a date or a duration is no complex number, and no position or count whatever the values
+    *_calls(COMPLEX)(
+        {"func": "sum", "fill_value": np.datetime64(7, "D")},
+        {"func": "len", "fill_value": np.timedelta64(7, "s")},
+    ),
+    *_calls(STRINGS)(
+        {"func": "len", "fill_value": np.datetime64(7, "D")},
+        {"func": "nanargmax", "fill_value": np.timedelta64(7, "s")},
+    ),
     # a fill whose tick in the unit of the values is beyond int64, refused
     # before numpy casts it: numpy before 2.5 wraps a duration silently, every
     # numpy a date of months
@@ -381,6 +390,13 @@ _ANSWERED_CALLS = [
     # the default fill of an absent group in the derived dtype, not in the type of the default
     *_calls(FLOATS)({"func": "sum"}),
     *_calls(BOOLS)({"func": "first"}),
+    # the moments of floats in their dtype, as their variance; the squares of unsigned integers in uint64, as
+    # their sum, which holds the largest fill of uint64
+    *_calls(FLOATS32)({"func": "skew"}),
+    *_calls(FLOATS16)({"func": "nankurt"}),
+    *_calls(FLOATS.astype(np.longdouble))({"func": "kurt"}),
+    *_calls(UINTS8)({"func": "sumofsquares"}),
+    *_calls(UINTS64)({"func": "nansumofsquares", "fill_value": 2**64 - 1}),
     # the derived dtype: a nan and a fraction take the integers to floats, in
     # every function - a fill is never cut
     *_calls(INTS)({"func": "sum", "fill_value": np.nan}, {"func": "mode", "fill_value": np.inf}),
@@ -568,12 +584,10 @@ def test_backend_refuses_what_the_reference_refuses(impl, call):
 @pytest.mark.parametrize("call", _ANSWERED_CALLS, ids=_call_id)
 @deselect_when(
     lambda impl, call: (
-        (is_numba(impl) and call[1].dtype.kind in "mM" and np.datetime_data(call[1].dtype)[1] > 1)
-        or (is_numba(impl) and call[2]["func"] in _DISPERSIONS and np.iscomplexobj(call[2].get("fill_value")))
+        (is_numba(impl) and call[2]["func"] in _DISPERSIONS and np.iscomplexobj(call[2].get("fill_value")))
         or is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
     ),
-    reason="numba has no type of a date or duration unit with a count, and does not compile a variance with a "
-    "complex fill; pure python takes python number types alone",
+    reason="numba does not compile a variance with a complex fill; pure python takes python number types alone",
 )
 def test_backend_matches_the_reference(impl, call):
     """Every backend answers what the group loop answers, in the same dtype."""

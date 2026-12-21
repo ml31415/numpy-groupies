@@ -41,6 +41,7 @@ from numpy_groupies.npg_purepy.ops import (
 )
 from numpy_groupies.registry import (
     FuncName,
+    call_on_no_values,
     missing_impl_error,
     resolve_numpy_function,
 )
@@ -281,12 +282,15 @@ def _resolve_callable_result(
     brought to: the kind of the answers together, as numpy gives them a dtype, widened for a fill of the caller
     as for a named function and refused where numpy refuses it (``_check_fill_of_callable_result``). The
     default fill is the one of that kind, as of a named function whose default is a nan: a nan among floats, 0
-    among integers, False among flags. Answers that are no numbers, or none at all, keep the fill they were
-    answered with, and no type.
+    among integers, False among flags. Where no group answers, the answer of the callable for an empty list
+    tells the kind of the default fill, as numpy asks it for no values. Answers that are no numbers, or none
+    at all (the callable refuses an empty list), keep the fill they were answered with, and no type.
     Example: ``x[0]`` of the integers ``[1, 2, 3]`` in the groups ``[0, 0, 2]`` answers ``[1, 0, 3]``, with
     ``fill_value=np.nan`` the floats ``[1.0, nan, 3.0]``.
     """
     results = [ret[group] for group in sorted(groups_with_values)]
+    if not results and fill_value is DEFAULT_FILL_VALUE:
+        results = call_on_no_values(func, [])
     kinds = {resolve_fill_kind(value) for value in results}
     if not results or not kinds <= _PYTHON_TYPE_OF_KIND.keys():
         return ret, None

@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.driver import resolve_dtype_and_fill
-from numpy_groupies.dtypes import TEMPORAL_KINDS
+from numpy_groupies.dtypes import TEMPORAL_KINDS, has_wide_longdouble
 from numpy_groupies.inputs import resolve_value_column
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
@@ -27,6 +27,7 @@ from numpy_groupies.validation import (
     INT64_MAX,
     INT64_MIN,
     INTEGER_KINDS,
+    KERNEL_NO_NUMBA_TYPE,
     KIND_WORDS,
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
@@ -89,6 +90,15 @@ def _ndim(x: Any) -> int:
     return int(ndim)
 
 
+def has_no_numba_type(values_dtype: np.dtype | None, dtype: npt.DTypeLike | None = None) -> bool:
+    """Whether numba has no type of the values or of the dtype asked for: a longdouble wider than
+    float64, real or complex, and a date or a duration of a unit with a count (``M8[2s]``).
+    ``aggregate()`` hands such a call to the numpy implementation, a kernel refuses it."""
+    return has_wide_longdouble(values_dtype, dtype) or (
+        values_dtype is not None and values_dtype.kind in TEMPORAL_KINDS and np.datetime_data(values_dtype)[1] != 1
+    )
+
+
 def resolve_kernel_inputs(group_idx: Any, a: Any) -> tuple[Any, Any]:
     """The two arrays of a python call of a kernel, contiguous and checked:
     what the typing function refuses by type for jitted code."""
@@ -105,6 +115,8 @@ def resolve_kernel_inputs(group_idx: Any, a: Any) -> tuple[Any, Any]:
         raise TypeError(NON_INTEGER_GROUP_IDX)
     if not is_numeric_dtype(a.dtype) and not is_string_dtype(a.dtype) and a.dtype.kind not in TEMPORAL_KINDS:
         raise ValueError(f"{NUMERIC_VALUES}, not {a.dtype}")
+    if has_no_numba_type(a.dtype):
+        raise NotImplementedError(KERNEL_NO_NUMBA_TYPE.format(dtype=a.dtype.name))
     return group_idx, a
 
 

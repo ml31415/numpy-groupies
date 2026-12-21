@@ -82,8 +82,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   dtype of the values (for flags: the number of rows). Where no integer dtype holds it, the result is `float64`, never
   `float32`. A sum therefore cannot overflow where a wider integer exists, and a sum of flags is an integer, never
   `bool`.
-- An overflow inside the derived dtype itself (a sum beyond `int64`) wraps silently, as in numpy. This is a design
-  decision; the pure Python implementation computes with Python integers and stays exact.
+- An overflow inside the derived dtype itself (a sum beyond `int64`, the integer samples a `trapezoid` adds in it)
+  wraps silently, as in numpy. This is a design decision; the pure Python implementation computes with Python integers
+  and stays exact.
 - Positions and counts (`argmin`, `argmax`, `len`, `count`, `nunique`) are integers and take an integer dtype only.
 - Values of a non-native byte order (`>f8`, `>U5`, `>M8[s]` on a little-endian machine) are cast into the native byte
   order at the input of every implementation, so the result is the one of the native column, and a result that holds the
@@ -103,7 +104,8 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   the same kind. An exact integer mean asked for in `float32` is rounded twice, through `float64`.
 - Where `longdouble` is wider than `float64`, it is computed in: NumPy sums, averages and squares `longdouble` and
   `clongdouble` values, or a result asked for in one of them, in that dtype. Numba has no type for them and hands such a
-  call of `aggregate` to the NumPy implementation.
+  call of `aggregate` to the NumPy implementation; the Python call of a kernel refuses values Numba has no type for
+  with a `NotImplementedError`.
 - `dtype=object` is a `TypeError`, except for `array` and callables. `sort` and `topk` take no `dtype`.
 
 ### Callables of the caller
@@ -120,9 +122,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   implementation refuses it after the callable has run, as only its results tell the dtype.
 - For `float16` values Numba computes on `float32` and rounds a `float32` result back.
 - Pure Python returns Python numbers of the Python type asked for and, where NumPy is installed, refuses a fill where
-  NumPy refuses it; without NumPy the fill widens the kind. Exception: where no group has a result, pure Python does not
-  call the callable on no values, and every group holds the fill, by default a nan for numbers (a complex one for
-  complex values).
+  NumPy refuses it; without NumPy the fill widens the kind. Where no group has a result, it calls the callable on an
+  empty list instead of no values of their dtype: `lambda x: np.sum(x)` of integers fills with a nan there, with `0` in
+  NumPy.
 
 ## Fill values
 
@@ -139,8 +141,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 - Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `LossyConversionError`, an infinity an
   `OutOfRangeError`.
 - A fill that is not a number (a string, a date among numbers) is a `TypeError`. A fill is one value: a sequence is no
-  fill of a result with one number or flag per group, and a date or a duration is no fill of a flag; both are a
-  `TypeError` in every implementation. `array`, `sort` and `topk` have rules of their own.
+  fill of a result with one number or flag per group, and a date or a duration is no fill of a flag, a position or a
+  count, whatever the values; both are a `TypeError` in every implementation. `array`, `sort` and `topk` have rules of
+  their own.
 
 ## Dates and durations
 
@@ -158,11 +161,14 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   infinity or a string is a `TypeError`. A tick beyond `int64` is an `OutOfRangeError`, and so is a fill of a position
   or a count beyond `int64`, in every implementation.
 - A skipped row of a result with one value per row holds the NaT tick.
+- A unit with a count (`M8[2s]`, `m8[7s]`) is taken like a plain unit. Numba has no type for it and hands such a call
+  of `aggregate` to the NumPy implementation.
 
 ## NaN, zeros, warnings, complex values
 
 - The running functions start from the first value of a group, and a NaN carries.
-- Which of `0.0` and `-0.0` an extreme returns on a tie is unspecified.
+- Which of `0.0` and `-0.0` an extreme returns on a tie is unspecified, and so is whether a `fill_value` of `-0.0`
+  comes out as `-0.0` or `0.0`.
 - No implementation warns about a nan or an infinity the arithmetic of a group produces: it is the result, not a fault
   of the call.
 - Complex products use numpy's plain formula in every implementation, on every Python version.

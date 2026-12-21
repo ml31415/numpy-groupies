@@ -238,11 +238,12 @@ def _trapezoid_of(values: npt.NDArray[np.floating], pos: npt.NDArray[np.integer]
 
 
 def _sum_of_squares(values: npt.NDArray[np.floating], pos: npt.NDArray[np.integer], skip_nan: bool = False) -> Any:
-    """Sum of squared magnitudes (real for complex values); integers are squared as int64."""
+    """Sum of squared magnitudes (real for complex values); integers and flags are squared in the dtype numpy
+    sums them in (int64, uint64 for unsigned values)."""
     if skip_nan:
         values = _drop_nans(values)
     if values.dtype.kind in "iub":
-        return np.sum(values.astype(np.int64) ** 2)
+        return np.sum(values.astype(np.sum(values[:0]).dtype) ** 2)
     if np.iscomplexobj(values):
         return np.sum(values.real**2 + values.imag**2)
     return np.sum(np.abs(values) ** 2)
@@ -284,31 +285,40 @@ def _deviations(values: npt.NDArray[np.number]) -> npt.NDArray[np.floating]:
     return centered
 
 
-def _skew_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> float:
-    """Skewness with the pandas size correction; nan below 3 values, 0.0 for equal values."""
+def _derive_moment_type(values: npt.NDArray[np.number]) -> type[np.floating]:
+    """The scalar type of a moment of real values, as of their variance: floats keep theirs, others take float64."""
+    return values.dtype.type if issubclass(values.dtype.type, np.floating) else np.float64
+
+
+def _skew_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> np.floating:
+    """Skewness with the pandas size correction, computed in float64; nan below 3 values, 0.0 for equal values."""
+    moment_type = _derive_moment_type(values)
     n = len(values)
     if n < 3:
-        return float("nan")
+        return moment_type("nan")
     devs = _deviations(values)
     s2 = float((devs**2).sum())
     if s2 == 0:
-        return 0.0
+        return moment_type(0.0)
     s3 = float((devs**3).sum())
-    skewness: float = n * (n - 1) ** 0.5 / (n - 2) * s3 / s2**1.5
-    return skewness
+    return moment_type(n * (n - 1) ** 0.5 / (n - 2) * s3 / s2**1.5)
 
 
-def _kurt_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> float:
-    """Excess kurtosis with the pandas size correction; nan below 4 values, 0.0 for equal values."""
+def _kurt_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> np.floating:
+    """Excess kurtosis with the pandas size correction, computed in float64; nan below 4 values, 0.0 for equal
+    values."""
+    moment_type = _derive_moment_type(values)
     n = len(values)
     if n < 4:
-        return float("nan")
+        return moment_type("nan")
     devs = _deviations(values)
     s2 = float((devs**2).sum())
     if s2 == 0:
-        return 0.0
+        return moment_type(0.0)
     s4 = float((devs**4).sum())
-    return n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
+    return moment_type(
+        n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
+    )
 
 
 def _is_rounded_to_infinity(number: Any, dtype: np.dtype) -> bool:
@@ -646,11 +656,11 @@ _REF_POSITIONS_AND_COUNTS = frozenset(
 )
 
 
-def _refuse_a_temporal_fill_of_a_position(name: str | None, fill_value: Any, values_dtype: np.dtype) -> None:
-    """Refuse a date among dates, or a duration among durations, as the fill of a position or a count."""
+def _refuse_a_temporal_fill_of_a_position(name: str | None, fill_value: Any) -> None:
+    """Refuse a date or a duration as the fill of a position or a count, whatever the values."""
     refusal = position_or_count_refusal(name)
     fill_kind = temporal_kind(fill_value)
-    if refusal is not None and fill_kind is not None and values_dtype.kind == fill_kind:
+    if refusal is not None and fill_kind is not None:
         result_kind = "position" if refusal == FILL_NOT_POSITION else "count"
         what = "date" if fill_kind == "M" else "duration"
         raise TypeError(
@@ -790,7 +800,7 @@ def _refuse_a_fill_or_dtype(
         check_filling_with_none(name or "")
     if values_dtype is not None:
         check_fill_kind(fill_value, values_dtype)
-        _refuse_a_temporal_fill_of_a_position(name, fill_value, values_dtype)
+    _refuse_a_temporal_fill_of_a_position(name, fill_value)
     check_position_or_count_fill(name, fill_value)
     if name in _REF_FLAGS:
         check_fill_is_one_value(name, fill_value, bool)
@@ -971,7 +981,6 @@ def aggregate_ref(
         check_requested_dtype(name, dtype, a.dtype)
         check_temporal_dtype(name, dtype, a.dtype)
         check_fill_kind(fill_value, a.dtype)
-        _refuse_a_temporal_fill_of_a_position(name, fill_value, a.dtype)
 
     _refuse_a_topk_out_of_a_matrix(name, len(out_shape) + 1)
     if name.removeprefix("nan") in ("skew", "kurt") and a.dtype.kind == "c":
