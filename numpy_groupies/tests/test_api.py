@@ -6,6 +6,7 @@ function, and whatever is not a plain group reduction (a list, a callable, a
 single value instead of a column) behaves like it does in numpy.
 """
 
+import functools
 import re
 from dataclasses import dataclass
 from fractions import Fraction
@@ -30,14 +31,11 @@ from numpy_groupies.tests.helpers import (
     is_numba,
     is_numpy_dtype_for_purepy,
     is_purepy,
-    not_numba,
     not_purepy,
-    numba_only,
     numpy_dtypes_not_purepy,
     random_values,
 )
 from numpy_groupies.validation import (
-    CALLABLE_NOT_COMPILED,
     CALLABLE_TAKES_NO_ARGUMENT,
     FILL_NONE_NOT_HELD,
     FILL_NOT_COUNT,
@@ -375,39 +373,31 @@ class _SpreadObject:
         return float(np.max(x) - np.min(x))
 
 
-# (callable object, keywords of the call): an unhashable object is no key of
-# the dispatch table, which is no mistake of the func - it makes it one of the
-# caller's own, with a dtype asked for and along an axis as well, where the
-# axis path names the function it validates against; a hashable object and a
-# function of numpy no name stands for are keys of the table and still no
-# function numba could compile
+# (callable object, keywords of the call): an unhashable object (no key of the
+# dispatch table), a hashable one, a partial and a numpy function no name stands
+# for; numba compiles none of them and hands them to numpy
 _CALLABLE_OBJECTS = [
     (_Spread, {"size": 2}),
     (_Spread, {"size": 2, "dtype": int}),
     (_Spread, {"axis": 0}),
     (_SpreadObject, {"size": 2}),
+    (_SpreadObject, {"size": 3, "fill_value": -1.0}),
     (lambda: np.ptp, {"size": 2}),
+    (lambda: functools.partial(np.percentile, q=50), {"size": 2}),
 ]
 
 
-@not_numba("numba compiles functions only")
 @pytest.mark.parametrize(("factory", "kwargs"), _CALLABLE_OBJECTS)
 def test_callable_object_of_caller_is_run(impl, factory, kwargs):
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1.0, 3.0, 7.0, 2.0])
-    actual = np.asarray(impl.aggregate(group_idx, a, func=factory(), **kwargs))
-    np.testing.assert_allclose(actual, [2.0, 5.0])
-
-
-@numba_only
-@pytest.mark.parametrize(("factory", "kwargs"), _CALLABLE_OBJECTS)
-def test_callable_object_is_no_function_for_numba(impl, factory, kwargs):
-    # the package says which kind of func numba compiles instead, of every
-    # object, before numba is handed it
-    group_idx = np.array([0, 0, 1, 1])
-    a = np.array([1.0, 3.0, 7.0, 2.0])
-    with pytest.raises(TypeError, match=re.escape(CALLABLE_NOT_COMPILED)):
-        impl.aggregate(group_idx, a, func=factory(), **kwargs)
+    func = factory()
+    actual = impl.aggregate(group_idx, a, func=func, **kwargs)
+    # the flat call is the one along the axis of the 1-d values
+    along_axis = {"axis": 0, **kwargs}
+    desired = aggregate_ref_along_axis(group_idx, a, func=func, **along_axis)
+    assert_requested_dtype(impl, actual, desired.dtype)
+    np.testing.assert_array_equal(np.asarray(actual), desired)
 
 
 @pytest.mark.parametrize(

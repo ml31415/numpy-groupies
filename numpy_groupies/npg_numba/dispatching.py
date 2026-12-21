@@ -10,7 +10,7 @@ registry at the bottom builds a wrapper per registered operation, so that
 
 import functools
 import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple, TypeAlias, cast
 
 import numba as nb
@@ -64,6 +64,7 @@ from numpy_groupies.npg_numba.ops import (
     sorting,
 )
 from numpy_groupies.npg_numba.steps import group_count, group_place, group_ranges, group_starts
+from numpy_groupies.npg_numpy import aggregate as aggregate_np
 from numpy_groupies.registry import (
     Registry,
     Resolved,
@@ -76,7 +77,6 @@ from numpy_groupies.registry import (
 from numpy_groupies.temporal import build_temporal_op
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
-    CALLABLE_NOT_COMPILED,
     DefaultFillMarker,
     check_quantile_arguments,
     check_scalar_input,
@@ -628,14 +628,36 @@ def _get_cached_generic(func: Callable[..., AScalar]) -> Callable[..., AResult]:
     return build_generic_aggregate(func)
 
 
+def _compose_numpy_operation(func: Callable[..., AScalar]) -> Callable[..., AResult]:
+    """The operation of a callable numba cannot compile: the call with every argument handed to the numpy
+    implementation, which answers or refuses it."""
+
+    def op(
+        group_idx: npt.NDArray[np.integer],
+        a: AValue,
+        size: int | Sequence[int] | None = None,
+        fill_value: AFillValue = DEFAULT_FILL_VALUE,
+        order: RavelOrder = "C",
+        dtype: npt.DTypeLike | None = None,
+        axis: int | None = None,
+        skip_negative_idx: bool = False,
+    ) -> AResult:
+        return aggregate_np(
+            group_idx, a, func, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx
+        )
+
+    return op
+
+
 def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     """The operation of a callable of the caller, compiled into a loop over
-    the groups and memoized."""
+    the groups and memoized; a callable numba cannot compile is handed to the
+    numpy implementation."""
     callable_ = custom_callable(func)
-    # numba compiles a function of python alone: no callable object, no function of numpy or of C, none it
-    # compiled already
+    # numba compiles a function of python alone: a callable object, a function of numpy or of C and one it
+    # compiled already go to numpy
     if not inspect.isfunction(callable_):
-        raise TypeError(CALLABLE_NOT_COMPILED)
+        return Resolved(callable_, _compose_numpy_operation(callable_))
 
     def op(
         group_idx: npt.NDArray[np.integer],
