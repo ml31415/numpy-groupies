@@ -122,7 +122,7 @@ def _moment_op(
     values = np.where(enough & (s2 == 0), 0.0, values)
     values = np.where(enough, values, np.nan)
     # the fill is set in the dtype of the result: a complex one keeps its imaginary part
-    ret = np.full(size, fill_value, dtype=np.float64 if dtype is None else dtype)
+    ret = np.full(size, fill_value, dtype=dtype)
     ret[present] = values[present]
     return ret
 
