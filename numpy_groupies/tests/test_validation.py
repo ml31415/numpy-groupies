@@ -365,6 +365,11 @@ def test_check_fill_kind_takes(fill, values):
             "is a duration, the values are dates (datetime64[D]) - a duration is no date",
         ),
         (np.datetime64(1, "D"), float, "is a date, the values are numbers (float) - a date is no number"),
+        (
+            np.timedelta64(5, "s"),
+            np.dtype("complex128"),
+            "is a duration, the values are numbers (complex128) - a duration is no number",
+        ),
     ],
     ids=_named,
 )
@@ -431,8 +436,6 @@ def test_refusal_builders(build, arguments, error, message):
         ("nunique", np.uint8(0)),
         ("argmax", DEFAULT_FILL_VALUE),
         ("argmax", None),
-        # a date and a duration are left to the rules of their kind
-        ("argmax", np.timedelta64(5, "s")),
         ("sum", 1.5),
         (np.ptp, 1.5),
         # a number is decided by its value
@@ -447,7 +450,7 @@ def test_check_position_or_count_fill_takes(func, fill):
 
 
 @pytest.mark.parametrize(
-    ("func", "fill", "refuses_temporal", "error", "message"),
+    ("func", "fill", "is_kernel", "error", "message"),
     [
         (
             "argmax",
@@ -499,16 +502,37 @@ def test_check_position_or_count_fill_takes(func, fill):
             TypeError,
             f"argmin answers the position of a row - fill_value must be an integer, not {np.timedelta64(5, 's')!r}",
         ),
+        # a date or a duration whatever the values, in the words of the temporal operation
+        (
+            "argmax",
+            np.timedelta64(5, "s"),
+            False,
+            TypeError,
+            (
+                "aggregate 'argmax' answers the position of every group, not a temporal value - "
+                f"fill_value {np.timedelta64(5, 's')!r} is a duration, which names no position"
+            ),
+        ),
+        (
+            "nanlen",
+            np.datetime64(7, "D"),
+            False,
+            TypeError,
+            (
+                "aggregate 'nanlen' answers the count of every group, not a temporal value - "
+                f"fill_value {np.datetime64(7, 'D')!r} is a date, which names no count"
+            ),
+        ),
     ],
     ids=_named,
 )
-def test_check_position_or_count_fill_refuses(func, fill, refuses_temporal, error, message):
+def test_check_position_or_count_fill_refuses(func, fill, is_kernel, error, message):
     """The fill of a position and of a count is a whole number: a fill that is
     no number is a ``TypeError``, a number that is no whole one a
     ``LossyConversionError``."""
     assert position_or_count_refusal(func) is not None
     with pytest.raises(error) as raised:
-        check_position_or_count_fill(func, fill, refuses_temporal)
+        check_position_or_count_fill(func, fill, is_kernel)
     assert raised.type is error
     assert str(raised.value) == message
 

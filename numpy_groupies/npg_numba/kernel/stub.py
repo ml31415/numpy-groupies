@@ -129,9 +129,9 @@ def _python_prologue(
         # the kind of the fill before any conversion, as the typing function
         # asks it
         check_fill_kind(fill_value, a.dtype)
-        # (no temporal operation stands before a kernel to refuse a date or a
-        # duration as a position or a count - it is refused here)
-        check_position_or_count_fill(stub_name, fill_value, refuses_temporal=True)
+        # (a date or a duration as a position or a count is refused in the
+        # words of the other fills of a kernel)
+        check_position_or_count_fill(stub_name, fill_value, is_kernel=True)
         if reject_fill and fill_value is not None:
             # this driver cannot place a fill value - refusing is clearer than
             # silently ignoring the argument

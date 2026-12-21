@@ -646,11 +646,11 @@ _REF_POSITIONS_AND_COUNTS = frozenset(
 )
 
 
-def _refuse_a_temporal_fill_of_a_position(name: str | None, fill_value: Any, values_dtype: np.dtype) -> None:
-    """Refuse a date among dates, or a duration among durations, as the fill of a position or a count."""
+def _refuse_a_temporal_fill_of_a_position(name: str | None, fill_value: Any) -> None:
+    """Refuse a date or a duration as the fill of a position or a count, whatever the values."""
     refusal = position_or_count_refusal(name)
     fill_kind = temporal_kind(fill_value)
-    if refusal is not None and fill_kind is not None and values_dtype.kind == fill_kind:
+    if refusal is not None and fill_kind is not None:
         result_kind = "position" if refusal == FILL_NOT_POSITION else "count"
         what = "date" if fill_kind == "M" else "duration"
         raise TypeError(
@@ -790,7 +790,7 @@ def _refuse_a_fill_or_dtype(
         check_filling_with_none(name or "")
     if values_dtype is not None:
         check_fill_kind(fill_value, values_dtype)
-        _refuse_a_temporal_fill_of_a_position(name, fill_value, values_dtype)
+    _refuse_a_temporal_fill_of_a_position(name, fill_value)
     check_position_or_count_fill(name, fill_value)
     if name in _REF_FLAGS:
         check_fill_is_one_value(name, fill_value, bool)
@@ -971,7 +971,6 @@ def aggregate_ref(
         check_requested_dtype(name, dtype, a.dtype)
         check_temporal_dtype(name, dtype, a.dtype)
         check_fill_kind(fill_value, a.dtype)
-        _refuse_a_temporal_fill_of_a_position(name, fill_value, a.dtype)
 
     _refuse_a_topk_out_of_a_matrix(name, len(out_shape) + 1)
     if name.removeprefix("nan") in ("skew", "kurt") and a.dtype.kind == "c":

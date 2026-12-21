@@ -222,6 +222,15 @@ _REFUSED_CALLS = [
         {"func": "sum", "fill_value": np.timedelta64(1500, "ms")},
     ),
     *_calls(DATES)({"func": "max", "fill_value": np.datetime64(36, "h")}),
+    # a date or a duration is no complex number, and no position or count whatever the values
+    *_calls(COMPLEX)(
+        {"func": "sum", "fill_value": np.datetime64(7, "D")},
+        {"func": "len", "fill_value": np.timedelta64(7, "s")},
+    ),
+    *_calls(STRINGS)(
+        {"func": "len", "fill_value": np.datetime64(7, "D")},
+        {"func": "nanargmax", "fill_value": np.timedelta64(7, "s")},
+    ),
     # a fill whose tick in the unit of the values is beyond int64, refused
     # before numpy casts it: numpy before 2.5 wraps a duration silently, every
     # numpy a date of months
