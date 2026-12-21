@@ -30,7 +30,8 @@ def is_less(x: Any, y: Any) -> bool:
             # (a no-op in compiled code, for numpy's stub)
             return bool(x.imag < y.imag)
         return False
-    # (the real operand is compared as it is: a flag has no parts in compiled code)
+    # a real value against a complex one: the real operand is compared as it
+    # is, since a flag has no parts in compiled code
     if isinstance(x, (complex, np.complex64)):
         if x.real < y:
             return not np.isnan(x.imag)

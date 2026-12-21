@@ -345,13 +345,14 @@ _ANSWERED_CALLS = [
         {"func": "nansumofsquares", "dtype": np.complex128, "fill_value": np.complex128(1j)},
     ),
     *_calls(FLOATS, dtype=np.complex128, fill_value=2 + 1j)(
-        {"func": "var"}, {"func": "nanstd"}, {"func": "skew"}, {"func": "nankurt"}, {"func": "max"}, {"func": "nanmin"}
+        {"func": "var"}, {"func": "nanstd"}, {"func": "skew"}, {"func": "nankurt"}, {"func": "max"}
     ),
-    # (a flag against the complex running answer of its group)
-    *_calls(BOOLS, dtype=np.complex128, fill_value=2 + 1j)({"func": "max"}),
-    *_calls(FLOATS, NEGATIVE, skip_negative_idx=True, dtype=np.complex128, fill_value=2 + 1j)(
-        {"func": "cummin"}, {"func": "nancummax"}
+    *_calls(FLOATS, NEGATIVE, skip_negative_idx=True, dtype=np.complex128, fill_value=2 + 1j)({"func": "cummin"}),
+    # (a nan and a flag against the complex running answer of their group, a flag on either side)
+    *_calls(np.array([1.0, np.nan, 3.0]), dtype=np.complex128, fill_value=2 + 1j)(
+        {"func": "nanmin"}, {"func": "nancummax"}
     ),
+    *_calls(BOOLS, dtype=np.complex128, fill_value=2 + 1j)({"func": "max"}, {"func": "min"}),
     # the default fill of the dtype asked for, a python type as the dtype
     *_calls(INTS)(
         {"func": "first", "dtype": np.int16},
