@@ -168,6 +168,9 @@ forced_float_types = set(_with_nan_variants(name for name, spec in FUNCTIONS.ite
 
 forced_real_float_types = set(_with_nan_variants(name for name, spec in FUNCTIONS.items() if spec.result == REAL_FLOAT))
 
+# the extremes, plain and running: a group is answered with one of its values, unchanged
+EXTREMES = frozenset(_with_nan_variants(["min", "max", "cummin", "cummax"]))
+
 # the squares of integers stay integers
 _INTEGER_SQUARES = frozenset(_with_nan_variants(["sumofsquares"]))
 

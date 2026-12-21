@@ -36,6 +36,7 @@ from numpy_groupies.validation import (
     TOO_LARGE_SIZE_PREFIX,
     LossyConversionError,
     OutOfRangeError,
+    check_result_fits_memory,
     check_size_fits_memory,
     count_groups,
     count_groups_fitting_memory,
@@ -452,7 +453,11 @@ def _write_narrowed_values(out: npt.NDArray[np.integer], values: npt.NDArray[np.
 
 def narrow_results(values: AResult, requested: np.dtype) -> AResult:
     """The answers in the narrower dtype the caller asked for: rounded into a
-    float or complex one, range checked in one compiled pass into an integer one."""
+    float or complex one, range checked in one compiled pass into an integer one.
+    An extreme of floats asked for in a wider float dtype is cast into it,
+    refused where the result does not fit the memory: the driver checked the
+    groups in the narrower dtype of the values."""
+    check_result_fits_memory(values.size, requested.itemsize)
     if requested.kind in "fc":
         return cast_into_requested(values, requested)
     integers = cast("npt.NDArray[np.integer]", values)

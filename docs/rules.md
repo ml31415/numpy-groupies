@@ -94,7 +94,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 
 - **A wider dtype is computed in.** Where `dtype=` is wider than the derived dtype, the call computes in it from the
   start: a `sum` of `int8` in `int64`, of `float32` in `float64`, of real values in a complex dtype whose parts hold
-  them. A result widened for a fill is computed in its widened dtype by the same rule.
+  them. A result widened for a fill is computed in its widened dtype by the same rule. An extreme of floats (`min`,
+  `max`, their running and nan forms) is one of the values, exact in their dtype: Numba computes it there and casts it
+  once where that dtype holds the fill exactly, with the same result.
 - **A narrower integer dtype is a cast with a range check.** The call computes in the derived dtype, and a result the
   requested dtype cannot hold is an `OutOfRangeError`: a `sum` of `[100, 100, 100]` in `int8` is refused, a `sum` of
   `[1, 2, 3]` in `int8` is `6`. Positions and counts are checked on the result, not on the number of rows.
