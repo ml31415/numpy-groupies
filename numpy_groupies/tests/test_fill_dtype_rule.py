@@ -363,8 +363,8 @@ _ANSWERED_CALLS = [
         {"func": "nanmin"}, {"func": "nancummax"}
     ),
     *_calls(BOOLS, dtype=np.complex128, fill_value=2 + 1j)({"func": "max"}, {"func": "min"}),
-    # a real result of real values asked for in a complex dtype is computed as in the float dtype of its
-    # parts: float64 values that float32 does not tell apart are used as they are, the result rounded once
+    # a real result of real values asked for in a complex dtype is computed in the complex dtype whose parts
+    # hold them: float64 values that float32 does not tell apart are not rounded first, the result rounded once
     *_calls(np.array([2.0**24 + 1, 2.0**24 + 3, 5.0]), dtype=np.complex64)({"func": "var"}, {"func": "nanstd"}),
     # the default fill of the dtype asked for, a python type as the dtype
     *_calls(INTS)(
@@ -432,7 +432,7 @@ _ANSWERED_CALLS = [
     ),
     # real values asked for in complex64: computed in complex128 and rounded once
     *_calls(NOT_IN_FLOAT32, ROWS_4, dtype=np.complex64)(
-        {"func": "sum"}, {"func": "mean"}, {"func": "nantrapezoid"}, {"func": "nancumprod"}
+        {"func": "sum"}, {"func": "mean"}, {"func": "nantrapezoid"}, {"func": "nancumprod"}, {"func": "sumofsquares"}
     ),
     *_calls(NOT_IN_FLOAT32.astype(np.int64), ROWS_4, dtype=np.complex64)({"func": "nansum"}, {"func": "cumsum"}),
     # float32 values asked for in float16, and float16 values, which numba widens to float32 (it has no

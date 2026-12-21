@@ -279,7 +279,8 @@ def _nunique_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -
 
 def _deviations(values: npt.NDArray[np.number]) -> npt.NDArray[np.floating]:
     """Deviations from the mean in float64, centered on the first value so equal values give exact zeros.
-    Real values held in a complex dtype asked for are their real parts."""
+    Values held in a complex dtype asked for are real ones (skew and kurt refuse complex values): their real
+    parts are the values."""
     values = values.real.astype(np.float64, copy=False)
     devs = values - values[0]
     centered: npt.NDArray[np.floating] = devs - devs.mean()
@@ -843,8 +844,8 @@ def _resolve_computing_dtype(
         computing = _resolve_dtype_for_fill(own, fill_value)
     if computing.kind == "c" and own.kind != "c":
         # a real answer asked for in a complex dtype: computed in the complex dtype whose parts hold it
-        # (of float64 values in complex128, also for complex64), so that the products keep their complex
-        # arithmetic and the answer is rounded once
+        # (float64 values with complex64 asked for: in complex128), so that the products keep their
+        # complex arithmetic and the answer is rounded once
         computing = np.promote_types(own, computing)
     if computing == own or computing.kind not in "iufc":
         return None
