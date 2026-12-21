@@ -817,6 +817,10 @@ def _refuse_a_fill_or_dtype(
     resolve_result_fill_number(fill_value, held_dtype, requested=True)
 
 
+# the functions whose answer of real values is real: asked for in a complex dtype, it is a real number held there
+_REF_REAL_OF_REAL_VALUES = frozenset({"var", "std", "skew", "kurt", "sumofsquares"})
+
+
 def _resolve_computing_dtype(
     name: str, call: Callable[..., Any], values_dtype: np.dtype, dtype: npt.DTypeLike | None, fill_value: Any
 ) -> np.dtype | None:
@@ -839,6 +843,10 @@ def _resolve_computing_dtype(
         return None
     else:
         computing = _resolve_dtype_for_fill(own, fill_value)
+    if computing.kind == "c" and values_dtype.kind != "c" and name.removeprefix("nan") in _REF_REAL_OF_REAL_VALUES:
+        # computed as in the float dtype of its parts: in complex64 as in float32, where float64
+        # values are used as they are and the answer is rounded once
+        computing = np.dtype(f"f{computing.itemsize // 2}")
     if computing == own or computing.kind not in "iufc":
         return None
     if np.can_cast(own, computing) or (computing.kind == "c" and own.kind != "c"):
