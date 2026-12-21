@@ -345,8 +345,14 @@ _ANSWERED_CALLS = [
         {"func": "nansumofsquares", "dtype": np.complex128, "fill_value": np.complex128(1j)},
     ),
     *_calls(FLOATS, dtype=np.complex128, fill_value=2 + 1j)(
-        {"func": "var"}, {"func": "nanstd"}, {"func": "skew"}, {"func": "nankurt"}
+        {"func": "var"}, {"func": "nanstd"}, {"func": "skew"}, {"func": "nankurt"}, {"func": "max"}
     ),
+    *_calls(FLOATS, NEGATIVE, skip_negative_idx=True, dtype=np.complex128, fill_value=2 + 1j)({"func": "cummin"}),
+    # (a nan among the values, and flags: each is cast into the complex dtype before the extreme)
+    *_calls(np.array([1.0, np.nan, 3.0]), dtype=np.complex128, fill_value=2 + 1j)(
+        {"func": "nanmin"}, {"func": "nancummax"}
+    ),
+    *_calls(BOOLS, dtype=np.complex128, fill_value=2 + 1j)({"func": "max"}, {"func": "min"}),
     # the default fill of the dtype asked for, a python type as the dtype
     *_calls(INTS)(
         {"func": "first", "dtype": np.int16},
@@ -535,9 +541,6 @@ def _named(value):
     return str(getattr(value, "__name__", value))
 
 
-_DISPERSIONS = frozenset({"var", "std", "nanvar", "nanstd"})
-
-
 def _call_id(call):
     group_idx, values, kwargs = call
     words = [f"{key}={_describe_keyword(value)}" for key, value in kwargs.items()]
@@ -583,11 +586,8 @@ def test_backend_refuses_what_the_reference_refuses(impl, call):
 
 @pytest.mark.parametrize("call", _ANSWERED_CALLS, ids=_call_id)
 @deselect_when(
-    lambda impl, call: (
-        (is_numba(impl) and call[2]["func"] in _DISPERSIONS and np.iscomplexobj(call[2].get("fill_value")))
-        or is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
-    ),
-    reason="numba does not compile a variance with a complex fill; pure python takes python number types alone",
+    lambda impl, call: is_numpy_dtype_for_purepy(impl, call[2].get("dtype")),
+    reason="pure python takes python number types alone",
 )
 def test_backend_matches_the_reference(impl, call):
     """Every backend answers what the group loop answers, in the same dtype."""
