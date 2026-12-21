@@ -111,6 +111,9 @@ _INTEGER_SUMS_IN_ACCUMULATOR = {
     "trapezoid int64": ("trapezoid", np.array([2**63 - 1, 1], dtype=np.int64)),
     "trapezoid beyond 2**53": ("trapezoid", np.array([2**53 + 1, 2**53 + 2], dtype=np.int64)),
     "trapezoid int8": ("trapezoid", np.array([127, 1], dtype=np.int8)),
+    "sum int32": ("sum", np.array([2**31 - 1, 2**31 - 1], dtype=np.int32)),
+    "trapezoid int32": ("trapezoid", np.array([2**31 - 1, 1], dtype=np.int32)),
+    "trapezoid uint32": ("trapezoid", np.array([2**32 - 1, 1], dtype=np.uint32)),
 }
 
 
