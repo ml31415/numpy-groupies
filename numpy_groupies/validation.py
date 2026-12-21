@@ -225,10 +225,6 @@ CALLABLE_TAKES_NO_ARGUMENT = (
     "the callable {func} takes no argument {argument!r}: it is called with the values of a group alone"
 )
 FUNC_NOT_A_FUNCTION = "func {func} is neither a valid function string nor a callable object"
-CALLABLE_NOT_COMPILED = (
-    "numba can only compile a function as func, a callable object is not one of those "
-    "(the numpy implementation runs any callable)"
-)
 MODULE_NO_ATTRIBUTE = "module {module!r} has no attribute {name!r}"
 
 # the pure python implementation: flat labels and values, no axis

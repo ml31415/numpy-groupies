@@ -14,7 +14,6 @@ from numpy_groupies.tests.helpers import (
     assert_refuses_alike,
     assert_requested_dtype,
     deselect_when,
-    is_numba,
     is_numpy_dtype_for_purepy,
     is_purepy,
     not_purepy,
@@ -583,11 +582,8 @@ def _assert_same_result_and_dtype(impl, actual, desired, dtype=None):
 
 
 @deselect_when(
-    lambda impl, call: (
-        (is_numba(impl) and call[2]["func"] is np.ptp) or is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
-    ),
-    reason="numba compiles no function of numpy and says so before the fill (test_api); pure python takes python "
-    "number types alone",
+    lambda impl, call: is_numpy_dtype_for_purepy(impl, call[2].get("dtype")),
+    reason="pure python takes python number types alone",
 )
 @pytest.mark.parametrize("call", _REFUSED_CALLS, ids=_call_id)
 def test_backend_refuses_what_the_reference_refuses(impl, call):
