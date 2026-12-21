@@ -568,12 +568,10 @@ def test_backend_refuses_what_the_reference_refuses(impl, call):
 @pytest.mark.parametrize("call", _ANSWERED_CALLS, ids=_call_id)
 @deselect_when(
     lambda impl, call: (
-        (is_numba(impl) and call[1].dtype.kind in "mM" and np.datetime_data(call[1].dtype)[1] > 1)
-        or (is_numba(impl) and call[2]["func"] in _DISPERSIONS and np.iscomplexobj(call[2].get("fill_value")))
+        (is_numba(impl) and call[2]["func"] in _DISPERSIONS and np.iscomplexobj(call[2].get("fill_value")))
         or is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
     ),
-    reason="numba has no type of a date or duration unit with a count, and does not compile a variance with a "
-    "complex fill; pure python takes python number types alone",
+    reason="numba does not compile a variance with a complex fill; pure python takes python number types alone",
 )
 def test_backend_matches_the_reference(impl, call):
     """Every backend answers what the group loop answers, in the same dtype."""
