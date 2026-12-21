@@ -16,7 +16,6 @@ import numpy.typing as npt
 
 from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_result_fill_value, resolve_fill_value
 from numpy_groupies.functions import (
-    complex_real_result,
     forced_float_types,
     forced_real_float_types,
     hands_out_values,
@@ -407,21 +406,19 @@ def _resolve_float_narrowing_dtype(func: str, requested: np.dtype, a_dtype: np.d
     into it, or ``None`` where it computes in the requested dtype.
 
     It is the derived dtype widened to hold the requested one, where the requested one does not hold the
-    derived one safely. Real values asked for in a complex dtype are computed in it from the start, except
-    by a function whose result is real: it is held in the complex dtype as in the float dtype of its parts.
+    derived one safely; a complex dtype holds a real one as the float dtype of its parts does.
     Complex values asked for in a float dtype are refused by the call.
     Example: float64 values in float32 or longdouble values in float64 compute in the dtype of the values,
-    int64 values in float32 in float64, the variance of float64 values in complex64 in complex128.
+    int64 values in float32 in float64, float64 values in complex64 in complex128.
     """
     if a_dtype.kind not in "biufc":
         return None
     derived = resolve_output_dtype(None, func, a_dtype, n_rows)
-    held = requested
-    if requested.kind == "c" and derived.kind != "c":
-        if func not in complex_real_result:
-            return None
-        held = np.finfo(requested).dtype
-    if derived.kind not in "biufc" or (derived.kind == "c" and requested.kind == "f") or np.can_cast(derived, held):
+    if (
+        derived.kind not in "biufc"
+        or (derived.kind == "c" and requested.kind == "f")
+        or np.can_cast(derived, requested)
+    ):
         return None
     return np.promote_types(derived, requested)
 
