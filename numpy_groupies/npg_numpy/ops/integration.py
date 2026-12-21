@@ -23,10 +23,11 @@ def trapezoid_op(
     """
     # complex samples integrate to complex values, real ones stay float64
     dtype = np.dtype(dtype or (a.dtype if is_complex_input(a) else np.float64))
-    # integer samples add up in the integer dtype of their sum, which wraps in 64 bits as numpy's does, and turn
-    # into floats once; another dtype, asked for or widened for the fill, takes the samples, as in the reference
-    is_integer_sum = a.dtype.kind in "iu" and dtype == np.float64
-    adding_dtype = resolve_output_dtype(None, "sum", a.dtype, a.size) if is_integer_sum else dtype
+    # integer samples of a float64 result add up in the integer dtype of their sum, which wraps in 64 bits as
+    # numpy's does, and turn into floats once; another dtype, asked for or widened for the fill, takes the
+    # samples themselves, as in the reference
+    should_add_as_integers = a.dtype.kind in "iu" and dtype == np.float64
+    adding_dtype = resolve_output_dtype(None, "sum", a.dtype, a.size) if should_add_as_integers else dtype
     total = sum_op(group_idx, a, size, 0, dtype=adding_dtype)
     first = cast("npt.NDArray[np.number]", first_op(group_idx, a, size, 0, dtype=adding_dtype))
     last = cast("npt.NDArray[np.number]", last_op(group_idx, a, size, 0, dtype=adding_dtype))

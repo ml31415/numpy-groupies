@@ -102,8 +102,8 @@ def test_sum_bool_dtype_guess_ignores_empty_groups(impl):
 
 
 # the sums of the two largest values of the uint64 and the int64 accumulator, which wrap to the value
-# below the end of the range; the samples of the trapezoid, which wrap there as well, are rounded once
-# beyond 2**53 and are added in the accumulator, not in their own narrow dtype as by numpy's own
+# below the end of the range; the samples of a trapezoid, added in the same accumulator: they wrap there,
+# are turned into a float once (beyond 2**53) and do not wrap in their own narrow dtype, as in np.trapezoid
 _INTEGER_SUMS_IN_ACCUMULATOR = {
     "sum uint64": ("sum", np.array([2**64 - 1, 2**64 - 1], dtype=np.uint64)),
     "sum int64": ("sum", np.array([2**63 - 1, 2**63 - 1], dtype=np.int64)),
@@ -119,8 +119,8 @@ _INTEGER_SUMS_IN_ACCUMULATOR = {
     ("func", "values"), list(_INTEGER_SUMS_IN_ACCUMULATOR.values()), ids=list(_INTEGER_SUMS_IN_ACCUMULATOR)
 )
 def test_integer_sums_wrap_in_accumulator(impl, func, values):
-    """The sums of integers wrap in the accumulator of their sign, as numpy's do
-    (pure python, with python integers, does not wrap)."""
+    """The sums of integers, and the integer samples a trapezoid adds, wrap in the accumulator of their
+    sign, as numpy's do, and are turned into a float once (pure python, with python integers, does not wrap)."""
     group_idx = np.zeros(values.size, dtype=int)
     actual = impl.aggregate(group_idx, values, func=func, size=1)
     desired = aggregate_ref(group_idx, values, func=func, size=1)
