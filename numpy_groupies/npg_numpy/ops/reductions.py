@@ -55,6 +55,13 @@ def sum_complex_groups(
     return ret
 
 
+def _needs_fill(fill_value: AScalar) -> bool:
+    """True unless ``fill_value`` is positive zero (preserves ``-0.0``)."""
+    if fill_value != 0:
+        return True
+    return bool(np.signbit(fill_value)) if isinstance(fill_value, (float, np.floating)) else False
+
+
 def sum_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
@@ -87,7 +94,7 @@ def sum_op(
         else:
             ret = sum_real_groups(group_idx, a, size, dtype).astype(dtype, copy=False)
 
-    if fill_value != 0:
+    if _needs_fill(fill_value):
         fill_untouched(group_idx, ret, fill_value)
     return ret
 
@@ -330,7 +337,7 @@ def sumofsquares_op(
         sq = a * a
         ret = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", sq), minlength=size)
     result = ret.astype(dtype, copy=False)
-    if fill_value != 0:
+    if _needs_fill(fill_value):
         counts = np.bincount(group_idx, minlength=size)
         result[counts == 0] = fill_value
     return result
