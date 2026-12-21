@@ -16,6 +16,7 @@ import numpy.typing as npt
 
 from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_result_fill_value, resolve_fill_value
 from numpy_groupies.functions import (
+    EXTREMES,
     forced_float_types,
     forced_real_float_types,
     hands_out_values,
@@ -423,10 +424,6 @@ def _resolve_float_narrowing_dtype(func: str, requested: np.dtype, a_dtype: np.d
     return np.promote_types(derived, requested)
 
 
-# the extremes, plain and running: a group is answered with one of its values, unchanged
-_EXTREMES = frozenset(prefix + name for prefix in ("", "nan") for name in ("min", "max", "cummin", "cummax"))
-
-
 class Narrowing(NamedTuple):
     """The dtypes of a call computed in one dtype and cast into a narrower one (or into a wider one,
     ``_resolve_extreme_widening``): the computing dtype, the requested one, and whether the computing one
@@ -494,7 +491,7 @@ def _resolve_narrowing(
 ) -> Narrowing | None:
     computing = resolve_narrowing_dtype(func, dtype, a_dtype, n_rows)
     if computing is None:
-        if widens_extremes and func in _EXTREMES:
+        if widens_extremes and func in EXTREMES:
             return _resolve_extreme_widening(cast("str", func), np.dtype(dtype), a_dtype, fill_value)
         return None
     requested = np.dtype(dtype)
@@ -517,8 +514,8 @@ def _resolve_extreme_widening(
     of the values does not hold the fill exactly: such a call computes in the requested dtype.
 
     A kernel that compares values and result of one width selects without a branch on the nan.
-    Example: the max of float32 values in float64 computes in float32, with a nan fill or ``0.5``;
-    with ``0.1`` or ``1e300`` in float64.
+    Example: the max of float32 values in float64 computes in float32 with a nan fill or ``0.5``, and
+    in float64 with ``0.1`` or ``1e300``.
     """
     if a_dtype.kind != "f" or requested.kind != "f" or a_dtype == requested or not np.can_cast(a_dtype, requested):
         return None

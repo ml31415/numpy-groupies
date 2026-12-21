@@ -35,7 +35,7 @@ from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_fill_kind,
 )
-from numpy_groupies.functions import ExtraValues, func_extras
+from numpy_groupies.functions import EXTREMES, ExtraValues, func_extras
 from numpy_groupies.inputs import (
     cast_unsigned_positions,
     check_call_result_fits_memory,
@@ -250,7 +250,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
     is_row_count_dependent = func in _N_DEPENDENT_FUNCS
     # an extreme, plain or running: its kernel compares the values with the
     # result of their group, which are of one dtype
-    is_extreme = func.removeprefix("nan").removeprefix("cum") in ("max", "min")
+    is_extreme = func in EXTREMES
 
     def resolve_narrowings(
         dtype: npt.DTypeLike, a_dtype: np.dtype, n_rows: int, fill_value: AFillValue
@@ -354,7 +354,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             and a.shape[0] == group_idx.size
         ):
             a_key = a.dtype
-            # a narrower dtype: computed in the derived one
+            # a narrower dtype, and a wider one of an extreme of floats: computed in the derived one
             narrowing = narrowing_after = None
             if dtype is not None:
                 narrowing, narrowing_after = resolve_narrowings(dtype, a_key, len(group_idx), fill_value)
@@ -410,7 +410,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         )
         call_idx, call_a = group_idx, a
         group_idx, a, flat_size, ndim_idx = validated[:4]
-        # a narrower dtype: computed in the derived one
+        # a narrower dtype, and a wider one of an extreme of floats: computed in the derived one
         narrowing = narrowing_after = None
         if dtype is not None:
             narrowing, narrowing_after = resolve_narrowings(dtype, scalar_dtype(a), len(group_idx), fill_value)
