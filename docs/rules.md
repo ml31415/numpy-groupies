@@ -82,8 +82,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   dtype of the values (for flags: the number of rows). Where no integer dtype holds it, the result is `float64`, never
   `float32`. A sum therefore cannot overflow where a wider integer exists, and a sum of flags is an integer, never
   `bool`.
-- An overflow inside the derived dtype itself (a sum beyond `int64`) wraps silently, as in numpy. This is a design
-  decision; the pure Python implementation computes with Python integers and stays exact.
+- An overflow inside the derived dtype itself (a sum beyond `int64`, the integer samples a `trapezoid` adds in it)
+  wraps silently, as in numpy. This is a design decision; the pure Python implementation computes with Python integers
+  and stays exact.
 - Positions and counts (`argmin`, `argmax`, `len`, `count`, `nunique`) are integers and take an integer dtype only.
 - Values of a non-native byte order (`>f8`, `>U5`, `>M8[s]` on a little-endian machine) are cast into the native byte
   order at the input of every implementation, so the result is the one of the native column, and a result that holds the
@@ -166,7 +167,8 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 ## NaN, zeros, warnings, complex values
 
 - The running functions start from the first value of a group, and a NaN carries.
-- Which of `0.0` and `-0.0` an extreme returns on a tie is unspecified.
+- Which of `0.0` and `-0.0` an extreme returns on a tie is unspecified, and so is whether a `fill_value` of `-0.0`
+  comes out as `-0.0` or `0.0`.
 - No implementation warns about a nan or an infinity the arithmetic of a group produces: it is the result, not a fault
   of the call.
 - Complex products use numpy's plain formula in every implementation, on every Python version.
