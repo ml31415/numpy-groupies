@@ -477,21 +477,34 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
 
 
 class _CompiledGroupLoop(NamedTuple):
-    """The loops over the groups around a compiled callable of the caller, and the dtype of its answer."""
+    """The loops over the groups around a compiled callable of the caller, and that compiled callable."""
 
     loop: Callable[..., None]
     mt_loop: Callable[..., None]
-    result_dtype: Callable[[np.dtype], np.dtype | None]
+    nb_func: Dispatcher
 
 
 @functools.lru_cache(maxsize=256)
 def _resolve_group_call_signature(nb_func: Dispatcher, values_dtype: np.dtype) -> Signature | None:
     """The signature numba resolves for a call of the compiled callable from the loop over the groups, with
     a group of ``values_dtype``, compiled where the callable may compile; ``None`` where no compiled call takes
-    such a group (an explicit signature that does not fit, a function of object mode).  Memoized: asking numba
-    costs more than a small call."""
-    args = (nb.types.Array(nb.from_dtype(values_dtype), 1, "C"),)
-    return cast("Signature | None", cpu_target.typing_context.resolve_function_type(nb.typeof(nb_func), args, {}))
+    such a group (an explicit signature that does not fit, a function of object mode, a function numba fails
+    to compile for it).  Memoized, a failure included: asking numba costs more than a small call, and a
+    compile that failed fails again."""
+    try:
+        args = (nb.types.Array(nb.from_dtype(values_dtype), 1, "C"),)
+        return cast("Signature | None", cpu_target.typing_context.resolve_function_type(nb.typeof(nb_func), args, {}))
+    except Exception:  # noqa: BLE001 - whatever the compile of the callable of the caller raises
+        return None
+
+
+def _infer_result_dtype(signature: Signature) -> np.dtype | None:
+    """The dtype numba infers for the answer of the callable; ``None`` for an answer that is no scalar of
+    numpy."""
+    try:
+        return cast("np.dtype", as_dtype(signature.return_type))
+    except NotImplementedError:
+        return None
 
 
 def _compiled_group_loop(func: Callable[..., AScalar]) -> _CompiledGroupLoop:
@@ -500,17 +513,6 @@ def _compiled_group_loop(func: Callable[..., AScalar]) -> _CompiledGroupLoop:
     counting sort before stays sequential.  A function the caller compiled is
     called as it is, with the options it was compiled with."""
     nb_func = func if isinstance(func, Dispatcher) else nb.njit(func)
-
-    def result_dtype(values_dtype: np.dtype) -> np.dtype | None:
-        """The dtype numba infers for the answer of the callable over a group of ``values_dtype``, resolved
-        for the call from the loop; ``None`` for an answer that is no scalar of numpy."""
-        signature = _resolve_group_call_signature(nb_func, values_dtype)
-        if signature is None:
-            return None
-        try:
-            return cast("np.dtype", as_dtype(signature.return_type))
-        except NotImplementedError:
-            return None
 
     # the helpers compiled for this loop alone, apart from the dispatchers of
     # the operations
@@ -578,14 +580,18 @@ def _compiled_group_loop(func: Callable[..., AScalar]) -> _CompiledGroupLoop:
         for r in nb.prange(n_ranges):
             apply_range(edges[r], edges[r + 1], counts, starts, a_sorted, ret)
 
-    return _CompiledGroupLoop(loop, mt_loop, result_dtype)
+    return _CompiledGroupLoop(loop, mt_loop, nb_func)
 
 
 def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResult]:
     """The aggregation of a callable of the caller over the values of every
-    group.  Not cached on disk: the captured callable has no stable key.
+    group; a call whose values the loop cannot call the callable for is
+    handed to the numpy implementation.  Not cached on disk: the captured
+    callable has no stable key.
     """
-    jitfunc, mt_jitfunc, result_dtype = _compiled_group_loop(func)
+    jitfunc, mt_jitfunc, nb_func = _compiled_group_loop(func)
+    numpy_op = _compose_numpy_operation(func)
+    is_compiled = isinstance(func, Dispatcher)
 
     def aggregate(
         group_idx: npt.NDArray[np.integer],
@@ -607,13 +613,33 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
             func_name=None,
             skip_negative_idx=skip_negative_idx,
         )
+        call_idx, call_a = group_idx, a
         group_idx, a, flat_size = validated[:3]
         if is_scalar_input(a):
             check_scalar_input(func)
 
-        values_dtype = scalar_dtype(a)
+        # numba has no float16: the values survive the widening cast to
+        # float32 exactly, a float32 answer is rounded back to the dtype of
+        # the input - unless the fill is beyond the range of float16; an
+        # answer of another dtype is the callable's own
+        is16 = scalar_dtype(a) == np.float16
+        rounds_to_float16 = is16 and dtype is None and is_float16_fill(fill_value)
+        values_dtype = np.dtype(np.float32) if is16 else scalar_dtype(a)
+        # dates and strings the loop takes from no function the caller compiled
+        signature = (
+            None
+            if is_compiled and values_dtype.kind not in "biufc"
+            else _resolve_group_call_signature(nb_func, values_dtype)
+        )
+        if signature is None:
+            # the loop cannot call the callable for these values (a function numba fails to compile for them,
+            # an explicit signature that does not fit them, a function of object mode): the call goes to
+            # numpy as the caller made it
+            return numpy_op(call_idx, call_a, size, fill_value, order, dtype, axis, skip_negative_idx)
+        if is16:
+            a = cast("npt.NDArray[np.number]", a).astype(np.float32)
         dtype, fill_value = resolve_callable_dtype_and_fill(
-            func, dtype, result_dtype(values_dtype) if dtype is None else None, values_dtype, fill_value
+            func, dtype, _infer_result_dtype(signature) if dtype is None else None, values_dtype, fill_value
         )
         check_call_result_fits_memory(validated, size, axis, None, dtype.itemsize)
         ret = np.full(flat_size, fill_value, dtype=dtype)
@@ -629,7 +655,10 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         else:
             jitfunc(group_idx, a, ret, skip_negative_idx)
 
-        return shape_result(ret, validated, fill_value, order, axis, func)
+        ret = shape_result(ret, validated, fill_value, order, axis, func)
+        if rounds_to_float16 and getattr(ret, "dtype", None) == np.float32:
+            return round_float16(ret)
+        return ret
 
     return aggregate
 
@@ -674,47 +703,12 @@ def _is_callable_in_group_loop(func: Callable[..., AScalar]) -> bool:
 def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     """The operation of a callable of the caller, compiled into a loop over
     the groups and memoized; a callable the loop cannot call is handed to the
-    numpy implementation, and so is a compiled function the loop cannot call
-    for the values of the call."""
+    numpy implementation, and so is a call whose values the loop cannot call
+    the callable for (``build_generic_aggregate``)."""
     callable_ = custom_callable(func)
-    numpy_op = _compose_numpy_operation(callable_)
     if not _is_callable_in_group_loop(callable_):
-        return Resolved(callable_, numpy_op)
-    is_compiled = isinstance(callable_, Dispatcher)
-
-    def op(
-        group_idx: npt.NDArray[np.integer],
-        a: AValue,
-        size: int | tuple[int, ...] | npt.NDArray[np.integer] | None = None,
-        fill_value: AFillValue = DEFAULT_FILL_VALUE,
-        order: RavelOrder = "C",
-        dtype: npt.DTypeLike | None = None,
-        axis: int | None = None,
-        skip_negative_idx: bool = False,
-    ) -> AResult:
-        # numba has no float16: the values survive the widening cast to
-        # float32 exactly, a float32 answer is rounded back to the dtype of
-        # the input - unless the fill is beyond the range of float16; an
-        # answer of another dtype is the callable's own
-        is16 = getattr(a, "dtype", None) == np.float16
-        # a compiled function the loop cannot call for these values goes to numpy as it is: dates and strings,
-        # which the loop takes from no callable, an explicit signature that does not fit them, a function of
-        # object mode
-        values_dtype = np.dtype(np.float32) if is16 else scalar_dtype(a)
-        if is_compiled and (
-            values_dtype.kind not in "biufc"
-            or _resolve_group_call_signature(cast("Dispatcher", callable_), values_dtype) is None
-        ):
-            return numpy_op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx)
-        if is16:
-            a = cast("npt.NDArray[np.number]", a).astype(np.float32)
-        loop = _get_cached_generic(callable_)
-        ret = loop(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx)
-        if is16 and dtype is None and getattr(ret, "dtype", None) == np.float32 and is_float16_fill(fill_value):
-            return round_float16(ret)
-        return ret
-
-    return Resolved(callable_, op)
+        return Resolved(callable_, _compose_numpy_operation(callable_))
+    return Resolved(callable_, _get_cached_generic(callable_))
 
 
 # --------------------------------------------------------------- registry

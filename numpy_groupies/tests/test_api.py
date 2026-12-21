@@ -378,6 +378,11 @@ def _spread(x):
     return x.max() - x.min()
 
 
+def _spread_of_fractions(x):
+    """The spread of a group in fractions, a library numba does not compile."""
+    return float(max(map(Fraction, x)) - min(map(Fraction, x)))
+
+
 # (callable object, keywords of the call): an unhashable object (no key of the
 # dispatch table), a hashable one, a partial and a numpy function no name stands
 # for; numba compiles none of them and hands them to numpy
@@ -402,8 +407,15 @@ _COMPILED_FUNCTIONS = [
     (lambda: nb.njit(parallel=True)(_spread), {"size": 2}),
 ]
 
+# a function of python numba fails to compile for the values: numba hands it to numpy, with the dtype it
+# infers from the answers and with one asked for
+_UNCOMPILABLE_FUNCTIONS = [
+    (lambda: _spread_of_fractions, {"size": 2}),
+    (lambda: _spread_of_fractions, {"size": 2, "dtype": int}),
+]
 
-@pytest.mark.parametrize(("factory", "kwargs"), _CALLABLE_OBJECTS + _COMPILED_FUNCTIONS)
+
+@pytest.mark.parametrize(("factory", "kwargs"), _CALLABLE_OBJECTS + _COMPILED_FUNCTIONS + _UNCOMPILABLE_FUNCTIONS)
 @deselect_when(
     lambda impl, factory: is_purepy(impl) and any(factory is row[0] for row in _COMPILED_FUNCTIONS),
     reason="pure python hands a group as a list, which a compiled function takes as a reflected list at best",
@@ -418,6 +430,28 @@ def test_callable_object_of_caller_is_run(impl, factory, kwargs):
     desired = aggregate_ref_along_axis(group_idx, a, func=func, **along_axis)
     assert_requested_dtype(impl, actual, desired.dtype)
     np.testing.assert_array_equal(np.asarray(actual), desired)
+
+
+def _unknown_attribute(x):
+    return x.nonexistent
+
+
+def _count_divided_by_zero(x):
+    return len(x) // 0
+
+
+@pytest.mark.parametrize(
+    ("func", "error"),
+    [(_unknown_attribute, AttributeError), (_count_divided_by_zero, ZeroDivisionError)],
+    ids=["numba fails to compile it", "fails as it runs"],
+)
+def test_callable_of_caller_raises_its_own_error(impl, func, error):
+    """A callable that fails on the values of a group raises its own error in every implementation: numba
+    hands one it fails to compile to numpy, and lets the error of one it compiled come out of its loop."""
+    group_idx = np.array([0, 0, 1, 1])
+    a = np.array([1.0, 3.0, 7.0, 2.0])
+    with pytest.raises(error):
+        impl.aggregate(group_idx, a, func=func, size=2)
 
 
 @pytest.mark.parametrize(
