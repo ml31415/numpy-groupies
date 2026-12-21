@@ -16,6 +16,7 @@ import numpy.typing as npt
 
 from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_result_fill_value, resolve_fill_value
 from numpy_groupies.functions import (
+    complex_real_result,
     forced_float_types,
     forced_real_float_types,
     hands_out_values,
@@ -373,18 +374,21 @@ def resolve_held_fill(dtype: np.dtype, fill_value: AFillValue) -> AFillValue:
 def resolve_narrowing_dtype(
     func: str | Callable[..., AScalar], dtype: npt.DTypeLike | None, a_dtype: np.dtype, n_rows: int
 ) -> np.dtype | None:
-    """The dtype a call computes in before casting into the narrower integer dtype asked for,
+    """The dtype a call computes in before casting into the narrower dtype asked for,
     or ``None`` where it computes in the requested dtype.
 
-    It is the dtype derived without ``dtype``, where the requested integer dtype does not hold it safely.
-    A position or a count is derived as intp and checked only where ``n_rows`` (skipped rows included)
-    does not fit the requested dtype.  A callable gets the dtype it asks for.
+    For an integer dtype it is the dtype derived without ``dtype``, where the requested one does not hold
+    it safely. A position or a count is derived as intp and checked only where ``n_rows`` (skipped rows
+    included) does not fit the requested dtype. A float or complex dtype: ``_resolve_float_narrowing_dtype``.
+    A callable gets the dtype it asks for.
     Example: the sum of 3 int64 values in int8 computes in int64; the argmax of 100 rows in int8 computes
-    in int8, of 300 rows in intp.
+    in int8, of 300 rows in intp; the sum of float64 values in float32 computes in float64.
     """
     if dtype is None or not isinstance(func, str):
         return None
     requested = np.dtype(dtype)
+    if requested.kind in "fc":
+        return _resolve_float_narrowing_dtype(func, requested, a_dtype, n_rows)
     if requested.kind not in INTEGER_KINDS:
         return None
     if has_position_result(func) or has_count_result(func):
@@ -398,8 +402,32 @@ def resolve_narrowing_dtype(
     return derived
 
 
+def _resolve_float_narrowing_dtype(func: str, requested: np.dtype, a_dtype: np.dtype, n_rows: int) -> np.dtype | None:
+    """The dtype a call asked for in a float or complex dtype computes in before its result is rounded
+    into it, or ``None`` where it computes in the requested dtype.
+
+    It is the derived dtype widened to hold the requested one, where the requested one does not hold the
+    derived one safely. Real values asked for in a complex dtype are computed in it from the start, except
+    by a function whose result is real: it is held in the complex dtype as in the float dtype of its parts.
+    Complex values asked for in a float dtype are refused by the call.
+    Example: float64 values in float32 or longdouble values in float64 compute in the dtype of the values,
+    int64 values in float32 in float64, the variance of float64 values in complex64 in complex128.
+    """
+    if a_dtype.kind not in "biufc":
+        return None
+    derived = resolve_output_dtype(None, func, a_dtype, n_rows)
+    held = requested
+    if requested.kind == "c" and derived.kind != "c":
+        if func not in complex_real_result:
+            return None
+        held = np.finfo(requested).dtype
+    if derived.kind not in "biufc" or (derived.kind == "c" and requested.kind == "f") or np.can_cast(derived, held):
+        return None
+    return np.promote_types(derived, requested)
+
+
 class Narrowing(NamedTuple):
-    """The dtypes of a call computed in one integer dtype and cast into a narrower one: the computing
+    """The dtypes of a call computed in one dtype and cast into a narrower one: the computing
     dtype, the requested one, and whether the computing one holds the fill."""
 
     computing: np.dtype
@@ -450,6 +478,9 @@ def _resolve_narrowing(
     if computing is None:
         return None
     requested = np.dtype(dtype)
+    if requested.kind in "fc":
+        # the computing dtype holds the requested one, and every fill the call took for it
+        return Narrowing(computing, requested, True)
     fill = resolve_fill_number(resolve_fill_value(cast("str", func), fill_value, requested), requested.kind)
     if resolve_fill_kind(fill) not in ("b", "i", "u"):
         # (a date as the fill of a position: refused by the call in the computing dtype)
@@ -459,8 +490,13 @@ def _resolve_narrowing(
 
 
 def cast_into_requested(ret: AResult, requested: np.dtype) -> AResult:
-    """The result cast into the requested narrower integer dtype, refused where it does not fit.
-    Example: a sum of ``[100, 100, 100]`` in int8 is refused, of ``[1, 2, 3]`` it is ``6``."""
+    """The result cast into the requested narrower dtype: rounded into a float or complex one, refused
+    where it does not fit an integer one.
+    Example: a sum of ``[100, 100, 100]`` in int8 is refused, of ``[1, 2, 3]`` it is ``6``; a sum of
+    ``1e300`` in float32 is its infinity."""
+    if requested.kind in "fc":
+        with np.errstate(over="ignore"):
+            return cast("AResult", ret.astype(requested))
     low, high = cast("tuple[int, int]", resolve_integer_range(requested))
     integers = cast("npt.NDArray[np.integer]", ret)
     if integers.size and (integers.min() < low or integers.max() > high):

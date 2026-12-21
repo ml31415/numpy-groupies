@@ -158,8 +158,9 @@ class KernelHandle(NamedTuple):
     mt_min_values: int = 0
     # the kernel on the int64 ticks of temporal values (``kernel.temporal``)
     tick: "KernelHandle | None" = None
-    # the driver writes into a narrower integer out dtype itself, range-checked,
-    # computing in the aux dtype: the running kernels of ``build_kernel``
+    # the driver writes into a narrower out dtype itself, range-checked where
+    # it is an integer one, computing in the aux dtype: the running kernels of
+    # ``build_kernel``
     narrows_at_write: bool = False
 
 
