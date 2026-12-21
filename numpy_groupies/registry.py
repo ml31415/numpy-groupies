@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import functools
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypeAlias, cast
 
@@ -295,6 +295,15 @@ def custom_callable(func: Any) -> Callable[..., AScalar]:
     if callable(func):
         return cast("Callable[..., AScalar]", func)
     raise ValueError(FUNC_NOT_A_FUNCTION.format(func=func))
+
+
+def call_on_no_values(func: Callable[..., AScalar], no_values: Collection[Any]) -> list[AScalar]:
+    """The answer of a callable of the caller for ``no_values`` in a list of one, which tells the kind of its
+    answers where no group holds a value; an empty list where the callable refuses no values (``x[0]``)."""
+    try:
+        return [func(no_values)]
+    except Exception:  # noqa: BLE001 - any refusal of no values by the callable of the caller
+        return []
 
 
 def build_dispatch(

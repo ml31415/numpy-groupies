@@ -117,9 +117,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   implementation refuses it after the callable has run, as only its results tell the dtype.
 - For `float16` values Numba computes on `float32` and rounds a `float32` result back.
 - Pure Python returns Python numbers of the Python type asked for and, where NumPy is installed, refuses a fill where
-  NumPy refuses it; without NumPy the fill widens the kind. Exception: where no group has a result, pure Python does not
-  call the callable on no values, and every group holds the fill, by default a nan for numbers (a complex one for
-  complex values).
+  NumPy refuses it; without NumPy the fill widens the kind. Where no group has a result, it calls the callable on an
+  empty list instead of no values of their dtype: `lambda x: np.sum(x)` of integers fills with a nan there, with `0` in
+  NumPy.
 
 ## Fill values
 
