@@ -830,8 +830,20 @@ def _is_pair(group):
     return len(group) > 1
 
 
+def _n_values(group):
+    return len(group)
+
+
+def _half_total(group):
+    return sum(group) / 2
+
+
 def _real_of_a_pair(group):
     return group[0].real if len(group) > 1 else group[0]
+
+
+# every label negative and skipped: no group has a value
+_EVERY_ROW_SKIPPED = {"skip_negative_idx": True}
 
 
 def _values(dtype, n_values=3):
@@ -850,6 +862,17 @@ def _values(dtype, n_values=3):
         pytest.param(_values(np.int64), _total, {"fill_value": np.nan}, np.float64, id="int sum, fill nan"),
         # no group answers: the answer of the callable for no values, as numba infers it from their dtype
         pytest.param(_values(np.int64, 0), _total, {}, np.int64, id="int sum of no values"),
+        pytest.param(_values(np.int64, 0), _is_pair, {}, np.bool_, id="flag of no values"),
+        pytest.param(_values(np.int64, 0), _n_values, {}, np.int64, id="count of no values"),
+        pytest.param(_values(np.int64, 0), _half_total, {}, np.float64, id="float of no values"),
+        # the callable refuses no values: the default fill of the values
+        pytest.param(_values(np.float64, 0), _first_value, {}, np.float64, id="refused no values"),
+        pytest.param(_values(np.int64), _is_pair, _EVERY_ROW_SKIPPED, np.bool_, id="flag, every row skipped"),
+        pytest.param(_values(np.int64), _n_values, _EVERY_ROW_SKIPPED, np.int64, id="count, every row skipped"),
+        pytest.param(_values(np.int64), _half_total, _EVERY_ROW_SKIPPED, np.float64, id="float, every row skipped"),
+        pytest.param(
+            _values(np.float64), _first_value, _EVERY_ROW_SKIPPED, np.float64, id="refused, every row skipped"
+        ),
         pytest.param(_values(np.int64), _mean, {}, np.float64, id="int mean"),
         pytest.param(_values(np.int64), _is_pair, {"fill_value": False}, np.bool_, id="flag, flag fill"),
         pytest.param(_values(np.int64), _is_pair, {}, np.bool_, id="flag"),
@@ -874,15 +897,20 @@ def _values(dtype, n_values=3):
     ],
 )
 @deselect_when(
-    lambda impl, a, kwargs: (is_purepy(impl) and len(a) == 0) or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype")),
-    reason="pure python hands the callable no array of no values to ask its kind, and takes python number types alone",
+    lambda impl, a, func, kwargs: (
+        (is_purepy(impl) and func is _total and len(a) == 0) or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
+    ),
+    reason="pure python asks the callable an empty list, of no dtype, and takes python number types alone",
 )
 def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dtype):
     """The answers of a callable of the caller are of the dtype the callable answers, widened for a fill of the
     caller as those of the named functions are; a dtype asked for is taken. An absent group takes the default
     fill of the answer, as for a named function whose default is a nan: a nan in both parts of a complex one,
-    0 of an integer one, False of a flag."""
+    0 of an integer one, False of a flag. Where no group has a value, the answer is the one of the callable
+    for no values."""
     group_idx = np.array([0, 0, 2])[: len(a)]
+    if kwargs.get("skip_negative_idx"):
+        group_idx = np.full(len(a), -1)
     actual = impl.aggregate(group_idx, a, func=func, size=3, **kwargs)
     assert_requested_dtype(impl, actual, dtype)
     desired = aggregate_ref(group_idx, a, func=func, size=3, **kwargs)

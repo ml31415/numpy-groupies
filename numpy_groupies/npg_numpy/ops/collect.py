@@ -8,6 +8,7 @@ import numpy.typing as npt
 
 from numpy_groupies.dtypes import resolve_callable_dtype_and_fill, scalar_dtype
 from numpy_groupies.npg_numpy.steps import narrow_group_idx_for_sort
+from numpy_groupies.registry import call_on_no_values
 from numpy_groupies.typing import AFillValue, AScalar
 from numpy_groupies.validation import ARRAY_FILL_NOT_EMPTY, check_result_fits_memory
 
@@ -65,9 +66,8 @@ def _resolve_dtype_of_callable_results(
     answer for no values, as numba infers it from the type of the values. ``None`` where the callable answers
     no values with an exception (``x[0]``) or the answers are a sequence per group."""
     if not results:
-        try:
-            results = [func(np.empty(0, dtype=values_dtype))]
-        except Exception:  # noqa: BLE001 - any refusal of no values by the callable of the caller
+        results = call_on_no_values(func, np.empty(0, dtype=values_dtype))
+        if not results:
             return None
     results_array = np.asarray(results)
     return results_array.dtype if results_array.ndim == 1 else None
