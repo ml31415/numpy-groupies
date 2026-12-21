@@ -37,12 +37,21 @@ def rule_widen_int(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
 
 
 def rule_float(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
-    """mean/median/quantile/percentile/trapezoid/skew/kurt: inexact input and the durations keep their dtype
+    """mean/median/quantile/percentile/trapezoid: inexact input and the durations keep their dtype
     (a timedelta64 mean is a timedelta64, like numpy's mean), otherwise
     everything widens to float64."""
     dt = _as_np_dtype(a_type)
     out = dt if dt.kind in "fcm" else np.dtype(np.float64)
     return out, out
+
+
+def rule_moments(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
+    """skew/kurt: the dtype of the result as ``rule_float`` derives it; the
+    auxiliary dtype is the one of the running moments, widened with float64
+    like the deviation sums of var/std, so a narrower result is rounded once."""
+    dt = _as_np_dtype(a_type)
+    out, _ = rule_float(a_type)
+    return out, np.result_type(dt, np.float64)
 
 
 def rule_real_float(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:

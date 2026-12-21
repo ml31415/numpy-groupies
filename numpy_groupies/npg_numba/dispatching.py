@@ -169,8 +169,8 @@ def _resolve_aux_dtype(
     handle: KernelHandle, a_dtype: np.dtype, out_dtype: np.dtype, narrowing: Narrowing | None
 ) -> np.dtype:
     """The aux dtype of the driver: the widened accumulation dtype of the
-    dispersion kernels, the derived dtype of a running kernel that narrows at
-    the write, else the dtype of the answer."""
+    dispersion and moment kernels, the derived dtype of a running kernel that
+    narrows at the write, else the dtype of the answer."""
     if handle.aux_widen:
         return np.result_type(a_dtype, np.float64)
     if narrowing is not None and handle.narrows_at_write:
