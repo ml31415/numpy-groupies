@@ -158,9 +158,6 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   infinity or a string is a `TypeError`. A tick beyond `int64` is an `OutOfRangeError`, and so is a fill of a position
   or a count beyond `int64`, in every implementation.
 - A skipped row of a result with one value per row holds the NaT tick.
-- **A unit with a count (`M8[2s]`, `m8[7s]`) is known to NumPy and to the reference only.** The Numba implementation
-  refuses such values with the `NumbaNotImplementedError` of its compiler: numba knows no such type. The NumPy
-  implementation answers them.
 
 ## NaN, zeros, warnings, complex values
 

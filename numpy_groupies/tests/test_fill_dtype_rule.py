@@ -330,6 +330,14 @@ _ANSWERED_CALLS = [
         {"func": "max", "fill_value": -128, "dtype": np.int8},
     ),
     *_calls(FLOATS)({"func": "mean", "fill_value": 1.5, "dtype": np.complex128}),
+    # a real result asked for in a complex dtype: its fill keeps the imaginary part
+    *_calls(INTS)(
+        {"func": "sumofsquares", "dtype": np.complex128, "fill_value": 1j},
+        {"func": "nansumofsquares", "dtype": np.complex128, "fill_value": np.complex128(1j)},
+    ),
+    *_calls(FLOATS, dtype=np.complex128, fill_value=2 + 1j)(
+        {"func": "var"}, {"func": "nanstd"}, {"func": "skew"}, {"func": "nankurt"}
+    ),
     # the default fill of the dtype asked for, a python type as the dtype
     *_calls(INTS)(
         {"func": "first", "dtype": np.int16},
@@ -435,6 +443,10 @@ _ANSWERED_CALLS = [
     *_calls(DURATIONS.astype("m8[ns]"))({"func": "max", "fill_value": np.timedelta64(-9223372036, "s")}),
     *_calls(DATES.astype("M8[ns]"))({"func": "max", "fill_value": np.datetime64("1677-09-22", "D")}),
     *_calls(DURATIONS.astype("m8[7s]"))({"func": "max", "fill_value": np.timedelta64(7 * 2**60, "2s")}),
+    # dates of a unit with a count that numpy neither hashes nor prints (an OverflowError): the last
+    # tick of int64, and 2**47 whole days in ticks of two seconds as a fill of days
+    *_calls(DATES.astype("M8[2s]"))({"func": "max", "fill_value": np.datetime64(2**63 - 1, "2s")}),
+    *_calls(DATES)({"func": "max", "fill_value": np.datetime64(43200 * 2**47, "2s")}),
     # the fill and the dtype of dates the sweep along an axis does not ask
     # (``test_temporal_axis``): a fill in another unit, and the dtype of the
     # values, the one an answer of them takes
@@ -507,11 +519,22 @@ def _named(value):
     return str(getattr(value, "__name__", value))
 
 
+_DISPERSIONS = frozenset({"var", "std", "nanvar", "nanstd"})
+
+
 def _call_id(call):
     group_idx, values, kwargs = call
-    words = [f"{key}={getattr(value, '__name__', value)!r}" for key, value in kwargs.items()]
+    words = [f"{key}={_describe_keyword(value)}" for key, value in kwargs.items()]
     values_word = f"list{len(values)}" if isinstance(values, list) else f"{values.dtype}{values.shape}"
     return f"{values_word}-{np.shape(group_idx)}-" + ",".join(words)
+
+
+def _describe_keyword(value):
+    """A keyword in the id of a case; a date or a duration by its unit and its ticks, since the repr
+    of a date of a unit with a count overflows near the ends of int64."""
+    if isinstance(value, (np.datetime64, np.timedelta64)):
+        return f"{value.dtype}({value.view(np.int64)})"
+    return repr(getattr(value, "__name__", value))
 
 
 def _assert_same_result_and_dtype(impl, actual, desired, dtype=None):
@@ -546,9 +569,11 @@ def test_backend_refuses_what_the_reference_refuses(impl, call):
 @deselect_when(
     lambda impl, call: (
         (is_numba(impl) and call[1].dtype.kind in "mM" and np.datetime_data(call[1].dtype)[1] > 1)
+        or (is_numba(impl) and call[2]["func"] in _DISPERSIONS and np.iscomplexobj(call[2].get("fill_value")))
         or is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
     ),
-    reason="numba has no type of a date or duration unit with a count; pure python takes python number types alone",
+    reason="numba has no type of a date or duration unit with a count, and does not compile a variance with a "
+    "complex fill; pure python takes python number types alone",
 )
 def test_backend_matches_the_reference(impl, call):
     """Every backend answers what the group loop answers, in the same dtype."""

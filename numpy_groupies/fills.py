@@ -185,8 +185,9 @@ def resolve_call_fill_value(
     key = (func_name, fill_value, type(fill_value), dtype, values_dtype)
     try:
         hash(key)
-    except (TypeError, ValueError):
-        # an unhashable fill or dtype, or a timedelta of the generic unit, which does not hash: no memo
+    except (TypeError, ValueError, OverflowError):
+        # an unhashable fill or dtype, a duration of the generic unit (a ValueError), a date of a unit
+        # with a count whose hash overflows (an OverflowError): no memo
         return _resolve_call_fill_value(func_name, fill_value, dtype, values_dtype)
     return _resolve_call_fill_value_cached(*cast("tuple[Hashable, ...]", key))
 
