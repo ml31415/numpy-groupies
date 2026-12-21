@@ -136,8 +136,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 - Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `LossyConversionError`, an infinity an
   `OutOfRangeError`.
 - A fill that is not a number (a string, a date among numbers) is a `TypeError`. A fill is one value: a sequence is no
-  fill of a result with one number or flag per group, and a date or a duration is no fill of a flag; both are a
-  `TypeError` in every implementation. `array`, `sort` and `topk` have rules of their own.
+  fill of a result with one number or flag per group, and a date or a duration is no fill of a flag, a position or a
+  count, whatever the values; both are a `TypeError` in every implementation. `array`, `sort` and `topk` have rules of
+  their own.
 
 ## Dates and durations
 

@@ -73,7 +73,7 @@ LENGTH_MISMATCH_OR_SCALAR = f"{LENGTH_MISMATCH}, or a can be scalar"
 # kind letters, named here so that no numpy import is needed
 TEMPORAL_KINDS = "Mm"
 # kinds a dtype states itself (an object column does not)
-KNOWN_KINDS = "biufMm"
+KNOWN_KINDS = "biufcMm"
 KIND_WORDS = {
     "M": "date",
     "m": "duration",
@@ -755,20 +755,27 @@ def resolve_position_or_count_fill(func_name: object, fill_value: AFillValue) ->
     return resolve_fill_number(fill_value, "i")
 
 
-def check_position_or_count_fill(func_name: object, fill_value: AFillValue, refuses_temporal: bool = False) -> None:
+def check_position_or_count_fill(func_name: object, fill_value: AFillValue, is_kernel: bool = False) -> None:
     """Refuse a fill that is no whole number for a position or a count.
 
     ``5.0`` is 5; ``1.5`` and nan are a ``LossyConversionError``, inf an ``OutOfRangeError``;
-    a sequence, a string, a complex with an imaginary part a ``TypeError``.  Dates and durations
-    are left to the temporal operation unless ``refuses_temporal`` (a bare kernel has none).
+    a sequence, a string, a complex with an imaginary part a ``TypeError``.  A date or a duration
+    is a ``TypeError`` whatever the values, in the words of the temporal operation of ``aggregate``,
+    or of the other fills on a bare kernel (``is_kernel``).
     """
     if fill_value is None or isinstance(fill_value, DefaultFillMarker):
         return
     refusal = position_or_count_refusal(func_name)
     if refusal is None:
         return
-    if temporal_kind(fill_value) is not None and not refuses_temporal:
-        return
+    fill_kind = temporal_kind(fill_value)
+    if fill_kind is not None and not is_kernel:
+        result = "position" if refusal == FILL_NOT_POSITION else "count"
+        raise TypeError(
+            FILL_TEMPORAL_NOT_POSITION_OR_COUNT.format(
+                func=func_name, result=result, fill=fill_value, what=KIND_WORDS[fill_kind]
+            )
+        )
     # (an array has a length, even of no dimension: no scalar)
     number = resolve_fill_number(fill_value, "i")
     if resolve_fill_kind(number) in ("b", "i", "u") and not hasattr(number, "__len__"):
