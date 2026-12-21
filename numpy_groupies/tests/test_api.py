@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 from fractions import Fraction
 
+import numba as nb
 import numpy as np
 import pytest
 
@@ -373,6 +374,10 @@ class _SpreadObject:
         return float(np.max(x) - np.min(x))
 
 
+def _spread(x):
+    return x.max() - x.min()
+
+
 # (callable object, keywords of the call): an unhashable object (no key of the
 # dispatch table), a hashable one, a partial and a numpy function no name stands
 # for; numba compiles none of them and hands them to numpy
@@ -386,8 +391,23 @@ _CALLABLE_OBJECTS = [
     (lambda: functools.partial(np.percentile, q=50), {"size": 2}),
 ]
 
+# functions compiled with numba: numba calls them from its compiled loop, with
+# their options and with an explicit signature of another layout; one of object
+# mode no compiled call takes, and numba hands it to numpy
+_COMPILED_FUNCTIONS = [
+    (lambda: nb.njit(_spread), {"size": 2}),
+    (lambda: nb.njit(_spread), {"axis": 0}),
+    (lambda: nb.njit(fastmath=True, nogil=True)(_spread), {"size": 3, "fill_value": -1.0}),
+    (lambda: nb.njit("float64(float64[:])")(_spread), {"size": 2, "dtype": int}),
+    (lambda: nb.jit(forceobj=True)(_spread), {"size": 2}),
+]
 
-@pytest.mark.parametrize(("factory", "kwargs"), _CALLABLE_OBJECTS)
+
+@pytest.mark.parametrize(("factory", "kwargs"), _CALLABLE_OBJECTS + _COMPILED_FUNCTIONS)
+@deselect_when(
+    lambda impl, factory: is_purepy(impl) and any(factory is compiled for compiled, _ in _COMPILED_FUNCTIONS),
+    reason="pure python hands a group as a list, which a compiled function takes as a reflected list at best",
+)
 def test_callable_object_of_caller_is_run(impl, factory, kwargs):
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1.0, 3.0, 7.0, 2.0])

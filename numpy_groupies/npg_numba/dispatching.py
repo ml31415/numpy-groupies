@@ -16,6 +16,9 @@ from typing import Any, NamedTuple, TypeAlias, cast
 import numba as nb
 import numpy as np
 import numpy.typing as npt
+from numba.core.dispatcher import Dispatcher
+from numba.core.registry import cpu_target
+from numba.core.typing import Signature
 from numba.np.numpy_support import as_dtype
 
 from numpy_groupies.driver import aliasing
@@ -481,22 +484,31 @@ class _CompiledGroupLoop(NamedTuple):
     result_dtype: Callable[[np.dtype], np.dtype | None]
 
 
+@functools.lru_cache(maxsize=256)
+def _group_call_signature(nb_func: Dispatcher, values_dtype: np.dtype) -> Signature | None:
+    """The signature numba resolves for a call of the compiled callable from the loop over the groups, with
+    a group of ``values_dtype``, compiled where the callable may compile; ``None`` where no compiled call takes
+    such a group (an explicit signature that does not fit, a function of object mode).  Memoized: asking numba
+    costs more than a small call."""
+    args = (nb.types.Array(nb.from_dtype(values_dtype), 1, "C"),)
+    return cast("Signature | None", cpu_target.typing_context.resolve_function_type(nb.typeof(nb_func), args, {}))
+
+
 def _compiled_group_loop(func: Callable[..., AScalar]) -> _CompiledGroupLoop:
     """The sequential and the parallel loop over the groups around a compiled
     callable of the caller; the parallel one cuts the groups into ranges, the
-    counting sort before stays sequential."""
-    nb_func = nb.njit(func)
+    counting sort before stays sequential.  A function the caller compiled is
+    called as it is, with the options it was compiled with."""
+    nb_func = func if isinstance(func, Dispatcher) else nb.njit(func)
 
-    @functools.cache
     def result_dtype(values_dtype: np.dtype) -> np.dtype | None:
         """The dtype numba infers for the answer of the callable over a group of ``values_dtype``, compiled
-        for the very type the loop hands it; ``None`` for an answer that is no scalar of numpy.  Memoized:
-        asking numba costs more than a small call."""
-        args = (nb.types.Array(nb.from_dtype(values_dtype), 1, "C"),)
-        nb_func.compile(args)
-        (return_type,) = [sig.return_type for sig in nb_func.nopython_signatures if sig.args == args]
+        for the very type the loop hands it; ``None`` for an answer that is no scalar of numpy."""
+        signature = _group_call_signature(nb_func, values_dtype)
+        if signature is None:
+            return None
         try:
-            return cast("np.dtype", as_dtype(return_type))
+            return cast("np.dtype", as_dtype(signature.return_type))
         except NotImplementedError:
             return None
 
@@ -654,10 +666,12 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     the groups and memoized; a callable numba cannot compile is handed to the
     numpy implementation."""
     callable_ = custom_callable(func)
-    # numba compiles a function of python alone: a callable object, a function of numpy or of C and one it
-    # compiled already go to numpy
-    if not inspect.isfunction(callable_):
-        return Resolved(callable_, _compose_numpy_operation(callable_))
+    numpy_op = _compose_numpy_operation(callable_)
+    # numba compiles a function of python and calls one it compiled already: a callable object and a function
+    # of numpy or of C go to numpy
+    is_compiled = isinstance(callable_, Dispatcher)
+    if not (is_compiled or inspect.isfunction(callable_)):
+        return Resolved(callable_, numpy_op)
 
     def op(
         group_idx: npt.NDArray[np.integer],
@@ -674,6 +688,11 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
         # the input - unless the fill is beyond the range of float16; an
         # answer of another dtype is the callable's own
         is16 = getattr(a, "dtype", None) == np.float16
+        # a compiled function no compiled call takes the groups of these values with (an explicit signature
+        # that does not fit them, a function of object mode) goes to numpy as it is
+        values_dtype = np.dtype(np.float32) if is16 else scalar_dtype(a)
+        if is_compiled and _group_call_signature(cast("Dispatcher", callable_), values_dtype) is None:
+            return numpy_op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx)
         if is16:
             a = cast("npt.NDArray[np.number]", a).astype(np.float32)
         loop = _get_cached_generic(callable_)
