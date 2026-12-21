@@ -6,6 +6,7 @@ import re
 import numpy as np
 import pytest
 
+from numpy_groupies import npg_purepy
 from numpy_groupies.dtypes import (
     minimum_dtype,
     resolve_output_dtype,
@@ -126,6 +127,16 @@ def test_uint64_sum_keeps_integer_precision(impl, func, large, fill_value):
     assert [int(value) for value in actual] == [large + 1, fill_value, 7, fill_value]
     if not isinstance(actual, list):
         assert actual.dtype == np.uint64
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.int64])
+def test_pure_python_trapezoid_adds_samples_as_python_integers(dtype):
+    group_idx = np.array([0, 0])
+    values = np.array([np.iinfo(dtype).max, 1], dtype=dtype)
+    actual = npg_purepy.aggregate(group_idx, values, func="trapezoid")
+    # The reference itself wraps at int64, whereas Python integers have no width.
+    desired = npg_purepy.aggregate(group_idx, values.tolist(), func="trapezoid")
+    np.testing.assert_array_equal(actual, desired)
 
 
 @pytest.mark.parametrize("floatfunc", float_funcs, ids=lambda x: x.__name__)
