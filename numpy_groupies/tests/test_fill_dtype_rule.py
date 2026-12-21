@@ -355,6 +355,9 @@ _ANSWERED_CALLS = [
         {"func": "nanmin"}, {"func": "nancummax"}
     ),
     *_calls(BOOLS, dtype=np.complex128, fill_value=2 + 1j)({"func": "max"}, {"func": "min"}),
+    # a real result of real values asked for in a complex dtype is computed as in the float dtype of its
+    # parts: float64 values that float32 does not tell apart are used as they are, the result rounded once
+    *_calls(np.array([2.0**24 + 1, 2.0**24 + 3, 5.0]), dtype=np.complex64)({"func": "var"}, {"func": "nanstd"}),
     # the default fill of the dtype asked for, a python type as the dtype
     *_calls(INTS)(
         {"func": "first", "dtype": np.int16},
