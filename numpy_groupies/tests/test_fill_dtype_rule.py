@@ -735,6 +735,35 @@ _CALLS_COMPUTED_IN_RESULT_DTYPE = [
         {"func": "nansumofsquares", "dtype": np.complex128},
     ),
 ]
+# a longdouble wider than float64 (not on every platform): the sums, the means and the squares of it
+# are computed in it, not in the float64 of ``np.bincount``; numba hands these calls to numpy
+LONGDOUBLES = np.array([2**53 + 1, -(2**53), 3], dtype=np.longdouble)
+if np.dtype(np.longdouble).itemsize > np.dtype(np.float64).itemsize:
+    _CALLS_COMPUTED_IN_RESULT_DTYPE += [
+        # the first group sums to one more than float64 holds
+        *_calls(np.array([2.0**53, 1.0, 3.0]), dtype=np.longdouble)({"func": "sum"}, {"func": "mean"}, {"func": "max"}),
+        *_calls(LONGDOUBLES)(
+            {"func": "sum"},
+            {"func": "sum", "dtype": np.float64},
+            {"func": "mean"},
+            {"func": "max"},
+            {"func": "var"},
+            {"func": "std"},
+            {"func": "sumofsquares"},
+            {"func": "len"},
+            {"func": "argmax"},
+        ),
+        *_calls(LONGDOUBLES * (1 + 1j))({"func": "sum"}, {"func": "mean"}, {"func": "var"}, {"func": "first"}),
+        *_calls(LONGDOUBLES.astype(np.float64), dtype=np.clongdouble)({"func": "sum"}, {"func": "mean"}),
+        # squares beyond float64 and below it
+        *_calls(np.array([2.0**600, 3.0, 2.0**-600]), np.array([0, 1, 2]))(
+            {"func": "sumofsquares", "dtype": np.longdouble},
+            {"func": "nansumofsquares", "dtype": np.clongdouble},
+        ),
+        *_calls(1j * np.array([2.0**600, 3.0, 2.0**-600]), np.array([0, 1, 2]))(
+            {"func": "nansumofsquares", "dtype": np.longdouble}
+        ),
+    ]
 
 
 @not_purepy

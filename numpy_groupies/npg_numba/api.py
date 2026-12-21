@@ -8,7 +8,13 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import cast_into_requested, is_temporal_input, resolve_narrowing, scalar_dtype
+from numpy_groupies.dtypes import (
+    cast_into_requested,
+    has_wide_longdouble,
+    is_temporal_input,
+    resolve_narrowing,
+    scalar_dtype,
+)
 from numpy_groupies.fills import DEFAULT_FILL_VALUE, resolve_call_fill_value, resolve_fill_value, unwrap_scalar_fill
 from numpy_groupies.functions import aggregate_common_doc, has_position_result
 from numpy_groupies.inputs import (
@@ -19,6 +25,7 @@ from numpy_groupies.inputs import (
     validate_input,
 )
 from numpy_groupies.npg_numba.dispatching import dispatch
+from numpy_groupies.npg_numpy import aggregate as aggregate_np
 from numpy_groupies.registry import (
     FuncName,
     missing_impl_error,
@@ -134,9 +141,23 @@ def aggregate(
     # the fill, the dtype and the own arguments are checked before the input,
     # as in every implementation; a fill of no dimension is the scalar it holds
     a_dtype = getattr(a, "dtype", None)
-    fill_value = unwrap_scalar_fill(fill_value)
-    fill_value = resolve_call_fill_value(funcname, fill_value, dtype, a_dtype)
+    call_fill = unwrap_scalar_fill(fill_value)
+    fill_value = resolve_call_fill_value(funcname, call_fill, dtype, a_dtype)
     check_function_arguments(funcname, kwargs)
+    if out is not None and not isinstance(funcname, str):
+        raise NotImplementedError(OUT_ONLY_NAMED)
+
+    # a sequence is read once, here, and taken as the array of it from then on: its dtype decides
+    # the path (dates, strings, a float16, a longdouble)
+    if a_dtype is None and isinstance(a, (list, tuple)):
+        a = resolve_value_column(np.asanyarray(a))
+        a_dtype = a.dtype
+    if has_wide_longdouble(a_dtype, dtype):
+        # numba has no type of a longdouble: the numpy implementation answers (``out`` is taken here)
+        ret = aggregate_np(
+            group_idx, a, func, size, call_fill, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs
+        )
+        return _into_out(ret, out)
 
     # temporal values run on their int64 ticks
     if temporal_op is not None and is_temporal_input(a):
@@ -173,8 +194,6 @@ def aggregate(
         return _into_out(ret, out)
 
     if not isinstance(funcname, str):
-        if out is not None:
-            raise NotImplementedError(OUT_ONLY_NAMED)
         return cast(
             "AResult",
             op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx),

@@ -31,6 +31,7 @@ from numpy_groupies.tests.helpers import (
     is_numpy_dtype_for_purepy,
     is_purepy,
     not_numba,
+    not_purepy,
     numba_only,
     numpy_dtypes_not_purepy,
     random_values,
@@ -272,6 +273,27 @@ def test_scalar_input(impl, func, value):
         actual = impl.aggregate(group_idx, value, func=func)
         desired = impl.aggregate(group_idx, np.full(group_idx.size, value), func=func)
         np.testing.assert_array_equal(actual, desired)
+
+
+# sequences of numpy scalars and of strings, each of a dtype with a path of its own
+_SEQUENCES = [
+    ("sum", [np.float16(1.5), np.float16(2), np.float16(3)]),
+    ("max", [np.datetime64(1, "D"), np.datetime64("NaT", "D"), np.datetime64(3, "D")]),
+    ("sum", [np.timedelta64(1, "s"), np.timedelta64(2, "s"), np.timedelta64(3, "s")]),
+    ("len", ["a", "bb", "c"]),
+    ("mean", (np.longdouble(2**53 + 1), np.longdouble(-(2**53)), np.longdouble(3))),
+]
+
+
+@not_purepy
+@pytest.mark.parametrize(("func", "values"), _SEQUENCES, ids=[type(values[0]).__name__ for _, values in _SEQUENCES])
+def test_sequence_of_values_is_answered_as_its_array(impl, func, values):
+    """A list or a tuple of values is answered as the array numpy reads of it, whatever its dtype."""
+    group_idx = np.array([0, 0, 2])
+    actual = impl.aggregate(group_idx, values, func=func)
+    desired = aggregate_ref(group_idx, np.asarray(values), func=func)
+    assert actual.dtype == desired.dtype
+    np.testing.assert_array_equal(actual, desired)
 
 
 @pytest.mark.parametrize(

@@ -7,9 +7,9 @@ from typing import cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import is_complex_input
+from numpy_groupies.dtypes import has_wide_longdouble, is_complex_input
 from numpy_groupies.exact import exact_integer_group_mean
-from numpy_groupies.npg_numpy.ops.reductions import first_op, sum_complex_groups
+from numpy_groupies.npg_numpy.ops.reductions import first_op, sum_complex_groups, sum_real_groups
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import (
     EXACT_FLOAT64_INTEGER_LIMIT,
@@ -25,13 +25,6 @@ from numpy_groupies.validation import (
 def _integer_bound(a: npt.NDArray[np.number]) -> int:
     """The largest magnitude in the non-empty integer array ``a``."""
     return max(int(a.max()), -int(a.min()))
-
-
-def _sum_groups(
-    group_idx: npt.NDArray[np.integer], weights: npt.NDArray[np.floating], size: int
-) -> npt.NDArray[np.floating]:
-    """The sum of the float ``weights`` of every group, by ``np.bincount``."""
-    return cast("npt.NDArray[np.floating]", np.bincount(group_idx, weights=weights, minlength=size))
 
 
 def mean_op(
@@ -60,11 +53,8 @@ def mean_op(
     if is_complex_input(a):
         sums = sum_complex_groups(group_idx, a, size, dtype)
     else:
-        sums = np.bincount(
-            group_idx,
-            weights=cast("npt.NDArray[np.integer] | npt.NDArray[np.floating] | npt.NDArray[np.bool_]", a),
-            minlength=size,
-        )
+        # (the mean of integers and of flags rounds through float64)
+        sums = sum_real_groups(group_idx, a, size, dtype if a.dtype.kind == "f" else None)
 
     with np.errstate(divide="ignore", invalid="ignore"):
         ret = (sums / counts).astype(dtype, copy=False)
@@ -87,12 +77,12 @@ def _central_moments(
     # deviations in float64: in a narrow integer dtype they would wrap
     devs = a.astype(np.float64, copy=False) - origins[group_idx].astype(np.float64, copy=False)
     with np.errstate(divide="ignore", invalid="ignore"):
-        means = _sum_groups(group_idx, devs, size) / counts
+        means = sum_real_groups(group_idx, devs, size) / counts
     devs = devs - means[group_idx]
     squares = devs * devs
-    s2 = _sum_groups(group_idx, squares, size)
-    s3 = _sum_groups(group_idx, squares * devs, size)
-    s4 = _sum_groups(group_idx, squares * devs * devs, size)
+    s2 = sum_real_groups(group_idx, squares, size)
+    s3 = sum_real_groups(group_idx, squares * devs, size)
+    s4 = sum_real_groups(group_idx, squares * devs * devs, size)
     return counts, s2, s3, s4
 
 
@@ -189,13 +179,11 @@ def var_op(
     counts = np.bincount(group_idx, minlength=size)
     sums: npt.NDArray[np.number]
     if is_complex_input(a):
-        sums = sum_complex_groups(group_idx, a, size, np.complex128)
-    else:
-        sums = np.bincount(
-            group_idx,
-            weights=cast("npt.NDArray[np.integer] | npt.NDArray[np.floating] | npt.NDArray[np.bool_]", a),
-            minlength=size,
+        sums = sum_complex_groups(
+            group_idx, a, size, np.clongdouble if has_wide_longdouble(a.dtype, dtype) else np.complex128
         )
+    else:
+        sums = sum_real_groups(group_idx, a, size, dtype)
     # no degrees of freedom: the group takes the fill
     has_degrees_of_freedom = (counts > 0) & (counts > ddof)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -209,7 +197,7 @@ def var_op(
         else:
             devs_sq = devs
             devs_sq *= devs
-        ret = np.bincount(group_idx, devs_sq, minlength=size) / counts
+        ret = sum_real_groups(group_idx, devs_sq, size) / counts
     if sqrt:
         ret = np.sqrt(ret)
     # the fill is set after the square root, which would turn a negative fill into nan, and in the
