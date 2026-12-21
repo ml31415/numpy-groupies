@@ -17,6 +17,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 from numba.core.dispatcher import Dispatcher
+from numba.core.errors import NumbaError, UnsupportedBytecodeError
 from numba.core.registry import cpu_target
 from numba.core.typing import Signature
 from numba.np.numpy_support import as_dtype
@@ -494,7 +495,9 @@ def _resolve_group_call_signature(nb_func: Dispatcher, values_dtype: np.dtype) -
     try:
         args = (nb.types.Array(nb.from_dtype(values_dtype), 1, "C"),)
         return cast("Signature | None", cpu_target.typing_context.resolve_function_type(nb.typeof(nb_func), args, {}))
-    except Exception:  # noqa: BLE001 - whatever the compile of the callable of the caller raises
+    except (NumbaError, UnsupportedBytecodeError):
+        # the errors of the compiler alone: any other one is no failed compile of the callable (numba's
+        # typing context is no public interface, and a change of it has to show)
         return None
 
 
