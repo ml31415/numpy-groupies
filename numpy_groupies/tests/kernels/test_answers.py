@@ -203,6 +203,8 @@ def test_njit_composition():
 _FROM_NJIT_CASES = [
     ("skew", {}, [0, 0, 0, 0, 1, 1, 1, 1], [1.0, 2.0, 3.0, 10.0, 1.0, 2.0, 3.0, 4.0]),
     ("kurt", {}, [0, 0, 0, 0, 1, 1, 1, 1], [1.0, 2.0, 3.0, 10.0, 1.0, 2.0, 3.0, 4.0]),
+    # float32 values whose running means are halves float32 does not hold: the moments are computed in float64
+    ("kurt", {}, [0, 0, 0, 0], (2.0**23 + np.array([0.0, 1.0, 2.0, 9.0])).astype(np.float32)),
     ("median", {}, [0, 0, 1], [1 + 2j, 3 + 4j, 5 + 6j]),
     ("quantile", {"q": 0.5}, [0, 0, 1], [1 + 2j, 3 + 4j, 5 + 6j]),
     ("quantile", {"q": 0.5}, [0, 0, 1], [1 + 2j, complex(np.nan, 4.0), 5 + 6j]),

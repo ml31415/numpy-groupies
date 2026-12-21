@@ -238,8 +238,8 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
         (averaging.mean_k, averaging._mean_init, "int64", np.nan, 32, 28),
         # (the tick mean fills with a tick)
         (averaging.tick_mean_k, averaging._tick_mean_init, None, 7, 33, 33),
-        (averaging.var_k, averaging._std_init, None, np.nan, 32, 20),
-        (averaging.skew_k, averaging._moment_init, None, np.nan, 48, 28),
+        (averaging.var_k, averaging._std_init, None, np.nan, 32, 24),
+        (averaging.skew_k, averaging._moment_init, None, np.nan, 48, 44),
     ],
 )
 def test_the_declared_state_bytes_match_the_state(operation, init, values, fill, desired_f64, desired_f32):
@@ -249,7 +249,8 @@ def test_the_declared_state_bytes_match_the_state(operation, init, values, fill,
     cache of the machine with - a guess of eight bytes per number would be
     wrong by a factor of two for the float32 and the complex input, and in
     the direction that lets the parallel path into a state that does not fit.
-    The values are of the dtype of the answer, where no other is named.
+    The values are of the dtype of the answer, where no other is named, and
+    the aux dtype is the one the call hands the driver.
     """
     handle = operation.plain if hasattr(operation, "plain") else operation
     declared = handle.state_bytes_per_group_of
@@ -259,15 +260,16 @@ def test_the_declared_state_bytes_match_the_state(operation, init, values, fill,
     in64 = f64 if values is None else np.dtype(values)
     in32 = f32 if values is None else np.dtype(values)
 
+    aux32 = np.result_type(in32, f64) if handle.aux_widen else f32
     f64_layout = StateLayout(f64, f64, in64)
-    f32_layout = StateLayout(f32, f32, in32)
+    f32_layout = StateLayout(f32, aux32, in32)
     assert declared(f64_layout) == desired_f64
     assert declared(f32_layout) == desired_f32
     # and the declaration says what the state holds - measured with a fill
     # value of its own, which is the case the bookkeeping of the groups
     # without a value runs in
     assert declared(f64_layout) == _measured_state_bytes(init, f64, f64, in64, fill, 0.0)
-    assert declared(f32_layout) == _measured_state_bytes(init, f32, f32, in32, fill, 0.0)
+    assert declared(f32_layout) == _measured_state_bytes(init, f32, aux32, in32, fill, 0.0)
 
 
 def test_ratio_gets_better_with_more_values():
