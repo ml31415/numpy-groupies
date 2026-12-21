@@ -439,6 +439,20 @@ _ANSWERED_CALLS = [
     # float16): computed in float32 and rounded once
     *_calls(NOT_IN_FLOAT16, ROWS_4, dtype=np.float16)({"func": "sum"}, {"func": "mean"}),
     *_calls(NOT_IN_FLOAT16.astype(np.float16), ROWS_4, dtype=np.float16)({"func": "max"}),
+    # a running function in float16 as well, from values of every float dtype and integers, its fill in a skipped
+    # row; a derived dtype float16 holds (an extreme of int8 values or of flags) is computed in float32
+    *[
+        call
+        for values_dtype in (np.float64, np.float32, np.float16, np.int64)
+        for call in _calls(
+            np.append(NOT_IN_FLOAT16, 7).astype(values_dtype),
+            np.array([0, 0, 0, 0, -1]),
+            skip_negative_idx=True,
+            dtype=np.float16,
+        )({"func": "cumsum"}, {"func": "nancummin"})
+    ],
+    *_calls(INTS8, NEGATIVE, skip_negative_idx=True, dtype=np.float16)({"func": "cummax", "fill_value": np.nan}),
+    *_calls(BOOLS, dtype=np.float16)({"func": "max"}),
     *_calls(SPREAD_NOT_IN_FLOAT32, ROWS_4, dtype=np.float32)({"func": "var"}, {"func": "nanstd"}),
     *_calls(SPREAD_NOT_IN_FLOAT32 * (1 + 1j), ROWS_4, dtype=np.complex64)({"func": "var"}, {"func": "nanstd"}),
     *_calls(np.append(NOT_IN_FLOAT32, 7.0), np.array([0, 0, 0, 0, -1]), skip_negative_idx=True, dtype=np.float32)(

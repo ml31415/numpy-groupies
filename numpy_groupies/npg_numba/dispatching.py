@@ -260,8 +260,14 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         left to a pass after the kernel: a running kernel writes into the
         narrower dtype itself.  An extreme of floats asked for in a wider
         float dtype is computed in the dtype of the values as well: its
-        kernel compares values and result of one width."""
+        kernel compares values and result of one width.  numba has no
+        float16: a result asked for in it is computed in the derived dtype,
+        or in float32 where float16 holds that one, and rounded once after
+        the kernel, by a running kernel as well."""
         narrowing = resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value, widens_extremes=True)
+        if np.dtype(dtype) == np.float16:
+            narrowing = narrowing or Narrowing(np.dtype(np.float32), np.dtype(np.float16), True)
+            return narrowing, narrowing
         return narrowing, None if handle.narrows_at_write else narrowing
 
     def compose_narrowed_result_with_placeholders(
