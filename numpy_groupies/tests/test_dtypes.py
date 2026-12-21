@@ -6,7 +6,6 @@ import re
 import numpy as np
 import pytest
 
-from numpy_groupies import npg_purepy
 from numpy_groupies.dtypes import (
     minimum_dtype,
     resolve_output_dtype,
@@ -142,16 +141,6 @@ def test_uint64_sum_keeps_integer_precision(impl, func, large, fill_value):
     assert [int(value) for value in actual] == [large + 1, fill_value, 7, fill_value]
     if not isinstance(actual, list):
         assert actual.dtype == np.uint64
-
-
-@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.int64])
-def test_pure_python_trapezoid_adds_samples_as_python_integers(dtype):
-    group_idx = np.array([0, 0])
-    values = np.array([np.iinfo(dtype).max, 1], dtype=dtype)
-    actual = npg_purepy.aggregate(group_idx, values, func="trapezoid")
-    # The reference itself wraps at int64, whereas Python integers have no width.
-    desired = npg_purepy.aggregate(group_idx, values.tolist(), func="trapezoid")
-    np.testing.assert_array_equal(actual, desired)
 
 
 @pytest.mark.parametrize("floatfunc", float_funcs, ids=lambda x: x.__name__)
@@ -557,8 +546,10 @@ def test_dtype_policy_of_running_values_and_products(dtype):
         # the square of the widest value - the squares of the widest uint32
         # leave the int64
         ("sumofsquares", lambda maximum: np.array([maximum]), lambda maximum: maximum**2),
+        # the widest value and a one: the pair added in the input dtype would wrap
+        ("trapezoid", lambda maximum: np.array([maximum, 1]), lambda maximum: (maximum + 1) / 2),
     ],
-    ids=["sum", "cumsum", "prod", "sumofsquares"],
+    ids=["sum", "cumsum", "prod", "sumofsquares", "trapezoid"],
 )
 def test_narrow_integer_values_are_never_wrapped_in_their_own_dtype(impl, dtype, func, values_of, desired_of):
     """No backend answers a value wrapped in the narrow dtype of the input; the values
