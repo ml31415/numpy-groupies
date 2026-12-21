@@ -146,7 +146,7 @@ def _kurt(x: Sequence[Any]) -> Any:
 
 def _trapezoid(x: Sequence[Any], dx: float = 1.0) -> float:
     s = 0.0
-    for prev, cur in itertools.pairwise(x):
+    for prev, cur in itertools.pairwise(_widened(x)):
         s += 0.5 * (prev + cur)
     return s * dx
 

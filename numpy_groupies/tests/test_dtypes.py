@@ -546,8 +546,10 @@ def test_dtype_policy_of_running_values_and_products(dtype):
         # the square of the widest value - the squares of the widest uint32
         # leave the int64
         ("sumofsquares", lambda maximum: np.array([maximum]), lambda maximum: maximum**2),
+        # the widest value and a one: the pair added in the input dtype would wrap
+        ("trapezoid", lambda maximum: np.array([maximum, 1]), lambda maximum: (maximum + 1) / 2),
     ],
-    ids=["sum", "cumsum", "prod", "sumofsquares"],
+    ids=["sum", "cumsum", "prod", "sumofsquares", "trapezoid"],
 )
 def test_narrow_integer_values_are_never_wrapped_in_their_own_dtype(impl, dtype, func, values_of, desired_of):
     """No backend answers a value wrapped in the narrow dtype of the input; the values
