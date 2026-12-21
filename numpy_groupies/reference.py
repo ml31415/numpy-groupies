@@ -278,8 +278,9 @@ def _nunique_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -
 
 
 def _deviations(values: npt.NDArray[np.number]) -> npt.NDArray[np.floating]:
-    """Deviations from the mean in float64, centered on the first value so equal values give exact zeros."""
-    values = values.astype(np.float64, copy=False)
+    """Deviations from the mean in float64, centered on the first value so equal values give exact zeros.
+    Real values held in a complex dtype asked for are their real parts."""
+    values = values.real.astype(np.float64, copy=False)
     devs = values - values[0]
     centered: npt.NDArray[np.floating] = devs - devs.mean()
     return centered
@@ -817,14 +818,11 @@ def _refuse_a_fill_or_dtype(
     resolve_result_fill_number(fill_value, held_dtype, requested=True)
 
 
-# the functions whose answer of real values is real: asked for in a complex dtype, it is a real number held there
-_REF_REAL_OF_REAL_VALUES = frozenset({"var", "std", "skew", "kurt", "sumofsquares"})
-
-
 def _resolve_computing_dtype(
     name: str, call: Callable[..., Any], values_dtype: np.dtype, dtype: npt.DTypeLike | None, fill_value: Any
 ) -> np.dtype | None:
-    """The dtype the group values are computed in when the answer is wider than numpy's own.
+    """The dtype the group values are computed in when the answer is wider than numpy's own, or complex
+    where numpy's own is real.
 
     A wider requested dtype or the widening for a fill. None where the values are used as they are.
     """
@@ -843,13 +841,14 @@ def _resolve_computing_dtype(
         return None
     else:
         computing = _resolve_dtype_for_fill(own, fill_value)
-    if computing.kind == "c" and values_dtype.kind != "c" and name.removeprefix("nan") in _REF_REAL_OF_REAL_VALUES:
-        # computed as in the float dtype of its parts: in complex64 as in float32, where float64
-        # values are used as they are and the answer is rounded once
-        computing = np.dtype(f"f{computing.itemsize // 2}")
+    if computing.kind == "c" and own.kind != "c":
+        # a real answer asked for in a complex dtype: computed in the complex dtype whose parts hold it
+        # (of float64 values in complex128, also for complex64), so that the products keep their complex
+        # arithmetic and the answer is rounded once
+        computing = np.promote_types(own, computing)
     if computing == own or computing.kind not in "iufc":
         return None
-    if np.can_cast(own, computing) or (computing.kind == "c" and own.kind != "c"):
+    if np.can_cast(own, computing):
         if name in ("sumofsquares", "nansumofsquares") and values_dtype.kind == "c":
             # Widen the components, not just the real part of each value.
             return np.result_type(values_dtype, computing)

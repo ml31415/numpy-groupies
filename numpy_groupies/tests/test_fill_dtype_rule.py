@@ -430,11 +430,17 @@ _ANSWERED_CALLS = [
     *_calls(NOT_IN_FLOAT32 * (1 + 1j), ROWS_4, dtype=np.complex64)(
         {"func": "sum"}, {"func": "mean"}, {"func": "cumsum"}, {"func": "sumofsquares"}
     ),
+    # real values asked for in complex64: computed in complex128 and rounded once
+    *_calls(NOT_IN_FLOAT32, ROWS_4, dtype=np.complex64)(
+        {"func": "sum"}, {"func": "mean"}, {"func": "nantrapezoid"}, {"func": "nancumprod"}
+    ),
+    *_calls(NOT_IN_FLOAT32.astype(np.int64), ROWS_4, dtype=np.complex64)({"func": "nansum"}, {"func": "cumsum"}),
     # float32 values asked for in float16, and float16 values, which numba widens to float32 (it has no
     # float16): computed in float32 and rounded once
     *_calls(NOT_IN_FLOAT16, ROWS_4, dtype=np.float16)({"func": "sum"}, {"func": "mean"}),
     *_calls(NOT_IN_FLOAT16.astype(np.float16), ROWS_4, dtype=np.float16)({"func": "max"}),
     *_calls(SPREAD_NOT_IN_FLOAT32, ROWS_4, dtype=np.float32)({"func": "var"}, {"func": "nanstd"}),
+    *_calls(SPREAD_NOT_IN_FLOAT32 * (1 + 1j), ROWS_4, dtype=np.complex64)({"func": "var"}, {"func": "nanstd"}),
     *_calls(np.append(NOT_IN_FLOAT32, 7.0), np.array([0, 0, 0, 0, -1]), skip_negative_idx=True, dtype=np.float32)(
         {"func": "nansum"}, {"func": "cumprod"}
     ),

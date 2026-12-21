@@ -93,8 +93,8 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 ### A requested dtype
 
 - **A wider dtype is computed in.** Where `dtype=` is wider than the derived dtype, the call computes in it from the
-  start: a `sum` of `int8` in `int64`, of `float32` in `float64`, of real values in a complex dtype. A result widened
-  for a fill is computed in its widened dtype by the same rule.
+  start: a `sum` of `int8` in `int64`, of `float32` in `float64`, of real values in a complex dtype whose parts hold
+  them. A result widened for a fill is computed in its widened dtype by the same rule.
 - **A narrower integer dtype is a cast with a range check.** The call computes in the derived dtype, and a result the
   requested dtype cannot hold is an `OutOfRangeError`: a `sum` of `[100, 100, 100]` in `int8` is refused, a `sum` of
   `[1, 2, 3]` in `int8` is `6`. Positions and counts are checked on the result, not on the number of rows.
@@ -102,7 +102,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   `mean`, `var`, `std`, `median`, `quantile` and their relatives of integers.
 - A float result asked for in a narrower float dtype is rounded to it once, in every function (`float64` values,
   `dtype=float32`), as it is of the same kind. An exact integer mean asked for in `float32` is rounded twice, through
-  `float64`.
+  `float64`. A result asked for in a narrower complex dtype is rounded to it once as well; real values are computed in
+  the complex dtype whose parts hold their result (`float64` values with `dtype=complex64` in `complex128`), so that
+  the products keep their complex arithmetic.
 - Where `longdouble` is wider than `float64`, it is computed in: NumPy sums, averages and squares `longdouble` and
   `clongdouble` values, or a result asked for in one of them, in that dtype. Numba has no type for them and hands such a
   call of `aggregate` to the NumPy implementation; the Python call of a kernel refuses values Numba has no type for
