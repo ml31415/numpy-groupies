@@ -365,6 +365,11 @@ def test_check_fill_kind_takes(fill, values):
             "is a duration, the values are dates (datetime64[D]) - a duration is no date",
         ),
         (np.datetime64(1, "D"), float, "is a date, the values are numbers (float) - a date is no number"),
+        (
+            np.timedelta64(5, "s"),
+            np.dtype("complex128"),
+            "is a duration, the values are numbers (complex128) - a duration is no number",
+        ),
     ],
     ids=_named,
 )

@@ -109,7 +109,7 @@ MOMENTS_NOT_FOR_COMPLEX = "the skewness and the kurtosis are not defined for com
 # the fill of a position or a count: TypeError for no number, LossyConversionError for no whole one
 FILL_NOT_POSITION = "{func} answers the position of a row - fill_value must be an integer, not {fill!r}"
 FILL_NOT_COUNT = "{func} answers a count of rows - fill_value must be an integer, not {fill!r}"
-# a date or a duration as the fill of a position or a count of temporal values
+# a date or a duration as the fill of a position or a count
 FILL_TEMPORAL_NOT_POSITION_OR_COUNT = (
     "aggregate {func!r} answers the {result} of every group, not a temporal value - "
     "fill_value {fill!r} is a {what}, which names no {result}"
