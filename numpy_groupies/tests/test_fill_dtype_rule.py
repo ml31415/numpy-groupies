@@ -410,7 +410,11 @@ _ANSWERED_CALLS = [
     *_calls(FLOATS16)({"func": "nankurt"}),
     *_calls(FLOATS.astype(np.longdouble))({"func": "kurt"}),
     # the moments are computed in float64 and rounded once: their running means are halves float32 does not hold
-    *_calls(MOMENTS_OF_HALVES, ROWS_4)({"func": "skew", "dtype": np.float32}, {"func": "nankurt", "dtype": np.float32}),
+    *_calls(MOMENTS_OF_HALVES, ROWS_4)(
+        {"func": "skew", "dtype": np.float32},
+        {"func": "nankurt", "dtype": np.float32},
+        {"func": "kurt", "dtype": np.complex64},
+    ),
     *_calls(MOMENTS_OF_HALVES32, ROWS_4)({"func": "kurt"}, {"func": "nanskew"}),
     *_calls(UINTS8)({"func": "sumofsquares"}),
     *_calls(UINTS64)({"func": "nansumofsquares", "fill_value": 2**64 - 1}),
