@@ -348,7 +348,7 @@ _ANSWERED_CALLS = [
         {"func": "var"}, {"func": "nanstd"}, {"func": "skew"}, {"func": "nankurt"}, {"func": "max"}
     ),
     *_calls(FLOATS, NEGATIVE, skip_negative_idx=True, dtype=np.complex128, fill_value=2 + 1j)({"func": "cummin"}),
-    # (a nan and a flag against the complex running answer of their group, a flag on either side)
+    # (a nan among the values, and flags: each is cast into the complex dtype before the extreme)
     *_calls(np.array([1.0, np.nan, 3.0]), dtype=np.complex128, fill_value=2 + 1j)(
         {"func": "nanmin"}, {"func": "nancummax"}
     ),
