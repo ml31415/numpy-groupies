@@ -1116,10 +1116,11 @@ def _std_combine_extrema(acc: StdState, other: StdState) -> None:
 @njit_stable
 def _compute_variance(st: StdState, g: int, ddof: int) -> float:
     """The variance of a group from its sums, clamped at 0 (the one-pass
-    formula cancels); a nan stays a nan."""
+    formula cancels); a nan stays a nan.  The squares are summed into the
+    real part of a complex dtype asked for."""
     m = st.dev[g]
     mean2 = m.real * m.real + m.imag * m.imag
-    variance = float((st.out[g] - mean2 / st.counts[g]) / (st.counts[g] - ddof))
+    variance = float((st.out[g].real - mean2 / st.counts[g]) / (st.counts[g] - ddof))
     if variance < 0:
         return 0.0
     return variance
