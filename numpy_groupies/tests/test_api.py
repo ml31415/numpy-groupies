@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 from fractions import Fraction
 
+import numba as nb
 import numpy as np
 import pytest
 
@@ -373,6 +374,10 @@ class _SpreadObject:
         return float(np.max(x) - np.min(x))
 
 
+def _spread(x):
+    return x.max() - x.min()
+
+
 # (callable object, keywords of the call): an unhashable object (no key of the
 # dispatch table), a hashable one, a partial and a numpy function no name stands
 # for; numba compiles none of them and hands them to numpy
@@ -386,8 +391,23 @@ _CALLABLE_OBJECTS = [
     (lambda: functools.partial(np.percentile, q=50), {"size": 2}),
 ]
 
+# functions compiled with numba: numba calls them from its compiled loop, with
+# their options and with an explicit signature of another layout; one of object
+# mode and a parallel one its loop cannot call, and numba hands them to numpy
+_COMPILED_FUNCTIONS = [
+    (lambda: nb.njit(_spread), {"size": 2}),
+    (lambda: nb.njit(fastmath=True, nogil=True)(_spread), {"size": 3, "fill_value": -1.0}),
+    (lambda: nb.njit("float64(float64[:])")(_spread), {"size": 2, "dtype": int}),
+    (lambda: nb.jit(forceobj=True)(_spread), {"size": 2}),
+    (lambda: nb.njit(parallel=True)(_spread), {"size": 2}),
+]
 
-@pytest.mark.parametrize(("factory", "kwargs"), _CALLABLE_OBJECTS)
+
+@pytest.mark.parametrize(("factory", "kwargs"), _CALLABLE_OBJECTS + _COMPILED_FUNCTIONS)
+@deselect_when(
+    lambda impl, factory: is_purepy(impl) and any(factory is row[0] for row in _COMPILED_FUNCTIONS),
+    reason="pure python hands a group as a list, which a compiled function takes as a reflected list at best",
+)
 def test_callable_object_of_caller_is_run(impl, factory, kwargs):
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1.0, 3.0, 7.0, 2.0])
@@ -832,6 +852,9 @@ def _real_of_a_pair(group):
     return group[0].real if len(group) > 1 else group[0]
 
 
+_first_value_compiled = nb.njit(_first_value)
+
+
 # every label negative and skipped: no group has a value
 _EVERY_ROW_SKIPPED = {"skip_negative_idx": True}
 
@@ -875,6 +898,12 @@ def _values(dtype, n_values=3):
         pytest.param(
             _values(np.float16), _first_value, {"fill_value": 1e10}, np.float32, id="float16, fill beyond float16"
         ),
+        # a function compiled with numba: numba calls it from its loop with the values widened to float32, and
+        # hands it to numpy with dates
+        pytest.param(_values(np.float16), _first_value_compiled, {}, np.float16, id="float16, compiled"),
+        pytest.param(
+            _values(np.int64).astype("M8[s]"), _first_value_compiled, {"dtype": "M8[s]"}, "M8[s]", id="dates, compiled"
+        ),
         pytest.param(_values(np.complex64), _total, {}, np.complex64, id="complex64 sum"),
         pytest.param(_values(np.complex128), _first_value, {}, np.complex128, id="complex128"),
         pytest.param(_values(np.complex128), _first_value, {"fill_value": 1j}, np.complex128, id="complex fill"),
@@ -888,9 +917,12 @@ def _values(dtype, n_values=3):
 )
 @deselect_when(
     lambda impl, a, func, kwargs: (
-        (is_purepy(impl) and func is _total and len(a) == 0) or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
+        (is_purepy(impl) and func is _total and len(a) == 0)
+        or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
+        or (func is _first_value_compiled and a.dtype == np.float16 and not is_numba(impl))
     ),
-    reason="pure python asks the callable an empty list, of no dtype, and takes python number types alone",
+    reason="pure python asks the callable an empty list, of no dtype, and takes python number types alone; "
+    "a function compiled with numba takes no float16 from a python call",
 )
 def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dtype):
     """The answers of a callable of the caller are of the dtype the callable answers, widened for a fill of the
@@ -903,7 +935,9 @@ def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dt
         group_idx = np.full(len(a), -1)
     actual = impl.aggregate(group_idx, a, func=func, size=3, **kwargs)
     assert_requested_dtype(impl, actual, dtype)
-    desired = aggregate_ref(group_idx, a, func=func, size=3, **kwargs)
+    # the reference runs a function compiled with numba as the python function it is: numba takes no float16
+    # from a python call
+    desired = aggregate_ref(group_idx, a, func=getattr(func, "py_func", func), size=3, **kwargs)
     assert desired.dtype == np.dtype(dtype)
     for part in (np.real, np.imag):
         np.testing.assert_array_equal(part(np.asarray(actual)), part(desired))
