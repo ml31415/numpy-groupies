@@ -285,14 +285,14 @@ def _deviations(values: npt.NDArray[np.number]) -> npt.NDArray[np.floating]:
     return centered
 
 
-def _moment_type(values: npt.NDArray[np.number]) -> type[np.floating]:
-    """The scalar type of a moment of the values, as of their variance: floats keep theirs, other values take float64."""
+def _derive_moment_type(values: npt.NDArray[np.number]) -> type[np.floating]:
+    """The scalar type of a moment of real values, as of their variance: floats keep theirs, others take float64."""
     return values.dtype.type if issubclass(values.dtype.type, np.floating) else np.float64
 
 
 def _skew_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> np.floating:
     """Skewness with the pandas size correction, computed in float64; nan below 3 values, 0.0 for equal values."""
-    moment_type = _moment_type(values)
+    moment_type = _derive_moment_type(values)
     n = len(values)
     if n < 3:
         return moment_type("nan")
@@ -307,7 +307,7 @@ def _skew_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> n
 def _kurt_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> np.floating:
     """Excess kurtosis with the pandas size correction, computed in float64; nan below 4 values, 0.0 for equal
     values."""
-    moment_type = _moment_type(values)
+    moment_type = _derive_moment_type(values)
     n = len(values)
     if n < 4:
         return moment_type("nan")

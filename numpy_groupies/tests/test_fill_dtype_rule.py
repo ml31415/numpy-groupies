@@ -383,8 +383,9 @@ _ANSWERED_CALLS = [
     *_calls(BOOLS)({"func": "first"}),
     # the moments of floats in their dtype, as their variance; the squares of unsigned integers in uint64, as
     # their sum, which holds the largest fill of uint64
-    *_calls(FLOATS32)({"func": "skew"}, {"func": "nankurt"}),
-    *_calls(FLOATS16)({"func": "kurt"}),
+    *_calls(FLOATS32)({"func": "skew"}),
+    *_calls(FLOATS16)({"func": "nankurt"}),
+    *_calls(FLOATS.astype(np.longdouble))({"func": "kurt"}),
     *_calls(UINTS8)({"func": "sumofsquares"}),
     *_calls(UINTS64)({"func": "nansumofsquares", "fill_value": 2**64 - 1}),
     # the derived dtype: a nan and a fraction take the integers to floats, in
