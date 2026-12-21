@@ -35,6 +35,8 @@ DATES = INTS.astype("M8[D]")
 DURATIONS = INTS.astype("m8[s]")
 STRINGS = np.array(["a", "bb", "c"])
 NEGATIVE = np.array([0, -1, 2])
+# exact in float64, with running means of halves float32 does not hold
+MOMENTS_OF_HALVES = 2.0**23 + np.array([0.0, 1.0, 2.0, 9.0])
 # the rows of one group beyond what a narrow integer dtype holds: their
 # positions, their count, their sums
 ROWS_300 = np.zeros(300, dtype=int)
@@ -395,6 +397,11 @@ _ANSWERED_CALLS = [
     *_calls(FLOATS32)({"func": "skew"}),
     *_calls(FLOATS16)({"func": "nankurt"}),
     *_calls(FLOATS.astype(np.longdouble))({"func": "kurt"}),
+    # the moments are computed in float64 and rounded once: their running means are halves float32 does not hold
+    *_calls(MOMENTS_OF_HALVES, np.zeros(4, dtype=int))(
+        {"func": "skew", "dtype": np.float32}, {"func": "nankurt", "dtype": np.float32}
+    ),
+    *_calls(MOMENTS_OF_HALVES.astype(np.float32), np.zeros(4, dtype=int))({"func": "kurt"}, {"func": "nanskew"}),
     *_calls(UINTS8)({"func": "sumofsquares"}),
     *_calls(UINTS64)({"func": "nansumofsquares", "fill_value": 2**64 - 1}),
     # the derived dtype: a nan and a fraction take the integers to floats, in
@@ -729,6 +736,9 @@ _CALLS_COMPUTED_IN_RESULT_DTYPE = [
         {"func": "nanmin", "dtype": np.float64},
     ),
     *_calls(FLOATS32)({"func": "max", "dtype": np.float64}),
+    *_calls(MOMENTS_OF_HALVES.astype(np.float32), np.zeros(4, dtype=int))(
+        {"func": "skew", "dtype": np.float64}, {"func": "nankurt", "dtype": np.float64}
+    ),
     *_calls(SQUARES16, np.array([0, 1, 2]))(
         {"func": "sumofsquares", "dtype": np.float32},
         {"func": "sumofsquares", "dtype": np.float64},

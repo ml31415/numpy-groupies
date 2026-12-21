@@ -7,7 +7,7 @@ top of ``kernel.build``:
 
 ``init(n_groups, n_input, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill) -> state``
     allocates the scratch arrays and the ``out`` array; the aux dtype is the
-    accumulation dtype of the dispersion kernels and of ``running``
+    accumulation dtype of the dispersion and moment kernels and of ``running``
 ``seed(state, a)``
     optional initialization from the data (the extrema of the exactness gates)
 ``update(state, ri, i, val, fill_value, extra)``

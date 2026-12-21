@@ -18,7 +18,7 @@ from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
-from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64, rule_real_float
+from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64, rule_moments, rule_real_float
 from numpy_groupies.npg_numba.kernel.temporal import TickKernel, cut_towards_zero_c
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.temporal import NAT_TICK
@@ -713,8 +713,8 @@ mean_k = build_kernel(
 
 class MomentState(NamedTuple):
     """The running central moments of skew/kurt: ``m1`` the mean,
-    ``m2``/``m3``/``m4`` the deviation powers, the counts and the gate
-    extrema.  Kept flat: numba cannot type inherited NamedTuples."""
+    ``m2``/``m3``/``m4`` the deviation powers, in the aux dtype, the counts
+    and the gate extrema.  Kept flat: numba cannot type inherited NamedTuples."""
 
     out: npt.NDArray[np.floating]
     m1: npt.NDArray[np.floating]
@@ -737,10 +737,10 @@ def _moment_init(
 ) -> MomentState:
     return MomentState(
         np.zeros(n_groups, out_dtype),
-        np.zeros(n_groups, out_dtype),
-        np.zeros(n_groups, out_dtype),
-        np.zeros(n_groups, out_dtype),
-        np.zeros(n_groups, out_dtype),
+        np.zeros(n_groups, aux_dtype),
+        np.zeros(n_groups, aux_dtype),
+        np.zeros(n_groups, aux_dtype),
+        np.zeros(n_groups, aux_dtype),
         np.zeros(n_groups, np.int64),
         # extrema for the gate; unseeded (zero) if no row came
         np.zeros(1, in_dtype),
@@ -749,8 +749,8 @@ def _moment_init(
 
 
 def _moment_state_bytes(layout: StateLayout) -> int:
-    """The bytes of state per group: five arrays of the output dtype and the count."""
-    return 5 * layout.out_dtype.itemsize + _INT64_BYTES
+    """The bytes of state per group: the output, the four moments and the count."""
+    return layout.out_dtype.itemsize + 4 * layout.aux_dtype.itemsize + _INT64_BYTES
 
 
 def _seed_extrema(st: "MomentState | StdState", a: npt.NDArray[np.number]) -> None:
@@ -889,7 +889,8 @@ skew_k = build_kernel(
     combine=_moment_combine,
     forced_fill=0,
     fill_default=np.nan,
-    rule=rule_float,
+    rule=rule_moments,
+    aux_widen=True,
     # refused ahead of the kernel: an exception cannot leave the parallel region
     refusal=MOMENTS_NOT_FOR_COMPLEX,
     doc="Skewness of the values of every group",
@@ -908,7 +909,8 @@ kurt_k = build_kernel(
     combine=_moment_combine,
     forced_fill=0,
     fill_default=np.nan,
-    rule=rule_float,
+    rule=rule_moments,
+    aux_widen=True,
     # the refusal stands ahead of the kernel, like the skewness's
     refusal=MOMENTS_NOT_FOR_COMPLEX,
     doc="Excess kurtosis of the values of every group",

@@ -135,7 +135,7 @@ class KernelHandle(NamedTuple):
     driver: Callable[..., AResult | list[AResult]]
     # the seeding default of the output (None: seeded with the fill value)
     forced_fill: float | int | None
-    # the auxiliary dtype is the input dtype widened with float64 (dispersion)
+    # the auxiliary dtype is the input dtype widened with float64 (dispersion, moments)
     aux_widen: bool
     # the output has the input length (the cumulatives)
     nton: bool
