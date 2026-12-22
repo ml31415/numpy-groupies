@@ -257,8 +257,7 @@ numpy_only = _BackendsMark("numpy")
 # python numbers, which wrap nowhere), the dtype of an answer (it answers a
 # list)
 not_purepy = _BackendsMark("numpy", "numba")
-# what the numba backend compiles nothing for: a callable of the caller over
-# strings
+# what the numba backend has no part in
 not_numba = _BackendsMark("purepy", "numpy")
 
 

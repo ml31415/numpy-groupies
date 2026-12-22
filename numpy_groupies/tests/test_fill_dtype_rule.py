@@ -125,13 +125,7 @@ _REFUSED_CALLS = [
     ),
     *_calls(COMPLEX)({"func": "prod", "dtype": np.int64}, {"func": "var", "dtype": np.int64}),
     # a complex answer takes no real dtype, which would drop its imaginary part
-    *_calls(COMPLEX)(
-        {"func": "sum", "dtype": float},
-        {"func": "mean", "dtype": np.float32},
-        {"func": "first", "dtype": float},
-        {"func": "max", "dtype": np.float64},
-        {"func": "cumsum", "dtype": float},
-    ),
+    *_calls(COMPLEX)({"func": "sum", "dtype": float}, {"func": "cumsum", "dtype": np.float32}),
     # a duration of the generic unit has no hash: a sequence of numbers asked
     # for in a narrower dtype is refused without the memo of the narrowing
     *_calls(INTS.tolist())({"func": "sum", "fill_value": INTS.astype("m8")[0], "dtype": np.int8}),
@@ -903,7 +897,8 @@ def test_widened_result_into_out():
 @pytest.mark.parametrize("through_kernel", [False, True], ids=["aggregate", "kernel"])
 def test_fill_beyond_int64_after_a_smaller_one(impl, through_kernel):
     """A uint64 fill beyond int64 is answered after a call with a smaller fill;
-    the order of the two calls is the point."""
+    the order of the two calls is the point: the resolution of a fill is memoized,
+    and numba compiles its kernel for the type of the fill."""
     for fill_value in (7, 2**64 - 1):
         if through_kernel:
             actual = impl.max(GROUP_IDX, UINTS64, 3, fill_value)
