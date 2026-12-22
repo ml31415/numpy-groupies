@@ -19,6 +19,7 @@ from numpy_groupies.npg_numba.ops import averaging, order, sorting
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.kernels.helpers import (
     FLOAT_A,
+    FROM_PYTHON,
     GROUP_IDX,
     INT_A,
     all_kernel_handles,
@@ -120,9 +121,23 @@ def test_layer1_layer2_share_driver():
     assert actual.tobytes() == desired.tobytes()
 
 
-# the spellings of one fill value, the default first; labels of a dtype no other
-# test calls a driver with, so that the signatures of the calls are the ones
-# read
+def _all_drivers():
+    """``(operation name, driver)`` of every operation of the numba backend -
+    the parallel driver of an operation that has one under the name of the
+    operation with " parallel" behind it."""
+    for name, handle in all_kernel_handles():
+        yield name, handle.driver
+        if handle.mt_driver is not None:
+            yield f"{name} parallel", handle.mt_driver
+
+
+# every handle of the backend by its name, plain and nan variant - the kernels
+# of the ticks with them
+_HANDLES = dict(all_kernel_handles())
+
+
+# the spellings of one fill value; labels of a dtype no other test calls a
+# driver with, so that the signatures read are the ones of these calls
 _FILL_SPELLINGS = [
     None,
     0,
@@ -144,37 +159,27 @@ def _aggregate_with_fill(name, values, fill):
     return npg_numba.aggregate(_UINT16_GROUP_IDX, values, func=name, **kwargs)
 
 
-def _kernel_with_fill(name, values, fill):
+def _python_kernel_with_fill(name, values, fill):
     return getattr(npg_numba, name)(_UINT16_GROUP_IDX, values, fill_value=fill)
 
 
-@pytest.mark.parametrize("call", [_aggregate_with_fill, _kernel_with_fill], ids=["aggregate", "kernel"])
+@pytest.mark.parametrize(
+    "call",
+    [_aggregate_with_fill, _python_kernel_with_fill],
+    ids=["aggregate", FROM_PYTHON],
+)
 @pytest.mark.parametrize("name, values", [("sum", FLOAT_A.astype(np.float32)), ("max", INT_A.astype(np.int8))])
 def test_fill_of_any_type_compiles_one_driver_per_result_dtype(name, values, call):
-    """The python call hands the driver the fill as a number of the dtype of
-    the result, whatever its type: one compiled driver per result dtype, not
-    one per type of the fill."""
-    out_dtype = call(name, values, None).dtype
-    for fill in _FILL_SPELLINGS[1:]:
-        call(name, values, fill)
+    """The driver takes the fill as a number of the dtype of the result,
+    whatever its type: one compiled driver per result dtype, not one per type
+    of the fill.  (The rows share the driver, and each reads the signatures of
+    the rows before it too.)"""
+    result_types = {nb.from_dtype(call(name, values, fill).dtype) for fill in _FILL_SPELLINGS}
     labels_type = nb.typeof(_UINT16_GROUP_IDX)
-    fill_types = {types[5] for types in _HANDLES[name].driver.signatures if types[0] == labels_type}
-    assert fill_types == {nb.from_dtype(out_dtype)}
-
-
-def _all_drivers():
-    """``(operation name, driver)`` of every operation of the numba backend -
-    the parallel driver of an operation that has one under the name of the
-    operation with " parallel" behind it."""
-    for name, handle in all_kernel_handles():
-        yield name, handle.driver
-        if handle.mt_driver is not None:
-            yield f"{name} parallel", handle.mt_driver
-
-
-# every handle of the backend by its name, plain and nan variant - the kernels
-# of the ticks with them
-_HANDLES = dict(all_kernel_handles())
+    signatures = [types for types in _HANDLES[name].driver.signatures if types[0] == labels_type]
+    result_and_fill_types = {(types[3].dtype, types[5]) for types in signatures}
+    result_types |= {result_type for result_type, _fill_type in result_and_fill_types}
+    assert result_and_fill_types == {(result_type, result_type) for result_type in result_types}
 
 
 def _identity(function):

@@ -227,8 +227,8 @@ def _resolve_fill_plan(
     return out_dtype, resolve_driver_fill(out_dtype, held)
 
 
-# the dtypes whose scalar numba types as it types the python number of it,
-# which it types quicker
+# the result dtypes whose fill numba types the same from a python number as
+# from a numpy scalar, and quicker
 _PYTHON_TYPED_DTYPES = frozenset(map(np.dtype, (np.bool_, np.int64, np.float64, np.complex128)))
 
 
