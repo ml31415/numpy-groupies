@@ -135,11 +135,18 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   strings as wide as the longest result and the fill, the empty string as the default fill, also in a `dtype=` of
   strings asked for; a fill that is no string is a `ValueError`. A string for one group and a number for another is a
   `TypeError`.
+- **A result of dates or durations follows the rules of `first` of them**: a callable that returns dates (durations)
+  gives a result of dates (durations) in the dtype of its results, `NaT` as the default fill, also in a `dtype=` of
+  dates or durations asked for. The fill is read as the one of `first`: a date (duration) of another unit where the
+  unit of the result holds it exactly, else a `LossyConversionError`; an integer as a tick, a nan as `NaT`; any other
+  fill is a `TypeError`. A date for one group and a number, a duration or a date of another unit for another is a
+  `TypeError`, and so for durations.
 - The fill follows the rule of a named function whose default is a nan: the default fill is the one of the result (a nan
-  for a float or complex result, `0` for an integer one, `False` for a flag, `""` for strings), so `np.sum(x)` of
-  integers returns `int64`. A fill of the caller that the result does not hold widens it as for the named functions
-  (`fill_value=np.nan` gives `float64`), or is refused where they refuse it (a complex fill of real results, a nan among
-  flags); the NumPy implementation refuses it after the callable has run, as only its results tell the dtype.
+  for a float or complex result, `0` for an integer one, `False` for a flag, `""` for strings, `NaT` for dates and
+  durations), so `np.sum(x)` of integers returns `int64`. A fill of the caller that the result does not hold widens it
+  as for the named functions (`fill_value=np.nan` gives `float64`), or is refused where they refuse it (a complex fill
+  of real results, a nan among flags); the NumPy implementation refuses it after the callable has run, as only its
+  results tell the dtype.
 - For `float16` values Numba computes on `float32` and rounds a `float32` result back.
 - A callable Numba cannot compile (a callable object, a `functools.partial`, `np.ptp`, a function it fails to compile
   for the values), and a call whose result its loop cannot store (no number or flag, a `dtype=` of no number or

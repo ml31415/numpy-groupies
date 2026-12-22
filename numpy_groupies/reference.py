@@ -30,10 +30,12 @@ from numpy_groupies.typing import RavelOrder
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
     CALLABLE_RESULT_NOT_A_STRING,
+    CALLABLE_RESULT_NOT_OF_TEMPORAL_DTYPE,
     FILL_NOT_POSITION,
     FILL_TEMPORAL_NOT_POSITION_OR_COUNT,
     GROUP_IDX_TOO_MANY_DIMS,
     GROUP_IDX_WITHOUT_ROWS,
+    KIND_WORDS,
     LENGTH_MISMATCH_OR_SCALAR,
     MOMENTS_NOT_FOR_COMPLEX,
     NEGATIVE_INDICES,
@@ -436,10 +438,11 @@ def _callers_call(func: Callable[..., Any]) -> Callable[..., Any]:
 def _resolve_callers_dtype(func: Any, results: list[Any], values_dtype: np.dtype) -> np.dtype:
     """The dtype of the answer of a callable of the caller where none was asked for: the dtype numpy gives its
     answers together; where no group answers, the dtype of its answer for no values. Where the callable
-    refuses no values, or the answers are neither numbers nor strings, float and complex values keep their
-    dtype and other values answer float64. Strings are the answers of every group or of none.
-    Example: ``np.sum(x)`` of int64 values answers int64, ``np.mean(x)`` float64, ``x[0]`` of strings their
-    dtype.
+    refuses no values, or the answers are neither numbers, strings, dates nor durations, float and complex
+    values keep their dtype and other values answer float64. Strings are the answers of every group or of
+    none, and so are dates or durations, all of one unit.
+    Example: ``np.sum(x)`` of int64 values answers int64, ``np.mean(x)`` float64, ``x[0]`` of strings or of
+    dates their dtype.
     """
     if not results:
         # no group answers: the callable asked for no values of their dtype, where it answers them
@@ -454,6 +457,21 @@ def _resolve_callers_dtype(func: Any, results: list[Any], values_dtype: np.dtype
             if not isinstance(value, str):
                 func_name = getattr(func, "__name__", func)
                 raise TypeError(CALLABLE_RESULT_NOT_A_STRING.format(func=func_name, value=value))
+    temporal = [value for value in results if temporal_kind(value) is not None]
+    if temporal:
+        # dates or durations: every answer one of the kind and the unit of the first one
+        temporal_dtype: np.dtype = temporal[0].dtype
+        for value in results:
+            if temporal_kind(value) is None or value.dtype != temporal_dtype:
+                raise TypeError(
+                    CALLABLE_RESULT_NOT_OF_TEMPORAL_DTYPE.format(
+                        func=getattr(func, "__name__", func),
+                        value_word=KIND_WORDS[temporal_dtype.kind],
+                        dtype=temporal_dtype,
+                        value=value,
+                    )
+                )
+        return temporal_dtype
     if results_dtype is not None and results_dtype.kind in "biufcU":
         return results_dtype
     return values_dtype if values_dtype.kind in "fc" else np.dtype(np.float64)
@@ -1149,13 +1167,18 @@ def aggregate_ref(
         out_dtype = _resolve_callers_dtype(func, list(results.values()), a.dtype)
     else:
         out_dtype = _resolve_result_dtype(call, a.dtype)
-    fill, out_dtype = _resolve_fill_and_dtype(
-        cast("FuncName", func) if is_callers else fill_name,
-        fill_value,
-        out_dtype,
-        is_widened=dtype is None and name not in _REF_POSITIONS_AND_COUNTS,
-        is_requested=dtype is not None,
-    )
+    if is_callers and out_dtype.kind in TEMPORAL_KINDS:
+        # dates or durations of a callable of the caller: filled as first of them, in their dtype
+        check_fill_kind(fill_value, out_dtype)
+        fill = _temporal_fill_ref("first", fill_value, out_dtype)
+    else:
+        fill, out_dtype = _resolve_fill_and_dtype(
+            cast("FuncName", func) if is_callers else fill_name,
+            fill_value,
+            out_dtype,
+            is_widened=dtype is None and name not in _REF_POSITIONS_AND_COUNTS,
+            is_requested=dtype is not None,
+        )
     if is_callers:
         # in the dtype its results decided
         check_result_fits_memory(n_groups, out_dtype.itemsize)

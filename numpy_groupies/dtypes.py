@@ -153,19 +153,23 @@ def resolve_callable_dtype_and_fill(
 
     - ``dtype`` asked for: that dtype
     - without one: the dtype of the callable's answers (``result_dtype``; where it is ``None`` or neither a
-      number nor a string, the dtype of float and complex values and ``float64`` for all others), widened for
-      a fill of the caller as for the named functions (``widen_for_fill``)
+      number, a string, a date nor a duration, the dtype of float and complex values and ``float64`` for all
+      others), widened for a fill of the caller as for the named functions (``widen_for_fill``)
     - the default fill is the one of that dtype (``resolve_fill_value``): a nan where it holds one, the empty
-      string among strings, else 0; a fill of the caller the dtype does not hold is refused as for the named
-      functions
+      string among strings, NaT among dates and durations, else 0; a fill of the caller the dtype does not hold
+      is refused as for the named functions, one among dates and durations is left to be read in their unit
+      (``temporal.resolve_callable_temporal_fill``)
 
     Example: ``np.sum(x)`` of int64 values answers int64, an absent group 0; with ``fill_value=np.nan``
     float64. ``len(x) > 1`` answers bool, an absent group False. ``x[0]`` of strings answers their dtype, an
-    absent group the empty string; with ``fill_value="longer"`` at least ``<U6``.
+    absent group the empty string; with ``fill_value="longer"`` at least ``<U6``. ``x[0]`` of dates answers
+    their dtype, an absent group NaT.
     """
     resolved = _resolve_callable_result_dtype(dtype, result_dtype, values_dtype)
     if fill_value is DEFAULT_FILL_VALUE:
         return resolved, resolve_fill_value(func, fill_value, resolved)
+    if resolved.kind in TEMPORAL_KINDS:
+        return resolved, fill_value
     if dtype is None:
         resolved = widen_for_fill(func, resolved, fill_value)
     check_result_fill_value(fill_value, resolved, func=func, requested=dtype is not None)
@@ -178,7 +182,7 @@ def _resolve_callable_result_dtype(
     """The dtype asked for, else the dtype of the callable's answers, else the one of the values."""
     if dtype is not None:
         return np.dtype(dtype)
-    if result_dtype is not None and result_dtype.kind in "biufc" + STRING_KINDS:
+    if result_dtype is not None and result_dtype.kind in "biufc" + STRING_KINDS + TEMPORAL_KINDS:
         return result_dtype
     return values_dtype if values_dtype.kind in "fc" else np.dtype(np.float64)
 

@@ -328,6 +328,20 @@ _REFUSED_CALLS = [
         {"func": lambda values: values[0], "fill_value": 0},
         {"func": lambda values: values[0] if len(values) > 1 else 1},
     ),
+    # a result of dates or durations holds dates or durations of one unit alone, of a callable of the caller as of
+    # first of them: a fill that names none, a fill of another unit it does not hold, a fill of the other kind; a
+    # number, a duration or a date of another unit beside dates, a number beside durations
+    *_calls(DATES)(
+        {"func": lambda values: values[0], "fill_value": 1.5},
+        {"func": lambda values: values[0], "fill_value": np.datetime64(36, "h")},
+        {"func": lambda values: values[0] if len(values) > 1 else 1},
+        {"func": lambda values: values[0] if len(values) > 1 else np.timedelta64(1, "D")},
+        {"func": lambda values: values[0] if len(values) > 1 else values[0].astype("M8[s]")},
+    ),
+    *_calls(DURATIONS)(
+        {"func": lambda values: np.datetime64(0, "s") + values[0], "fill_value": np.timedelta64(1, "s")},
+        {"func": lambda values: values[0] if len(values) > 1 else 1},
+    ),
     # an answer larger than the memory of the machine, refused before it is
     # allocated: of a label, of a size, of the rows of k of a topk, of a label
     # of uint64 beyond int64 (the compiled count of numba sees it before any cast)

@@ -894,6 +894,10 @@ def _a_string(group):
     return "a"
 
 
+def _a_date(group):
+    return np.datetime64(1, "s")
+
+
 _first_value_compiled = nb.njit(_first_value)
 
 
@@ -901,6 +905,7 @@ _first_value_compiled = nb.njit(_first_value)
 _EVERY_ROW_SKIPPED = {"skip_negative_idx": True}
 
 _STRINGS = np.array(["a", "bb", "ccc"])
+_DATES_IN_SECONDS = np.array([1, 3, 5]).astype("M8[s]")
 
 
 def _values(dtype, n_values=3):
@@ -955,9 +960,7 @@ def _values(dtype, n_values=3):
         # a function compiled with numba: numba calls it from its loop with the values widened to float32, and
         # hands it to numpy with dates
         pytest.param(_values(np.float16), _first_value_compiled, {}, np.float16, id="float16, compiled"),
-        pytest.param(
-            _values(np.int64).astype("M8[s]"), _first_value_compiled, {"dtype": "M8[s]"}, "M8[s]", id="dates, compiled"
-        ),
+        pytest.param(_DATES_IN_SECONDS, _first_value_compiled, {"dtype": "M8[s]"}, "M8[s]", id="dates, compiled"),
         pytest.param(_values(np.complex64), _total, {}, np.complex64, id="complex64 sum"),
         pytest.param(_values(np.complex128), _first_value, {}, np.complex128, id="complex128"),
         pytest.param(_values(np.complex128), _first_value, {"fill_value": 1j}, np.complex128, id="complex fill"),
@@ -969,7 +972,6 @@ def _values(dtype, n_values=3):
         ),
         # a result the loop of numba cannot store (a date, as a duration or a string), or one in a dtype it cannot
         # store in: numba hands the call to numpy
-        pytest.param(_values(np.int64).astype("M8[s]"), _first_value, {}, np.float64, id="dates"),
         # (a fill of no nan: nans among objects are not equal)
         pytest.param(
             _values(np.int64), _first_value, {"dtype": object, "fill_value": -1}, object, id="int, object asked for"
@@ -982,26 +984,35 @@ def _values(dtype, n_values=3):
         pytest.param(_STRINGS, _first_value, {"fill_value": "longer"}, "U6", id="strings, longer fill"),
         pytest.param(_values(np.int64), _a_string, {"dtype": "U3"}, "U3", id="string, U3 asked for"),
         pytest.param(_values(np.int64, 0), _a_string, {}, "U1", id="string of no values"),
+        # a result of dates or durations, as of first of them: their dtype, NaT as the default fill (also in a dtype
+        # asked for: "dates, compiled"), a fill of another unit read in theirs, an integer fill as a tick
+        pytest.param(_DATES_IN_SECONDS, _first_value, {}, "M8[s]", id="dates"),
+        pytest.param(_DATES_IN_SECONDS.view("m8[s]"), _first_value, {}, "m8[s]", id="durations"),
+        pytest.param(
+            _DATES_IN_SECONDS, _first_value, {"fill_value": np.datetime64(7000, "ms")}, "M8[s]", id="dates, fill of ms"
+        ),
+        pytest.param(_DATES_IN_SECONDS, _first_value, {"fill_value": 7}, "M8[s]", id="dates, integer fill"),
+        pytest.param(_DATES_IN_SECONDS[:0], _a_date, {}, "M8[s]", id="date of no values"),
     ],
 )
 @deselect_when(
     lambda impl, a, func, kwargs: (
         (is_purepy(impl) and func is _total and len(a) == 0)
         or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
-        or (is_purepy(impl) and np.asarray(a).dtype.kind == "M")
+        or (is_purepy(impl) and np.asarray(a).dtype.kind in "Mm")
         or (func is _first_value_compiled and a.dtype == np.float16 and not is_numba(impl))
         or (is_numba(impl) and func is _first_value and len(a) == 0 and np.asarray(a).dtype.kind not in "fc")
     ),
     reason="pure python asks the callable an empty list, of no dtype, and takes python number types alone and no "
-    "dates; a function compiled with numba takes no float16 from a python call; numba infers x[0] of integers as an "
-    "integer",
+    "dates or durations; a function compiled with numba takes no float16 from a python call; numba infers x[0] of "
+    "integers as an integer",
 )
 def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dtype):
     """The answers of a callable of the caller are of the dtype the callable answers, widened for a fill of the
     caller as those of the named functions are; a dtype asked for is taken. An absent group takes the default
     fill of the answer, as for a named function whose default is a nan: a nan in both parts of a complex one,
-    0 of an integer one, False of a flag. Where no group has a value, the answer is the one of the callable
-    for no values."""
+    0 of an integer one, False of a flag, NaT of dates and durations. Where no group has a value, the answer is
+    the one of the callable for no values."""
     group_idx = np.array([0, 0, 2])[: len(a)]
     if kwargs.get("skip_negative_idx"):
         group_idx = np.full(len(a), -1)

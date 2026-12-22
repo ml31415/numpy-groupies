@@ -253,6 +253,17 @@ def resolve_temporal_fill_tick(fill_value: AFillValue, a_dtype: np.dtype, defaul
     return resolve_temporal_value_tick(fill_value, a_dtype)
 
 
+def resolve_callable_temporal_fill(fill_value: AFillValue, dtype: np.dtype) -> np.datetime64 | np.timedelta64:
+    """The fill of a callable of the caller whose result is of dates or durations, as a scalar of ``dtype``: read
+    as the fill of ``first`` of them (``check_temporal_fill``, ``resolve_temporal_fill_tick``), NaT by default.
+
+    Example: ``np.datetime64(5000, "ms")`` and ``5`` are both the tick 5 of ``M8[s]``; ``1.5`` is a TypeError.
+    """
+    check_temporal_fill(fill_value, dtype)
+    tick = resolve_temporal_fill_tick(fill_value, dtype, default_is_nat=True)
+    return cast("np.datetime64 | np.timedelta64", np.asarray(tick, dtype=np.int64).view(dtype)[()])
+
+
 def _groups_holding(
     group_idx: npt.NDArray[np.integer], mask: npt.NDArray[np.bool_], size: int
 ) -> npt.NDArray[np.bool_]:
