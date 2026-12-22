@@ -206,7 +206,7 @@ def build_kernel(
     post: Callable[..., AResult] | None = None,
     assembles: bool = False,
     doc: str | None = None,
-    tick: TickKernel | None = None,
+    tick_kernel: TickKernel | None = None,
     string_driver: Callable[..., AResult] | None = None,
 ) -> KernelPair:
     """The plain and (unless ``nans=False``) the nan variant of an operation,
@@ -488,13 +488,13 @@ def build_kernel(
             rule,
             fill_default,
             doc,
-            tick=tick_call(op_name, tick, nan_variant),
-            tick_python=tick_python_call(tick, nan_variant),
+            tick=tick_call(op_name, tick_kernel, nan_variant),
+            tick_python=tick_python_call(tick_kernel, nan_variant),
             string_driver=string_driver,
         )
         return KernelHandle(
             call=call,
-            tick=tick_handle(tick, nan_variant),
+            tick=tick_handle(tick_kernel, nan_variant),
             name=op_name,
             nans=nan_variant,
             stub=stub,
@@ -537,7 +537,7 @@ def build_custom_kernel(
     mt_driver_factory: Callable[[bool, Callable[..., Any]], Any] | None = None,
     plans_threads: bool = False,
     doc: str | None = None,
-    tick: TickKernel | None = None,
+    tick_kernel: TickKernel | None = None,
 ) -> KernelPair:
     """The plain and the nan variant of an operation with a hand-written
     driver, for the passes that do not fit the accumulate/finish pattern.
@@ -569,12 +569,12 @@ def build_custom_kernel(
             fill_default,
             doc,
             reject_fill,
-            tick=tick_call(stub_name_variant, tick, nan_variant),
-            tick_python=tick_python_call(tick, nan_variant),
+            tick=tick_call(stub_name_variant, tick_kernel, nan_variant),
+            tick_python=tick_python_call(tick_kernel, nan_variant),
         )
         return KernelHandle(
             call=call,
-            tick=tick_handle(tick, nan_variant),
+            tick=tick_handle(tick_kernel, nan_variant),
             name=stub_name_variant,
             nans=nan_variant,
             stub=stub,
