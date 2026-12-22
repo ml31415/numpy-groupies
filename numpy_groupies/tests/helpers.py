@@ -170,6 +170,17 @@ def assert_requested_dtype(impl, actual, dtype):
         assert np.asarray(actual).dtype == np.dtype(dtype)
 
 
+def assert_equal_by_parts(actual, desired):
+    """``actual`` equals ``desired``, a complex one part by part: a nan in one part is a nan of the whole number to
+    numpy's testing, whatever the other part holds."""
+    actual = np.asarray(actual, dtype=desired.dtype)
+    if desired.dtype.kind != "c":
+        np.testing.assert_array_equal(actual, desired)
+        return
+    np.testing.assert_array_equal(actual.real, desired.real)
+    np.testing.assert_array_equal(actual.imag, desired.imag)
+
+
 def assert_same_result(actual, desired, func, rtol=10**-10, atol=0.0):
     """Compare two answers of ``func``: per-group sequences, strings, dates and durations exactly, numbers with a
     tolerance.
@@ -268,6 +279,15 @@ def deselect_when(predicate, reason=None):
     """
     # (with_args: a callable alone would be taken as the test to mark)
     return pytest.mark.deselect_when.with_args(predicate, reason=reason)
+
+
+def xfail_when(predicate, reason=None):
+    """The mark that expects the cases for which ``predicate`` (parameters by name) answers True to fail, strictly.
+
+    For an accepted deviation of the result of one implementation: the case still runs and fails on its assertion,
+    an exception of another kind is a failure, and a pass the day the deviation goes is one as well.
+    """
+    return pytest.mark.xfail_when.with_args(predicate, reason=reason)
 
 
 # the cases of a test with a ``dtype`` parameter that the pure python backend refuses: a dtype of numpy,

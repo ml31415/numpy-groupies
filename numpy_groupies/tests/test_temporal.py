@@ -23,6 +23,7 @@ from numpy_groupies.tests.helpers import (
     deselect_when,
     impl_name,
     not_purepy,
+    xfail_when,
 )
 from numpy_groupies.validation import (
     KERNEL_NO_NUMBA_TYPE,
@@ -208,16 +209,11 @@ def test_nan_argreductions_of_temporal_group_name_positions_of_input(impl, group
     assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == desired_max
 
 
-def test_nan_argreductions_of_temporal_group_skip_nat_beside_extreme_ticks(impl, request):
-    # the numpy backend stands in the extreme ticks for NaT, which are dates of
-    # their own; strict, so a fix makes the mark go
-    if impl_name(impl) == "numpy":
-        request.node.add_marker(
-            pytest.mark.xfail(
-                strict=True,
-                reason="the sentinels of the numpy backend collide with timestamps of their own",
-            )
-        )
+@xfail_when(
+    lambda impl: impl_name(impl) == "numpy",
+    reason="the numpy backend stands in the extreme ticks for NaT, which collide with timestamps of their own",
+)
+def test_nan_argreductions_of_temporal_group_skip_nat_beside_extreme_ticks(impl):
     hi, lo = np.iinfo(np.int64).max, np.iinfo(np.int64).min
     group_idx = np.array([0, 0, 1, 1])
     a = np.array(

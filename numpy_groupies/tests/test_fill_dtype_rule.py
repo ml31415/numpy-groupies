@@ -11,6 +11,7 @@ from numpy_groupies import npg_numba, npg_numpy
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.tests.helpers import (
+    assert_equal_by_parts,
     assert_refuses_alike,
     assert_requested_dtype,
     deselect_when,
@@ -394,6 +395,11 @@ _ANSWERED_CALLS = [
     # a real result of real values asked for in a complex dtype is computed in the complex dtype whose parts
     # hold them: float64 values that float32 does not tell apart are not rounded first, the result rounded once
     *_calls(np.array([2.0**24 + 1, 2.0**24 + 3, 5.0]), dtype=np.complex64)({"func": "var"}, {"func": "nanstd"}),
+    # real values in python's complex, pure python's half of the products of real values in a complex dtype
+    # (_CALLS_COMPUTED_IN_RESULT_DTYPE): real products, the imaginary part of a nan or an infinity 0
+    *_calls(np.array([np.nan, 2.0, np.inf, 2.0]), np.array([0, 0, 1, 1]), dtype=complex)(
+        {"func": "prod"}, {"func": "cumprod"}, {"func": "nanprod"}, {"func": "nancumprod"}
+    ),
     # the default fill of the dtype asked for, a python type as the dtype
     *_calls(INTS)(
         {"func": "first", "dtype": np.int16},
@@ -676,8 +682,9 @@ def _describe_keyword(value):
 def _assert_same_result_and_dtype(impl, actual, desired, dtype=None):
     """The answer of a backend is the one of the measure, in its values and
     in its dtype - pure python's in the python numbers of the kind of that
-    dtype, all of one kind, with ``dtype`` and without."""
-    np.testing.assert_array_equal(np.asarray(actual, dtype=desired.dtype), desired)
+    dtype, all of one kind, with ``dtype`` and without; a complex answer
+    part by part."""
+    assert_equal_by_parts(actual, desired)
     if dtype is not None or is_purepy(impl):
         assert_requested_dtype(impl, actual, desired.dtype)
     else:
@@ -800,11 +807,13 @@ def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx,
 
 
 # the calls whose answer is wider than the values, computed in the dtype of
-# the answer from the start: the products of real values in a
-# complex dtype, where (1+0j) * (inf+0j) is inf+nanj and the nan forms leave a
-# nan before an infinity out, and the sums and products of integers
-# widened to float64 for a fraction fill, which round every partial sum beyond
-# 2**53 - the reference casts the values of a group to the answer first
+# the answer from the start: real values in a complex dtype, which are real
+# values in every function, the products included, so that a nan or an
+# infinity keeps the imaginary part 0 (nan+0j, inf+0j, where (1+0j) * (inf+0j)
+# would be inf+nanj) and the nan forms leave a nan before an infinity out; and
+# the sums and products of integers widened to float64 for a fraction fill,
+# which round every partial sum beyond 2**53 - the reference casts the values
+# of a group to the answer first
 _REAL_VALUES_IN_A_COMPLEX_DTYPE = [
     np.array([np.inf, 2.0, -0.0, 3.0]),
     np.array([np.nan, np.inf, 2.0, -0.0]),
@@ -819,6 +828,7 @@ BEYOND_2_53 = np.array([2**53 + 1, 1, 1, 7])
 SQUARES16 = np.array([181.0, 300.0, 2.0**-14], dtype=np.float16)
 SQUARES32 = np.array([4097.0, 2.0**90, 2.0**-90], dtype=np.float32)
 SQUARES_COMPLEX64 = np.array([1 + 3j, 1j * 2.0**90, 1j * 2.0**-90], dtype=np.complex64)
+_NAN_AMONG_REALS = np.array([1.0, np.nan, 3.0, 0.5])
 _CALLS_COMPUTED_IN_RESULT_DTYPE = [
     *[
         (np.array([0, 0, 1, 0]), values, {"func": func, "dtype": dtype})
@@ -826,6 +836,27 @@ _CALLS_COMPUTED_IN_RESULT_DTYPE = [
         for func in ("prod", "cumprod", "nanprod", "nancumprod")
         for dtype in (np.complex64, np.complex128)
     ],
+    *[
+        (np.array([0, 0, 1, 0]), _NAN_AMONG_REALS, {"func": func, "dtype": dtype, **kwargs})
+        for func, kwargs in (
+            ("sum", {}),
+            ("mean", {}),
+            ("median", {}),
+            ("quantile", {"q": 0.5}),
+            ("percentile", {"q": 50}),
+            ("trapezoid", {}),
+        )
+        for dtype in (np.complex64, np.complex128)
+    ],
+    # an infinity: the mean and the median alone - the reference's quantile and numpy's trapezoid of an
+    # infinity at the edge of a group answer a nan of real values too
+    *_calls(np.array([np.inf, 2.0, 3.0]), np.array([0, 0, 1]), dtype=np.complex128)(
+        {"func": "mean"}, {"func": "median"}
+    ),
+    # a complex fill of a real product: the groups and rows without a value take it
+    *_calls(_NAN_AMONG_REALS, np.array([0, 0, 2, -1]), dtype=np.complex128, fill_value=1 + 2j, skip_negative_idx=True)(
+        {"func": "prod"}, {"func": "cumprod"}
+    ),
     *_calls(BEYOND_2_53, np.array([0, 0, 0, 2]))(
         {"func": "sum", "fill_value": 1.5},
         {"func": "nansum", "fill_value": 0.5},
@@ -911,8 +942,7 @@ def test_wider_result_is_computed_in_its_dtype(impl, call):
     actual = impl.aggregate(group_idx, values, **kwargs)
     desired = aggregate_ref(group_idx, values, **kwargs)
     assert actual.dtype == desired.dtype
-    np.testing.assert_array_equal(actual.real, desired.real)
-    np.testing.assert_array_equal(actual.imag, desired.imag)
+    assert_equal_by_parts(actual, desired)
 
 
 def test_widened_result_into_out():

@@ -103,6 +103,7 @@ markers = [
     "mt: the test takes the parallel path of the numba backend",
     "backends(*names): the test is collected for the named backends alone (tests/helpers.py)",
     "deselect_when(predicate): the cases the predicate names are deselected (tests/helpers.py)",
+    "xfail_when(predicate): the cases the predicate names are expected to fail, strictly (tests/helpers.py)",
 ]
 
 [tool.ruff.lint]

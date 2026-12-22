@@ -122,8 +122,8 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   `float64`, and so is every integer result asked for in a narrower float or complex dtype: a `sum` of `int64` in
   `float32` or `complex64` is computed in `float64` or `complex128` and rounded into it, which shows beyond 2**53 alone.
   A result asked for in a narrower complex dtype is rounded to it once as well; real values are computed in
-  the complex dtype whose parts hold their result (`float64` values with `dtype=complex64` in `complex128`), so that
-  the products keep their complex arithmetic.
+  the complex dtype whose parts hold their result (`float64` values with `dtype=complex64` in `complex128`), their
+  products in the float dtype of those parts (in `float64`).
 - Where `longdouble` is wider than `float64`, it is computed in: NumPy sums, averages and squares `longdouble` and
   `clongdouble` values, or a result asked for in one of them, in that dtype. Numba has no type for them and hands such a
   call of `aggregate` to the NumPy implementation; the Python call of a kernel refuses values Numba has no type for
@@ -208,7 +208,17 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   comes out as `-0.0` or `0.0`.
 - No implementation warns about a nan or an infinity the arithmetic of a group produces: it is the result, not a fault
   of the call.
-- Complex products use numpy's plain formula in every implementation, on every Python version.
+- Products of complex values use numpy's plain formula `(ac - bd) + (ad + bc)j` in every implementation, on every
+  Python version.
+- A complex number multiplied, divided or interpolated with a real one is computed part by part, as the C standard has
+  it (C99 Annex G, mixed-mode arithmetic) and Python since 3.14 (python/cpython#124829), so a nan or an infinity
+  stays in its part: the `mean` and the `trapezoid` of `[nan+1j, 2+1j]` are `nan+1j`, the `median` of
+  `[1+infj, 3+infj]` is `2+infj`. Real values asked for in a complex dtype are real values in every function, and
+  keep the imaginary part 0: the `mean` of `[nan, 2.]` is `nan+0j`, and their products (`prod`, `cumprod` and their
+  nan forms) are the real product cast once, `nan+0j` and `inf+0j` of `[nan, 2.]` and `[inf, 2.]`; a complex fill
+  fills the groups without a value. numpy and numba's own arithmetic turn the real number into a complex one first
+  (numpy/numpy#20332, numba/numba#10780); the one exception is the NumPy implementation, whose `mean` and `trapezoid`
+  of complex values give what numpy gives. The default fill of a complex result stays `nan+nanj`.
 
 ### Object columns and missing strings
 
@@ -278,3 +288,5 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   collected, or deselected, but never skipped: `@deselect_when(<predicate of its parameters>, reason=...)`
   (`tests/helpers.py`). What depends on the environment (an optional package, the number of threads) keeps pytest's
   usual `importorskip` / `skipif`.
+- An accepted deviation of one implementation is expected to fail, strictly, so that it shows when it goes:
+  `@xfail_when(<predicate of its parameters>, reason=...)` (`tests/helpers.py`), with the upstream issue as reason.

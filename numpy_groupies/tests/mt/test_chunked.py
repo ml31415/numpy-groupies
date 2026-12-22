@@ -107,7 +107,7 @@ def test_complex_products_give_same_result(rng, func, complex_values):
     # holds, inf+nanj of the group would turn into nan+nanj.  The values have
     # a magnitude of one, so the product of a group neither under- nor
     # overflows; group 100 sits in the first rows alone.  Real values asked
-    # for in a complex dtype take the complex product as well
+    # for in a complex dtype take the real product, cast once
     group_idx = rng.integers(0, N_GROUPS, N_VALUES)
     values = np.exp(1j * rng.random(N_VALUES)) if complex_values else np.exp(rng.random(N_VALUES) * 1e-6)
     values[::7] = np.nan

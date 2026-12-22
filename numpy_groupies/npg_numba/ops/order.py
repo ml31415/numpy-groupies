@@ -62,8 +62,21 @@ def _middle_of_words(lower: int | np.integer, upper: int | np.integer) -> float:
 
 @njit_stable(name="interpolate")
 def _interpolate(lower: _Neighbour, upper: _Neighbour, gamma: float) -> np.number:
-    """The value a fraction ``gamma`` of the way from ``lower`` to ``upper`` -
-    ``numpy_groupies.interpolation`` compiled."""
+    """The value a fraction ``gamma`` of the way from ``lower`` to ``upper``;
+    complex neighbours part by part (C99 Annex G, mixed-mode arithmetic), so
+    that a nan or an infinity stays in its part."""
+    if isinstance(lower, (complex, np.complex64)):
+        between: np.number = np.complex128(
+            complex(_interpolate_real(lower.real, upper.real, gamma), _interpolate_real(lower.imag, upper.imag, gamma))
+        )
+        return between
+    return _interpolate_real(lower, upper, gamma)
+
+
+@njit_stable(name="interpolate_real")
+def _interpolate_real(lower: _Neighbour, upper: _Neighbour, gamma: float) -> np.number:
+    """The value a fraction ``gamma`` of the way from the real ``lower`` to
+    ``upper`` - ``numpy_groupies.interpolation`` compiled."""
     if isinstance(lower, np.int64) or isinstance(lower, np.uint64):  # noqa: SIM101 - the two calls numba resolves
         # 64-bit integers: exact like the python integers of the numpy implementation
         if gamma == 0.5:
@@ -189,11 +202,11 @@ def _median_reduce_group_factory(ticks: bool, nans: bool) -> Callable[..., None]
             else:
                 out[g] = middle(a_sorted, starts[g], counts[g])
         else:
-            # a nan poisons the group; ``out[g] * nan`` keeps the shape of
-            # the dtype (complex)
+            # a nan poisons the group: a nan of the kind of the values, so
+            # that real values in a complex dtype answer nan+0j
             m = count_valid_plain(g, a_sorted, counts, starts)
             if m == 0:
-                out[g] = out[g] * np.nan
+                out[g] = a_sorted[starts[g]] * np.nan
             else:
                 out[g] = middle(a_sorted, starts[g], m)
 
@@ -342,9 +355,10 @@ def _quantile_reduce_group_factory(nans: bool, scale: float) -> Callable[..., No
             else:
                 out[g] = _quantile_at(buf, 0, m, q * scale, method)
         else:
+            # a nan of the kind of the values poisons the group, as in the median
             m = count_valid_plain(g, a_sorted, counts, starts)
             if m == 0:
-                out[g] = out[g] * np.nan
+                out[g] = a_sorted[starts[g]] * np.nan
             else:
                 out[g] = _quantile_at(a_sorted, starts[g], m, q * scale, method)
 

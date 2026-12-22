@@ -15,6 +15,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
+from numpy_groupies.npg_numba.arithmetic import divide
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
@@ -549,7 +550,7 @@ def _mean_of_group_overload(
     def _impl_inexact(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
         # ``extra`` is 0: the mean takes no argument of its own
         if st.tallies[g] > extra:
-            mean: float = st.out[g] / st.tallies[g]
+            mean: float = divide(st.out[g], st.tallies[g])
             return mean
         return fill_value
 

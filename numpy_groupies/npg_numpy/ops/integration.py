@@ -27,8 +27,14 @@ def trapezoid_op(
     # numpy's does, and turn into floats once; another dtype, asked for or widened for the fill, takes the
     # samples themselves, as in the reference
     should_add_as_integers = a.dtype.kind in "iu" and dtype == np.float64
-    # a float16 result is computed in float32 and rounded once, as numba computes it
-    computing_dtype = np.dtype(np.float32) if dtype == np.float16 else dtype
+    # a float16 result is computed in float32 and rounded once, as numba computes it; real samples in a
+    # complex dtype in the float dtype of its parts, so that the imaginary part of a nan or an infinity is 0
+    if dtype == np.float16:
+        computing_dtype: np.dtype = np.dtype(np.float32)
+    elif dtype.kind == "c" and not is_complex_input(a):
+        computing_dtype = np.finfo(dtype).dtype
+    else:
+        computing_dtype = dtype
     adding_dtype = resolve_output_dtype(None, "sum", a.dtype, a.size) if should_add_as_integers else computing_dtype
     total = sum_op(group_idx, a, size, 0, dtype=adding_dtype)
     first = cast("npt.NDArray[np.number]", first_op(group_idx, a, size, 0, dtype=adding_dtype))
