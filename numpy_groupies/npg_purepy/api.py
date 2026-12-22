@@ -313,15 +313,21 @@ def _as_python_numbers(vals: Sequence[Any], values_type: type) -> Sequence[Any]:
     return vals
 
 
+# the conversion of a result into the python number type asked for: a python int beyond the floats is the
+# infinity of its sign in a float or a complex number
+_CONVERT_INTO_PYTHON_TYPE: dict[type, Callable[[Any], Any]] = {
+    int: _as_integer,
+    float: round_to_float,
+    complex: round_to_complex,
+}
+
+
 def _cast_into_python_type(python_type: type | None, ret: list[Any]) -> list[Any]:
     """The answers of the groups as the python numbers of ``python_type``, the numbers in the rows of a
     ``topk`` alike; without one as the python values they are."""
     if python_type not in PYTHON_KINDS:
         return [_as_python_value(value) for value in ret]
-    # (a python int beyond the floats is the infinity of its sign in a float or a complex number)
-    convert: Callable[[Any], Any] = {int: _as_integer, float: round_to_float, complex: round_to_complex}.get(
-        python_type, python_type
-    )
+    convert: Callable[[Any], Any] = _CONVERT_INTO_PYTHON_TYPE.get(python_type, python_type)
     return [[convert(item) for item in value] if isinstance(value, list) else convert(value) for value in ret]
 
 
