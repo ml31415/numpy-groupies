@@ -1,6 +1,6 @@
-# Rules and decisions
+# Conventions and decisions
 
-The rules every implementation of `aggregate()` follows, and the decisions behind them. The
+The conventions every implementation of `aggregate()` follows, and the decisions behind them. The
 [function reference](functions.md) describes each function; this page states what holds across all of them, so that a
 new function, implementation or fix can be checked against it. The code follows every rule except the one marked *Open*.
 
@@ -244,6 +244,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 
 ## For contributors
 
+How code and tests are written. [CONTRIBUTING.md](../CONTRIBUTING.md) has the way from a finding to a merged pull
+request.
+
 ### Code
 
 - Run time must not get worse by more than 5 %, measured per implementation against master: a regression makes a pull
@@ -275,4 +278,3 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   collected, or deselected, but never skipped: `@deselect_when(<predicate of its parameters>, reason=...)`
   (`tests/helpers.py`). What depends on the environment (an optional package, the number of threads) keeps pytest's
   usual `importorskip` / `skipif`.
-- Small findings without an issue of their own go into the collecting issue of the repository.
