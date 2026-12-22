@@ -18,9 +18,13 @@ from numpy_groupies.tests.labeling.helpers import (
     assert_valid_labelling,
     shaped_key_columns,
 )
-from numpy_groupies.validation import LABELS_DO_NOT_FIT, LABELS_DTYPE_NOT_INTEGER
+from numpy_groupies.validation import LABELS_DO_NOT_FIT, LABELS_DTYPE_NOT_INTEGER, byte_order_refusal
 
 both_sort_orders = pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
+
+# the labels in int64 of the other byte order than the machine's
+_NON_NATIVE_INT64 = np.dtype(np.int64).newbyteorder()
+_NON_NATIVE_WORDS = re.escape(str(byte_order_refusal(_NON_NATIVE_INT64)))
 
 
 @both_sort_orders
@@ -82,8 +86,11 @@ def test_to_labels_objects(impl):
         (np.array(["b", None, "a"], dtype=object), {"sort": True}, TypeError, "not supported between"),
         (np.array([[1], "a"], dtype=object), {}, TypeError, "unhashable"),
         ([[1, 2], [3, 4]], {}, ValueError, "1d"),
+        # a dtype of a non-native byte order, as aggregate refuses it, before the values are looked at
+        (np.array([1.0, 2.0, 1.0]), {"dtype": _NON_NATIVE_INT64}, ValueError, _NON_NATIVE_WORDS),
+        ([[1, 2], [3, 4]], {"dtype": _NON_NATIVE_INT64}, ValueError, _NON_NATIVE_WORDS),
     ],
-    ids=["sort of uncomparable objects", "unhashable objects", "2d"],
+    ids=["sort of uncomparable objects", "unhashable objects", "2d", "non-native dtype", "non-native dtype of 2d"],
 )
 def test_to_labels_refuses(impl, values, kwargs, error, words):
     with pytest.raises(error, match=words):
