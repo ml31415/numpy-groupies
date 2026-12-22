@@ -44,11 +44,12 @@ def test_matches_group_loop(impl, groups, q, method):
     assert_matches_the_group_loop_values(impl, group_idx, a, "quantile", size, rtol=1e-12, q=q, method=method)
 
 
-@pytest.mark.parametrize("q", _QUANTILES)
+# (70 / 100 is 0.7, 70 * 0.01 a unit in the last place more)
+@pytest.mark.parametrize("q", [*_QUANTILES, 35.0, 70.0])
 def test_percentile_matches_group_loop(impl, groups, q):
-    """The percentile is the quantile in percent."""
+    """The percentile is the quantile in percent, divided by 100 as numpy divides it: to the last bit."""
     group_idx, a, size = groups
-    assert_matches_the_group_loop_values(impl, group_idx, a, "percentile", size, rtol=1e-12, q=q)
+    assert_matches_the_group_loop_values(impl, group_idx, a, "percentile", size, rtol=0, q=q)
 
 
 def test_without_q_asked_for_is_median(impl, groups):

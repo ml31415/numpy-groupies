@@ -328,10 +328,10 @@ def _quantile_at_ticks(a_sorted: npt.NDArray[np.int64], begin: int, m: int, q: f
 
 
 @functools.lru_cache(maxsize=4)
-def _quantile_reduce_group_factory(nans: bool, scale: float) -> Callable[..., None]:
-    """The quantile of one group; ``scale`` turns the argument into a
-    quantile (0.01 for the percentile)."""
-    unit = "percentile" if scale != 1.0 else "quantile"
+def _quantile_reduce_group_factory(nans: bool, divisor: float) -> Callable[..., None]:
+    """The quantile of one group; the argument divided by ``divisor`` is the
+    quantile (by 100 for the percentile, as numpy divides it)."""
+    unit = "percentile" if divisor != 1.0 else "quantile"
     count_valid_nan = count_valid_nan_factory(False)
 
     @njit_stable(name=f"{'nan' if nans else ''}{unit}_reduce_group")
@@ -353,14 +353,14 @@ def _quantile_reduce_group_factory(nans: bool, scale: float) -> Callable[..., No
             if m == 0:
                 out[g] = fill_value
             else:
-                out[g] = _quantile_at(buf, 0, m, q * scale, method)
+                out[g] = _quantile_at(buf, 0, m, q / divisor, method)
         else:
             # a nan of the kind of the values poisons the group, as in the median
             m = count_valid_plain(g, a_sorted, counts, starts)
             if m == 0:
                 out[g] = a_sorted[starts[g]] * np.nan
             else:
-                out[g] = _quantile_at(a_sorted, starts[g], m, q * scale, method)
+                out[g] = _quantile_at(a_sorted, starts[g], m, q / divisor, method)
 
     return reduce_group
 
@@ -428,7 +428,7 @@ _quantile_driver_factory, _quantile_mt_driver_factory = group_driver_factories(
 # the percentile takes its argument in percent
 _percentile_driver_factory, _percentile_mt_driver_factory = group_driver_factories(
     "percentile",
-    lambda nans: _quantile_reduce_group_factory(nans, 0.01),
+    lambda nans: _quantile_reduce_group_factory(nans, 100.0),
     _selection_scratch_factory,
     NS_PER_VALUE_SELECT,
 )
@@ -484,7 +484,7 @@ percentile_k = build_custom_kernel(
     rule=rule_float,
     fill_default=np.nan,
     doc="Percentile of the values of every group - the quantile in percent",
-    tick=TickKernel(tick_quantile_k, scale=0.01),
+    tick=TickKernel(tick_quantile_k, divisor=100.0),
 )
 
 
