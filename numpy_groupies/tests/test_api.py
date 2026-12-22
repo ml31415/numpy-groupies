@@ -768,10 +768,32 @@ def test_pure_python_path_refuses_numpy_dtype(func):
         npg_purepy.aggregate(np.array([0, 0]), [1.0, 2.0], func=func, dtype=np.float64)
 
 
+def _compute_exact_moment(func, values):
+    """The skewness or the excess kurtosis of the values by the formula of the reference, in fractions from the
+    exact deviations from the mean, rounded to a float once (the square root of the skewness to 64 bits below the
+    point first)."""
+    n = len(values)
+    mean = Fraction(sum(values), n)
+    s2, s3, s4 = (sum((value - mean) ** power for value in values) for power in (2, 3, 4))
+    if func.removeprefix("nan") == "skew":
+        square = Fraction(n * n * (n - 1), (n - 2) ** 2) * s3**2 / s2**3
+        root = Fraction(math.isqrt(square.numerator * 4**64 // square.denominator), 2**64)
+        return float(root) if s3 >= 0 else -float(root)
+    excess = Fraction(n * (n + 1) * (n - 1), (n - 2) * (n - 3)) * s4 / s2**2 - Fraction(
+        3 * (n - 1) ** 2, (n - 2) * (n - 3)
+    )
+    return float(excess)
+
+
+# integers float64 does not tell apart: their deviations from the mean are exact in python ints
+_CLOSE_BEYOND_2_53 = [2**62 + offset for offset in (0, 1, 3, 7)]
+_CLOSE_BEYOND_FLOATS = [2**1100 + offset for offset in (0, 1, 3, 7)]
+
 # values pure python computes exactly where the reference refuses them or rounds them: python ints beyond int64,
-# which numpy reads as objects, and long doubles, which keep their width (float64 would sum the first group to 0);
-# a float the ints give beyond the floats is the infinity of its sign, as a float overflow gives it - no other
-# implementation holds such ints
+# which numpy reads as objects, long doubles, which keep their width (float64 would sum the first group to 0), and
+# the moments of ints beyond 2**53, whose deviations are exact; a float the ints give beyond the floats is the
+# infinity of its sign, as a float overflow gives it, a deviation as well (a nan of the moments of ``2**1100`` and
+# small ints) - no other implementation holds such ints
 _EXACT_VALUES = [
     pytest.param([2**70, 1, 5], {}, [2**70 + 1, 5], id="int beyond int64"),
     pytest.param(
@@ -790,6 +812,16 @@ _EXACT_VALUES = [
     pytest.param([2**1100, 1, 5], {"func": "trapezoid"}, [math.inf, 0.0], id="trapezoid"),
     pytest.param([2**1100, 0, 0, 5], {"func": "skew"}, [math.nan, math.nan], id="skew"),
     pytest.param([2**1100, 0, 0, 0, 5], {"func": "nankurt"}, [math.nan, math.nan], id="kurt"),
+    *[
+        pytest.param(
+            [*values, 5], {"func": func}, [_compute_exact_moment(func, values), math.nan], id=f"{func} of {name}"
+        )
+        for func, values, name in [
+            ("skew", _CLOSE_BEYOND_2_53, "ints beyond 2**53"),
+            ("nankurt", _CLOSE_BEYOND_2_53, "ints beyond 2**53"),
+            ("kurt", _CLOSE_BEYOND_FLOATS, "close ints beyond the floats"),
+        ]
+    ],
     pytest.param([2**1100, 1, 5], {"dtype": float}, [math.inf, 5.0], id="sum in float"),
     pytest.param([-(2**1100), 1, 5], {"dtype": complex}, [complex(-math.inf), 5 + 0j], id="sum in complex"),
 ]
