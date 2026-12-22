@@ -25,6 +25,7 @@ from numpy_groupies.functions import (
     has_count_result,
     has_flag_result,
     has_float_result_of_integers,
+    has_one_result_per_item,
     has_position_result,
 )
 from numpy_groupies.npg_purepy.compose import apply_to_groups
@@ -518,8 +519,8 @@ def aggregate(
         largest = kwargs.get("largest", func_argument_default("topk", "largest"))
 
     _check_labels(idx, size, skip_negative_idx, is_topk=op is _topk)
-    if op not in _ONE_PER_ITEM:
-        # (a topk holds a list of k items per group)
+    if not has_one_result_per_item(funcname):
+        # (a topk holds a list of k items per group; a result per row, the sort too, holds none per group)
         check_result_fits_memory(size, _LIST_ITEM_BYTES * max(k, 1))
 
     if is_scalar_input(vals):
