@@ -57,6 +57,7 @@ from numpy_groupies.validation import (
     check_fill_kind,
     check_filling_with_none,
     check_function_arguments,
+    check_integer_mean_overflow,
     check_integers_fit_dtype,
     check_position_or_count_fill,
     check_requested_byte_order,
@@ -745,6 +746,28 @@ def _refuse_cells_int64_does_not_number(n_cells: int) -> None:
         raise OutOfRangeError(RESULT_BEYOND_MEMORY)
 
 
+# the moments float64 computes from the powers of the deviations
+_REF_MOMENTS = frozenset({"skew", "kurt", "nanskew", "nankurt"})
+
+
+def _refuse_inexact_moments_of_integers(
+    name: str, fill_value: Any, out_dtype: np.dtype, is_requested: bool, values: np.ndarray, rows: npt.NDArray[np.intp]
+) -> None:
+    """Refuse the skewness and the kurtosis of integers where float64 would round their powers: where the
+    number of the values times their largest magnitude passes 2**53 (``check_integer_mean_overflow``). The values
+    are those of the whole call in the ``rows`` that are in a group (along the last axis), of every slice along an
+    axis - not those of one group, and no skipped row. The fill of the result is checked first, as everywhere.
+    """
+    if name not in _REF_MOMENTS or values.dtype.kind not in "iu" or not rows.size:
+        return
+    # (called for its refusal alone: the loop resolves the fill once it has the results)
+    _resolve_fill_and_dtype(
+        cast("FuncName", name), fill_value, out_dtype, is_widened=not is_requested, is_requested=is_requested
+    )
+    counted = values[..., rows]
+    check_integer_mean_overflow(counted.size, max(int(counted.max()), -int(counted.min())))
+
+
 def _refuse_one_per_item_out_of_a_matrix(name: str | None, n_items: int, out_shape: tuple[int, ...]) -> None:
     """Refuse an answer per item laid into a multi-dimensional size with more or fewer cells than items."""
     n_cells = int(np.prod(out_shape))
@@ -1137,7 +1160,7 @@ def aggregate_ref(
             check_complex_dtype(a.dtype, dtype, name)
 
     _refuse_a_topk_out_of_a_matrix(name, len(out_shape) + 1)
-    if name.removeprefix("nan") in ("skew", "kurt") and a.dtype.kind == "c":
+    if name in _REF_MOMENTS and a.dtype.kind == "c":
         # a complex value has no skewness and no kurtosis, a column of them none, also of no value
         raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
 
@@ -1154,6 +1177,7 @@ def aggregate_ref(
         # an answer per item has no cell per group
         out_dtype = _resolve_dtype_before_the_loop(name, None if is_callers else call, a, dtype)
         check_result_fits_memory(n_groups, out_dtype.itemsize * (k if name == "topk" else 1))
+        _refuse_inexact_moments_of_integers(name, fill_value, out_dtype, dtype is not None, a, rows)
     computing = None if is_callers else _resolve_computing_dtype(name, call, a.dtype, dtype, fill_value)
 
     def _group_values(index: npt.NDArray[np.integer]) -> npt.NDArray[np.number]:
@@ -1303,6 +1327,13 @@ def aggregate_ref_along_axis(
         k = resolve_topk_count(kwargs.get("k", 5)) if name == "topk" else 1
         out_dtype = _resolve_dtype_before_the_loop(str(name), _REF_FUNCS.get(str(name)), a, kwargs.get("dtype"))
         check_result_fits_memory(n_cells, out_dtype.itemsize * k)
+        if name in _REF_MOMENTS:
+            # the moments count the values of every slice, before a slice is computed: in the rows the labels
+            # keep, the labels refused here as the slices refuse them
+            skip_negative_idx = kwargs.get("skip_negative_idx", False)
+            rows = _resolve_labels(labels, np.zeros(moved.shape[-1]), n_groups, skip_negative_idx, "C").rows
+            requested = kwargs.get("dtype") is not None
+            _refuse_inexact_moments_of_integers(name, fill_value, out_dtype, requested, moved, rows)
     else:
         _refuse_cells_int64_does_not_number(n_cells)
     results = [

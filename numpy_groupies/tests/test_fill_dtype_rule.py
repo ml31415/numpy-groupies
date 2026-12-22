@@ -63,6 +63,8 @@ SPARSE_LABELS_ALONG_AXIS = np.array([0, 2**40, 1])
 # the rows of one group beyond what a narrow integer dtype holds: their
 # positions, their count, their sums
 ROWS_300 = np.zeros(300, dtype=int)
+# integers float64 does not tell apart, whose moments it would compute as those of equal values
+CLOSE_BEYOND_2_53 = 2**62 + np.array([0, 1, 3, 7])
 # integers whose moments float64 holds in three rows and not in five: the rows of the call count, skipped rows not
 COUNTED_BY_THE_CALL = np.array([2**51, 0, 1, 5, 7])
 
@@ -398,6 +400,11 @@ _REFUSED_CALLS = [
         {"func": "sum", "size": (np.float32(3), 2)},
         {"func": "sum", "size": (2, True)},
     ),
+    # the moments of integers whose powers float64 would round: the rows of the call times their largest magnitude
+    # beyond 2**53, also where those of every group are not
+    *_calls(CLOSE_BEYOND_2_53, ROWS_4)({"func": "skew"}, {"func": "kurt"}, {"func": "nanskew"}, {"func": "nankurt"}),
+    *_calls(CLOSE_BEYOND_2_53.astype(np.uint64), ROWS_4)({"func": "kurt"}),
+    *_calls(COUNTED_BY_THE_CALL, np.array([0, 0, 0, 1, 1]))({"func": "skew"}),
     # a dtype of a non-native byte order, of a named function and of a callable of the caller alike
     *_calls(INTS, dtype=">f8")({"func": "sum"}, {"func": lambda values: values[0]}),
     *_calls(INTS, dtype=np.dtype(">i4"))({"func": "argmax"}),
@@ -673,6 +680,8 @@ _REFUSED_CALLS_ALONG_AXIS = [
     (np.array([0, 2**63, 1], dtype=np.uint64), np.ones((2, 3)), {"func": "sum", "axis": 1}),
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "dtype": ">f8", "axis": 1}),
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "size": 3.0, "axis": 1}),
+    # the moments of integers count the rows of every slice
+    (GROUP_IDX, np.stack([COUNTED_BY_THE_CALL[:3], COUNTED_BY_THE_CALL[2:]]), {"func": "skew", "axis": 1}),
     # a list numpy reads as objects is read with the input, after the fill
     (GROUP_IDX, [[Decimal(1), 2.0, 3.0], [1.0, 2.0, 3.0]], {"func": "len", "fill_value": 2.5, "axis": 1}),
 ]
@@ -746,12 +755,25 @@ def _assert_same_result_and_dtype(impl, actual, desired, dtype=None):
         assert np.asarray(actual).dtype == desired.dtype
 
 
+def _is_purepy_moment_of_integers(impl, call):
+    """Whether pure python is asked for the skewness or the kurtosis of integers, which it computes exactly where
+    the others refuse them: python numbers have no width."""
+    _group_idx, values, kwargs = call
+    return (
+        is_purepy(impl)
+        and kwargs["func"] in ("skew", "kurt", "nanskew", "nankurt")
+        and np.asarray(values).dtype.kind in "iu"
+    )
+
+
 @deselect_when(
     lambda impl, call: (
         is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
         or (is_purepy(impl) and isinstance(call[2].get("size"), np.ndarray))
+        or _is_purepy_moment_of_integers(impl, call)
     ),
-    reason="pure python takes python number types alone, and no array as the size (test_api)",
+    reason="pure python takes python number types alone, no array as the size, and computes the moments of "
+    "integers exactly (test_api)",
 )
 @pytest.mark.parametrize("call", _REFUSED_CALLS, ids=_call_id)
 def test_backend_refuses_what_the_reference_refuses(impl, call):
