@@ -6,6 +6,7 @@ import pytest
 from numpy_groupies import npg_numba, npg_numpy
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
+    assert_equal_by_parts,
     assert_result_dtype,
     deselect_when,
     impl_name,
@@ -187,7 +188,7 @@ _SCALED_CASES = {"mean-real-nan", "trapezoid-real-nan"}
     + [
         (case, np.complex128, _LIST)
         for case, (func, _values) in _PARTS_CASES.items()
-        if func.endswith(("prod", "cummax", "cummin"))
+        if func.endswith(("prod", "cummax", "cummin", "median", "quantile"))
     ],
 )
 def test_complex_parts_match_reference(impl, case, dtype, form, skip_negative_idx):
@@ -195,9 +196,10 @@ def test_complex_parts_match_reference(impl, case, dtype, form, skip_negative_id
     a complex value is a nan of the whole value to numpy's testing, whatever
     the other part holds, and a zero equals a negative zero, so the signs of
     the zeros are compared on their own.  A skipped row in front of the group
-    leaves it pending.  The values of the products and the running extremes
-    as a list are python's numbers, which the pure python implementation
-    multiplies by numpy's formula and orders by numpy's order as well."""
+    leaves it pending.  The values of the products, the running extremes and
+    the interpolations as a list are python's numbers, which the pure python
+    implementation multiplies by numpy's formula, orders by numpy's order and
+    interpolates part by part as well."""
     func, values = _PARTS_CASES[case]
     kwargs = _PARTS_ARGUMENTS.get(case, {})
     group_idx = np.zeros(len(values), dtype=int)
@@ -210,8 +212,8 @@ def test_complex_parts_match_reference(impl, case, dtype, form, skip_negative_id
     actual = np.asarray(
         impl.aggregate(group_idx, a, func=func, skip_negative_idx=skip_negative_idx, **kwargs), dtype=desired.dtype
     )
+    assert_equal_by_parts(actual, desired)
     for actual_part, desired_part in ((actual.real, desired.real), (actual.imag, desired.imag)):
-        np.testing.assert_array_equal(actual_part, desired_part)
         zeros = desired_part == 0
         np.testing.assert_array_equal(np.signbit(actual_part[zeros]), np.signbit(desired_part[zeros]))
 

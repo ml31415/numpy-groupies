@@ -203,7 +203,7 @@ def pytest_collection_modifyitems(config, items):
     by function for xdist.
 
     Deselected: a backend that is not installed, a ``deselect_when`` hit, an ``impl``/``func`` pair the
-    dispatch lacks, the large sweep size for purepy. A ``xfail_when`` hit is a strict ``xfail``.
+    dispatch lacks, the large sweep size for purepy. A ``xfail_when`` hit is a strict ``xfail`` on an assertion.
     ``tryfirst``: the xdist worker reads the groups in a hook of the same name.
     """
     removed, kept = [], []
@@ -225,7 +225,7 @@ def pytest_collection_modifyitems(config, items):
             removed.append(item)
             continue
         for marker in _hit_markers(item, params, "xfail_when"):
-            item.add_marker(pytest.mark.xfail(reason=marker.kwargs["reason"], strict=True))
+            item.add_marker(pytest.mark.xfail(reason=marker.kwargs["reason"], raises=AssertionError, strict=True))
         if "impl" in params and is_numba(params["impl"]) and params.get("n_values", 0) > SWEEP_SIZES["small"]:
             item.add_marker(pytest.mark.mt)
         group = _group_of(item, params)
