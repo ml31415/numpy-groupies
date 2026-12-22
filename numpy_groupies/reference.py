@@ -758,13 +758,16 @@ def _refuse_inexact_moments_of_integers(
     are those of the whole call in the ``rows`` that are in a group (along the last axis), of every slice along an
     axis - not those of one group, and no skipped row. The fill of the result is checked first, as everywhere.
     """
-    if name not in _REF_MOMENTS or values.dtype.kind not in "iu" or not rows.size:
+    if name not in _REF_MOMENTS or values.dtype.kind not in "iu":
+        return
+    # (no value, also with rows in a group beside an empty dimension along an axis: nothing to refuse)
+    counted = values[..., rows]
+    if not counted.size:
         return
     # (called for its refusal alone: the loop resolves the fill once it has the results)
     _resolve_fill_and_dtype(
         cast("FuncName", name), fill_value, out_dtype, is_widened=not is_requested, is_requested=is_requested
     )
-    counted = values[..., rows]
     check_integer_mean_overflow(counted.size, max(int(counted.max()), -int(counted.min())))
 
 

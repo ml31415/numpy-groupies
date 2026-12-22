@@ -65,6 +65,9 @@ SPARSE_LABELS_ALONG_AXIS = np.array([0, 2**40, 1])
 ROWS_300 = np.zeros(300, dtype=int)
 # integers float64 does not tell apart, whose moments it would compute as those of equal values
 CLOSE_BEYOND_2_53 = 2**62 + np.array([0, 1, 3, 7])
+CLOSE_BEYOND_2_53_UNSIGNED = CLOSE_BEYOND_2_53.astype(np.uint64)
+# one uint64 beyond 2**53, the limit itself in float64
+JUST_BEYOND_2_53_UNSIGNED = np.array([2**53 + 1], dtype=np.uint64)
 # integers whose moments float64 holds in three rows and not in five: the rows of the call count, skipped rows not
 COUNTED_BY_THE_CALL = np.array([2**51, 0, 1, 5, 7])
 
@@ -403,7 +406,8 @@ _REFUSED_CALLS = [
     # the moments of integers whose powers float64 would round: the rows of the call times their largest magnitude
     # beyond 2**53, also where those of every group are not
     *_calls(CLOSE_BEYOND_2_53, ROWS_4)({"func": "skew"}, {"func": "kurt"}, {"func": "nanskew"}, {"func": "nankurt"}),
-    *_calls(CLOSE_BEYOND_2_53.astype(np.uint64), ROWS_4)({"func": "kurt"}),
+    *_calls(CLOSE_BEYOND_2_53_UNSIGNED, ROWS_4)({"func": "kurt"}),
+    *_calls(JUST_BEYOND_2_53_UNSIGNED, np.array([0]))({"func": "skew"}),
     *_calls(COUNTED_BY_THE_CALL, np.array([0, 0, 0, 1, 1]))({"func": "skew"}),
     # a dtype of a non-native byte order, of a named function and of a callable of the caller alike
     *_calls(INTS, dtype=">f8")({"func": "sum"}, {"func": lambda values: values[0]}),
@@ -703,6 +707,8 @@ _ANSWERED_CALLS_ALONG_AXIS = [
     # labels of two dimensions with no column and no size: no group along the axis
     (np.empty((2, 0), dtype=int), np.ones((2, 0)), {"func": "sum", "axis": 1}),
     (SPARSE_LABELS_ALONG_AXIS, np.ones((3, 2)), {"func": "cumsum", "axis": 0}),
+    # an empty dimension beside the axis: no value of the moments of integers to count
+    (GROUP_IDX, np.ones((0, 3), int), {"func": "skew", "axis": 1}),
     # a narrower float dtype: computed in the derived dtype and rounded once
     *[
         (
@@ -755,15 +761,19 @@ def _assert_same_result_and_dtype(impl, actual, desired, dtype=None):
         assert np.asarray(actual).dtype == desired.dtype
 
 
+# the integers of the refused moments, which pure python computes exactly
+_INTEGERS_OF_REFUSED_MOMENTS = (
+    CLOSE_BEYOND_2_53,
+    CLOSE_BEYOND_2_53_UNSIGNED,
+    JUST_BEYOND_2_53_UNSIGNED,
+    COUNTED_BY_THE_CALL,
+)
+
+
 def _is_purepy_moment_of_integers(impl, call):
-    """Whether pure python is asked for the skewness or the kurtosis of integers, which it computes exactly where
-    the others refuse them: python numbers have no width."""
-    _group_idx, values, kwargs = call
-    return (
-        is_purepy(impl)
-        and kwargs["func"] in ("skew", "kurt", "nanskew", "nankurt")
-        and np.asarray(values).dtype.kind in "iu"
-    )
+    """Whether pure python is asked for a moment of integers the others refuse beyond 2**53: python numbers have
+    no width, it computes them exactly."""
+    return is_purepy(impl) and any(call[1] is values for values in _INTEGERS_OF_REFUSED_MOMENTS)
 
 
 @deselect_when(
