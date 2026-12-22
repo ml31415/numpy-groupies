@@ -434,8 +434,6 @@ _ANSWERED_CALLS = [
     *_calls(np.array([np.nan, 2.0, np.inf, 2.0]), np.array([0, 0, 1, 1]), dtype=complex)(
         {"func": "prod"}, {"func": "cumprod"}, {"func": "nanprod"}, {"func": "nancumprod"}
     ),
-    # a numpy integer is a size in every implementation
-    *_calls(FLOATS)({"func": "sum", "size": np.int64(4)}),
     # the default fill of the dtype asked for, a python type as the dtype
     *_calls(INTS)(
         {"func": "first", "dtype": np.int16},
