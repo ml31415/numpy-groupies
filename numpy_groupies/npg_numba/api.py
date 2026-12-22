@@ -33,6 +33,7 @@ from numpy_groupies.validation import (
     OUT_SHAPE_OR_DTYPE,
     check_function_arguments,
     check_requested_byte_order,
+    check_size_is_integer,
     check_topk_input,
     count_groups,
 )
@@ -152,6 +153,8 @@ def aggregate(
     if a_dtype is None and isinstance(a, (list, tuple)):
         a = resolve_value_column(np.asanyarray(a))
         a_dtype = a.dtype
+    # (here for the flat dates and durations as well, whose operation takes the size as it is)
+    check_size_is_integer(size)
     if has_no_numba_type(a_dtype, dtype):
         # a longdouble, a unit with a count: the numpy implementation answers (``out`` is taken here)
         ret = aggregate_np(

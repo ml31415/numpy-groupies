@@ -140,6 +140,8 @@ _STRICT_ONLY = [
     (GROUP_IDX.astype(bool), FLOAT_A, "group_idx must be of integer type", -1, TypeError),
     # bytes are neither numbers nor the strings the kernels order and hand out
     (GROUP_IDX, FLOAT_A.astype(np.bytes_), "numeric values", -1, ValueError),
+    # a size counts groups: a float is none, also a whole one (aggregate() refuses it in the same words)
+    (GROUP_IDX, FLOAT_A, "size must be an integer", 3.0, TypeError),
 ]
 
 

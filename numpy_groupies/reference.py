@@ -62,6 +62,7 @@ from numpy_groupies.validation import (
     check_requested_byte_order,
     check_requested_dtype,
     check_result_fits_memory,
+    check_size_is_integer,
     check_string_function,
     check_temporal_dtype,
     fill_unit_refusal,
@@ -369,11 +370,13 @@ def _skew_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> n
     if n < 3:
         return moment_type("nan")
     devs = _deviations(values)
-    s2 = float((devs**2).sum())
-    if s2 == 0:
-        return moment_type(0.0)
-    s3 = float((devs**3).sum())
-    return moment_type(n * (n - 1) ** 0.5 / (n - 2) * s3 / s2**1.5)
+    # the arithmetic of a group makes its infinity or its nan, without a warning
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        s2 = (devs**2).sum()
+        if s2 == 0:
+            return moment_type(0.0)
+        s3 = (devs**3).sum()
+        return moment_type(n * (n - 1) ** 0.5 / (n - 2) * s3 / s2**1.5)
 
 
 def _kurt_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> np.floating:
@@ -384,13 +387,15 @@ def _kurt_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> n
     if n < 4:
         return moment_type("nan")
     devs = _deviations(values)
-    s2 = float((devs**2).sum())
-    if s2 == 0:
-        return moment_type(0.0)
-    s4 = float((devs**4).sum())
-    return moment_type(
-        n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
-    )
+    # the arithmetic of a group makes its infinity or its nan, without a warning
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        s2 = (devs**2).sum()
+        if s2 == 0:
+            return moment_type(0.0)
+        s4 = (devs**4).sum()
+        return moment_type(
+            n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
+        )
 
 
 def _is_rounded_to_infinity(number: Any, dtype: np.dtype) -> bool:
@@ -1104,13 +1109,18 @@ def aggregate_ref(
         raise NotImplementedError(REFERENCE_FUNCTION_UNKNOWN.format(func=func))
     # any other callable is the caller's own, called with the values of a group as they are
     is_callers = name not in _REF_FUNCS
-    if a.dtype.kind == "O":
+    if values_dtype is not None and a.dtype.kind == "O":
         # an object column is taken as a column of strings only, before anything asks for its dtype
         a = _resolve_strings_of_object_column(a)
-        values_dtype = None if values_dtype is None else a.dtype
+        values_dtype = a.dtype
     # fill, dtype and arguments before labels and values, as in the package
     _refuse_a_fill_or_dtype(func, name, fill_value, dtype, values_dtype)
     check_function_arguments(func if is_callers else name, kwargs)
+    if a.dtype.kind == "O":
+        # a list numpy reads as objects has no dtype of its own: it is read with the values, after the fill
+        a = _resolve_strings_of_object_column(a)
+    # the size before the labels and before what a function asks of the values, as in the package
+    check_size_is_integer(size)
     if a.dtype.kind == "S" and isinstance(func, str):
         raise TypeError(BYTES_NOT_TAKEN)
     if a.dtype.kind == "U":
@@ -1265,12 +1275,17 @@ def aggregate_ref_along_axis(
     The axis dimension holds the groups; per-item functions keep it; topk needs a 1-d input.
     """
     labels = _as_labels(group_idx).ravel()
+    is_array = hasattr(a, "dtype")
     a = np.asarray(a)
-    if a.dtype.kind == "O":
+    if is_array and a.dtype.kind == "O":
         a = _resolve_strings_of_object_column(a)
     name = _resolve_function_name(func)
     fill_value = unwrap_scalar_fill(kwargs.get("fill_value", DEFAULT_FILL_VALUE))
-    _refuse_a_fill_or_dtype(func, name, fill_value, kwargs.get("dtype"), a.dtype)
+    _refuse_a_fill_or_dtype(func, name, fill_value, kwargs.get("dtype"), None if a.dtype.kind == "O" else a.dtype)
+    if a.dtype.kind == "O":
+        # a list numpy reads as objects has no dtype of its own: it is read with the values, after the fill
+        a = _resolve_strings_of_object_column(a)
+    check_size_is_integer(size)
     _refuse_a_topk_out_of_a_matrix(name, a.ndim + 1)
     axis = axis % a.ndim
     moved = np.moveaxis(a, axis, -1)

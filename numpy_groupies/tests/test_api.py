@@ -35,6 +35,7 @@ from numpy_groupies.tests.helpers import (
     not_purepy,
     numpy_dtypes_not_purepy,
     random_values,
+    xfail_when,
 )
 from numpy_groupies.validation import (
     CALLABLE_TAKES_NO_ARGUMENT,
@@ -45,6 +46,7 @@ from numpy_groupies.validation import (
     FUNCTION_TAKES_NO_ARGUMENT,
     OUT_ONLY_NUMBA,
     PUREPY_DTYPE_NOT_PYTHON_NUMBER,
+    PUREPY_INTEGER_BEYOND_FLOATS,
     RESULT_BEYOND_MEMORY,
     TEMPORAL_VALUES_NOT_SUPPORTED,
 )
@@ -764,6 +766,39 @@ def test_pure_python_path_refuses_numpy_dtype(func):
         npg_purepy.aggregate(np.array([0, 0]), [1.0, 2.0], func=func, dtype=np.float64)
 
 
+# values pure python computes exactly where the reference refuses them or rounds them: python ints beyond int64,
+# which numpy reads as objects, and long doubles, which keep their width (float64 would sum the first group to 0)
+_EXACT_VALUES = [
+    pytest.param([2**70, 1, 5], [2**70 + 1, 5], id="int beyond int64"),
+    pytest.param(
+        np.array([2**53 + 1, -(2**53), 3], dtype=np.longdouble),
+        [1.0, 3.0],
+        id="long double",
+        marks=pytest.mark.skipif(np.finfo(np.longdouble).nmant <= 52, reason="the long double is a float64 here"),
+    ),
+]
+
+
+@pytest.mark.parametrize(("values", "desired"), _EXACT_VALUES)
+def test_pure_python_path_computes_exactly(values, desired):
+    actual = npg_purepy.aggregate(np.array([0, 0, 1]), values, func="sum")
+    assert actual == desired
+    assert [type(value) for value in actual] == [type(value) for value in desired]
+
+
+@pytest.mark.parametrize(
+    ("values", "func"),
+    [([2**1100, 1.5], "sum"), ([2**1100, 1j], "sum"), ([1j, -(2**1100)], "len")],
+    ids=["float", "complex", "complex first, len"],
+)
+def test_pure_python_path_refuses_integer_beyond_floats(values, func):
+    """A python int beyond the floats among floats or complex numbers, which are computed in floats, is out of
+    their range - for every function, as the values are read before anything is computed."""
+    beyond = next(value for value in values if isinstance(value, int))
+    with pytest.raises(OutOfRangeError, match=re.escape(PUREPY_INTEGER_BEYOND_FLOATS.format(value=beyond))):
+        npg_purepy.aggregate(np.array([0, 0]), values, func=func)
+
+
 # the functions of one number a group, whose kind the reference answers
 _ONE_NUMBER_FUNCS = ("sum", "first", "mode")
 
@@ -1014,11 +1049,16 @@ def _values(dtype, n_values=3):
         or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
         or (is_purepy(impl) and (np.asarray(a).dtype.kind in "Mm" or func is _a_date))
         or (func is _first_value_compiled and a.dtype == np.float16 and not is_numba(impl))
-        or (is_numba(impl) and func is _first_value and len(a) == 0 and np.asarray(a).dtype.kind not in "fc")
     ),
     reason="pure python asks the callable an empty list, of no dtype, and takes python number types alone and no "
-    "dates or durations; a function compiled with numba takes no float16 from a python call; numba infers x[0] of "
-    "integers as an integer",
+    "dates or durations; a function compiled with numba takes no float16 from a python call",
+)
+@xfail_when(
+    lambda impl, a, func, kwargs: (
+        is_numba(impl) and func is _first_value and len(a) == 0 and np.asarray(a).dtype.kind not in "fc"
+    ),
+    reason="numba infers the type of x[0] of no integers from their dtype, an integer, and never runs the callable, "
+    "which numpy finds refusing no values",
 )
 def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dtype):
     """The answers of a callable of the caller are of the dtype the callable answers, widened for a fill of the

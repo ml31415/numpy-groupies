@@ -36,6 +36,7 @@ from numpy_groupies.validation import (
     check_labels_fit_dimensions,
     check_result_fits_memory,
     check_size_fits_memory,
+    check_size_is_integer,
     count_groups,
     is_integer_dtype,
     is_result_beyond_memory,
@@ -390,6 +391,7 @@ def validate_input(
     if not isinstance(a, (int, float, complex)) and not is_duck_array(a):
         # a sequence numpy reads as objects follows the rule of an object column
         a = resolve_value_column(np.asanyarray(a))
+    check_size_is_integer(size)
 
     if not is_duck_array(group_idx):
         # an empty sequence holds no label to take a dtype from: it is the empty labels, not floats

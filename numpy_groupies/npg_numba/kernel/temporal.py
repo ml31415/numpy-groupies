@@ -257,13 +257,14 @@ def is_temporal_type(a: Any) -> bool:
 class TickKernel(NamedTuple):
     """The kernel of a function on the int64 ticks of temporal values.
 
-    ``pair``   the tick kernel: its ``nan`` form leaves a NaT out, the
-               ``plain`` one answers NaT for its group
-    ``scale``  the factor on the quantile (the percentile takes percent)
+    ``pair``    the tick kernel: its ``nan`` form leaves a NaT out, the
+                ``plain`` one answers NaT for its group
+    ``divisor`` the argument divided by it is the quantile (100 for the
+                percentile, which takes percent)
     """
 
     pair: KernelPair
-    scale: float = 1.0
+    divisor: float = 1.0
 
 
 def tick_handle(tick: TickKernel | None, nans: bool) -> KernelHandle | None:
@@ -280,7 +281,7 @@ def tick_call(name: str, tick: TickKernel | None, nans: bool) -> Callable[..., A
         return None
     call_name = f"{'nan' if nans else ''}tick_{name.removeprefix('nan')}_call"
     if func_extras(handle.name):
-        return make_quantile_tick_call(call_name, handle, tick.scale)
+        return make_quantile_tick_call(call_name, handle, tick.divisor)
     return make_tick_call(call_name, handle)
 
 
@@ -291,7 +292,7 @@ def tick_python_call(tick: TickKernel | None, nans: bool) -> Callable[..., Any] 
     if tick is None or handle is None:
         return None
     call = handle.call
-    scale = tick.scale
+    divisor = tick.divisor
     ticks_dtype = np.dtype(np.int64)
 
     if func_extras(handle.name):
@@ -299,7 +300,9 @@ def tick_python_call(tick: TickKernel | None, nans: bool) -> Callable[..., Any] 
         def call_quantile(
             group_idx: Any, ticks: Any, q: float, method: str, size: int, fill: int, skip_negative_idx: bool
         ) -> AResult | list[AResult]:
-            return call(group_idx, ticks, size, ticks_dtype, ticks_dtype, fill, (q * scale, method), skip_negative_idx)
+            return call(
+                group_idx, ticks, size, ticks_dtype, ticks_dtype, fill, (q / divisor, method), skip_negative_idx
+            )
 
         return call_quantile
 
@@ -323,9 +326,9 @@ def make_tick_call(name: str, handle: KernelHandle) -> Callable[..., Any]:
     return call
 
 
-def make_quantile_tick_call(name: str, handle: KernelHandle, scale: float = 1.0) -> Callable[..., Any]:
-    """The jitted call of a tick kernel that takes a quantile, multiplied by
-    ``scale`` first; the method passes through."""
+def make_quantile_tick_call(name: str, handle: KernelHandle, divisor: float = 1.0) -> Callable[..., Any]:
+    """The jitted call of a tick kernel that takes a quantile, divided by
+    ``divisor`` first; the method passes through."""
     driver = handle.driver
 
     @njit_stable(name=name)
@@ -333,7 +336,7 @@ def make_quantile_tick_call(name: str, handle: KernelHandle, scale: float = 1.0)
         group_idx: Any, ticks: Any, q: float, method: str, size: int, fill: int, skip_negative_idx: bool
     ) -> AResult | list[AResult]:
         return driver(
-            group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill, skip_negative_idx, q * scale, method
+            group_idx, ticks, size, np.dtype(np.int64), np.dtype(np.int64), fill, skip_negative_idx, q / divisor, method
         )
 
     return call

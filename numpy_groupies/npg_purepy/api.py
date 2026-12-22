@@ -25,6 +25,7 @@ from numpy_groupies.functions import (
     has_count_result,
     has_flag_result,
     has_float_result_of_integers,
+    has_one_result_per_item,
     has_position_result,
 )
 from numpy_groupies.npg_purepy.compose import apply_to_groups
@@ -55,6 +56,7 @@ from numpy_groupies.validation import (
     NUMERIC_KINDS,
     OUT_ONLY_NUMBA,
     OUTPUT_SIZE_NOT_SCALAR,
+    PUREPY_INTEGER_BEYOND_FLOATS,
     PUREPY_INVALID_LABEL,
     PUREPY_NO_AXIS,
     PUREPY_NO_NDIM_IDX,
@@ -76,6 +78,7 @@ from numpy_groupies.validation import (
     check_requested_dtype,
     check_result_fits_memory,
     check_scalar_input,
+    check_size_is_integer,
     check_string_function,
     count_dimensions,
     count_groups,
@@ -277,17 +280,32 @@ def _as_python_value(value: Any) -> Any:
     return value
 
 
+def _check_integers_held_by_floats(vals: Sequence[Any]) -> None:
+    """Refuse a python int beyond the range of a float, which a column computed in floats does not hold, with an
+    OutOfRangeError: ``[2**1100, 1.5]`` is refused, ``[2**70, 1.5]`` is not."""
+    for value in vals:
+        if type(value) is int:
+            try:
+                float(value)
+            except OverflowError:
+                raise OutOfRangeError(PUREPY_INTEGER_BEYOND_FLOATS.format(value=value)) from None
+
+
 def _as_python_numbers(vals: Sequence[Any], values_type: type) -> Sequence[Any]:
     """The values as the python numbers of their kind, which the operations compute on: the numbers of an
     array and the numpy numbers of a sequence (``np.float16(0.1)`` is ``0.0999755859375``); a long double,
     wider than a python float, a string and any other value as it is. The real numbers of a sequence holding
     a complex number are read as complex numbers, so that a sequence gives what the same values give in every
-    implementation: ``[2.0, 1j]`` is ``[2+0j, 1j]``."""
+    implementation: ``[2.0, 1j]`` is ``[2+0j, 1j]``. A python int beyond the floats among floats or complex
+    numbers has no number of their kind: an OutOfRangeError."""
     dtype = getattr(vals, "dtype", None)
     if dtype is not None:
         return cast(Any, vals).tolist() if dtype.kind in NUMERIC_KINDS else vals
-    if not set(map(type, vals)) <= _PYTHON_VALUE_TYPES:
+    value_types = set(map(type, vals))
+    if not value_types <= _PYTHON_VALUE_TYPES:
         vals = [_as_python_value(value) for value in vals]
+    if int in value_types and values_type in (float, complex):
+        _check_integers_held_by_floats(vals)
     if values_type is complex:
         return [complex(value) if isinstance(value, (int, float)) else value for value in vals]
     return vals
@@ -483,6 +501,8 @@ def aggregate(
         if not _is_flat(vals):
             raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
         _check_values_of_a_kind(vals)
+    # the size before the labels, as in every implementation
+    check_size_is_integer(size)
     # labels of more than two dimensions are refused in every implementation in the same words
     if count_dimensions(idx) > 2:
         raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
@@ -500,8 +520,8 @@ def aggregate(
         largest = kwargs.get("largest", func_argument_default("topk", "largest"))
 
     _check_labels(idx, size, skip_negative_idx, is_topk=op is _topk)
-    if op not in _ONE_PER_ITEM:
-        # (a topk holds a list of k items per group)
+    if not has_one_result_per_item(funcname):
+        # (a topk holds a list of k items per group; a result per row, the sort too, holds none per group)
         check_result_fits_memory(size, _LIST_ITEM_BYTES * max(k, 1))
 
     if is_scalar_input(vals):

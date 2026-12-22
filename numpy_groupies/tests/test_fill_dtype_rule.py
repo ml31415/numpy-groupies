@@ -4,6 +4,8 @@ Every call sits in one list: refused (every backend refuses as the loop does, in
 answered (every backend answers alike). Words of a refusal are pinned in ``test_validation``.
 """
 
+from decimal import Decimal
+
 import numpy as np
 import pytest
 
@@ -320,6 +322,10 @@ _REFUSED_CALLS = [
     ),
     *_calls(np.array([], dtype=float), np.array([], dtype=int))({"func": "argmax", "fill_value": 2.5}),
     *_calls(FLOATS, np.array([[0, -1, 1], [0, 0, 1]]))({"func": "argmax", "fill_value": 2.5, "size": (2, 2)}),
+    # a list numpy reads as objects is read with the input, after the fill: a wrong fill is refused first; an
+    # object array is refused by its dtype first
+    *_calls([Decimal(1), 2.0, 3.0])({"func": "len", "fill_value": 2.5}, {"func": "argmax", "fill_value": 2.5}),
+    *_calls(np.array([Decimal(1), 2.0, 3.0], dtype=object))({"func": "len", "fill_value": 2.5}),
     # a list of values has no dtype before its validation: the kind of a fill
     # is asked after its length
     *_calls([1.0, 2.0])(
@@ -376,6 +382,20 @@ _REFUSED_CALLS = [
     # labels of two dimensions with no row name no dimension of the result
     *_calls(FLOATS[:0], np.empty((0, 0), dtype=int))({"func": "sum", "size": ()}, {"func": "sum"}),
     *_calls(FLOATS, np.empty((0, 3), dtype=int))({"func": "sum"}),
+    # a size counts groups, as a shape of numpy: a float is none, also a whole one, and neither is a flag
+    *_calls(FLOATS, size=3.0)({"func": "sum"}, {"func": "cumsum"}, {"func": lambda values: values[0]}),
+    *_calls(FLOATS)({"func": "sum", "size": np.float64(3)}, {"func": "sum", "size": np.array(3.0)}),
+    *_calls(FLOATS)({"func": "sum", "size": True}),
+    *_calls(DATES)({"func": "max", "size": 3.0}),
+    # before the labels and before what the function asks of the values
+    *_calls(FLOATS, GROUP_IDX.astype(float), size=3.0)({"func": "sum"}),
+    *_calls(np.array([b"a", b"bb", b"c"]), size=3.0)({"func": "first"}),
+    *_calls(STRINGS, size=3.0)({"func": "sum"}),
+    *_calls(FLOATS[:2], np.array([[0, 1], [0, 1]]))(
+        {"func": "sum", "size": (3.0, 2)},
+        {"func": "sum", "size": (np.float32(3), 2)},
+        {"func": "sum", "size": (2, True)},
+    ),
     # a dtype of a non-native byte order, of a named function and of a callable of the caller alike
     *_calls(INTS, dtype=">f8")({"func": "sum"}, {"func": lambda values: values[0]}),
     *_calls(INTS, dtype=np.dtype(">i4"))({"func": "argmax"}),
@@ -628,7 +648,9 @@ _ANSWERED_CALLS = [
     # the running product of flags is one of integers, like numpy's
     *_calls(BOOLS)({"func": "nancumprod"}),
     # a result per row has no cell per group: a label far beyond the rows of the call asks for no memory
-    *_calls(FLOATS, SPARSE_LABELS)({"func": "cumsum"}),
+    *_calls(FLOATS, SPARSE_LABELS)({"func": "cumsum"}, {"func": "sort"}),
+    # a size of an integer of numpy counts groups as a python int does
+    *_calls(FLOATS)({"func": "sum", "size": np.uint8(4)}),
 ]
 
 # the calls along an axis, measured against the loop of the slices: the
@@ -646,6 +668,9 @@ _REFUSED_CALLS_ALONG_AXIS = [
     (np.array([0, 2**62, 1]), np.ones((3, 2)), {"func": "sum", "axis": 0}),
     (np.array([0, 2**63, 1], dtype=np.uint64), np.ones((2, 3)), {"func": "sum", "axis": 1}),
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "dtype": ">f8", "axis": 1}),
+    (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "size": 3.0, "axis": 1}),
+    # a list numpy reads as objects is read with the input, after the fill
+    (GROUP_IDX, [[Decimal(1), 2.0, 3.0], [1.0, 2.0, 3.0]], {"func": "len", "fill_value": 2.5, "axis": 1}),
 ]
 _ANSWERED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "fill_value": 1.5, "axis": 1}),
