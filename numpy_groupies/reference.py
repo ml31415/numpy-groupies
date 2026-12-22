@@ -768,16 +768,13 @@ _REF_MOMENTS = frozenset({"skew", "kurt", "nanskew", "nankurt"})
 _REF_VARIANCES = frozenset({"var", "std", "nanvar", "nanstd"})
 
 
-def _refuse_inexact_moments_of_integers(
-    name: str, fill_value: Any, out_dtype: np.dtype, is_requested: bool, values: np.ndarray, rows: npt.NDArray[np.intp]
-) -> None:
+def _refuse_inexact_moments_of_integers(name: str, values: np.ndarray, rows: npt.NDArray[np.intp]) -> None:
     """Refuse the skewness and the kurtosis of integers where float64 would round their powers: where the
     number of the values times their largest magnitude passes 2**53 (``check_integer_mean_overflow``); and the
     variance and the standard deviation of integers whose deviations from the first value of a group int64 would
     not hold: where their largest and smallest value lie further apart (``check_integer_variance_span_overflow``).
     The values are those of the whole call in the ``rows`` that are in a group (along the last axis), of every
-    slice along an axis - not those of one group, and no skipped row. The fill of the result is checked first, as
-    everywhere.
+    slice along an axis - not those of one group, and no skipped row.
     """
     if (name not in _REF_MOMENTS and name not in _REF_VARIANCES) or values.dtype.kind not in "iu":
         return
@@ -785,15 +782,90 @@ def _refuse_inexact_moments_of_integers(
     counted = values[..., rows]
     if not counted.size:
         return
-    # (called for its refusal alone: the loop resolves the fill once it has the results)
-    _resolve_fill_and_dtype(
-        cast("FuncName", name), fill_value, out_dtype, is_widened=not is_requested, is_requested=is_requested
-    )
     low, high = int(counted.min()), int(counted.max())
     if name in _REF_VARIANCES:
         check_integer_variance_span_overflow(low, high)
     else:
         check_integer_mean_overflow(counted.size, max(high, -low))
+
+
+def _prepare_group_values(values: np.ndarray, name: str, computing: np.dtype | None) -> np.ndarray:
+    """The values of one group as the loop computes them: in ``computing`` where there is one, narrow integers
+    widened to int64/uint64, as numpy accumulates them; the integers of a spread beyond float64 centred before
+    they become numbers of another dtype. A callable of the caller takes them as they are."""
+    if name in _REF_VARIANCES:
+        values = _centre_integers_beyond_floats(values)
+    if computing is not None:
+        return values.astype(computing)
+    if name not in _REF_FUNCS:
+        return values
+    if values.dtype.kind == "i" and values.dtype.itemsize < 8:
+        return values.astype(np.int64)
+    if values.dtype.kind == "u" and values.dtype.itemsize < 8:
+        return values.astype(np.uint64)
+    return values
+
+
+def _compute_group(
+    name: str,
+    call: Callable[..., Any],
+    computing: np.dtype | None,
+    fill_value: Any,
+    values: np.ndarray,
+    pos: npt.NDArray[np.intp],
+    kwargs: dict[str, Any],
+) -> Any:
+    """The result of the group of ``values`` at ``pos``; None where it has none and takes the fill."""
+    group_values = _prepare_group_values(values, name, computing)
+    if name in _REF_SEEDED_BY_FILL:
+        fill = (
+            default_fill_value(cast("FuncName", name), values.dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
+        )
+        return call(group_values, pos, fill_value=fill, **kwargs)
+    return call(group_values, pos, **kwargs)
+
+
+def _resolve_result_fill_and_dtype(
+    name: str,
+    call: Callable[..., Any],
+    fill_value: Any,
+    dtype: np.dtype | None,
+    values_dtype: np.dtype,
+    item_dtype: np.dtype,
+) -> tuple[Any, npt.DTypeLike | None]:
+    """The fill of a group without a result and the dtype of the result, which the dtypes and the arguments decide
+    before a group is computed: the dtype numpy gives the function, or the one asked for, widened for the fill;
+    a fill it does not hold refused. ``item_dtype``: the dtype of the results of a function of one result per
+    item. A callable of the caller has neither yet: its results decide them (None).
+    """
+    if name not in _REF_FUNCS:
+        return fill_value, None
+    fill_name = cast("FuncName", name)
+    is_requested = dtype is not None
+    if name == "array":
+        # a sequence per group: the default fill is an empty array of the values' dtype
+        if fill_value is not DEFAULT_FILL_VALUE:
+            check_result_fill_value(fill_value, dtype or np.dtype(object), name, requested=is_requested)
+        return fill_value, dtype
+    if name == "topk":
+        # a row of k values per group, in the values' dtype (topk takes none), widened for the fill
+        return _resolve_fill_and_dtype(fill_name, fill_value, values_dtype, is_widened=True, is_requested=is_requested)
+    if name in _REF_ONE_PER_ITEM:
+        out_dtype = dtype or item_dtype
+        if fill_value is DEFAULT_FILL_VALUE and name == "sort":
+            # a skipped row of a sort holds an empty string or zero (a date: ``_temporal_fill_ref``)
+            return ("" if out_dtype.kind in "US" else 0), out_dtype
+        return _resolve_fill_and_dtype(
+            fill_name, fill_value, out_dtype, is_widened=dtype is None, is_requested=is_requested
+        )
+    out_dtype = np.dtype(dtype) if dtype is not None else _resolve_result_dtype(call, values_dtype)
+    return _resolve_fill_and_dtype(
+        fill_name,
+        fill_value,
+        out_dtype,
+        is_widened=dtype is None and name not in _REF_POSITIONS_AND_COUNTS,
+        is_requested=is_requested,
+    )
 
 
 def _refuse_one_per_item_out_of_a_matrix(name: str | None, n_items: int, out_shape: tuple[int, ...]) -> None:
@@ -1140,6 +1212,8 @@ class _CheckedCall(NamedTuple):
     fill_value: Any  # a date or a duration read in the unit of the values
     dtype: np.dtype | None  # none for dates and durations computed in their own dtype
     computing: np.dtype | None  # the dtype the values of a group are computed in, where not their own
+    result_fill: Any  # of a group without a result
+    result_dtype: npt.DTypeLike | None  # none for a callable of the caller: its results decide it
 
 
 def _check_call_before_the_loop(
@@ -1155,8 +1229,8 @@ def _check_call_before_the_loop(
     kwargs: dict[str, Any],
 ) -> _CheckedCall:
     """What a call refuses before a group is computed, in the order of the package: the fill, the dtype asked
-    for and the arguments of the function before the input; the size, the labels, the memory of the result and
-    what the function refuses of all the values after it.
+    for and the arguments of the function before the input; the size, the labels, the memory of the result, its
+    fill (``_resolve_result_fill_and_dtype``) and what the function refuses of all the values after it.
 
     Along an ``axis`` the call of every slice is checked at once: the labels along the axis, the memory of the
     cells of all the slices, the values of all of them.
@@ -1224,12 +1298,21 @@ def _check_call_before_the_loop(
         # an answer per item has no cell per group
         out_dtype = _resolve_dtype_before_the_loop(name, None if is_callers else call, a, dtype)
         check_result_fits_memory(n_cells, out_dtype.itemsize * (k if name == "topk" else 1))
-        _refuse_inexact_moments_of_integers(name, fill_value, out_dtype, dtype is not None, a, labels.rows)
     elif slice_shape:
         # an answer per item along an axis: its cells across the axis are numbered in int64 all the same
         _refuse_cells_int64_does_not_number(n_cells)
     computing = None if is_callers else _resolve_computing_dtype(name, call, a.dtype, dtype, fill_value)
-    return _CheckedCall(a, name, call, labels, k, fill_value, dtype, computing)
+    # the fill of the result before a value is looked at; every group of a result per item answers in one dtype,
+    # the one of a group of one value, and no group the values' own
+    item_dtype = a.dtype
+    if name in _REF_ONE_PER_ITEM and labels.rows.size:
+        one_value = np.zeros(1, dtype=a.dtype)
+        item_dtype = np.asarray(
+            _compute_group(name, call, computing, fill_value, one_value, np.zeros(1, dtype=np.intp), kwargs)
+        ).dtype
+    result_fill, result_dtype = _resolve_result_fill_and_dtype(name, call, fill_value, dtype, a.dtype, item_dtype)
+    _refuse_inexact_moments_of_integers(name, a, labels.rows)
+    return _CheckedCall(a, name, call, labels, k, fill_value, dtype, computing, result_fill, result_dtype)
 
 
 def aggregate_ref(
@@ -1254,27 +1337,19 @@ def aggregate_ref(
     express raises.
     Example: size (2, 3), cell (0, 1) is group 1 in C order and group 2 in F order.
     """
-    a, name, call, (in_group, rows, labels, out_shape, n_groups), k, fill_value, dtype, computing = (
-        _check_call_before_the_loop(group_idx, a, func, None, size, fill_value, dtype, skip_negative_idx, order, kwargs)
-    )
+    (
+        a,
+        name,
+        call,
+        (in_group, rows, labels, out_shape, n_groups),
+        k,
+        fill_value,
+        dtype,
+        computing,
+        fill,
+        out_dtype,
+    ) = _check_call_before_the_loop(group_idx, a, func, None, size, fill_value, dtype, skip_negative_idx, order, kwargs)
     is_callers = name not in _REF_FUNCS
-    fill_name = cast("FuncName", name)
-
-    def _group_values(index: npt.NDArray[np.integer]) -> npt.NDArray[np.number]:
-        """The values of one group; narrow integers widened to int64/uint64, as numpy accumulates them; the
-        integers of a spread beyond float64 centred before they become numbers of another dtype."""
-        values: npt.NDArray[np.number] = a[index]
-        if name in _REF_VARIANCES:
-            values = _centre_integers_beyond_floats(values)
-        if computing is not None:
-            return values.astype(computing)
-        if is_callers:
-            return values
-        if values.dtype.kind == "i" and values.dtype.itemsize < 8:
-            return values.astype(np.int64)
-        if values.dtype.kind == "u" and values.dtype.itemsize < 8:
-            return values.astype(np.uint64)
-        return values
 
     # the groups that have a row, each with its rows in input order (the arg reductions answer an input
     # position); a label far beyond the rows of the call names no group in between
@@ -1283,11 +1358,7 @@ def aggregate_ref(
     positions = {}
     results = {}
     for group, pos in zip(groups.tolist(), np.split(rows[by_group], starts[1:])):
-        if name in _REF_SEEDED_BY_FILL:
-            fill = default_fill_value(fill_name, a.dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
-            value = call(_group_values(pos), pos, fill_value=fill, **kwargs)
-        else:
-            value = call(_group_values(pos), pos, **kwargs)
+        value = _compute_group(name, call, computing, fill_value, a[pos], pos, kwargs)
         if value is None:
             # no answer: the group takes the fill
             continue
@@ -1297,8 +1368,6 @@ def aggregate_ref(
 
     if name == "array":
         # a sequence per group, built element by element; the default fill is an empty array of the values' dtype
-        if fill_value is not DEFAULT_FILL_VALUE:
-            check_result_fill_value(fill_value, dtype or np.dtype(object), name, requested=dtype is not None)
         flat = np.empty(n_groups, dtype=object)
         for group in range(n_groups):
             flat[group] = np.empty(0, dtype=a.dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
@@ -1307,59 +1376,45 @@ def aggregate_ref(
         return flat.reshape(out_shape, order=order)
 
     if name == "topk":
-        # a row of k values per group, in the values' dtype (topk takes none), widened for the fill
-        fill, out_dtype = _resolve_fill_and_dtype(
-            fill_name, fill_value, a.dtype, is_widened=True, is_requested=dtype is not None
-        )
-        ret = np.full((n_groups, k), fill, dtype=out_dtype)
+        # a row of k values per group
+        top_values = np.full((n_groups, k), fill, dtype=out_dtype)
         for group, value in results.items():
-            ret[group, : len(value)] = value
-        return ret
+            top_values[group, : len(value)] = value
+        return top_values
 
     if name in _REF_ONE_PER_ITEM:
         # one slot per input item; skipped rows take the fill
-        out_dtype = dtype or (np.asarray(next(iter(results.values()))).dtype if results else a.dtype)
-        if fill_value is DEFAULT_FILL_VALUE and name == "sort":
-            # a skipped row of a sort holds an empty string or zero (a date: ``_temporal_fill_ref``)
-            fill = "" if out_dtype.kind in "US" else 0
-        else:
-            fill, out_dtype = _resolve_fill_and_dtype(
-                fill_name, fill_value, out_dtype, is_widened=dtype is None, is_requested=dtype is not None
-            )
-        ret = np.empty(a.shape, dtype=out_dtype)
+        per_item = np.empty(a.shape, dtype=out_dtype)
         if rows.size < a.size:
-            ret[~in_group] = fill
+            per_item[~in_group] = fill
         for group, values in results.items():
-            ret[positions[group]] = values
+            per_item[positions[group]] = values
         if len(out_shape) > 1:
             # the rows laid into the cells of the size, as many as there are rows
-            return ret.reshape(out_shape, order=order)
-        return ret
+            return per_item.reshape(out_shape, order=order)
+        return per_item
 
-    if dtype is not None:
-        out_dtype = np.dtype(dtype)
-    elif is_callers:
-        # a callable of the caller is filled as a function whose default is a nan
-        out_dtype = _resolve_callers_dtype(func, list(results.values()), a.dtype)
-    else:
-        out_dtype = _resolve_result_dtype(call, a.dtype)
     if is_callers:
-        # the results of a callable of the caller tell the kind of its fill
-        check_fill_kind(fill_value, out_dtype, CALLABLE_RESULTS_SUBJECT)
-    if is_callers and out_dtype.kind in TEMPORAL_KINDS:
-        # dates or durations of a callable of the caller: filled as first of them, in their dtype
-        fill = _temporal_fill_ref("first", fill_value, out_dtype, CALLABLE_RESULTS_SUBJECT)
-    else:
-        fill, out_dtype = _resolve_fill_and_dtype(
-            cast("FuncName", func) if is_callers else fill_name,
-            fill_value,
-            out_dtype,
-            is_widened=dtype is None and name not in _REF_POSITIONS_AND_COUNTS,
-            is_requested=dtype is not None,
+        # a callable of the caller is filled as a function whose default is a nan, once its results tell the
+        # dtype and the kind of its fill
+        results_dtype = (
+            np.dtype(dtype) if dtype is not None else _resolve_callers_dtype(func, list(results.values()), a.dtype)
         )
-    if is_callers:
+        check_fill_kind(fill_value, results_dtype, CALLABLE_RESULTS_SUBJECT)
+        if results_dtype.kind in TEMPORAL_KINDS:
+            # dates or durations: filled as first of them, in their dtype
+            fill = _temporal_fill_ref("first", fill_value, results_dtype, CALLABLE_RESULTS_SUBJECT)
+        else:
+            fill, results_dtype = _resolve_fill_and_dtype(
+                cast("FuncName", func),
+                fill_value,
+                results_dtype,
+                is_widened=dtype is None,
+                is_requested=dtype is not None,
+            )
         # in the dtype its results decided
-        check_result_fits_memory(n_groups, out_dtype.itemsize)
+        check_result_fits_memory(n_groups, results_dtype.itemsize)
+        out_dtype = results_dtype
     ret = np.full(n_groups, fill, dtype=out_dtype)
     # an answer beyond a narrower float is its infinity
     with np.errstate(over="ignore"):

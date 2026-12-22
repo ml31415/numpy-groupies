@@ -412,6 +412,8 @@ _REFUSED_CALLS = [
     *_calls(CLOSE_BEYOND_2_53_UNSIGNED, ROWS_4)({"func": "kurt"}),
     *_calls(JUST_BEYOND_2_53_UNSIGNED, np.array([0]))({"func": "skew"}),
     *_calls(COUNTED_BY_THE_CALL, np.array([0, 0, 0, 1, 1]))({"func": "skew"}),
+    # (two things wrong: the fill of the derived result first)
+    *_calls(CLOSE_BEYOND_2_53, ROWS_4)({"func": "kurt", "fill_value": 1j}),
     # the spreads of integers whose deviations int64 would not hold: the span of the values of the call, also where
     # those of every group are narrower
     *_calls(SPAN_BEYOND_INT64, np.array([0, 1]))({"func": "var"}, {"func": "nanstd"}),
@@ -710,6 +712,8 @@ _REFUSED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "size": 2, "ddof": 1, "axis": 1}),
     (np.array([0, 2**50]), np.ones((3, 2)), {"func": "sum", "ddof": 1, "axis": 1}),
     (ROWS_4, np.stack([CLOSE_BEYOND_2_53, CLOSE_BEYOND_2_53]), {"func": "skew", "q": 0.5, "axis": 1}),
+    # and the fill of the derived result before the values
+    (ROWS_4, np.stack([CLOSE_BEYOND_2_53, CLOSE_BEYOND_2_53]), {"func": "skew", "fill_value": 1j, "axis": 1}),
 ]
 _ANSWERED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "fill_value": 1.5, "axis": 1}),
