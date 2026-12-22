@@ -10,7 +10,8 @@ are written is not repeated here: that is in [docs/conventions.md](docs/conventi
   expected, with the versions of Python, NumPy and Numba; where the implementations differ, show each of them. Such a
   report is worth more than a fix, because the right behaviour is often a decision that touches other functions.
 - A question of behaviour is decided in its issue by the maintainer, before anything is written for it.
-- A small finding that needs no issue of its own goes into the collecting issue of the repository.
+- An issue is for a finding that matters: a wrong result, a raw error, a missing feature, a performance problem. A
+  minor remark (wording, naming, a missing test row) needs no issue: name it in the issue or pull request at hand.
 
 ## 2. Set up
 
