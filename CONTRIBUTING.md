@@ -38,6 +38,7 @@ codespell the spelling and rumdl the markdown files (lines of at most 120 charac
 Coding assistants are common place nowadays and are welcome to be used.
 
 - Work with a recent AI model, one of the most capable available.
+- Make sure that your agent found and follows the [coding conventions](docs/conventions.md) of this project.
 - Have the change reviewed by at least one other model than the one that wrote it.
 - Review every line you hand in yourself, and understand it.
 
