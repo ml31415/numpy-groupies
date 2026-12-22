@@ -408,7 +408,7 @@ will eventually become fast enough to make this package redundant.
 ## Development
 
 [CONTRIBUTING.md](https://github.com/ml31415/numpy-groupies/blob/master/CONTRIBUTING.md) says how to report a finding,
-what a pull request has to meet and how to set up and run the tests. The conventions of the code are in
+how to set up and run the tests and what a pull request has to meet. The conventions of the code are in
 [docs/conventions.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/conventions.md). Release notes are on
 the [releases page](https://github.com/ml31415/numpy-groupies/releases).
 
