@@ -1,4 +1,4 @@
-"""The fill and dtype rules of ``docs/rules.md``, measured against the group loop.
+"""The fill and dtype rules of ``docs/conventions.md``, measured against the group loop.
 
 Every call sits in one list: refused (every backend refuses as the loop does, in its words) or
 answered (every backend answers alike). Words of a refusal are pinned in ``test_validation``.

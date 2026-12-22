@@ -54,7 +54,8 @@ Group 2 never occurs in `group_idx`, so its slot is filled with `fill_value`.
   your own compiled loops.
 - **Numerically careful.** Integer sums widen with the number of rows so they do not wrap where a wider integer exists,
   products accumulate in `int64` or `uint64`, NaN handling follows NumPy, and complex and `float16` input are supported.
-  The rules are collected in [docs/rules.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/rules.md).
+  The rules are collected in
+  [docs/conventions.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/conventions.md).
 - **Light on dependencies.** NumPy is the only requirement; Numba is optional and only makes things faster. A pure
   Python implementation is included as a fallback.
 
@@ -251,7 +252,7 @@ Full parameter descriptions, plus notes on memory layout and performance, are in
 The [function reference](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md) has the exact
 semantics, default fill values, complex-number behaviour and a function × implementation matrix. The rules that hold
 across all functions and implementations (dtypes, fill values, dates, refusals) and the decisions behind them are
-collected in [docs/rules.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/rules.md).
+collected in [docs/conventions.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/conventions.md).
 
 Every function is also a name of its own, with the function in the name instead of in the `func` argument. The name
 takes the arguments of its function — the `ddof` of the variance, the `q` of the quantile, the `dx` of the trapezoid,
@@ -406,15 +407,10 @@ will eventually become fast enough to make this package redundant.
 
 ## Development
 
-```sh
-git clone https://github.com/ml31415/numpy-groupies
-cd numpy-groupies
-pip install -e ".[dev]"     # pytest, numba, pandas, polars, numbagg, mypy, ruff, pre-commit
-pytest
-```
-
-The repository uses [pre-commit](https://pre-commit.com/) (`pre-commit install`). Release notes are on the
-[releases page](https://github.com/ml31415/numpy-groupies/releases).
+[CONTRIBUTING.md](https://github.com/ml31415/numpy-groupies/blob/master/CONTRIBUTING.md) says how to report a finding,
+how to set up and run the tests and what a pull request has to meet. The conventions of the code are in
+[docs/conventions.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/conventions.md). Release notes are on
+the [releases page](https://github.com/ml31415/numpy-groupies/releases).
 
 ## License
 

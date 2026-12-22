@@ -1,10 +1,16 @@
-# Rules and decisions
+# Conventions
 
-The rules every implementation of `aggregate()` follows, and the decisions behind them. The
+What the code of this package holds to, in three parts: the [behaviour](#behaviour) every implementation of
+`aggregate()` has in common, and how [code](#code) and [tests](#tests) are written. The
 [function reference](functions.md) describes each function; this page states what holds across all of them, so that a
-new function, implementation or fix can be checked against it. The code follows every rule except the one marked *Open*.
+new function, implementation or fix can be checked against it.
 
-## Principles
+## Behaviour
+
+The rules every implementation follows, and the decisions behind them. The code follows every rule except the one
+marked *Open*.
+
+### Principles
 
 1. **Correct or refused.** A call returns the right value or raises. It never returns a value that only looks right,
    such as a cut fill, a wrapped position or `INT_MIN` for a nan.
@@ -19,7 +25,7 @@ new function, implementation or fix can be checked against it. The code follows 
 6. **The error says what is wrong:** a `TypeError` for a value of the wrong kind, a `DtypeValueError` for a value the
    dtype does not hold (see [Errors](#errors)).
 
-## Errors
+### Errors
 
 | Error | Raised for | Examples |
 | --- | --- | --- |
@@ -34,13 +40,13 @@ new function, implementation or fix can be checked against it. The code follows 
 The exactness checks of the integer variance, standard deviation, skewness and kurtosis raise a plain `OverflowError`:
 they mark a limit of the exact computation, not a value a dtype does not hold.
 
-## Arguments
+### Arguments
 
 - A keyword that is neither an argument of `aggregate` nor one of the function is a `TypeError` in every implementation:
   `sum` refuses `fill_valeu=-1`, `mean` refuses `q=0.5`. A callable of the caller takes no keywords; it is called with
   the values of a group only.
 
-## Labels and skipped rows
+### Labels and skipped rows
 
 - `skip_negative_idx` is a bool, and `-1` marks a missing label. With `skip_negative_idx=True` the row of a negative
   label is skipped: the call behaves as if the row were not there. The one exception is the widening of integer sums by
@@ -61,7 +67,7 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   refused with a `ValueError`, with a size (`size=()`) or without, in every implementation and the reference. Pure
   Python refuses them this way too, before it refuses labels of two dimensions.
 
-## Results larger than the memory
+### Results larger than the memory
 
 - A result larger than the memory of the machine is refused with an `OutOfRangeError` before anything is allocated. Its
   size is the number of its groups (the largest label + 1, or `size`, times the other dimensions of the result) times
@@ -78,9 +84,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   cells (labels of two dimensions, labels along an axis), more cells than `int64` numbers are refused by this rule as
   well.
 
-## The dtype of the result
+### The dtype of the result
 
-### The derived dtype
+#### The derived dtype
 
 - Without `dtype=` the result has the dtype derived from the function and the values.
 - **Integer sums widen by the number of rows.** A `sum`, `nansum`, `cumsum` or `nancumsum` of flags or of integers
@@ -99,7 +105,7 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   (and so the keys of `npg.groupby`); `unpack_into` gathers into the caller's `out` in its byte order. A `dtype=` of a
   non-native byte order (`">f8"`) is read in the native one: the result has the native dtype in NumPy and Numba alike.
 
-### A requested dtype
+#### A requested dtype
 
 - **A wider dtype is computed in.** Where `dtype=` is wider than the derived dtype, the call computes in it from the
   start: a `sum` of `int8` in `int64`, of `float32` in `float64`, of real values in a complex dtype whose parts hold
@@ -124,7 +130,7 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   with a `NotImplementedError`.
 - `dtype=object` is a `TypeError`, except for `array` and callables. `sort` and `topk` take no `dtype`.
 
-### Callables of the caller
+#### Callables of the caller
 
 - **A callable decides the dtype of its result.** Without `dtype=` the result has the dtype the callable returns: in
   NumPy the dtype numpy gives its results together, in Numba the return type Numba infers for the values. Where no group
@@ -157,7 +163,7 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   empty list instead of no values of their dtype: `lambda x: np.sum(x)` of integers fills with a nan there, with `0` in
   NumPy.
 
-## Fill values
+### Fill values
 
 - The fill is checked first, before the input, in every implementation.
 - **A fill is never cut. It is decided by its value**: a number is taken where the dtype of the result holds its value
@@ -176,7 +182,7 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   count, whatever the values; both are a `TypeError` in every implementation. `array`, `sort` and `topk` have rules of
   their own.
 
-## Dates and durations
+### Dates and durations
 
 - NaT behaves like the NaN of floats, in `all` and `any` too (NaT is truthy). In a plain `argmin` or `argmax` a NaT
   gives the `fill_value`.
@@ -195,7 +201,7 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 - A unit with a count (`M8[2s]`, `m8[7s]`) is taken like a plain unit. Numba has no type for it and hands such a call
   of `aggregate` to the NumPy implementation.
 
-## NaN, zeros, warnings, complex values
+### NaN, zeros, warnings, complex values
 
 - The running functions start from the first value of a group, and a NaN carries.
 - Which of `0.0` and `-0.0` an extreme returns on a tie is unspecified, and so is whether a `fill_value` of `-0.0`
@@ -204,7 +210,7 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   of the call.
 - Complex products use numpy's plain formula in every implementation, on every Python version.
 
-## Object columns and missing strings
+### Object columns and missing strings
 
 - An `object` column of values is taken as a column of strings only: every implementation and the reference cast it into
   NumPy strings before anything else and treat it as a column of strings from then on, the Numba implementation too.
@@ -219,7 +225,7 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   `skipna`, `first` and `last` give a missing value where the first or the last string of the group is missing, `min`
   and `max` where any is, and `nunique` counts it as one more value. `aggregate` itself refuses a missing string.
 
-## The kernels of the Numba implementation
+### The kernels of the Numba implementation
 
 - Kernels stay callable from `@njit`; a compiled path makes no Python call.
 - A bare kernel checks its fill as `aggregate()` does, through one shared check.
@@ -231,7 +237,7 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 - *Open:* a bare kernel computes straight into its output dtype and does not run the range check of a narrower integer
   dtype.
 
-## The pure Python implementation
+### The pure Python implementation
 
 - It returns Python numbers, never NumPy scalars: of the Python type asked for as `dtype=` (`bool`, `int`, `float`,
   `complex`), by the rules above (a float result takes no `int`, a fill is checked against the type), and without a
@@ -242,13 +248,8 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   result after the call.
 - Dates, durations and compiled kernels are not part of it.
 
-## For contributors
+## Code
 
-### Code
-
-- Run time must not get worse by more than 5 %, measured per implementation against master: a regression makes a pull
-  request unmergeable. An optimization that is hard to read needs a clear win, more than 5 % for the function or a large
-  saving of memory.
 - Names: `n_groups` for the number of groups (`n_groups_requested`, `n_groups_counted`). Functions start with a verb,
   checks with `is_`, `has_` or `should_`. `check_<what>` checks and returns nothing; a check that returns what it
   decided is `resolve_<what>`, and the name says what is resolved (`resolve_topk_count`, not `resolve_topk`).
@@ -259,8 +260,10 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 - Docstrings: the first sentence says what the function returns, then come the cases, then an example with numbers. No
   issue numbers in docstrings.
 - Message texts live in `validation.py`.
+- An optimization that is hard to read needs a clear win: more than 5 % of the run time of the function, or a large
+  saving of memory. The code it replaces stays beside it as a comment where it shows what is computed.
 
-### Tests
+## Tests
 
 - Add a row, not a function: one test per rule and per path that can really differ, with the paths as parameters.
 - The reference (`aggregate_ref`) is the yardstick; no hand-written expected values where it gives the result.
@@ -275,4 +278,3 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   collected, or deselected, but never skipped: `@deselect_when(<predicate of its parameters>, reason=...)`
   (`tests/helpers.py`). What depends on the environment (an optional package, the number of threads) keeps pytest's
   usual `importorskip` / `skipif`.
-- Small findings without an issue of their own go into the collecting issue of the repository.
