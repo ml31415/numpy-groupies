@@ -30,7 +30,7 @@ from numpy_groupies.functions import (
 )
 from numpy_groupies.npg_purepy.compose import apply_to_groups
 from numpy_groupies.npg_purepy.dispatching import dispatch
-from numpy_groupies.npg_purepy.helpers import round_to_complex, round_to_float
+from numpy_groupies.npg_purepy.helpers import round_to_complex
 from numpy_groupies.npg_purepy.ops import (
     _ONE_PER_ITEM,
     ARITHMETIC_WARNINGS,
@@ -40,6 +40,7 @@ from numpy_groupies.npg_purepy.ops import (
     _topk,
     _var,
 )
+from numpy_groupies.python_arithmetic import round_to_float
 from numpy_groupies.registry import (
     FuncName,
     call_on_no_values,

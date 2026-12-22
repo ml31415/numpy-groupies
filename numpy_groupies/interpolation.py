@@ -17,7 +17,7 @@ import cmath
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, SupportsFloat, SupportsInt, TypeAlias, cast
 
-from numpy_groupies.npg_purepy.helpers import divide
+from numpy_groupies.python_arithmetic import divide
 
 if TYPE_CHECKING:
     import numpy as np
