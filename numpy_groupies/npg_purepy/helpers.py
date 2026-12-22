@@ -3,6 +3,7 @@ python cannot compare, and the arithmetic of complex numbers, alike on every pyt
 
 from __future__ import annotations
 
+import math
 import operator
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, TypeVar
@@ -112,6 +113,27 @@ def divide(value: Any, divisor: Any) -> Any:
     if type(value) is complex and is_real_number(divisor):
         return complex(value.real / divisor, value.imag / divisor)
     return value / divisor
+
+
+def power(value: float, exponent: float) -> float:
+    """``value ** exponent`` of a python float as numpy's power gives it: an infinity where the power leaves the
+    floats (negative for an odd power of a negative value), where python's ``**`` raises an OverflowError.
+    ``power(1e120, 3)`` is ``inf``."""
+    try:
+        return math.pow(value, exponent)
+    except OverflowError:
+        return -math.inf if value < 0 and exponent % 2 == 1 else math.inf
+
+
+def divide_floats(value: float, divisor: float) -> float:
+    """``value / divisor`` of python floats as numpy divides them: by a zero an infinity of the sign of the
+    quotient, a nan for a zero or a nan, where python raises a ZeroDivisionError.  ``divide_floats(0.0, 0.0)``
+    is ``nan``."""
+    if divisor != 0:
+        return value / divisor
+    if value == 0 or value != value:
+        return math.nan
+    return math.copysign(math.inf, value) * math.copysign(1.0, divisor)
 
 
 def propagate_nan(reduction: Callable[[Sequence[Any]], Any]) -> Callable[[Sequence[Any]], Any]:

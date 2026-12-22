@@ -859,7 +859,11 @@ def _skew_finish(st: MomentState, g: int, fill_value: float, extra: ExtraSlot) -
     if st.m2[g] == 0:
         # no spread, no skewness - pandas answers a zero
         return 0.0
-    skew: float = n * np.sqrt(n - 1) / (n - 2) * st.m3[g] / st.m2[g] ** 1.5
+    spread = st.m2[g] ** 1.5
+    if spread == 0:
+        # a power below the floats: the nan or the infinity numpy divides to, no ZeroDivisionError
+        return np.nan if st.m3[g] == 0 else np.inf * np.sign(st.m3[g])
+    skew: float = n * np.sqrt(n - 1) / (n - 2) * st.m3[g] / spread
     return skew
 
 
@@ -872,10 +876,12 @@ def _kurt_finish(st: MomentState, g: int, fill_value: float, extra: ExtraSlot) -
         return np.nan
     if st.m2[g] == 0:
         return 0.0
+    spread = (n - 2) * (n - 3) * st.m2[g] ** 2
+    if spread == 0:
+        # a power below the floats: the nan or the infinity numpy divides to, no ZeroDivisionError
+        return np.nan if st.m4[g] == 0 else np.inf
     # the kurtosis of the group
-    kurt: float = n * (n + 1) * (n - 1) * st.m4[g] / ((n - 2) * (n - 3) * st.m2[g] ** 2) - 3 * (n - 1) ** 2 / (
-        (n - 2) * (n - 3)
-    )
+    kurt: float = n * (n + 1) * (n - 1) * st.m4[g] / spread - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
     return kurt
 
 

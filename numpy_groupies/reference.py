@@ -370,11 +370,13 @@ def _skew_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> n
     if n < 3:
         return moment_type("nan")
     devs = _deviations(values)
-    s2 = float((devs**2).sum())
-    if s2 == 0:
-        return moment_type(0.0)
-    s3 = float((devs**3).sum())
-    return moment_type(n * (n - 1) ** 0.5 / (n - 2) * s3 / s2**1.5)
+    # the arithmetic of a group makes its infinity or its nan, without a warning
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        s2 = (devs**2).sum()
+        if s2 == 0:
+            return moment_type(0.0)
+        s3 = (devs**3).sum()
+        return moment_type(n * (n - 1) ** 0.5 / (n - 2) * s3 / s2**1.5)
 
 
 def _kurt_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> np.floating:
@@ -385,13 +387,15 @@ def _kurt_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> n
     if n < 4:
         return moment_type("nan")
     devs = _deviations(values)
-    s2 = float((devs**2).sum())
-    if s2 == 0:
-        return moment_type(0.0)
-    s4 = float((devs**4).sum())
-    return moment_type(
-        n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
-    )
+    # the arithmetic of a group makes its infinity or its nan, without a warning
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        s2 = (devs**2).sum()
+        if s2 == 0:
+            return moment_type(0.0)
+        s4 = (devs**4).sum()
+        return moment_type(
+            n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
+        )
 
 
 def _is_rounded_to_infinity(number: Any, dtype: np.dtype) -> bool:
