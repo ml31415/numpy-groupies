@@ -669,6 +669,8 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
             return numpy_op(call_idx, call_a, size, fill_value, order, dtype, axis, skip_negative_idx)
         if is16:
             a = cast("npt.NDArray[np.number]", a).astype(np.float32)
+        # the dtype of the results is the return type numba infers for the values, known before the loop runs:
+        # the fill is judged by it before the callable is called, where the other implementations judge it after
         dtype, fill_value = resolve_callable_dtype_and_fill(
             func, dtype, result_dtype if dtype is None else None, values_dtype, fill_value
         )

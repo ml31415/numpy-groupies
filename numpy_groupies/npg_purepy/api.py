@@ -280,8 +280,9 @@ def _as_python_value(value: Any) -> Any:
 def _as_python_numbers(vals: Sequence[Any], values_type: type) -> Sequence[Any]:
     """The values as the python numbers of their kind, which the operations compute on: the numbers of an
     array and the numpy numbers of a sequence (``np.float16(0.1)`` is ``0.0999755859375``); a long double,
-    wider than a python float, a string and any other value as it is. A sequence holding a complex number
-    is one column of complex numbers, as numpy reads it: ``[2.0, 1j]`` is ``[2+0j, 1j]``."""
+    wider than a python float, a string and any other value as it is. The real numbers of a sequence holding
+    a complex number are read as complex numbers, so that a sequence gives what the same values give in every
+    implementation: ``[2.0, 1j]`` is ``[2+0j, 1j]``."""
     dtype = getattr(vals, "dtype", None)
     if dtype is not None:
         return cast(Any, vals).tolist() if dtype.kind in NUMERIC_KINDS else vals
@@ -485,6 +486,7 @@ def aggregate(
     # labels of more than two dimensions are refused in every implementation in the same words
     if count_dimensions(idx) > 2:
         raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
+    # and labels of two dimensions with no row, before this implementation refuses labels of two dimensions
     check_group_idx_rows(getattr(idx, "shape", ()))
     labels_dtype = getattr(idx, "dtype", None)
     if labels_dtype is not None and not is_integer_dtype(labels_dtype):
@@ -596,7 +598,8 @@ aggregate.__doc__ = (
     The pure python implementation of aggregate: slow, needs no numpy, answers a list of python numbers.
     ``dtype`` takes the python types ``int``, ``float``, ``bool`` and ``complex`` and answers the numbers of
     that type; a numpy dtype is refused with a TypeError, as python numbers have no width. Temporal values,
-    ``axis``, ``out`` and a sequence of sizes are refused. Integers are exact and wrap in no dtype.
+    labels of two dimensions, ``axis``, ``out`` and a sequence of sizes are refused. Integers are exact and wrap
+    in no dtype.
     """
     + aggregate_common_doc
 )

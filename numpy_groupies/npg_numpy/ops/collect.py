@@ -56,6 +56,7 @@ def apply_callable_per_group(
     result_dtype = None
     if dtype is None:
         result_dtype = _resolve_dtype_of_callable_results(func, results, scalar_dtype(a))
+    # (the fill is checked here, after the callable has run: only its results tell the dtype it has to hold)
     dtype, fill_value = resolve_callable_dtype_and_fill(func, dtype, result_dtype, scalar_dtype(a), fill_value)
     if dtype.kind in TEMPORAL_KINDS:
         fill_value = resolve_callable_temporal_fill(fill_value, dtype)

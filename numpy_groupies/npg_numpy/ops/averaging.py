@@ -56,6 +56,8 @@ def mean_op(
         # (the mean of integers and of flags rounds through float64)
         sums = sum_real_groups(group_idx, a, size, dtype if a.dtype.kind == "f" else None)
 
+    # (numpy divides a complex sum by the count as a complex number, so a nan in one part spreads to the
+    # other, numpy/numpy#20332: an accepted deviation of this implementation from the part by part division)
     with np.errstate(divide="ignore", invalid="ignore"):
         ret = (sums / counts).astype(dtype, copy=False)
     # an empty group divides to nan; the fill is written in the dtype of the answer
