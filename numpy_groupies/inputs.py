@@ -32,7 +32,6 @@ from numpy_groupies.validation import (
     VALUES_NOT_ONE_DIMENSIONAL,
     DefaultFillMarker,
     OutOfRangeError,
-    byte_order_refusal,
     check_group_idx_rows,
     check_labels_fit_dimensions,
     check_result_fits_memory,
@@ -83,22 +82,6 @@ def resolve_value_column(a: Any) -> Any:
         raise object_column_refusal(next(value for value in flat if not isinstance(value, str)))
     # (cast into the width of the longest string: faster than numpy's own search for it)
     return values.astype(f"<U{max(map(len, flat), default=1)}")
-
-
-def check_requested_byte_order(dtype: npt.DTypeLike | None) -> None:
-    """Refuse a dtype asked for of a non-native byte order (``'>f8'`` on a little-endian machine) with a
-    ``ValueError``: every result is computed in the native byte order, and numba compiles no other one.
-    The native order in any spelling (``'=f8'``, ``'<f8'`` there) and a dtype of no byte order (``'|b1'``) are
-    taken; ``None`` and a dtype numpy does not read are left to the checks of the call.
-    """
-    if dtype is None:
-        return
-    try:
-        requested = np.dtype(dtype)
-    except (TypeError, ValueError):
-        return
-    if not requested.isnative:
-        raise byte_order_refusal(requested)
 
 
 def check_nton_shape(

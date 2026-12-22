@@ -1081,6 +1081,24 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
         raise TypeError(DTYPE_STRING_NOT_TAKEN.format(values=values, **words))
 
 
+def check_requested_byte_order(dtype: npt.DTypeLike | None) -> None:
+    """Refuse a dtype asked for of a non-native byte order (``'>f8'`` on a little-endian machine) with a
+    ``ValueError``, before anything is computed: every result is computed in the native byte order, and numba
+    compiles no other one.  The native order in any spelling (``'=f8'``, ``'<f8'`` there) and a dtype of no byte
+    order (``'|b1'``) are taken; ``None`` and a dtype numpy does not read are left to the other checks.
+    """
+    if dtype is None:
+        return
+    import numpy as np  # noqa: PLC0415 - numpy is optional to this module
+
+    try:
+        requested = np.dtype(dtype)
+    except (TypeError, ValueError):
+        return
+    if not requested.isnative:
+        raise byte_order_refusal(requested)
+
+
 def check_temporal_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None) -> None:
     """Refuse a ``dtype`` other than the dtype of the values for an answer of dates or durations.
 

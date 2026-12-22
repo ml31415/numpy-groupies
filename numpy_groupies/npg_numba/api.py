@@ -14,7 +14,6 @@ from numpy_groupies.functions import aggregate_common_doc, has_position_result
 from numpy_groupies.inputs import (
     cast_into_native_order,
     check_call_result_fits_memory,
-    check_requested_byte_order,
     position_marker,
     resolve_value_column,
     shape_result,
@@ -33,6 +32,7 @@ from numpy_groupies.validation import (
     OUT_ONLY_NAMED,
     OUT_SHAPE_OR_DTYPE,
     check_function_arguments,
+    check_requested_byte_order,
     check_topk_input,
     count_groups,
 )

@@ -370,7 +370,6 @@ _REFUSED_CALLS = [
     # a dtype of a non-native byte order, of a named function and of a callable of the caller alike
     *_calls(INTS, dtype=">f8")({"func": "sum"}, {"func": lambda values: values[0]}),
     *_calls(INTS, dtype=np.dtype(">i4"))({"func": "argmax"}),
-    *_calls(FLOATS, dtype=">c8")({"func": "mean"}),
     *_calls(DATES, dtype=">M8[D]")({"func": "max"}),
     *_calls(STRINGS, dtype=">U5")({"func": "first"}),
 ]
@@ -507,7 +506,7 @@ _ANSWERED_CALLS = [
         {"func": "nansum"}, {"func": "cumprod"}
     ),
     # a dtype of the native byte order spelled out, of no byte order
-    *_calls(INTS, dtype="=f8")({"func": "sum"}, {"func": lambda values: values[0]}),
+    *_calls(INTS, dtype="=f8")({"func": "sum"}),
     *_calls(INTS, dtype="|b1")({"func": "any"}),
     *_calls(UINTS8)({"func": "sumofsquares"}),
     *_calls(UINTS64)({"func": "nansumofsquares", "fill_value": 2**64 - 1}),

@@ -35,7 +35,6 @@ from numpy_groupies.functions import func_argument_default, has_one_result_per_i
 from numpy_groupies.inputs import (
     cast_unsigned_positions,
     check_call_result_fits_memory,
-    check_requested_byte_order,
     drop_skipped_rows,
     fill_after_skipping,
     position_marker,
@@ -58,6 +57,7 @@ from numpy_groupies.validation import (
     NAN_VERSION_SCALAR,
     OUT_ONLY_NUMBA,
     check_function_arguments,
+    check_requested_byte_order,
     check_scalar_input,
     check_topk_input,
     check_topk_shape,

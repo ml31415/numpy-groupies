@@ -49,7 +49,6 @@ from numpy_groupies.validation import (
     TOO_LARGE_FOR_SIZE,
     TOPK_NEEDS_FLAT_GROUP_IDX,
     OutOfRangeError,
-    byte_order_refusal,
     check_complex_dtype,
     check_fill_is_one_value,
     check_fill_kind,
@@ -57,6 +56,7 @@ from numpy_groupies.validation import (
     check_function_arguments,
     check_integers_fit_dtype,
     check_position_or_count_fill,
+    check_requested_byte_order,
     check_requested_dtype,
     check_result_fits_memory,
     check_string_function,
@@ -705,19 +705,6 @@ def _resolve_strings_of_object_column(values: np.ndarray) -> np.ndarray:
     return values.astype(str)
 
 
-def _refuse_a_dtype_of_another_byte_order(dtype: npt.DTypeLike | None) -> None:
-    """Refuse a dtype asked for of a non-native byte order: every result is native. The native order spelled
-    out and a dtype of no byte order are native; a dtype numpy does not read is left to the other checks."""
-    if dtype is None:
-        return
-    try:
-        requested = np.dtype(dtype)
-    except (TypeError, ValueError):
-        return
-    if requested.newbyteorder("=") != requested:
-        raise byte_order_refusal(requested)
-
-
 def _refuse_a_topk_out_of_a_matrix(name: str | None, ndim_result: int) -> None:
     """Refuse a topk whose answer would have more than two dimensions."""
     if name == "topk" and ndim_result > 2:
@@ -902,7 +889,7 @@ def _refuse_a_fill_or_dtype(
     values_dtype: np.dtype | None,
 ) -> None:
     """Check fill and dtype before labels and values are looked at; the refusals are those of ``validation``."""
-    _refuse_a_dtype_of_another_byte_order(dtype)
+    check_requested_byte_order(dtype)
     if fill_value is None:
         check_filling_with_none(name or "")
     if values_dtype is not None:
