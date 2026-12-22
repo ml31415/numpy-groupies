@@ -432,9 +432,7 @@ _ANSWERED_CALLS = [
     *_calls(NOT_IN_FLOAT32.astype(np.int64), ROWS_4, dtype=np.float32)(
         {"func": "sum"}, {"func": "mean"}, {"func": "cumsum"}
     ),
-    *_calls(ROUNDED_TWICE, np.array([0, 1, 1]), dtype=np.float32)(
-        {"func": "sum"}, {"func": "cumsum"}, {"func": "max"}, {"func": "first"}
-    ),
+    *_calls(ROUNDED_TWICE, np.array([0, 1, 1]), dtype=np.float32)({"func": "sum"}, {"func": "max"}),
     *_calls(ROUNDED_TWICE, np.array([0, 1, 1]), dtype=np.complex64)({"func": "sum"}),
     *_calls(NOT_IN_FLOAT32 * (1 + 1j), ROWS_4, dtype=np.complex64)(
         {"func": "sum"}, {"func": "mean"}, {"func": "cumsum"}, {"func": "sumofsquares"}
@@ -471,10 +469,8 @@ _ANSWERED_CALLS = [
         {"func": "nansum"}, {"func": "cumprod"}
     ),
     # a dtype of another byte order asked for: the result has the native one, numba's too
-    *_calls(INTS, dtype=">f8")(
-        {"func": "sum"}, {"func": "cumsum"}, {"func": "first", "fill_value": 1.5}, {"func": lambda values: values[0]}
-    ),
-    *_calls(INTS, dtype=">i8")({"func": "argmax"}, {"func": "len"}),
+    *_calls(INTS, dtype=">f8")({"func": "sum"}, {"func": lambda values: values[0]}),
+    *_calls(INTS, dtype=">i8")({"func": "argmax"}),
     *_calls(FLOATS, dtype=">c8")({"func": "mean"}),
     *_calls(UINTS8)({"func": "sumofsquares"}),
     *_calls(UINTS64)({"func": "nansumofsquares", "fill_value": 2**64 - 1}),

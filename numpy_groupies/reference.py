@@ -627,6 +627,8 @@ def _resolve_strings_of_object_column(values: np.ndarray) -> np.ndarray:
 def _resolve_native_dtype(dtype: npt.DTypeLike | None) -> npt.DTypeLike | None:
     """The dtype asked for, one of another byte order in the native one: every result is native. A dtype
     numpy does not read stays, for the checks to refuse it."""
+    if dtype is None:
+        return None
     try:
         native = np.dtype(dtype).newbyteorder("=")
     except (TypeError, ValueError):
