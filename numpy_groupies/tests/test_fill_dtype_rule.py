@@ -14,10 +14,10 @@ from numpy_groupies.tests.helpers import (
     assert_refuses_alike,
     assert_requested_dtype,
     deselect_when,
+    is_numba,
     is_numpy_dtype_for_purepy,
     is_purepy,
     not_purepy,
-    numba_only,
 )
 
 GROUP_IDX = np.array([0, 0, 2])
@@ -875,7 +875,7 @@ if np.dtype(np.longdouble).itemsize > np.dtype(np.float64).itemsize:
     ]
 
 
-@not_purepy
+@not_purepy("pure python computes in the kind of the dtype, not in its width")
 @pytest.mark.filterwarnings("ignore:invalid value encountered")
 @pytest.mark.parametrize("call", _CALLS_COMPUTED_IN_RESULT_DTYPE, ids=_call_id)
 def test_wider_result_is_computed_in_its_dtype(impl, call):
@@ -898,7 +898,8 @@ def test_widened_result_into_out():
     np.testing.assert_array_equal(out, aggregate_ref(GROUP_IDX, INTS, func="sum", fill_value=1.5))
 
 
-@numba_only
+@not_purepy("pure python answers python numbers, of no dtype")
+@deselect_when(lambda impl, through_kernel: through_kernel and not is_numba(impl), reason="the kernels are numba's")
 @pytest.mark.parametrize("through_kernel", [False, True], ids=["aggregate", "kernel"])
 def test_fill_beyond_int64_after_a_smaller_one(impl, through_kernel):
     """A uint64 fill beyond int64 is answered after a call with a smaller fill;

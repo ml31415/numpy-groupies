@@ -111,7 +111,7 @@ def test_function_is_the_same_as_call(impl):
     np.testing.assert_array_equal(impl.mode(group_idx, a), impl.aggregate(group_idx, a, func="mode"))
 
 
-@numba_only
+@numba_only("out= is an argument of the numba backend")
 def test_out_argument_takes_mode_values(impl):
     """The out= of the numba backend takes the values of the mode."""
     group_idx = np.array([0, 0, 1, 1, 1, 2])
@@ -122,7 +122,7 @@ def test_out_argument_takes_mode_values(impl):
     np.testing.assert_array_equal(out, [1.0, 2.0, 5.0])
 
 
-@numba_only
+@numba_only("numba has no float16 and runs it on float32")
 def test_float16_runs_on_float32(impl):
     """Numba has no float16, so the values run on float32 and the answer is
     rounded back - like the other operations of the backend."""

@@ -285,7 +285,7 @@ _SEQUENCES = [
 ]
 
 
-@not_purepy
+@not_purepy("pure python answers the python values of a sequence, not the array numpy reads of it")
 @pytest.mark.parametrize(("func", "values"), _SEQUENCES, ids=[type(values[0]).__name__ for _, values in _SEQUENCES])
 def test_sequence_of_values_is_answered_as_its_array(impl, func, values):
     """A list or a tuple of values is answered as the array numpy reads of it, whatever its dtype."""

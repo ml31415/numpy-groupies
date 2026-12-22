@@ -107,7 +107,7 @@ def test_temporal_operation_built_from_function(impl):
         temporal_op(np.array([0]), np.array([1], dtype="m8[s]"), 1)
 
 
-@numpy_only
+@numpy_only("the numpy backend alone computes every function on the ticks")
 def test_numpy_backend_computes_temporal_input_on_ticks(impl):
     """The numpy backend has no kernel that takes the temporal values as
     they are - every function of it is answered on the int64 ticks."""
