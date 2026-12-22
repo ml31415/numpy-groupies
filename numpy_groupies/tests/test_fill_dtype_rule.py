@@ -51,6 +51,8 @@ ROUNDED_TWICE = np.array([2**60 + 2**36 + 1, 2**60, 2**36 + 1])
 NOT_IN_FLOAT16 = np.array([2.0**11 + 1, -(2.0**11), 3.0, 5.0], dtype=np.float32)
 # float16 values whose squared deviations sum beyond float16, where their variance does not
 SPREAD_OF_SQUARES_BEYOND_FLOAT16 = np.array([200.0, -200.0, 200.0, -200.0], dtype=np.float16)
+# integers whose squares int64 does not hold, where a float dtype asked for does
+SQUARES_BEYOND_INT64 = np.array([2**40, 3, 2**40 + 1])
 # labels far beyond the rows of a call, whose groups the memory does not hold (or, along an axis, those of every
 # column), for a result per row, which has no cell per group
 SPARSE_LABELS = np.array([0, 2**62, 1])
@@ -467,6 +469,8 @@ _ANSWERED_CALLS = [
     ),
     *_calls(ROUNDED_TWICE, np.array([0, 1, 1]), dtype=np.float32)({"func": "sum"}, {"func": "max"}),
     *_calls(ROUNDED_TWICE, np.array([0, 1, 1]), dtype=np.complex64)({"func": "sum"}, {"func": "max"}),
+    *_calls(SQUARES_BEYOND_INT64)({"func": "sumofsquares", "dtype": np.float32}),
+    *_calls(SQUARES_BEYOND_INT64.astype(np.uint64))({"func": "nansumofsquares", "dtype": np.complex64}),
     *_calls(NOT_IN_FLOAT32 * (1 + 1j), ROWS_4, dtype=np.complex64)(
         {"func": "sum"}, {"func": "mean"}, {"func": "cumsum"}, {"func": "sumofsquares"}
     ),
