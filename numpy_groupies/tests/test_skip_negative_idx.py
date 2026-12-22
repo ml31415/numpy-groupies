@@ -139,12 +139,20 @@ def test_every_label_negative(impl, func, a, labels):
         {"group_idx": [0, -1, 1], "kwargs": {}, "error": NEGATIVE_INDICES},
         {"group_idx": [0, -1, 1], "kwargs": {"skip_negative_idx": False}, "error": NEGATIVE_INDICES},
         {"group_idx": [0, 5, -1], "kwargs": {"size": 3, "skip_negative_idx": True}, "error": "too large"},
-        # the maximum of strings has a driver of its own in the numba backend
+        # the maximum of strings and its position have drivers of their own in the numba backend
         {"group_idx": [0, -1, 1], "a": ["b", "a", "c"], "func": "max", "kwargs": {}, "error": NEGATIVE_INDICES},
         {
             "group_idx": [0, 5, -1],
             "a": ["b", "a", "c"],
             "func": "max",
+            "kwargs": {"size": 3, "skip_negative_idx": True},
+            "error": "too large",
+        },
+        {"group_idx": [0, -1, 1], "a": ["b", "a", "c"], "func": "argmax", "kwargs": {}, "error": NEGATIVE_INDICES},
+        {
+            "group_idx": [0, 5, -1],
+            "a": ["b", "a", "c"],
+            "func": "argmax",
             "kwargs": {"size": 3, "skip_negative_idx": True},
             "error": "too large",
         },
@@ -162,6 +170,8 @@ def test_every_label_negative(impl, func, a, labels):
         "size too small",
         "max of strings",
         "max of strings, size too small",
+        "argmax of strings",
+        "argmax of strings, size too small",
         "label of a cell along an axis",
         "uaggregate",
     ],

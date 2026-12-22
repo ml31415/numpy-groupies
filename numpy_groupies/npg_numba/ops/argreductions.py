@@ -2,6 +2,7 @@
 
 import functools
 from collections.abc import Callable
+from typing import Any
 
 import numba as nb
 import numpy as np
@@ -9,11 +10,11 @@ import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.npg_numba.kernel.build import build_custom_kernel
+from numpy_groupies.npg_numba.kernel.build import _FAULT_NEGATIVE, _FAULT_TOO_LARGE, _raise_fault, build_custom_kernel
 from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_too_large_for_size, read_itemsize
 from numpy_groupies.npg_numba.kernel.rules import rule_int64
 from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
-from numpy_groupies.npg_numba.ordering import is_less, is_missing
+from numpy_groupies.npg_numba.ordering import is_less, is_less_at
 from numpy_groupies.validation import NEGATIVE_INDICES, check_size_fits_memory, count_groups
 
 # argmax/argmin run outside build_kernel (the per-element update call costs
@@ -61,12 +62,12 @@ def _arg_scan_factory(nans: bool, greater: bool) -> Callable[..., int]:
             # resolved into a local before the branch (872 against 1004 us per
             # million values); a poisoned group's running value is not equal
             # to itself
-            live = not is_missing(cur)
+            live = cur == cur
             if greater:
                 best = live and is_less(cur, val)
             else:
                 best = live and is_less(val, cur)
-            if is_missing(val):
+            if val != val:
                 if not nans:
                     pending[ri] = False
                     running[ri] = val
@@ -111,6 +112,85 @@ def _arg_driver_factory(nans: bool, greater: bool) -> Callable[..., npt.NDArray[
         return out
 
     return njit_stable(driver, name=f"{'nan' if nans else ''}{name}_driver")
+
+
+@functools.lru_cache(maxsize=4)
+def build_string_scan(greater: bool, positions: bool) -> Callable[..., int]:
+    """The scan of the strings, which have no nan, of max and min (the best
+    string of every group, ``greater``: the largest) and of argmax and argmin
+    (``positions``: the position of the best string).
+
+    A string read out of an array is loaded whole, code point by code point;
+    this scan compares the strings where the arrays hold them
+    (``is_less_at``) and writes only where one wins.
+    """
+    name = f"{'arg' if positions else ''}{'max' if greater else 'min'}"
+
+    @njit_stable(name=f"{name}_string_scan")
+    def scan(
+        group_idx: npt.NDArray[np.integer],
+        a: npt.NDArray[np.str_],
+        out: npt.NDArray[Any],
+        pending: npt.NDArray[np.bool_],
+    ) -> int:
+        """The faults of the indices, as the kernels of ``build_kernel`` return
+        them; the best string of every group, or its position, is written
+        into ``out``, and ``pending`` marks the groups without one."""
+        n_groups = out.shape[0]
+        fault = 0
+        for i in range(group_idx.shape[0]):
+            ri = group_idx[i]
+            if ri < 0:
+                fault |= _FAULT_NEGATIVE
+                continue
+            if ri >= n_groups:
+                fault |= _FAULT_TOO_LARGE
+                continue
+            # the first string of a group wins a tie
+            if pending[ri]:
+                wins = True
+            elif positions:
+                # the best string of the group where the values hold it
+                wins = is_less_at(a, out[ri], a, i) if greater else is_less_at(a, i, a, out[ri])
+            else:
+                wins = is_less_at(out, ri, a, i) if greater else is_less_at(a, i, out, ri)
+            if wins:
+                pending[ri] = False
+                if positions:
+                    out[ri] = i
+                else:
+                    out[ri] = a[i]
+        return fault
+
+    return scan
+
+
+def _arg_string_driver_factory(greater: bool) -> Callable[..., npt.NDArray[np.int64]]:
+    """The driver of the argmax (``greater``) or the argmin of strings, of
+    both variants."""
+    scan = build_string_scan(greater, positions=True)
+
+    def driver(
+        group_idx: npt.NDArray[np.integer],
+        a: npt.NDArray[np.str_],
+        n_groups_requested: int,
+        out_dtype: np.dtype,
+        aux_dtype: np.dtype,
+        fill_value: float,
+        skip_negative_idx: bool,
+    ) -> npt.NDArray[np.int64]:
+        # the labels beyond the size are refused before the scan, as for numbers
+        n_groups = checked_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
+        best = np.empty(n_groups, np.int64)
+        pending = np.ones(n_groups, np.bool_)
+        _raise_fault(scan(group_idx, a, best, pending), n_groups, skip_negative_idx)
+        out = np.full(n_groups, fill_value, out_dtype)
+        for g in range(n_groups):
+            if not pending[g]:
+                out[g] = best[g]
+        return out
+
+    return njit_stable(driver, name=f"{'argmax' if greater else 'argmin'}_string_driver")
 
 
 # the parallel path: the same scan per chunk, the chunk states folded in index
@@ -235,6 +315,7 @@ argmax_k = build_custom_kernel(
     plans_threads=True,
     rule=rule_int64,
     fill_default=-1,
+    string_driver=_arg_string_driver_factory(greater=True),
     doc="Position of the maximum value of every group",
 )
 
@@ -246,6 +327,7 @@ argmin_k = build_custom_kernel(
     plans_threads=True,
     rule=rule_int64,
     fill_default=-1,
+    string_driver=_arg_string_driver_factory(greater=False),
     doc="Position of the minimum value of every group",
 )
 

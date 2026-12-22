@@ -11,13 +11,7 @@ import numpy.typing as npt
 from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.arithmetic import multiply
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.npg_numba.kernel.build import (
-    _FAULT_NEGATIVE,
-    _FAULT_TOO_LARGE,
-    _raise_fault,
-    build_custom_kernel,
-    build_kernel,
-)
+from numpy_groupies.npg_numba.kernel.build import _raise_fault, build_custom_kernel, build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.checks import (
     checked_max_groups,
@@ -34,7 +28,8 @@ from numpy_groupies.npg_numba.kernel.rules import (
     rule_widen_int,
 )
 from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
-from numpy_groupies.npg_numba.ordering import is_less, is_less_at
+from numpy_groupies.npg_numba.ops.argreductions import build_string_scan
+from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.validation import NEGATIVE_INDICES, check_size_fits_memory, count_groups
 
 
@@ -596,42 +591,13 @@ def _selection_init(
 
 def _extreme_string_driver_factory(greater: bool) -> Callable[..., npt.NDArray[np.str_]]:
     """The driver of the maximum (``greater``) or the minimum of strings, of
-    both variants - a string is no missing value.
+    both variants: the scan of argmax/argmin, which keeps the strings.
 
     The select form of ``_max_update`` tests every string for a nan by
     comparing it with itself (numba's ``==`` of strings, in the square of
-    their width) and writes every string whole; this scan compares a string
-    with the best of its group where the arrays hold them, and writes it
-    only where it wins.
+    their width) and writes every string whole.
     """
-
-    @njit_stable(name=f"{'max' if greater else 'min'}_string_scan")
-    def scan(
-        group_idx: npt.NDArray[np.integer],
-        a: npt.NDArray[np.str_],
-        out: npt.NDArray[np.str_],
-        pending: npt.NDArray[np.bool_],
-    ) -> int:
-        """The faults of the indices, as the kernels of ``build_kernel`` return
-        them; the best string of every group is written into ``out``.  A
-        function of its own, apart from the allocation of the arrays (see
-        argreductions)."""
-        n_groups = out.shape[0]
-        fault = 0
-        for i in range(group_idx.shape[0]):
-            ri = group_idx[i]
-            if ri < 0:
-                fault |= _FAULT_NEGATIVE
-                continue
-            if ri >= n_groups:
-                fault |= _FAULT_TOO_LARGE
-                continue
-            # the first string of a group takes the place of the fill, and
-            # wins a tie
-            if pending[ri] or (is_less_at(out, ri, a, i) if greater else is_less_at(a, i, out, ri)):
-                pending[ri] = False
-                out[ri] = a[i]
-        return fault
+    scan = build_string_scan(greater, positions=False)
 
     def driver(
         group_idx: npt.NDArray[np.integer],

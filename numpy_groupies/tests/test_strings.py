@@ -363,7 +363,8 @@ def test_kernel_sorts_strings_from_jitted_code(impl):
 @numba_only("only the numba backend has kernels")
 @pytest.mark.parametrize("jitted", [False, True], ids=["python", "jitted"])
 @pytest.mark.parametrize(
-    "kernel", ["nunique", "nannunique", "mode", "min", "max", "nanmin", "nanmax", "argmin", "argmax"]
+    "kernel",
+    ["nunique", "nannunique", "mode", "min", "max", "nanmin", "nanmax", "argmin", "argmax", "nanargmin", "nanargmax"],
 )
 # the dtype of the longest word, and a wide one whose nuls pad every word
 @pytest.mark.parametrize("dtype", ["U9", "U100"])
@@ -379,7 +380,7 @@ def test_kernel_matches_group_loop_on_strings(impl, rng, kernel, jitted, dtype, 
     function = getattr(npg_numba, kernel)
     fill_value = None
     if own_fill:
-        fill_value = 7 if kernel in ("nunique", "nannunique", "argmin", "argmax") else "zz"
+        fill_value = 7 if kernel.removeprefix("nan") in ("nunique", "argmin", "argmax") else "zz"
 
     @nb.njit
     def call(group_idx, values, size, fill_value, skip_negative_idx):

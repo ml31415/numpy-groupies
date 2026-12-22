@@ -538,6 +538,7 @@ def build_custom_kernel(
     plans_threads: bool = False,
     doc: str | None = None,
     tick_kernel: TickKernel | None = None,
+    string_driver: Callable[..., AResult] | None = None,
 ) -> KernelPair:
     """The plain and the nan variant of an operation with a hand-written
     driver, for the passes that do not fit the accumulate/finish pattern.
@@ -546,7 +547,8 @@ def build_custom_kernel(
     ``mt_driver_factory(nans, driver)`` the parallel one, which falls back to
     ``driver``.  ``reject_fill``: the driver cannot place a fill value, and
     the kernel refuses one (a typing error to jitted code, a ValueError to
-    python).
+    python).  ``string_driver`` is the sequential driver of both variants for
+    strings, as in ``build_kernel``.
     """
 
     def build(nan_variant: bool) -> KernelHandle:
@@ -560,6 +562,7 @@ def build_custom_kernel(
             _output_state_bytes,
             plans_threads and mt_driver is not None,
             len(func_extras(stub_name_variant)),
+            string_driver,
         )
         stub = make_stub(
             stub_name_variant,
@@ -571,6 +574,7 @@ def build_custom_kernel(
             reject_fill,
             tick=tick_call(stub_name_variant, tick_kernel, nan_variant),
             tick_python=tick_python_call(tick_kernel, nan_variant),
+            string_driver=string_driver,
         )
         return KernelHandle(
             call=call,

@@ -19,8 +19,9 @@ from numpy_groupies.validation import COMPLEX_NOT_COMPARABLE, is_string_dtype
 # the square of its width.  ``is_less`` compares strings by their code points
 # instead, and the loops that order strings ask ``is_missing`` instead of
 # ``v != v``.  (The select form of min and max keeps ``v != v``: the inlined
-# call made it a tenth slower on floats; their strings have a scan of their
-# own, which compares them where the arrays hold them: ``is_less_at``.)
+# call made it a tenth slower on floats; the strings of min, max, argmin and
+# argmax have a scan of their own, which compares them where the arrays hold
+# them: ``is_less_at``.)
 
 
 def _store_code_points_definition(typingctx: Any, value: Any) -> tuple[Any, Callable[..., Any]]:
