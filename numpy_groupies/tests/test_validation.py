@@ -42,6 +42,7 @@ from numpy_groupies.validation import (
     check_result_fits_memory,
     check_scalar_input,
     check_size_fits_memory,
+    check_size_is_integer,
     check_string_function,
     check_temporal_dtype,
     check_topk_input,
@@ -997,6 +998,35 @@ def test_check_labels_fit_dimensions():
     with pytest.raises(ValueError) as raised:
         check_labels_fit_dimensions(np.array([[0, 2], [0, 2**63]], dtype=np.uint64), (3, 2))
     assert str(raised.value) == "one or more indices are too large for size 2 of dimension 1"
+
+
+@pytest.mark.parametrize("size", [None, 3, np.uint8(3), np.array(3), (3, np.int64(2)), np.array([3, 2]), ()], ids=repr)
+def test_check_size_is_integer_takes(size):
+    check_size_is_integer(size)
+
+
+@pytest.mark.parametrize(
+    ("size", "words"),
+    [
+        (3.0, "3.0"),
+        (np.float64(3), "np.float64(3.0)"),
+        (np.array(3.0), "array(3.)"),
+        ((3.0, 2), "(3.0, 2)"),
+        (np.array([3.0, 2.0]), "array([3., 2.])"),
+        (True, "True"),
+        (np.True_, "np.True_"),
+        ((2, True), "(2, True)"),
+        ("3", "'3'"),
+    ],
+    ids=repr,
+)
+def test_check_size_is_integer_refuses(size, words):
+    """A size counts groups, as a shape of numpy does: a float is none, also a whole one, and neither is a flag."""
+    with pytest.raises(TypeError) as raised:
+        check_size_is_integer(size)
+    assert str(raised.value) == (
+        f"size must be an integer, or a sequence of integers for labels of two dimensions, not {words}"
+    )
 
 
 def test_resolve_topk_count_returns_whole_number():

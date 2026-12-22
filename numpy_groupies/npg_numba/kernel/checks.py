@@ -33,6 +33,7 @@ from numpy_groupies.validation import (
     NON_INTEGER_GROUP_IDX,
     RESULT_BEYOND_MEMORY,
     RESULT_OUT_OF_RANGE,
+    SIZE_NOT_INTEGER,
     TOO_LARGE_SIZE_PREFIX,
     LossyConversionError,
     OutOfRangeError,
@@ -119,6 +120,13 @@ def resolve_kernel_inputs(group_idx: Any, a: Any) -> tuple[Any, Any]:
     if has_no_numba_type(a.dtype):
         raise NotImplementedError(KERNEL_NO_NUMBA_TYPE.format(dtype=a.dtype.name))
     return group_idx, a
+
+
+def check_size_type(size: Any) -> None:
+    """Refuse a size of jitted code whose type is no integer (a float, also a whole one, a flag), at compile
+    time in the words of the python call; an omitted size is the default -1, no size."""
+    if not isinstance(size, (int, nb.types.Integer, nb.types.Omitted)):
+        raise nb.TypingError(SIZE_NOT_INTEGER.format(size=size))
 
 
 def resolve_numpy_dtype(dtype: Any) -> np.dtype | None:

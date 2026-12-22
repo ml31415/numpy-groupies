@@ -76,6 +76,7 @@ from numpy_groupies.validation import (
     check_requested_dtype,
     check_result_fits_memory,
     check_scalar_input,
+    check_size_is_integer,
     check_string_function,
     count_dimensions,
     count_groups,
@@ -382,7 +383,8 @@ def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value
 
 def _resolve_size(idx: Sequence[Any], size: int | Sequence[int] | None, is_topk: bool) -> int:
     """The number of groups: ``size``, or counted from the labels; labels of two
-    dimensions and a sequence of sizes are refused."""
+    dimensions and a sequence of sizes are refused, a size of no integer first."""
+    check_size_is_integer(size)
     if size is None:
         try:
             return count_groups(idx)

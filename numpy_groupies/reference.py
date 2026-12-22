@@ -62,6 +62,7 @@ from numpy_groupies.validation import (
     check_requested_byte_order,
     check_requested_dtype,
     check_result_fits_memory,
+    check_size_is_integer,
     check_string_function,
     check_temporal_dtype,
     fill_unit_refusal,
@@ -1019,6 +1020,7 @@ def _resolve_labels(
     order: RavelOrder,
 ) -> _Labels:
     """The groups of the rows and the shape of the answer; labels that name no group of the size are refused."""
+    check_size_is_integer(size)
     if group_idx.ndim > 2:
         # labels as deep as these name no group; the refusal text is the package's
         raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
@@ -1271,6 +1273,7 @@ def aggregate_ref_along_axis(
     name = _resolve_function_name(func)
     fill_value = unwrap_scalar_fill(kwargs.get("fill_value", DEFAULT_FILL_VALUE))
     _refuse_a_fill_or_dtype(func, name, fill_value, kwargs.get("dtype"), a.dtype)
+    check_size_is_integer(size)
     _refuse_a_topk_out_of_a_matrix(name, a.ndim + 1)
     axis = axis % a.ndim
     moved = np.moveaxis(a, axis, -1)
