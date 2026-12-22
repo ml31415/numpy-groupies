@@ -1069,12 +1069,13 @@ class _Labels(NamedTuple):
 
 def _resolve_labels(
     group_idx: npt.NDArray[np.integer],
-    a: np.ndarray,
+    n_values: int | None,
     size: int | tuple[int, ...] | None,
     skip_negative_idx: bool,
     order: RavelOrder,
 ) -> _Labels:
-    """The groups of the rows and the shape of the answer; labels that name no group of the size are refused."""
+    """The groups of the rows and the shape of the answer; labels that name no group of the size are refused,
+    and so are labels of another length than the ``n_values`` values they label (None: not counted)."""
     if group_idx.ndim > 2:
         # labels as deep as these name no group; the refusal text is the package's
         raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
@@ -1113,7 +1114,7 @@ def _resolve_labels(
             if row.size and int(row.max()) >= length:
                 raise ValueError(TOO_LARGE_FOR_DIMENSION.format(size=length, dim=dim))
         _refuse_cells_int64_does_not_number(n_groups)
-    if a.ndim == 1 and a.shape[0] != group_idx.shape[-1]:
+    if n_values is not None and n_values != group_idx.shape[-1]:
         raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
     labels = (
         group_idx[rows] if group_idx.ndim <= 1 else np.ravel_multi_index(group_idx[:, rows], out_shape, order=order)
@@ -1128,27 +1129,37 @@ def _as_labels(group_idx: Any) -> npt.NDArray[np.integer]:
     return cast("npt.NDArray[np.integer]", np.asarray(group_idx))
 
 
-def aggregate_ref(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.number],
-    *,
-    func: str | Callable[..., Any],
-    size: int | tuple[int, ...] | None = None,
-    fill_value: Any = DEFAULT_FILL_VALUE,
-    dtype: np.dtype | None = None,
-    skip_negative_idx: bool = False,
-    order: RavelOrder = "C",
-    **kwargs: Any,
-) -> npt.NDArray[np.number]:
-    """``aggregate(group_idx, a, func=func, ...)`` computed one group at a time.
+class _CheckedCall(NamedTuple):
+    """A call as the checks before its loop leave it: the values and the groups the loop computes, and how."""
 
-    ``func`` is a name or a callable (a numpy function or a builtin stands for the name it carries; any other
-    callable is the caller's own, called with the values of a group, ``_resolve_callers_dtype``). Labels may
-    have one or two dimensions (cells numbered in ``order``). A negative label is refused; with
-    ``skip_negative_idx=True`` its row is in no group, sets no size, and keeps its input position; an answer per
-    row fills it. An absent group takes ``fill_value`` or the function default. Anything the loop cannot
-    express raises.
-    Example: size (2, 3), cell (0, 1) is group 1 in C order and group 2 in F order.
+    values: np.ndarray  # an object column read as strings; along an axis, with the axis moved last
+    name: str  # of the function ``func`` stands for; empty for a callable of the caller
+    call: Callable[..., Any]  # the one-group function
+    labels: _Labels
+    k: int  # of a topk
+    fill_value: Any  # a date or a duration read in the unit of the values
+    dtype: np.dtype | None  # none for dates and durations computed in their own dtype
+    computing: np.dtype | None  # the dtype the values of a group are computed in, where not their own
+
+
+def _check_call_before_the_loop(
+    group_idx: Any,
+    a: Any,
+    func: str | Callable[..., Any],
+    axis: int | None,
+    size: int | tuple[int, ...] | None,
+    fill_value: Any,
+    dtype: np.dtype | None,
+    skip_negative_idx: bool,
+    order: RavelOrder,
+    kwargs: dict[str, Any],
+) -> _CheckedCall:
+    """What a call refuses before a group is computed, in the order of the package: the fill, the dtype asked
+    for and the arguments of the function before the input; the size, the labels, the memory of the result and
+    what the function refuses of all the values after it.
+
+    Along an ``axis`` the call of every slice is checked at once: the labels along the axis, the memory of the
+    cells of all the slices, the values of all of them.
     """
     values_dtype = getattr(a, "dtype", None)
     fill_value = unwrap_scalar_fill(fill_value)
@@ -1176,10 +1187,16 @@ def aggregate_ref(
         raise TypeError(BYTES_NOT_TAKEN)
     if a.dtype.kind == "U":
         check_string_function(func)
-    fill_name = cast("FuncName", name)
     # the default of k is written here: the reference must not import the defaults it measures
     k = resolve_topk_count(kwargs.get("k", 5)) if name == "topk" else 0
-    in_group, rows, labels, out_shape, n_groups = _resolve_labels(group_idx, a, size, skip_negative_idx, order)
+    slice_shape: tuple[int, ...] = ()
+    if axis is not None:
+        # the slices across the axis, each labelled along it
+        a = np.moveaxis(a, axis % a.ndim, -1)
+        slice_shape = a.shape[:-1]
+    labels = _resolve_labels(
+        group_idx, a.shape[-1] if a.ndim == 1 or axis is not None else None, size, skip_negative_idx, order
+    )
     if values_dtype is None:
         check_requested_dtype(name, dtype, a.dtype)
         check_temporal_dtype(name, dtype, a.dtype)
@@ -1187,7 +1204,7 @@ def aggregate_ref(
             check_fill_kind(fill_value, a.dtype)
             check_complex_dtype(a.dtype, dtype, name)
 
-    _refuse_a_topk_out_of_a_matrix(name, len(out_shape) + 1)
+    _refuse_a_topk_out_of_a_matrix(name, len(slice_shape) + len(labels.out_shape) + 1)
     if name in _REF_MOMENTS and a.dtype.kind == "c":
         # a complex value has no skewness and no kurtosis, a column of them none, also of no value
         raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
@@ -1200,13 +1217,48 @@ def aggregate_ref(
             fill_value = _temporal_fill_ref(name, fill_value, a.dtype, VALUES_SUBJECT)
             dtype = None
 
-    _refuse_one_per_item_out_of_a_matrix(name, group_idx.shape[-1], out_shape)
+    _refuse_one_per_item_out_of_a_matrix(name, group_idx.shape[-1], labels.out_shape)
+    # the result of all the slices: the groups along the axis in every cell across it
+    n_cells = labels.n_groups * math.prod(slice_shape)
     if name not in _REF_ONE_PER_ITEM:
         # an answer per item has no cell per group
         out_dtype = _resolve_dtype_before_the_loop(name, None if is_callers else call, a, dtype)
-        check_result_fits_memory(n_groups, out_dtype.itemsize * (k if name == "topk" else 1))
-        _refuse_inexact_moments_of_integers(name, fill_value, out_dtype, dtype is not None, a, rows)
+        check_result_fits_memory(n_cells, out_dtype.itemsize * (k if name == "topk" else 1))
+        _refuse_inexact_moments_of_integers(name, fill_value, out_dtype, dtype is not None, a, labels.rows)
+    elif slice_shape:
+        # an answer per item along an axis: its cells across the axis are numbered in int64 all the same
+        _refuse_cells_int64_does_not_number(n_cells)
     computing = None if is_callers else _resolve_computing_dtype(name, call, a.dtype, dtype, fill_value)
+    return _CheckedCall(a, name, call, labels, k, fill_value, dtype, computing)
+
+
+def aggregate_ref(
+    group_idx: npt.NDArray[np.integer],
+    a: npt.NDArray[np.number],
+    *,
+    func: str | Callable[..., Any],
+    size: int | tuple[int, ...] | None = None,
+    fill_value: Any = DEFAULT_FILL_VALUE,
+    dtype: np.dtype | None = None,
+    skip_negative_idx: bool = False,
+    order: RavelOrder = "C",
+    **kwargs: Any,
+) -> npt.NDArray[np.number]:
+    """``aggregate(group_idx, a, func=func, ...)`` computed one group at a time.
+
+    ``func`` is a name or a callable (a numpy function or a builtin stands for the name it carries; any other
+    callable is the caller's own, called with the values of a group, ``_resolve_callers_dtype``). Labels may
+    have one or two dimensions (cells numbered in ``order``). A negative label is refused; with
+    ``skip_negative_idx=True`` its row is in no group, sets no size, and keeps its input position; an answer per
+    row fills it. An absent group takes ``fill_value`` or the function default. Anything the loop cannot
+    express raises.
+    Example: size (2, 3), cell (0, 1) is group 1 in C order and group 2 in F order.
+    """
+    a, name, call, (in_group, rows, labels, out_shape, n_groups), k, fill_value, dtype, computing = (
+        _check_call_before_the_loop(group_idx, a, func, None, size, fill_value, dtype, skip_negative_idx, order, kwargs)
+    )
+    is_callers = name not in _REF_FUNCS
+    fill_name = cast("FuncName", name)
 
     def _group_values(index: npt.NDArray[np.integer]) -> npt.NDArray[np.number]:
         """The values of one group; narrow integers widened to int64/uint64, as numpy accumulates them; the
@@ -1323,64 +1375,38 @@ def aggregate_ref_along_axis(
     func: str | Callable[..., Any],
     axis: int,
     size: int | None = None,
+    fill_value: Any = DEFAULT_FILL_VALUE,
+    dtype: np.dtype | None = None,
+    skip_negative_idx: bool = False,
+    order: RavelOrder = "C",
     **kwargs: Any,
 ) -> npt.NDArray[np.number]:
-    """``aggregate`` along ``axis``, one slice at a time.
+    """``aggregate`` along ``axis``, one slice at a time, once the call of all of them is checked.
 
     The axis dimension holds the groups; per-item functions keep it; topk needs a 1-d input.
     """
     labels = _as_labels(group_idx).ravel()
-    is_array = hasattr(a, "dtype")
-    a = np.asarray(a)
-    if is_array and a.dtype.kind == "O":
-        a = _resolve_strings_of_object_column(a)
-    name = _resolve_function_name(func)
-    fill_value = unwrap_scalar_fill(kwargs.get("fill_value", DEFAULT_FILL_VALUE))
-    _refuse_a_fill_or_dtype(func, name, fill_value, kwargs.get("dtype"), None if a.dtype.kind == "O" else a.dtype)
-    if a.dtype.kind == "O":
-        # a list numpy reads as objects has no dtype of its own: it is read with the values, after the fill
-        a = _resolve_strings_of_object_column(a)
-    check_size_is_integer(size)
-    _refuse_a_topk_out_of_a_matrix(name, a.ndim + 1)
-    axis = axis % a.ndim
-    moved = np.moveaxis(a, axis, -1)
-    if size is None:
-        # (no initial -1 for the max: uint64 labels do not hold it)
-        n_groups = max(int(labels.max()) + 1, 0) if labels.size else 0
-    else:
-        n_groups = int(size)
-        # the labels against the size before the memory it asks for, a label beyond it refused as such (called
-        # for its refusals alone)
-        _resolve_labels(labels, np.zeros(moved.shape[-1]), n_groups, kwargs.get("skip_negative_idx", False), "C")
-    # the answer of all the slices: the groups along the axis in every cell across it
-    n_cells = n_groups * int(np.prod(moved.shape[:-1]))
-    if name not in _REF_ONE_PER_ITEM:
-        k = resolve_topk_count(kwargs.get("k", 5)) if name == "topk" else 1
-        out_dtype = _resolve_dtype_before_the_loop(str(name), _REF_FUNCS.get(str(name)), a, kwargs.get("dtype"))
-        check_result_fits_memory(n_cells, out_dtype.itemsize * k)
-        if name in _REF_MOMENTS or name in _REF_VARIANCES:
-            # the moments and the spreads count the values of every slice, before a slice is computed: in the
-            # rows the labels keep, the labels refused here as the slices refuse them
-            skip_negative_idx = kwargs.get("skip_negative_idx", False)
-            rows = _resolve_labels(labels, np.zeros(moved.shape[-1]), n_groups, skip_negative_idx, "C").rows
-            requested = kwargs.get("dtype") is not None
-            _refuse_inexact_moments_of_integers(name, fill_value, out_dtype, requested, moved, rows)
-    else:
-        _refuse_cells_int64_does_not_number(n_cells)
+    checked = _check_call_before_the_loop(
+        labels, a, func, axis, size, fill_value, dtype, skip_negative_idx, order, kwargs
+    )
+    moved, n_groups = checked.values, checked.labels.n_groups
+    slice_kwargs = {"fill_value": fill_value, "dtype": dtype, "skip_negative_idx": skip_negative_idx, **kwargs}
     results = [
-        aggregate_ref(labels, moved[index], func=func, size=n_groups, **kwargs)
+        aggregate_ref(labels, moved[index], func=func, size=n_groups, **slice_kwargs)
         for index in np.ndindex(*moved.shape[:-1])
     ]
     # an empty dimension beside the axis leaves no slice: one of zeros tells the shape and dtype of an answer
     first = (
         results[0]
         if results
-        else aggregate_ref(labels, np.zeros(moved.shape[-1], dtype=a.dtype), func=func, size=n_groups, **kwargs)
+        else aggregate_ref(
+            labels, np.zeros(moved.shape[-1], dtype=moved.dtype), func=func, size=n_groups, **slice_kwargs
+        )
     )
     ret = np.empty(moved.shape[:-1] + first.shape, dtype=first.dtype)
     for index, values in zip(np.ndindex(*moved.shape[:-1]), results):
         ret[index] = values
-    if a.ndim == 1:
+    if moved.ndim == 1:
         return ret
     return np.moveaxis(ret, -1, axis)
 

@@ -706,6 +706,10 @@ _REFUSED_CALLS_ALONG_AXIS = [
     (np.array([0, 1]), np.array([[SPAN_BEYOND_INT64[0], 0], [0, SPAN_BEYOND_INT64[1]]]), {"func": "var", "axis": 1}),
     # a list numpy reads as objects is read with the input, after the fill
     (GROUP_IDX, [[Decimal(1), 2.0, 3.0], [1.0, 2.0, 3.0]], {"func": "len", "fill_value": 2.5, "axis": 1}),
+    # two things wrong: an argument the function does not take before the labels, the memory and the values
+    (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "size": 2, "ddof": 1, "axis": 1}),
+    (np.array([0, 2**50]), np.ones((3, 2)), {"func": "sum", "ddof": 1, "axis": 1}),
+    (ROWS_4, np.stack([CLOSE_BEYOND_2_53, CLOSE_BEYOND_2_53]), {"func": "skew", "q": 0.5, "axis": 1}),
 ]
 _ANSWERED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "fill_value": 1.5, "axis": 1}),
