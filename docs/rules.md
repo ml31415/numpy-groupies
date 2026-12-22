@@ -254,7 +254,7 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 - A test for some implementations only is marked `@numba_only`, `@numpy_only`, `@not_purepy` or `@not_numba`
   (`tests/helpers.py`), a whole module with `pytestmark = not_purepy`: it is collected for those implementations and not
   skipped in the others, and the mark of a test wins over the one of its module. The reason goes into the mark as its
-  optional argument (`@not_numba("numba compiles no callable over strings")`), not into a comment above it.
+  optional argument (`@not_purepy("the pure python backend takes flat labels")`), not into a comment above it.
 - A case that can never exist (a NumPy dtype for the pure Python implementation, an axis it does not take) is not
   collected, or deselected, but never skipped: `@deselect_when(<predicate of its parameters>, reason=...)`
   (`tests/helpers.py`). What depends on the environment (an optional package, the number of threads) keeps pytest's

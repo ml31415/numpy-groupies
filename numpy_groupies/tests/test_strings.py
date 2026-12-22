@@ -11,7 +11,7 @@ import pytest
 from numpy_groupies import LossyConversionError, npg_numba
 from numpy_groupies.functions import FUNCTIONS
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import is_purepy, not_numba, not_purepy, numba_only
+from numpy_groupies.tests.helpers import is_purepy, not_purepy, numba_only
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
     DTYPE_OBJECT_NOT_TAKEN,
@@ -255,7 +255,6 @@ def test_fill_value_no_result_of_strings_holds_is_refused(impl, fill_value):
         aggregate_strings(impl, GROUP_IDX, VALUES, func="min", fill_value=fill_value)
 
 
-@not_numba("numba compiles no callable over strings")
 def test_callable_over_strings_keeps_fill_of_every_other_column(impl):
     """What a callable of the caller answers for strings is its own business:
     a group without a value is filled as for any other column."""
