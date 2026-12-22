@@ -3,7 +3,7 @@ shapes of the results."""
 
 import math
 from collections.abc import Callable, Sequence
-from typing import Any, cast
+from typing import Any, SupportsInt, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -241,7 +241,7 @@ def _size_tuple(size: int | tuple[int, ...] | npt.NDArray[np.integer]) -> tuple[
 
 
 def _check_cells_fit_memory(
-    dims: Sequence[Any], func_name: str | None, group_idx: npt.NDArray[np.integer] | None = None
+    dims: Sequence[SupportsInt], func_name: str | None, group_idx: npt.NDArray[np.integer] | None = None
 ) -> None:
     """Refuse a result of the dimensions ``dims`` whose cells would not fit the machine's memory limit at one
     byte each, and so in no dtype, before ``np.ravel_multi_index`` counts them in intp and refuses them in
@@ -266,8 +266,8 @@ def _check_cells_fit_memory(
     raise OutOfRangeError(RESULT_BEYOND_MEMORY)
 
 
-def _ravel_labels_of_dimensions(
-    group_idx: npt.NDArray[np.integer], size: Sequence[Any], order: RavelOrder
+def _ravel_labels_of_two_dimensions(
+    group_idx: npt.NDArray[np.integer], size: Sequence[int], order: RavelOrder
 ) -> npt.NDArray[np.intp]:
     """The labels of two dimensions, a row per dimension of the size, raveled to flat ones in ``order``.
     A label beyond its dimension is refused in the words of the package, not numpy's.
@@ -444,7 +444,7 @@ def _validate_along_axis(
     # 1-D values have nothing to unravel
     unravel_shape = orig_shape if has_position_result(func_name) and is_multidim_values else None
 
-    n_groups = count_groups(group_idx) if size is None else size
+    n_groups = count_groups(group_idx) if size is None else cast("int | float | np.number", size)
     # the groups along the axis in every cell across it
     _check_cells_fit_memory((*a.shape[:axis], n_groups, *a.shape[axis + 1 :]), func_name)
     is_offset = axis == ndim_a - 1 and order == "C"
@@ -506,11 +506,11 @@ def _validate_labels(
                 raise ValueError(OUTPUT_SIZE_DIMENSIONS.format(n_sizes=len(size), n_dims=len(group_idx)))
             _check_cells_fit_memory(size, func_name, group_idx)
         if skipped is None:
-            group_idx = _ravel_labels_of_dimensions(group_idx, size, order)
+            group_idx = _ravel_labels_of_two_dimensions(group_idx, size, order)
         elif skipped.all():
             group_idx = np.full(group_idx.shape[1], -1, dtype=np.intp)
         else:
-            group_idx = _ravel_labels_of_dimensions(np.where(skipped, 0, group_idx), size, order)
+            group_idx = _ravel_labels_of_two_dimensions(np.where(skipped, 0, group_idx), size, order)
             group_idx[skipped] = -1
         flat_size = np.prod(size)
 

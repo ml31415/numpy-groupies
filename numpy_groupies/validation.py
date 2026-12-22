@@ -391,7 +391,7 @@ def check_size_fits_memory(group_idx: npt.NDArray[np.integer] | Sequence[int], s
     check_result_fits_memory(size, itemsize)
 
 
-def check_labels_fit_dimensions(group_idx: Iterable[npt.NDArray[np.integer]], size: Sequence[int]) -> None:
+def check_labels_fit_dimensions(group_idx: Iterable[npt.NDArray[np.integer]], size: Sequence[SupportsInt]) -> None:
     """Refuse labels of two dimensions with a row that names a group beyond its dimension of the size, in
     the words of labels of one dimension beyond their size, with the dimension named.  A row of no label
     names no group.  The labels ``[[0, 5], [0, 1]]`` are refused for the size ``(3, 2)``: dimension 0
@@ -399,7 +399,7 @@ def check_labels_fit_dimensions(group_idx: Iterable[npt.NDArray[np.integer]], si
     """
     for dim, (row, length) in enumerate(zip(group_idx, size)):
         n_groups = count_groups(row)
-        if n_groups and n_groups > length:
+        if n_groups and n_groups > int(length):
             raise ValueError(TOO_LARGE_FOR_DIMENSION.format(size=length, dim=dim))
 
 

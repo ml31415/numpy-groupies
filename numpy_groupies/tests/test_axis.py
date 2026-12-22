@@ -339,10 +339,10 @@ _BEYOND_SIZE_OR_MEMORY = [
     ("labels of two dimensions beyond dimension 0", np.array([[0, 5], [0, 1]]), np.ones(2), {"size": (3, 2)}),
     ("labels of two dimensions beyond dimension 1", np.array([[0, 1], [0, 5]]), np.ones(2), {"size": (3, 2)}),
     (
-        "labels of two dimensions beyond dimension 1 in F order",
-        np.array([[0, 1], [0, 5]]),
+        "labels of two dimensions of uint64 beyond int64 and dimension 0",
+        np.array([[0, 2**63], [0, 1]], dtype=np.uint64),
         np.ones(2),
-        {"size": (3, 2), "order": "F"},
+        {"size": (3, 2)},
     ),
     (
         "labels of two dimensions beyond dimension 0 beside a skipped row",
@@ -354,7 +354,7 @@ _BEYOND_SIZE_OR_MEMORY = [
         "a size of two dimensions beyond the memory",
         np.array([[0, 1], [0, 1]]),
         np.ones(2),
-        {"size": (2**40, 2**40)},
+        {"size": (2**20, 2**20)},
     ),
     (
         "labels of two dimensions beyond a size beyond the memory",

@@ -1155,7 +1155,8 @@ def aggregate_ref_along_axis(
         n_groups = max(int(labels.max()) + 1, 0) if labels.size else 0
     else:
         n_groups = int(size)
-        # the labels against the size before the memory it asks for: a label beyond it is refused as such
+        # the labels against the size before the memory it asks for, a label beyond it refused as such (called
+        # for its refusals alone)
         _resolve_labels(labels, np.zeros(moved.shape[-1]), n_groups, kwargs.get("skip_negative_idx", False), "C")
     # the answer of all the slices: the groups along the axis in every cell across it
     n_cells = n_groups * int(np.prod(moved.shape[:-1]))
