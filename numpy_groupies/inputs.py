@@ -2,8 +2,8 @@
 shapes of the results."""
 
 import math
-from collections.abc import Callable, Iterable
-from typing import Any, cast
+from collections.abc import Callable, Sequence
+from typing import Any, SupportsInt, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -19,6 +19,7 @@ from numpy_groupies.validation import (
     AXIS_SIZE_NOT_SCALAR,
     AXIS_TOO_LARGE,
     GROUP_IDX_TOO_MANY_DIMS,
+    INT64_MAX,
     LENGTH_MISMATCH_OR_SCALAR,
     NEGATIVE_INDICES,
     NON_INTEGER_GROUP_IDX,
@@ -26,10 +27,13 @@ from numpy_groupies.validation import (
     OUTPUT_SIZE_DIMENSIONS,
     OUTPUT_SIZE_LENGTH,
     OUTPUT_SIZE_NOT_SCALAR,
+    RESULT_BEYOND_MEMORY,
     TOO_LARGE_FOR_SIZE,
     VALUES_NOT_ONE_DIMENSIONAL,
     DefaultFillMarker,
+    OutOfRangeError,
     check_group_idx_rows,
+    check_labels_fit_dimensions,
     check_result_fits_memory,
     check_size_fits_memory,
     count_groups,
@@ -85,11 +89,14 @@ def check_nton_shape(
     size: int | tuple[int, ...] | npt.NDArray[np.integer],
     func: str | Callable[..., AScalar],
 ) -> None:
-    """Refuse an answer per item that does not fill the size (``sort``, ``cumsum``), before numpy's reshape error."""
-    prod = int(np.prod(size))
-    if ret.size != prod:
+    """Refuse an answer per item (``sort``, ``cumsum``) of more or fewer values than the size has cells, before
+    numpy's reshape error."""
+    n_cells = int(np.prod(size))
+    if ret.size != n_cells:
         name = getattr(func, "__name__", func)
-        raise ValueError(ONE_PER_ITEM_NO_PLACE.format(func=name, absent=prod - ret.size, size=_size_tuple(size)))
+        raise ValueError(
+            ONE_PER_ITEM_NO_PLACE.format(func=name, n_values=ret.size, n_cells=n_cells, size=_size_tuple(size))
+        )
 
 
 def reads_as_position(fill_value: AFillValue) -> bool:
@@ -250,15 +257,44 @@ def _size_tuple(size: int | tuple[int, ...] | npt.NDArray[np.integer]) -> tuple[
     return tuple(int(s) for s in size)
 
 
-def _check_cells_fit_memory(dims: Iterable[Any], func_name: str | None) -> None:
+def _check_cells_fit_memory(
+    dims: Sequence[SupportsInt], func_name: str | None, group_idx: npt.NDArray[np.integer] | None = None
+) -> None:
     """Refuse a result of the dimensions ``dims`` whose cells would not fit the machine's memory limit at one
     byte each, and so in no dtype, before ``np.ravel_multi_index`` counts them in intp and refuses them in
-    numpy's words; ``check_call_result_fits_memory`` asks again with the bytes of the answer.  A result per
-    row has no cell per group.  Labels ``[[0, 2**63], [0, 1]]`` of uint64 ask for ``2**64 + 2`` cells.
+    numpy's words; ``check_call_result_fits_memory`` asks again with the bytes of the answer.  Labels
+    ``[[0, 2**63], [0, 1]]`` of uint64 ask for ``2**64 + 2`` cells.
+
+    A result per row has no cell per group, but its labels are numbered in the cells as well: it is refused
+    the same way only where intp does not number them, as the numbering would fail or wrap.  With the labels
+    of two dimensions ``group_idx`` and a size of the caller, a label beyond its dimension is refused first.
     """
-    if not has_one_result_per_item(func_name):
-        # (counted in python: numpy's product of the dimensions wraps)
-        check_result_fits_memory(math.prod(int(dim) for dim in dims), 1)
+    # (counted in python: numpy's product of the dimensions wraps)
+    n_cells = math.prod(int(dim) for dim in dims)
+    if has_one_result_per_item(func_name):
+        is_beyond = n_cells > INT64_MAX
+    else:
+        is_beyond = is_result_beyond_memory(n_cells, 1)
+    if not is_beyond:
+        return
+    if group_idx is not None:
+        # (the labels are scanned for it only on the way to the refusal)
+        check_labels_fit_dimensions(group_idx, dims)
+    raise OutOfRangeError(RESULT_BEYOND_MEMORY)
+
+
+def _ravel_labels_of_two_dimensions(
+    group_idx: npt.NDArray[np.integer], size: Sequence[int], order: RavelOrder
+) -> npt.NDArray[np.intp]:
+    """The labels of two dimensions, a row per dimension of the size, raveled to flat ones in ``order``.
+    A label beyond its dimension is refused in the words of the package, not numpy's.
+    """
+    try:
+        return cast("npt.NDArray[np.intp]", np.ravel_multi_index(group_idx, size, order=order, mode="raise"))
+    except ValueError:
+        # (the labels are scanned for it only where numpy refused them: a scan before would cost every call)
+        check_labels_fit_dimensions(group_idx, size)
+        raise
 
 
 def _ravel_group_idx(
@@ -425,7 +461,7 @@ def _validate_along_axis(
     # 1-D values have nothing to unravel
     unravel_shape = orig_shape if has_position_result(func_name) and is_multidim_values else None
 
-    n_groups = count_groups(group_idx) if size is None else size
+    n_groups = count_groups(group_idx) if size is None else cast("int | float | np.number", size)
     # the groups along the axis in every cell across it
     _check_cells_fit_memory((*a.shape[:axis], n_groups, *a.shape[axis + 1 :]), func_name)
     is_offset = axis == ndim_a - 1 and order == "C"
@@ -485,12 +521,13 @@ def _validate_labels(
                 raise ValueError(OUTPUT_SIZE_LENGTH.format(n_dims=len(group_idx)))
             if len(size) != len(group_idx):
                 raise ValueError(OUTPUT_SIZE_DIMENSIONS.format(n_sizes=len(size), n_dims=len(group_idx)))
+            _check_cells_fit_memory(size, func_name, group_idx)
         if skipped is None:
-            group_idx = np.ravel_multi_index(group_idx, size, order=order, mode="raise")
+            group_idx = _ravel_labels_of_two_dimensions(group_idx, size, order)
         elif skipped.all():
             group_idx = np.full(group_idx.shape[1], -1, dtype=np.intp)
         else:
-            group_idx = np.ravel_multi_index(np.where(skipped, 0, group_idx), size, order=order, mode="raise")
+            group_idx = _ravel_labels_of_two_dimensions(np.where(skipped, 0, group_idx), size, order)
             group_idx[skipped] = -1
         flat_size = np.prod(size)
 

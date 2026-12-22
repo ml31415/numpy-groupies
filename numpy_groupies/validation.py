@@ -65,6 +65,8 @@ TOO_LARGE = "one or more indices are too large"
 TOO_LARGE_FOR_SIZE = f"{TOO_LARGE} for size {{size}}"
 # the same sentence for the compiled code, which can only concatenate and call ``str()``
 TOO_LARGE_SIZE_PREFIX = f"{TOO_LARGE} for size "
+# a row of labels of two dimensions beyond its dimension of the size
+TOO_LARGE_FOR_DIMENSION = f"{TOO_LARGE} for size {{size}} of dimension {{dim}}"
 
 # the values of a call
 LENGTH_MISMATCH = "group_idx and a must be of the same length"
@@ -188,9 +190,10 @@ QUANTILE_METHOD_UNKNOWN = "unknown interpolation method '{method}' - use one of 
 # the fraction of ``interpolate_ticks``, compiled too
 INTERPOLATION_FRACTION_OUT_OF_RANGE = "the fraction of the way between two neighbours must be in the range [0, 1]"
 OUTPUT_SIZE_NOT_SCALAR = "output size must be scalar or None"
-# an answer per item in a size of more cells than items
+# an answer per item in a size of another number of cells than items, more or fewer
 ONE_PER_ITEM_NO_PLACE = (
-    "'{func}' gives one value per input item and cannot fill the {absent} absent group entries of size {size}"
+    "'{func}' gives one value per input item, so the size needs as many cells as there are values: {n_values} "
+    "values for the {n_cells} cells of size {size}"
 )
 TOPK_NEEDS_FLAT_GROUP_IDX = "the topk needs a flat group index, because its answer is a matrix with a row per group"
 TOPK_K_NOT_WHOLE = "k must be a whole number of values, got {k!r}"
@@ -271,7 +274,6 @@ FREQUENCY_UNKNOWN = "unknown frequency {freq!r}, known are: {known}."
 
 # the reference: the group loop of the tests, for the functions it knows
 REFERENCE_FUNCTION_UNKNOWN = "aggregate_ref does not know {func!r}"
-REFERENCE_NEEDS_SIZE = "aggregate_ref needs a size for multi-dimensional labels"
 
 # the groupby over named columns
 LABEL_KEYS_NONE = "label_keys: at least one key is needed."
@@ -387,6 +389,18 @@ def check_size_fits_memory(group_idx: npt.NDArray[np.integer] | Sequence[int], s
     if is_result_beyond_memory(size, itemsize) and count_groups(group_idx) > size:
         raise ValueError(TOO_LARGE_FOR_SIZE.format(size=size))
     check_result_fits_memory(size, itemsize)
+
+
+def check_labels_fit_dimensions(group_idx: Iterable[npt.NDArray[np.integer]], size: Sequence[SupportsInt]) -> None:
+    """Refuse labels of two dimensions with a row that names a group beyond its dimension of the size, in
+    the words of labels of one dimension beyond their size, with the dimension named.  A row of no label
+    names no group.  The labels ``[[0, 5], [0, 1]]`` are refused for the size ``(3, 2)``: dimension 0
+    holds 3 groups.
+    """
+    for dim, (row, length) in enumerate(zip(group_idx, size)):
+        n_groups = count_groups(row)
+        if n_groups and n_groups > int(length):
+            raise ValueError(TOO_LARGE_FOR_DIMENSION.format(size=length, dim=dim))
 
 
 # the bytes a result array may take: the memory of the machine (the smaller of the physical memory and the

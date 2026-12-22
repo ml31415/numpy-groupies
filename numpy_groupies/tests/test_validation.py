@@ -31,6 +31,7 @@ from numpy_groupies.validation import (
     check_function_arguments,
     check_group_idx_rows,
     check_integers_fit_dtype,
+    check_labels_fit_dimensions,
     check_position_or_count_fill,
     check_quantile_arguments,
     check_requested_dtype,
@@ -953,6 +954,15 @@ def test_check_group_idx_rows():
     with pytest.raises(ValueError) as raised:
         check_group_idx_rows((0, 3))
     assert str(raised.value) == "group_idx of two dimensions needs one row of labels per output dimension, it has none"
+
+
+def test_check_labels_fit_dimensions():
+    """Every row of labels against its own dimension of the size; a row of no label names no group."""
+    check_labels_fit_dimensions(np.array([[0, 2], [0, 1]]), (3, 2))
+    check_labels_fit_dimensions(np.zeros((2, 0), dtype=int), (0, 0))
+    with pytest.raises(ValueError) as raised:
+        check_labels_fit_dimensions(np.array([[0, 2], [0, 2**63]], dtype=np.uint64), (3, 2))
+    assert str(raised.value) == "one or more indices are too large for size 2 of dimension 1"
 
 
 def test_resolve_topk_count_returns_whole_number():

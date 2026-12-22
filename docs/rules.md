@@ -51,9 +51,12 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   implementation, the reference and the kernels.
 - Labels of two dimensions with no column (shape `(k, 0)`) are not refused either: with `size=(n, m)` the result is the
   fill of its cells, without a size it has a dimension of length 0 per row of labels (shape `(0, 0)` for two rows). A
-  function that returns one value per row returns an empty array of that shape without a size and refuses a size, as for
-  any labels of two dimensions. This holds for NumPy, Numba and the reference; pure Python takes no labels of two
-  dimensions.
+  function that returns one value per row returns an empty array of that shape without a size, and with a size follows
+  the rule below. This holds for NumPy, Numba and the reference; pure Python takes no labels of two dimensions.
+- With labels of two dimensions, a function that returns one value per row (`cumsum`, `sort`) returns its values, one
+  per row of the call, in the shape of the size (the one given, or the one the labels ask for) where they fill its
+  cells. Where the values are more or fewer than the cells, the call is refused with a `ValueError` that names both
+  counts, in NumPy, Numba and the reference.
 - Labels of two dimensions with no row (shape `(0, m)`) name no dimension of the result: without an axis they are
   refused with a `ValueError`, with a size (`size=()`) or without, in every implementation and the reference. Pure
   Python refuses them this way too, before it refuses labels of two dimensions.
@@ -68,8 +71,12 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 - The message is one sentence that points to `npg.to_labels`, the same in every implementation, the kernels and the
   reference. A `uint64` label beyond `int64` is refused by this rule.
 - A label beyond a size that is itself beyond the memory is refused as a label beyond the size, in every implementation.
+  A row of labels of two dimensions beyond its dimension of the size is refused in the same words, with the dimension
+  named.
 - A result with one value per row (`cumsum`, `sort`) has no cell per group and is not refused by this rule; the Numba
-  kernels, which keep a state with a cell per group for it, refuse it the same way.
+  kernels, which keep a state with a cell per group for it, refuse it the same way. Where its labels are numbered in
+  cells (labels of two dimensions, labels along an axis), more cells than `int64` numbers are refused by this rule as
+  well.
 
 ## The dtype of the result
 

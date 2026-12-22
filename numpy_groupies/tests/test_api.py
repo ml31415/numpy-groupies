@@ -625,8 +625,7 @@ _VALIDATION_CASES = [
         ValueError,
         "or 2-D with one row",
     ),
-    # the cells of labels of two dimensions beyond memory, counted before numpy counts them in intp: the
-    # reference needs a size for them
+    # the cells of labels of two dimensions beyond memory, counted before numpy counts them in intp
     (
         "labels of two dimensions of uint64 beyond the memory",
         np.array([[0, 2**63], [0, 1]], dtype=np.uint64),
