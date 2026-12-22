@@ -125,6 +125,11 @@ FILL_NOT_A_TEMPORAL_VALUE = (
     "fill_value {fill!r} is {fill_word}, which names no {value_word} of {dtype} - "
     "the fill of {value_word}s is a {value_word}, an integer tick of their unit or a nan"
 )
+# the results of a callable of the caller of dates or durations: of one kind and one unit
+CALLABLE_RESULT_NOT_OF_TEMPORAL_DTYPE = (
+    "the callable {func} answers {value_word}s of {dtype}, and a result of {value_word}s holds {value_word}s of "
+    "{dtype} alone, not {value!r}"
+)
 # what numpy refuses of dates or durations, the nan form too
 TEMPORAL_FUNCTION_REFUSED = (
     "aggregate {func!r} is not supported for {dtype} input - numpy refuses {base} of {kind} values as well"
@@ -479,6 +484,24 @@ def check_callable_results_are_strings(func: Any, results: Iterable[Any]) -> Non
     for value in results:
         if not isinstance(value, str):
             raise TypeError(CALLABLE_RESULT_NOT_A_STRING.format(func=getattr(func, "__name__", func), value=value))
+
+
+def check_callable_results_are_temporal(func: Any, results: Iterable[Any]) -> None:
+    """Refuse the results of a callable of the caller that answers a date or a duration for one group and for
+    another no value of its kind and unit: a number, a duration among dates, a date of another unit (numpy
+    would make objects, ticks or dates of them, or read them all in the finer unit). Results without a date or
+    a duration are not asked.
+    """
+    dtype = next((value.dtype for value in results if temporal_kind(value) is not None), None)
+    if dtype is None:
+        return
+    for value in results:
+        if getattr(value, "dtype", None) != dtype:
+            raise TypeError(
+                CALLABLE_RESULT_NOT_OF_TEMPORAL_DTYPE.format(
+                    func=getattr(func, "__name__", func), value_word=KIND_WORDS[dtype.kind], dtype=dtype, value=value
+                )
+            )
 
 
 def check_string_function(func: Any) -> None:

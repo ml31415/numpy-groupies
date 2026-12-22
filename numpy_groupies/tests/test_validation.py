@@ -25,6 +25,7 @@ from numpy_groupies.validation import (
     LossyConversionError,
     OutOfRangeError,
     check_callable_results_are_strings,
+    check_callable_results_are_temporal,
     check_complex_dtype,
     check_fill_is_one_value,
     check_fill_kind,
@@ -1025,11 +1026,31 @@ def test_check_string_function():
     )
 
 
-def test_check_callable_results_are_strings():
-    check_callable_results_are_strings(len, ["a", np.str_("bb")])
+@pytest.mark.parametrize(
+    ("check", "taken", "refused", "message"),
+    [
+        pytest.param(
+            check_callable_results_are_strings,
+            ["a", np.str_("bb")],
+            ["a", 1],
+            "the callable len answers strings, and a result of strings holds strings alone, not 1",
+            id="strings",
+        ),
+        pytest.param(
+            check_callable_results_are_temporal,
+            [np.datetime64(1, "s"), np.datetime64("NaT", "s")],
+            [np.datetime64(1, "s"), np.datetime64(1, "ms")],
+            "the callable len answers dates of datetime64[s], and a result of dates holds dates of datetime64[s] "
+            "alone, not np.datetime64('1970-01-01T00:00:00.001')",
+            id="dates",
+        ),
+    ],
+)
+def test_check_callable_results_are_of_one_kind(check, taken, refused, message):
+    check(len, taken)
     with pytest.raises(TypeError) as raised:
-        check_callable_results_are_strings(len, ["a", 1])
-    assert str(raised.value) == "the callable len answers strings, and a result of strings holds strings alone, not 1"
+        check(len, refused)
+    assert str(raised.value) == message
 
 
 def test_rule_book_imports_neither_numpy_nor_numba_nor_a_backend():

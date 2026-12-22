@@ -25,6 +25,7 @@ from numpy_groupies.validation import (
     FILL_NOT_BOOLEAN,
     FILL_NOT_CONVERTIBLE,
     FILL_STRING_TOO_LONG,
+    TEMPORAL_KINDS,
     LossyConversionError,
     check_fill_is_one_value,
     check_fill_kind,
@@ -39,6 +40,7 @@ from numpy_groupies.validation import (
     is_integer_dtype,
     is_string_dtype,
     position_or_count_refusal,  # noqa: F401
+    resolve_dtype_kind,
     resolve_position_or_count_fill,
     resolve_result_fill_number,
 )
@@ -92,6 +94,11 @@ def resolve_fill_value(
         check_filling_with_none(fill_value_key(func))
     if fill_value is not DEFAULT_FILL_VALUE:
         return fill_value
+    if not isinstance(func, str) and dtype is not None and resolve_dtype_kind(dtype) in TEMPORAL_KINDS:
+        # a callable of the caller in dates or durations is filled as first of them
+        import numpy as np
+
+        return cast("AFillValue", np.array("NaT", dtype=dtype)[()])
     key = fill_value_key(func)
     # (an object output holds a nan, an integer one none)
     fits = not is_integer_dtype(dtype) and (

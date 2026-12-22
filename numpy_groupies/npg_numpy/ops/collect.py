@@ -9,11 +9,14 @@ import numpy.typing as npt
 from numpy_groupies.dtypes import resolve_callable_dtype_and_fill, scalar_dtype
 from numpy_groupies.npg_numpy.steps import narrow_group_idx_for_sort
 from numpy_groupies.registry import call_on_no_values
+from numpy_groupies.temporal import resolve_callable_temporal_fill
 from numpy_groupies.typing import AFillValue, AScalar
 from numpy_groupies.validation import (
     ARRAY_FILL_NOT_EMPTY,
     STRING_KINDS,
+    TEMPORAL_KINDS,
     check_callable_results_are_strings,
+    check_callable_results_are_temporal,
     check_result_fits_memory,
 )
 
@@ -54,6 +57,8 @@ def apply_callable_per_group(
     if dtype is None:
         result_dtype = _resolve_dtype_of_callable_results(func, results, scalar_dtype(a))
     dtype, fill_value = resolve_callable_dtype_and_fill(func, dtype, result_dtype, scalar_dtype(a), fill_value)
+    if dtype.kind in TEMPORAL_KINDS:
+        fill_value = resolve_callable_temporal_fill(fill_value, dtype)
     check_result_fits_memory(size, np.dtype(dtype).itemsize)
     ret = np.full(size, fill_value, dtype=dtype)
 
@@ -70,7 +75,9 @@ def _resolve_dtype_of_callable_results(
     """The dtype numpy gives the answers of the callable together; where no group answers, the dtype of its
     answer for no values, as numba infers it from the type of the values. ``None`` where the callable answers
     no values with an exception (``x[0]``) or the answers are a sequence per group. Strings beside numbers,
-    which numpy would make strings of, are refused (``validation.check_callable_results_are_strings``)."""
+    which numpy would make strings of, are refused (``validation.check_callable_results_are_strings``), and
+    so are dates or durations beside values of another kind or unit
+    (``validation.check_callable_results_are_temporal``)."""
     if not results:
         results = call_on_no_values(func, np.empty(0, dtype=values_dtype))
         if not results:
@@ -81,6 +88,10 @@ def _resolve_dtype_of_callable_results(
     if results_array.dtype.kind in STRING_KINDS:
         # (numpy makes strings of the numbers beside strings)
         check_callable_results_are_strings(func, results)
+    if results_array.dtype.kind in TEMPORAL_KINDS + "O":
+        # (numpy reads numbers beside durations as their ticks, durations beside dates as dates, and makes
+        # objects of numbers beside dates)
+        check_callable_results_are_temporal(func, results)
     return results_array.dtype
 
 
