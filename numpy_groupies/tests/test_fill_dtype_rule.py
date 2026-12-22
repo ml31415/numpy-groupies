@@ -336,6 +336,8 @@ _REFUSED_CALLS = [
         {"func": lambda values: values[0], "fill_value": 1j},
         {"func": lambda values: len(values) > 1, "fill_value": np.nan},
     ),
+    # no group has a value and the callable refuses none: a float result holds no complex fill
+    *_calls(FLOATS[:0], GROUP_IDX[:0])({"func": lambda values: values[0], "fill_value": 1j, "size": 2}),
     # of labels of two dimensions with no column, by their size
     *_calls(FLOATS[:0], np.empty((2, 0), dtype=int))({"func": "sum", "size": (2**30, 2**30)}),
     # labels of two dimensions with no row name no dimension of the result

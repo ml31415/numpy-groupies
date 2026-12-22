@@ -281,42 +281,53 @@ def _cast_into_python_type(python_type: type | None, ret: list[Any]) -> list[Any
 
 
 def _resolve_callable_result(
-    func: Callable[..., AScalar], ret: list[Any], groups_with_values: set[int], fill_value: AFillValue
+    func: Callable[..., AScalar],
+    ret: list[Any],
+    groups_with_values: set[int],
+    fill_value: AFillValue,
+    values_type: type,
 ) -> tuple[list[Any], type | None]:
     """The answers of a callable of the caller with its absent groups filled, and the python type they are
     brought to: the kind of the answers together, as numpy gives them a dtype, widened for a fill of the caller
     as for a named function and refused where numpy refuses it (``_check_fill_of_callable_result``). The
     default fill is the one of that kind, as of a named function whose default is a nan: a nan among floats, 0
     among integers, False among flags. Where no group answers, the answer of the callable for an empty list
-    tells the kind of the default fill, as numpy asks it for no values. Answers that are no numbers, or none
-    at all (the callable refuses an empty list), keep the fill they were answered with, and no type.
+    tells the kind, as numpy asks it for no values; where the callable refuses an empty list (``x[0]``), float
+    and complex values keep their kind and other values give floats, with a fill of the caller or without.
+    Answers that are no numbers keep the fill they were answered with, and no type.
     Example: ``x[0]`` of the integers ``[1, 2, 3]`` in the groups ``[0, 0, 2]`` answers ``[1, 0, 3]``, with
-    ``fill_value=np.nan`` the floats ``[1.0, nan, 3.0]``.
+    ``fill_value=np.nan`` the floats ``[1.0, nan, 3.0]``; of no integers with ``fill_value=1`` the floats
+    ``[1.0, 1.0]``.
     """
     results = [ret[group] for group in sorted(groups_with_values)]
-    if not results and fill_value is DEFAULT_FILL_VALUE:
+    if not results:
         results = call_on_no_values(func, [])
     kinds = {resolve_fill_kind(value) for value in results}
-    if not results or not kinds <= _PYTHON_TYPE_OF_KIND.keys():
+    if not kinds <= _PYTHON_TYPE_OF_KIND.keys():
         return ret, None
-    kind = max((_PYTHON_TYPE_OF_KIND[cast("str", one)] for one in kinds), key=_WIDENING_ORDER.index)
+    if results:
+        kind = max((_PYTHON_TYPE_OF_KIND[cast("str", one)] for one in kinds), key=_WIDENING_ORDER.index)
+    else:
+        kind = values_type if values_type in (float, complex) else float
     if fill_value is DEFAULT_FILL_VALUE:
         fill = kind(resolve_fill_value(func, DEFAULT_FILL_VALUE, kind))
     else:
-        _check_fill_of_callable_result(func, results, fill_value)
+        _check_fill_of_callable_result(func, results, kind, fill_value)
         fill = resolve_fill_number(fill_value, PYTHON_KINDS[kind])
     filled = [value if group in groups_with_values else fill for group, value in enumerate(ret)]
     return filled, _widen_type_for_fill(kind, fill)
 
 
-def _check_fill_of_callable_result(func: Callable[..., AScalar], results: list[Any], fill_value: AFillValue) -> None:
+def _check_fill_of_callable_result(
+    func: Callable[..., AScalar], results: list[Any], kind: type, fill_value: AFillValue
+) -> None:
     """Refuse a fill of the caller that the dtype numpy gives the answers of the callable cannot hold, widened
-    for the fill as for a named function: a complex fill of real answers, a nan among flags; nothing without
-    numpy.
+    for the fill as for a named function: a complex fill of real answers, a nan among flags; without answers
+    the dtype of their python ``kind``; nothing without numpy.
     """
     if not HAS_NUMPY:
         return
-    results_dtype = np.asarray(results).dtype
+    results_dtype = np.asarray(results).dtype if results else np.dtype(kind)
     check_result_fill_value(fill_value, widen_for_fill(func, results_dtype, fill_value), func=func, requested=False)
 
 
@@ -541,7 +552,7 @@ def aggregate(
         ret = apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows)
     if not isinstance(funcname, str) and dtype is None:
         callers_fill = DEFAULT_FILL_VALUE if is_default_fill else fill_value
-        ret, number_type = _resolve_callable_result(funcname, ret, {int(ix) for ix in idx}, callers_fill)
+        ret, number_type = _resolve_callable_result(funcname, ret, {int(ix) for ix in idx}, callers_fill, values_type)
     return _cast_into_python_type(number_type, ret)
 
 
