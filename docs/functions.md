@@ -425,6 +425,8 @@ npg.aggregate(group_idx, a, func="nunique")  # [2, 2, 0, 1]
   the Python call of the kernel widens them; compiled code hands in values of a width that holds the fill
   (`a.astype('U11')`).
 - **Large columns** of strings are not spread over the threads by the Numba implementation.
+- **`min` and `max`** of strings, and their `nan` forms, are handed to the NumPy implementation by `aggregate()` of
+  the Numba implementation, which is faster there; its kernels `min` and `max` take strings all the same.
 - **Bytes** (`S...`) raise a `TypeError` - decode them into strings. An `object` column of strings is cast into them,
   see the next section.
 

@@ -28,7 +28,8 @@ from numpy_groupies.npg_numba.kernel.rules import (
 )
 from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
 from numpy_groupies.npg_numba.ordering import is_less
-from numpy_groupies.validation import NEGATIVE_INDICES, check_size_fits_memory, count_groups
+from numpy_groupies.npg_numpy import aggregate as aggregate_np
+from numpy_groupies.validation import NEGATIVE_INDICES, check_size_fits_memory, count_groups, is_string_dtype
 
 
 class ReductionState(NamedTuple):
@@ -587,6 +588,15 @@ def _selection_init(
     return SelectionState(np.full(n_groups, fill_value, out_dtype), np.ones(n_groups, np.bool_))
 
 
+def _is_extreme_placeable(dtype: np.dtype | None) -> bool:
+    """Whether the driver of min or max takes the values: strings go to the
+    numpy implementation, which is the faster one at every width.  The select
+    form of the kernel tests every string for a nan by comparing it with
+    itself - numba's ``==`` of strings, in the square of their width - and
+    writes it whole for every row."""
+    return not is_string_dtype(dtype)
+
+
 def _max_update(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # select form: the branchy form compiles ~15x slower under numba >= 0.66;
     # out[ri] and the comparison are read into locals first (a call in the
@@ -684,6 +694,8 @@ max_k = build_kernel(
     combine_nan=_max_combine_nan,
     rule=rule_same,
     fill_default=np.nan,
+    fallback=aggregate_np,
+    placeable=_is_extreme_placeable,
     doc="Maximum value of every group",
     state_bytes=_reduction_state_bytes,
 )
@@ -717,6 +729,8 @@ min_k = build_kernel(
     combine_nan=_min_combine_nan,
     rule=rule_same,
     fill_default=np.nan,
+    fallback=aggregate_np,
+    placeable=_is_extreme_placeable,
     doc="Minimum value of every group",
     state_bytes=_reduction_state_bytes,
 )

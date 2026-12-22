@@ -68,6 +68,10 @@ def compose_words(rng, n_values, n_words, letters="abcdefghij", prefix=""):
     return words[rng.integers(0, n_words, n_values)]
 
 
+# the arguments of its own a function over strings needs
+OWN_ARGUMENTS = {"topk": {"k": 3}}
+
+
 # the forms of a column of strings: numpy's strings, and the objects pandas hands over (cast into them)
 all_string_forms = pytest.mark.parametrize("form", [str, object], ids=["str", "object"])
 
@@ -123,14 +127,15 @@ def test_array_hands_out_strings_of_every_group(impl, form):
     ids=["few", "many", "long", "two-byte", "four-byte", "big-endian"],
 )
 @pytest.mark.parametrize(
-    "func", ["min", "max", "first", "last", "argmin", "argmax", "len", "nunique", "mode", "nanmin", "nanmax"]
+    "func", ["min", "max", "first", "last", "argmin", "argmax", "len", "nunique", "mode", "nanmin", "nanmax", "topk"]
 )
 def test_function_matches_group_loop_on_strings(impl, rng, func, n_values, letters, prefix, byteorder):
     group_idx = rng.integers(0, 40, n_values)
     values = compose_words(rng, n_values, 60, letters, prefix)
     values = values.astype(values.dtype.newbyteorder(byteorder), copy=False)
-    actual = aggregate_strings(impl, group_idx, values, func=func, size=40)
-    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, values, func=func, size=40))
+    kwargs = OWN_ARGUMENTS.get(func, {})
+    actual = aggregate_strings(impl, group_idx, values, func=func, size=40, **kwargs)
+    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, values, func=func, size=40, **kwargs))
 
 
 @pytest.mark.parametrize(
@@ -356,13 +361,17 @@ def test_kernel_sorts_strings_from_jitted_code(impl):
 
 @numba_only("only the numba backend has kernels")
 @pytest.mark.parametrize("jitted", [False, True], ids=["python", "jitted"])
-@pytest.mark.parametrize("kernel", ["nunique", "nannunique", "mode"])
+@pytest.mark.parametrize(
+    "kernel", ["nunique", "nannunique", "mode", "min", "max", "nanmin", "nanmax", "argmin", "argmax"]
+)
 # the dtype of the longest word, and a wide one whose nuls pad every word
 @pytest.mark.parametrize("dtype", ["U9", "U100"])
-def test_hashing_kernel_matches_group_loop_on_strings(impl, rng, kernel, jitted, dtype):
-    """The kernels that count in a hash table take strings from python and
-    from compiled code; a tie of the mode goes to the smallest string, a
-    skipped row counts nothing, a group without a value holds the fill."""
+def test_kernel_matches_group_loop_on_strings(impl, rng, kernel, jitted, dtype):
+    """The kernels that count in a hash table or compare strings take them
+    from python and from compiled code (``aggregate`` hands the min and the
+    max of strings to the numpy backend); a tie of the mode goes to the
+    smallest string, a skipped row counts nothing, a group without a value
+    holds the fill."""
     group_idx = rng.integers(-1, 40, 500)
     values = ORDERED_WORDS.astype(dtype)[rng.integers(0, len(ORDERED_WORDS), 500)]
     function = getattr(npg_numba, kernel)

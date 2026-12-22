@@ -13,7 +13,7 @@ from numpy_groupies.npg_numba.kernel.build import build_custom_kernel
 from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_too_large_for_size, read_itemsize
 from numpy_groupies.npg_numba.kernel.rules import rule_int64
 from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
-from numpy_groupies.npg_numba.ordering import is_less
+from numpy_groupies.npg_numba.ordering import is_less, is_missing
 from numpy_groupies.validation import NEGATIVE_INDICES, check_size_fits_memory, count_groups
 
 # argmax/argmin run outside build_kernel (the per-element update call costs
@@ -61,12 +61,12 @@ def _arg_scan_factory(nans: bool, greater: bool) -> Callable[..., int]:
             # resolved into a local before the branch (872 against 1004 us per
             # million values); a poisoned group's running value is not equal
             # to itself
-            live = cur == cur
+            live = not is_missing(cur)
             if greater:
                 best = live and is_less(cur, val)
             else:
                 best = live and is_less(val, cur)
-            if val != val:
+            if is_missing(val):
                 if not nans:
                     pending[ri] = False
                     running[ri] = val

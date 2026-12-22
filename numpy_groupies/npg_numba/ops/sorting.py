@@ -20,7 +20,7 @@ from numpy_groupies.npg_numba.kernel.build import (
 from numpy_groupies.npg_numba.kernel.checks import read_itemsize, resolve_max_groups
 from numpy_groupies.npg_numba.kernel.rules import rule_same
 from numpy_groupies.npg_numba.mt import MachineLimits
-from numpy_groupies.npg_numba.ordering import is_less
+from numpy_groupies.npg_numba.ordering import is_less, is_missing
 from numpy_groupies.validation import check_size_fits_memory, count_groups
 
 # ns per value of the sequential sort, measured 28-45 on one thread (100,000 to
@@ -45,12 +45,12 @@ def _order_by_nan_insertion(a_sorted: npt.NDArray[np.number], begin: int, size_g
         j = i - 1
         while j >= 0:
             w = a_sorted[begin + j]
-            if v != v:
+            if is_missing(v):
                 before = False
-            elif w != w:
+            elif is_missing(w):
                 before = True
             else:
-                before = v < w
+                before = is_less(v, w)
             if not before:
                 break
             a_sorted[begin + j + 1] = a_sorted[begin + j]
@@ -62,7 +62,7 @@ def _order_by_nan_insertion(a_sorted: npt.NDArray[np.number], begin: int, size_g
 def _count_ahead_of_nans(a_sorted: npt.NDArray[np.number], begin: int, size_g: int) -> int:
     """The values of an ordered block ahead of its nans."""
     m = size_g
-    while m > 0 and a_sorted[begin + m - 1] != a_sorted[begin + m - 1]:
+    while m > 0 and is_missing(a_sorted[begin + m - 1]):
         m -= 1
     return m
 
@@ -249,7 +249,7 @@ def _compact_valid(block: npt.NDArray[np.number], begin: int, m: int) -> int:
     good = 0
     for i in range(begin, begin + m):
         v = block[i]
-        if v == v:
+        if not is_missing(v):
             block[begin + good] = v
             good += 1
     return good
