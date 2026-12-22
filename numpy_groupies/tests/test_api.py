@@ -46,6 +46,7 @@ from numpy_groupies.validation import (
     FUNCTION_TAKES_NO_ARGUMENT,
     OUT_ONLY_NUMBA,
     PUREPY_DTYPE_NOT_PYTHON_NUMBER,
+    PUREPY_INTEGER_BEYOND_FLOATS,
     RESULT_BEYOND_MEMORY,
     TEMPORAL_VALUES_NOT_SUPPORTED,
 )
@@ -763,6 +764,18 @@ def test_pure_python_path_refuses_numpy_dtype(func):
     caller alike: the answer is python numbers, which have no width."""
     with pytest.raises(TypeError, match=re.escape(PUREPY_DTYPE_NOT_PYTHON_NUMBER.format(dtype=np.float64))):
         npg_purepy.aggregate(np.array([0, 0]), [1.0, 2.0], func=func, dtype=np.float64)
+
+
+@pytest.mark.parametrize(
+    "values", [[2**1100, 1.5], [2**1100, 1j], [1j, -(2**1100)]], ids=["float", "complex", "complex first"]
+)
+@pytest.mark.parametrize("func", ["sum", "len"])
+def test_pure_python_path_refuses_integer_beyond_floats(values, func):
+    """A python int beyond the floats among floats or complex numbers, which are computed in floats, is out of
+    their range - for every function, as the values are read before anything is computed."""
+    beyond = next(value for value in values if isinstance(value, int))
+    with pytest.raises(OutOfRangeError, match=re.escape(PUREPY_INTEGER_BEYOND_FLOATS.format(value=beyond))):
+        npg_purepy.aggregate(np.array([0, 0]), values, func=func)
 
 
 # the functions of one number a group, whose kind the reference answers
