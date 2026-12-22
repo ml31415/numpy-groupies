@@ -448,7 +448,7 @@ _ANSWERED_CALLS = [
     # float32 values asked for in float16, and float16 values, which numba widens to float32 (it has no
     # float16): computed in float32 and rounded once
     *_calls(NOT_IN_FLOAT16, ROWS_4, dtype=np.float16)({"func": "sum"}, {"func": "mean"}),
-    *_calls(NOT_IN_FLOAT16.astype(np.float16), ROWS_4, dtype=np.float16)({"func": "max"}),
+    *_calls(NOT_IN_FLOAT16.astype(np.float16), ROWS_4, dtype=np.float16)({"func": "max"}, {"func": "trapezoid"}),
     *_calls(SPREAD_OF_SQUARES_BEYOND_FLOAT16, ROWS_4, dtype=np.float16)({"func": "var"}, {"func": "nanstd"}),
     # a running function in float16 as well, from values of every float dtype and integers, its fill in a skipped
     # row; a derived dtype float16 holds (an extreme of int8 values or of flags) is computed in float32
