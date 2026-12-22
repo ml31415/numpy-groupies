@@ -517,7 +517,8 @@ follow the labels. The nan is a value like any other and gets a label of its own
 no sentinel for the missing values. `npg.factorize` is the same function under the name pandas gives it. The labels are
 `intp` unless `dtype=` asks for another integer dtype — `np.int32` halves their memory, an unsigned one is taken as
 well. A dtype too narrow for the number of the values is refused with an `OutOfRangeError`, which is an `OverflowError`:
-every value might be one of its own.
+every value might be one of its own. A dtype of a non-native byte order (`">i8"` on a little-endian machine) is refused
+with a `ValueError` before anything is computed, as by `aggregate`: cast the labels.
 
 Every dtype is taken: the integers, the floats, the complex values, the dates and the durations, the fixed-width strings
 and the objects — the strings of a pandas column, most of all. The objects are told apart by their hash and their
