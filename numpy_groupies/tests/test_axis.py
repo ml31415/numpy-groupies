@@ -14,8 +14,10 @@ from numpy_groupies.reference import (
     aggregate_ref_along_axis,
 )
 from numpy_groupies.tests.helpers import (
+    assert_refuses_alike,
     assert_same_result,
     func_list,
+    not_purepy,
     random_group_idx,
     random_values,
 )
@@ -329,6 +331,84 @@ def test_axis_refuses_label_beyond_size(impl, group_idx):
     a = np.arange(6.0).reshape(2, 3)
     with pytest.raises(ValueError, match=re.escape(TOO_LARGE_FOR_SIZE.format(size=2))):
         impl.aggregate(np.array(group_idx), a, func="sum", axis=1, size=2)
+
+
+# labels beyond their size, and cells beyond the memory or beyond what intp numbers, that numpy's
+# ravel_multi_index and the offsets of the labels along the last axis would refuse in their words or wrap
+_BEYOND_SIZE_OR_MEMORY = [
+    ("labels of two dimensions beyond dimension 0", np.array([[0, 5], [0, 1]]), np.ones(2), {"size": (3, 2)}),
+    ("labels of two dimensions beyond dimension 1", np.array([[0, 1], [0, 5]]), np.ones(2), {"size": (3, 2)}),
+    (
+        "labels of two dimensions beyond dimension 1 in F order",
+        np.array([[0, 1], [0, 5]]),
+        np.ones(2),
+        {"size": (3, 2), "order": "F"},
+    ),
+    (
+        "labels of two dimensions beyond dimension 0 beside a skipped row",
+        np.array([[0, 5, -1], [0, 1, 1]]),
+        np.ones(3),
+        {"size": (3, 2), "skip_negative_idx": True},
+    ),
+    (
+        "a size of two dimensions beyond the memory",
+        np.array([[0, 1], [0, 1]]),
+        np.ones(2),
+        {"size": (2**40, 2**40)},
+    ),
+    (
+        "labels of two dimensions beyond a size beyond the memory",
+        np.array([[0, 1], [0, 2**41]]),
+        np.ones(2),
+        {"size": (2**40, 2**40)},
+    ),
+    (
+        "a size of two dimensions beyond intp of a result per row",
+        np.array([[0, 1], [0, 1]]),
+        np.ones(2),
+        {"func": "cumsum", "size": (2**40, 2**40)},
+    ),
+    (
+        "a label along axis 0 beyond intp of a result per row",
+        np.array([0, 2**62, 1]),
+        np.ones((3, 2)),
+        {"func": "cumsum", "axis": 0},
+    ),
+    (
+        "a uint64 label along axis 1 beyond intp of a result per row",
+        np.array([0, 2**63, 1], dtype=np.uint64),
+        np.ones((2, 3)),
+        {"func": "cumsum", "axis": 1},
+    ),
+    # (the offset of the fourth row wrapped its label 2**62 onto the label 3 of the first)
+    (
+        "labels along axis 1 whose offsets wrap into another row",
+        np.array([3, 2**62]),
+        np.arange(1.0, 9.0).reshape(4, 2),
+        {"func": "cumsum", "axis": 1},
+    ),
+    (
+        "a label along an axis beyond a size beyond the memory",
+        np.array([0, 2**62 + 5, 1]),
+        np.ones((3, 2)),
+        {"axis": 0, "size": 2**62},
+    ),
+]
+
+
+@not_purepy("pure python takes no axis and no labels of two dimensions")
+@pytest.mark.parametrize(
+    ("group_idx", "a", "kwargs"),
+    [case[1:] for case in _BEYOND_SIZE_OR_MEMORY],
+    ids=[case[0] for case in _BEYOND_SIZE_OR_MEMORY],
+)
+def test_labels_beyond_the_size_or_the_memory_are_refused_as_the_reference_refuses(impl, group_idx, a, kwargs):
+    """A label beyond its dimension of the size is refused as one beyond the size, also where the size is
+    beyond the memory; cells beyond the memory, and the cells of a result per row beyond what intp numbers,
+    are refused by the rule of the memory."""
+    kwargs = {"func": "sum"} | kwargs
+    reference = aggregate_ref_along_axis if "axis" in kwargs else aggregate_ref
+    assert_refuses_alike(lambda: impl.aggregate(group_idx, a, **kwargs), lambda: reference(group_idx, a, **kwargs))
 
 
 @pytest.mark.parametrize("func", ["argmax", "argmin", "nanargmax", "nanargmin"])

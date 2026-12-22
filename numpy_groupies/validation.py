@@ -65,6 +65,8 @@ TOO_LARGE = "one or more indices are too large"
 TOO_LARGE_FOR_SIZE = f"{TOO_LARGE} for size {{size}}"
 # the same sentence for the compiled code, which can only concatenate and call ``str()``
 TOO_LARGE_SIZE_PREFIX = f"{TOO_LARGE} for size "
+# a row of labels of two dimensions beyond its dimension of the size
+TOO_LARGE_FOR_DIMENSION = f"{TOO_LARGE} for size {{size}} of dimension {{dim}}"
 
 # the values of a call
 LENGTH_MISMATCH = "group_idx and a must be of the same length"
@@ -387,6 +389,18 @@ def check_size_fits_memory(group_idx: npt.NDArray[np.integer] | Sequence[int], s
     if is_result_beyond_memory(size, itemsize) and count_groups(group_idx) > size:
         raise ValueError(TOO_LARGE_FOR_SIZE.format(size=size))
     check_result_fits_memory(size, itemsize)
+
+
+def check_labels_fit_dimensions(group_idx: Iterable[npt.NDArray[np.integer]], size: Sequence[int]) -> None:
+    """Refuse labels of two dimensions with a row that names a group beyond its dimension of the size, in
+    the words of labels of one dimension beyond their size, with the dimension named.  A row of no label
+    names no group.  The labels ``[[0, 5], [0, 1]]`` are refused for the size ``(3, 2)``: dimension 0
+    holds 3 groups.
+    """
+    for dim, (row, length) in enumerate(zip(group_idx, size)):
+        n_groups = count_groups(row)
+        if n_groups and n_groups > length:
+            raise ValueError(TOO_LARGE_FOR_DIMENSION.format(size=length, dim=dim))
 
 
 # the bytes a result array may take: the memory of the machine (the smaller of the physical memory and the

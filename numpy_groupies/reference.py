@@ -11,6 +11,7 @@ use it (the ``grouploop`` column).
 """
 
 import datetime
+import math
 from collections.abc import Callable
 from fractions import Fraction
 from typing import Any, NamedTuple, cast
@@ -39,10 +40,13 @@ from numpy_groupies.validation import (
     OUTPUT_SIZE_NOT_SCALAR,
     REFERENCE_FUNCTION_UNKNOWN,
     REFERENCE_NEEDS_SIZE,
+    RESULT_BEYOND_MEMORY,
     TEMPORAL_FUNCTION_REFUSED,
     TEMPORAL_KINDS,
+    TOO_LARGE_FOR_DIMENSION,
     TOO_LARGE_FOR_SIZE,
     TOPK_NEEDS_FLAT_GROUP_IDX,
+    OutOfRangeError,
     check_fill_is_one_value,
     check_fill_kind,
     check_filling_with_none,
@@ -627,6 +631,13 @@ def _refuse_a_topk_out_of_a_matrix(name: str | None, ndim_result: int) -> None:
         raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX)
 
 
+def _refuse_cells_int64_does_not_number(n_cells: int) -> None:
+    """Refuse more cells than int64 numbers: the groups of every cell are numbered in it, also where the
+    answer has one value per item, and that many cells are beyond the memory of any machine."""
+    if n_cells > np.iinfo(np.int64).max:
+        raise OutOfRangeError(RESULT_BEYOND_MEMORY)
+
+
 def _refuse_one_per_item_out_of_a_matrix(name: str | None, n_items: int, out_shape: tuple[int, ...]) -> None:
     """Refuse an answer per item laid into a multi-dimensional size with a different number of cells than items."""
     n_cells = int(np.prod(out_shape))
@@ -921,9 +932,15 @@ def _resolve_labels(
         out_shape = (n_groups,)
     else:
         out_shape = tuple(int(dim) for dim in size)
-        n_groups = int(np.prod(out_shape))
+        n_groups = math.prod(out_shape)
     if group_idx.ndim <= 1 and rows.size and int(group_idx[rows].max()) >= n_groups:
         raise ValueError(TOO_LARGE_FOR_SIZE.format(size=n_groups))
+    if group_idx.ndim > 1:
+        # a row of labels names the groups of its own dimension of the size, and no more
+        for dim, (row, length) in enumerate(zip(group_idx[:, rows], out_shape)):
+            if row.size and int(row.max()) >= length:
+                raise ValueError(TOO_LARGE_FOR_DIMENSION.format(size=length, dim=dim))
+        _refuse_cells_int64_does_not_number(n_groups)
     if a.ndim == 1 and a.shape[0] != group_idx.shape[-1]:
         raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
     labels = (
@@ -1138,12 +1155,16 @@ def aggregate_ref_along_axis(
         n_groups = max(int(labels.max()) + 1, 0) if labels.size else 0
     else:
         n_groups = int(size)
+        # the labels against the size before the memory it asks for: a label beyond it is refused as such
+        _resolve_labels(labels, np.zeros(moved.shape[-1]), n_groups, kwargs.get("skip_negative_idx", False), "C")
+    # the answer of all the slices: the groups along the axis in every cell across it
+    n_cells = n_groups * int(np.prod(moved.shape[:-1]))
     if name not in _REF_ONE_PER_ITEM:
-        # the answer of all the slices: the groups along the axis in every cell across it
         k = resolve_topk_count(kwargs.get("k", 5)) if name == "topk" else 1
         out_dtype = _resolve_dtype_before_the_loop(str(name), _REF_FUNCS.get(str(name)), a, kwargs.get("dtype"))
-        n_cells = n_groups * int(np.prod(moved.shape[:-1]))
         check_result_fits_memory(n_cells, out_dtype.itemsize * k)
+    else:
+        _refuse_cells_int64_does_not_number(n_cells)
     results = [
         aggregate_ref(labels, moved[index], func=func, size=n_groups, **kwargs)
         for index in np.ndindex(*moved.shape[:-1])

@@ -68,8 +68,12 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 - The message is one sentence that points to `npg.to_labels`, the same in every implementation, the kernels and the
   reference. A `uint64` label beyond `int64` is refused by this rule.
 - A label beyond a size that is itself beyond the memory is refused as a label beyond the size, in every implementation.
+  A row of labels of two dimensions beyond its dimension of the size is refused in the same words, with the dimension
+  named.
 - A result with one value per row (`cumsum`, `sort`) has no cell per group and is not refused by this rule; the Numba
-  kernels, which keep a state with a cell per group for it, refuse it the same way.
+  kernels, which keep a state with a cell per group for it, refuse it the same way. Where its labels are numbered in
+  cells (labels of two dimensions, labels along an axis), more cells than `int64` numbers are refused by this rule as
+  well.
 
 ## The dtype of the result
 
