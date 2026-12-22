@@ -917,9 +917,24 @@ _LADDER_EDGES = [
     (np.bool_, 0, 1, np.int8),
     (np.int8, 1, 0, np.int8),
     (np.int8, 1, 1, np.int32),
+    # the negative end of int8 decides: int32 holds the sum of 2**24 rows of -128, not of one row more
+    (np.int8, 2**24, 0, np.int32),
+    (np.int8, 2**24, 1, np.int64),
 ]
+# the rows beyond which a case of the ladder takes seconds
+_LADDER_MANY_ROWS = 2**20
 
 
+def _is_repeated_case_of_many_rows(impl, func, fill_value, size, in_groups, skipped, labels_dtype):
+    """Whether a case of many rows asks what a case of few rows asks already: the fill, the size, the
+    dtype of the labels and the nan variants do not move the edge, and pure python derives no dtype."""
+    if in_groups + skipped <= _LADDER_MANY_ROWS:
+        return False
+    is_plain = fill_value is DEFAULT_FILL_VALUE and size is None and labels_dtype is np.int64
+    return is_purepy(impl) or func.startswith("nan") or not is_plain
+
+
+@deselect_when(_is_repeated_case_of_many_rows, reason="see _is_repeated_case_of_many_rows")
 @pytest.mark.parametrize("func", ["sum", "nansum", "cumsum", "nancumsum"])
 @pytest.mark.parametrize("fill_value", [DEFAULT_FILL_VALUE, 100, 200])
 @pytest.mark.parametrize("size", [None, 2])
