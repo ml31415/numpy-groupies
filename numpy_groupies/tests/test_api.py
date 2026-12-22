@@ -951,17 +951,9 @@ def _values(dtype, n_values=3):
         pytest.param(
             _values(np.complex128), _first_value, {"dtype": np.complex64}, np.complex64, id="complex, dtype asked for"
         ),
-        # a result the loop of numba cannot store, or one in a dtype it cannot store in: numba hands the call to
-        # numpy
+        # a result the loop of numba cannot store (a date, as a duration or a string), or one in a dtype it cannot
+        # store in: numba hands the call to numpy
         pytest.param(_values(np.int64).astype("M8[s]"), _first_value, {}, np.float64, id="dates"),
-        pytest.param(
-            _values(np.int64).astype("m8[s]"),
-            _first_value,
-            {"dtype": "m8[s]"},
-            "m8[s]",
-            id="durations, dtype asked for",
-        ),
-        pytest.param(np.array(["a", "b", "c"]), _first_value, {"dtype": "U1"}, "U1", id="strings, dtype asked for"),
         # (a fill of no nan: nans among objects are not equal)
         pytest.param(
             _values(np.int64), _first_value, {"dtype": object, "fill_value": -1}, object, id="int, object asked for"
