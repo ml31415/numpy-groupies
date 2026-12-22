@@ -4,6 +4,8 @@ Every call sits in one list: refused (every backend refuses as the loop does, in
 answered (every backend answers alike). Words of a refusal are pinned in ``test_validation``.
 """
 
+from decimal import Decimal
+
 import numpy as np
 import pytest
 
@@ -320,6 +322,10 @@ _REFUSED_CALLS = [
     ),
     *_calls(np.array([], dtype=float), np.array([], dtype=int))({"func": "argmax", "fill_value": 2.5}),
     *_calls(FLOATS, np.array([[0, -1, 1], [0, 0, 1]]))({"func": "argmax", "fill_value": 2.5, "size": (2, 2)}),
+    # a list numpy reads as objects is read with the input, after the fill: a wrong fill is refused first; an
+    # object array is refused by its dtype first
+    *_calls([Decimal(1), 2.0, 3.0])({"func": "len", "fill_value": 2.5}, {"func": "argmax", "fill_value": 2.5}),
+    *_calls(np.array([Decimal(1), 2.0, 3.0], dtype=object))({"func": "len", "fill_value": 2.5}),
     # a list of values has no dtype before its validation: the kind of a fill
     # is asked after its length
     *_calls([1.0, 2.0])(
@@ -659,6 +665,8 @@ _REFUSED_CALLS_ALONG_AXIS = [
     (np.array([0, 2**63, 1], dtype=np.uint64), np.ones((2, 3)), {"func": "sum", "axis": 1}),
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "dtype": ">f8", "axis": 1}),
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "size": 3.0, "axis": 1}),
+    # a list numpy reads as objects is read with the input, after the fill
+    (GROUP_IDX, [[Decimal(1), 2.0, 3.0], [1.0, 2.0, 3.0]], {"func": "len", "fill_value": 2.5, "axis": 1}),
 ]
 _ANSWERED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "fill_value": 1.5, "axis": 1}),
