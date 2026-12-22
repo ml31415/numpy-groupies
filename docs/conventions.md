@@ -12,8 +12,7 @@ marked *Open*.
 
 They stand in the order of a call: what goes in (arguments, labels, values), what comes out (the size, the dtype and
 the fill of the result), what holds for a kind of values (nan and zeros, complex values, dates and durations), the
-callables of the caller, and what holds for one implementation alone. Inside a section the main rule comes first and
-the edge cases come last.
+callables of the caller, and what holds for one implementation alone.
 
 ### Principles
 
@@ -110,13 +109,13 @@ Edge cases:
   its list holds.
 - The memory is read once at import (`numpy_groupies.machine`): the smaller of the physical memory and the limit of the
   cgroup of the process, or the largest `int64` as the number of bytes where the system names neither.
+
+Edge cases:
+
 - A result with one value per row (`cumsum`, `sort`) has no cell per group and is not refused by this rule; the Numba
   kernels, which keep a state with a cell per group for it, refuse it the same way. Where its labels are numbered in
   cells (labels of two dimensions, labels along an axis), more cells than `int64` numbers are refused by this rule as
   well.
-
-Edge cases:
-
 - A `uint64` label beyond `int64` is refused by this rule.
 - A label beyond a size that is itself beyond the memory is refused as a label beyond the size, in every implementation.
   A row of labels of two dimensions beyond its dimension of the size is refused in the same words, with the dimension
@@ -151,10 +150,10 @@ Edge cases:
   `[1, 2, 3]` in `int8` is `6`. Positions and counts are checked on the result, not on the number of rows.
 - **A float result takes no integer dtype**: a `TypeError`. This holds for float values in any function, and for the
   `mean`, `var`, `std`, `median`, `quantile` and their relatives of integers.
-- A float result asked for in a narrower float dtype is rounded to it once, in every function, as it is of the same
-  kind (`float64` values, `dtype=float32`); so is a result asked for in a narrower complex dtype. Real values in it are
-  computed in the complex dtype whose parts hold their result (`float64` values with `dtype=complex64` in
-  `complex128`), their products in the float dtype of those parts (in `float64`); what they give is in
+- A float result asked for in a narrower float dtype is rounded to it once, in every function, as it is of the same kind
+  (`float64` values, `dtype=float32`); so is a float or complex result asked for in a narrower complex dtype. Real
+  values in it are computed in the complex dtype whose parts hold their result (`float64` values with `dtype=complex64`
+  in `complex128`), their products in the float dtype of those parts (in `float64`); what they give is in
   [Complex values](#complex-values).
 - `dtype=object` is a `TypeError`, except for `array` and callables. `sort` and `topk` take no `dtype`.
 - An extreme of floats (`min`, `max`, their running and nan forms) is one of the values, exact in their dtype: Numba
@@ -254,8 +253,8 @@ Edge cases:
   `TypeError`.
 - **A result of dates or durations follows the rules of `first` of them**: a callable that returns dates (durations)
   gives a result of dates (durations) in the dtype of its results, `NaT` as the default fill, also in a `dtype=` of
-  dates or durations asked for. The fill is read as the one of `first` ([Dates and durations](#dates-and-durations)), in
-  the unit of the result and a nan as `NaT`; any other fill is a `TypeError`. A date for one group and a number, a
+  dates or durations asked for. The fill is read as `first` reads it ([Dates and durations](#dates-and-durations)), in
+  the unit of the result; a nan is `NaT`, and any other fill is a `TypeError`. A date for one group and a number, a
   duration or a date of another unit for another is a `TypeError`, and so for durations.
 - A callable Numba cannot compile (a callable object, a `functools.partial`, `np.ptp`, a function it fails to compile
   for the values), and a call whose result its loop cannot store (no number or flag, a `dtype=` of no number or
