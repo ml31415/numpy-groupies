@@ -890,11 +890,17 @@ def _real_of_a_pair(group):
     return group[0].real if len(group) > 1 else group[0]
 
 
+def _a_string(group):
+    return "a"
+
+
 _first_value_compiled = nb.njit(_first_value)
 
 
 # every label negative and skipped: no group has a value
 _EVERY_ROW_SKIPPED = {"skip_negative_idx": True}
+
+_STRINGS = np.array(["a", "bb", "ccc"])
 
 
 def _values(dtype, n_values=3):
@@ -970,6 +976,12 @@ def _values(dtype, n_values=3):
         ),
         pytest.param(_values(np.float64), _first_value, {"dtype": np.float16}, np.float16, id="float16 asked for"),
         pytest.param(_values(np.complex128), _first_value, {"dtype": float}, np.float64, id="complex, float asked for"),
+        # a result of strings, as of the named functions that hand out strings: as wide as the longest string and
+        # the fill, the empty string as the default fill, also in a dtype asked for and where no group has a value
+        pytest.param(_STRINGS, _first_value, {}, "U3", id="strings"),
+        pytest.param(_STRINGS, _first_value, {"fill_value": "longer"}, "U6", id="strings, longer fill"),
+        pytest.param(_values(np.int64), _a_string, {"dtype": "U3"}, "U3", id="string, U3 asked for"),
+        pytest.param(_values(np.int64, 0), _a_string, {}, "U1", id="string of no values"),
     ],
 )
 @deselect_when(

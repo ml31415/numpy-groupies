@@ -29,6 +29,7 @@ from numpy_groupies.registry import FuncName
 from numpy_groupies.typing import RavelOrder
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
+    CALLABLE_RESULT_NOT_A_STRING,
     FILL_NOT_POSITION,
     FILL_TEMPORAL_NOT_POSITION_OR_COUNT,
     GROUP_IDX_TOO_MANY_DIMS,
@@ -424,9 +425,10 @@ def _callers_call(func: Callable[..., Any]) -> Callable[..., Any]:
 def _resolve_callers_dtype(func: Any, results: list[Any], values_dtype: np.dtype) -> np.dtype:
     """The dtype of the answer of a callable of the caller where none was asked for: the dtype numpy gives its
     answers together; where no group answers, the dtype of its answer for no values. Where the callable
-    refuses no values, or the answers are no numbers, float and complex values keep their dtype and other
-    values answer float64.
-    Example: ``np.sum(x)`` of int64 values answers int64, ``np.mean(x)`` float64.
+    refuses no values, or the answers are neither numbers nor strings, float and complex values keep their
+    dtype and other values answer float64. Strings are the answers of every group or of none.
+    Example: ``np.sum(x)`` of int64 values answers int64, ``np.mean(x)`` float64, ``x[0]`` of strings their
+    dtype.
     """
     if not results:
         # no group answers: the callable asked for no values of their dtype, where it answers them
@@ -435,7 +437,13 @@ def _resolve_callers_dtype(func: Any, results: list[Any], values_dtype: np.dtype
         except Exception:  # noqa: BLE001 - any refusal of no values by the callable of the caller
             results = []
     results_dtype: np.dtype | None = np.asarray(results).dtype if results else None
-    if results_dtype is not None and results_dtype.kind in "biufc":
+    if results_dtype is not None and results_dtype.kind == "U":
+        # numpy would make strings of the answers beside the strings
+        for value in results:
+            if not isinstance(value, str):
+                func_name = getattr(func, "__name__", func)
+                raise TypeError(CALLABLE_RESULT_NOT_A_STRING.format(func=func_name, value=value))
+    if results_dtype is not None and results_dtype.kind in "biufcU":
         return results_dtype
     return values_dtype if values_dtype.kind in "fc" else np.dtype(np.float64)
 

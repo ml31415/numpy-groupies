@@ -318,7 +318,12 @@ _REFUSED_CALLS = [
         {"func": "sum", "fill_value": np.datetime64(1, "D")},
         {"func": "argmax", "fill_value": np.datetime64(1, "D")},
     ),
-    *_calls(["a", "bb", "c"])({"func": "first", "dtype": "U1"}),
+    # a result of strings holds strings alone, of a named function and of a callable of the caller alike
+    *_calls(["a", "bb", "c"])(
+        {"func": "first", "dtype": "U1"},
+        {"func": lambda values: values[0], "fill_value": 0},
+        {"func": lambda values: values[0] if len(values) > 1 else 1},
+    ),
     # an answer larger than the memory of the machine, refused before it is
     # allocated: of a label, of a size, of the rows of k of a topk, of a label
     # of uint64 beyond int64 (the compiled count of numba sees it before any cast)

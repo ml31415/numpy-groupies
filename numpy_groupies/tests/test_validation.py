@@ -24,6 +24,7 @@ from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
     LossyConversionError,
     OutOfRangeError,
+    check_callable_results_are_strings,
     check_complex_dtype,
     check_fill_is_one_value,
     check_fill_kind,
@@ -1022,6 +1023,13 @@ def test_check_string_function():
     assert str(raised.value).startswith(
         "sum is not defined for strings - they are counted, ordered and handed out, by: "
     )
+
+
+def test_check_callable_results_are_strings():
+    check_callable_results_are_strings(len, ["a", np.str_("bb")])
+    with pytest.raises(TypeError) as raised:
+        check_callable_results_are_strings(len, ["a", 1])
+    assert str(raised.value) == "the callable len answers strings, and a result of strings holds strings alone, not 1"
 
 
 def test_rule_book_imports_neither_numpy_nor_numba_nor_a_backend():
