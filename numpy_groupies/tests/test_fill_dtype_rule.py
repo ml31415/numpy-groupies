@@ -70,6 +70,9 @@ CLOSE_BEYOND_2_53_UNSIGNED = CLOSE_BEYOND_2_53.astype(np.uint64)
 JUST_BEYOND_2_53_UNSIGNED = np.array([2**53 + 1], dtype=np.uint64)
 # integers whose moments float64 holds in three rows and not in five: the rows of the call count, skipped rows not
 COUNTED_BY_THE_CALL = np.array([2**51, 0, 1, 5, 7])
+# the ends of int64 and of uint64: their deviations from one another int64 does not hold
+SPAN_BEYOND_INT64 = np.array([np.iinfo(np.int64).min, np.iinfo(np.int64).max])
+SPAN_BEYOND_INT64_UNSIGNED = np.array([0, np.iinfo(np.uint64).max], dtype=np.uint64)
 
 
 # every function of an answer of the values or of their sums, with the labels
@@ -409,6 +412,10 @@ _REFUSED_CALLS = [
     *_calls(CLOSE_BEYOND_2_53_UNSIGNED, ROWS_4)({"func": "kurt"}),
     *_calls(JUST_BEYOND_2_53_UNSIGNED, np.array([0]))({"func": "skew"}),
     *_calls(COUNTED_BY_THE_CALL, np.array([0, 0, 0, 1, 1]))({"func": "skew"}),
+    # the spreads of integers whose deviations int64 would not hold: the span of the values of the call, also where
+    # those of every group are narrower
+    *_calls(SPAN_BEYOND_INT64, np.array([0, 1]))({"func": "var"}, {"func": "nanstd"}),
+    *_calls(SPAN_BEYOND_INT64_UNSIGNED, np.array([0, 1]))({"func": "std"}),
     # a dtype of a non-native byte order, of a named function and of a callable of the caller alike
     *_calls(INTS, dtype=">f8")({"func": "sum"}, {"func": lambda values: values[0]}),
     *_calls(INTS, dtype=np.dtype(">i4"))({"func": "argmax"}),
@@ -666,6 +673,15 @@ _ANSWERED_CALLS = [
     *_calls(FLOATS)({"func": "sum", "size": np.uint8(4)}),
     # the moments of integers count no skipped row
     *_calls(COUNTED_BY_THE_CALL, np.array([0, 0, 0, -1, -1]), skip_negative_idx=True)({"func": "skew"}),
+    # the spreads of integers float64 does not tell apart: those of their exact deviations from the first value of
+    # the group, also in a wider dtype asked for
+    *_calls(CLOSE_BEYOND_2_53, ROWS_4)(
+        {"func": "var"}, {"func": "std"}, {"func": "nanvar", "ddof": 1}, {"func": "nanstd"}
+    ),
+    *_calls(CLOSE_BEYOND_2_53_UNSIGNED, ROWS_4)({"func": "var"}),
+    *_calls(CLOSE_BEYOND_2_53, ROWS_4, dtype=np.longdouble)({"func": "var"}),
+    # and their span counts no skipped row
+    *_calls(SPAN_BEYOND_INT64, np.array([0, -1]), skip_negative_idx=True)({"func": "var"}),
 ]
 
 # the calls along an axis, measured against the loop of the slices: the
@@ -686,6 +702,8 @@ _REFUSED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "size": 3.0, "axis": 1}),
     # the moments of integers count the rows of every slice
     (GROUP_IDX, np.stack([COUNTED_BY_THE_CALL[:3], COUNTED_BY_THE_CALL[2:]]), {"func": "skew", "axis": 1}),
+    # and the spreads of integers the span of every slice
+    (np.array([0, 1]), np.array([[SPAN_BEYOND_INT64[0], 0], [0, SPAN_BEYOND_INT64[1]]]), {"func": "var", "axis": 1}),
     # a list numpy reads as objects is read with the input, after the fill
     (GROUP_IDX, [[Decimal(1), 2.0, 3.0], [1.0, 2.0, 3.0]], {"func": "len", "fill_value": 2.5, "axis": 1}),
 ]

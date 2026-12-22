@@ -33,6 +33,7 @@ from numpy_groupies.validation import (
     CALLABLE_RESULT_NOT_A_STRING,
     CALLABLE_RESULT_NOT_OF_TEMPORAL_DTYPE,
     CALLABLE_RESULTS_SUBJECT,
+    EXACT_FLOAT64_INTEGER_LIMIT,
     FILL_NOT_POSITION,
     FILL_TEMPORAL_NOT_POSITION_OR_COUNT,
     GROUP_IDX_TOO_MANY_DIMS,
@@ -58,6 +59,7 @@ from numpy_groupies.validation import (
     check_filling_with_none,
     check_function_arguments,
     check_integer_mean_overflow,
+    check_integer_variance_span_overflow,
     check_integers_fit_dtype,
     check_position_or_count_fill,
     check_requested_byte_order,
@@ -319,6 +321,20 @@ def _compute_spread(spread: Callable[..., Any], values: npt.NDArray[np.number], 
         with np.errstate(over="ignore"):
             return np.float16(spread(values, ddof=ddof, dtype=np.float32))
     return spread(values, ddof=ddof)
+
+
+def _centre_integers_beyond_floats(values: npt.NDArray[np.number]) -> npt.NDArray[np.number]:
+    """Integers of a group float64 does not hold, as their deviations from the first value of the group, formed
+    exactly (uint64 values as their int64 deviations): their spread is that of the deviations, which float64
+    holds where the values collapse into equal floats. Integers within 2**53, and other values, as they are.
+    """
+    if values.dtype.kind not in "iu" or not values.size:
+        return values
+    if max(int(values.max()), -int(values.min())) <= EXACT_FLOAT64_INTEGER_LIMIT:
+        return values
+    first = int(values[0])
+    # (int64 holds them: a call whose integers span more is refused before its groups)
+    return np.array([value - first for value in values.tolist()], dtype=np.int64)
 
 
 def _var_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer], ddof: int = 0) -> Any:
@@ -748,17 +764,22 @@ def _refuse_cells_int64_does_not_number(n_cells: int) -> None:
 
 # the moments float64 computes from the powers of the deviations
 _REF_MOMENTS = frozenset({"skew", "kurt", "nanskew", "nankurt"})
+# the spreads computed from the deviations of integers from the first value of their group
+_REF_VARIANCES = frozenset({"var", "std", "nanvar", "nanstd"})
 
 
 def _refuse_inexact_moments_of_integers(
     name: str, fill_value: Any, out_dtype: np.dtype, is_requested: bool, values: np.ndarray, rows: npt.NDArray[np.intp]
 ) -> None:
     """Refuse the skewness and the kurtosis of integers where float64 would round their powers: where the
-    number of the values times their largest magnitude passes 2**53 (``check_integer_mean_overflow``). The values
-    are those of the whole call in the ``rows`` that are in a group (along the last axis), of every slice along an
-    axis - not those of one group, and no skipped row. The fill of the result is checked first, as everywhere.
+    number of the values times their largest magnitude passes 2**53 (``check_integer_mean_overflow``); and the
+    variance and the standard deviation of integers whose deviations from the first value of a group int64 would
+    not hold: where their largest and smallest value lie further apart (``check_integer_variance_span_overflow``).
+    The values are those of the whole call in the ``rows`` that are in a group (along the last axis), of every
+    slice along an axis - not those of one group, and no skipped row. The fill of the result is checked first, as
+    everywhere.
     """
-    if name not in _REF_MOMENTS or values.dtype.kind not in "iu":
+    if (name not in _REF_MOMENTS and name not in _REF_VARIANCES) or values.dtype.kind not in "iu":
         return
     # (no value, also with rows in a group beside an empty dimension along an axis: nothing to refuse)
     counted = values[..., rows]
@@ -768,7 +789,11 @@ def _refuse_inexact_moments_of_integers(
     _resolve_fill_and_dtype(
         cast("FuncName", name), fill_value, out_dtype, is_widened=not is_requested, is_requested=is_requested
     )
-    check_integer_mean_overflow(counted.size, max(int(counted.max()), -int(counted.min())))
+    low, high = int(counted.min()), int(counted.max())
+    if name in _REF_VARIANCES:
+        check_integer_variance_span_overflow(low, high)
+    else:
+        check_integer_mean_overflow(counted.size, max(high, -low))
 
 
 def _refuse_one_per_item_out_of_a_matrix(name: str | None, n_items: int, out_shape: tuple[int, ...]) -> None:
@@ -1184,8 +1209,11 @@ def aggregate_ref(
     computing = None if is_callers else _resolve_computing_dtype(name, call, a.dtype, dtype, fill_value)
 
     def _group_values(index: npt.NDArray[np.integer]) -> npt.NDArray[np.number]:
-        """The values of one group; narrow integers widened to int64/uint64, as numpy accumulates them."""
+        """The values of one group; narrow integers widened to int64/uint64, as numpy accumulates them; the
+        integers of a spread beyond float64 centred before they become numbers of another dtype."""
         values: npt.NDArray[np.number] = a[index]
+        if name in _REF_VARIANCES:
+            values = _centre_integers_beyond_floats(values)
         if computing is not None:
             return values.astype(computing)
         if is_callers:
@@ -1330,9 +1358,9 @@ def aggregate_ref_along_axis(
         k = resolve_topk_count(kwargs.get("k", 5)) if name == "topk" else 1
         out_dtype = _resolve_dtype_before_the_loop(str(name), _REF_FUNCS.get(str(name)), a, kwargs.get("dtype"))
         check_result_fits_memory(n_cells, out_dtype.itemsize * k)
-        if name in _REF_MOMENTS:
-            # the moments count the values of every slice, before a slice is computed: in the rows the labels
-            # keep, the labels refused here as the slices refuse them
+        if name in _REF_MOMENTS or name in _REF_VARIANCES:
+            # the moments and the spreads count the values of every slice, before a slice is computed: in the
+            # rows the labels keep, the labels refused here as the slices refuse them
             skip_negative_idx = kwargs.get("skip_negative_idx", False)
             rows = _resolve_labels(labels, np.zeros(moved.shape[-1]), n_groups, skip_negative_idx, "C").rows
             requested = kwargs.get("dtype") is not None
