@@ -644,7 +644,7 @@ _ANSWERED_CALLS = [
     # the running product of flags is one of integers, like numpy's
     *_calls(BOOLS)({"func": "nancumprod"}),
     # a result per row has no cell per group: a label far beyond the rows of the call asks for no memory
-    *_calls(FLOATS, SPARSE_LABELS)({"func": "cumsum"}),
+    *_calls(FLOATS, SPARSE_LABELS)({"func": "cumsum"}, {"func": "sort"}),
     # a size of an integer of numpy counts groups as a python int does
     *_calls(FLOATS)({"func": "sum", "size": np.uint8(4)}),
 ]
