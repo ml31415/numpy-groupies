@@ -29,6 +29,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.inputs import cast_into_native_order
 from numpy_groupies.npg_numba import mt
 from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern, rows_equal
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
@@ -84,7 +85,8 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike
         >>> to_labels([3, 1, 3, 2]).labels
         array([0, 1, 0, 2])
     """
-    arr = np.asanyarray(values)
+    # the values in native byte order, which numba compiles
+    arr = cast_into_native_order(np.asanyarray(values))
     if arr.ndim != 1:
         raise ValueError(VALUES_NOT_1D)
     labels_dtype = label_dtype(dtype)

@@ -18,6 +18,7 @@ import numpy.typing as npt
 
 import numpy_groupies as npg
 from numpy_groupies.functions import func_argument_names
+from numpy_groupies.inputs import cast_into_native_order
 from numpy_groupies.registry import FuncName
 from numpy_groupies.validation import (
     AGG_FUNCTION_NOT_NAMED,
@@ -259,7 +260,9 @@ def label_keys(
         span = None if label else _find_label_span(key.values, check_negative=len(keys) > 1)
         is_taken.append(span is not None)
         if span is not None:
-            labelled.append((_as_labels(key.values), np.arange(span).astype(key.values.dtype), False))
+            # (in native byte order, as ``to_labels`` answers the keys it labels)
+            values = cast_into_native_order(key.values)
+            labelled.append((_as_labels(values), np.arange(span).astype(values.dtype), False))
         elif label is False:
             raise ValueError(LABEL_KEYS_NOT_LABELS)
         else:

@@ -6,6 +6,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.inputs import cast_into_native_order
 from numpy_groupies.npg_numba import mt
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.typing import AResult
@@ -59,9 +60,11 @@ def unpack(group_idx: npt.NDArray[np.integer], ret: AResult | list[Any]) -> ARes
     if not isinstance(ret, np.ndarray):
         # a pure python result is a list - gathered like any other sequence
         ret = np.asarray(ret)
+    # the result in native byte order, as the values of aggregate()
+    native_ret: npt.NDArray[np.generic] = cast_into_native_order(ret)
     group_idx = np.asanyarray(group_idx)
-    out = np.empty(group_idx.shape + ret.shape[1:], dtype=ret.dtype)
-    return unpack_into(group_idx, ret, out)
+    out = np.empty(group_idx.shape + native_ret.shape[1:], dtype=native_ret.dtype)
+    return unpack_into(group_idx, native_ret, out)
 
 
 def unpack_into(
@@ -79,8 +82,15 @@ def unpack_into(
         raise ValueError(UNPACK_OUT_SHAPE.format(out_shape=out.shape, shape=shape))
     if out.dtype != ret.dtype:
         raise TypeError(UNPACK_OUT_DTYPE.format(out_dtype=out.dtype, dtype=ret.dtype))
-    # the values of an object array are no type compiled code knows
-    is_compiled = not ret.dtype.hasobject and group_idx.flags.c_contiguous and out.flags.c_contiguous
+    # the values of an object array are no type compiled code knows, nor arrays of another byte order (``out``
+    # is the caller's and keeps its own)
+    is_compiled = (
+        not ret.dtype.hasobject
+        and ret.dtype.isnative
+        and group_idx.dtype.isnative
+        and group_idx.flags.c_contiguous
+        and out.flags.c_contiguous
+    )
     if group_idx.ndim == 1 and ret.ndim == 1 and is_compiled:
         n_threads = mt.mt_thread_count()
         # one copy per value - nothing to accumulate, nothing to fold, and the

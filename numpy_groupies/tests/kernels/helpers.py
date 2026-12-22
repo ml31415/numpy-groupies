@@ -96,13 +96,13 @@ def kernel_result(name, values, group_idx=GROUP_IDX, size=-1, **kwargs):
     return caller(group_idx, values, size, None)
 
 
-def python_kernel_result(name, values, **kwargs):
+def python_kernel_result(name, values, group_idx=GROUP_IDX, **kwargs):
     """Call the kernel of ``name`` from python - one argument per position.
 
     The other way into the very same kernel: the same signature, the same
     compiled driver, only no jitted caller around it.
     """
-    return getattr(npg_numba, name)(GROUP_IDX, values, *_kernel_arguments(name, kwargs), -1, None)
+    return getattr(npg_numba, name)(group_idx, values, *_kernel_arguments(name, kwargs), -1, None)
 
 
 def layer2_result(name, values, **kwargs):

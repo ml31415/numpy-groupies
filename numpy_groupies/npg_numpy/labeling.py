@@ -13,6 +13,7 @@ from typing import Any, NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.inputs import cast_into_native_order
 from numpy_groupies.validation import (
     COMBINED_LABELS_TOO_MANY,
     DATETIMES_NOT_1D,
@@ -93,7 +94,8 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike
     The labels are of ``dtype`` (``intp`` by default); a dtype too narrow for the number of values is an
     ``OutOfRangeError`` (an ``OverflowError``), one that is no integer dtype a ``TypeError``.
     """
-    arr = np.asanyarray(values)
+    # the values in native byte order, as those of aggregate()
+    arr = cast_into_native_order(np.asanyarray(values))
     if arr.ndim != 1:
         raise ValueError(VALUES_NOT_1D)
     labels_dtype = label_dtype(dtype)

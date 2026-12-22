@@ -10,18 +10,27 @@ from numpy_groupies.npg_numba.gather import _gather_1d
 from numpy_groupies.tests.helpers import is_purepy, random_values
 
 
-@pytest.mark.parametrize("groups", [7, 1000], ids=["few groups", "many groups"])
-def test_unpack_is_the_same(impl, rng, groups):
+@pytest.mark.parametrize(
+    ("groups", "byteorder"),
+    # labels and a result of another byte order, gathered as the native ones into the native byte order
+    [(7, "="), (1000, "="), (7, ">")],
+    ids=["few groups", "many groups", "big-endian"],
+)
+def test_unpack_is_the_same(impl, rng, groups, byteorder):
     """Every backend gathers the same, over labels in shuffled order and groups of equal size."""
     group_idx = np.repeat(np.arange(groups), 20)
     rng.shuffle(group_idx)
     vals = random_values(rng, groups)
+    group_idx = group_idx.astype(group_idx.dtype.newbyteorder(byteorder))
+    vals = vals.astype(vals.dtype.newbyteorder(byteorder))
     actual = impl.unpack(group_idx, vals)
     np.testing.assert_array_equal(actual, vals[group_idx])
     if is_purepy(impl):
         # the result of the pure python implementation is a list - the gather
         # of a list is a list as well
         assert isinstance(actual, list)
+    else:
+        assert actual.dtype.isnative
 
 
 @pytest.mark.mt
@@ -46,6 +55,16 @@ def test_parallel_path_keeps_shape_of_out(rng):
     out = np.empty(n)
     actual = gather.unpack_into(group_idx, ret, out)
     assert actual is out
+    np.testing.assert_array_equal(out, ret[group_idx])
+
+
+def test_unpack_into_gathers_into_byte_order_of_out():
+    """The caller's array keeps its byte order: labels and a result of another one are gathered all the same."""
+    group_idx = np.array([1, 0, 1], dtype=">i8")
+    ret = np.array([1.5, 2.5], dtype=">f8")
+    out = np.empty(3, dtype=ret.dtype)
+    assert gather.unpack_into(group_idx, ret, out) is out
+    assert out.dtype == ret.dtype
     np.testing.assert_array_equal(out, ret[group_idx])
 
 

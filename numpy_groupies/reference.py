@@ -1200,9 +1200,12 @@ def to_labels_ref(values: npt.ArrayLike, sort: bool = False) -> tuple[npt.NDArra
     """``to_labels`` as a quadratic loop: every value is compared with the first value of every label so far.
 
     Shares no hash or sort with the implementations; for small columns only. ``sort`` numbers the labels in the
-    order of their sorted values.
+    order of their sorted values.  Values of a non-native byte order are taken in the native one, their uniques
+    with them.
     """
     arr = np.asarray(values)
+    if not arr.dtype.isnative:
+        arr = arr.astype(arr.dtype.newbyteorder("="))
     first_rows: list[int] = []
     labels = np.empty(arr.shape[0], dtype=np.intp)
     for row in range(arr.shape[0]):
