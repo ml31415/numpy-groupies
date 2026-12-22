@@ -10,6 +10,10 @@ new function, implementation or fix can be checked against it.
 The rules every implementation follows, and the decisions behind them. The code follows every rule except the one
 marked *Open*.
 
+They stand in the order of a call: what goes in (arguments, labels, values), what comes out (the size, the dtype and
+the fill of the result), what holds for a kind of values (nan and zeros, complex values, dates and durations), the
+callables of the caller, and what holds for one implementation alone.
+
 ### Principles
 
 1. **Correct or refused.** A call returns the right value or raises. It never returns a value that only looks right,
@@ -67,6 +71,26 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   refused with a `ValueError`, with a size (`size=()`) or without, in every implementation and the reference. Pure
   Python refuses them this way too, before it refuses labels of two dimensions.
 
+### Values: byte order, object columns, missing strings
+
+- Values of a non-native byte order (`>f8`, `>U5`, `>M8[s]` on a little-endian machine) are cast into the native byte
+  order at the input of every implementation, so the result is the one of the native column, and a result that holds the
+  values has the native dtype. The same holds for the labels, the result `unpack` takes and the values of `to_labels`
+  (and so the keys of `npg.groupby`); `unpack_into` gathers into the caller's `out` in its byte order. A `dtype=` of a
+  non-native byte order (`">f8"`) is read in the native one: the result has the native dtype in NumPy and Numba alike.
+- An `object` column of values is taken as a column of strings only: every implementation and the reference cast it into
+  NumPy strings before anything else and treat it as a column of strings from then on, the Numba implementation too.
+- Any other value in an `object` column (a number, a `bool`, `None`, a `nan`, a `Decimal`, `bytes`) is a `TypeError`
+  naming the type of the first one, before anything is computed. There is no special case: the caller casts numbers into
+  a numeric dtype and replaces a missing string first. A list NumPy reads as objects follows this rule in every
+  implementation, the pure Python one included; that one keeps a Python integer beyond `int64`, which it computes
+  exactly.
+- `npg.groupby` skips the rows of a missing string (`None`, a `nan`, the `null` of polars) in a column of strings, for
+  that column alone, as it skips a nan with `skipna`. A group without a string gives a missing value: the result stays
+  NumPy strings, masked there (`np.ma.MaskedArray`), and pandas and polars read the mask as their missing value. Without
+  `skipna`, `first` and `last` give a missing value where the first or the last string of the group is missing, `min`
+  and `max` where any is, and `nunique` counts it as one more value. `aggregate` itself refuses a missing string.
+
 ### Results larger than the memory
 
 - A result larger than the memory of the machine is refused with an `OutOfRangeError` before anything is allocated. Its
@@ -99,11 +123,6 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   wraps silently, as in numpy. This is a design decision; the pure Python implementation computes with Python integers
   and stays exact.
 - Positions and counts (`argmin`, `argmax`, `len`, `count`, `nunique`) are integers and take an integer dtype only.
-- Values of a non-native byte order (`>f8`, `>U5`, `>M8[s]` on a little-endian machine) are cast into the native byte
-  order at the input of every implementation, so the result is the one of the native column, and a result that holds the
-  values has the native dtype. The same holds for the labels, the result `unpack` takes and the values of `to_labels`
-  (and so the keys of `npg.groupby`); `unpack_into` gathers into the caller's `out` in its byte order. A `dtype=` of a
-  non-native byte order (`">f8"`) is read in the native one: the result has the native dtype in NumPy and Numba alike.
 
 #### A requested dtype
 
@@ -130,7 +149,68 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   with a `NotImplementedError`.
 - `dtype=object` is a `TypeError`, except for `array` and callables. `sort` and `topk` take no `dtype`.
 
-#### Callables of the caller
+### Fill values
+
+- The fill is checked first, before the input, in every implementation.
+- **A fill is never cut. It is decided by its value**: a number is taken where the dtype of the result holds its value
+  exactly, so `3.0` among integers is the integer `3`, and a complex fill with a zero imaginary part is the real number
+  it holds. A 0-d array is the scalar it holds.
+- "Exactly" applies where the result is an integer or a flag. A float fill of a float result is rounded to its precision
+  and checked for the range only.
+- Where the result does not hold the fill, it widens for it without `dtype=` (`3.5` among integers gives `float64`,
+  `300` among `int8` gives `int32`), and the call is refused with `dtype=`: a number out of the range of the dtype with
+  an `OutOfRangeError`, one inside it that the dtype holds only with a loss with a `LossyConversionError`. A string fill
+  longer than the strings widens the result, for `sort` as for `topk` and `first`.
+- Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `LossyConversionError`, an infinity an
+  `OutOfRangeError`.
+- A fill that is not a number (a string, a date among numbers) is a `TypeError`. A fill is one value: a sequence is no
+  fill of a result with one number or flag per group, and a date or a duration is no fill of a flag, a position or a
+  count, whatever the values; both are a `TypeError` in every implementation. `array`, `sort` and `topk` have rules of
+  their own.
+
+### NaN, zeros and warnings
+
+- The running functions start from the first value of a group, and a NaN carries.
+- Which of `0.0` and `-0.0` an extreme returns on a tie is unspecified, and so is whether a `fill_value` of `-0.0`
+  comes out as `-0.0` or `0.0`.
+- No implementation warns about a nan or an infinity the arithmetic of a group produces: it is the result, not a fault
+  of the call.
+
+### Complex values
+
+- Products of complex values use numpy's plain formula `(ac - bd) + (ad + bc)j` in every implementation, on every
+  Python version.
+- A complex number multiplied, divided or interpolated with a real one is computed part by part, as the C standard has
+  it (C99 Annex G, mixed-mode arithmetic) and Python since 3.14 (python/cpython#124829), so a nan or an infinity stays
+  in its part: the `mean` and the `trapezoid` of `[nan+1j, 2+1j]` are `nan+1j`, the `median` of `[1+infj, 3+infj]` is
+  `2+infj`.
+- Real values asked for in a complex dtype are real values in every function, and keep the imaginary part 0: the `mean`
+  of `[nan, 2.]` is `nan+0j`, and their products (`prod`, `cumprod` and their nan forms) are the real product cast once,
+  `nan+0j` and `inf+0j` of `[nan, 2.]` and `[inf, 2.]`; a complex fill fills the groups without a value.
+- numpy and numba's own arithmetic turn the real number into a complex one first (numpy/numpy#20332, numba/numba#10780);
+  the one exception is the NumPy implementation, whose `mean` and `trapezoid` of complex values give what numpy gives.
+- The default fill of a complex result stays `nan+nanj`.
+
+### Dates and durations
+
+- NaT behaves like the NaN of floats, in `all` and `any` too (NaT is truthy). In a plain `argmin` or `argmax` a NaT
+  gives the `fill_value`.
+- `mean`, `median` and the interpolating quantiles are exact on the ticks and cut the fraction of a tick towards zero.
+  `median` equals `quantile(0.5)`; this deviates from numpy on purpose, as pandas does (numpy/numpy#33692). The mean of
+  dates is supported, although `np.mean` refuses it.
+- **The result keeps the dtype of the values.** Any other `dtype=` is a `TypeError`: no ticks in a numeric dtype, no
+  other unit. Positions, counts and flags follow their own rules.
+- **A fill of another unit is decided by its value**, like a number: it is read in the unit of the values where that
+  unit holds it exactly (`5000 ms` among seconds), and refused with a `LossyConversionError` where it does not
+  (`-1500 ms` among seconds), from `@njit` as well.
+- Also taken as fill: a plain integer as a tick of the unit, a NaT of any unit, and a nan as "no fill". A fraction, an
+  infinity or a string is a `TypeError`. A tick beyond `int64` is an `OutOfRangeError`, and so is a fill of a position
+  or a count beyond `int64`, in every implementation.
+- A skipped row of a result with one value per row holds the NaT tick.
+- A unit with a count (`M8[2s]`, `m8[7s]`) is taken like a plain unit. Numba has no type for it and hands such a call
+  of `aggregate` to the NumPy implementation.
+
+### Callables of the caller
 
 - **A callable decides the dtype of its result.** Without `dtype=` the result has the dtype the callable returns: in
   NumPy the dtype numpy gives its results together, in Numba the return type Numba infers for the values. Where no group
@@ -162,78 +242,6 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   NumPy refuses it; without NumPy the fill widens the kind. Where no group has a result, it calls the callable on an
   empty list instead of no values of their dtype: `lambda x: np.sum(x)` of integers fills with a nan there, with `0` in
   NumPy.
-
-### Fill values
-
-- The fill is checked first, before the input, in every implementation.
-- **A fill is never cut. It is decided by its value**: a number is taken where the dtype of the result holds its value
-  exactly, so `3.0` among integers is the integer `3`, and a complex fill with a zero imaginary part is the real number
-  it holds. A 0-d array is the scalar it holds.
-- "Exactly" applies where the result is an integer or a flag. A float fill of a float result is rounded to its precision
-  and checked for the range only.
-- Where the result does not hold the fill, it widens for it without `dtype=` (`3.5` among integers gives `float64`,
-  `300` among `int8` gives `int32`), and the call is refused with `dtype=`: a number out of the range of the dtype with
-  an `OutOfRangeError`, one inside it that the dtype holds only with a loss with a `LossyConversionError`. A string fill
-  longer than the strings widens the result, for `sort` as for `topk` and `first`.
-- Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `LossyConversionError`, an infinity an
-  `OutOfRangeError`.
-- A fill that is not a number (a string, a date among numbers) is a `TypeError`. A fill is one value: a sequence is no
-  fill of a result with one number or flag per group, and a date or a duration is no fill of a flag, a position or a
-  count, whatever the values; both are a `TypeError` in every implementation. `array`, `sort` and `topk` have rules of
-  their own.
-
-### Dates and durations
-
-- NaT behaves like the NaN of floats, in `all` and `any` too (NaT is truthy). In a plain `argmin` or `argmax` a NaT
-  gives the `fill_value`.
-- `mean`, `median` and the interpolating quantiles are exact on the ticks and cut the fraction of a tick towards zero.
-  `median` equals `quantile(0.5)`; this deviates from numpy on purpose, as pandas does (numpy/numpy#33692). The mean of
-  dates is supported, although `np.mean` refuses it.
-- **The result keeps the dtype of the values.** Any other `dtype=` is a `TypeError`: no ticks in a numeric dtype, no
-  other unit. Positions, counts and flags follow their own rules.
-- **A fill of another unit is decided by its value**, like a number: it is read in the unit of the values where that
-  unit holds it exactly (`5000 ms` among seconds), and refused with a `LossyConversionError` where it does not
-  (`-1500 ms` among seconds), from `@njit` as well.
-- Also taken as fill: a plain integer as a tick of the unit, a NaT of any unit, and a nan as "no fill". A fraction, an
-  infinity or a string is a `TypeError`. A tick beyond `int64` is an `OutOfRangeError`, and so is a fill of a position
-  or a count beyond `int64`, in every implementation.
-- A skipped row of a result with one value per row holds the NaT tick.
-- A unit with a count (`M8[2s]`, `m8[7s]`) is taken like a plain unit. Numba has no type for it and hands such a call
-  of `aggregate` to the NumPy implementation.
-
-### NaN, zeros, warnings, complex values
-
-- The running functions start from the first value of a group, and a NaN carries.
-- Which of `0.0` and `-0.0` an extreme returns on a tie is unspecified, and so is whether a `fill_value` of `-0.0`
-  comes out as `-0.0` or `0.0`.
-- No implementation warns about a nan or an infinity the arithmetic of a group produces: it is the result, not a fault
-  of the call.
-- Products of complex values use numpy's plain formula `(ac - bd) + (ad + bc)j` in every implementation, on every
-  Python version.
-- A complex number multiplied, divided or interpolated with a real one is computed part by part, as the C standard has
-  it (C99 Annex G, mixed-mode arithmetic) and Python since 3.14 (python/cpython#124829), so a nan or an infinity
-  stays in its part: the `mean` and the `trapezoid` of `[nan+1j, 2+1j]` are `nan+1j`, the `median` of
-  `[1+infj, 3+infj]` is `2+infj`. Real values asked for in a complex dtype are real values in every function, and
-  keep the imaginary part 0: the `mean` of `[nan, 2.]` is `nan+0j`, and their products (`prod`, `cumprod` and their
-  nan forms) are the real product cast once, `nan+0j` and `inf+0j` of `[nan, 2.]` and `[inf, 2.]`; a complex fill
-  fills the groups without a value. numpy and numba's own arithmetic turn the real number into a complex one first
-  (numpy/numpy#20332, numba/numba#10780); the one exception is the NumPy implementation, whose `mean` and `trapezoid`
-  of complex values give what numpy gives. The default fill of a complex result stays `nan+nanj`.
-
-### Object columns and missing strings
-
-- An `object` column of values is taken as a column of strings only: every implementation and the reference cast it into
-  NumPy strings before anything else and treat it as a column of strings from then on, the Numba implementation too.
-- Any other value in an `object` column (a number, a `bool`, `None`, a `nan`, a `Decimal`, `bytes`) is a `TypeError`
-  naming the type of the first one, before anything is computed. There is no special case: the caller casts numbers into
-  a numeric dtype and replaces a missing string first. A list NumPy reads as objects follows this rule in every
-  implementation, the pure Python one included; that one keeps a Python integer beyond `int64`, which it computes
-  exactly.
-- `npg.groupby` skips the rows of a missing string (`None`, a `nan`, the `null` of polars) in a column of strings, for
-  that column alone, as it skips a nan with `skipna`. A group without a string gives a missing value: the result stays
-  NumPy strings, masked there (`np.ma.MaskedArray`), and pandas and polars read the mask as their missing value. Without
-  `skipna`, `first` and `last` give a missing value where the first or the last string of the group is missing, `min`
-  and `max` where any is, and `nunique` counts it as one more value. `aggregate` itself refuses a missing string.
 
 ### The kernels of the Numba implementation
 
