@@ -327,12 +327,13 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         is16 = not handle.assembles and getattr(a, "dtype", None) == np.float16
         if is16:
             a = cast("npt.NDArray[np.number]", a).astype(np.float32)
+        # asked of the fill of the caller: the float32 the driver takes may
+        # round it onto the edge of the range of float16
+        rounds_to_float16 = is16 and dtype is None and is_float16_fill(fill_value)
         if is_extreme and dtype is not None and is_complex_dtype(dtype) and _has_real_dtype(a):
             # the extreme of real values asked for in a complex dtype is the
             # one of the complex values of them
             a = cast("npt.NDArray[np.number]", a).astype(dtype)
-        # the dtype asked for (the slow path resolves ``dtype`` in place)
-        user_dtype = dtype
         if (handle.fallback is not None or handle.refusal is not None) and _should_fall_back(handle, a):
             if handle.fallback is not None:
                 # (the fallback takes the own arguments by name)
@@ -404,7 +405,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                     ret = handle.post(ret, group_idx, plan_fill)
                 else:
                     ret = cast(AResult, ret)
-                if is16 and dtype is None and is_float16_fill(plan_fill):
+                if rounds_to_float16:
                     ret = round_float16(ret)
                 if narrowing_after is not None:
                     ret = narrow_results(ret, narrowing_after.requested)
@@ -480,7 +481,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         if ndim_idx <= 1 and func == "topk":
             check_topk_shape(ret, flat_size, int(extra[0]))
         ret = shape_result(ret, validated, fill_value, order, axis, func)
-        if is16 and user_dtype is None and is_float16_fill(fill_value):
+        if rounds_to_float16:
             ret = round_float16(ret)
         ret = cast_unsigned_positions(ret, unsigned_positions)
         if narrowing_after is not None:

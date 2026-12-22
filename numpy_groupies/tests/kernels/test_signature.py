@@ -5,6 +5,7 @@ the dtype of their answer, and the compiled identity of their drivers.
 import re
 from inspect import Parameter, signature
 
+import numba as nb
 import numpy as np
 import pytest
 
@@ -117,6 +118,48 @@ def test_layer1_layer2_share_driver():
     actual = kernel_result(name, values, ddof=1)
     assert actual.dtype == desired.dtype
     assert actual.tobytes() == desired.tobytes()
+
+
+# the spellings of one fill value, the default first; labels of a dtype no other
+# test calls a driver with, so that the signatures of the calls are the ones
+# read
+_FILL_SPELLINGS = [
+    None,
+    0,
+    0.0,
+    np.float64(0),
+    np.float32(0),
+    np.int64(0),
+    np.int32(0),
+    np.int8(0),
+    np.uint8(0),
+    True,
+    np.bool_(True),
+]
+_UINT16_GROUP_IDX = GROUP_IDX.astype(np.uint16)
+
+
+def _aggregate_with_fill(name, values, fill):
+    kwargs = {} if fill is None else {"fill_value": fill}
+    return npg_numba.aggregate(_UINT16_GROUP_IDX, values, func=name, **kwargs)
+
+
+def _kernel_with_fill(name, values, fill):
+    return getattr(npg_numba, name)(_UINT16_GROUP_IDX, values, fill_value=fill)
+
+
+@pytest.mark.parametrize("call", [_aggregate_with_fill, _kernel_with_fill], ids=["aggregate", "kernel"])
+@pytest.mark.parametrize("name, values", [("sum", FLOAT_A.astype(np.float32)), ("max", INT_A.astype(np.int8))])
+def test_fill_of_any_type_compiles_one_driver_per_result_dtype(name, values, call):
+    """The python call hands the driver the fill as a number of the dtype of
+    the result, whatever its type: one compiled driver per result dtype, not
+    one per type of the fill."""
+    out_dtype = call(name, values, None).dtype
+    for fill in _FILL_SPELLINGS[1:]:
+        call(name, values, fill)
+    labels_type = nb.typeof(_UINT16_GROUP_IDX)
+    fill_types = {types[5] for types in _HANDLES[name].driver.signatures if types[0] == labels_type}
+    assert fill_types == {nb.from_dtype(out_dtype)}
 
 
 def _all_drivers():

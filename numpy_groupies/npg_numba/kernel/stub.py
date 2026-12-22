@@ -32,6 +32,7 @@ from numpy_groupies.npg_numba.kernel.checks import (
     is_integer_fill_type,
     plan_fill,
     resolve_array_type,
+    resolve_default_driver_fill,
     resolve_default_fill,
     resolve_fill_plan,
     resolve_fill_type,
@@ -139,7 +140,7 @@ def _python_prologue(
         _check_input_lengths(group_idx, a)
         out_dtype, aux_dtype = rule(resolve_array_type(a.dtype))
         if fill_value is None:
-            fill_value = resolve_default_fill(fill_default, out_dtype)
+            fill_value = resolve_default_driver_fill(fill_default, out_dtype)
         elif out_dtype.kind in TEMPORAL_KINDS:
             fill_value = temporal_fill_scalar(fill_value, out_dtype, default_is_nat)
         else:
@@ -290,7 +291,9 @@ def _call_kernel_stub(
         a = a.astype(np.float32)
     group_idx, a, out_dtype, aux_dtype, fill = resolve(group_idx, a, size, fill_value)
     ret = call(group_idx, a, size, out_dtype, aux_dtype, fill, extra_args, skip_negative_idx)
-    return round_float16(ret) if is16 and is_float16_fill(fill) else ret
+    # (asked of the fill of the caller: the float32 the driver takes may round
+    # it onto the edge of the range of float16)
+    return round_float16(ret) if is16 and is_float16_fill(unwrap_scalar_fill(fill_value)) else ret
 
 
 # the stub, the typing function and its implementation, written out per
