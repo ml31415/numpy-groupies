@@ -252,6 +252,11 @@ PUREPY_NO_NDIM_IDX = "pure python implementation doesn't accept ndim idx input."
 PUREPY_NO_NDIM_INDEXED = "pure python implementation doesn't accept ndim indexed input."
 PUREPY_NO_SIZE_SEQUENCE = "pure python implementation doesn't accept a sequence of sizes."
 PUREPY_INVALID_LABEL = "invalid value found in group_idx: {value}"
+# a python int no float holds, in a column of values computed in floats
+PUREPY_INTEGER_BEYOND_FLOATS = (
+    "the value {value} is an integer beyond the range of a float, and values with a float or a complex number among "
+    "them are computed in floats - keep such integers out of them"
+)
 PUREPY_DTYPE_NOT_PYTHON_NUMBER = (
     "the pure python implementation answers python numbers: dtype takes int, float, bool or complex, not {dtype!r}"
 )
