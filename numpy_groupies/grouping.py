@@ -9,6 +9,7 @@ of a function or the plain one.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from typing import Any, Generic, NamedTuple, Self, TypeVar, cast
 
@@ -71,7 +72,7 @@ class KeyColumn(NamedTuple):
 
     ``values`` is what is labelled.  A frame with labels of its own (the codes of a categorical) hands
     those over, with ``restore`` turning the labels into key values and ``is_missing`` telling the
-    missing keys; without them the missing keys are nan, NaT and None.
+    missing keys; without them the missing keys are nan, NaT, None and the NA of pandas.
     """
 
     name: Hashable
@@ -127,8 +128,9 @@ class SizeColumn(str):
 def _is_missing_object(value: object) -> bool:
     """Whether an object is a missing value: None, or one not equal to itself (the nan, the NaT).
 
-    A value whose comparison answers no flag (the NA of pandas) is none, and left to the refusal of
-    ``aggregate``: ``pd.NA`` is no missing value, ``float("nan")`` is one.
+    A value whose comparison answers no flag (the NA of pandas) is none in a column of values, and left
+    to the refusal of ``aggregate``: ``pd.NA`` is no missing value there, ``float("nan")`` is one.  A
+    key column takes the NA as missing (``_is_missing_key``).
     """
     if value is None:
         return True
@@ -136,14 +138,26 @@ def _is_missing_object(value: object) -> bool:
     return isinstance(is_unequal, (bool, np.bool_)) and bool(is_unequal)
 
 
-def _find_missing_objects(values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
-    """The mask of the missing objects (``_is_missing_object``)."""
+def _is_missing_key(value: object) -> bool:
+    """Whether an object key is missing: a missing object (``_is_missing_object``) or the NA of pandas.
+
+    The NA is the one of the pandas the caller imported (``sys.modules``): without pandas there is
+    none, and the package does not import it.
+    """
+    pandas = sys.modules.get("pandas")
+    return (pandas is not None and value is pandas.NA) or _is_missing_object(value)
+
+
+def _find_missing_objects(
+    values: npt.NDArray[np.object_], is_missing: Callable[[object], bool] = _is_missing_object
+) -> npt.NDArray[np.bool_]:
+    """The mask of the missing objects, ``is_missing`` telling one."""
     try:
         # (numpy's loops over the objects, five times the python loop at 10**6 values)
         return cast("npt.NDArray[np.bool_]", (values == None) | (values != values))
     except TypeError:
         # a value whose comparison answers no flag (the NA of pandas): one by one
-        return np.fromiter((_is_missing_object(value) for value in values), dtype=bool, count=len(values))
+        return np.fromiter((is_missing(value) for value in values), dtype=bool, count=len(values))
 
 
 def _find_missing(uniques: npt.NDArray[Any]) -> npt.NDArray[np.bool_] | None:
@@ -154,7 +168,7 @@ def _find_missing(uniques: npt.NDArray[Any]) -> npt.NDArray[np.bool_] | None:
     if kind in "mM":
         return np.asarray(np.isnat(uniques), dtype=bool)
     if kind == "O":
-        return _find_missing_objects(uniques)
+        return _find_missing_objects(uniques, _is_missing_key)
     return None
 
 
