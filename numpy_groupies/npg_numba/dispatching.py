@@ -520,7 +520,12 @@ def _resolve_group_call_signature(nb_func: Dispatcher, values_dtype: np.dtype) -
 
 def _infer_result_dtype(signature: Signature) -> np.dtype | None:
     """The dtype numba infers for the result of the callable; ``None`` for a result that is no scalar number or
-    flag (a date, a duration, a string, a tuple, an array, ``None``)."""
+    flag (a date, a duration, a string, a tuple, an array, ``None``).
+
+    The type is inferred from the dtype of the values, the callable is not run: where no group has a value,
+    ``lambda x: x[0]`` of integers gives an integer result (filled with ``0`` or the fill), where numpy finds
+    the callable refusing no values and gives ``float64``.  A case of this implementation alone.
+    """
     return_type = nb.types.unliteral(signature.return_type)
     if isinstance(return_type, (nb.types.Boolean, nb.types.Number)):
         return cast("np.dtype", as_dtype(return_type))
