@@ -151,7 +151,7 @@ def _interpolate_part(low: Any, high: Any, gamma: float) -> Any:
     half, from the upper one from a half on, as numpy's ``_lerp``; where their difference is not finite, the
     weighted sum, which keeps an infinity. The rule of ``interpolation.interpolate``, stated here in the
     reference's own words, not imported."""
-    # (a nan or an infinity of the arithmetic is the result, not a fault: no warning, as in the implementations)
+    # no warning: a nan or an infinity of the arithmetic is the result, as in the implementations
     with np.errstate(invalid="ignore", over="ignore"):
         diff = high - low
         if not np.isfinite(diff):

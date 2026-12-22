@@ -13,14 +13,19 @@ from numpy_groupies.validation import PERCENTILE_OUT_OF_RANGE, QUANTILE_METHOD_U
 _QUANTILES = (0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0)
 _METHODS = ("linear", "lower", "higher", "midpoint", "nearest")
 
-# groups with infinities, which the ordering puts at the ends of a group: at the top, at the bottom, at both ends
-# with both signs, twice at the top, nothing else, alone and beside a nan; the quantiles of the sweep land on a
+# groups with infinities, which the ordering puts at the ends of a group; the quantiles of the sweep land on a
 # value and between two, with an infinity on either side
-_INFINITY_LABELS = np.array([0, 1, 2, 0, 1, 2, 3, 2, 1, 2, 3, 4, 2, 3, 4, 5, 6, 6, 6, 6])
-_INFINITIES = np.array(
-    [np.inf, 2.0, np.inf, 2.0, 3.0, 1.0, 1.0, -np.inf, -np.inf, 2.0]
-    + [np.inf, np.inf, 3.0, np.inf, np.inf, -np.inf, -np.inf, 1.0, np.nan, 2.0]
-)
+_INFINITY_GROUPS = [
+    [np.inf, 2.0],  # at the top
+    [2.0, 3.0, -np.inf],  # at the bottom
+    [np.inf, 1.0, -np.inf, 2.0, 3.0],  # at both ends, with both signs
+    [1.0, np.inf, np.inf],  # twice at the top
+    [np.inf, np.inf],  # nothing else
+    [-np.inf],  # alone
+    [-np.inf, 1.0, np.nan, 2.0],  # beside a nan
+]
+_INFINITY_LABELS = np.repeat(np.arange(len(_INFINITY_GROUPS)), [len(group) for group in _INFINITY_GROUPS])
+_INFINITIES = np.concatenate(_INFINITY_GROUPS)
 
 
 @pytest.fixture(params=["block", "infinities"])

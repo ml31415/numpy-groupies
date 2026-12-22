@@ -21,7 +21,7 @@ def trapezoid_op(
     """The trapezoidal integral of every group in input order: with a constant ``dx`` it is
     ``dx * (sum(y) - (y[0] + y[-1]) / 2)``, so no sort is needed. Groups of one value give 0, empty groups the fill.
     An infinity at an end of a group of real values is its integral, a nan where the opposite infinity is among
-    the samples too, as in ``np.trapezoid``.
+    the samples too or ``dx`` is 0, as in ``np.trapezoid``.
     """
     # complex samples integrate to complex values, real ones stay float64
     dtype = np.dtype(dtype or (a.dtype if is_complex_input(a) else np.float64))
@@ -46,9 +46,9 @@ def trapezoid_op(
     if computing_dtype.kind == "f":
         # an infinity at an end of a group, or two ends whose sum overflows, is subtracted from itself here, where
         # numpy's pairs of samples keep it: where the sum is no nan, the integral is the infinity of the sum
-        is_end_subtracted = np.isnan(computed)
-        if is_end_subtracted.any():
-            is_end_subtracted &= ~np.isnan(total)
+        is_nan = np.isnan(computed)
+        if is_nan.any():
+            is_end_subtracted = is_nan & ~np.isnan(total)
             computed[is_end_subtracted] = total[is_end_subtracted]
     ret = (computed * dx).astype(dtype, copy=False)
 
