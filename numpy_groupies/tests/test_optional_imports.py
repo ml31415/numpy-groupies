@@ -57,7 +57,8 @@ _SCRIPT_WITHOUT_NUMPY = textwrap.dedent(
     else:
         raise AssertionError("non-complex dtype should have been rejected")
     # a fill of the caller widens the kind of the results of a callable, also where numpy would refuse it
-    assert npg_purepy.aggregate([0, 2], [1, 2], func=lambda group: group[0], fill_value=1j) == [1, 1j, 2]
+    widened = npg_purepy.aggregate([0, 2], [1, 2], func=lambda group: group[0], fill_value=1j)
+    assert widened == [1, 1j, 2] and all(type(value) is complex for value in widened)
     print("ok")
     """
 )

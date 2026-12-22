@@ -280,8 +280,9 @@ def _as_python_value(value: Any) -> Any:
 def _as_python_numbers(vals: Sequence[Any], values_type: type) -> Sequence[Any]:
     """The values as the python numbers of their kind, which the operations compute on: the numbers of an
     array and the numpy numbers of a sequence (``np.float16(0.1)`` is ``0.0999755859375``); a long double,
-    wider than a python float, a string and any other value as it is. A sequence holding a complex number
-    is one column of complex numbers, as numpy reads it: ``[2.0, 1j]`` is ``[2+0j, 1j]``."""
+    wider than a python float, a string and any other value as it is. The real numbers of a sequence holding
+    a complex number are read as complex numbers, so that a sequence gives what the same values give in every
+    implementation: ``[2.0, 1j]`` is ``[2+0j, 1j]``."""
     dtype = getattr(vals, "dtype", None)
     if dtype is not None:
         return cast(Any, vals).tolist() if dtype.kind in NUMERIC_KINDS else vals

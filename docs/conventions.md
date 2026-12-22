@@ -7,8 +7,7 @@ new function, implementation or fix can be checked against it.
 
 ## Behaviour
 
-The rules every implementation follows, and the decisions behind them. The code follows every rule except the one
-marked *Open*.
+The rules every implementation follows, and the decisions behind them. The code follows every rule.
 
 ### Principles
 
@@ -46,13 +45,13 @@ The exactness checks of the integer variance, standard deviation, skewness and k
 they mark a limit of the exact computation, not a value a dtype does not hold.
 
 A `NotImplementedError` is for what an implementation does not do by design, or what no implementation does. A call an
-implementation only has no type for or cannot compile is handed to the NumPy implementation by its `aggregate()`; the
+implementation has no type for, or cannot compile, is handed to the NumPy implementation by its `aggregate()`; the
 direct Python call of a kernel refuses it with a `NotImplementedError`.
 
 ### Arguments
 
 - A keyword that is neither an argument of `aggregate` nor one of the function is a `TypeError` in every implementation:
-  `sum` refuses `fill_valeu=-1`, `mean` refuses `q=0.5`. A callable of the caller takes no keywords; it is called with
+  `sum` refuses `fill_valeu=-1`, `mean` refuses `q=0.5`. A custom callable takes no keywords; it is called with
   the values of a group only. `out=` is taken by the Numba implementation alone, for a named function.
 
 ### Labels and skipped rows
@@ -73,8 +72,8 @@ Edge cases:
   fill of its groups, without a size it has a dimension of length 0 per row of labels (shape `(0, 0)` for two rows). A
   function that returns one value per row returns an empty array of that shape without a size, and with a size follows
   the rule above.
-- Labels of two dimensions with no row (shape `(0, m)`) name no dimension of the result: without an axis they are a
-  `ValueError`, with a size (`size=()`) or without.
+- Labels of two dimensions with no row (shape `(0, m)`) name no dimension of the result: without an axis they are
+  refused with a `ValueError`, with a size (`size=()`) or without.
 
 ### Values: byte order, object columns, missing strings
 
@@ -115,9 +114,9 @@ Edge cases:
   narrower than 64 bits returns the narrowest of the dtype of the values, `int32` and `int64` (`uint32` and `uint64` for
   unsigned values, `int8` upward for flags) that holds the number of rows of the call times the smallest and times the
   largest value of the dtype of the values (for flags: the number of rows). A sum therefore cannot overflow where a
-  wider integer exists, and a sum of flags is an integer, never `bool`.
+  wider integer exists, and a sum of flags is an integer, never `bool`. Where no integer dtype holds it, the sum is
+  `float64`, never `float32`.
 - Positions and counts (`argmin`, `argmax`, `len`, `count`, `nunique`) are integers and take an integer dtype only.
-- Where no integer dtype holds a sum, it is `float64`, never `float32`.
 - An overflow inside the derived dtype itself (a sum beyond `int64`, the integer samples a `trapezoid` adds in it)
   wraps silently, as in numpy. This is a design decision.
 
@@ -161,8 +160,9 @@ Edge cases:
   a fill is one value, for a result with one number or flag per group; a date or a duration for a flag, a position or
   a count, whatever the values. `array`, `sort` and `topk` have rules of their own.
 - A string fill longer than the strings widens the result, for `sort` as for `topk` and `first`.
-- The fill is checked first, before the input.
-- [Dates and durations](#dates-and-durations), [callables](#callables-of-the-caller) and
+- The fill is checked first, before the input (the fill of a custom callable: against its results, see
+  [Custom callables](#custom-callables)).
+- [Dates and durations](#dates-and-durations), [custom callables](#custom-callables) and
   [kernels called from `@njit`](#the-kernels-of-the-numba-implementation) read the fill by the rules of their sections.
 
 ### NaN, zeros and warnings
@@ -207,28 +207,33 @@ Edge cases:
 
 - A fill of a tick beyond `int64` is an `OutOfRangeError`, and so is a fill of a position or a count beyond `int64`.
 - A skipped row of a result with one value per row holds the NaT tick.
-- A unit with a count (`M8[2s]`, `m8[7s]`) is taken like a plain unit.
+- Dates and durations whose unit has a count (`M8[2s]`, ticks of 2 seconds; `m8[7s]`) are computed like those of a
+  plain unit, and the result keeps their dtype, count included.
 
-### Callables of the caller
+### Custom callables
 
-- **A callable decides the dtype of its result.** Without `dtype=` the result has the dtype of the results of the
-  callable together, widened for a fill it does not hold (below). A `dtype=` asked for is taken.
+- **The results of a custom callable decide the dtype of its result.** It is the one case where the dtype is known only
+  from the results: the callable is called for every group first, and the result is laid out in the dtype its results
+  have together, widened for a fill it does not hold (below); a `dtype=` asked for is taken. So the fill is judged
+  by the results, and a refusal that depends on them comes after the callable ran
+  ([Refuse before computing](#principles): wherever possible).
 - The fill follows the rule of a named function whose default is a nan: the default fill is the one of the result (a nan
   for a float or complex result, `0` for an integer one, `False` for a flag, `""` for strings, `NaT` for dates and
   durations), so `np.sum(x)` of integers returns `int64`. A fill of the caller that the result does not hold widens it
   as for the named functions ([Fill values](#fill-values); `fill_value=np.nan` gives `float64`), or is refused where
   they refuse it (a complex fill of real results, a nan among flags).
-- **A result of strings follows the rules of `first` of strings**: a callable that returns strings gives a dtype of
-  strings as wide as the longest result and the fill, the empty string as the default fill, also in a `dtype=` of
+- **A result of strings follows the rules of `first` of strings**: a custom callable that returns strings gives a dtype
+  of strings as wide as the longest result and the fill, the empty string as the default fill, also in a `dtype=` of
   strings asked for; a fill that is no string is a `ValueError`. A string for one group and a number for another is a
   `TypeError`.
-- **A result of dates or durations follows the rules of `first` of them**: a callable that returns dates (durations)
-  gives a result of dates (durations) in the dtype of its results, `NaT` as the default fill, also in a `dtype=` of
-  dates or durations asked for. The fill is read as `first` reads it ([Dates and durations](#dates-and-durations)), in
-  the unit of the result; a nan is `NaT`, and any other fill is a `TypeError`. A date for one group and a number, a
-  duration or a date of another unit for another is a `TypeError`, and so for durations.
-- Where no group has a result, the callable is called on no values of their dtype, and its result tells the dtype;
-  where it refuses no values (`x[0]`), float and complex values keep their dtype and other values give `float64`.
+- **A result of dates or durations follows the rules of `first` of them**: a custom callable that returns dates
+  (durations) gives a result of dates (durations) in the dtype of its results, `NaT` as the default fill, also in a
+  `dtype=` of dates or durations asked for. The fill is read as `first` reads it
+  ([Dates and durations](#dates-and-durations)), in the unit of the result; a nan is `NaT`, and any other fill is a
+  `TypeError`. A date for one group and a number, a duration or a date of another unit for another is a `TypeError`, and
+  so for durations.
+- Where no group has a result, the dtype is the one of the callable's result for no values of their dtype; where it
+  refuses no values (`x[0]`), float and complex values keep their dtype and other values give `float64`.
 
 ### The kernels of the Numba implementation
 
@@ -239,8 +244,6 @@ Edge cases:
 - From `@njit` an integer fill, and a `float64` fill of `float32` values, keep the dtype of the result and are
   range-checked when the call runs (an `OutOfRangeError`). A string fill longer than the values is a
   `LossyConversionError`.
-- *Open:* a bare kernel computes straight into its output dtype and does not run the range check of a narrower integer
-  dtype.
 
 ### The pure Python implementation
 
@@ -251,6 +254,8 @@ Edge cases:
   that type by the rules above; without one, of the kind of the result. Any other dtype - one of NumPy in any spelling
   (`np.float32`, `np.dtype("f8")`, `"int64"`), `object` or `str` - is a `TypeError` before anything is computed. The
   caller casts the result after the call.
+- The real numbers of a list holding a complex number are read as complex numbers before anything is computed, so a
+  list gives what the same values give in every implementation.
 - It is not made for dates and durations, an axis, labels of two dimensions, a sequence of sizes, `out=` or compiled
   kernels.
 
