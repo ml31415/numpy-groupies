@@ -122,6 +122,14 @@ _REFUSED_CALLS = [
         {"func": "mean", "dtype": np.int64},
     ),
     *_calls(COMPLEX)({"func": "prod", "dtype": np.int64}, {"func": "var", "dtype": np.int64}),
+    # a complex answer takes no real dtype, which would drop its imaginary part
+    *_calls(COMPLEX)(
+        {"func": "sum", "dtype": float},
+        {"func": "mean", "dtype": np.float32},
+        {"func": "first", "dtype": float},
+        {"func": "max", "dtype": np.float64},
+        {"func": "cumsum", "dtype": float},
+    ),
     # a duration of the generic unit has no hash: a sequence of numbers asked
     # for in a narrower dtype is refused without the memo of the narrowing
     *_calls(INTS.tolist())({"func": "sum", "fill_value": INTS.astype("m8")[0], "dtype": np.int8}),

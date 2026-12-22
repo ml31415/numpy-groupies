@@ -46,6 +46,7 @@ from numpy_groupies.validation import (
     TOO_LARGE_FOR_SIZE,
     TOPK_NEEDS_FLAT_GROUP_IDX,
     OutOfRangeError,
+    check_complex_dtype,
     check_fill_is_one_value,
     check_fill_kind,
     check_filling_with_none,
@@ -818,6 +819,9 @@ def _refuse_a_fill_or_dtype(
         check_fill_is_one_value(name, fill_value, bool)
     check_requested_dtype(name, dtype, values_dtype)
     check_temporal_dtype(name, dtype, values_dtype)
+    if name in _REF_FUNCS and values_dtype is not None:
+        # a real dtype would drop the imaginary part of a complex result
+        check_complex_dtype(values_dtype, dtype, name)
     # the dtype asked for holds the fill; a flag holds a flag whatever was asked for
     held_dtype = dtype if dtype is not None else (bool if name in _REF_FLAGS else None)
     if held_dtype is None:
@@ -1004,6 +1008,8 @@ def aggregate_ref(
         check_requested_dtype(name, dtype, a.dtype)
         check_temporal_dtype(name, dtype, a.dtype)
         check_fill_kind(fill_value, a.dtype)
+        if not is_callers:
+            check_complex_dtype(a.dtype, dtype, name)
 
     _refuse_a_topk_out_of_a_matrix(name, len(out_shape) + 1)
     if name.removeprefix("nan") in ("skew", "kurt") and a.dtype.kind == "c":
