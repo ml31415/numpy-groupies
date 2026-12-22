@@ -139,6 +139,14 @@ def test_every_label_negative(impl, func, a, labels):
         {"group_idx": [0, -1, 1], "kwargs": {}, "error": NEGATIVE_INDICES},
         {"group_idx": [0, -1, 1], "kwargs": {"skip_negative_idx": False}, "error": NEGATIVE_INDICES},
         {"group_idx": [0, 5, -1], "kwargs": {"size": 3, "skip_negative_idx": True}, "error": "too large"},
+        # the maximum of strings has a driver of its own in the numba backend
+        {"group_idx": [0, -1, 1], "kwargs": {}, "error": NEGATIVE_INDICES, "strings": True},
+        {
+            "group_idx": [0, 5, -1],
+            "kwargs": {"size": 3, "skip_negative_idx": True},
+            "error": "too large",
+            "strings": True,
+        },
         {"group_idx": [[0, 1], [-1, 0]], "kwargs": {"axis": 1}, "error": NEGATIVE_INDICES, "axis": True},
         {
             "group_idx": [0, -1, 1],
@@ -147,7 +155,15 @@ def test_every_label_negative(impl, func, a, labels):
             "call": "uaggregate",
         },
     ],
-    ids=["by default", "asked to", "size too small", "label of a cell along an axis", "uaggregate"],
+    ids=[
+        "by default",
+        "asked to",
+        "size too small",
+        "max of strings",
+        "max of strings, size too small",
+        "label of a cell along an axis",
+        "uaggregate",
+    ],
 )
 def test_refused(impl, case):
     """A negative label is refused unless skipped - along an axis it would be
@@ -156,10 +172,13 @@ def test_refused(impl, case):
     skipped one has none of."""
     group_idx = np.array(case["group_idx"])
     a = np.arange(float(group_idx.size)).reshape(group_idx.shape)
+    func = "sum"
+    if case.get("strings"):
+        a, func = [str(v) for v in a], "max"
     # uaggregate is the package's own, bound to the backend it picks - its refusal is the same for every one
     call = uaggregate if case.get("call") == "uaggregate" else impl.aggregate
     with pytest.raises(ValueError, match=case["error"]):
-        call(group_idx, a, func="sum", **case["kwargs"])
+        call(group_idx, a, func=func, **case["kwargs"])
 
 
 @deselect_when(

@@ -275,6 +275,14 @@ def round_float16(ret: AResult | list[AResult]) -> AResult | list[AResult]:
         return cast("AResult", ret.astype(np.float16))
 
 
+def _pick_driver(driver: Callable[..., Any], string_driver: Callable[..., Any] | None, a: Any) -> Callable[..., Any]:
+    """The sequential driver of the values of the numba type ``a``: the one
+    of strings where the operation has one of its own (``build_kernel``)."""
+    if string_driver is not None and isinstance(getattr(a, "dtype", None), nb.types.UnicodeCharSeq):
+        return string_driver
+    return driver
+
+
 def _call_kernel_stub(
     call: Callable[..., AResult | list[AResult]],
     resolve: _PythonPrologue,
@@ -305,7 +313,7 @@ def _call_kernel_stub(
 # the operation, so they cannot be a ``*args``.  ``_kernel_builder`` fills the
 # signature from ``functions.FUNC_EXTRAS`` into the one source.
 _KERNEL_SOURCE = """
-def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_nat):
+def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_nat, string_driver):
     def stub(
         group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None, skip_negative_idx: bool = False
     ) -> Any:
@@ -342,6 +350,8 @@ def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_na
             _temporal_impl.__qualname__ = name + "_temporal_impl"
             return _temporal_impl
 
+        values_driver = _pick_driver(driver, string_driver, a)
+
         def _kernel_impl(
             group_idx: Any,
             a: Any,
@@ -351,10 +361,10 @@ def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_na
         ) -> Any:
             check_input_lengths(group_idx, a)
             if fill_value is None:
-                return driver(group_idx, a, size, out_dtype, aux_dtype, default_fill, skip_negative_idx{arguments})
+                return values_driver(group_idx, a, size, out_dtype, aux_dtype, default_fill, skip_negative_idx{arguments})
             else:
                 fill = cast_fill(fit(fill_value, plan), out_dtype)
-                return driver(group_idx, a, size, out_dtype, aux_dtype, fill, skip_negative_idx{arguments})
+                return values_driver(group_idx, a, size, out_dtype, aux_dtype, fill, skip_negative_idx{arguments})
 
         _kernel_impl.__qualname__ = name + "_kernel_impl"
         return _kernel_impl
@@ -392,6 +402,7 @@ def _kernel_builder(extras: Extras) -> Callable[..., _Kernel]:
         "is_temporal_type": is_temporal_type,
         "temporal_gate": temporal_gate,
         "_kernel_checks": _kernel_checks,
+        "_pick_driver": _pick_driver,
         "check_input_lengths": check_input_lengths,
         "check_size_is_integer": check_size_is_integer,
         "check_size_type": check_size_type,
@@ -419,6 +430,7 @@ def make_stub(
     reject_fill: bool = False,
     tick: Callable[..., Any] | None = None,
     tick_python: Callable[..., Any] | None = None,
+    string_driver: Callable[..., Any] | None = None,
 ) -> Callable[..., Any]:
     """The kernel of one variant: the function named after its operation
     (``mean``, ``nanmean``) with its signature (own arguments first, ``size``
@@ -427,9 +439,10 @@ def make_stub(
     From python it resolves the dtypes itself (``_python_prologue``) and
     ``call`` picks the sequential or the parallel driver; from jitted code the
     ``@overload`` resolves them at compile time (``_typing_prologue``) and
-    calls the sequential driver.  ``tick`` and ``tick_python`` are the same
-    two ways to the kernel of the ticks.  ``fill_value=None`` asks for the
-    default of the function.
+    calls the sequential driver - ``string_driver`` for strings, where the
+    operation has one.  ``tick`` and ``tick_python`` are the same two ways to
+    the kernel of the ticks.  ``fill_value=None`` asks for the default of the
+    function.
     """
 
     # a nan fill of dates or durations is the kernel's default, as for
@@ -438,7 +451,7 @@ def make_stub(
     resolve = _python_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name)
     prepare = _typing_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name, tick)
     stub, typing = _kernel_builder(func_extras(stub_name))(
-        stub_name, driver, call, resolve, prepare, tick, tick_python, default_is_nat
+        stub_name, driver, call, resolve, prepare, tick, tick_python, default_is_nat, string_driver
     )
     _TYPING_FUNCTIONS[stub_name] = typing
 

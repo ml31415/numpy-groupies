@@ -317,13 +317,15 @@ def test_kernel_takes_strings_from_jitted_code(impl):
         return (
             npg_numba.min(group_idx, values),
             npg_numba.first(group_idx, values, -1, "none"),
+            npg_numba.max(group_idx, values, -1, "none"),
             npg_numba.len(group_idx, values),
             npg_numba.argmax(group_idx, values),
         )
 
-    smallest, first, counts, positions = call(GROUP_IDX, VALUES)
+    smallest, first, largest, counts, positions = call(GROUP_IDX, VALUES)
     np.testing.assert_array_equal(smallest, DESIRED["min"])
     np.testing.assert_array_equal(first, ["pear", "fig", "none", "date"])
+    np.testing.assert_array_equal(largest, ["pear", "kiwi", "none", "date"])
     np.testing.assert_array_equal(counts, DESIRED["len"])
     np.testing.assert_array_equal(positions, DESIRED["argmax"])
 
@@ -369,8 +371,7 @@ def test_kernel_sorts_strings_from_jitted_code(impl):
 @pytest.mark.parametrize("dtype", ["U9", "U100"])
 def test_kernel_matches_group_loop_on_strings(impl, rng, kernel, jitted, dtype):
     """The kernels that count in a hash table or compare strings take them
-    from python and from compiled code (``aggregate`` hands the min and the
-    max of strings to the numpy backend); a tie of the mode goes to the
+    from python and from compiled code; a tie of the mode goes to the
     smallest string, a skipped row counts nothing, a group without a value
     holds the fill."""
     group_idx = rng.integers(-1, 40, 500)

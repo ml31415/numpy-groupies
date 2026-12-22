@@ -11,13 +11,20 @@ import numpy.typing as npt
 from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.arithmetic import multiply
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.npg_numba.kernel.build import build_custom_kernel, build_kernel
+from numpy_groupies.npg_numba.kernel.build import (
+    _FAULT_NEGATIVE,
+    _FAULT_TOO_LARGE,
+    _raise_fault,
+    build_custom_kernel,
+    build_kernel,
+)
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.checks import (
     checked_max_groups,
     fill_differs,
     raise_too_large_for_size,
     read_itemsize,
+    resolve_max_groups,
 )
 from numpy_groupies.npg_numba.kernel.rules import (
     rule_bool,
@@ -27,9 +34,8 @@ from numpy_groupies.npg_numba.kernel.rules import (
     rule_widen_int,
 )
 from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
-from numpy_groupies.npg_numba.ordering import is_less
-from numpy_groupies.npg_numpy import aggregate as aggregate_np
-from numpy_groupies.validation import NEGATIVE_INDICES, check_size_fits_memory, count_groups, is_string_dtype
+from numpy_groupies.npg_numba.ordering import is_less, is_less_at
+from numpy_groupies.validation import NEGATIVE_INDICES, check_size_fits_memory, count_groups
 
 
 class ReductionState(NamedTuple):
@@ -588,13 +594,62 @@ def _selection_init(
     return SelectionState(np.full(n_groups, fill_value, out_dtype), np.ones(n_groups, np.bool_))
 
 
-def _is_extreme_placeable(dtype: np.dtype | None) -> bool:
-    """Whether the driver of min or max takes the values: strings go to the
-    numpy implementation, which is the faster one at every width.  The select
-    form of the kernel tests every string for a nan by comparing it with
-    itself - numba's ``==`` of strings, in the square of their width - and
-    writes it whole for every row."""
-    return not is_string_dtype(dtype)
+def _extreme_string_driver_factory(greater: bool) -> Callable[..., npt.NDArray[np.str_]]:
+    """The driver of the maximum (``greater``) or the minimum of strings, of
+    both variants - a string is no missing value.
+
+    The select form of ``_max_update`` tests every string for a nan by
+    comparing it with itself (numba's ``==`` of strings, in the square of
+    their width) and writes every string whole; this scan compares a string
+    with the best of its group where the arrays hold them, and writes it
+    only where it wins.
+    """
+
+    @njit_stable(name=f"{'max' if greater else 'min'}_string_scan")
+    def scan(
+        group_idx: npt.NDArray[np.integer],
+        a: npt.NDArray[np.str_],
+        out: npt.NDArray[np.str_],
+        pending: npt.NDArray[np.bool_],
+    ) -> int:
+        """The faults of the indices, as the kernels of ``build_kernel`` return
+        them; the best string of every group is written into ``out``.  A
+        function of its own, apart from the allocation of the arrays (see
+        argreductions)."""
+        n_groups = out.shape[0]
+        fault = 0
+        for i in range(group_idx.shape[0]):
+            ri = group_idx[i]
+            if ri < 0:
+                fault |= _FAULT_NEGATIVE
+                continue
+            if ri >= n_groups:
+                fault |= _FAULT_TOO_LARGE
+                continue
+            # the first string of a group takes the place of the fill, and
+            # wins a tie
+            if pending[ri] or (is_less_at(out, ri, a, i) if greater else is_less_at(a, i, out, ri)):
+                pending[ri] = False
+                out[ri] = a[i]
+        return fault
+
+    def driver(
+        group_idx: npt.NDArray[np.integer],
+        a: npt.NDArray[np.str_],
+        n_groups_requested: int,
+        out_dtype: np.dtype,
+        aux_dtype: np.dtype,
+        fill_value: str,
+        skip_negative_idx: bool,
+    ) -> npt.NDArray[np.str_]:
+        n_groups = resolve_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
+        # seeded with the fill: a group without a string keeps it
+        out = np.full(n_groups, fill_value, out_dtype)
+        pending = np.ones(n_groups, np.bool_)
+        _raise_fault(scan(group_idx, a, out, pending), n_groups, skip_negative_idx)
+        return out
+
+    return njit_stable(driver, name=f"{'max' if greater else 'min'}_string_driver")
 
 
 def _max_update(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
@@ -694,8 +749,7 @@ max_k = build_kernel(
     combine_nan=_max_combine_nan,
     rule=rule_same,
     fill_default=np.nan,
-    fallback=aggregate_np,
-    placeable=_is_extreme_placeable,
+    string_driver=_extreme_string_driver_factory(greater=True),
     doc="Maximum value of every group",
     state_bytes=_reduction_state_bytes,
 )
@@ -729,8 +783,7 @@ min_k = build_kernel(
     combine_nan=_min_combine_nan,
     rule=rule_same,
     fill_default=np.nan,
-    fallback=aggregate_np,
-    placeable=_is_extreme_placeable,
+    string_driver=_extreme_string_driver_factory(greater=False),
     doc="Minimum value of every group",
     state_bytes=_reduction_state_bytes,
 )

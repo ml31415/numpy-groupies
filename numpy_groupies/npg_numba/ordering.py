@@ -6,6 +6,7 @@ from typing import Any
 
 import numba as nb
 import numpy as np
+import numpy.typing as npt
 from llvmlite import ir as llvm_ir
 from numba.core import cgutils
 
@@ -18,8 +19,8 @@ from numpy_groupies.validation import COMPLEX_NOT_COMPARABLE, is_string_dtype
 # the square of its width.  ``is_less`` compares strings by their code points
 # instead, and the loops that order strings ask ``is_missing`` instead of
 # ``v != v``.  (The select form of min and max keeps ``v != v``: the inlined
-# call made it a tenth slower on floats; ``aggregate`` hands their strings to
-# the numpy implementation.)
+# call made it a tenth slower on floats; their strings have a scan of their
+# own, which compares them where the arrays hold them: ``is_less_at``.)
 
 
 def _store_code_points_definition(typingctx: Any, value: Any) -> tuple[Any, Callable[..., Any]]:
@@ -35,6 +36,45 @@ def _store_code_points_definition(typingctx: Any, value: Any) -> tuple[Any, Call
 # the code points of a string of numpy, stored once on the stack of the caller:
 # a pointer to them, valid while the caller runs
 _store_code_points = intrinsic_stable(_store_code_points_definition)
+
+
+def _point_at_code_points_definition(typingctx: Any, arr: Any, index: Any) -> tuple[Any, Callable[..., Any]]:
+    """The typing and the code of ``_point_at_code_points``."""
+
+    def codegen(context: Any, builder: Any, signature: Any, args: Any) -> Any:
+        arr_type, index_type = signature.args
+        array = context.make_array(arr_type)(context, builder, args[0])
+        position = context.cast(builder, args[1], index_type, nb.types.intp)
+        item = cgutils.get_item_pointer(context, builder, arr_type, array, [position])
+        return builder.bitcast(item, llvm_ir.IntType(32).as_pointer())
+
+    return nb.types.CPointer(nb.types.uint32)(arr, index), codegen
+
+
+# the code points of the string ``arr[index]`` where the array holds them: a
+# pointer, no copy
+_point_at_code_points = intrinsic_stable(_point_at_code_points_definition)
+
+
+@njit_stable
+def is_less_at(x: npt.NDArray[np.str_], i: int, y: npt.NDArray[np.str_], j: int) -> bool:
+    """Whether the string ``x[i] < y[j]``, compared by their code points
+    where the arrays hold them: a string read out of an array is loaded
+    whole, code point by code point.  The nuls that pad a string to the
+    width are the smallest code point, also between arrays of two widths."""
+    points_x = _point_at_code_points(x, i)
+    points_y = _point_at_code_points(y, j)
+    width_x = x.itemsize // 4
+    width_y = y.itemsize // 4
+    for c in range(min(width_x, width_y)):
+        if points_x[c] != points_y[c]:
+            return bool(points_x[c] < points_y[c])
+    # equal as far as the narrower one goes: ``y`` is the greater where it
+    # goes on beyond ``x`` with more than nuls
+    for c in range(width_x, width_y):
+        if points_y[c] != 0:
+            return True
+    return False
 
 
 def is_missing(v: Any) -> bool:

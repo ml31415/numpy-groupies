@@ -207,6 +207,7 @@ def build_kernel(
     assembles: bool = False,
     doc: str | None = None,
     tick: TickKernel | None = None,
+    string_driver: Callable[..., AResult] | None = None,
 ) -> KernelPair:
     """The plain and (unless ``nans=False``) the nan variant of an operation,
     composed from jitted building blocks (``kernel`` module docstring).
@@ -216,6 +217,10 @@ def build_kernel(
     ``combine`` folds two chunk states and enables the parallel path.
     ``state_bytes`` declares the bytes of the state per group as a function of
     the dtypes of the call; without it the state is guessed as one float64.
+    ``string_driver`` is the sequential driver of both variants for strings,
+    which have no nan: the python call and the typing function of the kernel
+    pick it by the type of the values, and the driver of the numbers stays
+    as the building blocks compose it.
     """
     init_c = njit_stable(init)
     state_bytes_per_group_of = state_bytes if state_bytes is not None else _proxy_state_bytes
@@ -474,6 +479,7 @@ def build_kernel(
             state_bytes_per_group_of,
             mt_driver is not None,
             n_extras,
+            string_driver,
         )
         stub = make_stub(
             op_name,
@@ -484,6 +490,7 @@ def build_kernel(
             doc,
             tick=tick_call(op_name, tick, nan_variant),
             tick_python=tick_python_call(tick, nan_variant),
+            string_driver=string_driver,
         )
         return KernelHandle(
             call=call,
