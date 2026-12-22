@@ -766,6 +766,26 @@ def test_pure_python_path_refuses_numpy_dtype(func):
         npg_purepy.aggregate(np.array([0, 0]), [1.0, 2.0], func=func, dtype=np.float64)
 
 
+# values pure python computes exactly where the reference refuses them or rounds them: python ints beyond int64,
+# which numpy reads as objects, and long doubles, which keep their width (float64 would sum the first group to 0)
+_EXACT_VALUES = [
+    pytest.param([2**70, 1, 5], [2**70 + 1, 5], id="int beyond int64"),
+    pytest.param(
+        np.array([2**53 + 1, -(2**53), 3], dtype=np.longdouble),
+        [1.0, 3.0],
+        id="long double",
+        marks=pytest.mark.skipif(np.finfo(np.longdouble).nmant <= 52, reason="the long double is a float64 here"),
+    ),
+]
+
+
+@pytest.mark.parametrize(("values", "desired"), _EXACT_VALUES)
+def test_pure_python_path_computes_exactly(values, desired):
+    actual = npg_purepy.aggregate(np.array([0, 0, 1]), values, func="sum")
+    assert actual == desired
+    assert [type(value) for value in actual] == [type(value) for value in desired]
+
+
 @pytest.mark.parametrize(
     "values", [[2**1100, 1.5], [2**1100, 1j], [1j, -(2**1100)]], ids=["float", "complex", "complex first"]
 )
