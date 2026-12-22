@@ -515,12 +515,22 @@ def _resolve_group_call_signature(nb_func: Dispatcher, values_dtype: np.dtype) -
 
 
 def _infer_result_dtype(signature: Signature) -> np.dtype | None:
-    """The dtype numba infers for the answer of the callable; ``None`` for an answer that is no scalar of
-    numpy."""
-    try:
-        return cast("np.dtype", as_dtype(signature.return_type))
-    except NotImplementedError:
-        return None
+    """The dtype numba infers for the result of the callable; ``None`` for a result that is no scalar number or
+    flag (a date, a duration, a string, a tuple, an array, ``None``)."""
+    return_type = nb.types.unliteral(signature.return_type)
+    if isinstance(return_type, (nb.types.Boolean, nb.types.Number)):
+        return cast("np.dtype", as_dtype(return_type))
+    return None
+
+
+def _is_stored_by_group_loop(result_dtype: np.dtype | None, dtype: npt.DTypeLike | None) -> bool:
+    """Whether the loop over the groups stores a result of ``result_dtype`` in its array of the dtype asked for
+    (``None``: of the result's own): a number or a flag in an array of numbers or flags numba computes in, which
+    has no ``float16``, and a complex one in a complex array alone.  No date, duration, string or object."""
+    if result_dtype is None:
+        return False
+    stored = result_dtype if dtype is None else np.dtype(dtype)
+    return stored.kind in "biufc" and stored != np.float16 and (result_dtype.kind != "c" or stored.kind == "c")
 
 
 def _compiled_group_loop(func: Callable[..., AScalar]) -> _CompiledGroupLoop:
@@ -601,9 +611,9 @@ def _compiled_group_loop(func: Callable[..., AScalar]) -> _CompiledGroupLoop:
 
 def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResult]:
     """The aggregation of a callable of the caller over the values of every
-    group; a call whose values the loop cannot call the callable for is
-    handed to the numpy implementation.  Not cached on disk: the captured
-    callable has no stable key.
+    group; a call whose values the loop cannot call the callable for, or
+    whose result it cannot store, is handed to the numpy implementation.
+    Not cached on disk: the captured callable has no stable key.
     """
     jitfunc, mt_jitfunc, nb_func = _compiled_group_loop(func)
     numpy_op = _compose_numpy_operation(func)
@@ -647,15 +657,16 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
             if is_compiled and values_dtype.kind not in "biufc"
             else _resolve_group_call_signature(nb_func, values_dtype)
         )
-        if signature is None:
+        result_dtype = None if signature is None else _infer_result_dtype(signature)
+        if not _is_stored_by_group_loop(result_dtype, dtype):
             # the loop cannot call the callable for these values (a function numba fails to compile for them,
-            # an explicit signature that does not fit them, a function of object mode): the call goes to
-            # numpy as the caller made it
+            # an explicit signature that does not fit them, a function of object mode), or cannot store its
+            # result in the dtype asked for: the call goes to numpy as the caller made it
             return numpy_op(call_idx, call_a, size, fill_value, order, dtype, axis, skip_negative_idx)
         if is16:
             a = cast("npt.NDArray[np.number]", a).astype(np.float32)
         dtype, fill_value = resolve_callable_dtype_and_fill(
-            func, dtype, _infer_result_dtype(signature) if dtype is None else None, values_dtype, fill_value
+            func, dtype, result_dtype if dtype is None else None, values_dtype, fill_value
         )
         check_call_result_fits_memory(validated, size, axis, None, dtype.itemsize)
         ret = np.full(flat_size, fill_value, dtype=dtype)
@@ -720,7 +731,8 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
     """The operation of a callable of the caller, compiled into a loop over
     the groups and memoized; a callable the loop cannot call is handed to the
     numpy implementation, and so is a call whose values the loop cannot call
-    the callable for (``build_generic_aggregate``)."""
+    the callable for or whose result it cannot store
+    (``build_generic_aggregate``)."""
     callable_ = custom_callable(func)
     if not _is_callable_in_group_loop(callable_):
         return Resolved(callable_, _compose_numpy_operation(callable_))

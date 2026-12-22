@@ -437,13 +437,26 @@ def _unknown_attribute(x):
     return x.nonexistent
 
 
-def test_callable_numba_fails_to_compile_raises_its_own_error(impl):
-    """A callable numba fails to compile raises its own error in every implementation: numba hands it to
-    numpy."""
+def _first_two_values(x):
+    return x[0], x[1]
+
+
+@pytest.mark.parametrize(
+    ("func", "error"),
+    [(_unknown_attribute, AttributeError), (_first_two_values, ValueError)],
+    ids=["fails to compile", "tuple result"],
+)
+@deselect_when(
+    lambda impl, func: is_purepy(impl) and func is _first_two_values,
+    reason="pure python returns whatever the callable returns",
+)
+def test_callable_handed_to_numpy_raises_error_of_numpy(impl, func, error):
+    """A callable numba fails to compile, or whose result its loop cannot store, raises the error numpy raises
+    in every implementation: numba hands it to numpy."""
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1.0, 3.0, 7.0, 2.0])
-    with pytest.raises(AttributeError):
-        impl.aggregate(group_idx, a, func=_unknown_attribute, size=2)
+    with pytest.raises(error):
+        impl.aggregate(group_idx, a, func=func, size=2)
 
 
 @pytest.mark.parametrize(
@@ -939,16 +952,26 @@ def _values(dtype, n_values=3):
         pytest.param(
             _values(np.complex128), _first_value, {"dtype": np.complex64}, np.complex64, id="complex, dtype asked for"
         ),
+        # a result the loop of numba cannot store (a date, as a duration or a string), or one in a dtype it cannot
+        # store in: numba hands the call to numpy
+        pytest.param(_values(np.int64).astype("M8[s]"), _first_value, {}, np.float64, id="dates"),
+        # (a fill of no nan: nans among objects are not equal)
+        pytest.param(
+            _values(np.int64), _first_value, {"dtype": object, "fill_value": -1}, object, id="int, object asked for"
+        ),
+        pytest.param(_values(np.float64), _first_value, {"dtype": np.float16}, np.float16, id="float16 asked for"),
+        pytest.param(_values(np.complex128), _first_value, {"dtype": float}, np.float64, id="complex, float asked for"),
     ],
 )
 @deselect_when(
     lambda impl, a, func, kwargs: (
         (is_purepy(impl) and func is _total and len(a) == 0)
         or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
+        or (is_purepy(impl) and a.dtype.kind == "M")
         or (func is _first_value_compiled and a.dtype == np.float16 and not is_numba(impl))
     ),
-    reason="pure python asks the callable an empty list, of no dtype, and takes python number types alone; "
-    "a function compiled with numba takes no float16 from a python call",
+    reason="pure python asks the callable an empty list, of no dtype, and takes python number types alone and no "
+    "dates; a function compiled with numba takes no float16 from a python call",
 )
 def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dtype):
     """The answers of a callable of the caller are of the dtype the callable answers, widened for a fill of the

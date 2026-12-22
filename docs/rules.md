@@ -128,8 +128,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   implementation refuses it after the callable has run, as only its results tell the dtype.
 - For `float16` values Numba computes on `float32` and rounds a `float32` result back.
 - A callable Numba cannot compile (a callable object, a `functools.partial`, `np.ptp`, a function it fails to compile
-  for the values) Numba hands to NumPy with every argument of the call, so the rules of NumPy apply to it; `out=` is
-  refused for it as for every callable.
+  for the values), and a call whose result its loop cannot store (no number or flag, a `dtype=` of no number or
+  `float16`, a complex result in a real dtype), Numba hands to NumPy with every argument of the call, so the rules of
+  NumPy apply to it; `out=` is refused for it as for every callable.
 - Pure Python returns Python numbers of the Python type asked for and, where NumPy is installed, refuses a fill where
   NumPy refuses it; without NumPy the fill widens the kind. Where no group has a result, it calls the callable on an
   empty list instead of no values of their dtype: `lambda x: np.sum(x)` of integers fills with a nan there, with `0` in
