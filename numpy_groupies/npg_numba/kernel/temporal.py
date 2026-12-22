@@ -192,14 +192,16 @@ def _fit_temporal_tick_overload(fill_value: Any, plan: Any) -> Callable[..., int
             if tick == NAT_TICK:
                 return tick
             # read in the unit of the values: beyond int64 out of range,
-            # with a rest cut - both refused
+            # with a rest cut - both refused.  The ratio is in lowest terms,
+            # so the tick divides before it multiplies and overflows nowhere
+            # its result does not
+            whole = tick // plan[2]
             limit = INT64_MAX // plan[1]
-            if tick > limit or tick < -limit:
+            if whole > limit or whole < -limit:
                 raise OutOfRangeError(plan[4])
-            scaled = tick * plan[1]
-            if scaled % plan[2] != 0:
+            if tick % plan[2] != 0:
                 raise LossyConversionError(plan[5])
-            return scaled // plan[2]
+            return whole * plan[1]
 
         return _fit_temporal
     if resolve_fill_type_kind(fill_type) == "u":

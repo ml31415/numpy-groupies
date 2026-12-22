@@ -20,8 +20,10 @@ the package are small tools around `aggregate`, collected under [Helper function
 
 ```python
 aggregate(group_idx, a, func="sum", size=None, fill_value=DEFAULT_FILL_VALUE,
-          order="C", dtype=None, axis=None, skip_negative_idx=False, ddof=0, dx=1.0, reverse=False)
+          order="C", dtype=None, axis=None, out=None, skip_negative_idx=False, **kwargs)
 ```
+
+`kwargs` are the arguments of the function itself, the rows from `ddof` on below.
 
 | Parameter    | Description |
 | ------------ | ----------- |

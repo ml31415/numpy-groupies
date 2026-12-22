@@ -23,7 +23,6 @@ from numpy_groupies.tests.helpers import (
     deselect_when,
     impl_name,
     not_purepy,
-    numpy_only,
 )
 from numpy_groupies.validation import (
     KERNEL_NO_NUMBA_TYPE,
@@ -699,7 +698,6 @@ def test_kernel_refuses_values_numba_has_no_type_of(values):
         npg_numba.max(np.array([0, 0, 1]), values)
 
 
-@numpy_only("the compiled callables of the numba backend take numeric values only")
 def test_custom_callable_sees_values(impl):
     # a callable of the caller's own sees the values as they came - and its
     # result comes back in the dtype the call asks for

@@ -14,10 +14,10 @@ from numpy_groupies.tests.helpers import (
     assert_refuses_alike,
     assert_requested_dtype,
     deselect_when,
+    is_numba,
     is_numpy_dtype_for_purepy,
     is_purepy,
     not_purepy,
-    numba_only,
 )
 
 GROUP_IDX = np.array([0, 0, 2])
@@ -48,6 +48,8 @@ SPREAD_NOT_IN_FLOAT32 = 2.0**24 + np.array([1.0, 3.0, 5.0, 7.0])
 ROUNDED_TWICE = np.array([2**60 + 2**36 + 1, 2**60, 2**36 + 1])
 # and float16 does not tell apart
 NOT_IN_FLOAT16 = np.array([2.0**11 + 1, -(2.0**11), 3.0, 5.0], dtype=np.float32)
+# float16 values whose squared deviations sum beyond float16, where their variance does not
+SPREAD_OF_SQUARES_BEYOND_FLOAT16 = np.array([200.0, -200.0, 200.0, -200.0], dtype=np.float16)
 # the rows of one group beyond what a narrow integer dtype holds: their
 # positions, their count, their sums
 ROWS_300 = np.zeros(300, dtype=int)
@@ -125,6 +127,8 @@ _REFUSED_CALLS = [
         {"func": "mean", "dtype": np.int64},
     ),
     *_calls(COMPLEX)({"func": "prod", "dtype": np.int64}, {"func": "var", "dtype": np.int64}),
+    # a complex answer takes no real dtype, which would drop its imaginary part
+    *_calls(COMPLEX)({"func": "sum", "dtype": float}, {"func": "cumsum", "dtype": np.float32}),
     # a duration of the generic unit has no hash: a sequence of numbers asked
     # for in a narrower dtype is refused without the memo of the narrowing
     *_calls(INTS.tolist())({"func": "sum", "fill_value": INTS.astype("m8")[0], "dtype": np.int8}),
@@ -450,7 +454,8 @@ _ANSWERED_CALLS = [
     # float32 values asked for in float16, and float16 values, which numba widens to float32 (it has no
     # float16): computed in float32 and rounded once
     *_calls(NOT_IN_FLOAT16, ROWS_4, dtype=np.float16)({"func": "sum"}, {"func": "mean"}),
-    *_calls(NOT_IN_FLOAT16.astype(np.float16), ROWS_4, dtype=np.float16)({"func": "max"}),
+    *_calls(NOT_IN_FLOAT16.astype(np.float16), ROWS_4, dtype=np.float16)({"func": "max"}, {"func": "trapezoid"}),
+    *_calls(SPREAD_OF_SQUARES_BEYOND_FLOAT16, ROWS_4, dtype=np.float16)({"func": "var"}, {"func": "nanstd"}),
     # a running function in float16 as well, from values of every float dtype and integers, its fill in a skipped
     # row; a derived dtype float16 holds (an extreme of int8 values or of flags) is computed in float32
     *[
@@ -881,7 +886,7 @@ if np.dtype(np.longdouble).itemsize > np.dtype(np.float64).itemsize:
     ]
 
 
-@not_purepy
+@not_purepy("pure python computes in the kind of the dtype, not in its width")
 @pytest.mark.filterwarnings("ignore:invalid value encountered")
 @pytest.mark.parametrize("call", _CALLS_COMPUTED_IN_RESULT_DTYPE, ids=_call_id)
 def test_wider_result_is_computed_in_its_dtype(impl, call):
@@ -904,11 +909,13 @@ def test_widened_result_into_out():
     np.testing.assert_array_equal(out, aggregate_ref(GROUP_IDX, INTS, func="sum", fill_value=1.5))
 
 
-@numba_only
+@not_purepy("pure python answers python numbers, of no dtype")
+@deselect_when(lambda impl, through_kernel: through_kernel and not is_numba(impl), reason="the kernels are numba's")
 @pytest.mark.parametrize("through_kernel", [False, True], ids=["aggregate", "kernel"])
 def test_fill_beyond_int64_after_a_smaller_one(impl, through_kernel):
     """A uint64 fill beyond int64 is answered after a call with a smaller fill;
-    the order of the two calls is the point."""
+    the order of the two calls is the point: the resolution of a fill is memoized,
+    and numba compiles its kernel for the type of the fill."""
     for fill_value in (7, 2**64 - 1):
         if through_kernel:
             actual = impl.max(GROUP_IDX, UINTS64, 3, fill_value)

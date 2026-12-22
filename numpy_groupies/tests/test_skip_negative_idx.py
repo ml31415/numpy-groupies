@@ -66,7 +66,7 @@ def test_skipped_rows_are_in_no_group(impl, rng, func, size):
         assert_same_result(actual, desired, func, atol=1e-12)
 
 
-@not_purepy
+@not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 @deselect_when(
     lambda func, unit: _is_refused_temporal(func, np.dtype(unit)),
     reason="numpy refuses some functions of temporal values",
@@ -307,7 +307,7 @@ def test_labels_of_more_dimensions(impl, group_idx, a, func, kwargs, desired):
         np.testing.assert_array_equal(desired, desired_along_axis)
 
 
-@not_purepy
+@not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 @pytest.mark.parametrize("dtype", [None, np.uint8])
 def test_temporal_fill_of_position(impl, dtype):
     """The fill of an absent group of a position is the caller's, and a fill

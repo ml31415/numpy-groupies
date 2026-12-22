@@ -117,7 +117,7 @@ _INTEGER_SUMS_IN_ACCUMULATOR = {
 }
 
 
-@not_purepy
+@not_purepy("pure python adds python integers, which do not wrap")
 @pytest.mark.parametrize(
     ("func", "values"), list(_INTEGER_SUMS_IN_ACCUMULATOR.values()), ids=list(_INTEGER_SUMS_IN_ACCUMULATOR)
 )
@@ -501,7 +501,7 @@ def test_sum_ladder_at_its_edges(dtype, n, desired):
     assert resolve_output_dtype(None, "sum", np.dtype(dtype), n) == np.dtype(desired)
 
 
-@not_purepy
+@not_purepy("pure python derives no dtype")
 def test_sum_of_small_integers_returns_ladder_dtype(impl):
     """The dtype of the answer is the one widened by the number of rows, in every backend.
 

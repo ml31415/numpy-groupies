@@ -13,7 +13,8 @@ import pytest
 
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
-    not_purepy,
+    deselect_when,
+    is_numpy_dtype_for_purepy,
     numpy_dtypes_not_purepy,
     random_values,
 )
@@ -38,7 +39,10 @@ def test_nan_input(impl, rng, func, dtype, groups):
     np.testing.assert_array_equal(actual, desired)
 
 
-@not_purepy
+@deselect_when(
+    lambda impl, kwargs: is_numpy_dtype_for_purepy(impl, kwargs.get("dtype")),
+    reason="pure python takes python number types alone",
+)
 @pytest.mark.parametrize(
     ("dtype", "kwargs"),
     [(np.float32, {}), (np.float32, {"dtype": np.float64}), (np.complex64, {})],

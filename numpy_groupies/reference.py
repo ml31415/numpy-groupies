@@ -47,6 +47,7 @@ from numpy_groupies.validation import (
     TOO_LARGE_FOR_SIZE,
     TOPK_NEEDS_FLAT_GROUP_IDX,
     OutOfRangeError,
+    check_complex_dtype,
     check_fill_is_one_value,
     check_fill_kind,
     check_filling_with_none,
@@ -253,18 +254,28 @@ def _sum_of_squares(values: npt.NDArray[np.floating], pos: npt.NDArray[np.intege
     return np.sum(np.abs(values) ** 2)
 
 
+def _compute_spread(spread: Callable[..., Any], values: npt.NDArray[np.number], ddof: int) -> Any:
+    """``spread`` (``np.var`` or ``np.std``) of the values; float16 values are computed in float32 and rounded
+    back once, as their squares sum beyond float16 where their mean does not; a variance beyond float16 is
+    its infinity."""
+    if values.dtype == np.float16:
+        with np.errstate(over="ignore"):
+            return np.float16(spread(values, ddof=ddof, dtype=np.float32))
+    return spread(values, ddof=ddof)
+
+
 def _var_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer], ddof: int = 0) -> Any:
     """Variance of a group; None (the fill) if the group has no more than ``ddof`` values."""
     if len(values) - ddof <= 0:
         return None
-    return np.var(values, ddof=ddof)
+    return _compute_spread(np.var, values, ddof)
 
 
 def _std_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer], ddof: int = 0) -> Any:
     """Standard deviation of a group; None (the fill) if the group has no more than ``ddof`` values."""
     if len(values) - ddof <= 0:
         return None
-    return np.std(values, ddof=ddof)
+    return _compute_spread(np.std, values, ddof)
 
 
 def _nunique_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> int:
@@ -838,6 +849,9 @@ def _refuse_a_fill_or_dtype(
         check_fill_is_one_value(name, fill_value, bool)
     check_requested_dtype(name, dtype, values_dtype)
     check_temporal_dtype(name, dtype, values_dtype)
+    if name in _REF_FUNCS and values_dtype is not None:
+        # a real dtype would drop the imaginary part of a complex result
+        check_complex_dtype(values_dtype, dtype, name)
     # the dtype asked for holds the fill; a flag holds a flag whatever was asked for
     held_dtype = dtype if dtype is not None else (bool if name in _REF_FLAGS else None)
     if held_dtype is None:
@@ -1030,6 +1044,8 @@ def aggregate_ref(
         check_requested_dtype(name, dtype, a.dtype)
         check_temporal_dtype(name, dtype, a.dtype)
         check_fill_kind(fill_value, a.dtype)
+        if not is_callers:
+            check_complex_dtype(a.dtype, dtype, name)
 
     _refuse_a_topk_out_of_a_matrix(name, len(out_shape) + 1)
     if name.removeprefix("nan") in ("skew", "kurt") and a.dtype.kind == "c":

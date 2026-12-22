@@ -11,7 +11,7 @@ import pytest
 from numpy_groupies import LossyConversionError, npg_numba
 from numpy_groupies.functions import FUNCTIONS
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import is_purepy, not_numba, not_purepy, numba_only
+from numpy_groupies.tests.helpers import is_purepy, not_purepy, numba_only, numpy_dtypes_not_purepy
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
     DTYPE_OBJECT_NOT_TAKEN,
@@ -229,7 +229,7 @@ def test_dtype_of_wider_strings_widens_result(impl):
     assert impl.aggregate(GROUP_IDX, VALUES, func="len", dtype=np.int32).dtype == np.int32
 
 
-@not_purepy("the pure python backend answers a list")
+@numpy_dtypes_not_purepy
 @pytest.mark.parametrize(
     ("dtype", "message"),
     [(float, STRING_DTYPE_NEEDED), (object, DTYPE_OBJECT_NOT_TAKEN), ("U2", STRING_DTYPE_TOO_NARROW)],
@@ -243,7 +243,6 @@ def test_dtype_no_result_of_strings_has_is_refused(impl, dtype, message):
             impl.aggregate(GROUP_IDX, VALUES, func=func, dtype=dtype)
 
 
-@not_purepy("a list holds whatever it is filled with")
 def test_sequence_as_fill_value_of_strings_is_refused(impl):
     with pytest.raises(ValueError, match=re.escape(FILL_NOT_A_STRING.format(fill=["x"]))):
         impl.aggregate(GROUP_IDX, VALUES, func="min", fill_value=["x"])
@@ -255,7 +254,6 @@ def test_fill_value_no_result_of_strings_holds_is_refused(impl, fill_value):
         aggregate_strings(impl, GROUP_IDX, VALUES, func="min", fill_value=fill_value)
 
 
-@not_numba("numba compiles no callable over strings")
 def test_callable_over_strings_keeps_fill_of_every_other_column(impl):
     """What a callable of the caller answers for strings is its own business:
     a group without a value is filled as for any other column."""
@@ -303,7 +301,7 @@ def test_strings_along_axis(impl):
     np.testing.assert_array_equal(actual, [["apple", "pear", "fig"], ["date", "kiwi", "fig"]])
 
 
-@numba_only
+@numba_only("only the numba backend has kernels")
 def test_kernel_takes_strings_from_jitted_code(impl):
     """The kernels of the numba backend take strings from compiled code as
     they take numbers."""
@@ -331,7 +329,7 @@ def test_kernel_takes_strings_from_jitted_code(impl):
         call_sum(GROUP_IDX, VALUES)
 
 
-@numba_only
+@numba_only("only the numba backend has kernels")
 def test_jitted_kernel_refuses_element_of_string_array_as_fill(impl):
     """Compiled code takes a fill of strings as a string, and not as the
     element of an array of them.  (A string longer than the values is refused

@@ -313,7 +313,7 @@ def test_entry_point_passes_arguments_of_function(name, kwargs):
     assert_same_result(actual, desired, name)
 
 
-@deselect_when(lambda name, prefix: prefix and name in funcs_no_separate_nan)
+@deselect_when(lambda name, prefix: prefix and name in funcs_no_separate_nan, reason="the function has no nan variant")
 @pytest.mark.parametrize(("name", "kwargs"), _ENTRY_POINT_ARGUMENTS)
 @pytest.mark.parametrize("prefix", ["", "nan"])
 def test_entry_point_signature_names_arguments_of_function(name, kwargs, prefix):

@@ -321,6 +321,9 @@ _FILLS_HELD = [
     # them exactly - a duration of years as the seconds numpy counts
     ("max", _DURATION_A, np.timedelta64(5000, "ms"), None),
     ("max", _DURATION_A, np.timedelta64(1, "Y"), None),
+    # months whose ticks beyond int64 times the ratio of the units are read
+    # in days within it
+    ("max", INT_A.astype("m8[D]"), np.timedelta64(16000 * 2**40, "M"), None),
     ("max", _DATE_A, np.datetime64("1970-01-02"), None),
     ("last", _DATE_A, np.datetime64("NaT", "ms"), None),
     # near the lower end of int64, where numpy's cast back overflows

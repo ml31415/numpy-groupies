@@ -105,7 +105,7 @@ def test_integer_input_fills_with_zero(impl):
     np.testing.assert_array_equal(actual[1], [4, 0, 0])
 
 
-@not_purepy
+@not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 def test_orders_temporal_values(impl):
     """The temporal values are ordered like any other value, and their NaT is
     in no selection."""
@@ -209,7 +209,7 @@ def test_function_is_the_same_as_call(impl):
     np.testing.assert_array_equal(impl.topk(group_idx, a, k=2), impl.aggregate(group_idx, a, func="topk", k=2))
 
 
-@not_purepy
+@not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 def test_temporal_input_returns_its_ticks_as_a_view(impl):
     """The topk takes no dtype - the one of the ticks neither: the
     ticks of the temporal values are the int64 view of the answer."""
@@ -221,7 +221,7 @@ def test_temporal_input_returns_its_ticks_as_a_view(impl):
     np.testing.assert_array_equal(ticks, np.array([[1294012800], [1294185600]]))
 
 
-@numba_only
+@numba_only("out= is an argument of the numba backend")
 def test_out_argument_takes_matrix_of_caller(impl):
     """The out= of the numba backend takes the matrix of the topk."""
     group_idx = np.array([0, 0, 1, 1, 1, 2])
@@ -233,7 +233,7 @@ def test_out_argument_takes_matrix_of_caller(impl):
     np.testing.assert_array_equal(out[2], [4.0, np.nan])
 
 
-@numba_only
+@numba_only("numba has no float16 and runs it on float32")
 def test_float16_runs_on_float32(impl):
     """Numba has no float16, so the values run on float32 and the answer is
     rounded back - like the other operations of the backend."""
