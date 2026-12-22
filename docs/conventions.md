@@ -91,7 +91,8 @@ Edge cases:
 - Values of a non-native byte order (`>f8`, `>U5`, `>M8[s]` on a little-endian machine) are cast into the native byte
   order at the input, so the result is the one of the native column, and a result that holds the values has the native
   dtype. The same holds for the labels, the result `unpack` takes and the values of `to_labels` (and so the keys of
-  `npg.groupby`); `unpack_into` gathers into the caller's `out` in its byte order.
+  `npg.groupby`); `unpack_into` gathers into the caller's `out` in its byte order. A `dtype=` of a non-native byte
+  order is refused with a `ValueError`: no result is computed in it, and the caller casts the result.
 
 ### Results larger than the memory
 
