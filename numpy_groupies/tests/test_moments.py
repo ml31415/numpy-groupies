@@ -43,6 +43,12 @@ _GROUP_CASES = [
     ("kurt", [0] * 6, np.array([1.1] * 6), None),
     # a group without values takes the fill value
     ("skew", [0, 0, 0, 2, 2, 2], np.array([1.0, 2.0, 5.0, 1.0, 2.0, 9.0]), 4),
+    # powers beyond the floats, and below them: the nan of the arithmetic, no error and no warning
+    ("skew", [0] * 4, np.array([1e120, -1e120, 0.0, 3e120]), None),
+    ("kurt", [0] * 4, np.array([1e120, -1e120, 0.0, 3e120]), None),
+    ("nanskew", [0] * 4, np.array([1e120, -1e120, 0.0, 3e120]), None),
+    ("skew", [0] * 4, np.array([1e-110, -1e-110, 0.0, 3e-110]), None),
+    ("kurt", [0] * 4, np.array([1e-100, -1e-100, 0.0, 3e-100]), None),
 ]
 
 

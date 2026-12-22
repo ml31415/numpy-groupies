@@ -15,10 +15,12 @@ from numpy_groupies.npg_purepy.helpers import (
     compose_value_key,
     compute_deviations,
     divide,
+    divide_floats,
     extract_values_of_pairs,
     is_complex,
     is_preceding,
     multiply,
+    power,
     propagate_nan,
     retry_in_numpy_order,
     select_sum_start,
@@ -83,8 +85,9 @@ def _skew(x: Sequence[Any]) -> Any:
     s2 = sum(dev * dev for dev in devs)
     if s2 == 0:
         return 0.0
-    s3 = sum(dev**3 for dev in devs)
-    return n * math.sqrt(n - 1) / (n - 2) * s3 / s2**1.5
+    # (a power or a quotient beyond the floats is their infinity or nan, as in numpy, not an error of python)
+    s3 = sum(power(dev, 3) for dev in devs)
+    return divide_floats(n * math.sqrt(n - 1) / (n - 2) * s3, power(s2, 1.5))
 
 
 def _kurt(x: Sequence[Any]) -> Any:
@@ -96,8 +99,9 @@ def _kurt(x: Sequence[Any]) -> Any:
     s2 = sum(dev * dev for dev in devs)
     if s2 == 0:
         return 0.0
-    s4 = sum(dev**4 for dev in devs)
-    return n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
+    s4 = sum(power(dev, 4) for dev in devs)
+    excess = divide_floats(n * (n + 1) * (n - 1) * s4, (n - 2) * (n - 3) * power(s2, 2))
+    return excess - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
 
 
 def _trapezoid(x: Sequence[Any], dx: float = 1.0) -> Any:
