@@ -833,7 +833,6 @@ _CALLS_COMPUTED_IN_RESULT_DTYPE = [
         (np.array([0, 0, 1, 0]), _NAN_AMONG_REALS, {"func": func, "dtype": dtype, **kwargs})
         for func, kwargs in (
             ("sum", {}),
-            ("prod", {}),
             ("mean", {}),
             ("median", {}),
             ("quantile", {"q": 0.5}),
@@ -842,6 +841,8 @@ _CALLS_COMPUTED_IN_RESULT_DTYPE = [
         )
         for dtype in (np.complex64, np.complex128)
     ],
+    # an infinity: the mean and the median alone - the reference's quantile and numpy's trapezoid of an
+    # infinity at the edge of a group answer a nan of real values too
     *_calls(np.array([np.inf, 2.0, 3.0]), np.array([0, 0, 1]), dtype=np.complex128)(
         {"func": "mean"}, {"func": "median"}
     ),

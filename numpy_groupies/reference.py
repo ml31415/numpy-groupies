@@ -149,7 +149,8 @@ def _compose_complex(real: Any, imag: Any, dtype: np.dtype) -> np.complexfloatin
 def _interpolate_part(low: Any, high: Any, gamma: float) -> Any:
     """The value a fraction ``gamma`` of the way from one real part to the other: from the lower one below a
     half, from the upper one from a half on, as numpy's ``_lerp``; where their difference is not finite, the
-    weighted sum, which keeps an infinity."""
+    weighted sum, which keeps an infinity. The rule of ``interpolation.interpolate``, stated here in the
+    reference's own words, not imported."""
     diff = high - low
     if not np.isfinite(diff):
         return low * (1 - gamma) + high * gamma
