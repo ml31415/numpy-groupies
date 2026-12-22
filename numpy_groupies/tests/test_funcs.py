@@ -199,18 +199,32 @@ def test_running_value_keeps_the_sign_of_a_zero(impl, func, values):
         np.testing.assert_array_equal(np.signbit(part(actual)), np.signbit(part(desired)))
 
 
-def test_trapezoid(impl):
-    # the integral follows the order the samples appear in, one sample integrates to zero
-    group_idx = np.array([0, 0, 0, 1, 1, 2, 4, 4, 4])
-    a = np.array([1.0, 5.0, 2.0, 2.0, 8.0, 7.0, 9.0, 3.0, 4.0])
-    np.testing.assert_allclose(
-        impl.aggregate(group_idx, a, func="trapezoid", fill_value=-1.0),
-        [6.5, 5.0, 0.0, -1.0, 9.5],
-    )
-    np.testing.assert_allclose(
-        impl.aggregate(group_idx, a, func="trapezoid", dx=2.0, fill_value=-1.0),
-        [13.0, 10.0, 0.0, -1.0, 19.0],
-    )
+# the samples of a trapezoid, integrated in the order they appear in: one sample integrates to zero, a group
+# without one takes the fill; an infinity first, last, at both ends of one sign and of both, alone, between
+# finite samples and beside a nan, which the nan form leaves out
+_TRAPEZOID_CASES = {
+    "finite": ([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, 2.0, 2.0, 8.0, 7.0, 9.0, 3.0, 4.0]),
+    "infinity first": ([0, 1, 0, 1, 1, 3], [np.inf, -np.inf, 7.0, 1.0, 2.0, 5.0]),
+    "infinity last": ([0, 1, 0, 1, 1, 3], [7.0, 1.0, np.inf, 2.0, -np.inf, 5.0]),
+    "infinities at both ends": ([0, 0, 1, 1, 0, 1, 3], [np.inf, 1.0, -np.inf, 2.0, np.inf, -np.inf, 5.0]),
+    "opposite infinities at the ends": ([0, 0, 0, 1, 1, 3], [np.inf, 1.0, -np.inf, -np.inf, np.inf, 5.0]),
+    "infinity alone": ([0, 1, 1, 3], [np.inf, -np.inf, 3.0, 5.0]),
+    "infinity between": ([0, 0, 0, 1, 1, 1, 1, 3], [1.0, np.inf, 2.0, 1.0, -np.inf, np.inf, 2.0, 5.0]),
+    "infinity beside a nan": ([0, 0, 0, 1, 1, 1, 3], [np.nan, 3.0, np.inf, np.inf, np.nan, -np.inf, 5.0]),
+}
+
+
+@pytest.mark.parametrize("dx", [1.0, -2.0, 0.0])
+@pytest.mark.parametrize("func", ["trapezoid", "nantrapezoid"])
+@pytest.mark.parametrize("case", list(_TRAPEZOID_CASES))
+def test_trapezoid_matches_reference(impl, case, func, dx):
+    """The trapezoidal integral of every group against the group loop: an infinity at an end of a group is its
+    integral, a nan where the opposite infinity is among its samples too or ``dx`` is 0."""
+    group_idx, a = (np.array(values) for values in _TRAPEZOID_CASES[case])
+    actual = impl.aggregate(group_idx, a, func=func, dx=dx, fill_value=-1.0)
+    with np.errstate(all="ignore"):
+        desired = aggregate_ref(group_idx, a, func=func, dx=dx, fill_value=-1.0)
+    np.testing.assert_allclose(actual, desired)
 
 
 @pytest.mark.parametrize("reverse", [False, True], ids=["normal", "reverse"])

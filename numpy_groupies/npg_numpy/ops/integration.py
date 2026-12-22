@@ -20,6 +20,8 @@ def trapezoid_op(
 ) -> npt.NDArray[np.number]:
     """The trapezoidal integral of every group in input order: with a constant ``dx`` it is
     ``dx * (sum(y) - (y[0] + y[-1]) / 2)``, so no sort is needed. Groups of one value give 0, empty groups the fill.
+    An infinity at an end of a group of real values is its integral, a nan where the opposite infinity is among
+    the samples too, as in ``np.trapezoid``.
     """
     # complex samples integrate to complex values, real ones stay float64
     dtype = np.dtype(dtype or (a.dtype if is_complex_input(a) else np.float64))
@@ -39,7 +41,15 @@ def trapezoid_op(
     total = sum_op(group_idx, a, size, 0, dtype=adding_dtype)
     first = cast("npt.NDArray[np.number]", first_op(group_idx, a, size, 0, dtype=adding_dtype))
     last = cast("npt.NDArray[np.number]", last_op(group_idx, a, size, 0, dtype=adding_dtype))
-    computed = total.astype(computing_dtype, copy=False) - 0.5 * (first + last).astype(computing_dtype, copy=False)
+    total = total.astype(computing_dtype, copy=False)
+    computed = total - 0.5 * (first + last).astype(computing_dtype, copy=False)
+    if computing_dtype.kind == "f":
+        # an infinity at an end of a group, or two ends whose sum overflows, is subtracted from itself here, where
+        # numpy's pairs of samples keep it: where the sum is no nan, the integral is the infinity of the sum
+        is_end_subtracted = np.isnan(computed)
+        if is_end_subtracted.any():
+            is_end_subtracted &= ~np.isnan(total)
+            computed[is_end_subtracted] = total[is_end_subtracted]
     ret = (computed * dx).astype(dtype, copy=False)
 
     counts = np.bincount(group_idx, minlength=size)

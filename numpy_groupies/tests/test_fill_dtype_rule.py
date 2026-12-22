@@ -854,6 +854,8 @@ _CALLS_COMPUTED_IN_RESULT_DTYPE = [
         {"func": "median"},
         {"func": "quantile", "q": 0.75},
         {"func": "percentile", "q": 50},
+        {"func": "trapezoid"},
+        {"func": "nantrapezoid"},
     ),
     # a complex fill of a real product: the groups and rows without a value take it
     *_calls(_NAN_AMONG_REALS, np.array([0, 0, 2, -1]), dtype=np.complex128, fill_value=1 + 2j, skip_negative_idx=True)(
