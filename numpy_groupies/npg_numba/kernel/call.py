@@ -10,7 +10,7 @@ import numpy.typing as npt
 from numpy_groupies.functions import ExtraValues
 from numpy_groupies.npg_numba.mt import MachineLimits, machine_limits, mt_thread_count, mt_thread_plan, run_in_team
 from numpy_groupies.typing import AResult, AScalar
-from numpy_groupies.validation import is_string_dtype
+from numpy_groupies.validation import STRING_KINDS, is_string_dtype
 
 
 class StateLayout(NamedTuple):
@@ -70,7 +70,9 @@ def build_driver_call(
         extra: ExtraValues,
         skip_negative_idx: bool = False,
     ) -> AResult | list[AResult]:
-        if string_driver is not None and is_string_dtype(a.dtype):
+        # (the kind alone: the whole test of a string dtype costs numbers a
+        # tenth of a microsecond per call)
+        if string_driver is not None and a.dtype.kind in STRING_KINDS:
             return string_driver(
                 group_idx, a, n_groups_requested, out_dtype, aux_dtype, fill_value, skip_negative_idx, *extra
             )
