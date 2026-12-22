@@ -36,7 +36,7 @@ aggregate(group_idx, a, func="sum", size=None, fill_value=DEFAULT_FILL_VALUE,
 | `dtype`      | Output dtype. `None` derives it from `a`, `func` and `fill_value`: the sums and the running sums widen with the number of the rows of the call, skipped rows included, in steps of 32, then 64 bits, never across the sign (a sum of flags is an integer, never `bool`); the products and squared sums accumulate in `int64` or `uint64` by the sign of the input; the functions that hand out values of the group (`min`, `max`, `sort`, `cummin`, `cummax`, `topk`, `mode`, `first`, `last`) keep the dtype of the values; each widens for a `fill_value` it does not hold. `int64` and `uint64` input wrap as in numpy, except in the pure Python implementation. A `dtype` of another kind than the answer is a `TypeError` before anything is computed: positions and counts take an integer dtype, `bool` is for the flags alone, dates and durations keep the dtype of the values, strings take a dtype of strings, and `dtype=object` is for `array` and custom functions only; `sort` and `topk` take no `dtype`. A `dtype` of a non-native byte order (`">f8"` on a little-endian machine) is a `ValueError` before anything is computed: cast the answer (`result.astype(">f8")`). A float answer takes no integer `dtype` (`mean`, `median`, `var`, … of integers included): cast the values before the call or the answer after it. A wider `dtype` is computed in from the start (`sum` of `int8` in `int64`, real values in a complex dtype); a narrower integer one is checked on the answer: `sum` of `[100, 100, 100]` in `int8` raises an `OutOfRangeError`, of `[1, 2, 3]` it is `6`. The pure Python implementation takes the Python number types alone (below). The rules: [conventions.md](conventions.md#the-dtype-of-the-result). |
 | `axis`       | Aggregate along one axis of a multi-dimensional `a`. See form 3 below. Not supported by the pure Python implementation. |
 | `skip_negative_idx` | What a negative label in `group_idx` does: refused with a `ValueError` by default (`False`), its row skipped with `True` - the row is in no group, as if it had never been there, for every function alike. The one exception is the derived dtype of a sum, which counts the rows of the call, skipped ones included: it is derived from the arguments and reads no label, so the same data with the skipped rows removed by hand may sum into a narrower dtype. A missing key, not a missing value: `nan` in `a` is the business of the `nan` functions. With `size=None` the largest label that is not negative sets the size, and no group is left where every label is negative; the functions that answer per row (`cumsum`, `sort`, …) give a skipped row the `fill_value` (the `sort`, which fills no hole of its own, a zero, an empty string or a `NaT` by default - its ticks are the `.view("i8")` of the answer, since it takes no `dtype`; the running functions of dates or durations, `cumsum`, `cummax` and the others, read the fill as a value of the input), and the positions of `argmax`/`argmin` stay the ones of the input. With a row of labels per output dimension, a row is skipped where any of its labels is negative. The Numba implementation skips the rows in its loops, the NumPy one takes them out of the call first. Unsigned labels have nothing to skip. |
-| `out`        | An array the result is copied into, which has to match its shape and its dtype - the dtype of the answer, a wider one where the `fill_value` widened it (`float64` for a fraction among integers). Only the Numba implementation supports it, the others raise `NotImplementedError`. |
+| `out`        | An array the result is copied into, which has to match its shape and its dtype - the dtype of the answer, a wider one where the `fill_value` widened it (`float64` for a fraction among integers). Only the Numba implementation supports it, for a named function; the others, and the Numba one for a callable, raise `NotImplementedError`. |
 | `ddof`       | Delta degrees of freedom for `var` and `std`; the divisor is `N - ddof`. Default 0. |
 | `dx`         | Sample spacing for `trapezoid`. Default 1.0. |
 | `reverse`    | Only for `sort`: sort descending instead of ascending. |
@@ -56,7 +56,11 @@ without a value takes the default fill of that kind, as in the other implementat
 the other implementations. Any other `dtype` - one of NumPy in any spelling (`np.float32`, `np.dtype("f8")`, `"int64"`),
 `object` or `str` - is a `TypeError`: Python numbers have no width, and the arithmetic runs in exact Python numbers -
 cast the answer after the call where a width is wanted. Without `dtype` the answer holds the Python numbers of the kind
-of the answer - `float` for `float32` values, also in the sequences of `array` and `topk`.
+of the answer - `float` for `float32` values, also in the sequences of `array` and `topk`. It takes the input forms 1
+and 2 alone: no `axis`, no labels of two dimensions, no sequence of sizes. Where no group has a result, a callable of
+the caller is asked for its result of an empty list, where the other implementations ask it for no values of the dtype
+of the values: `lambda x: np.sum(x)` of integers fills with a nan here, with `0` there. Without NumPy installed, a fill
+of the caller widens the kind of the results of a callable also where NumPy refuses it (a complex fill of integers).
 
 ### The function in the name
 
@@ -384,6 +388,9 @@ Complex input is supported wherever the result is well defined, following NumPy'
   ordering everywhere — the real part decides, the imaginary part only breaks ties — including the Numba implementation,
   which compares the two parts itself since neither Python nor Numba orders complex numbers. As in NumPy, a value with a
   NaN in either part compares neither smaller nor greater.
+- **The NumPy implementation** computes the `mean` and the `trapezoid` of complex values as numpy does, which turns the
+  real number it divides or scales by into a complex one first (numpy/numpy#20332): the `mean` of `[nan+1j, 2+1j]` is
+  `nan+nanj` there, `nan+1j` in the other implementations, which compute part by part.
 
 ## Strings
 

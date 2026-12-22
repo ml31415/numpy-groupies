@@ -485,6 +485,7 @@ def aggregate(
     # labels of more than two dimensions are refused in every implementation in the same words
     if count_dimensions(idx) > 2:
         raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
+    # and labels of two dimensions with no row, before this implementation refuses labels of two dimensions
     check_group_idx_rows(getattr(idx, "shape", ()))
     labels_dtype = getattr(idx, "dtype", None)
     if labels_dtype is not None and not is_integer_dtype(labels_dtype):
@@ -596,7 +597,8 @@ aggregate.__doc__ = (
     The pure python implementation of aggregate: slow, needs no numpy, answers a list of python numbers.
     ``dtype`` takes the python types ``int``, ``float``, ``bool`` and ``complex`` and answers the numbers of
     that type; a numpy dtype is refused with a TypeError, as python numbers have no width. Temporal values,
-    ``axis``, ``out`` and a sequence of sizes are refused. Integers are exact and wrap in no dtype.
+    labels of two dimensions, ``axis``, ``out`` and a sequence of sizes are refused. Integers are exact and wrap
+    in no dtype.
     """
     + aggregate_common_doc
 )

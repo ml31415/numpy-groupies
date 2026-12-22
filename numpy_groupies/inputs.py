@@ -546,7 +546,9 @@ def check_call_result_fits_memory(
 ) -> None:
     """Refuse the result array of a validated call that does not fit the machine's memory limit
     (``validation.check_result_fits_memory``): its groups - the cells of every dimension of the result - of
-    ``itemsize`` bytes (``k`` values of a row of a topk).  A result per row has no cell per group.
+    ``itemsize`` bytes (``k`` values of a row of a topk).  A result per row has no cell per group and is not
+    refused here; the drivers of the Numba kernels refuse it all the same, as their state holds a cell per
+    group (``count_groups`` with the bytes of a group).
     ``size=2**50`` of float64 asks for 9 PB.
     """
     is_flat = axis is None and validated.ndim_idx <= 1

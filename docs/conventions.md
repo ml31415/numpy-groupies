@@ -10,23 +10,24 @@ new function, implementation or fix can be checked against it.
 The rules every implementation follows, and the decisions behind them. The code follows every rule except the one
 marked *Open*.
 
-They stand in the order of a call: what goes in (arguments, labels, values), what comes out (the size, the dtype and
-the fill of the result), what holds for a kind of values (nan and zeros, complex values, dates and durations), the
-callables of the caller, and what holds for one implementation alone.
-
 ### Principles
 
 1. **Correct or refused.** A call returns the right value or raises. It never returns a value that only looks right,
    such as a cut fill, a wrapped position or `INT_MIN` for a nan.
-2. **Nothing is lost silently.** A conversion that loses information is left to the caller, who casts the values before
+2. **NumPy is the orientation, its bugs are not.** Where a rule is open, the package does what NumPy does for the same
+   values; where NumPy's result is a bug or a quirk of its implementation, the package gives the right result and does
+   not rebuild it: a complex number with a real one is computed part by part ([Complex values](#complex-values)), the
+   median of dates equals `quantile(0.5)` ([Dates and durations](#dates-and-durations)). No quirk of pandas or of
+   another package is rebuilt either.
+3. **Nothing is lost silently.** A conversion that loses information is left to the caller, who casts the values before
    the call or the result after it.
-3. **Refuse before computing.** A refusal comes before the computation and, wherever possible, depends only on the
+4. **Refuse before computing.** A refusal comes before the computation and, wherever possible, depends only on the
    dtypes and the arguments of the call, not on the data.
-4. **One rule for every implementation.** NumPy, Numba and pure Python return the same results; the group loop of
-   `aggregate_ref`, the reference, is the yardstick they are measured against. Where an implementation cannot follow a
-   rule, this page names the exception.
-5. **Uniform rather than documented.** A behaviour that explains itself is preferred over one that needs a paragraph.
-6. **The error says what is wrong:** a `TypeError` for a value of the wrong kind, a `DtypeValueError` for a value the
+5. **One rule for every implementation.** NumPy, Numba and pure Python return the same results; the group loop of
+   `aggregate_ref`, the reference, is the yardstick they are measured against. This page states what holds for every
+   implementation; where one cannot follow a rule, that is documented where it happens, in the code and in the tests.
+6. **Uniform rather than documented.** A behaviour that explains itself is preferred over one that needs a paragraph.
+7. **The error says what is wrong:** a `TypeError` for a value of the wrong kind, a `DtypeValueError` for a value the
    dtype does not hold (see [Errors](#errors)).
 
 ### Errors
@@ -44,11 +45,15 @@ callables of the caller, and what holds for one implementation alone.
 The exactness checks of the integer variance, standard deviation, skewness and kurtosis raise a plain `OverflowError`:
 they mark a limit of the exact computation, not a value a dtype does not hold.
 
+A `NotImplementedError` is for what an implementation does not do by design, or what no implementation does. A call an
+implementation only has no type for or cannot compile is handed to the NumPy implementation by its `aggregate()`; the
+direct Python call of a kernel refuses it with a `NotImplementedError`.
+
 ### Arguments
 
 - A keyword that is neither an argument of `aggregate` nor one of the function is a `TypeError` in every implementation:
   `sum` refuses `fill_valeu=-1`, `mean` refuses `q=0.5`. A callable of the caller takes no keywords; it is called with
-  the values of a group only.
+  the values of a group only. `out=` is taken by the Numba implementation alone, for a named function.
 
 ### Labels and skipped rows
 
@@ -56,89 +61,65 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   label is skipped: the call behaves as if the row were not there, except for the widening of integer sums by the
   number of rows ([below](#the-derived-dtype)), which counts the skipped rows too. `uaggregate` refuses
   `skip_negative_idx`.
-- With labels of two dimensions, a function that returns one value per row (`cumsum`, `sort`) fills the cells of the
+- With labels of two dimensions, a function that returns one value per row (`cumsum`, `sort`) fills the groups of the
   size (the one given, or the one the labels ask for) with its values, one per row of the call. More or fewer values
-  than cells are refused with a `ValueError` that names both counts, in NumPy, Numba and the reference.
+  than groups are refused with a `ValueError` that names both counts.
 
 Edge cases:
 
-- Empty labels, an empty list included, are not refused, in every implementation, the reference and the kernels: with
-  `size=n` the result is the fill of `n` groups, without a size it has no group, and a function that returns one value
-  per row returns an empty array.
-- Labels of two dimensions with no column (shape `(k, 0)`) are not refused either, in NumPy, Numba and the reference
-  (pure Python takes no labels of two dimensions): with `size=(n, m)` the result is the fill of its cells, without a
-  size it has a dimension of length 0 per row of labels (shape `(0, 0)` for two rows). A function that returns one
-  value per row returns an empty array of that shape without a size, and with a size follows the rule above.
+- Empty labels, an empty list included, are not refused, by the kernels either: with `size=n` the result is the fill
+  of `n` groups, without a size it has no group, and a function that returns one value per row returns an empty array.
+- Labels of two dimensions with no column (shape `(k, 0)`) are not refused either: with `size=(n, m)` the result is the
+  fill of its groups, without a size it has a dimension of length 0 per row of labels (shape `(0, 0)` for two rows). A
+  function that returns one value per row returns an empty array of that shape without a size, and with a size follows
+  the rule above.
 - Labels of two dimensions with no row (shape `(0, m)`) name no dimension of the result: without an axis they are a
-  `ValueError`, with a size (`size=()`) or without, in every implementation and the reference; pure Python refuses them
-  so before it refuses labels of two dimensions.
+  `ValueError`, with a size (`size=()`) or without.
 
 ### Values: byte order, object columns, missing strings
 
-- An `object` column of values is taken as a column of strings only: every implementation and the reference, Numba
-  too, cast it into NumPy strings before anything else and treat it as strings from then on.
+- An `object` column of values is taken as a column of strings only: it is cast into NumPy strings before anything
+  else and treated as strings from then on.
 - Any other value in an `object` column (a number, a `bool`, `None`, a `nan`, a `Decimal`, `bytes`) is a `TypeError`
   naming the type of the first one, before anything is computed. There is no special case: the caller casts numbers into
-  a numeric dtype and replaces a missing string first. A list NumPy reads as objects follows this rule in every
-  implementation, the pure Python one included.
+  a numeric dtype and replaces a missing string first. A list NumPy reads as objects follows this rule as well.
 - `aggregate` refuses a missing string, but `npg.groupby` skips the rows of a missing string (`None`, a `nan`, the
   `null` of polars) in a column of strings, for that column alone, as it skips a nan with `skipna`. A group without a
   string gives a missing value: the result stays NumPy strings, masked there (`np.ma.MaskedArray`), and pandas and
   polars read the mask as their missing value.
 - Without `skipna`, `npg.groupby` gives a missing value for `first` and `last` where the first or the last string of
   the group is missing, for `min` and `max` where any is, and `nunique` counts it as one more value.
-
-Edge cases:
-
-- In a list NumPy reads as objects, the pure Python implementation keeps a Python integer beyond `int64`, which it
-  computes exactly.
 - Values of a non-native byte order (`>f8`, `>U5`, `>M8[s]` on a little-endian machine) are cast into the native byte
-  order at the input of every implementation, so the result is the one of the native column, and a result that holds the
-  values has the native dtype. The same holds for the labels, the result `unpack` takes and the values of `to_labels`
-  (and so the keys of `npg.groupby`); `unpack_into` gathers into the caller's `out` in its byte order.
-- A `dtype=` of a non-native byte order (`">f8"`) is read in the native one: the result has the native dtype in NumPy
-  and Numba alike.
+  order at the input, so the result is the one of the native column, and a result that holds the values has the native
+  dtype. The same holds for the labels, the result `unpack` takes and the values of `to_labels` (and so the keys of
+  `npg.groupby`); `unpack_into` gathers into the caller's `out` in its byte order.
 
 ### Results larger than the memory
 
-- A result larger than the memory of the machine is refused with an `OutOfRangeError` before anything is allocated. The
-  message is one sentence that points to `npg.to_labels`, the same in every implementation, the kernels and the
-  reference.
+- A result with a value per group larger than the memory of the machine is refused with an `OutOfRangeError` before
+  anything is allocated, with one message that points to `npg.to_labels`, the same in the kernels and the reference.
 - Its size is the number of its groups (the largest label + 1, or `size`, times the other dimensions of the result)
-  times the bytes of its dtype, times `k` for the rows of a `topk`; pure Python counts 8 bytes per group, the reference
-  its list holds.
+  times the bytes of its dtype, times `k` for the rows of a `topk`. A `uint64` label beyond `int64` is refused by it.
 - The memory is read once at import (`numpy_groupies.machine`): the smaller of the physical memory and the limit of the
   cgroup of the process, or the largest `int64` as the number of bytes where the system names neither.
-
-Edge cases:
-
-- A result with one value per row (`cumsum`, `sort`) has no cell per group and is not refused by this rule; the Numba
-  kernels, which keep a state with a cell per group for it, refuse it the same way. Where its labels are numbered in
-  cells (labels of two dimensions, labels along an axis), more cells than `int64` numbers are refused by this rule as
-  well.
-- A `uint64` label beyond `int64` is refused by this rule.
-- A label beyond a size that is itself beyond the memory is refused as a label beyond the size, in every implementation.
-  A row of labels of two dimensions beyond its dimension of the size is refused in the same words, with the dimension
-  named.
+- A label beyond a size that is itself beyond the memory is refused as a label beyond the size; a row of labels of two
+  dimensions beyond its dimension of the size in the same words, with the dimension named.
 
 ### The dtype of the result
 
 #### The derived dtype
 
-- Without `dtype=` the result has the dtype derived from the function and the values.
+- Without `dtype=` the result has the dtype derived from the function, the values and the fill: it widens for a fill
+  it does not hold ([Fill values](#fill-values)).
 - **Integer sums widen by the number of rows.** A `sum`, `nansum`, `cumsum` or `nancumsum` of flags or of integers
   narrower than 64 bits returns the narrowest of the dtype of the values, `int32` and `int64` (`uint32` and `uint64` for
   unsigned values, `int8` upward for flags) that holds the number of rows of the call times the smallest and times the
   largest value of the dtype of the values (for flags: the number of rows). A sum therefore cannot overflow where a
   wider integer exists, and a sum of flags is an integer, never `bool`.
 - Positions and counts (`argmin`, `argmax`, `len`, `count`, `nunique`) are integers and take an integer dtype only.
-
-Edge cases:
-
-- Where no integer dtype holds it, the sum is `float64`, never `float32`.
+- Where no integer dtype holds a sum, it is `float64`, never `float32`.
 - An overflow inside the derived dtype itself (a sum beyond `int64`, the integer samples a `trapezoid` adds in it)
-  wraps silently, as in numpy. This is a design decision; the pure Python implementation computes with Python integers
-  and stays exact.
+  wraps silently, as in numpy. This is a design decision.
 
 #### A requested dtype
 
@@ -156,17 +137,13 @@ Edge cases:
   in `complex128`), their products in the float dtype of those parts (in `float64`); what they give is in
   [Complex values](#complex-values).
 - `dtype=object` is a `TypeError`, except for `array` and callables. `sort` and `topk` take no `dtype`.
-- An extreme of floats (`min`, `max`, their running and nan forms) is one of the values, exact in their dtype: Numba
-  computes it there and casts it once where that dtype holds the fill exactly, with the same result.
-
-Edge cases:
-
+- An extreme of floats (`min`, `max`, their running and nan forms) is one of the values, exact in their dtype, also in a
+  wider dtype asked for.
 - An integer result asked for in a narrower float or complex dtype is rounded twice: a `sum` of `int64` in `float32` or
   `complex64` is computed in `float64` or `complex128` and rounded into it, and an exact integer mean asked for in
   `float32` is rounded through `float64`. This shows beyond 2**53 alone.
-- Where `longdouble` is wider than `float64`, it is computed in: NumPy sums, averages and squares `longdouble` and
-  `clongdouble` values, or a result asked for in one of them, in that dtype. Numba hands such a call to NumPy
-  ([below](#the-kernels-of-the-numba-implementation)).
+- Where `longdouble` is wider than `float64`, it is computed in: sums, means and squares of `longdouble` and
+  `clongdouble` values, or of a result asked for in one of them, are computed in that dtype.
 
 ### Fill values
 
@@ -180,11 +157,11 @@ Edge cases:
   checked for the range only.
 - Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `LossyConversionError`, an infinity an
   `OutOfRangeError`.
-- A fill of the wrong kind is a `TypeError` in every implementation: one that is not a number (a string, a date among
-  numbers); a sequence, as a fill is one value, for a result with one number or flag per group; a date or a duration
-  for a flag, a position or a count, whatever the values. `array`, `sort` and `topk` have rules of their own.
+- A fill of the wrong kind is a `TypeError`: one that is not a number (a string, a date among numbers); a sequence, as
+  a fill is one value, for a result with one number or flag per group; a date or a duration for a flag, a position or
+  a count, whatever the values. `array`, `sort` and `topk` have rules of their own.
 - A string fill longer than the strings widens the result, for `sort` as for `topk` and `first`.
-- The fill is checked first, before the input, in every implementation.
+- The fill is checked first, before the input.
 - [Dates and durations](#dates-and-durations), [callables](#callables-of-the-caller) and
   [kernels called from `@njit`](#the-kernels-of-the-numba-implementation) read the fill by the rules of their sections.
 
@@ -210,8 +187,6 @@ Edge cases:
   `[nan, 2.]` is `nan+0j`, their products (`prod`, `cumprod` and their nan forms) are the real product cast once
   (`nan+0j` and `inf+0j` of `[nan, 2.]` and `[inf, 2.]`), and a complex fill fills the groups without a value. The dtype
   they are computed in: [A requested dtype](#a-requested-dtype).
-- The one exception to the part-by-part rule is the NumPy implementation, whose `mean` and `trapezoid` of complex values
-  give what numpy gives.
 
 ### Dates and durations
 
@@ -230,23 +205,19 @@ Edge cases:
 
 Edge cases:
 
-- A fill of a tick beyond `int64` is an `OutOfRangeError`, and so is a fill of a position or a count beyond `int64`, in
-  every implementation.
+- A fill of a tick beyond `int64` is an `OutOfRangeError`, and so is a fill of a position or a count beyond `int64`.
 - A skipped row of a result with one value per row holds the NaT tick.
-- A unit with a count (`M8[2s]`, `m8[7s]`) is taken like a plain unit. Numba hands such a call to NumPy
-  ([below](#the-kernels-of-the-numba-implementation)).
+- A unit with a count (`M8[2s]`, `m8[7s]`) is taken like a plain unit.
 
 ### Callables of the caller
 
-- **A callable decides the dtype of its result.** Without `dtype=` the result has the dtype the callable returns: in
-  NumPy the dtype numpy gives its results together, in Numba the return type Numba infers for the values. A `dtype=`
-  asked for is taken.
+- **A callable decides the dtype of its result.** Without `dtype=` the result has the dtype of the results of the
+  callable together, widened for a fill it does not hold (below). A `dtype=` asked for is taken.
 - The fill follows the rule of a named function whose default is a nan: the default fill is the one of the result (a nan
   for a float or complex result, `0` for an integer one, `False` for a flag, `""` for strings, `NaT` for dates and
   durations), so `np.sum(x)` of integers returns `int64`. A fill of the caller that the result does not hold widens it
   as for the named functions ([Fill values](#fill-values); `fill_value=np.nan` gives `float64`), or is refused where
-  they refuse it (a complex fill of real results, a nan among flags); the NumPy implementation refuses it after the
-  callable has run, as only its results tell the dtype.
+  they refuse it (a complex fill of real results, a nan among flags).
 - **A result of strings follows the rules of `first` of strings**: a callable that returns strings gives a dtype of
   strings as wide as the longest result and the fill, the empty string as the default fill, also in a `dtype=` of
   strings asked for; a fill that is no string is a `ValueError`. A string for one group and a number for another is a
@@ -256,20 +227,8 @@ Edge cases:
   dates or durations asked for. The fill is read as `first` reads it ([Dates and durations](#dates-and-durations)), in
   the unit of the result; a nan is `NaT`, and any other fill is a `TypeError`. A date for one group and a number, a
   duration or a date of another unit for another is a `TypeError`, and so for durations.
-- A callable Numba cannot compile (a callable object, a `functools.partial`, `np.ptp`, a function it fails to compile
-  for the values), and a call whose result its loop cannot store (no number or flag, a `dtype=` of no number or
-  `float16`, a complex result in a real dtype), Numba hands to NumPy with every argument of the call, so the rules of
-  NumPy apply to it; `out=` is refused for it as for every callable.
-- Pure Python returns Python numbers of the Python type asked for ([below](#the-pure-python-implementation)) and, where
-  NumPy is installed, refuses a fill where NumPy refuses it; without NumPy the fill widens the kind.
-
-Edge cases:
-
-- Where no group has a result, NumPy calls the callable on no values of their dtype, as Numba infers the type from that
-  dtype; where the callable refuses no values (`x[0]`), float and complex values keep their dtype and other values give
-  `float64`. Pure Python calls the callable on an empty list instead: `lambda x: np.sum(x)` of integers fills with a
-  nan there, with `0` in NumPy.
-- For `float16` values Numba computes on `float32` and rounds a `float32` result back.
+- Where no group has a result, the callable is called on no values of their dtype, and its result tells the dtype;
+  where it refuses no values (`x[0]`), float and complex values keep their dtype and other values give `float64`.
 
 ### The kernels of the Numba implementation
 
@@ -280,37 +239,26 @@ Edge cases:
 - From `@njit` an integer fill, and a `float64` fill of `float32` values, keep the dtype of the result and are
   range-checked when the call runs (an `OutOfRangeError`). A string fill longer than the values is a
   `LossyConversionError`.
-- Numba has no type for `longdouble` and `clongdouble` (values or a result asked for in one of them) or for a unit with
-  a count: the Numba implementation hands such a call of `aggregate` to the NumPy implementation, and the Python call of
-  a kernel refuses such values with a `NotImplementedError`. Some [callables](#callables-of-the-caller) go to NumPy too.
 - *Open:* a bare kernel computes straight into its output dtype and does not run the range check of a narrower integer
   dtype.
 
 ### The pure Python implementation
 
-- It returns Python numbers, never NumPy scalars: of the Python type asked for as `dtype=` (`bool`, `int`, `float`,
-  `complex`), by the rules above (a float result takes no `int`, a fill is checked against the type), and without a
-  dtype of the kind of the result.
-- **`dtype=` takes the Python number types only.** Any other dtype - one of NumPy in any spelling (`np.float32`,
-  `np.dtype("f8")`, `"int64"`), `object` or `str` - is a `TypeError` before anything is computed. The caller casts the
-  result after the call.
-- Python numbers have no width: it computes exactly, and it does not compute in a wider type asked for or widened for a
-  fill.
-- It computes on Python numbers: the numbers of the values are read as the Python numbers of their kind before
-  anything is computed, so `float16` and `float32` values are computed in the width of a Python float. A callable of the
-  caller gets the values as they are.
-- Dates, durations and compiled kernels are not part of it.
-
-Edge cases:
-
-- A `long double` stays as it is.
-- A list holding a complex number is one column of complex numbers, as NumPy reads it.
-- A sum of complex numbers starts at the complex zero, so a zero part keeps the sign NumPy gives it on every Python
-  version.
+- It computes on Python numbers and returns them, never NumPy scalars: the numbers of the values are read as the Python
+  numbers of their kind before anything is computed (`float16` and `float32` values in the width of a Python float).
+  Python numbers have no width: it computes exactly, and not in a wider type asked for or widened for a fill.
+- **`dtype=` takes the Python number types only** (`bool`, `int`, `float`, `complex`), and the result holds numbers of
+  that type by the rules above; without one, of the kind of the result. Any other dtype - one of NumPy in any spelling
+  (`np.float32`, `np.dtype("f8")`, `"int64"`), `object` or `str` - is a `TypeError` before anything is computed. The
+  caller casts the result after the call.
+- It is not made for dates and durations, an axis, labels of two dimensions, a sequence of sizes, `out=` or compiled
+  kernels.
 
 ## Code
 
 - One central function per formula; preconditions are stated and held.
+- Where one implementation cannot follow a convention, the docstring or a comment at the place that deviates says so;
+  these conventions name no single case.
 - Names: `n_groups` for the number of groups (`n_groups_requested`, `n_groups_counted`).
 - Functions start with a verb, checks with `is_`, `has_` or `should_`. `check_<what>` checks and returns nothing; a
   check that returns what it decided is `resolve_<what>`, and the name says what is resolved (`resolve_topk_count`, not
@@ -331,6 +279,9 @@ Edge cases:
 - Refused calls and calls with a result go into separate lists, each with a parametrized test.
 - Message strings are pinned in `tests/test_validation.py` only.
 - The two sides of a comparison are `actual` and `desired`, in that order, as in `numpy.testing`.
+- A deviation of one implementation is handled in the tests by its kind: a case that cannot exist is deselected, what
+  the environment decides is skipped, an accepted deviation of a result is expected to fail with its upstream reason,
+  and what one implementation alone does is a test of its own, by the marks below.
 - A test for some implementations only is marked `@numba_only`, `@numpy_only`, `@not_purepy` or `@not_numba`
   (`tests/helpers.py`), a whole module with `pytestmark = not_purepy`: it is collected for those implementations and not
   skipped in the others, and the mark of a test wins over the one of its module. The reason goes into the mark as its

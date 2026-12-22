@@ -42,6 +42,8 @@ def trapezoid_op(
     first = cast("npt.NDArray[np.number]", first_op(group_idx, a, size, 0, dtype=adding_dtype))
     last = cast("npt.NDArray[np.number]", last_op(group_idx, a, size, 0, dtype=adding_dtype))
     total = total.astype(computing_dtype, copy=False)
+    # (numpy scales complex samples by a real number as a complex one, so a nan in one part spreads to the
+    # other, numpy/numpy#20332: an accepted deviation of this implementation from the part by part product)
     computed = total - 0.5 * (first + last).astype(computing_dtype, copy=False)
     if computing_dtype.kind == "f":
         # an infinity at an end of a group, or two ends whose sum overflows, is subtracted from itself here, where
