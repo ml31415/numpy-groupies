@@ -8,6 +8,8 @@ import operator
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, TypeVar
 
+from numpy_groupies.python_arithmetic import is_real_number, round_to_float
+
 OrderKey = Callable[[Any], Any]
 Ordered = TypeVar("Ordered")
 
@@ -73,10 +75,6 @@ def compute_deviations(values: list[float]) -> list[float]:
     return [dev - mean for dev in devs]
 
 
-def is_real_number(value: Any) -> bool:
-    return isinstance(value, (int, float))
-
-
 def sum_squared_magnitudes(values: Iterable[Any]) -> Any:
     """The sum of the squared magnitudes of the values, exact for python ints; a complex value is squared as
     numpy squares it, ``re * re + im * im``. A square beyond the floats is an infinity, where python's ``**``
@@ -110,27 +108,6 @@ def multiply(value: Any, factor: Any) -> Any:
     if is_real_number(factor):
         return complex(value.real * factor, value.imag * factor)
     return value * factor
-
-
-def divide(value: Any, divisor: Any) -> Any:
-    """``value / divisor``, alike on every python version: a python complex by a real number part by part. A
-    quotient of python ints beyond the floats is the infinity of its sign, as a float overflow gives it, where
-    python raises an OverflowError: ``divide(2**1100 + 1, 2)`` is ``inf``."""
-    if type(value) is complex and is_real_number(divisor):
-        return complex(value.real / divisor, value.imag / divisor)
-    try:
-        return value / divisor
-    except OverflowError:
-        return -math.inf if (value < 0) != (divisor < 0) else math.inf
-
-
-def round_to_float(value: Any) -> float:
-    """``float(value)``, rounded as a float overflow rounds: a python int beyond the floats is the infinity of its
-    sign, where python raises an OverflowError. ``round_to_float(-(2**1100))`` is ``-inf``."""
-    try:
-        return float(value)
-    except OverflowError:
-        return -math.inf if value < 0 else math.inf
 
 
 def round_to_complex(value: Any) -> complex:

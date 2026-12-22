@@ -14,7 +14,6 @@ from numpy_groupies.npg_purepy.helpers import (
     OrderKey,
     compose_value_key,
     compute_deviations,
-    divide,
     divide_floats,
     extract_values_of_pairs,
     is_complex,
@@ -23,10 +22,10 @@ from numpy_groupies.npg_purepy.helpers import (
     power,
     propagate_nan,
     retry_in_numpy_order,
-    round_to_float,
     select_sum_start,
     sum_squared_magnitudes,
 )
+from numpy_groupies.python_arithmetic import divide, round_to_float
 from numpy_groupies.validation import check_quantile_arguments
 
 # the warnings of numpy scalars about a nan or an infinity their arithmetic makes
