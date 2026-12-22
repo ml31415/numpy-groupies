@@ -32,6 +32,7 @@ from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
     CALLABLE_RESULT_NOT_A_STRING,
     CALLABLE_RESULT_NOT_OF_TEMPORAL_DTYPE,
+    CALLABLE_RESULTS_SUBJECT,
     FILL_NOT_POSITION,
     FILL_TEMPORAL_NOT_POSITION_OR_COUNT,
     GROUP_IDX_TOO_MANY_DIMS,
@@ -49,6 +50,7 @@ from numpy_groupies.validation import (
     TOO_LARGE_FOR_DIMENSION,
     TOO_LARGE_FOR_SIZE,
     TOPK_NEEDS_FLAT_GROUP_IDX,
+    VALUES_SUBJECT,
     OutOfRangeError,
     check_complex_dtype,
     check_fill_is_one_value,
@@ -851,8 +853,9 @@ def _seconds_of_tick_ref(tick: int, dtype: np.dtype) -> Fraction:
     return ticks * _REF_SECONDS_OF_UNIT[unit]
 
 
-def _tick_of_fill_ref(fill_value: Any, values_dtype: np.dtype) -> int:
-    """The tick of the values' unit a date or duration of another unit stands for.
+def _tick_of_fill_ref(fill_value: Any, values_dtype: np.dtype, subject: str) -> int:
+    """The tick of the values' unit a date or duration of another unit stands for (``subject`` names the values
+    or the results of a callable in a refusal).
 
     The fill lies from the start of the first tick on up to the start of the one past the last, else it is
     beyond int64. The tick it lies in is the last one that starts no later than the fill, sought by halving
@@ -870,12 +873,12 @@ def _tick_of_fill_ref(fill_value: Any, values_dtype: np.dtype) -> int:
         else:
             past_last = middle
     if _seconds_of_tick_ref(first, values_dtype) != seconds:
-        raise fill_unit_refusal(fill_value, values_dtype)
+        raise fill_unit_refusal(fill_value, values_dtype, subject)
     return first
 
 
-def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np.generic:
-    """The fill as a scalar of the values' unit.
+def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype, subject: str = VALUES_SUBJECT) -> np.generic:
+    """The fill as a scalar of the values' unit (``subject``: of the results of a callable).
 
     A date or duration is read in that unit, an integer is a tick; the missing fill is NaT (or the unit's
     zero for sums and running extremes).
@@ -897,7 +900,7 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
         ):
             held = fill.view(np.int64).view(values_dtype)
         else:
-            held = np.array(_tick_of_fill_ref(fill_value, values_dtype), dtype=np.int64).view(values_dtype)
+            held = np.array(_tick_of_fill_ref(fill_value, values_dtype, subject), dtype=np.int64).view(values_dtype)
     elif isinstance(fill_value, (bool, np.bool_, int, np.integer)):
         resolve_result_fill_number(fill_value, np.int64, requested=True)
         held = np.array(int(fill_value), dtype=np.int64).view(values_dtype)
@@ -916,7 +919,8 @@ def _refuse_a_fill_or_dtype(
     """Check fill and dtype before labels and values are looked at; the refusals are those of ``validation``."""
     if fill_value is None:
         check_filling_with_none(name or "")
-    if values_dtype is not None:
+    if values_dtype is not None and name in _REF_FUNCS:
+        # (a callable of the caller decides the kind of its results, and of its fill, once it has run)
         check_fill_kind(fill_value, values_dtype)
     _refuse_a_temporal_fill_of_a_position(name, fill_value)
     check_position_or_count_fill(name, fill_value)
@@ -1122,8 +1126,8 @@ def aggregate_ref(
     if values_dtype is None:
         check_requested_dtype(name, dtype, a.dtype)
         check_temporal_dtype(name, dtype, a.dtype)
-        check_fill_kind(fill_value, a.dtype)
         if not is_callers:
+            check_fill_kind(fill_value, a.dtype)
             check_complex_dtype(a.dtype, dtype, name)
 
     _refuse_a_topk_out_of_a_matrix(name, len(out_shape) + 1)
@@ -1226,10 +1230,12 @@ def aggregate_ref(
         out_dtype = _resolve_callers_dtype(func, list(results.values()), a.dtype)
     else:
         out_dtype = _resolve_result_dtype(call, a.dtype)
+    if is_callers:
+        # the results of a callable of the caller tell the kind of its fill
+        check_fill_kind(fill_value, out_dtype, CALLABLE_RESULTS_SUBJECT)
     if is_callers and out_dtype.kind in TEMPORAL_KINDS:
         # dates or durations of a callable of the caller: filled as first of them, in their dtype
-        check_fill_kind(fill_value, out_dtype)
-        fill = _temporal_fill_ref("first", fill_value, out_dtype)
+        fill = _temporal_fill_ref("first", fill_value, out_dtype, CALLABLE_RESULTS_SUBJECT)
     else:
         fill, out_dtype = _resolve_fill_and_dtype(
             cast("FuncName", func) if is_callers else fill_name,

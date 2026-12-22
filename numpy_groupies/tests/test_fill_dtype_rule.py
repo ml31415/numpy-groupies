@@ -347,6 +347,8 @@ _REFUSED_CALLS = [
     ),
     *_calls(DURATIONS)(
         {"func": lambda values: np.datetime64(0, "s") + values[0], "fill_value": np.timedelta64(1, "s")},
+        # the results decide the kind of the fill, not the values: a duration fill of numbers made of durations
+        {"func": lambda values: len(values), "fill_value": np.timedelta64(1, "s")},
         {"func": lambda values: values[0] if len(values) > 1 else 1},
     ),
     # an answer larger than the memory of the machine, refused before it is

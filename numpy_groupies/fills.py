@@ -183,7 +183,7 @@ def resolve_call_fill_value(
     func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None
 ) -> AFillValue:
     """The fill value as the call takes it, after the checks that need no input: ``None``, the kind of the
-    fill against the values (where they have a dtype), the integer rule of positions and counts, the
+    fill against the values (where they have a dtype, of a named function), the integer rule of positions and counts, the
     requested dtype against the function, and the fill against the requested dtype.
 
     Positions and counts take the integer the fill is decided to be
@@ -217,7 +217,9 @@ def _resolve_call_fill_value(
 ) -> AFillValue:
     if fill_value is None:
         check_filling_with_none(fill_value_key(cast("str | Callable[..., AScalar]", func_name)))
-    if values_dtype is not None:
+    if values_dtype is not None and not callable(func_name):
+        # (a callable of the caller decides the kind of its results: the fill is asked of them once it has run,
+        # ``dtypes.resolve_callable_dtype_and_fill``)
         check_fill_kind(fill_value, values_dtype)
     check_position_or_count_fill(func_name, fill_value)
     if has_flag_result(func_name):

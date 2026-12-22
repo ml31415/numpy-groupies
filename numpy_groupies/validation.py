@@ -116,10 +116,14 @@ FILL_TEMPORAL_NOT_POSITION_OR_COUNT = (
     "aggregate {func!r} answers the {result} of every group, not a temporal value - "
     "fill_value {fill!r} is a {what}, which names no {result}"
 )
-# a date or a duration among values of another kind
+# a date or a duration among values of another kind, or among results of a callable of the caller
 FILL_NOT_A_VALUE_OF_THESE = (
-    "{fill} is a {fill_kind}, the values are {value_word}s ({dtype}) - a {fill_kind} is no {value_word}"
+    "{fill} is a {fill_kind}, {subject} are {value_word}s ({dtype}) - a {fill_kind} is no {value_word}"
 )
+# the subjects of the fill messages: the fill of a named function is read in the values, the one of a
+# callable of the caller in its results
+VALUES_SUBJECT = "the values"
+CALLABLE_RESULTS_SUBJECT = "the results of the callable"
 # the fill of dates or durations: one of their kind, a whole tick of their unit, or a nan
 FILL_NOT_A_TEMPORAL_VALUE = (
     "fill_value {fill!r} is {fill_word}, which names no {value_word} of {dtype} - "
@@ -149,9 +153,9 @@ FILL_CALENDAR_UNIT_NOT_COMPILED = (
     "fill_value {fill!r} is a date of {fill_dtype}, the values are dates of {dtype} - compiled code "
     "reads no date between years or months and a shorter unit: hand over the fill in the unit of the values"
 )
-# a fill in another unit is read in the unit of the values where that is exact
+# a fill in another unit is read in the unit of the values (or of the results) where that is exact
 FILL_UNIT_NOT_HELD = (
-    "fill_value {fill!r} is no whole number of the ticks of {dtype}, the unit of the values - "
+    "fill_value {fill!r} is no whole number of the ticks of {dtype}, the unit of {subject} - "
     "read in it, the fill would be cut"
 )
 # a requested dtype of another kind than the result
@@ -671,10 +675,11 @@ def object_column_refusal(value: object) -> TypeError:
 # the checks of the fill value of a call, asked of the implementations and of the reference
 
 
-def fill_unit_refusal(fill: Any, a_dtype: Any) -> LossyConversionError:
+def fill_unit_refusal(fill: Any, a_dtype: Any, subject: str = VALUES_SUBJECT) -> LossyConversionError:
     """The complaint about a date or a duration of another unit that is no whole number of ticks
-    of the values' unit; ``fill`` is the value, or its type in compiled code."""
-    return LossyConversionError(FILL_UNIT_NOT_HELD.format(fill=fill, dtype=a_dtype))
+    of the values' unit (``subject``: of the results of a callable); ``fill`` is the value, or its type in
+    compiled code."""
+    return LossyConversionError(FILL_UNIT_NOT_HELD.format(fill=fill, dtype=a_dtype, subject=subject))
 
 
 def tick_range_refusal(fill: Any) -> OutOfRangeError:
@@ -697,8 +702,11 @@ def temporal_fill_refusal(fill_value: Any, a_dtype: Any) -> TypeError:
     )
 
 
-def fill_kind_refusal(fill: str, fill_kind: str, a_dtype: Any, a_kind: str | None = None) -> TypeError:
-    """The complaint about a fill of one kind among values of another.
+def fill_kind_refusal(
+    fill: str, fill_kind: str, a_dtype: Any, a_kind: str | None = None, subject: str = VALUES_SUBJECT
+) -> TypeError:
+    """The complaint about a fill of one kind among values of another (``subject``: among the results of a
+    callable).
 
     ``fill`` is the subject of the sentence; ``a_kind`` the kind of the values where the
     caller had to look it up (a python type has no dtype).
@@ -710,16 +718,18 @@ def fill_kind_refusal(fill: str, fill_kind: str, a_dtype: Any, a_kind: str | Non
         FILL_NOT_A_VALUE_OF_THESE.format(
             fill=fill,
             fill_kind=fill_word,
+            subject=subject,
             value_word=value_word,
             dtype=getattr(a_dtype, "name", None) or getattr(a_dtype, "__name__", None) or "no dtype",
         )
     )
 
 
-def check_fill_kind(fill_value: AFillValue, a_dtype: Any) -> None:
+def check_fill_kind(fill_value: AFillValue, a_dtype: Any, subject: str = VALUES_SUBJECT) -> None:
     """Refuse a date or a duration as the fill of values that hold neither.
 
-    Asked of the dtype of the values, not of the answer: numpy would cast it into ticks.
+    Asked of the dtype of the values, not of the answer: numpy would cast it into ticks. A callable of the
+    caller decides the kind of its results: asked of their dtype, ``subject`` names them.
     """
     fill_kind = temporal_kind(fill_value)
     if fill_kind is None:
@@ -730,7 +740,7 @@ def check_fill_kind(fill_value: AFillValue, a_dtype: Any) -> None:
         kind = PYTHON_KINDS.get(a_dtype, "") if isinstance(a_dtype, type) else ""
     if kind not in KNOWN_KINDS or kind == fill_kind:
         return
-    raise fill_kind_refusal(f"fill_value {fill_value!r}", fill_kind, a_dtype, kind)
+    raise fill_kind_refusal(f"fill_value {fill_value!r}", fill_kind, a_dtype, kind, subject)
 
 
 def check_filling_with_none(key: str) -> None:

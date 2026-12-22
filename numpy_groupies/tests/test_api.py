@@ -1002,13 +1002,17 @@ def _values(dtype, n_values=3):
         ),
         pytest.param(_DATES_IN_SECONDS, _first_value, {"fill_value": 7}, "M8[s]", id="dates, integer fill"),
         pytest.param(_DATES_IN_SECONDS[:0], _a_date, {}, "M8[s]", id="date of no values"),
+        # the results decide the kind of the fill, not the values: a date fill of dates made of numbers
+        pytest.param(
+            _values(np.int64), _a_date, {"fill_value": np.datetime64(7, "s")}, "M8[s]", id="date of numbers, date fill"
+        ),
     ],
 )
 @deselect_when(
     lambda impl, a, func, kwargs: (
         (is_purepy(impl) and func is _total and len(a) == 0)
         or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
-        or (is_purepy(impl) and np.asarray(a).dtype.kind in "Mm")
+        or (is_purepy(impl) and (np.asarray(a).dtype.kind in "Mm" or func is _a_date))
         or (func is _first_value_compiled and a.dtype == np.float16 and not is_numba(impl))
         or (is_numba(impl) and func is _first_value and len(a) == 0 and np.asarray(a).dtype.kind not in "fc")
     ),
