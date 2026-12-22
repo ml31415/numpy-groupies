@@ -247,10 +247,19 @@ FUNC_NOT_A_FUNCTION = "func {func} is neither a valid function string nor a call
 MODULE_NO_ATTRIBUTE = "module {module!r} has no attribute {name!r}"
 
 # the pure python implementation: flat labels and values, no axis
-PUREPY_NO_AXIS = "axis arg not supported in purepy implementation."
-PUREPY_NO_NDIM_IDX = "pure python implementation doesn't accept ndim idx input."
-PUREPY_NO_NDIM_INDEXED = "pure python implementation doesn't accept ndim indexed input."
-PUREPY_NO_SIZE_SEQUENCE = "pure python implementation doesn't accept a sequence of sizes."
+PUREPY_NO_AXIS = "the pure python implementation takes no axis - use the numpy or the numba implementation"
+PUREPY_NO_NDIM_IDX = (
+    "the pure python implementation takes flat labels only, no labels of two dimensions - use the numpy or the "
+    "numba implementation"
+)
+PUREPY_NO_NDIM_INDEXED = (
+    "the pure python implementation takes one integer label per row, not a label that is a sequence itself - use "
+    "the numpy or the numba implementation for labels of two dimensions"
+)
+PUREPY_NO_SIZE_SEQUENCE = (
+    "the pure python implementation takes one integer as the size, no sequence of sizes - use the numpy or the "
+    "numba implementation"
+)
 PUREPY_SIZE_NOT_ARRAY = "the pure python implementation takes no array as the size, not {size!r} - pass an int"
 PUREPY_INVALID_LABEL = "invalid value found in group_idx: {value}"
 # a python int no float holds, in a column of values computed in floats

@@ -263,6 +263,9 @@ Edge cases:
 ## Code
 
 - One central function per formula; preconditions are stated and held.
+- The modules at the top level of the package import nothing from the implementations (`npg_numpy`, `npg_numba`,
+  `npg_purepy`); the implementations import from them. `__init__.py`, which binds the implementations to the public
+  names, and the benchmarks are the exceptions.
 - Where one implementation cannot follow a convention, the docstring or a comment at the place that deviates says so;
   these conventions name no single case.
 - Names: `n_groups` for the number of groups (`n_groups_requested`, `n_groups_counted`).
