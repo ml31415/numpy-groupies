@@ -24,6 +24,7 @@ from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
     LossyConversionError,
     OutOfRangeError,
+    byte_order_refusal,
     check_callable_results_are_strings,
     check_callable_results_are_temporal,
     check_complex_dtype,
@@ -407,6 +408,16 @@ def test_check_fill_kind_refuses(fill, values, words):
                 "an object column of values is taken as a column of strings only, and this one holds a value of "
                 "type NoneType - cast numbers into a numeric dtype and replace a missing value by a string before "
                 "the call"
+            ),
+        ),
+        # a dtype asked for of a non-native byte order
+        (
+            byte_order_refusal,
+            (np.dtype(">f8"),),
+            ValueError,
+            (
+                "dtype >f8 is of a non-native byte order, in which no result is computed - ask for float64 and cast "
+                "the result: result.astype('>f8')"
             ),
         ),
         # a tick beyond the int64 of the ticks

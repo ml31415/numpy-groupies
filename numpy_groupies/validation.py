@@ -188,6 +188,11 @@ DTYPE_NOT_TAKEN = (
 DTYPE_OBJECT_NOT_TAKEN = (
     "{func} answers no objects - dtype {dtype} is the dtype of func='array' and of a callable of the caller's own"
 )
+# a dtype of a non-native byte order asked for: no result is computed in it
+DTYPE_NOT_NATIVE_ORDER = (
+    "dtype {dtype} is of a non-native byte order, in which no result is computed - ask for {native} and cast the "
+    "result: result.astype('{dtype}')"
+)
 # the arguments of the quantile and the percentile
 QUANTILE_OUT_OF_RANGE = "Quantiles must be in the range [0, 1]"
 PERCENTILE_OUT_OF_RANGE = "Percentiles must be in the range [0, 100]"
@@ -667,6 +672,11 @@ def object_column_refusal(value: object) -> TypeError:
     return TypeError(OBJECT_COLUMN_NOT_STRINGS.format(type_name=type(value).__name__))
 
 
+def byte_order_refusal(dtype: np.dtype) -> ValueError:
+    """The complaint about a dtype asked for of a non-native byte order (``'>f8'`` on a little-endian machine)."""
+    return ValueError(DTYPE_NOT_NATIVE_ORDER.format(dtype=dtype, native=dtype.newbyteorder("=")))
+
+
 # ---------------------------------------------------------------------------
 # the checks of the fill value of a call, asked of the implementations and of the reference
 
@@ -1069,6 +1079,24 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
         raise TypeError(DTYPE_TEMPORAL_NOT_TAKEN.format(kind_word=KIND_WORDS[kind], values=values, **words))
     if kind in STRING_KINDS + BYTES_KINDS and values_kind not in STRING_KINDS:
         raise TypeError(DTYPE_STRING_NOT_TAKEN.format(values=values, **words))
+
+
+def check_requested_byte_order(dtype: npt.DTypeLike | None) -> None:
+    """Refuse a dtype asked for of a non-native byte order (``'>f8'`` on a little-endian machine) with a
+    ``ValueError``, before anything is computed: every result is computed in the native byte order, and numba
+    compiles no other one.  The native order in any spelling (``'=f8'``, ``'<f8'`` there) and a dtype of no byte
+    order (``'|b1'``) are taken; ``None`` and a dtype numpy does not read are left to the other checks.
+    """
+    if dtype is None:
+        return
+    import numpy as np  # noqa: PLC0415 - numpy is optional to this module
+
+    try:
+        requested = np.dtype(dtype)
+    except (TypeError, ValueError):
+        return
+    if not requested.isnative:
+        raise byte_order_refusal(requested)
 
 
 def check_temporal_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None) -> None:
