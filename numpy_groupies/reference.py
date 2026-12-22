@@ -1159,15 +1159,13 @@ def aggregate_ref(
             return values.astype(np.uint64)
         return values
 
-    # the groups in input order: the arg reductions answer an input position
-    rows_by_group = rows[np.argsort(labels, kind="stable")]
-    bounds = np.r_[0, np.cumsum(np.bincount(labels, minlength=n_groups))]
+    # the groups that have a row, each with its rows in input order (the arg reductions answer an input
+    # position); a label far beyond the rows of the call names no group in between
+    by_group = np.argsort(labels, kind="stable")
+    groups, starts = np.unique(labels[by_group], return_index=True)
     positions = {}
     results = {}
-    for group in range(n_groups):
-        pos = rows_by_group[bounds[group] : bounds[group + 1]]
-        if not pos.size:
-            continue
+    for group, pos in zip(groups.tolist(), np.split(rows[by_group], starts[1:])):
         if name in _REF_SEEDED_BY_FILL:
             fill = default_fill_value(fill_name, a.dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
             value = call(_group_values(pos), pos, fill_value=fill, **kwargs)
