@@ -70,15 +70,15 @@ def pytest_generate_tests(metafunc):
 
 def _is_deselected_case(item, params):
     """Whether a case cannot run at all: its backend is not installed, or
-    the ``deselect_when`` mark of the test (:mod:`.helpers`) answers True for
+    any ``deselect_when`` mark of the test (:mod:`.helpers`) answers True for
     its parameters."""
     if "impl" in params and params["impl"] is None:
         return True
-    marker = item.get_closest_marker("deselect_when")
-    if marker is None:
-        return False
-    predicate = marker.args[0]
-    return bool(predicate(**{name: params[name] for name in inspect.signature(predicate).parameters}))
+    predicates = [marker.args[0] for marker in item.iter_markers("deselect_when")]
+    return any(
+        predicate(**{name: params[name] for name in inspect.signature(predicate).parameters})
+        for predicate in predicates
+    )
 
 
 def _seeded_generator(request, name: str) -> np.random.Generator:
