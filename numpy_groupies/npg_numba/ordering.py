@@ -56,6 +56,22 @@ def _point_at_code_points_definition(typingctx: Any, arr: Any, index: Any) -> tu
 _point_at_code_points = intrinsic_stable(_point_at_code_points_definition)
 
 
+def count_code_points(arr: npt.NDArray[np.str_]) -> int:
+    """The number of code points every string of the array holds, the ``n`` of its dtype ``Un``.  Compiled
+    code takes the overload below, which reads it from the type of the array when the caller is compiled."""
+    return int(arr.dtype.itemsize // np.dtype("U1").itemsize)
+
+
+@register_overload(count_code_points, inline="always")
+def _count_code_points_overload(arr: Any) -> Callable[..., int]:
+    width = arr.dtype.count
+
+    def _count_code_points(arr: Any) -> int:
+        return int(width)
+
+    return _count_code_points
+
+
 @njit_stable
 def is_less_at(x: npt.NDArray[np.str_], i: int, y: npt.NDArray[np.str_], j: int) -> bool:
     """Whether the string ``x[i] < y[j]``, compared by their code points
@@ -65,7 +81,7 @@ def is_less_at(x: npt.NDArray[np.str_], i: int, y: npt.NDArray[np.str_], j: int)
     the nuls that pad a string to it are the smallest code point."""
     points_x = _point_at_code_points(x, i)
     points_y = _point_at_code_points(y, j)
-    for c in range(x.itemsize // 4):
+    for c in range(count_code_points(x)):
         if points_x[c] != points_y[c]:
             return bool(points_x[c] < points_y[c])
     return False

@@ -21,7 +21,7 @@ from numpy_groupies.npg_numba.kernel.build import (
     build_custom_kernel,
 )
 from numpy_groupies.npg_numba.kernel.rules import rule_int64, rule_same
-from numpy_groupies.npg_numba.ordering import is_less
+from numpy_groupies.npg_numba.ordering import count_code_points, is_less
 
 # ns per value of the hash-table kernels (no ordering needed); mode keeps counts
 # and a tie-break besides
@@ -57,7 +57,7 @@ def _is_string_type(dtype: nb.types.Type) -> bool:
 @njit_stable
 def _view_code_points(values: npt.NDArray[np.str_]) -> npt.NDArray[np.uint32]:
     """The strings as the rows of a matrix of their code points."""
-    return values.view(np.uint32).reshape(values.shape[0], values.itemsize // 4)
+    return values.view(np.uint32).reshape(values.shape[0], count_code_points(values))
 
 
 @njit_stable
