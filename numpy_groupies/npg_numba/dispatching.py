@@ -100,6 +100,11 @@ _N_DEPENDENT_ADTYPES = frozenset(np.dtype(t) for t in ("bool", "int8", "uint8", 
 # the sum
 _N_DEPENDENT_FUNCS = frozenset(("sum", "nansum", "cumsum", "nancumsum"))
 
+# numba has no float16: a result asked for in it whose derived dtype float16
+# holds is computed in float32, which holds that dtype and every float16 fill
+_FLOAT16 = np.dtype(np.float16)
+_FLOAT16_NARROWING = Narrowing(np.dtype(np.float32), _FLOAT16, True)
+
 # the dtypes and fill values that can be a key of the plan cache (a list
 # cannot: the cache raises a TypeError)
 _KeyedDType: TypeAlias = str | type | np.dtype | None
@@ -260,8 +265,14 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         left to a pass after the kernel: a running kernel writes into the
         narrower dtype itself.  An extreme of floats asked for in a wider
         float dtype is computed in the dtype of the values as well: its
-        kernel compares values and result of one width."""
+        kernel compares values and result of one width.  numba has no
+        float16: a result asked for in it is computed in the derived dtype,
+        or in float32 where float16 holds that one, and rounded once after
+        the kernel, by a running kernel as well."""
         narrowing = resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value, widens_extremes=True)
+        if np.dtype(dtype) == _FLOAT16:
+            narrowing = narrowing or _FLOAT16_NARROWING
+            return narrowing, narrowing
         return narrowing, None if handle.narrows_at_write else narrowing
 
     def compose_narrowed_result_with_placeholders(
