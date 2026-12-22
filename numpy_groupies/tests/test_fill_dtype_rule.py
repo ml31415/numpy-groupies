@@ -449,8 +449,11 @@ _ANSWERED_CALLS = [
             np.array([0, 0, 0, 0, -1]),
             skip_negative_idx=True,
             dtype=np.float16,
-        )({"func": "cumsum"}, {"func": "nancummin"})
+        )({"func": "cumsum"})
     ],
+    *_calls(np.append(NOT_IN_FLOAT16, 7), np.array([0, 0, 0, 0, -1]), skip_negative_idx=True, dtype=np.float16)(
+        {"func": "nancummin"}
+    ),
     *_calls(INTS8, NEGATIVE, skip_negative_idx=True, dtype=np.float16)({"func": "cummax", "fill_value": np.nan}),
     *_calls(BOOLS, dtype=np.float16)({"func": "max"}),
     *_calls(SPREAD_NOT_IN_FLOAT32, ROWS_4, dtype=np.float32)({"func": "var"}, {"func": "nanstd"}),
