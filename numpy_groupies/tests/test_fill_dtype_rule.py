@@ -45,6 +45,8 @@ NOT_IN_FLOAT32 = np.array([2.0**24 + 1, -(2.0**24), 3.0, 5.0])
 SPREAD_NOT_IN_FLOAT32 = 2.0**24 + np.array([1.0, 3.0, 5.0, 7.0])
 # and float16 does not tell apart
 NOT_IN_FLOAT16 = np.array([2.0**11 + 1, -(2.0**11), 3.0, 5.0], dtype=np.float32)
+# float16 values whose squared deviations sum beyond float16, where their variance does not
+SPREAD_OF_SQUARES_BEYOND_FLOAT16 = np.array([200.0, -200.0, 200.0, -200.0], dtype=np.float16)
 # the rows of one group beyond what a narrow integer dtype holds: their
 # positions, their count, their sums
 ROWS_300 = np.zeros(300, dtype=int)
@@ -447,6 +449,7 @@ _ANSWERED_CALLS = [
     # float16): computed in float32 and rounded once
     *_calls(NOT_IN_FLOAT16, ROWS_4, dtype=np.float16)({"func": "sum"}, {"func": "mean"}),
     *_calls(NOT_IN_FLOAT16.astype(np.float16), ROWS_4, dtype=np.float16)({"func": "max"}),
+    *_calls(SPREAD_OF_SQUARES_BEYOND_FLOAT16, ROWS_4, dtype=np.float16)({"func": "var"}, {"func": "nanstd"}),
     # a running function in float16 as well, from values of every float dtype and integers, its fill in a skipped
     # row; a derived dtype float16 holds (an extreme of int8 values or of flags) is computed in float32
     *[

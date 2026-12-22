@@ -253,18 +253,28 @@ def _sum_of_squares(values: npt.NDArray[np.floating], pos: npt.NDArray[np.intege
     return np.sum(np.abs(values) ** 2)
 
 
+def _compute_spread(spread: Callable[..., Any], values: npt.NDArray[np.number], ddof: int) -> Any:
+    """``spread`` (``np.var`` or ``np.std``) of the values; float16 values are computed in float32 and rounded
+    back once, as their squares sum beyond float16 where their mean does not; a variance beyond float16 is
+    its infinity."""
+    if values.dtype == np.float16:
+        with np.errstate(over="ignore"):
+            return np.float16(spread(values, ddof=ddof, dtype=np.float32))
+    return spread(values, ddof=ddof)
+
+
 def _var_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer], ddof: int = 0) -> Any:
     """Variance of a group; None (the fill) if the group has no more than ``ddof`` values."""
     if len(values) - ddof <= 0:
         return None
-    return np.var(values, ddof=ddof)
+    return _compute_spread(np.var, values, ddof)
 
 
 def _std_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer], ddof: int = 0) -> Any:
     """Standard deviation of a group; None (the fill) if the group has no more than ``ddof`` values."""
     if len(values) - ddof <= 0:
         return None
-    return np.std(values, ddof=ddof)
+    return _compute_spread(np.std, values, ddof)
 
 
 def _nunique_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> int:
