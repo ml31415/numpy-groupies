@@ -277,7 +277,8 @@ def round_float16(ret: AResult | list[AResult]) -> AResult | list[AResult]:
 
 def _pick_driver(driver: Callable[..., Any], string_driver: Callable[..., Any] | None, a: Any) -> Callable[..., Any]:
     """The sequential driver of the values of the numba type ``a``: the one
-    of strings where the operation has one of its own (``build_kernel``)."""
+    of strings where the operation has one of its own (``build_kernel``,
+    ``build_custom_kernel``)."""
     if string_driver is not None and isinstance(getattr(a, "dtype", None), nb.types.UnicodeCharSeq):
         return string_driver
     return driver

@@ -190,7 +190,9 @@ def test_fill_value_of_strings_is_a_string(impl):
     actual = aggregate_strings(impl, GROUP_IDX, VALUES, func="min", fill_value="n/a")
     np.testing.assert_array_equal(actual, ["apple", "fig", "n/a", "date"])
     # a count and a position are numbers, and filled with one
-    np.testing.assert_array_equal(aggregate_strings(impl, GROUP_IDX, VALUES, func="len", fill_value=-1), [2, 3, -1, 1])
+    for func in ("len", "argmax"):
+        actual = aggregate_strings(impl, GROUP_IDX, VALUES, func=func, fill_value=7)
+        np.testing.assert_array_equal(actual, aggregate_ref(GROUP_IDX, VALUES, func=func, fill_value=7))
 
 
 @all_string_forms
@@ -366,9 +368,11 @@ def test_kernel_sorts_strings_from_jitted_code(impl):
     "kernel",
     ["nunique", "nannunique", "mode", "min", "max", "nanmin", "nanmax", "argmin", "argmax", "nanargmin", "nanargmax"],
 )
-# the dtype of the longest word, and a wide one whose nuls pad every word
-@pytest.mark.parametrize("dtype", ["U9", "U100"])
-@pytest.mark.parametrize("own_fill", [False, True], ids=["default fill", "own fill"])
+# the dtype of the longest word, and a wide one whose nuls pad every word; the
+# fill does not depend on the width, so each width takes one of the fills
+@pytest.mark.parametrize(
+    ("dtype", "own_fill"), [("U9", True), ("U100", False)], ids=["U9, own fill", "U100, default fill"]
+)
 def test_kernel_matches_group_loop_on_strings(impl, rng, kernel, jitted, dtype, own_fill):
     """The kernels that count in a hash table or compare strings take them
     from python and from compiled code; a tie of the mode goes to the

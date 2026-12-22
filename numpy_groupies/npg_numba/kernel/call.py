@@ -28,7 +28,7 @@ def build_driver_call(
     measure_state: Callable[[StateLayout], int],
     plans_threads: bool,
     n_extras: int,
-    string_driver: Callable[..., AResult | list[AResult]] | None = None,
+    string_driver: Callable[..., AResult] | None = None,
 ) -> Callable[..., AResult | list[AResult]]:
     """The python call of the drivers of one kernel: the sequential driver,
     or the parallel one where the cost model (``npg_numba.mt``) says it pays.
