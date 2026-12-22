@@ -63,6 +63,8 @@ SPARSE_LABELS_ALONG_AXIS = np.array([0, 2**40, 1])
 # the rows of one group beyond what a narrow integer dtype holds: their
 # positions, their count, their sums
 ROWS_300 = np.zeros(300, dtype=int)
+# integers whose moments float64 holds in three rows and not in five: the rows of the call count, skipped rows not
+COUNTED_BY_THE_CALL = np.array([2**51, 0, 1, 5, 7])
 
 
 # every function of an answer of the values or of their sums, with the labels
@@ -651,6 +653,8 @@ _ANSWERED_CALLS = [
     *_calls(FLOATS, SPARSE_LABELS)({"func": "cumsum"}, {"func": "sort"}),
     # a size of an integer of numpy counts groups as a python int does
     *_calls(FLOATS)({"func": "sum", "size": np.uint8(4)}),
+    # the moments of integers count no skipped row
+    *_calls(COUNTED_BY_THE_CALL, np.array([0, 0, 0, -1, -1]), skip_negative_idx=True)({"func": "skew"}),
 ]
 
 # the calls along an axis, measured against the loop of the slices: the

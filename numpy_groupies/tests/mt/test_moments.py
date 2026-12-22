@@ -7,7 +7,7 @@ import pytest
 from numpy_groupies.npg_numba import aggregate
 from numpy_groupies.npg_numba.ops import averaging
 from numpy_groupies.tests.mt.helpers import MOMENTS, N_GROUPS, N_VALUES, is_planned_parallel, run_both_ways
-from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX
+from numpy_groupies.validation import EXACT_FLOAT64_INTEGER_LIMIT, MOMENTS_NOT_FOR_COMPLEX
 
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
@@ -75,13 +75,21 @@ def test_moments_of_every_group_are_moments_of_group(func, group_data):
     np.testing.assert_allclose(parallel, desired, rtol=1e-9, atol=1e-9, equal_nan=True)
 
 
+@pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["every row", "half the rows skipped"])
 @pytest.mark.parametrize("func", ["skew", "kurt"])
-def test_moments_keep_result_of_integer_input(func, rng):
+def test_moments_keep_result_of_integer_input(func, skip_negative_idx, rng):
     # the integer input is tracked by the extrema that feed the exactness
-    # gate, and the extrema of the chunks have to be folded as well
+    # gate, and the extrema of the chunks have to be folded as well; the gate
+    # counts the rows in a group, which the counts of the chunks fold to: the
+    # values of the rows kept are as large as the gate lets them be, the
+    # skipped rows would push them beyond it
     group_idx = rng.integers(0, N_GROUPS, N_VALUES)
-    values = rng.integers(-1000, 1000, N_VALUES)
-    parallel, sequential = run_both_ways(group_idx, values, func)
+    bound = 1000
+    if skip_negative_idx:
+        group_idx[::2] = -1
+        bound = EXACT_FLOAT64_INTEGER_LIMIT // (N_VALUES // 2)
+    values = rng.integers(-bound, bound, N_VALUES, endpoint=True)
+    parallel, sequential = run_both_ways(group_idx, values, func, skip_negative_idx=skip_negative_idx)
     np.testing.assert_allclose(parallel, sequential, rtol=1e-9, atol=1e-9, equal_nan=True)
 
 
