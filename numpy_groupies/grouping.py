@@ -128,9 +128,9 @@ class SizeColumn(str):
 def _is_missing_object(value: object) -> bool:
     """Whether an object is a missing value: None, or one not equal to itself (the nan, the NaT).
 
-    A value whose comparison answers no flag (the NA of pandas) is none, and left to the refusal of
-    ``aggregate``: ``pd.NA`` is no missing value, ``float("nan")`` is one.  A key column takes the NA
-    as missing (``_is_missing_key``).
+    A value whose comparison answers no flag (the NA of pandas) is none in a column of values, and left
+    to the refusal of ``aggregate``: ``pd.NA`` is no missing value there, ``float("nan")`` is one.  A
+    key column takes the NA as missing (``_is_missing_key``).
     """
     if value is None:
         return True
