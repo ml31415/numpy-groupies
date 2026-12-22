@@ -113,7 +113,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   `mean`, `var`, `std`, `median`, `quantile` and their relatives of integers.
 - A float result asked for in a narrower float dtype is rounded to it once, in every function (`float64` values,
   `dtype=float32`), as it is of the same kind. An exact integer mean asked for in `float32` is rounded twice, through
-  `float64`. A result asked for in a narrower complex dtype is rounded to it once as well; real values are computed in
+  `float64`, and so is every integer result asked for in a narrower float or complex dtype: a `sum` of `int64` in
+  `float32` or `complex64` is computed in `float64` or `complex128` and rounded into it, which shows beyond 2**53 alone.
+  A result asked for in a narrower complex dtype is rounded to it once as well; real values are computed in
   the complex dtype whose parts hold their result (`float64` values with `dtype=complex64` in `complex128`), so that
   the products keep their complex arithmetic.
 - Where `longdouble` is wider than `float64`, it is computed in: NumPy sums, averages and squares `longdouble` and

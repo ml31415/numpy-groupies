@@ -867,6 +867,11 @@ def _resolve_computing_dtype(
         # (float64 values with complex64 asked for: in complex128), so that the products keep their
         # complex arithmetic and the answer is rounded once
         computing = np.promote_types(own, computing)
+    elif computing.kind == "f" and own.kind in "iu":
+        # an integer answer asked for in a float dtype that does not hold it: computed in the float dtype that
+        # does (int64 in float32: in float64) and rounded into the one asked for, twice beyond 2**53, as numpy
+        # rounds it
+        computing = np.promote_types(own, computing)
     if computing == own or computing.kind not in "iufc":
         return None
     if np.can_cast(own, computing):

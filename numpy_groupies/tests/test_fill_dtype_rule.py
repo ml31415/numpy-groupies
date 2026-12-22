@@ -43,6 +43,9 @@ ROWS_4 = np.zeros(4, dtype=int)
 # asked for is computed in the derived dtype and rounded once
 NOT_IN_FLOAT32 = np.array([2.0**24 + 1, -(2.0**24), 3.0, 5.0])
 SPREAD_NOT_IN_FLOAT32 = 2.0**24 + np.array([1.0, 3.0, 5.0, 7.0])
+# integers beyond 2**53 that float32 rounds to another float through float64 than at once, a value and a sum of two
+# (labels ``[0, 1, 1]``): an integer result asked for in a narrower float or complex dtype is rounded twice
+ROUNDED_TWICE = np.array([2**60 + 2**36 + 1, 2**60, 2**36 + 1])
 # and float16 does not tell apart
 NOT_IN_FLOAT16 = np.array([2.0**11 + 1, -(2.0**11), 3.0, 5.0], dtype=np.float32)
 # the rows of one group beyond what a narrow integer dtype holds: their
@@ -427,6 +430,10 @@ _ANSWERED_CALLS = [
     *_calls(NOT_IN_FLOAT32.astype(np.int64), ROWS_4, dtype=np.float32)(
         {"func": "sum"}, {"func": "mean"}, {"func": "cumsum"}
     ),
+    *_calls(ROUNDED_TWICE, np.array([0, 1, 1]), dtype=np.float32)(
+        {"func": "sum"}, {"func": "cumsum"}, {"func": "max"}, {"func": "first"}
+    ),
+    *_calls(ROUNDED_TWICE, np.array([0, 1, 1]), dtype=np.complex64)({"func": "sum"}),
     *_calls(NOT_IN_FLOAT32 * (1 + 1j), ROWS_4, dtype=np.complex64)(
         {"func": "sum"}, {"func": "mean"}, {"func": "cumsum"}, {"func": "sumofsquares"}
     ),
