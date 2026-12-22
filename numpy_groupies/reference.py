@@ -1024,7 +1024,6 @@ def _resolve_labels(
     order: RavelOrder,
 ) -> _Labels:
     """The groups of the rows and the shape of the answer; labels that name no group of the size are refused."""
-    check_size_is_integer(size)
     if group_idx.ndim > 2:
         # labels as deep as these name no group; the refusal text is the package's
         raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
@@ -1120,6 +1119,8 @@ def aggregate_ref(
     if a.dtype.kind == "O":
         # a list numpy reads as objects has no dtype of its own: it is read with the values, after the fill
         a = _resolve_strings_of_object_column(a)
+    # the size before the labels and before what a function asks of the values, as in the package
+    check_size_is_integer(size)
     if a.dtype.kind == "S" and isinstance(func, str):
         raise TypeError(BYTES_NOT_TAKEN)
     if a.dtype.kind == "U":

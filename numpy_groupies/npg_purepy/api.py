@@ -400,8 +400,7 @@ def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value
 
 def _resolve_size(idx: Sequence[Any], size: int | Sequence[int] | None, is_topk: bool) -> int:
     """The number of groups: ``size``, or counted from the labels; labels of two
-    dimensions and a sequence of sizes are refused, a size of no integer first."""
-    check_size_is_integer(size)
+    dimensions and a sequence of sizes are refused."""
     if size is None:
         try:
             return count_groups(idx)
@@ -502,6 +501,8 @@ def aggregate(
         if not _is_flat(vals):
             raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
         _check_values_of_a_kind(vals)
+    # the size before the labels, as in every implementation
+    check_size_is_integer(size)
     # labels of more than two dimensions are refused in every implementation in the same words
     if count_dimensions(idx) > 2:
         raise ValueError(GROUP_IDX_TOO_MANY_DIMS)

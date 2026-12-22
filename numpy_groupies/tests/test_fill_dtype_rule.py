@@ -387,6 +387,10 @@ _REFUSED_CALLS = [
     *_calls(FLOATS)({"func": "sum", "size": np.float64(3)}, {"func": "sum", "size": np.array(3.0)}),
     *_calls(FLOATS)({"func": "sum", "size": True}),
     *_calls(DATES)({"func": "max", "size": 3.0}),
+    # before the labels and before what the function asks of the values
+    *_calls(FLOATS, GROUP_IDX.astype(float), size=3.0)({"func": "sum"}),
+    *_calls(np.array([b"a", b"bb", b"c"]), size=3.0)({"func": "first"}),
+    *_calls(STRINGS, size=3.0)({"func": "sum"}),
     *_calls(FLOATS[:2], np.array([[0, 1], [0, 1]]))(
         {"func": "sum", "size": (3.0, 2)},
         {"func": "sum", "size": (np.float32(3), 2)},
