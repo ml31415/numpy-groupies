@@ -33,6 +33,13 @@ codespell the spelling and rumdl the markdown files (lines of at most 120 charac
 - A change of behaviour comes with the tests that show it, and with its line in the conventions or the
   [function reference](docs/functions.md) where it changes what they say.
 
+Coding assistants are expected to be part of the work. Whoever uses one
+
+- works with the most capable models available at the time, not with a small or an outdated one;
+- has the change reviewed by at least one other model than the one that wrote it;
+- has reviewed every line that is handed in and understands it: the author answers for the pull request, not the
+  assistant.
+
 ## 4. Run the tests
 
 ```sh
