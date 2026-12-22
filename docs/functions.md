@@ -113,6 +113,8 @@ What the kernels gain by being lean they pay back in rules they do not question:
 length, of integer indices and of numeric values, the narrow integer sum always widens to `int64`, and `dtype`, `axis`,
 `order` and `out` are not their business. `aggregate()` is the entry point that knows all of that - a multidimensional
 `group_idx` is form 4 below rather than an error, and a scalar `a` is repeated over every label.
+The dtype of a kernel's result is fixed when it is compiled, before the number of the rows is known, so a sum of three
+`int8` values is `int64` from Python as from jitted code, where `aggregate()` widens it by the rows to `int32`.
 
 An input a kernel cannot take is refused before its driver runs: from jitted code with a `TypingError`, from Python with
 a `ValueError` (a `TypeError` for labels that are not integers). A python call of a kernel checks its `fill_value` as
