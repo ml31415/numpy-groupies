@@ -434,6 +434,8 @@ _ANSWERED_CALLS = [
     *_calls(np.array([np.nan, 2.0, np.inf, 2.0]), np.array([0, 0, 1, 1]), dtype=complex)(
         {"func": "prod"}, {"func": "cumprod"}, {"func": "nanprod"}, {"func": "nancumprod"}
     ),
+    # a numpy integer is a size in every implementation
+    *_calls(FLOATS)({"func": "sum", "size": np.int64(4)}),
     # the default fill of the dtype asked for, a python type as the dtype
     *_calls(INTS)(
         {"func": "first", "dtype": np.int16},
@@ -743,8 +745,11 @@ def _assert_same_result_and_dtype(impl, actual, desired, dtype=None):
 
 
 @deselect_when(
-    lambda impl, call: is_numpy_dtype_for_purepy(impl, call[2].get("dtype")),
-    reason="pure python takes python number types alone",
+    lambda impl, call: (
+        is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
+        or (is_purepy(impl) and isinstance(call[2].get("size"), np.ndarray))
+    ),
+    reason="pure python takes python number types alone, and no array as the size (test_api)",
 )
 @pytest.mark.parametrize("call", _REFUSED_CALLS, ids=_call_id)
 def test_backend_refuses_what_the_reference_refuses(impl, call):

@@ -48,6 +48,7 @@ from numpy_groupies.validation import (
     OUT_ONLY_NUMBA,
     PUREPY_DTYPE_NOT_PYTHON_NUMBER,
     PUREPY_INTEGER_BEYOND_FLOATS,
+    PUREPY_SIZE_NOT_ARRAY,
     RESULT_BEYOND_MEMORY,
     TEMPORAL_VALUES_NOT_SUPPORTED,
 )
@@ -814,6 +815,22 @@ def test_pure_python_path_refuses_integer_beyond_floats(values, func):
     beyond = next(value for value in values if isinstance(value, int))
     with pytest.raises(OutOfRangeError, match=re.escape(PUREPY_INTEGER_BEYOND_FLOATS.format(value=beyond))):
         npg_purepy.aggregate(np.array([0, 0]), values, func=func)
+
+
+@pytest.mark.parametrize(
+    ("group_idx", "size"),
+    [
+        ([0, 1], np.array(3)),
+        ([0, 1], np.array(3.0)),
+        ([0, 1], np.array([3])),
+        (np.array([[0, 1], [0, 1]]), np.array([3, 2])),
+    ],
+    ids=["0-d", "0-d of floats", "1-d", "1-d of labels of two dimensions"],
+)
+def test_pure_python_path_refuses_array_as_size(group_idx, size):
+    """An array of numpy is no size here, of any dimension and dtype, before the labels are looked at."""
+    with pytest.raises(TypeError, match=re.escape(PUREPY_SIZE_NOT_ARRAY.format(size=size))):
+        npg_purepy.aggregate(group_idx, [1.0, 2.0], func="sum", size=size)
 
 
 # the functions of one number a group, whose kind the reference answers

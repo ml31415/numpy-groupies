@@ -57,7 +57,8 @@ the other implementations. Any other `dtype` - one of NumPy in any spelling (`np
 `object` or `str` - is a `TypeError`: Python numbers have no width, and the arithmetic runs in exact Python numbers -
 cast the answer after the call where a width is wanted. Without `dtype` the answer holds the Python numbers of the kind
 of the answer - `float` for `float32` values, also in the sequences of `array` and `topk`. It takes the input forms 1
-and 2 alone: no `axis`, no labels of two dimensions, no sequence of sizes. Where no group has a result, a custom
+and 2 alone: no `axis`, no labels of two dimensions, no sequence of sizes, and no NumPy array as the size (a
+`TypeError`; a NumPy integer is taken). Where no group has a result, a custom
 callable is asked for its result of an empty list, where the other implementations ask it for no values of the dtype of
 the values: `lambda x: np.sum(x)` of integers fills with a nan here, with `0` there. Without NumPy installed, a fill
 widens the kind of the results of a custom callable also where NumPy refuses it (a complex fill of integers). The real
