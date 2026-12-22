@@ -114,10 +114,19 @@ def test_groupby_dropna(sort):
     assert npg.groupby(data, ["other", "key"], sort=sort, dropna=False).ngroups == 5
 
 
-def test_groupby_object_keys_with_none():
-    data = {"key": np.array(["b", None, "a", "b"], dtype=object), "i": np.arange(4)}
-    assert npg.groupby(data, "key")["i"].sum()["key"].tolist() == ["a", "b"]
-    assert npg.groupby(data, "key", dropna=False)["i"].sum()["key"].tolist() == ["a", "b", None]
+@pytest.mark.parametrize("sort", [True, False])
+@pytest.mark.parametrize(
+    "make_missing",
+    [lambda: None, lambda: np.nan, lambda: pytest.importorskip("pandas").NA],
+    ids=["None", "nan", "pandas NA"],
+)
+def test_groupby_object_keys_with_missing(make_missing, sort):
+    missing = make_missing()
+    data = {"key": np.array(["b", missing, "a", "b"], dtype=object), "i": np.arange(4)}
+    dropped = npg.groupby(data, "key", sort=sort)["i"].sum()["key"].tolist()
+    assert dropped == (["a", "b"] if sort else ["b", "a"])
+    kept = npg.groupby(data, "key", sort=sort, dropna=False)["i"].sum()["key"].tolist()
+    assert kept == (["a", "b", missing] if sort else ["b", missing, "a"])
 
 
 def test_label_keys_restores_codes():

@@ -103,7 +103,7 @@ The labelling of the keys is the larger part of the time of a groupby, so it is 
 | Topic | Behaviour |
 | ----- | --------- |
 | Order of the groups | sorted by the keys; `sort=False` counts them by their first appearance |
-| Missing keys (nan, NaT, None) | the rows are left out; `dropna=False` gives them a group, the last one when sorted |
+| Missing keys (nan, NaT, None, `NA`) | the rows are left out; `dropna=False` gives them a group, the last one when sorted |
 | Categorical keys | ordered by their categories, the answer keeps the categorical index; only the categories that occur are groups (`observed=True`) |
 | Several keys | a `MultiIndex` |
 | `std`, `var` | `ddof=1` - `npg.std` itself keeps `ddof=0` |
