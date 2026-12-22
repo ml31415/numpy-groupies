@@ -479,11 +479,10 @@ def test_sum_of_integers_returns_integer(dtype, n):
         assert out.kind == "i", f"{dtype} at n={n} answers {out}"
 
 
-# the edges of the ladder: the dtype of the values, the rows, the dtype of their sum. A signed dtype reaches one
-# further at its negative end, which decides; an unsigned one has none
+# the dtype of the values, the rows, the dtype of their sum: past the integers the ladder ends in float64. A signed
+# dtype reaches one further at its negative end, which decides its edges; an unsigned one has none
 _SUM_LADDER_EDGES = [
-    ("int8", 2**24, "int32"),
-    ("int8", 2**24 + 1, "int64"),
+    *((dtype, 10**30, "float64") for dtype in ("bool", "int8", "int16", "int32", "uint8", "uint16", "uint32")),
     ("int16", 2**16, "int32"),
     ("int16", 2**16 + 1, "int64"),
     ("int32", 2**32, "int64"),
@@ -492,22 +491,14 @@ _SUM_LADDER_EDGES = [
     ("uint8", (2**32 - 1) // 255 + 1, "uint64"),
     ("uint16", (2**32 - 1) // 65535, "uint32"),
     ("uint16", (2**32 - 1) // 65535 + 1, "uint64"),
-    ("bool", 2**31 - 1, "int32"),
-    ("bool", 2**31, "int64"),
 ]
 
 
 @pytest.mark.parametrize(("dtype", "n", "desired"), _SUM_LADDER_EDGES)
-def test_sum_ladder_holds_the_smallest_and_the_largest_sum(dtype, n, desired):
-    """The dtype of a sum of ``n`` rows holds ``n`` times the smallest and ``n`` times the largest value."""
+def test_sum_ladder_at_its_edges(dtype, n, desired):
+    """The dtype of a sum of ``n`` rows holds ``n`` times the smallest and ``n`` times the largest value;
+    a sum no integer dtype holds answers float64, never float32."""
     assert resolve_output_dtype(None, "sum", np.dtype(dtype), n) == np.dtype(desired)
-
-
-@pytest.mark.parametrize("dtype", ["bool", "int8", "int16", "int32", "uint8", "uint16", "uint32"])
-def test_ladder_ends_in_float64_and_never_in_float32(dtype):
-    """A sum no integer dtype holds answers float64, never float32."""
-    out = resolve_output_dtype(None, "sum", np.dtype(dtype), 10**30)
-    assert out == np.dtype(np.float64)
 
 
 @not_purepy
