@@ -100,15 +100,14 @@ def test_complex_input_gives_same_result(rng):
 
 
 @pytest.mark.parametrize("complex_values", [True, False], ids=["complex-values", "real-values-complex-dtype"])
-@pytest.mark.parametrize("func", ["prod", "nanprod", "mean"])
-def test_complex_results_give_same_result(rng, func, complex_values):
+@pytest.mark.parametrize("func", ["prod", "nanprod"])
+def test_complex_products_give_same_result(rng, func, complex_values):
     # the product of complex values is numpy's formula in either path, and a
     # chunk without a value of a group leaves it alone - times the 1 the chunk
     # holds, inf+nanj of the group would turn into nan+nanj.  The values have
     # a magnitude of one, so the product of a group neither under- nor
     # overflows; group 100 sits in the first rows alone.  Real values asked
-    # for in a complex dtype take the complex product as well, and their mean
-    # divides the real part of the folded sums
+    # for in a complex dtype take the complex product as well
     group_idx = rng.integers(0, N_GROUPS, N_VALUES)
     values = np.exp(1j * rng.random(N_VALUES)) if complex_values else np.exp(rng.random(N_VALUES) * 1e-6)
     values[::7] = np.nan

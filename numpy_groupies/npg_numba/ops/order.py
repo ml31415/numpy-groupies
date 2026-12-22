@@ -62,8 +62,21 @@ def _middle_of_words(lower: int | np.integer, upper: int | np.integer) -> float:
 
 @njit_stable(name="interpolate")
 def _interpolate(lower: _Neighbour, upper: _Neighbour, gamma: float) -> np.number:
-    """The value a fraction ``gamma`` of the way from ``lower`` to ``upper`` -
-    ``numpy_groupies.interpolation`` compiled."""
+    """The value a fraction ``gamma`` of the way from ``lower`` to ``upper``;
+    complex neighbours part by part (C99 Annex G, mixed-mode arithmetic), so
+    that a nan or an infinity stays in its part."""
+    if isinstance(lower, np.complex64) or isinstance(lower, complex):  # noqa: SIM101 - complex64 is no complex to numba
+        between: np.number = np.complex128(
+            complex(_interpolate_real(lower.real, upper.real, gamma), _interpolate_real(lower.imag, upper.imag, gamma))
+        )
+        return between
+    return _interpolate_real(lower, upper, gamma)
+
+
+@njit_stable(name="interpolate_real")
+def _interpolate_real(lower: _Neighbour, upper: _Neighbour, gamma: float) -> np.number:
+    """The value a fraction ``gamma`` of the way from the real ``lower`` to
+    ``upper`` - ``numpy_groupies.interpolation`` compiled."""
     if isinstance(lower, np.int64) or isinstance(lower, np.uint64):  # noqa: SIM101 - the two calls numba resolves
         # 64-bit integers: exact like the python integers of the numpy implementation
         if gamma == 0.5:

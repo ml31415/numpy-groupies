@@ -133,22 +133,54 @@ def _temporal_mean_ref(values: npt.NDArray[np.generic], pos: npt.NDArray[np.inte
     return np.array(int(mean), dtype=np.int64).view(values.dtype)[()]
 
 
+def _compose_complex(real: Any, imag: Any, dtype: np.dtype) -> np.complexfloating:
+    """The complex number of ``dtype`` with the two parts computed apart.
+
+    A complex number divided, scaled or interpolated by a real one is computed part by part (C99 Annex G,
+    mixed-mode arithmetic), so that a nan or an infinity stays in its part; numpy turns the real number into a
+    complex one first, which carries a nan into the other part.
+    """
+    value = np.empty((), dtype=dtype)
+    value.real = real
+    value.imag = imag
+    return cast("np.complexfloating", value[()])
+
+
+def _interpolate_part(low: Any, high: Any, gamma: float) -> Any:
+    """The value a fraction ``gamma`` of the way from one real part to the other: from the lower one below a
+    half, from the upper one from a half on, as numpy's ``_lerp``; where their difference is not finite, the
+    weighted sum, which keeps an infinity."""
+    diff = high - low
+    if not np.isfinite(diff):
+        return low * (1 - gamma) + high * gamma
+    if gamma < 0.5:
+        return low + diff * gamma
+    return high - diff * (1 - gamma)
+
+
 def _mean_ref(values: np.ndarray, pos: npt.NDArray[np.integer]) -> Any:
     """Mean of a group.
 
-    Integers and flags: the exact quotient, rounded once to float64; dates and durations: ``_temporal_mean_ref``.
+    Integers and flags: the exact quotient, rounded once to float64; complex values: the sum divided part by
+    part (``_compose_complex``); dates and durations: ``_temporal_mean_ref``.
     """
     if values.dtype.kind in TEMPORAL_KINDS:
         return _temporal_mean_ref(values, pos)
     if values.dtype.kind in "biu":
         return np.float64(sum(values.tolist()) / len(values))
+    if values.dtype.kind == "c":
+        total = np.sum(values)
+        return _compose_complex(total.real / len(values), total.imag / len(values), values.dtype)
     return np.mean(values)
 
 
 def _median_ref(values: np.ndarray, pos: npt.NDArray[np.integer]) -> Any:
-    """Median of a group; dates and durations: the quantile at 0.5."""
+    """Median of a group; complex values, dates and durations: the quantile at 0.5."""
     if values.dtype.kind in TEMPORAL_KINDS:
         return _temporal_quantile_ref(values, 0.5, "linear")
+    if values.dtype.kind == "c":
+        # the middle of two complex values part by part, where np.median divides their sum as a complex number
+        return _quantile_ref(values, 0.5)
     return np.median(values)
 
 
@@ -190,7 +222,7 @@ def _quantile_ref(values: npt.NDArray[np.number], q: float = 0.5, method: str = 
         return quantile(_as_numbers(values), q, method=method)
     if np.isnan(values).any():
         # a nan in either part makes the value incomparable, and the group
-        # answers with a nan, like the median of a complex group does
+        # answers with a nan in both parts
         return values[0] * np.nan
     ordered = np.sort(values)
     pos = q * (len(ordered) - 1)
@@ -205,9 +237,11 @@ def _quantile_ref(values: npt.NDArray[np.number], q: float = 0.5, method: str = 
         return low
     if method == "higher":
         return high
-    if method == "midpoint":
-        return (low + high) / 2
-    return low + (high - low) * (pos - lower)
+    # complex neighbours are interpolated part by part (``_compose_complex``)
+    gamma = 0.5 if method == "midpoint" else pos - lower
+    return _compose_complex(
+        _interpolate_part(low.real, high.real, gamma), _interpolate_part(low.imag, high.imag, gamma), ordered.dtype
+    )
 
 
 def _skip_nans(one_group: Callable[..., Any]) -> Callable[..., Any]:
@@ -241,7 +275,11 @@ def _as_numbers(values: np.ndarray) -> np.ndarray:
 
 
 def _trapezoid_of(values: npt.NDArray[np.floating], pos: npt.NDArray[np.integer], dx: float = 1.0) -> Any:
-    return np.trapezoid(_as_numbers(values), dx=dx)
+    """The trapezoidal integral of a group; complex values part by part (``_compose_complex``)."""
+    numbers = _as_numbers(values)
+    if numbers.dtype.kind == "c":
+        return _compose_complex(np.trapezoid(numbers.real, dx=dx), np.trapezoid(numbers.imag, dx=dx), numbers.dtype)
+    return np.trapezoid(numbers, dx=dx)
 
 
 def _sum_of_squares(values: npt.NDArray[np.floating], pos: npt.NDArray[np.integer], skip_nan: bool = False) -> Any:

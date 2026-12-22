@@ -135,7 +135,9 @@ _ARRAY, _LIST = "array", "list"
 
 # groups where a part of a complex value decides: a nan carried in either part,
 # the running product seeded with the first value, numpy's product formula on
-# every python version, also for a python list
+# every python version, also for a python list; a sum divided, scaled or
+# interpolated by a real number part by part, so that a nan or an infinity
+# stays in its part
 _INF = complex(np.inf, np.inf)
 _PARTS_CASES = {
     "cummax-imaginary-nan": ("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),
@@ -157,11 +159,29 @@ _PARTS_CASES = {
     "nanprod-negative-zero": ("nanprod", [complex(np.nan, 0), complex(-0.0, -2.0)]),
     "nanprod-infinity-then-nan": ("nanprod", [_INF, complex(np.nan, 0), 1 + 0j]),
     "nanprod-infinity": ("nanprod", [_INF]),
+    "mean-real-nan": ("mean", [complex(np.nan, 1), 2 + 1j]),
+    "trapezoid-real-nan": ("trapezoid", [complex(np.nan, 1), 2 + 1j]),
+    "median-imaginary-infinity": ("median", [complex(1, np.inf), complex(3, np.inf)]),
 }
+# the cases a real number divides or scales, and the one it interpolates
+_DIVIDED_CASES = ("mean-real-nan", "trapezoid-real-nan")
+_BY_PARTS_CASES = (*_DIVIDED_CASES, "median-imaginary-infinity")
 
 
 @deselect_when(
     lambda impl, form: form == _LIST and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
+)
+@deselect_when(
+    lambda impl, case: impl_name(impl) == "numpy" and case in _DIVIDED_CASES,
+    reason="numpy's complex division carries a nan into the other part, which the numpy implementation keeps",
+)
+@deselect_when(
+    lambda impl, case: impl_name(impl) == "numpy" and case == "median-imaginary-infinity",
+    reason="the numpy implementation interpolates in python's complex arithmetic, part by part from python 3.14 on",
+)
+@deselect_when(
+    lambda impl, case: is_purepy(impl) and case in _BY_PARTS_CASES,
+    reason="pure python divides by python's complex formula before python 3.14, until PR #492",
 )
 @pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["all-rows", "skipped-row"])
 @pytest.mark.parametrize(
@@ -327,11 +347,6 @@ def test_nan_handling(impl):
 
     actual = np.asarray(impl.aggregate(group_idx, a, func="nanmean", size=2))
     np.testing.assert_allclose(actual, [np.mean([1 + 2j, 3 + 1j]), 5 + 5j], rtol=1e-5)
-
-    # the plain mean stays poisoned by the nan, like numpy
-    actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=2))
-    assert np.isnan(actual[0].real) and np.isnan(actual[0].imag)
-    np.testing.assert_allclose(actual[1], 5 + 5j)
 
 
 # every complex function but cumsum, which yields one value per input item and

@@ -8,13 +8,14 @@ every implementation).
 
 import math
 from collections.abc import Callable
-from typing import Any, NamedTuple, TypeAlias
+from typing import Any, NamedTuple
 
 import numba as nb
 import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
+from numpy_groupies.npg_numba.arithmetic import divide_by_parts
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
@@ -357,7 +358,7 @@ def _write_means_of_tallies(
 class MeanState(NamedTuple):
     """``out`` holds the running sums until the finish divides them by ``tallies``;
     ``high`` is empty (no wide sums for inexact input); ``fill`` holds the call's fill.  Its fields are
-    those of ``IntegerMeanState`` and ``RealInComplexMeanState``, so the blocks are typed once for all three."""
+    those of ``IntegerMeanState``, so the blocks are typed once for both."""
 
     out: npt.NDArray[np.inexact]
     tallies: npt.NDArray[np.int64]
@@ -375,21 +376,9 @@ class IntegerMeanState(NamedTuple):
     fill: npt.NDArray[np.number]
 
 
-class RealInComplexMeanState(NamedTuple):
-    """The mean of real values in a complex dtype: the fields of ``MeanState``; the running sums of real values
-    have the imaginary part 0, and the finish divides their real parts, so that the imaginary part of a nan or
-    an infinity stays 0."""
-
-    out: npt.NDArray[np.complexfloating]
-    tallies: npt.NDArray[np.int64]
-    high: npt.NDArray[np.int64]
-    fill: npt.NDArray[np.number]
-
-
-AnyMeanState: TypeAlias = MeanState | IntegerMeanState | RealInComplexMeanState
-
-
-def _mean_state(n_groups: int, out_dtype: np.dtype, in_dtype: np.dtype, fill_value: float) -> AnyMeanState:
+def _mean_state(
+    n_groups: int, out_dtype: np.dtype, in_dtype: np.dtype, fill_value: float
+) -> MeanState | IntegerMeanState:
     """The state of the mean for the dtype of the values."""
     raise NotImplementedError
 
@@ -397,12 +386,14 @@ def _mean_state(n_groups: int, out_dtype: np.dtype, in_dtype: np.dtype, fill_val
 @register_overload(_mean_state)
 def _mean_state_overload(
     n_groups: int, out_dtype: np.dtype, in_dtype: np.dtype, fill_value: float
-) -> Callable[..., AnyMeanState]:
+) -> Callable[..., MeanState | IntegerMeanState]:
     # the dtype of the values reaches the typing as the numba type of a dtype
     in_type: Any = in_dtype
     if isinstance(in_type.dtype, (nb.types.Integer, nb.types.Boolean)):
 
-        def _impl_integer(n_groups: int, out_dtype: np.dtype, in_dtype: np.dtype, fill_value: float) -> AnyMeanState:
+        def _impl_integer(
+            n_groups: int, out_dtype: np.dtype, in_dtype: np.dtype, fill_value: float
+        ) -> MeanState | IntegerMeanState:
             # (the answer is written whole by the gate - no zeros to write first)
             return IntegerMeanState(
                 np.empty(n_groups, out_dtype),
@@ -413,22 +404,9 @@ def _mean_state_overload(
 
         return _impl_integer
 
-    out_type: Any = out_dtype
-    if isinstance(in_type.dtype, nb.types.Float) and isinstance(out_type.dtype, nb.types.Complex):
-
-        def _impl_real_in_complex(
-            n_groups: int, out_dtype: np.dtype, in_dtype: np.dtype, fill_value: float
-        ) -> AnyMeanState:
-            return RealInComplexMeanState(
-                np.zeros(n_groups, out_dtype),
-                np.zeros(n_groups, np.int64),
-                np.zeros(0, np.int64),
-                np.full(1, fill_value, out_dtype),
-            )
-
-        return _impl_real_in_complex
-
-    def _impl_inexact(n_groups: int, out_dtype: np.dtype, in_dtype: np.dtype, fill_value: float) -> AnyMeanState:
+    def _impl_inexact(
+        n_groups: int, out_dtype: np.dtype, in_dtype: np.dtype, fill_value: float
+    ) -> MeanState | IntegerMeanState:
         return MeanState(
             np.zeros(n_groups, out_dtype),
             np.zeros(n_groups, np.int64),
@@ -447,7 +425,7 @@ def _mean_init(
     in_dtype: np.dtype,
     fill_value: float,
     forced_fill: float,
-) -> AnyMeanState:
+) -> MeanState | IntegerMeanState:
     return _mean_state(n_groups, out_dtype, in_dtype, fill_value)
 
 
@@ -486,16 +464,16 @@ def _word_of_value_overload(val: float) -> Callable[..., tuple[int, int]]:
     return _impl_int64
 
 
-def _add_to_mean(st: AnyMeanState, ri: int, val: float) -> None:
+def _add_to_mean(st: MeanState | IntegerMeanState, ri: int, val: float) -> None:
     """Add one value to the running sum of its group."""
     raise NotImplementedError
 
 
 @register_overload(_add_to_mean)
-def _add_to_mean_overload(st: AnyMeanState, ri: int, val: float) -> Callable[..., None]:
+def _add_to_mean_overload(st: MeanState | IntegerMeanState, ri: int, val: float) -> Callable[..., None]:
     if isinstance(val, (nb.types.Integer, nb.types.Boolean)):
 
-        def _impl_integer(st: AnyMeanState, ri: int, val: float) -> None:
+        def _impl_integer(st: MeanState | IntegerMeanState, ri: int, val: float) -> None:
             # tallies inline: a helper handed the array counts its references
             # per value (ten times the loop, measured); mirrors _tick_mean_update
             wrap, value = _word_of_value(val)
@@ -507,57 +485,61 @@ def _add_to_mean_overload(st: AnyMeanState, ri: int, val: float) -> Callable[...
 
         return _impl_integer
 
-    def _impl_inexact(st: AnyMeanState, ri: int, val: float) -> None:
+    def _impl_inexact(st: MeanState | IntegerMeanState, ri: int, val: float) -> None:
         st.tallies[ri] += 1
         st.out[ri] += val
 
     return _impl_inexact
 
 
-def _mean_update(st: AnyMeanState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
+def _mean_update(
+    st: MeanState | IntegerMeanState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot
+) -> None:
     _add_to_mean(st, ri, val)
 
 
-def _write_integer_means(st: AnyMeanState) -> None:
+def _write_integer_means(st: MeanState | IntegerMeanState) -> None:
     """Write the answer of every group of integers into ``out``; inexact sums
     are left to the finish."""
     raise NotImplementedError
 
 
 @register_overload(_write_integer_means)
-def _write_integer_means_overload(st: AnyMeanState) -> Callable[..., None]:
+def _write_integer_means_overload(st: MeanState | IntegerMeanState) -> Callable[..., None]:
     state_type: Any = st
     if state_type.instance_class is IntegerMeanState:
 
-        def _impl_integer(st: AnyMeanState) -> None:
+        def _impl_integer(st: MeanState | IntegerMeanState) -> None:
             _write_means_of_tallies(st.out, st.tallies, st.high, st.fill[0])
 
         return _impl_integer
 
-    def _impl_inexact(st: AnyMeanState) -> None:
+    def _impl_inexact(st: MeanState | IntegerMeanState) -> None:
         pass
 
     return _impl_inexact
 
 
-def _mean_gate(st: AnyMeanState, n_values: int) -> None:
+def _mean_gate(st: MeanState | IntegerMeanState, n_values: int) -> None:
     # answers every group of integers in one loop: a finish call per group
     # counted the references of the state every time (100,000 small groups
     # took 2.5x as long, measured)
     _write_integer_means(st)
 
 
-def _mean_of_group(st: AnyMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
+def _mean_of_group(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
     """The answer of a group."""
     raise NotImplementedError
 
 
 @register_overload(_mean_of_group)
-def _mean_of_group_overload(st: AnyMeanState, g: int, fill_value: float, extra: ExtraSlot) -> Callable[..., _MeanValue]:
+def _mean_of_group_overload(
+    st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot
+) -> Callable[..., _MeanValue]:
     state_type: Any = st
     if state_type.instance_class is IntegerMeanState:
 
-        def _impl_integer(st: AnyMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
+        def _impl_integer(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
             # answered by the gate; one return (two count the references of
             # the state per group)
             mean: _MeanValue = st.out[g]
@@ -565,48 +547,40 @@ def _mean_of_group_overload(st: AnyMeanState, g: int, fill_value: float, extra: 
 
         return _impl_integer
 
-    if state_type.instance_class is RealInComplexMeanState:
-
-        def _impl_real_in_complex(st: AnyMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
-            # a real quotient: a complex one makes the imaginary part of a nan or an infinity a nan
-            if st.tallies[g] > extra:
-                mean: float = st.out[g].real / st.tallies[g]
-                return mean
-            return fill_value
-
-        return _impl_real_in_complex
-
-    def _impl_inexact(st: AnyMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
+    def _impl_inexact(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
         # ``extra`` is 0: the mean takes no argument of its own
         if st.tallies[g] > extra:
-            mean: float = st.out[g] / st.tallies[g]
+            # a complex sum part by part: a nan or an infinity stays in its part
+            mean: float = divide_by_parts(st.out[g], st.tallies[g])
             return mean
         return fill_value
 
     return _impl_inexact
 
 
-def _mean_finish(st: AnyMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
+def _mean_finish(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
     mean: _MeanValue = _mean_of_group(st, g, fill_value, extra)
     return mean
 
 
-def _combine_mean_states(acc: AnyMeanState, other: AnyMeanState) -> None:
+def _combine_mean_states(acc: MeanState | IntegerMeanState, other: MeanState | IntegerMeanState) -> None:
     """Fold two chunk states."""
     raise NotImplementedError
 
 
 @register_overload(_combine_mean_states)
-def _combine_mean_states_overload(acc: AnyMeanState, other: AnyMeanState) -> Callable[..., None]:
+def _combine_mean_states_overload(
+    acc: MeanState | IntegerMeanState, other: MeanState | IntegerMeanState
+) -> Callable[..., None]:
     acc_type: Any = acc
     if acc_type.instance_class is IntegerMeanState:
 
-        def _impl_integer(acc: AnyMeanState, other: AnyMeanState) -> None:
+        def _impl_integer(acc: MeanState | IntegerMeanState, other: MeanState | IntegerMeanState) -> None:
             _fold_tallies(acc.tallies, acc.high, other.tallies, other.high)
 
         return _impl_integer
 
-    def _impl_inexact(acc: AnyMeanState, other: AnyMeanState) -> None:
+    def _impl_inexact(acc: MeanState | IntegerMeanState, other: MeanState | IntegerMeanState) -> None:
         out: np.ndarray = acc.out
         out += other.out
         tallies: np.ndarray = acc.tallies
@@ -615,7 +589,9 @@ def _combine_mean_states_overload(acc: AnyMeanState, other: AnyMeanState) -> Cal
     return _impl_inexact
 
 
-def _mean_combine(acc: AnyMeanState, other: AnyMeanState, fill_value: float, extra: ExtraSlot) -> None:
+def _mean_combine(
+    acc: MeanState | IntegerMeanState, other: MeanState | IntegerMeanState, fill_value: float, extra: ExtraSlot
+) -> None:
     """Fold two chunk states: counts and sums add up, those of integers exactly."""
     _combine_mean_states(acc, other)
 

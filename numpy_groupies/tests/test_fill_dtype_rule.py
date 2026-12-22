@@ -802,9 +802,12 @@ def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx,
 # the calls whose answer is wider than the values, computed in the dtype of
 # the answer from the start: the products of real values in a
 # complex dtype, where (1+0j) * (inf+0j) is inf+nanj and the nan forms leave a
-# nan before an infinity out, and the sums and products of integers
-# widened to float64 for a fraction fill, which round every partial sum beyond
-# 2**53 - the reference casts the values of a group to the answer first
+# nan before an infinity out; a nan or an infinity of real values in a complex
+# dtype elsewhere, which keeps the imaginary part 0 where the real part does
+# not reach it (nan+0j, nan+nanj in a product); and the sums and products of
+# integers widened to float64 for a fraction fill, which round every partial
+# sum beyond 2**53 - the reference casts the values of a group to the answer
+# first
 _REAL_VALUES_IN_A_COMPLEX_DTYPE = [
     np.array([np.inf, 2.0, -0.0, 3.0]),
     np.array([np.nan, np.inf, 2.0, -0.0]),
@@ -819,8 +822,6 @@ BEYOND_2_53 = np.array([2**53 + 1, 1, 1, 7])
 SQUARES16 = np.array([181.0, 300.0, 2.0**-14], dtype=np.float16)
 SQUARES32 = np.array([4097.0, 2.0**90, 2.0**-90], dtype=np.float32)
 SQUARES_COMPLEX64 = np.array([1 + 3j, 1j * 2.0**90, 1j * 2.0**-90], dtype=np.complex64)
-# a nan of real values in a complex dtype is nan+0j where the real part does not reach the
-# imaginary one, nan+nanj in a product, which multiplies it into the imaginary part
 _NAN_AMONG_REALS = np.array([1.0, np.nan, 3.0, 0.5])
 _CALLS_COMPUTED_IN_RESULT_DTYPE = [
     *[
@@ -842,7 +843,6 @@ _CALLS_COMPUTED_IN_RESULT_DTYPE = [
         )
         for dtype in (np.complex64, np.complex128)
     ],
-    # an infinity as well: the mean and the middle of two values are real quotients
     *_calls(np.array([np.inf, 2.0, 3.0]), np.array([0, 0, 1]), dtype=np.complex128)(
         {"func": "mean"}, {"func": "median"}
     ),

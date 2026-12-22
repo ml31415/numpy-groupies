@@ -5,6 +5,7 @@ from typing import NamedTuple
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.npg_numba.arithmetic import scale_by_parts
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.checks import fill_differs
@@ -54,7 +55,8 @@ def _trapezoid_update(st: TrapezoidState, ri: int, i: int, val: float, fill_valu
     if st.pending[ri]:
         st.pending[ri] = False
     else:
-        st.out[ri] += 0.5 * dx * (st.prev[ri] + val)
+        # a complex pair halved part by part: a nan or an infinity stays in its part
+        st.out[ri] += scale_by_parts(st.prev[ri] + val, 0.5 * dx)
     st.prev[ri] = val
 
 

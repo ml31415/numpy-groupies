@@ -209,9 +209,14 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 - No implementation warns about a nan or an infinity the arithmetic of a group produces: it is the result, not a fault
   of the call.
 - Complex products use numpy's plain formula in every implementation, on every Python version.
-- A nan or an infinity of real values asked for in a complex dtype has the imaginary part 0 (`nan+0j`) where the
-  real part does not reach the imaginary one, and `nan+nanj` in a product (`prod`, `cumprod` and their nan forms),
-  which multiplies it into the imaginary part; the default fill of a complex result stays `nan+nanj`.
+- A complex number divided, scaled or interpolated by a real one is computed part by part, as the C standard has it
+  (C99 Annex G, mixed-mode arithmetic) and Python since 3.14 (python/cpython#124829), so a nan or an infinity stays
+  in its part: the `mean` and the `trapezoid` of `[nan+1j, 2+1j]` are `nan+1j`, the `median` of `[1+infj, 3+infj]` is
+  `2+infj`, and real values asked for in a complex dtype keep the imaginary part 0 (`nan+0j`). A product (`prod`,
+  `cumprod` and their nan forms) multiplies a nan into the other part and gives `nan+nanj`. `np.mean` gives `nan+nanj`
+  for both, as numpy turns the real number into a complex one first (numpy/numpy#20332); the NumPy implementation
+  keeps what numpy gives where it divides or scales complex values, the one exception, and its median and quantile
+  of complex values follow Python's arithmetic. The default fill of a complex result stays `nan+nanj`.
 
 ### Object columns and missing strings
 

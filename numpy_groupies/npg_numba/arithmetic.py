@@ -1,5 +1,6 @@
-"""The arithmetic of the values in the kernels where numba's own is not
-numpy's - the product of complex values."""
+"""The arithmetic of the values in the kernels where numba's own is not the
+package's - the product of complex values, and a complex number divided or
+scaled by a real one."""
 
 from typing import Any
 
@@ -25,3 +26,23 @@ def multiply(x: Any, y: Any) -> Any:
     else:
         return x * y
     return complex(x.real * z.real - x.imag * z.imag, x.real * z.imag + x.imag * z.real)
+
+
+@njit_stable
+def divide_by_parts(x: Any, divisor: Any) -> Any:
+    """``x / divisor`` for a real ``divisor``: a complex ``x`` is divided part
+    by part (C99 Annex G, mixed-mode arithmetic), so that a nan or an infinity
+    stays in its part - numba turns the divisor into a complex number first,
+    and its complex division carries a nan into the other part."""
+    if isinstance(x, np.complex64) or isinstance(x, complex):  # noqa: SIM101 - complex64 is no complex to numba
+        return complex(x.real / divisor, x.imag / divisor)
+    return x / divisor
+
+
+@njit_stable
+def scale_by_parts(x: Any, factor: Any) -> Any:
+    """``x * factor`` for a real ``factor``: a complex ``x`` is scaled part by
+    part, as in ``divide_by_parts``."""
+    if isinstance(x, np.complex64) or isinstance(x, complex):  # noqa: SIM101 - complex64 is no complex to numba
+        return complex(x.real * factor, x.imag * factor)
+    return x * factor
