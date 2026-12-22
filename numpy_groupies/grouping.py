@@ -243,11 +243,11 @@ def label_keys(
     for key in keys:
         if len(key.values) != n_rows:
             raise ValueError(LABEL_KEYS_LENGTHS)
-        # (in native byte order, as ``to_labels`` answers the keys it labels)
-        values = cast_into_native_order(key.values)
-        span = None if label else _find_label_span(values, check_negative=len(keys) > 1)
+        span = None if label else _find_label_span(key.values, check_negative=len(keys) > 1)
         is_taken.append(span is not None)
         if span is not None:
+            # (in native byte order, as ``to_labels`` answers the keys it labels)
+            values = cast_into_native_order(key.values)
             labelled.append((_as_labels(values), np.arange(span).astype(values.dtype), False))
         elif label is False:
             raise ValueError(LABEL_KEYS_NOT_LABELS)

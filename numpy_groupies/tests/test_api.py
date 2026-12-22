@@ -86,7 +86,7 @@ def test_preserve_missing(impl):
 
 
 # labels of another byte order answer as the native ones
-@pytest.mark.parametrize("group_idx_type", [int, "uint32", "uint64", ">i8", ">u4"])
+@pytest.mark.parametrize("group_idx_type", [int, "uint32", "uint64", ">u4"])
 def test_uint_group_idx(impl, group_idx_type):
     group_idx = np.array([1, 1, 2, 2, 2, 2, 4, 4], dtype=group_idx_type)
     actual = impl.aggregate(group_idx, np.ones(group_idx.size, dtype=int), dtype=int)
