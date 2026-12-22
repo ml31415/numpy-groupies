@@ -461,6 +461,12 @@ _ANSWERED_CALLS = [
     *_calls(np.append(NOT_IN_FLOAT32, 7.0), np.array([0, 0, 0, 0, -1]), skip_negative_idx=True, dtype=np.float32)(
         {"func": "nansum"}, {"func": "cumprod"}
     ),
+    # a dtype of another byte order asked for: the result has the native one, numba's too
+    *_calls(INTS, dtype=">f8")(
+        {"func": "sum"}, {"func": "cumsum"}, {"func": "first", "fill_value": 1.5}, {"func": lambda values: values[0]}
+    ),
+    *_calls(INTS, dtype=">i8")({"func": "argmax"}, {"func": "len"}),
+    *_calls(FLOATS, dtype=">c8")({"func": "mean"}),
     *_calls(UINTS8)({"func": "sumofsquares"}),
     *_calls(UINTS64)({"func": "nansumofsquares", "fill_value": 2**64 - 1}),
     # the derived dtype: a nan and a fraction take the integers to floats, in
@@ -592,6 +598,7 @@ _ANSWERED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((3, 2), int), {"func": "sumofsquares", "fill_value": 0.5, "axis": 0}),
     (NEGATIVE, np.ones((2, 3), int), {"func": "cummax", "fill_value": 1.5, "axis": 1, "skip_negative_idx": True}),
     (GROUP_IDX, np.ones((2, 3), np.float32), {"func": "max", "fill_value": 1e300, "axis": 1}),
+    (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "dtype": ">f8", "axis": 1}),
     # positions along an axis in a narrower dtype: the ones along the axis,
     # not the ones in the raveled values
     (np.zeros(100, dtype=int), np.arange(200).reshape(2, 100), {"func": "argmax", "dtype": np.int8, "axis": 1}),

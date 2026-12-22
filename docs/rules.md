@@ -96,7 +96,8 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 - Values of a non-native byte order (`>f8`, `>U5`, `>M8[s]` on a little-endian machine) are cast into the native byte
   order at the input of every implementation, so the result is the one of the native column, and a result that holds the
   values has the native dtype. The same holds for the labels, the result `unpack` takes and the values of `to_labels`
-  (and so the keys of `npg.groupby`); `unpack_into` gathers into the caller's `out` in its byte order.
+  (and so the keys of `npg.groupby`); `unpack_into` gathers into the caller's `out` in its byte order. A `dtype=` of a
+  non-native byte order (`">f8"`) is read in the native one: the result has the native dtype in NumPy and Numba alike.
 
 ### A requested dtype
 

@@ -624,6 +624,16 @@ def _resolve_strings_of_object_column(values: np.ndarray) -> np.ndarray:
     return values.astype(str)
 
 
+def _resolve_native_dtype(dtype: npt.DTypeLike | None) -> npt.DTypeLike | None:
+    """The dtype asked for, one of another byte order in the native one: every result is native. A dtype
+    numpy does not read stays, for the checks to refuse it."""
+    try:
+        native = np.dtype(dtype).newbyteorder("=")
+    except (TypeError, ValueError):
+        return dtype
+    return dtype if native == np.dtype(dtype) else native
+
+
 def _refuse_a_topk_out_of_a_matrix(name: str | None, ndim_result: int) -> None:
     """Refuse a topk whose answer would have more than two dimensions."""
     if name == "topk" and ndim_result > 2:
@@ -977,6 +987,7 @@ def aggregate_ref(
     """
     values_dtype = getattr(a, "dtype", None)
     fill_value = unwrap_scalar_fill(fill_value)
+    dtype = cast("np.dtype | None", _resolve_native_dtype(dtype))
     group_idx = _as_labels(group_idx)
     a = np.asarray(a)
     # canonical names only, no aliases; a numpy function stands for its name
@@ -1144,6 +1155,8 @@ def aggregate_ref_along_axis(
         a = _resolve_strings_of_object_column(a)
     name = func if isinstance(func, str) else getattr(func, "__name__", None)
     fill_value = unwrap_scalar_fill(kwargs.get("fill_value", DEFAULT_FILL_VALUE))
+    if "dtype" in kwargs:
+        kwargs["dtype"] = _resolve_native_dtype(kwargs["dtype"])
     _refuse_a_fill_or_dtype(func, name, fill_value, kwargs.get("dtype"), a.dtype)
     _refuse_a_topk_out_of_a_matrix(name, a.ndim + 1)
     axis = axis % a.ndim

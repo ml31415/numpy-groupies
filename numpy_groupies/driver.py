@@ -39,6 +39,7 @@ from numpy_groupies.inputs import (
     fill_after_skipping,
     position_marker,
     resolve_positions_dtype,
+    resolve_requested_dtype,
     resolve_value_column,
     restore_skipped_rows,
     shape_result,
@@ -137,8 +138,9 @@ def aggregate_with(
         raise missing_impl_error(funcname)
 
     # an object column is a column of strings, any other one in native byte order, before anything asks for
-    # its dtype
+    # its dtype; the dtype asked for in native byte order as well
     a = resolve_value_column(a)
+    dtype = resolve_requested_dtype(dtype)
     fill_value = unwrap_scalar_fill(fill_value)
     # the fill, the dtype and the function's own arguments are checked before the input, as in every implementation
     fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(a, "dtype", None))

@@ -15,6 +15,7 @@ from numpy_groupies.inputs import (
     cast_into_native_order,
     check_call_result_fits_memory,
     position_marker,
+    resolve_requested_dtype,
     resolve_value_column,
     shape_result,
     validate_input,
@@ -132,9 +133,10 @@ def aggregate(
         raise missing_impl_error(funcname)
 
     # an object column is a column of strings, any other one in native byte order, before anything asks for
-    # its dtype; the labels in native byte order, which numba compiles
+    # its dtype; the labels and the dtype asked for in native byte order, which numba compiles alone
     a = resolve_value_column(a)
     group_idx = cast_into_native_order(group_idx)
+    dtype = resolve_requested_dtype(dtype)
     # the fill, the dtype and the own arguments are checked before the input,
     # as in every implementation; a fill of no dimension is the scalar it holds
     a_dtype = getattr(a, "dtype", None)
