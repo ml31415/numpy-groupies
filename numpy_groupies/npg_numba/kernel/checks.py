@@ -333,6 +333,32 @@ def take_fill(fill_value: Any, plan: tuple[()]) -> Any:
     return fill_value
 
 
+def cast_fill(fill_value: Any, out_dtype: Any) -> Any:
+    """The fill a function of ``plan_fill`` handed on, as the driver takes it
+    from jitted code: a number in the scalar type of a numeric result, any
+    other fill as it is (``resolve_driver_fill`` of the python call).
+    Implemented by the overload below.
+    """
+    raise NotImplementedError("the overload of cast_fill provides the implementation")
+
+
+@register_overload(cast_fill)
+def _cast_fill_overload(fill_value: Any, out_dtype: Any) -> Callable[..., Any]:
+    numeric_types = (nb.types.Number, nb.types.Boolean)
+    if isinstance(out_dtype.dtype, numeric_types) and isinstance(resolve_fill_type(fill_value), numeric_types):
+        scalar_type = cast("np.dtype", resolve_numpy_dtype(out_dtype.dtype)).type
+
+        def _cast(fill_value: Any, out_dtype: Any) -> Any:
+            return scalar_type(fill_value)
+
+        return _cast
+
+    def _keep(fill_value: Any, out_dtype: Any) -> Any:
+        return fill_value
+
+    return _keep
+
+
 @njit_stable
 def raise_fill_out_of_range(head: str, fill_value: Any, tail: str) -> None:
     """The complaint about an integer fill out of the range of the answer,

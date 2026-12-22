@@ -3,6 +3,7 @@ the dtype of their answer, and the compiled identity of their drivers.
 """
 
 import re
+from functools import cache
 from inspect import Parameter, signature
 
 import numba as nb
@@ -19,6 +20,7 @@ from numpy_groupies.npg_numba.ops import averaging, order, sorting
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.kernels.helpers import (
     FLOAT_A,
+    FROM_JITTED,
     FROM_PYTHON,
     GROUP_IDX,
     INT_A,
@@ -163,17 +165,35 @@ def _python_kernel_with_fill(name, values, fill):
     return getattr(npg_numba, name)(_UINT16_GROUP_IDX, values, fill_value=fill)
 
 
+@cache
+def _uncached_jitted_caller(name):
+    """A jitted caller of the kernel of ``name``, not cached on disk: its
+    compilation asks the driver for a signature in this process, where a
+    caller loaded from the cache would bring the driver along unseen."""
+    kernel = getattr(npg_numba, name)
+
+    def caller(group_idx, a, fill_value):
+        return kernel(group_idx, a, -1, fill_value)
+
+    return nb.njit(caller)
+
+
+def _jitted_kernel_with_fill(name, values, fill):
+    return _uncached_jitted_caller(name)(_UINT16_GROUP_IDX, values, fill)
+
+
 @pytest.mark.parametrize(
     "call",
-    [_aggregate_with_fill, _python_kernel_with_fill],
-    ids=["aggregate", FROM_PYTHON],
+    [_aggregate_with_fill, _python_kernel_with_fill, _jitted_kernel_with_fill],
+    ids=["aggregate", FROM_PYTHON, FROM_JITTED],
 )
 @pytest.mark.parametrize("name, values", [("sum", FLOAT_A.astype(np.float32)), ("max", INT_A.astype(np.int8))])
 def test_fill_of_any_type_compiles_one_driver_per_result_dtype(name, values, call):
     """The driver takes the fill as a number of the dtype of the result,
     whatever its type: one compiled driver per result dtype, not one per type
-    of the fill.  (The rows share the driver, and each reads the signatures of
-    the rows before it too.)"""
+    of the fill.  (From jitted code a float fill among integers gives float64,
+    a result dtype of its own; the rows share the driver, and each reads the
+    signatures of the rows before it too.)"""
     result_types = {nb.from_dtype(call(name, values, fill).dtype) for fill in _FILL_SPELLINGS}
     labels_type = nb.typeof(_UINT16_GROUP_IDX)
     signatures = [types for types in _HANDLES[name].driver.signatures if types[0] == labels_type]
