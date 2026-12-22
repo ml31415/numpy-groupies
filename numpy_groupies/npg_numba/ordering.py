@@ -60,20 +60,14 @@ _point_at_code_points = intrinsic_stable(_point_at_code_points_definition)
 def is_less_at(x: npt.NDArray[np.str_], i: int, y: npt.NDArray[np.str_], j: int) -> bool:
     """Whether the string ``x[i] < y[j]``, compared by their code points
     where the arrays hold them: a string read out of an array is loaded
-    whole, code point by code point.  The nuls that pad a string to the
-    width are the smallest code point, also between arrays of two widths."""
+    whole, code point by code point.  Both arrays hold strings of one width
+    (the values are widened to the one of the result before a kernel runs);
+    the nuls that pad a string to it are the smallest code point."""
     points_x = _point_at_code_points(x, i)
     points_y = _point_at_code_points(y, j)
-    width_x = x.itemsize // 4
-    width_y = y.itemsize // 4
-    for c in range(min(width_x, width_y)):
+    for c in range(x.itemsize // 4):
         if points_x[c] != points_y[c]:
             return bool(points_x[c] < points_y[c])
-    # equal as far as the narrower one goes: ``y`` is the greater where it
-    # goes on beyond ``x`` with more than nuls
-    for c in range(width_x, width_y):
-        if points_y[c] != 0:
-            return True
     return False
 
 

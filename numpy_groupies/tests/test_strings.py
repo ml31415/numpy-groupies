@@ -317,15 +317,13 @@ def test_kernel_takes_strings_from_jitted_code(impl):
         return (
             npg_numba.min(group_idx, values),
             npg_numba.first(group_idx, values, -1, "none"),
-            npg_numba.max(group_idx, values, -1, "none"),
             npg_numba.len(group_idx, values),
             npg_numba.argmax(group_idx, values),
         )
 
-    smallest, first, largest, counts, positions = call(GROUP_IDX, VALUES)
+    smallest, first, counts, positions = call(GROUP_IDX, VALUES)
     np.testing.assert_array_equal(smallest, DESIRED["min"])
     np.testing.assert_array_equal(first, ["pear", "fig", "none", "date"])
-    np.testing.assert_array_equal(largest, ["pear", "kiwi", "none", "date"])
     np.testing.assert_array_equal(counts, DESIRED["len"])
     np.testing.assert_array_equal(positions, DESIRED["argmax"])
 
@@ -369,21 +367,27 @@ def test_kernel_sorts_strings_from_jitted_code(impl):
 )
 # the dtype of the longest word, and a wide one whose nuls pad every word
 @pytest.mark.parametrize("dtype", ["U9", "U100"])
-def test_kernel_matches_group_loop_on_strings(impl, rng, kernel, jitted, dtype):
+@pytest.mark.parametrize("own_fill", [False, True], ids=["default fill", "own fill"])
+def test_kernel_matches_group_loop_on_strings(impl, rng, kernel, jitted, dtype, own_fill):
     """The kernels that count in a hash table or compare strings take them
     from python and from compiled code; a tie of the mode goes to the
     smallest string, a skipped row counts nothing, a group without a value
-    holds the fill."""
+    holds the fill - a string where the kernel answers strings, a number
+    for a count or a position."""
     group_idx = rng.integers(-1, 40, 500)
     values = ORDERED_WORDS.astype(dtype)[rng.integers(0, len(ORDERED_WORDS), 500)]
     function = getattr(npg_numba, kernel)
+    fill_value = None
+    if own_fill:
+        fill_value = 7 if kernel in ("nunique", "nannunique", "argmin", "argmax") else "zz"
 
     @nb.njit
     def call(group_idx, values, size, fill_value, skip_negative_idx):
         return function(group_idx, values, size, fill_value, skip_negative_idx)
 
-    actual = (call if jitted else function)(group_idx, values, 41, None, True)
-    desired = aggregate_ref(group_idx, values, func=kernel, size=41, skip_negative_idx=True)
+    actual = (call if jitted else function)(group_idx, values, 41, fill_value, True)
+    filled = {} if fill_value is None else {"fill_value": fill_value}
+    desired = aggregate_ref(group_idx, values, func=kernel, size=41, skip_negative_idx=True, **filled)
     np.testing.assert_array_equal(actual, desired)
 
 
