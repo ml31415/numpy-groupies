@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import math
 import numbers
 import operator
@@ -81,6 +80,7 @@ from numpy_groupies.validation import (
     count_groups,
     is_integer_dtype,
     is_scalar_input,
+    object_column_refusal,
     resolve_fill_kind,
     resolve_fill_number,
     resolve_python_number_type,
@@ -115,6 +115,9 @@ RESULT_NOT_HELD_BY_INTEGER = (
 )
 # the bytes of a group of the answer: the list holds a reference to a python number per group
 _LIST_ITEM_BYTES = 8
+# the python values numpy reads into a dtype of their own kind; a value of another type (a ``Decimal``, a
+# ``Fraction``, ``None``) makes numpy read a sequence as an object column
+_VALUE_TYPES_OF_A_KIND = (bool, int, float, complex, str, bytes)
 
 
 def unpack(group_idx: npt.NDArray[np.integer] | Sequence[Any], ret: AResult | list[Any]) -> list[Any]:
@@ -225,6 +228,20 @@ def _is_flat(values: Sequence[Any]) -> bool:
     return not isinstance(first, (list, tuple)) and getattr(first, "ndim", 0) == 0
 
 
+def _check_values_of_a_kind(vals: Sequence[Any]) -> None:
+    """Refuse a sequence numpy reads as an object column of no strings, as numpy and the reference refuse it,
+    also without numpy: a value of no type numpy reads into a kind of its own refuses it, by the first value
+    that is no string (``validation.object_column_refusal``). An array has been read by its dtype. A python
+    int beyond int64, which numpy reads as an object too, is taken: python computes integers exactly.
+    Example: ``[Decimal("1.5"), 1]`` and ``["pear", None]`` are refused, ``[1.5, np.int8(1), 2**70]`` is not.
+    """
+    if hasattr(vals, "dtype"):
+        return
+    if all(isinstance(value, _VALUE_TYPES_OF_A_KIND) or hasattr(value, "dtype") for value in vals):
+        return
+    raise object_column_refusal(next(value for value in vals if not isinstance(value, str)))
+
+
 def _resolve_numpy_dtype(vals: Sequence[Any]) -> Any:
     """The dtype numpy makes of the values; their python type without numpy."""
     if not HAS_NUMPY:
@@ -254,24 +271,12 @@ def _as_python_value(value: Any) -> Any:
     return value
 
 
-def _as_derived_number(as_type: Callable[[Any], Any], value: Any) -> Any:
-    """``as_type(value)`` for a number numpy reads (a python bool, int, float or complex, a numpy number); any
-    other value as it is, so that a number numpy has no kind of (a ``Decimal``, a ``Fraction``) is not cut.
-    Example: ``Decimal("2.5")`` stays, ``np.int64(2)`` among floats is ``2.0``."""
-    if isinstance(value, (int, float, complex)) or hasattr(value, "dtype"):
-        return as_type(value)
-    return value
-
-
-def _cast_into_python_type(python_type: type | None, ret: list[Any], is_requested: bool = True) -> list[Any]:
+def _cast_into_python_type(python_type: type | None, ret: list[Any]) -> list[Any]:
     """The answers of the groups as the python numbers of ``python_type``, the numbers in the rows of a
-    ``topk`` alike; without one as the python values they are. A type derived, not ``is_requested``, converts
-    only the numbers numpy reads (``_as_derived_number``)."""
+    ``topk`` alike; without one as the python values they are."""
     if python_type not in PYTHON_KINDS:
         return [_as_python_value(value) for value in ret]
     convert: Callable[[Any], Any] = _as_integer if python_type is int else python_type
-    if not is_requested:
-        convert = functools.partial(_as_derived_number, convert)
     return [[convert(item) for item in value] if isinstance(value, list) else convert(value) for value in ret]
 
 
@@ -432,8 +437,10 @@ def aggregate(
     check_function_arguments(funcname, kwargs)
 
     n_rows = len(idx)
-    if not is_scalar_input(vals) and not _is_flat(vals):
-        raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
+    if not is_scalar_input(vals):
+        if not _is_flat(vals):
+            raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
+        _check_values_of_a_kind(vals)
     # labels of more than two dimensions are refused in every implementation in the same words
     if count_dimensions(idx) > 2:
         raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
@@ -524,7 +531,7 @@ def aggregate(
     if isinstance(funcname, str) and funcname.startswith("nan") and op not in _ONE_PER_ITEM:
         kept = [(p, ix, val) for p, ix, val in zip(pos, idx, vals) if val == val]
         if not kept:
-            return _cast_into_python_type(number_type, [fill_value] * size, is_requested=dtype is not None)
+            return _cast_into_python_type(number_type, [fill_value] * size)
         pos, idx, vals = zip(*kept)
     if op in (_var, _std):
         _check_integer_precision(vals)
@@ -535,7 +542,7 @@ def aggregate(
     if not isinstance(funcname, str) and dtype is None:
         callers_fill = DEFAULT_FILL_VALUE if is_default_fill else fill_value
         ret, number_type = _resolve_callable_result(funcname, ret, {int(ix) for ix in idx}, callers_fill)
-    return _cast_into_python_type(number_type, ret, is_requested=dtype is not None)
+    return _cast_into_python_type(number_type, ret)
 
 
 aggregate.__doc__ = (

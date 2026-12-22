@@ -196,7 +196,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   NumPy strings before anything else and treat it as a column of strings from then on, the Numba implementation too.
 - Any other value in an `object` column (a number, a `bool`, `None`, a `nan`, a `Decimal`, `bytes`) is a `TypeError`
   naming the type of the first one, before anything is computed. There is no special case: the caller casts numbers into
-  a numeric dtype and replaces a missing string first.
+  a numeric dtype and replaces a missing string first. A list NumPy reads as objects follows this rule in every
+  implementation, the pure Python one included; that one keeps a Python integer beyond `int64`, which it computes
+  exactly.
 - `npg.groupby` skips the rows of a missing string (`None`, a `nan`, the `null` of polars) in a column of strings, for
   that column alone, as it skips a nan with `skipna`. A group without a string gives a missing value: the result stays
   NumPy strings, masked there (`np.ma.MaskedArray`), and pandas and polars read the mask as their missing value. Without
