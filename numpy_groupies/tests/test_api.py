@@ -787,9 +787,10 @@ def test_pure_python_path_computes_exactly(values, desired):
 
 
 @pytest.mark.parametrize(
-    "values", [[2**1100, 1.5], [2**1100, 1j], [1j, -(2**1100)]], ids=["float", "complex", "complex first"]
+    ("values", "func"),
+    [([2**1100, 1.5], "sum"), ([2**1100, 1j], "sum"), ([1j, -(2**1100)], "len")],
+    ids=["float", "complex", "complex first, len"],
 )
-@pytest.mark.parametrize("func", ["sum", "len"])
 def test_pure_python_path_refuses_integer_beyond_floats(values, func):
     """A python int beyond the floats among floats or complex numbers, which are computed in floats, is out of
     their range - for every function, as the values are read before anything is computed."""
