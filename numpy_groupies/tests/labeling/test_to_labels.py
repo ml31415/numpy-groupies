@@ -89,8 +89,17 @@ def test_to_labels_objects(impl):
         # a dtype of a non-native byte order, as aggregate refuses it, before the values are looked at
         (np.array([1.0, 2.0, 1.0]), {"dtype": _NON_NATIVE_INT64}, ValueError, _NON_NATIVE_WORDS),
         ([[1, 2], [3, 4]], {"dtype": _NON_NATIVE_INT64}, ValueError, _NON_NATIVE_WORDS),
+        # and a dtype that is no integer dtype
+        ([[1, 2], [3, 4]], {"dtype": np.float64}, TypeError, re.escape(LABELS_DTYPE_NOT_INTEGER.split("{")[0])),
     ],
-    ids=["sort of uncomparable objects", "unhashable objects", "2d", "non-native dtype", "non-native dtype of 2d"],
+    ids=[
+        "sort of uncomparable objects",
+        "unhashable objects",
+        "2d",
+        "non-native dtype",
+        "non-native dtype of 2d",
+        "float dtype of 2d",
+    ],
 )
 def test_to_labels_refuses(impl, values, kwargs, error, words):
     with pytest.raises(error, match=words):
