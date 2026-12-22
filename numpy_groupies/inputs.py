@@ -32,6 +32,7 @@ from numpy_groupies.validation import (
     VALUES_NOT_ONE_DIMENSIONAL,
     DefaultFillMarker,
     OutOfRangeError,
+    byte_order_refusal,
     check_group_idx_rows,
     check_labels_fit_dimensions,
     check_result_fits_memory,
@@ -84,19 +85,20 @@ def resolve_value_column(a: Any) -> Any:
     return values.astype(f"<U{max(map(len, flat), default=1)}")
 
 
-def resolve_requested_dtype(dtype: npt.DTypeLike | None) -> npt.DTypeLike | None:
-    """The dtype asked for in native byte order: a result has the native byte order in every implementation,
-    as the values have (``resolve_value_column``), and numba compiles no other one.  ``'>f8'`` becomes
-    ``float64``; ``None``, a dtype of the native byte order and one numpy does not read stay as they are,
-    for the checks of the call to take or refuse.
+def check_requested_byte_order(dtype: npt.DTypeLike | None) -> None:
+    """Refuse a dtype asked for of a non-native byte order (``'>f8'`` on a little-endian machine) with a
+    ``ValueError``: every result is computed in the native byte order, and numba compiles no other one.
+    The native order in any spelling (``'=f8'``, ``'<f8'`` there) and a dtype of no byte order (``'|b1'``) are
+    taken; ``None`` and a dtype numpy does not read are left to the checks of the call.
     """
     if dtype is None:
-        return None
+        return
     try:
         requested = np.dtype(dtype)
     except (TypeError, ValueError):
-        return dtype
-    return dtype if requested.isnative else requested.newbyteorder("=")
+        return
+    if not requested.isnative:
+        raise byte_order_refusal(requested)
 
 
 def check_nton_shape(

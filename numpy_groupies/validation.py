@@ -188,6 +188,11 @@ DTYPE_NOT_TAKEN = (
 DTYPE_OBJECT_NOT_TAKEN = (
     "{func} answers no objects - dtype {dtype} is the dtype of func='array' and of a callable of the caller's own"
 )
+# a dtype of a non-native byte order asked for: no result is computed in it
+DTYPE_NOT_NATIVE_ORDER = (
+    "dtype {dtype} is of a non-native byte order, in which no result is computed - ask for {native} and cast the "
+    "result: result.astype('{dtype}')"
+)
 # the arguments of the quantile and the percentile
 QUANTILE_OUT_OF_RANGE = "Quantiles must be in the range [0, 1]"
 PERCENTILE_OUT_OF_RANGE = "Percentiles must be in the range [0, 100]"
@@ -665,6 +670,11 @@ def name_dtype(dtype: npt.DTypeLike) -> str:
 def object_column_refusal(value: object) -> TypeError:
     """The complaint about an object column of values holding ``value``, which is no string."""
     return TypeError(OBJECT_COLUMN_NOT_STRINGS.format(type_name=type(value).__name__))
+
+
+def byte_order_refusal(dtype: np.dtype) -> ValueError:
+    """The complaint about a dtype asked for of a non-native byte order (``'>f8'`` on a little-endian machine)."""
+    return ValueError(DTYPE_NOT_NATIVE_ORDER.format(dtype=dtype, native=dtype.newbyteorder("=")))
 
 
 # ---------------------------------------------------------------------------

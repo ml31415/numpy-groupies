@@ -49,6 +49,7 @@ from numpy_groupies.validation import (
     TOO_LARGE_FOR_SIZE,
     TOPK_NEEDS_FLAT_GROUP_IDX,
     OutOfRangeError,
+    byte_order_refusal,
     check_complex_dtype,
     check_fill_is_one_value,
     check_fill_kind,
@@ -704,16 +705,17 @@ def _resolve_strings_of_object_column(values: np.ndarray) -> np.ndarray:
     return values.astype(str)
 
 
-def _resolve_native_dtype(dtype: npt.DTypeLike | None) -> npt.DTypeLike | None:
-    """The dtype asked for, one of another byte order in the native one: every result is native. A dtype
-    numpy does not read stays, for the checks to refuse it."""
+def _refuse_a_dtype_of_another_byte_order(dtype: npt.DTypeLike | None) -> None:
+    """Refuse a dtype asked for of a non-native byte order: every result is native. The native order spelled
+    out and a dtype of no byte order are native; a dtype numpy does not read is left to the other checks."""
     if dtype is None:
-        return None
+        return
     try:
-        native = np.dtype(dtype).newbyteorder("=")
+        requested = np.dtype(dtype)
     except (TypeError, ValueError):
-        return dtype
-    return dtype if native == np.dtype(dtype) else native
+        return
+    if requested.newbyteorder("=") != requested:
+        raise byte_order_refusal(requested)
 
 
 def _refuse_a_topk_out_of_a_matrix(name: str | None, ndim_result: int) -> None:
@@ -900,6 +902,7 @@ def _refuse_a_fill_or_dtype(
     values_dtype: np.dtype | None,
 ) -> None:
     """Check fill and dtype before labels and values are looked at; the refusals are those of ``validation``."""
+    _refuse_a_dtype_of_another_byte_order(dtype)
     if fill_value is None:
         check_filling_with_none(name or "")
     if values_dtype is not None:
@@ -1081,7 +1084,6 @@ def aggregate_ref(
     """
     values_dtype = getattr(a, "dtype", None)
     fill_value = unwrap_scalar_fill(fill_value)
-    dtype = cast("np.dtype | None", _resolve_native_dtype(dtype))
     group_idx = _as_labels(group_idx)
     a = np.asarray(a)
     # canonical names only, no aliases; a numpy function stands for its name
@@ -1256,8 +1258,6 @@ def aggregate_ref_along_axis(
         a = _resolve_strings_of_object_column(a)
     name = func if isinstance(func, str) else getattr(func, "__name__", None)
     fill_value = unwrap_scalar_fill(kwargs.get("fill_value", DEFAULT_FILL_VALUE))
-    if "dtype" in kwargs:
-        kwargs["dtype"] = _resolve_native_dtype(kwargs["dtype"])
     _refuse_a_fill_or_dtype(func, name, fill_value, kwargs.get("dtype"), a.dtype)
     _refuse_a_topk_out_of_a_matrix(name, a.ndim + 1)
     axis = axis % a.ndim

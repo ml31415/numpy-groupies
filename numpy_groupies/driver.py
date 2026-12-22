@@ -35,11 +35,11 @@ from numpy_groupies.functions import func_argument_default, has_one_result_per_i
 from numpy_groupies.inputs import (
     cast_unsigned_positions,
     check_call_result_fits_memory,
+    check_requested_byte_order,
     drop_skipped_rows,
     fill_after_skipping,
     position_marker,
     resolve_positions_dtype,
-    resolve_requested_dtype,
     resolve_value_column,
     restore_skipped_rows,
     shape_result,
@@ -138,9 +138,9 @@ def aggregate_with(
         raise missing_impl_error(funcname)
 
     # an object column is a column of strings, any other one in native byte order, before anything asks for
-    # its dtype; the dtype asked for in native byte order as well
+    # its dtype; a dtype asked for of another byte order is refused
     a = resolve_value_column(a)
-    dtype = resolve_requested_dtype(dtype)
+    check_requested_byte_order(dtype)
     fill_value = unwrap_scalar_fill(fill_value)
     # the fill, the dtype and the function's own arguments are checked before the input, as in every implementation
     fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(a, "dtype", None))
