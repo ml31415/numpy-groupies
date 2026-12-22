@@ -190,9 +190,10 @@ QUANTILE_METHOD_UNKNOWN = "unknown interpolation method '{method}' - use one of 
 # the fraction of ``interpolate_ticks``, compiled too
 INTERPOLATION_FRACTION_OUT_OF_RANGE = "the fraction of the way between two neighbours must be in the range [0, 1]"
 OUTPUT_SIZE_NOT_SCALAR = "output size must be scalar or None"
-# an answer per item in a size of more cells than items
+# an answer per item in a size of another number of cells than items, more or fewer
 ONE_PER_ITEM_NO_PLACE = (
-    "'{func}' gives one value per input item and cannot fill the {absent} absent group entries of size {size}"
+    "'{func}' gives one value per input item, so the size needs as many cells as there are values: {n_values} "
+    "values for the {n_cells} cells of size {size}"
 )
 TOPK_NEEDS_FLAT_GROUP_IDX = "the topk needs a flat group index, because its answer is a matrix with a row per group"
 TOPK_K_NOT_WHOLE = "k must be a whole number of values, got {k!r}"
@@ -273,7 +274,6 @@ FREQUENCY_UNKNOWN = "unknown frequency {freq!r}, known are: {known}."
 
 # the reference: the group loop of the tests, for the functions it knows
 REFERENCE_FUNCTION_UNKNOWN = "aggregate_ref does not know {func!r}"
-REFERENCE_NEEDS_SIZE = "aggregate_ref needs a size for multi-dimensional labels"
 
 # the groupby over named columns
 LABEL_KEYS_NONE = "label_keys: at least one key is needed."

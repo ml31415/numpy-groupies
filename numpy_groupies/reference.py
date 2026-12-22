@@ -39,7 +39,6 @@ from numpy_groupies.validation import (
     ONE_PER_ITEM_NO_PLACE,
     OUTPUT_SIZE_NOT_SCALAR,
     REFERENCE_FUNCTION_UNKNOWN,
-    REFERENCE_NEEDS_SIZE,
     RESULT_BEYOND_MEMORY,
     TEMPORAL_FUNCTION_REFUSED,
     TEMPORAL_KINDS,
@@ -639,10 +638,10 @@ def _refuse_cells_int64_does_not_number(n_cells: int) -> None:
 
 
 def _refuse_one_per_item_out_of_a_matrix(name: str | None, n_items: int, out_shape: tuple[int, ...]) -> None:
-    """Refuse an answer per item laid into a multi-dimensional size with a different number of cells than items."""
+    """Refuse an answer per item laid into a multi-dimensional size with more or fewer cells than items."""
     n_cells = int(np.prod(out_shape))
     if name in _REF_ONE_PER_ITEM and len(out_shape) > 1 and n_items != n_cells:
-        raise ValueError(ONE_PER_ITEM_NO_PLACE.format(func=name, absent=n_cells - n_items, size=out_shape))
+        raise ValueError(ONE_PER_ITEM_NO_PLACE.format(func=name, n_values=n_items, n_cells=n_cells, size=out_shape))
 
 
 def _resolve_dtype_before_the_loop(
@@ -918,10 +917,9 @@ def _resolve_labels(
         # the number of them, and no sequence of sizes
         raise ValueError(OUTPUT_SIZE_NOT_SCALAR)
     if group_idx.ndim > 1 and size is None:
-        # labels of no column name no group in any of their dimensions
-        if group_idx.shape[1]:
-            raise NotImplementedError(REFERENCE_NEEDS_SIZE)
-        size = (0,) * group_idx.shape[0]
+        # without a size every row of labels asks for a dimension of its largest label plus one, of length 0
+        # where it has no label in a group
+        size = tuple(int(row.max()) + 1 if row.size else 0 for row in group_idx[:, rows])
 
     out_shape: tuple[int, ...]
     if size is None:

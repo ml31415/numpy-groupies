@@ -75,11 +75,14 @@ def check_nton_shape(
     size: int | tuple[int, ...] | npt.NDArray[np.integer],
     func: str | Callable[..., AScalar],
 ) -> None:
-    """Refuse an answer per item that does not fill the size (``sort``, ``cumsum``), before numpy's reshape error."""
-    prod = int(np.prod(size))
-    if ret.size != prod:
+    """Refuse an answer per item (``sort``, ``cumsum``) of more or fewer values than the size has cells, before
+    numpy's reshape error."""
+    n_cells = int(np.prod(size))
+    if ret.size != n_cells:
         name = getattr(func, "__name__", func)
-        raise ValueError(ONE_PER_ITEM_NO_PLACE.format(func=name, absent=prod - ret.size, size=_size_tuple(size)))
+        raise ValueError(
+            ONE_PER_ITEM_NO_PLACE.format(func=name, n_values=ret.size, n_cells=n_cells, size=_size_tuple(size))
+        )
 
 
 def reads_as_position(fill_value: AFillValue) -> bool:

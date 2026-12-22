@@ -21,7 +21,7 @@ from numpy_groupies.tests.helpers import (
     random_group_idx,
     random_values,
 )
-from numpy_groupies.validation import GROUP_IDX_TOO_MANY_DIMS, ONE_PER_ITEM_NO_PLACE, TOO_LARGE_FOR_SIZE
+from numpy_groupies.validation import GROUP_IDX_TOO_MANY_DIMS, TOO_LARGE_FOR_SIZE
 
 
 @pytest.mark.parametrize(
@@ -281,13 +281,29 @@ def test_holes_in_multidim_size(impl):
     assert len(actual[2, 3]) == 0
 
 
+# every cell of the size (3, 4) once, by labels of two dimensions
+_CELLS_3_BY_4 = np.array(list(itertools.product(range(3), range(4)))).T
+
+
+@not_purepy("pure python takes no labels of two dimensions")
+@pytest.mark.parametrize(
+    ("group_idx", "size"),
+    [
+        (_CELLS_3_BY_4[:, :-1], (3, 4)),
+        (np.hstack([_CELLS_3_BY_4, [[0], [0]]]), (3, 4)),
+        (np.hstack([_CELLS_3_BY_4, [[0], [0]]]), None),
+    ],
+    ids=["fewer values than cells", "more values than cells", "more values than the cells the labels ask for"],
+)
 @pytest.mark.parametrize("func", ["sort", "cumsum", "cumprod"])
-def test_one_out_per_in_cannot_fill(impl, func):
-    # sort and the cumulative functions emit one value per item, so they have
-    # nothing to fill a hole with - but they need to say so clearly
-    group_idx = np.array(list(itertools.product(range(3), range(4)))).T[:, :-1]
-    with pytest.raises(ValueError, match=re.escape(ONE_PER_ITEM_NO_PLACE.format(func=func, absent=1, size=(3, 4)))):
-        impl.aggregate(group_idx, np.arange(11, dtype=float), func=func, size=(3, 4))
+def test_one_out_per_in_needs_as_many_cells_as_values(impl, func, group_idx, size):
+    """Sort and the cumulative functions give one value per item, laid out in the shape of the size: a size of
+    more or fewer cells than values is refused, as the reference refuses it."""
+    a = np.arange(group_idx.shape[1], dtype=float)
+    assert_refuses_alike(
+        lambda: impl.aggregate(group_idx, a, func=func, size=size),
+        lambda: aggregate_ref(group_idx, a, func=func, size=size),
+    )
 
 
 def test_argreduction_nD_array_1D_idx(impl):

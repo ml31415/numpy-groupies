@@ -579,10 +579,12 @@ def test_resolve_output_dtype_for_input():
     assert np.issubdtype(dtype, np.floating)
 
 
-def test_check_nton_shape_complains_about_missing_entries():
-    """A one-out-per-in function that cannot fill a hole says how many entries are missing."""
-    ret = np.arange(2)
-    with pytest.raises(ValueError, match=re.escape(ONE_PER_ITEM_NO_PLACE.format(func="sort", absent=1, size=(3,)))):
+@pytest.mark.parametrize("n_values", [2, 4], ids=["fewer values than cells", "more values than cells"])
+def test_check_nton_shape_names_values_and_cells(n_values):
+    """A one-out-per-in function whose values do not fill the cells of the size says how many there are of each."""
+    ret = np.arange(n_values)
+    message = ONE_PER_ITEM_NO_PLACE.format(func="sort", n_values=n_values, n_cells=3, size=(3,))
+    with pytest.raises(ValueError, match=re.escape(message)):
         check_nton_shape(ret, 3, "sort")
 
 
@@ -594,7 +596,7 @@ def test_check_nton_shape_complains_about_missing_entries():
 def test_check_nton_shape_names_size_in_all_forms(size, desired):
     """The size is a tuple of its dimensions, no matter how the caller wrote it."""
     ret = np.arange(2)
-    with pytest.raises(ValueError, match=re.escape(f"absent group entries of size {desired}")):
+    with pytest.raises(ValueError, match=re.escape(f"cells of size {desired}")):
         check_nton_shape(ret, size, "sort")
 
 

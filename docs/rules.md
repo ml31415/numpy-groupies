@@ -51,9 +51,12 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   implementation, the reference and the kernels.
 - Labels of two dimensions with no column (shape `(k, 0)`) are not refused either: with `size=(n, m)` the result is the
   fill of its cells, without a size it has a dimension of length 0 per row of labels (shape `(0, 0)` for two rows). A
-  function that returns one value per row returns an empty array of that shape without a size and refuses a size, as for
-  any labels of two dimensions. This holds for NumPy, Numba and the reference; pure Python takes no labels of two
-  dimensions.
+  function that returns one value per row returns an empty array of that shape without a size, and with a size follows
+  the rule below. This holds for NumPy, Numba and the reference; pure Python takes no labels of two dimensions.
+- With labels of two dimensions, a function that returns one value per row (`cumsum`, `sort`) returns its values, one
+  per row of the call, in the shape of the size (the one given, or the one the labels ask for) where they fill its
+  cells. Where the values are more or fewer than the cells, the call is refused with a `ValueError` that names both
+  counts, in NumPy, Numba and the reference.
 - Labels of two dimensions with no row (shape `(0, m)`) name no dimension of the result: without an axis they are
   refused with a `ValueError`, with a size (`size=()`) or without, in every implementation and the reference. Pure
   Python refuses them this way too, before it refuses labels of two dimensions.
