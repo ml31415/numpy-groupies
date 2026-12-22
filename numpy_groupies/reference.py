@@ -151,12 +151,14 @@ def _interpolate_part(low: Any, high: Any, gamma: float) -> Any:
     half, from the upper one from a half on, as numpy's ``_lerp``; where their difference is not finite, the
     weighted sum, which keeps an infinity. The rule of ``interpolation.interpolate``, stated here in the
     reference's own words, not imported."""
-    diff = high - low
-    if not np.isfinite(diff):
-        return low * (1 - gamma) + high * gamma
-    if gamma < 0.5:
-        return low + diff * gamma
-    return high - diff * (1 - gamma)
+    # no warning: a nan or an infinity of the arithmetic is the result, as in the implementations
+    with np.errstate(invalid="ignore", over="ignore"):
+        diff = high - low
+        if not np.isfinite(diff):
+            return low * (1 - gamma) + high * gamma
+        if gamma < 0.5:
+            return low + diff * gamma
+        return high - diff * (1 - gamma)
 
 
 def _mean_ref(values: np.ndarray, pos: npt.NDArray[np.integer]) -> Any:
@@ -211,41 +213,45 @@ def _temporal_quantile_ref(values: npt.NDArray[np.generic], q: float, method: st
 
 
 def _quantile_ref(values: npt.NDArray[np.number], q: float = 0.5, method: str = "linear") -> Any:
-    """Quantile of a group as numpy computes it.
+    """Quantile of a group: the value at the rank ``q * (n - 1)`` of the ordered values, by numpy's ``method``.
 
-    Flags are the numbers 0 and 1; complex values are ordered by real part, then imaginary part; dates and durations: ``_temporal_quantile_ref``.
+    A rank on a value is that value; a rank between two values interpolates them (``_interpolate_part``), in
+    float64 at least and rounded once into the dtype numpy gives the result: float64 for integers and flags,
+    which are the numbers 0 and 1, the dtype of the values for floats and complex values. Complex values are
+    ordered by real part, then imaginary part, and interpolated part by part (``_compose_complex``). A nan
+    among the values is the result. Dates and durations: ``_temporal_quantile_ref``.
+    Example: the quantile at 0.5 of ``[inf, 2., 3.]`` is ``3.``, at 0.75 of ``[inf, 2.]`` it is ``inf``.
     """
     if values.dtype.kind in "mM":
         return _temporal_quantile_ref(values, q, method)
-    if values.dtype.kind != "c":
-        # the method is one of the names numpy knows - numpy says so where it is not
-        quantile: Callable[..., Any] = np.quantile
-        return quantile(_as_numbers(values), q, method=method)
-    if np.isnan(values).any():
+    numbers = _as_numbers(values)
+    dtype = numbers.dtype if numbers.dtype.kind in "fc" else np.dtype(np.float64)
+    if np.isnan(numbers).any():
         # a nan in either part makes the value incomparable, and the group
         # answers with a nan in both parts
-        return values[0] * np.nan
-    ordered = np.sort(values)
+        return numbers[0] * np.nan
+    ordered = np.sort(numbers)
     pos = q * (len(ordered) - 1)
     lower = int(np.floor(pos))
     upper = int(np.ceil(pos))
     if method == "nearest":
-        return ordered[min(int(np.round(pos)), len(ordered) - 1)]
+        return dtype.type(ordered[min(int(np.round(pos)), len(ordered) - 1)])
     if lower == upper:
-        return ordered[lower]
+        return dtype.type(ordered[lower])
     low, high = ordered[lower], ordered[upper]
     if method == "lower":
-        return low
+        return dtype.type(low)
     if method == "higher":
-        return high
-    # complex neighbours are interpolated part by part (``_compose_complex``), in float64 at least and rounded
-    # once into the dtype
+        return dtype.type(high)
     gamma = 0.5 if method == "midpoint" else pos - lower
-    part = np.result_type(ordered.real.dtype, np.float64).type
+    # integers as python integers, whose difference neither wraps nor rounds
+    part = int if ordered.dtype.kind in "iu" else np.result_type(ordered.real.dtype, np.float64).type
+    if dtype.kind != "c":
+        return dtype.type(_interpolate_part(part(low), part(high), gamma))
     return _compose_complex(
         _interpolate_part(part(low.real), part(high.real), gamma),
         _interpolate_part(part(low.imag), part(high.imag), gamma),
-        ordered.dtype,
+        dtype,
     )
 
 

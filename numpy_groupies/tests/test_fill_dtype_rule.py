@@ -850,10 +850,14 @@ _CALLS_COMPUTED_IN_RESULT_DTYPE = [
         )
         for dtype in (np.complex64, np.complex128)
     ],
-    # an infinity: the mean and the median alone - the reference's quantile and numpy's trapezoid of an
-    # infinity at the edge of a group answer a nan of real values too
+    # an infinity at an end of a group, and a group of one value
     *_calls(np.array([np.inf, 2.0, 3.0]), np.array([0, 0, 1]), dtype=np.complex128)(
-        {"func": "mean"}, {"func": "median"}
+        {"func": "mean"},
+        {"func": "median"},
+        {"func": "quantile", "q": 0.75},
+        {"func": "percentile", "q": 50},
+        {"func": "trapezoid"},
+        {"func": "nantrapezoid"},
     ),
     # a complex fill of a real product: the groups and rows without a value take it
     *_calls(_NAN_AMONG_REALS, np.array([0, 0, 2, -1]), dtype=np.complex128, fill_value=1 + 2j, skip_negative_idx=True)(

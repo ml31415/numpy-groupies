@@ -6,31 +6,57 @@ import numpy as np
 import pytest
 
 from numpy_groupies.functions import QUANTILE_METHODS
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, assert_matches_the_group_loop_values
 from numpy_groupies.validation import PERCENTILE_OUT_OF_RANGE, QUANTILE_METHOD_UNKNOWN, QUANTILE_OUT_OF_RANGE
 
 _QUANTILES = (0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0)
 _METHODS = ("linear", "lower", "higher", "midpoint", "nearest")
 
+# groups with infinities, which the ordering puts at the ends of a group; the quantiles of the sweep land on a
+# value and between two, with an infinity on either side
+_INFINITY_GROUPS = [
+    [np.inf, 2.0],  # at the top
+    [2.0, 3.0, -np.inf],  # at the bottom
+    [np.inf, 1.0, -np.inf, 2.0, 3.0],  # at both ends, with both signs
+    [1.0, np.inf, np.inf],  # twice at the top
+    [np.inf, np.inf],  # nothing else
+    [-np.inf],  # alone
+    [-np.inf, 1.0, np.nan, 2.0],  # beside a nan
+]
+_INFINITY_LABELS = np.repeat(np.arange(len(_INFINITY_GROUPS)), [len(group) for group in _INFINITY_GROUPS])
+_INFINITIES = np.concatenate(_INFINITY_GROUPS)
+
+
+@pytest.fixture(params=["block", "infinities"])
+def groups(request, block):
+    """The labels, the values and the size of the groups compared: the block, or the groups with infinities."""
+    if request.param == "block":
+        return block.group_idx, block.a, block.size
+    return _INFINITY_LABELS, _INFINITIES, None
+
 
 @pytest.mark.parametrize("q", _QUANTILES)
 @pytest.mark.parametrize("method", _METHODS)
-def test_matches_group_loop(impl, block, q, method):
+def test_matches_group_loop(impl, groups, q, method):
     """Every group answers with the quantile of its values, interpolated as numpy does."""
-    assert_matches_the_group_loop_values(
-        impl, block.group_idx, block.a, "quantile", block.size, rtol=1e-12, q=q, method=method
-    )
+    group_idx, a, size = groups
+    assert_matches_the_group_loop_values(impl, group_idx, a, "quantile", size, rtol=1e-12, q=q, method=method)
 
 
 @pytest.mark.parametrize("q", _QUANTILES)
-def test_percentile_matches_group_loop(impl, block, q):
+def test_percentile_matches_group_loop(impl, groups, q):
     """The percentile is the quantile in percent."""
-    assert_matches_the_group_loop_values(impl, block.group_idx, block.a, "percentile", block.size, rtol=1e-12, q=q)
+    group_idx, a, size = groups
+    assert_matches_the_group_loop_values(impl, group_idx, a, "percentile", size, rtol=1e-12, q=q)
 
 
-def test_without_q_asked_for_is_median(impl, block):
+def test_without_q_asked_for_is_median(impl, groups):
     """Without a quantile of its own the function answers the median."""
-    assert_matches_the_group_loop_values(impl, block.group_idx, block.a, "quantile", block.size, rtol=1e-12)
+    group_idx, a, size = groups
+    actual = impl.aggregate(group_idx, a, func="quantile", size=size)
+    desired = aggregate_ref(group_idx, a, func="median", size=size)
+    np.testing.assert_allclose(actual, desired, rtol=1e-12)
 
 
 @pytest.mark.parametrize(
