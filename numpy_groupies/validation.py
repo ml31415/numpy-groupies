@@ -251,6 +251,7 @@ PUREPY_NO_AXIS = "axis arg not supported in purepy implementation."
 PUREPY_NO_NDIM_IDX = "pure python implementation doesn't accept ndim idx input."
 PUREPY_NO_NDIM_INDEXED = "pure python implementation doesn't accept ndim indexed input."
 PUREPY_NO_SIZE_SEQUENCE = "pure python implementation doesn't accept a sequence of sizes."
+PUREPY_SIZE_NOT_ARRAY = "the pure python implementation takes no array as the size, not {size!r} - pass an int"
 PUREPY_INVALID_LABEL = "invalid value found in group_idx: {value}"
 # a python int no float holds, in a column of values computed in floats
 PUREPY_INTEGER_BEYOND_FLOATS = (

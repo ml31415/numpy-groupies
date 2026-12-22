@@ -63,6 +63,7 @@ from numpy_groupies.validation import (
     PUREPY_NO_NDIM_IDX,
     PUREPY_NO_NDIM_INDEXED,
     PUREPY_NO_SIZE_SEQUENCE,
+    PUREPY_SIZE_NOT_ARRAY,
     PYTHON_KINDS,
     TEMPORAL_KINDS,
     TEMPORAL_VALUES_NOT_SUPPORTED,
@@ -505,7 +506,9 @@ def aggregate(
         if not _is_flat(vals):
             raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
         _check_values_of_a_kind(vals)
-    # the size before the labels, as in every implementation
+    # the size before the labels, as in every implementation; an array of numpy is none here, of any dimension
+    if HAS_NUMPY and isinstance(size, np.ndarray):
+        raise TypeError(PUREPY_SIZE_NOT_ARRAY.format(size=size))
     check_size_is_integer(size)
     # labels of more than two dimensions are refused in every implementation in the same words
     if count_dimensions(idx) > 2:
@@ -622,8 +625,8 @@ aggregate.__doc__ = (
     The pure python implementation of aggregate: slow, needs no numpy, answers a list of python numbers.
     ``dtype`` takes the python types ``int``, ``float``, ``bool`` and ``complex`` and answers the numbers of
     that type; a numpy dtype is refused with a TypeError, as python numbers have no width. Temporal values,
-    labels of two dimensions, ``axis``, ``out`` and a sequence of sizes are refused. Integers are exact and wrap
-    in no dtype; a float of integers beyond the floats is the infinity of its sign.
+    labels of two dimensions, ``axis``, ``out``, a sequence of sizes and an array as the size are refused.
+    Integers are exact and wrap in no dtype; a float of integers beyond the floats is the infinity of its sign.
     """
     + aggregate_common_doc
 )
