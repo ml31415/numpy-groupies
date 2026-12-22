@@ -30,6 +30,7 @@ from numpy_groupies.functions import (
 )
 from numpy_groupies.npg_purepy.compose import apply_to_groups
 from numpy_groupies.npg_purepy.dispatching import dispatch
+from numpy_groupies.npg_purepy.helpers import round_to_complex
 from numpy_groupies.npg_purepy.ops import (
     _ONE_PER_ITEM,
     ARITHMETIC_WARNINGS,
@@ -39,6 +40,7 @@ from numpy_groupies.npg_purepy.ops import (
     _topk,
     _var,
 )
+from numpy_groupies.python_arithmetic import round_to_float
 from numpy_groupies.registry import (
     FuncName,
     call_on_no_values,
@@ -62,6 +64,7 @@ from numpy_groupies.validation import (
     PUREPY_NO_NDIM_IDX,
     PUREPY_NO_NDIM_INDEXED,
     PUREPY_NO_SIZE_SEQUENCE,
+    PUREPY_SIZE_NOT_ARRAY,
     PYTHON_KINDS,
     TEMPORAL_KINDS,
     TEMPORAL_VALUES_NOT_SUPPORTED,
@@ -311,12 +314,21 @@ def _as_python_numbers(vals: Sequence[Any], values_type: type) -> Sequence[Any]:
     return vals
 
 
+# the conversion of a result into the python number type asked for: a python int beyond the floats is the
+# infinity of its sign in a float or a complex number
+_CONVERT_INTO_PYTHON_TYPE: dict[type, Callable[[Any], Any]] = {
+    int: _as_integer,
+    float: round_to_float,
+    complex: round_to_complex,
+}
+
+
 def _cast_into_python_type(python_type: type | None, ret: list[Any]) -> list[Any]:
     """The answers of the groups as the python numbers of ``python_type``, the numbers in the rows of a
     ``topk`` alike; without one as the python values they are."""
     if python_type not in PYTHON_KINDS:
         return [_as_python_value(value) for value in ret]
-    convert: Callable[[Any], Any] = _as_integer if python_type is int else python_type
+    convert: Callable[[Any], Any] = _CONVERT_INTO_PYTHON_TYPE.get(python_type, python_type)
     return [[convert(item) for item in value] if isinstance(value, list) else convert(value) for value in ret]
 
 
@@ -501,7 +513,9 @@ def aggregate(
         if not _is_flat(vals):
             raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
         _check_values_of_a_kind(vals)
-    # the size before the labels, as in every implementation
+    # the size before the labels, as in every implementation; an array of numpy is none here, of any dimension
+    if HAS_NUMPY and isinstance(size, np.ndarray):
+        raise TypeError(PUREPY_SIZE_NOT_ARRAY.format(size=size))
     check_size_is_integer(size)
     # labels of more than two dimensions are refused in every implementation in the same words
     if count_dimensions(idx) > 2:
@@ -618,8 +632,8 @@ aggregate.__doc__ = (
     The pure python implementation of aggregate: slow, needs no numpy, answers a list of python numbers.
     ``dtype`` takes the python types ``int``, ``float``, ``bool`` and ``complex`` and answers the numbers of
     that type; a numpy dtype is refused with a TypeError, as python numbers have no width. Temporal values,
-    labels of two dimensions, ``axis``, ``out`` and a sequence of sizes are refused. Integers are exact and wrap
-    in no dtype.
+    labels of two dimensions, ``axis``, ``out``, a sequence of sizes and an array as the size are refused.
+    Integers are exact and wrap in no dtype; a float of integers beyond the floats is the infinity of its sign.
     """
     + aggregate_common_doc
 )

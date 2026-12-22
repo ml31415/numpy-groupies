@@ -57,7 +57,8 @@ the other implementations. Any other `dtype` - one of NumPy in any spelling (`np
 `object` or `str` - is a `TypeError`: Python numbers have no width, and the arithmetic runs in exact Python numbers -
 cast the answer after the call where a width is wanted. Without `dtype` the answer holds the Python numbers of the kind
 of the answer - `float` for `float32` values, also in the sequences of `array` and `topk`. It takes the input forms 1
-and 2 alone: no `axis`, no labels of two dimensions, no sequence of sizes. Where no group has a result, a custom
+and 2 alone: no `axis`, no labels of two dimensions, no sequence of sizes, and no NumPy array as the size (a
+`TypeError`; a NumPy integer is taken). Where no group has a result, a custom
 callable is asked for its result of an empty list, where the other implementations ask it for no values of the dtype of
 the values: `lambda x: np.sum(x)` of integers fills with a nan here, with `0` there. Without NumPy installed, a fill
 widens the kind of the results of a custom callable also where NumPy refuses it (a complex fill of integers). The real
@@ -112,6 +113,8 @@ What the kernels gain by being lean they pay back in rules they do not question:
 length, of integer indices and of numeric values, the narrow integer sum always widens to `int64`, and `dtype`, `axis`,
 `order` and `out` are not their business. `aggregate()` is the entry point that knows all of that - a multidimensional
 `group_idx` is form 4 below rather than an error, and a scalar `a` is repeated over every label.
+The dtype of a kernel's result is fixed when it is compiled, before the number of the rows is known, so a sum of three
+`int8` values is `int64` from Python as from jitted code, where `aggregate()` widens it by the rows to `int32`.
 
 An input a kernel cannot take is refused before its driver runs: from jitted code with a `TypingError`, from Python with
 a `ValueError` (a `TypeError` for labels that are not integers). A python call of a kernel checks its `fill_value` as
@@ -443,7 +446,8 @@ order, an answer of strings - in the Numba implementation as well.
 - **A list** that NumPy reads as objects (`["b", None]`, `[Decimal("1.5"), 1]`) follows the same rule in every
   implementation, the pure Python one included, with NumPy or without; that one keeps a Python integer beyond `int64`,
   which it computes exactly. Among floats or complex numbers, which it computes in floats, an integer beyond the range
-  of a float (`[2**1100, 1j]`) is an `OutOfRangeError` there.
+  of a float (`[2**1100, 1j]`) is an `OutOfRangeError` there. A float the integers give beyond the range of a float is
+  the infinity of its sign, as a float overflow gives it: the `mean` of `[2**1100, 1]` is `inf`.
 - **`dtype=object`** as the dtype of the answer is another rule: it is the dtype of `array` and of a callable of the
   caller, see `dtype` above.
 
@@ -517,7 +521,8 @@ follow the labels. The nan is a value like any other and gets a label of its own
 no sentinel for the missing values. `npg.factorize` is the same function under the name pandas gives it. The labels are
 `intp` unless `dtype=` asks for another integer dtype — `np.int32` halves their memory, an unsigned one is taken as
 well. A dtype too narrow for the number of the values is refused with an `OutOfRangeError`, which is an `OverflowError`:
-every value might be one of its own.
+every value might be one of its own. A dtype of a non-native byte order (`">i8"` on a little-endian machine) is refused
+with a `ValueError` before anything is computed, as by `aggregate`: cast the labels.
 
 Every dtype is taken: the integers, the floats, the complex values, the dates and the durations, the fixed-width strings
 and the objects — the strings of a pandas column, most of all. The objects are told apart by their hash and their

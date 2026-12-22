@@ -28,6 +28,7 @@ from numpy_groupies.validation import (
     STRATA_NOT_1D,
     VALUES_NOT_1D,
     OutOfRangeError,
+    check_requested_byte_order,
 )
 
 __all__ = [
@@ -61,7 +62,9 @@ class Factorization(NamedTuple):
 
 
 def label_dtype(dtype: npt.DTypeLike) -> np.dtype[np.integer[Any]]:
-    """The dtype of the labels asked for: an integer one, signed or not."""
+    """The dtype of the labels asked for: an integer one, signed or not, of the native byte order, in which the
+    labels are computed (as a ``dtype=`` of ``aggregate``)."""
+    check_requested_byte_order(dtype)
     resolved = np.dtype(dtype)
     if resolved.kind not in "iu":
         raise TypeError(LABELS_DTYPE_NOT_INTEGER.format(dtype=resolved))
@@ -92,13 +95,15 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike
     ``True``); ``None`` and ``np.nan`` have a label each.
 
     The labels are of ``dtype`` (``intp`` by default); a dtype too narrow for the number of values is an
-    ``OutOfRangeError`` (an ``OverflowError``), one that is no integer dtype a ``TypeError``.
+    ``OutOfRangeError`` (an ``OverflowError``), one that is no integer dtype a ``TypeError``, one of a non-native
+    byte order a ``ValueError``.
     """
-    # the values in native byte order, as those of aggregate()
+    # the dtype asked for before the values, as in aggregate(); the values in native byte order, as those of
+    # aggregate()
+    labels_dtype = label_dtype(dtype)
     arr = cast_into_native_order(np.asanyarray(values))
     if arr.ndim != 1:
         raise ValueError(VALUES_NOT_1D)
-    labels_dtype = label_dtype(dtype)
     check_label_room(arr.shape[0], labels_dtype)
     if arr.dtype.kind == "O":
         labels, first_index = _label_objects(arr)

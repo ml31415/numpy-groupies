@@ -85,11 +85,12 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike
         >>> to_labels([3, 1, 3, 2]).labels
         array([0, 1, 0, 2])
     """
-    # the values in native byte order, which numba compiles
+    # the dtype asked for before the values, as in aggregate(); the values in native byte order, which numba
+    # compiles
+    labels_dtype = label_dtype(dtype)
     arr = cast_into_native_order(np.asanyarray(values))
     if arr.ndim != 1:
         raise ValueError(VALUES_NOT_1D)
-    labels_dtype = label_dtype(dtype)
     check_label_room(arr.shape[0], labels_dtype)
     kind = arr.dtype.kind
     width = arr.dtype.itemsize

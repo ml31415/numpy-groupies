@@ -14,7 +14,6 @@ from numpy_groupies.npg_purepy.helpers import (
     OrderKey,
     compose_value_key,
     compute_deviations,
-    divide,
     divide_floats,
     extract_values_of_pairs,
     is_complex,
@@ -26,6 +25,7 @@ from numpy_groupies.npg_purepy.helpers import (
     select_sum_start,
     sum_squared_magnitudes,
 )
+from numpy_groupies.python_arithmetic import divide, round_to_float
 from numpy_groupies.validation import check_quantile_arguments
 
 # the warnings of numpy scalars about a nan or an infinity their arithmetic makes
@@ -81,7 +81,7 @@ def _skew(x: Sequence[Any]) -> Any:
     n = len(x)
     if n < 3:
         return float("nan")
-    devs = compute_deviations([float(val) for val in x])
+    devs = compute_deviations([round_to_float(val) for val in x])
     s2 = sum(dev * dev for dev in devs)
     if s2 == 0:
         return 0.0
@@ -95,7 +95,7 @@ def _kurt(x: Sequence[Any]) -> Any:
     n = len(x)
     if n < 4:
         return float("nan")
-    devs = compute_deviations([float(val) for val in x])
+    devs = compute_deviations([round_to_float(val) for val in x])
     s2 = sum(dev * dev for dev in devs)
     if s2 == 0:
         return 0.0
@@ -107,7 +107,8 @@ def _kurt(x: Sequence[Any]) -> Any:
 def _trapezoid(x: Sequence[Any], dx: float = 1.0) -> Any:
     s: Any = select_sum_start(x, 0.0)
     for prev, cur in itertools.pairwise(x):
-        s += multiply(prev + cur, 0.5)
+        # (the half of the sum of two python ints exact, beyond the floats the infinity of its sign)
+        s += divide(prev + cur, 2)
     return multiply(s, dx)
 
 

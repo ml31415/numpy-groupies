@@ -8,6 +8,8 @@ import operator
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, TypeVar
 
+from numpy_groupies.python_arithmetic import is_real_number, round_to_float
+
 OrderKey = Callable[[Any], Any]
 Ordered = TypeVar("Ordered")
 
@@ -73,10 +75,6 @@ def compute_deviations(values: list[float]) -> list[float]:
     return [dev - mean for dev in devs]
 
 
-def is_real_number(value: Any) -> bool:
-    return isinstance(value, (int, float))
-
-
 def sum_squared_magnitudes(values: Iterable[Any]) -> Any:
     """The sum of the squared magnitudes of the values, exact for python ints; a complex value is squared as
     numpy squares it, ``re * re + im * im``. A square beyond the floats is an infinity, where python's ``**``
@@ -95,9 +93,13 @@ def select_sum_start(values: Sequence[Any], real_zero: Any = 0) -> Any:
 def multiply(value: Any, factor: Any) -> Any:
     """``value * factor``, alike on every python version: a python complex by a real factor part by part, two
     python complex numbers by numpy's plain formula ``(ac - bd) + (ad + bc)j``; a real value by any factor (a
-    complex ``dx`` of a real group) as python multiplies them."""
+    complex ``dx`` of a real group) as python multiplies them, a python int beyond the floats by a float as the
+    infinity of its sign (``round_to_float``)."""
     if type(value) is not complex:
-        return value * factor
+        try:
+            return value * factor
+        except OverflowError:
+            return round_to_float(value) * factor
     if type(factor) is complex:
         return complex(
             value.real * factor.real - value.imag * factor.imag,
@@ -108,11 +110,11 @@ def multiply(value: Any, factor: Any) -> Any:
     return value * factor
 
 
-def divide(value: Any, divisor: Any) -> Any:
-    """``value / divisor``, alike on every python version: a python complex by a real number part by part."""
-    if type(value) is complex and is_real_number(divisor):
-        return complex(value.real / divisor, value.imag / divisor)
-    return value / divisor
+def round_to_complex(value: Any) -> complex:
+    """``complex(value)``, a python int rounded into its real part by ``round_to_float``."""
+    if isinstance(value, int):
+        return complex(round_to_float(value))
+    return complex(value)
 
 
 def power(value: float, exponent: float) -> float:
