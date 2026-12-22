@@ -30,6 +30,7 @@ from numpy_groupies.functions import (
 )
 from numpy_groupies.npg_purepy.compose import apply_to_groups
 from numpy_groupies.npg_purepy.dispatching import dispatch
+from numpy_groupies.npg_purepy.helpers import round_to_complex, round_to_float
 from numpy_groupies.npg_purepy.ops import (
     _ONE_PER_ITEM,
     ARITHMETIC_WARNINGS,
@@ -316,7 +317,10 @@ def _cast_into_python_type(python_type: type | None, ret: list[Any]) -> list[Any
     ``topk`` alike; without one as the python values they are."""
     if python_type not in PYTHON_KINDS:
         return [_as_python_value(value) for value in ret]
-    convert: Callable[[Any], Any] = _as_integer if python_type is int else python_type
+    # (a python int beyond the floats is the infinity of its sign in a float or a complex number)
+    convert: Callable[[Any], Any] = {int: _as_integer, float: round_to_float, complex: round_to_complex}.get(
+        python_type, python_type
+    )
     return [[convert(item) for item in value] if isinstance(value, list) else convert(value) for value in ret]
 
 
@@ -619,7 +623,7 @@ aggregate.__doc__ = (
     ``dtype`` takes the python types ``int``, ``float``, ``bool`` and ``complex`` and answers the numbers of
     that type; a numpy dtype is refused with a TypeError, as python numbers have no width. Temporal values,
     labels of two dimensions, ``axis``, ``out`` and a sequence of sizes are refused. Integers are exact and wrap
-    in no dtype.
+    in no dtype; a float of integers beyond the floats is the infinity of its sign.
     """
     + aggregate_common_doc
 )

@@ -95,9 +95,13 @@ def select_sum_start(values: Sequence[Any], real_zero: Any = 0) -> Any:
 def multiply(value: Any, factor: Any) -> Any:
     """``value * factor``, alike on every python version: a python complex by a real factor part by part, two
     python complex numbers by numpy's plain formula ``(ac - bd) + (ad + bc)j``; a real value by any factor (a
-    complex ``dx`` of a real group) as python multiplies them."""
+    complex ``dx`` of a real group) as python multiplies them, a python int beyond the floats by a float as the
+    infinity of its sign (``round_to_float``)."""
     if type(value) is not complex:
-        return value * factor
+        try:
+            return value * factor
+        except OverflowError:
+            return round_to_float(value) * factor
     if type(factor) is complex:
         return complex(
             value.real * factor.real - value.imag * factor.imag,
@@ -109,10 +113,31 @@ def multiply(value: Any, factor: Any) -> Any:
 
 
 def divide(value: Any, divisor: Any) -> Any:
-    """``value / divisor``, alike on every python version: a python complex by a real number part by part."""
+    """``value / divisor``, alike on every python version: a python complex by a real number part by part. A
+    quotient of python ints beyond the floats is the infinity of its sign, as a float overflow gives it, where
+    python raises an OverflowError: ``divide(2**1100 + 1, 2)`` is ``inf``."""
     if type(value) is complex and is_real_number(divisor):
         return complex(value.real / divisor, value.imag / divisor)
-    return value / divisor
+    try:
+        return value / divisor
+    except OverflowError:
+        return -math.inf if (value < 0) != (divisor < 0) else math.inf
+
+
+def round_to_float(value: Any) -> float:
+    """``float(value)``, rounded as a float overflow rounds: a python int beyond the floats is the infinity of its
+    sign, where python raises an OverflowError. ``round_to_float(-(2**1100))`` is ``-inf``."""
+    try:
+        return float(value)
+    except OverflowError:
+        return -math.inf if value < 0 else math.inf
+
+
+def round_to_complex(value: Any) -> complex:
+    """``complex(value)``, a python int rounded into its real part by ``round_to_float``."""
+    if isinstance(value, int):
+        return complex(round_to_float(value))
+    return complex(value)
 
 
 def power(value: float, exponent: float) -> float:

@@ -443,7 +443,8 @@ order, an answer of strings - in the Numba implementation as well.
 - **A list** that NumPy reads as objects (`["b", None]`, `[Decimal("1.5"), 1]`) follows the same rule in every
   implementation, the pure Python one included, with NumPy or without; that one keeps a Python integer beyond `int64`,
   which it computes exactly. Among floats or complex numbers, which it computes in floats, an integer beyond the range
-  of a float (`[2**1100, 1j]`) is an `OutOfRangeError` there.
+  of a float (`[2**1100, 1j]`) is an `OutOfRangeError` there. A float the integers give beyond the range of a float is
+  the infinity of its sign, as a float overflow gives it: the `mean` of `[2**1100, 1]` is `inf`.
 - **`dtype=object`** as the dtype of the answer is another rule: it is the dtype of `array` and of a callable of the
   caller, see `dtype` above.
 
