@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Callable, Iterable, Sequence
-from typing import TYPE_CHECKING, Any, SupportsInt, cast
+from typing import TYPE_CHECKING, Any, SupportsIndex, SupportsInt, cast
 
 from numpy_groupies.functions import (
     FUNCTIONS,
@@ -204,6 +204,8 @@ QUANTILE_METHOD_UNKNOWN = "unknown interpolation method '{method}' - use one of 
 # the fraction of ``interpolate_ticks``, compiled too
 INTERPOLATION_FRACTION_OUT_OF_RANGE = "the fraction of the way between two neighbours must be in the range [0, 1]"
 OUTPUT_SIZE_NOT_SCALAR = "output size must be scalar or None"
+# a size counts groups, as a shape of numpy does: a float is no count, also a whole one
+SIZE_NOT_INTEGER = "size must be an integer, or a sequence of integers for labels of two dimensions, not {size!r}"
 # an answer per item in a size of another number of cells than items, more or fewer
 ONE_PER_ITEM_NO_PLACE = (
     "'{func}' gives one value per input item, so the size needs as many cells as there are values: {n_values} "
@@ -406,6 +408,24 @@ def check_size_fits_memory(group_idx: npt.NDArray[np.integer] | Sequence[int], s
     if is_result_beyond_memory(size, itemsize) and count_groups(group_idx) > size:
         raise ValueError(TOO_LARGE_FOR_SIZE.format(size=size))
     check_result_fits_memory(size, itemsize)
+
+
+def check_size_is_integer(size: object) -> None:
+    """Refuse a size that is no integer, or a sequence of sizes with a dimension that is none, with a
+    ``TypeError`` before anything is computed, as numpy refuses them for a shape: a float, also a whole one
+    (``3.0``, ``(3.0, 2)``, ``np.float64(3)``, a 0-d array of floats), and a flag (``True``).  A python int, a
+    numpy integer and an array of them are taken; ``None`` asks for no size.
+    """
+    if size is None:
+        return
+    is_sequence = hasattr(size, "__len__") and getattr(size, "ndim", 1) != 0
+    for dim in cast("Iterable[SupportsIndex]", size) if is_sequence else (cast("SupportsIndex", size),):
+        if isinstance(dim, bool):
+            raise TypeError(SIZE_NOT_INTEGER.format(size=size))
+        try:
+            operator.index(dim)
+        except TypeError:
+            raise TypeError(SIZE_NOT_INTEGER.format(size=size)) from None
 
 
 def check_labels_fit_dimensions(group_idx: Iterable[npt.NDArray[np.integer]], size: Sequence[SupportsInt]) -> None:

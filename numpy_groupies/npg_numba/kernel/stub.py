@@ -30,6 +30,7 @@ from numpy_groupies.npg_numba.kernel.checks import (
     NUMERIC_VALUES,
     cast_fill,
     check_input_lengths,
+    check_size_type,
     is_integer_fill_type,
     plan_fill,
     resolve_array_type,
@@ -58,6 +59,7 @@ from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
+    check_size_is_integer,
     check_string_function,
     is_beyond_float_range,
     is_integer_dtype,
@@ -307,6 +309,7 @@ def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_na
     def stub(
         group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None, skip_negative_idx: bool = False
     ) -> Any:
+        check_size_is_integer(size)
         if tick is not None and is_temporal_input(a):
             # the temporal input is handed to the kernel of the ticks, the
             # answer viewed back into the unit
@@ -320,6 +323,7 @@ def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_na
     def typing(
         group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None, skip_negative_idx: bool = False
     ) -> Any:
+        check_size_type(size)
         out_dtype, aux_dtype, default_fill, fit, plan = prepare(group_idx, a, fill_value)
         if tick is not None and is_temporal_type(a):
 
@@ -389,6 +393,8 @@ def _kernel_builder(extras: Extras) -> Callable[..., _Kernel]:
         "temporal_gate": temporal_gate,
         "_kernel_checks": _kernel_checks,
         "check_input_lengths": check_input_lengths,
+        "check_size_is_integer": check_size_is_integer,
+        "check_size_type": check_size_type,
         "cast_fill": cast_fill,
         "tick_fill": tick_fill,
     }

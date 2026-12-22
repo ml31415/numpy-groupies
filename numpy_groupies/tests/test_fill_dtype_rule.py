@@ -376,6 +376,16 @@ _REFUSED_CALLS = [
     # labels of two dimensions with no row name no dimension of the result
     *_calls(FLOATS[:0], np.empty((0, 0), dtype=int))({"func": "sum", "size": ()}, {"func": "sum"}),
     *_calls(FLOATS, np.empty((0, 3), dtype=int))({"func": "sum"}),
+    # a size counts groups, as a shape of numpy: a float is none, also a whole one, and neither is a flag
+    *_calls(FLOATS, size=3.0)({"func": "sum"}, {"func": "cumsum"}, {"func": lambda values: values[0]}),
+    *_calls(FLOATS)({"func": "sum", "size": np.float64(3)}, {"func": "sum", "size": np.array(3.0)}),
+    *_calls(FLOATS)({"func": "sum", "size": True}),
+    *_calls(DATES)({"func": "max", "size": 3.0}),
+    *_calls(FLOATS[:2], np.array([[0, 1], [0, 1]]))(
+        {"func": "sum", "size": (3.0, 2)},
+        {"func": "sum", "size": (np.float32(3), 2)},
+        {"func": "sum", "size": (2, True)},
+    ),
     # a dtype of a non-native byte order, of a named function and of a callable of the caller alike
     *_calls(INTS, dtype=">f8")({"func": "sum"}, {"func": lambda values: values[0]}),
     *_calls(INTS, dtype=np.dtype(">i4"))({"func": "argmax"}),
@@ -629,6 +639,8 @@ _ANSWERED_CALLS = [
     *_calls(BOOLS)({"func": "nancumprod"}),
     # a result per row has no cell per group: a label far beyond the rows of the call asks for no memory
     *_calls(FLOATS, SPARSE_LABELS)({"func": "cumsum"}),
+    # a size of an integer of numpy counts groups as a python int does
+    *_calls(FLOATS)({"func": "sum", "size": np.uint8(4)}),
 ]
 
 # the calls along an axis, measured against the loop of the slices: the
@@ -646,6 +658,7 @@ _REFUSED_CALLS_ALONG_AXIS = [
     (np.array([0, 2**62, 1]), np.ones((3, 2)), {"func": "sum", "axis": 0}),
     (np.array([0, 2**63, 1], dtype=np.uint64), np.ones((2, 3)), {"func": "sum", "axis": 1}),
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "dtype": ">f8", "axis": 1}),
+    (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "size": 3.0, "axis": 1}),
 ]
 _ANSWERED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "fill_value": 1.5, "axis": 1}),
