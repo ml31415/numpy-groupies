@@ -68,7 +68,7 @@ def compose_words(rng, n_values, n_words, letters="abcdefghij", prefix=""):
     return words[rng.integers(0, n_words, n_values)]
 
 
-# the arguments of its own a function over strings needs
+# the arguments of their own that functions over strings need
 OWN_ARGUMENTS = {"topk": {"k": 3}}
 
 
@@ -127,7 +127,8 @@ def test_array_hands_out_strings_of_every_group(impl, form):
     ids=["few", "many", "long", "two-byte", "four-byte", "big-endian"],
 )
 @pytest.mark.parametrize(
-    "func", ["min", "max", "first", "last", "argmin", "argmax", "len", "nunique", "mode", "nanmin", "nanmax", "topk"]
+    "func",
+    ["min", "max", "first", "last", "argmin", "argmax", "len", "nunique", "mode", "nanmin", "nanmax", "topk", "sort"],
 )
 def test_function_matches_group_loop_on_strings(impl, rng, func, n_values, letters, prefix, byteorder):
     group_idx = rng.integers(0, 40, n_values)
