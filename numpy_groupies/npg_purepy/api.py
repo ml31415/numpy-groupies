@@ -122,6 +122,8 @@ _LIST_ITEM_BYTES = 8
 # the python values numpy reads into a dtype of their own kind; a value of another type (a ``Decimal``, a
 # ``Fraction``, ``None``) makes numpy read a sequence as an object column
 _VALUE_TYPES_OF_A_KIND = (bool, int, float, complex, str, bytes)
+# the values of a sequence that need no reading into python numbers
+_PYTHON_VALUE_TYPES = frozenset(_VALUE_TYPES_OF_A_KIND)
 
 
 def unpack(group_idx: npt.NDArray[np.integer] | Sequence[Any], ret: AResult | list[Any]) -> list[Any]:
@@ -273,6 +275,21 @@ def _as_python_value(value: Any) -> Any:
     if getattr(value, "ndim", None) == 0 and value.dtype.kind in NUMERIC_KINDS:
         return value.item()
     return value
+
+
+def _as_python_numbers(vals: Sequence[Any], values_type: type) -> Sequence[Any]:
+    """The values as the python numbers of their kind, which the operations compute on: the numbers of an
+    array and the numpy numbers of a sequence (``np.float16(0.1)`` is ``0.0999755859375``); a long double,
+    wider than a python float, a string and any other value as it is. A sequence holding a complex number
+    is one column of complex numbers, as numpy reads it: ``[2.0, 1j]`` is ``[2+0j, 1j]``."""
+    dtype = getattr(vals, "dtype", None)
+    if dtype is not None:
+        return cast(Any, vals).tolist() if dtype.kind in NUMERIC_KINDS else vals
+    if not set(map(type, vals)) <= _PYTHON_VALUE_TYPES:
+        vals = [_as_python_value(value) for value in vals]
+    if values_type is complex:
+        return [complex(value) if isinstance(value, (int, float)) else value for value in vals]
+    return vals
 
 
 def _cast_into_python_type(python_type: type | None, ret: list[Any]) -> list[Any]:
@@ -541,6 +558,11 @@ def aggregate(
     if dtype is None and op is not _array and isinstance(funcname, str):
         number_type = _widen_type_for_fill(result_type, fill_value)
 
+    if isinstance(funcname, str):
+        # the operations compute in python numbers, also on the values of an array of narrow floats and with
+        # the numbers of their arguments (a ``dx`` of numpy); a callable of the caller gets the values as they are
+        vals = _as_python_numbers(vals, values_type)
+        kwargs = {name: _as_python_value(value) for name, value in kwargs.items()}
     # skipped rows leave after the checks; the others keep their input positions
     pos: Sequence[int] = range(n_rows)
     if skip_negative_idx and any(int(value) < 0 for value in idx):

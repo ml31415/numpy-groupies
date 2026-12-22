@@ -476,6 +476,8 @@ _ANSWERED_CALLS = [
     *_calls(NOT_IN_FLOAT16, ROWS_4, dtype=np.float16)({"func": "sum"}, {"func": "mean"}),
     *_calls(NOT_IN_FLOAT16.astype(np.float16), ROWS_4, dtype=np.float16)({"func": "max"}, {"func": "trapezoid"}),
     *_calls(SPREAD_OF_SQUARES_BEYOND_FLOAT16, ROWS_4, dtype=np.float16)({"func": "var"}, {"func": "nanstd"}),
+    # and in their own dtype; pure python computes on python floats, which hold the squares
+    *_calls(SPREAD_OF_SQUARES_BEYOND_FLOAT16, ROWS_4)({"func": "var"}, {"func": "std"}),
     # a running function in float16 as well, from values of every float dtype and integers, its fill in a skipped
     # row; a derived dtype float16 holds (an extreme of int8 values or of flags) is computed in float32
     *[

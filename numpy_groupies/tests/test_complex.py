@@ -133,10 +133,11 @@ def test_running_functions_match_reference(impl, dtype, func):
 _ARRAY, _LIST = "array", "list"
 
 # groups where a part of a complex value decides: a nan carried in either part,
-# the running product seeded with the first value, numpy's product formula on
-# every python version, also for a python list; a sum divided or scaled by a
-# real number and two neighbours interpolated part by part, so that a nan or an
-# infinity stays in its part, rounded once into complex64
+# the running product seeded with the first value, numpy's product formula and
+# the sign of a zero part of a sum on every python version, also for a python
+# list; a sum divided or scaled by a real number and two neighbours
+# interpolated part by part, so that a nan or an infinity stays in its part,
+# rounded once into complex64
 _INF = complex(np.inf, np.inf)
 _PARTS_CASES = {
     "cummax-imaginary-nan": ("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),
@@ -160,14 +161,22 @@ _PARTS_CASES = {
     "nanprod-infinity": ("nanprod", [_INF]),
     "mean-real-nan": ("mean", [complex(np.nan, 1), 2 + 1j]),
     "trapezoid-real-nan": ("trapezoid", [complex(np.nan, 1), 2 + 1j]),
+    "trapezoid-real-nan-numpy-dx": ("trapezoid", [complex(np.nan, 1), 2 + 1j]),
     "median-imaginary-infinity": ("median", [complex(1, np.inf), complex(3, np.inf)]),
     "quantile-imaginary-infinity": ("quantile", [complex(1, np.inf), complex(3, np.inf)]),
     "quantile-rounded-real-part": ("quantile", [2 + 1j, complex(4.1, -np.inf)]),
+    "sum-negative-zero": ("sum", [complex(1, -0.0), complex(1, -0.0)]),
+    "trapezoid-negative-zero": ("trapezoid", [complex(1, -0.0), complex(1, -0.0)]),
+    "nancumsum-nan-then-negative-zero": ("nancumsum", [complex(np.nan, 0), complex(1, -0.0)]),
 }
-# the own arguments of a case: fractions of the way other than a half
-_PARTS_ARGUMENTS = {"quantile-imaginary-infinity": {"q": 0.25}, "quantile-rounded-real-part": {"q": 0.7}}
+# the own arguments of a case: fractions of the way other than a half, a spacing of numpy
+_PARTS_ARGUMENTS = {
+    "quantile-imaginary-infinity": {"q": 0.25},
+    "quantile-rounded-real-part": {"q": 0.7},
+    "trapezoid-real-nan-numpy-dx": {"dx": np.float32(0.5)},
+}
 # the cases a real number divides or scales
-_SCALED_CASES = {"mean-real-nan", "trapezoid-real-nan"}
+_SCALED_CASES = {"mean-real-nan", "trapezoid-real-nan", "trapezoid-real-nan-numpy-dx"}
 
 
 @deselect_when(
@@ -177,29 +186,21 @@ _SCALED_CASES = {"mean-real-nan", "trapezoid-real-nan"}
     lambda impl, case: impl_name(impl) == "numpy" and case in _SCALED_CASES,
     reason="numpy turns the real divisor or factor into a complex one first, numpy/numpy#20332",
 )
-@deselect_when(
-    lambda impl, case: is_purepy(impl) and case in _SCALED_CASES,
-    reason="pure python divides and scales by the complex formula of numpy's numbers, and of python's before 3.14",
-)
 @pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["all-rows", "skipped-row"])
 @pytest.mark.parametrize(
     ("case", "dtype", "form"),
     [(case, dtype, _ARRAY) for case in _PARTS_CASES for dtype in (np.complex64, np.complex128)]
-    + [
-        (case, np.complex128, _LIST)
-        for case, (func, _values) in _PARTS_CASES.items()
-        if func.endswith(("prod", "cummax", "cummin", "median", "quantile"))
-    ],
+    + [(case, np.complex128, _LIST) for case in _PARTS_CASES],
 )
 def test_complex_parts_match_reference(impl, case, dtype, form, skip_negative_idx):
     """Each part of the answer against the group loop - a nan in one part of
     a complex value is a nan of the whole value to numpy's testing, whatever
     the other part holds, and a zero equals a negative zero, so the signs of
     the zeros are compared on their own.  A skipped row in front of the group
-    leaves it pending.  The values of the products, the running extremes and
-    the interpolations as a list are python's numbers, which the pure python
-    implementation multiplies by numpy's formula, orders by numpy's order and
-    interpolates part by part as well."""
+    leaves it pending.  The values as a list are python's numbers, one column
+    of complex numbers as in the array, which the pure python implementation
+    multiplies by numpy's formula, sums from the complex zero, divides, scales
+    and interpolates part by part and orders by numpy's order as well."""
     func, values = _PARTS_CASES[case]
     kwargs = _PARTS_ARGUMENTS.get(case, {})
     group_idx = np.zeros(len(values), dtype=int)
