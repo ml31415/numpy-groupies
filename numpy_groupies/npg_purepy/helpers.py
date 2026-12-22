@@ -95,9 +95,6 @@ def compute_deviations(values: list[float]) -> list[float]:
     return [dev - mean for dev in devs]
 
 
-_PYTHON_NUMBERS = (int, float, complex)
-
-
 def multiply(left: Any, right: Any) -> Any:
     """Product of two values; python complex numbers use numpy's plain formula ``(ac - bd) + (ad + bc)j``,
     where python 3.14 and later multiply differently. 1 is no identity of that product:
@@ -107,8 +104,7 @@ def multiply(left: Any, right: Any) -> Any:
         return left * right
     if hasattr(right, "dtype"):
         return right * left
-    if hasattr(left, "dtype") or not isinstance(left, _PYTHON_NUMBERS) or not isinstance(right, _PYTHON_NUMBERS):
-        # a fraction or a decimal keeps python's multiplication
+    if hasattr(left, "dtype"):
         return left * right
     left, right = complex(left), complex(right)
     return complex(

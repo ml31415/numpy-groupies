@@ -96,7 +96,8 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 - Values of a non-native byte order (`>f8`, `>U5`, `>M8[s]` on a little-endian machine) are cast into the native byte
   order at the input of every implementation, so the result is the one of the native column, and a result that holds the
   values has the native dtype. The same holds for the labels, the result `unpack` takes and the values of `to_labels`
-  (and so the keys of `npg.groupby`); `unpack_into` gathers into the caller's `out` in its byte order.
+  (and so the keys of `npg.groupby`); `unpack_into` gathers into the caller's `out` in its byte order. A `dtype=` of a
+  non-native byte order (`">f8"`) is read in the native one: the result has the native dtype in NumPy and Numba alike.
 
 ### A requested dtype
 
@@ -112,7 +113,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   `mean`, `var`, `std`, `median`, `quantile` and their relatives of integers.
 - A float result asked for in a narrower float dtype is rounded to it once, in every function (`float64` values,
   `dtype=float32`), as it is of the same kind. An exact integer mean asked for in `float32` is rounded twice, through
-  `float64`. A result asked for in a narrower complex dtype is rounded to it once as well; real values are computed in
+  `float64`, and so is every integer result asked for in a narrower float or complex dtype: a `sum` of `int64` in
+  `float32` or `complex64` is computed in `float64` or `complex128` and rounded into it, which shows beyond 2**53 alone.
+  A result asked for in a narrower complex dtype is rounded to it once as well; real values are computed in
   the complex dtype whose parts hold their result (`float64` values with `dtype=complex64` in `complex128`), so that
   the products keep their complex arithmetic.
 - Where `longdouble` is wider than `float64`, it is computed in: NumPy sums, averages and squares `longdouble` and
@@ -196,7 +199,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   NumPy strings before anything else and treat it as a column of strings from then on, the Numba implementation too.
 - Any other value in an `object` column (a number, a `bool`, `None`, a `nan`, a `Decimal`, `bytes`) is a `TypeError`
   naming the type of the first one, before anything is computed. There is no special case: the caller casts numbers into
-  a numeric dtype and replaces a missing string first.
+  a numeric dtype and replaces a missing string first. A list NumPy reads as objects follows this rule in every
+  implementation, the pure Python one included; that one keeps a Python integer beyond `int64`, which it computes
+  exactly.
 - `npg.groupby` skips the rows of a missing string (`None`, a `nan`, the `null` of polars) in a column of strings, for
   that column alone, as it skips a nan with `skipna`. A group without a string gives a missing value: the result stays
   NumPy strings, masked there (`np.ma.MaskedArray`), and pandas and polars read the mask as their missing value. Without

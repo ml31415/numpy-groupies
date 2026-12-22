@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import math
 import numbers
 import operator
@@ -81,6 +80,7 @@ from numpy_groupies.validation import (
     count_groups,
     is_integer_dtype,
     is_scalar_input,
+    object_column_refusal,
     resolve_fill_kind,
     resolve_fill_number,
     resolve_python_number_type,
@@ -115,6 +115,9 @@ RESULT_NOT_HELD_BY_INTEGER = (
 )
 # the bytes of a group of the answer: the list holds a reference to a python number per group
 _LIST_ITEM_BYTES = 8
+# the python values numpy reads into a dtype of their own kind; a value of another type (a ``Decimal``, a
+# ``Fraction``, ``None``) makes numpy read a sequence as an object column
+_VALUE_TYPES_OF_A_KIND = (bool, int, float, complex, str, bytes)
 
 
 def unpack(group_idx: npt.NDArray[np.integer] | Sequence[Any], ret: AResult | list[Any]) -> list[Any]:
@@ -225,6 +228,20 @@ def _is_flat(values: Sequence[Any]) -> bool:
     return not isinstance(first, (list, tuple)) and getattr(first, "ndim", 0) == 0
 
 
+def _check_values_of_a_kind(vals: Sequence[Any]) -> None:
+    """Refuse a sequence numpy reads as an object column of no strings, as numpy and the reference refuse it,
+    also without numpy: a value of no type numpy reads into a kind of its own refuses it, by the first value
+    that is no string (``validation.object_column_refusal``). An array has been read by its dtype. A python
+    int beyond int64, which numpy reads as an object too, is taken: python computes integers exactly.
+    Example: ``[Decimal("1.5"), 1]`` and ``["pear", None]`` are refused, ``[1.5, np.int8(1), 2**70]`` is not.
+    """
+    if hasattr(vals, "dtype"):
+        return
+    if all(isinstance(value, _VALUE_TYPES_OF_A_KIND) or hasattr(value, "dtype") for value in vals):
+        return
+    raise object_column_refusal(next(value for value in vals if not isinstance(value, str)))
+
+
 def _resolve_numpy_dtype(vals: Sequence[Any]) -> Any:
     """The dtype numpy makes of the values; their python type without numpy."""
     if not HAS_NUMPY:
@@ -254,64 +271,63 @@ def _as_python_value(value: Any) -> Any:
     return value
 
 
-def _as_derived_number(as_type: Callable[[Any], Any], value: Any) -> Any:
-    """``as_type(value)`` for a number numpy reads (a python bool, int, float or complex, a numpy number); any
-    other value as it is, so that a number numpy has no kind of (a ``Decimal``, a ``Fraction``) is not cut.
-    Example: ``Decimal("2.5")`` stays, ``np.int64(2)`` among floats is ``2.0``."""
-    if isinstance(value, (int, float, complex)) or hasattr(value, "dtype"):
-        return as_type(value)
-    return value
-
-
-def _cast_into_python_type(python_type: type | None, ret: list[Any], is_requested: bool = True) -> list[Any]:
+def _cast_into_python_type(python_type: type | None, ret: list[Any]) -> list[Any]:
     """The answers of the groups as the python numbers of ``python_type``, the numbers in the rows of a
-    ``topk`` alike; without one as the python values they are. A type derived, not ``is_requested``, converts
-    only the numbers numpy reads (``_as_derived_number``)."""
+    ``topk`` alike; without one as the python values they are."""
     if python_type not in PYTHON_KINDS:
         return [_as_python_value(value) for value in ret]
     convert: Callable[[Any], Any] = _as_integer if python_type is int else python_type
-    if not is_requested:
-        convert = functools.partial(_as_derived_number, convert)
     return [[convert(item) for item in value] if isinstance(value, list) else convert(value) for value in ret]
 
 
 def _resolve_callable_result(
-    func: Callable[..., AScalar], ret: list[Any], groups_with_values: set[int], fill_value: AFillValue
+    func: Callable[..., AScalar],
+    ret: list[Any],
+    groups_with_values: set[int],
+    fill_value: AFillValue,
+    values_type: type,
 ) -> tuple[list[Any], type | None]:
     """The answers of a callable of the caller with its absent groups filled, and the python type they are
     brought to: the kind of the answers together, as numpy gives them a dtype, widened for a fill of the caller
     as for a named function and refused where numpy refuses it (``_check_fill_of_callable_result``). The
     default fill is the one of that kind, as of a named function whose default is a nan: a nan among floats, 0
     among integers, False among flags. Where no group answers, the answer of the callable for an empty list
-    tells the kind of the default fill, as numpy asks it for no values. Answers that are no numbers, or none
-    at all (the callable refuses an empty list), keep the fill they were answered with, and no type.
+    tells the kind, as numpy asks it for no values; where the callable refuses an empty list (``x[0]``), float
+    and complex values keep their kind and other values give floats, with a fill of the caller or without.
+    Answers that are no numbers keep the fill they were answered with, and no type.
     Example: ``x[0]`` of the integers ``[1, 2, 3]`` in the groups ``[0, 0, 2]`` answers ``[1, 0, 3]``, with
-    ``fill_value=np.nan`` the floats ``[1.0, nan, 3.0]``.
+    ``fill_value=np.nan`` the floats ``[1.0, nan, 3.0]``; of no integers with ``fill_value=1`` the floats
+    ``[1.0, 1.0]``.
     """
     results = [ret[group] for group in sorted(groups_with_values)]
-    if not results and fill_value is DEFAULT_FILL_VALUE:
+    if not results:
         results = call_on_no_values(func, [])
     kinds = {resolve_fill_kind(value) for value in results}
-    if not results or not kinds <= _PYTHON_TYPE_OF_KIND.keys():
+    if not kinds <= _PYTHON_TYPE_OF_KIND.keys():
         return ret, None
-    kind = max((_PYTHON_TYPE_OF_KIND[cast("str", one)] for one in kinds), key=_WIDENING_ORDER.index)
+    if results:
+        kind = max((_PYTHON_TYPE_OF_KIND[cast("str", one)] for one in kinds), key=_WIDENING_ORDER.index)
+    else:
+        kind = values_type if values_type in (float, complex) else float
     if fill_value is DEFAULT_FILL_VALUE:
         fill = kind(resolve_fill_value(func, DEFAULT_FILL_VALUE, kind))
     else:
-        _check_fill_of_callable_result(func, results, fill_value)
+        _check_fill_of_callable_result(func, results, kind, fill_value)
         fill = resolve_fill_number(fill_value, PYTHON_KINDS[kind])
     filled = [value if group in groups_with_values else fill for group, value in enumerate(ret)]
     return filled, _widen_type_for_fill(kind, fill)
 
 
-def _check_fill_of_callable_result(func: Callable[..., AScalar], results: list[Any], fill_value: AFillValue) -> None:
+def _check_fill_of_callable_result(
+    func: Callable[..., AScalar], results: list[Any], kind: type, fill_value: AFillValue
+) -> None:
     """Refuse a fill of the caller that the dtype numpy gives the answers of the callable cannot hold, widened
-    for the fill as for a named function: a complex fill of real answers, a nan among flags; nothing without
-    numpy.
+    for the fill as for a named function: a complex fill of real answers, a nan among flags; without answers
+    the dtype of their python ``kind``; nothing without numpy.
     """
     if not HAS_NUMPY:
         return
-    results_dtype = np.asarray(results).dtype
+    results_dtype = np.asarray(results).dtype if results else np.dtype(kind)
     check_result_fill_value(fill_value, widen_for_fill(func, results_dtype, fill_value), func=func, requested=False)
 
 
@@ -432,8 +448,10 @@ def aggregate(
     check_function_arguments(funcname, kwargs)
 
     n_rows = len(idx)
-    if not is_scalar_input(vals) and not _is_flat(vals):
-        raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
+    if not is_scalar_input(vals):
+        if not _is_flat(vals):
+            raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
+        _check_values_of_a_kind(vals)
     # labels of more than two dimensions are refused in every implementation in the same words
     if count_dimensions(idx) > 2:
         raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
@@ -524,7 +542,7 @@ def aggregate(
     if isinstance(funcname, str) and funcname.startswith("nan") and op not in _ONE_PER_ITEM:
         kept = [(p, ix, val) for p, ix, val in zip(pos, idx, vals) if val == val]
         if not kept:
-            return _cast_into_python_type(number_type, [fill_value] * size, is_requested=dtype is not None)
+            return _cast_into_python_type(number_type, [fill_value] * size)
         pos, idx, vals = zip(*kept)
     if op in (_var, _std):
         _check_integer_precision(vals)
@@ -534,8 +552,8 @@ def aggregate(
         ret = apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows)
     if not isinstance(funcname, str) and dtype is None:
         callers_fill = DEFAULT_FILL_VALUE if is_default_fill else fill_value
-        ret, number_type = _resolve_callable_result(funcname, ret, {int(ix) for ix in idx}, callers_fill)
-    return _cast_into_python_type(number_type, ret, is_requested=dtype is not None)
+        ret, number_type = _resolve_callable_result(funcname, ret, {int(ix) for ix in idx}, callers_fill, values_type)
+    return _cast_into_python_type(number_type, ret)
 
 
 aggregate.__doc__ = (

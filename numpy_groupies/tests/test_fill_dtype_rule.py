@@ -43,6 +43,9 @@ ROWS_4 = np.zeros(4, dtype=int)
 # asked for is computed in the derived dtype and rounded once
 NOT_IN_FLOAT32 = np.array([2.0**24 + 1, -(2.0**24), 3.0, 5.0])
 SPREAD_NOT_IN_FLOAT32 = 2.0**24 + np.array([1.0, 3.0, 5.0, 7.0])
+# integers beyond 2**53 that float32 rounds to another float through float64 than at once, a value and a sum of two
+# (labels ``[0, 1, 1]``): an integer result asked for in a narrower float or complex dtype is rounded twice
+ROUNDED_TWICE = np.array([2**60 + 2**36 + 1, 2**60, 2**36 + 1])
 # and float16 does not tell apart
 NOT_IN_FLOAT16 = np.array([2.0**11 + 1, -(2.0**11), 3.0, 5.0], dtype=np.float32)
 # the rows of one group beyond what a narrow integer dtype holds: their
@@ -333,6 +336,8 @@ _REFUSED_CALLS = [
         {"func": lambda values: values[0], "fill_value": 1j},
         {"func": lambda values: len(values) > 1, "fill_value": np.nan},
     ),
+    # no group has a value and the callable refuses none: a float result holds no complex fill
+    *_calls(FLOATS[:0], GROUP_IDX[:0])({"func": lambda values: values[0], "fill_value": 1j, "size": 2}),
     # of labels of two dimensions with no column, by their size
     *_calls(FLOATS[:0], np.empty((2, 0), dtype=int))({"func": "sum", "size": (2**30, 2**30)}),
     # labels of two dimensions with no row name no dimension of the result
@@ -427,6 +432,8 @@ _ANSWERED_CALLS = [
     *_calls(NOT_IN_FLOAT32.astype(np.int64), ROWS_4, dtype=np.float32)(
         {"func": "sum"}, {"func": "mean"}, {"func": "cumsum"}
     ),
+    *_calls(ROUNDED_TWICE, np.array([0, 1, 1]), dtype=np.float32)({"func": "sum"}, {"func": "max"}),
+    *_calls(ROUNDED_TWICE, np.array([0, 1, 1]), dtype=np.complex64)({"func": "sum"}),
     *_calls(NOT_IN_FLOAT32 * (1 + 1j), ROWS_4, dtype=np.complex64)(
         {"func": "sum"}, {"func": "mean"}, {"func": "cumsum"}, {"func": "sumofsquares"}
     ),
@@ -461,6 +468,10 @@ _ANSWERED_CALLS = [
     *_calls(np.append(NOT_IN_FLOAT32, 7.0), np.array([0, 0, 0, 0, -1]), skip_negative_idx=True, dtype=np.float32)(
         {"func": "nansum"}, {"func": "cumprod"}
     ),
+    # a dtype of another byte order asked for: the result has the native one, numba's too
+    *_calls(INTS, dtype=">f8")({"func": "sum"}, {"func": lambda values: values[0]}),
+    *_calls(INTS, dtype=">i8")({"func": "argmax"}),
+    *_calls(FLOATS, dtype=">c8")({"func": "mean"}),
     *_calls(UINTS8)({"func": "sumofsquares"}),
     *_calls(UINTS64)({"func": "nansumofsquares", "fill_value": 2**64 - 1}),
     # the derived dtype: a nan and a fraction take the integers to floats, in
@@ -592,6 +603,7 @@ _ANSWERED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((3, 2), int), {"func": "sumofsquares", "fill_value": 0.5, "axis": 0}),
     (NEGATIVE, np.ones((2, 3), int), {"func": "cummax", "fill_value": 1.5, "axis": 1, "skip_negative_idx": True}),
     (GROUP_IDX, np.ones((2, 3), np.float32), {"func": "max", "fill_value": 1e300, "axis": 1}),
+    (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "dtype": ">f8", "axis": 1}),
     # positions along an axis in a narrower dtype: the ones along the axis,
     # not the ones in the raveled values
     (np.zeros(100, dtype=int), np.arange(200).reshape(2, 100), {"func": "argmax", "dtype": np.int8, "axis": 1}),

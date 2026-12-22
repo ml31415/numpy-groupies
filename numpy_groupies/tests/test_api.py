@@ -918,6 +918,16 @@ def _values(dtype, n_values=3):
         pytest.param(_values(np.int64, 0), _half_total, {}, np.float64, id="float of no values"),
         # the callable refuses no values: the default fill of the values
         pytest.param(_values(np.float64, 0), _first_value, {}, np.float64, id="refused no values"),
+        # with a fill of the caller alike, brought into that kind: other values give float64, a list of none too
+        pytest.param(_values(np.int64, 0), _first_value, {"fill_value": 1}, np.float64, id="refused no ints, fill"),
+        pytest.param([], _first_value, {"fill_value": True}, np.float64, id="refused no values of a list, flag fill"),
+        pytest.param(
+            _values(np.float32, 0), _first_value, {"fill_value": 1}, np.float32, id="refused no float32, fill"
+        ),
+        pytest.param(
+            _values(np.complex64, 0), _first_value, {"fill_value": 1}, np.complex64, id="refused no complex64, fill"
+        ),
+        pytest.param(_values(np.int64, 0), _half_total, {"fill_value": 1}, np.float64, id="float of no values, fill"),
         pytest.param(_values(np.int64), _is_pair, _EVERY_ROW_SKIPPED, np.bool_, id="flag, every row skipped"),
         pytest.param(_values(np.int64), _n_values, _EVERY_ROW_SKIPPED, np.int64, id="count, every row skipped"),
         pytest.param(_values(np.int64), _half_total, _EVERY_ROW_SKIPPED, np.float64, id="float, every row skipped"),
@@ -966,11 +976,13 @@ def _values(dtype, n_values=3):
     lambda impl, a, func, kwargs: (
         (is_purepy(impl) and func is _total and len(a) == 0)
         or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
-        or (is_purepy(impl) and a.dtype.kind == "M")
+        or (is_purepy(impl) and np.asarray(a).dtype.kind == "M")
         or (func is _first_value_compiled and a.dtype == np.float16 and not is_numba(impl))
+        or (is_numba(impl) and func is _first_value and len(a) == 0 and np.asarray(a).dtype.kind not in "fc")
     ),
     reason="pure python asks the callable an empty list, of no dtype, and takes python number types alone and no "
-    "dates; a function compiled with numba takes no float16 from a python call",
+    "dates; a function compiled with numba takes no float16 from a python call; numba infers x[0] of integers as an "
+    "integer",
 )
 def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dtype):
     """The answers of a callable of the caller are of the dtype the callable answers, widened for a fill of the
