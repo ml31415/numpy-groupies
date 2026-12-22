@@ -466,7 +466,7 @@ _ANSWERED_CALLS = [
         {"func": "sum"}, {"func": "mean"}, {"func": "cumsum"}
     ),
     *_calls(ROUNDED_TWICE, np.array([0, 1, 1]), dtype=np.float32)({"func": "sum"}, {"func": "max"}),
-    *_calls(ROUNDED_TWICE, np.array([0, 1, 1]), dtype=np.complex64)({"func": "sum"}),
+    *_calls(ROUNDED_TWICE, np.array([0, 1, 1]), dtype=np.complex64)({"func": "sum"}, {"func": "max"}),
     *_calls(NOT_IN_FLOAT32 * (1 + 1j), ROWS_4, dtype=np.complex64)(
         {"func": "sum"}, {"func": "mean"}, {"func": "cumsum"}, {"func": "sumofsquares"}
     ),
