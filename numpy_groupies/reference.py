@@ -10,6 +10,7 @@ It is not an implementation of ``aggregate`` and is never picked by it. It lives
 use it (the ``grouploop`` column).
 """
 
+import builtins
 import datetime
 import math
 from collections.abc import Callable
@@ -467,6 +468,19 @@ def _resolve_fill_and_dtype(
         out_dtype = _resolve_dtype_for_fill(out_dtype, fill_value)
     check_result_fill_value(fill_value, out_dtype, name, requested=is_requested)
     return _read_fill_in(out_dtype, fill_value), out_dtype
+
+
+def _resolve_function_name(func: str | Callable[..., Any]) -> str:
+    """The name of the function ``func`` stands for: a name stands for itself, a function of numpy or a builtin
+    for the function of its name. A callable of the caller names none, whatever it is called: empty.
+    Example: ``np.sum`` and ``sum`` stand for ``"sum"``, a ``def sum(x)`` of the caller for none.
+    """
+    if isinstance(func, str):
+        return func
+    name = getattr(func, "__name__", "")
+    if func is getattr(np, name, None) or func is getattr(builtins, name, None):
+        return name
+    return ""
 
 
 def _callers_call(func: Callable[..., Any]) -> Callable[..., Any]:
@@ -1072,8 +1086,8 @@ def aggregate_ref(
 ) -> npt.NDArray[np.number]:
     """``aggregate(group_idx, a, func=func, ...)`` computed one group at a time.
 
-    ``func`` is a name or a callable (a numpy function stands for the name it carries; any other callable is
-    the caller's own, called with the values of a group, ``_resolve_callers_dtype``). Labels may have one or
+    ``func`` is a name or a callable (a numpy function or a builtin stands for the name it carries; any other
+    callable is the caller's own, called with the values of a group, ``_resolve_callers_dtype``). Labels may have one or
     two dimensions (cells numbered in ``order``). A negative label is refused; with ``skip_negative_idx=True``
     its row is in no group, sets no size, and keeps its input position; an answer per row fills it. An absent
     group takes ``fill_value`` or the function default. Anything the loop cannot express raises.
@@ -1084,8 +1098,8 @@ def aggregate_ref(
     dtype = cast("np.dtype | None", _resolve_native_dtype(dtype))
     group_idx = _as_labels(group_idx)
     a = np.asarray(a)
-    # canonical names only, no aliases; a numpy function stands for its name
-    name: str = func if isinstance(func, str) else getattr(func, "__name__", "")
+    # canonical names only, no aliases; a numpy function or a builtin stands for its name
+    name = _resolve_function_name(func)
     if isinstance(func, str) and name not in _REF_FUNCS:
         raise NotImplementedError(REFERENCE_FUNCTION_UNKNOWN.format(func=func))
     # any other callable is the caller's own, called with the values of a group as they are
@@ -1254,7 +1268,7 @@ def aggregate_ref_along_axis(
     a = np.asarray(a)
     if a.dtype.kind == "O":
         a = _resolve_strings_of_object_column(a)
-    name = func if isinstance(func, str) else getattr(func, "__name__", None)
+    name = _resolve_function_name(func)
     fill_value = unwrap_scalar_fill(kwargs.get("fill_value", DEFAULT_FILL_VALUE))
     if "dtype" in kwargs:
         kwargs["dtype"] = _resolve_native_dtype(kwargs["dtype"])

@@ -901,6 +901,14 @@ def _a_date(group):
 _first_value_compiled = nb.njit(_first_value)
 
 
+def _first_value_named_sum(group):
+    return group[0]
+
+
+# a callable of the caller named like a function of the package is called as it is
+_first_value_named_sum.__name__ = "sum"
+
+
 # every label negative and skipped: no group has a value
 _EVERY_ROW_SKIPPED = {"skip_negative_idx": True}
 
@@ -982,6 +990,7 @@ def _values(dtype, n_values=3):
         # the fill, the empty string as the default fill, also in a dtype asked for and where no group has a value
         pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value, {}, "U3", id="strings"),
         pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value, {"fill_value": "longer"}, "U6", id="strings, longer fill"),
+        pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value_named_sum, {}, "U3", id="strings, callable named sum"),
         pytest.param(_values(np.int64), _a_string, {"dtype": "U3"}, "U3", id="string, U3 asked for"),
         pytest.param(_values(np.int64, 0), _a_string, {}, "U1", id="string of no values"),
         # a result of dates or durations, as of first of them: their dtype, NaT as the default fill (also in a dtype
