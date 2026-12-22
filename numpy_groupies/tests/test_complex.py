@@ -17,15 +17,12 @@ from numpy_groupies.tests.helpers import (
 pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
 
 # The functions with a well-defined complex result, following numpy semantics -
-# the order statistics included, as numpy orders complex values lexicographically.
-# median is the one order statistic missing: over incomparable values numpy's own
-# partition and its sort disagree, so the group loop cannot tell what a poisoned
-# group mediates to - what its answer has to look like is pinned by
-# test_median_of_a_poisoned_group instead, and a clean group by test_median
+# the order statistics included, as numpy orders complex values lexicographically
 complex_funcs = (
     "sum",
     "prod",
     "mean",
+    "median",
     "var",
     "std",
     "trapezoid",
@@ -135,9 +132,9 @@ _ARRAY, _LIST = "array", "list"
 
 # groups where a part of a complex value decides: a nan carried in either part,
 # the running product seeded with the first value, numpy's product formula on
-# every python version, also for a python list; a sum divided, scaled or
-# interpolated by a real number part by part, so that a nan or an infinity
-# stays in its part
+# every python version, also for a python list; a sum divided or scaled by a
+# real number and two neighbours interpolated part by part, so that a nan or an
+# infinity stays in its part, rounded once into complex64
 _INF = complex(np.inf, np.inf)
 _PARTS_CASES = {
     "cummax-imaginary-nan": ("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),
@@ -162,26 +159,25 @@ _PARTS_CASES = {
     "mean-real-nan": ("mean", [complex(np.nan, 1), 2 + 1j]),
     "trapezoid-real-nan": ("trapezoid", [complex(np.nan, 1), 2 + 1j]),
     "median-imaginary-infinity": ("median", [complex(1, np.inf), complex(3, np.inf)]),
+    "quantile-imaginary-infinity": ("quantile", [complex(1, np.inf), complex(3, np.inf)]),
+    "quantile-rounded-real-part": ("quantile", [2 + 1j, complex(4.1, -np.inf)]),
 }
-# the cases a real number divides or scales, and the one it interpolates
-_DIVIDED_CASES = ("mean-real-nan", "trapezoid-real-nan")
-_BY_PARTS_CASES = (*_DIVIDED_CASES, "median-imaginary-infinity")
+# the own arguments of a case: fractions of the way other than a half
+_PARTS_ARGUMENTS = {"quantile-imaginary-infinity": {"q": 0.25}, "quantile-rounded-real-part": {"q": 0.7}}
+# the cases a real number divides or scales
+_SCALED_CASES = {"mean-real-nan", "trapezoid-real-nan"}
 
 
 @deselect_when(
     lambda impl, form: form == _LIST and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
 )
 @deselect_when(
-    lambda impl, case: impl_name(impl) == "numpy" and case in _DIVIDED_CASES,
-    reason="numpy's complex division carries a nan into the other part, which the numpy implementation keeps",
+    lambda impl, case: impl_name(impl) == "numpy" and case in _SCALED_CASES,
+    reason="numpy's complex division and scaling carry a nan into the other part, which the numpy implementation keeps",
 )
 @deselect_when(
-    lambda impl, case: impl_name(impl) == "numpy" and case == "median-imaginary-infinity",
-    reason="the numpy implementation interpolates in python's complex arithmetic, part by part from python 3.14 on",
-)
-@deselect_when(
-    lambda impl, case: is_purepy(impl) and case in _BY_PARTS_CASES,
-    reason="pure python divides by python's complex formula before python 3.14, until PR #492",
+    lambda impl, case: is_purepy(impl) and case in _SCALED_CASES,
+    reason="pure python divides and scales by the complex formula of numpy's numbers, and of python's before 3.14",
 )
 @pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["all-rows", "skipped-row"])
 @pytest.mark.parametrize(
@@ -193,7 +189,7 @@ _BY_PARTS_CASES = (*_DIVIDED_CASES, "median-imaginary-infinity")
         if func.endswith(("prod", "cummax", "cummin"))
     ],
 )
-def test_products_and_running_functions_match_reference_in_both_parts(impl, case, dtype, form, skip_negative_idx):
+def test_complex_parts_match_reference(impl, case, dtype, form, skip_negative_idx):
     """Each part of the answer against the group loop - a nan in one part of
     a complex value is a nan of the whole value to numpy's testing, whatever
     the other part holds, and a zero equals a negative zero, so the signs of
@@ -202,15 +198,16 @@ def test_products_and_running_functions_match_reference_in_both_parts(impl, case
     as a list are python's numbers, which the pure python implementation
     multiplies by numpy's formula and orders by numpy's order as well."""
     func, values = _PARTS_CASES[case]
+    kwargs = _PARTS_ARGUMENTS.get(case, {})
     group_idx = np.zeros(len(values), dtype=int)
     if skip_negative_idx:
         group_idx = np.r_[-1, group_idx]
         values = [complex(5, 5), *values]
     a = values if form == _LIST else np.array(values, dtype=dtype)
     with np.errstate(all="ignore"):
-        desired = aggregate_ref(group_idx, a, func=func, skip_negative_idx=skip_negative_idx)
+        desired = aggregate_ref(group_idx, a, func=func, skip_negative_idx=skip_negative_idx, **kwargs)
     actual = np.asarray(
-        impl.aggregate(group_idx, a, func=func, skip_negative_idx=skip_negative_idx), dtype=desired.dtype
+        impl.aggregate(group_idx, a, func=func, skip_negative_idx=skip_negative_idx, **kwargs), dtype=desired.dtype
     )
     for actual_part, desired_part in ((actual.real, desired.real), (actual.imag, desired.imag)):
         np.testing.assert_array_equal(actual_part, desired_part)
@@ -266,10 +263,7 @@ _REAL_PART, _IMAG_PART, _BOTH_PARTS = "real", "imag", "both"
 @pytest.mark.parametrize("poisoned_part", [_REAL_PART, _IMAG_PART, _BOTH_PARTS])
 @pytest.mark.parametrize("a_dtype", [np.complex64, np.complex128], ids=["complex64", "complex128"])
 def test_median_of_poisoned_group(impl, a_dtype, poisoned_part):
-    """A group poisoned by one of its values answers a nan in every part.  ``median``
-    is not in ``complex_funcs``: over incomparable values numpy's partition and sort
-    disagree, so the reference cannot decide it.
-    """
+    """A group poisoned by one of its values answers a nan in every part."""
     group_idx = np.zeros(3, dtype=int)
     real = np.array([1.0, 5.0, np.nan if poisoned_part in (_REAL_PART, _BOTH_PARTS) else 3.0])
     imag = np.array([2.0, 1.0, np.nan if poisoned_part in (_IMAG_PART, _BOTH_PARTS) else 3.0])

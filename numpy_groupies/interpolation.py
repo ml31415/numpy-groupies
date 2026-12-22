@@ -5,6 +5,8 @@ implementation: numpy's ``_lerp``, made exact.
 - the middle of two integers is their exact sum, halved and rounded once
 - below a half the value grows from the lower neighbour, from a half on it shrinks from the upper one
 - where the difference overflows (an infinity, floats too far apart), the weighted sum is taken
+- complex neighbours part by part (C99 Annex G, mixed-mode arithmetic): a nan or an infinity stays in its part,
+  on every python version
 
 The numba counterpart is ``npg_numba.ops.order``.  No numpy import: the pure python implementation runs without it.
 """
@@ -34,11 +36,32 @@ def _as_python_number(value: Number) -> PythonNumber:
     return cast("PythonNumber", value)
 
 
+def _is_complex(value: PythonNumber) -> bool:
+    """Whether the number is a complex one, also of a numpy dtype wider than python's."""
+    return isinstance(value, complex) or getattr(getattr(value, "dtype", None), "kind", None) == "c"
+
+
+def _compose_complex(like: PythonNumber, real: PythonNumber, imag: PythonNumber) -> PythonNumber:
+    """The complex number of the type of ``like`` with the two parts, set apart: an addition of them would
+    turn a nan or an infinity of one part into a nan of the other."""
+    if not hasattr(like, "dtype"):
+        return complex(cast("float", real), cast("float", imag))
+    # a numpy complex wider than python's
+    number = cast("np.complexfloating", like).__array__().copy()
+    number.real = real
+    number.imag = imag
+    return cast("np.complexfloating", number[()])
+
+
 def interpolate(lower: Number, upper: Number, gamma: float) -> PythonNumber:
     """The value a fraction ``gamma`` of the way from ``lower`` to ``upper`` (see the module docstring)."""
     low, high = _as_python_number(lower), _as_python_number(upper)
     # (a numpy fraction would take the arithmetic back to numpy)
     gamma = float(gamma)
+    if _is_complex(low) or _is_complex(high):
+        real = interpolate(low.real, high.real, gamma)
+        imag = interpolate(low.imag, high.imag, gamma)
+        return _compose_complex(low if _is_complex(low) else high, real, imag)
     if isinstance(low, int) and isinstance(high, int) and gamma == 0.5:
         return (low + high) / 2
     diff = high - low

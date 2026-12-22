@@ -227,6 +227,8 @@ _forced_same_type = {
     "nancummax",
 }
 
+_products = frozenset({"prod", "nanprod", "cumprod", "nancumprod"})
+
 
 def resolve_output_dtype_for_input(
     dtype: npt.DTypeLike | None,
@@ -308,7 +310,7 @@ def resolve_output_dtype(
             return minimum_dtype(n_rows, np.int8)
         return a_dtype
 
-    if func_str in ("prod", "nanprod", "cumprod", "nancumprod"):
+    if func_str in _products:
         # no widening by the rows (products grow exponentially): the wide accumulator of the input's sign
         if a_dtype.kind in TEMPORAL_KINDS:
             return a_dtype
@@ -420,14 +422,21 @@ def _resolve_float_narrowing_dtype(func: str, requested: np.dtype, a_dtype: np.d
     into it, or ``None`` where it computes in the requested dtype.
 
     It is the derived dtype widened to hold the requested one, where the requested one does not hold the
-    derived one safely; a complex dtype holds a real one as the float dtype of its parts does.
+    derived one safely; a complex dtype holds a real one as the float dtype of its parts does. A product of
+    real values asked for in a complex dtype multiplies real numbers, in the float dtype of the parts that
+    holds the derived one, and is cast once: it keeps the imaginary part 0 where a complex product turns
+    ``0 * nan`` or ``0 * inf`` into a nan there.
     Complex values asked for in a float dtype are refused by the call.
     Example: float64 values in float32 or longdouble values in float64 compute in the dtype of the values,
-    int64 values in float32 in float64, float64 values in complex64 in complex128.
+    int64 values in float32 in float64, float64 values in complex64 in complex128; the product of float64
+    values in complex64 in float64.
     """
     if a_dtype.kind not in "biufc":
         return None
     derived = resolve_output_dtype(None, func, a_dtype, n_rows)
+    if func in _products and requested.kind == "c" and derived.kind in "biuf":
+        computing: np.dtype = np.finfo(np.promote_types(derived, requested)).dtype
+        return computing
     if (
         derived.kind not in "biufc"
         or (derived.kind == "c" and requested.kind == "f")
@@ -508,9 +517,13 @@ def _resolve_narrowing(
             return _resolve_extreme_widening(cast("str", func), np.dtype(dtype), a_dtype, fill_value)
         return None
     requested = np.dtype(dtype)
-    if requested.kind in "fc":
+    if requested.kind == "f" or computing.kind == "c":
         # the computing dtype holds the requested one, and every fill the call took for it
         return Narrowing(computing, requested, True)
+    if requested.kind == "c":
+        # a product of real values in a complex dtype, computed in a real one: it holds no complex fill
+        fill = resolve_fill_number(resolve_fill_value(cast("str", func), fill_value, requested), "f")
+        return Narrowing(computing, requested, resolve_fill_kind(fill) != "c")
     fill = resolve_fill_number(resolve_fill_value(cast("str", func), fill_value, requested), requested.kind)
     if resolve_fill_kind(fill) not in ("b", "i", "u"):
         # (a date as the fill of a position: refused by the call in the computing dtype)
@@ -569,11 +582,13 @@ def compose_result_with_placeholders(
 
     ``compute`` runs twice, with the fills 0 and 1; the places where the answers differ are the
     absent groups and take the fill after the cast.  Example: the max of int8 values in uint8 with
-    ``fill_value=200``."""
+    ``fill_value=200``, the product of float64 values in complex128 with ``fill_value=1+2j``."""
     ret = compute(narrowing.computing, 0)
-    filled = ret != compute(narrowing.computing, 1)
+    # (a nan of a group is no placeholder)
+    filled = (ret != compute(narrowing.computing, 1)) & (ret == ret)
     ret = cast_into_requested(ret, narrowing.requested)
-    ret[filled] = cast("AScalar", resolve_fill_number(resolve_fill_value(func, fill_value, narrowing.requested), "i"))
+    fill = resolve_fill_number(resolve_fill_value(func, fill_value, narrowing.requested), narrowing.requested.kind)
+    ret[filled] = cast("AScalar", fill)
     return ret
 
 

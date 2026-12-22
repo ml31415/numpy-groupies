@@ -237,10 +237,14 @@ def _quantile_ref(values: npt.NDArray[np.number], q: float = 0.5, method: str = 
         return low
     if method == "higher":
         return high
-    # complex neighbours are interpolated part by part (``_compose_complex``)
+    # complex neighbours are interpolated part by part (``_compose_complex``), in float64 at least and rounded
+    # once into the dtype
     gamma = 0.5 if method == "midpoint" else pos - lower
+    part = np.result_type(ordered.real.dtype, np.float64).type
     return _compose_complex(
-        _interpolate_part(low.real, high.real, gamma), _interpolate_part(low.imag, high.imag, gamma), ordered.dtype
+        _interpolate_part(part(low.real), part(high.real), gamma),
+        _interpolate_part(part(low.imag), part(high.imag), gamma),
+        ordered.dtype,
     )
 
 
@@ -753,10 +757,6 @@ _REF_FLAGS = frozenset({"all", "any", "nanall", "nanany", "allnan", "anynan"})
 _REF_POSITIONS_AND_COUNTS = frozenset(
     variant for name in ("argmax", "argmin", "len", "nunique") for variant in (name, "nan" + name)
 )
-# the functions that compute real values asked for in a complex dtype as complex numbers: the products
-# multiply the real part into the imaginary one, and the nan running extremes start from the fill, which
-# may be a complex number
-_REF_COMPLEX_ARITHMETIC = frozenset({"prod", "nanprod", "cumprod", "nancumprod"}) | _REF_SEEDED_BY_FILL
 
 
 def _refuse_a_temporal_fill_of_a_position(name: str | None, fill_value: Any) -> None:
@@ -946,14 +946,14 @@ def _resolve_computing_dtype(
         return None
     else:
         computing = _resolve_dtype_for_fill(own, fill_value)
-    if computing.kind == "c" and own.kind != "c" and values_dtype.kind != "c" and name not in _REF_COMPLEX_ARITHMETIC:
+    if computing.kind == "c" and own.kind != "c" and values_dtype.kind != "c" and name not in _REF_SEEDED_BY_FILL:
         # real values asked for in a complex dtype: computed as real values in the float dtype of the parts
         # that holds the answer, and cast, so that the imaginary part of a nan or an infinity is 0
         computing = np.promote_types(own, np.finfo(computing).dtype)
     elif computing.kind == "c" and own.kind != "c":
-        # a real answer asked for in a complex dtype: computed in the complex dtype whose parts hold it
-        # (float64 values with complex64 asked for: in complex128), so that the products keep their
-        # complex arithmetic and the answer is rounded once
+        # a real answer asked for in a complex dtype otherwise: computed in the complex dtype whose parts hold
+        # it (float64 values with complex64 asked for: in complex128) and rounded once; the nan running
+        # extremes of real values start from the fill, which may be a complex number
         computing = np.promote_types(own, computing)
     elif computing.kind == "f" and own.kind in "iu":
         # an integer answer asked for in a float dtype that does not hold it: computed in the float dtype that

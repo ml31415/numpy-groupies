@@ -194,9 +194,7 @@ def _prod_init(
 def _prod_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     cur = st.out[ri]
     if isinstance(cur, (complex, np.complex64)):
-        # numpy's product, not numba's (see multiply); the accumulator
-        # decides, a real value of a call that asks for a complex dtype
-        # included
+        # numpy's product, not numba's (see multiply)
         st.untouched[ri] = False
         st.out[ri] = multiply(cur, val)
     else:

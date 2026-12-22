@@ -65,7 +65,7 @@ def _interpolate(lower: _Neighbour, upper: _Neighbour, gamma: float) -> np.numbe
     """The value a fraction ``gamma`` of the way from ``lower`` to ``upper``;
     complex neighbours part by part (C99 Annex G, mixed-mode arithmetic), so
     that a nan or an infinity stays in its part."""
-    if isinstance(lower, np.complex64) or isinstance(lower, complex):  # noqa: SIM101 - complex64 is no complex to numba
+    if isinstance(lower, (complex, np.complex64)):
         between: np.number = np.complex128(
             complex(_interpolate_real(lower.real, upper.real, gamma), _interpolate_real(lower.imag, upper.imag, gamma))
         )

@@ -800,14 +800,13 @@ def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx,
 
 
 # the calls whose answer is wider than the values, computed in the dtype of
-# the answer from the start: the products of real values in a
-# complex dtype, where (1+0j) * (inf+0j) is inf+nanj and the nan forms leave a
-# nan before an infinity out; a nan or an infinity of real values in a complex
-# dtype elsewhere, which keeps the imaginary part 0 where the real part does
-# not reach it (nan+0j, nan+nanj in a product); and the sums and products of
-# integers widened to float64 for a fraction fill, which round every partial
-# sum beyond 2**53 - the reference casts the values of a group to the answer
-# first
+# the answer from the start: real values in a complex dtype, which are real
+# values in every function, the products included, so that a nan or an
+# infinity keeps the imaginary part 0 (nan+0j, inf+0j, where (1+0j) * (inf+0j)
+# would be inf+nanj) and the nan forms leave a nan before an infinity out; and
+# the sums and products of integers widened to float64 for a fraction fill,
+# which round every partial sum beyond 2**53 - the reference casts the values
+# of a group to the answer first
 _REAL_VALUES_IN_A_COMPLEX_DTYPE = [
     np.array([np.inf, 2.0, -0.0, 3.0]),
     np.array([np.nan, np.inf, 2.0, -0.0]),
@@ -845,6 +844,10 @@ _CALLS_COMPUTED_IN_RESULT_DTYPE = [
     ],
     *_calls(np.array([np.inf, 2.0, 3.0]), np.array([0, 0, 1]), dtype=np.complex128)(
         {"func": "mean"}, {"func": "median"}
+    ),
+    # a complex fill of a real product: the groups and rows without a value take it
+    *_calls(_NAN_AMONG_REALS, np.array([0, 0, 2, -1]), dtype=np.complex128, fill_value=1 + 2j, skip_negative_idx=True)(
+        {"func": "prod"}, {"func": "cumprod"}
     ),
     *_calls(BEYOND_2_53, np.array([0, 0, 0, 2]))(
         {"func": "sum", "fill_value": 1.5},
