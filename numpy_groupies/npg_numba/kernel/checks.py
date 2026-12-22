@@ -224,11 +224,38 @@ def _resolve_fill_plan(
     func: str, out_dtype: np.dtype, fill_value: AFillValue, requested: bool
 ) -> tuple[np.dtype, AFillValue]:
     out_dtype, held = resolve_dtype_and_fill(func, out_dtype, fill_value, requested)
-    if type(held) is int and held > INT64_MAX:
-        # numba would convert an integer beyond int64 to the int64 of a
-        # signature compiled before: it is handed over as a uint64
-        return out_dtype, np.uint64(held)
-    return out_dtype, held
+    return out_dtype, resolve_driver_fill(out_dtype, held)
+
+
+# the result dtypes whose fill numba types the same from a python number as
+# from a numpy scalar, and quicker
+_PYTHON_TYPED_DTYPES = frozenset(map(np.dtype, (np.bool_, np.int64, np.float64, np.complex128)))
+
+
+def resolve_driver_fill(out_dtype: np.dtype, fill_value: AFillValue) -> AFillValue:
+    """The fill a driver of a numeric result takes: a number in the dtype of
+    the result, which is all a store of it does, so that a result dtype
+    compiles one driver and not one per type of the fill.  Where numba types
+    the python number as that dtype, the python number.  Any other fill as it
+    is.  The fill is checked against the result before.
+    """
+    if out_dtype.kind not in "biufc" or not isinstance(fill_value, (int, float, complex, np.bool_, np.number)):
+        return fill_value
+    # (an integer beyond int64 among uint64 results is a uint64: as a python
+    # int numba would convert it to the int64 of a signature compiled before)
+    driver_fill: np.generic = out_dtype.type(fill_value)
+    if out_dtype in _PYTHON_TYPED_DTYPES:
+        python_fill: AFillScalar = driver_fill.item()
+        return python_fill
+    return cast("AFillValue", driver_fill)
+
+
+@functools.lru_cache(maxsize=256, typed=True)
+def resolve_default_driver_fill(fill_default: AScalar, out_dtype: np.dtype) -> AFillScalar:
+    """The default fill of a kernel in ``out_dtype`` (``resolve_default_fill``)
+    as its driver takes it (``resolve_driver_fill``).  Memoized: the python
+    call of a kernel without a fill asks it every time."""
+    return cast("AFillScalar", resolve_driver_fill(out_dtype, resolve_default_fill(fill_default, out_dtype)))
 
 
 def plan_fill(fill_type: Any, out_dtype: np.dtype) -> tuple[np.dtype, Callable[..., Any], tuple[Any, ...]]:
@@ -304,6 +331,32 @@ def check_input_lengths(group_idx: Any, a: Any) -> None:
 def take_fill(fill_value: Any, plan: tuple[()]) -> Any:
     """The fill value of a type the answer holds whatever its value."""
     return fill_value
+
+
+def cast_fill(fill_value: Any, out_dtype: Any) -> Any:
+    """The fill a function of ``plan_fill`` handed on, as the driver takes it
+    from jitted code: a number in the scalar type of a numeric result, any
+    other fill as it is (``resolve_driver_fill`` of the python call).
+    Implemented by the overload below.
+    """
+    raise NotImplementedError("the overload of cast_fill provides the implementation")
+
+
+@register_overload(cast_fill)
+def _cast_fill_overload(fill_value: Any, out_dtype: Any) -> Callable[..., Any]:
+    numeric_types = (nb.types.Number, nb.types.Boolean)
+    if isinstance(out_dtype.dtype, numeric_types) and isinstance(resolve_fill_type(fill_value), numeric_types):
+        scalar_type = cast("np.dtype", resolve_numpy_dtype(out_dtype.dtype)).type
+
+        def _cast(fill_value: Any, out_dtype: Any) -> Any:
+            return scalar_type(fill_value)
+
+        return _cast
+
+    def _keep(fill_value: Any, out_dtype: Any) -> Any:
+        return fill_value
+
+    return _keep
 
 
 @njit_stable
