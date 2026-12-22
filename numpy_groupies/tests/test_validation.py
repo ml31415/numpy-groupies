@@ -21,6 +21,7 @@ import numpy_groupies as npg
 from numpy_groupies import validation
 from numpy_groupies.tests.helpers import compose_import_blocker
 from numpy_groupies.validation import (
+    CALLABLE_RESULTS_SUBJECT,
     DEFAULT_FILL_VALUE,
     LossyConversionError,
     OutOfRangeError,
@@ -45,6 +46,7 @@ from numpy_groupies.validation import (
     check_temporal_dtype,
     check_topk_input,
     count_groups,
+    fill_kind_refusal,
     fill_unit_refusal,
     name_dtype,
     name_numpy_dtype,
@@ -397,6 +399,25 @@ def test_check_fill_kind_refuses(fill, values, words):
             (
                 "fill_value np.timedelta64(-1500,'ms') is no whole number of the ticks of timedelta64[s], "
                 "the unit of the values - read in it, the fill would be cut"
+            ),
+        ),
+        # the same of the results of a callable of the caller, and a fill of another kind than they are
+        (
+            fill_unit_refusal,
+            (np.datetime64(36, "h"), np.dtype("M8[D]"), CALLABLE_RESULTS_SUBJECT),
+            LossyConversionError,
+            (
+                "fill_value np.datetime64('1970-01-02T12','h') is no whole number of the ticks of datetime64[D], "
+                "the unit of the results of the callable - read in it, the fill would be cut"
+            ),
+        ),
+        (
+            fill_kind_refusal,
+            ("fill_value np.timedelta64(1,'s')", "m", np.dtype("M8[s]"), None, CALLABLE_RESULTS_SUBJECT),
+            TypeError,
+            (
+                "fill_value np.timedelta64(1,'s') is a duration, the results of the callable are dates "
+                "(datetime64[s]) - a duration is no date"
             ),
         ),
         # an object column of values holding no string

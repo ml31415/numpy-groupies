@@ -901,10 +901,18 @@ def _a_date(group):
 _first_value_compiled = nb.njit(_first_value)
 
 
+def _first_value_named_sum(group):
+    return _first_value(group)
+
+
+# a callable of the caller named like a function of the package is called as it is
+_first_value_named_sum.__name__ = "sum"
+
+
 # every label negative and skipped: no group has a value
 _EVERY_ROW_SKIPPED = {"skip_negative_idx": True}
 
-_STRINGS = np.array(["a", "bb", "ccc"])
+_STRINGS_OF_THREE_WIDTHS = np.array(["a", "bb", "ccc"])
 _DATES_IN_SECONDS = np.array([1, 3, 5]).astype("M8[s]")
 
 
@@ -980,8 +988,9 @@ def _values(dtype, n_values=3):
         pytest.param(_values(np.complex128), _first_value, {"dtype": float}, np.float64, id="complex, float asked for"),
         # a result of strings, as of the named functions that hand out strings: as wide as the longest string and
         # the fill, the empty string as the default fill, also in a dtype asked for and where no group has a value
-        pytest.param(_STRINGS, _first_value, {}, "U3", id="strings"),
-        pytest.param(_STRINGS, _first_value, {"fill_value": "longer"}, "U6", id="strings, longer fill"),
+        pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value, {}, "U3", id="strings"),
+        pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value, {"fill_value": "longer"}, "U6", id="strings, longer fill"),
+        pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value_named_sum, {}, "U3", id="strings, callable named sum"),
         pytest.param(_values(np.int64), _a_string, {"dtype": "U3"}, "U3", id="string, U3 asked for"),
         pytest.param(_values(np.int64, 0), _a_string, {}, "U1", id="string of no values"),
         # a result of dates or durations, as of first of them: their dtype, NaT as the default fill (also in a dtype
@@ -993,13 +1002,17 @@ def _values(dtype, n_values=3):
         ),
         pytest.param(_DATES_IN_SECONDS, _first_value, {"fill_value": 7}, "M8[s]", id="dates, integer fill"),
         pytest.param(_DATES_IN_SECONDS[:0], _a_date, {}, "M8[s]", id="date of no values"),
+        # the results decide the kind of the fill, not the values: a date fill of dates made of numbers
+        pytest.param(
+            _values(np.int64), _a_date, {"fill_value": np.datetime64(7, "s")}, "M8[s]", id="date of numbers, date fill"
+        ),
     ],
 )
 @deselect_when(
     lambda impl, a, func, kwargs: (
         (is_purepy(impl) and func is _total and len(a) == 0)
         or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
-        or (is_purepy(impl) and np.asarray(a).dtype.kind in "Mm")
+        or (is_purepy(impl) and (np.asarray(a).dtype.kind in "Mm" or func is _a_date))
         or (func is _first_value_compiled and a.dtype == np.float16 and not is_numba(impl))
         or (is_numba(impl) and func is _first_value and len(a) == 0 and np.asarray(a).dtype.kind not in "fc")
     ),

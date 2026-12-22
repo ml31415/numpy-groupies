@@ -735,6 +735,12 @@ def _sumofsquares_update(st: ReductionState, ri: int, i: int, val: float, fill_v
         st.out[ri] += real * real + imag * imag
     elif isinstance(val, bool):
         st.out[ri] += val * val
+    elif not isinstance(val, (float, complex, np.float32, np.complex64)) and isinstance(
+        st.out[ri], (float, complex, np.float32, np.complex64)
+    ):
+        # integers asked for in a float or complex dtype are squared in it: their square leaves int64
+        part = type(st.out[ri].real)(val)
+        st.out[ri] += part * part
     else:
         st.out[ri] += val.real * val.real + val.imag * val.imag
 
@@ -756,8 +762,11 @@ def _sumofsquares_update_nan(
         # the 0 of the type of the square, see _sum_update_nan
         square = val.real * val.real + val.imag * val.imag
         st.out[ri] += square if valid else type(square)(0)
+    elif isinstance(st.out[ri], (float, complex, np.float32, np.complex64)):
+        # integer input has no nan, see _sum_update_nan; squared in a float or complex dtype asked for
+        part = type(st.out[ri].real)(val)
+        st.out[ri] += part * part
     else:
-        # integer input has no nan, see _sum_update_nan
         st.out[ri] += val.real * val.real + val.imag * val.imag
 
 

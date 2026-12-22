@@ -4,10 +4,13 @@
 boundaries - the numpy and the numba backend answer them the same way.
 """
 
+import numba as nb
 import numpy as np
 import pytest
 
 import numpy_groupies as npg
+from numpy_groupies import npg_numba
+from numpy_groupies.tests.helpers import deselect_when, is_numba
 
 
 def test_step_indices_length(impl, rng):
@@ -20,10 +23,28 @@ def test_step_indices_length(impl, rng):
         assert len(impl.step_indices(group_idx)) == desired_step_cnt + 2
 
 
-def test_step_indices_fields(impl):
-    """``step_indices`` returns the run edges of ``group_idx``."""
-    group_idx = np.array([1, 1, 1, 2, 2, 3, 3, 4, 5, 2, 2], dtype=int)
-    steps = impl.step_indices(group_idx)
+@nb.njit
+def _count_and_find_steps(group_idx):
+    return npg_numba.step_count(group_idx), npg_numba.step_indices(group_idx)
+
+
+@pytest.mark.parametrize(
+    ("is_jitted", "byteorder"),
+    # labels of another byte order are read as the native ones, as aggregate() reads them
+    [(False, "="), (False, ">"), (True, "=")],
+    ids=["python", "python, big-endian", "jitted"],
+)
+@deselect_when(
+    lambda impl, is_jitted: is_jitted and not is_numba(impl), reason="only the numba backend compiles the runs"
+)
+def test_step_indices_fields(impl, is_jitted, byteorder):
+    """``step_count`` and ``step_indices`` return the number and the edges of the runs of ``group_idx``."""
+    group_idx = np.array([1, 1, 1, 2, 2, 3, 3, 4, 5, 2, 2], dtype=f"{byteorder}i8")
+    if is_jitted:
+        count, steps = _count_and_find_steps(group_idx)
+    else:
+        count, steps = impl.step_count(group_idx), impl.step_indices(group_idx)
+    assert count == 6
     np.testing.assert_array_equal(steps, np.array([0, 3, 5, 7, 8, 9, 11]))
 
 

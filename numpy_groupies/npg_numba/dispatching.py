@@ -332,8 +332,11 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         rounds_to_float16 = is16 and dtype is None and is_float16_fill(fill_value)
         if is_extreme and dtype is not None and is_complex_dtype(dtype) and _has_real_dtype(a):
             # the extreme of real values asked for in a complex dtype is the
-            # one of the complex values of them
-            a = cast("npt.NDArray[np.number]", a).astype(dtype)
+            # one of the complex values of them, in the complex dtype that
+            # holds them: an integer result is rounded into a narrower one
+            # through it, twice
+            real = cast("npt.NDArray[np.number]", a)
+            a = real.astype(np.promote_types(real.dtype, dtype))
         if (handle.fallback is not None or handle.refusal is not None) and _should_fall_back(handle, a):
             if handle.fallback is not None:
                 # (the fallback takes the own arguments by name)

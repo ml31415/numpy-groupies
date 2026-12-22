@@ -23,8 +23,10 @@ from numpy_groupies.functions import has_count_result, has_position_result
 from numpy_groupies.registry import function_names, missing_impl_error
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
 from numpy_groupies.validation import (
+    CALLABLE_RESULTS_SUBJECT,
     TEMPORAL_FUNCTION_REFUSED,
     VALUES_DTYPE_FUNCTIONS,
+    VALUES_SUBJECT,
     check_fill_kind,
     check_scalar_input,
     check_temporal_dtype,
@@ -153,21 +155,22 @@ def _is_default_missing_fill(fill_value: Any) -> bool:
     )
 
 
-def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype) -> None:
+def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype, subject: str = VALUES_SUBJECT) -> None:
     """Refuse a fill that names no date or duration.
 
     Taken: a same-kind temporal value (any unit), an int64 tick, the default, ``None`` or a nan. A fraction, string or
     sequence is a TypeError; a tick beyond int64 is an OutOfRangeError, an inexact unit a
-    LossyConversionError.
+    LossyConversionError. ``subject`` names what ``a_dtype`` is of in the refusals: the values, or the results
+    of a callable.
     """
     if is_temporal_scalar(fill_value):
-        check_fill_kind(fill_value, a_dtype)
+        check_fill_kind(fill_value, a_dtype, subject)
     if is_tick_number(fill_value):
         # the ticks are int64 and widen for no fill
         resolve_result_fill_number(fill_value, np.int64, requested=True)
         return
     if is_temporal_scalar(fill_value):
-        resolve_temporal_value_tick(fill_value, a_dtype)
+        resolve_temporal_value_tick(fill_value, a_dtype, subject)
         return
     if _is_default_missing_fill(fill_value):
         return
@@ -216,12 +219,13 @@ def _floor_tick_of_attoseconds(attoseconds: int, dtype: np.dtype) -> int:
     return attoseconds // (_ATTOSECONDS_PER_UNIT[unit] * count)
 
 
-def resolve_temporal_value_tick(fill_value: Any, a_dtype: np.dtype) -> int:
+def resolve_temporal_value_tick(fill_value: Any, a_dtype: np.dtype, subject: str = VALUES_SUBJECT) -> int:
     """The tick of a date or duration in the unit of the values.
 
     Another unit is read exactly or refused: 5000 ms among seconds is taken, -1500 ms is refused, and a
     tick beyond int64 (``np.timedelta64(2**62, "s")`` among nanoseconds) is refused before that. The
     fill is read in attoseconds, not through numpy's casts, which overflow or wrap near the ends of int64.
+    ``subject`` names what ``a_dtype`` is of in the refusal.
     """
     fill = np.asarray(fill_value)
     fill_tick = int(fill.view(np.int64))
@@ -238,7 +242,7 @@ def resolve_temporal_value_tick(fill_value: Any, a_dtype: np.dtype) -> int:
     if not -_MAX_TICK <= tick <= _MAX_TICK:
         raise tick_range_refusal(fill_value)
     if _count_attoseconds(tick, a_dtype) != attoseconds:
-        raise fill_unit_refusal(fill_value, a_dtype)
+        raise fill_unit_refusal(fill_value, a_dtype, subject)
     return tick
 
 
@@ -259,7 +263,7 @@ def resolve_callable_temporal_fill(fill_value: AFillValue, dtype: np.dtype) -> n
 
     Example: ``np.datetime64(5000, "ms")`` and ``5`` are both the tick 5 of ``M8[s]``; ``1.5`` is a TypeError.
     """
-    check_temporal_fill(fill_value, dtype)
+    check_temporal_fill(fill_value, dtype, CALLABLE_RESULTS_SUBJECT)
     tick = resolve_temporal_fill_tick(fill_value, dtype, default_is_nat=True)
     return cast("np.datetime64 | np.timedelta64", np.asarray(tick, dtype=np.int64).view(dtype)[()])
 

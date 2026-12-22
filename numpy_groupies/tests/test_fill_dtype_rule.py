@@ -51,6 +51,13 @@ ROUNDED_TWICE = np.array([2**60 + 2**36 + 1, 2**60, 2**36 + 1])
 NOT_IN_FLOAT16 = np.array([2.0**11 + 1, -(2.0**11), 3.0, 5.0], dtype=np.float32)
 # float16 values whose squared deviations sum beyond float16, where their variance does not
 SPREAD_OF_SQUARES_BEYOND_FLOAT16 = np.array([200.0, -200.0, 200.0, -200.0], dtype=np.float16)
+# integers whose squares int64 does not hold, where a float dtype asked for does
+SQUARES_BEYOND_INT64 = np.array([2**40, 3, 2**40 + 1])
+# labels far beyond the rows of a call, whose groups the memory does not hold (or, along an axis, those of every
+# column), for a result per row, which has no cell per group; a call is told by these very arrays
+# (``_is_numba_sparse_call``), which ``_calls`` hands on as they are
+SPARSE_LABELS = np.array([0, 2**62, 1])
+SPARSE_LABELS_ALONG_AXIS = np.array([0, 2**40, 1])
 # the rows of one group beyond what a narrow integer dtype holds: their
 # positions, their count, their sums
 ROWS_300 = np.zeros(300, dtype=int)
@@ -341,6 +348,8 @@ _REFUSED_CALLS = [
     ),
     *_calls(DURATIONS)(
         {"func": lambda values: np.datetime64(0, "s") + values[0], "fill_value": np.timedelta64(1, "s")},
+        # the results decide the kind of the fill, not the values: a duration fill of numbers made of durations
+        {"func": lambda values: len(values), "fill_value": np.timedelta64(1, "s")},
         {"func": lambda values: values[0] if len(values) > 1 else 1},
     ),
     # an answer larger than the memory of the machine, refused before it is
@@ -467,7 +476,9 @@ _ANSWERED_CALLS = [
         {"func": "sum"}, {"func": "mean"}, {"func": "cumsum"}
     ),
     *_calls(ROUNDED_TWICE, np.array([0, 1, 1]), dtype=np.float32)({"func": "sum"}, {"func": "max"}),
-    *_calls(ROUNDED_TWICE, np.array([0, 1, 1]), dtype=np.complex64)({"func": "sum"}),
+    *_calls(ROUNDED_TWICE, np.array([0, 1, 1]), dtype=np.complex64)({"func": "sum"}, {"func": "max"}),
+    *_calls(SQUARES_BEYOND_INT64)({"func": "sumofsquares", "dtype": np.float32}),
+    *_calls(SQUARES_BEYOND_INT64.astype(np.uint64))({"func": "nansumofsquares", "dtype": np.complex64}),
     *_calls(NOT_IN_FLOAT32 * (1 + 1j), ROWS_4, dtype=np.complex64)(
         {"func": "sum"}, {"func": "mean"}, {"func": "cumsum"}, {"func": "sumofsquares"}
     ),
@@ -616,6 +627,8 @@ _ANSWERED_CALLS = [
     *_calls(STRINGS, NEGATIVE, skip_negative_idx=True)({"func": "sort", "fill_value": "long string"}),
     # the running product of flags is one of integers, like numpy's
     *_calls(BOOLS)({"func": "nancumprod"}),
+    # a result per row has no cell per group: a label far beyond the rows of the call asks for no memory
+    *_calls(FLOATS, SPARSE_LABELS)({"func": "cumsum"}),
 ]
 
 # the calls along an axis, measured against the loop of the slices: the
@@ -651,6 +664,7 @@ _ANSWERED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3), int), {"func": "sum", "dtype": np.int8, "fill_value": 3.0, "axis": 1}),
     # labels of two dimensions with no column and no size: no group along the axis
     (np.empty((2, 0), dtype=int), np.ones((2, 0)), {"func": "sum", "axis": 1}),
+    (SPARSE_LABELS_ALONG_AXIS, np.ones((3, 2)), {"func": "cumsum", "axis": 0}),
     # a narrower float dtype: computed in the derived dtype and rounded once
     *[
         (
@@ -685,6 +699,12 @@ def _describe_keyword(value):
     return repr(getattr(value, "__name__", value))
 
 
+def _is_numba_sparse_call(impl, call):
+    """Whether numba is asked for a result per row of labels whose groups the memory does not hold: its kernels
+    keep a state with a cell per group, and refuse it."""
+    return is_numba(impl) and (call[0] is SPARSE_LABELS or call[0] is SPARSE_LABELS_ALONG_AXIS)
+
+
 def _assert_same_result_and_dtype(impl, actual, desired, dtype=None):
     """The answer of a backend is the one of the measure, in its values and
     in its dtype - pure python's in the python numbers of the kind of that
@@ -713,8 +733,8 @@ def test_backend_refuses_what_the_reference_refuses(impl, call):
 
 @pytest.mark.parametrize("call", _ANSWERED_CALLS, ids=_call_id)
 @deselect_when(
-    lambda impl, call: is_numpy_dtype_for_purepy(impl, call[2].get("dtype")),
-    reason="pure python takes python number types alone",
+    lambda impl, call: is_numpy_dtype_for_purepy(impl, call[2].get("dtype")) or _is_numba_sparse_call(impl, call),
+    reason="pure python takes python number types alone; the numba kernels keep a cell per group for a result per row",
 )
 def test_backend_matches_the_reference(impl, call):
     """Every backend answers what the group loop answers, in the same dtype."""
@@ -738,6 +758,7 @@ def test_backend_along_an_axis_refuses_what_the_reference_refuses(impl, call):
 
 
 @pytest.mark.parametrize("call", _ANSWERED_CALLS_ALONG_AXIS, ids=_call_id)
+@deselect_when(_is_numba_sparse_call, reason="the numba kernels keep a cell per group for a result per row")
 def test_backend_along_an_axis_matches_the_reference(impl, call):
     """The same answers along an axis, against the loop of the slices."""
     group_idx, values, kwargs = call

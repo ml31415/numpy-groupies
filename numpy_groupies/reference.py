@@ -10,6 +10,7 @@ It is not an implementation of ``aggregate`` and is never picked by it. It lives
 use it (the ``grouploop`` column).
 """
 
+import builtins
 import datetime
 import math
 from collections.abc import Callable
@@ -31,6 +32,7 @@ from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
     CALLABLE_RESULT_NOT_A_STRING,
     CALLABLE_RESULT_NOT_OF_TEMPORAL_DTYPE,
+    CALLABLE_RESULTS_SUBJECT,
     FILL_NOT_POSITION,
     FILL_TEMPORAL_NOT_POSITION_OR_COUNT,
     GROUP_IDX_TOO_MANY_DIMS,
@@ -48,6 +50,7 @@ from numpy_groupies.validation import (
     TOO_LARGE_FOR_DIMENSION,
     TOO_LARGE_FOR_SIZE,
     TOPK_NEEDS_FLAT_GROUP_IDX,
+    VALUES_SUBJECT,
     OutOfRangeError,
     check_complex_dtype,
     check_fill_is_one_value,
@@ -476,6 +479,19 @@ def _resolve_fill_and_dtype(
     return _read_fill_in(out_dtype, fill_value), out_dtype
 
 
+def _resolve_function_name(func: str | Callable[..., Any]) -> str:
+    """The name of the function ``func`` stands for: a name stands for itself, a function of numpy or a builtin
+    for the function of its name. A callable of the caller names none, whatever it is called: empty.
+    Example: ``np.sum`` and ``sum`` stand for ``"sum"``, a ``def sum(x)`` of the caller for none.
+    """
+    if isinstance(func, str):
+        return func
+    name = getattr(func, "__name__", "")
+    if func is getattr(np, name, None) or func is getattr(builtins, name, None):
+        return name
+    return ""
+
+
 def _callers_call(func: Callable[..., Any]) -> Callable[..., Any]:
     """A callable of the caller as a one-group function: called with the values of the group alone."""
 
@@ -832,8 +848,9 @@ def _seconds_of_tick_ref(tick: int, dtype: np.dtype) -> Fraction:
     return ticks * _REF_SECONDS_OF_UNIT[unit]
 
 
-def _tick_of_fill_ref(fill_value: Any, values_dtype: np.dtype) -> int:
-    """The tick of the values' unit a date or duration of another unit stands for.
+def _tick_of_fill_ref(fill_value: Any, values_dtype: np.dtype, subject: str) -> int:
+    """The tick of the values' unit a date or duration of another unit stands for (``subject`` names the values
+    or the results of a callable in a refusal).
 
     The fill lies from the start of the first tick on up to the start of the one past the last, else it is
     beyond int64. The tick it lies in is the last one that starts no later than the fill, sought by halving
@@ -851,12 +868,12 @@ def _tick_of_fill_ref(fill_value: Any, values_dtype: np.dtype) -> int:
         else:
             past_last = middle
     if _seconds_of_tick_ref(first, values_dtype) != seconds:
-        raise fill_unit_refusal(fill_value, values_dtype)
+        raise fill_unit_refusal(fill_value, values_dtype, subject)
     return first
 
 
-def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np.generic:
-    """The fill as a scalar of the values' unit.
+def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype, subject: str) -> np.generic:
+    """The fill as a scalar of the values' unit (``subject``: of the results of a callable).
 
     A date or duration is read in that unit, an integer is a tick; the missing fill is NaT (or the unit's
     zero for sums and running extremes).
@@ -878,7 +895,7 @@ def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype) -> np
         ):
             held = fill.view(np.int64).view(values_dtype)
         else:
-            held = np.array(_tick_of_fill_ref(fill_value, values_dtype), dtype=np.int64).view(values_dtype)
+            held = np.array(_tick_of_fill_ref(fill_value, values_dtype, subject), dtype=np.int64).view(values_dtype)
     elif isinstance(fill_value, (bool, np.bool_, int, np.integer)):
         resolve_result_fill_number(fill_value, np.int64, requested=True)
         held = np.array(int(fill_value), dtype=np.int64).view(values_dtype)
@@ -898,7 +915,8 @@ def _refuse_a_fill_or_dtype(
     check_requested_byte_order(dtype)
     if fill_value is None:
         check_filling_with_none(name or "")
-    if values_dtype is not None:
+    if values_dtype is not None and name in _REF_FUNCS:
+        # (a callable of the caller decides the kind of its results, and of its fill, once it has run)
         check_fill_kind(fill_value, values_dtype)
     _refuse_a_temporal_fill_of_a_position(name, fill_value)
     check_position_or_count_fill(name, fill_value)
@@ -1068,19 +1086,20 @@ def aggregate_ref(
 ) -> npt.NDArray[np.number]:
     """``aggregate(group_idx, a, func=func, ...)`` computed one group at a time.
 
-    ``func`` is a name or a callable (a numpy function stands for the name it carries; any other callable is
-    the caller's own, called with the values of a group, ``_resolve_callers_dtype``). Labels may have one or
-    two dimensions (cells numbered in ``order``). A negative label is refused; with ``skip_negative_idx=True``
-    its row is in no group, sets no size, and keeps its input position; an answer per row fills it. An absent
-    group takes ``fill_value`` or the function default. Anything the loop cannot express raises.
+    ``func`` is a name or a callable (a numpy function or a builtin stands for the name it carries; any other
+    callable is the caller's own, called with the values of a group, ``_resolve_callers_dtype``). Labels may
+    have one or two dimensions (cells numbered in ``order``). A negative label is refused; with
+    ``skip_negative_idx=True`` its row is in no group, sets no size, and keeps its input position; an answer per
+    row fills it. An absent group takes ``fill_value`` or the function default. Anything the loop cannot
+    express raises.
     Example: size (2, 3), cell (0, 1) is group 1 in C order and group 2 in F order.
     """
     values_dtype = getattr(a, "dtype", None)
     fill_value = unwrap_scalar_fill(fill_value)
     group_idx = _as_labels(group_idx)
     a = np.asarray(a)
-    # canonical names only, no aliases; a numpy function stands for its name
-    name: str = func if isinstance(func, str) else getattr(func, "__name__", "")
+    # canonical names only, no aliases; a numpy function or a builtin stands for its name
+    name = _resolve_function_name(func)
     if isinstance(func, str) and name not in _REF_FUNCS:
         raise NotImplementedError(REFERENCE_FUNCTION_UNKNOWN.format(func=func))
     # any other callable is the caller's own, called with the values of a group as they are
@@ -1103,8 +1122,8 @@ def aggregate_ref(
     if values_dtype is None:
         check_requested_dtype(name, dtype, a.dtype)
         check_temporal_dtype(name, dtype, a.dtype)
-        check_fill_kind(fill_value, a.dtype)
         if not is_callers:
+            check_fill_kind(fill_value, a.dtype)
             check_complex_dtype(a.dtype, dtype, name)
 
     _refuse_a_topk_out_of_a_matrix(name, len(out_shape) + 1)
@@ -1117,7 +1136,7 @@ def aggregate_ref(
     if a.dtype.kind in TEMPORAL_KINDS and not is_callers:
         _refuse_what_numpy_refuses_of_temporal(name, a.dtype)
         if name in _REF_TEMPORAL_VALUES:
-            fill_value = _temporal_fill_ref(name, fill_value, a.dtype)
+            fill_value = _temporal_fill_ref(name, fill_value, a.dtype, VALUES_SUBJECT)
             dtype = None
 
     _refuse_one_per_item_out_of_a_matrix(name, group_idx.shape[-1], out_shape)
@@ -1140,15 +1159,13 @@ def aggregate_ref(
             return values.astype(np.uint64)
         return values
 
-    # the groups in input order: the arg reductions answer an input position
-    rows_by_group = rows[np.argsort(labels, kind="stable")]
-    bounds = np.r_[0, np.cumsum(np.bincount(labels, minlength=n_groups))]
+    # the groups that have a row, each with its rows in input order (the arg reductions answer an input
+    # position); a label far beyond the rows of the call names no group in between
+    by_group = np.argsort(labels, kind="stable")
+    groups, starts = np.unique(labels[by_group], return_index=True)
     positions = {}
     results = {}
-    for group in range(n_groups):
-        pos = rows_by_group[bounds[group] : bounds[group + 1]]
-        if not pos.size:
-            continue
+    for group, pos in zip(groups.tolist(), np.split(rows[by_group], starts[1:])):
         if name in _REF_SEEDED_BY_FILL:
             fill = default_fill_value(fill_name, a.dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
             value = call(_group_values(pos), pos, fill_value=fill, **kwargs)
@@ -1209,10 +1226,12 @@ def aggregate_ref(
         out_dtype = _resolve_callers_dtype(func, list(results.values()), a.dtype)
     else:
         out_dtype = _resolve_result_dtype(call, a.dtype)
+    if is_callers:
+        # the results of a callable of the caller tell the kind of its fill
+        check_fill_kind(fill_value, out_dtype, CALLABLE_RESULTS_SUBJECT)
     if is_callers and out_dtype.kind in TEMPORAL_KINDS:
         # dates or durations of a callable of the caller: filled as first of them, in their dtype
-        check_fill_kind(fill_value, out_dtype)
-        fill = _temporal_fill_ref("first", fill_value, out_dtype)
+        fill = _temporal_fill_ref("first", fill_value, out_dtype, CALLABLE_RESULTS_SUBJECT)
     else:
         fill, out_dtype = _resolve_fill_and_dtype(
             cast("FuncName", func) if is_callers else fill_name,
@@ -1249,7 +1268,7 @@ def aggregate_ref_along_axis(
     a = np.asarray(a)
     if a.dtype.kind == "O":
         a = _resolve_strings_of_object_column(a)
-    name = func if isinstance(func, str) else getattr(func, "__name__", None)
+    name = _resolve_function_name(func)
     fill_value = unwrap_scalar_fill(kwargs.get("fill_value", DEFAULT_FILL_VALUE))
     _refuse_a_fill_or_dtype(func, name, fill_value, kwargs.get("dtype"), a.dtype)
     _refuse_a_topk_out_of_a_matrix(name, a.ndim + 1)
