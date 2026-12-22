@@ -819,6 +819,9 @@ BEYOND_2_53 = np.array([2**53 + 1, 1, 1, 7])
 SQUARES16 = np.array([181.0, 300.0, 2.0**-14], dtype=np.float16)
 SQUARES32 = np.array([4097.0, 2.0**90, 2.0**-90], dtype=np.float32)
 SQUARES_COMPLEX64 = np.array([1 + 3j, 1j * 2.0**90, 1j * 2.0**-90], dtype=np.complex64)
+# a nan of real values in a complex dtype is nan+0j where the real part does not reach the
+# imaginary one, nan+nanj in a product, which multiplies it into the imaginary part
+_NAN_AMONG_REALS = np.array([1.0, np.nan, 3.0, 0.5])
 _CALLS_COMPUTED_IN_RESULT_DTYPE = [
     *[
         (np.array([0, 0, 1, 0]), values, {"func": func, "dtype": dtype})
@@ -826,6 +829,23 @@ _CALLS_COMPUTED_IN_RESULT_DTYPE = [
         for func in ("prod", "cumprod", "nanprod", "nancumprod")
         for dtype in (np.complex64, np.complex128)
     ],
+    *[
+        (np.array([0, 0, 1, 0]), _NAN_AMONG_REALS, {"func": func, "dtype": dtype, **kwargs})
+        for func, kwargs in (
+            ("sum", {}),
+            ("prod", {}),
+            ("mean", {}),
+            ("median", {}),
+            ("quantile", {"q": 0.5}),
+            ("percentile", {"q": 50}),
+            ("trapezoid", {}),
+        )
+        for dtype in (np.complex64, np.complex128)
+    ],
+    # an infinity as well: the mean and the middle of two values are real quotients
+    *_calls(np.array([np.inf, 2.0, 3.0]), np.array([0, 0, 1]), dtype=np.complex128)(
+        {"func": "mean"}, {"func": "median"}
+    ),
     *_calls(BEYOND_2_53, np.array([0, 0, 0, 2]))(
         {"func": "sum", "fill_value": 1.5},
         {"func": "nansum", "fill_value": 0.5},

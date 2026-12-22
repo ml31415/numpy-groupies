@@ -715,6 +715,8 @@ _REF_FLAGS = frozenset({"all", "any", "nanall", "nanany", "allnan", "anynan"})
 _REF_POSITIONS_AND_COUNTS = frozenset(
     variant for name in ("argmax", "argmin", "len", "nunique") for variant in (name, "nan" + name)
 )
+# the products multiply the real part of a complex number into its imaginary one
+_REF_PRODUCTS = frozenset({"prod", "nanprod", "cumprod", "nancumprod"})
 
 
 def _refuse_a_temporal_fill_of_a_position(name: str | None, fill_value: Any) -> None:
@@ -904,7 +906,11 @@ def _resolve_computing_dtype(
         return None
     else:
         computing = _resolve_dtype_for_fill(own, fill_value)
-    if computing.kind == "c" and own.kind != "c":
+    if computing.kind == "c" and own.kind != "c" and values_dtype.kind != "c" and name not in _REF_PRODUCTS:
+        # real values asked for in a complex dtype: computed as real values in the float dtype of the parts
+        # that holds the answer, and cast, so that the imaginary part of a nan or an infinity is 0
+        computing = np.promote_types(own, np.finfo(computing).dtype)
+    elif computing.kind == "c" and own.kind != "c":
         # a real answer asked for in a complex dtype: computed in the complex dtype whose parts hold it
         # (float64 values with complex64 asked for: in complex128), so that the products keep their
         # complex arithmetic and the answer is rounded once

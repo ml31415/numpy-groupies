@@ -209,6 +209,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 - No implementation warns about a nan or an infinity the arithmetic of a group produces: it is the result, not a fault
   of the call.
 - Complex products use numpy's plain formula in every implementation, on every Python version.
+- A nan or an infinity of real values asked for in a complex dtype has the imaginary part 0 (`nan+0j`) where the
+  real part does not reach the imaginary one, and `nan+nanj` in a product (`prod`, `cumprod` and their nan forms),
+  which multiplies it into the imaginary part; the default fill of a complex result stays `nan+nanj`.
 
 ### Object columns and missing strings
 

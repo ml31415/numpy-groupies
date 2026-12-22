@@ -189,11 +189,11 @@ def _median_reduce_group_factory(ticks: bool, nans: bool) -> Callable[..., None]
             else:
                 out[g] = middle(a_sorted, starts[g], counts[g])
         else:
-            # a nan poisons the group; ``out[g] * nan`` keeps the shape of
-            # the dtype (complex)
+            # a nan poisons the group: a nan of the kind of the values, so
+            # that real values in a complex dtype answer nan+0j
             m = count_valid_plain(g, a_sorted, counts, starts)
             if m == 0:
-                out[g] = out[g] * np.nan
+                out[g] = a_sorted[starts[g]] * np.nan
             else:
                 out[g] = middle(a_sorted, starts[g], m)
 
@@ -342,9 +342,10 @@ def _quantile_reduce_group_factory(nans: bool, scale: float) -> Callable[..., No
             else:
                 out[g] = _quantile_at(buf, 0, m, q * scale, method)
         else:
+            # a nan of the kind of the values poisons the group, as in the median
             m = count_valid_plain(g, a_sorted, counts, starts)
             if m == 0:
-                out[g] = out[g] * np.nan
+                out[g] = a_sorted[starts[g]] * np.nan
             else:
                 out[g] = _quantile_at(a_sorted, starts[g], m, q * scale, method)
 
