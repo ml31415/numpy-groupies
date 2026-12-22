@@ -35,6 +35,7 @@ from numpy_groupies.tests.helpers import (
     not_purepy,
     numpy_dtypes_not_purepy,
     random_values,
+    xfail_when,
 )
 from numpy_groupies.validation import (
     CALLABLE_TAKES_NO_ARGUMENT,
@@ -1014,11 +1015,16 @@ def _values(dtype, n_values=3):
         or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
         or (is_purepy(impl) and (np.asarray(a).dtype.kind in "Mm" or func is _a_date))
         or (func is _first_value_compiled and a.dtype == np.float16 and not is_numba(impl))
-        or (is_numba(impl) and func is _first_value and len(a) == 0 and np.asarray(a).dtype.kind not in "fc")
     ),
     reason="pure python asks the callable an empty list, of no dtype, and takes python number types alone and no "
-    "dates or durations; a function compiled with numba takes no float16 from a python call; numba infers x[0] of "
-    "integers as an integer",
+    "dates or durations; a function compiled with numba takes no float16 from a python call",
+)
+@xfail_when(
+    lambda impl, a, func, kwargs: (
+        is_numba(impl) and func is _first_value and len(a) == 0 and np.asarray(a).dtype.kind not in "fc"
+    ),
+    reason="numba infers the type of x[0] of no integers from their dtype, an integer, and never runs the callable, "
+    "which numpy finds refusing no values",
 )
 def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dtype):
     """The answers of a callable of the caller are of the dtype the callable answers, widened for a fill of the
