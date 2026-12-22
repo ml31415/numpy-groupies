@@ -7,6 +7,7 @@ single value instead of a column) behaves like it does in numpy.
 """
 
 import functools
+import math
 import re
 from dataclasses import dataclass
 from fractions import Fraction
@@ -767,22 +768,38 @@ def test_pure_python_path_refuses_numpy_dtype(func):
 
 
 # values pure python computes exactly where the reference refuses them or rounds them: python ints beyond int64,
-# which numpy reads as objects, and long doubles, which keep their width (float64 would sum the first group to 0)
+# which numpy reads as objects, and long doubles, which keep their width (float64 would sum the first group to 0);
+# a float the ints give beyond the floats is the infinity of its sign, as a float overflow gives it - no other
+# implementation holds such ints
 _EXACT_VALUES = [
-    pytest.param([2**70, 1, 5], [2**70 + 1, 5], id="int beyond int64"),
+    pytest.param([2**70, 1, 5], {}, [2**70 + 1, 5], id="int beyond int64"),
     pytest.param(
         np.array([2**53 + 1, -(2**53), 3], dtype=np.longdouble),
+        {},
         [1.0, 3.0],
         id="long double",
         marks=pytest.mark.skipif(np.finfo(np.longdouble).nmant <= 52, reason="the long double is a float64 here"),
     ),
+    pytest.param([2**1100, 1, 5], {"func": "mean"}, [math.inf, 5.0], id="mean beyond the floats"),
+    pytest.param([-(2**1100), 1, 5], {"func": "nanmedian"}, [-math.inf, 5.0], id="median between two ints"),
+    pytest.param([2**1100, 2**1100, 0, 5], {"func": "median"}, [math.inf, 5.0], id="median of one int"),
+    pytest.param([-(2**1100), 0, 5], {"func": "quantile", "q": 0.25}, [-math.inf, 5.0], id="quantile"),
+    pytest.param([-(2**1098), 3 * 2**1098, 5], {"func": "quantile", "q": 0.25}, [0.0, 5.0], id="quantile inside"),
+    pytest.param([2**1100, 0, 5], {"func": "percentile", "method": "higher"}, [math.inf, 5.0], id="percentile"),
+    pytest.param([2**1100, 1, 5], {"func": "trapezoid"}, [math.inf, 0.0], id="trapezoid"),
+    pytest.param([2**1100, 0, 0, 5], {"func": "skew"}, [math.nan, math.nan], id="skew"),
+    pytest.param([2**1100, 0, 0, 0, 5], {"func": "nankurt"}, [math.nan, math.nan], id="kurt"),
+    pytest.param([2**1100, 1, 5], {"dtype": float}, [math.inf, 5.0], id="sum in float"),
+    pytest.param([-(2**1100), 1, 5], {"dtype": complex}, [complex(-math.inf), 5 + 0j], id="sum in complex"),
 ]
 
 
-@pytest.mark.parametrize(("values", "desired"), _EXACT_VALUES)
-def test_pure_python_path_computes_exactly(values, desired):
-    actual = npg_purepy.aggregate(np.array([0, 0, 1]), values, func="sum")
-    assert actual == desired
+@pytest.mark.parametrize(("values", "kwargs", "desired"), _EXACT_VALUES)
+def test_pure_python_path_computes_exactly(values, kwargs, desired):
+    """The last value is a group of its own, the others are one."""
+    group_idx = [0] * (len(values) - 1) + [1]
+    actual = npg_purepy.aggregate(group_idx, values, **{"func": "sum"} | kwargs)
+    np.testing.assert_equal(actual, desired)
     assert [type(value) for value in actual] == [type(value) for value in desired]
 
 
