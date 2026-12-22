@@ -78,10 +78,10 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 - Without `dtype=` the result has the dtype derived from the function and the values.
 - **Integer sums widen by the number of rows.** A `sum`, `nansum`, `cumsum` or `nancumsum` of flags or of integers
   narrower than 64 bits returns the narrowest of the dtype of the values, `int32` and `int64` (`uint32` and `uint64` for
-  unsigned values, `int8` upward for flags) that holds the number of rows of the call times the largest value of the
-  dtype of the values (for flags: the number of rows). Where no integer dtype holds it, the result is `float64`, never
-  `float32`. A sum therefore cannot overflow where a wider integer exists, and a sum of flags is an integer, never
-  `bool`.
+  unsigned values, `int8` upward for flags) that holds the number of rows of the call times the smallest and times the
+  largest value of the dtype of the values (for flags: the number of rows). Where no integer dtype holds it, the result
+  is `float64`, never `float32`. A sum therefore cannot overflow where a wider integer exists, and a sum of flags is an
+  integer, never `bool`.
 - An overflow inside the derived dtype itself (a sum beyond `int64`, the integer samples a `trapezoid` adds in it)
   wraps silently, as in numpy. This is a design decision; the pure Python implementation computes with Python integers
   and stays exact.

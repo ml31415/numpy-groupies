@@ -917,9 +917,24 @@ _LADDER_EDGES = [
     (np.bool_, 0, 1, np.int8),
     (np.int8, 1, 0, np.int8),
     (np.int8, 1, 1, np.int32),
+    # the negative end of int8 decides: int32 holds the sum of 2**24 rows of -128, not of one row more
+    (np.int8, 2**24, 0, np.int32),
+    (np.int8, 2**24, 1, np.int64),
 ]
+# the rows beyond which a case of the ladder takes seconds
+_LADDER_MANY_ROWS = 2**20
 
 
+def _is_repeated_case_of_many_rows(impl, func, fill_value, size, in_groups, skipped, labels_dtype):
+    """Whether a case of many rows is one of the repeats its seconds are not spent on: of them, the plain
+    sum and running sum of numpy and numba run; pure python, which derives no dtype, takes seconds alone."""
+    if in_groups + skipped <= _LADDER_MANY_ROWS:
+        return False
+    is_plain = fill_value is DEFAULT_FILL_VALUE and size is None and labels_dtype is np.int32
+    return is_purepy(impl) or func.startswith("nan") or not is_plain
+
+
+@deselect_when(_is_repeated_case_of_many_rows, reason="see _is_repeated_case_of_many_rows")
 @pytest.mark.parametrize("func", ["sum", "nansum", "cumsum", "nancumsum"])
 @pytest.mark.parametrize("fill_value", [DEFAULT_FILL_VALUE, 100, 200])
 @pytest.mark.parametrize("size", [None, 2])
@@ -938,13 +953,12 @@ def test_derived_dtype_counts_all_rows_of_the_call(
     group_idx = np.r_[np.zeros(in_groups, int), -np.ones(skipped, int)].astype(labels_dtype)
     values = np.ones(in_groups + skipped, values_dtype)
     kwargs = {"func": func, "size": size, "skip_negative_idx": True, "fill_value": fill_value}
-    _assert_same_result_and_dtype(
-        impl, impl.aggregate(group_idx, values, **kwargs), npg_numpy.aggregate(group_idx, values, **kwargs)
-    )
+    actual = impl.aggregate(group_idx, values, **kwargs)
+    _assert_same_result_and_dtype(impl, actual, npg_numpy.aggregate(group_idx, values, **kwargs))
     if not is_purepy(impl):
-        # (200 is no int8: a sum of int8 widens to int32 for it)
-        desired = np.int32 if fill_value == 200 else ladder_dtype
-        assert np.asarray(impl.aggregate(group_idx, values, **kwargs)).dtype == desired
+        # (200 is no int8: a sum of int8 widens to int32 for it, a wider one holds it)
+        desired = np.promote_types(ladder_dtype, np.int32) if fill_value == 200 else ladder_dtype
+        assert np.asarray(actual).dtype == desired
 
 
 @not_purepy("the pure python backend takes no labels of more dimensions and no axis")

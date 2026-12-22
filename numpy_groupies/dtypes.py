@@ -4,7 +4,7 @@ values, temporal facts.
 The result dtype of a group depends on the input dtype, the function and the requested dtype. A sum or
 running sum of flags or of integers narrower than 64 bits widens to the narrowest of the dtype of the
 values, int32 and int64 (uint32 and uint64 for unsigned values) that holds the number of rows times the
-largest value of the dtype, float64 where no integer dtype holds it (``minimum_dtype``).
+smallest and times the largest value of the dtype, float64 where no integer dtype holds it (``minimum_dtype``).
 """
 
 import functools
@@ -291,8 +291,11 @@ def resolve_output_dtype(
             # already the widest (TODO: strictly speaking it might need float)
             return a_dtype
         if np.issubdtype(a_dtype, np.integer):
-            maxval = np.iinfo(a_dtype).max * n_rows
-            return minimum_dtype(maxval, a_dtype)
+            # the sums reach from the rows times the smallest to the rows times the largest value; a signed
+            # dtype reaches one further at its negative end, so a dtype holding that sum holds the largest too
+            info = np.iinfo(a_dtype)
+            farthest = info.min if a_dtype.kind == "i" else info.max
+            return minimum_dtype(farthest * n_rows, a_dtype)
         if np.issubdtype(a_dtype, np.bool_):
             # a sum of flags is a number, never bool
             return minimum_dtype(n_rows, np.int8)
