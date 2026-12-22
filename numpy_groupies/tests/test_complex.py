@@ -11,6 +11,7 @@ from numpy_groupies.tests.helpers import (
     impl_name,
     is_purepy,
     numpy_dtypes_not_purepy,
+    xfail_when,
 )
 
 # no implementation warns about the nan of a group's arithmetic
@@ -171,9 +172,9 @@ _SCALED_CASES = {"mean-real-nan", "trapezoid-real-nan"}
 @deselect_when(
     lambda impl, form: form == _LIST and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
 )
-@deselect_when(
+@xfail_when(
     lambda impl, case: impl_name(impl) == "numpy" and case in _SCALED_CASES,
-    reason="numpy's complex division and scaling carry a nan into the other part, which the numpy implementation keeps",
+    reason="numpy turns the real divisor or factor into a complex one first, numpy/numpy#20332",
 )
 @deselect_when(
     lambda impl, case: is_purepy(impl) and case in _SCALED_CASES,

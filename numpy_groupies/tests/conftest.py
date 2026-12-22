@@ -68,17 +68,22 @@ def pytest_generate_tests(metafunc):
     metafunc.definition.add_marker(only, append=False)
 
 
+def _hit_markers(item, params, name):
+    """The marks ``name`` of the test (:mod:`.helpers`) whose predicate answers True for the parameters of the case."""
+    return [
+        marker
+        for marker in item.iter_markers(name)
+        if marker.args[0](**{param: params[param] for param in inspect.signature(marker.args[0]).parameters})
+    ]
+
+
 def _is_deselected_case(item, params):
     """Whether a case cannot run at all: its backend is not installed, or
     any ``deselect_when`` mark of the test (:mod:`.helpers`) answers True for
     its parameters."""
     if "impl" in params and params["impl"] is None:
         return True
-    predicates = [marker.args[0] for marker in item.iter_markers("deselect_when")]
-    return any(
-        predicate(**{name: params[name] for name in inspect.signature(predicate).parameters})
-        for predicate in predicates
-    )
+    return bool(_hit_markers(item, params, "deselect_when"))
 
 
 def _seeded_generator(request, name: str) -> np.random.Generator:
@@ -194,11 +199,12 @@ def scaled_block(block, n_values):
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config, items):
-    """Deselect cases that cannot run, mark the numba large sweep ``mt``, group tests by function for xdist.
+    """Deselect cases that cannot run, mark the expected failures and the numba large sweep ``mt``, group tests
+    by function for xdist.
 
     Deselected: a backend that is not installed, a ``deselect_when`` hit, an ``impl``/``func`` pair the
-    dispatch lacks, the large sweep size for purepy. ``tryfirst``: the xdist worker reads the groups in
-    a hook of the same name.
+    dispatch lacks, the large sweep size for purepy. A ``xfail_when`` hit is a strict ``xfail``.
+    ``tryfirst``: the xdist worker reads the groups in a hook of the same name.
     """
     removed, kept = [], []
     for item in items:
@@ -218,6 +224,8 @@ def pytest_collection_modifyitems(config, items):
         ):
             removed.append(item)
             continue
+        for marker in _hit_markers(item, params, "xfail_when"):
+            item.add_marker(pytest.mark.xfail(reason=marker.kwargs["reason"], strict=True))
         if "impl" in params and is_numba(params["impl"]) and params.get("n_values", 0) > SWEEP_SIZES["small"]:
             item.add_marker(pytest.mark.mt)
         group = _group_of(item, params)

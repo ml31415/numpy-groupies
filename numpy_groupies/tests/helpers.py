@@ -270,6 +270,14 @@ def deselect_when(predicate, reason=None):
     return pytest.mark.deselect_when.with_args(predicate, reason=reason)
 
 
+def xfail_when(predicate, reason=None):
+    """The mark that expects the cases for which ``predicate`` (parameters by name) answers True to fail, strictly.
+
+    For an accepted deviation of one implementation: the case still runs, and passes the day the deviation goes.
+    """
+    return pytest.mark.xfail_when.with_args(predicate, reason=reason)
+
+
 # the cases of a test with a ``dtype`` parameter that the pure python backend refuses: a dtype of numpy,
 # where it takes the python number types alone
 numpy_dtypes_not_purepy = deselect_when(is_numpy_dtype_for_purepy, reason="pure python takes python number types alone")

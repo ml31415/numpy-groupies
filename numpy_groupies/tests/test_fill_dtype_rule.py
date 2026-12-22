@@ -394,6 +394,10 @@ _ANSWERED_CALLS = [
     # a real result of real values asked for in a complex dtype is computed in the complex dtype whose parts
     # hold them: float64 values that float32 does not tell apart are not rounded first, the result rounded once
     *_calls(np.array([2.0**24 + 1, 2.0**24 + 3, 5.0]), dtype=np.complex64)({"func": "var"}, {"func": "nanstd"}),
+    # real values in python's complex: real products, the imaginary part of a nan or an infinity 0
+    *_calls(np.array([np.nan, 2.0, np.inf, 2.0]), np.array([0, 0, 1, 1]), dtype=complex)(
+        {"func": "prod"}, {"func": "cumprod"}, {"func": "nanprod"}, {"func": "nancumprod"}
+    ),
     # the default fill of the dtype asked for, a python type as the dtype
     *_calls(INTS)(
         {"func": "first", "dtype": np.int16},
@@ -676,8 +680,15 @@ def _describe_keyword(value):
 def _assert_same_result_and_dtype(impl, actual, desired, dtype=None):
     """The answer of a backend is the one of the measure, in its values and
     in its dtype - pure python's in the python numbers of the kind of that
-    dtype, all of one kind, with ``dtype`` and without."""
-    np.testing.assert_array_equal(np.asarray(actual, dtype=desired.dtype), desired)
+    dtype, all of one kind, with ``dtype`` and without.  A complex answer
+    part by part: a nan in one part is a nan of the whole number to numpy's
+    testing, whatever the other part holds."""
+    actual_array = np.asarray(actual, dtype=desired.dtype)
+    if desired.dtype.kind == "c":
+        np.testing.assert_array_equal(actual_array.real, desired.real)
+        np.testing.assert_array_equal(actual_array.imag, desired.imag)
+    else:
+        np.testing.assert_array_equal(actual_array, desired)
     if dtype is not None or is_purepy(impl):
         assert_requested_dtype(impl, actual, desired.dtype)
     else:

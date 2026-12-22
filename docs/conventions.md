@@ -216,10 +216,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   `[1+infj, 3+infj]` is `2+infj`. Real values asked for in a complex dtype are real values in every function, and
   keep the imaginary part 0: the `mean` of `[nan, 2.]` is `nan+0j`, and their products (`prod`, `cumprod` and their
   nan forms) are the real product cast once, `nan+0j` and `inf+0j` of `[nan, 2.]` and `[inf, 2.]`; a complex fill
-  fills the groups without a value. numpy gives `nan+nanj` for the `mean` of both, as it turns the real number into
-  a complex one first (numpy/numpy#20332), and so does numba's own arithmetic (numba/numba#10780); the NumPy
-  implementation keeps what numpy gives where it divides or scales complex values, the one exception. The default
-  fill of a complex result stays `nan+nanj`.
+  fills the groups without a value. numpy and numba's own arithmetic turn the real number into a complex one first
+  (numpy/numpy#20332, numba/numba#10780); the one exception is the NumPy implementation, whose `mean` and `trapezoid`
+  of complex values give what numpy gives. The default fill of a complex result stays `nan+nanj`.
 
 ### Object columns and missing strings
 
@@ -289,3 +288,5 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   collected, or deselected, but never skipped: `@deselect_when(<predicate of its parameters>, reason=...)`
   (`tests/helpers.py`). What depends on the environment (an optional package, the number of threads) keeps pytest's
   usual `importorskip` / `skipif`.
+- An accepted deviation of one implementation is expected to fail, strictly, so that it shows when it goes:
+  `@xfail_when(<predicate of its parameters>, reason=...)` (`tests/helpers.py`), with the upstream issue as reason.
