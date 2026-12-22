@@ -902,7 +902,7 @@ _first_value_compiled = nb.njit(_first_value)
 
 
 def _first_value_named_sum(group):
-    return group[0]
+    return _first_value(group)
 
 
 # a callable of the caller named like a function of the package is called as it is

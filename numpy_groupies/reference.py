@@ -877,7 +877,7 @@ def _tick_of_fill_ref(fill_value: Any, values_dtype: np.dtype, subject: str) -> 
     return first
 
 
-def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype, subject: str = VALUES_SUBJECT) -> np.generic:
+def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype, subject: str) -> np.generic:
     """The fill as a scalar of the values' unit (``subject``: of the results of a callable).
 
     A date or duration is read in that unit, an integer is a tick; the missing fill is NaT (or the unit's
@@ -1091,10 +1091,11 @@ def aggregate_ref(
     """``aggregate(group_idx, a, func=func, ...)`` computed one group at a time.
 
     ``func`` is a name or a callable (a numpy function or a builtin stands for the name it carries; any other
-    callable is the caller's own, called with the values of a group, ``_resolve_callers_dtype``). Labels may have one or
-    two dimensions (cells numbered in ``order``). A negative label is refused; with ``skip_negative_idx=True``
-    its row is in no group, sets no size, and keeps its input position; an answer per row fills it. An absent
-    group takes ``fill_value`` or the function default. Anything the loop cannot express raises.
+    callable is the caller's own, called with the values of a group, ``_resolve_callers_dtype``). Labels may
+    have one or two dimensions (cells numbered in ``order``). A negative label is refused; with
+    ``skip_negative_idx=True`` its row is in no group, sets no size, and keeps its input position; an answer per
+    row fills it. An absent group takes ``fill_value`` or the function default. Anything the loop cannot
+    express raises.
     Example: size (2, 3), cell (0, 1) is group 1 in C order and group 2 in F order.
     """
     values_dtype = getattr(a, "dtype", None)
@@ -1140,7 +1141,7 @@ def aggregate_ref(
     if a.dtype.kind in TEMPORAL_KINDS and not is_callers:
         _refuse_what_numpy_refuses_of_temporal(name, a.dtype)
         if name in _REF_TEMPORAL_VALUES:
-            fill_value = _temporal_fill_ref(name, fill_value, a.dtype)
+            fill_value = _temporal_fill_ref(name, fill_value, a.dtype, VALUES_SUBJECT)
             dtype = None
 
     _refuse_one_per_item_out_of_a_matrix(name, group_idx.shape[-1], out_shape)

@@ -151,8 +151,9 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   for a float or complex result, `0` for an integer one, `False` for a flag, `""` for strings, `NaT` for dates and
   durations), so `np.sum(x)` of integers returns `int64`. A fill of the caller that the result does not hold widens it
   as for the named functions (`fill_value=np.nan` gives `float64`), or is refused where they refuse it (a complex fill
-  of real results, a nan among flags); the NumPy implementation refuses it after the callable has run, as only its
-  results tell the dtype.
+  of real results, a nan among flags, a date among numbers); the NumPy implementation refuses it after the callable
+  has run, as only its results tell the dtype. The kind of the fill is asked of the results, not of the values: a
+  date fills dates the callable makes of numbers, and is no fill of numbers it makes of dates.
 - For `float16` values Numba computes on `float32` and rounds a `float32` result back.
 - A callable Numba cannot compile (a callable object, a `functools.partial`, `np.ptp`, a function it fails to compile
   for the values), and a call whose result its loop cannot store (no number or flag, a `dtype=` of no number or
@@ -165,7 +166,8 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
 
 ### Fill values
 
-- The fill is checked first, before the input, in every implementation.
+- The fill is checked first, before the input, in every implementation; the fill of a callable of the caller is
+  checked against its results ([above](#callables-of-the-caller)).
 - **A fill is never cut. It is decided by its value**: a number is taken where the dtype of the result holds its value
   exactly, so `3.0` among integers is the integer `3`, and a complex fill with a zero imaginary part is the real number
   it holds. A 0-d array is the scalar it holds.

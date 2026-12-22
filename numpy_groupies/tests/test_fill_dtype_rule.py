@@ -54,7 +54,8 @@ SPREAD_OF_SQUARES_BEYOND_FLOAT16 = np.array([200.0, -200.0, 200.0, -200.0], dtyp
 # integers whose squares int64 does not hold, where a float dtype asked for does
 SQUARES_BEYOND_INT64 = np.array([2**40, 3, 2**40 + 1])
 # labels far beyond the rows of a call, whose groups the memory does not hold (or, along an axis, those of every
-# column), for a result per row, which has no cell per group
+# column), for a result per row, which has no cell per group; a call is told by these very arrays
+# (``_is_numba_sparse_call``), which ``_calls`` hands on as they are
 SPARSE_LABELS = np.array([0, 2**62, 1])
 SPARSE_LABELS_ALONG_AXIS = np.array([0, 2**40, 1])
 # the rows of one group beyond what a narrow integer dtype holds: their

@@ -183,8 +183,8 @@ def resolve_call_fill_value(
     func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None
 ) -> AFillValue:
     """The fill value as the call takes it, after the checks that need no input: ``None``, the kind of the
-    fill against the values (where they have a dtype, of a named function), the integer rule of positions and counts, the
-    requested dtype against the function, and the fill against the requested dtype.
+    fill against the values (where they have a dtype, of a named function), the integer rule of positions and
+    counts, the requested dtype against the function, and the fill against the requested dtype.
 
     Positions and counts take the integer the fill is decided to be
     (``validation.resolve_position_or_count_fill``).  Memoized for hashable arguments, the type of the fill
