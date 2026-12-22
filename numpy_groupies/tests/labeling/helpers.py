@@ -41,6 +41,8 @@ SMALL_COLUMN_NAMES = (
     "bytes",
     "objects",
     "strided",
+    "big-endian float64",
+    "big-endian unicode",
     "empty float",
     "empty unicode",
     "empty objects",
@@ -76,6 +78,9 @@ def compose_small_columns(rng: np.random.Generator) -> dict[str, np.ndarray]:
         "bytes": np.array([f"k{i}".encode() for i in rng.integers(0, 60, _ROWS)]),
         "objects": np.array([f"k{i}" for i in rng.integers(0, 60, _ROWS)], dtype=object),
         "strided": rng.integers(0, 50, 2 * _ROWS)[::2],
+        # labelled as the native column, the uniques native with it
+        "big-endian float64": np.round(rng.standard_normal(_ROWS), 1).astype(">f8"),
+        "big-endian unicode": np.array([f"k{i}" for i in rng.integers(0, 60, _ROWS)], dtype=">U3"),
         "empty float": np.array([]),
         "empty unicode": np.array([], dtype="U4"),
         "empty objects": np.array([], dtype=object),
@@ -84,7 +89,9 @@ def compose_small_columns(rng: np.random.Generator) -> dict[str, np.ndarray]:
 
 
 # the columns numba has no type for: jitted code cannot hold them
-NO_NUMBA_TYPE = frozenset({"float16", "longdouble", "objects", "empty objects"})
+NO_NUMBA_TYPE = frozenset(
+    {"float16", "longdouble", "objects", "empty objects", "big-endian float64", "big-endian unicode"}
+)
 
 
 def key_columns(rng: np.random.Generator, rows: int, groups: int | None) -> dict[str, np.ndarray]:

@@ -12,7 +12,7 @@ import numpy.typing as npt
 
 from numpy_groupies.driver import resolve_dtype_and_fill
 from numpy_groupies.dtypes import TEMPORAL_KINDS, cast_into_requested, has_wide_longdouble
-from numpy_groupies.inputs import resolve_value_column
+from numpy_groupies.inputs import cast_into_native_order, resolve_value_column
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar
@@ -109,7 +109,7 @@ def resolve_kernel_inputs(group_idx: Any, a: Any) -> tuple[Any, Any]:
         raise ValueError(_SCALAR_INPUT)
     if ndim_group_idx != 1 or ndim_a != 1:
         raise ValueError(f"{FLAT_INPUT} - use aggregate() for an axis or an indexed group_idx")
-    group_idx = np.ascontiguousarray(group_idx)
+    group_idx = cast_into_native_order(np.ascontiguousarray(group_idx))
     a = resolve_value_column(np.ascontiguousarray(a))
     if not is_integer_dtype(group_idx.dtype):
         # the same complaint the python-level call makes about the labels

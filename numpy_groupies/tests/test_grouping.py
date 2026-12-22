@@ -41,11 +41,15 @@ def test_groupby_first_appearance_order():
     assert actual["i"].tolist() == [4, 7, 4]
 
 
-def test_groupby_several_keys():
-    actual = npg.groupby(DATA, ["key", "num"])["i"].sum()
+@pytest.mark.parametrize("byteorder", ["=", ">"])
+def test_groupby_several_keys(byteorder):
+    # keys of another byte order, labelled ("key") and taken as labels ("num"), answer as the native ones
+    data = {name: DATA[name].astype(DATA[name].dtype.newbyteorder(byteorder)) for name in ("key", "num", "i")}
+    actual = npg.groupby(data, ["key", "num"])["i"].sum()
     assert actual["key"].tolist() == ["a", "a", "b", "c"]
     assert actual["num"].tolist() == [1, 2, 2, 1]
     assert actual["i"].tolist() == [2, 5, 4, 4]
+    assert actual["key"].dtype.isnative and actual["num"].dtype.isnative
 
 
 def test_groupby_keys_as_array():

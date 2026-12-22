@@ -39,6 +39,20 @@ from numpy_groupies.validation import (
 )
 
 
+def cast_into_native_order(x: Any) -> Any:
+    """An array of a non-native byte order cast into the native one, anything else as it is (a native
+    array without a copy).  Numba compiles no other byte order.  ``array([1], dtype='>i8')`` becomes
+    ``array([1])``.
+    """
+    try:
+        if x.dtype.isnative:
+            return x
+    except AttributeError:
+        # no array, or a dtype of another library
+        return x
+    return x.astype(x.dtype.newbyteorder("="))
+
+
 def resolve_value_column(a: Any) -> Any:
     """The values of a call in native byte order, an object column cast into numpy's dtype of strings;
     any other values as they are.
@@ -55,7 +69,7 @@ def resolve_value_column(a: Any) -> Any:
     """
     dtype = getattr(a, "dtype", None)
     if not getattr(dtype, "isnative", True):
-        return a.astype(a.dtype.newbyteorder("="))
+        return cast_into_native_order(a)
     if getattr(dtype, "kind", None) != "O":
         return a
     values = np.asarray(a)

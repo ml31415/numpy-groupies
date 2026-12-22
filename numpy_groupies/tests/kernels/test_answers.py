@@ -143,6 +143,9 @@ def test_float_ops_match_layer2(name, kwargs):
     desired = layer2_result(name, FLOAT_A, **kwargs)
     np.testing.assert_allclose(kernel_result(name, FLOAT_A, **kwargs), desired, equal_nan=True)
     np.testing.assert_allclose(python_kernel_result(name, FLOAT_A, **kwargs), desired, equal_nan=True)
+    # labels and values of another byte order answer as the native ones
+    big_endian = python_kernel_result(name, FLOAT_A.astype(">f8"), group_idx=GROUP_IDX.astype(">i8"), **kwargs)
+    np.testing.assert_allclose(big_endian, desired, equal_nan=True)
 
 
 @pytest.mark.parametrize("name", ["percentile", "nanpercentile"])
