@@ -1,9 +1,8 @@
 """The helpers of the operations of the pure python implementation: what a value is, the order of values
-python cannot compare, and the arithmetic python numbers and numpy scalars do not share."""
+python cannot compare, and the arithmetic of complex numbers, alike on every python version."""
 
 from __future__ import annotations
 
-import numbers
 import operator
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, TypeVar
@@ -12,33 +11,11 @@ OrderKey = Callable[[Any], Any]
 Ordered = TypeVar("Ordered")
 
 
-# integers and flags: python ints do not wrap
-
-
-def is_integer(value: Any) -> bool:
-    """Whether the value is an integer; a numpy bool counts as one although it is no ``numbers.Integral``."""
-    return isinstance(value, numbers.Integral) or getattr(getattr(value, "dtype", None), "kind", None) == "b"
-
-
-def extract_exact_integers(x: Sequence[Any]) -> list[int] | None:
-    """The values as python ints where all are integers or flags, else None: python ints do not wrap,
-    and a sum, a running sum or a product of flags is an integer."""
-    if all(is_integer(val) for val in x):
-        return [int(val) for val in x]
-    return None
-
-
-def widen_integers(x: Sequence[Any]) -> list[Any]:
-    """The values of the group, integers and flags as python ints."""
-    ints = extract_exact_integers(x)
-    return list(x) if ints is None else ints
-
-
 # the order of values python cannot compare: numpy's order of complex values
 
 
 def is_complex(value: Any) -> bool:
-    """Whether the value is complex, a numpy complex64 included."""
+    """Whether the value is complex, a numpy complex long double included."""
     return isinstance(value, complex) or getattr(getattr(value, "dtype", None), "kind", None) == "c"
 
 
@@ -95,27 +72,46 @@ def compute_deviations(values: list[float]) -> list[float]:
     return [dev - mean for dev in devs]
 
 
-def multiply(left: Any, right: Any) -> Any:
-    """Product of two values; python complex numbers use numpy's plain formula ``(ac - bd) + (ad + bc)j``,
-    where python 3.14 and later multiply differently. 1 is no identity of that product:
-    ``(1+0j) * (inf+infj)`` is ``nan+nanj``.
+def is_real_number(value: Any) -> bool:
+    return isinstance(value, (int, float))
+
+
+def sum_squared_magnitudes(values: Iterable[Any]) -> Any:
+    """The sum of the squared magnitudes of the values, exact for python ints; a complex value is squared as
+    numpy squares it, ``re * re + im * im``. A square beyond the floats is an infinity, where python's ``**``
+    raises an OverflowError.
     """
-    if type(left) is not complex and type(right) is not complex:
-        return left * right
-    if hasattr(right, "dtype"):
-        return right * left
-    if hasattr(left, "dtype"):
-        return left * right
-    left, right = complex(left), complex(right)
-    return complex(
-        left.real * right.real - left.imag * right.imag,
-        left.real * right.imag + left.imag * right.real,
-    )
+    return sum(val * val if is_real_number(val) else val.real * val.real + val.imag * val.imag for val in values)
 
 
-def resolve_multiplication(values: Sequence[Any]) -> Callable[[Any, Any], Any]:
-    """``multiply`` where a python complex is among the values, ``operator.mul`` otherwise."""
-    return multiply if complex in map(type, values) else operator.mul
+def select_sum_start(values: Sequence[Any], real_zero: Any = 0) -> Any:
+    """The zero a sum of the values starts at, alike on every python version: the complex zero for python
+    complex values, so that a negative zero part stays as in numpy's sum (python adds a real and a complex
+    number part by part from 3.14 on); ``real_zero`` for any other values."""
+    return 0j if values and type(values[0]) is complex else real_zero
+
+
+def multiply(value: Any, factor: Any) -> Any:
+    """``value * factor``, alike on every python version: a python complex by a real factor part by part, two
+    python complex numbers by numpy's plain formula ``(ac - bd) + (ad + bc)j``; a real value by any factor (a
+    complex ``dx`` of a real group) as python multiplies them."""
+    if type(value) is not complex:
+        return value * factor
+    if type(factor) is complex:
+        return complex(
+            value.real * factor.real - value.imag * factor.imag,
+            value.real * factor.imag + value.imag * factor.real,
+        )
+    if is_real_number(factor):
+        return complex(value.real * factor, value.imag * factor)
+    return value * factor
+
+
+def divide(value: Any, divisor: Any) -> Any:
+    """``value / divisor``, alike on every python version: a python complex by a real number part by part."""
+    if type(value) is complex and is_real_number(divisor):
+        return complex(value.real / divisor, value.imag / divisor)
+    return value / divisor
 
 
 def propagate_nan(reduction: Callable[[Sequence[Any]], Any]) -> Callable[[Sequence[Any]], Any]:

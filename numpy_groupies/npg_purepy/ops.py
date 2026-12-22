@@ -14,15 +14,15 @@ from numpy_groupies.npg_purepy.helpers import (
     OrderKey,
     compose_value_key,
     compute_deviations,
-    extract_exact_integers,
+    divide,
     extract_values_of_pairs,
     is_complex,
     is_preceding,
     multiply,
     propagate_nan,
-    resolve_multiplication,
     retry_in_numpy_order,
-    widen_integers,
+    select_sum_start,
+    sum_squared_magnitudes,
 )
 from numpy_groupies.validation import check_quantile_arguments
 
@@ -31,8 +31,7 @@ ARITHMETIC_WARNINGS = "(invalid value|overflow|divide by zero) encountered"
 
 
 def _sum(x: Sequence[Any]) -> Any:
-    ints = extract_exact_integers(x)
-    return sum(x) if ints is None else sum(ints)
+    return sum(x, select_sum_start(x))
 
 
 def _nunique(x: Sequence[Any]) -> int:
@@ -60,14 +59,13 @@ def _array(x: Sequence[Any]) -> Sequence[Any]:
 
 
 def _mean(x: Sequence[Any]) -> Any:
-    ints = extract_exact_integers(x)
-    return sum(x) / len(x) if ints is None else sum(ints) / len(x)
+    return divide(_sum(x), len(x))
 
 
 def _median(x: Sequence[Any]) -> Any:
     if any(v != v for v in x):
         # a nan poisons the group, shaped like the values (complex for a complex group)
-        return x[0] * math.nan
+        return multiply(x[0], math.nan)
     srt = _sorted_values(x)
     mid = len(srt) // 2
     if len(srt) % 2 == 1:
@@ -102,11 +100,11 @@ def _kurt(x: Sequence[Any]) -> Any:
     return n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
 
 
-def _trapezoid(x: Sequence[Any], dx: float = 1.0) -> float:
-    s = 0.0
-    for prev, cur in itertools.pairwise(widen_integers(x)):
-        s += 0.5 * (prev + cur)
-    return s * dx
+def _trapezoid(x: Sequence[Any], dx: float = 1.0) -> Any:
+    s: Any = select_sum_start(x, 0.0)
+    for prev, cur in itertools.pairwise(x):
+        s += multiply(prev + cur, 0.5)
+    return multiply(s, dx)
 
 
 def _var(x: Sequence[Any], ddof: int = 0) -> Any:
@@ -114,14 +112,11 @@ def _var(x: Sequence[Any], ddof: int = 0) -> Any:
     if len(x) - ddof <= 0:
         # no degrees of freedom: the group takes the fill
         return None
-    ints = extract_exact_integers(x)
-    if ints is not None:
-        origin = ints[0]
-        devs = [val - origin for val in ints]
-        mean = sum(devs) / len(devs)
-        return sum(abs(dev - mean) ** 2 for dev in devs) / (len(x) - ddof)
-    mean = _mean(x)
-    return sum(abs(xx - mean) ** 2 for xx in x) / (len(x) - ddof)
+    values = x
+    if all(isinstance(val, int) for val in x):
+        values = [val - x[0] for val in x]
+    mean = _mean(values)
+    return sum_squared_magnitudes(val - mean for val in values) / (len(x) - ddof)
 
 
 def _std(x: Sequence[Any], ddof: int = 0) -> Any:
@@ -133,21 +128,14 @@ def _std(x: Sequence[Any], ddof: int = 0) -> Any:
 
 def _sum_of_squares(x: Sequence[Any]) -> Any:
     """The sum of the squared magnitudes of the group, exact for python ints."""
-    ints = extract_exact_integers(x)
-    if ints is not None:
-        return sum(val * val for val in ints)
-    return sum(abs(xx) ** 2 for xx in x)
+    return sum_squared_magnitudes(x)
 
 
 def _prod(x: Sequence[Any]) -> Any:
-    # python ints do not wrap
-    ints = extract_exact_integers(x)
-    if ints is not None:
-        return math.prod(ints)
-    # numpy's complex product starts at 1+0j (``multiply``)
+    # numpy's complex product starts at 1+0j (``multiply``); python ints do not wrap
     if any(is_complex(val) for val in x):
         return functools.reduce(multiply, x, 1 + 0j)
-    return functools.reduce(operator.mul, x)
+    return math.prod(x)
 
 
 def _anynan(x: Sequence[Any]) -> bool:
@@ -281,12 +269,12 @@ def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
     check_quantile_arguments("quantile", q, method)
     if any(val != val for val in x):
         # any nan poisons the whole group, shaped like the values
-        return x[0] * math.nan
+        return multiply(x[0], math.nan)
     values = _sorted_values(x)
     lower_index, upper_index, gamma = _quantile_neighbours(len(values), q, method)
     if lower_index == upper_index:
         # a value of the group, as a float like the other implementations answer it
-        return values[lower_index] * 1.0
+        return multiply(values[lower_index], 1.0)
     # exact for integers (``interpolation``)
     return interpolate(values[lower_index], values[upper_index], gamma)
 
@@ -299,18 +287,18 @@ def _percentile(x: Sequence[Any], q: float = 50.0, method: str = "linear") -> An
 def _cumsum(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
     """The running sum of the group; a nan carries."""
     # the first value starts the sum as it is (0 + -0.0 is 0.0)
-    return list(itertools.accumulate(widen_integers(x)))
+    return list(itertools.accumulate(x))
 
 
 def _nancumsum(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
     """The running sum of the group, a nan counted as 0 (as ``np.nancumsum``)."""
-    return list(itertools.accumulate(val if val == val else 0 for val in widen_integers(x)))
+    zero = select_sum_start(x)
+    return list(itertools.accumulate(val if val == val else zero for val in x))
 
 
 def _cumprod(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
     """The running product of the group, started by its first value (``multiply``)."""
-    values = widen_integers(x)
-    return list(itertools.accumulate(values, resolve_multiplication(values)))
+    return list(itertools.accumulate(x, multiply))
 
 
 def _nancumprod(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
@@ -318,9 +306,7 @@ def _nancumprod(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[An
     out: list[Any] = []
     running: Any = 1
     seen = False
-    values = widen_integers(x)
-    multiply = resolve_multiplication(values)
-    for val in values:
+    for val in x:
         if val == val:
             running = multiply(running, val) if seen else val
             seen = True

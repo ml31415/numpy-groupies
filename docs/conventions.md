@@ -253,6 +253,11 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   `complex`), by the rules above (a float result takes no `int`, a fill is checked against the type), and without a
   dtype of the kind of the result. Python numbers have no width: it computes exactly, and it does not compute in a wider
   type asked for or widened for a fill.
+- It computes on Python numbers: the numbers of the values are read as the Python numbers of their kind before
+  anything is computed, so `float16` and `float32` values are computed in the width of a Python float; a
+  `long double` stays as it is; a list holding a complex number is one column of complex numbers, as NumPy reads it. A
+  sum of complex numbers starts at the complex zero, so a zero part keeps the sign NumPy gives it on every Python
+  version. A callable of the caller gets the values as they are.
 - **`dtype=` takes the Python number types only.** Any other dtype - one of NumPy in any spelling (`np.float32`,
   `np.dtype("f8")`, `"int64"`), `object` or `str` - is a `TypeError` before anything is computed. The caller casts the
   result after the call.
