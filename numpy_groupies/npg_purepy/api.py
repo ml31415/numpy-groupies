@@ -68,6 +68,7 @@ from numpy_groupies.validation import (
     VALUES_NOT_ONE_DIMENSIONAL,
     LossyConversionError,
     OutOfRangeError,
+    check_callable_results_are_strings,
     check_complex_dtype,
     check_function_arguments,
     check_group_idx_rows,
@@ -106,6 +107,9 @@ if TYPE_CHECKING:
 
 # the python type of every numeric kind: a number of numpy is read as the python number of its kind
 _PYTHON_TYPE_OF_KIND: dict[str, type] = {kind: python_type for python_type, kind in PYTHON_KINDS.items()} | {"u": int}
+# the kinds of answers among which a string makes numpy read them all as strings (None, a date or an object
+# makes it read objects)
+_KINDS_NUMPY_READS_AS_STRINGS = frozenset(_PYTHON_TYPE_OF_KIND) | {"U", "S"}
 # the python numbers, each holding the values of the ones before it
 _WIDENING_ORDER: tuple[type, ...] = (bool, int, float, complex)
 # the functions that compute a number of flags rather than hand one out (and their nan forms): an integer
@@ -294,15 +298,24 @@ def _resolve_callable_result(
     among integers, False among flags. Where no group answers, the answer of the callable for an empty list
     tells the kind, as numpy asks it for no values; where the callable refuses an empty list (``x[0]``), float
     and complex values keep their kind and other values give floats, with a fill of the caller or without.
-    Answers that are no numbers keep the fill they were answered with, and no type.
+    Strings are the answers of every group or of none (``validation.check_callable_results_are_strings``),
+    filled with the empty string or a string of the caller. Answers that are no numbers keep the fill they
+    were answered with, and no type.
     Example: ``x[0]`` of the integers ``[1, 2, 3]`` in the groups ``[0, 0, 2]`` answers ``[1, 0, 3]``, with
     ``fill_value=np.nan`` the floats ``[1.0, nan, 3.0]``; of no integers with ``fill_value=1`` the floats
-    ``[1.0, 1.0]``.
+    ``[1.0, 1.0]``; of the strings ``["a", "bb", "ccc"]`` it answers ``["a", "", "ccc"]``.
     """
     results = [ret[group] for group in sorted(groups_with_values)]
     if not results:
         results = call_on_no_values(func, [])
     kinds = {resolve_fill_kind(value) for value in results}
+    if "U" in kinds and kinds <= _KINDS_NUMPY_READS_AS_STRINGS:
+        # a string among the answers, the others strings too or numbers numpy would make strings of
+        check_callable_results_are_strings(func, results)
+        fill = "" if fill_value is DEFAULT_FILL_VALUE else fill_value
+        if not isinstance(fill, str):
+            raise ValueError(FILL_NOT_A_STRING.format(fill=fill))
+        return [value if group in groups_with_values else fill for group, value in enumerate(ret)], None
     if not kinds <= _PYTHON_TYPE_OF_KIND.keys():
         return ret, None
     if results:

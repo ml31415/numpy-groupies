@@ -131,11 +131,15 @@ they mark a limit of the exact computation, not a value a dtype does not hold.
   has a result, NumPy calls the callable on no values of their dtype, as Numba infers the type from that dtype; where
   the callable refuses no values (`x[0]`), float and complex values keep their dtype and other values give `float64`. A
   `dtype=` asked for is taken.
+- **A result of strings follows the rules of `first` of strings**: a callable that returns strings gives a dtype of
+  strings as wide as the longest result and the fill, the empty string as the default fill, also in a `dtype=` of
+  strings asked for; a fill that is no string is a `ValueError`. A string for one group and a number for another is a
+  `TypeError`.
 - The fill follows the rule of a named function whose default is a nan: the default fill is the one of the result (a nan
-  for a float or complex result, `0` for an integer one, `False` for a flag), so `np.sum(x)` of integers returns
-  `int64`. A fill of the caller that the result does not hold widens it as for the named functions (`fill_value=np.nan`
-  gives `float64`), or is refused where they refuse it (a complex fill of real results, a nan among flags); the NumPy
-  implementation refuses it after the callable has run, as only its results tell the dtype.
+  for a float or complex result, `0` for an integer one, `False` for a flag, `""` for strings), so `np.sum(x)` of
+  integers returns `int64`. A fill of the caller that the result does not hold widens it as for the named functions
+  (`fill_value=np.nan` gives `float64`), or is refused where they refuse it (a complex fill of real results, a nan among
+  flags); the NumPy implementation refuses it after the callable has run, as only its results tell the dtype.
 - For `float16` values Numba computes on `float32` and rounds a `float32` result back.
 - A callable Numba cannot compile (a callable object, a `functools.partial`, `np.ptp`, a function it fails to compile
   for the values), and a call whose result its loop cannot store (no number or flag, a `dtype=` of no number or

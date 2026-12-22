@@ -98,8 +98,9 @@ def resolve_fill_value(
         dtype is None or key in forced_float_types or key in forced_real_float_types or holds_nan(dtype)
     )
     value = default_fill_values.get(key)
-    if is_string_dtype(dtype) and value is not None and value != value:
-        # the nan default of strings is the empty string
+    if is_string_dtype(dtype) and (not isinstance(func, str) or value != value):
+        # the nan default of strings is the empty string, as the one of a callable of the caller (also of one
+        # named like a function of the package)
         return ""
     if value is None:
         # a custom callable has no function specific default

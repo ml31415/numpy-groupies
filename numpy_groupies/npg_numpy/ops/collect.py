@@ -10,7 +10,12 @@ from numpy_groupies.dtypes import resolve_callable_dtype_and_fill, scalar_dtype
 from numpy_groupies.npg_numpy.steps import narrow_group_idx_for_sort
 from numpy_groupies.registry import call_on_no_values
 from numpy_groupies.typing import AFillValue, AScalar
-from numpy_groupies.validation import ARRAY_FILL_NOT_EMPTY, check_result_fits_memory
+from numpy_groupies.validation import (
+    ARRAY_FILL_NOT_EMPTY,
+    STRING_KINDS,
+    check_callable_results_are_strings,
+    check_result_fits_memory,
+)
 
 
 def array_op(
@@ -64,13 +69,19 @@ def _resolve_dtype_of_callable_results(
 ) -> np.dtype | None:
     """The dtype numpy gives the answers of the callable together; where no group answers, the dtype of its
     answer for no values, as numba infers it from the type of the values. ``None`` where the callable answers
-    no values with an exception (``x[0]``) or the answers are a sequence per group."""
+    no values with an exception (``x[0]``) or the answers are a sequence per group. Strings beside numbers,
+    which numpy would make strings of, are refused (``validation.check_callable_results_are_strings``)."""
     if not results:
         results = call_on_no_values(func, np.empty(0, dtype=values_dtype))
         if not results:
             return None
     results_array = np.asarray(results)
-    return results_array.dtype if results_array.ndim == 1 else None
+    if results_array.ndim != 1:
+        return None
+    if results_array.dtype.kind in STRING_KINDS:
+        # (numpy makes strings of the numbers beside strings)
+        check_callable_results_are_strings(func, results)
+    return results_array.dtype
 
 
 def blocks_to_object_array(

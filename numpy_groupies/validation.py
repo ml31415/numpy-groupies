@@ -300,6 +300,9 @@ STRING_DTYPE_NEEDED = "the dtype of a result of strings is one of strings, not {
 STRING_DTYPE_TOO_NARROW = "the dtype {dtype} is narrower than the strings of the values ({width} characters)"
 FILL_IS_STRING_OF_ARRAY = "the fill value is the element of an array of strings - hand it over as str(value)"
 FILL_NOT_A_STRING = "the fill value of a result of strings is a string, not {fill!r}"
+CALLABLE_RESULT_NOT_A_STRING = (
+    "the callable {func} answers strings, and a result of strings holds strings alone, not {value!r}"
+)
 FILL_STRING_TOO_LONG = "the fill value {fill!r} is longer than the strings of the result ({width} characters)"
 
 # the kinds of labels and of numeric values
@@ -468,6 +471,14 @@ def is_bytes_dtype(dtype: Any) -> bool:
     if kind is not None:
         return kind in BYTES_KINDS
     return isinstance(dtype, type) and issubclass(dtype, bytes)
+
+
+def check_callable_results_are_strings(func: Any, results: Iterable[Any]) -> None:
+    """Refuse the results of a callable of the caller that answers a string for one group and no string for
+    another: numpy would make strings of the others."""
+    for value in results:
+        if not isinstance(value, str):
+            raise TypeError(CALLABLE_RESULT_NOT_A_STRING.format(func=getattr(func, "__name__", func), value=value))
 
 
 def check_string_function(func: Any) -> None:

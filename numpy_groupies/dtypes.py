@@ -31,6 +31,7 @@ from numpy_groupies.validation import (
     INTEGER_KINDS,
     STRING_DTYPE_NEEDED,
     STRING_DTYPE_TOO_NARROW,
+    STRING_KINDS,
     TEMPORAL_KINDS,
     check_complex_dtype,
     check_integers_fit_dtype,
@@ -151,14 +152,16 @@ def resolve_callable_dtype_and_fill(
     named function whose default fill is a nan.
 
     - ``dtype`` asked for: that dtype
-    - without one: the dtype of the callable's answers (``result_dtype``; where it is ``None`` or no number,
-      the dtype of float and complex values and ``float64`` for all others), widened for a fill of the
-      caller as for the named functions (``widen_for_fill``)
-    - the default fill is the one of that dtype (``resolve_fill_value``): a nan where it holds one, else 0;
-      a fill of the caller the dtype does not hold is refused as for the named functions
+    - without one: the dtype of the callable's answers (``result_dtype``; where it is ``None`` or neither a
+      number nor a string, the dtype of float and complex values and ``float64`` for all others), widened for
+      a fill of the caller as for the named functions (``widen_for_fill``)
+    - the default fill is the one of that dtype (``resolve_fill_value``): a nan where it holds one, the empty
+      string among strings, else 0; a fill of the caller the dtype does not hold is refused as for the named
+      functions
 
     Example: ``np.sum(x)`` of int64 values answers int64, an absent group 0; with ``fill_value=np.nan``
-    float64. ``len(x) > 1`` answers bool, an absent group False.
+    float64. ``len(x) > 1`` answers bool, an absent group False. ``x[0]`` of strings answers their dtype, an
+    absent group the empty string; with ``fill_value="longer"`` at least ``<U6``.
     """
     resolved = _resolve_callable_result_dtype(dtype, result_dtype, values_dtype)
     if fill_value is DEFAULT_FILL_VALUE:
@@ -175,7 +178,7 @@ def _resolve_callable_result_dtype(
     """The dtype asked for, else the dtype of the callable's answers, else the one of the values."""
     if dtype is not None:
         return np.dtype(dtype)
-    if result_dtype is not None and result_dtype.kind in "biufc":
+    if result_dtype is not None and result_dtype.kind in "biufc" + STRING_KINDS:
         return result_dtype
     return values_dtype if values_dtype.kind in "fc" else np.dtype(np.float64)
 
@@ -334,12 +337,15 @@ def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.
     - integers: the narrowest wider integer dtype that holds the fill (``minimum_dtype``), signed for a negative
       fill among unsigned values; float64 for a fraction, a nan, an infinity or a number no integer holds
     - floats: the next wider float where the fill would be an infinity (a fill that only rounds stays)
+    - strings: as long as a longer string fill
     - unchanged: flags, positions, counts, the collection, and fills of another kind
       (refused later, ``validation.resolve_result_fill_number``)
 
     Example: ``max`` of int8 values with ``fill_value=300`` is int32, with ``1.5`` float64;
-    float32 values with ``1e300`` give float64.
+    float32 values with ``1e300`` give float64; ``<U3`` with ``"longer"`` gives ``<U6``.
     """
+    if dtype.kind in STRING_KINDS and isinstance(fill_value, str) and len(fill_value) > string_width(dtype):
+        return np.dtype(f"U{len(fill_value)}")
     fill_kind = resolve_fill_kind(fill_value)
     if (isinstance(func, str) and func in _forced_types) or dtype.kind not in "iufc" or fill_kind is None:
         return dtype
