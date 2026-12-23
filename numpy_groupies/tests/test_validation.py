@@ -1217,35 +1217,37 @@ def test_resolve_result_kind(func, values_kind, result_kind):
     assert resolve_result_kind(func, values_kind) == result_kind
 
 
+# the kinds of the results written as a string, asked as a set (a set prints in no fixed order)
 @pytest.mark.parametrize(
     ("dtype", "result_kinds", "values"),
     [
         # x.all() in int, len(x) and x.mean() in float32
-        (int, {"b"}, np.dtype(bool)),
-        (np.float32, {"i"}, np.dtype("int64")),
-        (np.float32, {"f"}, np.dtype("int64")),
-        (bool, {"b"}, np.dtype(bool)),
-        ("uint8", {"i"}, np.dtype("int64")),
-        (float, {"b", "i", "f"}, np.dtype("float64")),
-        (np.complex64, {"f", "c"}, np.dtype("complex128")),
+        (int, "b", np.dtype(bool)),
+        (np.float32, "i", np.dtype("int64")),
+        (np.float32, "f", np.dtype("int64")),
+        (bool, "b", np.dtype(bool)),
+        ("uint8", "i", np.dtype("int64")),
+        (float, "bfi", np.dtype("float64")),
+        (np.complex64, "cf", np.dtype("complex128")),
     ],
     ids=_named,
 )
 def test_check_requested_dtype_of_result_kinds_takes(dtype, result_kinds, values):
     """A dtype of numbers takes flags and integers, wider or narrower; a float or complex dtype floats."""
-    check_requested_dtype_of_result_kinds(last_value, dtype, result_kinds, values)
+    check_requested_dtype_of_result_kinds(last_value, dtype, set(result_kinds), values)
 
 
+# the kinds of the results written as a string, asked as a set (a set prints in no fixed order)
 @pytest.mark.parametrize(
     ("dtype", "result_kinds", "values", "message"),
     [
         # len(x) in bool
-        (bool, {"i"}, np.dtype("int64"), "function last_value requires a more complex datatype than bool"),
-        (np.bool_, {"b", "i"}, np.dtype("int64"), "function last_value requires a more complex datatype than bool"),
+        (bool, "i", np.dtype("int64"), "function last_value requires a more complex datatype than bool"),
+        (np.bool_, "bi", np.dtype("int64"), "function last_value requires a more complex datatype than bool"),
         # x.mean() in int8
         (
             np.int8,
-            {"f"},
+            "f",
             np.dtype("int64"),
             (
                 "last_value of int64 values answers a float - dtype int8 is an integer dtype, which holds no "
@@ -1254,7 +1256,7 @@ def test_check_requested_dtype_of_result_kinds_takes(dtype, result_kinds, values
         ),
         (
             int,
-            {"f", "c"},
+            "cf",
             np.dtype("complex128"),
             (
                 "last_value of complex128 values answers a complex number - dtype int is an integer dtype, which "
@@ -1264,7 +1266,7 @@ def test_check_requested_dtype_of_result_kinds_takes(dtype, result_kinds, values
         # x[-1] of complex numbers in float
         (
             np.dtype("float32"),
-            {"c"},
+            "c",
             np.dtype("complex128"),
             (
                 "function last_value cannot aggregate complex values into the non-complex dtype float32 - pass a "
@@ -1273,7 +1275,7 @@ def test_check_requested_dtype_of_result_kinds_takes(dtype, result_kinds, values
         ),
         pytest.param(
             float,
-            {"c"},
+            "c",
             np.dtype("complex128"),
             (
                 "function last_value cannot aggregate complex values into the non-complex dtype float - pass a "
@@ -1287,7 +1289,7 @@ def test_check_requested_dtype_of_result_kinds_takes(dtype, result_kinds, values
 def test_check_requested_dtype_of_result_kinds_refuses(dtype, result_kinds, values, message):
     """``bool`` holds flags alone, an integer dtype no float or complex number, a real dtype no complex number."""
     with pytest.raises(TypeError) as raised:
-        check_requested_dtype_of_result_kinds(last_value, dtype, result_kinds, values)
+        check_requested_dtype_of_result_kinds(last_value, dtype, set(result_kinds), values)
     assert str(raised.value) == message
 
 
