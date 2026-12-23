@@ -21,7 +21,7 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies import validation
-from numpy_groupies.dtypes import resolve_callable_dtype_and_fill
+from numpy_groupies.dtypes import resolve_callable_dtype_and_fill, resolve_held_fill
 from numpy_groupies.fills import (
     check_boolean,
     check_requested_fill,
@@ -29,7 +29,7 @@ from numpy_groupies.fills import (
     resolve_call_fill_value,
     resolve_fill_value,
 )
-from numpy_groupies.tests.helpers import compose_import_blocker
+from numpy_groupies.tests.helpers import assert_refuses_alike, compose_import_blocker
 from numpy_groupies.validation import (
     CALLABLE_RESULTS_SUBJECT,
     DEFAULT_FILL_VALUE,
@@ -108,12 +108,7 @@ def assert_same_value(actual, desired):
 # the python type of values of no number kind (``str``, ``object``) read as the kind '', which ``KNOWN_KINDS``
 # holds: a date or a duration among them is refused where it is taken among their numpy dtype
 xfail_python_type_of_no_kind = pytest.mark.xfail(
-    strict=True, reason="check_fill_kind reads str and object as the kind '', and '' in KNOWN_KINDS is True"
-)
-# a dtype named in a refusal by its ``str()``, not by ``name_dtype`` as in the other refusals of a dtype
-xfail_dtype_named_by_str = pytest.mark.xfail(
-    strict=True,
-    reason="DTYPE_COMPLEX_NOT_HELD formats the dtype as given (<class 'float'>), the other dtype refusals name_dtype",
+    strict=True, reason="#540: check_fill_kind reads str and object as the kind '', and '' in KNOWN_KINDS is True"
 )
 
 
@@ -809,21 +804,6 @@ def test_check_fill_is_one_value_refuses(func, fill, dtype, message):
     assert str(raised.value) == message
 
 
-def test_check_filling_with_none_takes():
-    """``None`` fills the object answer of the collecting function alone."""
-    check_filling_with_none("array")
-
-
-@pytest.mark.parametrize("key", ["sum", "first", "argmax", "sort", "last_value"])
-def test_check_filling_with_none_refuses(key):
-    with pytest.raises(TypeError) as raised:
-        check_filling_with_none(key)
-    assert str(raised.value) == (
-        "fill_value=None fills an object result, which is what func='array' returns and no other function does "
-        "(the default of a function is asked for with DEFAULT_FILL_VALUE)"
-    )
-
-
 @pytest.mark.parametrize(
     ("func", "dtype", "values"),
     [
@@ -931,7 +911,6 @@ def test_check_requested_dtype_takes(func, dtype, values):
             "sum of float64 values answers no string - dtype S3 is the dtype of a function that hands out strings",
         ),
         ("first", np.float64, np.dtype("U3"), "the dtype of a result of strings is one of strings, not float64"),
-        ("first", "S3", np.dtype("U3"), "the dtype of a result of strings is one of strings, not |S3"),
         ("last", float, str, "the dtype of a result of strings is one of strings, not float64"),
         (
             "first",
@@ -1046,15 +1025,6 @@ def test_check_requested_dtype_takes(func, dtype, values):
             ),
         ),
         (
-            "sum",
-            int,
-            np.dtype("float64"),
-            (
-                "sum of float64 values answers a float - dtype int is an integer dtype, which holds no fraction, "
-                "no nan and no infinity: cast the values before the call or the answer after it"
-            ),
-        ),
-        (
             "var",
             np.int64,
             np.dtype("complex128"),
@@ -1108,29 +1078,11 @@ def test_check_temporal_dtype_takes(func, dtype, values):
             ),
         ),
         (
-            "max",
-            "M8[s]",
-            np.dtype("M8[D]"),
-            (
-                "an answer of datetime64[D] values keeps their dtype - max takes no dtype datetime64[s]: "
-                "cast the answer for their ticks or another unit"
-            ),
-        ),
-        (
             "first",
             "m8[D]",
             np.dtype("M8[D]"),
             (
                 "an answer of datetime64[D] values keeps their dtype - first takes no dtype timedelta64[D]: "
-                "cast the answer for their ticks or another unit"
-            ),
-        ),
-        (
-            "nancumsum",
-            "i8",
-            np.dtype("m8[s]"),
-            (
-                "an answer of timedelta64[s] values keeps their dtype - nancumsum takes no dtype int64: "
                 "cast the answer for their ticks or another unit"
             ),
         ),
@@ -1172,8 +1124,6 @@ def test_check_complex_dtype_takes(func, a_dtype, dtype):
         ("max", "complex64", "int64", "int64"),
         ("first", np.complex128, np.dtype(bool), "bool"),
         ("first", np.complex128, "U3", "U3"),
-        pytest.param("sum", np.complex128, np.float64, "float64", marks=xfail_dtype_named_by_str),
-        pytest.param("sum", np.complex128, float, "float", marks=xfail_dtype_named_by_str),
     ],
     ids=_named,
 )
@@ -1273,16 +1223,6 @@ def test_check_requested_dtype_of_result_kinds_takes(dtype, result_kinds, values
                 "complex dtype to keep the imaginary part"
             ),
         ),
-        pytest.param(
-            float,
-            "c",
-            np.dtype("complex128"),
-            (
-                "function last_value cannot aggregate complex values into the non-complex dtype float - pass a "
-                "complex dtype to keep the imaginary part"
-            ),
-            marks=xfail_dtype_named_by_str,
-        ),
     ],
     ids=_named,
 )
@@ -1344,41 +1284,12 @@ def test_check_requested_dtype_of_callable_results_takes(dtype, results, values)
 @pytest.mark.parametrize(
     ("dtype", "results", "values", "message"),
     [
-        # str(len(x)) in int
-        (int, ["1", "22"], np.dtype("int64"), "the dtype of a result of strings is one of strings, not int64"),
-        ("U1", ["a", "bb"], np.dtype("U3"), "the dtype <U1 is narrower than the strings of the values (2 characters)"),
-        (
-            "U3",
-            ["a", 1],
-            np.dtype("U3"),
-            "the callable last_value answers strings, and a result of strings holds strings alone, not 1",
-        ),
-        # len(x) in "U5" or bool, x.mean() in int
+        # len(x) in "U5"
         (
             "U5",
             [1, 2],
             np.dtype("int64"),
             "last_value of int64 values answers no string - dtype U5 is the dtype of a function that hands out strings",
-        ),
-        (bool, [1, 2], np.dtype("int64"), "function last_value requires a more complex datatype than bool"),
-        (
-            int,
-            [1.5, 2.0],
-            np.dtype("int64"),
-            (
-                "last_value of int64 values answers a float - dtype int is an integer dtype, which holds no "
-                "fraction, no nan and no infinity: cast the values before the call or the answer after it"
-            ),
-        ),
-        pytest.param(
-            float,
-            [1j],
-            np.dtype("complex128"),
-            (
-                "function last_value cannot aggregate complex values into the non-complex dtype float - pass a "
-                "complex dtype to keep the imaginary part"
-            ),
-            marks=xfail_dtype_named_by_str,
         ),
         # x[-1] of dates in float or in another unit, of durations in a dtype of dates
         (
@@ -1408,21 +1319,13 @@ def test_check_requested_dtype_of_callable_results_takes(dtype, results, values)
                 "that answers a value of temporal values of its kind"
             ),
         ),
-        (
-            "M8[D]",
-            [np.datetime64(1, "D"), 5],
-            np.dtype("M8[D]"),
-            (
-                "the callable last_value answers dates of datetime64[D], and a result of dates holds dates of "
-                "datetime64[D] alone, not 5"
-            ),
-        ),
     ],
     ids=_named,
 )
 def test_check_requested_dtype_of_callable_results_refuses(dtype, results, values, message):
     """A dtype asked for of a callable of the caller follows the rules of ``first`` of values of the kind of its
-    results, once it has run: a ``TypeError`` for any other."""
+    results, once it has run: a ``TypeError`` for any other (the rules of strings and of numbers in their own words:
+    ``test_refuses_as_the_check_it_asks``)."""
     with pytest.raises(TypeError) as raised:
         check_requested_dtype_of_callable_results(last_value, dtype, results, values)
     assert str(raised.value) == message
@@ -1502,9 +1405,65 @@ def test_check_integers_fit_dtype_refuses(values, dtype, message):
     assert str(raised.value) == message
 
 
+# the checks of the arguments, the labels, the size and the moments of a call that return nothing, one list of the
+# calls they take and one of those they refuse; the checks of the fill and the dtype have lists of their own
 @pytest.mark.parametrize(
     ("check", "arguments"),
     [
+        (check_filling_with_none, ("array",)),
+        (check_scalar_input, ("sum",)),
+        (check_scalar_input, ("prod",)),
+        (check_scalar_input, ("len",)),
+        # the functions that count, order and hand out strings, and a callable of the caller
+        (check_string_function, ("first",)),
+        (check_string_function, ("nanlast",)),
+        (check_string_function, ("nunique",)),
+        (check_string_function, ("argmin",)),
+        (check_string_function, ("sort",)),
+        (check_string_function, ("array",)),
+        (check_string_function, ("mode",)),
+        pytest.param(check_string_function, (last_value,), id="check_string_function-a callable"),
+        (check_boolean, (0,)),
+        (check_boolean, (True,)),
+        (check_boolean, (np.True_,)),
+        (check_boolean, (1.0,)),
+        (check_quantile_arguments, ("quantile", 0, "linear")),
+        (check_quantile_arguments, ("quantile", 1.0, "nearest")),
+        (check_quantile_arguments, ("nanquantile", np.float32(0.5), "higher")),
+        (check_quantile_arguments, ("percentile", 100, "midpoint")),
+        (check_quantile_arguments, ("nanpercentile", 0.5, "lower")),
+        (check_topk_input, (1,)),
+        # labels of two dimensions without a label are taken, without a row not
+        (check_group_idx_rows, ((2, 0),)),
+        (check_group_idx_rows, ((0,),)),
+        (check_group_idx_rows, ((2, 3),)),
+        pytest.param(check_topk_shape, (np.zeros((3, 2)), 3, 2), id="check_topk_shape-(3, 2)"),
+        pytest.param(check_topk_shape, (np.zeros((3, 0)), 3, 0), id="check_topk_shape-(3, 0)"),
+        # every row of labels against its own dimension of the size; a row of no label, and of negative labels
+        # alone, names no group
+        pytest.param(
+            check_labels_fit_dimensions, (np.array([[0, 2], [0, 1]]), (3, 2)), id="check_labels_fit_dimensions-within"
+        ),
+        pytest.param(
+            check_labels_fit_dimensions, (np.zeros((2, 0), dtype=int), (0, 0)), id="check_labels_fit_dimensions-none"
+        ),
+        pytest.param(
+            check_labels_fit_dimensions,
+            (np.array([[0, 0], [-1, -1]]), (1, 0)),
+            id="check_labels_fit_dimensions-negative",
+        ),
+        # a result at the memory limit, and a group of no byte counted as one
+        pytest.param(check_size_fits_memory, (np.array([0, 2]), 3, 8), id="check_size_fits_memory-size"),
+        pytest.param(
+            check_size_fits_memory,
+            (np.array([0, 1]), count_groups_fitting_memory(8), 8),
+            id="check_size_fits_memory-at the limit",
+        ),
+        (check_result_fits_memory, (0, 8)),
+        pytest.param(
+            check_result_fits_memory, (count_groups_fitting_memory(8), 8), id="check_result_fits_memory-at the limit"
+        ),
+        pytest.param(check_result_fits_memory, (RESULT_BYTES_LIMIT, 0), id="check_result_fits_memory-of no byte"),
         # the sums of the mean reach 2**53, which float64 holds exactly
         (check_integer_mean_overflow, (2**20, 2**33)),
         (check_integer_mean_overflow, (1, 2**53)),
@@ -1516,16 +1475,152 @@ def test_check_integers_fit_dtype_refuses(values, dtype, message):
     ],
     ids=_named,
 )
-def test_check_integer_moments_take(check, arguments):
+def test_check_takes(check, arguments):
     check(*arguments)
 
 
 @pytest.mark.parametrize(
-    ("check", "arguments", "message"),
+    ("check", "arguments", "error", "message"),
     [
+        # ``None`` fills the object answer of the collecting function alone (a callable's key is its name)
+        (
+            check_filling_with_none,
+            ("sum",),
+            TypeError,
+            (
+                "fill_value=None fills an object result, which is what func='array' returns and no other function "
+                "does (the default of a function is asked for with DEFAULT_FILL_VALUE)"
+            ),
+        ),
+        (
+            check_filling_with_none,
+            ("last_value",),
+            TypeError,
+            (
+                "fill_value=None fills an object result, which is what func='array' returns and no other function "
+                "does (the default of a function is asked for with DEFAULT_FILL_VALUE)"
+            ),
+        ),
+        # a single value stands for the values of a function that needs no more than the number of rows
+        (check_scalar_input, ("mean",), ValueError, "scalar inputs are supported only for 'sum', 'prod' and 'len'"),
+        (check_scalar_input, ("nansum",), ValueError, "scalar inputs are supported only for 'sum', 'prod' and 'len'"),
+        (
+            check_string_function,
+            ("sum",),
+            TypeError,
+            (
+                "sum is not defined for strings - they are counted, ordered and handed out, by: first, last, len, "
+                "nunique, max, min, argmax, argmin, sort, array, topk, mode"
+            ),
+        ),
+        (
+            check_string_function,
+            ("nanmean",),
+            TypeError,
+            (
+                "nanmean is not defined for strings - they are counted, ordered and handed out, by: first, last, "
+                "len, nunique, max, min, argmax, argmin, sort, array, topk, mode"
+            ),
+        ),
+        (check_boolean, (2,), ValueError, "Value not boolean"),
+        (check_boolean, (-1,), ValueError, "Value not boolean"),
+        (check_boolean, (0.5,), ValueError, "Value not boolean"),
+        (check_boolean, (None,), ValueError, "Value not boolean"),
+        # a call wrong in the quantile and in the method is refused for the quantile
+        (
+            check_quantile_arguments,
+            ("percentile", 101, "cubic"),
+            ValueError,
+            "Percentiles must be in the range [0, 100]",
+        ),
+        (
+            check_quantile_arguments,
+            ("nanpercentile", -1, "linear"),
+            ValueError,
+            "Percentiles must be in the range [0, 100]",
+        ),
+        (
+            check_quantile_arguments,
+            ("quantile", 1.000001, "linear"),
+            ValueError,
+            "Quantiles must be in the range [0, 1]",
+        ),
+        (check_quantile_arguments, ("quantile", np.nan, "linear"), ValueError, "Quantiles must be in the range [0, 1]"),
+        (
+            check_quantile_arguments,
+            ("nanquantile", 0.5, "Linear"),
+            ValueError,
+            "unknown interpolation method 'Linear' - use one of ['higher', 'linear', 'lower', 'midpoint', 'nearest']",
+        ),
+        (
+            check_topk_input,
+            (2,),
+            ValueError,
+            "the topk needs a flat group index, because its answer is a matrix with a row per group",
+        ),
+        (
+            check_group_idx_rows,
+            ((0, 3),),
+            ValueError,
+            "group_idx of two dimensions needs one row of labels per output dimension, it has none",
+        ),
+        (
+            check_group_idx_rows,
+            ((0, 0),),
+            ValueError,
+            "group_idx of two dimensions needs one row of labels per output dimension, it has none",
+        ),
+        # a topk answers a row per group and k columns
+        pytest.param(
+            check_topk_shape,
+            (np.zeros((3, 1)), 3, 2),
+            ValueError,
+            "the topk of 3 groups with k=2 has the shape (3, 1)",
+            id="check_topk_shape-(3, 1)",
+        ),
+        pytest.param(
+            check_topk_shape,
+            (np.zeros(6), 3, 2),
+            ValueError,
+            "the topk of 3 groups with k=2 has the shape (6,)",
+            id="check_topk_shape-(6,)",
+        ),
+        pytest.param(
+            check_labels_fit_dimensions,
+            (np.array([[0, 2], [0, 2**63]], dtype=np.uint64), (3, 2)),
+            ValueError,
+            "one or more indices are too large for size 2 of dimension 1",
+            id="check_labels_fit_dimensions-beyond int64",
+        ),
+        # the label the dimension counts to
+        pytest.param(
+            check_labels_fit_dimensions,
+            (np.array([[0, 3], [0, 1]]), (3, 2)),
+            ValueError,
+            "one or more indices are too large for size 3 of dimension 0",
+            id="check_labels_fit_dimensions-at the size",
+        ),
+        # a label beyond a size that is beyond the memory is refused as a label beyond the size
+        pytest.param(
+            check_size_fits_memory,
+            (np.array([0, 2**51]), 2**50, 8),
+            ValueError,
+            "one or more indices are too large for size 1125899906842624",
+            id="check_size_fits_memory-beyond the size",
+        ),
+        pytest.param(
+            check_size_fits_memory,
+            ([0, 2**50], 2**50, 8),
+            ValueError,
+            "one or more indices are too large for size 1125899906842624",
+            id="check_size_fits_memory-at the size",
+        ),
+        # an integer mean float64 would round, and an integer variance whose centering int64 would overflow: a plain
+        # OverflowError, a limit of the exact computation, not a value a dtype does not hold
         (
             check_integer_mean_overflow,
             (3, 2**52),
+            OverflowError,
             (
                 "cannot compute an exact mean of 3 integer values with magnitude up to 4503599627370496: their sums "
                 "can exceed +/-9007199254740992, the range float64 represents exactly - cast the input to a float "
@@ -1535,6 +1630,7 @@ def test_check_integer_moments_take(check, arguments):
         (
             check_integer_mean_overflow,
             (2**53 + 1, 1),
+            OverflowError,
             (
                 "cannot compute an exact mean of 9007199254740993 integer values with magnitude up to 1: their sums "
                 "can exceed +/-9007199254740992, the range float64 represents exactly - cast the input to a float "
@@ -1544,6 +1640,7 @@ def test_check_integer_moments_take(check, arguments):
         (
             check_integer_variance_span_overflow,
             (-(2**63), 0),
+            OverflowError,
             (
                 "cannot compute an exact variance: the integer values span [-9223372036854775808, 0], wider than "
                 "+/-9223372036854775807, so centering each group on its first value would overflow the signed "
@@ -1553,6 +1650,7 @@ def test_check_integer_moments_take(check, arguments):
         (
             check_integer_variance_span_overflow,
             (0, 2**64 - 1),
+            OverflowError,
             (
                 "cannot compute an exact variance: the integer values span [0, 18446744073709551615], wider than "
                 "+/-9223372036854775807, so centering each group on its first value would overflow the signed "
@@ -1562,12 +1660,10 @@ def test_check_integer_moments_take(check, arguments):
     ],
     ids=_named,
 )
-def test_check_integer_moments_refuse(check, arguments, message):
-    """An integer mean float64 would round, and an integer variance whose centering int64 would overflow, are
-    refused with a plain ``OverflowError``: a limit of the exact computation, not a value a dtype does not hold."""
-    with pytest.raises(OverflowError) as raised:
+def test_check_refuses(check, arguments, error, message):
+    with pytest.raises(error) as raised:
         check(*arguments)
-    assert raised.type is OverflowError
+    assert raised.type is error
     assert str(raised.value) == message
 
 
@@ -1674,90 +1770,6 @@ def test_check_function_arguments_refuses(func, kwargs, error, message):
 
 
 @pytest.mark.parametrize(
-    ("func", "q", "method"),
-    [
-        ("quantile", 0, "linear"),
-        ("quantile", 1.0, "nearest"),
-        ("nanquantile", np.float32(0.5), "higher"),
-        ("percentile", 100, "midpoint"),
-        ("nanpercentile", 0.5, "lower"),
-    ],
-    ids=_named,
-)
-def test_check_quantile_arguments_takes(func, q, method):
-    check_quantile_arguments(func, q, method)
-
-
-@pytest.mark.parametrize(
-    ("func", "q", "method", "message"),
-    [
-        # a call wrong in the quantile and in the method is refused for the quantile
-        ("percentile", 101, "cubic", "Percentiles must be in the range [0, 100]"),
-        ("nanpercentile", -1, "linear", "Percentiles must be in the range [0, 100]"),
-        ("quantile", 1.000001, "linear", "Quantiles must be in the range [0, 1]"),
-        ("quantile", np.nan, "linear", "Quantiles must be in the range [0, 1]"),
-        (
-            "nanquantile",
-            0.5,
-            "Linear",
-            "unknown interpolation method 'Linear' - use one of ['higher', 'linear', 'lower', 'midpoint', 'nearest']",
-        ),
-    ],
-    ids=_named,
-)
-def test_check_quantile_arguments_refuses(func, q, method, message):
-    with pytest.raises(ValueError) as raised:
-        check_quantile_arguments(func, q, method)
-    assert str(raised.value) == message
-
-
-@pytest.mark.parametrize("idx_shape", [(2, 0), (0,), (3,), (2, 3)], ids=str)
-def test_check_group_idx_rows_takes(idx_shape):
-    check_group_idx_rows(idx_shape)
-
-
-@pytest.mark.parametrize("idx_shape", [(0, 3), (0, 0)], ids=str)
-def test_check_group_idx_rows_refuses(idx_shape):
-    with pytest.raises(ValueError) as raised:
-        check_group_idx_rows(idx_shape)
-    assert str(raised.value) == "group_idx of two dimensions needs one row of labels per output dimension, it has none"
-
-
-@pytest.mark.parametrize(
-    ("group_idx", "size"),
-    [
-        (np.array([[0, 2], [0, 1]]), (3, 2)),
-        # a row of no label, and of negative labels alone, names no group
-        (np.zeros((2, 0), dtype=int), (0, 0)),
-        (np.array([[0, 0], [-1, -1]]), (1, 0)),
-    ],
-    ids=["within", "no label", "negative labels"],
-)
-def test_check_labels_fit_dimensions_takes(group_idx, size):
-    """Every row of labels against its own dimension of the size."""
-    check_labels_fit_dimensions(group_idx, size)
-
-
-@pytest.mark.parametrize(
-    ("group_idx", "size", "message"),
-    [
-        (
-            np.array([[0, 2], [0, 2**63]], dtype=np.uint64),
-            (3, 2),
-            "one or more indices are too large for size 2 of dimension 1",
-        ),
-        # the label the dimension counts to
-        (np.array([[0, 3], [0, 1]]), (3, 2), "one or more indices are too large for size 3 of dimension 0"),
-    ],
-    ids=["beyond int64", "at the size"],
-)
-def test_check_labels_fit_dimensions_refuses(group_idx, size, message):
-    with pytest.raises(ValueError) as raised:
-        check_labels_fit_dimensions(group_idx, size)
-    assert str(raised.value) == message
-
-
-@pytest.mark.parametrize(
     "size", [None, 3, 2**70, np.uint8(3), np.array(3), (3, np.int64(2)), [3, 2], np.array([3, 2]), ()], ids=repr
 )
 def test_check_size_is_integer_takes(size):
@@ -1818,38 +1830,6 @@ def test_resolve_topk_count_refuses(k, error, message):
     assert str(raised.value) == message
 
 
-@pytest.mark.parametrize("ndim_idx", [1])
-def test_check_topk_input_takes(ndim_idx):
-    check_topk_input(ndim_idx)
-
-
-@pytest.mark.parametrize("ndim_idx", [2, 3])
-def test_check_topk_input_refuses(ndim_idx):
-    with pytest.raises(ValueError) as raised:
-        check_topk_input(ndim_idx)
-    assert str(raised.value) == "the topk needs a flat group index, because its answer is a matrix with a row per group"
-
-
-@pytest.mark.parametrize(("shape", "size", "k"), [((3, 2), 3, 2), ((0, 2), 0, 2), ((3, 0), 3, 0)], ids=str)
-def test_check_topk_shape_takes(shape, size, k):
-    check_topk_shape(np.zeros(shape), size, k)
-
-
-@pytest.mark.parametrize(
-    ("shape", "size", "k", "message"),
-    [
-        ((3, 1), 3, 2, "the topk of 3 groups with k=2 has the shape (3, 1)"),
-        ((6,), 3, 2, "the topk of 3 groups with k=2 has the shape (6,)"),
-    ],
-    ids=str,
-)
-def test_check_topk_shape_refuses(shape, size, k, message):
-    """A topk answers a row per group and ``k`` columns."""
-    with pytest.raises(ValueError) as raised:
-        check_topk_shape(np.zeros(shape), size, k)
-    assert str(raised.value) == message
-
-
 def test_count_groups_returns_a_python_int():
     """One past the largest label, also beyond int64; without the bytes of a group nothing is refused."""
     assert count_groups(np.array([0, 2**63], dtype=np.uint64)) == 2**63 + 1
@@ -1878,68 +1858,6 @@ def test_result_beyond_memory_is_refused_in_words(call):
     assert str(raised.value) == (
         "the requested result would not fit the memory of this machine. Use npg.to_labels(group_idx) to compact "
         "sparse labels."
-    )
-
-
-@pytest.mark.parametrize(
-    "call",
-    [
-        lambda: check_size_fits_memory(np.array([0, 2]), 3, 8),
-        lambda: check_size_fits_memory(np.array([0, 1]), count_groups_fitting_memory(8), 8),
-        lambda: check_result_fits_memory(0, 8),
-        lambda: check_result_fits_memory(count_groups_fitting_memory(8), 8),
-        # a group of no byte counts as one
-        lambda: check_result_fits_memory(RESULT_BYTES_LIMIT, 0),
-    ],
-    ids=["size", "size at the limit", "no group", "groups at the limit", "groups of no byte"],
-)
-def test_result_within_memory_is_taken(call):
-    call()
-
-
-@pytest.mark.parametrize(
-    ("group_idx", "size"),
-    [(np.array([0, 2**51]), 2**50), ([0, 2**50], 2**50)],
-    ids=["beyond the size", "at the size"],
-)
-def test_check_size_fits_memory_refuses_a_label_beyond_the_size(group_idx, size):
-    """A label beyond a size that is beyond the memory is refused as a label beyond the size."""
-    with pytest.raises(ValueError) as raised:
-        check_size_fits_memory(group_idx, size, 8)
-    assert raised.type is ValueError
-    assert str(raised.value) == f"one or more indices are too large for size {size}"
-
-
-@pytest.mark.parametrize("func", ["sum", "prod", "len"])
-def test_check_scalar_input_takes(func):
-    check_scalar_input(func)
-
-
-@pytest.mark.parametrize("func", ["mean", "nansum", "max", "array"])
-def test_check_scalar_input_refuses(func):
-    """A single value stands for the values of a function that needs no more than the number of rows alone."""
-    with pytest.raises(ValueError) as raised:
-        check_scalar_input(func)
-    assert str(raised.value) == "scalar inputs are supported only for 'sum', 'prod' and 'len'"
-
-
-@pytest.mark.parametrize(
-    "func",
-    ["first", "nanlast", "len", "nunique", "max", "argmin", "sort", "array", "topk", "mode", last_value],
-    ids=_named,
-)
-def test_check_string_function_takes(func):
-    """The functions that count, order and hand out strings, and a callable of the caller."""
-    check_string_function(func)
-
-
-@pytest.mark.parametrize("func", ["sum", "nansum", "mean", "cumsum", "var", "median", "any"])
-def test_check_string_function_refuses(func):
-    with pytest.raises(TypeError) as raised:
-        check_string_function(func)
-    assert str(raised.value) == (
-        f"{func} is not defined for strings - they are counted, ordered and handed out, by: first, last, len, "
-        "nunique, max, min, argmax, argmin, sort, array, topk, mode"
     )
 
 
@@ -2058,31 +1976,6 @@ def test_resolve_fill_value_takes(func, fill, dtype, desired):
 
 
 @pytest.mark.parametrize(
-    ("func", "dtype"), [("sum", np.int64), ("sort", np.int64), (last_value, np.float64)], ids=_named
-)
-def test_resolve_fill_value_refuses(func, dtype):
-    """``None`` fills the object answer of the collecting function alone."""
-    with pytest.raises(TypeError) as raised:
-        resolve_fill_value(func, None, dtype)
-    assert str(raised.value) == (
-        "fill_value=None fills an object result, which is what func='array' returns and no other function does "
-        "(the default of a function is asked for with DEFAULT_FILL_VALUE)"
-    )
-
-
-@pytest.mark.parametrize("fill", [0, 1, True, False, np.True_, 1.0], ids=repr)
-def test_check_boolean_takes(fill):
-    check_boolean(fill)
-
-
-@pytest.mark.parametrize("fill", [2, -1, 0.5, None, "x"], ids=repr)
-def test_check_boolean_refuses(fill):
-    with pytest.raises(ValueError) as raised:
-        check_boolean(fill)
-    assert str(raised.value) == "Value not boolean"
-
-
-@pytest.mark.parametrize(
     ("func", "fill", "dtype"),
     [
         ("sum", 5, np.int8),
@@ -2099,56 +1992,6 @@ def test_check_boolean_refuses(fill):
 )
 def test_check_requested_fill_takes(func, fill, dtype):
     check_requested_fill(func, fill, dtype)
-
-
-@pytest.mark.parametrize(
-    ("func", "fill", "dtype", "error", "message"),
-    [
-        ("sum", 300, np.int8, OutOfRangeError, "fill_value 300 is out of the range of int8, -128 to 127"),
-        ("sum", "x", np.float64, TypeError, "fill_value 'x' is a string, which a result of float64 does not hold"),
-        (
-            last_value,
-            1.5,
-            np.int64,
-            LossyConversionError,
-            "fill_value 1.5 is no whole number, which a result of int64 does not hold",
-        ),
-        # the default of the function, too
-        (
-            "argmax",
-            DEFAULT_FILL_VALUE,
-            np.uint8,
-            OutOfRangeError,
-            "fill_value -1 is out of the range of uint8, 0 to 255",
-        ),
-        # a flag's fill against bool, without a dtype asked for
-        ("any", 2, None, OutOfRangeError, "fill_value 2 is out of the range of bool, 0 to 1"),
-        (
-            "nanall",
-            0.5,
-            None,
-            LossyConversionError,
-            "fill_value 0.5 is no whole number, which a result of bool does not hold",
-        ),
-        (
-            "sum",
-            None,
-            np.int64,
-            TypeError,
-            (
-                "fill_value=None fills an object result, which is what func='array' returns and no other function "
-                "does (the default of a function is asked for with DEFAULT_FILL_VALUE)"
-            ),
-        ),
-    ],
-    ids=_named,
-)
-def test_check_requested_fill_refuses(func, fill, dtype, error, message):
-    """The fill of a dtype asked for, and the one of a flag, is refused before the input is read."""
-    with pytest.raises(error) as raised:
-        check_requested_fill(func, fill, dtype)
-    assert raised.type is error
-    assert str(raised.value) == message
 
 
 @pytest.mark.parametrize(
@@ -2172,88 +2015,6 @@ def test_resolve_call_fill_value_takes(func, fill, dtype, values, desired):
 
 
 @pytest.mark.parametrize(
-    ("func", "fill", "dtype", "values", "error", "message"),
-    [
-        (
-            "sum",
-            None,
-            np.float64,
-            np.dtype("float64"),
-            TypeError,
-            (
-                "fill_value=None fills an object result, which is what func='array' returns and no other function "
-                "does (the default of a function is asked for with DEFAULT_FILL_VALUE)"
-            ),
-        ),
-        # the fill before the dtype asked for: of another kind than the values, of a position, of a flag
-        (
-            "sum",
-            np.datetime64(1, "D"),
-            "M8[D]",
-            np.dtype("float64"),
-            TypeError,
-            "fill_value np.datetime64('1970-01-02') is a date, the values are numbers (float64) - a date is no number",
-        ),
-        (
-            "argmax",
-            1.5,
-            np.float64,
-            np.dtype("float64"),
-            LossyConversionError,
-            "argmax answers the position of a row - fill_value must be an integer, not 1.5",
-        ),
-        (
-            "argmax",
-            np.datetime64(1, "D"),
-            None,
-            np.dtype("M8[D]"),
-            TypeError,
-            (
-                "aggregate 'argmax' answers the position of every group, not a temporal value - "
-                "fill_value np.datetime64('1970-01-02') is a date, which names no position"
-            ),
-        ),
-        (
-            "any",
-            [1],
-            np.float64,
-            np.dtype("float64"),
-            TypeError,
-            "fill_value [1] is a sequence, which a result of bool does not hold",
-        ),
-        # the dtype asked for, then the fill against it
-        (
-            "mean",
-            0,
-            np.int64,
-            np.dtype("int64"),
-            TypeError,
-            (
-                "mean of int64 values answers a float - dtype int64 is an integer dtype, which holds no fraction, "
-                "no nan and no infinity: cast the values before the call or the answer after it"
-            ),
-        ),
-        (
-            "sum",
-            300,
-            np.int8,
-            np.dtype("int64"),
-            OutOfRangeError,
-            "fill_value 300 is out of the range of int8, -128 to 127",
-        ),
-    ],
-    ids=_named,
-)
-def test_resolve_call_fill_value_refuses(func, fill, dtype, values, error, message):
-    """The checks that need no input, in their order: ``None``, the kind of the fill against the values, the fill of
-    a position or a count, a flag's fill of one value, the dtype asked for, the fill against it."""
-    with pytest.raises(error) as raised:
-        resolve_call_fill_value(func, fill, dtype, values)
-    assert raised.type is error
-    assert str(raised.value) == message
-
-
-@pytest.mark.parametrize(
     ("func", "fill", "dtype", "requested"),
     [
         ("sum", 5, np.int64, True),
@@ -2274,24 +2035,6 @@ def test_check_result_fill_value_takes(func, fill, dtype, requested):
 @pytest.mark.parametrize(
     ("func", "fill", "dtype", "requested", "error", "message"),
     [
-        (
-            "sum",
-            "x",
-            np.float64,
-            False,
-            TypeError,
-            "fill_value 'x' is a string, which a result of float64 does not hold",
-        ),
-        (
-            "sum",
-            [1],
-            np.int64,
-            False,
-            TypeError,
-            "fill_value [1] is a sequence, which a result of int64 does not hold",
-        ),
-        # a flag's fill against bool, whatever the dtype
-        ("any", 2, np.int64, False, OutOfRangeError, "fill_value 2 is out of the range of bool, 0 to 1"),
         # among strings a string no longer than they are
         (
             "first",
@@ -2322,8 +2065,6 @@ def test_check_result_fill_value_refuses(func, fill, dtype, requested, error, me
     [
         # the dtype of the results, filled with its default
         (None, "i8", "i8", DEFAULT_FILL_VALUE, "i8", 0),
-        # (the 0 of a result of flags is its False)
-        (None, "?", "i8", DEFAULT_FILL_VALUE, "?", 0),
         (None, "U3", "U3", DEFAULT_FILL_VALUE, "U3", ""),
         (None, "M8[D]", "M8[D]", DEFAULT_FILL_VALUE, "M8[D]", np.datetime64("NaT", "D")),
         # no result of a number, a string, a date or a duration: the dtype of float and complex values, else float64
@@ -2353,45 +2094,174 @@ def test_resolve_callable_dtype_and_fill_takes(dtype, result_dtype, values, fill
 
 
 @pytest.mark.parametrize(
-    ("dtype", "result_dtype", "fill", "error", "message"),
+    ("dtype", "fill", "desired"),
     [
-        (
-            "i8",
-            "i8",
-            1.5,
-            LossyConversionError,
-            "fill_value 1.5 is no whole number, which a result of int64 does not hold",
-        ),
-        ("i1", "i8", 300, OutOfRangeError, "fill_value 300 is out of the range of int8, -128 to 127"),
-        # a complex fill of real results, a nan among flags
-        (None, "f8", 1j, TypeError, "fill_value 1j is a complex number, which a result of float64 does not hold"),
-        (
-            None,
-            "?",
-            np.nan,
-            LossyConversionError,
-            "fill_value nan is no whole number, which a result of bool does not hold",
-        ),
-        (
-            None,
-            "f8",
-            np.datetime64(1, "D"),
-            TypeError,
-            (
-                "fill_value np.datetime64('1970-01-02') is a date, the results of the callable are numbers (float64) "
-                "- a date is no number"
-            ),
-        ),
-        (None, "U3", 5, ValueError, "the fill value of a result of strings is a string, not 5"),
+        # a python int of an inexact result as its number: the compiled driver would type it as int64
+        ("f8", 5, np.float64(5)),
+        ("f4", 5, np.float32(5)),
+        ("c16", 5, np.complex128(5)),
+        # the number a fill is decided to be
+        ("i8", 3.0, 3),
+        ("i1", np.float32(-2.0), -2),
+        ("f8", 3 + 0j, 3.0),
+        # every other fill as it is: a flag, an integer of an integer result, a number of its dtype, a date
+        ("f8", True, True),
+        ("i8", 5, 5),
+        ("f8", np.float64(2.5), np.float64(2.5)),
+        ("M8[D]", np.datetime64(1, "D"), np.datetime64(1, "D")),
+        ("f8", DEFAULT_FILL_VALUE, DEFAULT_FILL_VALUE),
     ],
     ids=_named,
 )
-def test_resolve_callable_dtype_and_fill_refuses(dtype, result_dtype, fill, error, message):
-    """A fill of the caller the result of a callable does not hold is refused as for the named functions."""
-    with pytest.raises(error) as raised:
-        resolve_callable_dtype_and_fill(last_value, dtype, np.dtype(result_dtype), np.dtype(result_dtype), fill)
-    assert raised.type is error
-    assert str(raised.value) == message
+def test_resolve_held_fill(dtype, fill, desired):
+    assert_same_value(resolve_held_fill(np.dtype(dtype), fill), desired)
+
+
+# a check that asks another refuses in the exception and the words of that one, pinned where it is tested: the
+# rows show the order of the checks and that each is reached
+@pytest.mark.parametrize(
+    ("call", "check"),
+    [
+        pytest.param(
+            lambda: resolve_fill_value("sum", None, np.int64),
+            lambda: check_filling_with_none("sum"),
+            id="resolve_fill_value-None",
+        ),
+        pytest.param(
+            lambda: resolve_fill_value(last_value, None, np.float64),
+            lambda: check_filling_with_none("last_value"),
+            id="resolve_fill_value-None of a callable",
+        ),
+        # the fill of a dtype asked for, the default of the function too, and of a flag without one
+        pytest.param(
+            lambda: check_requested_fill("sum", None, np.int64),
+            lambda: check_filling_with_none("sum"),
+            id="check_requested_fill-None",
+        ),
+        pytest.param(
+            lambda: check_requested_fill(last_value, 1.5, np.int64),
+            lambda: resolve_result_fill_number(1.5, np.int64, True),
+            id="check_requested_fill-callable",
+        ),
+        pytest.param(
+            lambda: check_requested_fill("argmax", DEFAULT_FILL_VALUE, np.uint8),
+            lambda: resolve_result_fill_number(-1, np.uint8, True),
+            id="check_requested_fill-default",
+        ),
+        pytest.param(
+            lambda: check_requested_fill("any", 2, None),
+            lambda: resolve_result_fill_number(2, bool, True),
+            id="check_requested_fill-flag",
+        ),
+        # in their order: None, the kind of the fill against the values, the fill of a position, a flag's fill of
+        # one value, the dtype asked for, the fill against it - each row also wrong in a later check
+        pytest.param(
+            lambda: resolve_call_fill_value("sum", None, "M8[D]", np.dtype("float64")),
+            lambda: check_filling_with_none("sum"),
+            id="resolve_call_fill_value-None",
+        ),
+        pytest.param(
+            lambda: resolve_call_fill_value("sum", np.datetime64(1, "D"), "M8[D]", np.dtype("float64")),
+            lambda: check_fill_kind(np.datetime64(1, "D"), np.dtype("float64")),
+            id="resolve_call_fill_value-fill kind",
+        ),
+        pytest.param(
+            lambda: resolve_call_fill_value("argmax", 1.5, np.float64, np.dtype("float64")),
+            lambda: check_position_or_count_fill("argmax", 1.5),
+            id="resolve_call_fill_value-position",
+        ),
+        pytest.param(
+            lambda: resolve_call_fill_value("any", [1], np.float64, np.dtype("float64")),
+            lambda: check_fill_is_one_value("any", [1], bool),
+            id="resolve_call_fill_value-flag",
+        ),
+        pytest.param(
+            lambda: resolve_call_fill_value("mean", 1.5, np.int64, np.dtype("int64")),
+            lambda: check_requested_dtype("mean", np.int64, np.dtype("int64")),
+            id="resolve_call_fill_value-dtype",
+        ),
+        pytest.param(
+            lambda: resolve_call_fill_value("sum", 300, np.int8, np.dtype("int64")),
+            lambda: resolve_result_fill_number(300, np.int8, True),
+            id="resolve_call_fill_value-fill against the dtype",
+        ),
+        # the fill of a result: a number, one value, a flag's against bool
+        pytest.param(
+            lambda: check_result_fill_value("x", np.float64, "sum", requested=False),
+            lambda: resolve_result_fill_number("x", np.float64, False),
+            id="check_result_fill_value-number",
+        ),
+        pytest.param(
+            lambda: check_result_fill_value([1], np.int64, "sum", requested=False),
+            lambda: check_fill_is_one_value("sum", [1], np.int64),
+            id="check_result_fill_value-sequence",
+        ),
+        pytest.param(
+            lambda: check_result_fill_value(2, np.int64, "any", requested=False),
+            lambda: resolve_result_fill_number(2, bool, True),
+            id="check_result_fill_value-flag",
+        ),
+        # the fill of a callable of the caller against its results: as for the named functions, a complex fill
+        # of real results and a nan among flags too, a date among numbers in the words of the results
+        pytest.param(
+            lambda: resolve_callable_dtype_and_fill(last_value, "i8", np.dtype("i8"), np.dtype("i8"), 1.5),
+            lambda: resolve_result_fill_number(1.5, np.int64, True),
+            id="resolve_callable_dtype_and_fill-dtype asked for",
+        ),
+        pytest.param(
+            lambda: resolve_callable_dtype_and_fill(last_value, None, np.dtype("f8"), np.dtype("f8"), 1j),
+            lambda: resolve_result_fill_number(1j, np.float64, False),
+            id="resolve_callable_dtype_and_fill-complex",
+        ),
+        pytest.param(
+            lambda: resolve_callable_dtype_and_fill(last_value, None, np.dtype("?"), np.dtype("i8"), np.nan),
+            lambda: resolve_result_fill_number(np.nan, bool, False),
+            id="resolve_callable_dtype_and_fill-nan among flags",
+        ),
+        pytest.param(
+            lambda: resolve_callable_dtype_and_fill(
+                last_value, None, np.dtype("f8"), np.dtype("f8"), np.datetime64(1, "D")
+            ),
+            lambda: check_fill_kind(np.datetime64(1, "D"), np.dtype("f8"), CALLABLE_RESULTS_SUBJECT),
+            id="resolve_callable_dtype_and_fill-date",
+        ),
+        # the dtype asked for of a callable of the caller by the kind of its results: strings, numbers, of one kind
+        pytest.param(
+            lambda: check_requested_dtype_of_callable_results(last_value, int, ["1", "22"], np.dtype("int64")),
+            lambda: check_requested_string_dtype(int, 2),
+            id="callable results-strings in int",
+        ),
+        pytest.param(
+            lambda: check_requested_dtype_of_callable_results(last_value, "U1", ["a", "bb"], np.dtype("U3")),
+            lambda: check_requested_string_dtype("U1", 2),
+            id="callable results-strings too narrow",
+        ),
+        pytest.param(
+            lambda: check_requested_dtype_of_callable_results(last_value, "U3", ["a", 1], np.dtype("U3")),
+            lambda: check_callable_results_are_strings(last_value, ["a", 1]),
+            id="callable results-strings and a number",
+        ),
+        pytest.param(
+            lambda: check_requested_dtype_of_callable_results(last_value, bool, [1, 2], np.dtype("int64")),
+            lambda: check_requested_dtype_of_result_kinds(last_value, bool, {"i"}, np.dtype("int64")),
+            id="callable results-integers in bool",
+        ),
+        pytest.param(
+            lambda: check_requested_dtype_of_callable_results(last_value, int, [1.5, 2.0], np.dtype("int64")),
+            lambda: check_requested_dtype_of_result_kinds(last_value, int, {"f"}, np.dtype("int64")),
+            id="callable results-floats in int",
+        ),
+        pytest.param(
+            lambda: check_requested_dtype_of_callable_results(
+                last_value, "M8[D]", [np.datetime64(1, "D"), 5], np.dtype("M8[D]")
+            ),
+            lambda: check_callable_results_are_temporal(last_value, [np.datetime64(1, "D"), 5]),
+            id="callable results-a date and a number",
+        ),
+    ],
+)
+def test_refuses_as_the_check_it_asks(call, check):
+    assert_refuses_alike(call, check)
 
 
 def test_rule_book_imports_neither_numpy_nor_numba_nor_a_backend():

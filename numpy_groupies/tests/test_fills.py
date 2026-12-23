@@ -33,7 +33,7 @@ def compose_types(value):
         [(1, 2), (1.0, 2), (True, 2), (np.int64(1), 2)],
         # a fill that does not hash: a list, a date of a unit with a count beyond the hash of numpy
         [[1, 2], [1.0, 2]],
-        [np.datetime64(2**62, "2s"), np.datetime64(2**62, "2s")],
+        [np.datetime64(2**62, "2s")],
     ],
     ids=["numbers", "tuples", "lists", "date without a hash"],
 )
