@@ -8,19 +8,21 @@ import numba as nb
 import numpy as np
 import pytest
 
-from numpy_groupies import LossyConversionError, npg_numba
+from numpy_groupies import npg_numba
 from numpy_groupies.functions import FUNCTIONS
-from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import is_purepy, not_purepy, numba_only, numpy_dtypes_not_purepy
+from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
+from numpy_groupies.tests.helpers import (
+    assert_refuses_alike,
+    assert_result_dtype,
+    assert_same_result,
+    deselect_when,
+    is_numpy_dtype_for_purepy,
+    is_purepy,
+    not_purepy,
+    numba_only,
+)
 from numpy_groupies.validation import (
-    BYTES_NOT_TAKEN,
-    DTYPE_OBJECT_NOT_TAKEN,
     FILL_IS_STRING_OF_ARRAY,
-    FILL_NOT_A_STRING,
-    FILL_NOT_COUNT,
-    FILL_STRING_TOO_LONG,
-    STRING_DTYPE_NEEDED,
-    STRING_DTYPE_TOO_NARROW,
     STRINGS_NOT_TAKEN,
     is_string_dtype,
 )
@@ -28,22 +30,12 @@ from numpy_groupies.validation import (
 STRING_FUNCS = sorted(name for name, spec in FUNCTIONS.items() if spec.strings)
 OTHER_FUNCS = sorted(set(FUNCTIONS) - set(STRING_FUNCS))
 
+# group 2 holds no value
 GROUP_IDX = np.array([0, 0, 1, 1, 3, 1])
 VALUES = np.array(["pear", "apple", "fig", "kiwi", "date", "fig"])
-# group 2 holds no value
-DESIRED = {
-    "len": [2, 3, 0, 1],
-    "first": ["pear", "fig", "", "date"],
-    "last": ["apple", "fig", "", "date"],
-    "min": ["apple", "fig", "", "date"],
-    "max": ["pear", "kiwi", "", "date"],
-    "argmin": [1, 2, -1, 4],
-    "argmax": [0, 3, -1, 4],
-    "sort": ["apple", "pear", "fig", "fig", "date", "kiwi"],
-    "nunique": [2, 2, 0, 1],
-    # the smallest of the strings that share the highest count
-    "mode": ["apple", "fig", "", "date"],
-}
+# two values, with an absent group between them
+GAPPED_GROUP_IDX = np.array([0, 2])
+GAPPED_VALUES = np.array(["a", "b"])
 
 
 def aggregate_strings(impl, group_idx, values, **kwargs):
@@ -76,39 +68,112 @@ OWN_ARGUMENTS = {"topk": {"k": 3}}
 all_string_forms = pytest.mark.parametrize("form", [str, object], ids=["str", "object"])
 
 
-@all_string_forms
-@pytest.mark.parametrize("func", sorted(DESIRED))
-def test_function_returns_strings(impl, func, form):
-    actual = aggregate_strings(impl, GROUP_IDX, VALUES.astype(form), func=func)
-    np.testing.assert_array_equal(actual, DESIRED[func])
+def _calls(group_idx, values):
+    """Calls of every set of keywords handed over, on the same labels and values."""
+
+    def calls(*keywords):
+        return [(group_idx, values, kwargs) for kwargs in keywords]
+
+    return calls
 
 
-@pytest.mark.parametrize("func", ["nanlen", "nanfirst", "nanlast", "nanmin", "nanmax", "nanargmin", "nanargmax"])
-def test_nan_function_matches_plain_one_on_strings(impl, func):
-    """A string is no missing value: the nan form answers what the plain one does."""
-    actual = aggregate_strings(impl, GROUP_IDX, VALUES, func=func)
-    np.testing.assert_array_equal(actual, DESIRED[func.removeprefix("nan")])
+# the calls of strings the reference answers: labels, values and keywords
+_CALLS = [
+    # the functions that count, order or hand out values; a string is no missing value, so a nan form answers what
+    # the plain one does; the mode is the smallest of the strings that share the highest count
+    *_calls(GROUP_IDX, VALUES)(
+        *[{"func": func} for func in ("len", "first", "last", "min", "max", "argmin", "argmax", "nunique", "mode")],
+        *[{"func": func} for func in ("nanlen", "nanfirst", "nanlast", "nanmin", "nanmax", "nanargmin", "nanargmax")],
+        *[{"func": func} for func in ("sort", "array")],
+        {"func": "topk", "k": 2},
+        {"func": "topk", "k": 2, "largest": False},
+    ),
+    # the fill of strings is a string, the width of the strings is a fact of the data and no bound of the fill; a
+    # count and a position are numbers, and filled with one, as a callable of the caller is
+    *_calls(GROUP_IDX, VALUES)(
+        {"func": "min", "fill_value": "n/a"},
+        {"func": "min", "fill_value": "no value at all"},
+        {"func": "len", "fill_value": 7},
+        {"func": "argmax", "fill_value": 7},
+    ),
+    *_calls(GAPPED_GROUP_IDX, GAPPED_VALUES)(
+        {"func": "first", "fill_value": "n/a"},
+        {"func": "mode", "fill_value": "n/a"},
+        {"func": "topk", "k": 1, "fill_value": "n/a"},
+        {"func": len},
+    ),
+    # a dtype of wider strings widens the result, a count keeps the dtype of numbers it is asked for
+    *_calls(GROUP_IDX, VALUES)(
+        *[{"func": func, "dtype": "U10"} for func in ("min", "max", "first", "last", "mode")],
+        {"func": "len", "dtype": np.int32},
+    ),
+    # the order is the one of the code points, as python and numpy order strings, and a nul inside a string is
+    # part of it
+    *_calls(np.zeros(6, dtype=int), np.array(["Zebra", "apple", "Äpfel", "", "zoo", "apple pie"]))(
+        {"func": "sort"}, {"func": "min"}, {"func": "max"}
+    ),
+    *_calls(np.zeros(2, dtype=int), np.array(["a\0b", "a"]))({"func": "max"}),
+    # labels of two dimensions
+    *_calls(np.array([[0, 0, 1, 1, 1, 1], [0, 1, 0, 1, 0, 1]]), VALUES)({"func": "min"}),
+]
 
 
-@pytest.mark.parametrize(
-    ("largest", "desired"),
-    [
-        (True, [["pear", "apple"], ["kiwi", "fig"], ["", ""], ["date", ""]]),
-        (False, [["apple", "pear"], ["fig", "fig"], ["", ""], ["date", ""]]),
-    ],
-    ids=["largest", "smallest"],
+def _call_id(call):
+    """The id of a call: the shape of the labels and the keywords, a function by its name."""
+    group_idx, _, kwargs = call
+    return f"{list(group_idx.shape)}-" + ",".join(
+        f"{key}={getattr(value, '__name__', value)}" for key, value in kwargs.items()
+    )
+
+
+@deselect_when(
+    lambda impl, call: is_purepy(impl) and (call[0].ndim > 1 or is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))),
+    reason="the pure python backend takes flat labels and python number types alone",
 )
 @all_string_forms
-def test_topk_returns_strings(impl, largest, desired, form):
-    actual = aggregate_strings(impl, GROUP_IDX, VALUES.astype(form), func="topk", k=2, largest=largest)
-    np.testing.assert_array_equal(actual, desired)
+@pytest.mark.parametrize("call", _CALLS, ids=_call_id)
+def test_matches_the_reference(impl, call, form):
+    """Every backend answers what the group loop answers, in the dtype of the loop."""
+    group_idx, values, kwargs = call
+    actual = aggregate_strings(impl, group_idx, values.astype(form), **kwargs)
+    desired = aggregate_ref(group_idx, values, **kwargs)
+    assert_same_result(actual, desired, kwargs["func"])
+    assert_result_dtype(impl, actual, desired.dtype)
 
 
-@all_string_forms
-def test_array_hands_out_strings_of_every_group(impl, form):
-    actual = aggregate_strings(impl, GROUP_IDX, VALUES.astype(form), func="array")
-    for group, desired in enumerate((["pear", "apple"], ["fig", "kiwi", "fig"], [], ["date"])):
-        assert list(actual[group]) == desired
+# the calls of strings the reference refuses: labels, values and keywords, nothing about the refusal
+_REFUSED_CALLS = [
+    # no string is a number, and none is cut short without a word
+    *[
+        (GROUP_IDX, VALUES, {"func": func, "dtype": dtype})
+        for dtype in (float, object, "U2")
+        for func in ("min", "first")
+    ],
+    # the caller named the width: the fill has to fit it
+    (GROUP_IDX, VALUES, {"func": "min", "dtype": "U6", "fill_value": "much too long"}),
+    # a result of strings holds no number and no sequence, and a count no string
+    *[(GROUP_IDX, VALUES, {"func": "min", "fill_value": fill_value}) for fill_value in (["x"], 5, np.nan)],
+    (GROUP_IDX, VALUES, {"func": "len", "fill_value": "none"}),
+    # byte strings are no strings
+    *[(np.array([0, 0]), np.array([b"pear", b"apple"]), {"func": func}) for func in ("first", "min", "len", "sort")],
+    # nothing is computed with a string: the sum, the mean and the others say so by name, and name the functions
+    # that take one
+    *[(GROUP_IDX, VALUES, {"func": func}) for func in OTHER_FUNCS],
+]
+
+
+@deselect_when(
+    lambda impl, call: is_numpy_dtype_for_purepy(impl, call[2].get("dtype")),
+    reason="the pure python backend takes python number types alone",
+)
+@pytest.mark.parametrize("call", _REFUSED_CALLS, ids=_call_id)
+def test_refuses_what_the_reference_refuses(impl, call):
+    """Every backend refuses what the group loop refuses, in the same words."""
+    group_idx, values, kwargs = call
+    assert_refuses_alike(
+        lambda: aggregate_strings(impl, group_idx, values, **kwargs),
+        lambda: aggregate_ref(group_idx, values, **kwargs),
+    )
 
 
 @pytest.mark.parametrize(
@@ -170,143 +235,25 @@ def test_array_and_gather_take_many_strings(impl, rng):
     np.testing.assert_array_equal(impl.unpack(group_idx, largest), largest[group_idx])
 
 
-def test_strings_are_ordered_by_their_characters(impl):
-    """The order is the one of the code points, as python and numpy order strings."""
-    values = np.array(["Zebra", "apple", "Äpfel", "", "zoo", "apple pie"])
-    actual = aggregate_strings(impl, np.zeros(6, dtype=int), values, func="sort")
-    assert actual.tolist() == sorted(values.tolist())
-    assert aggregate_strings(impl, np.zeros(6, dtype=int), values, func="min")[0] == ""
-    assert aggregate_strings(impl, np.zeros(6, dtype=int), values, func="max")[0] == "Äpfel"
-
-
-@not_purepy("the pure python backend answers a list")
-@all_string_forms
-def test_result_of_strings_keeps_dtype_of_values(impl, form):
-    for func in ("min", "first", "sort", "mode", "topk"):
-        assert impl.aggregate(GROUP_IDX, VALUES.astype(form), func=func).dtype == VALUES.dtype
-
-
-def test_fill_value_of_strings_is_a_string(impl):
-    actual = aggregate_strings(impl, GROUP_IDX, VALUES, func="min", fill_value="n/a")
-    np.testing.assert_array_equal(actual, ["apple", "fig", "n/a", "date"])
-    # a count and a position are numbers, and filled with one
-    for func in ("len", "argmax"):
-        actual = aggregate_strings(impl, GROUP_IDX, VALUES, func=func, fill_value=7)
-        np.testing.assert_array_equal(actual, aggregate_ref(GROUP_IDX, VALUES, func=func, fill_value=7))
-
-
-@all_string_forms
-def test_fill_value_longer_than_strings_widens_result(impl, form):
-    """The width of the strings is a fact of the data and no bound of the fill."""
-    actual = aggregate_strings(impl, GROUP_IDX, VALUES.astype(form), func="min", fill_value="no value at all")
-    np.testing.assert_array_equal(actual, ["apple", "fig", "no value at all", "date"])
-    assert is_purepy(impl) or actual.dtype == np.dtype("U15")
-    for func in ("first", "mode"):
-        actual = aggregate_strings(impl, np.array([0, 2]), np.array(["a", "b"]), func=func, fill_value="n/a")
-        np.testing.assert_array_equal(actual, ["a", "n/a", "b"])
-    actual = aggregate_strings(impl, np.array([0, 2]), np.array(["a", "b"]), func="topk", k=1, fill_value="n/a")
-    np.testing.assert_array_equal(actual, [["a"], ["n/a"], ["b"]])
-
-
 def test_fill_value_longer_than_list_of_strings_widens_result(impl):
     actual = impl.aggregate([0, 2], ["a", "b"], func="first", fill_value="none")
-    assert list(actual) == ["a", "none", "b"]
+    assert list(actual) == list(aggregate_ref([0, 2], ["a", "b"], func="first", fill_value="none"))
 
 
 @not_purepy("a list of python has no width")
 def test_fill_value_widens_no_result_of_numbers_or_arrays(impl):
     """Only a group that is answered with one of its strings is filled with one."""
-    blocks = impl.aggregate(np.array([0, 2]), np.array(["a", "b"]), func="array", fill_value="none")
+    blocks = impl.aggregate(GAPPED_GROUP_IDX, GAPPED_VALUES, func="array", fill_value="none")
     assert blocks[0].dtype == np.dtype("U1")
-    with pytest.raises(TypeError, match=re.escape(FILL_NOT_COUNT.format(func="len", fill="none"))):
-        impl.aggregate(GROUP_IDX, VALUES, func="len", fill_value="none")
-
-
-@not_purepy("the pure python backend answers a list")
-def test_dtype_of_wider_strings_widens_result(impl):
-    for func in ("min", "max", "first", "last", "mode"):
-        actual = impl.aggregate(GROUP_IDX, VALUES, func=func, dtype="U10")
-        assert actual.dtype == np.dtype("U10")
-        np.testing.assert_array_equal(actual, DESIRED[func])
-    # the caller named the width: the fill has to fit it
-    with pytest.raises(
-        LossyConversionError, match=re.escape(FILL_STRING_TOO_LONG.format(fill="much too long", width=6))
-    ):
-        impl.aggregate(GROUP_IDX, VALUES, func="min", dtype="U6", fill_value="much too long")
-    # a count keeps the dtype of numbers it is asked for
-    assert impl.aggregate(GROUP_IDX, VALUES, func="len", dtype=np.int32).dtype == np.int32
-
-
-@numpy_dtypes_not_purepy
-@pytest.mark.parametrize(
-    ("dtype", "message"),
-    [(float, STRING_DTYPE_NEEDED), (object, DTYPE_OBJECT_NOT_TAKEN), ("U2", STRING_DTYPE_TOO_NARROW)],
-    ids=["float", "object", "narrower"],
-)
-def test_dtype_no_result_of_strings_has_is_refused(impl, dtype, message):
-    """No string is a number, and none is cut short without a word."""
-    for func in ("min", "first"):
-        words = message.format(func=func, dtype=np.dtype(dtype), width=VALUES.dtype.itemsize // 4)
-        with pytest.raises(TypeError, match=re.escape(words)):
-            impl.aggregate(GROUP_IDX, VALUES, func=func, dtype=dtype)
-
-
-def test_sequence_as_fill_value_of_strings_is_refused(impl):
-    with pytest.raises(ValueError, match=re.escape(FILL_NOT_A_STRING.format(fill=["x"]))):
-        impl.aggregate(GROUP_IDX, VALUES, func="min", fill_value=["x"])
-
-
-@pytest.mark.parametrize("fill_value", [5, np.nan], ids=["number", "nan"])
-def test_fill_value_no_result_of_strings_holds_is_refused(impl, fill_value):
-    with pytest.raises(ValueError, match=re.escape(FILL_NOT_A_STRING.format(fill=fill_value))):
-        aggregate_strings(impl, GROUP_IDX, VALUES, func="min", fill_value=fill_value)
-
-
-def test_callable_over_strings_keeps_fill_of_every_other_column(impl):
-    """What a callable of the caller answers for strings is its own business:
-    a group without a value is filled as for any other column."""
-    actual = aggregate_strings(impl, np.array([0, 2]), np.array(["a", "b"]), func=len)
-    assert actual[0] == actual[2] == 1
-    assert actual[1] != ""
-
-
-def test_bytes_are_refused(impl):
-    values = [b"pear", b"apple"] if is_purepy(impl) else np.array([b"pear", b"apple"])
-    for func in ("first", "min", "len", "sort"):
-        with pytest.raises(TypeError, match=re.escape(BYTES_NOT_TAKEN)):
-            impl.aggregate([0, 0] if is_purepy(impl) else np.array([0, 0]), values, func=func)
-
-
-def test_string_with_nul_inside_is_ordered_as_whole(impl):
-    actual = aggregate_strings(impl, np.zeros(2, dtype=int), np.array(["a\0b", "a"]), func="max")
-    assert actual[0] == "a\0b"
-
-
-@not_purepy("the pure python backend takes flat labels")
-def test_strings_with_two_dimensional_labels(impl):
-    group_idx = np.array([[0, 0, 1, 1, 1, 1], [0, 1, 0, 1, 0, 1]])
-    actual = impl.aggregate(group_idx, VALUES, func="min")
-    np.testing.assert_array_equal(actual, [["pear", "apple"], ["date", "fig"]])
-    assert actual.dtype == VALUES.dtype
-
-
-@pytest.mark.parametrize("func", OTHER_FUNCS)
-def test_function_that_computes_refuses_strings(impl, func):
-    """Nothing is computed with a string: the sum, the mean and the others say
-    so by name, and name the functions that take one."""
-    with pytest.raises(TypeError, match=re.escape(STRINGS_NOT_TAKEN.partition("{known}")[0].format(func=func))):
-        aggregate_strings(impl, GROUP_IDX, VALUES, func=func)
 
 
 @not_purepy("the pure python backend knows no axis")
 def test_strings_along_axis(impl):
     values = VALUES.reshape(2, 3)
     group_idx = np.array([0, 0, 1])
-    actual = impl.aggregate(group_idx, values, func="max", axis=1)
-    np.testing.assert_array_equal(actual, [["pear", "fig"], ["kiwi", "fig"]])
-    np.testing.assert_array_equal(impl.aggregate(group_idx, values, func="argmax", axis=1), [[0, 2], [0, 2]])
-    actual = impl.aggregate(group_idx, values, func="sort", axis=1)
-    np.testing.assert_array_equal(actual, [["apple", "pear", "fig"], ["date", "kiwi", "fig"]])
+    for func in ("max", "argmax", "sort"):
+        actual = impl.aggregate(group_idx, values, func=func, axis=1)
+        np.testing.assert_array_equal(actual, aggregate_ref_along_axis(group_idx, values, func=func, axis=1))
 
 
 @numba_only("only the numba backend has kernels")
@@ -324,10 +271,10 @@ def test_kernel_takes_strings_from_jitted_code(impl):
         )
 
     smallest, first, counts, positions = call(GROUP_IDX, VALUES)
-    np.testing.assert_array_equal(smallest, DESIRED["min"])
-    np.testing.assert_array_equal(first, ["pear", "fig", "none", "date"])
-    np.testing.assert_array_equal(counts, DESIRED["len"])
-    np.testing.assert_array_equal(positions, DESIRED["argmax"])
+    np.testing.assert_array_equal(smallest, aggregate_ref(GROUP_IDX, VALUES, func="min"))
+    np.testing.assert_array_equal(first, aggregate_ref(GROUP_IDX, VALUES, func="first", fill_value="none"))
+    np.testing.assert_array_equal(counts, aggregate_ref(GROUP_IDX, VALUES, func="len"))
+    np.testing.assert_array_equal(positions, aggregate_ref(GROUP_IDX, VALUES, func="argmax"))
 
     @nb.njit
     def call_sum(group_idx, values):
@@ -358,8 +305,9 @@ def test_kernel_sorts_strings_from_jitted_code(impl):
     def call(group_idx, values, reverse):
         return npg_numba.sort(group_idx, values, reverse)
 
-    np.testing.assert_array_equal(call(GROUP_IDX, VALUES, False), DESIRED["sort"])
-    np.testing.assert_array_equal(call(GROUP_IDX, VALUES, True), ["pear", "apple", "kiwi", "fig", "date", "fig"])
+    for reverse in (False, True):
+        desired = aggregate_ref(GROUP_IDX, VALUES, func="sort", reverse=reverse)
+        np.testing.assert_array_equal(call(GROUP_IDX, VALUES, reverse), desired)
 
 
 @numba_only("only the numba backend has kernels")

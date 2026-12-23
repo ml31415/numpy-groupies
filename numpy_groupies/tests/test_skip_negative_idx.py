@@ -25,7 +25,7 @@ from numpy_groupies.tests.helpers import (
     is_purepy,
     not_purepy,
 )
-from numpy_groupies.validation import NEGATIVE_INDICES
+from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_FOR_SIZE
 
 # the fill of the rows a function that answers per row skips
 _ROW_FILL = -7.0
@@ -138,7 +138,11 @@ def test_every_label_negative(impl, func, a, labels):
     [
         {"group_idx": [0, -1, 1], "kwargs": {}, "error": NEGATIVE_INDICES},
         {"group_idx": [0, -1, 1], "kwargs": {"skip_negative_idx": False}, "error": NEGATIVE_INDICES},
-        {"group_idx": [0, 5, -1], "kwargs": {"size": 3, "skip_negative_idx": True}, "error": "too large"},
+        {
+            "group_idx": [0, 5, -1],
+            "kwargs": {"size": 3, "skip_negative_idx": True},
+            "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=3)),
+        },
         # a negative label ahead of one beyond the size is refused as negative, also by the scans of first and argmax
         {"group_idx": [0, -1, 5, 1], "func": "first", "kwargs": {"size": 3}, "error": NEGATIVE_INDICES},
         {
@@ -155,7 +159,7 @@ def test_every_label_negative(impl, func, a, labels):
             "a": ["b", "a", "c"],
             "func": "max",
             "kwargs": {"size": 3, "skip_negative_idx": True},
-            "error": "too large",
+            "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=3)),
         },
         {"group_idx": [0, -1, 1], "a": ["b", "a", "c"], "func": "argmax", "kwargs": {}, "error": NEGATIVE_INDICES},
         {
@@ -163,7 +167,7 @@ def test_every_label_negative(impl, func, a, labels):
             "a": ["b", "a", "c"],
             "func": "argmax",
             "kwargs": {"size": 3, "skip_negative_idx": True},
-            "error": "too large",
+            "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=3)),
         },
         {"group_idx": [[0, 1], [-1, 0]], "kwargs": {"axis": 1}, "error": NEGATIVE_INDICES, "axis": True},
         {

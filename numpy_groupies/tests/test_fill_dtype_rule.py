@@ -5,6 +5,7 @@ answered (every backend answers alike). Words of a refusal are pinned in ``test_
 """
 
 from decimal import Decimal
+from fractions import Fraction
 
 import numba as nb
 import numpy as np
@@ -111,6 +112,19 @@ def _calls(values, group_idx=GROUP_IDX, **common):
     return calls
 
 
+# the functions of a position and of a count, by name and as the callable of numpy or python that names them
+_POSITION_AND_COUNT_FUNCS = (
+    *("argmin", "argmax", "nanargmin", "nanargmax", np.argmax),
+    *("len", "nanlen", "nunique", "nannunique", len),
+)
+# the fill of a position and of a count is a whole number, of any type: a 0-d array is the scalar it holds, a
+# whole float and a complex number without an imaginary part are whole numbers
+_WHOLE_FILLS = (5, np.int32(5), np.uint8(5), -1, True, np.bool_(True), np.array(5), 5.0, np.float32(2), 5 + 0j)
+# and no other: a fraction, a nan, an infinity, which is beyond every integer, a complex number, a string, a
+# sequence, a fraction of python, a duration (refused by the rules of its kind)
+_NOT_WHOLE_FILLS = (np.nan, 1.5, np.inf, 5 + 1j, "x", [1], (1,), np.array([1]), Fraction(5), np.timedelta64(5, "s"))
+
+
 # the calls of the sweep the reference refuses - labels, values and keywords,
 # nothing about the refusal: the reference says what it is
 _REFUSED_CALLS = [
@@ -136,11 +150,18 @@ _REFUSED_CALLS = [
         {"func": "sum", "fill_value": 5 + 1j},
     ),
     # a number is decided by its value: no whole number among
-    # integers asked for (the fill of a position and of a count: test_api)
+    # integers asked for
     *_calls(INTS)(
         {"func": "max", "fill_value": 3.5, "dtype": np.int64},
         {"func": "first", "fill_value": 3.5 + 0j, "dtype": np.int8},
     ),
+    # nor as the fill of a position or a count, of numbers and of dates alike
+    *[
+        (GROUP_IDX, values, {"func": func, "fill_value": fill_value})
+        for values in (FLOATS, DATES)
+        for func in ("argmax", np.argmax, "len", len)
+        for fill_value in _NOT_WHOLE_FILLS
+    ],
     # a float answer takes no integer dtype: of float or complex
     # values in any function, of a function that answers a float of integers
     *_calls(FLOATS)(
@@ -278,6 +299,14 @@ _REFUSED_CALLS = [
         {"func": "sum", "fill_value": np.timedelta64(1500, "ms")},
     ),
     *_calls(DATES)({"func": "max", "fill_value": np.datetime64(36, "h")}),
+    # a date or a duration is no number: numpy casts one into the other (five seconds into 5, a date into the
+    # seconds since the epoch), and a compiled kernel refuses it with a TypingError, which is no TypeError
+    *[
+        (GROUP_IDX, values, {"func": func, "fill_value": fill_value})
+        for values in (INTS, FLOATS)
+        for fill_value in (np.datetime64("2000-01-01", "s"), np.timedelta64(5, "s"))
+        for func in ("min", "max", "sum", "mean", "len", "nunique", "argmin")
+    ],
     # a date or a duration is no complex number, and no position or count whatever the values
     *_calls(COMPLEX)(
         {"func": "sum", "fill_value": np.datetime64(7, "D")},
@@ -515,7 +544,7 @@ _ANSWERED_CALLS = [
     ),
     # a number is decided by its value: a whole float among integers
     # asked for, a complex number without an imaginary part among real
-    # values (the fill of a position and of a count: test_api)
+    # values
     *_calls(INTS)(
         {"func": "sum", "fill_value": 3.0, "dtype": np.int64},
         {"func": "max", "fill_value": np.float32(-128.0), "dtype": np.int8},
@@ -523,6 +552,14 @@ _ANSWERED_CALLS = [
         {"func": "max", "fill_value": 3.5 + 0j},
         {"func": "allnan", "fill_value": 1.0},
     ),
+    # and as the fill of a position or a count, of numbers and of dates alike: an integer answer whatever the
+    # fill, a flag turns none into flags
+    *[
+        (GROUP_IDX, values, {"func": func, "fill_value": fill_value})
+        for values in (FLOATS, DATES)
+        for func in _POSITION_AND_COUNT_FUNCS
+        for fill_value in _WHOLE_FILLS
+    ],
     *_calls(FLOATS)(
         {"func": "sum", "fill_value": 5 + 0j}, {"func": "first", "fill_value": 5 - 0j, "dtype": np.float32}
     ),
@@ -750,6 +787,15 @@ _REFUSED_CALLS_ALONG_AXIS = [
     (np.zeros(200, dtype=int), np.ones((2, 200), int), {"func": "len", "dtype": np.int8, "axis": 1}),
     (GROUP_IDX, np.ones((4, 2)), {"func": "len", "dtype": np.float64, "axis": 0}),
     (GROUP_IDX, np.ones((2, 3), int), {"func": "sort", "dtype": np.int64, "axis": 1}),
+    # a duration names no position and no count, along an axis of two dimensions as well
+    *[
+        (
+            GROUP_IDX,
+            np.array([[10, 20, 30]] * 2, dtype="m8[s]"),
+            {"func": func, "fill_value": np.timedelta64(5, "s"), "axis": 1},
+        )
+        for func in ("argmin", "argmax", "nanargmin", "nanargmax", "len", "nunique")
+    ],
     # a position of dates beyond intp, which a mark stands in for along an axis
     (GROUP_IDX, np.ones((2, 3), int).astype("M8[D]"), {"func": "argmax", "fill_value": 2**63, "axis": 1}),
     # an answer larger than the memory: the groups along the axis in every cell across it
