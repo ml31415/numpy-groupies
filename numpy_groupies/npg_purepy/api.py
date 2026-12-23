@@ -258,16 +258,13 @@ def _resolve_numpy_dtype(vals: Sequence[Any]) -> Any:
     return np.asarray(vals).dtype
 
 
-def _resolve_entry_values_dtype(vals: Sequence[Any], fill_value: AFillValue, dtype: npt.DTypeLike | None) -> Any:
-    """The dtype the entry of the call asks the values for (``entry.resolve_call_arguments``): of an array its
-    own, of a sequence the one numpy reads of it (``_resolve_numpy_dtype``) as of its array.  ``None`` for a python
-    number, and for a sequence numpy reads as objects or not at all; and where the entry would ask nothing of the
-    values - no dtype asked for, no date or duration as the fill - so a sequence is read by numpy only where it
-    is asked.
+def _resolve_sequence_dtype(funcname: str | Callable[..., AScalar], vals: Sequence[Any]) -> Any:
+    """The dtype the entry of the call asks a sequence for (``entry.resolve_call_arguments``): the one numpy reads
+    of it (``_resolve_numpy_dtype``), as of its array.  ``None`` for a python number, a sequence numpy reads as
+    objects or not at all, and the values of a callable of the caller, which the entry does not ask.
     """
-    values_dtype = getattr(vals, "dtype", None)
-    if values_dtype is not None or is_scalar_input(vals) or (dtype is None and temporal_kind(fill_value) is None):
-        return values_dtype
+    if is_scalar_input(vals) or not isinstance(funcname, str):
+        return None
     try:
         numpy_dtype = _resolve_numpy_dtype(vals)
     except (TypeError, ValueError):
@@ -512,10 +509,13 @@ def aggregate(
         # an object column is a column of strings, any other one in native byte order, before anything asks
         # for its dtype
         vals = resolve_value_column(vals)
-    is_array = getattr(vals, "dtype", None) is not None
     # fill, dtype and arguments before the input, as in every implementation: of a sequence, against the dtype
-    # numpy reads of it, as of its array
-    values_dtype_at_entry = _resolve_entry_values_dtype(vals, fill_value, dtype)
+    # numpy reads of it, as of its array, where the entry asks it - for a dtype asked for, and a date or a
+    # duration as the fill (a sequence is read by numpy only there)
+    values_dtype_at_entry = getattr(vals, "dtype", None)
+    is_array = values_dtype_at_entry is not None
+    if not is_array and (dtype is not None or temporal_kind(fill_value) is not None):
+        values_dtype_at_entry = _resolve_sequence_dtype(funcname, vals)
     fill_value, kwargs = resolve_call_arguments(funcname, values_dtype_at_entry, fill_value, dtype, kwargs)
 
     n_rows = len(idx)
