@@ -612,7 +612,7 @@ def widen_strings(a: Any, func: Any, fill_value: Any, dtype: npt.DTypeLike | Non
     width = string_width(own)
     if dtype is not None:
         wanted = np.dtype(dtype)
-        check_requested_string_dtype(wanted, own)
+        check_requested_string_dtype(wanted, width)
         return a if wanted == own else a.astype(wanted)
     if isinstance(fill_value, str) and len(fill_value) > width:
         return a.astype(f"U{len(fill_value)}")

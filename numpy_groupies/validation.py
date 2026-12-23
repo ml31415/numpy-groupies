@@ -1113,21 +1113,61 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
         result = "complex number" if values_kind == "c" and func not in complex_real_result else "float"
         raise TypeError(DTYPE_FLOAT_RESULT_NOT_INTEGER.format(values=values, result=result, **words))
     if values_kind in STRING_KINDS and hands_out_values(func):
-        check_requested_string_dtype(dtype, values_dtype)
+        # (python strings have no width)
+        check_requested_string_dtype(dtype, None if isinstance(values_dtype, type) else string_width(values_dtype))
     if kind in TEMPORAL_KINDS and values_kind != kind:
         raise TypeError(DTYPE_TEMPORAL_NOT_TAKEN.format(kind_word=KIND_WORDS[kind], values=values, **words))
     if kind in STRING_KINDS + BYTES_KINDS and values_kind not in STRING_KINDS:
         raise TypeError(DTYPE_STRING_NOT_TAKEN.format(values=values, **words))
 
 
-def check_requested_string_dtype(dtype: npt.DTypeLike, values_dtype: npt.DTypeLike) -> None:
+def check_requested_string_dtype(dtype: npt.DTypeLike, width: int | None) -> None:
     """Refuse a dtype asked for of a result of strings that is no dtype of strings, or one narrower than the
-    strings of ``values_dtype``: a string is never cut.  The python ``str`` has no width and is not asked for one.
+    ``width`` of the longest of them: a string is never cut.  ``None`` is the width of strings that have none.
     """
     if resolve_dtype_kind(dtype) not in STRING_KINDS:
         raise TypeError(STRING_DTYPE_NEEDED.format(dtype=name_numpy_dtype(dtype)))
-    if not isinstance(values_dtype, type) and string_width(dtype) < string_width(values_dtype):
-        raise TypeError(STRING_DTYPE_TOO_NARROW.format(dtype=name_numpy_dtype(dtype), width=string_width(values_dtype)))
+    if width is not None and string_width(dtype) < width:
+        raise TypeError(STRING_DTYPE_TOO_NARROW.format(dtype=name_numpy_dtype(dtype), width=width))
+
+
+def check_requested_dtype_of_callable_results(
+    func: Any, dtype: npt.DTypeLike, results: Sequence[Any], values_dtype: npt.DTypeLike
+) -> None:
+    """Refuse a ``dtype`` asked for of a callable of the caller that is not of the kind of its results, once it has
+    run, as ``first`` of values of their kind refuses it: strings take a dtype of strings as wide as the longest of
+    them, numbers and flags no dtype of strings, dates or durations, dates and durations no dtype of another kind.
+    A conversion between kinds is the caller's, before the call or after it.  The results are of one kind as
+    without a dtype (``check_callable_results_are_strings``, ``check_callable_results_are_temporal``).  ``object``
+    is the callable's own dtype and takes any result; results of no such kind (arrays, ``None``) are not asked.
+
+    Example: ``str(len(x))`` in ``int``, ``len(x)`` in ``"U5"`` and ``x[-1]`` of dates in ``float`` are refused;
+    ``len(x)`` in ``float`` and ``x[-1]`` of strings in ``"U5"`` or ``object`` are taken.
+    """
+    kind = resolve_dtype_kind(dtype)
+    if kind == "O":
+        return
+    if any(isinstance(result, str) for result in results):
+        check_callable_results_are_strings(func, results)
+        check_requested_string_dtype(dtype, max(len(result) for result in results))
+        return
+    check_callable_results_are_temporal(func, results)
+    temporal_dtype = next((result.dtype for result in results if temporal_kind(result) is not None), None)
+    if temporal_dtype is None:
+        result_kinds = {resolve_fill_kind(result) for result in results}
+        if not result_kinds or not result_kinds <= set(NUMERIC_KINDS) or kind in NUMERIC_KINDS:
+            return
+    elif kind == temporal_dtype.kind:
+        return
+    words = {"func": getattr(func, "__name__", func), "dtype": name_dtype(dtype), "values": name_dtype(values_dtype)}
+    if kind in STRING_KINDS + BYTES_KINDS:
+        raise TypeError(DTYPE_STRING_NOT_TAKEN.format(**words))
+    if kind in TEMPORAL_KINDS:
+        raise TypeError(DTYPE_TEMPORAL_NOT_TAKEN.format(kind_word=KIND_WORDS[kind], **words))
+    # dates or durations in a dtype of numbers or flags
+    raise TypeError(
+        DTYPE_TEMPORAL_KEPT.format(values=temporal_dtype, func=words["func"], dtype=name_numpy_dtype(dtype))
+    )
 
 
 def check_requested_byte_order(dtype: npt.DTypeLike | None) -> None:

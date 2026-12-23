@@ -79,6 +79,7 @@ from numpy_groupies.validation import (
     check_group_idx_rows,
     check_integer_variance_span_overflow,
     check_requested_dtype,
+    check_requested_dtype_of_callable_results,
     check_result_fits_memory,
     check_scalar_input,
     check_size_is_integer,
@@ -624,6 +625,10 @@ def aggregate(
     if not isinstance(funcname, str) and dtype is None:
         callers_fill = DEFAULT_FILL_VALUE if is_default_fill else fill_value
         ret, number_type = _resolve_callable_result(funcname, ret, {int(ix) for ix in idx}, callers_fill, values_type)
+    elif not isinstance(funcname, str) and python_dtype is not None:
+        # a python number type asked for takes no strings: they are the caller's to read
+        results = [ret[group] for group in sorted({int(ix) for ix in idx})]
+        check_requested_dtype_of_callable_results(funcname, python_dtype, results, values_type)
     return _cast_into_python_type(number_type, ret)
 
 

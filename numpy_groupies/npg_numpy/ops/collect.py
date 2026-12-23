@@ -13,12 +13,11 @@ from numpy_groupies.temporal import resolve_callable_temporal_fill
 from numpy_groupies.typing import AFillValue, AScalar
 from numpy_groupies.validation import (
     ARRAY_FILL_NOT_EMPTY,
-    BYTES_KINDS,
     STRING_KINDS,
     TEMPORAL_KINDS,
     check_callable_results_are_strings,
     check_callable_results_are_temporal,
-    check_requested_string_dtype,
+    check_requested_dtype_of_callable_results,
     check_result_fits_memory,
 )
 
@@ -50,7 +49,8 @@ def apply_callable_per_group(
     func: Callable[..., AScalar],
 ) -> npt.NDArray[np.number]:
     """``func`` applied to the values of every group, into an array of the dtype of its answers
-    (``dtypes.resolve_callable_dtype_and_fill``); an answer of that dtype larger than the memory of the
+    (``dtypes.resolve_callable_dtype_and_fill``) or of a dtype asked for of their kind
+    (``validation.check_requested_dtype_of_callable_results``); an answer of that dtype larger than the memory of the
     machine is refused before it is allocated (``validation.check_result_fits_memory``)."""
     groups = array_op(group_idx, a, size, ())
     groups_with_values = [i for i, grp in enumerate(groups) if np.ndim(grp) == 1 and len(grp) > 0]
@@ -59,7 +59,7 @@ def apply_callable_per_group(
     if dtype is None:
         result_dtype = _resolve_dtype_of_callable_results(func, results, scalar_dtype(a))
     else:
-        _check_requested_dtype_holds_strings(func, dtype, results)
+        check_requested_dtype_of_callable_results(func, dtype, results, scalar_dtype(a))
     # (the fill is checked here, after the callable has run: only its results tell the dtype it has to hold)
     dtype, fill_value = resolve_callable_dtype_and_fill(func, dtype, result_dtype, scalar_dtype(a), fill_value)
     if dtype.kind in TEMPORAL_KINDS:
@@ -98,19 +98,6 @@ def _resolve_dtype_of_callable_results(
         # objects of numbers beside dates)
         check_callable_results_are_temporal(func, results)
     return results_array.dtype
-
-
-def _check_requested_dtype_holds_strings(
-    func: Callable[..., AScalar], dtype: npt.DTypeLike, results: list[AScalar]
-) -> None:
-    """Refuse a dtype of strings or bytes asked for that does not hold the strings the callable answers, as for
-    ``first`` of strings (``validation.check_requested_string_dtype``): bytes, or strings narrower than the longest
-    of them. Strings are the answers of every group (``validation.check_callable_results_are_strings``); answers
-    without a string are not asked, nor is a dtype of numbers or objects, which numpy casts the strings into."""
-    if np.dtype(dtype).kind not in STRING_KINDS + BYTES_KINDS or not any(isinstance(result, str) for result in results):
-        return
-    check_callable_results_are_strings(func, results)
-    check_requested_string_dtype(dtype, np.asarray(results).dtype)
 
 
 def blocks_to_object_array(
