@@ -609,7 +609,8 @@ def _check_callers_dtype(func: Any, results: list[Any], dtype: npt.DTypeLike, va
             isinstance(value, (bool, int, float, complex, np.number, np.bool_)) for value in results
         ):
             return
-        if requested.kind in "biufc":
+        # numbers and flags are asked against strings, dates and durations alone
+        if requested.kind not in "USMm":
             return
     elif requested.kind == temporal_dtype.kind:
         return
@@ -622,7 +623,7 @@ def _check_callers_dtype(func: Any, results: list[Any], dtype: npt.DTypeLike, va
                 func=func_name, values=values_dtype, kind_word=KIND_WORDS[requested.kind], dtype=name_dtype(dtype)
             )
         )
-    # dates or durations in a dtype of numbers or flags
+    # dates or durations in a dtype of numbers, flags or another kind
     raise TypeError(DTYPE_TEMPORAL_KEPT.format(values=temporal_dtype, func=func_name, dtype=requested))
 
 

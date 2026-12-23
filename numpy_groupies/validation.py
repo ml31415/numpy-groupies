@@ -1155,7 +1155,11 @@ def check_requested_dtype_of_callable_results(
     temporal_dtype = next((result.dtype for result in results if temporal_kind(result) is not None), None)
     if temporal_dtype is None:
         result_kinds = {resolve_fill_kind(result) for result in results}
-        if not result_kinds or not result_kinds <= set(NUMERIC_KINDS) or kind in NUMERIC_KINDS:
+        if (
+            not result_kinds
+            or not result_kinds <= set(NUMERIC_KINDS)
+            or kind not in STRING_KINDS + BYTES_KINDS + TEMPORAL_KINDS
+        ):
             return
     elif kind == temporal_dtype.kind:
         return
@@ -1164,7 +1168,7 @@ def check_requested_dtype_of_callable_results(
         raise TypeError(DTYPE_STRING_NOT_TAKEN.format(**words))
     if kind in TEMPORAL_KINDS:
         raise TypeError(DTYPE_TEMPORAL_NOT_TAKEN.format(kind_word=KIND_WORDS[kind], **words))
-    # dates or durations in a dtype of numbers or flags
+    # dates or durations in a dtype of numbers, flags or another kind
     raise TypeError(
         DTYPE_TEMPORAL_KEPT.format(values=temporal_dtype, func=words["func"], dtype=name_numpy_dtype(dtype))
     )
