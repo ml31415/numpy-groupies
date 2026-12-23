@@ -390,7 +390,6 @@ def _moment_ref(min_values: int, compute: Callable[..., Any]) -> Callable[..., n
                 return moment_type(0.0)
             return moment_type(compute(n, devs, s2))
 
-    one_group.__name__ = compute.__name__.removeprefix("_compute_")
     return one_group
 
 
@@ -794,7 +793,7 @@ def _resolve_result_fill_and_dtype(
     if name in _REF_ONE_PER_ITEM:
         out_dtype = dtype or item_dtype
         if fill_value is DEFAULT_FILL_VALUE and name == "sort":
-            # a skipped row of a sort holds an empty string or zero (a date: ``_temporal_fill_ref``)
+            # a skipped row of a sort holds an empty string or zero (a date: NaT, read by ``resolve_temporal_fill``)
             return ("" if out_dtype.kind in "US" else 0), out_dtype
         return _resolve_fill_and_dtype(
             fill_name, fill_value, out_dtype, is_widened=dtype is None, is_requested=is_requested
