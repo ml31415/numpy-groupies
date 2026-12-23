@@ -29,7 +29,6 @@ from numpy_groupies.validation import (
     VALUES_SUBJECT,
     check_fill_kind,
     check_scalar_input,
-    check_temporal_dtype,
     fill_unit_refusal,
     resolve_result_fill_number,
     temporal_fill_refusal,
@@ -782,8 +781,6 @@ def _temporal_aggregation(
     if values.ndim == 0:
         check_scalar_input(policy.funcname)
         values = np.full(len(group_idx), values)
-    # asked here for a sequence, which has no dtype before ``np.asarray``
-    check_temporal_dtype(policy.funcname, dtype, values.dtype)
     is_position_or_count = _resolve_position_or_count(policy) is not None
     ctx = _Context(
         policy=policy,

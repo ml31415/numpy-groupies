@@ -26,7 +26,6 @@ from numpy_groupies.npg_purepy.helpers import (
     sum_squared_magnitudes,
 )
 from numpy_groupies.python_arithmetic import divide
-from numpy_groupies.validation import check_quantile_arguments
 
 # the warnings of numpy scalars about a nan or an infinity their arithmetic makes
 ARITHMETIC_WARNINGS = "(invalid value|overflow|divide by zero) encountered"
@@ -272,7 +271,6 @@ def _quantile_neighbours(count: int, q: float, method: str) -> tuple[int, int, f
 
 def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
     """The quantile of the group as numpy computes it; a nan poisons the group."""
-    check_quantile_arguments("quantile", q, method)
     if any(val != val for val in x):
         # any nan poisons the whole group, shaped like the values
         return multiply(x[0], math.nan)

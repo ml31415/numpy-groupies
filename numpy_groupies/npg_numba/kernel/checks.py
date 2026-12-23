@@ -10,8 +10,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.driver import resolve_dtype_and_fill
-from numpy_groupies.dtypes import cast_into_requested, has_wide_longdouble
+from numpy_groupies.dtypes import cast_into_requested, has_wide_longdouble, resolve_dtype_and_fill
 from numpy_groupies.fills import memoize_by_fill
 from numpy_groupies.inputs import cast_into_native_order, resolve_value_column
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
@@ -208,7 +207,7 @@ def resolve_fill_plan(
     func: str, out_dtype: np.dtype, fill_value: AFillValue, requested: bool, /
 ) -> tuple[np.dtype, AFillValue]:
     """The dtype of the answer and the fill as it holds it
-    (``driver.resolve_dtype_and_fill``), for ``aggregate()`` and the python
+    (``dtypes.resolve_dtype_and_fill``), for ``aggregate()`` and the python
     call of a kernel alike.  Memoized (``fills.memoize_by_fill``).
     """
     out_dtype, held = resolve_dtype_and_fill(func, out_dtype, fill_value, requested)

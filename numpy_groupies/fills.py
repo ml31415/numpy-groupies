@@ -28,6 +28,7 @@ from numpy_groupies.validation import (
     FILL_STRING_TOO_LONG,
     TEMPORAL_KINDS,
     LossyConversionError,
+    check_complex_dtype,
     check_fill_is_one_value,
     check_fill_kind,
     check_filling_with_none,
@@ -185,7 +186,8 @@ def resolve_call_fill_value(
     """The fill value as the call takes it, after the checks that need no input, in this order: ``None``, the
     kind of the fill against the values (where they have a dtype, of a named function), the integer rule of
     positions and counts, a flag's fill of one value, the requested dtype against the function and the values
-    (``validation.check_requested_dtype``), and the fill against the requested dtype.
+    (``validation.check_requested_dtype``, ``validation.check_complex_dtype``), and the fill against the
+    requested dtype.
 
     Positions and counts take the integer the fill is decided to be
     (``validation.resolve_position_or_count_fill``).  Memoized (``memoize_by_fill``).
@@ -200,6 +202,8 @@ def resolve_call_fill_value(
     if has_flag_result(func_name):
         check_fill_is_one_value(func_name, fill_value, bool)
     check_requested_dtype(func_name, dtype, values_dtype)
+    if values_dtype is not None and not callable(func_name):
+        check_complex_dtype(values_dtype, dtype, cast("str", func_name))
     check_requested_fill(func_name, fill_value, dtype)
     return resolve_position_or_count_fill(func_name, fill_value)
 

@@ -9,30 +9,27 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import cast_into_requested, is_temporal_input, resolve_narrowing, scalar_dtype
-from numpy_groupies.fills import DEFAULT_FILL_VALUE, resolve_call_fill_value, resolve_fill_value, unwrap_scalar_fill
+from numpy_groupies.entry import resolve_call_arguments, resolve_operation
+from numpy_groupies.fills import DEFAULT_FILL_VALUE, resolve_fill_value
 from numpy_groupies.functions import aggregate_common_doc, has_position_result
 from numpy_groupies.inputs import (
     cast_into_native_order,
     check_call_result_fits_memory,
+    finish_result,
     position_marker,
-    resolve_value_column,
-    shape_result,
+    read_values,
+    resolve_values,
     validate_input,
 )
 from numpy_groupies.npg_numba.dispatching import dispatch
 from numpy_groupies.npg_numba.kernel.checks import has_no_numba_type
 from numpy_groupies.npg_numpy import aggregate as aggregate_np
-from numpy_groupies.registry import (
-    FuncName,
-    missing_impl_error,
-)
+from numpy_groupies.registry import FuncName
 from numpy_groupies.temporal import check_temporal_position_fill
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
     OUT_ONLY_NAMED,
     OUT_SHAPE_OR_DTYPE,
-    check_function_arguments,
-    check_requested_byte_order,
     check_size_is_integer,
     check_topk_input,
     count_groups,
@@ -107,7 +104,7 @@ def _aggregate_temporal_flat(
         skip_negative_idx=skip_negative_idx,
         **kwargs,
     )
-    ret = shape_result(ret, validated, fill_value, order, axis, funcname)
+    ret = finish_result(ret, validated, fill_value, order, axis, funcname)
     return ret if narrowing is None else cast_into_requested(ret, narrowing.requested)
 
 
@@ -124,35 +121,23 @@ def aggregate(
     skip_negative_idx: bool = False,
     **kwargs: Any,
 ) -> AResult:
-    try:
-        funcname, op, temporal_op = dispatch[func]
-    except TypeError:
-        # an unhashable func is a callable of the caller
-        funcname, op, temporal_op = dispatch.custom(func)
-
-    if op is None:
-        raise missing_impl_error(funcname)
-
-    # an object column is a column of strings, any other one in native byte order, before anything asks for
-    # its dtype; the labels in native byte order, which numba compiles alone, and a dtype asked for of
-    # another byte order refused
-    a = resolve_value_column(a)
+    funcname, op, temporal_op = resolve_operation(dispatch, func)
+    # an object column is a column of strings, any other one in native byte order, and a sequence the array of
+    # it, before anything asks for their dtype; the labels in native byte order, which numba compiles alone; the
+    # fill, the dtype and the own arguments are checked before the input, as in every implementation
+    a = read_values(a)
     group_idx = cast_into_native_order(group_idx)
-    check_requested_byte_order(dtype)
-    # the fill, the dtype and the own arguments are checked before the input,
-    # as in every implementation; a fill of no dimension is the scalar it holds
+    call_fill = fill_value
     a_dtype = getattr(a, "dtype", None)
-    call_fill = unwrap_scalar_fill(fill_value)
-    fill_value = resolve_call_fill_value(funcname, call_fill, dtype, a_dtype)
-    check_function_arguments(funcname, kwargs)
+    fill_value, kwargs = resolve_call_arguments(funcname, a_dtype, fill_value, dtype, kwargs)
     if out is not None and not isinstance(funcname, str):
         raise NotImplementedError(OUT_ONLY_NAMED)
 
-    # a sequence is read once, here, and taken as the array of it from then on: its dtype decides
-    # the path (dates, strings, a float16, a longdouble)
-    if a_dtype is None and isinstance(a, (list, tuple)):
-        a = resolve_value_column(np.asanyarray(a))
-        a_dtype = a.dtype
+    if a_dtype is None:
+        # a python number, or a sequence numpy reads as objects: the values as an array from here on, their dtype
+        # decides the path (dates, strings, a float16, a longdouble)
+        a = resolve_values(a)
+        a_dtype = getattr(a, "dtype", None)
     # (here for the flat dates and durations as well, whose operation takes the size as it is)
     check_size_is_integer(size)
     if has_no_numba_type(a_dtype, dtype):

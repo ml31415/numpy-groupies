@@ -9,12 +9,11 @@ import warnings
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
+from numpy_groupies.entry import resolve_call_arguments, resolve_operation
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_result_fill_value,
-    resolve_call_fill_value,
     resolve_fill_value,
-    unwrap_scalar_fill,
 )
 from numpy_groupies.functions import (
     aggregate_common_doc,
@@ -43,7 +42,6 @@ from numpy_groupies.python_arithmetic import round_to_float
 from numpy_groupies.registry import (
     FuncName,
     call_on_no_values,
-    missing_impl_error,
     resolve_numpy_function,
 )
 from numpy_groupies.validation import (
@@ -75,7 +73,6 @@ from numpy_groupies.validation import (
     check_callable_results_are_strings,
     check_complex_dtype,
     check_fill_kind,
-    check_function_arguments,
     check_group_idx_rows,
     check_integer_variance_span_overflow,
     check_requested_dtype,
@@ -92,7 +89,6 @@ from numpy_groupies.validation import (
     resolve_fill_kind,
     resolve_fill_number,
     resolve_python_number_type,
-    resolve_topk_count,
     temporal_kind,
 )
 
@@ -260,6 +256,23 @@ def _resolve_numpy_dtype(vals: Sequence[Any]) -> Any:
     if not HAS_NUMPY:
         return _infer_python_type(vals)
     return np.asarray(vals).dtype
+
+
+def _resolve_entry_values_dtype(vals: Sequence[Any], fill_value: AFillValue, dtype: npt.DTypeLike | None) -> Any:
+    """The dtype the entry of the call asks the values for (``entry.resolve_call_arguments``): of an array its
+    own, of a sequence the one numpy reads of it (``_resolve_numpy_dtype``) as of its array.  ``None`` for a python
+    number, and for a sequence numpy reads as objects or not at all; and where the entry would ask nothing of the
+    values - no dtype asked for, no date or duration as the fill - so a sequence is read by numpy only where it
+    is asked.
+    """
+    values_dtype = getattr(vals, "dtype", None)
+    if values_dtype is not None or is_scalar_input(vals) or (dtype is None and temporal_kind(fill_value) is None):
+        return values_dtype
+    try:
+        numpy_dtype = _resolve_numpy_dtype(vals)
+    except (TypeError, ValueError):
+        return None
+    return None if getattr(numpy_dtype, "kind", None) == "O" else numpy_dtype
 
 
 def _as_integer(value: Any) -> int:
@@ -490,12 +503,7 @@ def aggregate(
     # the function first, so a refused call speaks in the words of the package; a numpy function is the
     # function it names
     func = cast("FuncName | Callable[..., AScalar]", resolve_numpy_function(func) or func)
-    try:
-        funcname, op, _temporal_op = dispatch[func]
-    except TypeError:
-        funcname, op, _temporal_op = dispatch.custom(func)
-    if op is None:
-        raise missing_impl_error(funcname)
+    funcname, op, _temporal_op = resolve_operation(dispatch, func)
     # python numbers have no width: a dtype is a python number type, no dtype of numpy - before the dtype is
     # asked against the function, so a dtype of numpy is refused in these words for every function
     python_dtype = resolve_python_number_type(dtype)
@@ -504,10 +512,11 @@ def aggregate(
         # an object column is a column of strings, any other one in native byte order, before anything asks
         # for its dtype
         vals = resolve_value_column(vals)
-    # fill, dtype and arguments before the input, as in every implementation
-    fill_value = unwrap_scalar_fill(fill_value)
-    fill_value = resolve_call_fill_value(funcname, fill_value, dtype, getattr(vals, "dtype", None))
-    check_function_arguments(funcname, kwargs)
+    is_array = getattr(vals, "dtype", None) is not None
+    # fill, dtype and arguments before the input, as in every implementation: of a sequence, against the dtype
+    # numpy reads of it, as of its array
+    values_dtype_at_entry = _resolve_entry_values_dtype(vals, fill_value, dtype)
+    fill_value, kwargs = resolve_call_arguments(funcname, values_dtype_at_entry, fill_value, dtype, kwargs)
 
     n_rows = len(idx)
     if not is_scalar_input(vals):
@@ -531,7 +540,8 @@ def aggregate(
     k = 0
     largest = True
     if op is _topk:
-        k = resolve_topk_count(kwargs.get("k", func_argument_default("topk", "k")))
+        # (``k`` resolved at the entry)
+        k = kwargs["k"]
         largest = kwargs.get("largest", func_argument_default("topk", "largest"))
 
     _check_labels(idx, size, skip_negative_idx, is_topk=op is _topk)
@@ -550,10 +560,12 @@ def aggregate(
     kind = getattr(values_dtype, "kind", None)
     if isinstance(kind, str) and kind in TEMPORAL_KINDS:
         raise NotImplementedError(TEMPORAL_VALUES_NOT_SUPPORTED)
-    # no number is a date or a duration; a sequence of python values is asked now
-    if values_dtype is None and temporal_kind(fill_value) is not None:
-        check_fill_kind(fill_value, _resolve_numpy_dtype(vals))
-    check_fill_kind(fill_value, values_dtype if values_dtype is not None else _infer_python_type(vals))
+    # no number is a date or a duration: asked here of a callable of the caller and of values of no dtype (a
+    # python number, a sequence - of the python type of its values as well: a string is no date either)
+    if not is_array or not isinstance(funcname, str):
+        if values_dtype is None and temporal_kind(fill_value) is not None:
+            check_fill_kind(fill_value, _resolve_numpy_dtype(vals))
+        check_fill_kind(fill_value, values_dtype if values_dtype is not None else _infer_python_type(vals))
 
     values_type = _infer_values_type(vals)
     if isinstance(funcname, str):
@@ -584,8 +596,13 @@ def aggregate(
         # the fill of a flag is a flag (the fill rules accept only 0 and 1)
         fill_value = bool(fill_value)
     if dtype is not None and isinstance(funcname, str):
-        check_requested_dtype(funcname, dtype, values_dtype if values_dtype is not None else _resolve_numpy_dtype(vals))
-        check_complex_dtype(_infer_python_type(vals), dtype, funcname)
+        if values_dtype_at_entry is None:
+            # values the entry asked no dtype of: the dtype asked for against the dtype numpy reads of them and the
+            # python type of their numbers
+            check_requested_dtype(
+                funcname, dtype, values_dtype if values_dtype is not None else _resolve_numpy_dtype(vals)
+            )
+            check_complex_dtype(_infer_python_type(vals), dtype, funcname)
     elif isinstance(funcname, str) and not is_default_fill:
         # a pass over the values, only for a fill of the caller's own
         _check_fill_of_derived_result(funcname, vals, fill_value, n_rows)
