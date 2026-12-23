@@ -10,6 +10,7 @@ import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.arithmetic import multiply
+from numpy_groupies.npg_numba.hints import align_function_and_loops
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import _raise_fault, build_custom_kernel, build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
@@ -379,6 +380,9 @@ def _ordered_scan_factory(nans: bool, last: bool) -> Callable[..., int]:
         against 564 us per million values); a value is read only while its
         group is pending.
         """
+        # the function and its loop start on a fetch window, wherever the
+        # driver links it, as the kernels of ``build_kernel``
+        align_function_and_loops()
         n = group_idx.shape[0]
         start, stop, step = (n - 1, -1, -1) if last else (0, n, 1)
         fault = 0

@@ -9,6 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
+from numpy_groupies.npg_numba.hints import align_function_and_loops
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import _FAULT_NEGATIVE, _FAULT_TOO_LARGE, _raise_fault, build_custom_kernel
 from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_too_large_for_size, read_itemsize
@@ -51,6 +52,9 @@ def _arg_scan_factory(nans: bool, greater: bool) -> Callable[..., int]:
         one.  A nan or NaT in ``running`` poisons its group: it compares
         neither way, so nothing wins it any more.
         """
+        # the function and its loop start on a fetch window, wherever the
+        # driver links it, as the kernels of ``build_kernel``
+        align_function_and_loops()
         fault = 0
         for i in range(group_idx.shape[0]):
             ri = group_idx[i]
