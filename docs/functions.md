@@ -443,13 +443,14 @@ order, an answer of strings - in the Numba implementation as well.
   column of numbers into a numeric dtype, and replace a missing string (`None`, `nan`) by a string, before the call.
 - **The cost** is one pass over the column that asks for the types of its values, one for the length of the longest
   string, and the cast into a copy of it.
-- **A list** that NumPy reads as objects (`["b", None]`, `[Decimal("1.5"), 1]`) follows the same rule in every
-  implementation, the pure Python one included, with NumPy or without; that one keeps a Python integer beyond `int64`,
-  which it computes exactly. Among floats or complex numbers, which it computes in floats, an integer beyond the range
-  of a float (`[2**1100, 1j]`) is an `OutOfRangeError` there. A float the integers give beyond the range of a float is
-  the infinity of its sign, as a float overflow gives it: the `mean` of `[2**1100, 1]` is `inf`.
-- **Any other list** is the array NumPy makes of it: the fill and a `dtype=` asked for are checked against that
-  array, at the same place and in the same words.
+- **A list** that NumPy reads as objects (`["b", None]`, `[Decimal("1.5"), 1]`), and a Python integer beyond `int64`
+  as the values, follow the same rule in every implementation, the pure Python one included, with NumPy or without;
+  that one keeps a Python integer beyond `int64`, which it computes exactly. Among floats or complex numbers, which it
+  computes in floats, an integer beyond the range of a float (`[2**1100, 1j]`) is an `OutOfRangeError` there. A float
+  the integers give beyond the range of a float is the infinity of its sign, as a float overflow gives it: the `mean`
+  of `[2**1100, 1]` is `inf`.
+- **Any other list**, and a Python number as the values, is the array NumPy makes of it (`5` is `np.array(5)`, of
+  `int64`): the fill and a `dtype=` asked for are checked against that array, at the same place and in the same words.
 - **`dtype=object`** as the dtype of the answer is another rule: it is the dtype of `array` and of a callable of the
   caller, see `dtype` above.
 

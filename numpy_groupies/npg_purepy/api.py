@@ -252,18 +252,19 @@ def _check_values_of_a_kind(vals: Sequence[Any]) -> None:
 
 
 def _resolve_numpy_dtype(vals: Sequence[Any]) -> Any:
-    """The dtype numpy makes of the values; their python type without numpy."""
+    """The dtype numpy makes of the values, of a sequence or a python number; their python type without numpy."""
     if not HAS_NUMPY:
-        return _infer_python_type(vals)
+        return type(vals) if is_scalar_input(vals) else _infer_python_type(vals)
     return np.asarray(vals).dtype
 
 
 def _resolve_sequence_dtype(funcname: str | Callable[..., AScalar], vals: Sequence[Any]) -> Any:
-    """The dtype the entry of the call asks a sequence for (``entry.resolve_call_arguments``): the one numpy reads
-    of it (``_resolve_numpy_dtype``), as of its array.  ``None`` for a python number, a sequence numpy reads as
-    objects or not at all, and the values of a callable of the caller, which the entry does not ask.
+    """The dtype the entry of the call asks a sequence or a python number for (``entry.resolve_call_arguments``):
+    the one numpy reads of it (``_resolve_numpy_dtype``), as of its array.  ``None`` for a sequence or a number
+    numpy reads as objects or not at all, and the values of a callable of the caller, which the entry does not
+    ask.
     """
-    if is_scalar_input(vals) or not isinstance(funcname, str):
+    if not isinstance(funcname, str):
         return None
     try:
         numpy_dtype = _resolve_numpy_dtype(vals)
@@ -509,11 +510,11 @@ def aggregate(
         # an object column is a column of strings, any other one in native byte order, before anything asks
         # for its dtype
         vals = resolve_value_column(vals)
-    # fill, dtype and arguments before the input, as in every implementation: of a sequence, against the dtype
-    # numpy reads of it, as of its array, where the entry asks it - for a dtype asked for, and a date or a
-    # duration as the fill (a sequence is read by numpy only there).  Each check runs once: the entry asks the
-    # values of an array and of such a sequence; what it cannot ask - the values of a python number, of a
-    # sequence numpy reads as objects, and the fill kind of a callable of the caller - is asked below, where
+    # fill, dtype and arguments before the input, as in every implementation: of a sequence or a python number,
+    # against the dtype numpy reads of it, as of its array, where the entry asks it - for a dtype asked for, and a
+    # date or a duration as the fill (a sequence is read by numpy only there).  Each check runs once: the entry
+    # asks the values of an array and of such a sequence or number; what it cannot ask - the values of a sequence
+    # or a number numpy reads as objects, and the fill kind of a callable of the caller - is asked below, where
     # ``is_array`` and ``values_dtype_at_entry`` say so
     values_dtype_at_entry = getattr(vals, "dtype", None)
     is_array = values_dtype_at_entry is not None

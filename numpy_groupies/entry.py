@@ -56,9 +56,9 @@ def resolve_call_arguments(
     - the own arguments of the function, the ``k`` of the topk resolved to its count
       (``validation.resolve_function_arguments``)
 
-    The values are read before, a sequence as the array of it (``inputs.read_values``): its dtype is the one of
-    that array.  Values of no dtype (a python number, a sequence numpy reads as objects) are asked by the rules
-    of the function alone here, and by their own once they are read.
+    The values are read before, a sequence or a python number as the array of it (``inputs.read_values``): its
+    dtype is the one of that array.  Values of no dtype (a sequence or a number numpy reads as objects) are asked
+    by the rules of the function alone here, and by their own once they are read.
     """
     if dtype is not None:
         check_requested_byte_order(dtype)

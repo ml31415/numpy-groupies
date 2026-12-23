@@ -10,13 +10,11 @@ import numpy.typing as npt
 
 from numpy_groupies.dtypes import cast_into_requested, is_temporal_input, resolve_narrowing, scalar_dtype
 from numpy_groupies.entry import resolve_call_arguments
-from numpy_groupies.fills import DEFAULT_FILL_VALUE, resolve_fill_value
-from numpy_groupies.functions import aggregate_common_doc, has_position_result
+from numpy_groupies.fills import DEFAULT_FILL_VALUE
+from numpy_groupies.functions import aggregate_common_doc
 from numpy_groupies.inputs import (
     cast_into_native_order,
-    check_call_result_fits_memory,
     finish_result,
-    position_marker,
     read_values,
     resolve_values,
     validate_input,
@@ -25,7 +23,7 @@ from numpy_groupies.npg_numba.dispatching import dispatch
 from numpy_groupies.npg_numba.kernel.checks import has_no_numba_type
 from numpy_groupies.npg_numpy import aggregate as aggregate_np
 from numpy_groupies.registry import FuncName, missing_impl_error
-from numpy_groupies.temporal import check_temporal_position_fill
+from numpy_groupies.temporal import resolve_temporal_fill_and_marker
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
     OUT_ONLY_NAMED,
@@ -85,14 +83,7 @@ def _aggregate_temporal_flat(
     narrowing = resolve_narrowing(funcname, dtype, scalar_dtype(flat_a), len(flat_idx), fill_value)
     if narrowing is not None:
         dtype = narrowing.computing
-    if has_position_result(funcname):
-        # the default of a position, resolved here, marks the absent groups
-        # for the unraveling along the axis
-        fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
-    check_temporal_position_fill(funcname, fill_value, dtype)
-    # (an answer of dates or of their positions and counts: a tick a group)
-    check_call_result_fits_memory(validated, size, axis, funcname, scalar_dtype(flat_a).itemsize)
-    marker = position_marker(validated, fill_value)
+    fill_value, marker = resolve_temporal_fill_and_marker(funcname, fill_value, dtype, validated, size, axis)
     ret, _ = temporal_op(
         flat_idx,
         flat_a,
@@ -129,9 +120,10 @@ def aggregate(
         funcname, op, temporal_op = dispatch.custom(func)
     if op is None:
         raise missing_impl_error(funcname)
-    # an object column is a column of strings, any other one in native byte order, and a sequence the array of
-    # it, before anything asks for their dtype; the labels in native byte order, which numba compiles alone; the
-    # fill, the dtype and the own arguments are checked before the input, as in every implementation
+    # an object column is a column of strings, any other one in native byte order, and a sequence or a python
+    # number the array of it, before anything asks for their dtype; the labels in native byte order, which numba
+    # compiles alone; the fill, the dtype and the own arguments are checked before the input, as in every
+    # implementation
     a = read_values(a)
     group_idx = cast_into_native_order(group_idx)
     call_fill = fill_value
@@ -141,8 +133,8 @@ def aggregate(
         raise NotImplementedError(OUT_ONLY_NAMED)
 
     if a_dtype is None:
-        # a python number, or a sequence numpy reads as objects: the values as an array from here on, their dtype
-        # decides the path (dates, strings, a float16, a longdouble)
+        # a sequence or a number numpy reads as objects: the values as an array from here on, their dtype decides
+        # the path (dates, strings, a float16, a longdouble)
         a = resolve_values(a)
         a_dtype = getattr(a, "dtype", None)
     # (here for the flat dates and durations as well, whose operation takes the size as it is)

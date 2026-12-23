@@ -47,7 +47,7 @@ from numpy_groupies.npg_numba.kernel.temporal import (
     tick_fill,
 )
 from numpy_groupies.temporal import resolve_temporal_fill_tick
-from numpy_groupies.typing import AFillScalar, AResult, AScalar
+from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar
 from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
     LENGTH_MISMATCH,
@@ -246,6 +246,30 @@ def _typing_prologue(
     return prepare
 
 
+# numba has no float16: its values are computed in float32 (dtypes rather than scalar types: a cast into a
+# dtype skips the reading of the type)
+_FLOAT16 = np.dtype(np.float16)
+_FLOAT32 = np.dtype(np.float32)
+
+
+def widen_float16(a: Any, fill_value: Any, dtype: Any = None) -> tuple[Any, bool]:
+    """The values numba computes on, and whether their result is rounded back to float16 (``round_float16``):
+    float16 values widened to float32, which holds every one of them exactly, rounded back where no dtype was
+    asked for and the fill of the caller, one of no dimension the scalar it holds, is no number beyond the range
+    of float16 (``is_float16_fill``); any other values as they are, not rounded.
+    ``array([1.5], dtype=float16)`` becomes ``(array([1.5], dtype=float32), True)``, with ``fill_value=1e5``
+    ``(array([1.5], dtype=float32), False)``.
+    """
+    if getattr(a, "dtype", None) != _FLOAT16:
+        return a, False
+    if isinstance(fill_value, np.ndarray):
+        # (the fill of a bare kernel, read at no entry)
+        fill_value = unwrap_scalar_fill(cast("AFillValue", fill_value))
+    # (asked of the fill of the caller: the float32 the driver takes may round it onto the edge of the range of
+    # float16)
+    return a.astype(_FLOAT32), dtype is None and is_float16_fill(fill_value)
+
+
 def is_float16_fill(fill_value: Any) -> bool:
     """Whether the answer of float16 values, computed in float32 by the
     kernel, is rounded back to float16 where no dtype was asked for: unless
@@ -296,14 +320,10 @@ def _call_kernel_stub(
     operation handed to the drivers as one tuple.  A float16 input is widened
     to float32 for the driver (exactly) and the answer rounded back.
     """
-    is16 = getattr(a, "dtype", None) == np.float16
-    if is16:
-        a = a.astype(np.float32)
+    a, rounds_to_float16 = widen_float16(a, fill_value)
     group_idx, a, out_dtype, aux_dtype, fill = resolve(group_idx, a, size, fill_value)
     ret = call(group_idx, a, size, out_dtype, aux_dtype, fill, extra_args, skip_negative_idx)
-    # (asked of the fill of the caller: the float32 the driver takes may round
-    # it onto the edge of the range of float16)
-    return round_float16(ret) if is16 and is_float16_fill(unwrap_scalar_fill(fill_value)) else ret
+    return round_float16(ret) if rounds_to_float16 else ret
 
 
 # the stub, the typing function and its implementation, written out per
