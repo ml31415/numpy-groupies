@@ -146,7 +146,7 @@ def _python_prologue(
             fill_value = temporal_fill_scalar(fill_value, out_dtype, default_is_nat)
         else:
             # a kernel takes no dtype: the answer widens for the fill
-            filled_dtype, held_fill = resolve_fill_plan(stub_name, out_dtype, fill_value, False)
+            filled_dtype, held_fill = resolve_fill_plan(stub_name, out_dtype, fill_value, False)  # (no dtype requested)
             fill_value = cast("AFillScalar", held_fill)
             if filled_dtype != out_dtype:
                 aux_dtype = np.promote_types(aux_dtype, filled_dtype)

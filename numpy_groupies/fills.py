@@ -167,7 +167,7 @@ def memoize_by_fill(resolve: Callable[P, R]) -> Callable[P, R]:
 
     def resolve_memoized(*args: object) -> R:
         fill_value = args[fill_index]
-        fill_types = tuple(map(type, fill_value)) if type(fill_value) is tuple else type(fill_value)
+        fill_types = tuple(map(type, fill_value)) if isinstance(fill_value, tuple) else type(fill_value)
         try:
             return resolve_cached(fill_types, *args)
         except (TypeError, ValueError, OverflowError):

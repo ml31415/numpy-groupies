@@ -133,6 +133,7 @@ def _resolve_dtype_fill_plan(
     # reads it into its array, which may take the fast path
     check_fill_kind(fill_value, a_dtype)
     out_dtype = resolve_output_dtype(dtype, func, a_dtype, n)
+    # (positional: the plan is memoized by its arguments; the last one says whether the dtype is requested)
     return resolve_fill_plan(func, out_dtype, fill_value, dtype is not None)
 
 

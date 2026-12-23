@@ -1078,14 +1078,13 @@ def resolve_result_kind(func: object, values_kind: str) -> str:
 
 
 def check_requested_dtype_of_result_kinds(
-    func: Any, dtype: npt.DTypeLike, result_kinds: set[str], values_dtype: npt.DTypeLike
+    func: object, dtype: npt.DTypeLike, result_kinds: set[str], values_dtype: npt.DTypeLike
 ) -> None:
     """Refuse a dtype of numbers or flags asked for of results that are numbers or flags of ``result_kinds``, as
     ``first`` of values of their kind refuses it: ``bool`` holds flags alone, an integer dtype no float or complex
     number, a real dtype no complex number.  A dtype of numbers takes flags, as of ``first`` of flags, and
     integers; it is wider or narrower than the results as the caller likes (an integer dtype holds every result:
-    ``check_integers_fit_dtype``).  The rule of a named function (``check_requested_dtype``,
-    ``check_complex_dtype``), of a callable of the caller once it has run, and of the kind the numba
+    ``check_integers_fit_dtype``).  The rule of a named function (``check_requested_dtype``), of a callable of the caller once it has run, and of the kind the numba
     implementation infers for one before the loop.
 
     Example: ``len(x)`` in ``bool``, ``x.mean()`` in ``int8`` and ``x[-1]`` of complex numbers in ``float`` are
@@ -1136,14 +1135,15 @@ def _check_temporal_dtype_kept(func_name: object, dtype: npt.DTypeLike, temporal
 def check_complex_dtype(
     a_dtype: npt.DTypeLike, dtype: npt.DTypeLike | None, func_str: str | Callable[..., AScalar]
 ) -> None:
-    """Refuse a real ``dtype`` for complex input where the answer is complex (``check_requested_dtype_of_result_kinds``).
+    """Refuse a non-complex ``dtype`` for complex input where the answer is complex.
 
-    Asked where the values are computed in, after ``check_requested_dtype``, which refuses every dtype of another
-    kind before; the squared magnitudes of ``var``, ``std`` and ``sumofsquares`` are real.
+    Asked where the values are computed in, after ``check_requested_dtype``; the squared magnitudes of ``var``,
+    ``std`` and ``sumofsquares`` are real.
     """
     if dtype is None or not is_complex_dtype(a_dtype) or func_str in complex_real_result:
         return
-    check_requested_dtype_of_result_kinds(func_str, dtype, {"c"}, a_dtype)
+    if not is_complex_dtype(dtype):
+        raise TypeError(DTYPE_COMPLEX_NOT_HELD.format(func=func_str, dtype=dtype))
 
 
 def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None = None) -> None:

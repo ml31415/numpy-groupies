@@ -22,9 +22,8 @@ from numpy_groupies.functions import (
     hands_out_values,
     has_count_result,
     has_position_result,
-    has_values_result,
+    values_result_functions,
 )
-from numpy_groupies.registry import function_names
 from numpy_groupies.typing import AFillValue, AResult, AScalar
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
@@ -198,9 +197,6 @@ _FIXED_RESULT_DTYPES = {
     name: np.dtype(np.intp if result is int else result) for name, result in fixed_result_types.items()
 }
 
-# the functions whose result is made of values of the group (``has_values_result``), asked on every call
-_VALUES_RESULT_FUNCTIONS = frozenset(filter(has_values_result, function_names()))
-
 _products = frozenset({"prod", "nanprod", "cumprod", "nancumprod"})
 
 
@@ -292,7 +288,7 @@ def resolve_output_dtype(
             return np.promote_types(a_dtype, np.uint if a_dtype.kind == "u" else np.int_)
         return a_dtype
 
-    if func_str in _VALUES_RESULT_FUNCTIONS:
+    if func_str in values_result_functions:
         return a_dtype
 
     if a_dtype.kind in TEMPORAL_KINDS:
