@@ -658,6 +658,9 @@ def test_check_filling_with_none():
         (np.ptp, np.int8, np.dtype("float64")),
         (np.ptp, object, np.dtype("float64")),
         ("sort", None, np.dtype("int64")),
+        # flags handed out are flags, also where the values have no dtype yet
+        ("cummax", bool, np.dtype(bool)),
+        ("first", bool, None),
         # an integer answer takes an integer dtype - a narrower one too, which
         # is checked on the answer - and a float one of integers a float dtype
         ("max", np.int8, np.dtype("int64")),
@@ -696,6 +699,7 @@ def test_check_requested_dtype_takes(func, dtype, values):
         ("any", np.int64, None, "any answers a flag - dtype must be bool, not int64"),
         ("nanall", "float32", None, "nanall answers a flag - dtype must be bool, not float32"),
         ("sum", bool, None, "function sum requires a more complex datatype than bool"),
+        ("first", bool, np.dtype("int64"), "function first requires a more complex datatype than bool"),
         (
             "sum",
             "M8[D]",

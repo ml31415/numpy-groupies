@@ -229,6 +229,19 @@ _REFUSED_CALLS = [
         {"func": "sum", "dtype": "M8[D]"},
     ),
     *_calls(FLOATS)({"func": "max", "dtype": "m8[s]"}),
+    # bool holds flags handed out, not numbers handed out (also of a list, of no dtype before it is read) and no
+    # result of flags that is no flag; sort and topk take no dtype
+    *_calls(INTS)({"func": "first", "dtype": bool}, {"func": "nancummax", "dtype": bool}),
+    *_calls(FLOATS)({"func": "mode", "dtype": bool}),
+    *_calls([1, 2, 3])({"func": "max", "dtype": bool}),
+    *_calls(BOOLS)(
+        {"func": "nansum", "dtype": bool},
+        {"func": "cumsum", "dtype": bool},
+        {"func": "mean", "dtype": bool},
+        {"func": "argmax", "dtype": bool},
+        {"func": "sort", "dtype": bool},
+        {"func": "topk", "dtype": bool},
+    ),
     # the fill of a flag
     *_calls(INTS)(
         {"func": "any", "fill_value": 2.0},
@@ -530,6 +543,14 @@ _ANSWERED_CALLS = [
     # the default fill of an absent group in the derived dtype, not in the type of the default
     *_calls(FLOATS)({"func": "sum"}),
     *_calls(BOOLS)({"func": "first"}),
+    # flags handed out in bool, the dtype they have without one, with its default fill and one of the caller
+    *[
+        (group_idx, BOOLS, {"func": func, "dtype": bool, **fill, **kwargs})
+        for func, group_idx, kwargs in _FILLING
+        if func not in _COMPUTING and func not in ("sort", "topk")
+        for fill in ({}, {"fill_value": True})
+    ],
+    *_calls([True, False, True])({"func": "last", "dtype": bool}),
     # the moments of floats in their dtype, as their variance; the squares of unsigned integers in uint64, as
     # their sum, which holds the largest fill of uint64
     *_calls(FLOATS32)({"func": "skew"}),

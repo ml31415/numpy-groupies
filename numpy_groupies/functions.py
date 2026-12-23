@@ -148,6 +148,13 @@ def hands_out_values(name: object) -> bool:
     return spec is not None and spec.result is None and not spec.one_per_item and spec.strings
 
 
+def has_values_result(name: object) -> bool:
+    """Whether the result is made of values of the group, unchanged: the functions that hand out values, ``sort``
+    and the running extremes.  Example: ``first`` and ``cummax`` of flags are flags, ``sum`` and ``cumsum`` of them
+    integers."""
+    return hands_out_values(name) or name == "sort" or name in EXTREMES
+
+
 def has_one_result_per_item(name: object) -> bool:
     """Whether the function answers a value per input item (the cumulative ones, ``sort``)."""
     spec = function_spec(name)
