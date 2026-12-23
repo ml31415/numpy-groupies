@@ -27,37 +27,20 @@ from numpy_groupies.npg_numba.kernel.build import (
 from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64
 from numpy_groupies.npg_numba.kernel.temporal import TickKernel, cut_towards_zero_c
 from numpy_groupies.npg_numba.ordering import is_less
+from numpy_groupies.npg_numba.words import (
+    bias_int64,
+    multiply_words,
+    round_difference,
+    round_middle,
+    shift_words_right,
+    unbias_int64,
+)
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.validation import INTERPOLATION_FRACTION_OUT_OF_RANGE
 
 # the two neighbours of an interpolation are of one type; constrained so the
 # 64-bit integer branch of _interpolate types both
 _Neighbour = TypeVar("_Neighbour", np.bool_, np.int64, np.uint64, np.integer, np.floating, np.complexfloating)
-
-
-@njit_stable
-def _words(value: int | np.integer) -> tuple[np.int64, np.int64]:
-    """The high and the low 32 bits of a 64-bit integer, as int64 - the value
-    is ``high * 2**32 + low`` for a signed and an unsigned one alike."""
-    return np.int64(value >> 32), np.int64(value & 0xFFFFFFFF)
-
-
-@njit_stable
-def _difference_of_words(lower: int | np.integer, upper: int | np.integer) -> float:
-    """``upper - lower`` of two 64-bit integers rounded once to float64 (a
-    float of each end rounds twice, and the difference may leave int64); both
-    word differences are exact floats."""
-    lower_high, lower_low = _words(lower)
-    upper_high, upper_low = _words(upper)
-    return np.float64(upper_high - lower_high) * 4294967296.0 + np.float64(upper_low - lower_low)
-
-
-@njit_stable
-def _middle_of_words(lower: int | np.integer, upper: int | np.integer) -> float:
-    """``(lower + upper) / 2`` of two 64-bit integers rounded once (the sum may leave int64)."""
-    lower_high, lower_low = _words(lower)
-    upper_high, upper_low = _words(upper)
-    return np.float64(lower_high + upper_high) * 2147483648.0 + np.float64(lower_low + upper_low) * 0.5
 
 
 @njit_stable(name="interpolate")
@@ -80,9 +63,9 @@ def _interpolate_real(lower: _Neighbour, upper: _Neighbour, gamma: float) -> np.
     if isinstance(lower, np.int64) or isinstance(lower, np.uint64):  # noqa: SIM101 - the two calls numba resolves
         # 64-bit integers: exact like the python integers of the numpy implementation
         if gamma == 0.5:
-            middle: np.number = np.float64(_middle_of_words(lower, upper))
+            middle: np.number = np.float64(round_middle(lower, upper))
             return middle
-        diff: float | np.number = _difference_of_words(lower, upper)
+        diff: float | np.number = round_difference(lower, upper)
     else:
         # * 1.0 promotes narrow integers to float64 (int8 100 - (-100) overflows)
         diff = upper * 1.0 - lower * 1.0
@@ -226,46 +209,6 @@ def _quantile_at(a_sorted: npt.NDArray[np.number], begin: int, m: int, q: float,
     return between
 
 
-# 2**63 as a uint64: the offset of ``_bias_tick``
-_SIGN_BIT = np.uint64(9223372036854775808)
-
-
-@njit_stable(name="bias_tick")
-def _bias_tick(tick: int) -> np.uint64:
-    """``tick + 2**63`` as a uint64 (order-preserving; the distance of two is
-    exact).  Built from two halves: a cast of a negative int64 is refused by numpy."""
-    if tick >= 0:
-        return np.uint64(tick) + _SIGN_BIT
-    # (tick + 2**63 - 1 + 1: the first sum is -1 at the least, the second 0)
-    return np.uint64(tick + 9223372036854775807 + 1)
-
-
-@njit_stable(name="unbias_tick")
-def _unbias_tick(biased: np.uint64) -> int:
-    """The inverse of ``_bias_tick``; taken one short and one added, since
-    2**63 does not fit int64."""
-    if biased >= _SIGN_BIT:
-        return int(np.int64(biased - _SIGN_BIT))
-    return -int(np.int64(_SIGN_BIT - biased - np.uint64(1))) - 1
-
-
-@njit_stable(name="multiply_words")
-def _multiply_words(a: np.uint64, b: np.uint64) -> tuple[np.uint64, np.uint64]:
-    """The 128-bit product of two uint64 as (high, low), from the products of
-    their 32-bit words; the shifts drop high bits on purpose."""
-    word = np.uint64(32)
-    mask = np.uint64(0xFFFFFFFF)
-    a_high, a_low = a >> word, a & mask
-    b_high, b_low = b >> word, b & mask
-    low_low = a_low * b_low
-    high_low = a_high * b_low
-    low_high = a_low * b_high
-    middle = (low_low >> word) + (high_low & mask) + (low_high & mask)
-    low = (low_low & mask) | (middle << word)
-    high = a_high * b_high + (high_low >> word) + (low_high >> word) + (middle >> word)
-    return high, low
-
-
 @njit_stable(name="interpolate_ticks")
 def _interpolate_ticks(lower: int, upper: int, gamma: float) -> int:
     """``lower + (upper - lower) * gamma`` exactly, the fraction of a tick cut
@@ -287,28 +230,16 @@ def _interpolate_ticks(lower: int, upper: int, gamma: float) -> int:
     fraction, exponent = math.frexp(gamma)
     mantissa = np.uint64(fraction * 9007199254740992.0)
     shift = 53 - exponent
-    biased_lower, biased_upper = _bias_tick(lower), _bias_tick(upper)
+    biased_lower, biased_upper = bias_int64(lower), bias_int64(upper)
     descending = biased_upper < biased_lower
     distance = biased_lower - biased_upper if descending else biased_upper - biased_lower
-    high, low = _multiply_words(distance, mantissa)
-    zero = np.uint64(0)
-    one = np.uint64(1)
-    if shift >= 128:
-        whole = zero
-        has_remainder = (high | low) != zero
-    elif shift >= 64:
-        cut = np.uint64(shift - 64)
-        whole = high >> cut
-        has_remainder = low != zero or (high & ((one << cut) - one)) != zero
-    else:
-        cut = np.uint64(shift)
-        whole = (low >> cut) | (high << (np.uint64(64) - cut))
-        has_remainder = (low & ((one << cut) - one)) != zero
+    high, low = multiply_words(distance, mantissa)
+    whole, has_remainder = shift_words_right(high, low, shift)
     if descending:
         # down from lower: the floor is one further down where a fraction is left
-        floor = _unbias_tick(biased_lower - whole - (one if has_remainder else zero))
+        floor = unbias_int64(biased_lower - whole - (np.uint64(1) if has_remainder else np.uint64(0)))
     else:
-        floor = _unbias_tick(biased_lower + whole)
+        floor = unbias_int64(biased_lower + whole)
     interpolated: int = cut_towards_zero_c(floor, has_remainder)
     return interpolated
 

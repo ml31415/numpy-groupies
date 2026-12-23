@@ -8,7 +8,7 @@ import pytest
 
 from numpy_groupies.npg_numba import mt
 from numpy_groupies.npg_numba.kernel.call import StateLayout
-from numpy_groupies.npg_numba.ops import averaging, order, reductions
+from numpy_groupies.npg_numba.ops import averaging, moments, order, reductions
 from numpy_groupies.tests.mt.helpers import is_planned_parallel
 
 # the machine of the cases, one the model was fitted on: 16 MB of last-level
@@ -239,7 +239,7 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
         # (the tick mean fills with a tick)
         (averaging.tick_mean_k, averaging._tick_mean_init, None, 7, 33, 33),
         (averaging.var_k, averaging._std_init, None, np.nan, 32, 24),
-        (averaging.skew_k, averaging._moment_init, None, np.nan, 48, 44),
+        (moments.skew_k, moments._moment_init, None, np.nan, 48, 44),
     ],
 )
 def test_the_declared_state_bytes_match_the_state(operation, init, values, fill, desired_f64, desired_f32):

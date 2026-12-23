@@ -51,7 +51,7 @@ from numpy_groupies.npg_numba import mt as package_mt
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.mt import MT_MAX_RATIO, MT_MIN_VALUES
-from numpy_groupies.npg_numba.ops import averaging, distinct, order, reductions, sorting
+from numpy_groupies.npg_numba.ops import averaging, distinct, moments, order, reductions, sorting
 
 BYTES_PER_ELEMENT = 16.0  # a float64 value and an int64 index
 
@@ -270,7 +270,7 @@ def state_bytes_of(op: str) -> int:
 
 def _chunked_handles() -> dict:
     """The handles of the operations whose values are reduced in chunks."""
-    kernels = {**reductions.KERNELS, **averaging.KERNELS}
+    kernels = {**reductions.KERNELS, **averaging.KERNELS, **moments.KERNELS}
     return {name: kernels[name].plain for name in CHUNKED_OPS if name in kernels}
 
 

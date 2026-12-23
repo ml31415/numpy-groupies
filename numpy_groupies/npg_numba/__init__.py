@@ -50,6 +50,7 @@ from numpy_groupies.npg_numba.ops import (
     cumulative,
     distinct,
     integration,
+    moments,
     order,
     reductions,
     sorting,
@@ -106,10 +107,10 @@ std = averaging.std_k.plain.stub
 nanstd = averaging.std_k.nan.stub
 var = averaging.var_k.plain.stub
 nanvar = averaging.var_k.nan.stub
-skew = averaging.skew_k.plain.stub
-nanskew = averaging.skew_k.nan.stub
-kurt = averaging.kurt_k.plain.stub
-nankurt = averaging.kurt_k.nan.stub
+skew = moments.skew_k.plain.stub
+nanskew = moments.skew_k.nan.stub
+kurt = moments.kurt_k.plain.stub
+nankurt = moments.kurt_k.nan.stub
 
 median = order.median_k.plain.stub
 nanmedian = order.median_k.nan.stub

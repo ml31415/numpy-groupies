@@ -1,15 +1,14 @@
-"""mean, std, var, skew and kurt, and the mean of ticks.
+"""mean, std and var, and the mean of ticks.
 
-The mean of integers is exact: every group sum is kept in two int64 words and
-divided once.  Var and std of integers check, between the passes, that the
-exact centering fits int64; skew and kurt of integers that the number of
-their values times their largest magnitude stays within 2**53
-(``OverflowError``, the same inputs in every implementation).
+The mean of integers is exact: every group sum is kept in two int64 words
+(``npg_numba.words``) and divided once.  Var and std of integers check,
+between the passes, that the exact centering fits int64 (``OverflowError``,
+the same inputs in every implementation).  The extrema the checks read are
+tracked here for the moments of ``ops.moments`` as well.
 """
 
-import math
 from collections.abc import Callable
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numba as nb
 import numpy as np
@@ -20,30 +19,37 @@ from numpy_groupies.npg_numba.arithmetic import divide
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
-from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64, rule_moments, rule_real_float
+from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64, rule_real_float
 from numpy_groupies.npg_numba.kernel.temporal import TickKernel, cut_towards_zero_c
 from numpy_groupies.npg_numba.ordering import is_less
+from numpy_groupies.npg_numba.words import (
+    add_with_carry,
+    compose_int64,
+    cut_mean_of_words,
+    round_mean_of_words,
+    split_into_words,
+)
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.validation import (
-    EXACT_FLOAT64_INTEGER_LIMIT,
     INT64_DEVIATION_LIMIT,
     INT64_MIN,
-    MOMENTS_NOT_FOR_COMPLEX,
-    mean_overflow_message,
     variance_span_overflow_message,
 )
+
+if TYPE_CHECKING:
+    from numpy_groupies.npg_numba.ops.moments import MomentState
 
 
 # A function with an @register_overload implementation has no body of its own: numba
 # compiles the implementation for the argument types.  numba compares the signature of an
 # @overload with that of the implementation it returns, annotations included:
 # the shim, its overload and every implementation are spelled alike.
-def _track_extrema(val: float, low: npt.NDArray[np.number], high: npt.NDArray[np.number]) -> None:
+def track_extrema(val: float, low: npt.NDArray[np.number], high: npt.NDArray[np.number]) -> None:
     """Track the global min/max of integer input for the limit checks; a no-op for inexact input."""
     raise NotImplementedError
 
 
-@register_overload(_track_extrema)
+@register_overload(track_extrema)
 def _track_extrema_overload(
     val: float, low: npt.NDArray[np.number], high: npt.NDArray[np.number]
 ) -> Callable[..., None]:
@@ -61,9 +67,8 @@ def _track_extrema_overload(
     return _impl_inexact
 
 
-# compiled copies of ``validation``'s message builders - numba cannot call a
+# a compiled copy of ``validation``'s message builder - numba cannot call a
 # python function, but it can compile one
-_mean_overflow_message: Callable[[int, int], str] = njit_stable(mean_overflow_message, name="mean_overflow_message")
 _span_message: Callable[[str, int], str] = njit_stable(
     variance_span_overflow_message, name="variance_span_overflow_message"
 )
@@ -77,45 +82,6 @@ def _span_overflow_message(low: int, high: int) -> str:
     # size the string buffer - spell that one value out
     low_text = "-9223372036854775808" if low == INT64_MIN else str(low)
     return _span_message(low_text, high)
-
-
-def _mean_limit_check(low: float, high: float, count: int) -> None:
-    """Refuse integer moments float64 cannot compute exactly."""
-    raise NotImplementedError
-
-
-@register_overload(_mean_limit_check)
-def _mean_limit_check_overload(low: float, high: float, count: int) -> Callable[..., None]:
-    if not isinstance(low, nb.types.Integer):
-
-        def _impl_inexact(low: float, high: float, count: int) -> None:
-            pass
-
-        return _impl_inexact
-
-    if not low.signed:
-
-        def _impl_unsigned(low: float, high: float, count: int) -> None:
-            # uint64 is non-negative: the largest magnitude is the maximum;
-            # compare by division, count * high would wrap, and in uint64:
-            # numba compares uint64 with int64 in float64, where 2**53 + 1 is 2**53
-            if count > 0 and high > np.uint64(EXACT_FLOAT64_INTEGER_LIMIT // count):
-                raise OverflowError(_mean_overflow_message(count, high))
-
-        return _impl_unsigned
-
-    def _impl_signed(low: float, high: float, count: int) -> None:
-        # -low wraps at int64-min and count * bound wraps - the former is the
-        # out-of-range case, the latter compared by division
-        if count > 0:
-            if low == INT64_MIN:
-                # |int64-min| is no int64 - the uint64 constant keeps the
-                # reported magnitude from wrapping
-                raise OverflowError(_mean_overflow_message(count, np.uint64(2**63)))
-            if max(high, -low) > EXACT_FLOAT64_INTEGER_LIMIT // count:
-                raise OverflowError(_mean_overflow_message(count, max(high, -low)))
-
-    return _impl_signed
 
 
 def _span_limit_check(low: float, high: float, count: int) -> None:
@@ -150,59 +116,12 @@ def _span_limit_check_overload(low: float, high: float, count: int) -> Callable[
     return _impl_signed
 
 
-# ---------------------------------------------------------------------------
-# The sum of a group is ``high * 2**64 + low`` (two int64): ``low`` is the sum
-# wrapped into int64, ``high`` counts the wraps (+1 up, -1 down).  The low word
-# adds as uint64 bits, where a wrap is defined.  Exact for groups of fewer than
-# 2**63 values.
-
-# the largest uint64, the bits of the int64 -1
-_ALL_BITS = np.uint64(0xFFFFFFFFFFFFFFFF)
-# the largest int64 as a uint64: the bits above it are the ones of a negative int64
-_INT64_MAX_BITS = np.uint64(2**63 - 1)
-_SIGN_SHIFT = np.uint64(63)
-_ONE = np.uint64(1)
-_ZERO = np.uint64(0)
-# the bits the long division of the rounding draws at the least: the 53 of a
-# float64, the bit that rounds them and one below it
-_ROUNDING_FLOOR = np.uint64(2**54)
-
 # columns of the tallies: count and low word side by side, the high word apart
 # (a fifth faster than all three side by side at 100,000 groups, measured)
 _COUNT, _LOW = 0, 1
 _TALLY_COLUMNS = 2
 # the bytes of an int64 of the state: a count or a word of a sum
 _INT64_BYTES = 8
-
-
-@njit_stable(name="bits_of_int64")
-def _bits_of_int64(value: int) -> np.uint64:
-    """The two's-complement bits of an int64 as a uint64 (``value + 2**64`` if
-    negative), in two halves rather than a cast of a negative number."""
-    if value >= 0:
-        return np.uint64(value)
-    return _ALL_BITS - np.uint64(-(value + 1))
-
-
-@njit_stable(name="int64_of_bits")
-def _int64_of_bits(bits: np.uint64) -> int:
-    """The int64 whose two's-complement bits a uint64 holds; the inverse of ``_bits_of_int64``."""
-    if bits <= _INT64_MAX_BITS:
-        return int(np.int64(bits))
-    return -int(np.int64(_ALL_BITS - bits)) - 1
-
-
-@njit_stable(name="add_with_carry")
-def _add_with_carry(low: int, value: int) -> tuple[int, int]:
-    """The int64-wrapped sum of two int64 and its carry into the high word: 1
-    past the largest int64, -1 past the smallest, else 0."""
-    low_bits = _bits_of_int64(low)
-    value_bits = _bits_of_int64(value)
-    room = _ALL_BITS - low_bits
-    total = value_bits - room - _ONE if value_bits > room else low_bits + value_bits
-    if ((low_bits ^ total) & (value_bits ^ total)) >> _SIGN_SHIFT:
-        return _int64_of_bits(total), 1 if value >= 0 else -1
-    return _int64_of_bits(total), 0
 
 
 @njit_stable(name="fold_tallies")
@@ -214,106 +133,10 @@ def _fold_tallies(
 ) -> None:
     """Add the tallies and high words of another chunk; exact, so the chunk order changes no bit."""
     for g in range(tallies.shape[0]):
-        low, carry = _add_with_carry(tallies[g, _LOW], other_tallies[g, _LOW])
+        low, carry = add_with_carry(tallies[g, _LOW], other_tallies[g, _LOW])
         tallies[g, _COUNT] += other_tallies[g, _COUNT]
         tallies[g, _LOW] = low
         high[g] += other_high[g] + carry
-
-
-@njit_stable(name="magnitude_of_words")
-def _magnitude_of_words(high: int, low: int) -> tuple[bool, np.uint64, np.uint64]:
-    """The sign and the high and low word of the magnitude of ``high * 2**64 +
-    low``; assumes a magnitude below 2**127."""
-    low_bits = _bits_of_int64(low)
-    top = high - 1 if low < 0 else high
-    if top >= 0:
-        return False, np.uint64(top), low_bits
-    if low_bits == _ZERO:
-        return True, np.uint64(-top), _ZERO
-    return True, np.uint64(-(top + 1)), _ALL_BITS - low_bits + _ONE
-
-
-@njit_stable(name="divide_words")
-def _divide_words(high: np.uint64, low: np.uint64, divisor: np.uint64) -> tuple[np.uint64, np.uint64]:
-    """Quotient and remainder of ``high * 2**64 + low`` by ``divisor``; assumes
-    ``high < divisor < 2**63``.  One word: machine division; two: long
-    division bit by bit."""
-    if high == _ZERO:
-        return low // divisor, low % divisor
-    remainder = high
-    quotient = _ZERO
-    for shift in range(63, -1, -1):
-        remainder = (remainder << _ONE) | ((low >> np.uint64(shift)) & _ONE)
-        quotient = quotient << _ONE
-        if remainder >= divisor:
-            remainder -= divisor
-            quotient |= _ONE
-    return quotient, remainder
-
-
-@njit_stable(name="round_quotient")
-def _round_quotient(quotient: np.uint64, remainder: np.uint64, divisor: np.uint64) -> float:
-    """``quotient + remainder / divisor`` rounded once to float64 (ties to
-    even); assumes ``remainder < divisor < 2**63``.
-
-    The fraction is drawn into the quotient bit by bit until it holds 55 bits
-    (53, the rounding bit, one below); a remainder left sets the lowest bit.
-    The scale is taken back with ``ldexp``.
-    """
-    if remainder == _ZERO:
-        return np.float64(quotient)
-    scale = 0
-    while quotient < _ROUNDING_FLOOR:
-        remainder = remainder << _ONE
-        quotient = quotient << _ONE
-        if remainder >= divisor:
-            remainder -= divisor
-            quotient |= _ONE
-        scale += 1
-    if remainder != _ZERO:
-        quotient |= _ONE
-    return math.ldexp(np.float64(quotient), -scale)
-
-
-@njit_stable(name="exact_mean_of_words")
-def _exact_mean_of_words(high: int, low: int, count: int) -> float:
-    """The exact mean of the words rounded once to float64; assumes ``0 < count < 2**63``."""
-    negative, magnitude_high, magnitude_low = _magnitude_of_words(high, low)
-    divisor = np.uint64(count)
-    quotient, remainder = _divide_words(magnitude_high, magnitude_low, divisor)
-    mean = _round_quotient(quotient, remainder, divisor)
-    return -mean if negative else mean
-
-
-@njit_stable(name="mean_of_words")
-def _mean_of_words(high: int, low: int, count: int) -> float:
-    """The exact mean of the words rounded once to float64: the float division
-    where sum and count are exact floats, else ``_exact_mean_of_words``."""
-    if (
-        high == 0
-        and -EXACT_FLOAT64_INTEGER_LIMIT <= low <= EXACT_FLOAT64_INTEGER_LIMIT
-        and count <= EXACT_FLOAT64_INTEGER_LIMIT
-    ):
-        exact: float = np.float64(low) / np.float64(count)
-        return exact
-    return _exact_mean_of_words(high, low, count)
-
-
-@njit_stable(name="cut_mean_of_words")
-def _cut_mean_of_words(high: int, low: int, count: int) -> tuple[bool, np.uint64]:
-    """Sign and floor of the magnitude of the exact mean (the tick of the mean
-    of dates); assumes ``0 < count < 2**63``."""
-    negative, magnitude_high, magnitude_low = _magnitude_of_words(high, low)
-    quotient, _remainder = _divide_words(magnitude_high, magnitude_low, np.uint64(count))
-    return negative, quotient
-
-
-@njit_stable(name="int64_of_magnitude")
-def _int64_of_magnitude(negative: bool, magnitude: np.uint64) -> int:
-    """The int64 of a sign and a magnitude; a negative sign with magnitude zero is zero."""
-    if negative and magnitude != _ZERO:
-        return _int64_of_bits(_ALL_BITS - magnitude + _ONE)
-    return _int64_of_bits(magnitude)
 
 
 _MeanValue = float  # int64 for the ticks of a temporal answer (the type of ``fill``)
@@ -332,13 +155,13 @@ def _mean_in_kind_of_fill_overload(fill: float, high: int, low: int, count: int)
             if high == 0:
                 # a sum inside int64, the common case: its floor quotient, cut
                 return cut_towards_zero_c(low // count, low % count != 0)
-            negative, magnitude = _cut_mean_of_words(high, low, count)
-            return _int64_of_magnitude(negative, magnitude)
+            negative, magnitude = cut_mean_of_words(high, low, count)
+            return compose_int64(negative, magnitude)
 
         return _impl_tick
 
     def _impl_float(fill: float, high: int, low: int, count: int) -> _MeanValue:
-        return _mean_of_words(high, low, count)
+        return round_mean_of_words(high, low, count)
 
     return _impl_float
 
@@ -439,33 +262,6 @@ def _mean_state_bytes(layout: StateLayout) -> int:
     return layout.out_dtype.itemsize + _INT64_BYTES
 
 
-def _word_of_value(val: float) -> tuple[int, int]:
-    """An integer as the words it adds to a sum: the 2**64 it holds beyond
-    int64, and the int64 of the rest."""
-    raise NotImplementedError
-
-
-@register_overload(_word_of_value)
-def _word_of_value_overload(val: float) -> Callable[..., tuple[int, int]]:
-    # the type of the value in the typing of the overload - the checker knows
-    # no attribute of a numba type
-    val_type: Any = val
-    if isinstance(val, nb.types.Integer) and not val_type.signed and val_type.bitwidth == 64:
-
-        def _impl_uint64(val: float) -> tuple[int, int]:
-            # a uint64 beyond the largest int64 is 2**64 plus the int64 of its
-            # very bits
-            return 1 if val > _INT64_MAX_BITS else 0, _int64_of_bits(np.uint64(val))
-
-        return _impl_uint64
-
-    def _impl_int64(val: float) -> tuple[int, int]:
-        # every other integer and the booleans are an int64 as they are
-        return 0, int(np.int64(val))
-
-    return _impl_int64
-
-
 def _add_to_mean(st: MeanState | IntegerMeanState, ri: int, val: float) -> None:
     """Add one value to the running sum of its group."""
     raise NotImplementedError
@@ -478,8 +274,8 @@ def _add_to_mean_overload(st: MeanState | IntegerMeanState, ri: int, val: float)
         def _impl_integer(st: MeanState | IntegerMeanState, ri: int, val: float) -> None:
             # tallies inline: a helper handed the array counts its references
             # per value (ten times the loop, measured); mirrors _tick_mean_update
-            wrap, value = _word_of_value(val)
-            low, carry = _add_with_carry(st.tallies[ri, _LOW], value)
+            wrap, value = split_into_words(val)
+            low, carry = add_with_carry(st.tallies[ri, _LOW], value)
             st.tallies[ri, _COUNT] += 1
             st.tallies[ri, _LOW] = low
             if carry + wrap != 0:
@@ -646,7 +442,7 @@ def _tick_mean_update_factory(nans: bool) -> Callable[..., None]:
             if val == INT64_MIN:
                 st.poisoned[ri] = True
             # mirrors _add_to_mean
-            low, carry = _add_with_carry(st.tallies[ri, _LOW], val)
+            low, carry = add_with_carry(st.tallies[ri, _LOW], val)
             st.tallies[ri, _COUNT] += 1
             st.tallies[ri, _LOW] = low
             if carry != 0:
@@ -714,220 +510,6 @@ mean_k = build_kernel(
 )
 
 
-class MomentState(NamedTuple):
-    """The running central moments of skew/kurt: ``m1`` the mean,
-    ``m2``/``m3``/``m4`` the deviation powers, in the aux dtype, the counts
-    and the gate extrema.  Kept flat: numba cannot type inherited NamedTuples."""
-
-    out: npt.NDArray[np.floating]
-    m1: npt.NDArray[np.floating]
-    m2: npt.NDArray[np.floating]
-    m3: npt.NDArray[np.floating]
-    m4: npt.NDArray[np.floating]
-    counts: npt.NDArray[np.int64]
-    low: npt.NDArray[np.number]
-    high: npt.NDArray[np.number]
-
-
-def _moment_init(
-    n_groups: int,
-    n_input: int,
-    out_dtype: np.dtype,
-    aux_dtype: np.dtype,
-    in_dtype: np.dtype,
-    fill_value: float,
-    forced_fill: float,
-) -> MomentState:
-    return MomentState(
-        np.zeros(n_groups, out_dtype),
-        np.zeros(n_groups, aux_dtype),
-        np.zeros(n_groups, aux_dtype),
-        np.zeros(n_groups, aux_dtype),
-        np.zeros(n_groups, aux_dtype),
-        np.zeros(n_groups, np.int64),
-        # extrema for the gate; unseeded (zero) if no row came
-        np.zeros(1, in_dtype),
-        np.zeros(1, in_dtype),
-    )
-
-
-def _moment_state_bytes(layout: StateLayout) -> int:
-    """The bytes of state per group: the output, the four moments and the count."""
-    return layout.out_dtype.itemsize + 4 * layout.aux_dtype.itemsize + _INT64_BYTES
-
-
-def _seed_extrema(st: "MomentState | StdState", a: npt.NDArray[np.number]) -> None:
-    # seed the global extrema scratch with the first value
-    if len(a) > 0:
-        st.low[0] = a[0]
-        st.high[0] = a[0]
-
-
-def _moment_update_factory(nans: bool) -> Callable[..., None]:
-    """The update of the moments, plain or with the nans left out; one body,
-    no call (a call made the nan loop ten times slower)."""
-
-    def _moment_update(st: MomentState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-        """Accumulate one value into the running central moments (Welford: a
-        large offset cannot erase the small deviations)."""
-        if nans and val != val:
-            return
-        if isinstance(val, complex):
-            # unreachable through aggregate (the refusal comes first): a guard
-            # for jitted callers
-            raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
-        st.counts[ri] += 1
-        n = st.counts[ri]
-        delta = val - st.m1[ri]
-        delta_n = delta / n
-        term1 = delta * delta_n * (n - 1)
-        st.m4[ri] += (
-            term1 * delta_n * delta_n * (n * n - 3 * n + 3)
-            + 6 * delta_n * delta_n * st.m2[ri]
-            - 4 * delta_n * st.m3[ri]
-        )
-        st.m3[ri] += term1 * delta_n * (n - 2) - 3 * delta_n * st.m2[ri]
-        st.m2[ri] += term1
-        st.m1[ri] += delta_n
-        _track_extrema(val, st.low, st.high)
-
-    # the variants differ in their closure alone: a name each (see ``njit_stable``)
-    _moment_update.__name__ = _moment_update.__qualname__ = f"{'nan' if nans else ''}moment_update"
-    return _moment_update
-
-
-_moment_update = _moment_update_factory(False)
-_moment_update_nan = _moment_update_factory(True)
-
-
-def _moment_gate(st: MomentState, n_values: int) -> None:
-    # (the values of the groups: a skipped row is no value of the call)
-    _mean_limit_check(st.low[0], st.high[0], int(st.counts.sum()))
-
-
-def _moment_combine(acc: MomentState, other: MomentState, fill_value: float, extra: ExtraSlot) -> None:
-    """Fold two chunk states (Chan et al.: each chunk's Welford moments are
-    about its own mean).  Not the sequential arithmetic: the result differs in
-    the last bits, like float sums."""
-    n_a = acc.counts
-    n_b = other.counts
-    total = n_a + n_b
-    acc_empty = acc.counts.sum() == 0
-    fa = n_a.astype(np.float64)
-    fb = n_b.astype(np.float64)
-    safe = np.where(total > 0, total.astype(np.float64), 1.0)
-
-    delta = other.m1 - acc.m1
-    d2 = delta * delta
-    m1 = acc.m1 + delta * fb / safe
-    m2 = acc.m2 + other.m2 + d2 * fa * fb / safe
-    m3 = (
-        acc.m3
-        + other.m3
-        + delta * d2 * fa * fb * (fa - fb) / (safe * safe)
-        + 3.0 * delta * (fa * other.m2 - fb * acc.m2) / safe
-    )
-    m4 = (
-        acc.m4
-        + other.m4
-        + d2 * d2 * fa * fb * (fa * fa - fa * fb + fb * fb) / (safe * safe * safe)
-        + 6.0 * d2 * (fa * fa * other.m2 + fb * fb * acc.m2) / (safe * safe)
-        + 4.0 * delta * (fa * other.m3 - fb * acc.m3) / safe
-    )
-    acc.m1[:] = m1
-    acc.m2[:] = m2
-    acc.m3[:] = m3
-    acc.m4[:] = m4
-    acc.counts[:] = total
-
-    # an empty chunk's extrema are never seeded
-    if other.counts.sum() > 0:
-        if acc_empty:
-            acc.low[0] = other.low[0]
-            acc.high[0] = other.high[0]
-        else:
-            if is_less(other.low[0], acc.low[0]):
-                acc.low[0] = other.low[0]
-            if is_less(acc.high[0], other.high[0]):
-                acc.high[0] = other.high[0]
-
-
-def _skew_finish(st: MomentState, g: int, fill_value: float, extra: ExtraSlot) -> float:
-    n = st.counts[g]
-    if n == 0:
-        return fill_value
-    if n < 3:
-        # fewer than three values have no skewness
-        return np.nan
-    if st.m2[g] == 0:
-        # no spread, no skewness - pandas answers a zero
-        return 0.0
-    spread = st.m2[g] ** 1.5
-    if spread == 0:
-        # a power below the floats: the nan or the infinity numpy divides to, no ZeroDivisionError
-        return np.nan if st.m3[g] == 0 else np.inf * np.sign(st.m3[g])
-    skew: float = n * np.sqrt(n - 1) / (n - 2) * st.m3[g] / spread
-    return skew
-
-
-def _kurt_finish(st: MomentState, g: int, fill_value: float, extra: ExtraSlot) -> float:
-    n = st.counts[g]
-    if n == 0:
-        return fill_value
-    if n < 4:
-        # fewer than four values have no kurtosis
-        return np.nan
-    if st.m2[g] == 0:
-        return 0.0
-    spread = (n - 2) * (n - 3) * st.m2[g] ** 2
-    if spread == 0:
-        # a power below the floats: the nan or the infinity numpy divides to, no ZeroDivisionError
-        return np.nan if st.m4[g] == 0 else np.inf
-    # the kurtosis of the group
-    kurt: float = n * (n + 1) * (n - 1) * st.m4[g] / spread - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
-    return kurt
-
-
-skew_k = build_kernel(
-    "skew",
-    init=_moment_init,
-    update=_moment_update,
-    update_nan=_moment_update_nan,
-    seed=_seed_extrema,
-    gate=_moment_gate,
-    finish=_skew_finish,
-    combine=_moment_combine,
-    forced_fill=0,
-    fill_default=np.nan,
-    rule=rule_moments,
-    aux_widen=True,
-    # refused ahead of the kernel: an exception cannot leave the parallel region
-    refusal=MOMENTS_NOT_FOR_COMPLEX,
-    doc="Skewness of the values of every group",
-    state_bytes=_moment_state_bytes,
-)
-
-
-kurt_k = build_kernel(
-    "kurt",
-    init=_moment_init,
-    update=_moment_update,
-    update_nan=_moment_update_nan,
-    seed=_seed_extrema,
-    gate=_moment_gate,
-    finish=_kurt_finish,
-    combine=_moment_combine,
-    forced_fill=0,
-    fill_default=np.nan,
-    rule=rule_moments,
-    aux_widen=True,
-    # the refusal stands ahead of the kernel, like the skewness's
-    refusal=MOMENTS_NOT_FOR_COMPLEX,
-    doc="Excess kurtosis of the values of every group",
-    state_bytes=_moment_state_bytes,
-)
-
-
 class StdState(NamedTuple):
     """The running sums of var/std: ``out`` the squared deviations (real),
     ``dev`` the deviations (aux dtype), ``first`` the anchor of the centering,
@@ -960,7 +542,7 @@ def _accumulate_std_overload(val: float, st: StdState, ri: int) -> Callable[...,
             st.dev[ri] += dev
             dev_sq = np.float64(dev)
             st.out[ri] += dev_sq * dev_sq
-            _track_extrema(val, st.low, st.high)
+            track_extrema(val, st.low, st.high)
 
         return _impl_integer
 
@@ -999,6 +581,13 @@ def _std_init(
 def _std_state_bytes(layout: StateLayout) -> int:
     """The bytes of state per group: the squares, the count, the deviations and the anchor."""
     return layout.out_dtype.itemsize + _INT64_BYTES + layout.aux_dtype.itemsize + layout.in_dtype.itemsize
+
+
+def seed_extrema(st: "StdState | MomentState", a: npt.NDArray[np.number]) -> None:
+    # seed the global extrema scratch with the first value
+    if len(a) > 0:
+        st.low[0] = a[0]
+        st.high[0] = a[0]
 
 
 def _std_update(st: StdState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
@@ -1149,7 +738,7 @@ std_k = build_kernel(
     "std",
     init=_std_init,
     update=_std_update,
-    seed=_seed_extrema,
+    seed=seed_extrema,
     gate=_std_gate,
     finish=_std_finish,
     combine=_std_combine,
@@ -1173,7 +762,7 @@ var_k = build_kernel(
     "var",
     init=_std_init,
     update=_std_update,
-    seed=_seed_extrema,
+    seed=seed_extrema,
     gate=_std_gate,
     finish=_var_finish,
     combine=_std_combine,
@@ -1190,6 +779,4 @@ KERNELS = {
     "mean": mean_k,
     "std": std_k,
     "var": var_k,
-    "skew": skew_k,
-    "kurt": kurt_k,
 }
