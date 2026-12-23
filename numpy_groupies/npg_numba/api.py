@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import cast_into_requested, is_temporal_input, resolve_narrowing, scalar_dtype
-from numpy_groupies.entry import resolve_call_arguments, resolve_operation
+from numpy_groupies.entry import resolve_call_arguments
 from numpy_groupies.fills import DEFAULT_FILL_VALUE, resolve_fill_value
 from numpy_groupies.functions import aggregate_common_doc, has_position_result
 from numpy_groupies.inputs import (
@@ -24,7 +24,7 @@ from numpy_groupies.inputs import (
 from numpy_groupies.npg_numba.dispatching import dispatch
 from numpy_groupies.npg_numba.kernel.checks import has_no_numba_type
 from numpy_groupies.npg_numpy import aggregate as aggregate_np
-from numpy_groupies.registry import FuncName
+from numpy_groupies.registry import FuncName, missing_impl_error
 from numpy_groupies.temporal import check_temporal_position_fill
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
@@ -121,7 +121,14 @@ def aggregate(
     skip_negative_idx: bool = False,
     **kwargs: Any,
 ) -> AResult:
-    funcname, op, temporal_op = resolve_operation(dispatch, func)
+    # the lookup of ``entry.resolve_operation`` written out: its call costs 1-2 % of a call of 10 values here
+    try:
+        funcname, op, temporal_op = dispatch[func]
+    except TypeError:
+        # an unhashable func is a callable of the caller
+        funcname, op, temporal_op = dispatch.custom(func)
+    if op is None:
+        raise missing_impl_error(funcname)
     # an object column is a column of strings, any other one in native byte order, and a sequence the array of
     # it, before anything asks for their dtype; the labels in native byte order, which numba compiles alone; the
     # fill, the dtype and the own arguments are checked before the input, as in every implementation
