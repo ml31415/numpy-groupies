@@ -121,7 +121,7 @@ def aggregate(
     skip_negative_idx: bool = False,
     **kwargs: Any,
 ) -> AResult:
-    # the lookup of ``entry.resolve_operation`` written out: its call costs 1-2 % of a call of 10 values here
+    # the lookup of ``entry.resolve_operation`` written out: its call cost 2-4 % of a call of 10 values here
     try:
         funcname, op, temporal_op = dispatch[func]
     except TypeError:
