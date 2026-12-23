@@ -451,7 +451,14 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             ret = cast(AResult, ret)
 
         ret = finish_result(
-            ret, validated, fill_value, order, axis, func, unsigned_positions, int(extra[0]) if func == "topk" else None
+            ret,
+            validated,
+            fill_value,
+            order,
+            axis,
+            func,
+            unsigned_positions=unsigned_positions,
+            topk_count=int(extra[0]) if func == "topk" else None,
         )
         if rounds_to_float16:
             # (no dtype was asked for: no unsigned positions)

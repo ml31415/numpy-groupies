@@ -136,7 +136,7 @@ def aggregate(
     group_idx = cast_into_native_order(group_idx)
     call_fill = fill_value
     a_dtype = getattr(a, "dtype", None)
-    fill_value, kwargs = resolve_call_arguments(funcname, a_dtype, fill_value, dtype, kwargs)
+    fill_value, kwargs = resolve_call_arguments(funcname, fill_value, dtype, a_dtype, kwargs)
     if out is not None and not isinstance(funcname, str):
         raise NotImplementedError(OUT_ONLY_NAMED)
 

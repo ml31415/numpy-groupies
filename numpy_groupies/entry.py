@@ -41,9 +41,9 @@ def resolve_operation(
 
 def resolve_call_arguments(
     funcname: str | Callable[..., AScalar],
-    values_dtype: npt.DTypeLike | None,
     fill_value: AFillValue,
     dtype: npt.DTypeLike | None,
+    values_dtype: npt.DTypeLike | None,
     kwargs: dict[str, Any],
 ) -> tuple[AFillValue, dict[str, Any]]:
     """The fill and the keywords of a call with values of ``values_dtype``, checked before the input, in this

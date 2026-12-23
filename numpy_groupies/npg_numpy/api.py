@@ -99,7 +99,7 @@ def _aggregate(
     # before the input, as in every implementation
     a = read_values(a)
     values_dtype = getattr(a, "dtype", None)
-    fill_value, kwargs = resolve_call_arguments(funcname, values_dtype, fill_value, dtype, kwargs)
+    fill_value, kwargs = resolve_call_arguments(funcname, fill_value, dtype, values_dtype, kwargs)
     if values_dtype is None:
         # a python number, or a sequence numpy reads as objects
         a = resolve_values(a)
@@ -218,8 +218,8 @@ def _aggregate(
         order,
         axis,
         funcname,
-        unsigned_positions,
-        kwargs["k"] if funcname == "topk" else None,
+        unsigned_positions=unsigned_positions,
+        topk_count=kwargs["k"] if funcname == "topk" else None,
     )
     if narrowing is not None:
         ret = cast_into_requested(ret, narrowing.requested)

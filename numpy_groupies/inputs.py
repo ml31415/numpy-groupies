@@ -288,6 +288,7 @@ def finish_result(
     order: RavelOrder,
     axis: int | None,
     func: str | Callable[..., AScalar],
+    *,
     unsigned_positions: UnsignedPositions | None = None,
     topk_count: int | None = None,
 ) -> AResult:

@@ -511,12 +511,15 @@ def aggregate(
         vals = resolve_value_column(vals)
     # fill, dtype and arguments before the input, as in every implementation: of a sequence, against the dtype
     # numpy reads of it, as of its array, where the entry asks it - for a dtype asked for, and a date or a
-    # duration as the fill (a sequence is read by numpy only there)
+    # duration as the fill (a sequence is read by numpy only there).  Each check runs once: the entry asks the
+    # values of an array and of such a sequence; what it cannot ask - the values of a python number, of a
+    # sequence numpy reads as objects, and the fill kind of a callable of the caller - is asked below, where
+    # ``is_array`` and ``values_dtype_at_entry`` say so
     values_dtype_at_entry = getattr(vals, "dtype", None)
     is_array = values_dtype_at_entry is not None
     if not is_array and (dtype is not None or temporal_kind(fill_value) is not None):
         values_dtype_at_entry = _resolve_sequence_dtype(funcname, vals)
-    fill_value, kwargs = resolve_call_arguments(funcname, values_dtype_at_entry, fill_value, dtype, kwargs)
+    fill_value, kwargs = resolve_call_arguments(funcname, fill_value, dtype, values_dtype_at_entry, kwargs)
 
     n_rows = len(idx)
     if not is_scalar_input(vals):
