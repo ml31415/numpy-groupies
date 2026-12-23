@@ -57,10 +57,14 @@ def _point_at_code_points_definition(typingctx: Any, arr: Any, index: Any) -> tu
 _point_at_code_points = intrinsic_stable(_point_at_code_points_definition)
 
 
+# the bytes of one code point of a string of numpy
+_CODE_POINT_BYTES = np.dtype("U1").itemsize
+
+
 def count_code_points(arr: npt.NDArray[np.str_]) -> int:
     """The number of code points every string of the array holds, the ``n`` of its dtype ``Un``.  Compiled
     code takes the overload below, which reads it from the type of the array when the caller is compiled."""
-    return int(arr.dtype.itemsize // np.dtype("U1").itemsize)
+    return int(arr.dtype.itemsize // _CODE_POINT_BYTES)
 
 
 @register_overload(count_code_points, inline="always")
@@ -82,7 +86,9 @@ def is_less_at(x: npt.NDArray[np.str_], i: int, y: npt.NDArray[np.str_], j: int)
     the nuls that pad a string to it are the smallest code point."""
     points_x = _point_at_code_points(x, i)
     points_y = _point_at_code_points(y, j)
-    for c in range(count_code_points(x)):
+    # (the width is read from the array when the scan runs: with it known when the scan is compiled, strings of
+    # 30 to 64 code points that differ early took twice as long)
+    for c in range(x.itemsize // _CODE_POINT_BYTES):
         if points_x[c] != points_y[c]:
             return bool(points_x[c] < points_y[c])
     return False
