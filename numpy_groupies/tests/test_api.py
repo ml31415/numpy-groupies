@@ -1082,8 +1082,10 @@ def _values(dtype, n_values=3):
         ),
         pytest.param(_values(np.float64), _first_value, {"dtype": np.float16}, np.float16, id="float16 asked for"),
         # a dtype of numbers asked for of their kind: integers in a narrower integer dtype that holds them (numba
-        # hands it to numpy, which checks the range) or in a float one, flags in any dtype of numbers or flags
+        # computes in int64 and narrows after its loop) or in a float one, floats in a narrower float one (rounded
+        # once, in the loop of numba), flags in any dtype of numbers or flags
         pytest.param(_values(np.int64), _first_value, {"dtype": np.int8}, np.int8, id="int, int8 asked for"),
+        pytest.param(_values(np.float64), _first_value, {"dtype": np.float32}, np.float32, id="float32 asked for"),
         pytest.param(_values(np.int64), _n_values, {"dtype": np.float32}, np.float32, id="count, float32 asked for"),
         pytest.param(_values(np.int64), _is_pair, {"dtype": int}, np.int64, id="flag, int asked for"),
         pytest.param(_values(np.int64), _is_pair, {"dtype": bool}, np.bool_, id="flag, bool asked for"),
@@ -1133,10 +1135,10 @@ def _values(dtype, n_values=3):
 )
 def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dtype):
     """The answers of a callable of the caller are of the dtype the callable answers, widened for a fill of the
-    caller as those of the named functions are; a dtype asked for of their kind is taken. An absent group takes the default
-    fill of the answer, as for a named function whose default is a nan: a nan in both parts of a complex one,
-    0 of an integer one, False of a flag, NaT of dates and durations. Where no group has a value, the answer is
-    the one of the callable for no values."""
+    caller as those of the named functions are; a dtype asked for of their kind is taken. An absent group takes
+    the default fill of the answer, as for a named function whose default is a nan: a nan in both parts of a
+    complex one, 0 of an integer one, False of a flag, NaT of dates and durations. Where no group has a value,
+    the answer is the one of the callable for no values."""
     group_idx = np.array([0, 0, 2])[: len(a)]
     if kwargs.get("skip_negative_idx"):
         group_idx = np.full(len(a), -1)

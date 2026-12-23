@@ -392,12 +392,13 @@ _REFUSED_CALLS = [
         {"func": lambda values: values[-1], "dtype": "M8[s]"},
     ),
     # floats take no integer dtype, complex numbers no integer and no real one, and an integer dtype holds every
-    # integer result (numba hands a narrower one to numpy)
+    # integer result (numba narrows int64 results into int8 after its loop, and hands uint64 to numpy)
     *_calls(FLOATS)({"func": lambda values: values[-1], "dtype": int}),
     *_calls(COMPLEX)(
         {"func": lambda values: values[-1], "dtype": int}, {"func": lambda values: values[-1], "dtype": float}
     ),
     *_calls(INTS * 100)({"func": lambda values: values[-1], "dtype": np.int8}),
+    *_calls(-INTS)({"func": lambda values: values[-1], "dtype": np.uint64}),
     # an answer larger than the memory of the machine, refused before it is
     # allocated: of a label, of a size, of the rows of k of a topk, of a label
     # of uint64 beyond int64 (the compiled count of numba sees it before any cast)
