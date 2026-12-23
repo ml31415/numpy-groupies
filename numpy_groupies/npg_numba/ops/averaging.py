@@ -79,38 +79,34 @@ def _span_overflow_message(low: int, high: int) -> str:
     return _span_message(low_text, high)
 
 
-def _mean_limit_check(low: float, high: float, counts: npt.NDArray[np.int64]) -> None:
-    """Refuse integer moments float64 cannot compute exactly; ``counts`` are the
-    counts of the values of every group, so a skipped row is no value of the call."""
+def _mean_limit_check(low: float, high: float, count: int) -> None:
+    """Refuse integer moments float64 cannot compute exactly."""
     raise NotImplementedError
 
 
 @register_overload(_mean_limit_check)
-def _mean_limit_check_overload(low: float, high: float, counts: npt.NDArray[np.int64]) -> Callable[..., None]:
+def _mean_limit_check_overload(low: float, high: float, count: int) -> Callable[..., None]:
     if not isinstance(low, nb.types.Integer):
-        # floats are not refused: their counts are not summed
 
-        def _impl_inexact(low: float, high: float, counts: npt.NDArray[np.int64]) -> None:
+        def _impl_inexact(low: float, high: float, count: int) -> None:
             pass
 
         return _impl_inexact
 
     if not low.signed:
 
-        def _impl_unsigned(low: float, high: float, counts: npt.NDArray[np.int64]) -> None:
+        def _impl_unsigned(low: float, high: float, count: int) -> None:
             # uint64 is non-negative: the largest magnitude is the maximum;
             # compare by division, count * high would wrap, and in uint64:
             # numba compares uint64 with int64 in float64, where 2**53 + 1 is 2**53
-            count = counts.sum()
             if count > 0 and high > np.uint64(EXACT_FLOAT64_INTEGER_LIMIT // count):
                 raise OverflowError(_mean_overflow_message(count, high))
 
         return _impl_unsigned
 
-    def _impl_signed(low: float, high: float, counts: npt.NDArray[np.int64]) -> None:
+    def _impl_signed(low: float, high: float, count: int) -> None:
         # -low wraps at int64-min and count * bound wraps - the former is the
         # out-of-range case, the latter compared by division
-        count = counts.sum()
         if count > 0:
             if low == INT64_MIN:
                 # |int64-min| is no int64 - the uint64 constant keeps the
@@ -805,7 +801,8 @@ _moment_update_nan = _moment_update_factory(True)
 
 
 def _moment_gate(st: MomentState, n_values: int) -> None:
-    _mean_limit_check(st.low[0], st.high[0], st.counts)
+    # (the values of the groups: a skipped row is no value of the call)
+    _mean_limit_check(st.low[0], st.high[0], int(st.counts.sum()))
 
 
 def _moment_combine(acc: MomentState, other: MomentState, fill_value: float, extra: ExtraSlot) -> None:
