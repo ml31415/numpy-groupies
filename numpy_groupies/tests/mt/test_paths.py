@@ -96,6 +96,11 @@ def test_fault_of_indices_is_complained_about(func, data):
     group_idx[17] = N_GROUPS
     with pytest.raises(ValueError, match=re.escape(TOO_LARGE_FOR_SIZE.format(size=N_GROUPS))):
         aggregate(group_idx, values, func=func, size=N_GROUPS)
+    # a negative label ahead of one beyond the size is refused as negative
+    group_idx[16] = -1
+    with pytest.raises(ValueError, match=NEGATIVE_INDICES):
+        aggregate(group_idx, values, func=func, size=N_GROUPS)
+    group_idx[16] = 0
     # a label whose answer no memory holds, refused by the count before the parallel region
     group_idx[17] = 2**50
     with pytest.raises(OutOfRangeError, match=re.escape(RESULT_BEYOND_MEMORY)):

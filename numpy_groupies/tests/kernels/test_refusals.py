@@ -123,6 +123,8 @@ _SAME_WORDS = [
     (np.array([0, 1, 2]), FLOAT_A[:2], -1, LENGTH_MISMATCH, LENGTH_MISMATCH_OR_SCALAR),
     (GROUP_IDX, np.append(FLOAT_A, 1.0), -1, LENGTH_MISMATCH, LENGTH_MISMATCH_OR_SCALAR),
     (np.array([0, -1]), FLOAT_A[:2], -1, NEGATIVE_INDICES, NEGATIVE_INDICES),
+    # a negative label ahead of one beyond the size is refused as negative
+    (np.array([0, -1, 5]), FLOAT_A[:3], 3, NEGATIVE_INDICES, NEGATIVE_INDICES),
     (GROUP_IDX, FLOAT_A, 1, TOO_LARGE_FOR_SIZE.format(size=1), TOO_LARGE_FOR_SIZE.format(size=1)),
     # an answer larger than the memory of the machine, refused before it is
     # allocated

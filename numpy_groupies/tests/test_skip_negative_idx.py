@@ -139,6 +139,15 @@ def test_every_label_negative(impl, func, a, labels):
         {"group_idx": [0, -1, 1], "kwargs": {}, "error": NEGATIVE_INDICES},
         {"group_idx": [0, -1, 1], "kwargs": {"skip_negative_idx": False}, "error": NEGATIVE_INDICES},
         {"group_idx": [0, 5, -1], "kwargs": {"size": 3, "skip_negative_idx": True}, "error": "too large"},
+        # a negative label ahead of one beyond the size is refused as negative, also by the scans of first and argmax
+        {"group_idx": [0, -1, 5, 1], "func": "first", "kwargs": {"size": 3}, "error": NEGATIVE_INDICES},
+        {
+            "group_idx": [0, -1, 5, 1],
+            "a": ["b", "a", "c", "d"],
+            "func": "argmax",
+            "kwargs": {"size": 3},
+            "error": NEGATIVE_INDICES,
+        },
         # the maximum of strings and its position have drivers of their own in the numba backend
         {"group_idx": [0, -1, 1], "a": ["b", "a", "c"], "func": "max", "kwargs": {}, "error": NEGATIVE_INDICES},
         {
@@ -168,6 +177,8 @@ def test_every_label_negative(impl, func, a, labels):
         "by default",
         "asked to",
         "size too small",
+        "first, a label beyond the size after it",
+        "argmax of strings, a label beyond the size after it",
         "max of strings",
         "max of strings, size too small",
         "argmax of strings",

@@ -12,7 +12,7 @@ from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.hints import align_function_and_loops
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import _FAULT_NEGATIVE, _FAULT_TOO_LARGE, _raise_fault, build_custom_kernel
-from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_too_large_for_size, read_itemsize
+from numpy_groupies.npg_numba.kernel.checks import checked_max_groups, raise_beyond_size, read_itemsize
 from numpy_groupies.npg_numba.kernel.rules import rule_int64
 from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
 from numpy_groupies.npg_numba.ordering import is_less, is_less_at
@@ -106,7 +106,7 @@ def _arg_driver_factory(nans: bool, greater: bool) -> Callable[..., npt.NDArray[
         fill_value: float,
         skip_negative_idx: bool,
     ) -> npt.NDArray[np.int64]:
-        n_groups = checked_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
+        n_groups = checked_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype), skip_negative_idx)
         out = np.full(n_groups, fill_value, out_dtype)
         running = np.empty(n_groups, a.dtype)
         pending = np.ones(n_groups, np.bool_)
@@ -184,7 +184,7 @@ def _arg_string_driver_factory(greater: bool) -> Callable[..., npt.NDArray[np.in
         skip_negative_idx: bool,
     ) -> npt.NDArray[np.int64]:
         # the labels beyond the size are refused before the scan, as for numbers
-        n_groups = checked_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
+        n_groups = checked_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype), skip_negative_idx)
         best = np.empty(n_groups, np.int64)
         pending = np.ones(n_groups, np.bool_)
         _raise_fault(scan(group_idx, a, best, pending), n_groups, skip_negative_idx)
@@ -273,7 +273,7 @@ def _arg_mt_driver_factory(
             check_size_fits_memory(group_idx, n_groups_requested, read_itemsize(out_dtype))
             # a requested number may be larger than the largest index, never smaller
             if count_groups(group_idx) > n_groups_requested:
-                raise_too_large_for_size(n_groups_requested)
+                raise_beyond_size(group_idx, n_groups_requested, skip_negative_idx)
             n_groups = n_groups_requested
         n_values = group_idx.shape[0]
         threads = mt_thread_plan(n_groups, n_threads, n_values, state_bytes, machine)
