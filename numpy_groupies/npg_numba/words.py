@@ -5,6 +5,10 @@ A sum is ``high * 2**64 + low`` in two int64: ``low`` is the sum wrapped into
 int64, ``high`` counts the wraps (+1 up, -1 down).  The low word adds as uint64
 bits, where a wrap is defined.  Exact for groups of fewer than 2**63 values.
 A magnitude or a product is two uint64 words, ``high * 2**64 + low``.
+
+Two sections: first the integer operations, words in and words out (the
+representation, then add, multiply, shift, divide); then the operations that
+round into a float64.
 """
 
 import math
@@ -31,6 +35,10 @@ _ZERO = np.uint64(0)
 _ROUNDING_FLOOR = np.uint64(2**54)
 
 
+# ---------------------------------------------------------------------------
+# integer operations: words in, words out
+
+
 @njit_stable
 def _bits_of_int64(value: int) -> np.uint64:
     """The two's-complement bits of an int64 as a uint64 (``value + 2**64`` if
@@ -49,16 +57,16 @@ def _int64_of_bits(bits: np.uint64) -> int:
 
 
 @njit_stable
-def add_with_carry(low: int, value: int) -> tuple[int, int]:
-    """The int64-wrapped sum of two int64 and its carry into the high word: 1
-    past the largest int64, -1 past the smallest, else 0."""
-    low_bits = _bits_of_int64(low)
-    value_bits = _bits_of_int64(value)
-    room = _ALL_BITS - low_bits
-    total = value_bits - room - _ONE if value_bits > room else low_bits + value_bits
-    if ((low_bits ^ total) & (value_bits ^ total)) >> _SIGN_SHIFT:
-        return _int64_of_bits(total), 1 if value >= 0 else -1
-    return _int64_of_bits(total), 0
+def bias_int64(value: int) -> np.uint64:
+    """``value + 2**63`` as a uint64 (order-preserving; the distance of two is
+    exact): the bits of the int64 with the sign bit flipped."""
+    return _bits_of_int64(value) ^ _SIGN_BIT
+
+
+@njit_stable
+def unbias_int64(biased: np.uint64) -> int:
+    """The inverse of ``bias_int64``."""
+    return _int64_of_bits(biased ^ _SIGN_BIT)
 
 
 # no body of its own: numba compiles the implementation of its overload for the
@@ -91,6 +99,13 @@ def _split_into_words_overload(val: float) -> Callable[..., tuple[int, int]]:
 
 
 @njit_stable
+def _split_halves(value: int | np.integer) -> tuple[np.int64, np.int64]:
+    """The high and the low 32 bits of a 64-bit integer, as int64 - the value
+    is ``high * 2**32 + low`` for a signed and an unsigned one alike."""
+    return np.int64(value >> 32), np.int64(value & 0xFFFFFFFF)
+
+
+@njit_stable
 def _magnitude_of_words(high: int, low: int) -> tuple[bool, np.uint64, np.uint64]:
     """The sign and the high and low word of the magnitude of ``high * 2**64 +
     low``; assumes a magnitude below 2**127."""
@@ -101,6 +116,62 @@ def _magnitude_of_words(high: int, low: int) -> tuple[bool, np.uint64, np.uint64
     if low_bits == _ZERO:
         return True, np.uint64(-top), _ZERO
     return True, np.uint64(-(top + 1)), _ALL_BITS - low_bits + _ONE
+
+
+@njit_stable
+def compose_int64(negative: bool, magnitude: np.uint64) -> int:
+    """The int64 of a sign and a magnitude; a negative sign with magnitude zero is zero."""
+    if negative and magnitude != _ZERO:
+        return _int64_of_bits(_ALL_BITS - magnitude + _ONE)
+    return _int64_of_bits(magnitude)
+
+
+@njit_stable
+def add_with_carry(low: int, value: int) -> tuple[int, int]:
+    """The int64-wrapped sum of two int64 and its carry into the high word: 1
+    past the largest int64, -1 past the smallest, else 0."""
+    low_bits = _bits_of_int64(low)
+    value_bits = _bits_of_int64(value)
+    room = _ALL_BITS - low_bits
+    total = value_bits - room - _ONE if value_bits > room else low_bits + value_bits
+    if ((low_bits ^ total) & (value_bits ^ total)) >> _SIGN_SHIFT:
+        return _int64_of_bits(total), 1 if value >= 0 else -1
+    return _int64_of_bits(total), 0
+
+
+@njit_stable
+def multiply_words(a: np.uint64, b: np.uint64) -> tuple[np.uint64, np.uint64]:
+    """The 128-bit product of two uint64 as (high, low), from the products of
+    their 32-bit words; the shifts drop high bits on purpose."""
+    word = np.uint64(32)
+    mask = np.uint64(0xFFFFFFFF)
+    a_high, a_low = a >> word, a & mask
+    b_high, b_low = b >> word, b & mask
+    low_low = a_low * b_low
+    high_low = a_high * b_low
+    low_high = a_low * b_high
+    middle = (low_low >> word) + (high_low & mask) + (low_high & mask)
+    low = (low_low & mask) | (middle << word)
+    high = a_high * b_high + (high_low >> word) + (low_high >> word) + (middle >> word)
+    return high, low
+
+
+@njit_stable
+def shift_words_right(high: np.uint64, low: np.uint64, shift: int) -> tuple[np.uint64, bool]:
+    """``(high * 2**64 + low) >> shift`` and whether a bit set was shifted
+    out; assumes ``0 < shift`` and a result that fits one word."""
+    if shift >= 128:
+        whole = _ZERO
+        has_remainder = (high | low) != _ZERO
+    elif shift >= 64:
+        cut = np.uint64(shift - 64)
+        whole = high >> cut
+        has_remainder = low != _ZERO or (high & ((_ONE << cut) - _ONE)) != _ZERO
+    else:
+        cut = np.uint64(shift)
+        whole = (low >> cut) | (high << (np.uint64(64) - cut))
+        has_remainder = (low & ((_ONE << cut) - _ONE)) != _ZERO
+    return whole, has_remainder
 
 
 @njit_stable
@@ -119,6 +190,19 @@ def _divide_words(high: np.uint64, low: np.uint64, divisor: np.uint64) -> tuple[
             remainder -= divisor
             quotient |= _ONE
     return quotient, remainder
+
+
+@njit_stable
+def cut_mean_of_words(high: int, low: int, count: int) -> tuple[bool, np.uint64]:
+    """Sign and floor of the magnitude of the exact mean (the tick of the mean
+    of dates); assumes ``0 < count < 2**63``."""
+    negative, magnitude_high, magnitude_low = _magnitude_of_words(high, low)
+    quotient, _remainder = _divide_words(magnitude_high, magnitude_low, np.uint64(count))
+    return negative, quotient
+
+
+# ---------------------------------------------------------------------------
+# operations that round into a float64
 
 
 @njit_stable
@@ -170,30 +254,6 @@ def round_mean_of_words(high: int, low: int, count: int) -> float:
 
 
 @njit_stable
-def cut_mean_of_words(high: int, low: int, count: int) -> tuple[bool, np.uint64]:
-    """Sign and floor of the magnitude of the exact mean (the tick of the mean
-    of dates); assumes ``0 < count < 2**63``."""
-    negative, magnitude_high, magnitude_low = _magnitude_of_words(high, low)
-    quotient, _remainder = _divide_words(magnitude_high, magnitude_low, np.uint64(count))
-    return negative, quotient
-
-
-@njit_stable
-def compose_int64(negative: bool, magnitude: np.uint64) -> int:
-    """The int64 of a sign and a magnitude; a negative sign with magnitude zero is zero."""
-    if negative and magnitude != _ZERO:
-        return _int64_of_bits(_ALL_BITS - magnitude + _ONE)
-    return _int64_of_bits(magnitude)
-
-
-@njit_stable
-def _split_halves(value: int | np.integer) -> tuple[np.int64, np.int64]:
-    """The high and the low 32 bits of a 64-bit integer, as int64 - the value
-    is ``high * 2**32 + low`` for a signed and an unsigned one alike."""
-    return np.int64(value >> 32), np.int64(value & 0xFFFFFFFF)
-
-
-@njit_stable
 def round_difference(lower: int | np.integer, upper: int | np.integer) -> float:
     """``upper - lower`` of two 64-bit integers rounded once to float64 (a
     float of each end rounds twice, and the difference may leave int64); both
@@ -209,51 +269,3 @@ def round_middle(lower: int | np.integer, upper: int | np.integer) -> float:
     lower_high, lower_low = _split_halves(lower)
     upper_high, upper_low = _split_halves(upper)
     return np.float64(lower_high + upper_high) * 2147483648.0 + np.float64(lower_low + upper_low) * 0.5
-
-
-@njit_stable
-def bias_int64(value: int) -> np.uint64:
-    """``value + 2**63`` as a uint64 (order-preserving; the distance of two is
-    exact): the bits of the int64 with the sign bit flipped."""
-    return _bits_of_int64(value) ^ _SIGN_BIT
-
-
-@njit_stable
-def unbias_int64(biased: np.uint64) -> int:
-    """The inverse of ``bias_int64``."""
-    return _int64_of_bits(biased ^ _SIGN_BIT)
-
-
-@njit_stable
-def multiply_words(a: np.uint64, b: np.uint64) -> tuple[np.uint64, np.uint64]:
-    """The 128-bit product of two uint64 as (high, low), from the products of
-    their 32-bit words; the shifts drop high bits on purpose."""
-    word = np.uint64(32)
-    mask = np.uint64(0xFFFFFFFF)
-    a_high, a_low = a >> word, a & mask
-    b_high, b_low = b >> word, b & mask
-    low_low = a_low * b_low
-    high_low = a_high * b_low
-    low_high = a_low * b_high
-    middle = (low_low >> word) + (high_low & mask) + (low_high & mask)
-    low = (low_low & mask) | (middle << word)
-    high = a_high * b_high + (high_low >> word) + (low_high >> word) + (middle >> word)
-    return high, low
-
-
-@njit_stable
-def shift_words_right(high: np.uint64, low: np.uint64, shift: int) -> tuple[np.uint64, bool]:
-    """``(high * 2**64 + low) >> shift`` and whether a bit set was shifted
-    out; assumes ``0 < shift`` and a result that fits one word."""
-    if shift >= 128:
-        whole = _ZERO
-        has_remainder = (high | low) != _ZERO
-    elif shift >= 64:
-        cut = np.uint64(shift - 64)
-        whole = high >> cut
-        has_remainder = low != _ZERO or (high & ((_ONE << cut) - _ONE)) != _ZERO
-    else:
-        cut = np.uint64(shift)
-        whole = (low >> cut) | (high << (np.uint64(64) - cut))
-        has_remainder = (low & ((_ONE << cut) - _ONE)) != _ZERO
-    return whole, has_remainder
