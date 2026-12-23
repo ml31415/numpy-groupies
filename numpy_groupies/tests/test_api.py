@@ -1103,6 +1103,11 @@ def _values(dtype, n_values=3):
         pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value, {"fill_value": "longer"}, "U6", id="strings, longer fill"),
         pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value_named_sum, {}, "U3", id="strings, callable named sum"),
         pytest.param(_values(np.int64), _a_string, {"dtype": "U3"}, "U3", id="string, U3 asked for"),
+        pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value, {"dtype": "U5"}, "U5", id="strings, U5 asked for"),
+        # objects asked for are the callable's own: its strings are taken as they are
+        pytest.param(
+            _STRINGS_OF_THREE_WIDTHS, _first_value, {"dtype": object, "fill_value": ""}, object, id="strings, object"
+        ),
         pytest.param(_values(np.int64, 0), _a_string, {}, "U1", id="string of no values"),
         # a result of dates or durations, as of first of them: their dtype, NaT as the default fill (also in a dtype
         # asked for: "dates, compiled"), a fill of another unit read in theirs, an integer fill as a tick

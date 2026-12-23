@@ -1113,17 +1113,21 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
         result = "complex number" if values_kind == "c" and func not in complex_real_result else "float"
         raise TypeError(DTYPE_FLOAT_RESULT_NOT_INTEGER.format(values=values, result=result, **words))
     if values_kind in STRING_KINDS and hands_out_values(func):
-        # (python strings have no width)
-        if kind not in STRING_KINDS:
-            raise TypeError(STRING_DTYPE_NEEDED.format(dtype=name_numpy_dtype(dtype)))
-        if not isinstance(values_dtype, type) and string_width(dtype) < string_width(values_dtype):
-            raise TypeError(
-                STRING_DTYPE_TOO_NARROW.format(dtype=name_numpy_dtype(dtype), width=string_width(values_dtype))
-            )
+        check_requested_string_dtype(dtype, values_dtype)
     if kind in TEMPORAL_KINDS and values_kind != kind:
         raise TypeError(DTYPE_TEMPORAL_NOT_TAKEN.format(kind_word=KIND_WORDS[kind], values=values, **words))
     if kind in STRING_KINDS + BYTES_KINDS and values_kind not in STRING_KINDS:
         raise TypeError(DTYPE_STRING_NOT_TAKEN.format(values=values, **words))
+
+
+def check_requested_string_dtype(dtype: npt.DTypeLike, values_dtype: npt.DTypeLike) -> None:
+    """Refuse a dtype asked for of a result of strings that is no dtype of strings, or one narrower than the
+    strings of ``values_dtype``: a string is never cut.  The python ``str`` has no width and is not asked for one.
+    """
+    if resolve_dtype_kind(dtype) not in STRING_KINDS:
+        raise TypeError(STRING_DTYPE_NEEDED.format(dtype=name_numpy_dtype(dtype)))
+    if not isinstance(values_dtype, type) and string_width(dtype) < string_width(values_dtype):
+        raise TypeError(STRING_DTYPE_TOO_NARROW.format(dtype=name_numpy_dtype(dtype), width=string_width(values_dtype)))
 
 
 def check_requested_byte_order(dtype: npt.DTypeLike | None) -> None:

@@ -346,11 +346,15 @@ _REFUSED_CALLS = [
         {"func": "sum", "fill_value": np.datetime64(1, "D")},
         {"func": "argmax", "fill_value": np.datetime64(1, "D")},
     ),
-    # a result of strings holds strings alone, of a named function and of a callable of the caller alike
+    # a result of strings holds strings alone, of a named function and of a callable of the caller alike: none
+    # cut to a narrower dtype of strings asked for or held as bytes, and no number beside them
     *_calls(["a", "bb", "c"])(
         {"func": "first", "dtype": "U1"},
+        {"func": lambda values: values[-1], "dtype": "U1"},
+        {"func": lambda values: values[-1], "dtype": "S2"},
         {"func": lambda values: values[0], "fill_value": 0},
         {"func": lambda values: values[0] if len(values) > 1 else 1},
+        {"func": lambda values: values[0] if len(values) > 1 else 1, "dtype": "U5"},
     ),
     # a result of dates or durations holds dates or durations of one unit alone, of a callable of the caller as of
     # first of them: a fill that names none, a fill of another unit it does not hold, a fill of the other kind; a

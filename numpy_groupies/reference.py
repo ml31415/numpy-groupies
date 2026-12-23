@@ -64,6 +64,7 @@ from numpy_groupies.validation import (
     check_position_or_count_fill,
     check_requested_byte_order,
     check_requested_dtype,
+    check_requested_string_dtype,
     check_result_fits_memory,
     check_size_is_integer,
     check_string_function,
@@ -540,11 +541,7 @@ def _resolve_callers_dtype(func: Any, results: list[Any], values_dtype: np.dtype
             results = []
     results_dtype: np.dtype | None = np.asarray(results).dtype if results else None
     if results_dtype is not None and results_dtype.kind == "U":
-        # numpy would make strings of the answers beside the strings
-        for value in results:
-            if not isinstance(value, str):
-                func_name = getattr(func, "__name__", func)
-                raise TypeError(CALLABLE_RESULT_NOT_A_STRING.format(func=func_name, value=value))
+        _check_callers_strings(func, results)
     temporal = [value for value in results if temporal_kind(value) is not None]
     if temporal:
         # dates or durations: every answer one of the kind and the unit of the first one
@@ -563,6 +560,27 @@ def _resolve_callers_dtype(func: Any, results: list[Any], values_dtype: np.dtype
     if results_dtype is not None and results_dtype.kind in "biufcU":
         return results_dtype
     return values_dtype if values_dtype.kind in "fc" else np.dtype(np.float64)
+
+
+def _check_callers_strings(func: Any, results: list[Any]) -> None:
+    """Strings are the answers of every group of a callable of the caller: numpy would make strings of the
+    answers beside the strings."""
+    for value in results:
+        if not isinstance(value, str):
+            func_name = getattr(func, "__name__", func)
+            raise TypeError(CALLABLE_RESULT_NOT_A_STRING.format(func=func_name, value=value))
+
+
+def _check_callers_strings_in_dtype(func: Any, results: list[Any], dtype: npt.DTypeLike) -> None:
+    """Strings a callable of the caller answers, in a dtype of strings or bytes asked for, as ``first`` of strings
+    has them: answers of every group, in a dtype of strings as wide as the longest of them at least. Answers
+    without a string are not asked, nor is a dtype of numbers or objects: the strings are cast into it.
+    Example: ``x[-1]`` of ``["a", "bb", "ccc"]`` in ``"U5"`` is taken, in ``"U2"`` or ``"S5"`` refused.
+    """
+    if np.dtype(dtype).kind not in "US" or not any(isinstance(value, str) for value in results):
+        return
+    _check_callers_strings(func, results)
+    check_requested_string_dtype(dtype, np.asarray(results).dtype)
 
 
 def _nan_cum_extreme(kind: str) -> Callable[..., Any]:
@@ -1397,9 +1415,11 @@ def aggregate_ref(
     if is_callers:
         # a callable of the caller is filled as a function whose default is a nan, once its results tell the
         # dtype and the kind of its fill
-        results_dtype = (
-            np.dtype(dtype) if dtype is not None else _resolve_callers_dtype(func, list(results.values()), a.dtype)
-        )
+        if dtype is None:
+            results_dtype = _resolve_callers_dtype(func, list(results.values()), a.dtype)
+        else:
+            _check_callers_strings_in_dtype(func, list(results.values()), dtype)
+            results_dtype = np.dtype(dtype)
         check_fill_kind(fill_value, results_dtype, CALLABLE_RESULTS_SUBJECT)
         if results_dtype.kind in TEMPORAL_KINDS:
             # dates or durations: filled as first of them, in their dtype

@@ -30,14 +30,13 @@ from numpy_groupies.validation import (
     DTYPE_UNDETERMINED,
     HELD_FILL_KINDS,
     INTEGER_KINDS,
-    STRING_DTYPE_NEEDED,
-    STRING_DTYPE_TOO_NARROW,
     STRING_KINDS,
     TEMPORAL_KINDS,
     check_complex_dtype,
     check_fill_kind,
     check_integers_fit_dtype,
     check_requested_dtype,
+    check_requested_string_dtype,
     check_scalar_input,
     check_string_function,
     is_beyond_float_range,
@@ -613,10 +612,7 @@ def widen_strings(a: Any, func: Any, fill_value: Any, dtype: npt.DTypeLike | Non
     width = string_width(own)
     if dtype is not None:
         wanted = np.dtype(dtype)
-        if not is_string_dtype(wanted):
-            raise TypeError(STRING_DTYPE_NEEDED.format(dtype=wanted))
-        if string_width(wanted) < width:
-            raise TypeError(STRING_DTYPE_TOO_NARROW.format(dtype=wanted, width=width))
+        check_requested_string_dtype(wanted, own)
         return a if wanted == own else a.astype(wanted)
     if isinstance(fill_value, str) and len(fill_value) > width:
         return a.astype(f"U{len(fill_value)}")
