@@ -30,6 +30,7 @@ from numpy_groupies.validation import (
     KERNEL_NO_NUMBA_TYPE,
     KIND_WORDS,
     LENGTH_MISMATCH,
+    NEGATIVE_INDICES,
     NON_INTEGER_GROUP_IDX,
     RESULT_BEYOND_MEMORY,
     RESULT_OUT_OF_RANGE,
@@ -575,6 +576,19 @@ def raise_too_large_for_size(n_groups: int) -> None:
     raise ValueError(TOO_LARGE_SIZE_PREFIX + str(n_groups))
 
 
+@njit_stable
+def raise_beyond_size(group_idx: npt.NDArray[np.integer], size: int, skip_negative_idx: bool) -> None:
+    """Raise for labels of which one is beyond ``size``: a negative label
+    first, unless skipped, as the kernels of ``build_kernel`` order the two.
+    Called on the way to the refusal only, so a call that is fine reads its
+    labels once."""
+    if not skip_negative_idx:
+        for i in range(group_idx.shape[0]):
+            if group_idx[i] < 0:
+                raise ValueError(NEGATIVE_INDICES)
+    raise_too_large_for_size(size)
+
+
 # (strict=False: the annotations of the python function are strings, which numba compares with these)
 @register_overload(count_groups_fitting_memory, strict=False)
 def _count_groups_fitting_memory_overload(itemsize: Any) -> Callable[..., int]:
@@ -674,7 +688,9 @@ def _count_groups_overload(group_idx: Any, itemsize: Any = None) -> Callable[...
 
 
 @njit_stable
-def checked_max_groups(group_idx: npt.NDArray[np.integer], n_groups_requested: int, itemsize: int) -> int:
+def checked_max_groups(
+    group_idx: npt.NDArray[np.integer], n_groups_requested: int, itemsize: int, skip_negative_idx: bool
+) -> int:
     """``n_groups`` with every index known to be below it: the counted one,
     or the requested one where it is no smaller.  The scan is taken in any
     case, for the loops that check only the sign of an index (first, last,
@@ -687,7 +703,7 @@ def checked_max_groups(group_idx: npt.NDArray[np.integer], n_groups_requested: i
     check_size_fits_memory(group_idx, n_groups_requested, itemsize)
     # a requested number may be larger than the largest index, never smaller
     if count_groups(group_idx) > n_groups_requested:
-        raise_too_large_for_size(n_groups_requested)
+        raise_beyond_size(group_idx, n_groups_requested, skip_negative_idx)
     return n_groups_requested
 
 

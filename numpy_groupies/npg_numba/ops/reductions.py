@@ -17,7 +17,7 @@ from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.checks import (
     checked_max_groups,
     fill_differs,
-    raise_too_large_for_size,
+    raise_beyond_size,
     read_itemsize,
     resolve_max_groups,
 )
@@ -419,7 +419,7 @@ def _ordered_driver_factory(nans: bool, last: bool) -> Callable[..., npt.NDArray
         fill_value: float,
         skip_negative_idx: bool,
     ) -> npt.NDArray[np.number]:
-        n_groups = checked_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
+        n_groups = checked_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype), skip_negative_idx)
         out = np.full(n_groups, fill_value, out_dtype)
         seen = np.zeros(n_groups, np.bool_)
         fault = scan(group_idx, a, out, seen)
@@ -488,7 +488,7 @@ def _ordered_mt_driver_factory(
             check_size_fits_memory(group_idx, n_groups_requested, read_itemsize(out_dtype))
             # a requested number may be larger than the largest index, never smaller
             if count_groups(group_idx) > n_groups_requested:
-                raise_too_large_for_size(n_groups_requested)
+                raise_beyond_size(group_idx, n_groups_requested, skip_negative_idx)
             n_groups = n_groups_requested
         n_values = group_idx.shape[0]
         threads = mt_thread_plan(n_groups, n_threads, n_values, state_bytes, machine)
