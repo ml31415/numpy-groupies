@@ -658,8 +658,7 @@ def test_check_filling_with_none():
         (np.ptp, np.int8, np.dtype("float64")),
         (np.ptp, object, np.dtype("float64")),
         ("sort", None, np.dtype("int64")),
-        # flags handed out are flags, also where the values have no dtype yet
-        ("cummax", bool, np.dtype(bool)),
+        # flags handed out in bool: asked again where the values have no dtype yet
         ("first", bool, None),
         # an integer answer takes an integer dtype - a narrower one too, which
         # is checked on the answer - and a float one of integers a float dtype

@@ -1075,7 +1075,8 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
     """Refuse a ``dtype`` of another kind than the answer, before anything is computed.
 
     - position, count: an integer dtype; flag: ``bool``; ``sort``, ``topk``: no dtype
-    - ``bool``: a flag, or values of flags handed out (``has_values_result``: ``first``, ``max``, ``cummin``, ...)
+    - ``bool``: a flag, or values of flags handed out (``has_values_result``: ``first``, ``max``, ``cummin``, ...);
+      dates and durations handed out are left to ``check_temporal_dtype``
     - strings handed out: a string dtype at least as wide as the values
     - temporal values: only a function answering temporal values takes their kind
     - a float answer (``has_float_result_of_integers``, or any function of float/complex values)
@@ -1102,8 +1103,10 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
             raise TypeError(DTYPE_NOT_FLAG.format(**words))
         return
     if kind == "b":
-        # flags handed out are flags; values of no dtype yet are asked again once they have one
-        if not has_values_result(func) or (values_dtype is not None and resolve_dtype_kind(values_dtype) != "b"):
+        # flags handed out are flags; dates and durations handed out keep their dtype (``check_temporal_dtype``, the
+        # one check a sequence of them is asked once it is read), and other values of no dtype yet are asked again
+        values_kind = None if values_dtype is None else resolve_dtype_kind(values_dtype)
+        if not has_values_result(func) or (values_kind is not None and values_kind not in "b" + TEMPORAL_KINDS):
             raise TypeError(DTYPE_BOOL_NOT_HELD.format(**words))
         return
     if values_dtype is None:

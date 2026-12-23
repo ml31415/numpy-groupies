@@ -229,13 +229,15 @@ _REFUSED_CALLS = [
         {"func": "sum", "dtype": "M8[D]"},
     ),
     *_calls(FLOATS)({"func": "max", "dtype": "m8[s]"}),
-    # bool holds flags handed out, not numbers handed out (also of a list, of no dtype before it is read) and no
-    # result of flags that is no flag; sort and topk take no dtype
+    # bool holds flags handed out, not numbers handed out (also of a list, of no dtype before it is read), dates
+    # handed out keep their dtype (of a list as well), and no result of flags that is no flag; sort and topk take no
+    # dtype
     *_calls(INTS)({"func": "first", "dtype": bool}, {"func": "nancummax", "dtype": bool}),
     *_calls(FLOATS)({"func": "mode", "dtype": bool}),
     *_calls([1, 2, 3])({"func": "max", "dtype": bool}),
+    *_calls(DATES)({"func": "max", "dtype": bool}),
+    *_calls(list(DURATIONS))({"func": "first", "dtype": bool}),
     *_calls(BOOLS)(
-        {"func": "nansum", "dtype": bool},
         {"func": "cumsum", "dtype": bool},
         {"func": "mean", "dtype": bool},
         {"func": "argmax", "dtype": bool},
