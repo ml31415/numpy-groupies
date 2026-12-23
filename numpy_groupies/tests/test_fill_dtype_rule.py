@@ -864,7 +864,7 @@ def _is_purepy_call_of_temporal_values(impl, call):
     lambda impl, call: (
         is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
         or (is_purepy(impl) and isinstance(call[2].get("size"), np.ndarray))
-        or (is_purepy(impl) and call[2].get("size") is _SIZE_BEYOND_THE_MEMORY)
+        or (is_purepy(impl) and isinstance(call[2].get("size"), tuple) and call[2]["size"] == _SIZE_BEYOND_THE_MEMORY)
         or _is_purepy_moment_of_integers(impl, call)
         or _is_purepy_call_of_temporal_values(impl, call)
     ),
