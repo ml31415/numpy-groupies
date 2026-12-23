@@ -305,7 +305,7 @@ _REFUSED_CALLS = [
         (GROUP_IDX, values, {"func": func, "fill_value": fill_value})
         for values in (INTS, FLOATS)
         for fill_value in (np.datetime64("2000-01-01", "s"), np.timedelta64(5, "s"))
-        for func in ("min", "max", "sum", "mean", "len", "nunique", "argmin")
+        for func in ("min", "max", "sum", "mean", "nunique", "argmin")
     ],
     # a date or a duration is no complex number, and no position or count whatever the values
     *_calls(COMPLEX)(
@@ -552,8 +552,8 @@ _ANSWERED_CALLS = [
         {"func": "max", "fill_value": 3.5 + 0j},
         {"func": "allnan", "fill_value": 1.0},
     ),
-    # and as the fill of a position or a count, of numbers and of dates alike: an integer answer whatever the
-    # fill, a flag turns none into flags
+    # and as the fill of a position or a count, of numbers and of dates alike: the answer is one of integers
+    # whatever the fill, a flag fill included
     *[
         (GROUP_IDX, values, {"func": func, "fill_value": fill_value})
         for values in (FLOATS, DATES)
@@ -796,6 +796,10 @@ _REFUSED_CALLS_ALONG_AXIS = [
         )
         for func in ("argmin", "argmax", "nanargmin", "nanargmax", "len", "nunique")
     ],
+    # the topk answers a matrix with a row per group: an axis of a value of more dimensions makes labels of more
+    # dimensions, refused before anything else
+    (np.array([0, 1, 0]), np.zeros((3, 4)), {"func": "topk", "k": 1, "axis": 0}),
+    (np.array([0, 1, 0, 0]), np.zeros((3, 4)), {"func": "topk", "k": 1, "axis": -1}),
     # a position of dates beyond intp, which a mark stands in for along an axis
     (GROUP_IDX, np.ones((2, 3), int).astype("M8[D]"), {"func": "argmax", "fill_value": 2**63, "axis": 1}),
     # an answer larger than the memory: the groups along the axis in every cell across it

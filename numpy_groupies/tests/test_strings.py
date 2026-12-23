@@ -248,12 +248,12 @@ def test_fill_value_widens_no_result_of_numbers_or_arrays(impl):
 
 
 @not_purepy("the pure python backend knows no axis")
-def test_strings_along_axis(impl):
+@pytest.mark.parametrize("func", ["max", "argmax", "sort"])
+def test_strings_along_axis(impl, func):
     values = VALUES.reshape(2, 3)
     group_idx = np.array([0, 0, 1])
-    for func in ("max", "argmax", "sort"):
-        actual = impl.aggregate(group_idx, values, func=func, axis=1)
-        np.testing.assert_array_equal(actual, aggregate_ref_along_axis(group_idx, values, func=func, axis=1))
+    actual = impl.aggregate(group_idx, values, func=func, axis=1)
+    np.testing.assert_array_equal(actual, aggregate_ref_along_axis(group_idx, values, func=func, axis=1))
 
 
 @numba_only("only the numba backend has kernels")
@@ -300,14 +300,14 @@ def test_jitted_kernel_refuses_element_of_string_array_as_fill(impl):
 
 
 @numba_only("only the numba backend has kernels")
-def test_kernel_sorts_strings_from_jitted_code(impl):
+@pytest.mark.parametrize("reverse", [False, True])
+def test_kernel_sorts_strings_from_jitted_code(impl, reverse):
     @nb.njit
     def call(group_idx, values, reverse):
         return npg_numba.sort(group_idx, values, reverse)
 
-    for reverse in (False, True):
-        desired = aggregate_ref(GROUP_IDX, VALUES, func="sort", reverse=reverse)
-        np.testing.assert_array_equal(call(GROUP_IDX, VALUES, reverse), desired)
+    desired = aggregate_ref(GROUP_IDX, VALUES, func="sort", reverse=reverse)
+    np.testing.assert_array_equal(call(GROUP_IDX, VALUES, reverse), desired)
 
 
 @numba_only("only the numba backend has kernels")

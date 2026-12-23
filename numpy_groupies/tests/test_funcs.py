@@ -33,42 +33,56 @@ def _nan_every_fifth(offset):
 # the reductions over the values that make the difference: the first, the last and the count of a group, the nan
 # forms of them over a nan first, in the middle and last; the position of the extreme and the extreme itself, an
 # infinity among the values, a nan of a group, a group of nothing but nans
-_REDUCTION_CASES = [
-    # (group_idx, a, funcs)
-    (_FIVES, np.arange(_FIVES.size), ("first", "last", "len", len)),
-    *[(_FIVES, _nan_every_fifth(offset), ("nanfirst", "nanlast", "nanlen")) for offset in (0, 2, 4)],
-    (
+_REDUCTION_CASES = {
+    # name: (group_idx, a, funcs)
+    "groups of five": (_FIVES, np.arange(_FIVES.size), ("first", "last", "len", len)),
+    **{
+        f"nan at {offset} of five": (_FIVES, _nan_every_fifth(offset), ("nanfirst", "nanlast", "nanlen"))
+        for offset in (0, 2, 4)
+    },
+    "ties": (
         np.array([0, 0, 0, 0, 3, 3, 3, 3]),
         np.array([4, 4, 3, 1, 10, 9, 9, 11]),
         ("argmax", "argmin", "nanargmax", "nanargmin", "mean"),
     ),
     # an infinity is a value of its own, and the extreme of a group of them is the infinity
-    (np.array([0, 1, 2, 0, 1, 2]), np.array([-np.inf, 0, -np.inf, -np.inf, 0, 0]), ("max", "argmax")),
-    (np.array([0, 1, 2, 0, 1, 2]), np.array([np.inf, 0, np.inf, np.inf, 0, 0]), ("min", "argmin")),
+    "negative infinities": (
+        np.array([0, 1, 2, 0, 1, 2]),
+        np.array([-np.inf, 0, -np.inf, -np.inf, 0, 0]),
+        ("max", "argmax"),
+    ),
+    "positive infinities": (
+        np.array([0, 1, 2, 0, 1, 2]),
+        np.array([np.inf, 0, np.inf, np.inf, 0, 0]),
+        ("min", "argmin"),
+    ),
     # a nan of a group wins over its other values at every position, as in np.min and np.max, and leaves the plain
     # positions no extreme to point at; the nan forms leave the nans out and name the extreme of the values left,
     # a group of nothing but nans takes the fill value
-    *[
-        (np.array([0, 0, 0, 0, 3, 3, 3, 3]), a, ("min", "max", "argmin", "argmax", "nanargmin", "nanargmax"))
-        for a in (
-            np.array([4, 4, 3, 1, np.nan, 1, 2, 3]),
-            np.array([4, 3, np.nan, 1, 5, 9, 2, 7]),
-            np.array([4, 4, np.nan, 1, np.nan, np.nan, np.nan, np.nan]),
+    **{
+        name: (np.array([0, 0, 0, 0, 3, 3, 3, 3]), a, ("min", "max", "argmin", "argmax", "nanargmin", "nanargmax"))
+        for name, a in (
+            ("nan first", np.array([4, 4, 3, 1, np.nan, 1, 2, 3])),
+            ("nan inside", np.array([4, 3, np.nan, 1, 5, 9, 2, 7])),
+            ("group of nans", np.array([4, 4, np.nan, 1, np.nan, np.nan, np.nan, np.nan])),
         )
-    ],
+    },
     # a position is the one in the input, of labels out of order as well
-    (
+    "labels out of order": (
         np.array([1, 2, 0, 1, 0, 2]),
         np.array([np.nan, 5.0, 3.0, 7.0, 1.0, 9.0]),
         ("argmin", "argmax", "nanargmin", "nanargmax"),
     ),
-]
+}
 
 
 @pytest.mark.parametrize(
     ("group_idx", "a", "func"),
-    [(group_idx, a, func) for group_idx, a, funcs in _REDUCTION_CASES for func in funcs],
-    ids=lambda value: getattr(value, "__name__", None),
+    [
+        pytest.param(group_idx, a, func, id=f"{name}-{func if isinstance(func, str) else func.__name__ + '()'}")
+        for name, (group_idx, a, funcs) in _REDUCTION_CASES.items()
+        for func in funcs
+    ],
 )
 def test_reductions_match_reference(impl, group_idx, a, func):
     """A value of a group, its position in the input or the count of its values, as the group loop answers them;

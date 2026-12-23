@@ -90,7 +90,7 @@ _REFUSED_CALLS = [
         for name, k in (("fraction", 1.5), ("flag", True), ("text", "2"), ("array", np.array([2])), ("list", [2]))
     ],
     # labels of more dimensions name their groups in more than one way, and have no place in a matrix with a row
-    # per group: with a size and without
+    # per group: with a size and without (an axis of a value of more dimensions: test_fill_dtype_rule)
     pytest.param(np.array([[0, 1, 0, 1], [0, 0, 1, 1]]), np.arange(4.0), {"k": 1}, id="2d labels without a size"),
     pytest.param(
         np.array([[0, 1, 0, 1], [0, 0, 1, 1]]), np.arange(4.0), {"k": 1, "size": (2, 2)}, id="2d labels, size sequence"
@@ -98,11 +98,6 @@ _REFUSED_CALLS = [
     pytest.param(
         np.array([[0, 1, 0, 1], [0, 0, 1, 1]]), np.arange(4.0), {"k": 1, "size": [2, 2]}, id="2d labels, size list"
     ),
-]
-# an axis of a value of more dimensions makes labels of more dimensions: refused before anything else
-_REFUSED_CALLS_ALONG_AXIS = [
-    pytest.param(np.array([0, 1, 0]), np.zeros((3, 4)), {"k": 1, "axis": 0}, id="an axis of a 2d value"),
-    pytest.param(np.array([0, 1, 0, 0]), np.zeros((3, 4)), {"k": 1, "axis": -1}, id="the last axis of a 2d value"),
 ]
 
 
@@ -112,16 +107,6 @@ def test_refuses_what_the_reference_refuses(impl, group_idx, a, kwargs):
     assert_refuses_alike(
         lambda: impl.aggregate(group_idx, a, func="topk", **kwargs),
         lambda: aggregate_ref(group_idx, a, func="topk", **kwargs),
-    )
-
-
-@not_purepy("the pure python backend has no axis")
-@pytest.mark.parametrize(("group_idx", "a", "kwargs"), _REFUSED_CALLS_ALONG_AXIS)
-def test_along_an_axis_refuses_what_the_reference_refuses(impl, group_idx, a, kwargs):
-    """The same refusals along an axis, against the loop of the slices."""
-    assert_refuses_alike(
-        lambda: impl.aggregate(group_idx, a, func="topk", **kwargs),
-        lambda: aggregate_ref_along_axis(group_idx, a, func="topk", **kwargs),
     )
 
 
@@ -167,8 +152,9 @@ def test_group_index_of_more_than_one_dimension_is_refused(impl):
     index of more than one dimension names its groups in more than one way,
     and has no place in it.
 
-    The values are two-dimensional as well, so that the complaint is about
-    the group index and not about the shape of the values.
+    The values are two-dimensional as well: the backends complain about
+    their shape, the reference about the group index, so the test asks for
+    the ValueError alone.
     """
     group_idx = np.array([[0, 0], [1, 1]])
     a = np.array([[1.0, 2.0], [3.0, 4.0]])

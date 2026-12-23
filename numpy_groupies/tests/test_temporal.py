@@ -18,7 +18,6 @@ from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
     assert_refuses_alike,
     assert_same_result,
-    deselect_when,
     is_numpy,
     not_purepy,
     xfail_when,
@@ -63,6 +62,17 @@ EXTREME_TICKS = np.array([LARGEST, NAT, NAT, NAT + 1]).view("M8[ns]")
 LARGEST_TICK_BESIDE_NAT = np.array([LARGEST, NAT, 0, 5, LARGEST, NAT, LARGEST]).view("M8[ns]")
 
 
+# the labels of the positions and the counts of dates: a NaT, a group of nothing but NaT, an absent group and a
+# skipped row
+POSITION_LABELS = np.array([0, 0, 0, 1, 1, 3, -1, 0])
+POSITION_DATES = np.array(
+    ["2021-01-03", "NaT", "2021-01-05", "NaT", "NaT", "2021-01-02", "2021-01-09", "2021-01-01"], "M8[D]"
+)
+# a value per row, the values of a group handed out, one answered by the kernel
+# that takes the values as they are, ones answered on the ticks, and a position
+NO_VALUE_FILL_FUNCS = ["cumsum", "sort", "max", "nanmax", "first", "mean", "nanmedian", "quantile", "sum", "argmax"]
+
+
 def _nat_calls(dtype, funcs, **common):
     """The calls of ``funcs`` over :data:`NAT_TICKS` in ``dtype``, with the keywords handed over."""
     values = NAT_TICKS.view(dtype)
@@ -70,6 +80,17 @@ def _nat_calls(dtype, funcs, **common):
         (NAT_LABELS, values, {"func": func, "size": 5, **({"q": 0.5} if "quantile" in func else {}), **common})
         for func in funcs
     ]
+
+
+def _fill_call(group_idx, kind, func, **kwargs):
+    """A call of ``func`` over four values of ``kind``, with the keywords handed over, a size where the result has
+    a cell per group and the q of a quantile."""
+    kwargs = {"func": func, **kwargs}
+    if not has_one_result_per_item(func):
+        kwargs["size"] = 3
+    if func == "quantile":
+        kwargs["q"] = 0.5
+    return group_idx, np.array([3, 5, 1, 2]).astype(kind), kwargs
 
 
 # the calls of temporal values the reference answers: labels, values and keywords
@@ -121,6 +142,31 @@ _ANSWERED_CALLS = [
     ],
     # a callable of the caller sees the values as they came, and its result comes back in the dtype asked for
     (np.array([0, 0]), np.array([1, 3], dtype="M8[s]"), {"func": lambda values: values[0], "dtype": "M8[s]"}),
+    # the positions and the counts of dates, answered by the kernel that takes them as they are in the numba
+    # backend whatever the fill and the dtype, as the numpy backend answers on their ticks; a group holding a NaT
+    # answers the fill of the plain forms, as for a nan
+    *[
+        (labels, dates, {"func": func, "size": 4, "skip_negative_idx": skip, **kwargs})
+        for labels, dates, skip in (
+            (POSITION_LABELS, POSITION_DATES, True),
+            (POSITION_LABELS[POSITION_LABELS >= 0], POSITION_DATES[POSITION_LABELS >= 0], False),
+        )
+        for func in ("argmin", "argmax", "nanargmin", "nanargmax", "len", "nanlen", "nunique", "nannunique")
+        for kwargs in ({}, {"fill_value": 7}, {"dtype": np.int32}, {"fill_value": 7, "dtype": np.int32})
+    ],
+    # a fill that names a value of the input is taken as the reference reads it: a whole number of ticks, a value
+    # of the same kind in another unit, and the missing value as a nan - the empty group holds it, a row of a
+    # skipped label of the answers per row (numpy refuses the running sum, the median and the sum of dates)
+    *[
+        _fill_call(np.array([0, 2, 0, -1]), kind, func, fill_value=fill_value, skip_negative_idx=True)
+        for kind in ("M8[s]", "m8[s]")
+        for func in NO_VALUE_FILL_FUNCS
+        if func != "argmax" and not (kind.startswith("M") and func in ("cumsum", "nanmedian", "sum"))
+        for fill_value in (
+            *(7, np.int32(7), True, np.nan, np.float32("nan"), np.array(7), np.array(np.nan)),
+            np.array(1000).astype(kind.replace("[s]", "[ms]"))[()],
+        )
+    ],
 ]
 
 
@@ -240,67 +286,6 @@ def test_array_collects_values(impl):
     assert_same_result(actual, aggregate_ref(NAT_LABELS, NAT_TICKS.view("M8[s]"), func="array", size=5), "array")
 
 
-# a value per row, the values of a group handed out, one answered by the kernel
-# that takes the values as they are, ones answered on the ticks, and a position
-NO_VALUE_FILL_FUNCS = ["cumsum", "sort", "max", "nanmax", "first", "mean", "nanmedian", "quantile", "sum", "argmax"]
-
-
-@pytest.mark.parametrize("fill_value", [2.5, -0.5, np.float32(1.5), np.inf, np.array(2.5), "5", [1]])
-@pytest.mark.parametrize("func", NO_VALUE_FILL_FUNCS)
-@pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
-@pytest.mark.parametrize("skip", [False, True], ids=["all labels", "skipped label"])
-def test_fill_naming_no_temporal_value_is_refused_once(impl, func, kind, fill_value, skip):
-    # a fraction of a tick, a string or a sequence is no date and no duration:
-    # one TypeError before any stage reads it, as the reference refuses it
-    group_idx = np.array([0, 1, 0, 1])
-    if skip:
-        group_idx[1] = -1
-    a = np.array([3, 5, 1, 2]).astype(kind)
-    kwargs = {"skip_negative_idx": skip, "fill_value": fill_value}
-    if not has_one_result_per_item(func):
-        kwargs["size"] = 3
-    if func == "quantile":
-        kwargs["q"] = 0.5
-    assert_refuses_alike(
-        partial(impl.aggregate, group_idx, a, func=func, **kwargs),
-        partial(aggregate_ref, group_idx, a, func=func, **kwargs),
-    )
-
-
-# the fill of one second in milliseconds, built in the kind of the values of the case
-_ONE_SECOND_IN_MS = "one second in ms"
-
-
-@deselect_when(
-    lambda func, kind: kind.startswith("M") and func in ("cumsum", "nanmedian", "sum"),
-    reason="numpy refuses these functions of dates",
-)
-@pytest.mark.parametrize("func", [func for func in NO_VALUE_FILL_FUNCS if func != "argmax"])
-@pytest.mark.parametrize("kind", ["M8[s]", "m8[s]"])
-@pytest.mark.parametrize(
-    "fill_value",
-    [7, np.int32(7), True, np.nan, np.float32("nan"), np.array(7), np.array(np.nan), _ONE_SECOND_IN_MS],
-)
-def test_fill_naming_temporal_value_is_taken(impl, func, kind, fill_value):
-    # what is a value of the input is taken as the reference reads it: a
-    # whole number of ticks, a value of the same kind in another unit, and the
-    # missing value as a nan - the empty group holds it, a row of a skipped
-    # label of the answers per row
-    if fill_value == _ONE_SECOND_IN_MS:
-        fill_value = np.array(1000).astype(kind.replace("[s]", "[ms]"))[()]
-    group_idx = np.array([0, 2, 0, -1])
-    a = np.array([3, 5, 1, 2]).astype(kind)
-    kwargs = {"fill_value": fill_value, "skip_negative_idx": True}
-    if not has_one_result_per_item(func):
-        kwargs["size"] = 3
-    if func == "quantile":
-        kwargs["q"] = 0.5
-    actual = np.asarray(impl.aggregate(group_idx, a, func=func, **kwargs))
-    desired = aggregate_ref(group_idx, a, func=func, **kwargs)
-    assert actual.dtype == desired.dtype == a.dtype
-    np.testing.assert_array_equal(actual, desired)
-
-
 # ---------------------------------------------------------------------------
 # the refusals
 
@@ -348,6 +333,15 @@ _REFUSED_CALLS = [
         )
         for func in POSITION_AND_COUNT_FUNCS
     ],
+    # a fraction of a tick, a string or a sequence is no date and no duration: one TypeError before any stage
+    # reads it, with all labels and with a skipped one
+    *[
+        _fill_call(group_idx, kind, func, fill_value=fill_value, skip_negative_idx=skip)
+        for group_idx, skip in ((np.array([0, 1, 0, 1]), False), (np.array([0, -1, 0, 1]), True))
+        for kind in ("M8[s]", "m8[s]")
+        for func in NO_VALUE_FILL_FUNCS
+        for fill_value in (2.5, -0.5, np.float32(1.5), np.inf, np.array(2.5), "5", [1])
+    ],
 ]
 
 
@@ -391,24 +385,3 @@ def test_temporal_scalar_is_refused_like_number(impl, func, value):
     does - for the sum and the count, and for nothing that needs the values."""
     with pytest.raises(ValueError, match=re.escape(SCALAR_INPUT_REFUSED)):
         impl.aggregate(np.array([0, 0, 1]), value, func=func, size=2)
-
-
-@pytest.mark.parametrize(
-    "func", ["argmin", "argmax", "nanargmin", "nanargmax", "len", "nanlen", "nunique", "nannunique"]
-)
-@pytest.mark.parametrize("kwargs", [{}, {"fill_value": 7}, {"dtype": np.int32}, {"fill_value": 7, "dtype": np.int32}])
-@pytest.mark.parametrize("skip_negative_idx", [False, True])
-def test_positions_and_counts_of_dates_as_reference(impl, func, kwargs, skip_negative_idx):
-    """The positions and the counts of temporal values are answered by the kernel
-    that takes them as they are in the numba backend, whatever the fill and the
-    dtype - the answer of the reference, as the numpy backend answers
-    on their ticks: a NaT, a group of nothing but NaT, an absent group and a
-    skipped row.  A
-    group holding a NaT answers the fill of the plain forms, as for a nan."""
-    group_idx = np.array([0, 0, 0, 1, 1, 3, -1, 0])
-    a = np.array(["2021-01-03", "NaT", "2021-01-05", "NaT", "NaT", "2021-01-02", "2021-01-09", "2021-01-01"], "M8[D]")
-    if not skip_negative_idx:
-        group_idx, a = group_idx[group_idx >= 0], a[group_idx >= 0]
-    actual = impl.aggregate(group_idx, a, func, size=4, skip_negative_idx=skip_negative_idx, **kwargs)
-    desired = aggregate_ref(group_idx, a, func=func, size=4, skip_negative_idx=skip_negative_idx, **kwargs)
-    np.testing.assert_array_equal(actual, desired, strict=True)
