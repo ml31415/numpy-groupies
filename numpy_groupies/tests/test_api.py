@@ -26,6 +26,7 @@ from numpy_groupies.tests.helpers import (
     FLAT,
     PYTHON_TYPE_OF_KIND,
     TWO_DIMENSIONS,
+    assert_equal_by_parts,
     assert_requested_dtype,
     assert_same_result,
     deselect_when,
@@ -35,7 +36,6 @@ from numpy_groupies.tests.helpers import (
     is_purepy,
     not_purepy,
     numpy_dtypes_not_purepy,
-    random_values,
     xfail_when,
 )
 from numpy_groupies.validation import (
@@ -320,6 +320,7 @@ def test_input_arrays_are_not_touched(impl, rng, func):
         assert (idx.tobytes(), values.tobytes()) == before
 
 
+@not_purepy("pure python takes no axis")
 def test_custom_callable(impl, rng):
     def custom_callable(x):
         return x.sum()
@@ -328,7 +329,7 @@ def test_custom_callable(impl, rng):
     axis = -1
 
     group_idx = np.zeros(size, dtype=int)
-    a = random_values(rng, size)
+    a = rng.standard_normal(size)
 
     desired = a.sum(axis=axis, keepdims=True)
     actual = impl.aggregate(group_idx, a, axis=axis, func=custom_callable, fill_value=0)
@@ -425,6 +426,7 @@ _UNCOMPILABLE_FUNCTIONS = [
     lambda impl, factory: is_purepy(impl) and any(factory is row[0] for row in _COMPILED_FUNCTIONS),
     reason="pure python hands a group as a list, which a compiled function takes as a reflected list at best",
 )
+@deselect_when(lambda impl, kwargs: is_purepy(impl) and "axis" in kwargs, reason="pure python takes no axis")
 def test_callable_object_of_caller_is_run(impl, factory, kwargs):
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1.0, 3.0, 7.0, 2.0])
@@ -565,9 +567,7 @@ def test_shape_mismatch(impl):
 
 # the input the validation of the package refuses - the words are the ones of
 # ``numpy_groupies.validation``, and every path into a computation says the
-# same ones.  The pure python implementation knows no axis and no sequence of
-# sizes, so it refuses those with a ``NotImplementedError`` of its own - the
-# proxy of the ``impl`` fixture turns that into a skip.
+# same ones.
 _VALIDATION_CASES = [
     # (name, group_idx, a, kwargs, error, message)
     ("axis too large", np.array([0, 1]), np.zeros((2, 2)), {"axis": 5}, ValueError, "axis arg too large"),
@@ -709,6 +709,17 @@ _VALIDATION_CASES = [
     ("name", "group_idx", "a", "kwargs", "error", "message"),
     _VALIDATION_CASES,
     ids=[case[0] for case in _VALIDATION_CASES],
+)
+@deselect_when(
+    lambda impl, group_idx, kwargs: (
+        is_purepy(impl)
+        and (
+            "axis" in kwargs
+            or np.ndim(group_idx) == 2
+            or (np.ndim(group_idx) == 1 and not np.isscalar(kwargs.get("size", 0)))
+        )
+    ),
+    reason="pure python takes no axis, no labels of two dimensions and no sequence of sizes",
 )
 def test_refused_input_is_refused_in_words_of_package(impl, name, group_idx, a, kwargs, error, message):
     """Every backend refuses the input in the words of ``numpy_groupies.validation``."""
@@ -1148,8 +1159,7 @@ def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dt
     # from a python call
     desired = aggregate_ref(group_idx, a, func=getattr(func, "py_func", func), size=3, **kwargs)
     assert desired.dtype == np.dtype(dtype)
-    for part in (np.real, np.imag):
-        np.testing.assert_array_equal(part(np.asarray(actual)), part(desired))
+    assert_equal_by_parts(actual, desired)
 
 
 def test_arg_reductions_name_position_in_input(impl):
@@ -1199,6 +1209,10 @@ _POSITION_FILLS = [
 )
 @pytest.mark.parametrize("dtype", ["float64", "datetime64[D]"])
 @pytest.mark.parametrize(("fill_value", "refusal"), _POSITION_FILLS, ids=[repr(f) for f, _ in _POSITION_FILLS])
+@deselect_when(
+    lambda impl, dtype, refusal: is_purepy(impl) and dtype == "datetime64[D]" and refusal is None,
+    reason="pure python knows no datetime64 values; it refuses the fill before it looks at the values",
+)
 def test_position_or_count_takes_an_integer_fill_alone(impl, func, dtype, fill_value, refusal):
     """The fill of a position or a count is a whole number: a number that is no
     whole one is a ``LossyConversionError``, any other fill (a sequence, a duration) a ``TypeError``.

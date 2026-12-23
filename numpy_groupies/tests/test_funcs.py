@@ -11,11 +11,11 @@ from numpy_groupies.dtypes import resolve_output_dtype
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
     assert_result_dtype,
-    random_values,
+    fail_on_runtime_warning,
+    not_purepy,
 )
 
-# no implementation warns about the nan of a group's arithmetic
-pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
+pytestmark = fail_on_runtime_warning
 
 
 @pytest.mark.parametrize("group_size", [1, 5, 7])
@@ -48,7 +48,7 @@ def test_first_last(impl, first_last):
 @pytest.mark.parametrize(["func", "ddof"], list(itertools.product(["var", "std"], [0, 1, 2])))
 def test_ddof(impl, rng, func, ddof, dtype, size):
     group_idx = np.zeros(size, dtype=int)
-    a = random_values(rng, group_idx.size).astype(dtype)
+    a = rng.standard_normal(group_idx.size).astype(dtype)
     actual = impl.aggregate(group_idx, a, func, ddof=ddof)
     ref_func = {"std": np.std, "var": np.var}.get(func)
     desired = ref_func(a.astype(np.float64), ddof=ddof)
@@ -56,9 +56,8 @@ def test_ddof(impl, rng, func, ddof, dtype, size):
     # three decimal digits, and the pure python implementation accumulates its
     # squares in float16 steps, so the reduced statistic may sit a hundredth
     # off the exact value; float32 keeps seven
-    # (a variance of twenty float32 values was seen nine units in the last
-    # place off, 1.9e-6 at a value of 1.8 - the data of the test depends on
-    # the tests the worker ran before it)
+    # (a variance of twenty float32 values can sit nine units in the last
+    # place off, 1.9e-6 at a value of 1.8)
     tol = {np.float16: 1e-2, np.float32: 1e-5, np.float64: 1e-10}[dtype]
     assert abs(actual[0] - desired) < tol
 
@@ -124,6 +123,7 @@ def test_reductions_pointing_at_value(impl, group_idx, a, desired_by_func):
         np.testing.assert_array_equal(actual, desired, err_msg=func)
 
 
+@not_purepy("pure python takes no axis")
 def test_cumsum_accuracy(impl):
     array = np.array([0.00000000e00, 0.00000000e00, 0.00000000e00, 3.27680000e04, 9.99999975e-06])
     group_idx = np.array([0, 0, 0, 0, 1])

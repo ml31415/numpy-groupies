@@ -11,10 +11,10 @@ import pytest
 from numpy_groupies import npg_numba, npg_numpy, npg_purepy
 from numpy_groupies.tests.helpers import (
     SWEEP_SIZES,
-    _BackendProxy,
     is_function_available,
     is_numba,
     is_purepy,
+    write_protect,
 )
 
 # the backends the suite runs against, by name - the module of every
@@ -48,12 +48,16 @@ class Block(typing.NamedTuple):
         """The values as flags, ``a > 0``."""
         return self.a > 0
 
+    def write_protected(self) -> "Block":
+        """The block, its arrays write protected."""
+        write_protect(*(field for field in self if isinstance(field, np.ndarray)))
+        return self
+
 
 @pytest.fixture(params=list(_BACKENDS.values()), ids=list(_BACKENDS))
 def impl(request):
-    """The backend under test as a ``_BackendProxy``: used like the module,
-    ``NotImplementedError`` and missing attributes become ``pytest.skip``."""
-    return _BackendProxy(request.param)
+    """The module of the backend under test."""
+    return request.param
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -153,7 +157,7 @@ def block(request):
     a_ints8 = rng.integers(-2, 3, group_idx.size).astype(np.int8)
     a_uints = rng.integers(0, 5, group_idx.size).astype(np.uint8)
 
-    block = Block(
+    return Block(
         group_idx=group_idx,
         size=14,  # labels 12 and 13 name no value at all
         a=a,
@@ -162,10 +166,7 @@ def block(request):
         a_ints=a_ints,
         a_ints8=a_ints8,
         a_uints=a_uints,
-    )
-    for array in (group_idx, a, a_nans, a_complex, a_ints, a_ints8, a_uints):
-        array.setflags(write=False)
-    return block
+    ).write_protected()
 
 
 @pytest.fixture(params=SWEEP_SIZES.values(), ids=list(SWEEP_SIZES), scope="module")
@@ -178,23 +179,9 @@ def n_values(request):
 def scaled_block(block, n_values):
     """The block repeated to ``n_values`` rows; module scope, as the big size is hundreds of megabytes."""
     repeats = -(-n_values // block.group_idx.size)
-    group_idx = np.tile(block.group_idx, repeats)[:n_values]
-    a, a_nans, a_complex, a_ints, a_ints8, a_uints = (
-        np.tile(values, repeats)[:n_values]
-        for values in (block.a, block.a_nans, block.a_complex, block.a_ints, block.a_ints8, block.a_uints)
-    )
-    for array in (group_idx, a, a_nans, a_complex, a_ints, a_ints8, a_uints):
-        array.setflags(write=False)
     return Block(
-        group_idx=group_idx,
-        size=block.size,
-        a=a,
-        a_nans=a_nans,
-        a_complex=a_complex,
-        a_ints=a_ints,
-        a_ints8=a_ints8,
-        a_uints=a_uints,
-    )
+        *(np.tile(field, repeats)[:n_values] if isinstance(field, np.ndarray) else field for field in block)
+    ).write_protected()
 
 
 @pytest.hookimpl(tryfirst=True)

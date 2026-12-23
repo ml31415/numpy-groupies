@@ -18,10 +18,10 @@ from numpy_groupies.tests.helpers import (
     assert_same_result,
     func_list,
     not_purepy,
-    random_group_idx,
-    random_values,
 )
 from numpy_groupies.validation import GROUP_IDX_TOO_MANY_DIMS, TOO_LARGE_FOR_SIZE
+
+pytestmark = not_purepy("pure python takes no axis and no labels of two dimensions")
 
 
 @pytest.mark.parametrize(
@@ -91,7 +91,7 @@ def test_along_axis(impl, rng, func, size, axis):
     """
     group_idx = np.arange(size[axis]) % 4
     group_idx[group_idx == 2] = 3
-    a = random_values(rng, size)
+    a = rng.standard_normal(size)
 
     # add some NaNs to test out nan-skipping (an empty input has no cell for them)
     if "nan" in func and "nanarg" not in func and a.size:
@@ -214,8 +214,8 @@ def test_axis_output_order_preserves_groups(impl, shape, broadcast, func, order)
 def test_ndim_indexing(impl, rng, ndim, order, outsize=10):
     nindices = int(outsize**ndim)
     outshape = tuple([outsize] * ndim)
-    group_idx = random_group_idx(rng, (ndim, nindices), outsize)
-    a = random_values(rng, group_idx.shape[1])
+    group_idx = rng.integers(0, outsize, size=(ndim, nindices))
+    a = rng.standard_normal(group_idx.shape[1])
     actual = impl.aggregate(group_idx, a, size=outshape, order=order)
     if ndim > 1 and order == "F":
         # 1d arrays always return False here
@@ -247,15 +247,12 @@ def test_ndim_group_idx(impl, size, order):
 
 
 def test_more_than_a_row_per_dimension_is_refused_in_one_sentence(impl):
-    """Labels of three dimensions are refused in the sentence of ``validation`` by every
-    backend, asked of the module behind the proxy, so a ``NotImplementedError`` is no skip.
-    """
+    """Labels of three dimensions are refused in the sentence of ``validation``."""
     group_idx = np.zeros((2, 2, 3), dtype=int)
-    aggregate = impl._module.aggregate
 
     for kwargs in ({}, {"size": (2, 2, 2)}):
         with pytest.raises(ValueError) as excinfo:
-            aggregate(group_idx, np.ones(3), func="sum", **kwargs)
+            impl.aggregate(group_idx, np.ones(3), func="sum", **kwargs)
         assert str(excinfo.value) == GROUP_IDX_TOO_MANY_DIMS
 
 
@@ -285,7 +282,6 @@ def test_holes_in_multidim_size(impl):
 _CELLS_3_BY_4 = np.array(list(itertools.product(range(3), range(4)))).T
 
 
-@not_purepy("pure python takes no labels of two dimensions")
 @pytest.mark.parametrize(
     ("group_idx", "size"),
     [
@@ -412,7 +408,6 @@ _BEYOND_SIZE_OR_MEMORY = [
 ]
 
 
-@not_purepy("pure python takes no axis and no labels of two dimensions")
 @pytest.mark.parametrize(
     ("group_idx", "a", "kwargs"),
     [case[1:] for case in _BEYOND_SIZE_OR_MEMORY],

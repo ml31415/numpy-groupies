@@ -38,9 +38,10 @@ def test_matches_group_loop(impl, func, scaled_block, n_values, values):
     """
     assert_matches_the_group_loop(
         impl,
-        func,
-        scaled_block,
+        scaled_block.group_idx,
         getattr(scaled_block, values),
+        func,
+        scaled_block.size,
         atol=n_values * 1e-15,
     )
 

@@ -7,7 +7,7 @@ import re
 import numpy as np
 import pytest
 
-from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values
+from numpy_groupies.tests.helpers import assert_matches_the_group_loop
 from numpy_groupies.validation import FILL_NOT_COUNT
 
 
@@ -25,7 +25,7 @@ from numpy_groupies.validation import FILL_NOT_COUNT
     ],
 )
 def test_distinct_values_of_every_group(impl, block, func, values):
-    assert_matches_the_group_loop_values(impl, block.group_idx, getattr(block, values), func, block.size)
+    assert_matches_the_group_loop(impl, block.group_idx, getattr(block, values), func, block.size)
 
 
 _NAN_GROUP_IDX = [0, 0, 0, 1, 2, 2]
@@ -59,7 +59,7 @@ _COMPLEX_NANS = [np.nan + 0j, complex(1, np.nan), np.nan, 1 + 0j, complex(np.nan
     ],
 )
 def test_distinct_values_of_group_match_reference(impl, func, group_idx, a, kwargs):
-    assert_matches_the_group_loop_values(impl, np.array(group_idx), np.array(a), func, **kwargs)
+    assert_matches_the_group_loop(impl, np.array(group_idx), np.array(a), func, **kwargs)
 
 
 def test_result_is_count(impl):

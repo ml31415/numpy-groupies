@@ -1,9 +1,8 @@
-"""Shared helpers of the suite: the ``impl`` proxy, the backend marks, the
-assertions against the group loop and the shared data.
+"""Shared helpers of the suite: the backend marks, the assertions against the
+group loop and the shared data.
 """
 
 import textwrap
-from functools import wraps
 
 import numpy as np
 import pytest
@@ -16,14 +15,11 @@ from numpy_groupies.registry import (
 
 
 def impl_name(impl):
-    """Short backend name ("purepy", "numpy", ...) for a backend module
-    or its ``_BackendProxy``.
+    """Short backend name ("purepy", "numpy", ...) of a backend module.
 
     The name of the module of a backend carries the name of the backend:
     ``npg_purepy`` is the pure python one, ``npg_numpy`` the numpy one.
     """
-    if isinstance(impl, _BackendProxy):
-        return impl._name
     return impl.__name__.rsplit(".", 1)[-1].removeprefix("npg_")
 
 
@@ -62,22 +58,6 @@ def write_protect(*arrays):
     return arrays
 
 
-def random_group_idx(rng, size, n_groups):
-    """Random group labels in ``[0, n_groups)`` with the given shape.
-
-    Pass the ``rng`` fixture as generator.
-    """
-    return rng.integers(0, n_groups, size=size)
-
-
-def random_values(rng, size):
-    """Random normally distributed float values with the given shape.
-
-    Pass the ``rng`` fixture as generator.
-    """
-    return rng.standard_normal(size)
-
-
 def is_function_available(impl, func):
     """False only for a function of the package that the backend holds without an operation.
 
@@ -91,52 +71,6 @@ def is_function_available(impl, func):
         # a func that cannot be a key of a dict is the caller's own
         return True
     return resolved is None or resolved.op is not None
-
-
-def _wrap_notimplemented_skip(impl, name=None):
-    """Backends raise ``NotImplementedError`` for missing functionality.
-    Translate that into ``pytest.skip`` instead of a test error."""
-
-    @wraps(impl)
-    def try_skip(*args, **kwargs):
-        try:
-            return impl(*args, **kwargs)
-        except NotImplementedError:
-            pytest.skip("Functionality not implemented")
-
-    if name:
-        try_skip.__name__ = name
-    return try_skip
-
-
-class _BackendProxy:
-    """Proxy around a backend module.
-
-    - ``aggregate`` is wrapped so that ``NotImplementedError`` becomes a
-      ``pytest.skip``.
-    - every other attribute is forwarded to the module; a missing attribute
-      (e.g. ``step_count`` on backends that do not provide it) also becomes
-      a ``pytest.skip``.
-    """
-
-    def __init__(self, module):
-        self._module = module
-        self._name = impl_name(module)
-        self.aggregate = _wrap_notimplemented_skip(module.aggregate, f"aggregate_{self._name}")
-
-    @property
-    def dispatch(self):
-        """The dispatch table of the backend under test."""
-        return self._module.dispatch
-
-    def __getattr__(self, name):
-        if name.startswith("_"):
-            # keep dunder/private probes (copy, pickle, introspection) honest
-            raise AttributeError(name)
-        try:
-            return getattr(self._module, name)
-        except AttributeError:
-            pytest.skip(f"{self._name} backend does not provide {name!r}")
 
 
 # The functions the sweeps of the suite ask for: every function the package
@@ -200,10 +134,10 @@ def assert_same_result(actual, desired, func, rtol=10**-10, atol=0.0):
         np.testing.assert_allclose(actual, desired, rtol=rtol, atol=atol)
 
 
-def assert_matches_the_group_loop(impl, func, block, values, rtol=10**-10, atol=0.0):
-    """Compare the answer of a backend for ``values`` of the block against the group loop."""
-    actual = impl.aggregate(block.group_idx, values, func=func, size=block.size)
-    desired = aggregate_ref(block.group_idx, values, func=func, size=block.size)
+def assert_matches_the_group_loop(impl, group_idx, a, func, size=None, rtol=10**-10, atol=0.0, **kwargs):
+    """Compare the answer of a backend against the group loop; ``kwargs`` go to both."""
+    actual = impl.aggregate(group_idx, a, func=func, size=size, **kwargs)
+    desired = aggregate_ref(group_idx, a, func=func, size=size, **kwargs)
     assert_same_result(actual, desired, func, rtol=rtol, atol=atol)
 
 
@@ -233,6 +167,11 @@ def is_numpy_dtype_for_purepy(impl, dtype):
     )
 
 
+def is_numpy(impl):
+    """True for the implementation that computes with numpy alone."""
+    return impl_name(impl) == "numpy"
+
+
 def is_numba(impl):
     """True for the implementation that compiles a callable it is given as func."""
     return impl_name(impl) == "numba"
@@ -250,11 +189,10 @@ class _BackendsMark:
         # (read by pytest where the mark is the ``pytestmark`` of a module)
         self.mark = self._decorator.mark
 
-    def __call__(self, test_or_reason=None, *, reason=None):
+    def __call__(self, test_or_reason=None):
         if callable(test_or_reason):
             return self._decorator(test_or_reason)
-        reason = test_or_reason if test_or_reason is not None else reason
-        return self._decorator if reason is None else self._decorator.with_args(reason=reason)
+        return self._decorator if test_or_reason is None else self._decorator.with_args(reason=test_or_reason)
 
 
 # what the numba backend alone has - its kernels, ``out=``, its float32 path
@@ -294,12 +232,8 @@ def xfail_when(predicate, reason=None):
 # where it takes the python number types alone
 numpy_dtypes_not_purepy = deselect_when(is_numpy_dtype_for_purepy, reason="pure python takes python number types alone")
 
-
-def assert_matches_the_group_loop_values(impl, group_idx, a, func, size=None, rtol=10**-10, **kwargs):
-    """Compare the answer of a backend for the values of the caller against the group loop; ``kwargs`` go to both."""
-    actual = impl.aggregate(group_idx, a, func=func, size=size, **kwargs)
-    desired = aggregate_ref(group_idx, a, func=func, size=size, **kwargs)
-    np.testing.assert_allclose(actual, desired, rtol=rtol, equal_nan=True)
+# no implementation warns about the nan of a group's arithmetic: the mark makes a RuntimeWarning fail the test
+fail_on_runtime_warning = pytest.mark.filterwarnings("error::RuntimeWarning")
 
 
 def assert_refuses_alike(call, measure):

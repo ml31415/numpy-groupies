@@ -14,7 +14,7 @@ import pytest
 from numpy_groupies import npg_numba
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.temporal import NAT_TICK as NAT
-from numpy_groupies.tests.helpers import ALONG_AXIS, FLAT, INT64, SKIPPED_ROWS, deselect_when, impl_name, not_purepy
+from numpy_groupies.tests.helpers import ALONG_AXIS, FLAT, INT64, SKIPPED_ROWS, deselect_when, is_numba, not_purepy
 
 pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 
@@ -308,7 +308,7 @@ def test_parallel_path_of_median_and_quantile_is_the_same(impl, rng):
         else:
             assert np.isnat(median[nat_groups]).all()
             np.testing.assert_array_equal(median[~nat_groups], left[~nat_groups])
-    if impl_name(impl) == "numba":
+    if is_numba(impl):
         # the sequential kernel of the nan median is the yardstick
         sequential = npg_numba.dispatching._tick_ops["nanmedian"](group_idx, ticks, groups)
         np.testing.assert_array_equal(np.asarray(left).view(np.int64), sequential)

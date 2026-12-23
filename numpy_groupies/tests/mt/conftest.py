@@ -18,11 +18,9 @@ def data(rng_mod):
     return group_idx, values
 
 
-def _group_data(
-    rng, n_values: int = N_VALUES, n_groups: int = N_GROUPS, nans: bool = True
-) -> tuple[np.ndarray, np.ndarray]:
-    group_idx = rng.integers(0, n_groups, n_values)
-    values = rng.integers(-1000, 1000, n_values).astype(np.float64)
+def _with_values(rng, group_idx: np.ndarray, nans: bool = True) -> tuple[np.ndarray, np.ndarray]:
+    """The labels and whole values beside them, a nan in every tenth one, both write protected."""
+    values = rng.integers(-1000, 1000, len(group_idx)).astype(np.float64)
     if nans:
         values[::10] = np.nan
     write_protect(group_idx, values)
@@ -36,14 +34,14 @@ def group_data(rng_mod) -> tuple[np.ndarray, np.ndarray]:
     The values carry nan values, which the nan variants filter out and the
     plain ones answer with a poisoned cell.
     """
-    return _group_data(rng_mod)
+    return _with_values(rng_mod, rng_mod.integers(0, N_GROUPS, N_VALUES))
 
 
 @pytest.fixture(scope="module")
 def group_clean(rng_mod) -> tuple[np.ndarray, np.ndarray]:
     """The same, without the nan values - for the comparisons that a nan in
     either of the two results would break."""
-    return _group_data(rng_mod, nans=False)
+    return _with_values(rng_mod, rng_mod.integers(0, N_GROUPS, N_VALUES), nans=False)
 
 
 @pytest.fixture(scope="module")
@@ -58,11 +56,7 @@ def group_skewed(rng_mod) -> tuple[np.ndarray, np.ndarray]:
     """
     weights = 1.0 / np.arange(1, N_GROUPS + 1)
     weights /= weights.sum()
-    group_idx = rng_mod.choice(N_GROUPS, size=N_VALUES, p=weights).astype(np.intp)
-    values = rng_mod.integers(-1000, 1000, N_VALUES).astype(np.float64)
-    values[::10] = np.nan
-    write_protect(group_idx, values)
-    return group_idx, values
+    return _with_values(rng_mod, rng_mod.choice(N_GROUPS, size=N_VALUES, p=weights).astype(np.intp))
 
 
 @pytest.fixture(autouse=True)

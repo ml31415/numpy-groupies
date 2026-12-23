@@ -7,7 +7,7 @@ from numba.core.dispatcher import Dispatcher
 from numpy_groupies import npg_numba
 from numpy_groupies.npg_numba import gather, mt
 from numpy_groupies.npg_numba.gather import _gather_1d
-from numpy_groupies.tests.helpers import is_purepy, random_values
+from numpy_groupies.tests.helpers import is_purepy
 
 
 @pytest.mark.parametrize(
@@ -20,7 +20,7 @@ def test_unpack_is_the_same(impl, rng, groups, byteorder):
     """Every backend gathers the same, over labels in shuffled order and groups of equal size."""
     group_idx = np.repeat(np.arange(groups), 20)
     rng.shuffle(group_idx)
-    vals = random_values(rng, groups)
+    vals = rng.standard_normal(groups)
     group_idx = group_idx.astype(group_idx.dtype.newbyteorder(byteorder))
     vals = vals.astype(vals.dtype.newbyteorder(byteorder))
     actual = impl.unpack(group_idx, vals)
@@ -41,7 +41,7 @@ def test_parallel_path_is_the_same(rng):
 
     for n in (mt.GATHER_MT_MIN_VALUES - 1, mt.GATHER_MT_MIN_VALUES, 4 * mt.GATHER_MT_MIN_VALUES):
         group_idx = rng.integers(0, 7, size=n)
-        vals = random_values(rng, 7)
+        vals = rng.standard_normal(7)
         np.testing.assert_array_equal(npg_numba.unpack(group_idx, vals), vals[group_idx])
 
 
@@ -81,7 +81,7 @@ def test_parallelism_follows_model(rng):
     # below the floor the plain loop runs - and the result is the same either
     # way, because every value writes the one position of its own
     group_idx = rng.integers(0, 10, 1000)
-    vals = random_values(rng, 10)
+    vals = rng.standard_normal(10)
     out = np.empty(1000)
     gather.unpack_into(group_idx, vals, out)
     np.testing.assert_array_equal(out, vals[group_idx])

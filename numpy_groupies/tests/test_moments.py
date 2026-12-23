@@ -6,10 +6,13 @@ import numpy as np
 import pytest
 
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values, assert_refuses_alike
+from numpy_groupies.tests.helpers import (
+    assert_matches_the_group_loop,
+    assert_refuses_alike,
+    fail_on_runtime_warning,
+)
 
-# no implementation warns about the nan of a group's arithmetic
-pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
+pytestmark = fail_on_runtime_warning
 
 
 _MOMENTS = ["skew", "kurt", "nanskew", "nankurt"]
@@ -20,7 +23,7 @@ _MOMENTS = ["skew", "kurt", "nanskew", "nankurt"]
 def test_every_group(impl, block, func, values):
     """Every group answers with the moment of the values it holds; the plain
     moments are poisoned by a nan, the nan variants skip it."""
-    assert_matches_the_group_loop_values(impl, block.group_idx, getattr(block, values), func, block.size)
+    assert_matches_the_group_loop(impl, block.group_idx, getattr(block, values), func, block.size)
 
 
 # (func, group_idx, values, size)
@@ -54,7 +57,7 @@ _GROUP_CASES = [
 
 @pytest.mark.parametrize(("func", "group_idx", "a", "size"), _GROUP_CASES)
 def test_moments_of_group_match_reference(impl, func, group_idx, a, size):
-    assert_matches_the_group_loop_values(impl, np.array(group_idx), a, func, size)
+    assert_matches_the_group_loop(impl, np.array(group_idx), a, func, size)
 
 
 @pytest.mark.parametrize(
