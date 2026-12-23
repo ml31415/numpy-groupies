@@ -36,7 +36,7 @@ from numpy_groupies.validation import (
     check_labels_fit_dimensions,
     check_result_fits_memory,
     check_size_fits_memory,
-    check_size_is_integer,
+    check_topk_shape,
     count_groups,
     is_integer_dtype,
     is_result_beyond_memory,
@@ -83,6 +83,38 @@ def resolve_value_column(a: Any) -> Any:
         raise object_column_refusal(next(value for value in flat if not isinstance(value, str)))
     # (cast into the width of the longest string: faster than numpy's own search for it)
     return values.astype(f"<U{max(map(len, flat), default=1)}")
+
+
+def read_values(a: Any) -> Any:
+    """The values of a call as its entry asks them (``entry.resolve_call_arguments``): values of a dtype as
+    ``resolve_value_column`` reads them, a sequence as the array numpy reads of it - a list is the array of it -
+    and a python number as it is.
+
+    A sequence numpy reads as objects, or not at all, stays as it is: it is refused after the fill and the
+    arguments are checked (``resolve_values``).  ``[1, 2]`` becomes ``array([1, 2])``, ``[1, None]`` stays.
+    """
+    dtype = getattr(a, "dtype", None)
+    if dtype is not None:
+        if getattr(dtype, "isnative", True) and getattr(dtype, "kind", None) != "O":
+            # (the array of most calls, as it is: no call of ``resolve_value_column`` on every call)
+            return a
+        return resolve_value_column(a)
+    if isinstance(a, (int, float, complex)):
+        return a
+    try:
+        values = np.asanyarray(a)
+    except (TypeError, ValueError):
+        return a
+    return a if values.dtype.kind == "O" else values
+
+
+def resolve_values(a: Any) -> Any:
+    """The values of a call as an array: a sequence numpy reads as objects follows the rule of an object column
+    (``resolve_value_column``); an array, a duck array and a python number as they are.
+    """
+    if isinstance(a, (int, float, complex)) or is_duck_array(a):
+        return a
+    return resolve_value_column(np.asanyarray(a))
 
 
 def check_nton_shape(
@@ -249,6 +281,28 @@ def shape_result(
     return cast("AResult", ret.reshape(validated.size, order=order))
 
 
+def finish_result(
+    ret: AResult,
+    validated: ValidatedInput,
+    fill_value: AFillValue,
+    order: RavelOrder,
+    axis: int | None,
+    func: str | Callable[..., AScalar],
+    *,
+    unsigned_positions: UnsignedPositions | None = None,
+    topk_count: int | None = None,
+) -> AResult:
+    """The flat answer of an operation as the call returns it, before a cast into a narrower dtype asked for:
+    a topk of flat labels checked for a row of ``topk_count`` values a group (``validation.check_topk_shape``),
+    the answer shaped (``shape_result``), and positions found in intp cast into the unsigned dtype of the caller
+    (``cast_unsigned_positions``).
+    """
+    if topk_count is not None and validated.ndim_idx <= 1:
+        check_topk_shape(ret, validated.flat_size, topk_count)
+    ret = shape_result(ret, validated, fill_value, order, axis, func)
+    return cast_unsigned_positions(ret, unsigned_positions)
+
+
 def _size_tuple(size: int | tuple[int, ...] | npt.NDArray[np.integer]) -> tuple[int, ...]:
     """The size as a tuple of its dimensions - an int is one dimension."""
     if isinstance(size, tuple):
@@ -387,12 +441,9 @@ def validate_input(
     ``func_name`` is the resolved name (None for a callable); positions and answers per item are
     shaped by it.  ``skip_negative_idx`` keeps a row with a negative label out of every group (a row
     of labels per dimension where any is negative); without ``size`` the largest other label sets it.
+    The values are read already (``resolve_values``), and ``size`` checked for an integer
+    (``validation.check_size_is_integer``).
     """
-    if not isinstance(a, (int, float, complex)) and not is_duck_array(a):
-        # a sequence numpy reads as objects follows the rule of an object column
-        a = resolve_value_column(np.asanyarray(a))
-    check_size_is_integer(size)
-
     if not is_duck_array(group_idx):
         # an empty sequence holds no label to take a dtype from: it is the empty labels, not floats
         group_idx = np.asanyarray(group_idx) if len(group_idx) else np.empty(0, dtype=np.intp)

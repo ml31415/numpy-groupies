@@ -22,7 +22,6 @@ from numba.core.registry import cpu_target
 from numba.core.typing import Signature
 from numba.np.numpy_support import as_dtype
 
-from numpy_groupies.driver import aliasing
 from numpy_groupies.dtypes import (
     Narrowing,
     compose_result_with_placeholders,
@@ -35,8 +34,8 @@ from numpy_groupies.dtypes import (
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.functions import EXTREMES, ExtraValues, func_extras
 from numpy_groupies.inputs import (
-    cast_unsigned_positions,
     check_call_result_fits_memory,
+    finish_result,
     position_marker,
     resolve_positions_dtype,
     shape_result,
@@ -67,6 +66,7 @@ from numpy_groupies.npg_numba.ops import (
 )
 from numpy_groupies.npg_numba.steps import group_count, group_place, group_ranges, group_starts
 from numpy_groupies.npg_numpy import aggregate as aggregate_np
+from numpy_groupies.npg_numpy.dispatching import aliasing
 from numpy_groupies.registry import (
     Registry,
     Resolved,
@@ -80,16 +80,15 @@ from numpy_groupies.temporal import build_temporal_op
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
     DefaultFillMarker,
+    check_complex_dtype,
     check_fill_kind,
-    check_quantile_arguments,
+    check_requested_dtype,
     check_requested_dtype_of_result_kinds,
     check_scalar_input,
     check_topk_input,
-    check_topk_shape,
     is_complex_dtype,
     is_scalar_input,
     is_string_dtype,
-    resolve_topk_count,
 )
 
 # input dtypes whose 'sum' output dtype depends on the input length (the
@@ -129,10 +128,12 @@ def _resolve_dtype_fill_plan(
     """The dtype of the answer and the fill of a call: the dtype asked for,
     or the derived one widened for the fill (``resolve_fill_plan``)."""
     if scalar:
+        # a python number has no dtype at the entry: the kind of the fill and the dtype asked for are asked of
+        # the one numpy gives it
+        check_fill_kind(fill_value, a_dtype)
         check_scalar_input(func)
-    # the kind of the fill of a sequence, which had no dtype to ask before its validation: the entry
-    # reads it into its array, which may take the fast path
-    check_fill_kind(fill_value, a_dtype)
+        check_requested_dtype(func, dtype, a_dtype)
+        check_complex_dtype(a_dtype, dtype, func)
     out_dtype = resolve_output_dtype(dtype, func, a_dtype, n)
     # (positional: the plan is memoized by its arguments; the last one says whether the dtype is requested)
     return resolve_fill_plan(func, out_dtype, fill_value, dtype is not None)
@@ -208,46 +209,18 @@ def _driver_fill(handle: KernelHandle, fill_value: AFillValue) -> AFillScalar:
     return 0.0 if handle.assembles else cast("AFillScalar", fill_value)
 
 
-def _compose_quantile_arguments_resolver(func: str) -> Callable[[tuple[Any, ...]], ExtraValues]:
-    """The resolver of the arguments of a quantile or a percentile: checked
-    and handed back."""
-
-    def resolve_quantile_arguments(extra: tuple[Any, ...]) -> ExtraValues:
-        q, method = extra
-        check_quantile_arguments(func, q, method)
-        return extra
-
-    return resolve_quantile_arguments
-
-
-def _resolve_topk_arguments(extra: tuple[Any, ...]) -> ExtraValues:
-    """The arguments of the topk, ``k`` resolved to a whole count before the
-    driver would fail to type it."""
-    k, largest = extra
-    return resolve_topk_count(k), largest
-
-
-# the resolvers of the own arguments of an operation, by its name: they check
-# what the caller wrote and answer what the driver takes
-_EXTRA_ARGUMENT_RESOLVERS: dict[str, Callable[[tuple[Any, ...]], ExtraValues]] = {
-    "quantile": _compose_quantile_arguments_resolver("quantile"),
-    "percentile": _compose_quantile_arguments_resolver("percentile"),
-    "topk": _resolve_topk_arguments,
-}
-
-
 def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult]:
     """The python wrapper of one operation: it resolves the dtype and the fill
     (memoized on the plain 1d fast path) and calls the driver; values the
     driver cannot take go to ``handle.fallback`` or raise ``handle.refusal``.
     """
     # the own arguments of the operation, taken off the keywords by name and
-    # handed to the driver in the order of the table
+    # handed to the driver in the order of the table (checked, and the ``k``
+    # of the topk resolved, at the entry: ``entry.resolve_call_arguments``)
     extras = func_extras(func)
     extra_names = tuple(name for name, _annotation, _default in extras)
     extra_defaults = tuple(KERNEL_ARGUMENT_DEFAULTS.get(name, default) for name, _annotation, default in extras)
     extra_arguments = tuple(zip(extra_names, extra_defaults, strict=True))
-    resolve_extra_arguments = _EXTRA_ARGUMENT_RESOLVERS.get(func.removeprefix("nan").removeprefix("tick_"))
     driver_call = handle.call
     # the sort fills no hole: its default fill becomes the scalar the driver
     # takes
@@ -316,8 +289,6 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         extra = extra_defaults
         if kwargs and extra_names:
             extra = tuple([kwargs.pop(name, default) for name, default in extra_arguments])
-            if resolve_extra_arguments is not None:
-                extra = resolve_extra_arguments(extra)
         if scalar_default_fill and fill_value is DEFAULT_FILL_VALUE:
             # of the dtype the driver is compiled for: a number, or a string
             fill_value = "" if is_string_dtype(getattr(a, "dtype", None)) else 0
@@ -446,9 +417,6 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         # a scalar reaches the driver as a full column of it
         a_key = scalar_dtype(a) if scalar else cast("npt.NDArray[np.generic]", a).dtype
         n_key = len(group_idx) if (is_row_count_dependent and a_key in _N_DEPENDENT_ADTYPES) else 0
-        # the kind of the fill, asked again of a sequence that had no dtype
-        # to ask before its validation
-        check_fill_kind(fill_value, a_key)
         # the positions of an unsigned dtype are found in intp, and take the
         # dtype and the fill of the caller once shaped
         dtype, fill_value, unsigned_positions = resolve_positions_dtype(func, dtype, fill_value)
@@ -482,12 +450,19 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         else:
             ret = cast(AResult, ret)
 
-        if ndim_idx <= 1 and func == "topk":
-            check_topk_shape(ret, flat_size, int(extra[0]))
-        ret = shape_result(ret, validated, fill_value, order, axis, func)
+        ret = finish_result(
+            ret,
+            validated,
+            fill_value,
+            order,
+            axis,
+            func,
+            unsigned_positions=unsigned_positions,
+            topk_count=int(extra[0]) if func == "topk" else None,
+        )
         if rounds_to_float16:
+            # (no dtype was asked for: no unsigned positions)
             ret = round_float16(ret)
-        ret = cast_unsigned_positions(ret, unsigned_positions)
         if narrowing_after is not None:
             ret = narrow_results(ret, narrowing_after.requested)
         return ret

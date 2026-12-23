@@ -6,7 +6,6 @@ from collections.abc import Callable
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.driver import aliasing
 from numpy_groupies.npg_numpy.ops import (
     argreductions,
     averaging,
@@ -25,9 +24,14 @@ from numpy_groupies.registry import (
     Resolved,
     add_nan_forms,
     custom_callable,
+    get_aliasing,
+    get_numpy_aliasing,
     merge_tables,
 )
 from numpy_groupies.typing import AResult, AScalar
+
+# the aliases with the numpy functions (np.sum is the sum), of the numba implementation and the benchmarks as well
+aliasing = get_aliasing(get_numpy_aliasing(np))
 
 # the families of the functions, in the order of their registration
 _FAMILIES = (reductions, argreductions, averaging, order, integration, cumulative, sorting, distinct, collect)

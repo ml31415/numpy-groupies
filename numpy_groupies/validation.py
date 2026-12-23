@@ -1137,8 +1137,8 @@ def check_complex_dtype(
 ) -> None:
     """Refuse a non-complex ``dtype`` for complex input where the answer is complex.
 
-    Asked where the values are computed in, after ``check_requested_dtype``; the squared magnitudes of ``var``,
-    ``std`` and ``sumofsquares`` are real.
+    Asked right after ``check_requested_dtype``, before the fill is checked against the dtype asked for; the
+    squared magnitudes of ``var``, ``std`` and ``sumofsquares`` are real.
     """
     if dtype is None or not is_complex_dtype(a_dtype) or func_str in complex_real_result:
         return
@@ -1156,10 +1156,11 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
     - temporal values: only a function answering temporal values takes their kind
     - a float answer (``resolve_result_kind``: ``has_float_result_of_integers``, or any function of float/complex
       values) takes no integer dtype: the mean of ``[1, 2]`` in int64 is refused, its sum is not; a real dtype of
-      complex values is refused where they are computed in (``check_complex_dtype``)
+      complex values is refused right after (``check_complex_dtype``)
 
-    ``values_dtype`` is None where the values have no dtype yet (a sequence before validation): only the rules of
-    the function are asked.  A callable and the collecting function are not asked.
+    ``values_dtype`` is None where the values have no dtype yet (a python number, a sequence of the pure python
+    implementation): only the rules of the function are asked.  A callable and the collecting function are not
+    asked.
     """
     spec = function_spec(func)
     if dtype is None or spec is None or spec.result is object:
@@ -1250,7 +1251,8 @@ def check_requested_byte_order(dtype: npt.DTypeLike | None) -> None:
     compiles no other one.  The native order in any spelling (``'=f8'``, ``'<f8'`` there) and a dtype of no byte
     order (``'|b1'``) are taken; ``None`` and a dtype numpy does not read are left to the other checks.
     """
-    if dtype is None:
+    if dtype is None or (isinstance(dtype, type) and dtype in PYTHON_KINDS):
+        # (a python number type has no byte order, and the pure python implementation may have no numpy)
         return
     import numpy as np  # noqa: PLC0415 - numpy is optional to this module
 
@@ -1263,8 +1265,8 @@ def check_requested_byte_order(dtype: npt.DTypeLike | None) -> None:
 
 
 def check_temporal_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None) -> None:
-    """Refuse a ``dtype`` other than the dtype of the values for an answer of dates or durations; asked by
-    ``check_requested_dtype`` where the values have their dtype, and of a sequence once it is read.
+    """Refuse a ``dtype`` other than the dtype of the values for an answer of dates or durations: the rule of
+    them ``check_requested_dtype`` asks, on its own.
 
     Example: ``mean`` of ``datetime64[D]`` takes ``'M8[D]'``, not ``float64`` or ``'M8[s]'``.
     """
@@ -1314,19 +1316,21 @@ def check_quantile_arguments(func: str, q: Any, method: Any) -> None:
         raise ValueError(QUANTILE_METHOD_UNKNOWN.format(method=method, known=sorted(QUANTILE_METHODS)))
 
 
-def check_function_arguments(func: object, kwargs: dict[str, Any]) -> None:
-    """Refuse a keyword that is no argument of the function, and an own argument it does not take: the
-    quantile and its method, the ``k`` of the topk.  A callable of the caller takes no keyword at all, it
-    is called with the values of a group alone.
+def resolve_function_arguments(func: object, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """The keywords of a call with the ``k`` of the topk resolved to its count (``resolve_topk_count``, its
+    default as well), once checked: a keyword that is no argument of the function is refused, and an own
+    argument it does not take - the quantile and its method, the ``k`` of the topk.  A callable of the caller
+    takes no keyword at all, it is called with the values of a group alone.  Every other keyword as it is.
 
-    Example: ``sum`` refuses ``fill_valeu=-1``, ``var`` takes ``ddof=1`` and a callable refuses it.
+    Example: ``sum`` refuses ``fill_valeu=-1``, ``var`` takes ``ddof=1`` and a callable refuses it; the topk
+    with ``k=np.int64(2)`` has ``k=2``.
     """
     if not isinstance(func, str):
         if kwargs:
             raise TypeError(
                 CALLABLE_TAKES_NO_ARGUMENT.format(func=getattr(func, "__name__", func), argument=next(iter(kwargs)))
             )
-        return
+        return kwargs
     if kwargs:
         own = func_argument_names(func)
         if not own.issuperset(kwargs):
@@ -1340,7 +1344,14 @@ def check_function_arguments(func: object, kwargs: dict[str, Any]) -> None:
             kwargs.get("method", func_argument_default(base, "method")),
         )
     elif base == "topk":
-        resolve_topk_count(kwargs.get("k", func_argument_default("topk", "k")))
+        return {**kwargs, "k": resolve_topk_count(kwargs.get("k", func_argument_default("topk", "k")))}
+    return kwargs
+
+
+def check_function_arguments(func: object, kwargs: dict[str, Any]) -> None:
+    """Refuse a keyword that is no argument of the function, and an own argument it does not take
+    (``resolve_function_arguments``)."""
+    resolve_function_arguments(func, kwargs)
 
 
 # ---------------------------------------------------------------------------

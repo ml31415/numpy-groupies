@@ -33,10 +33,8 @@ from numpy_groupies.validation import (
     INTEGER_KINDS,
     STRING_KINDS,
     TEMPORAL_KINDS,
-    check_complex_dtype,
     check_fill_kind,
     check_integers_fit_dtype,
-    check_requested_dtype,
     check_requested_string_dtype,
     check_scalar_input,
     check_string_function,
@@ -227,14 +225,10 @@ def resolve_output_dtype(
     """
     if is_string_dtype(a_dtype):
         check_string_function(func_str)
-        if dtype is not None and hands_out_values(func_str):
-            check_requested_dtype(func_str, dtype, a_dtype)
-            return np.dtype(dtype)
     elif is_bytes_dtype(a_dtype) and isinstance(func_str, str):
         raise TypeError(BYTES_NOT_TAKEN)
     if dtype is not None:
-        check_requested_dtype(func_str, dtype, a_dtype)
-        check_complex_dtype(a_dtype, dtype, func_str)
+        # (checked against the function and the values at the entry of the call, ``validation.check_requested_dtype``)
         return np.dtype(dtype)
 
     try:
@@ -340,6 +334,20 @@ def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.
     if dtype.kind == "u" and number < 0:
         dtype = np.dtype(_signed_int_dtype.get(dtype.name, np.float64))
     return minimum_dtype(fill_value, dtype)
+
+
+def resolve_dtype_and_fill(
+    func: str, dtype: np.dtype, fill_value: AFillValue, requested: bool
+) -> tuple[np.dtype, AFillValue]:
+    """The dtype of the answer and the fill value as it holds it: the default
+    of the function resolved, the derived dtype widened for the fill where no
+    dtype was requested, and the fill refused where the answer does not hold
+    it.  A fill is never cut."""
+    fill_value = resolve_fill_value(func, fill_value, dtype)
+    if not requested:
+        dtype = widen_for_fill(func, dtype, fill_value)
+    check_result_fill_value(fill_value, dtype, func=func, requested=requested)
+    return dtype, resolve_held_fill(dtype, fill_value)
 
 
 def resolve_held_fill(dtype: np.dtype, fill_value: AFillValue) -> AFillValue:

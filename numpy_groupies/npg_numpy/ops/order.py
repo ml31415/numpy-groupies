@@ -10,7 +10,6 @@ from numpy_groupies.fills import nan_of
 from numpy_groupies.interpolation import interpolate
 from numpy_groupies.npg_numpy.steps import gather_groups
 from numpy_groupies.typing import AScalar
-from numpy_groupies.validation import check_quantile_arguments
 
 
 def median_op(
@@ -59,7 +58,6 @@ def quantile_op(
     method: str = "linear",
 ) -> npt.NDArray[np.inexact]:
     """The quantile of every group, by a partition per group, interpolated as numpy does; a nan poisons its group."""
-    check_quantile_arguments("quantile", q, method)
     if group_idx.size == 0:
         return np.full(size, fill_value, dtype=dtype or np.result_type(a, np.float64))
     order = gather_groups(group_idx, a)
@@ -113,7 +111,6 @@ def percentile_op(
     method: str = "linear",
 ) -> npt.NDArray[np.inexact]:
     """The percentile of every group: the quantile with ``q`` in percent."""
-    check_quantile_arguments("percentile", q, method)
     return quantile_op(group_idx, a, size, fill_value, dtype=dtype, q=q / 100.0, method=method)
 
 
@@ -162,7 +159,6 @@ def temporal_quantile(
     ``q=0.5`` is the median; ``lower``, ``higher`` and ``nearest`` pick a tick as numpy does. Deviates from
     numpy's quantile of durations on purpose (numpy/numpy#33692).
     """
-    check_quantile_arguments("quantile", q, method)
     values, counts, starts = _gather_ticks(group_idx, ticks, size)
     ret = np.full(size, fill_tick, dtype=np.int64)
     for grp in np.flatnonzero(counts):

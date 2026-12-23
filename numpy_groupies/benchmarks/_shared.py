@@ -13,9 +13,9 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.driver import aliasing
 from numpy_groupies.fills import default_fill_value
 from numpy_groupies.functions import func_argument_default
+from numpy_groupies.npg_numpy.dispatching import aliasing
 from numpy_groupies.registry import resolve_name
 
 # the values the topk of the benchmark asks for: the default of the package
