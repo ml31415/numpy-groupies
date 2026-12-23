@@ -83,6 +83,7 @@ from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar, AVa
 from numpy_groupies.validation import (
     DefaultFillMarker,
     check_quantile_arguments,
+    check_requested_dtype_of_callable_result_kinds,
     check_scalar_input,
     check_topk_input,
     check_topk_shape,
@@ -535,11 +536,14 @@ def _infer_result_dtype(signature: Signature) -> np.dtype | None:
 def _is_stored_by_group_loop(result_dtype: np.dtype | None, dtype: npt.DTypeLike | None) -> bool:
     """Whether the loop over the groups stores a result of ``result_dtype`` in its array of the dtype asked for
     (``None``: of the result's own): a number or a flag in an array of numbers or flags numba computes in, which
-    has no ``float16``, and a complex one in a complex array alone.  No date, duration, string or object."""
+    has no ``float16`` (a dtype that does not hold the kind of the result is refused before:
+    ``validation.check_requested_dtype_of_callable_result_kinds``).  No date, duration, string or object, and no
+    integer in a narrower integer dtype, which the loop would wrap where numpy refuses a result beyond its range."""
     if result_dtype is None:
         return False
     stored = result_dtype if dtype is None else np.dtype(dtype)
-    return stored.kind in "biufc" and stored != np.float16 and (result_dtype.kind != "c" or stored.kind == "c")
+    is_narrowed_integer = result_dtype.kind in "iu" and stored.kind in "iu" and not np.can_cast(result_dtype, stored)
+    return stored.kind in "biufc" and stored != np.float16 and not is_narrowed_integer
 
 
 def _compiled_group_loop(func: Callable[..., AScalar]) -> _CompiledGroupLoop:
@@ -667,6 +671,10 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
             else _resolve_group_call_signature(nb_func, values_dtype)
         )
         result_dtype = None if signature is None else _infer_result_dtype(signature)
+        if dtype is not None and result_dtype is not None:
+            # the kind of the results is known before the loop: a dtype asked for that does not hold it is refused
+            # here, in the words numpy refuses it in once the callable has run
+            check_requested_dtype_of_callable_result_kinds(func, dtype, {result_dtype.kind}, scalar_dtype(a))
         if not _is_stored_by_group_loop(result_dtype, dtype):
             # the loop cannot call the callable for these values (a function numba fails to compile for them,
             # an explicit signature that does not fit them, a function of object mode), or cannot store its

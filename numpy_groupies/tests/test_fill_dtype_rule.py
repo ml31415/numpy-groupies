@@ -377,18 +377,27 @@ _REFUSED_CALLS = [
         {"func": lambda values: values[0] if len(values) > 1 else 1},
     ),
     # a dtype asked for of a callable of the caller is one of the kind of its results, as of first of them: numbers
-    # take no string, date or duration (of a function compiled with numba as well), dates no number, string or
-    # duration
+    # take no string, date or duration (of a function compiled with numba as well) and no bool, dates no number,
+    # string, duration or date of another unit
     *_calls(INTS)(
         {"func": lambda values: len(values), "dtype": "U5"},
         {"func": nb.njit(lambda values: len(values)), "dtype": "U5"},
         {"func": lambda values: len(values), "dtype": "M8[D]"},
+        {"func": lambda values: len(values), "dtype": bool},
     ),
     *_calls(DATES)(
         {"func": lambda values: values[-1], "dtype": float},
         {"func": lambda values: values[-1], "dtype": "U30"},
         {"func": lambda values: values[-1], "dtype": "m8[D]"},
+        {"func": lambda values: values[-1], "dtype": "M8[s]"},
     ),
+    # floats take no integer dtype, complex numbers no integer and no real one, and an integer dtype holds every
+    # integer result (numba hands a narrower one to numpy)
+    *_calls(FLOATS)({"func": lambda values: values[-1], "dtype": int}),
+    *_calls(COMPLEX)(
+        {"func": lambda values: values[-1], "dtype": int}, {"func": lambda values: values[-1], "dtype": float}
+    ),
+    *_calls(INTS * 100)({"func": lambda values: values[-1], "dtype": np.int8}),
     # an answer larger than the memory of the machine, refused before it is
     # allocated: of a label, of a size, of the rows of k of a topk, of a label
     # of uint64 beyond int64 (the compiled count of numba sees it before any cast)

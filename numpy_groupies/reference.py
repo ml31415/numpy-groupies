@@ -33,6 +33,9 @@ from numpy_groupies.validation import (
     CALLABLE_RESULT_NOT_A_STRING,
     CALLABLE_RESULT_NOT_OF_TEMPORAL_DTYPE,
     CALLABLE_RESULTS_SUBJECT,
+    DTYPE_BOOL_NOT_HELD,
+    DTYPE_COMPLEX_NOT_HELD,
+    DTYPE_FLOAT_RESULT_NOT_INTEGER,
     DTYPE_STRING_NOT_TAKEN,
     DTYPE_TEMPORAL_KEPT,
     DTYPE_TEMPORAL_NOT_TAKEN,
@@ -587,10 +590,12 @@ def _resolve_callers_temporal_dtype(func: Any, results: list[Any]) -> np.dtype |
 def _check_callers_dtype(func: Any, results: list[Any], dtype: npt.DTypeLike, values_dtype: np.dtype) -> None:
     """A dtype asked for of a callable of the caller is one of the kind of its answers, as for ``first`` of values
     of that kind, and the answers are of one kind as without it: strings take strings as wide as the longest of
-    them, dates and durations their own kind, numbers and flags numbers or flags. Objects are the callable's own
-    dtype and take any answer; answers of none of these kinds are not asked.
+    them, dates and durations their own dtype alone, numbers and flags numbers or flags - a flag dtype flags
+    alone, an integer one no float or complex number, a real one no complex number. Objects are the callable's
+    own dtype and take any answer; answers of none of these kinds are not asked.
     Example: ``x[-1]`` of ``["a", "bb", "ccc"]`` in ``"U5"`` is taken, in ``"U2"``, ``"S5"`` or ``int`` refused;
-    ``len(x)`` in ``float`` is taken, in ``"U5"`` or ``"M8[D]"`` refused; ``x[-1]`` of dates in ``float`` refused.
+    ``len(x)`` in ``float`` is taken, in ``"U5"``, ``"M8[D]"`` or ``bool`` refused; ``x.mean()`` in ``int``
+    refused; ``x[-1]`` of ``M8[D]`` dates in ``float`` or ``"M8[s]"`` refused.
     """
     requested = np.dtype(dtype)
     if requested.kind == "O":
@@ -609,22 +614,43 @@ def _check_callers_dtype(func: Any, results: list[Any], dtype: npt.DTypeLike, va
             isinstance(value, (bool, int, float, complex, np.number, np.bool_)) for value in results
         ):
             return
-        # numbers and flags are asked against strings, dates and durations alone
         if requested.kind not in "USMm":
+            _check_callers_numbers_dtype(func, results, requested, dtype, values_dtype)
             return
-    elif requested.kind == temporal_dtype.kind:
+    elif requested == temporal_dtype:
         return
     func_name = getattr(func, "__name__", func)
     if requested.kind in "US":
         raise TypeError(DTYPE_STRING_NOT_TAKEN.format(func=func_name, values=values_dtype, dtype=name_dtype(dtype)))
-    if requested.kind in TEMPORAL_KINDS:
+    if requested.kind in TEMPORAL_KINDS and (temporal_dtype is None or requested.kind != temporal_dtype.kind):
         raise TypeError(
             DTYPE_TEMPORAL_NOT_TAKEN.format(
                 func=func_name, values=values_dtype, kind_word=KIND_WORDS[requested.kind], dtype=name_dtype(dtype)
             )
         )
-    # dates or durations in a dtype of numbers, flags or another kind
+    # dates or durations in a dtype of numbers, flags, another kind or another unit
     raise TypeError(DTYPE_TEMPORAL_KEPT.format(values=temporal_dtype, func=func_name, dtype=requested))
+
+
+def _check_callers_numbers_dtype(
+    func: Any, results: list[Any], requested: np.dtype, dtype: npt.DTypeLike, values_dtype: np.dtype
+) -> None:
+    """A dtype of numbers or flags asked for of a callable of the caller that answers numbers or flags holds every
+    kind of them, as for ``first`` of values of that kind: ``bool`` flags alone, an integer dtype no float or
+    complex number, a real dtype no complex number. Flags and integers are taken in any dtype of numbers."""
+    kinds = {np.asarray(value).dtype.kind for value in results}
+    func_name = getattr(func, "__name__", func)
+    if requested.kind == "b" and kinds != {"b"}:
+        raise TypeError(DTYPE_BOOL_NOT_HELD.format(func=func_name))
+    if requested.kind in "iu" and kinds & {"f", "c"}:
+        result = "complex number" if "c" in kinds else "float"
+        raise TypeError(
+            DTYPE_FLOAT_RESULT_NOT_INTEGER.format(
+                func=func_name, values=values_dtype, result=result, dtype=name_dtype(dtype)
+            )
+        )
+    if requested.kind == "f" and "c" in kinds:
+        raise TypeError(DTYPE_COMPLEX_NOT_HELD.format(func=func_name, dtype=dtype))
 
 
 def _nan_cum_extreme(kind: str) -> Callable[..., Any]:
@@ -1426,6 +1452,9 @@ def aggregate_ref(
             continue
         positions[group] = pos
         results[group] = value
+    if is_callers and dtype is not None:
+        # the kind of the answers before their range
+        _check_callers_dtype(func, list(results.values()), dtype, a.dtype)
     _refuse_integer_result_out_of_range(name, results, positions, dtype)
 
     if name == "array":
@@ -1459,11 +1488,9 @@ def aggregate_ref(
     if is_callers:
         # a callable of the caller is filled as a function whose default is a nan, once its results tell the
         # dtype and the kind of its fill
-        if dtype is None:
-            results_dtype = _resolve_callers_dtype(func, list(results.values()), a.dtype)
-        else:
-            _check_callers_dtype(func, list(results.values()), dtype, a.dtype)
-            results_dtype = np.dtype(dtype)
+        results_dtype = (
+            np.dtype(dtype) if dtype is not None else _resolve_callers_dtype(func, list(results.values()), a.dtype)
+        )
         check_fill_kind(fill_value, results_dtype, CALLABLE_RESULTS_SUBJECT)
         if results_dtype.kind in TEMPORAL_KINDS:
             # dates or durations: filled as first of them, in their dtype

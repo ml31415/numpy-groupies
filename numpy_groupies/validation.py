@@ -163,6 +163,11 @@ DTYPE_NOT_POSITION = "{func} answers the position of a row - dtype must be an in
 DTYPE_NOT_COUNT = "{func} answers a count of rows - dtype must be an integer dtype, not {dtype}"
 DTYPE_NOT_FLAG = "{func} answers a flag - dtype must be bool, not {dtype}"
 DTYPE_BOOL_NOT_HELD = "function {func} requires a more complex datatype than bool"
+# a complex result takes no real dtype
+DTYPE_COMPLEX_NOT_HELD = (
+    "function {func} cannot aggregate complex values into the non-complex dtype {dtype} - pass a complex dtype to "
+    "keep the imaginary part"
+)
 # a float or complex result takes no integer dtype
 DTYPE_FLOAT_RESULT_NOT_INTEGER = (
     "{func} of {values} values answers a {result} - dtype {dtype} is an integer dtype, which holds no fraction, "
@@ -1062,10 +1067,7 @@ def check_complex_dtype(
         and not is_complex_dtype(dtype)
         and func_str not in complex_real_result
     ):
-        raise TypeError(
-            f"function {func_str} cannot aggregate complex values into the non-complex dtype "
-            f"{dtype} - pass a complex dtype to keep the imaginary part"
-        )
+        raise TypeError(DTYPE_COMPLEX_NOT_HELD.format(func=func_str, dtype=dtype))
 
 
 def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None = None) -> None:
@@ -1136,13 +1138,15 @@ def check_requested_dtype_of_callable_results(
 ) -> None:
     """Refuse a ``dtype`` asked for of a callable of the caller that is not of the kind of its results, once it has
     run, as ``first`` of values of their kind refuses it: strings take a dtype of strings as wide as the longest of
-    them, numbers and flags no dtype of strings, dates or durations, dates and durations no dtype of another kind.
-    A conversion between kinds is the caller's, before the call or after it.  The results are of one kind as
+    them, numbers and flags no dtype of strings, dates or durations and a dtype of numbers as
+    ``check_requested_dtype_of_callable_result_kinds`` says, dates and durations their own dtype alone, of no other
+    kind or unit.  A conversion is the caller's, before the call or after it.  The results are of one kind as
     without a dtype (``check_callable_results_are_strings``, ``check_callable_results_are_temporal``).  ``object``
     is the callable's own dtype and takes any result; results of no such kind (arrays, ``None``) are not asked.
 
-    Example: ``str(len(x))`` in ``int``, ``len(x)`` in ``"U5"`` and ``x[-1]`` of dates in ``float`` are refused;
-    ``len(x)`` in ``float`` and ``x[-1]`` of strings in ``"U5"`` or ``object`` are taken.
+    Example: ``str(len(x))`` in ``int``, ``len(x)`` in ``"U5"`` or ``bool``, ``x.mean()`` in ``int`` and ``x[-1]``
+    of ``M8[D]`` dates in ``float`` or ``"M8[s]"`` are refused; ``len(x)`` in ``float`` and ``x[-1]`` of strings in
+    ``"U5"`` or ``object`` are taken.
     """
     kind = resolve_dtype_kind(dtype)
     if kind == "O":
@@ -1155,23 +1159,49 @@ def check_requested_dtype_of_callable_results(
     temporal_dtype = next((result.dtype for result in results if temporal_kind(result) is not None), None)
     if temporal_dtype is None:
         result_kinds = {resolve_fill_kind(result) for result in results}
-        if (
-            not result_kinds
-            or not result_kinds <= set(NUMERIC_KINDS)
-            or kind not in STRING_KINDS + BYTES_KINDS + TEMPORAL_KINDS
-        ):
+        if not result_kinds or not result_kinds <= set(NUMERIC_KINDS):
             return
-    elif kind == temporal_dtype.kind:
+        if kind not in STRING_KINDS + BYTES_KINDS + TEMPORAL_KINDS:
+            check_requested_dtype_of_callable_result_kinds(func, dtype, cast("set[str]", result_kinds), values_dtype)
+            return
+    elif kind == temporal_dtype.kind and temporal_dtype == dtype:
         return
     words = {"func": getattr(func, "__name__", func), "dtype": name_dtype(dtype), "values": name_dtype(values_dtype)}
     if kind in STRING_KINDS + BYTES_KINDS:
         raise TypeError(DTYPE_STRING_NOT_TAKEN.format(**words))
-    if kind in TEMPORAL_KINDS:
+    if kind in TEMPORAL_KINDS and (temporal_dtype is None or kind != temporal_dtype.kind):
         raise TypeError(DTYPE_TEMPORAL_NOT_TAKEN.format(kind_word=KIND_WORDS[kind], **words))
-    # dates or durations in a dtype of numbers, flags or another kind
+    # dates or durations in a dtype of numbers, flags, another kind or another unit
     raise TypeError(
         DTYPE_TEMPORAL_KEPT.format(values=temporal_dtype, func=words["func"], dtype=name_numpy_dtype(dtype))
     )
+
+
+def check_requested_dtype_of_callable_result_kinds(
+    func: Any, dtype: npt.DTypeLike, result_kinds: set[str], values_dtype: npt.DTypeLike
+) -> None:
+    """Refuse a dtype of numbers or flags asked for of a callable of the caller whose results are numbers or flags of
+    ``result_kinds``, as ``first`` of values of their kind refuses it: ``bool`` takes flags alone, an integer dtype
+    no float or complex number, a real dtype no complex number.  A dtype of numbers takes flags, as of ``first`` of
+    flags, and integers; it is wider or narrower than the results as the caller likes (an integer dtype holds every
+    result: ``check_integers_fit_dtype``).  The numba implementation asks it with the kind it infers before the loop.
+
+    Example: ``len(x)`` in ``bool``, ``x.mean()`` in ``int8`` and ``x[-1]`` of complex numbers in ``float`` are
+    refused; ``x.all()`` in ``int``, ``len(x)`` in ``float32`` and ``x.mean()`` in ``float32`` are taken.
+    """
+    kind = resolve_dtype_kind(dtype)
+    func_name = getattr(func, "__name__", func)
+    if kind == "b" and result_kinds != {"b"}:
+        raise TypeError(DTYPE_BOOL_NOT_HELD.format(func=func_name))
+    if kind in INTEGER_KINDS and result_kinds & {"f", "c"}:
+        result = "complex number" if "c" in result_kinds else "float"
+        raise TypeError(
+            DTYPE_FLOAT_RESULT_NOT_INTEGER.format(
+                func=func_name, values=name_dtype(values_dtype), result=result, dtype=name_dtype(dtype)
+            )
+        )
+    if kind == "f" and "c" in result_kinds:
+        raise TypeError(DTYPE_COMPLEX_NOT_HELD.format(func=func_name, dtype=dtype))
 
 
 def check_requested_byte_order(dtype: npt.DTypeLike | None) -> None:

@@ -626,9 +626,12 @@ def aggregate(
         callers_fill = DEFAULT_FILL_VALUE if is_default_fill else fill_value
         ret, number_type = _resolve_callable_result(funcname, ret, {int(ix) for ix in idx}, callers_fill, values_type)
     elif not isinstance(funcname, str) and python_dtype is not None:
-        # a python number type asked for takes no strings: they are the caller's to read
+        # a python number type asked for takes no strings, no float in int and no number in bool: they are the
+        # caller's to convert
         results = [ret[group] for group in sorted({int(ix) for ix in idx})]
-        check_requested_dtype_of_callable_results(funcname, python_dtype, results, values_type)
+        check_requested_dtype_of_callable_results(
+            funcname, python_dtype, results, values_dtype if values_dtype is not None else _resolve_numpy_dtype(vals)
+        )
     return _cast_into_python_type(number_type, ret)
 
 
