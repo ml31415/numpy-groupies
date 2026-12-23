@@ -584,7 +584,7 @@ def _std_state_bytes(layout: StateLayout) -> int:
 
 
 def seed_extrema(st: "StdState | MomentState", a: npt.NDArray[np.number]) -> None:
-    # seed the global extrema scratch with the first value
+    """Seed the global extrema of the limit checks with the first value."""
     if len(a) > 0:
         st.low[0] = a[0]
         st.high[0] = a[0]
