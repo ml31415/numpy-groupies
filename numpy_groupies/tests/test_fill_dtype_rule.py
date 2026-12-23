@@ -159,7 +159,7 @@ _REFUSED_CALLS = [
     *[
         (GROUP_IDX, values, {"func": func, "fill_value": fill_value})
         for values in (FLOATS, DATES)
-        for func in ("argmax", np.argmax, "len", len)
+        for func in ("argmax", np.argmax, "nanlen", len)
         for fill_value in _NOT_WHOLE_FILLS
     ],
     # a float answer takes no integer dtype: of float or complex
@@ -305,7 +305,7 @@ _REFUSED_CALLS = [
         (GROUP_IDX, values, {"func": func, "fill_value": fill_value})
         for values in (INTS, FLOATS)
         for fill_value in (np.datetime64("2000-01-01", "s"), np.timedelta64(5, "s"))
-        for func in ("min", "max", "sum", "mean", "nunique", "argmin")
+        for func in ("min", "max", "sum", "mean", "len", "nunique", "argmin")
     ],
     # a date or a duration is no complex number, and no position or count whatever the values
     *_calls(COMPLEX)(
