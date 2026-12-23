@@ -329,6 +329,8 @@ _FILLS_HELD = [
     # in days within it
     ("max", INT_A.astype("m8[D]"), np.timedelta64(16000 * 2**40, "M"), None),
     ("max", _DATE_A, np.datetime64("1970-01-02"), None),
+    # a day among picoseconds, of which numpy forms no common unit
+    ("max", INT_A.astype("M8[ps]"), np.datetime64(1, "D"), None),
     ("last", _DATE_A, np.datetime64("NaT", "ms"), None),
     # near the lower end of int64, where numpy's cast back overflows
     ("max", INT_A.astype("M8[ns]"), np.datetime64("1677-09-22", "D"), None),
@@ -349,6 +351,9 @@ _FILL_ANSWERED_BY_VALUE = [
     ("max", _STRING_A, "long string", LossyConversionError),
     # a month is a day of the calendar, which compiled code does not count
     ("max", _DAY_A, np.datetime64("1970-02", "M"), TypeError),
+    # a pair of units whose ratio is beyond int64 (a day is 8.64e22 attoseconds) is refused while the kernel is
+    # planned, the zero and the NaT that python reads as well
+    ("max", INT_A.astype("m8[as]"), np.timedelta64(0, "D"), TypeError),
     # a number is decided by its value - in compiled code by its type:
     # a whole float of a position and of a flag, a complex number without an
     # imaginary part among floats

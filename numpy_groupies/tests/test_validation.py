@@ -16,6 +16,7 @@ import textwrap
 from fractions import Fraction
 from pathlib import Path
 
+import numba as nb
 import numpy as np
 import pytest
 
@@ -29,7 +30,8 @@ from numpy_groupies.fills import (
     resolve_call_fill_value,
     resolve_fill_value,
 )
-from numpy_groupies.tests.helpers import assert_refuses_alike, compose_import_blocker
+from numpy_groupies.npg_numba.kernel.temporal import resolve_unit_ratio
+from numpy_groupies.tests.helpers import assert_refuses_alike, compose_import_blocker, numba_only
 from numpy_groupies.validation import (
     CALLABLE_RESULTS_SUBJECT,
     DEFAULT_FILL_VALUE,
@@ -2306,6 +2308,7 @@ def test_rule_book_imports_neither_numpy_nor_numba_nor_a_backend():
     assert not [name for name in loaded if name.startswith("numpy_groupies.npg_")]
 
 
+@numba_only("only the numba backend compiles the read of a fill of another unit")
 @pytest.mark.parametrize(
     ("fill", "dtype", "message"),
     [
@@ -2329,12 +2332,11 @@ def test_rule_book_imports_neither_numpy_nor_numba_nor_a_backend():
         ),
     ],
 )
-def test_compiled_fill_unit_refuses(fill, dtype, message):
+def test_resolve_unit_ratio_refuses(impl, fill, dtype, message):
     """A kernel called from compiled code reads a fill of another unit through
     the ratio of the two units: a calendar date against a shorter unit and a
     ratio beyond int64 are refused while it is planned."""
-    numba = pytest.importorskip("numba")
-    temporal = pytest.importorskip("numpy_groupies.npg_numba.kernel.temporal")
     with pytest.raises(TypeError) as raised:
-        temporal.resolve_unit_ratio(numba.typeof(np.array(0, fill)[()]), np.dtype(dtype))
+        resolve_unit_ratio(nb.typeof(np.array(0, fill)[()]), np.dtype(dtype))
+    assert raised.type is TypeError
     assert str(raised.value) == message

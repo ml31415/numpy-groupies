@@ -337,7 +337,39 @@ def test_bare_kernel_reads_unit_of_fill(func):
     np.testing.assert_array_equal(kernel(group_idx, seconds, 3, 7)[1], np.timedelta64(7, "s"))
 
 
-_FIXED_AND_CALENDAR_UNITS = ["Y", "M", "W", "D", "h", "m", "s", "ms", "us", "ns", "ps", "fs", "as"]
+# the units of a fill and of the values, the generic one too
+_UNITS = ["Y", "M", "W", "D", "h", "m", "s", "ms", "us", "ns", "ps", "fs", "as", "generic"]
+# the ticks of a fill: NaT, the ends of int64 and ticks between them
+_FILL_TICKS = [NAT, 0, 1, -1, 12, 7 * 86400, 2**62, INT64.max, -INT64.max, 123_456_789_012_345, -987_654_321]
+# the pairs of units, either way round, of which one tick of the longer is more than int64 ticks of the shorter in
+# lowest terms (a day is 8.64e22 attoseconds), for dates and durations alike
+_RATIO_BEYOND_INT64 = {
+    "Y": ("ps", "fs", "as"),
+    "M": ("fs", "as"),
+    "W": ("fs", "as"),
+    "D": ("fs", "as"),
+    "h": ("as",),
+    "m": ("as",),
+}
+# the units shorter than a month, which a date in years or months is no fixed number of
+_SHORTER_THAN_MONTH = ("W", "D", "h", "m", "s", "ms", "us", "ns", "ps", "fs", "as")
+# the (kind, unit of the fill, unit of the values) compiled code refuses while it plans the kernel: a ratio beyond
+# int64, and a date in years or months against a date of a shorter unit
+_REFUSED_UNIT_PAIRS = frozenset(
+    {
+        (kind, *pair)
+        for kind in ("M", "m")
+        for longer, shorter_units in _RATIO_BEYOND_INT64.items()
+        for shorter in shorter_units
+        for pair in ((longer, shorter), (shorter, longer))
+    }
+    | {
+        ("M", *pair)
+        for calendar in ("Y", "M")
+        for shorter in _SHORTER_THAN_MONTH
+        for pair in ((calendar, shorter), (shorter, calendar))
+    }
+)
 
 
 @njit_stable
@@ -345,7 +377,12 @@ def _fit_tick_compiled(fill, plan):
     return fit_temporal_tick(fill, plan)
 
 
-def _outcome(read, *args):
+def _read_outcome(read, *args):
+    """The tick ``read`` gives, or the class of its refusal.
+
+    Which ticks of a pair of units are refused at run time (beyond int64, or cut) is no list of its own, and the
+    two worlds word the same refusal differently - the class is what they share.
+    """
     try:
         return int(read(*args))
     except (TypeError, ValueError, OverflowError) as error:
@@ -353,51 +390,27 @@ def _outcome(read, *args):
 
 
 @pytest.mark.parametrize("kind", ["M", "m"])
-@pytest.mark.parametrize("fill_unit", _FIXED_AND_CALENDAR_UNITS)
+@pytest.mark.parametrize("fill_unit", _UNITS)
 def test_compiled_fill_tick_agrees_with_python_for_every_unit(kind, fill_unit):
     # a fill of another unit is read from compiled code as from python, or
-    # refused while it is planned - not with numpy's raw OverflowError of
-    # a common unit it cannot form (a day against picoseconds)
-    ticks = [0, 1, -1, 12, 7 * 86400, 2**62, INT64.max, -INT64.max, 123_456_789_012_345, -987_654_321]
-    for unit in _FIXED_AND_CALENDAR_UNITS:
+    # refused while it is planned - exactly the pairs of _REFUSED_UNIT_PAIRS,
+    # not with numpy's raw OverflowError of a common unit it cannot form
+    # (a day against picoseconds); the words are pinned in test_validation.py
+    fill_type = nb.typeof(np.array(0, np.int64).view(f"{kind}8[{fill_unit}]")[()])
+    refused = set()
+    for unit in _UNITS:
         out_dtype = np.dtype(f"{kind}8[{unit}]")
-        fill_type = nb.typeof(np.array(0, f"{kind}8[{fill_unit}]")[()])
         try:
             plan = plan_temporal_fill(fill_type, out_dtype, True)
         except TypeError:
-            # a calendar date against a shorter unit, or a ratio beyond int64
-            # (the words are pinned in test_validation.py)
+            refused.add(unit)
             continue
-        for tick in ticks:
+        for tick in _FILL_TICKS:
             fill = np.array(tick, np.int64).view(f"{kind}8[{fill_unit}]")[()]
-            compiled = _outcome(_fit_tick_compiled, fill, plan)
-            python = _outcome(resolve_temporal_value_tick, fill, out_dtype)
-            assert compiled == python, (kind, fill_unit, unit, tick)
-
-
-def test_jitted_kernel_takes_fill_of_unit_without_common_unit():
-    @njit_stable
-    def jitted_max(group_idx, values, fill):
-        return npg_numba.max(group_idx, values, 4, fill_value=fill)
-
-    group_idx = np.array([0, 0, 2])
-    values = np.array([1, 2, 3], dtype="M8[ps]")
-    fill = np.datetime64(1, "D")
-    np.testing.assert_array_equal(jitted_max(group_idx, values, fill), npg_numba.max(group_idx, values, 4, fill))
-    # a day is 86400e12 picoseconds (numpy compares the two only through the common unit it cannot form)
-    assert jitted_max(group_idx, values, fill)[1] == np.datetime64(86_400 * 10**12, "ps")
-
-
-def test_jitted_kernel_refuses_fill_of_unit_beyond_int64_ticks():
-    @njit_stable
-    def jitted_max(group_idx, values, fill):
-        return npg_numba.max(group_idx, values, 4, fill_value=fill)
-
-    group_idx = np.array([0, 0, 2])
-    values = np.array([1, 2, 3], dtype="m8[as]")
-    # refused in the words of resolve_unit_ratio, not with numpy's raw OverflowError
-    with pytest.raises(TypeError):
-        jitted_max(group_idx, values, np.timedelta64(1, "D"))
+            actual = _read_outcome(_fit_tick_compiled, fill, plan)
+            desired = _read_outcome(resolve_temporal_value_tick, fill, out_dtype)
+            assert actual == desired, (unit, tick)
+    assert refused == {unit for unit in _UNITS if (kind, fill_unit, unit) in _REFUSED_UNIT_PAIRS}
 
 
 # ---------------------------------------------------------------------------
