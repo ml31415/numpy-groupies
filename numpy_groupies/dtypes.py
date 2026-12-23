@@ -7,22 +7,24 @@ values, int32 and int64 (uint32 and uint64 for unsigned values) that holds the n
 smallest and times the largest value of the dtype, float64 where no integer dtype holds it (``minimum_dtype``).
 """
 
-import functools
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, NamedTuple, cast
 
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_result_fill_value, resolve_fill_value
+from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_result_fill_value, memoize_by_fill, resolve_fill_value
 from numpy_groupies.functions import (
     EXTREMES,
+    fixed_result_types,
     forced_float_types,
     forced_real_float_types,
     hands_out_values,
     has_count_result,
     has_position_result,
+    has_values_result,
 )
+from numpy_groupies.registry import function_names
 from numpy_groupies.typing import AFillValue, AResult, AScalar
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
@@ -190,45 +192,14 @@ def _resolve_callable_result_dtype(
     return values_dtype if values_dtype.kind in "fc" else np.dtype(np.float64)
 
 
-# counts and positions are np.intp, like numpy's arg reductions and the index of pandas
-_count_dtype = np.intp
-
-_forced_types = {
-    "array": object,
-    "all": bool,
-    "any": bool,
-    "nanall": bool,
-    "nanany": bool,
-    "len": _count_dtype,
-    "nunique": _count_dtype,
-    "nanlen": _count_dtype,
-    "nannunique": _count_dtype,
-    "allnan": bool,
-    "anynan": bool,
-    "argmax": _count_dtype,
-    "argmin": _count_dtype,
-    "nanargmin": _count_dtype,
-    "nanargmax": _count_dtype,
+# the dtype of a function whose result type the function settles; counts and positions are np.intp, like
+# numpy's arg reductions and the index of pandas
+_FIXED_RESULT_DTYPES = {
+    name: np.dtype(np.intp if result is int else result) for name, result in fixed_result_types.items()
 }
 
-_forced_same_type = {
-    "min",
-    "max",
-    "first",
-    "last",
-    "nanmin",
-    "nanmax",
-    "nanfirst",
-    "nanlast",
-    # these hand out values of the group too
-    "topk",
-    "mode",
-    "sort",
-    "cummin",
-    "cummax",
-    "nancummin",
-    "nancummax",
-}
+# the functions whose result is made of values of the group (``has_values_result``), asked on every call
+_VALUES_RESULT_FUNCTIONS = frozenset(filter(has_values_result, function_names()))
 
 _products = frozenset({"prod", "nanprod", "cumprod", "nancumprod"})
 
@@ -272,7 +243,7 @@ def resolve_output_dtype(
 
     try:
         # a caller callable names no function and misses the lookup
-        return np.dtype(_forced_types[func_str if isinstance(func_str, str) else ""])
+        return _FIXED_RESULT_DTYPES[func_str if isinstance(func_str, str) else ""]
     except KeyError:
         pass
 
@@ -321,7 +292,7 @@ def resolve_output_dtype(
             return np.promote_types(a_dtype, np.uint if a_dtype.kind == "u" else np.int_)
         return a_dtype
 
-    if func_str in _forced_same_type:
+    if func_str in _VALUES_RESULT_FUNCTIONS:
         return a_dtype
 
     if a_dtype.kind in TEMPORAL_KINDS:
@@ -356,7 +327,7 @@ def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.
     if dtype.kind in STRING_KINDS and isinstance(fill_value, str) and len(fill_value) > string_width(dtype):
         return np.dtype(f"U{len(fill_value)}")
     fill_kind = resolve_fill_kind(fill_value)
-    if (isinstance(func, str) and func in _forced_types) or dtype.kind not in "iufc" or fill_kind is None:
+    if (isinstance(func, str) and func in fixed_result_types) or dtype.kind not in "iufc" or fill_kind is None:
         return dtype
     if fill_kind in ("f", "c"):
         fill_value = resolve_fill_number(fill_value, dtype.kind)
@@ -470,42 +441,14 @@ def resolve_narrowing(
     """The narrowing of a call (``resolve_narrowing_dtype``), or ``None``; with ``widens_extremes`` an
     extreme of floats asked for in a wider float dtype as well (``_resolve_extreme_widening``).
 
-    Memoized for hashable arguments; the type of the fill is part of the key (``5 == 5.0``).
+    Memoized (``fills.memoize_by_fill``).
     """
     if dtype is None:
         return None
-    try:
-        hash((func, dtype, fill_value))
-    except (TypeError, ValueError):
-        # an unhashable fill or dtype; a duration of numpy's generic unit does not hash
-        return _resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value, widens_extremes)
-    return _resolve_narrowing_cached(
-        func,
-        cast("Hashable", dtype),
-        a_dtype,
-        n_rows,
-        cast("Hashable", fill_value),
-        cast("Hashable", type(fill_value)),
-        widens_extremes,
-    )
+    return _resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value, widens_extremes)
 
 
-@functools.lru_cache(maxsize=256)
-def _resolve_narrowing_cached(
-    func: str | Callable[..., AScalar],
-    dtype: Hashable,
-    a_dtype: np.dtype,
-    n_rows: int,
-    fill_value: Hashable,
-    fill_type: Hashable,
-    widens_extremes: bool,
-) -> Narrowing | None:
-    # (``fill_type`` is a part of the key alone)
-    return _resolve_narrowing(
-        func, cast("npt.DTypeLike", dtype), a_dtype, n_rows, cast("AFillValue", fill_value), widens_extremes
-    )
-
-
+@memoize_by_fill
 def _resolve_narrowing(
     func: str | Callable[..., AScalar],
     dtype: npt.DTypeLike,
@@ -513,6 +456,7 @@ def _resolve_narrowing(
     n_rows: int,
     fill_value: AFillValue,
     widens_extremes: bool,
+    /,
 ) -> Narrowing | None:
     computing = resolve_narrowing_dtype(func, dtype, a_dtype, n_rows)
     if computing is None:

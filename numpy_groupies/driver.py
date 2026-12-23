@@ -25,7 +25,6 @@ from numpy_groupies.dtypes import (
 )
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
-    check_fill_kind,
     check_result_fill_value,
     resolve_call_fill_value,
     resolve_fill_value,
@@ -56,6 +55,7 @@ from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrd
 from numpy_groupies.validation import (
     NAN_VERSION_SCALAR,
     OUT_ONLY_NUMBA,
+    check_fill_kind,
     check_function_arguments,
     check_requested_byte_order,
     check_scalar_input,

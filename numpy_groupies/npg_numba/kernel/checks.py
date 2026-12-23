@@ -3,7 +3,7 @@ fill value, the number of the groups.
 """
 
 import functools
-from collections.abc import Callable, Hashable
+from collections.abc import Callable
 from typing import Any, cast
 
 import numba as nb
@@ -11,7 +11,8 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.driver import resolve_dtype_and_fill
-from numpy_groupies.dtypes import TEMPORAL_KINDS, cast_into_requested, has_wide_longdouble
+from numpy_groupies.dtypes import cast_into_requested, has_wide_longdouble
+from numpy_groupies.fills import memoize_by_fill
 from numpy_groupies.inputs import cast_into_native_order, resolve_value_column
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
@@ -35,6 +36,7 @@ from numpy_groupies.validation import (
     RESULT_BEYOND_MEMORY,
     RESULT_OUT_OF_RANGE,
     SIZE_NOT_INTEGER,
+    TEMPORAL_KINDS,
     TOO_LARGE_SIZE_PREFIX,
     LossyConversionError,
     OutOfRangeError,
@@ -201,37 +203,14 @@ def split_fill_words(template: str, **words: Any) -> tuple[str, str]:
     return head.format(**words), tail.format(**words)
 
 
+@memoize_by_fill
 def resolve_fill_plan(
-    func: str, out_dtype: np.dtype, fill_value: AFillValue, requested: bool
+    func: str, out_dtype: np.dtype, fill_value: AFillValue, requested: bool, /
 ) -> tuple[np.dtype, AFillValue]:
     """The dtype of the answer and the fill as it holds it
     (``driver.resolve_dtype_and_fill``), for ``aggregate()`` and the python
-    call of a kernel alike.  Memoized for a hashable fill, keyed with its type
-    (``5 == 5.0``, ``1 == True``).
+    call of a kernel alike.  Memoized (``fills.memoize_by_fill``).
     """
-    fill_types: type | tuple[type, ...] = (
-        tuple(map(type, fill_value)) if isinstance(fill_value, tuple) else type(fill_value)
-    )
-    try:
-        hash(fill_value)
-    except (TypeError, ValueError):
-        # a sequence of a fill, a duration of numpy's generic unit (whose hash
-        # raises a ValueError): asked without the memo
-        return _resolve_fill_plan(func, out_dtype, fill_value, requested)
-    return _resolve_fill_plan_cached(func, out_dtype, cast("Hashable", fill_value), fill_types, requested)
-
-
-@functools.lru_cache(maxsize=256)
-def _resolve_fill_plan_cached(
-    func: str, out_dtype: np.dtype, fill_value: Hashable, fill_types: type | tuple[type, ...], requested: bool
-) -> tuple[np.dtype, AFillValue]:
-    # (``fill_types`` is a part of the key alone)
-    return _resolve_fill_plan(func, out_dtype, cast("AFillValue", fill_value), requested)
-
-
-def _resolve_fill_plan(
-    func: str, out_dtype: np.dtype, fill_value: AFillValue, requested: bool
-) -> tuple[np.dtype, AFillValue]:
     out_dtype, held = resolve_dtype_and_fill(func, out_dtype, fill_value, requested)
     return out_dtype, resolve_driver_fill(out_dtype, held)
 
