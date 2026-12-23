@@ -393,7 +393,7 @@ def _spread_of_fractions(x):
 # for; numba compiles none of them and hands them to numpy
 _CALLABLE_OBJECTS = [
     (_Spread, {"size": 2}),
-    (_Spread, {"size": 2, "dtype": int}),
+    (_Spread, {"size": 2, "dtype": complex}),
     (_Spread, {"axis": 0}),
     (_SpreadObject, {"size": 2}),
     (_SpreadObject, {"size": 3, "fill_value": -1.0}),
@@ -407,7 +407,7 @@ _CALLABLE_OBJECTS = [
 _COMPILED_FUNCTIONS = [
     (lambda: nb.njit(_spread), {"size": 2}),
     (lambda: nb.njit(fastmath=True, nogil=True)(_spread), {"size": 3, "fill_value": -1.0}),
-    (lambda: nb.njit("float64(float64[:])")(_spread), {"size": 2, "dtype": int}),
+    (lambda: nb.njit("float64(float64[:])")(_spread), {"size": 2, "dtype": complex}),
     (lambda: nb.jit(forceobj=True)(_spread), {"size": 2}),
     (lambda: nb.njit(parallel=True)(_spread), {"size": 2}),
 ]
@@ -416,7 +416,7 @@ _COMPILED_FUNCTIONS = [
 # infers from the answers and with one asked for
 _UNCOMPILABLE_FUNCTIONS = [
     (lambda: _spread_of_fractions, {"size": 2}),
-    (lambda: _spread_of_fractions, {"size": 2, "dtype": int}),
+    (lambda: _spread_of_fractions, {"size": 2, "dtype": complex}),
 ]
 
 
@@ -746,20 +746,6 @@ def test_pure_python_path_refuses_temporal_fill_of_numbers(fill):
         npg_purepy.aggregate(group_idx, [1, 2, 3], func="sum", size=2, fill_value=fill)
 
 
-@pytest.mark.parametrize(
-    ("result", "error"),
-    [(np.nan, LossyConversionError), (np.inf, OutOfRangeError), (-np.inf, OutOfRangeError)],
-    ids=["nan", "inf", "-inf"],
-)
-def test_pure_python_path_refuses_callable_result_no_integer_dtype_holds(result, error):
-    """The answer of a callable of the caller's own in an integer dtype: a
-    nan an integer holds only with a loss, an infinity is beyond every
-    integer."""
-    with pytest.raises(error) as refusal:
-        npg_purepy.aggregate(np.array([0, 0]), [1.0, 2.0], func=lambda group: result, dtype=int)
-    assert refusal.type is error
-
-
 @pytest.mark.parametrize("func", ["sum", "array", _first_value], ids=["sum", "array", "callable"])
 def test_pure_python_path_refuses_numpy_dtype(func):
     """A dtype of numpy is refused for every function, a named one, the collecting one and a callable of the
@@ -952,17 +938,16 @@ _TOTAL_FLOATS = np.array([1.0, 2.0, 4.0, 8.0])
     [
         (_TOTAL_INTEGERS, None, [3.0, np.nan, 12.0]),
         (_TOTAL_FLOATS, None, [3.0, np.nan, 12.0]),
-        (_TOTAL_FLOATS, int, [3, 0, 12]),
         # a numpy scalar type is read as its dtype
         (_TOTAL_FLOATS, np.float32, [3.0, np.nan, 12.0]),
         (_TOTAL_FLOATS, np.complex64, [3.0, complex(np.nan, np.nan), 12.0]),
     ],
-    ids=["integers", "floats", "int", "float32 scalar type", "complex64 scalar type"],
+    ids=["integers", "floats", "float32 scalar type", "complex64 scalar type"],
 )
 @numpy_dtypes_not_purepy
 def test_callable_of_caller_fills_absent_group_like_result(impl, values, dtype, desired):
     """An absent group of a callable of the caller takes the fill of the answer's dtype:
-    float64 without ``dtype=``, so a nan; 0 in an integer dtype asked for, whatever its spelling."""
+    float64 without ``dtype=``, so a nan; the nan of a float or complex dtype asked for, whatever its spelling."""
     group_idx = np.array([0, 0, 2, 2])  # group 1 is never named
 
     def total(x):
@@ -1096,13 +1081,25 @@ def _values(dtype, n_values=3):
             _values(np.int64), _first_value, {"dtype": object, "fill_value": -1}, object, id="int, object asked for"
         ),
         pytest.param(_values(np.float64), _first_value, {"dtype": np.float16}, np.float16, id="float16 asked for"),
-        pytest.param(_values(np.complex128), _first_value, {"dtype": float}, np.float64, id="complex, float asked for"),
+        # a dtype of numbers asked for of their kind: integers in a narrower integer dtype that holds them (numba
+        # computes in int64 and narrows after its loop) or in a float one, floats in a narrower float one (rounded
+        # once, in the loop of numba), flags in any dtype of numbers or flags
+        pytest.param(_values(np.int64), _first_value, {"dtype": np.int8}, np.int8, id="int, int8 asked for"),
+        pytest.param(_values(np.float64), _first_value, {"dtype": np.float32}, np.float32, id="float32 asked for"),
+        pytest.param(_values(np.int64), _n_values, {"dtype": np.float32}, np.float32, id="count, float32 asked for"),
+        pytest.param(_values(np.int64), _is_pair, {"dtype": int}, np.int64, id="flag, int asked for"),
+        pytest.param(_values(np.int64), _is_pair, {"dtype": bool}, np.bool_, id="flag, bool asked for"),
         # a result of strings, as of the named functions that hand out strings: as wide as the longest string and
         # the fill, the empty string as the default fill, also in a dtype asked for and where no group has a value
         pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value, {}, "U3", id="strings"),
         pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value, {"fill_value": "longer"}, "U6", id="strings, longer fill"),
         pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value_named_sum, {}, "U3", id="strings, callable named sum"),
         pytest.param(_values(np.int64), _a_string, {"dtype": "U3"}, "U3", id="string, U3 asked for"),
+        pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value, {"dtype": "U5"}, "U5", id="strings, U5 asked for"),
+        # objects asked for are the callable's own: its strings are taken as they are
+        pytest.param(
+            _STRINGS_OF_THREE_WIDTHS, _first_value, {"dtype": object, "fill_value": ""}, object, id="strings, object"
+        ),
         pytest.param(_values(np.int64, 0), _a_string, {}, "U1", id="string of no values"),
         # a result of dates or durations, as of first of them: their dtype, NaT as the default fill (also in a dtype
         # asked for: "dates, compiled"), a fill of another unit read in theirs, an integer fill as a tick
@@ -1138,10 +1135,10 @@ def _values(dtype, n_values=3):
 )
 def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dtype):
     """The answers of a callable of the caller are of the dtype the callable answers, widened for a fill of the
-    caller as those of the named functions are; a dtype asked for is taken. An absent group takes the default
-    fill of the answer, as for a named function whose default is a nan: a nan in both parts of a complex one,
-    0 of an integer one, False of a flag, NaT of dates and durations. Where no group has a value, the answer is
-    the one of the callable for no values."""
+    caller as those of the named functions are; a dtype asked for of their kind is taken. An absent group takes
+    the default fill of the answer, as for a named function whose default is a nan: a nan in both parts of a
+    complex one, 0 of an integer one, False of a flag, NaT of dates and durations. Where no group has a value,
+    the answer is the one of the callable for no values."""
     group_idx = np.array([0, 0, 2])[: len(a)]
     if kwargs.get("skip_negative_idx"):
         group_idx = np.full(len(a), -1)

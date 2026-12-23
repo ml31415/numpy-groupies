@@ -6,6 +6,7 @@ answered (every backend answers alike). Words of a refusal are pinned in ``test_
 
 from decimal import Decimal
 
+import numba as nb
 import numpy as np
 import pytest
 
@@ -346,19 +347,26 @@ _REFUSED_CALLS = [
         {"func": "sum", "fill_value": np.datetime64(1, "D")},
         {"func": "argmax", "fill_value": np.datetime64(1, "D")},
     ),
-    # a result of strings holds strings alone, of a named function and of a callable of the caller alike
+    # a result of strings holds strings alone, of a named function and of a callable of the caller alike: none
+    # cut to a narrower dtype of strings asked for, held as bytes or read as numbers, and no number beside them
     *_calls(["a", "bb", "c"])(
         {"func": "first", "dtype": "U1"},
+        {"func": lambda values: values[-1], "dtype": "U1"},
+        {"func": lambda values: values[-1], "dtype": "S2"},
+        {"func": lambda values: str(len(values)), "dtype": int},
         {"func": lambda values: values[0], "fill_value": 0},
         {"func": lambda values: values[0] if len(values) > 1 else 1},
+        {"func": lambda values: values[0] if len(values) > 1 else 1, "dtype": "U5"},
     ),
     # a result of dates or durations holds dates or durations of one unit alone, of a callable of the caller as of
     # first of them: a fill that names none, a fill of another unit it does not hold, a fill of the other kind; a
-    # number, a duration or a date of another unit beside dates, a number beside durations
+    # number (also in a dtype of dates asked for), a duration or a date of another unit beside dates, a number
+    # beside durations
     *_calls(DATES)(
         {"func": lambda values: values[0], "fill_value": 1.5},
         {"func": lambda values: values[0], "fill_value": np.datetime64(36, "h")},
         {"func": lambda values: values[0] if len(values) > 1 else 1},
+        {"func": lambda values: values[0] if len(values) > 1 else 1, "dtype": "M8[D]"},
         {"func": lambda values: values[0] if len(values) > 1 else np.timedelta64(1, "D")},
         {"func": lambda values: values[0] if len(values) > 1 else values[0].astype("M8[s]")},
     ),
@@ -368,6 +376,29 @@ _REFUSED_CALLS = [
         {"func": lambda values: len(values), "fill_value": np.timedelta64(1, "s")},
         {"func": lambda values: values[0] if len(values) > 1 else 1},
     ),
+    # a dtype asked for of a callable of the caller is one of the kind of its results, as of first of them: numbers
+    # take no string, date or duration (of a function compiled with numba as well) and no bool, dates no number,
+    # string, duration or date of another unit
+    *_calls(INTS)(
+        {"func": lambda values: len(values), "dtype": "U5"},
+        {"func": nb.njit(lambda values: len(values)), "dtype": "U5"},
+        {"func": lambda values: len(values), "dtype": "M8[D]"},
+        {"func": lambda values: len(values), "dtype": bool},
+    ),
+    *_calls(DATES)(
+        {"func": lambda values: values[-1], "dtype": float},
+        {"func": lambda values: values[-1], "dtype": "U30"},
+        {"func": lambda values: values[-1], "dtype": "m8[D]"},
+        {"func": lambda values: values[-1], "dtype": "M8[s]"},
+    ),
+    # floats take no integer dtype, complex numbers no integer and no real one, and an integer dtype holds every
+    # integer result (numba narrows int64 results into int8 after its loop, and hands uint64 to numpy)
+    *_calls(FLOATS)({"func": lambda values: values[-1], "dtype": int}),
+    *_calls(COMPLEX)(
+        {"func": lambda values: values[-1], "dtype": int}, {"func": lambda values: values[-1], "dtype": float}
+    ),
+    *_calls(INTS * 100)({"func": lambda values: values[-1], "dtype": np.int8}),
+    *_calls(-INTS)({"func": lambda values: values[-1], "dtype": np.uint64}),
     # an answer larger than the memory of the machine, refused before it is
     # allocated: of a label, of a size, of the rows of k of a topk, of a label
     # of uint64 beyond int64 (the compiled count of numba sees it before any cast)

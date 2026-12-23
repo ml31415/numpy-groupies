@@ -33,6 +33,12 @@ from numpy_groupies.validation import (
     CALLABLE_RESULT_NOT_A_STRING,
     CALLABLE_RESULT_NOT_OF_TEMPORAL_DTYPE,
     CALLABLE_RESULTS_SUBJECT,
+    DTYPE_BOOL_NOT_HELD,
+    DTYPE_COMPLEX_NOT_HELD,
+    DTYPE_FLOAT_RESULT_NOT_INTEGER,
+    DTYPE_STRING_NOT_TAKEN,
+    DTYPE_TEMPORAL_KEPT,
+    DTYPE_TEMPORAL_NOT_TAKEN,
     EXACT_FLOAT64_INTEGER_LIMIT,
     FILL_NOT_POSITION,
     FILL_TEMPORAL_NOT_POSITION_OR_COUNT,
@@ -46,6 +52,8 @@ from numpy_groupies.validation import (
     OUTPUT_SIZE_NOT_SCALAR,
     REFERENCE_FUNCTION_UNKNOWN,
     RESULT_BEYOND_MEMORY,
+    STRING_DTYPE_NEEDED,
+    STRING_DTYPE_TOO_NARROW,
     TEMPORAL_FUNCTION_REFUSED,
     TEMPORAL_KINDS,
     TOO_LARGE_FOR_DIMENSION,
@@ -69,6 +77,7 @@ from numpy_groupies.validation import (
     check_string_function,
     check_temporal_dtype,
     fill_unit_refusal,
+    name_dtype,
     object_column_refusal,
     position_or_count_refusal,
     resolve_result_fill_number,
@@ -540,29 +549,108 @@ def _resolve_callers_dtype(func: Any, results: list[Any], values_dtype: np.dtype
             results = []
     results_dtype: np.dtype | None = np.asarray(results).dtype if results else None
     if results_dtype is not None and results_dtype.kind == "U":
-        # numpy would make strings of the answers beside the strings
-        for value in results:
-            if not isinstance(value, str):
-                func_name = getattr(func, "__name__", func)
-                raise TypeError(CALLABLE_RESULT_NOT_A_STRING.format(func=func_name, value=value))
-    temporal = [value for value in results if temporal_kind(value) is not None]
-    if temporal:
-        # dates or durations: every answer one of the kind and the unit of the first one
-        temporal_dtype: np.dtype = temporal[0].dtype
-        for value in results:
-            if temporal_kind(value) is None or value.dtype != temporal_dtype:
-                raise TypeError(
-                    CALLABLE_RESULT_NOT_OF_TEMPORAL_DTYPE.format(
-                        func=getattr(func, "__name__", func),
-                        value_word=KIND_WORDS[temporal_dtype.kind],
-                        dtype=temporal_dtype,
-                        value=value,
-                    )
-                )
+        _check_callers_strings(func, results)
+    temporal_dtype = _resolve_callers_temporal_dtype(func, results)
+    if temporal_dtype is not None:
         return temporal_dtype
     if results_dtype is not None and results_dtype.kind in "biufcU":
         return results_dtype
     return values_dtype if values_dtype.kind in "fc" else np.dtype(np.float64)
+
+
+def _check_callers_strings(func: Any, results: list[Any]) -> None:
+    """Strings are the answers of every group of a callable of the caller: numpy would make strings of the
+    answers beside the strings."""
+    for value in results:
+        if not isinstance(value, str):
+            func_name = getattr(func, "__name__", func)
+            raise TypeError(CALLABLE_RESULT_NOT_A_STRING.format(func=func_name, value=value))
+
+
+def _resolve_callers_temporal_dtype(func: Any, results: list[Any]) -> np.dtype | None:
+    """The dtype of the dates or durations a callable of the caller answers, ``None`` where it answers none: every
+    answer is one of the kind and the unit of the first one."""
+    temporal = [value for value in results if temporal_kind(value) is not None]
+    if not temporal:
+        return None
+    temporal_dtype: np.dtype = temporal[0].dtype
+    for value in results:
+        if temporal_kind(value) is None or value.dtype != temporal_dtype:
+            raise TypeError(
+                CALLABLE_RESULT_NOT_OF_TEMPORAL_DTYPE.format(
+                    func=getattr(func, "__name__", func),
+                    value_word=KIND_WORDS[temporal_dtype.kind],
+                    dtype=temporal_dtype,
+                    value=value,
+                )
+            )
+    return temporal_dtype
+
+
+def _check_callers_dtype(func: Any, results: list[Any], dtype: npt.DTypeLike, values_dtype: np.dtype) -> None:
+    """A dtype asked for of a callable of the caller is one of the kind of its answers, as for ``first`` of values
+    of that kind, and the answers are of one kind as without it: strings take strings as wide as the longest of
+    them, dates and durations their own dtype alone, numbers and flags numbers or flags - a flag dtype flags
+    alone, an integer one no float or complex number, a real one no complex number. Objects are the callable's
+    own dtype and take any answer; answers of none of these kinds are not asked.
+    Example: ``x[-1]`` of ``["a", "bb", "ccc"]`` in ``"U5"`` is taken, in ``"U2"``, ``"S5"`` or ``int`` refused;
+    ``len(x)`` in ``float`` is taken, in ``"U5"``, ``"M8[D]"`` or ``bool`` refused; ``x.mean()`` in ``int``
+    refused; ``x[-1]`` of ``M8[D]`` dates in ``float`` or ``"M8[s]"`` refused.
+    """
+    requested = np.dtype(dtype)
+    if requested.kind == "O":
+        return
+    if any(isinstance(value, str) for value in results):
+        _check_callers_strings(func, results)
+        if requested.kind != "U":
+            raise TypeError(STRING_DTYPE_NEEDED.format(dtype=requested))
+        width = max(len(value) for value in results)
+        if requested.itemsize // np.dtype("U1").itemsize < width:
+            raise TypeError(STRING_DTYPE_TOO_NARROW.format(dtype=requested, width=width))
+        return
+    temporal_dtype = _resolve_callers_temporal_dtype(func, results)
+    if temporal_dtype is None:
+        if not results or not all(
+            isinstance(value, (bool, int, float, complex, np.number, np.bool_)) for value in results
+        ):
+            return
+        if requested.kind not in "USMm":
+            _check_callers_numbers_dtype(func, results, requested, dtype, values_dtype)
+            return
+    elif requested == temporal_dtype:
+        return
+    func_name = getattr(func, "__name__", func)
+    if requested.kind in "US":
+        raise TypeError(DTYPE_STRING_NOT_TAKEN.format(func=func_name, values=values_dtype, dtype=name_dtype(dtype)))
+    if requested.kind in TEMPORAL_KINDS and (temporal_dtype is None or requested.kind != temporal_dtype.kind):
+        raise TypeError(
+            DTYPE_TEMPORAL_NOT_TAKEN.format(
+                func=func_name, values=values_dtype, kind_word=KIND_WORDS[requested.kind], dtype=name_dtype(dtype)
+            )
+        )
+    # dates or durations in a dtype of numbers, flags, another kind or another unit
+    raise TypeError(DTYPE_TEMPORAL_KEPT.format(values=temporal_dtype, func=func_name, dtype=requested))
+
+
+def _check_callers_numbers_dtype(
+    func: Any, results: list[Any], requested: np.dtype, dtype: npt.DTypeLike, values_dtype: np.dtype
+) -> None:
+    """A dtype of numbers or flags asked for of a callable of the caller that answers numbers or flags holds every
+    kind of them, as for ``first`` of values of that kind: ``bool`` flags alone, an integer dtype no float or
+    complex number, a real dtype no complex number. Flags and integers are taken in any dtype of numbers."""
+    kinds = {np.asarray(value).dtype.kind for value in results}
+    func_name = getattr(func, "__name__", func)
+    if requested.kind == "b" and kinds != {"b"}:
+        raise TypeError(DTYPE_BOOL_NOT_HELD.format(func=func_name))
+    if requested.kind in "iu" and kinds & {"f", "c"}:
+        result = "complex number" if "c" in kinds else "float"
+        raise TypeError(
+            DTYPE_FLOAT_RESULT_NOT_INTEGER.format(
+                func=func_name, values=values_dtype, result=result, dtype=name_dtype(dtype)
+            )
+        )
+    if requested.kind == "f" and "c" in kinds:
+        raise TypeError(DTYPE_COMPLEX_NOT_HELD.format(func=func_name, dtype=dtype))
 
 
 def _nan_cum_extreme(kind: str) -> Callable[..., Any]:
@@ -1364,6 +1452,9 @@ def aggregate_ref(
             continue
         positions[group] = pos
         results[group] = value
+    if is_callers and dtype is not None:
+        # the kind of the answers before their range
+        _check_callers_dtype(func, list(results.values()), dtype, a.dtype)
     _refuse_integer_result_out_of_range(name, results, positions, dtype)
 
     if name == "array":
