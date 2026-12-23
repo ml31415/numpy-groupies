@@ -215,8 +215,9 @@ Edge cases:
 
 - **The results of a custom callable decide the dtype of its result.** It is the one case where the dtype is known only
   from the results: the callable is called for every group first, and the result is laid out in the dtype its results
-  have together, widened for a fill it does not hold (below); a `dtype=` asked for is taken. So the fill is judged
-  by the results, and a refusal that depends on them comes after the callable ran
+  have together, widened for a fill it does not hold (below). A `dtype=` asked for follows the rules of `first` of
+  values of the kind of the results, once the callable has run; `object` takes any result. So the fill and a `dtype=`
+  are judged by the results, and a refusal that depends on them comes after the callable ran
   ([Refuse before computing](#principles): wherever possible).
 - The fill follows the rule of a named function whose default is a nan: the default fill is the one of the result (a nan
   for a float or complex result, `0` for an integer one, `False` for a flag, `""` for strings, `NaT` for dates and
