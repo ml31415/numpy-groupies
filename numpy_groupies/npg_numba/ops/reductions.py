@@ -11,13 +11,14 @@ import numpy.typing as npt
 from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.arithmetic import multiply
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.npg_numba.kernel.build import build_custom_kernel, build_kernel
+from numpy_groupies.npg_numba.kernel.build import _raise_fault, build_custom_kernel, build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.checks import (
     checked_max_groups,
     fill_differs,
     raise_too_large_for_size,
     read_itemsize,
+    resolve_max_groups,
 )
 from numpy_groupies.npg_numba.kernel.rules import (
     rule_bool,
@@ -27,6 +28,7 @@ from numpy_groupies.npg_numba.kernel.rules import (
     rule_widen_int,
 )
 from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
+from numpy_groupies.npg_numba.ops.argreductions import build_string_scan
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.validation import NEGATIVE_INDICES, check_size_fits_memory, count_groups
 
@@ -587,6 +589,35 @@ def _selection_init(
     return SelectionState(np.full(n_groups, fill_value, out_dtype), np.ones(n_groups, np.bool_))
 
 
+def _extreme_string_driver_factory(greater: bool) -> Callable[..., npt.NDArray[np.str_]]:
+    """The driver of the maximum (``greater``) or the minimum of strings, of
+    both variants: the scan of argmax/argmin, which keeps the strings.
+
+    The select form of ``_max_update`` tests every string for a nan by
+    comparing it with itself (numba's ``==`` of strings, in the square of
+    their width) and writes every string whole.
+    """
+    scan = build_string_scan(greater, positions=False)
+
+    def driver(
+        group_idx: npt.NDArray[np.integer],
+        a: npt.NDArray[np.str_],
+        n_groups_requested: int,
+        out_dtype: np.dtype,
+        aux_dtype: np.dtype,
+        fill_value: str,
+        skip_negative_idx: bool,
+    ) -> npt.NDArray[np.str_]:
+        n_groups = resolve_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
+        # seeded with the fill: a group without a string keeps it
+        out = np.full(n_groups, fill_value, out_dtype)
+        pending = np.ones(n_groups, np.bool_)
+        _raise_fault(scan(group_idx, a, out, pending), n_groups, skip_negative_idx)
+        return out
+
+    return njit_stable(driver, name=f"{'max' if greater else 'min'}_string_driver")
+
+
 def _max_update(st: SelectionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # select form: the branchy form compiles ~15x slower under numba >= 0.66;
     # out[ri] and the comparison are read into locals first (a call in the
@@ -684,6 +715,7 @@ max_k = build_kernel(
     combine_nan=_max_combine_nan,
     rule=rule_same,
     fill_default=np.nan,
+    string_driver=_extreme_string_driver_factory(greater=True),
     doc="Maximum value of every group",
     state_bytes=_reduction_state_bytes,
 )
@@ -717,6 +749,7 @@ min_k = build_kernel(
     combine_nan=_min_combine_nan,
     rule=rule_same,
     fill_default=np.nan,
+    string_driver=_extreme_string_driver_factory(greater=False),
     doc="Minimum value of every group",
     state_bytes=_reduction_state_bytes,
 )

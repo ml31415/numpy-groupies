@@ -206,7 +206,8 @@ def build_kernel(
     post: Callable[..., AResult] | None = None,
     assembles: bool = False,
     doc: str | None = None,
-    tick: TickKernel | None = None,
+    tick_kernel: TickKernel | None = None,
+    string_driver: Callable[..., AResult] | None = None,
 ) -> KernelPair:
     """The plain and (unless ``nans=False``) the nan variant of an operation,
     composed from jitted building blocks (``kernel`` module docstring).
@@ -216,6 +217,10 @@ def build_kernel(
     ``combine`` folds two chunk states and enables the parallel path.
     ``state_bytes`` declares the bytes of the state per group as a function of
     the dtypes of the call; without it the state is guessed as one float64.
+    ``string_driver`` is the sequential driver of both variants for strings,
+    which have no nan: the python call and the typing function of the kernel
+    pick it by the type of the values, and the driver of the numbers stays
+    as the building blocks compose it.
     """
     init_c = njit_stable(init)
     state_bytes_per_group_of = state_bytes if state_bytes is not None else _proxy_state_bytes
@@ -474,6 +479,7 @@ def build_kernel(
             state_bytes_per_group_of,
             mt_driver is not None,
             n_extras,
+            string_driver,
         )
         stub = make_stub(
             op_name,
@@ -482,12 +488,13 @@ def build_kernel(
             rule,
             fill_default,
             doc,
-            tick=tick_call(op_name, tick, nan_variant),
-            tick_python=tick_python_call(tick, nan_variant),
+            tick=tick_call(op_name, tick_kernel, nan_variant),
+            tick_python=tick_python_call(tick_kernel, nan_variant),
+            string_driver=string_driver,
         )
         return KernelHandle(
             call=call,
-            tick=tick_handle(tick, nan_variant),
+            tick=tick_handle(tick_kernel, nan_variant),
             name=op_name,
             nans=nan_variant,
             stub=stub,
@@ -530,7 +537,8 @@ def build_custom_kernel(
     mt_driver_factory: Callable[[bool, Callable[..., Any]], Any] | None = None,
     plans_threads: bool = False,
     doc: str | None = None,
-    tick: TickKernel | None = None,
+    tick_kernel: TickKernel | None = None,
+    string_driver: Callable[..., AResult] | None = None,
 ) -> KernelPair:
     """The plain and the nan variant of an operation with a hand-written
     driver, for the passes that do not fit the accumulate/finish pattern.
@@ -539,7 +547,8 @@ def build_custom_kernel(
     ``mt_driver_factory(nans, driver)`` the parallel one, which falls back to
     ``driver``.  ``reject_fill``: the driver cannot place a fill value, and
     the kernel refuses one (a typing error to jitted code, a ValueError to
-    python).
+    python).  ``string_driver`` is the sequential driver of both variants for
+    strings, as in ``build_kernel``.
     """
 
     def build(nan_variant: bool) -> KernelHandle:
@@ -553,6 +562,7 @@ def build_custom_kernel(
             _output_state_bytes,
             plans_threads and mt_driver is not None,
             len(func_extras(stub_name_variant)),
+            string_driver,
         )
         stub = make_stub(
             stub_name_variant,
@@ -562,12 +572,13 @@ def build_custom_kernel(
             fill_default,
             doc,
             reject_fill,
-            tick=tick_call(stub_name_variant, tick, nan_variant),
-            tick_python=tick_python_call(tick, nan_variant),
+            tick=tick_call(stub_name_variant, tick_kernel, nan_variant),
+            tick_python=tick_python_call(tick_kernel, nan_variant),
+            string_driver=string_driver,
         )
         return KernelHandle(
             call=call,
-            tick=tick_handle(tick, nan_variant),
+            tick=tick_handle(tick_kernel, nan_variant),
             name=stub_name_variant,
             nans=nan_variant,
             stub=stub,

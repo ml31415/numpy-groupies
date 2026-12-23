@@ -452,7 +452,7 @@ median_k = build_custom_kernel(
     fill_default=np.nan,
     doc="Median of the values of every group",
     # the temporal input runs the kernel of the ticks
-    tick=TickKernel(tick_median_k),
+    tick_kernel=TickKernel(tick_median_k),
 )
 
 
@@ -473,7 +473,7 @@ quantile_k = build_custom_kernel(
     rule=rule_float,
     fill_default=np.nan,
     doc="Quantile of the values of every group",
-    tick=TickKernel(tick_quantile_k),
+    tick_kernel=TickKernel(tick_quantile_k),
 )
 
 
@@ -484,7 +484,7 @@ percentile_k = build_custom_kernel(
     rule=rule_float,
     fill_default=np.nan,
     doc="Percentile of the values of every group - the quantile in percent",
-    tick=TickKernel(tick_quantile_k, divisor=100.0),
+    tick_kernel=TickKernel(tick_quantile_k, divisor=100.0),
 )
 
 

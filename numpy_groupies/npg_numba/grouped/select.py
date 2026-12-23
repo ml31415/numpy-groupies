@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.npg_numba.ordering import is_less
+from numpy_groupies.npg_numba.ordering import holds_strings, is_less, is_missing
 from numpy_groupies.temporal import NAT_TICK
 
 
@@ -137,6 +137,15 @@ def _is_block_predictable(arr: npt.NDArray[Any], lo: int, hi: int) -> bool:
 
 
 @njit_stable
+def _should_use_hoare(arr: npt.NDArray[Any], lo: int, hi: int) -> bool:
+    """Whether the ranges of the block are partitioned by ``_partition_hoare``,
+    which moves only the values on the wrong side of the pivot: values that
+    come mostly in an order, and strings, of which the branchless
+    ``_partition_below`` would move every one with all its code points."""
+    return holds_strings(arr) or _is_block_predictable(arr, lo, hi)
+
+
+@njit_stable
 def _count_pass_budget(span: int) -> int:
     """The partition passes a block of ``span`` values gets before a range of
     it is handed to the library sort."""
@@ -261,7 +270,7 @@ def select_value(
     if _is_block_ordered(arr, lo, hi):
         in_place: np.number = arr[k]
         return in_place
-    is_predictable = _is_block_predictable(arr, lo, hi)
+    use_hoare = _should_use_hoare(arr, lo, hi)
     budget = _count_pass_budget(hi - lo)
     draw = (hi - lo) & _DRAW_MASK
     while hi - lo > _INSERTION_SPAN:
@@ -271,7 +280,7 @@ def select_value(
             ordered: np.number = arr[k]
             return ordered
         pivot, draw = _draw_pivot(arr, lo, hi, draw)
-        if is_predictable:
+        if use_hoare:
             j = _partition_hoare(arr, lo, hi, pivot)
             if k <= j:
                 hi = j + 1
@@ -308,7 +317,7 @@ def sort_block(arr: npt.NDArray[Any], lo: int, hi: int) -> int:
         v = arr[i]
         arr[i] = arr[end]
         arr[end] = v
-        end += v == v
+        end += not is_missing(v)
     hi = end
     n_values = hi - lo
     if n_values <= _INSERTION_SPAN:
@@ -316,7 +325,7 @@ def sort_block(arr: npt.NDArray[Any], lo: int, hi: int) -> int:
         return n_values
     if _is_block_ordered(arr, lo, hi):
         return n_values
-    is_predictable = _is_block_predictable(arr, lo, hi)
+    use_hoare = _should_use_hoare(arr, lo, hi)
     draw = n_values & _DRAW_MASK
     # the waiting ranges with their pass budget
     stack = np.empty((_SORT_STACK, 3), np.int64)
@@ -336,7 +345,7 @@ def sort_block(arr: npt.NDArray[Any], lo: int, hi: int) -> int:
                 lo = hi
                 break
             pivot, draw = _draw_pivot(arr, lo, hi, draw)
-            if is_predictable:
+            if use_hoare:
                 left_end = _partition_hoare(arr, lo, hi, pivot) + 1
                 right_start = left_end
             else:

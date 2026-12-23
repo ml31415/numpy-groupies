@@ -10,7 +10,7 @@ import numpy.typing as npt
 from numpy_groupies.functions import ExtraValues
 from numpy_groupies.npg_numba.mt import MachineLimits, machine_limits, mt_thread_count, mt_thread_plan, run_in_team
 from numpy_groupies.typing import AResult, AScalar
-from numpy_groupies.validation import is_string_dtype
+from numpy_groupies.validation import STRING_KINDS, is_string_dtype
 
 
 class StateLayout(NamedTuple):
@@ -28,6 +28,7 @@ def build_driver_call(
     measure_state: Callable[[StateLayout], int],
     plans_threads: bool,
     n_extras: int,
+    string_driver: Callable[..., AResult] | None = None,
 ) -> Callable[..., AResult | list[AResult]]:
     """The python call of the drivers of one kernel: the sequential driver,
     or the parallel one where the cost model (``npg_numba.mt``) says it pays.
@@ -37,7 +38,8 @@ def build_driver_call(
     a parallel function is not cached on disk.  The thread count is read per
     call, and only from ``min_values`` on.  The own arguments of the operation
     arrive as one tuple and travel as the contract of ``kernel.build`` says.
-    ``measure_state`` gives the bytes of the state per group.
+    ``measure_state`` gives the bytes of the state per group;
+    ``string_driver`` takes the place of ``driver`` for strings.
     """
 
     def plan_team(
@@ -68,6 +70,12 @@ def build_driver_call(
         extra: ExtraValues,
         skip_negative_idx: bool = False,
     ) -> AResult | list[AResult]:
+        # (the kind alone: the whole test of a string dtype costs numbers a
+        # tenth of a microsecond per call)
+        if string_driver is not None and a.dtype.kind in STRING_KINDS:
+            return string_driver(
+                group_idx, a, n_groups_requested, out_dtype, aux_dtype, fill_value, skip_negative_idx, *extra
+            )
         # strings stay sequential: the compiler does not build the parallel
         # loops over an array of them (its rewrite of the array constructors
         # asks numpy for a dtype of the name numba has for it)

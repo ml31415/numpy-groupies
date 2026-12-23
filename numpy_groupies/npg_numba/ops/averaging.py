@@ -709,7 +709,7 @@ mean_k = build_kernel(
     doc="Arithmetic mean of the values of every group",
     # the mean of the temporal input is the mean of the ticks: the stub hands
     # the ticks to the tick kernel and views the answer back
-    tick=TickKernel(tick_mean_k),
+    tick_kernel=TickKernel(tick_mean_k),
     state_bytes=_mean_state_bytes,
 )
 

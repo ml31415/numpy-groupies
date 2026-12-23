@@ -68,6 +68,10 @@ def compose_words(rng, n_values, n_words, letters="abcdefghij", prefix=""):
     return words[rng.integers(0, n_words, n_values)]
 
 
+# the arguments of their own that functions over strings need
+OWN_ARGUMENTS = {"topk": {"k": 3}}
+
+
 # the forms of a column of strings: numpy's strings, and the objects pandas hands over (cast into them)
 all_string_forms = pytest.mark.parametrize("form", [str, object], ids=["str", "object"])
 
@@ -123,14 +127,16 @@ def test_array_hands_out_strings_of_every_group(impl, form):
     ids=["few", "many", "long", "two-byte", "four-byte", "big-endian"],
 )
 @pytest.mark.parametrize(
-    "func", ["min", "max", "first", "last", "argmin", "argmax", "len", "nunique", "mode", "nanmin", "nanmax"]
+    "func",
+    ["min", "max", "first", "last", "argmin", "argmax", "len", "nunique", "mode", "nanmin", "nanmax", "topk", "sort"],
 )
 def test_function_matches_group_loop_on_strings(impl, rng, func, n_values, letters, prefix, byteorder):
     group_idx = rng.integers(0, 40, n_values)
     values = compose_words(rng, n_values, 60, letters, prefix)
     values = values.astype(values.dtype.newbyteorder(byteorder), copy=False)
-    actual = aggregate_strings(impl, group_idx, values, func=func, size=40)
-    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, values, func=func, size=40))
+    kwargs = OWN_ARGUMENTS.get(func, {})
+    actual = aggregate_strings(impl, group_idx, values, func=func, size=40, **kwargs)
+    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, values, func=func, size=40, **kwargs))
 
 
 @pytest.mark.parametrize(
@@ -184,7 +190,9 @@ def test_fill_value_of_strings_is_a_string(impl):
     actual = aggregate_strings(impl, GROUP_IDX, VALUES, func="min", fill_value="n/a")
     np.testing.assert_array_equal(actual, ["apple", "fig", "n/a", "date"])
     # a count and a position are numbers, and filled with one
-    np.testing.assert_array_equal(aggregate_strings(impl, GROUP_IDX, VALUES, func="len", fill_value=-1), [2, 3, -1, 1])
+    for func in ("len", "argmax"):
+        actual = aggregate_strings(impl, GROUP_IDX, VALUES, func=func, fill_value=7)
+        np.testing.assert_array_equal(actual, aggregate_ref(GROUP_IDX, VALUES, func=func, fill_value=7))
 
 
 @all_string_forms
@@ -356,23 +364,35 @@ def test_kernel_sorts_strings_from_jitted_code(impl):
 
 @numba_only("only the numba backend has kernels")
 @pytest.mark.parametrize("jitted", [False, True], ids=["python", "jitted"])
-@pytest.mark.parametrize("kernel", ["nunique", "nannunique", "mode"])
-# the dtype of the longest word, and a wide one whose nuls pad every word
-@pytest.mark.parametrize("dtype", ["U9", "U100"])
-def test_hashing_kernel_matches_group_loop_on_strings(impl, rng, kernel, jitted, dtype):
-    """The kernels that count in a hash table take strings from python and
-    from compiled code; a tie of the mode goes to the smallest string, a
-    skipped row counts nothing, a group without a value holds the fill."""
+@pytest.mark.parametrize(
+    "kernel",
+    ["nunique", "nannunique", "mode", "min", "max", "nanmin", "nanmax", "argmin", "argmax", "nanargmin", "nanargmax"],
+)
+# the dtype of the longest word, and a wide one whose nuls pad every word; the
+# fill does not depend on the width, so each width takes one of the fills
+@pytest.mark.parametrize(
+    ("dtype", "own_fill"), [("U9", True), ("U100", False)], ids=["U9, own fill", "U100, default fill"]
+)
+def test_kernel_matches_group_loop_on_strings(impl, rng, kernel, jitted, dtype, own_fill):
+    """The kernels that count in a hash table or compare strings take them
+    from python and from compiled code; a tie of the mode goes to the
+    smallest string, a skipped row counts nothing, a group without a value
+    holds the fill - a string where the kernel answers strings, a number
+    for a count or a position."""
     group_idx = rng.integers(-1, 40, 500)
     values = ORDERED_WORDS.astype(dtype)[rng.integers(0, len(ORDERED_WORDS), 500)]
     function = getattr(npg_numba, kernel)
+    fill_value = None
+    if own_fill:
+        fill_value = 7 if kernel.removeprefix("nan") in ("nunique", "argmin", "argmax") else "zz"
 
     @nb.njit
     def call(group_idx, values, size, fill_value, skip_negative_idx):
         return function(group_idx, values, size, fill_value, skip_negative_idx)
 
-    actual = (call if jitted else function)(group_idx, values, 41, None, True)
-    desired = aggregate_ref(group_idx, values, func=kernel, size=41, skip_negative_idx=True)
+    actual = (call if jitted else function)(group_idx, values, 41, fill_value, True)
+    filled = {} if fill_value is None else {"fill_value": fill_value}
+    desired = aggregate_ref(group_idx, values, func=kernel, size=41, skip_negative_idx=True, **filled)
     np.testing.assert_array_equal(actual, desired)
 
 
