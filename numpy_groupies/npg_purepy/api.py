@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
-    check_fill_kind,
     check_result_fill_value,
     resolve_call_fill_value,
     resolve_fill_value,
@@ -75,6 +74,7 @@ from numpy_groupies.validation import (
     OutOfRangeError,
     check_callable_results_are_strings,
     check_complex_dtype,
+    check_fill_kind,
     check_function_arguments,
     check_group_idx_rows,
     check_integer_variance_span_overflow,

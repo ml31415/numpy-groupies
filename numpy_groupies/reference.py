@@ -75,7 +75,6 @@ from numpy_groupies.validation import (
     check_result_fits_memory,
     check_size_is_integer,
     check_string_function,
-    check_temporal_dtype,
     fill_unit_refusal,
     name_dtype,
     object_column_refusal,
@@ -1139,7 +1138,6 @@ def _refuse_a_fill_or_dtype(
     if name in _REF_FLAGS:
         check_fill_is_one_value(name, fill_value, bool)
     check_requested_dtype(name, dtype, values_dtype)
-    check_temporal_dtype(name, dtype, values_dtype)
     if name in _REF_FUNCS and values_dtype is not None:
         # a real dtype would drop the imaginary part of a complex result
         check_complex_dtype(values_dtype, dtype, name)
@@ -1361,7 +1359,6 @@ def _check_call_before_the_loop(
     )
     if values_dtype is None:
         check_requested_dtype(name, dtype, a.dtype)
-        check_temporal_dtype(name, dtype, a.dtype)
         if not is_callers:
             check_fill_kind(fill_value, a.dtype)
             check_complex_dtype(a.dtype, dtype, name)

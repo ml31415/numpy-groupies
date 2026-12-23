@@ -203,6 +203,9 @@ fixed_result_types: dict[str, type] = {
 # functions with a non-complex result for complex input
 complex_real_result = frozenset(fixed_result_types) | forced_real_float_types
 
+# the functions whose result is made of values of the group (``has_values_result``), plain and nan forms
+values_result_functions = frozenset(name for name in _with_nan_variants(FUNCTIONS) if has_values_result(name))
+
 # the own arguments of every function, read by the njit kernels and the python entry points
 FUNC_EXTRAS: dict[str, Extras] = {
     **{name: spec.extras for name, spec in FUNCTIONS.items() if spec.extras},

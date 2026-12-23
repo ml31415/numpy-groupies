@@ -8,8 +8,9 @@ before numpy is known to be available, and has to work without it.
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Hashable
-from typing import TYPE_CHECKING, cast
+import inspect
+from collections.abc import Callable, Sized
+from typing import TYPE_CHECKING, ParamSpec, TypeVar, cast
 
 from numpy_groupies.functions import (
     default_fill_values,
@@ -32,14 +33,10 @@ from numpy_groupies.validation import (
     check_filling_with_none,
     check_position_or_count_fill,
     check_requested_dtype,
-    check_temporal_dtype,
-    # (re-exported for the kernels of the numba implementation)
-    fill_kind_refusal,  # noqa: F401
     holds_nan,
     is_complex_dtype,
     is_integer_dtype,
     is_string_dtype,
-    position_or_count_refusal,  # noqa: F401
     resolve_dtype_kind,
     resolve_position_or_count_fill,
     resolve_result_fill_number,
@@ -50,6 +47,9 @@ if TYPE_CHECKING:
     import numpy.typing as npt
 
     from numpy_groupies.typing import AFillValue, AScalar
+
+P = ParamSpec("P")
+R = TypeVar("R")
 
 
 def nan_of(dtype: npt.DTypeLike | None) -> AScalar:
@@ -137,38 +137,6 @@ def check_boolean(x: AFillValue) -> None:
         raise ValueError(FILL_NOT_BOOLEAN)
 
 
-def resolve_dtype_fill_value(
-    fill_value: AFillValue, dtype: npt.DTypeLike
-) -> AFillValue | np.generic | npt.NDArray[np.generic]:
-    """The fill value as the scalar of the output dtype (a sequence as its array); refused where
-    the dtype does not take it.  No function-specific rule.
-    """
-    import numpy as np
-
-    out_dtype: np.dtype = np.dtype(dtype)
-    if is_string_dtype(out_dtype) and isinstance(fill_value, (list, tuple, np.ndarray)) and len(fill_value):
-        # numpy would make the one string of the whole sequence
-        raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
-    if is_string_dtype(out_dtype) and not isinstance(fill_value, (list, tuple, np.ndarray)):
-        # numpy makes a string of anything, a nan as well - a fill that is
-        # none is refused, and one the result would cut short
-        if not isinstance(fill_value, str):
-            raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
-        width = out_dtype.itemsize // np.dtype("U1").itemsize
-        if len(fill_value) > width:
-            raise LossyConversionError(FILL_STRING_TOO_LONG.format(fill=fill_value, width=width))
-        return str(fill_value)
-    if issubclass(out_dtype.type, np.bool_) and not isinstance(fill_value, (list, tuple, np.ndarray)):
-        # a sequence fill (the sorting function) is no boolean and need not be one
-        check_boolean(fill_value)
-        return np.bool_(fill_value)
-    try:
-        held: AFillValue | np.generic | npt.NDArray[np.generic] = out_dtype.type(fill_value)
-    except (ValueError, TypeError, OverflowError) as err:
-        raise ValueError(FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__)) from err
-    return held
-
-
 def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None) -> None:
     """Refuse a fill the requested dtype does not hold, and a fill of a flag that is no flag:
     the two results known before the input.  Callables are held to their requested dtype too."""
@@ -179,42 +147,49 @@ def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.D
     resolve_result_fill_number(resolve_fill_value(key, fill_value, target), target, requested=True)
 
 
+def memoize_by_fill(resolve: Callable[P, R]) -> Callable[P, R]:
+    """``resolve``, a resolution of positional arguments only (``/``) among them a ``fill_value``, memoized for
+    hashable arguments with the type of the fill (of each item of a tuple fill) in the key: ``5 == 5.0`` and
+    ``1 == True`` hash alike.
+
+    A call whose arguments do not hash - an unhashable fill or dtype, a duration of numpy's generic unit (a
+    ``ValueError``), a date of a unit with a count whose hash overflows (an ``OverflowError``) - is resolved
+    without the memo; a refusal is never memoized.
+    """
+    fill_index = list(inspect.signature(resolve).parameters).index("fill_value")
+    resolve_positional = cast("Callable[..., R]", resolve)
+
+    def resolve_keyed(fill_types: object, *args: object) -> R:
+        # (``fill_types`` is a part of the key alone)
+        return resolve_positional(*args)
+
+    resolve_cached = cast("Callable[..., R]", functools.lru_cache(maxsize=256)(resolve_keyed))
+
+    def resolve_memoized(*args: object) -> R:
+        fill_value = args[fill_index]
+        fill_types = tuple(map(type, fill_value)) if isinstance(fill_value, tuple) else type(fill_value)
+        try:
+            return resolve_cached(fill_types, *args)
+        except (TypeError, ValueError, OverflowError):
+            # an argument that does not hash, or a refusal of the resolution: raised anew below, without the memo
+            pass
+        return resolve_positional(*args)
+
+    return cast("Callable[P, R]", functools.wraps(resolve)(resolve_memoized))
+
+
+@memoize_by_fill
 def resolve_call_fill_value(
-    func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None
+    func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None, /
 ) -> AFillValue:
-    """The fill value as the call takes it, after the checks that need no input: ``None``, the kind of the
-    fill against the values (where they have a dtype, of a named function), the integer rule of positions and
-    counts, the requested dtype against the function, and the fill against the requested dtype.
+    """The fill value as the call takes it, after the checks that need no input, in this order: ``None``, the
+    kind of the fill against the values (where they have a dtype, of a named function), the integer rule of
+    positions and counts, a flag's fill of one value, the requested dtype against the function and the values
+    (``validation.check_requested_dtype``), and the fill against the requested dtype.
 
     Positions and counts take the integer the fill is decided to be
-    (``validation.resolve_position_or_count_fill``).  Memoized for hashable arguments, the type of the fill
-    in the key (``5 == 5.0``); refusals are not cached.
+    (``validation.resolve_position_or_count_fill``).  Memoized (``memoize_by_fill``).
     """
-    key = (func_name, fill_value, type(fill_value), dtype, values_dtype)
-    try:
-        hash(key)
-    except (TypeError, ValueError, OverflowError):
-        # an unhashable fill or dtype, a duration of the generic unit (a ValueError), a date of a unit
-        # with a count whose hash overflows (an OverflowError): no memo
-        return _resolve_call_fill_value(func_name, fill_value, dtype, values_dtype)
-    return _resolve_call_fill_value_cached(*cast("tuple[Hashable, ...]", key))
-
-
-@functools.lru_cache(maxsize=256)
-def _resolve_call_fill_value_cached(
-    func_name: Hashable, fill_value: Hashable, fill_type: Hashable, dtype: Hashable, values_dtype: Hashable
-) -> AFillValue:
-    return _resolve_call_fill_value(
-        func_name,
-        cast("AFillValue", fill_value),
-        cast("npt.DTypeLike | None", dtype),
-        cast("npt.DTypeLike | None", values_dtype),
-    )
-
-
-def _resolve_call_fill_value(
-    func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None
-) -> AFillValue:
     if fill_value is None:
         check_filling_with_none(fill_value_key(cast("str | Callable[..., AScalar]", func_name)))
     if values_dtype is not None and not callable(func_name):
@@ -225,7 +200,6 @@ def _resolve_call_fill_value(
     if has_flag_result(func_name):
         check_fill_is_one_value(func_name, fill_value, bool)
     check_requested_dtype(func_name, dtype, values_dtype)
-    check_temporal_dtype(func_name, dtype, values_dtype)
     check_requested_fill(func_name, fill_value, dtype)
     return resolve_position_or_count_fill(func_name, fill_value)
 
@@ -237,10 +211,35 @@ def check_result_fill_value(
     *,
     requested: bool,
 ) -> None:
-    """Refuse a fill value the result of ``dtype`` does not hold (``resolve_result_fill_number``);
-    a flag's fill is checked against ``bool``.  ``requested``: the dtype is the caller's."""
+    """Refuse a fill value the result of ``dtype`` does not hold: a number by ``resolve_result_fill_number``,
+    a flag's fill against ``bool``; among strings anything but a string no longer than they are; in any other
+    dtype a fill numpy does not convert into it.  ``requested``: the dtype is the caller's."""
     check_fill_is_one_value(func, fill_value, dtype)
     if has_flag_result(func):
         resolve_result_fill_number(fill_value, bool, requested=True)
         return
-    resolve_dtype_fill_value(resolve_result_fill_number(fill_value, dtype, requested), dtype)
+    number = resolve_result_fill_number(fill_value, dtype, requested)
+    import numpy as np
+
+    out_dtype: np.dtype = np.dtype(dtype)
+    is_sequence = isinstance(number, (list, tuple, np.ndarray))
+    if is_string_dtype(out_dtype) and is_sequence and len(cast("Sized", number)):
+        # numpy would make the one string of the whole sequence
+        raise ValueError(FILL_NOT_A_STRING.format(fill=number))
+    if is_string_dtype(out_dtype) and not is_sequence:
+        # numpy makes a string of anything, a nan as well - a fill that is
+        # none is refused, and one the result would cut short
+        if not isinstance(number, str):
+            raise ValueError(FILL_NOT_A_STRING.format(fill=number))
+        width = out_dtype.itemsize // np.dtype("U1").itemsize
+        if len(number) > width:
+            raise LossyConversionError(FILL_STRING_TOO_LONG.format(fill=number, width=width))
+        return
+    if issubclass(out_dtype.type, np.bool_) and not is_sequence:
+        # a sequence fill (the sorting function) is no boolean and need not be one
+        check_boolean(number)
+        return
+    try:
+        out_dtype.type(number)
+    except (ValueError, TypeError, OverflowError) as err:
+        raise ValueError(FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__)) from err

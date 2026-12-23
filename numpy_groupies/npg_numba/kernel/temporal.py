@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 import numba as nb
 import numpy as np
 
-from numpy_groupies.dtypes import TEMPORAL_KINDS
 from numpy_groupies.exact import cut_towards_zero
 from numpy_groupies.functions import func_extras
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
@@ -42,6 +41,7 @@ from numpy_groupies.validation import (
     KERNEL_TEMPORAL_ON_TICKS,
     KERNEL_TEMPORAL_REFUSED,
     KIND_WORDS,
+    TEMPORAL_KINDS,
     LossyConversionError,
     OutOfRangeError,
     fill_unit_refusal,

@@ -11,17 +11,10 @@ import numba as nb
 import numpy as np
 
 from numpy_groupies.dtypes import (
-    TEMPORAL_KINDS,
     is_temporal_input,
     widen_strings,
 )
-from numpy_groupies.fills import (
-    check_fill_kind,
-    check_position_or_count_fill,
-    fill_kind_refusal,
-    position_or_count_refusal,
-    unwrap_scalar_fill,
-)
+from numpy_groupies.fills import unwrap_scalar_fill
 from numpy_groupies.functions import Extras, ExtraValue, func_extras
 from numpy_groupies.npg_numba.jit import register_overload
 from numpy_groupies.npg_numba.kernel.checks import (
@@ -59,12 +52,17 @@ from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
+    TEMPORAL_KINDS,
+    check_fill_kind,
+    check_position_or_count_fill,
     check_size_is_integer,
     check_string_function,
+    fill_kind_refusal,
     is_beyond_float_range,
     is_integer_dtype,
     is_numeric_dtype,
     is_string_dtype,
+    position_or_count_refusal,
 )
 
 # the defaults of the own arguments of the operations, as in
@@ -148,7 +146,7 @@ def _python_prologue(
             fill_value = temporal_fill_scalar(fill_value, out_dtype, default_is_nat)
         else:
             # a kernel takes no dtype: the answer widens for the fill
-            filled_dtype, held_fill = resolve_fill_plan(stub_name, out_dtype, fill_value, requested=False)
+            filled_dtype, held_fill = resolve_fill_plan(stub_name, out_dtype, fill_value, False)  # (no dtype requested)
             fill_value = cast("AFillScalar", held_fill)
             if filled_dtype != out_dtype:
                 aux_dtype = np.promote_types(aux_dtype, filled_dtype)

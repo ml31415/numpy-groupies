@@ -32,10 +32,7 @@ from numpy_groupies.dtypes import (
     scalar_dtype,
     widen_strings,
 )
-from numpy_groupies.fills import (
-    DEFAULT_FILL_VALUE,
-    check_fill_kind,
-)
+from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.functions import EXTREMES, ExtraValues, func_extras
 from numpy_groupies.inputs import (
     cast_unsigned_positions,
@@ -82,8 +79,9 @@ from numpy_groupies.temporal import build_temporal_op
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
     DefaultFillMarker,
+    check_fill_kind,
     check_quantile_arguments,
-    check_requested_dtype_of_callable_result_kinds,
+    check_requested_dtype_of_result_kinds,
     check_scalar_input,
     check_topk_input,
     check_topk_shape,
@@ -135,7 +133,8 @@ def _resolve_dtype_fill_plan(
     # reads it into its array, which may take the fast path
     check_fill_kind(fill_value, a_dtype)
     out_dtype = resolve_output_dtype(dtype, func, a_dtype, n)
-    return resolve_fill_plan(func, out_dtype, fill_value, requested=dtype is not None)
+    # (positional: the plan is memoized by its arguments; the last one says whether the dtype is requested)
+    return resolve_fill_plan(func, out_dtype, fill_value, dtype is not None)
 
 
 @functools.lru_cache(maxsize=256)
@@ -537,7 +536,7 @@ def _is_stored_by_group_loop(result_dtype: np.dtype | None, dtype: npt.DTypeLike
     """Whether the loop over the groups stores a result of ``result_dtype`` in its array of the dtype asked for
     (``None``: of the result's own): a number or a flag in an array of numbers or flags numba computes in, which
     has no ``float16`` (a dtype that does not hold the kind of the result is refused before:
-    ``validation.check_requested_dtype_of_callable_result_kinds``).  No date, duration, string or object, and no
+    ``validation.check_requested_dtype_of_result_kinds``).  No date, duration, string or object, and no
     integer in an integer dtype with values the dtype of the results does not hold (``int64`` results in ``uint64``):
     the loop would wrap them, and computed in the dtype of the results it would not hold the fill
     (``_resolve_computing_dtype``)."""
@@ -689,7 +688,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         if dtype is not None and result_dtype is not None:
             # the kind of the results is known before the loop: a dtype asked for that does not hold it is refused
             # here, in the words numpy refuses it in once the callable has run
-            check_requested_dtype_of_callable_result_kinds(func, dtype, {result_dtype.kind}, scalar_dtype(a))
+            check_requested_dtype_of_result_kinds(func, dtype, {result_dtype.kind}, scalar_dtype(a))
         if not _is_stored_by_group_loop(result_dtype, dtype):
             # the loop cannot call the callable for these values (a function numba fails to compile for them,
             # an explicit signature that does not fit them, a function of object mode), or cannot store its
