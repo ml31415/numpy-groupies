@@ -19,7 +19,7 @@ from numpy_groupies.dtypes import (
     widen_strings,
 )
 from numpy_groupies.entry import resolve_call_arguments, resolve_operation
-from numpy_groupies.fills import DEFAULT_FILL_VALUE, resolve_fill_value
+from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.functions import aggregate_common_doc, has_one_result_per_item, has_position_result
 from numpy_groupies.inputs import (
     check_call_result_fits_memory,
@@ -36,14 +36,11 @@ from numpy_groupies.inputs import (
 )
 from numpy_groupies.npg_numpy.dispatching import dispatch
 from numpy_groupies.registry import FuncName
-from numpy_groupies.temporal import check_temporal_position_fill
+from numpy_groupies.temporal import resolve_temporal_fill_and_marker
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
     NAN_VERSION_SCALAR,
     OUT_ONLY_NUMBA,
-    check_complex_dtype,
-    check_fill_kind,
-    check_requested_dtype,
     check_scalar_input,
     check_size_is_integer,
     check_topk_input,
@@ -94,14 +91,14 @@ def _aggregate(
         raise NotImplementedError(OUT_ONLY_NUMBA)
 
     funcname, op, temporal_op = resolve_operation(dispatch, func)
-    # an object column is a column of strings, any other one in native byte order, and a sequence the array of
-    # it, before anything asks for their dtype; the fill, the dtype and the function's own arguments are checked
-    # before the input, as in every implementation
+    # an object column is a column of strings, any other one in native byte order, and a sequence or a python
+    # number the array of it, before anything asks for their dtype; the fill, the dtype and the function's own
+    # arguments are checked before the input, as in every implementation
     a = read_values(a)
     values_dtype = getattr(a, "dtype", None)
     fill_value, kwargs = resolve_call_arguments(funcname, fill_value, dtype, values_dtype, kwargs)
     if values_dtype is None:
-        # a python number, or a sequence numpy reads as objects
+        # a sequence or a number numpy reads as objects
         a = resolve_values(a)
     check_size_is_integer(size)
     requested = dtype is not None
@@ -159,13 +156,7 @@ def _aggregate(
 
     # temporal values run on their int64 ticks, through the package's own functions only
     if temporal_op is not None and is_temporal_input(a):
-        if has_position_result(funcname):
-            # resolved here so that absent groups are marked as for numbers
-            fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
-        check_temporal_position_fill(funcname, fill_value, dtype)
-        # (an answer of dates or of their positions and counts: a tick a group)
-        check_call_result_fits_memory(validated, size, axis, funcname, scalar_dtype(a).itemsize)
-        marker = position_marker(validated, fill_value)
+        fill_value, marker = resolve_temporal_fill_and_marker(funcname, fill_value, dtype, validated, size, axis)
         ret, fill_in_result = temporal_op(
             group_idx,
             a,
@@ -195,12 +186,6 @@ def _aggregate(
         a = widen_strings(a, funcname, fill_value, dtype)
         # n_rows, not flat_size: the overflow guess counts rows
         out_dtype = resolve_output_dtype_for_input(dtype, funcname, a, n_rows)
-        if not hasattr(a, "dtype"):
-            # a python number has no dtype at the entry: the dtype asked for is asked of the one numpy gives it,
-            # and the kind of the fill of a value of no dtype
-            check_requested_dtype(funcname, dtype, scalar_dtype(a))
-            check_complex_dtype(scalar_dtype(a), dtype, funcname)
-            check_fill_kind(fill_value, None)
         dtype, fill_value = resolve_dtype_and_fill(funcname, out_dtype, fill_value, requested)
         # (a row of k values a group of a topk)
         check_call_result_fits_memory(

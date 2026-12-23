@@ -13,15 +13,16 @@ from typing import Any, NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import is_temporal_scalar, is_tick_number
+from numpy_groupies.dtypes import is_temporal_scalar, is_tick_number, scalar_dtype
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     resolve_fill_value,
     unwrap_scalar_fill,
 )
 from numpy_groupies.functions import has_count_result, has_position_result
+from numpy_groupies.inputs import check_call_result_fits_memory, position_marker
 from numpy_groupies.registry import function_names, missing_impl_error
-from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
+from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder, ValidatedInput
 from numpy_groupies.validation import (
     TEMPORAL_FUNCTION_REFUSED,
     VALUES_DTYPE_FUNCTIONS,
@@ -195,6 +196,29 @@ def check_temporal_position_fill(func_name: object, fill_value: AFillValue, dtyp
     """
     if dtype is None and (has_position_result(func_name) or has_count_result(func_name)):
         resolve_result_fill_number(fill_value, np.intp, requested=True)
+
+
+def resolve_temporal_fill_and_marker(
+    funcname: str | Callable[..., AScalar],
+    fill_value: AFillValue,
+    dtype: npt.DTypeLike | None,
+    validated: ValidatedInput,
+    size: Any,
+    axis: int | None,
+) -> tuple[AFillValue, AFillValue]:
+    """The fill of a validated call of dates or durations, and the fill that marks its absent groups for the
+    temporal operation (``inputs.position_marker``), checked before the operation runs: the default fill of a
+    position resolved in intp, so that absent groups are marked as for numbers; the fill of a position or a
+    count held by intp (``check_temporal_position_fill``); the result, a tick a group, in the memory
+    (``inputs.check_call_result_fits_memory``).
+    Example: the argmax of dates along an axis with ``fill_value=3`` is marked with ``-1``, which no position
+    is; with the default fill it is filled and marked with ``-1``.
+    """
+    if has_position_result(funcname):
+        fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
+    check_temporal_position_fill(funcname, fill_value, dtype)
+    check_call_result_fits_memory(validated, size, axis, funcname, scalar_dtype(validated.a).itemsize)
+    return fill_value, position_marker(validated, fill_value)
 
 
 def _count_attoseconds(tick: int, dtype: np.dtype) -> int:

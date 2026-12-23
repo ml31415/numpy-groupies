@@ -44,7 +44,7 @@ from numpy_groupies.inputs import (
 from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.checks import narrow_results, resolve_fill_plan
-from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS, is_float16_fill, round_float16
+from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS, round_float16, widen_float16
 from numpy_groupies.npg_numba.mt import (
     GROUP_MT_MIN_VALUES,
     group_chunk_count,
@@ -80,9 +80,6 @@ from numpy_groupies.temporal import build_temporal_op
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
     DefaultFillMarker,
-    check_complex_dtype,
-    check_fill_kind,
-    check_requested_dtype,
     check_requested_dtype_of_result_kinds,
     check_scalar_input,
     check_topk_input,
@@ -103,6 +100,8 @@ _N_DEPENDENT_FUNCS = frozenset(("sum", "nansum", "cumsum", "nancumsum"))
 # holds is computed in float32, which holds that dtype and every float16 fill
 _FLOAT16 = np.dtype(np.float16)
 _FLOAT16_NARROWING = Narrowing(np.dtype(np.float32), _FLOAT16, True)
+# the narrowings of a call without a dtype asked for
+_NO_NARROWINGS: tuple[Narrowing | None, Narrowing | None] = (None, None)
 
 # the dtypes and fill values that can be a key of the plan cache (a list
 # cannot: the cache raises a TypeError)
@@ -123,17 +122,9 @@ def _resolve_dtype_fill_plan(
     dtype: npt.DTypeLike | None,
     fill_value: AFillValue,
     n: int,
-    scalar: bool,
 ) -> tuple[np.dtype, AFillValue]:
     """The dtype of the answer and the fill of a call: the dtype asked for,
     or the derived one widened for the fill (``resolve_fill_plan``)."""
-    if scalar:
-        # a python number has no dtype at the entry: the kind of the fill and the dtype asked for are asked of
-        # the one numpy gives it
-        check_fill_kind(fill_value, a_dtype)
-        check_scalar_input(func)
-        check_requested_dtype(func, dtype, a_dtype)
-        check_complex_dtype(a_dtype, dtype, func)
     out_dtype = resolve_output_dtype(dtype, func, a_dtype, n)
     # (positional: the plan is memoized by its arguments; the last one says whether the dtype is requested)
     return resolve_fill_plan(func, out_dtype, fill_value, dtype is not None)
@@ -147,9 +138,8 @@ def _dtype_fill_plan_cached(
     fill_value: _HashableFillValue,
     fill_types: _FillTypes,
     n: int,
-    scalar: bool,
 ) -> tuple[np.dtype, AFillValue]:
-    return _resolve_dtype_fill_plan(func, a_dtype, dtype, fill_value, n, scalar)
+    return _resolve_dtype_fill_plan(func, a_dtype, dtype, fill_value, n)
 
 
 def _dtype_fill_plan(
@@ -158,7 +148,6 @@ def _dtype_fill_plan(
     dtype: npt.DTypeLike | None,
     fill_value: AFillValue,
     n: int,
-    scalar: bool,
 ) -> tuple[np.dtype, AFillValue]:
     """``_resolve_dtype_fill_plan``, memoized.  ``n`` is the number of the
     rows by which the integer sums widen, else 0.  An unhashable argument raises a
@@ -169,11 +158,11 @@ def _dtype_fill_plan(
     fill_types: _FillTypes = tuple(map(type, fill_value)) if isinstance(fill_value, tuple) else type(fill_value)
     try:
         return _dtype_fill_plan_cached(
-            func, a_dtype, cast("_KeyedDType", dtype), cast("_HashableFillValue", fill_value), fill_types, n, scalar
+            func, a_dtype, cast("_KeyedDType", dtype), cast("_HashableFillValue", fill_value), fill_types, n
         )
     except ValueError:
         # (a refusal of the resolution is raised anew by it)
-        return _resolve_dtype_fill_plan(func, a_dtype, dtype, fill_value, n, scalar)
+        return _resolve_dtype_fill_plan(func, a_dtype, dtype, fill_value, n)
 
 
 def _resolve_aux_dtype(
@@ -201,6 +190,12 @@ def _should_fall_back(handle: KernelHandle, a: AValue) -> bool:
     if handle.placeable is not None:
         return not handle.placeable(getattr(a, "dtype", None))
     return getattr(getattr(a, "dtype", None), "kind", "") == "c"
+
+
+def _widen_real_into_complex(a: npt.NDArray[np.number], dtype: npt.DTypeLike) -> npt.NDArray[np.number]:
+    """The real values of an extreme asked for in a complex dtype as the complex values of them, in the complex
+    dtype that holds them: an integer result is rounded into a narrower one through it, twice."""
+    return a.astype(np.promote_types(a.dtype, dtype))
 
 
 def _driver_fill(handle: KernelHandle, fill_value: AFillValue) -> AFillScalar:
@@ -274,6 +269,139 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
 
         return compose_result_with_placeholders(compute, narrowing, func, fill_value)
 
+    def hand_over(
+        group_idx: npt.NDArray[np.integer],
+        a: AValue,
+        size: int | tuple[int, ...] | npt.NDArray[np.integer] | None,
+        fill_value: AFillValue,
+        order: RavelOrder,
+        dtype: npt.DTypeLike | None,
+        axis: int | None,
+        skip_negative_idx: bool,
+        extra: ExtraValues,
+        kwargs: dict[str, Any],
+    ) -> AResult:
+        """The result of values the driver cannot take (``_should_fall_back``): of ``handle.fallback``, which
+        takes the own arguments by name, or the refusal of the operation (``handle.refusal``)."""
+        if handle.fallback is None:
+            raise TypeError(handle.refusal)
+        own = dict(zip(extra_names, extra, strict=True))
+        return handle.fallback(
+            group_idx,
+            a,
+            func,
+            size,
+            fill_value,
+            order,
+            dtype,
+            axis,
+            skip_negative_idx=skip_negative_idx,
+            **own,
+            **kwargs,
+        )
+
+    def finish_driver_result(ret: AResult, rounds_to_float16: bool, narrowing_after: Narrowing | None) -> AResult:
+        """The result of the driver in the dtype of the call: rounded back to float16 where its values were
+        widened from it (``widen_float16``), then cast into the dtype asked for where it was computed in another
+        one (``resolve_narrowings``)."""
+        if rounds_to_float16:
+            ret = round_float16(ret)
+        return ret if narrowing_after is None else narrow_results(ret, narrowing_after.requested)
+
+    def aggregate_validated(
+        group_idx: npt.NDArray[np.integer],
+        a: AValue,
+        size: int | tuple[int, ...] | npt.NDArray[np.integer] | None,
+        fill_value: AFillValue,
+        order: RavelOrder,
+        dtype: npt.DTypeLike | None,
+        axis: int | None,
+        skip_negative_idx: bool,
+        extra: ExtraValues,
+        kwargs: dict[str, Any],
+        rounds_to_float16: bool,
+    ) -> AResult:
+        """The result of any call: validated (``inputs.validate_input``) into flat labels and values, the
+        driver called on them, and the result shaped (``inputs.finish_result``) and brought into the dtype of the
+        call (``finish_driver_result``)."""
+        validated = validate_input(
+            group_idx,
+            a,
+            size=size,
+            order=order,
+            axis=axis,
+            check_bounds=False,
+            func_name=resolve_name(func, aliasing),
+            skip_negative_idx=skip_negative_idx,
+        )
+        call_idx, call_a = group_idx, a
+        group_idx, a, flat_size, ndim_idx = validated[:4]
+        # a narrower dtype, and a wider one of an extreme of floats: computed in the derived one
+        narrowing, narrowing_after = (
+            _NO_NARROWINGS if dtype is None else resolve_narrowings(dtype, scalar_dtype(a), len(group_idx), fill_value)
+        )
+        if narrowing_after is not None:
+            if not narrowing_after.holds_fill:
+                return compose_narrowed_result_with_placeholders(
+                    narrowing_after, call_idx, call_a, size, fill_value, order, axis, skip_negative_idx, extra, kwargs
+                )
+            dtype = narrowing_after.computing
+        if func == "topk":
+            # a group index of more dimensions is refused, as in the numpy
+            # implementation
+            check_topk_input(ndim_idx)
+
+        scalar = is_scalar_input(a)
+        a_key = scalar_dtype(a) if scalar else cast("npt.NDArray[np.generic]", a).dtype
+        n_key = len(group_idx) if (is_row_count_dependent and a_key in _N_DEPENDENT_ADTYPES) else 0
+        # the positions of an unsigned dtype are found in intp, and take the
+        # dtype and the fill of the caller once shaped
+        dtype, fill_value, unsigned_positions = resolve_positions_dtype(func, dtype, fill_value)
+        if scalar:
+            check_scalar_input(func)
+        try:
+            dtype, fill_value = _dtype_fill_plan(func, a_key, dtype, fill_value, n_key)
+        except TypeError:
+            # unhashable dtype/fill_value - resolve without the cache
+            dtype, fill_value = _resolve_dtype_fill_plan(func, a_key, dtype, fill_value, n_key)
+        # (a row of k values a group of a topk)
+        check_call_result_fits_memory(
+            validated, size, axis, func, np.dtype(dtype).itemsize * (int(extra[0]) if func == "topk" else 1)
+        )
+        if scalar:
+            # a scalar reaches the driver as a full column of it (only sum, prod and len take one)
+            a = np.full(len(group_idx), a)
+        group_idx = np.ascontiguousarray(group_idx)
+        a = np.ascontiguousarray(a)
+        ret = driver_call(
+            group_idx,
+            a,
+            flat_size,
+            dtype,
+            _resolve_aux_dtype(handle, a_key, dtype, narrowing),
+            _driver_fill(handle, position_marker(validated, fill_value)),
+            extra,
+            skip_negative_idx,
+        )
+        if handle.post is not None:
+            ret = handle.post(ret, group_idx, fill_value)
+        else:
+            ret = cast(AResult, ret)
+        ret = finish_result(
+            ret,
+            validated,
+            fill_value,
+            order,
+            axis,
+            func,
+            unsigned_positions=unsigned_positions,
+            topk_count=int(extra[0]) if func == "topk" else None,
+        )
+        if rounds_to_float16 or narrowing_after is not None:
+            # (no dtype was asked for where the result is rounded back to float16: no unsigned positions)
+            ret = finish_driver_result(ret, rounds_to_float16, narrowing_after)
+        return ret
+
     def aggregate(
         group_idx: npt.NDArray[np.integer],
         a: AValue,
@@ -285,6 +413,8 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         skip_negative_idx: bool = False,
         **kwargs: Any,
     ) -> AResult:
+        """The result of a call: the values made ready for the driver, then flat labels and values of one length
+        in one compiled call, any other call validated first (``aggregate_validated``)."""
         # (a call that names no own argument pays nothing for the defaults)
         extra = extra_defaults
         if kwargs and extra_names:
@@ -293,42 +423,18 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             # of the dtype the driver is compiled for: a number, or a string
             fill_value = "" if is_string_dtype(getattr(a, "dtype", None)) else 0
         a = widen_strings(a, func, fill_value, dtype)
-        # numba has no float16: the values are widened to float32 exactly and
-        # the answer rounded back after the kernel (the collecting function
-        # hands its values out as they are)
-        is16 = not handle.assembles and getattr(a, "dtype", None) == np.float16
-        if is16:
-            a = cast("npt.NDArray[np.number]", a).astype(np.float32)
-        # asked of the fill of the caller: the float32 the driver takes may
-        # round it onto the edge of the range of float16
-        rounds_to_float16 = is16 and dtype is None and is_float16_fill(fill_value)
+        rounds_to_float16 = False
+        if not handle.assembles:
+            # (the collecting function hands its values out as they are)
+            a, rounds_to_float16 = widen_float16(a, fill_value, dtype)
         if is_extreme and dtype is not None and is_complex_dtype(dtype) and _has_real_dtype(a):
-            # the extreme of real values asked for in a complex dtype is the
-            # one of the complex values of them, in the complex dtype that
-            # holds them: an integer result is rounded into a narrower one
-            # through it, twice
-            real = cast("npt.NDArray[np.number]", a)
-            a = real.astype(np.promote_types(real.dtype, dtype))
+            a = _widen_real_into_complex(cast("npt.NDArray[np.number]", a), dtype)
         if (handle.fallback is not None or handle.refusal is not None) and _should_fall_back(handle, a):
-            if handle.fallback is not None:
-                # (the fallback takes the own arguments by name)
-                own = dict(zip(extra_names, extra, strict=True))
-                return handle.fallback(
-                    group_idx,
-                    a,
-                    func,
-                    size,
-                    fill_value,
-                    order,
-                    dtype,
-                    axis,
-                    skip_negative_idx=skip_negative_idx,
-                    **own,
-                    **kwargs,
-                )
-            raise TypeError(handle.refusal)
-        # fast path: plain 1d input, everything checked in one compiled call;
-        # the rest falls through to the full validation
+            return hand_over(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx, extra, kwargs)
+        # the fast path, the point of this wrapper, written out here: plain 1d input, everything checked in one
+        # compiled call with the plan of the dtype and the fill memoized (as a function of its own, with the driver
+        # call of ``aggregate_validated`` shared, it cost 3-5 % of a call of 10 values; the tail is called only
+        # where it has something to do, for the same reason)
         if (
             # (a cumulative counts its groups itself: only without a size)
             (size is None or (type(size) is int and not handle.nton))
@@ -343,9 +449,9 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         ):
             a_key = a.dtype
             # a narrower dtype, and a wider one of an extreme of floats: computed in the derived one
-            narrowing = narrowing_after = None
-            if dtype is not None:
-                narrowing, narrowing_after = resolve_narrowings(dtype, a_key, len(group_idx), fill_value)
+            narrowing, narrowing_after = (
+                _NO_NARROWINGS if dtype is None else resolve_narrowings(dtype, a_key, len(group_idx), fill_value)
+            )
             if narrowing_after is not None and not narrowing_after.holds_fill:
                 return compose_narrowed_result_with_placeholders(
                     narrowing_after, group_idx, a, size, fill_value, order, axis, skip_negative_idx, extra, kwargs
@@ -355,15 +461,10 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             n_key = len(group_idx) if (is_row_count_dependent and a_key in _N_DEPENDENT_ADTYPES) else 0
             try:
                 plan_dtype, plan_fill = _dtype_fill_plan(
-                    func,
-                    a_key,
-                    dtype if narrowing_after is None else narrowing_after.computing,
-                    fill_value,
-                    n_key,
-                    False,
+                    func, a_key, dtype if narrowing_after is None else narrowing_after.computing, fill_value, n_key
                 )
             except TypeError:
-                # unhashable dtype/fill_value - resolve on the slow path
+                # unhashable dtype/fill_value - resolved on the validated path
                 plan_dtype = None
             if plan_dtype is not None:
                 ret = driver_call(
@@ -380,92 +481,12 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
                     ret = handle.post(ret, group_idx, plan_fill)
                 else:
                     ret = cast(AResult, ret)
-                if rounds_to_float16:
-                    ret = round_float16(ret)
-                if narrowing_after is not None:
-                    ret = narrow_results(ret, narrowing_after.requested)
+                if rounds_to_float16 or narrowing_after is not None:
+                    ret = finish_driver_result(ret, rounds_to_float16, narrowing_after)
                 return ret
-
-        validated = validate_input(
-            group_idx,
-            a,
-            size=size,
-            order=order,
-            axis=axis,
-            check_bounds=False,
-            func_name=resolve_name(func, aliasing),
-            skip_negative_idx=skip_negative_idx,
+        return aggregate_validated(
+            group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx, extra, kwargs, rounds_to_float16
         )
-        call_idx, call_a = group_idx, a
-        group_idx, a, flat_size, ndim_idx = validated[:4]
-        # a narrower dtype, and a wider one of an extreme of floats: computed in the derived one
-        narrowing = narrowing_after = None
-        if dtype is not None:
-            narrowing, narrowing_after = resolve_narrowings(dtype, scalar_dtype(a), len(group_idx), fill_value)
-        if narrowing_after is not None:
-            if not narrowing_after.holds_fill:
-                return compose_narrowed_result_with_placeholders(
-                    narrowing_after, call_idx, call_a, size, fill_value, order, axis, skip_negative_idx, extra, kwargs
-                )
-            dtype = narrowing_after.computing
-        if func == "topk":
-            # a group index of more dimensions is refused, as in the numpy
-            # implementation
-            check_topk_input(ndim_idx)
-
-        scalar = is_scalar_input(a)
-        # a scalar reaches the driver as a full column of it
-        a_key = scalar_dtype(a) if scalar else cast("npt.NDArray[np.generic]", a).dtype
-        n_key = len(group_idx) if (is_row_count_dependent and a_key in _N_DEPENDENT_ADTYPES) else 0
-        # the positions of an unsigned dtype are found in intp, and take the
-        # dtype and the fill of the caller once shaped
-        dtype, fill_value, unsigned_positions = resolve_positions_dtype(func, dtype, fill_value)
-        try:
-            dtype, fill_value = _dtype_fill_plan(func, a_key, dtype, fill_value, n_key, scalar)
-        except TypeError:
-            # unhashable dtype/fill_value - resolve without the cache
-            dtype, fill_value = _resolve_dtype_fill_plan(func, a_key, dtype, fill_value, n_key, scalar)
-        # (a row of k values a group of a topk)
-        check_call_result_fits_memory(
-            validated, size, axis, func, np.dtype(dtype).itemsize * (int(extra[0]) if func == "topk" else 1)
-        )
-        if scalar:
-            # (only sum, prod and len take a scalar; the plan refuses others)
-            a = np.full(len(group_idx), a)
-        group_idx = np.ascontiguousarray(group_idx)
-        a = np.ascontiguousarray(a)
-
-        ret = driver_call(
-            group_idx,
-            a,
-            flat_size,
-            dtype,
-            _resolve_aux_dtype(handle, a_key, dtype, narrowing),
-            _driver_fill(handle, position_marker(validated, fill_value)),
-            extra,
-            skip_negative_idx,
-        )
-        if handle.post is not None:
-            ret = handle.post(ret, group_idx, fill_value)
-        else:
-            ret = cast(AResult, ret)
-
-        ret = finish_result(
-            ret,
-            validated,
-            fill_value,
-            order,
-            axis,
-            func,
-            unsigned_positions=unsigned_positions,
-            topk_count=int(extra[0]) if func == "topk" else None,
-        )
-        if rounds_to_float16:
-            # (no dtype was asked for: no unsigned positions)
-            ret = round_float16(ret)
-        if narrowing_after is not None:
-            ret = narrow_results(ret, narrowing_after.requested)
-        return ret
 
     return aggregate
 
@@ -647,13 +668,11 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         if is_scalar_input(a):
             check_scalar_input(func)
 
-        # numba has no float16: the values survive the widening cast to
-        # float32 exactly, a float32 answer is rounded back to the dtype of
-        # the input - unless the fill is beyond the range of float16; an
-        # answer of another dtype is the callable's own
-        is16 = scalar_dtype(a) == np.float16
-        should_round_to_float16 = is16 and dtype is None and is_float16_fill(fill_value)
-        values_dtype = np.dtype(np.float32) if is16 else scalar_dtype(a)
+        call_dtype = scalar_dtype(a)
+        # numba has no float16: a float32 answer is rounded back to the dtype
+        # of the input, an answer of another dtype is the callable's own
+        a, rounds_to_float16 = widen_float16(a, fill_value, dtype)
+        values_dtype = scalar_dtype(a)
         # dates and strings the loop takes from no function the caller compiled
         signature = (
             None
@@ -664,14 +683,12 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         if dtype is not None and result_dtype is not None:
             # the kind of the results is known before the loop: a dtype asked for that does not hold it is refused
             # here, in the words numpy refuses it in once the callable has run
-            check_requested_dtype_of_result_kinds(func, dtype, {result_dtype.kind}, scalar_dtype(a))
+            check_requested_dtype_of_result_kinds(func, dtype, {result_dtype.kind}, call_dtype)
         if not _is_stored_by_group_loop(result_dtype, dtype):
             # the loop cannot call the callable for these values (a function numba fails to compile for them,
             # an explicit signature that does not fit them, a function of object mode), or cannot store its
             # result in the dtype asked for: the call goes to numpy as the caller made it
             return numpy_op(call_idx, call_a, size, fill_value, order, dtype, axis, skip_negative_idx)
-        if is16:
-            a = cast("npt.NDArray[np.number]", a).astype(np.float32)
         # the dtype of the results is the return type numba infers for the values, known before the loop runs:
         # the fill is judged by it before the callable is called, where the other implementations judge it after
         dtype, fill_value = resolve_callable_dtype_and_fill(
@@ -695,7 +712,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
             ret = narrow_results(ret, dtype)
 
         ret = shape_result(ret, validated, fill_value, order, axis, func)
-        if should_round_to_float16 and getattr(ret, "dtype", None) == np.float32:
+        if rounds_to_float16 and getattr(ret, "dtype", None) == np.float32:
             return round_float16(ret)
         return ret
 

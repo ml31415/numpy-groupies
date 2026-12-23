@@ -1005,13 +1005,12 @@ def _check_call_before_the_loop(
     cells of all the slices, the values of all of them.
     """
     values_dtype = getattr(a, "dtype", None)
-    is_python_number = isinstance(a, (int, float, complex))
     fill_value = unwrap_scalar_fill(fill_value)
     group_idx = _as_labels(group_idx)
     a = np.asarray(a)
-    if values_dtype is None and not is_python_number and a.dtype.kind != "O":
-        # a sequence is the array of it: its fill and the dtype asked for are checked as an array's, before the
-        # labels
+    if values_dtype is None and a.dtype.kind != "O":
+        # a sequence or a python number is the array of it: its fill and the dtype asked for are checked as an
+        # array's, before the labels
         values_dtype = a.dtype
     # canonical names only, no aliases; a numpy function or a builtin stands for its name
     name = _resolve_function_name(func)

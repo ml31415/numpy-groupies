@@ -87,11 +87,12 @@ def resolve_value_column(a: Any) -> Any:
 
 def read_values(a: Any) -> Any:
     """The values of a call as its entry asks them (``entry.resolve_call_arguments``): values of a dtype as
-    ``resolve_value_column`` reads them, a sequence as the array numpy reads of it - a list is the array of it -
-    and a python number as it is.
+    ``resolve_value_column`` reads them, a sequence or a python number as the array numpy reads of it - a list
+    is the array of it, a python number the array of no dimension.
 
-    A sequence numpy reads as objects, or not at all, stays as it is: it is refused after the fill and the
-    arguments are checked (``resolve_values``).  ``[1, 2]`` becomes ``array([1, 2])``, ``[1, None]`` stays.
+    A sequence or a number numpy reads as objects, or not at all, stays as it is: it is refused after the fill
+    and the arguments are checked (``resolve_values``).  ``[1, 2]`` becomes ``array([1, 2])``, ``5`` becomes
+    ``array(5)``, ``[1, None]`` and ``2**70`` stay.
     """
     dtype = getattr(a, "dtype", None)
     if dtype is not None:
@@ -99,8 +100,6 @@ def read_values(a: Any) -> Any:
             # (the array of most calls, as it is: no call of ``resolve_value_column`` on every call)
             return a
         return resolve_value_column(a)
-    if isinstance(a, (int, float, complex)):
-        return a
     try:
         values = np.asanyarray(a)
     except (TypeError, ValueError):
@@ -109,10 +108,10 @@ def read_values(a: Any) -> Any:
 
 
 def resolve_values(a: Any) -> Any:
-    """The values of a call as an array: a sequence numpy reads as objects follows the rule of an object column
-    (``resolve_value_column``); an array, a duck array and a python number as they are.
+    """The values of a call as an array: a sequence or a number numpy reads as objects follows the rule of an
+    object column (``resolve_value_column``); an array and a duck array as they are.
     """
-    if isinstance(a, (int, float, complex)) or is_duck_array(a):
+    if is_duck_array(a):
         return a
     return resolve_value_column(np.asanyarray(a))
 
