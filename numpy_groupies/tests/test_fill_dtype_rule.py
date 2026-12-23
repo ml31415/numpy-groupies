@@ -123,6 +123,12 @@ _WHOLE_FILLS = (5, np.int32(5), np.uint8(5), -1, True, np.bool_(True), np.array(
 # and no other: a fraction, a nan, an infinity, which is beyond every integer, a complex number, a string, a
 # sequence, a fraction of python, a duration (refused by the rules of its kind)
 _NOT_WHOLE_FILLS = (np.nan, 1.5, np.inf, 5 + 1j, "x", [1], (1,), np.array([1]), Fraction(5), np.timedelta64(5, "s"))
+_REFUSED_POSITION_FILLS = [
+    (GROUP_IDX, values, {"func": func, "fill_value": fill_value})
+    for values in (FLOATS, DATES)
+    for func in ("argmax", np.argmax, "nanlen", len)
+    for fill_value in _NOT_WHOLE_FILLS
+]
 
 
 # the calls of the sweep the reference refuses - labels, values and keywords,
@@ -156,12 +162,7 @@ _REFUSED_CALLS = [
         {"func": "first", "fill_value": 3.5 + 0j, "dtype": np.int8},
     ),
     # nor as the fill of a position or a count, of numbers and of dates alike
-    *[
-        (GROUP_IDX, values, {"func": func, "fill_value": fill_value})
-        for values in (FLOATS, DATES)
-        for func in ("argmax", np.argmax, "nanlen", len)
-        for fill_value in _NOT_WHOLE_FILLS
-    ],
+    *_REFUSED_POSITION_FILLS,
     # a float answer takes no integer dtype: of float or complex
     # values in any function, of a function that answers a float of integers
     *_calls(FLOATS)(
@@ -910,16 +911,23 @@ def _is_purepy_call_of_temporal_values(impl, call):
     return is_purepy(impl) and np.asarray(call[1]).dtype.kind in "mM"
 
 
+def _is_refused_position_fill(call):
+    """Whether the call is refused for a fill of a position or a count that is no whole number, which pure python
+    refuses before it looks at the values."""
+    return any(call is row for row in _REFUSED_POSITION_FILLS)
+
+
 @deselect_when(
     lambda impl, call: (
         is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
         or (is_purepy(impl) and isinstance(call[2].get("size"), np.ndarray))
         or (is_purepy(impl) and isinstance(call[2].get("size"), tuple) and call[2]["size"] == _SIZE_BEYOND_THE_MEMORY)
         or _is_purepy_moment_of_integers(impl, call)
-        or _is_purepy_call_of_temporal_values(impl, call)
+        or (_is_purepy_call_of_temporal_values(impl, call) and not _is_refused_position_fill(call))
     ),
     reason="pure python takes python number types alone, no array as the size and no sequence of sizes of valid "
-    "numbers, computes the moments of integers exactly (test_api) and knows no dates or durations",
+    "numbers, computes the moments of integers exactly (test_api) and knows no dates or durations, but refuses "
+    "the fill of a position or a count before it looks at the values",
 )
 @pytest.mark.parametrize("call", _REFUSED_CALLS, ids=_call_id)
 def test_backend_refuses_what_the_reference_refuses(impl, call):
