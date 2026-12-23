@@ -23,10 +23,15 @@ from numpy_groupies import npg_numba
 from numpy_groupies.exact import interpolate_ticks
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.npg_numba.kernel.temporal import temporal_fill_scalar, tick_fill
+from numpy_groupies.npg_numba.kernel.temporal import (
+    fit_temporal_tick,
+    plan_temporal_fill,
+    temporal_fill_scalar,
+    tick_fill,
+)
 from numpy_groupies.npg_numba.ops.order import _interpolate_ticks, _tick_pair_average
 from numpy_groupies.temporal import NAT_TICK as NAT
-from numpy_groupies.temporal import resolve_temporal_fill_tick
+from numpy_groupies.temporal import resolve_temporal_fill_tick, resolve_temporal_value_tick
 from numpy_groupies.tests.helpers import INT64
 from numpy_groupies.validation import INTERPOLATION_FRACTION_OUT_OF_RANGE, KERNEL_TEMPORAL_NOT_TAKEN
 
@@ -330,6 +335,69 @@ def test_bare_kernel_reads_unit_of_fill(func):
     np.testing.assert_array_equal(kernel(group_idx, seconds, 3, np.timedelta64(5, "s"))[1], np.timedelta64(5, "s"))
     # plain number names tick of that unit, as for aggregate()
     np.testing.assert_array_equal(kernel(group_idx, seconds, 3, 7)[1], np.timedelta64(7, "s"))
+
+
+_FIXED_AND_CALENDAR_UNITS = ["Y", "M", "W", "D", "h", "m", "s", "ms", "us", "ns", "ps", "fs", "as"]
+
+
+@njit_stable
+def _fit_tick_compiled(fill, plan):
+    return fit_temporal_tick(fill, plan)
+
+
+def _outcome(read, *args):
+    try:
+        return int(read(*args))
+    except (TypeError, ValueError, OverflowError) as error:
+        return type(error)
+
+
+@pytest.mark.parametrize("kind", ["M", "m"])
+@pytest.mark.parametrize("fill_unit", _FIXED_AND_CALENDAR_UNITS)
+def test_compiled_fill_tick_agrees_with_python_for_every_unit(kind, fill_unit):
+    # a fill of another unit is read from compiled code as from python, or
+    # refused while it is planned - not with numpy's raw OverflowError of
+    # a common unit it cannot form (a day against picoseconds)
+    ticks = [0, 1, -1, 12, 7 * 86400, 2**62, INT64.max, -INT64.max, 123_456_789_012_345, -987_654_321]
+    for unit in _FIXED_AND_CALENDAR_UNITS:
+        out_dtype = np.dtype(f"{kind}8[{unit}]")
+        fill_type = nb.typeof(np.array(0, f"{kind}8[{fill_unit}]")[()])
+        try:
+            plan = plan_temporal_fill(fill_type, out_dtype, True)
+        except TypeError:
+            # a calendar date against a shorter unit, or a ratio beyond int64
+            # (the words are pinned in test_validation.py)
+            continue
+        for tick in ticks:
+            fill = np.array(tick, np.int64).view(f"{kind}8[{fill_unit}]")[()]
+            compiled = _outcome(_fit_tick_compiled, fill, plan)
+            python = _outcome(resolve_temporal_value_tick, fill, out_dtype)
+            assert compiled == python, (kind, fill_unit, unit, tick)
+
+
+def test_jitted_kernel_takes_fill_of_unit_without_common_unit():
+    @njit_stable
+    def jitted_max(group_idx, values, fill):
+        return npg_numba.max(group_idx, values, 4, fill_value=fill)
+
+    group_idx = np.array([0, 0, 2])
+    values = np.array([1, 2, 3], dtype="M8[ps]")
+    fill = np.datetime64(1, "D")
+    np.testing.assert_array_equal(jitted_max(group_idx, values, fill), npg_numba.max(group_idx, values, 4, fill))
+    # a day is 86400e12 picoseconds (numpy compares the two only through the common unit it cannot form)
+    assert jitted_max(group_idx, values, fill)[1] == np.datetime64(86_400 * 10**12, "ps")
+
+
+def test_jitted_kernel_refuses_fill_of_unit_beyond_int64_ticks():
+    @njit_stable
+    def jitted_max(group_idx, values, fill):
+        return npg_numba.max(group_idx, values, 4, fill_value=fill)
+
+    group_idx = np.array([0, 0, 2])
+    values = np.array([1, 2, 3], dtype="m8[as]")
+    # refused in the words of resolve_unit_ratio, not with numpy's raw OverflowError
+    with pytest.raises(TypeError):
+        jitted_max(group_idx, values, np.timedelta64(1, "D"))
 
 
 # ---------------------------------------------------------------------------

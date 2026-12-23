@@ -154,6 +154,10 @@ FILL_CALENDAR_UNIT_NOT_COMPILED = (
     "fill_value {fill!r} is a date of {fill_dtype}, the values are dates of {dtype} - compiled code "
     "reads no date between years or months and a shorter unit: hand over the fill in the unit of the values"
 )
+FILL_UNIT_RATIO_NOT_COMPILED = (
+    "fill_value {fill!r} is of {fill_dtype}, the values are of {dtype} - compiled code reads no tick of the one "
+    "unit as ticks of the other where their ratio is beyond int64: hand over the fill in the unit of the values"
+)
 # a fill in another unit is read in the unit of the values (or of the results) where that is exact
 FILL_UNIT_NOT_HELD = (
     "fill_value {fill!r} is no whole number of the ticks of {dtype}, the unit of {subject} - "
