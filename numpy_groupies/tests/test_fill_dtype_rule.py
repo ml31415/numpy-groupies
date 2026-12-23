@@ -63,6 +63,16 @@ SPARSE_LABELS_ALONG_AXIS = np.array([0, 2**40, 1])
 # the rows of one group beyond what a narrow integer dtype holds: their
 # positions, their count, their sums
 ROWS_300 = np.zeros(300, dtype=int)
+# integers float64 does not tell apart, whose moments it would compute as those of equal values
+CLOSE_BEYOND_2_53 = 2**62 + np.array([0, 1, 3, 7])
+CLOSE_BEYOND_2_53_UNSIGNED = CLOSE_BEYOND_2_53.astype(np.uint64)
+# one uint64 beyond 2**53, the limit itself in float64
+JUST_BEYOND_2_53_UNSIGNED = np.array([2**53 + 1], dtype=np.uint64)
+# integers whose moments float64 holds in three rows and not in five: the rows of the call count, skipped rows not
+COUNTED_BY_THE_CALL = np.array([2**51, 0, 1, 5, 7])
+# the ends of int64 and of uint64: their deviations from one another int64 does not hold
+SPAN_BEYOND_INT64 = np.array([np.iinfo(np.int64).min, np.iinfo(np.int64).max])
+SPAN_BEYOND_INT64_UNSIGNED = np.array([0, np.iinfo(np.uint64).max], dtype=np.uint64)
 
 
 # every function of an answer of the values or of their sums, with the labels
@@ -396,6 +406,18 @@ _REFUSED_CALLS = [
         {"func": "sum", "size": (np.float32(3), 2)},
         {"func": "sum", "size": (2, True)},
     ),
+    # the moments of integers whose powers float64 would round: the rows of the call times their largest magnitude
+    # beyond 2**53, also where those of every group are not
+    *_calls(CLOSE_BEYOND_2_53, ROWS_4)({"func": "skew"}, {"func": "kurt"}, {"func": "nanskew"}, {"func": "nankurt"}),
+    *_calls(CLOSE_BEYOND_2_53_UNSIGNED, ROWS_4)({"func": "kurt"}),
+    *_calls(JUST_BEYOND_2_53_UNSIGNED, np.array([0]))({"func": "skew"}),
+    *_calls(COUNTED_BY_THE_CALL, np.array([0, 0, 0, 1, 1]))({"func": "skew"}),
+    # (two things wrong: the fill of the derived result first)
+    *_calls(CLOSE_BEYOND_2_53, ROWS_4)({"func": "kurt", "fill_value": 1j}),
+    # the spreads of integers whose deviations int64 would not hold: the span of the values of the call, also where
+    # those of every group are narrower
+    *_calls(SPAN_BEYOND_INT64, np.array([0, 1]))({"func": "var"}, {"func": "nanstd"}),
+    *_calls(SPAN_BEYOND_INT64_UNSIGNED, np.array([0, 1]))({"func": "std"}),
     # a dtype of a non-native byte order, of a named function and of a callable of the caller alike
     *_calls(INTS, dtype=">f8")({"func": "sum"}, {"func": lambda values: values[0]}),
     *_calls(INTS, dtype=np.dtype(">i4"))({"func": "argmax"}),
@@ -651,6 +673,17 @@ _ANSWERED_CALLS = [
     *_calls(FLOATS, SPARSE_LABELS)({"func": "cumsum"}, {"func": "sort"}),
     # a size of an integer of numpy counts groups as a python int does
     *_calls(FLOATS)({"func": "sum", "size": np.uint8(4)}),
+    # the moments of integers count no skipped row
+    *_calls(COUNTED_BY_THE_CALL, np.array([0, 0, 0, -1, -1]), skip_negative_idx=True)({"func": "skew"}),
+    # the spreads of integers float64 does not tell apart: those of their exact deviations from the first value of
+    # the group, also in a wider dtype asked for
+    *_calls(CLOSE_BEYOND_2_53, ROWS_4)(
+        {"func": "var"}, {"func": "std"}, {"func": "nanvar", "ddof": 1}, {"func": "nanstd"}
+    ),
+    *_calls(CLOSE_BEYOND_2_53_UNSIGNED, ROWS_4)({"func": "var"}),
+    *_calls(CLOSE_BEYOND_2_53, ROWS_4, dtype=np.longdouble)({"func": "var"}),
+    # and their span counts no skipped row
+    *_calls(SPAN_BEYOND_INT64, np.array([0, -1]), skip_negative_idx=True)({"func": "var"}),
 ]
 
 # the calls along an axis, measured against the loop of the slices: the
@@ -669,8 +702,18 @@ _REFUSED_CALLS_ALONG_AXIS = [
     (np.array([0, 2**63, 1], dtype=np.uint64), np.ones((2, 3)), {"func": "sum", "axis": 1}),
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "dtype": ">f8", "axis": 1}),
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "size": 3.0, "axis": 1}),
+    # the moments of integers count the rows of every slice
+    (GROUP_IDX, np.stack([COUNTED_BY_THE_CALL[:3], COUNTED_BY_THE_CALL[2:]]), {"func": "skew", "axis": 1}),
+    # and the spreads of integers the span of every slice
+    (np.array([0, 1]), np.array([[SPAN_BEYOND_INT64[0], 0], [0, SPAN_BEYOND_INT64[1]]]), {"func": "var", "axis": 1}),
     # a list numpy reads as objects is read with the input, after the fill
     (GROUP_IDX, [[Decimal(1), 2.0, 3.0], [1.0, 2.0, 3.0]], {"func": "len", "fill_value": 2.5, "axis": 1}),
+    # two things wrong: an argument the function does not take before the labels, the memory and the values
+    (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "size": 2, "ddof": 1, "axis": 1}),
+    (np.array([0, 2**50]), np.ones((3, 2)), {"func": "sum", "ddof": 1, "axis": 1}),
+    (ROWS_4, np.stack([CLOSE_BEYOND_2_53, CLOSE_BEYOND_2_53]), {"func": "skew", "q": 0.5, "axis": 1}),
+    # and the fill of the derived result before the values
+    (ROWS_4, np.stack([CLOSE_BEYOND_2_53, CLOSE_BEYOND_2_53]), {"func": "skew", "fill_value": 1j, "axis": 1}),
 ]
 _ANSWERED_CALLS_ALONG_AXIS = [
     (GROUP_IDX, np.ones((2, 3)), {"func": "sum", "fill_value": 1.5, "axis": 1}),
@@ -690,6 +733,8 @@ _ANSWERED_CALLS_ALONG_AXIS = [
     # labels of two dimensions with no column and no size: no group along the axis
     (np.empty((2, 0), dtype=int), np.ones((2, 0)), {"func": "sum", "axis": 1}),
     (SPARSE_LABELS_ALONG_AXIS, np.ones((3, 2)), {"func": "cumsum", "axis": 0}),
+    # an empty dimension beside the axis: no value of the moments of integers to count
+    (GROUP_IDX, np.ones((0, 3), int), {"func": "skew", "axis": 1}),
     # a narrower float dtype: computed in the derived dtype and rounded once
     *[
         (
@@ -742,12 +787,29 @@ def _assert_same_result_and_dtype(impl, actual, desired, dtype=None):
         assert np.asarray(actual).dtype == desired.dtype
 
 
+# the integers of the refused moments, which pure python computes exactly
+_INTEGERS_OF_REFUSED_MOMENTS = (
+    CLOSE_BEYOND_2_53,
+    CLOSE_BEYOND_2_53_UNSIGNED,
+    JUST_BEYOND_2_53_UNSIGNED,
+    COUNTED_BY_THE_CALL,
+)
+
+
+def _is_purepy_moment_of_integers(impl, call):
+    """Whether pure python is asked for a moment of integers the others refuse beyond 2**53: python numbers have
+    no width, it computes them exactly."""
+    return is_purepy(impl) and any(call[1] is values for values in _INTEGERS_OF_REFUSED_MOMENTS)
+
+
 @deselect_when(
     lambda impl, call: (
         is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
         or (is_purepy(impl) and isinstance(call[2].get("size"), np.ndarray))
+        or _is_purepy_moment_of_integers(impl, call)
     ),
-    reason="pure python takes python number types alone, and no array as the size (test_api)",
+    reason="pure python takes python number types alone, no array as the size, and computes the moments of "
+    "integers exactly (test_api)",
 )
 @pytest.mark.parametrize("call", _REFUSED_CALLS, ids=_call_id)
 def test_backend_refuses_what_the_reference_refuses(impl, call):

@@ -1,9 +1,10 @@
 """mean, std, var, skew and kurt, and the mean of ticks.
 
 The mean of integers is exact: every group sum is kept in two int64 words and
-divided once.  Var, std, skew and kurt of integers check, between the passes,
-that the exact centering fits int64 (``OverflowError``, the same inputs in
-every implementation).
+divided once.  Var and std of integers check, between the passes, that the
+exact centering fits int64; skew and kurt of integers that the number of
+their values times their largest magnitude stays within 2**53
+(``OverflowError``, the same inputs in every implementation).
 """
 
 import math
@@ -79,7 +80,7 @@ def _span_overflow_message(low: int, high: int) -> str:
 
 
 def _mean_limit_check(low: float, high: float, count: int) -> None:
-    """Refuse integer means float64 cannot compute exactly."""
+    """Refuse integer moments float64 cannot compute exactly."""
     raise NotImplementedError
 
 
@@ -96,8 +97,9 @@ def _mean_limit_check_overload(low: float, high: float, count: int) -> Callable[
 
         def _impl_unsigned(low: float, high: float, count: int) -> None:
             # uint64 is non-negative: the largest magnitude is the maximum;
-            # compare by division, count * high would wrap
-            if count > 0 and high > EXACT_FLOAT64_INTEGER_LIMIT // count:
+            # compare by division, count * high would wrap, and in uint64:
+            # numba compares uint64 with int64 in float64, where 2**53 + 1 is 2**53
+            if count > 0 and high > np.uint64(EXACT_FLOAT64_INTEGER_LIMIT // count):
                 raise OverflowError(_mean_overflow_message(count, high))
 
         return _impl_unsigned
@@ -799,7 +801,8 @@ _moment_update_nan = _moment_update_factory(True)
 
 
 def _moment_gate(st: MomentState, n_values: int) -> None:
-    _mean_limit_check(st.low[0], st.high[0], n_values)
+    # (the values of the groups: a skipped row is no value of the call)
+    _mean_limit_check(st.low[0], st.high[0], int(st.counts.sum()))
 
 
 def _moment_combine(acc: MomentState, other: MomentState, fill_value: float, extra: ExtraSlot) -> None:

@@ -25,7 +25,7 @@ from numpy_groupies.npg_purepy.helpers import (
     select_sum_start,
     sum_squared_magnitudes,
 )
-from numpy_groupies.python_arithmetic import divide, round_to_float
+from numpy_groupies.python_arithmetic import divide
 from numpy_groupies.validation import check_quantile_arguments
 
 # the warnings of numpy scalars about a nan or an infinity their arithmetic makes
@@ -77,11 +77,12 @@ def _median(x: Sequence[Any]) -> Any:
 
 
 def _skew(x: Sequence[Any]) -> Any:
-    """The skewness of the values of one group, pandas-corrected for size."""
+    """The skewness of the values of one group, pandas-corrected for size. Of python ints also where the other
+    implementations refuse them, beyond 2**53: their deviations from the mean are exact (``compute_deviations``)."""
     n = len(x)
     if n < 3:
         return float("nan")
-    devs = compute_deviations([round_to_float(val) for val in x])
+    devs = compute_deviations(x)
     s2 = sum(dev * dev for dev in devs)
     if s2 == 0:
         return 0.0
@@ -91,11 +92,11 @@ def _skew(x: Sequence[Any]) -> Any:
 
 
 def _kurt(x: Sequence[Any]) -> Any:
-    """The excess kurtosis of the values of one group, pandas-corrected."""
+    """The excess kurtosis of the values of one group, pandas-corrected; of python ints as ``_skew``."""
     n = len(x)
     if n < 4:
         return float("nan")
-    devs = compute_deviations([round_to_float(val) for val in x])
+    devs = compute_deviations(x)
     s2 = sum(dev * dev for dev in devs)
     if s2 == 0:
         return 0.0

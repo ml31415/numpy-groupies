@@ -8,7 +8,7 @@ import operator
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, TypeVar
 
-from numpy_groupies.python_arithmetic import is_real_number, round_to_float
+from numpy_groupies.python_arithmetic import divide, is_real_number, round_to_float
 
 OrderKey = Callable[[Any], Any]
 Ordered = TypeVar("Ordered")
@@ -67,11 +67,21 @@ def extract_values_of_pairs(x_and_idx: Sequence[tuple[Any, Any]]) -> Iterable[An
 # arithmetic
 
 
-def compute_deviations(values: list[float]) -> list[float]:
-    """Deviations from the mean, centered on the first value so equal values give exact zeros."""
-    origin = values[0]
-    devs = [val - origin for val in values]
-    mean = sum(devs) / len(devs)
+def compute_deviations(values: Sequence[Any]) -> list[float]:
+    """The deviations of real values from their mean as floats, centered on the first value so equal values give
+    exact zeros. Of python ints each deviation is exact and rounded to a float once, ``(n * dev - sum) / n`` of
+    python ints, so values beyond 2**53 that float64 does not tell apart keep their deviations; a deviation
+    beyond the floats is the infinity of its sign. Other values are rounded to floats first.
+    ``compute_deviations([2**62, 2**62 + 1, 2**62 + 3, 2**62 + 7])`` is ``[-2.75, -1.75, 0.25, 4.25]``.
+    """
+    n = len(values)
+    if all(isinstance(val, int) for val in values):
+        int_devs = [val - values[0] for val in values]
+        total = sum(int_devs)
+        return [divide(n * dev - total, n) for dev in int_devs]
+    floats = [round_to_float(val) for val in values]
+    devs = [val - floats[0] for val in floats]
+    mean = sum(devs) / n
     return [dev - mean for dev in devs]
 
 
