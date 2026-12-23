@@ -695,7 +695,9 @@ def checked_max_groups(
     or the requested one where it is no smaller.  The scan is taken in any
     case, for the loops that check only the sign of an index (first, last,
     the arg reductions).  A result array of ``itemsize`` bytes a group that
-    does not fit the memory is refused (``validation.check_result_fits_memory``).
+    does not fit the memory is refused (``validation.check_result_fits_memory``),
+    and so is a requested number that a label reaches; a negative label is
+    refused before it unless ``skip_negative_idx`` (``raise_beyond_size``).
     """
     if n_groups_requested < 0:
         n_groups: int = count_groups(group_idx, itemsize)
