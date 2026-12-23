@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from numpy_groupies.npg_numba import aggregate
-from numpy_groupies.npg_numba.ops import averaging
+from numpy_groupies.npg_numba.ops import moments
 from numpy_groupies.tests.mt.helpers import MOMENTS, N_GROUPS, N_VALUES, is_planned_parallel, run_both_ways
 from numpy_groupies.validation import EXACT_FLOAT64_INTEGER_LIMIT, MOMENTS_NOT_FOR_COMPLEX
 
@@ -100,7 +100,7 @@ def test_fold_of_moments_takes_over_extrema_of_empty_chunk():
     # values, and it has to leave the ones of the other alone.
 
     def state(count: int, low: int, high: int) -> np.ndarray:
-        return averaging.MomentState(
+        return moments.MomentState(
             np.zeros(1),
             np.zeros(1),
             np.zeros(1),
@@ -116,14 +116,14 @@ def test_fold_of_moments_takes_over_extrema_of_empty_chunk():
     # compared with anything - the garbage is the way round here, so that a
     # comparison of the two would keep it
     acc = state(0, -999, 999)
-    averaging._moment_combine(acc, state(5, 7, -7), 0.0, 0)
+    moments._moment_combine(acc, state(5, 7, -7), 0.0, 0)
     assert acc.low[0] == 7
     assert acc.high[0] == -7
     assert acc.counts[0] == 5
 
     # the other chunk has no values: its extrema are left out of the fold
     acc = state(5, 7, -7)
-    averaging._moment_combine(acc, state(0, 999, -999), 0.0, 0)
+    moments._moment_combine(acc, state(0, 999, -999), 0.0, 0)
     assert acc.low[0] == 7
     assert acc.high[0] == -7
     assert acc.counts[0] == 5

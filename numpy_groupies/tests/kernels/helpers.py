@@ -114,6 +114,7 @@ def layer2_result(name, values, **kwargs):
 _OP_MODULES = (
     "reductions",
     "averaging",
+    "moments",
     "cumulative",
     "argreductions",
     "order",

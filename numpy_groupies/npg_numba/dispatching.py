@@ -60,6 +60,7 @@ from numpy_groupies.npg_numba.ops import (
     cumulative,
     distinct,
     integration,
+    moments,
     order,
     reductions,
     sorting,
@@ -779,7 +780,7 @@ def _custom_operation(func: Callable[..., AScalar]) -> Resolved:
 #
 # the families of the functions, in the order of registration; every module
 # names its kernels in ``KERNELS``
-_FAMILIES = (reductions, argreductions, averaging, order, integration, cumulative, sorting, distinct, collect)
+_FAMILIES = (reductions, argreductions, averaging, moments, order, integration, cumulative, sorting, distinct, collect)
 
 
 _TABLE: dict[str, KernelPair] = merge_tables(_FAMILIES, "KERNELS")

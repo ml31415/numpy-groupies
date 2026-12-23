@@ -44,10 +44,10 @@ from numpy_groupies.cache import (
     sweep_unused,
     sweep_unused_daily,
 )
-from numpy_groupies.npg_numba import jit
+from numpy_groupies.npg_numba import jit, words
 from numpy_groupies.npg_numba.jit import _OVERLOADS, _ProcessSafeCacheFile, cache_revision, njit_stable
 from numpy_groupies.npg_numba.kernel import checks
-from numpy_groupies.npg_numba.ops import averaging
+from numpy_groupies.npg_numba.ops import averaging, moments
 from numpy_groupies.tests.helpers import compose_import_blocker
 
 PACKAGE = package_dir()
@@ -663,11 +663,11 @@ def test_overload_implementations_are_registered():
     """
 
     for stub in (
-        averaging._track_extrema,
-        averaging._mean_limit_check,
+        averaging.track_extrema,
+        moments._mean_limit_check,
         averaging._span_limit_check,
         averaging._mean_state,
-        averaging._word_of_value,
+        words.split_into_words,
         averaging._add_to_mean,
         averaging._mean_in_kind_of_fill,
         averaging._write_integer_means,
@@ -709,7 +709,7 @@ def test_identity_of_dispatcher_covers_nested_overload(monkeypatch):
 
     The accumulate of the dispersion reaches the extrema through the
     overload of ``_accumulate_std`` - and numba inlines that implementation
-    into the caller, with the body of ``_track_extrema`` in it.  The update
+    into the caller, with the body of ``track_extrema`` in it.  The update
     itself says nothing of either body in its own source, so the walk of the
     identity has to follow the implementations it finds.
     """
