@@ -7,7 +7,7 @@ import pytest
 
 from numpy_groupies.functions import QUANTILE_METHODS
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, assert_matches_the_group_loop_values
+from numpy_groupies.tests.helpers import FLOAT_MAX, INT64, assert_matches_the_group_loop
 from numpy_groupies.validation import PERCENTILE_OUT_OF_RANGE, QUANTILE_METHOD_UNKNOWN, QUANTILE_OUT_OF_RANGE
 
 _QUANTILES = (0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0)
@@ -41,7 +41,7 @@ def groups(request, block):
 def test_matches_group_loop(impl, groups, q, method):
     """Every group answers with the quantile of its values, interpolated as numpy does."""
     group_idx, a, size = groups
-    assert_matches_the_group_loop_values(impl, group_idx, a, "quantile", size, rtol=1e-12, q=q, method=method)
+    assert_matches_the_group_loop(impl, group_idx, a, "quantile", size, rtol=1e-12, q=q, method=method)
 
 
 # (70 / 100 is 0.7, 70 * 0.01 a unit in the last place more)
@@ -49,7 +49,7 @@ def test_matches_group_loop(impl, groups, q, method):
 def test_percentile_matches_group_loop(impl, groups, q):
     """The percentile is the quantile in percent, divided by 100 as numpy divides it: to the last bit."""
     group_idx, a, size = groups
-    assert_matches_the_group_loop_values(impl, group_idx, a, "percentile", size, rtol=0, q=q)
+    assert_matches_the_group_loop(impl, group_idx, a, "percentile", size, rtol=0, q=q)
 
 
 def test_without_q_asked_for_is_median(impl, groups):
@@ -81,7 +81,7 @@ def test_without_q_asked_for_is_median(impl, groups):
 )
 def test_values_of_block_match_reference(impl, block, func, values, kwargs):
     a = getattr(block, values)
-    assert_matches_the_group_loop_values(impl, block.group_idx, a, func, block.size, rtol=1e-12, **kwargs)
+    assert_matches_the_group_loop(impl, block.group_idx, a, func, block.size, rtol=1e-12, **kwargs)
 
 
 @pytest.mark.parametrize(

@@ -14,13 +14,13 @@ import pytest
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
     deselect_when,
+    fail_on_runtime_warning,
     is_numpy_dtype_for_purepy,
+    not_purepy,
     numpy_dtypes_not_purepy,
-    random_values,
 )
 
-# no implementation warns about the nan of a group's arithmetic
-pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
+pytestmark = fail_on_runtime_warning
 
 
 @pytest.mark.parametrize("groups", [2, 100])
@@ -28,7 +28,7 @@ pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
 @pytest.mark.parametrize("func", ["sum", "prod", "mean", "var", "std", "min", "max", "all", "any"])
 def test_nan_input(impl, rng, func, dtype, groups):
     group_idx = np.arange(0, groups, dtype=int).repeat(5)
-    a = random_values(rng, group_idx.size).astype(dtype)
+    a = rng.standard_normal(group_idx.size).astype(dtype)
     a[::2] = np.nan
 
     if func in ("all", "any"):
@@ -56,7 +56,7 @@ def test_nan_counterparts_leave_nans_out(impl, rng, func, dtype, kwargs):
     # and pins the nans left out, not the width the values are computed in
     # (the order and the width of the roundings differ between the backends)
     group_idx = np.arange(0, 100, dtype=int).repeat(5)
-    a = random_values(rng, group_idx.size).astype(dtype)
+    a = rng.standard_normal(group_idx.size).astype(dtype)
     a[rng.random(a.size) < 0.3] = np.nan
     a[group_idx == 0] = np.nan
     actual = impl.aggregate(group_idx, a, func=func, **kwargs)
@@ -68,7 +68,7 @@ def test_nan_counterparts_leave_nans_out(impl, rng, func, dtype, kwargs):
 @pytest.mark.parametrize("group_size", [1, 5])
 def test_nan_input_len(impl, rng, groups, group_size):
     group_idx = np.arange(0, groups, dtype=int).repeat(group_size)
-    a = random_values(rng, len(group_idx))
+    a = rng.standard_normal(len(group_idx))
     a[::2] = np.nan
     desired = np.full(groups, group_size, dtype=int)
     actual = impl.aggregate(group_idx, a, func=len)
@@ -77,7 +77,7 @@ def test_nan_input_len(impl, rng, groups, group_size):
 
 def test_nan_len(impl, rng):
     group_idx = np.arange(0, 20, 2, dtype=int).repeat(5)
-    a = random_values(rng, group_idx.size)
+    a = rng.standard_normal(group_idx.size)
     a[::4] = np.nan
     a[::5] = np.nan
     actual = np.asarray(impl.aggregate(group_idx, a, func="nanlen"))
@@ -153,6 +153,7 @@ def test_arg_reductions_of_group_with_nans(impl, group_idx, a, desired_by_func):
         np.testing.assert_array_equal(actual, desired, err_msg=func)
 
 
+@not_purepy("pure python takes no axis")
 def test_cumsum_nan(impl):
     # nans propagate within their own group only, other groups are unaffected
     group_idx = np.array([1, 1, 1, 0, 0])
@@ -228,6 +229,7 @@ def test_trapezoid_nan(impl):
     )
 
 
+@not_purepy("pure python takes no axis")
 @pytest.mark.parametrize("nan_inds", (None, ([1, 4, 5], Ellipsis), (1, (0, 1, 2, 3))))
 @pytest.mark.parametrize("ddof", (0, 1))
 @pytest.mark.parametrize("func", ("nanvar", "nanstd"))

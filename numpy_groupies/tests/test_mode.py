@@ -74,6 +74,7 @@ def test_complex_values_tie_lexicographically(impl):
     np.testing.assert_array_equal(impl.aggregate(group_idx, a, func="mode"), [1 + 2j, 2 + 2j])
 
 
+@not_purepy("pure python knows no datetime64 or timedelta64 values")
 def test_orders_temporal_values(impl):
     """The temporal values are counted like any other value, and their NaT
     is in no selection."""

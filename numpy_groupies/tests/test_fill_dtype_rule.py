@@ -17,6 +17,7 @@ from numpy_groupies.tests.helpers import (
     assert_equal_by_parts,
     assert_refuses_alike,
     assert_requested_dtype,
+    assert_result_dtype,
     deselect_when,
     is_numba,
     is_numpy_dtype_for_purepy,
@@ -97,6 +98,8 @@ _COMPUTING = frozenset(
     {"sum", "prod", "sumofsquares", "nansum", "nanprod", "nansumofsquares"}
     | {"cumsum", "cumprod", "nancumsum", "nancumprod"}
 )
+# a sequence of sizes whose cells the memory does not hold
+_SIZE_BEYOND_THE_MEMORY = (2**30, 2**30)
 
 
 def _calls(values, group_idx=GROUP_IDX, **common):
@@ -434,7 +437,7 @@ _REFUSED_CALLS = [
     # no group has a value and the callable refuses none: a float result holds no complex fill
     *_calls(FLOATS[:0], GROUP_IDX[:0])({"func": lambda values: values[0], "fill_value": 1j, "size": 2}),
     # of labels of two dimensions with no column, by their size
-    *_calls(FLOATS[:0], np.empty((2, 0), dtype=int))({"func": "sum", "size": (2**30, 2**30)}),
+    *_calls(FLOATS[:0], np.empty((2, 0), dtype=int))({"func": "sum", "size": _SIZE_BEYOND_THE_MEMORY}),
     # labels of two dimensions with no row name no dimension of the result
     *_calls(FLOATS[:0], np.empty((0, 0), dtype=int))({"func": "sum", "size": ()}, {"func": "sum"}),
     *_calls(FLOATS, np.empty((0, 3), dtype=int))({"func": "sum"}),
@@ -829,16 +832,12 @@ def _is_numba_sparse_call(impl, call):
     return is_numba(impl) and (call[0] is SPARSE_LABELS or call[0] is SPARSE_LABELS_ALONG_AXIS)
 
 
-def _assert_same_result_and_dtype(impl, actual, desired, dtype=None):
+def _assert_same_result_and_dtype(impl, actual, desired):
     """The answer of a backend is the one of the measure, in its values and
     in its dtype - pure python's in the python numbers of the kind of that
-    dtype, all of one kind, with ``dtype`` and without; a complex answer
-    part by part."""
+    dtype, all of one kind; a complex answer part by part."""
     assert_equal_by_parts(actual, desired)
-    if dtype is not None or is_purepy(impl):
-        assert_requested_dtype(impl, actual, desired.dtype)
-    else:
-        assert np.asarray(actual).dtype == desired.dtype
+    assert_requested_dtype(impl, actual, desired.dtype)
 
 
 # the integers of the refused moments, which pure python computes exactly
@@ -856,14 +855,21 @@ def _is_purepy_moment_of_integers(impl, call):
     return is_purepy(impl) and any(call[1] is values for values in _INTEGERS_OF_REFUSED_MOMENTS)
 
 
+def _is_purepy_call_of_temporal_values(impl, call):
+    """Whether pure python is asked for dates or durations, which it does not know."""
+    return is_purepy(impl) and np.asarray(call[1]).dtype.kind in "mM"
+
+
 @deselect_when(
     lambda impl, call: (
         is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
         or (is_purepy(impl) and isinstance(call[2].get("size"), np.ndarray))
+        or (is_purepy(impl) and call[2].get("size") is _SIZE_BEYOND_THE_MEMORY)
         or _is_purepy_moment_of_integers(impl, call)
+        or _is_purepy_call_of_temporal_values(impl, call)
     ),
-    reason="pure python takes python number types alone, no array as the size, and computes the moments of "
-    "integers exactly (test_api)",
+    reason="pure python takes python number types alone, no array as the size and no sequence of sizes of valid "
+    "numbers, computes the moments of integers exactly (test_api) and knows no dates or durations",
 )
 @pytest.mark.parametrize("call", _REFUSED_CALLS, ids=_call_id)
 def test_backend_refuses_what_the_reference_refuses(impl, call):
@@ -877,8 +883,13 @@ def test_backend_refuses_what_the_reference_refuses(impl, call):
 
 @pytest.mark.parametrize("call", _ANSWERED_CALLS, ids=_call_id)
 @deselect_when(
-    lambda impl, call: is_numpy_dtype_for_purepy(impl, call[2].get("dtype")) or _is_numba_sparse_call(impl, call),
-    reason="pure python takes python number types alone; the numba kernels keep a cell per group for a result per row",
+    lambda impl, call: (
+        is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
+        or _is_purepy_call_of_temporal_values(impl, call)
+        or _is_numba_sparse_call(impl, call)
+    ),
+    reason="pure python takes python number types alone and knows no dates or durations; the numba kernels keep a "
+    "cell per group for a result per row",
 )
 def test_backend_matches_the_reference(impl, call):
     """Every backend answers what the group loop answers, in the same dtype."""
@@ -887,10 +898,10 @@ def test_backend_matches_the_reference(impl, call):
         impl,
         impl.aggregate(group_idx, values, **kwargs),
         aggregate_ref(group_idx, values, **kwargs),
-        kwargs.get("dtype"),
     )
 
 
+@not_purepy("pure python takes no axis")
 @pytest.mark.parametrize("call", _REFUSED_CALLS_ALONG_AXIS, ids=_call_id)
 def test_backend_along_an_axis_refuses_what_the_reference_refuses(impl, call):
     """The same refusals along an axis, against the loop of the slices."""
@@ -901,6 +912,7 @@ def test_backend_along_an_axis_refuses_what_the_reference_refuses(impl, call):
     )
 
 
+@not_purepy("pure python takes no axis")
 @pytest.mark.parametrize("call", _ANSWERED_CALLS_ALONG_AXIS, ids=_call_id)
 @deselect_when(_is_numba_sparse_call, reason="the numba kernels keep a cell per group for a result per row")
 def test_backend_along_an_axis_matches_the_reference(impl, call):
@@ -1198,10 +1210,9 @@ def test_derived_dtype_counts_all_rows_of_the_call(
     kwargs = {"func": func, "size": size, "skip_negative_idx": True, "fill_value": fill_value}
     actual = impl.aggregate(group_idx, values, **kwargs)
     _assert_same_result_and_dtype(impl, actual, npg_numpy.aggregate(group_idx, values, **kwargs))
-    if not is_purepy(impl):
-        # (200 is no int8: a sum of int8 widens to int32 for it, a wider one holds it)
-        desired = np.promote_types(ladder_dtype, np.int32) if fill_value == 200 else ladder_dtype
-        assert np.asarray(actual).dtype == desired
+    # (200 is no int8: a sum of int8 widens to int32 for it, a wider one holds it)
+    desired = np.promote_types(ladder_dtype, np.int32) if fill_value == 200 else ladder_dtype
+    assert_result_dtype(impl, actual, desired)
 
 
 @not_purepy("the pure python backend takes no labels of more dimensions and no axis")

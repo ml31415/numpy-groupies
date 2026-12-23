@@ -21,7 +21,7 @@ from numpy_groupies.tests.helpers import (
     SKIPPED_ROWS,
     assert_refuses_alike,
     deselect_when,
-    impl_name,
+    is_numpy,
     not_purepy,
     xfail_when,
 )
@@ -210,7 +210,7 @@ def test_nan_argreductions_of_temporal_group_name_positions_of_input(impl, group
 
 
 @xfail_when(
-    lambda impl: impl_name(impl) == "numpy",
+    is_numpy,
     reason="the numpy backend stands in the extreme ticks for NaT, which collide with timestamps of their own",
 )
 def test_nan_argreductions_of_temporal_group_skip_nat_beside_extreme_ticks(impl):

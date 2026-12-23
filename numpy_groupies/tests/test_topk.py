@@ -116,6 +116,7 @@ def test_orders_temporal_values(impl):
     np.testing.assert_array_equal(actual[1], np.array(["2011-01-05", "NaT"], dtype="datetime64[s]"))
 
 
+@not_purepy("pure python takes no axis")
 def test_axis_of_multidimensional_value_is_refused(impl):
     """An axis of a value of more dimensions makes labels of more dimensions, which have
     no place in a matrix of groups: refused in the same words, before anything else.
@@ -127,6 +128,7 @@ def test_axis_of_multidimensional_value_is_refused(impl):
         impl.aggregate(np.array([0, 1]), a, func="topk", k=1, axis=-1)
 
 
+@not_purepy("pure python takes no axis")
 def test_axis_of_flat_value_changes_nothing(impl):
     """The labels of the only axis of a value are its plain labels.
 

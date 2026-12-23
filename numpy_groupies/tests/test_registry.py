@@ -271,7 +271,7 @@ def test_package_carries_every_function_of_registry(impl):
 
     for name in function_names():
         assert hasattr(npg, name), f"the package has no {name}"
-        assert hasattr(impl._module, name), f"the {impl_name(impl)} backend has no {name}"
+        assert hasattr(impl, name), f"the {impl_name(impl)} backend has no {name}"
 
 
 @pytest.mark.parametrize("name", sorted(function_names()))

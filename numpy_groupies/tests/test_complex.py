@@ -9,14 +9,16 @@ from numpy_groupies.tests.helpers import (
     assert_equal_by_parts,
     assert_result_dtype,
     deselect_when,
+    fail_on_runtime_warning,
     impl_name,
+    is_numpy,
     is_purepy,
+    not_purepy,
     numpy_dtypes_not_purepy,
     xfail_when,
 )
 
-# no implementation warns about the nan of a group's arithmetic
-pytestmark = pytest.mark.filterwarnings("error::RuntimeWarning")
+pytestmark = fail_on_runtime_warning
 
 # The functions with a well-defined complex result, following numpy semantics -
 # the order statistics included, as numpy orders complex values lexicographically
@@ -131,6 +133,10 @@ def test_running_functions_match_reference(impl, dtype, func):
 
 # the forms of the values: a numpy array, a python list of python's complex numbers
 _ARRAY, _LIST = "array", "list"
+# the list form is asked of pure python alone
+list_form_purepy_only = deselect_when(
+    lambda impl, form: form == _LIST and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
+)
 
 # groups where a part of a complex value decides: a nan carried in either part,
 # the running product seeded with the first value, numpy's product formula and
@@ -179,11 +185,9 @@ _PARTS_ARGUMENTS = {
 _SCALED_CASES = {"mean-real-nan", "trapezoid-real-nan", "trapezoid-real-nan-numpy-dx"}
 
 
-@deselect_when(
-    lambda impl, form: form == _LIST and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
-)
+@list_form_purepy_only
 @xfail_when(
-    lambda impl, case: impl_name(impl) == "numpy" and case in _SCALED_CASES,
+    lambda impl, case: is_numpy(impl) and case in _SCALED_CASES,
     reason="numpy turns the real divisor or factor into a complex one first, numpy/numpy#20332",
 )
 @pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["all-rows", "skipped-row"])
@@ -278,9 +282,7 @@ def test_median_of_poisoned_group(impl, a_dtype, poisoned_part):
     assert np.isnan(actual[0].real) and np.isnan(actual[0].imag), actual[0]
 
 
-@deselect_when(
-    lambda impl, form: form == _LIST and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
-)
+@list_form_purepy_only
 @pytest.mark.parametrize(
     ("a_dtype", "form"),
     [(np.complex64, _ARRAY), (np.complex128, _ARRAY), (np.complex128, _LIST)],
@@ -543,6 +545,7 @@ def test_explicit_fill_value(impl):
     np.testing.assert_allclose(actual[1], 1 + 0j)
 
 
+@not_purepy("pure python takes no axis")
 @pytest.mark.parametrize("axis", (0, 1))
 def test_axis(impl, rng, axis):
     # the labels run along the requested axis, the remaining axes are kept
@@ -582,9 +585,7 @@ def test_list_input(impl):
     assert_result_dtype(impl, actual, np.complex128)
 
 
-@deselect_when(
-    lambda impl, form: form == _LIST and not is_purepy(impl), reason="numpy and numba read a list as the array of it"
-)
+@list_form_purepy_only
 @pytest.mark.parametrize("form", [_ARRAY, _LIST])
 @pytest.mark.parametrize("func", complex_order_funcs + complex_arg_funcs)
 def test_order_functions_follow_numpy_lexicographic(impl, func, form):

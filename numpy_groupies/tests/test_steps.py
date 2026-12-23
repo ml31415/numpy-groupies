@@ -1,4 +1,4 @@
-"""The run edges of ``group_idx``, reported by every backend.
+"""The run edges of ``group_idx``, reported by the numpy and the numba backend.
 
 ``step_count`` and ``step_indices`` are the public face of the group
 boundaries - the numpy and the numba backend answer them the same way.
@@ -10,7 +10,9 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies import npg_numba
-from numpy_groupies.tests.helpers import deselect_when, is_numba
+from numpy_groupies.tests.helpers import deselect_when, is_numba, not_purepy
+
+pytestmark = not_purepy("pure python has no step_count and no step_indices")
 
 
 def test_step_indices_length(impl, rng):

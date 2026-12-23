@@ -114,7 +114,7 @@ def test_out_of_other_shape_or_dtype_is_refused(rng, entry, func, kind, out, err
 
 
 # the collecting function - the one function whose result is a sequence per
-# group; its semantics are tested against every backend in test_funcs.py, what
+# group; its semantics are tested against every backend in test_collect.py, what
 # is left here is what only this backend offers
 
 

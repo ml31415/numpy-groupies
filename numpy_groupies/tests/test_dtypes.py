@@ -19,7 +19,9 @@ from numpy_groupies.tests.helpers import (
     EXACT_MEAN_GROUPS,
     FLOAT_MAX,
     INT64,
+    assert_equal_by_parts,
     assert_requested_dtype,
+    assert_result_dtype,
     deselect_when,
     is_purepy,
     not_purepy,
@@ -41,25 +43,22 @@ def test_integer_sumofsquares(impl, func, dtype):
     desired = [sum(int(value) ** 2 for value in a[:2]), sum(int(value) ** 2 for value in a[2:])]
     if np.dtype(dtype).kind == "u":
         actual = impl.aggregate(group_idx, a, func=func, size=2)
-        if not is_purepy(impl):
-            # the pure python implementation derives no dtype of its own
-            assert actual.dtype == np.uint64
+        assert_result_dtype(impl, actual, np.uint64)
     else:
         desired.append(-1)
         actual = impl.aggregate(group_idx, a, func=func, size=3, fill_value=-1)
-        if not is_purepy(impl):
-            assert actual.dtype == np.int64
+        assert_result_dtype(impl, actual, np.int64)
     np.testing.assert_array_equal(actual, desired)
     # the square of the widest value of the dtype is exact in the
     # accumulator - one value per group, for the sum of two squares of the
     # widest uint32 would leave even the uint64
     edge = np.array([np.iinfo(dtype).max], dtype=dtype)
     actual_edge = impl.aggregate(np.array([0]), edge, func=func, size=1)
-    if not is_purepy(impl):
-        assert actual_edge.dtype == (np.uint64 if np.dtype(dtype).kind == "u" else np.int64)
+    assert_result_dtype(impl, actual_edge, np.uint64 if np.dtype(dtype).kind == "u" else np.int64)
     np.testing.assert_array_equal(actual_edge, int(np.iinfo(dtype).max) ** 2)
 
 
+@not_purepy("pure python takes no axis")
 @pytest.mark.parametrize("func", ["sumofsquares", "nansumofsquares"])
 def test_integer_sumofsquares_float_output(impl, func):
     a = np.array([[20000, -20000], [10000, -10000]], dtype=np.int16)
@@ -85,9 +84,7 @@ def test_sum_dtype_guess_survives_single_group(impl, dtype):
     fill = -1 if np.dtype(dtype).kind == "i" else 2**31
     actual = impl.aggregate(group_idx, a, func="sum", size=3, fill_value=fill)
     np.testing.assert_array_equal(actual, [2 * maximum, fill, fill])
-    if not is_purepy(impl):
-        # the pure python implementation derives no dtype of its own
-        assert actual.dtype == minimum_dtype(2 * maximum, np.dtype(dtype))
+    assert_result_dtype(impl, actual, minimum_dtype(2 * maximum, np.dtype(dtype)))
 
 
 def test_sum_bool_dtype_guess_ignores_empty_groups(impl):
@@ -97,8 +94,7 @@ def test_sum_bool_dtype_guess_ignores_empty_groups(impl):
     values = np.asarray(actual)
     assert values[0] == 2
     assert not values[1:].any()
-    if not is_purepy(impl):
-        assert actual.dtype == np.int8
+    assert_result_dtype(impl, actual, np.int8)
 
 
 # the sums of the two largest values of the uint64 and the int64 accumulator, which wrap to the value
@@ -295,12 +291,11 @@ def test_integer_grouped_sum_cancellation(impl, func, values, groups, desired):
     np.testing.assert_array_equal(actual, np.array(desired, dtype=actual.dtype))
 
 
+@not_purepy("pure python takes no axis")
 @pytest.mark.parametrize("func", ["sum", "nansum"])
 @pytest.mark.parametrize("axis", [1])
 def test_integer_grouped_sum_axis(impl, func, axis):
-    """Integer group sums are exact along an axis too; purepy does not
-    implement axis and is skipped.
-    """
+    """Integer group sums are exact along an axis too."""
     groups = np.zeros(2, dtype=int)
     values = np.array([[2**60 + 1, -(2**60)], [2**53 + 1, -(2**53)]])
     actual = np.asarray(impl.aggregate(groups, values, func=func, axis=axis))
@@ -310,6 +305,7 @@ def test_integer_grouped_sum_axis(impl, func, axis):
 @pytest.mark.parametrize("base", [2**53, 2**63, 2**64 - 8])
 @pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax"])
 @pytest.mark.parametrize("axis", [None, -1])
+@deselect_when(lambda impl, axis: is_purepy(impl) and axis is not None, reason="pure python takes no axis")
 def test_uint64_argreductions_preserve_order(impl, base, func, axis):
     """The arg reductions keep the order of uint64 values float64 cannot tell apart."""
     group_idx = np.array([0, 0, 2, 2, 2, 2])
@@ -362,6 +358,7 @@ def test_integer_variance_small_values_uncentered(impl):
     np.testing.assert_array_equal(actual, [2.25, 4.0])
 
 
+@not_purepy("pure python takes no axis")
 def test_integer_variance_offset_2d(impl):
     values = np.array([[2**60, 2**60 + 1], [2**60 + 10, 2**60 + 13]], dtype=np.int64)
     actual = impl.aggregate(np.array([0, 0]), values, axis=1, func="var")
@@ -418,11 +415,7 @@ def test_integer_mean_beyond_exact_window_exact(impl, func, values, dtype, fill_
     actual = impl.aggregate(group_idx, values, **kwargs)
     assert_requested_dtype(impl, actual, dtype)
     desired = aggregate_ref(group_idx, values, **kwargs)
-    # (the pure python implementation answers the python numbers of the kind
-    # and not of the width, cast here as the arrays are; the parts compared
-    # apart, for any nan of a complex number is a nan to numpy)
-    actual = np.asarray(actual, dtype=dtype)
-    np.testing.assert_array_equal(np.stack([actual.real, actual.imag]), np.stack([desired.real, desired.imag]))
+    assert_equal_by_parts(actual, desired)
 
 
 def test_integer_mean_gate_boundary(impl):

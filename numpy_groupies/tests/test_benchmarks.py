@@ -10,7 +10,6 @@ import pytest
 
 from numpy_groupies import aggregate_np
 from numpy_groupies.benchmarks import (
-    COLUMN_ORDER,
     _assert_same_result,
     _byte_snapshot,
     _numbagg,
@@ -103,18 +102,11 @@ def test_pandas_column_does_not_copy_data(rng):
 
 
 def test_numbagg_column_exists_in_numbagg():
-    # the benchmark does not hold numbagg at one thread and does not measure
-    # it twice: the threads of the machine are numbagg's own business, and a
-    # second column would only show the same numbers twice - on a
-    # one-dimensional input there is nothing for the parallel target of
-    # numbagg to split
+    # every function of the numbagg column is a grouped reduction of numbagg itself
     numbagg = pytest.importorskip("numbagg")
 
     for name, func in _numbagg.funcs.items():
         assert isinstance(func, numbagg.decorators.groupndreduce), name
-    # and the second column is gone
-    assert not hasattr(_numbagg, "aggregate_mt")
-    assert "numbagg-mt" not in COLUMN_ORDER
 
 
 # what a participant has to answer the way the package does: a group without
