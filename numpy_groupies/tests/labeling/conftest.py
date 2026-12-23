@@ -2,7 +2,7 @@
 
 import pytest
 
-from numpy_groupies.reference import to_labels_ref
+from numpy_groupies.reference_labels import to_labels_ref
 from numpy_groupies.tests.helpers import is_numba, is_purepy, write_protect
 from numpy_groupies.tests.labeling.helpers import compose_small_columns
 
