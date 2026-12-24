@@ -12,6 +12,15 @@ from numpy_groupies.registry import (
     funcs_collecting,
     function_names,
 )
+from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
+
+
+def compose_missing_words(rng, num):
+    """The column of words of a frame of the flavor tests, an object array with missing ones (None) by the column
+    ``num`` of the frame: none in the group 0, all in the group 6, a fifth of the others."""
+    words = rng.choice(np.array(["pear", "fig", "apple", "date"], dtype=object), num.size)
+    words[(num == 6) | ((num != 0) & (rng.random(num.size) < 0.2))] = None
+    return words
 
 
 def impl_name(impl):
@@ -170,6 +179,13 @@ def is_numpy_dtype_for_purepy(impl, dtype):
 def is_numpy(impl):
     """True for the implementation that computes with numpy alone."""
     return impl_name(impl) == "numpy"
+
+
+def is_temporal_function_refused(func, dtype):
+    """True for a function numpy refuses of temporal values of ``dtype`` - by the tables of the package, so that no
+    other TypeError passes for a refusal."""
+    refused = TEMPORAL_DATETIME_REJECTED if np.dtype(dtype).kind == "M" else TEMPORAL_TIMEDELTA_REJECTED
+    return func.removeprefix("nan") in refused
 
 
 def is_numba(impl):

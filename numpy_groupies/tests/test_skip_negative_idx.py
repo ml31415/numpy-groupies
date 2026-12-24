@@ -15,7 +15,6 @@ from numpy_groupies import npg_numba, uaggregate
 from numpy_groupies.functions import has_one_result_per_item, has_position_result
 from numpy_groupies.gathering import UAGGREGATE_SKIPS_NO_ROW
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
-from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
 from numpy_groupies.tests.helpers import (
     assert_same_result,
     deselect_when,
@@ -23,6 +22,7 @@ from numpy_groupies.tests.helpers import (
     is_numba,
     is_numpy_dtype_for_purepy,
     is_purepy,
+    is_temporal_function_refused,
     not_purepy,
 )
 from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_FOR_SIZE
@@ -34,13 +34,6 @@ _ROW_FILL = -7.0
 def _fill_of(func):
     """The fill of the rows a function that answers per row skips, as the keywords of a call."""
     return {"fill_value": _ROW_FILL} if has_one_result_per_item(func) else {}
-
-
-def _is_refused_temporal(func, dtype):
-    """What numpy refuses of temporal values - known, so that no other
-    TypeError passes for a refusal."""
-    refused = TEMPORAL_DATETIME_REJECTED if dtype.kind == "M" else TEMPORAL_TIMEDELTA_REJECTED
-    return func.removeprefix("nan") in refused
 
 
 def _sum_of_group(values):
@@ -72,7 +65,7 @@ def test_skipped_rows_are_in_no_group(impl, rng, func, size):
 
 @not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 @deselect_when(
-    lambda func, unit: _is_refused_temporal(func, np.dtype(unit)),
+    lambda func, unit: is_temporal_function_refused(func, unit),
     reason="numpy refuses some functions of temporal values",
 )
 @pytest.mark.parametrize(
@@ -94,7 +87,7 @@ def test_skipped_rows_of_temporal_values(impl, func, unit):
 
 
 @deselect_when(
-    lambda impl, func, a: a.dtype.kind in "mM" and (is_purepy(impl) or _is_refused_temporal(func, a.dtype)),
+    lambda impl, func, a: a.dtype.kind in "mM" and (is_purepy(impl) or is_temporal_function_refused(func, a.dtype)),
     reason="the pure python backend knows no temporal values, and numpy refuses some functions of them",
 )
 @pytest.mark.parametrize(
@@ -414,29 +407,11 @@ def test_integer_gates_see_rows_in_groups_alone(labels, a, func, size, desired):
         np.testing.assert_allclose(actual, desired)
 
 
-def test_kernel_called_by_name():
-    """A kernel called by its name refuses a negative label by default, and
-    skips its row where asked."""
-    group_idx = np.array([0, -1, 2, 0])
-    a = np.array([1.0, 10.0, 2.0, 3.0])
-    with pytest.raises(ValueError, match=NEGATIVE_INDICES):
-        npg_numba.sum(group_idx, a)
-    np.testing.assert_array_equal(npg_numba.sum(group_idx, a, skip_negative_idx=True), [4.0, 0.0, 2.0])
-    np.testing.assert_array_equal(npg_numba.argmax(group_idx, a, skip_negative_idx=True), [3, -1, 2])
-    np.testing.assert_array_equal(
-        npg_numba.cumsum(group_idx, a, fill_value=-7.0, skip_negative_idx=True), [1, -7, 2, 4]
-    )
-    np.testing.assert_array_equal(npg_numba.quantile(group_idx, a, 0.5, skip_negative_idx=True)[[0, 2]], [2.0, 2.0])
-    dates = np.array(["2021-01-03", "2021-01-09", "2021-01-02", "2021-01-05"], "datetime64[D]")
-    actual = npg_numba.max(group_idx, dates, skip_negative_idx=True)
-    np.testing.assert_array_equal(actual[[0, 2]], np.array(["2021-01-05", "2021-01-02"], "datetime64[D]"))
-    assert len(npg_numba.sum(np.array([-3, -5]), a[:2], skip_negative_idx=True)) == 0
-
-
-@nb.njit
-def _jitted_kernels(group_idx, a, dates):
+def _call_kernels(group_idx, a, dates):
     return (
         npg_numba.sum(group_idx, a, skip_negative_idx=True),
+        npg_numba.argmax(group_idx, a, skip_negative_idx=True),
+        npg_numba.cumsum(group_idx, a, fill_value=-7.0, skip_negative_idx=True),
         npg_numba.quantile(group_idx, a, 0.5, method="linear", skip_negative_idx=True),
         npg_numba.sort(group_idx, a, fill_value=-7.0, skip_negative_idx=True),
         npg_numba.max(group_idx, dates, skip_negative_idx=True),
@@ -444,26 +419,43 @@ def _jitted_kernels(group_idx, a, dates):
     )
 
 
-@nb.njit
-def _jitted_kernel_refusing(group_idx, a, skip_negative_idx):
+def _call_kernel_refusing(group_idx, a, skip_negative_idx):
     return npg_numba.sum(group_idx, a, skip_negative_idx=skip_negative_idx)
 
 
-def test_jitted_kernel_skips_negative_label():
-    """A jitted caller of a kernel skips the rows of a negative label in the
-    same compiled loop - no python on the way."""
+# the kernels called by their name, and from a jitted caller, which skips the rows in the same compiled loop
+_KERNEL_CALLERS = {
+    "by name": (_call_kernels, _call_kernel_refusing),
+    "jitted": (nb.njit(_call_kernels), nb.njit(_call_kernel_refusing)),
+}
+
+
+@pytest.mark.parametrize("caller", list(_KERNEL_CALLERS))
+def test_kernel_skips_negative_label(caller):
+    """A kernel refuses a negative label by default, and skips its row where asked, as the group loop does - the
+    rows left out are the ones of a negative label alone; no python on the way of a jitted caller."""
+    call_kernels, call_kernel_refusing = _KERNEL_CALLERS[caller]
     group_idx = np.array([0, -1, 2, 0])
     a = np.array([1.0, 10.0, 2.0, 3.0])
     dates = np.array(["2021-01-03", "2021-01-09", "2021-01-02", "2021-01-05"], "datetime64[D]")
-    total, median, ordered, latest, kept = _jitted_kernels(group_idx, a, dates)
-    np.testing.assert_array_equal(total, [4.0, 0.0, 2.0])
-    np.testing.assert_array_equal(total, kept)
-    np.testing.assert_array_equal(median[[0, 2]], [2.0, 2.0])
-    np.testing.assert_array_equal(ordered, [1.0, -7.0, 2.0, 3.0])
-    np.testing.assert_array_equal(latest[[0, 2]], np.array(["2021-01-05", "2021-01-02"], "datetime64[D]"))
-    assert len(_jitted_kernel_refusing(np.array([-3, -5]), a[:2], True)) == 0
+    actual = call_kernels(group_idx, a, dates)
+    desired = [
+        aggregate_ref(group_idx, values, func=func, skip_negative_idx=True, **kwargs)
+        for values, func, kwargs in (
+            (a, "sum", {}),
+            (a, "argmax", {}),
+            (a, "cumsum", {"fill_value": -7.0}),
+            (a, "quantile", {"q": 0.5, "method": "linear"}),
+            (a, "sort", {"fill_value": -7.0}),
+            (dates, "max", {}),
+            (a, "sum", {}),
+        )
+    ]
+    for actual_result, desired_result in zip(actual, desired, strict=True):
+        np.testing.assert_array_equal(actual_result, desired_result, strict=True)
+    assert len(call_kernel_refusing(np.array([-3, -5]), a[:2], True)) == 0
     with pytest.raises(ValueError, match=NEGATIVE_INDICES):
-        _jitted_kernel_refusing(group_idx, a, False)
+        call_kernel_refusing(group_idx, a, False)
 
 
 # the values of the parallel path: floats with skipped rows among them, integers

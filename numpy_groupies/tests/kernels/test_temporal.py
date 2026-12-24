@@ -511,3 +511,25 @@ def test_bare_tick_mean_is_exact_for_every_span(rng, count):
     ticks = np.array(groups, dtype=np.int64).ravel()
     actual = npg_numba.dispatching._tick_ops["mean"](group_idx, ticks, len(groups))
     assert [int(tick) for tick in actual] == [int(Fraction(sum(group), count)) for group in groups]
+
+
+@pytest.mark.parametrize(("func", "ticks"), [("mean", [10, NAT, 3, 5]), ("median", [NAT, 10, 3, 5])])
+def test_bare_tick_kernel_poisons_nat_of_group(func, ticks):
+    """The kernel sees the ticks alone, and the tick of the NaT is the smallest one: the plain kernel takes its group
+    over with it, the way the plain kernel of the numbers takes the group of a nan over, and answers the NaT of the
+    unit; the nan kernel leaves it out and answers the value of the ticks that remain."""
+    group_idx = np.array([0, 0, 1, 1])
+    ticks = np.array(ticks, dtype=np.int64)
+    plain = npg_numba.dispatching._tick_ops[func](group_idx, ticks, 2)
+    np.testing.assert_array_equal(plain, np.array([NAT, 4], dtype=np.int64))
+    nan = npg_numba.dispatching._tick_ops["nan" + func](group_idx, ticks, 2)
+    np.testing.assert_array_equal(nan, np.array([10, 4], dtype=np.int64))
+
+
+def test_bare_tick_median_cuts_half_beyond_int64_towards_zero():
+    """An even group whose middles sum beyond the window of int64: the exact average of (2**62, 2**62 + 1) is a half
+    above 2**62, and of their negatives a half below -2**62 - the half is cut towards zero."""
+    edge = npg_numba.dispatching._tick_ops["nanmedian"](
+        np.array([0, 0, 1, 1]), np.array([2**62, 2**62 + 1, -(2**62), -(2**62) - 1], dtype=np.int64), 2
+    )
+    np.testing.assert_array_equal(edge, np.array([2**62, -(2**62)], dtype=np.int64))
