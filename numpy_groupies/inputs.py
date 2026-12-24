@@ -351,7 +351,7 @@ def _ravel_labels_of_two_dimensions(
         raise
 
 
-def _labels_of_dimension(
+def _shape_labels_of_dimension(
     group_idx: npt.NDArray[np.integer], dim: int, length: int, axis: int, ndim: int
 ) -> npt.NDArray[np.integer]:
     """The labels of one dimension of the values, shaped to broadcast against the others: the group labels along
@@ -386,7 +386,9 @@ def _ravel_group_idx(
         group_idx = np.full(a.shape, -1, dtype=np.intp)
     else:
         # the labels are collected per input dimension before ravel_multi_index folds them
-        labels = [_labels_of_dimension(group_idx_in, dim, length, axis, a.ndim) for dim, length in enumerate(a.shape)]
+        labels = [
+            _shape_labels_of_dimension(group_idx_in, dim, length, axis, a.ndim) for dim, length in enumerate(a.shape)
+        ]
         group_idx = np.ravel_multi_index(labels, size, order=order, mode="raise")
     if skipped is not None:
         group_idx = np.where(skipped, -1, group_idx)
@@ -555,7 +557,7 @@ def _validate_labels(
     return ValidatedInput(group_idx, a, flat_size, ndim_idx, size, None)
 
 
-def _resolve_size_of_flat_labels(group_idx: Any, size: Any, check_bounds: bool) -> Any:
+def _resolve_size_of_flat_labels(group_idx: npt.NDArray[np.integer], size: Any, check_bounds: bool) -> Any:
     """The number of groups of flat labels: ``size``, or counted from the labels."""
     if size is None:
         return count_groups(group_idx)
@@ -568,7 +570,7 @@ def _resolve_size_of_flat_labels(group_idx: Any, size: Any, check_bounds: bool) 
 
 
 def _ravel_rows_of_labels(
-    group_idx: Any, size: Any, order: RavelOrder, func_name: str | None, skip_negative_idx: bool
+    group_idx: npt.NDArray[np.integer], size: Any, order: RavelOrder, func_name: str | None, skip_negative_idx: bool
 ) -> tuple[npt.NDArray[np.intp], Any]:
     """A row of labels per output dimension raveled to flat labels, and the size of every dimension."""
     # a value with a negative label in any dimension is in no group
@@ -587,7 +589,7 @@ def _ravel_rows_of_labels(
     return raveled, size
 
 
-def _resolve_size_of_each_dimension(group_idx: Any, size: Any, func_name: str | None) -> Any:
+def _resolve_size_of_each_dimension(group_idx: npt.NDArray[np.integer], size: Any, func_name: str | None) -> Any:
     """The size of every output dimension of a row of labels per dimension: ``size``, or counted from the rows."""
     if size is None:
         # the size of every output dimension, in python ints: a uint64 label beyond int64 wraps in intp

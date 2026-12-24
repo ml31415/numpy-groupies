@@ -498,16 +498,6 @@ def _check_form_of_input(idx: Sequence[Any], vals: Sequence[Any], size: int | Se
         raise TypeError(NON_INTEGER_GROUP_IDX)
 
 
-def _resolve_values_of_rows(funcname: str | Callable[..., AScalar], vals: Sequence[Any], n_rows: int) -> Sequence[Any]:
-    """A value of every row: the values, or a single value (a python number, a 0-d array) repeated ``n_rows`` times."""
-    if is_scalar_input(vals):
-        check_scalar_input(funcname)
-        return [cast(Any, vals)[()] if hasattr(vals, "shape") else vals] * n_rows
-    if n_rows != len(vals):
-        raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
-    return vals
-
-
 def _check_kinds_of_values_and_fill(
     funcname: str | Callable[..., AScalar],
     vals: Sequence[Any],
@@ -551,19 +541,6 @@ def _check_values_for_function(
     elif values_type is complex and funcname.removeprefix("nan") in ("skew", "kurt"):
         # by the kind of the values, as the other implementations: also of no value and of a nan
         raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
-
-
-def _resolve_fill_of_result(funcname: str | Callable[..., AScalar], fill_value: AFillValue, fill_dtype: Any) -> Any:
-    """The fill of the absent groups as a value of the result of ``fill_dtype``: the default of the function,
-    a number of the kind of the python number type, a flag for a function of flags."""
-    fill_value = resolve_fill_value(funcname, fill_value, fill_dtype)
-    # the kind of a fill is read from its value, whatever its type
-    if isinstance(fill_dtype, type) and fill_dtype in PYTHON_KINDS:
-        fill_value = resolve_fill_number(fill_value, PYTHON_KINDS[fill_dtype])
-    if has_flag_result(funcname):
-        # the fill of a flag is a flag (the fill rules accept only 0 and 1)
-        fill_value = bool(fill_value)
-    return fill_value
 
 
 def _drop_skipped_rows(idx: Sequence[Any], vals: Sequence[Any]) -> tuple[Sequence[int], Sequence[Any], Sequence[Any]]:
@@ -632,7 +609,11 @@ def aggregate(
         # (a topk holds a list of k items per group; a result per row, the sort too, holds none per group)
         check_result_fits_memory(size, _LIST_ITEM_BYTES * max(k, 1))
 
-    vals = _resolve_values_of_rows(funcname, vals, n_rows)
+    if is_scalar_input(vals):
+        check_scalar_input(funcname)
+        vals = [cast(Any, vals)[()] if hasattr(vals, "shape") else vals] * n_rows
+    elif n_rows != len(vals):
+        raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
 
     values_dtype = _find_values_dtype(vals)
     _check_kinds_of_values_and_fill(funcname, vals, values_dtype, fill_value, is_array)
@@ -643,7 +624,13 @@ def aggregate(
     requested_type = None if op is _array else python_dtype
     fill_dtype: Any = requested_type if requested_type is not None else result_type
     is_default_fill = fill_value is DEFAULT_FILL_VALUE
-    fill_value = _resolve_fill_of_result(funcname, fill_value, fill_dtype)
+    fill_value = resolve_fill_value(funcname, fill_value, fill_dtype)
+    # the kind of a fill is read from its value, whatever its type
+    if isinstance(fill_dtype, type) and fill_dtype in PYTHON_KINDS:
+        fill_value = resolve_fill_number(fill_value, PYTHON_KINDS[fill_dtype])
+    if has_flag_result(funcname):
+        # the fill of a flag is a flag (the fill rules accept only 0 and 1)
+        fill_value = bool(fill_value)
     if dtype is not None and isinstance(funcname, str):
         if values_dtype_at_entry is None:
             # values the entry asked no dtype of: the dtype asked for against the dtype numpy reads of them and the
