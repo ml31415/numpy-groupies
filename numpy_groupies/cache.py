@@ -211,16 +211,27 @@ def _sweep_variants(cache: Path, is_unused: Callable[[int, float], bool]) -> int
     for variant, files in sorted(variants.items()):
         if not is_unused(revisions[variant], _last_use(cache, variant, files)):
             continue
-        lock = cache / f"{variant}.nbi.lock"
-        with _try_exclusive_lock(lock) as taken:
-            if not taken or not is_unused(revisions[variant], _last_use(cache, variant, files)):
-                continue
-            for entry in files:
-                if entry.name != lock.name and _is_removed(Path(entry.path)):
-                    removed += 1
-            if _is_removed(lock) and any(entry.name == lock.name for entry in files):
-                removed += 1
+        removed += _remove_variant(cache, variant, files, revisions[variant], is_unused)
     return removed
+
+
+def _remove_variant(
+    cache: Path,
+    variant: str,
+    files: list[os.DirEntry[str]],
+    revision: int,
+    is_unused: Callable[[int, float], bool],
+) -> int:
+    """The number of files of a variant removed under its lock: none where another process holds the
+    lock or the variant was used meanwhile, else all of them, the lock last."""
+    lock = cache / f"{variant}.nbi.lock"
+    with _try_exclusive_lock(lock) as taken:
+        if not taken or not is_unused(revision, _last_use(cache, variant, files)):
+            return 0
+        removed = sum(_is_removed(Path(entry.path)) for entry in files if entry.name != lock.name)
+        if _is_removed(lock) and any(entry.name == lock.name for entry in files):
+            removed += 1
+        return removed
 
 
 def _last_use(cache: Path, variant: str, files: list[os.DirEntry[str]]) -> float:
