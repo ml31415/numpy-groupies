@@ -43,7 +43,7 @@ def test_groupby_first_appearance_order():
 
 @pytest.mark.parametrize("byteorder", ["=", ">"])
 def test_groupby_several_keys(byteorder):
-    # keys of another byte order, labelled ("key") and taken as labels ("num"), answer as the native ones
+    # keys of another byte order, labeled ("key") and taken as labels ("num"), answer as the native ones
     data = {name: DATA[name].astype(DATA[name].dtype.newbyteorder(byteorder)) for name in ("key", "num", "i")}
     actual = npg.groupby(data, ["key", "num"])["i"].sum()
     assert actual["key"].tolist() == ["a", "a", "b", "c"]
@@ -144,7 +144,7 @@ def test_label_keys_restores_codes():
 
 
 def test_groupby_takes_integer_keys_as_labels():
-    """Keys that are labels already are not labelled: the group_idx is the key column itself."""
+    """Keys that are labels already are not labeled: the group_idx is the key column itself."""
     data = {"key": np.array([3, 0, 3, 5, 0]), "i": np.arange(5)}
     grouped = npg.groupby(data, "key")
     assert grouped.grouping.group_idx is data["key"]
@@ -158,7 +158,7 @@ def test_groupby_takes_integer_keys_as_labels():
     assert unsorted["i"].sum()["key"].tolist() == [3, 0, 5]
 
 
-def test_groupby_takes_several_integer_keys_without_labelling():
+def test_groupby_takes_several_integer_keys_without_labeling():
     data = {"a": np.array([1, 0, 1, 1]), "b": np.array([True, False, True, False]), "i": np.arange(4)}
     actual = npg.groupby(data, ["a", "b"])["i"].sum()
     assert actual["a"].tolist() == [0, 1, 1]
@@ -194,10 +194,10 @@ def test_groupby_labels_negative_keys_among_several(sort):
 
 def test_groupby_label_option():
     data = {"key": np.array([3, 0, 3]), "i": np.arange(3)}
-    labelled = npg.groupby(data, "key", label=True)
-    assert labelled.grouping.group_idx.tolist() == [1, 0, 1]
-    assert labelled["i"].sum()["i"].tolist() == [1, 2]
-    # never labelled: every label up to the largest is a group, as aggregate answers
+    labeled = npg.groupby(data, "key", label=True)
+    assert labeled.grouping.group_idx.tolist() == [1, 0, 1]
+    assert labeled["i"].sum()["i"].tolist() == [1, 2]
+    # never labeled: every label up to the largest is a group, as aggregate answers
     trusted = npg.groupby(data, "key", label=False)["i"].sum()
     assert trusted["key"].tolist() == [0, 1, 2, 3]
     assert trusted["i"].tolist() == [1, 0, 0, 2]

@@ -1,4 +1,4 @@
-"""The labelling of values by equality, without sorting: a hash table.
+"""The labeling of values by equality, without sorting: a hash table.
 
 The keys of the table (``npg_numba.hashing``):
 
@@ -11,7 +11,7 @@ The keys of the table (``npg_numba.hashing``):
   merges nothing.
 
 What numba cannot read (objects, long double, void) goes to the numpy
-implementation.  From python the keys of a big column are labelled in chunks across
+implementation.  From python the keys of a big column are labeled in chunks across
 the threads (``mt.LABEL_MT_MIN_VALUES``), bit for bit as the sequential pass;
 byte patterns and jitted calls are sequential.  The table wins where values
 repeat or arrive unsorted; on a sorted column of distinct values the sort of
@@ -76,8 +76,8 @@ _FAST_GROWTH_BELOW = 1 << 20
 _NAN_BITS_64 = 0x7FF8000000000000
 _NAN_BITS_32 = 0x7FC00000
 
-# what a pass of the labelling answers instead of the number of the labels:
-# the table is full enough to grow, or a chunk of the parallel labelling gave up
+# what a pass of the labeling answers instead of the number of the labels:
+# the table is full enough to grow, or a chunk of the parallel labeling gave up
 _TABLE_FULL = -1
 _GAVE_UP = -2
 
@@ -170,7 +170,7 @@ def _label_key_column(
 def _label_keys_mt(
     keys: npt.NDArray[np.int64], labels: npt.NDArray[np.integer[Any]], n_chunks: int
 ) -> tuple[npt.NDArray[np.int64], int] | None:
-    """The first row of every label and their number, labelled across the
+    """The first row of every label and their number, labeled across the
     threads; None where too many keys are distinct
     (``mt.LABEL_MT_NEW_VALUE_SHARE``).
 
@@ -354,7 +354,7 @@ def _new_labels(rows: int, labels_type: Any, labels_max: int, dtype_name: str) -
 
 @njit_stable
 def _compose_labeling(labels: npt.NDArray[np.integer[Any]], uniques: npt.NDArray[np.generic], sort: bool) -> Labeling:
-    """The answer of the labelling to a jitted caller; ``sort`` counts the
+    """The answer of the labeling to a jitted caller; ``sort`` counts the
     labels in the sorted order of their values (the nan last)."""
     if sort:
         order = np.argsort(uniques)
@@ -457,7 +457,7 @@ def _label_keys_into(
     The labels and the first row of every label are written into the arrays of
     the caller, the number of the labels is the answer - or -2 where there are
     more of them than the cap, which is the way a chunk of the parallel
-    labelling gives up.
+    labeling gives up.
     """
     size = _MIN_TABLE_SLOTS
     table = np.zeros((size, 2), dtype=np.uint64)
@@ -513,7 +513,7 @@ def _label_values(
     The pass returns -1 where the table is three fifths full - the caller
     then hands a bigger table over and the pass continues where it stopped -
     and -2 where a new value is one more than the cap allows, or where
-    another chunk of the parallel labelling has given up already: the flag is
+    another chunk of the parallel labeling has given up already: the flag is
     shared, and looked at only where a new value turns up."""
     mask = table.shape[0] - 1
     next_label = state[1]
@@ -717,7 +717,7 @@ def _rehash_patterns(table: npt.NDArray[np.uint64], size: int) -> npt.NDArray[np
 
 @njit_stable
 def _float_bits64(values: npt.NDArray[np.float64]) -> npt.NDArray[np.int64]:
-    """The bits of the float64 values, as the keys of the hash labelling - see :func:`_fold_floats`."""
+    """The bits of the float64 values, as the keys of the hash labeling - see :func:`_fold_floats`."""
     bits = np.ascontiguousarray(values).view(np.int64).copy()
     _fold_floats(values, bits, _NAN_BITS_64)
     return bits
@@ -725,7 +725,7 @@ def _float_bits64(values: npt.NDArray[np.float64]) -> npt.NDArray[np.int64]:
 
 @njit_stable
 def _float_bits32(values: npt.NDArray[np.float32]) -> npt.NDArray[np.int64]:
-    """The bits of the float32 values, as the keys of the hash labelling - see :func:`_fold_floats`."""
+    """The bits of the float32 values, as the keys of the hash labeling - see :func:`_fold_floats`."""
     bits = np.ascontiguousarray(values).view(np.int32).astype(np.int64)
     _fold_floats(values, bits, _NAN_BITS_32)
     return bits

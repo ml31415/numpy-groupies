@@ -1,4 +1,4 @@
-"""``to_labels`` as a quadratic loop: the reference the labelling of the implementations is tested against.
+"""``to_labels`` as a quadratic loop: the reference the labeling of the implementations is tested against.
 
 Every value is compared with the first value of every label so far; no hash and no sort shared with the
 implementations, for small columns only.  A value the caller names as missing is in no group (the label -1).
@@ -63,7 +63,7 @@ def _compare_unequal(one: Any, other: Any) -> Any:
 
 
 def _same_value(one: Any, other: Any) -> bool:
-    """Whether the labelling takes the two values for one.
+    """Whether the labeling takes the two values for one.
 
     All missing values of a dtype are one value. An object equals what python calls equal to it; an answer
     that is neither yes nor no (``pandas.NA``) is not equal.

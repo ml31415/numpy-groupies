@@ -21,7 +21,7 @@ stays sequential.  Nothing is measured at run time.
 
 The other parallel paths have gates of their own further down: the operations
 that cut the groups into ranges (``should_use_group_mt``), the gather and the
-labelling.  All of them take their threads from ``mt_thread_count`` and run
+labeling.  All of them take their threads from ``mt_thread_count`` and run
 in a team of that size (``team_limit``, ``run_in_team``).
 """
 
@@ -136,9 +136,9 @@ GROUP_MT_CHUNKS_PER_THREAD = 2
 GATHER_MT_MIN_VALUES = MT_MIN_VALUES
 
 
-# --- the labelling: one table per chunk, the distinct values merged after ---
+# --- the labeling: one table per chunk, the distinct values merged after ---
 #
-# The number of the groups is not known before the labelling, so the floor
+# The number of the groups is not known before the labeling, so the floor
 # names the rows.  Warm, three and six threads pay from 30 000 to 50 000 rows,
 # two reach the ``MT_MAX_RATIO`` margin from 75 000 to 100 000; the floor is
 # the one of the reductions.

@@ -1,4 +1,4 @@
-"""What only the numba backend has of the labelling: the jitted callers, the table and the threads.
+"""What only the numba backend has of the labeling: the jitted callers, the table and the threads.
 
 The answers are the ones of ``test_to_labels.py`` - the same columns, held
 against the same reference and the same properties - reached the ways only
@@ -23,8 +23,8 @@ from numpy_groupies.tests.labeling.helpers import (
     EVERY_VALUE_ONCE,
     NO_NUMBA_TYPE,
     SMALL_COLUMN_NAMES,
-    assert_same_labelling,
-    assert_valid_labelling,
+    assert_same_labeling,
+    assert_valid_labeling,
     key_columns,
     shaped_key_columns,
 )
@@ -55,7 +55,7 @@ def _label_but_minus_one_jitted(values):
 
 @njit_stable
 def _labels_of_dtypes_jitted(values, sort=False):
-    """The labels in a numpy type, in a dtype and in the default one, every value labelled."""
+    """The labels in a numpy type, in a dtype and in the default one, every value labeled."""
     unsigned = to_labels(values, sort=sort, missing=(), dtype=np.uint16)
     signed = factorize(values, sort=sort, missing=None, dtype=np.dtype(np.int32))
     return unsigned.labels, signed.labels, to_labels(values, sort=sort, missing=()).labels
@@ -98,22 +98,22 @@ def threads(request):
 @pytest.mark.parametrize("column", [name for name in SMALL_COLUMN_NAMES if name not in NO_NUMBA_TYPE])
 def test_jitted_matches_reference(small_columns, small_column_labels, column, sort, call, missing):
     """The default of ``missing`` and ``missing=()``, the two a jitted call takes."""
-    assert_same_labelling(call(small_columns[column], sort), small_column_labels(column, sort, missing))
+    assert_same_labeling(call(small_columns[column], sort), small_column_labels(column, sort, missing))
 
 
 def test_jitted_table_growth(rng):
     values = key_columns(rng, 700_000, None)["int64"]
-    assert_valid_labelling(values, _to_labels_jitted(values), sort=False)
+    assert_valid_labeling(values, _to_labels_jitted(values), sort=False)
 
 
 @pytest.mark.parametrize(
     "call, values, words",
     [
         (_to_labels_jitted, np.zeros((2, 2)), "1d array"),
-        (_to_labels_jitted, np.zeros(2, dtype=np.dtype([("a", "i8")])), "no labelling of"),
+        (_to_labels_jitted, np.zeros(2, dtype=np.dtype([("a", "i8")])), "no labeling of"),
         (_label_but_minus_one_jitted, np.zeros(2, dtype=np.int64), "takes missing= as its default, () or None"),
     ],
-    ids=["two dimensions", "a dtype without a labelling", "missing of the caller"],
+    ids=["two dimensions", "a dtype without a labeling", "missing of the caller"],
 )
 def test_jitted_refuses_bad_input(call, values, words):
     with pytest.raises(nb.errors.TypingError, match=re.escape(words)):
@@ -166,7 +166,7 @@ def test_table_growth_steps():
 
 def test_pattern_table_growth(rng):
     values = np.array([f"id{i:06d}".encode() for i in rng.permutation(50_000)], dtype="S8")
-    assert_valid_labelling(values, to_labels(values), sort=False)
+    assert_valid_labeling(values, to_labels(values), sort=False)
 
 
 # ---------------------------------------------------------------------------
@@ -184,7 +184,7 @@ def test_labels_independent_of_threads(rng, threads, shape, scale, sort):
     path answers the same labels - where it runs through, and where it gives up.
     """
     for values in shaped_key_columns(rng, shape, scale).values():
-        assert_valid_labelling(values, to_labels(values, sort=sort), sort)
+        assert_valid_labeling(values, to_labels(values, sort=sort), sort)
 
 
 @pytest.mark.mt
@@ -199,7 +199,7 @@ def test_chunks_give_up_on_many_new_values(rng, threads):
     merged = labeling._label_keys_mt(few, labels, threads)
     assert merged is not None
     first_row, count = merged
-    assert_valid_labelling(few, (labels, few[first_row[:count]]), sort=False)
+    assert_valid_labeling(few, (labels, few[first_row[:count]]), sort=False)
     assert labeling._label_keys_mt(many, labels, threads) is None
 
 

@@ -1,6 +1,6 @@
-"""The columns the labelling is asked about, and the questions every answer of it is asked.
+"""The columns the labeling is asked about, and the questions every answer of it is asked.
 
-The module holds no test: the tests of the labelling are generic over the
+The module holds no test: the tests of the labeling are generic over the
 backends (the ``impl`` fixture), and what is special to one backend - the
 jitted callers and the threads of the numba one - asks the same columns the
 same questions.
@@ -85,7 +85,7 @@ def compose_small_columns(rng: np.random.Generator) -> dict[str, np.ndarray]:
             ["b", None, "a", np.nan, "b", None, float("nan"), np.datetime64("NaT", "s"), "a", np.nan], dtype=object
         ),
         "strided": rng.integers(0, 50, 2 * _ROWS)[::2],
-        # labelled as the native column, the uniques native with it
+        # labeled as the native column, the uniques native with it
         "big-endian float64": np.round(rng.standard_normal(_ROWS), 1).astype(">f8"),
         "big-endian unicode": np.array([f"k{i}" for i in rng.integers(0, 60, _ROWS)], dtype=">U3"),
         "empty float": np.array([]),
@@ -116,11 +116,11 @@ WITH_MISSING = frozenset(
 # the columns whose missing values do not compare with the other values: no sort unless the default takes them out
 UNSORTABLE_MISSING = frozenset({"objects with missing"})
 
-# the values in no group a labelling is asked with, by name: the ``missing=`` of ``to_labels``, which the
+# the values in no group a labeling is asked with, by name: the ``missing=`` of ``to_labels``, which the
 # reference takes as a sequence; the default of each where it is "default"
 MISSING_ARGUMENTS = {
     "default": None,
-    # nothing is missing, every value is labelled
+    # nothing is missing, every value is labeled
     "nothing": (),
     "None for nothing": None,
     # a scalar or a sequence replaces the default
@@ -139,7 +139,7 @@ MISSING_ARGUMENTS = {
 
 
 def key_columns(rng: np.random.Generator, rows: int, groups: int | None) -> dict[str, np.ndarray]:
-    """Big columns of the dtypes that are labelled by a key, the awkward values among them.
+    """Big columns of the dtypes that are labeled by a key, the awkward values among them.
 
     ``groups`` is the number of the distinct ids the values are made of, and
     None makes every id its own.
@@ -184,10 +184,10 @@ def shaped_key_columns(rng: np.random.Generator, shape: str, scale: str) -> dict
     return key_columns(rng, rows, groups)
 
 
-def assert_same_labelling(
+def assert_same_labeling(
     actual: tuple[np.ndarray, np.ndarray], desired: tuple[np.ndarray, np.ndarray], dtype: npt.DTypeLike = np.intp
 ) -> None:
-    """The two labellings are the same one: the labels in the dtype asked for,
+    """The two labelings are the same one: the labels in the dtype asked for,
     and the values of the labels with their dtype."""
     labels, uniques = actual
     desired_labels, desired_uniques = desired
@@ -200,10 +200,10 @@ def assert_same_labelling(
         np.testing.assert_array_equal(uniques, desired_uniques)
 
 
-def assert_valid_labelling(values: np.ndarray, actual: tuple[np.ndarray, np.ndarray], sort: bool) -> None:
-    """The answer is the labelling of the values - asked of the answer itself, so of a column of any size.
+def assert_valid_labeling(values: np.ndarray, actual: tuple[np.ndarray, np.ndarray], sort: bool) -> None:
+    """The answer is the labeling of the values - asked of the answer itself, so of a column of any size.
 
-    Five things make a labelling, and there is one answer that has them all:
+    Five things make a labeling, and there is one answer that has them all:
     a missing value has the label -1 and no label has a missing value (the
     missing values of the default ``missing=`` that are not equal to
     themselves: a column with ``None`` is not asked here), every

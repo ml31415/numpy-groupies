@@ -1,9 +1,9 @@
-"""Labelling of values and group indices.
+"""Labeling of values and group indices.
 
 Two kinds of input: ``to_labels`` (``factorize``) and ``label_periods`` label values, where a missing value gets
 the label -1; ``relabel_dense`` and ``combine_labels`` take integer labels, where a negative label is in no group
 and stays negative.  Every function answers the labels ``0 .. n-1`` and -1 for "in no group", ready for
-``aggregate(..., skip_negative_idx=True)``.  Labelling by byte patterns without a sort is in ``npg_numba.labeling``.
+``aggregate(..., skip_negative_idx=True)``.  Labeling by byte patterns without a sort is in ``npg_numba.labeling``.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.inputs import cast_into_native_order
-from numpy_groupies.labels import MISSING_VALUES, find_missing_labelled, is_direct_span, resolve_missing_values
+from numpy_groupies.labels import MISSING_VALUES, find_missing_labeled, is_direct_span, resolve_missing_values
 from numpy_groupies.validation import (
     COMBINED_LABELS_TOO_MANY,
     DATETIMES_NOT_1D,
@@ -106,7 +106,7 @@ def to_labels(
     values equal to it, and a value that cannot occur in the dtype of the values is none of them. With
     ``missing=()`` every value has a label: all nans share one, and so do all NaT.
 
-    An object array is labelled by hash and equality, as a dict tells values apart: the objects have to
+    An object array is labeled by hash and equality, as a dict tells values apart: the objects have to
     be hashable, and comparable only for ``sort``. What python calls equal shares a label (``1``, ``1.0``,
     ``True``); with ``missing=()`` ``None`` and ``np.nan`` have a label each.
 
@@ -156,7 +156,7 @@ def order_labels(
     nan and the NaT last as numpy sorts them; a missing object is out before the sort, as it need not compare.
     Only the uniques are looked at: values without a missing one pay for nothing else.
     """
-    is_missing = find_missing_labelled(uniques, resolve_missing_values(missing))
+    is_missing = find_missing_labeled(uniques, resolve_missing_values(missing))
     if is_missing is None or not is_missing.any():
         if not sort:
             return None, uniques
@@ -218,16 +218,16 @@ def relabel_dense(labels: npt.ArrayLike) -> npt.NDArray[np.intp]:
     >>> relabel_dense([3, 1, 3, -1, 2])
     array([ 2,  0,  2, -1,  1])
 
-    Labels below twice the number of rows (or below 1024) are relabelled through a table of their span, wider
+    Labels below twice the number of rows (or below 1024) are relabeled through a table of their span, wider
     ones by a sort.  Labels that are no integers are refused with a ``TypeError``: ``to_labels``
     labels the values of any dtype.
     """
     arr = cast_into_native_order(np.asanyarray(labels))
     if arr.ndim != 1:
         raise ValueError(STRATA_NOT_1D)
-    relabelled = _relabel_integer_labels(_resolve_integer_labels(arr, "relabel_dense"))
-    # (the labels of a relabelling are intp)
-    return cast("npt.NDArray[np.intp]", relabelled.labels)
+    relabeled = _relabel_integer_labels(_resolve_integer_labels(arr, "relabel_dense"))
+    # (the labels of a relabeling are intp)
+    return cast("npt.NDArray[np.intp]", relabeled.labels)
 
 
 def _relabel_integer_labels(labels: npt.NDArray[np.integer[Any]]) -> Labeling:
@@ -238,9 +238,9 @@ def _relabel_integer_labels(labels: npt.NDArray[np.integer[Any]]) -> Labeling:
         return Labeling(labels=dense, uniques=uniques)
     dense, uniques = _relabel_non_negative(labels[is_kept])
     # (an intp holds every negative label: they are of a signed integer dtype)
-    relabelled = labels.astype(np.intp)
-    relabelled[is_kept] = dense
-    return Labeling(labels=relabelled, uniques=uniques)
+    relabeled = labels.astype(np.intp)
+    relabeled[is_kept] = dense
+    return Labeling(labels=relabeled, uniques=uniques)
 
 
 def _resolve_integer_labels(arr: npt.NDArray[Any], function: str) -> npt.NDArray[np.integer[Any]]:
@@ -279,7 +279,7 @@ def combine_labels(label_arrays: Sequence[npt.ArrayLike]) -> npt.NDArray[np.int6
 
     The ids are a mixed radix code over the dense labels of each column (``relabel_dense``), the first column the
     most significant. They are not dense: a combination that does not occur leaves its id unused
-    (``relabel_dense`` closes the gaps). The columns are integer labels; values of other dtypes are labelled first:
+    (``relabel_dense`` closes the gaps). The columns are integer labels; values of other dtypes are labeled first:
     ``combine_labels([to_labels(a).labels, to_labels(b).labels])``. Combinations beyond int64 are refused with an
     ``OutOfRangeError``.
     """
@@ -335,7 +335,7 @@ def label_periods(values: npt.ArrayLike, freq: str = "day", *, missing: Any = MI
     if arr.dtype.kind != "M":
         raise ValueError(DATETIMES_NOT_DATETIME.format(dtype=arr.dtype))
     periods = _period_start(arr, freq)
-    is_missing = find_missing_labelled(arr, resolve_missing_values(missing))
+    is_missing = find_missing_labeled(arr, resolve_missing_values(missing))
     if is_missing is None or not is_missing.any():
         uniques, labels = np.unique(periods, return_inverse=True)
         return Labeling(labels=labels.astype(np.intp, copy=False), uniques=uniques)

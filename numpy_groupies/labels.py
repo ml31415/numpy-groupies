@@ -1,4 +1,4 @@
-"""What the labelling of the implementations and the groupby over named columns share: the values that are in no
+"""What the labeling of the implementations and the groupby over named columns share: the values that are in no
 group, and the span of labels few enough to be taken as they are.
 
 The values in no group are the ones the caller names (``missing=``), by default ``MISSING_VALUES``: the missing
@@ -21,7 +21,7 @@ import numpy.typing as npt
 __all__ = [
     "MISSING_VALUES",
     "MissingValues",
-    "find_missing_labelled",
+    "find_missing_labeled",
     "find_missing_objects",
     "is_direct_span",
     "is_missing_object",
@@ -104,17 +104,17 @@ def _can_occur(value: object, kind: str) -> bool:
     return False
 
 
-def find_missing_labelled(
+def find_missing_labeled(
     values: npt.NDArray[Any], missing: MissingValues | None = None
 ) -> npt.NDArray[np.bool_] | None:
-    """The mask of the values that are in no group among values that are labelled (the distinct values of
+    """The mask of the values that are in no group among values that are labeled (the distinct values of
     ``to_labels``, the keys of a groupby), None where none of ``missing`` (``MISSING_VALUES`` by default) can
     occur in their dtype."""
     if missing is None:
         missing = resolve_missing_values(MISSING_VALUES)
     kind = values.dtype.kind
     if kind == "O":
-        return None if missing.is_empty else _find_missing_labelled_objects(values, missing)
+        return None if missing.is_empty else _find_missing_labeled_objects(values, missing)
     found: list[npt.NDArray[np.bool_]] = []
     if missing.has_nan and kind in "fc":
         found.append(np.asarray(np.isnan(values), dtype=bool))
@@ -126,7 +126,7 @@ def find_missing_labelled(
     return cast("npt.NDArray[np.bool_]", np.logical_or.reduce(found))
 
 
-def _find_missing_labelled_objects(values: npt.NDArray[np.object_], missing: MissingValues) -> npt.NDArray[np.bool_]:
+def _find_missing_labeled_objects(values: npt.NDArray[np.object_], missing: MissingValues) -> npt.NDArray[np.bool_]:
     """The mask of the objects that are in no group, by numpy's loops over the objects where every comparison
     answers a flag, else one by one."""
     try:
@@ -141,11 +141,11 @@ def _find_missing_labelled_objects(values: npt.NDArray[np.object_], missing: Mis
             is_missing |= np.asarray(values == value, dtype=bool)
     except TypeError:
         # a value whose comparison answers no flag (the NA of pandas)
-        return np.fromiter((_is_missing_labelled_object(value, missing) for value in values), dtype=bool)
+        return np.fromiter((_is_missing_labeled_object(value, missing) for value in values), dtype=bool)
     return is_missing
 
 
-def _is_missing_labelled_object(value: object, missing: MissingValues) -> bool:
+def _is_missing_labeled_object(value: object, missing: MissingValues) -> bool:
     """Whether one object is in no group."""
     if value is None or _is_pandas_na(value):
         return missing.has_none
@@ -172,7 +172,7 @@ def is_missing_object(value: object) -> bool:
 
     A value whose comparison answers no flag (the NA of pandas) is none in a column of values, and left
     to the refusal of ``aggregate``: ``pd.NA`` is no missing value there, ``float("nan")`` is one.  Among the
-    values that are labelled the NA is one (``find_missing_labelled``).
+    values that are labeled the NA is one (``find_missing_labeled``).
     """
     if value is None:
         return True

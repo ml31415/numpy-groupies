@@ -40,9 +40,9 @@ def _relabel_by_sort(labels):
     of the paths of ``relabel_dense``."""
     labels = np.asarray(labels)
     is_kept = labels >= 0
-    relabelled = labels.astype(np.intp)
-    relabelled[is_kept] = np.unique(labels[is_kept], return_inverse=True)[1]
-    return relabelled
+    relabeled = labels.astype(np.intp)
+    relabeled[is_kept] = np.unique(labels[is_kept], return_inverse=True)[1]
+    return relabeled
 
 
 # the labels counted densely in their ascending order; a negative label stays as it is and is in no group
@@ -67,12 +67,12 @@ _SPANS = {
 }
 _LABELS_OF_A_SPAN = [(labels, _relabel_by_sort(labels)) for labels in _SPANS.values()]
 
-_RELABELLED = [*_DENSE_LABELS, *_LABELS_OF_A_SPAN]
+_RELABELED = [*_DENSE_LABELS, *_LABELS_OF_A_SPAN]
 
 
 @pytest.mark.parametrize(
     ("labels", "desired"),
-    _RELABELLED,
+    _RELABELED,
     ids=[
         "unordered",
         "ordered",
@@ -98,7 +98,7 @@ def test_relabel_dense(labels, desired):
         # equal combinations share an id
         ([[0, 0, 1], [5, 5, 7]], [0, 0, 3]),
         # the labels of the columns do not have to be dense, and one column is
-        # the column relabelled
+        # the column relabeled
         ([[7, 7, 9], [1, 2, 1]], [0, 1, 2]),
         ([[30, 10, 20]], [2, 0, 1]),
         # two columns of two labels each are four ids, and two of them occur
@@ -123,8 +123,8 @@ def test_combine_labels(columns, labels):
     assert npg.combine_labels(columns).tolist() == labels
 
 
-# the labelling of labels refuses what is no integer label, and the label -1 has no value
-_REFUSED_LABELLING = [
+# the labeling of labels refuses what is no integer label, and the label -1 has no value
+_REFUSED_LABELING = [
     pytest.param(lambda: npg.relabel_dense([[1, 2], [3, 4]]), ValueError, "1d", id="relabel_dense 2d"),
     pytest.param(
         lambda: npg.relabel_dense([1.5, 0.5]),
@@ -186,7 +186,7 @@ _REFUSED_DEPRECATED = [
 ]
 
 
-@pytest.mark.parametrize(("call", "error", "words"), [*_REFUSED_LABELLING, *_REFUSED_DEPRECATED])
+@pytest.mark.parametrize(("call", "error", "words"), [*_REFUSED_LABELING, *_REFUSED_DEPRECATED])
 def test_group_labels_refuse_bad_input(call, error, words):
     with pytest.raises(error, match=re.escape(words)) as refusal:
         call()

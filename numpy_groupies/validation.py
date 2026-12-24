@@ -296,11 +296,11 @@ UAGGREGATE_SKIPS_NO_ROW = (
 STEPS_NOT_1D = "n is supposed to be 1d array."
 MULTI_ARANGE_NEGATIVE_COUNT = "multi_arange takes no negative count, got {count}."
 
-# the labelling of values, and of several label vectors combined
+# the labeling of values, and of several label vectors combined
 VALUES_NOT_1D = "the values must be a 1d array."
 TO_LABELS_VALUES_NOT_1D = f"to_labels: {VALUES_NOT_1D}"
 TO_LABELS_REFUSED = "to_labels: {error}"
-TO_LABELS_NOT_COMPILED = "to_labels: no labelling of {dtype!r} values in jitted code."
+TO_LABELS_NOT_COMPILED = "to_labels: no labeling of {dtype!r} values in jitted code."
 TO_LABELS_DTYPE_NOT_INTEGER = "to_labels: the dtype of the labels must be a numpy integer type, got {dtype}."
 LABELS_DTYPE_NOT_INTEGER = "the labels must be of an integer dtype, got {dtype!r}."
 LABELS_DO_NOT_FIT = "the labels of {rows} values do not fit into {dtype}."
@@ -325,7 +325,7 @@ DATETIMES_NOT_1D = "the datetimes must be a 1d array."
 DATETIMES_NOT_DATETIME = "the datetimes must be of a datetime dtype, got {dtype!r}."
 FREQUENCY_UNKNOWN = "unknown frequency {freq!r}, known are: {known}."
 
-# the labelling functions that run out, each with the line of numpy that does its job
+# the labeling functions that run out, each with the line of numpy that does its job
 RELABEL_MASKED_DEPRECATED = (
     "{name} is deprecated and will be removed in 1.0 at the latest: np.where(keep_group[group_idx], group_idx, -1) "
     "marks the rows of the dropped groups for aggregate(..., skip_negative_idx=True), or "

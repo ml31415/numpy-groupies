@@ -508,7 +508,7 @@ a - npg.uaggregate(group_idx, a, func="mean")
 
 ### Labels
 
-The labelling functions take one of two kinds of input:
+The labeling functions take one of two kinds of input:
 
 - **values** (`to_labels`, `label_periods`): strings, floats, dates, any integers. `-1` is a value like any other; the
   values `missing=` names are in no group;
@@ -550,7 +550,7 @@ npg.to_labels([1.5, np.nan, 1.5], missing=()).labels                # array([0, 
 A nan in `missing` stands for every nan, a NaT for every NaT of either kind, `None` for `None` and the `NA` of pandas;
 any other value for the values equal to it, as `to_labels` tells values apart. A value that cannot occur in the dtype
 of the values (a `""` among floats) is none of them, so one `missing=` serves several columns. Only the distinct values
-are looked at, after the labelling: values without a missing one pay for nothing else. `Labeling.inverse` refuses
+are looked at, after the labeling: values without a missing one pay for nothing else. `Labeling.inverse` refuses
 the label `-1`, which has no value.
 
 The labels are `intp` unless `dtype=` asks for another integer dtype — `np.int32` halves their memory, an unsigned one
@@ -578,7 +578,7 @@ npg.label_periods(np.array(["2021-05-03", "2021-05-17", "NaT"], dtype="datetime6
 ```
 
 `relabel_dense` closes the gaps of sparse labels — the output size of `aggregate` is `max(group_idx) + 1`, so sparse
-labels waste memory. A negative label stays as it is. Labels of a span not far beyond the number of rows are relabelled
+labels waste memory. A negative label stays as it is. Labels of a span not far beyond the number of rows are relabeled
 through a table, wider ones by a sort:
 
 ```python
@@ -588,7 +588,7 @@ npg.relabel_dense(np.array([0, 3, 3, -1, 0, 5]))
 
 `combine_labels` puts several label vectors into one — every combination gets an id, the ones that do not occur
 included, so `relabel_dense` closes the gaps where they are in the way; a row with a negative label in any column gets
-`-1`. Both take integer labels and refuse other values with a `TypeError`: values of any dtype are labelled first:
+`-1`. Both take integer labels and refuse other values with a `TypeError`: values of any dtype are labeled first:
 
 ```python
 npg.combine_labels([[0, 0, 1, 1], [0, 1, 0, -1]])
@@ -597,7 +597,7 @@ npg.combine_labels([[0, 0, 1, 1], [0, 1, 0, -1]])
 npg.combine_labels([npg.to_labels(a).labels, npg.to_labels(b).labels])
 ```
 
-### The labelling helpers that run out
+### The labeling helpers that run out
 
 These helpers warn with a `DeprecationWarning` and will be removed in 1.0 at the latest. Each is a line of NumPy, and
 the warning names it. Until they go, they answer what they answered before, except that a negative label is refused as

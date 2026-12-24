@@ -1,5 +1,5 @@
 """``to_labels`` of every backend that labels, against ``to_labels_ref`` and, for big
-columns, the properties of a labelling, below and above the thread floor of numba.
+columns, the properties of a labeling, below and above the thread floor of numba.
 """
 
 from __future__ import annotations
@@ -18,8 +18,8 @@ from numpy_groupies.tests.labeling.helpers import (
     SMALL_COLUMN_NAMES,
     UNSORTABLE_MISSING,
     WITH_MISSING,
-    assert_same_labelling,
-    assert_valid_labelling,
+    assert_same_labeling,
+    assert_valid_labeling,
     shaped_key_columns,
 )
 from numpy_groupies.validation import (
@@ -43,7 +43,7 @@ def _missing_kwargs(missing):
     return {} if missing == "default" else {"missing": MISSING_ARGUMENTS[missing]}
 
 
-# every column with the default (the missing values of numpy and python) and with missing=() (every value labelled)
+# every column with the default (the missing values of numpy and python) and with missing=() (every value labeled)
 _EVERY_COLUMN = [(column, missing) for missing in ("default", "nothing") for column in SMALL_COLUMN_NAMES]
 # a missing= of the caller replaces the default, asked of a column where its values occur
 _NAMED_BY_THE_CALLER = [
@@ -78,7 +78,7 @@ def test_to_labels_matches_reference(impl, small_columns, small_column_labels, c
     """Every dtype, with the values that are awkward in it: the labels and the values of the labels, the values
     ``missing`` names in no group (-1)."""
     actual = impl.to_labels(small_columns[column], sort=sort, **_missing_kwargs(missing))
-    assert_same_labelling(actual, small_column_labels(column, sort, missing))
+    assert_same_labeling(actual, small_column_labels(column, sort, missing))
 
 
 @both_sort_orders
@@ -91,7 +91,7 @@ def test_to_labels_key_columns(impl, rng, shape, scale, sort):
     the sequential pass and the parallel one answer the same questions.
     """
     for values in shaped_key_columns(rng, shape, scale).values():
-        assert_valid_labelling(values, impl.to_labels(values, sort=sort), sort)
+        assert_valid_labeling(values, impl.to_labels(values, sort=sort), sort)
 
 
 @pytest.mark.parametrize(
@@ -187,7 +187,7 @@ def test_to_labels_of_dtype(impl, small_columns, small_column_labels, column, dt
     """The labels in the dtype asked for, signed or not, are the labels of the default one - an unsigned one for
     values without a missing one as well."""
     actual = impl.to_labels(small_columns[column], sort=sort, dtype=dtype, **_missing_kwargs(missing))
-    assert_same_labelling(actual, small_column_labels(column, sort, missing), dtype)
+    assert_same_labeling(actual, small_column_labels(column, sort, missing), dtype)
 
 
 def test_to_labels_dtype_is_intp_by_default(impl):
@@ -230,7 +230,7 @@ def test_labels_feed_aggregate(impl):
     assert dict(zip(uniques.tolist(), sums.tolist())) == {"a": 4.0, "b": 2.0, "c": 4.0}
 
 
-def test_package_binds_numba_labelling():
+def test_package_binds_numba_labeling():
     assert npg.to_labels is npg.npg_numba.to_labels
     assert npg.factorize is npg.npg_numba.factorize
     assert npg.to_labels_nb is npg.npg_numba.to_labels

@@ -1,4 +1,4 @@
-"""The tests of the labelling: the labels of the values, of the group indices and of the datetimes.
+"""The tests of the labeling: the labels of the values, of the group indices and of the datetimes.
 
 ``test_to_labels.py`` asks every backend that labels the same questions (the
 ``impl`` fixture), against the reference of ``numpy_groupies.reference_labels``.

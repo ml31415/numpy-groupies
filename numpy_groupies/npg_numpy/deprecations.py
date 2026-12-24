@@ -1,4 +1,4 @@
-"""The labelling helpers that run out: each is the line of numpy that does its job, with a ``DeprecationWarning``
+"""The labeling helpers that run out: each is the line of numpy that does its job, with a ``DeprecationWarning``
 that names the replacement; they go in 1.0 at the latest.
 
 They keep what they answered so far - the dropped groups of ``relabel_masked`` in the group 0, the group 0 of
@@ -64,8 +64,8 @@ def _relabel_into_group_0(group_idx: npt.ArrayLike, keep_group: npt.ArrayLike) -
     if keep.size == 0:
         raise ValueError(MASK_WITHOUT_GROUP_0)
     keep[0] = True
-    relabelled = np.where(keep, np.cumsum(keep) - 1, 0)[labels]
-    return cast("npt.NDArray[np.intp]", relabelled)
+    relabeled = np.where(keep, np.cumsum(keep) - 1, 0)[labels]
+    return cast("npt.NDArray[np.intp]", relabeled)
 
 
 def relabel_masked(group_idx: npt.ArrayLike, keep_group: npt.ArrayLike) -> npt.NDArray[np.intp]:

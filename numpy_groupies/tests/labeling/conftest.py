@@ -1,4 +1,4 @@
-"""The collection of the labelling tests: a backend without a labelling is not asked, and the large columns are marked."""
+"""The collection of the labeling tests: a backend without a labeling is not asked, and the large columns are marked."""
 
 import pytest
 
@@ -17,7 +17,7 @@ def small_columns(rng_mod):
 
 @pytest.fixture(scope="module")
 def small_column_labels(small_columns):
-    """The labelling of a small column as the reference spells it out, for a name of ``MISSING_ARGUMENTS`` - once,
+    """The labeling of a small column as the reference spells it out, for a name of ``MISSING_ARGUMENTS`` - once,
     however many tests ask."""
     labels_of = {}
 
@@ -38,7 +38,7 @@ def small_column_labels(small_columns):
 
 
 def pytest_collection_modifyitems(config, items):
-    """Deselect the cases of the pure python backend, which has no labelling, and mark
+    """Deselect the cases of the pure python backend, which has no labeling, and mark
     the large scale of the numba backend ``mt``.
     """
     removed, kept = [], []

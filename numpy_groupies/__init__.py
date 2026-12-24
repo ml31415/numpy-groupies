@@ -83,7 +83,7 @@ if TYPE_CHECKING:
     def unpack(group_idx: npt.NDArray[np.integer], ret: AResult | list[Any]) -> AResult | list[Any]: ...
 
     class ToLabels(Protocol):
-        """The labelling of the values into the group labels the aggregations take.
+        """The labeling of the values into the group labels the aggregations take.
 
         The signature of the public ``to_labels`` (bound to the best
         implementation at import time).
@@ -105,13 +105,13 @@ if TYPE_CHECKING:
     factorize: ToLabels | None
     to_labels_np: ToLabels | None
     to_labels_nb: ToLabels | None
-    # the old names of two labelling functions that run out
+    # the old names of two labeling functions that run out
     label_contiguous_1d: Callable[[npt.NDArray[np.number]], npt.NDArray[np.intp]] | None
     relabel_groups_unique: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
     relabel_groups_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
     combine_labels: Callable[[Sequence[npt.ArrayLike]], npt.NDArray[np.int64]] | None
     label_periods: Callable[..., Labeling] | None
-    # the values in no group of the labelling unless the caller names others
+    # the values in no group of the labeling unless the caller names others
     MISSING_VALUES: tuple[Any, ...] | None
     default_fill_value: Callable[..., AFillValue] | None
     groupby: Callable[..., GroupBy[Any]] | None
@@ -183,7 +183,7 @@ else:
     from numpy_groupies.fills import default_fill_value
     from numpy_groupies.labels import MISSING_VALUES
 
-    # the labelling helpers that run out, each a line of numpy with a warning
+    # the labeling helpers that run out, each a line of numpy with a warning
     from numpy_groupies.npg_numpy.deprecations import (
         label_contiguous,
         label_contiguous_1d,
@@ -251,7 +251,7 @@ agg = aggregate
 count = _functions["len"]
 size = _functions["len"]
 
-# the groupby over named columns; it calls the aggregate and the labelling
+# the groupby over named columns; it calls the aggregate and the labeling
 # bound above, so it is imported behind them
 if npg_numpy is not None:
     from numpy_groupies.grouping import groupby

@@ -38,7 +38,7 @@ def _is_plain_number(column: pl.Series) -> bool:
 def _compose_key(name: Hashable, keys: pl.Series) -> KeyColumn:
     """The key column of a polars one.
 
-    Numbers without a null are the keys as they are.  Every other column is labelled by the dense ranks
+    Numbers without a null are the keys as they are.  Every other column is labeled by the dense ranks
     of its values; a null, and the nan of a float column, are the missing key (code -1).
     """
     if _is_plain_number(keys):

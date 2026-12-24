@@ -292,7 +292,7 @@ a - npg.uaggregate(group_idx, a, func="mean")  # demean within each group
 ```
 
 The rest of the exports are small and situational: `unpack` (broadcast a per-group result back) and `unpack_into` (the
-same, into a preallocated array — Numba only), and the labelling of the values and of the group indices, which answers
+same, into a preallocated array — Numba only), and the labeling of the values and of the group indices, which answers
 `-1` for a row in no group: `to_labels` (the labels of the strings, the floats, the dates, the objects of a pandas
 column — counted as `pandas.factorize` counts them, and reachable under that name as well; `missing=` names the values
 in no group, by default `npg.MISSING_VALUES`), `label_periods` (the periods of a calendar), `relabel_dense` (close the
