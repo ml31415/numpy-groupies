@@ -30,11 +30,11 @@ _INT64 = np.iinfo(np.int64)
 _UINT64 = np.iinfo(np.uint64)
 # the moments of integers and flags are those of their exact deviations from the mean of the group, whatever the
 # size of the integers: values float64 does not tell apart, the ends of int64 and of uint64 in one group, timestamps
-# in nanoseconds, and flags
+# in nanoseconds, and flags (a plain and a nan form each: of integers they are one computation)
 _INTEGERS_OF_EVERY_SIZE = [
     *(
         (func, [0] * 10 + [1] * 4, 2**62 + np.array([0, 0, 0, 0, 0, 0, 2, 2, 3, 3, 0, 4, 4, 4]), None)
-        for func in _MOMENTS
+        for func in ("skew", "nankurt")
     ),
     *(
         (
@@ -43,7 +43,7 @@ _INTEGERS_OF_EVERY_SIZE = [
             np.array([_INT64.min, -1, 0, _INT64.max, _INT64.min, _INT64.min, _INT64.max, 5]),
             None,
         )
-        for func in _MOMENTS
+        for func in ("skew", "nankurt")
     ),
     *(
         (

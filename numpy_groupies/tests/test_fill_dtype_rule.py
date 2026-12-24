@@ -810,6 +810,10 @@ _ANSWERED_CALLS = [
     *_calls(CLOSE_BEYOND_2_53, ROWS_4)({"func": "skew"}, {"func": "kurt"}, {"func": "nanskew"}, {"func": "nankurt"}),
     *_calls(CLOSE_BEYOND_2_53_UNSIGNED, ROWS_4)({"func": "kurt"}),
     *_calls(JUST_BEYOND_2_53_UNSIGNED, np.array([0]))({"func": "skew"}),
+    # and a skipped row is in no sum and widens no span: the smallest int64 beside them
+    *_calls(np.append(np.iinfo(np.int64).min, CLOSE_BEYOND_2_53), np.array([-1, 0, 0, 0, 0]), skip_negative_idx=True)(
+        {"func": "skew"}, {"func": "nankurt"}
+    ),
     # the spreads of integers float64 does not tell apart: those of their exact deviations from the first value of
     # the group, also in a wider dtype asked for
     *_calls(CLOSE_BEYOND_2_53, ROWS_4)(

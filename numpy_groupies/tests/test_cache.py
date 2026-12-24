@@ -662,6 +662,7 @@ def test_overload_implementations_are_registered():
     for stub in (
         averaging.track_extrema,
         exact_moments.order_bits,
+        exact_moments.is_narrow,
         averaging._span_limit_check,
         averaging._mean_state,
         words.split_into_words,

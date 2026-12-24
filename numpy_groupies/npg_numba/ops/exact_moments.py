@@ -44,7 +44,7 @@ from numpy_groupies.npg_numba.words import (
     _bits_of_int64,
     _int64_of_bits,
     bias_int64,
-    divide_words,
+    divide_words_in_halves,
     round_scaled_distance,
 )
 from numpy_groupies.validation import INT64_MAX, check_size_fits_memory, count_groups
@@ -195,7 +195,7 @@ def _centre_groups(rows: npt.NDArray[np.uint64], narrow: bool) -> int:
             rows[g, _Q] = bias_int64(floor)
             rows[g, _R] = np.uint64(total - floor * n)
         else:
-            floor_bits, remainder = divide_words(rows[g, _HIGH], rows[g, _LOW], rows[g, _N])
+            floor_bits, remainder = divide_words_in_halves(rows[g, _HIGH], rows[g, _LOW], rows[g, _N])
             rows[g, _Q] = floor_bits
             rows[g, _R] = remainder
     return max_count

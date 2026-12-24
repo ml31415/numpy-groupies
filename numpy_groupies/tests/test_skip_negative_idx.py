@@ -400,10 +400,11 @@ def test_temporal_fill_of_position(impl, dtype):
     ids=["mean of no row", "var of no row", "std of no row", "skew of no row", "var beside a skipped extreme"],
 )
 def test_integer_gates_see_rows_in_groups_alone(labels, a, func, size, desired):
-    """The exactness gates of the integer averages start at a value in a
-    group: no row in a group gives them nothing to refuse (asked many times,
-    as a state left uninitialised would refuse at random), and a skipped
-    extreme widens no span."""
+    """The exactness gates of the mean, the variance and the standard
+    deviation of integers start at a value in a group: no row in a group gives
+    them nothing to refuse (asked many times, as a state left uninitialised
+    would refuse at random), and a skipped extreme widens no span.  The
+    skewness of no row is the fill as well."""
     for _ in range(50):
         actual = npg_numba.aggregate(np.array(labels), np.array(a), func, size=size, skip_negative_idx=True)
         np.testing.assert_allclose(actual, desired)
@@ -460,8 +461,8 @@ _FLOATS, _SKIPPED_CHUNK = "floats", "integers with a skipped chunk"
 @pytest.mark.mt
 @pytest.mark.parametrize(
     "func",
-    ["sum", "mean", "var", "std", "first", "last", "argmax", "median", "sort", "cumsum", "nunique", "topk"]
-    + ["nansum", "nanmean", "nanfirst", "nanargmax", "nanlen"],
+    ["sum", "mean", "var", "std", "skew", "first", "last", "argmax", "median", "sort", "cumsum", "nunique", "topk"]
+    + ["nansum", "nanmean", "nankurt", "nanfirst", "nanargmax", "nanlen"],
 )
 @pytest.mark.parametrize("values", [_FLOATS, _SKIPPED_CHUNK])
 def test_skipped_rows_on_parallel_path(rng, func, values):

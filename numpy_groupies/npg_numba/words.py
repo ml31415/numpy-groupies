@@ -197,14 +197,13 @@ def _divide_words(high: np.uint64, low: np.uint64, divisor: np.uint64) -> tuple[
 
 
 @njit_stable
-def divide_words(high: np.uint64, low: np.uint64, divisor: np.uint64) -> tuple[np.uint64, np.uint64]:
+def divide_words_in_halves(high: np.uint64, low: np.uint64, divisor: np.uint64) -> tuple[np.uint64, np.uint64]:
     """Quotient and remainder of ``high * 2**64 + low`` by ``divisor``; assumes
-    ``high < divisor < 2**63``.  A divisor below 2**32 divides the 32-bit
-    halves of the low word in two machine divisions (each dividend stays below
-    ``divisor * 2**32``), a larger one goes bit by bit (``_divide_words``)."""
-    if high == _ZERO:
-        return low // divisor, low % divisor
-    if divisor > _HALF_MASK:
+    ``high < divisor < 2**63``.  Two words and a divisor below 2**32 divide the
+    32-bit halves of the low word in two machine divisions (each dividend
+    stays below ``divisor * 2**32``); one word, or a larger divisor, go to
+    ``_divide_words``."""
+    if high == _ZERO or divisor > _HALF_MASK:
         return _divide_words(high, low, divisor)
     upper = (high << _HALF_SHIFT) | (low >> _HALF_SHIFT)
     upper_quotient = upper // divisor
