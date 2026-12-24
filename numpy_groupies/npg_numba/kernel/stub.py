@@ -248,8 +248,8 @@ def _typing_prologue(
 
 # numba has no float16: its values are computed in float32 (dtypes rather than scalar types: a cast into a
 # dtype skips the reading of the type)
-_FLOAT16 = np.dtype(np.float16)
-_FLOAT32 = np.dtype(np.float32)
+FLOAT16 = np.dtype(np.float16)
+FLOAT32 = np.dtype(np.float32)
 
 
 def widen_float16(a: Any, fill_value: Any, dtype: Any = None) -> tuple[Any, bool]:
@@ -260,14 +260,14 @@ def widen_float16(a: Any, fill_value: Any, dtype: Any = None) -> tuple[Any, bool
     ``array([1.5], dtype=float16)`` becomes ``(array([1.5], dtype=float32), True)``, with ``fill_value=1e5``
     ``(array([1.5], dtype=float32), False)``.
     """
-    if getattr(a, "dtype", None) != _FLOAT16:
+    if getattr(a, "dtype", None) != FLOAT16:
         return a, False
     if isinstance(fill_value, np.ndarray):
         # (the fill of a bare kernel, read at no entry)
         fill_value = unwrap_scalar_fill(cast("AFillValue", fill_value))
     # (asked of the fill of the caller: the float32 the driver takes may round it onto the edge of the range of
     # float16)
-    return a.astype(_FLOAT32), dtype is None and is_float16_fill(fill_value)
+    return a.astype(FLOAT32), dtype is None and is_float16_fill(fill_value)
 
 
 def is_float16_fill(fill_value: Any) -> bool:
