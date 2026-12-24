@@ -137,8 +137,9 @@ def test_along_axis_multidim(impl, axis, labels, group_idx):
     a = np.arange(15, dtype=float).reshape(3, 5)
     desired = impl.aggregate(labels, a, axis=axis, func="sum")
 
-    # a single row/column of labels broadcasts over the remaining axes,
-    # so it must give identical results to the equivalent 1d group_idx
+    # a single row/column of labels (a row (1, n) along axis 1, a column (n, 1)
+    # along axis 0) broadcasts over the remaining axes, so it must give
+    # identical results to the equivalent 1d group_idx
     np.testing.assert_array_equal(impl.aggregate(np.expand_dims(labels, 1 - axis), a, axis=axis, func="sum"), desired)
 
     # labels may also vary along the non-aggregated axes: the reference

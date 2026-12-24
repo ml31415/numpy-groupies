@@ -155,7 +155,7 @@ def _the_support_matrix_of_the_docs():
     lines = docs.read_text().splitlines()
     # the head of the table names the backends in its columns
     heads = (re.match(r"\|\s*Function\s*\|(.+)\|", line) for line in lines)
-    head = next((head for head in heads if head and "numba" in head.group(1)), None)
+    head = next((match for match in heads if match and "numba" in match.group(1)), None)
     columns = [] if head is None else [name.strip() for name in head.group(1).split("|")]
     # the first cell names one function or several, each in backticks;
     # the rows of the nan-variants and of the custom callables name no
