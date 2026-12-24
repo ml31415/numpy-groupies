@@ -11,7 +11,6 @@ import pytest
 from numpy_groupies import npg_numba, npg_numpy, npg_purepy
 from numpy_groupies.tests.helpers import (
     SWEEP_SIZES,
-    is_function_available,
     is_numba,
     is_purepy,
     write_protect,
@@ -189,8 +188,8 @@ def pytest_collection_modifyitems(config, items):
     """Deselect cases that cannot run, mark the expected failures and the numba large sweep ``mt``, group tests
     by function for xdist.
 
-    Deselected: a backend that is not installed, a ``deselect_when`` hit, an ``impl``/``func`` pair the
-    dispatch lacks, the large sweep size for purepy. A ``xfail_when`` hit is a strict ``xfail`` on an assertion.
+    Deselected: a backend that is not installed, a ``deselect_when`` hit, the large sweep size for purepy.
+    A ``xfail_when`` hit is a strict ``xfail`` on an assertion.
     ``tryfirst``: the xdist worker reads the groups in a hook of the same name.
     """
     removed, kept = [], []
@@ -198,9 +197,6 @@ def pytest_collection_modifyitems(config, items):
         callspec = getattr(item, "callspec", None)
         params = callspec.params if callspec is not None else {}
         if _is_deselected_case(item, params):
-            removed.append(item)
-            continue
-        if "impl" in params and "func" in params and not is_function_available(params["impl"], params["func"]):
             removed.append(item)
             continue
         if (
