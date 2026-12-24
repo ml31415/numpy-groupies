@@ -21,9 +21,13 @@ its group holds and in two words beyond them.
 
 The state of a group is one row of eight words, 64 bytes: every value reads
 and writes one row per pass.  The parallel driver counts and sums the chunks
-into rows of their own and folds them exactly, centres the groups once, and
+into tallies of their own and folds them exactly, centres the groups once, and
 adds the power sums of the chunks in chunk order: the last bits differ from
-the sequential result, as for floats.
+the sequential result, as for floats.  Its state of a chunk is two arrays of
+four words, the tallies and the sums, each zeroed by the thread that writes
+it, and pass 2 reads the centre where the fold left it: no thread writes a
+line another thread reads in the same pass.  A line handed from one thread
+to another costs where the two run on distant cores.
 """
 
 from collections.abc import Callable
@@ -57,11 +61,16 @@ _ONE = np.uint64(1)
 # sums them into ``_LOW`` and ``_HIGH``, the centre turns the sum into the
 # floor of the mean ``_Q`` (in order bits) and the remainder ``_R``, and pass
 # 2 adds the sums of ``t**2`` and ``t**k`` and the errors of their additions,
-# as float64
+# as float64, from the word ``_SUMS`` on
 _N, _LOW, _HIGH = 0, 1, 2
 _Q, _R = 1, 2
-_SQUARES, _POWERS, _SQUARES_ERROR, _POWERS_ERROR = 3, 4, 5, 6
+_SUMS = 3
 _ROW_WORDS = 8
+# the order of the four sums
+_SQUARES, _POWERS, _SQUARES_ERROR, _POWERS_ERROR = 0, 1, 2, 3
+# the words of a group in the tallies and in the sums of a chunk of the
+# parallel driver: the words of its row up to ``_R``, and its four sums
+_CHUNK_WORDS = 4
 # the columns of the bounds of a group: the order bits of its values whose ``t`` int64 holds
 _LOWEST, _HIGHEST = 0, 1
 # the rows of a call whose sums of values of 32 bits or fewer int64 holds
@@ -258,57 +267,57 @@ def two_sum(total: float, x: float) -> tuple[float, float]:
     return rounded, (total - (rounded - x_part)) + (x - x_part)
 
 
-def _power_pass_factory(order: int, checked: bool) -> Callable[..., None]:
-    """Pass 2: the sums of ``t**2`` and ``t**order`` of every group into its
-    row, each with the errors of its additions.  The faults were raised after
-    pass 1: a negative label left is a skipped row."""
+def _power_pass_factory(order: int, checked: bool, at: int) -> Callable[..., None]:
+    """Pass 2: the sums of ``t**2`` and ``t**order`` of every group, each
+    with the errors of its additions, into the words of ``sums`` from ``at``
+    on: ``_SUMS`` in the rows of the sequential driver, 0 in the sums of a
+    chunk.  The faults were raised after pass 1: a negative label left is a
+    skipped row."""
 
     def power_pass(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.integer],
-        rows: npt.NDArray[np.uint64],
+        centres: npt.NDArray[np.uint64],
+        sums: npt.NDArray[np.float64],
         bounds: npt.NDArray[np.uint64],
     ) -> None:
         align_function_and_loops()
-        # the sums share the row with the words of the group
-        sums = rows.view(np.float64)
         for i in range(group_idx.shape[0]):
             ri = group_idx[i]
             if ri < 0:
                 continue
             bits = order_bits(a[i])
             if checked:
-                t = checked_deviation(bits, rows, bounds, ri)
+                t = checked_deviation(bits, centres, bounds, ri)
             else:
-                t = fitting_deviation(bits, rows, ri)
+                t = fitting_deviation(bits, centres, ri)
             square = t * t
             power = square * t if order == 3 else square * square
-            squares, squares_error = two_sum(sums[ri, _SQUARES], square)
-            powers, powers_error = two_sum(sums[ri, _POWERS], power)
-            sums[ri, _SQUARES] = squares
-            sums[ri, _SQUARES_ERROR] += squares_error
-            sums[ri, _POWERS] = powers
-            sums[ri, _POWERS_ERROR] += powers_error
+            squares, squares_error = two_sum(sums[ri, at + _SQUARES], square)
+            powers, powers_error = two_sum(sums[ri, at + _POWERS], power)
+            sums[ri, at + _SQUARES] = squares
+            sums[ri, at + _SQUARES_ERROR] += squares_error
+            sums[ri, at + _POWERS] = powers
+            sums[ri, at + _POWERS_ERROR] += powers_error
 
-    return njit_stable(power_pass, name=f"exact_moments_power_pass_{order}_{'checked' if checked else 'fitting'}")
+    kind = "checked" if checked else "fitting"
+    return njit_stable(power_pass, name=f"exact_moments_power_pass_{order}_{kind}_at_{at}")
 
 
 @njit_stable(name="exact_moments_fold_power_sums")
-def _fold_power_sums(rows: npt.NDArray[np.uint64], other: npt.NDArray[np.uint64]) -> None:
-    """Add the power sums of the rows of another chunk, with their errors."""
-    sums = rows.view(np.float64)
-    other_sums = other.view(np.float64)
-    for g in range(rows.shape[0]):
-        squares, squares_error = two_sum(sums[g, _SQUARES], other_sums[g, _SQUARES])
-        powers, powers_error = two_sum(sums[g, _POWERS], other_sums[g, _POWERS])
+def _fold_power_sums(sums: npt.NDArray[np.float64], other: npt.NDArray[np.float64]) -> None:
+    """Add the power sums of another chunk, with their errors."""
+    for g in range(sums.shape[0]):
+        squares, squares_error = two_sum(sums[g, _SQUARES], other[g, _SQUARES])
+        powers, powers_error = two_sum(sums[g, _POWERS], other[g, _POWERS])
         sums[g, _SQUARES] = squares
-        sums[g, _SQUARES_ERROR] += squares_error + other_sums[g, _SQUARES_ERROR]
+        sums[g, _SQUARES_ERROR] += squares_error + other[g, _SQUARES_ERROR]
         sums[g, _POWERS] = powers
-        sums[g, _POWERS_ERROR] += powers_error + other_sums[g, _POWERS_ERROR]
+        sums[g, _POWERS_ERROR] += powers_error + other[g, _POWERS_ERROR]
 
 
 def _integer_state_bytes(layout: StateLayout) -> int:
-    """The bytes of the state per group: its row."""
+    """The bytes of the state per group: its row, or its tallies and sums in a chunk."""
     return _ROW_WORDS * _WORD_BYTES
 
 
@@ -317,8 +326,10 @@ def build_integer_drivers(name: str, order: int, finish: Callable[..., float]) -
     integers and flags, of both variants: ``finish(n, squares, powers,
     fill_value)``, compiled, is the moment of a group of ``n`` values from the
     sums of ``t**2`` and ``t**order``."""
-    fitting_pass = _power_pass_factory(order, False)
-    checked_pass = _power_pass_factory(order, True)
+    fitting_pass = _power_pass_factory(order, False, _SUMS)
+    checked_pass = _power_pass_factory(order, True, _SUMS)
+    fitting_chunk_pass = _power_pass_factory(order, False, 0)
+    checked_chunk_pass = _power_pass_factory(order, True, 0)
 
     @njit_stable(name=f"{name}_integer_power_pass")
     def power_pass(
@@ -328,22 +339,40 @@ def build_integer_drivers(name: str, order: int, finish: Callable[..., float]) -
         bounds: npt.NDArray[np.uint64],
         is_fitting: bool,
     ) -> None:
-        """Pass 2, the fitting or the checked one."""
+        """Pass 2 of the sequential driver, the fitting or the checked one:
+        the sums share the row with the words of the group."""
         if is_fitting:
-            fitting_pass(group_idx, a, rows, bounds)
+            fitting_pass(group_idx, a, rows, rows.view(np.float64), bounds)
         else:
-            checked_pass(group_idx, a, rows, bounds)
+            checked_pass(group_idx, a, rows, rows.view(np.float64), bounds)
+
+    @njit_stable(name=f"{name}_integer_chunk_power_pass")
+    def chunk_power_pass(
+        group_idx: npt.NDArray[np.integer],
+        a: npt.NDArray[np.integer],
+        centres: npt.NDArray[np.uint64],
+        sums: npt.NDArray[np.float64],
+        bounds: npt.NDArray[np.uint64],
+        is_fitting: bool,
+    ) -> None:
+        """Pass 2 of a chunk of the parallel driver, the fitting or the checked one."""
+        if is_fitting:
+            fitting_chunk_pass(group_idx, a, centres, sums, bounds)
+        else:
+            checked_chunk_pass(group_idx, a, centres, sums, bounds)
 
     @njit_stable(name=f"{name}_integer_finish_pass")
-    def finish_pass(rows: npt.NDArray[np.uint64], out_dtype: np.dtype, fill_value: float) -> npt.NDArray[np.floating]:
+    def finish_pass(
+        centres: npt.NDArray[np.uint64], sums: npt.NDArray[np.float64], at: int, out_dtype: np.dtype, fill_value: float
+    ) -> npt.NDArray[np.floating]:
         """The result array: the moment of every group from its sums and their
-        errors, the fill for a group without a value."""
-        sums = rows.view(np.float64)
-        out = np.empty(rows.shape[0], out_dtype)
-        for g in range(rows.shape[0]):
-            squares = sums[g, _SQUARES] + sums[g, _SQUARES_ERROR]
-            powers = sums[g, _POWERS] + sums[g, _POWERS_ERROR]
-            out[g] = finish(np.int64(rows[g, _N]), squares, powers, fill_value)
+        errors, from the word ``at`` of ``sums`` on, the fill for a group
+        without a value."""
+        out = np.empty(centres.shape[0], out_dtype)
+        for g in range(centres.shape[0]):
+            squares = sums[g, at + _SQUARES] + sums[g, at + _SQUARES_ERROR]
+            powers = sums[g, at + _POWERS] + sums[g, at + _POWERS_ERROR]
+            out[g] = finish(np.int64(centres[g, _N]), squares, powers, fill_value)
         return out
 
     def driver(
@@ -368,7 +397,7 @@ def build_integer_drivers(name: str, order: int, finish: Callable[..., float]) -
         is_fitting = narrow or is_span_within_int64(smallest, largest, max_count)
         bounds = _bound_groups(rows) if not is_fitting else np.zeros((0, 2), np.uint64)
         power_pass(group_idx, a, rows, bounds, is_fitting)
-        return finish_pass(rows, out_dtype, fill_value)
+        return finish_pass(rows, rows.view(np.float64), _SUMS, out_dtype, fill_value)
 
     driver_c = njit_stable(driver, name=f"{name}_integer_driver")
 
@@ -399,41 +428,43 @@ def build_integer_drivers(name: str, order: int, finish: Callable[..., float]) -
         faults = np.zeros(n_chunks, np.int64)
         smallest_of = np.full(n_chunks, _ALL_BITS)
         largest_of = np.zeros(n_chunks, np.uint64)
-        rows_of = [np.zeros((n_groups, _ROW_WORDS), np.uint64) for _ in range(n_chunks)]
+        tallies_of = [np.empty((n_groups, _CHUNK_WORDS), np.uint64) for _ in range(n_chunks)]
+        sums_of = [np.empty((n_groups, _CHUNK_WORDS), np.float64) for _ in range(n_chunks)]
         narrow = is_narrow(a) and n_values < _NARROW_ROWS
         for c in nb.prange(n_chunks):
+            tallies_of[c][:] = 0
             start = c * chunk
             stop = min(start + chunk, n_values)
             if stop > start:
                 if narrow:
                     faults[c], smallest_of[c], largest_of[c] = _narrow_tally_pass(
-                        group_idx[start:stop], a[start:stop], rows_of[c], n_groups, skip_negative_idx
+                        group_idx[start:stop], a[start:stop], tallies_of[c], n_groups, skip_negative_idx
                     )
                 else:
                     faults[c], smallest_of[c], largest_of[c] = _wide_tally_pass(
-                        group_idx[start:stop], a[start:stop], rows_of[c], n_groups, skip_negative_idx
+                        group_idx[start:stop], a[start:stop], tallies_of[c], n_groups, skip_negative_idx
                     )
-        rows = rows_of[0]
+        tallies = tallies_of[0]
         for c in range(1, n_chunks):
-            _fold_tallies(rows, rows_of[c], narrow)
+            _fold_tallies(tallies, tallies_of[c], narrow)
         fault = faults[0]
         for c in range(1, n_chunks):
             fault |= faults[c]
         _raise_fault(fault, n_groups, skip_negative_idx)
-        max_count = _centre_groups(rows, narrow)
+        max_count = _centre_groups(tallies, narrow)
         is_fitting = narrow or is_span_within_int64(smallest_of.min(), largest_of.max(), max_count)
-        bounds = _bound_groups(rows) if not is_fitting else np.zeros((0, 2), np.uint64)
-        # every chunk adds into rows of its own that hold the centre of the groups
-        for c in range(1, n_chunks):
-            rows_of[c][:, : _R + 1] = rows[:, : _R + 1]
+        bounds = _bound_groups(tallies) if not is_fitting else np.zeros((0, 2), np.uint64)
+        # every chunk reads the centres where the fold left them and adds into
+        # sums of its own
         for c in nb.prange(n_chunks):
+            sums_of[c][:] = 0.0
             start = c * chunk
             stop = min(start + chunk, n_values)
             if stop > start:
-                power_pass(group_idx[start:stop], a[start:stop], rows_of[c], bounds, is_fitting)
+                chunk_power_pass(group_idx[start:stop], a[start:stop], tallies, sums_of[c], bounds, is_fitting)
         for c in range(1, n_chunks):
-            _fold_power_sums(rows, rows_of[c])
-        return finish_pass(rows, out_dtype, fill_value)
+            _fold_power_sums(sums_of[0], sums_of[c])
+        return finish_pass(tallies, sums_of[0], 0, out_dtype, fill_value)
 
     mt_driver_c = njit_stable(mt_driver, name=f"{name}_integer_mt_driver", parallel=True)
     return IntegerDrivers(driver_c, mt_driver_c, _integer_state_bytes)
