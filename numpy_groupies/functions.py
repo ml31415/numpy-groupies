@@ -91,6 +91,7 @@ FUNCTIONS: dict[str, FunctionSpec] = {
     "min": FunctionSpec(nan, strings=True),
     "argmax": FunctionSpec(-1, int, position=True, strings=True),
     "argmin": FunctionSpec(-1, int, position=True, strings=True),
+    # the fill is a placeholder: a skipped row holds 0, "" or NaT, of the dtype of the values
     "sort": FunctionSpec(
         [], None, (Extra("reverse", "bool", False),), nan_variant=False, one_per_item=True, strings=True
     ),
@@ -266,13 +267,15 @@ aggregate_common_doc = """
         the value of a group without data.  By default per function, as numpy answers for an empty
         slice: ``0`` for sums, counts and ``trapezoid``, ``1`` for products, ``False`` for flags,
         ``nan`` for the averages and for min/max/first/last of floats (``0`` where the dtype holds no
-        nan), ``-1`` for argmax/argmin, an empty list for array/sort; a complex default is nan in both
-        parts.  ``npg.default_fill_value(func, dtype)`` returns it.  ``None`` fills only the object
-        result of ``array``.  Without ``dtype`` the answer widens to hold the fill (a fraction: floats;
-        a large whole number: wider integers; a float beyond range: a wider float); with ``dtype`` a
-        fill of another type raises ``TypeError``, one out of range ``OutOfRangeError`` (an
-        ``OverflowError`` too), one the dtype holds only with a loss (``3.5`` or a nan among
-        integers) ``LossyConversionError`` - both a ``DtypeValueError``, which is a ``ValueError``.
+        nan), ``-1`` for argmax/argmin, an empty list for array; a complex default is nan in both
+        parts.  ``npg.default_fill_value(func, dtype)`` returns it.  ``sort`` has no empty group and
+        fills only a skipped row, with ``0``, an empty string or NaT (``default_fill_value`` answers
+        the placeholder ``[]`` for it).  ``None`` fills only the object result of ``array``.  Without
+        ``dtype`` the answer widens to hold the fill (a fraction: floats; a large whole number: wider
+        integers; a float beyond range: a wider float); with ``dtype`` a fill of another type raises
+        ``TypeError``, one out of range ``OutOfRangeError`` (an ``OverflowError`` too), one the dtype
+        holds only with a loss (``3.5`` or a nan among integers) ``LossyConversionError`` - both a
+        ``DtypeValueError``, which is a ``ValueError``.
         The flags take ``True``, ``False``, ``1`` or ``0``.  Checked before the input.
     order: default='C'
         the memory layout of a multidimensional output, ``'F'`` for fortran-style.

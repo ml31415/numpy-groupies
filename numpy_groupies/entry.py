@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from numpy_groupies.fills import resolve_call_fill_value, unwrap_scalar_fill
-from numpy_groupies.registry import Registry, missing_impl_error
+from numpy_groupies.registry import Registry
 from numpy_groupies.validation import check_requested_byte_order, resolve_function_arguments
 
 if TYPE_CHECKING:
@@ -25,18 +25,13 @@ def resolve_operation(
 ) -> tuple[str | Callable[..., AScalar], Callable[..., Any], Callable[..., Any] | None]:
     """The canonical name (or the callable of the caller), the operation and the temporal operation of ``func``
     in the table of an implementation (``registry.Resolved``): of a name, an alias or a callable of the caller,
-    one that is no key of a dict as well; refused where the implementation has no operation for the function
-    (``registry.missing_impl_error``).
+    one that is no key of a dict as well.
     """
     try:
-        resolved = dispatch[func]
+        return dispatch[func]
     except TypeError:
         # an unhashable func is a callable of the caller
-        resolved = dispatch.custom(func)
-    if resolved.op is None:
-        raise missing_impl_error(resolved.funcname)
-    # (the tuple as it is: its operation is one)
-    return resolved  # type: ignore[return-value]
+        return dispatch.custom(func)
 
 
 def resolve_call_arguments(

@@ -22,7 +22,7 @@ from numpy_groupies.inputs import (
 from numpy_groupies.npg_numba.dispatching import dispatch
 from numpy_groupies.npg_numba.kernel.checks import has_no_numba_type
 from numpy_groupies.npg_numpy import aggregate as aggregate_np
-from numpy_groupies.registry import FuncName, missing_impl_error
+from numpy_groupies.registry import FuncName
 from numpy_groupies.temporal import resolve_temporal_fill_and_marker
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
@@ -118,8 +118,6 @@ def aggregate(
     except TypeError:
         # an unhashable func is a callable of the caller
         funcname, op, temporal_op = dispatch.custom(func)
-    if op is None:
-        raise missing_impl_error(funcname)
     # an object column is a column of strings, any other one in native byte order, and a sequence or a python
     # number the array of it, before anything asks for their dtype; the labels in native byte order, which numba
     # compiles alone; the fill, the dtype and the own arguments are checked before the input, as in every

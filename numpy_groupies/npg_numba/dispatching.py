@@ -78,7 +78,6 @@ from numpy_groupies.registry import (
     Resolved,
     custom_callable,
     funcs_no_separate_nan,
-    function_names,
     merge_tables,
     resolve_name,
 )
@@ -848,10 +847,10 @@ def build_temporal_ops(
     composed with the operations of this implementation, whose kernels take
     temporal values as they are."""
     ops: dict[str, Callable[..., tuple[AResult, AFillValue]]] = {}
-    for name in function_names():
+    for name, op in op_dict.items():
         ops[name] = build_temporal_op(
             name,
-            op_dict.get(name),
+            op,
             tick_op=tick_ops.get(name),
             # the compiled kernels take the temporal values as they are
             native=True,
@@ -865,6 +864,5 @@ def build_temporal_ops(
 
 _temporal_ops = build_temporal_ops(_op_dict, _tick_ops)
 
-# alias (name or callable) -> (canonical name, wrapper), one lookup per call;
-# a name without a wrapper holds None
+# alias (name or callable) -> (canonical name, wrapper), one lookup per call
 dispatch = Registry(_op_dict, aliasing, _custom_operation, _temporal_ops)

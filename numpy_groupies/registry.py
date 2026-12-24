@@ -10,10 +10,10 @@ import functools
 import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypeAlias, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NoReturn, TypeAlias, cast
 
 from numpy_groupies.functions import FUNCTIONS, default_fill_values
-from numpy_groupies.validation import FUNC_NOT_A_FUNCTION, FUNCTION_NOT_AVAILABLE, NO_NAN_VERSION
+from numpy_groupies.validation import FUNC_NOT_A_FUNCTION, FUNCTION_NOT_AVAILABLE
 
 if TYPE_CHECKING:
     from numpy_groupies.typing import AScalar
@@ -283,11 +283,9 @@ def add_nan_forms(op_dict: Mapping[str, Callable[..., Any]]) -> dict[str, Callab
     return table
 
 
-def missing_impl_error(name: str | Callable[..., AScalar]) -> Exception:
-    """The error for a known function this implementation does not implement."""
-    if isinstance(name, str) and name.startswith("nan") and name[3:] in funcs_no_separate_nan:
-        return ValueError(NO_NAN_VERSION.format(func=name[3:]))
-    return NotImplementedError(FUNCTION_NOT_AVAILABLE)
+def refuse_missing_operation(*args: Any, **kwargs: Any) -> NoReturn:
+    """The operation where a lookup finds none, a backstop: every implementation has every function."""
+    raise NotImplementedError(FUNCTION_NOT_AVAILABLE)
 
 
 def custom_callable(func: Any) -> Callable[..., AScalar]:
@@ -311,10 +309,11 @@ def build_dispatch(
     aliasing: Mapping[Any, str],
     temporal_op_dict: Mapping[str, Callable[..., Any]] | None = None,
 ) -> dict[Any, Resolved]:
-    """Every alias with its ``Resolved``: canonical name, numeric op (None where not implemented) and
-    temporal op (None where the numeric op takes temporal input)."""
+    """Every alias with its ``Resolved``: canonical name, numeric op and temporal op (None where the numeric op
+    takes temporal input)."""
     return {
-        alias: Resolved(name, op_dict.get(name), (temporal_op_dict or {}).get(name)) for alias, name in aliasing.items()
+        alias: Resolved(name, op_dict.get(name, refuse_missing_operation), (temporal_op_dict or {}).get(name))
+        for alias, name in aliasing.items()
     }
 
 
@@ -322,7 +321,7 @@ class Resolved(NamedTuple):
     """What a func resolved to: the canonical name (or the callable) and the numeric and temporal ops."""
 
     funcname: str | Callable[..., AScalar]
-    op: Callable[..., Any] | None
+    op: Callable[..., Any]
     temporal_op: Callable[..., Any] | None = None
 
 

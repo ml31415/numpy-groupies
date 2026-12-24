@@ -105,19 +105,17 @@ npg.aggregate(np.array([0, 1, 0, 1, 0]), np.array([1, 2, 3, 4, 5]), func="cumsum
 # array([1, 2, 4, 6, 9])
 ```
 
-**Custom functions.** Any callable works. Non-numeric output needs `dtype=object` (which no named function but `array`
-answers in), and since the default fill value of a custom function cannot be guessed, give one explicitly. Use the NumPy
-implementation for this: Numba can only compile numeric functions, so with Numba installed the plain `aggregate` fails
-on the string example below — and it compiles *functions*, so Numba hands a callable object (a `functools.partial`, a
-dataclass with `__call__`) to the NumPy implementation.
+**Custom functions.** Any callable works, in every implementation. Its results decide the dtype of the answer, strings
+included, and a group without values takes the default of that dtype - the empty string for strings. The Numba
+implementation compiles a function of numeric code; a callable it cannot compile or whose results are no numbers, like
+the strings below, and a callable object (a `functools.partial`, a dataclass with `__call__`), it hands to the NumPy
+implementation, which runs it at the speed of NumPy.
 
 ```python
-import numpy_groupies.npg_numpy as npg
-
 group_idx = np.array([1, 0, 1, 4, 1])
 a = np.array([12.0, 3.2, -15, 88, 12.9])
-npg.aggregate(group_idx, a, func=lambda x: " or ".join(map(str, x)), fill_value="", dtype=object)
-# array(['3.2', '12.0 or -15.0 or 12.9', '', '', '88.0'], dtype=object)
+npg.aggregate(group_idx, a, func=lambda x: " or ".join(map(str, x)))
+# array(['3.2', '12.0 or -15.0 or 12.9', '', '', '88.0'], dtype='<U21')
 ```
 
 **Integration into own jitted functions.** Every kernel is `@njit`-callable, so group statistics can sit inside a
@@ -250,9 +248,9 @@ Full parameter descriptions, plus notes on memory layout and performance, are in
 | Collect group members           | `array` `topk` |
 
 The [function reference](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md) has the exact
-semantics, default fill values, complex-number behaviour and a function × implementation matrix. The rules that hold
-across all functions and implementations (dtypes, fill values, dates, refusals) and the decisions behind them are
-collected in [docs/conventions.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/conventions.md).
+semantics, default fill values and complex-number behaviour. The rules that hold across all functions and
+implementations (dtypes, fill values, dates, refusals) and the decisions behind them are collected in
+[docs/conventions.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/conventions.md).
 
 Every function is also a name of its own, with the function in the name instead of in the `func` argument. The name
 takes the arguments of its function — the `ddof` of the variance, the `q` of the quantile, the `dx` of the trapezoid,
@@ -356,9 +354,9 @@ implementation answers a list of Python numbers; its `dtype` takes the Python ty
 | pandas         | numpy, pandas | For benchmarking only: wraps `groupby` (in `numpy_groupies.benchmarks`) and answers what the package answers - a group that holds a NaN with the NaN in the plain functions, without the NaNs in the `nan` ones. |
 | polars         | numpy, polars | For benchmarking only: wraps `group_by` (in `numpy_groupies.benchmarks`). |
 
-> **Gotchas:** with Numba installed, custom callables must be Numba-compilable (numeric code). For the cases that are
-> not, call the NumPy implementation: `import numpy_groupies.npg_numpy as npg`, then
-> `npg.aggregate(group_idx, a, func=my_callable)`.
+> **Gotchas:** with Numba installed, a custom callable runs compiled only where it is a function of numeric code that
+> Numba compiles; any other one the Numba implementation hands to the NumPy implementation, at the speed of NumPy
+> ([custom callables](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md#custom-callables)).
 
 ## Performance
 
@@ -393,7 +391,7 @@ The complete table and the benchmark setup are in
 the repository root — `--help` explains which columns to ask for:
 
 ```sh
-python -m numpy_groupies.benchmarks --numbagg --pandas --polars
+python -m numpy_groupies.benchmarks --numbagg --pandas --polars --runs=10
 ```
 
 Which calls take the parallel path, and with how many threads, is decided by a cost model that knows the cache and the

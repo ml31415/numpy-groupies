@@ -21,7 +21,7 @@ from numpy_groupies.fills import (
 )
 from numpy_groupies.functions import has_count_result, has_position_result
 from numpy_groupies.inputs import check_call_result_fits_memory, position_marker
-from numpy_groupies.registry import function_names, missing_impl_error
+from numpy_groupies.registry import function_names, refuse_missing_operation
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder, ValidatedInput
 from numpy_groupies.validation import (
     TEMPORAL_FUNCTION_REFUSED,
@@ -381,8 +381,8 @@ class _Policy:
     funcname: str
     base: str  # the name of the plain form
     op: Callable[..., AResult]
-    tick_op: Callable[..., AResult] | None  # the operation on the int64 ticks
-    flag_op: Callable[..., AResult]
+    tick_op: Callable[..., AResult]  # the operation on the int64 ticks
+    flag_op: Callable[..., AResult]  # the operation behind allnan and anynan
     call: Callable[..., AResult]  # how an operation of the implementation is called
     is_native: bool  # the kernel takes temporal values as they are
     drops_nat: bool
@@ -394,20 +394,9 @@ class _Policy:
     is_array: bool  # the function collects the values of its groups
 
 
-def _build_missing_operation(funcname: str) -> Callable[..., AResult]:
-    """An operation raising the missing-implementation error of ``funcname``; the temporal refusals of the
-    policy come first.
-    """
-
-    def missing(*args: Any, **kwargs: Any) -> AResult:
-        raise missing_impl_error(funcname)
-
-    return missing
-
-
 def build_temporal_op(
     funcname: str,
-    op: Callable[..., AResult] | None,
+    op: Callable[..., AResult],
     call: Callable[..., AResult],
     tick_op: Callable[..., AResult] | None = None,
     native: bool = False,
@@ -425,8 +414,6 @@ def build_temporal_op(
     """
     base = funcname.removeprefix("nan")
     is_nan = funcname.startswith("nan")
-    if op is None:
-        op = _build_missing_operation(funcname)
     is_native = native and base in TEMPORAL_NATIVE_FUNCS
     # nan-argreductions keep every row (they answer input positions): NaT stands in as a skipped tick
     swaps_nat = is_nan and base in ("argmin", "argmax")
@@ -460,20 +447,15 @@ def build_temporal_op(
     else:
         patch = None
     flag = base if base in ("all", "any", "allnan", "anynan") else None
-    flag_op = _build_missing_operation(funcname)
-    if flag in ("allnan", "anynan"):
-        if resolve is None:
-            raise missing_impl_error(funcname)
-        resolved_flag_op = resolve("any" if flag == "anynan" else "all")
-        if resolved_flag_op is None:
-            raise missing_impl_error(funcname)
-        flag_op = resolved_flag_op
+    flag_op: Callable[..., AResult] | None = None
+    if flag in ("allnan", "anynan") and resolve is not None:
+        flag_op = resolve("any" if flag == "anynan" else "all")
     policy = _Policy(
         funcname=funcname,
         base=base,
         op=op,
-        tick_op=tick_op,
-        flag_op=flag_op,
+        tick_op=tick_op if tick_op is not None else refuse_missing_operation,
+        flag_op=flag_op if flag_op is not None else refuse_missing_operation,
         call=call,
         is_native=is_native,
         drops_nat=drops_nat,
@@ -703,8 +685,6 @@ def _compute_tick_result(ctx: _Context, **kwargs: Any) -> _TickResult:
     The plain numba kernels poison the group of a NaT themselves, the nan ones leave it out.
     """
     policy = ctx.policy
-    if policy.tick_op is None:
-        raise missing_impl_error(policy.funcname)
     computed = ctx.call(policy.tick_op, ctx.ticks, ctx.fill_tick, dtype=np.dtype(np.int64), **kwargs)
     return _TickResult(cast("npt.NDArray[Any]", computed), is_temporal=True)
 

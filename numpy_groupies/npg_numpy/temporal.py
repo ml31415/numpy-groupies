@@ -12,7 +12,6 @@ import numpy.typing as npt
 from numpy_groupies.exact import exact_integer_group_mean
 from numpy_groupies.npg_numpy.ops.order import temporal_median, temporal_quantile
 from numpy_groupies.npg_numpy.ops.reductions import all_op, any_op
-from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import NAT_TICK, build_temporal_op
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
 
@@ -123,14 +122,12 @@ def _resolve_flag_operation(name: str) -> Callable[..., AResult] | None:
 
 
 def build_temporal_ops(op_dict: Mapping[str, Callable[..., AResult]]) -> dict[str, Callable[..., tuple[AResult, Any]]]:
-    """The temporal operation of every function, also of the ones the implementation lacks (the temporal policy
-    refuses those first).
-    """
+    """The temporal operation of every function."""
     ops: dict[str, Callable[..., tuple[AResult, Any]]] = {}
-    for name in function_names():
+    for name, op in op_dict.items():
         ops[name] = build_temporal_op(
             name,
-            op_dict.get(name),
+            op,
             tick_op=_TICK_OPS.get(name),
             call=_call_by_keyword,
             resolve=_resolve_flag_operation,
