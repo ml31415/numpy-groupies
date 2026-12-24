@@ -125,6 +125,8 @@ if TYPE_CHECKING:
 # implementation modules - None where the needed package is not installed
 npg_numpy: ModuleType | None
 npg_numba: ModuleType | None
+# the gather of the numba implementation for ``uaggregate``, None where it is absent
+_gather_into_nb: Callable[..., AResult] | None
 
 # implementation aggregates - None where the implementation is absent
 aggregate: Aggregate
@@ -200,11 +202,13 @@ except ImportError:
     aggregate_nb = None
     aggregate_numba = None
     unpack_into = None
+    _gather_into_nb = None
     to_labels_nb = None
 else:
     # importing the module also sets it as the package attribute
     from numpy_groupies import npg_numba
     from numpy_groupies.npg_numba import aggregate, step_count, step_indices, unpack, unpack_into
+    from numpy_groupies.npg_numba.gather import gather_into as _gather_into_nb
     from numpy_groupies.npg_numba.labeling import factorize, to_labels
 
     # numba is the default aggregate of the package
@@ -217,7 +221,7 @@ else:
 
 # the aggregation broadcast back to the items, gathered into an array of the
 # caller only where the aggregate of the package is the numba one
-uaggregate = bind_uaggregate(aggregate, unpack, unpack_into if aggregate is aggregate_nb else None)
+uaggregate = bind_uaggregate(aggregate, unpack, _gather_into_nb if aggregate is aggregate_nb else None)
 
 
 # ---------------------------------------------------------------------------

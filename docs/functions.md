@@ -468,8 +468,8 @@ it also works where NumPy is not installed.
 
 | Function                                     | Result |
 | -------------------------------------------- | ------ |
-| `uaggregate(group_idx, a, ...)`              | Same arguments as `aggregate`, but the result is broadcast back to the size of `a`, so every element carries the result of its own group. Equivalent to `unpack(group_idx, aggregate(...))`. |
-| `unpack(group_idx, ret)`                     | `ret[group_idx]` — expand a per-group result back to input length. |
+| `uaggregate(group_idx, a, ...)`              | Same arguments as `aggregate`, but the result is broadcast back to the size of `a`, so every element carries the result of its own group. Equivalent to `unpack(group_idx, aggregate(...))`; a function of a value per item (`cumsum`, `sort`, ...) answers the result of `aggregate` as it is. |
+| `unpack(group_idx, ret)`                     | `ret[group_idx]` — expand a per-group result back to input length. An index that names no group of `ret` (from `len(ret)` on, or below `-len(ret)`) is refused with a `ValueError`. |
 | `unpack_into(group_idx, ret, out)` *(Numba only)* | Same, but gathered into a caller-provided `out`, which has to match the shape of `ret[group_idx]` and the dtype of `ret`. A jitted loop, noticeably faster than fancy indexing for large contiguous 1-D inputs. |
 | `step_count(group_idx)`                       | Number of runs of equal, contiguous labels in `group_idx`. |
 | `step_indices(group_idx)`                     | The edges of those runs, `step_count(group_idx) + 1` values including the start and the end. |

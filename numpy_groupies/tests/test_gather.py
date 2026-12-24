@@ -5,20 +5,24 @@ import pytest
 from numba.core.dispatcher import Dispatcher
 
 from numpy_groupies import npg_numba
+from numpy_groupies.functions import FUNCTIONS
+from numpy_groupies.gathering import bind_uaggregate
 from numpy_groupies.npg_numba import gather, mt
 from numpy_groupies.npg_numba.gather import _gather_1d
-from numpy_groupies.tests.helpers import is_purepy
+from numpy_groupies.tests.helpers import assert_refuses_alike, is_numba, is_purepy
+from numpy_groupies.validation import check_indices_in_range
 
 
 @pytest.mark.parametrize(
-    ("groups", "byteorder"),
-    # labels and a result of another byte order, gathered as the native ones into the native byte order
-    [(7, "="), (1000, "="), (7, ">")],
-    ids=["few groups", "many groups", "big-endian"],
+    ("groups", "byteorder", "first_label"),
+    # labels and a result of another byte order, gathered as the native ones into the native byte order; negative
+    # labels down to minus the number of groups count from the end, as numpy indexes
+    [(7, "=", 0), (1000, "=", 0), (7, ">", 0), (7, "=", -7)],
+    ids=["few groups", "many groups", "big-endian", "counted from the end"],
 )
-def test_unpack_is_the_same(impl, rng, groups, byteorder):
+def test_unpack_is_the_same(impl, rng, groups, byteorder, first_label):
     """Every backend gathers the same, over labels in shuffled order and groups of equal size."""
-    group_idx = np.repeat(np.arange(groups), 20)
+    group_idx = np.repeat(np.arange(first_label, first_label + groups), 20)
     rng.shuffle(group_idx)
     vals = rng.standard_normal(groups)
     group_idx = group_idx.astype(group_idx.dtype.newbyteorder(byteorder))
@@ -31,6 +35,76 @@ def test_unpack_is_the_same(impl, rng, groups, byteorder):
         assert isinstance(actual, list)
     else:
         assert actual.dtype.isnative
+
+
+# the result the refused gathers below gather from: two groups
+_RET = np.array([10.0, 20.0])
+
+# an index at or beyond the number of groups of the result, or below minus it, names no group
+_INDICES_OUT_OF_RANGE = [
+    pytest.param(np.array([0, 2]), id="at the number of groups"),
+    pytest.param(np.array([5, 0]), id="beyond the number of groups"),
+    pytest.param(np.array([0, -3]), id="below minus the number of groups"),
+    pytest.param(np.array([0, 2], dtype=np.int8), id="int8"),
+    pytest.param(np.array([0, 2**63], dtype=np.uint64), id="uint64 beyond int64"),
+]
+
+
+@pytest.mark.parametrize("group_idx", _INDICES_OUT_OF_RANGE)
+def test_unpack_refuses_index_out_of_range(impl, group_idx):
+    """Every backend refuses an index that names no group of the result, as the check of the package does."""
+    assert_refuses_alike(lambda: impl.unpack(group_idx, _RET), lambda: check_indices_in_range(group_idx, _RET.size))
+
+
+# the labels of the parallel path of the numba gather, the last one beyond the groups of the result
+_LABELS_BEYOND_IN_THE_LAST_CHUNK = np.r_[np.zeros(4 * mt.GATHER_MT_MIN_VALUES, dtype=np.int64), 2]
+
+# the other paths of the numba gather, each refusing an index beyond the groups of the result: the gather into
+# the caller's array, fancy indexing for a result compiled code takes no values of, the chunks of the parallel path
+_NUMBA_GATHERS_OUT_OF_RANGE = [
+    pytest.param(lambda: npg_numba.unpack_into(np.array([0, 2]), _RET, np.empty(2)), [0, 2], 2, id="unpack_into"),
+    pytest.param(lambda: npg_numba.unpack(np.array([0, 2]), _RET.astype(object)), [0, 2], 2, id="object result"),
+    pytest.param(
+        lambda: npg_numba.unpack(_LABELS_BEYOND_IN_THE_LAST_CHUNK, _RET),
+        _LABELS_BEYOND_IN_THE_LAST_CHUNK,
+        2,
+        id="parallel path",
+        marks=pytest.mark.mt,
+    ),
+]
+
+
+@pytest.mark.parametrize(("call", "group_idx", "n_groups"), _NUMBA_GATHERS_OUT_OF_RANGE)
+def test_numba_gathers_refuse_index_out_of_range(call, group_idx, n_groups):
+    """Every path of the numba gather refuses an index that names no row of the result, as ``unpack`` does."""
+    assert_refuses_alike(call, lambda: check_indices_in_range(group_idx, n_groups))
+
+
+def _bind_uaggregate_of(impl):
+    """The ``uaggregate`` of the backend, bound as the package binds its own."""
+    return bind_uaggregate(impl.aggregate, impl.unpack, gather.gather_into if is_numba(impl) else None)
+
+
+# the functions of a value per item, by name and by an alias; uaggregate answers their result as aggregate does
+_FUNCTIONS_OF_A_VALUE_PER_ITEM = [
+    *(name for name, spec in FUNCTIONS.items() if spec.one_per_item),
+    "nancumsum",
+    pytest.param(np.cumsum, id="np.cumsum"),
+]
+
+
+@pytest.mark.parametrize("func", _FUNCTIONS_OF_A_VALUE_PER_ITEM)
+@pytest.mark.parametrize(
+    "group_idx",
+    # labels beyond the number of items included: the result has a row per item, not per group
+    [np.array([0, 1, 0, 1]), np.array([5, 5, 7, 5])],
+    ids=["labels of the items", "labels beyond the items"],
+)
+def test_uaggregate_answers_value_per_item_as_aggregate(impl, func, group_idx):
+    """A function of a value per item has answered every item: uaggregate gives the result of aggregate."""
+    a = np.array([3.0, 1.0, 4.0, 2.0])
+    actual = _bind_uaggregate_of(impl)(group_idx, a, func=func)
+    np.testing.assert_array_equal(actual, impl.aggregate(group_idx, a, func=func))
 
 
 @pytest.mark.mt

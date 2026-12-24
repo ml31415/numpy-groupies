@@ -74,6 +74,7 @@ from numpy_groupies.validation import (
     check_complex_dtype,
     check_fill_kind,
     check_group_idx_rows,
+    check_indices_in_range,
     check_integer_variance_span_overflow,
     check_requested_dtype,
     check_requested_dtype_of_callable_results,
@@ -130,7 +131,9 @@ _PYTHON_VALUE_TYPES = frozenset(_VALUE_TYPES_OF_A_KIND)
 
 
 def unpack(group_idx: npt.NDArray[np.integer] | Sequence[Any], ret: AResult | list[Any]) -> list[Any]:
-    """The result of the group of every value."""
+    """The result of the group of every value; an index that names no group of ``ret`` is refused
+    (``check_indices_in_range``)."""
+    check_indices_in_range(group_idx, len(ret))
     return [ret[int(ix)] for ix in group_idx]
 
 
