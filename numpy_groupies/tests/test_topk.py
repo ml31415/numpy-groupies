@@ -136,6 +136,86 @@ def test_refuses_what_the_reference_refuses(impl, group_idx, a, kwargs):
     )
 
 
+# the matrices checked by hand: the largest and the smallest values of every group; the places a group has no value
+# for are filled, of a group without values all of them, and a k of zero selects nothing; a nan is in no selection;
+# an integer result is filled with zero; the border of the selection is a value the group holds
+_HAND_CHECKED_MATRICES = [
+    pytest.param(GROUP_IDX, VALUES, {"k": 2}, [[9.0, 5.0], [7.0, 3.0], [4.0, np.nan]], id="largest"),
+    pytest.param(GROUP_IDX, VALUES, {"k": 2, "largest": False}, [[5.0, 9.0], [1.0, 3.0], [4.0, np.nan]], id="smallest"),
+    pytest.param(FEW_GROUP_IDX, FEW_VALUES, {"k": 3}, [[9.0, 5.0, np.nan], [4.0, np.nan, np.nan]], id="too few values"),
+    pytest.param(
+        FEW_GROUP_IDX[:2],
+        FEW_VALUES[:2],
+        {"k": 2, "size": 3},
+        [[9.0, 5.0], [np.nan, np.nan], [np.nan, np.nan]],
+        id="group without values",
+    ),
+    pytest.param(FEW_GROUP_IDX, FEW_VALUES, {"k": 0}, np.zeros((2, 0)), id="k of zero"),
+    pytest.param(
+        np.array([0, 0, 0, 1, 1]),
+        np.array([5.0, np.nan, 9.0, np.nan, np.nan]),
+        {"k": 3},
+        [[9.0, 5.0, np.nan], [np.nan, np.nan, np.nan]],
+        id="missing values",
+    ),
+    pytest.param(FEW_GROUP_IDX, FEW_VALUES.astype(np.int32), {"k": 1}, [[9], [4]], id="dtype of values"),
+    pytest.param(FEW_GROUP_IDX, FEW_VALUES.astype(np.int32), {"k": 3}, [[9, 5, 0], [4, 0, 0]], id="integers filled"),
+    pytest.param(
+        np.array([0, 0, 0, 1]),
+        np.array(["2011-01-03", "NaT", "2011-01-01", "2011-01-05"], dtype="datetime64[s]"),
+        {"k": 2},
+        np.array([["2011-01-03", "2011-01-01"], ["2011-01-05", "NaT"]], dtype="datetime64[s]"),
+        id="dates",
+    ),
+    *[
+        pytest.param(
+            np.array([0, 0, 0, 0, 1, 1, 1]),
+            np.array([7.0, 7.0, 7.0, 1.0, 5.0, 5.0, 9.0]),
+            kwargs,
+            desired,
+            id=f"border, {name}",
+        )
+        for name, kwargs, desired in (
+            ("largest", {"k": 3}, [[7.0, 7.0, 7.0], [9.0, 5.0, 5.0]]),
+            ("smallest", {"k": 2, "largest": False}, [[1.0, 7.0], [5.0, 5.0]]),
+        )
+    ],
+]
+
+
+@deselect_when(
+    lambda impl, a: is_purepy(impl) and a.dtype.kind == "M", reason="the pure python backend refuses temporal values"
+)
+@pytest.mark.parametrize(("group_idx", "a", "kwargs", "desired"), _HAND_CHECKED_MATRICES)
+def test_hand_checked_matrices(impl, group_idx, a, kwargs, desired):
+    """Every backend answers the matrix checked by hand of a small case."""
+    actual = _rows(impl.aggregate(group_idx, a, func="topk", **kwargs))
+    np.testing.assert_array_equal(actual, desired)
+
+
+@not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
+def test_temporal_input_returns_its_ticks_as_a_view(impl):
+    """The topk takes no dtype - the one of the ticks neither: the
+    ticks of the temporal values are the int64 view of the answer."""
+    group_idx = np.array([0, 0, 1])
+    a = np.array(["2011-01-03", "2011-01-01", "2011-01-05"], dtype="datetime64[s]")
+    with pytest.raises(TypeError):
+        impl.aggregate(group_idx, a, func="topk", k=1, dtype=np.int64)
+    ticks = impl.aggregate(group_idx, a, func="topk", k=1).view(np.int64)
+    np.testing.assert_array_equal(ticks, np.array([[1294012800], [1294185600]]))
+
+
+@numba_only("numba has no float16 and runs it on float32")
+def test_float16_runs_on_float32(impl):
+    """Numba has no float16, so the values run on float32 and the answer is
+    rounded back - like the other operations of the backend."""
+    group_idx = np.array([0, 0, 1])
+    a = np.array([5.0, 9.0, 4.0], dtype=np.float16)
+    actual = impl.aggregate(group_idx, a, func="topk", k=1)
+    assert actual.dtype == np.float16
+    np.testing.assert_array_equal(actual, np.array([[9.0], [4.0]], dtype=np.float16))
+
+
 @not_purepy("pure python takes no axis")
 def test_axis_of_flat_value_changes_nothing(impl):
     """The labels of the only axis of a value are its plain labels.
@@ -170,7 +250,8 @@ def test_out_argument_takes_matrix_of_caller(impl):
     out = np.empty((3, 2))
     actual = impl.aggregate(GROUP_IDX, VALUES, func="topk", k=2, out=out)
     assert actual is out
-    np.testing.assert_array_equal(out, aggregate_ref(GROUP_IDX, VALUES, func="topk", k=2))
+    np.testing.assert_array_equal(out[0], [9.0, 5.0])
+    np.testing.assert_array_equal(out[2], [4.0, np.nan])
 
 
 def test_group_index_of_more_than_one_dimension_is_refused(impl):

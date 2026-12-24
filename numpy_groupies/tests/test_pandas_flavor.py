@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
+from numpy_groupies.tests.helpers import compose_missing_words
 
 pd = pytest.importorskip("pandas")
 import numpy_groupies.pandas_flavor
@@ -27,11 +28,8 @@ def compose_frame(rng, rows=500):
             "nullable": pd.Series(rng.integers(0, 5, rows), dtype="Int64").where(rng.random(rows) > 0.1),
         }
     )
-    # a column of strings, which pandas hands over as an object array, with missing ones: none in the group 0, all in the group 6
-    words = rng.choice(np.array(["pear", "fig", "apple", "date"], dtype=object), rows)
-    num = frame["num"].to_numpy()
-    words[(num == 6) | ((num != 0) & (rng.random(rows) < 0.2))] = None
-    frame["word"] = pd.Series(words, dtype="str")
+    # a column of strings, which pandas hands over as an object array, with missing ones
+    frame["word"] = pd.Series(compose_missing_words(rng, frame["num"].to_numpy()), dtype="str")
     return frame
 
 

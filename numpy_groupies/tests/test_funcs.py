@@ -19,6 +19,31 @@ from numpy_groupies.tests.helpers import (
 pytestmark = fail_on_runtime_warning
 
 
+@pytest.mark.parametrize("group_size", [1, 5, 7])
+def test_len(impl, group_size):
+    group_idx = np.arange(0, 100, 2, dtype=int).repeat(group_size)
+    a = np.arange(group_idx.size)
+    actual = np.asarray(impl.aggregate(group_idx, a, func="len"))
+    desired = impl.aggregate(group_idx, 1, func="sum")
+    assert issubclass(actual.dtype.type, np.integer)
+    np.testing.assert_array_equal(actual, desired)
+    group_idx = np.arange(0, 100, dtype=int).repeat(group_size)
+    a = np.arange(group_idx.size)
+    actual = np.asarray(impl.aggregate(group_idx, a, func=len))
+    assert np.all(actual == group_size)
+
+
+@pytest.mark.parametrize("first_last", ["first", "last"])
+def test_first_last(impl, first_last):
+    group_idx = np.arange(0, 100, 2, dtype=int).repeat(5)
+    a = np.arange(group_idx.size)
+    actual = impl.aggregate(group_idx, a, func=first_last, fill_value=-1)
+    desired = np.zeros(np.max(group_idx) + 1)
+    desired.fill(-1)
+    desired[::2] = np.arange(0 if first_last == "first" else 4, group_idx.size, 5, dtype=int)
+    np.testing.assert_array_equal(actual, desired)
+
+
 # groups of five values, every other label absent
 _FIVES = np.arange(0, 20, 2).repeat(5)
 
@@ -118,8 +143,7 @@ def test_ddof(impl, rng, func, ddof, dtype, size):
     group_idx = np.zeros(size, dtype=int)
     a = rng.standard_normal(group_idx.size).astype(dtype)
     actual = impl.aggregate(group_idx, a, func, ddof=ddof)
-    ref_func = {"std": np.std, "var": np.var}.get(func)
-    desired = ref_func(a.astype(np.float64), ddof=ddof)
+    desired = aggregate_ref(group_idx, a, func=func, ddof=ddof)
     # the tolerance follows the input precision - a float16 keeps roughly
     # three decimal digits, and the pure python implementation accumulates its
     # squares in float16 steps, so the reduced statistic may sit a hundredth
@@ -127,7 +151,7 @@ def test_ddof(impl, rng, func, ddof, dtype, size):
     # (a variance of twenty float32 values can sit nine units in the last
     # place off, 1.9e-6 at a value of 1.8)
     tol = {np.float16: 1e-2, np.float32: 1e-5, np.float64: 1e-10}[dtype]
-    assert abs(actual[0] - desired) < tol
+    assert abs(float(actual[0]) - float(desired[0])) < tol
 
 
 @pytest.mark.parametrize("func", ["var", "std", "nanvar", "nanstd"])
@@ -149,7 +173,7 @@ def test_cumsum_accuracy(impl):
     group_idx = np.array([0, 0, 0, 0, 1])
 
     actual = impl.aggregate(group_idx, array, axis=-1, func="cumsum")
-    desired = aggregate_ref(group_idx, array, func="cumsum")
+    desired = array
     np.testing.assert_allclose(actual, desired)
 
 
@@ -283,6 +307,79 @@ def test_sort_matches_reference(impl, case, reverse):
     group_idx, a = _SORT_CASES[case]
     actual = impl.aggregate(group_idx, a, func="sort", reverse=reverse)
     np.testing.assert_array_equal(np.asarray(actual), aggregate_ref(group_idx, a, func="sort", reverse=reverse))
+
+
+# the answers checked by hand of small groups: the mean of groups never named among them; an extreme two values of
+# a group share is named by its first position, and a group never named takes the fill value
+_HAND_CHECKED_MEAN_AND_POSITIONS = [
+    pytest.param(
+        np.array([0, 0, 0, 0, 3, 3, 3, 3]), np.arange(8), {"func": "mean"}, [1.5, np.nan, np.nan, 5.5], id="mean"
+    ),
+    *[
+        pytest.param(
+            np.array([0, 0, 0, 0, 3, 3, 3, 3]),
+            np.array([4, 4, 3, 1, 10, 9, 9, 11]),
+            {"func": func, "fill_value": -1},
+            desired,
+            id=f"{func} of ties",
+        )
+        for func, desired in (("argmax", [0, -1, -1, 7]), ("argmin", [3, -1, -1, 5]))
+    ],
+]
+
+# an infinity is a value of its own, and the extreme of a group of them is the infinity
+_HAND_CHECKED_INFINITIES = [
+    pytest.param(np.array([0, 1, 2, 0, 1, 2]), a, {"func": func, "fill_value": -1}, desired, id=f"{func} of {name}")
+    for name, a, desired_by_func in (
+        (
+            "negative infinities",
+            np.array([-np.inf, 0, -np.inf, -np.inf, 0, 0]),
+            {"max": [-np.inf, 0, 0], "argmax": [0, 1, 5]},
+        ),
+        (
+            "positive infinities",
+            np.array([np.inf, 0, np.inf, np.inf, 0, 0]),
+            {"min": [np.inf, 0, 0], "argmin": [0, 1, 5]},
+        ),
+    )
+    for func, desired in desired_by_func.items()
+]
+
+# the groups are sorted one by one, whatever the order of their labels; the descending order comes from no negation
+# of the values: the smallest value of a signed dtype survives negation as itself, a zero of an unsigned one stays
+# the smallest key, and flags cannot be negated at all
+_HAND_CHECKED_SORTS = [
+    *[
+        pytest.param(
+            np.array([3, 3, 3, 2, 2, 2, 1, 1, 1]),
+            np.array([3, 2, 1, 3, 4, 5, 5, 10, 1]),
+            {"func": "sort", "reverse": reverse},
+            desired,
+            id=f"sort, reverse {reverse}",
+        )
+        for reverse, desired in ((False, [1, 2, 3, 3, 4, 5, 1, 5, 10]), (True, [3, 2, 1, 5, 4, 3, 10, 5, 1]))
+    ],
+    *[
+        pytest.param(
+            np.zeros(a.size, dtype=int), a, {"func": "sort", "reverse": True}, desired, id=f"sort reverse {name}"
+        )
+        for name, a, desired in (
+            ("int8-min", np.array([-128, 5, 0, -3], dtype=np.int8), [5, 0, -3, -128]),
+            ("uint8-zero", np.array([3, 1, 0, 200], dtype=np.uint8), [200, 3, 1, 0]),
+            ("uint64-zero", np.array([1, 0, 2**63, 2], dtype=np.uint64), [2**63, 2, 1, 0]),
+            ("bool", np.array([True, False, True]), [True, True, False]),
+        )
+    ],
+]
+
+_HAND_CHECKED_CALLS = [*_HAND_CHECKED_MEAN_AND_POSITIONS, *_HAND_CHECKED_INFINITIES, *_HAND_CHECKED_SORTS]
+
+
+@pytest.mark.parametrize(("group_idx", "a", "kwargs", "desired"), _HAND_CHECKED_CALLS)
+def test_hand_checked_answers(impl, group_idx, a, kwargs, desired):
+    """Every backend answers the values checked by hand of a small case."""
+    actual = impl.aggregate(group_idx, a, **kwargs)
+    np.testing.assert_array_equal(np.asarray(actual), desired)
 
 
 @pytest.mark.parametrize("size", [1, 2, 3, 8, 16, 31, 32, 33, 40, 500, 5000])

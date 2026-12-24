@@ -12,8 +12,7 @@ from numpy_groupies.functions import has_count_result, has_flag_result, has_one_
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import NAT_TICK as NAT
-from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
-from numpy_groupies.tests.helpers import assert_refuses_alike, not_purepy, numba_only
+from numpy_groupies.tests.helpers import assert_refuses_alike, is_temporal_function_refused, not_purepy, numba_only
 
 pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 
@@ -45,8 +44,7 @@ def _is_refused(func, call, kind):
     """Whether the rule refuses ``func`` with the call ``call`` for values of ``kind``:
     what numpy refuses, a fill or dtype of a flag that is no flag, a dtype of numbers
     of an answer of the values (of sort and topk any dtype)."""
-    rejected = TEMPORAL_DATETIME_REJECTED if np.dtype(kind).kind == "M" else TEMPORAL_TIMEDELTA_REJECTED
-    if func.removeprefix("nan") in rejected:
+    if is_temporal_function_refused(func, kind):
         return True
     if has_flag_result(func):
         # a dtype of bool alone (validation.check_requested_dtype), and a fill

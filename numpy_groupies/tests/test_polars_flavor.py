@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
+from numpy_groupies.tests.helpers import compose_missing_words
 from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER
 
 pl = pytest.importorskip("polars")
@@ -53,10 +54,8 @@ def compose_frame(rng, rows=500):
             "nullable": pl.Series([None if value == 4 else int(value) for value in rng.integers(0, 5, rows)]),
         }
     )
-    # a column of strings with nulls: none in the group 0, all in the group 6
-    words = rng.choice(np.array(["pear", "fig", "apple", "date"], dtype=object), rows)
-    num = frame["num"].to_numpy()
-    words[(num == 6) | ((num != 0) & (rng.random(rows) < 0.2))] = None
+    # a column of strings with nulls
+    words = compose_missing_words(rng, frame["num"].to_numpy())
     return frame.with_columns(word=pl.Series(words.tolist(), dtype=pl.String))
 
 

@@ -6,83 +6,59 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies.tests.helpers import not_purepy, numba_only
+from numpy_groupies.reference import aggregate_ref
+from numpy_groupies.tests.helpers import assert_requested_dtype, deselect_when, is_purepy, numba_only
+
+GROUP_IDX = np.array([0, 0, 1, 1, 1, 2])
+VALUES = np.array([3.0, 1.0, 2.0, 2.0, 1.0, 5.0])
+
+# the most frequent value of every group, and on a tie the smallest of the values that share the highest count,
+# like ``scipy.stats.mode`` breaks a tie
+_MOST_FREQUENT_VALUE = [
+    pytest.param(GROUP_IDX, VALUES, {}, id="most frequent"),
+    pytest.param(np.array([0, 0, 0, 0, 1, 1, 1]), np.array([7.0, -5.0, 7.0, -5.0, 4.0, 4.0, 9.0]), {}, id="tie"),
+]
+
+# a nan is never the most frequent value of a group: it does not count, and the mode of the values that are left
+# is the answer; a group of nothing but nans has no mode, and neither has one the labels never name
+_MISSING_VALUES_IN_NO_SELECTION = [
+    pytest.param(np.array([0, 0, 0, 0, 1]), np.array([np.nan, 2.0, 2.0, np.nan, 3.0]), {}, id="missing values"),
+    pytest.param(np.array([0, 0]), np.array([np.nan, 2.0]), {"size": 3}, id="no mode, default fill"),
+    pytest.param(np.array([0, 0]), np.array([np.nan, 2.0]), {"size": 3, "fill_value": -1.0}, id="no mode, fill"),
+]
+
+# the result keeps the dtype of the values: an integer result, which holds no nan, is filled with the zero of the
+# package; complex values are ordered the way numpy orders them, the real part first; float16, which numba has no
+# type of, runs on float32 and is rounded back; dates are counted like any other value, and their NaT is in no
+# selection
+_DTYPE_OF_THE_VALUES = [
+    pytest.param(np.array([0, 0, 1, 1]), np.array([3, 1, 2, 2], dtype=np.int32), {}, id="int32"),
+    pytest.param(np.array([0, 0]), np.array([3, 1], dtype=np.int64), {"size": 3}, id="integers filled"),
+    pytest.param(np.array([0, 0, 0, 1, 1, 1]), np.array([True, True, False, False, True, False]), {}, id="booleans"),
+    pytest.param(np.array([0, 0, 0, 1]), np.array([1 + 9j, 3 + 1j, 1 + 2j, 2 + 2j]), {}, id="complex"),
+    pytest.param(np.array([0, 0, 1]), np.array([5.0, 5.0, 4.0], dtype=np.float16), {}, id="float16"),
+    pytest.param(
+        np.array([0, 0, 0, 1]),
+        np.array(["2011-01-01", "NaT", "2011-01-01", "2011-01-05"], dtype="datetime64[s]"),
+        {},
+        id="dates",
+    ),
+]
+
+# the calls of the mode the reference answers: labels, values and keywords
+_CALLS = [*_MOST_FREQUENT_VALUE, *_MISSING_VALUES_IN_NO_SELECTION, *_DTYPE_OF_THE_VALUES]
 
 
-def test_returns_most_frequent_value_of_every_group(impl):
-    group_idx = np.array([0, 0, 1, 1, 1, 2])
-    a = np.array([3.0, 1.0, 2.0, 2.0, 1.0, 5.0])
-    np.testing.assert_array_equal(impl.aggregate(group_idx, a, func="mode"), [1.0, 2.0, 5.0])
-
-
-def test_tie_returns_smallest_value(impl):
-    """The values that share the highest count hand the answer to the
-    smallest of them, like ``scipy.stats.mode`` breaks a tie."""
-    group_idx = np.array([0, 0, 0, 0, 1, 1, 1])
-    a = np.array([7.0, -5.0, 7.0, -5.0, 4.0, 4.0, 9.0])
-    np.testing.assert_array_equal(impl.aggregate(group_idx, a, func="mode"), [-5.0, 4.0])
-
-
-def test_missing_values_are_in_no_selection(impl):
-    """A nan is never the most frequent value of a group: it does not count,
-    and the mode of the values that are left is the answer."""
-    group_idx = np.array([0, 0, 0, 0, 1])
-    a = np.array([np.nan, 2.0, 2.0, np.nan, 3.0])
-    np.testing.assert_array_equal(impl.aggregate(group_idx, a, func="mode"), [2.0, 3.0])
-
-
-def test_group_of_nothing_but_missing_values_takes_fill_value(impl):
-    """A group that holds nothing but nans has no mode at all - and neither
-    has one the labels never name."""
-    group_idx = np.array([0, 0])
-    a = np.array([np.nan, 2.0])
-    actual = impl.aggregate(group_idx, a, func="mode", size=3)
-    np.testing.assert_array_equal(actual, [2.0, np.nan, np.nan])
-    np.testing.assert_array_equal(impl.aggregate(group_idx, a, func="mode", size=3, fill_value=-1.0), [2.0, -1.0, -1.0])
-
-
-@not_purepy("pure python answers python numbers")
-def test_keeps_dtype_of_values(impl):
-    group_idx = np.array([0, 0, 1, 1])
-    a = np.array([3, 1, 2, 2], dtype=np.int32)
-    actual = np.asarray(impl.aggregate(group_idx, a, func="mode"))
-    assert actual.dtype == np.int32
-    np.testing.assert_array_equal(actual, [1, 2])
-
-
-def test_integer_input_fills_with_zero(impl):
-    """An integer output holds no nan, so a group without a mode is filled
-    with the zero the package fills an integer result with."""
-    group_idx = np.array([0, 0])
-    a = np.array([3, 1], dtype=np.int64)
-    actual = impl.aggregate(group_idx, a, func="mode", size=3)
-    np.testing.assert_array_equal(actual, [1, 0, 0])
-
-
-def test_boolean_input(impl):
-    group_idx = np.array([0, 0, 0, 1, 1, 1])
-    a = np.array([True, True, False, False, True, False])
-    actual = impl.aggregate(group_idx, a, func="mode")
-    np.testing.assert_array_equal(actual, [True, False])
-
-
-def test_complex_values_tie_lexicographically(impl):
-    """The values are ordered the way numpy orders complex ones - the real
-    part first, the imaginary part only on a tie."""
-    group_idx = np.array([0, 0, 0, 1])
-    a = np.array([1 + 9j, 3 + 1j, 1 + 2j, 2 + 2j])
-    np.testing.assert_array_equal(impl.aggregate(group_idx, a, func="mode"), [1 + 2j, 2 + 2j])
-
-
-@not_purepy("pure python knows no datetime64 or timedelta64 values")
-def test_orders_temporal_values(impl):
-    """The temporal values are counted like any other value, and their NaT
-    is in no selection."""
-    group_idx = np.array([0, 0, 0, 1])
-    a = np.array(["2011-01-01", "NaT", "2011-01-01", "2011-01-05"], dtype="datetime64[s]")
-    actual = np.asarray(impl.aggregate(group_idx, a, func="mode"))
-    assert actual.dtype == a.dtype
-    np.testing.assert_array_equal(actual, np.array(["2011-01-01", "2011-01-05"], dtype="datetime64[s]"))
+@deselect_when(
+    lambda impl, a: is_purepy(impl) and a.dtype.kind == "M", reason="the pure python backend refuses temporal values"
+)
+@pytest.mark.parametrize(("group_idx", "a", "kwargs"), _CALLS)
+def test_matches_the_reference(impl, group_idx, a, kwargs):
+    """Every backend answers the mode of the group loop, in its dtype."""
+    actual = impl.aggregate(group_idx, a, func="mode", **kwargs)
+    desired = aggregate_ref(group_idx, a, func="mode", **kwargs)
+    np.testing.assert_array_equal(actual, desired)
+    assert_requested_dtype(impl, actual, desired.dtype)
 
 
 @pytest.mark.parametrize(
@@ -99,36 +75,19 @@ def test_sign_of_zero_is_sign_of_first_one(impl, values):
 def test_package_and_implementation_agree(impl):
     """The mode of the package - the one of the best implementation - is the
     mode of every implementation."""
-    group_idx = np.array([0, 0, 1, 1, 1, 2])
-    a = np.array([3.0, 1.0, 2.0, 2.0, 1.0, 5.0])
-    np.testing.assert_array_equal(npg.mode(group_idx, a), impl.mode(group_idx, a))
+    np.testing.assert_array_equal(npg.mode(GROUP_IDX, VALUES), impl.mode(GROUP_IDX, VALUES))
 
 
 def test_function_is_the_same_as_call(impl):
     """The function of the implementation - the bare kernel of the numba one -
     and the call of the backend answer the same values."""
-    group_idx = np.array([0, 0, 1, 1, 1, 2])
-    a = np.array([3.0, 1.0, 2.0, 2.0, 1.0, 5.0])
-    np.testing.assert_array_equal(impl.mode(group_idx, a), impl.aggregate(group_idx, a, func="mode"))
+    np.testing.assert_array_equal(impl.mode(GROUP_IDX, VALUES), impl.aggregate(GROUP_IDX, VALUES, func="mode"))
 
 
 @numba_only("out= is an argument of the numba backend")
 def test_out_argument_takes_mode_values(impl):
     """The out= of the numba backend takes the values of the mode."""
-    group_idx = np.array([0, 0, 1, 1, 1, 2])
-    a = np.array([3.0, 1.0, 2.0, 2.0, 1.0, 5.0])
     out = np.empty(3)
-    actual = impl.aggregate(group_idx, a, func="mode", out=out)
+    actual = impl.aggregate(GROUP_IDX, VALUES, func="mode", out=out)
     assert actual is out
     np.testing.assert_array_equal(out, [1.0, 2.0, 5.0])
-
-
-@numba_only("numba has no float16 and runs it on float32")
-def test_float16_runs_on_float32(impl):
-    """Numba has no float16, so the values run on float32 and the answer is
-    rounded back - like the other operations of the backend."""
-    group_idx = np.array([0, 0, 1])
-    a = np.array([5.0, 5.0, 4.0], dtype=np.float16)
-    actual = impl.aggregate(group_idx, a, func="mode")
-    assert actual.dtype == np.float16
-    np.testing.assert_array_equal(actual, np.array([5.0, 4.0], dtype=np.float16))

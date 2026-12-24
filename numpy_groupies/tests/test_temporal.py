@@ -17,7 +17,6 @@ from numpy_groupies.functions import has_one_result_per_item
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
     assert_refuses_alike,
-    assert_same_result,
     is_numpy,
     not_purepy,
     xfail_when,
@@ -322,6 +321,9 @@ def test_all_and_any_take_nat_as_truthy_like_nan(impl, func, kind, skip):
     actual = impl.aggregate(group_idx, temporal, func=func, **kwargs)
     np.testing.assert_array_equal(actual, impl.aggregate(group_idx, floats, func=func, **kwargs))
     np.testing.assert_array_equal(actual, aggregate_ref(group_idx, temporal, func=func, **kwargs))
+    if func in ("all", "any"):
+        # the plain forms: [NaT, 9s] all true, [NaT, 0s] one true, [NaT] true
+        assert list(actual[:3]) == ([True, False, True] if func == "all" else [True, True, True])
 
 
 @pytest.mark.parametrize("method", ["linear", "lower", "higher", "nearest", "midpoint"])
@@ -340,10 +342,380 @@ def test_temporal_quantile_matches_reference(impl, rng, func, method, q):
         np.testing.assert_array_equal(actual, aggregate_ref(group_idx, a, func=func, **kwargs))
 
 
+# ---------------------------------------------------------------------------
+# the answers checked by hand of small groups: the NaT in the reductions, the order statistics and sums of the
+# durations, the dtype and the fill of the answer
+
+
+@pytest.mark.parametrize("unit", ["s", "ns"])
+@pytest.mark.parametrize("func", ["min", "max", "first", "last"])
+def test_order_reductions_propagate_nat(impl, unit, func):
+    group_idx = np.array([0, 0, 0, 1, 1])
+    a = np.array(["2011-01-03", "NaT", "2011-01-01", "2011-02-01", "2011-01-15"], dtype=f"M8[{unit}]")
+    actual = impl.aggregate(group_idx, a, func=func, size=2)
+    assert actual.dtype == a.dtype
+    desired = {
+        # numpy propagates the NaT of a group into both extremes
+        "min": ["NaT", "2011-01-15"],
+        "max": ["NaT", "2011-02-01"],
+        "first": ["2011-01-03", "2011-02-01"],
+        "last": ["2011-01-01", "2011-01-15"],
+    }[func]
+    np.testing.assert_array_equal(actual, np.array(desired, dtype=a.dtype))
+
+
+@pytest.mark.parametrize("unit", ["s", "ns"])
+@pytest.mark.parametrize("func", ["nanmin", "nanmax", "nanfirst", "nanlast"])
+def test_nan_order_reductions_skip_nat(impl, unit, func):
+    group_idx = np.array([0, 0, 0, 1, 1])
+    a = np.array(["2011-01-03", "NaT", "2011-01-01", "2011-02-01", "NaT"], dtype=f"M8[{unit}]")
+    actual = impl.aggregate(group_idx, a, func=func, size=2)
+    desired = {
+        "nanmin": ["2011-01-01", "2011-02-01"],
+        "nanmax": ["2011-01-03", "2011-02-01"],
+        "nanfirst": ["2011-01-03", "2011-02-01"],
+        "nanlast": ["2011-01-01", "2011-02-01"],
+    }[func]
+    np.testing.assert_array_equal(actual, np.array(desired, dtype=a.dtype))
+
+
+@pytest.mark.parametrize("unit", ["s", "ns"])
+def test_mode_skips_nat(impl, unit):
+    """The mode has no nan variant, and the NaT is in no selection: it is
+    never the most frequent value of a group, and a group of nothing but NaT
+    has no mode at all - it keeps the fill value, which is the NaT of the
+    unit for a value function like this one."""
+    group_idx = np.array([0, 0, 0, 0, 1, 1])
+    a = np.array(["2011-01-01", "NaT", "2011-01-01", "2011-01-03", "NaT", "NaT"], dtype=f"M8[{unit}]")
+    actual = impl.aggregate(group_idx, a, func="mode", size=2)
+    assert actual.dtype == a.dtype
+    np.testing.assert_array_equal(actual, np.array(["2011-01-01", "NaT"], dtype=a.dtype))
+
+
+@pytest.mark.parametrize("unit", ["s", "ns"])
+def test_argmin_and_argmax_fill_group_holding_nat(impl, unit):
+    # a group holding a NaT has no minimum or maximum to name, so the plain
+    # argreductions answer the fill value for it, like for a nan - and the
+    # nan variants skip it
+    group_idx = np.array([0, 0, 0, 1, 1])
+    a = np.array(["2011-01-03", "NaT", "2011-01-01", "NaT", "2011-02-01"], dtype=f"M8[{unit}]")
+    assert list(impl.aggregate(group_idx, a, func="argmin", size=2)) == [-1, -1]
+    assert list(impl.aggregate(group_idx, a, func="argmax", size=2)) == [-1, -1]
+    assert list(impl.aggregate(group_idx, a, func="argmax", size=2, fill_value=7)) == [7, 7]
+    assert list(impl.aggregate(group_idx, a, func="nanargmin", size=2)) == [2, 4]
+    assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == [0, 4]
+
+
+def test_nan_argreductions_of_temporal_group_skip_nat(impl):
+    group_idx = np.array([0, 0, 0, 1, 1, 1])
+    a = np.array(["2020-03-15", "NaT", "2020-01-01", "2020-05-05", "2020-02-02", "2020-04-04"], dtype="datetime64[s]")
+    assert list(impl.aggregate(group_idx, a, func="nanargmin", size=2)) == [2, 4]
+    assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == [0, 3]
+    # and the float nanarg skips the nan as well - the two agree
+    f = np.array([2.0, np.nan, 1.0, 4.0, 3.0, 5.0])
+    for func in ("nanargmin", "nanargmax"):
+        ours = list(impl.aggregate(group_idx, f, func=func, size=2))
+        numpy = [int(getattr(np, func)(f[group_idx == g])) + int(np.flatnonzero(group_idx == g)[0]) for g in range(2)]
+        assert ours == numpy
+
+
+@pytest.mark.parametrize(
+    ("group_idx", "a", "desired_min", "desired_max"),
+    [
+        # a group that holds nothing but NaT has nothing to name, and answers
+        # the fill value - like the plain forms of a group without any item;
+        # the group 1 names the positions of its extremes
+        ([0, 0, 1, 1], ["NaT", "NaT", "2020-01-01", "2020-02-01"], [-1, 2], [-1, 3]),
+        # the positions are the ones of the input - the NaT at the position 3
+        # is skipped, and does not shift the positions behind it
+        ([0, 0, 1, 1, 1], ["NaT", "2020-01-01", "2020-03-01", "NaT", "2020-02-01"], [1, 4], [1, 2]),
+    ],
+    ids=["group of NaT alone", "positions of input"],
+)
+def test_nan_argreductions_of_temporal_group_name_positions_of_input(impl, group_idx, a, desired_min, desired_max):
+    group_idx = np.array(group_idx)
+    a = np.array(a, dtype="datetime64[s]")
+    assert list(impl.aggregate(group_idx, a, func="nanargmin", size=2)) == desired_min
+    assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == desired_max
+
+
+@xfail_when(
+    is_numpy,
+    reason="the numpy backend stands in the extreme ticks for NaT, which collide with timestamps of their own",
+)
+def test_nan_argreductions_of_temporal_group_skip_nat_beside_extreme_ticks(impl):
+    hi, lo = np.iinfo(np.int64).max, np.iinfo(np.int64).min
+    group_idx = np.array([0, 0, 1, 1])
+    a = np.array(
+        [np.datetime64(hi, "ns"), "NaT", "NaT", np.datetime64(lo + 1, "ns")],
+        dtype="M8[ns]",
+    )
+    assert list(impl.aggregate(group_idx, a, func="nanargmin", size=2)) == [0, 3]
+    assert list(impl.aggregate(group_idx, a, func="nanargmax", size=2)) == [0, 3]
+
+
+@pytest.mark.parametrize("unit", ["s", "ns"])
+def test_allnan_and_anynan_read_nat(impl, unit):
+    group_idx = np.array([0, 0, 1, 1, 2])
+    a = np.array(["2011-01-01", "NaT", "2011-02-01", "2011-03-01", "NaT"], dtype=f"M8[{unit}]")
+    assert list(impl.aggregate(group_idx, a, func="allnan", size=3)) == [False, False, True]
+    assert list(impl.aggregate(group_idx, a, func="anynan", size=3)) == [True, False, True]
+
+
+@pytest.mark.parametrize("unit", ["s", "ns"])
+def test_nunique_counts_nat_once(impl, unit):
+    group_idx = np.array([0, 0, 0, 1])
+    a = np.array(["2011-01-01", "NaT", "2011-01-01", "NaT"], dtype=f"M8[{unit}]")
+    assert list(impl.aggregate(group_idx, a, func="nunique", size=2)) == [2, 1]
+    assert list(impl.aggregate(group_idx, a, func="nannunique", size=2)) == [1, 0]
+
+
+@pytest.mark.parametrize("unit", ["s", "ns"])
+def test_len_ignores_nothing(impl, unit):
+    group_idx = np.array([0, 0, 1, 1])
+    a = np.array(["2011-01-01", "NaT", "NaT", "2011-02-01"], dtype=f"M8[{unit}]")
+    assert list(impl.aggregate(group_idx, a, func="len", size=2)) == [2, 2]
+    assert list(impl.aggregate(group_idx, a, func="nanlen", size=2)) == [1, 1]
+
+
+def test_timedelta_median(impl):
+    group_idx = np.array([0, 0, 0, 1, 1])
+    a = np.array([120, 31, 59, 1, 2], dtype="m8[s]")
+    actual = impl.aggregate(group_idx, a, func="median", size=2)
+    assert actual.dtype == a.dtype
+    np.testing.assert_array_equal(actual, np.array([59, 1], dtype=a.dtype))
+    # an even group averages its middles exactly and cuts the half towards
+    # zero, as np.median does: (1 + 4) / 2 is 2, (2 + 5) / 2 is 3, and
+    # (-5 + -2) / 2 is -3
+    for pair, middle in (([1, 4], 2), ([2, 5], 3), ([-5, -2], -3)):
+        values = np.array(pair, dtype="m8[s]")
+        actual_even = impl.aggregate(np.array([0, 0]), values, func="median", size=1)
+        assert int(np.asarray(actual_even).view(np.int64)[0]) == middle == int(np.median(values).view(np.int64))
+
+
+def test_timedelta_median_nat_poisons(impl):
+    group_idx = np.array([0, 0, 1])
+    a = np.array([1, "NaT", 7], dtype="m8[s]")
+    np.testing.assert_array_equal(
+        impl.aggregate(group_idx, a, func="median", size=2), np.array(["NaT", 7], dtype=a.dtype)
+    )
+    np.testing.assert_array_equal(
+        impl.aggregate(group_idx, a, func="nanmedian", size=2), np.array([1, 7], dtype=a.dtype)
+    )
+
+
+def test_datetime_quantile_propagates_nat(impl):
+    # the plain quantile of numpy propagates the NaT of its group, the nan
+    # variant leaves it out
+    group_idx = np.array([0, 0, 0, 1, 1, 1])
+    a = np.array(["2020-01-01", "NaT", "2020-03-01", "2020-01-01", "2020-02-01", "2020-04-01"], dtype="M8[s]")
+    actual = impl.aggregate(group_idx, a, func="quantile", q=0.5, size=2)
+    assert np.isnat(actual[0])
+    assert actual[1] == np.datetime64("2020-02-01", "s")
+    actual_nan = impl.aggregate(group_idx, a, func="nanquantile", q=0.5, size=2)
+    assert actual_nan[0] == np.datetime64("2020-01-31", "s")  # the middle of the two values that are left
+    assert actual_nan[1] == np.datetime64("2020-02-01", "s")
+
+
+@pytest.mark.parametrize("func", ["sum", "nansum"])
+def test_timedelta_sum(impl, func):
+    group_idx = np.array([0, 0, 1, 1, 2])
+    a = np.array([1, 2, "NaT", 5, "NaT"], dtype="m8[s]")
+    actual = impl.aggregate(group_idx, a, func=func, size=3)
+    assert actual.dtype == a.dtype
+    if func == "sum":
+        # numpy adds NaT into a temporal sum, and the answer is NaT
+        np.testing.assert_array_equal(actual, np.array([3, "NaT", "NaT"], dtype=a.dtype))
+    else:
+        np.testing.assert_array_equal(actual, np.array([3, 5, 0], dtype=a.dtype))
+
+
+@pytest.mark.parametrize("func", ["cumsum", "nancumsum"])
+def test_timedelta_cumsum_propagates_nat(impl, func):
+    # numpy propagates NaT through the accumulation of temporal input, the
+    # nan variant included
+    group_idx = np.array([0, 0, 0, 0])
+    a = np.array([1, "NaT", 5, 7], dtype="m8[s]")
+    actual = impl.aggregate(group_idx, a, func=func, size=1)
+    np.testing.assert_array_equal(actual, np.array([1, "NaT", "NaT", "NaT"], dtype=a.dtype))
+
+
+def test_datetime_sort_puts_nat_last(impl):
+    group_idx = np.array([0, 0, 0, 1])
+    a = np.array(["2011-01-03", "NaT", "2011-01-01", "NaT"], dtype="M8[s]")
+    actual = impl.aggregate(group_idx, a, func="sort", size=2)
+    assert actual.dtype == a.dtype
+    np.testing.assert_array_equal(actual, np.array(["2011-01-01", "2011-01-03", "NaT", "NaT"], dtype="M8[s]"))
+
+
+def test_timedelta_cummax_carries_nat(impl):
+    group_idx = np.array([0, 0, 0, 0])
+    a = np.array([5, "NaT", 1, 7], dtype="m8[s]")
+    actual = impl.aggregate(group_idx, a, func="cummax", size=1)
+    np.testing.assert_array_equal(actual, np.array([5, "NaT", "NaT", "NaT"], dtype=a.dtype))
+
+
 def test_array_collects_values(impl):
-    """The collecting function hands out the dates of every group, NaT among them, in their dtype."""
-    actual = impl.aggregate(NAT_LABELS, NAT_TICKS.view("M8[s]"), func="array", size=5)
-    assert_same_result(actual, aggregate_ref(NAT_LABELS, NAT_TICKS.view("M8[s]"), func="array", size=5), "array")
+    group_idx = np.array([0, 0, 1, 1, 1])
+    a = np.array(["2011-01-01", "NaT", "2011-03-01", "2011-02-01", "NaT"], dtype="M8[s]")
+    actual = impl.aggregate(group_idx, a, func="array", size=2)
+    assert len(actual) == 2
+    np.testing.assert_array_equal(np.asarray(actual[0]), np.array(["2011-01-01", "NaT"], dtype="M8[s]"))
+    np.testing.assert_array_equal(np.asarray(actual[1]), np.array(["2011-03-01", "2011-02-01", "NaT"], dtype="M8[s]"))
+
+
+@pytest.mark.parametrize("unit", ["M8[s]", "M8[ns]", "m8[s]", "m8[ns]"])
+def test_unit_of_input_is_unit_of_result(impl, unit):
+    group_idx = np.array([0, 0, 1, 1])
+    if unit.startswith("M8"):
+        a = np.array(["2011-01-01", "2011-06-01", "NaT", "2011-03-01"], dtype=unit)
+    else:
+        a = np.array([10, 20, "NaT", 15], dtype=unit)
+    for func in ["min", "max", "mean", "first", "last", "sort"]:
+        assert impl.aggregate(group_idx, a, func=func, size=2).dtype == np.dtype(unit)
+
+
+def test_empty_groups_return_nat_by_default(impl):
+    group_idx = np.array([0, 0])
+    a = np.array(["2011-01-01", "2011-02-01"], dtype="M8[s]")
+    for func in ["min", "max", "mean", "first", "last"]:
+        actual = impl.aggregate(group_idx, a, func=func, size=4)
+        assert np.isnat(actual[2])
+        assert np.isnat(actual[3])
+
+
+def test_user_fill_value_dates_empties(impl):
+    group_idx = np.array([0, 0])
+    a = np.array(["2011-01-01", "2011-02-01"], dtype="M8[s]")
+    actual = impl.aggregate(group_idx, a, func="min", size=2, fill_value=np.datetime64("2000-01-01", "s"))
+    assert actual[1] == np.datetime64("2000-01-01", "s")
+
+
+def test_user_fill_value_int_is_tick(impl):
+    group_idx = np.array([0, 0])
+    a = np.array(["2011-01-01", "2011-02-01"], dtype="M8[s]")
+    actual = impl.aggregate(group_idx, a, func="min", size=2, fill_value=0)
+    assert actual[1] == np.datetime64("1970-01-01", "s")
+
+
+# np.timedelta64 subclasses np.integer: as a number it reaches int(), which
+# drops its unit and refuses NaT and units coarser than nanoseconds
+@pytest.mark.parametrize("func", DURATION_FILL_FUNCS)
+def test_duration_fill_reads_own_unit(impl, func):
+    group_idx = np.array([0, 0])
+    a = np.array([10, 20], dtype=np.int64).view("m8[s]")
+    # seconds of the fill stay seconds where values count seconds
+    actual = impl.aggregate(group_idx, a, func=func, size=2, fill_value=np.timedelta64(5, "s"))
+    assert actual[1] == np.timedelta64(5, "s")
+    # finer unit read in unit of values where it holds it exactly
+    actual = impl.aggregate(group_idx, a, func=func, size=2, fill_value=np.timedelta64(5_000_000_000, "ns"))
+    assert actual[1] == np.timedelta64(5, "s")
+    # unit of input is unit of answer
+    actual = impl.aggregate(group_idx, a.astype("m8[ns]"), func=func, size=2, fill_value=np.timedelta64(5, "s"))
+    assert actual[1] == np.timedelta64(5_000_000_000, "ns")
+
+
+@pytest.mark.parametrize("func", NAT_FILL_FUNCS)
+def test_date_fill_reads_own_unit(impl, func):
+    group_idx = np.array([0, 0])
+    a = np.asarray(["2011-01-01", "2011-01-02"], dtype="M8[s]")
+    fine = np.datetime64("2012-01-01T00:00:00", "ns")
+    # nanoseconds of the fill read in unit of values, which holds them exactly
+    actual = impl.aggregate(group_idx, a, func=func, size=2, fill_value=fine)
+    assert actual[1] == np.datetime64("2012-01-01T00:00:00", "s")
+    actual = impl.aggregate(group_idx, a.astype("M8[ns]"), func=func, size=2, fill_value=fine)
+    assert actual[1] == fine
+
+
+@pytest.mark.parametrize("dtype", ["m8[s]", "M8[s]", "m8[ns]"])
+@pytest.mark.parametrize("func", NAT_FILL_FUNCS)
+def test_nat_fill_is_missing_tick(impl, func, dtype):
+    group_idx = np.array([0, 0])
+    if dtype.startswith("M"):
+        a = np.asarray(["2011-01-01", "2011-01-02"], dtype=dtype)
+    else:
+        a = np.array([10, 20], dtype=np.int64).view(dtype)
+    actual = impl.aggregate(group_idx, a, func=func, size=2, fill_value=np.asarray("NaT", dtype=dtype)[()])
+    assert actual.dtype == a.dtype
+    assert not np.isnat(actual[0])
+    assert np.isnat(actual[1])
+
+
+@pytest.mark.parametrize("func", ["sum", "nansum"])
+def test_nat_fill_of_duration_sum(impl, func):
+    # sums fill empty group with zero of unit by default, so caller NaT has to
+    # arrive as NaT tick and not as tick number
+    group_idx = np.array([0, 0])
+    a = np.array([10, 20], dtype=np.int64).view("m8[s]")
+    actual = impl.aggregate(group_idx, a, func=func, size=2, fill_value=np.timedelta64("NaT", "s"))
+    assert np.isnat(actual[1])  # NaT compares unequal to everything, itself included
+
+
+@pytest.mark.parametrize("func", DURATION_FILL_FUNCS)
+def test_duration_fill_reaches_empty_groups_only(impl, func):
+    group_idx = np.array([0, 0, 2])  # group 1 holds no value at all
+    a = np.array([10, 20, 30], dtype=np.int64).view("m8[s]")
+    actual = impl.aggregate(group_idx, a, func=func, size=3, fill_value=np.timedelta64(5, "s"))
+    plain = impl.aggregate(group_idx, a, func=func, size=3)
+    # groups holding values answer what their values answer
+    np.testing.assert_array_equal(actual[[0, 2]], plain[[0, 2]])
+    # only empty group answers the fill
+    assert actual[1] == np.timedelta64(5, "s")
+
+
+def test_nan_forms_of_all_nat_group_return_fill(impl):
+    # group of nothing but NaT is empty to nan forms and keeps caller fill,
+    # where plain forms answer the NaT they found
+    group_idx = np.array([0, 0, 1, 2])
+    a = np.asarray(["2011-01-01", "NaT", "NaT", "2011-01-04"], dtype="M8[ns]")
+    fill = np.datetime64("2012-01-01T00:00:00.000000005", "ns")
+    for func in ("nanmin", "nanmax", "nanfirst", "nanlast", "nanmean"):
+        actual = impl.aggregate(group_idx, a, func=func, size=3, fill_value=fill)
+        assert actual[0] == np.datetime64("2011-01-01", "ns")  # NaT left out
+        assert actual[1] == fill  # group 1 holds nothing nan forms can use
+        assert not np.isnat(actual[2])
+    for func in ("min", "max", "mean"):
+        actual = impl.aggregate(group_idx, a, func=func, size=3, fill_value=fill)
+        assert np.isnat(actual[0])  # NaT poisons plain form of its group
+        assert np.isnat(actual[1])  # group of nothing but NaT is no choice
+        assert not np.isnat(actual[2])
+    actual = impl.aggregate(group_idx, a, func="first", size=3, fill_value=fill)
+    assert actual[0] == np.datetime64("2011-01-01", "ns")  # first form answers real value
+    assert np.isnat(actual[1])  # group 1 holds nothing but NaT
+
+
+@pytest.mark.parametrize("func", ["sum", "nansum"])
+def test_duration_fill_of_sum_reaches_empty_group(impl, func):
+    # sums start accumulation at zero of the unit and place their fill behind
+    # the loop - group without values keeps caller fill, not start of accumulation
+    group_idx = np.array([0, 0, 2])
+    a = np.array([10, 20, 30], dtype=np.int64).view("m8[s]")
+    actual = impl.aggregate(group_idx, a, func=func, size=3, fill_value=np.timedelta64(5, "s"))
+    np.testing.assert_array_equal(actual, np.array([30, 5, 30], dtype="m8[s]"))
+
+
+def test_custom_callable_sees_values(impl):
+    # a callable of the caller's own sees the values as they came - and its
+    # result comes back in the dtype the call asks for
+    group_idx = np.array([0, 0])
+    a = np.array(["2011-01-01", "2011-03-01"], dtype="M8[s]")
+    seen = impl.aggregate(group_idx, a, func=lambda x: x[0], size=1, dtype="M8[s]")
+    assert seen[0] == np.datetime64("2011-01-01", "s")
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_sort_keeps_largest_tick_beside_nat(impl, reverse):
+    """The largest tick stands in for the NaT while a group is sorted - a group
+    that holds that very tick as a value keeps it, and as many NaT as it had."""
+    largest, nat = np.iinfo(np.int64).max, np.iinfo(np.int64).min
+    a = np.array([largest, nat, 0, 5, largest, nat, largest], dtype=np.int64).view("M8[ns]")
+    group_idx = np.array([0, 0, 1, 0, 2, 2, 2])
+    actual = impl.aggregate(group_idx, a, func="sort", reverse=reverse).view(np.int64)
+    if reverse:
+        desired = [nat, largest, 0, 5, nat, largest, largest]
+    else:
+        desired = [5, largest, 0, nat, largest, largest, nat]
+    np.testing.assert_array_equal(actual, desired)
 
 
 # ---------------------------------------------------------------------------

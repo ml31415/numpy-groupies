@@ -9,7 +9,6 @@ the size is enough - takes the slow path, which is the yardstick here.
 import numpy as np
 import pytest
 
-from numpy_groupies.dtypes import resolve_output_dtype
 from numpy_groupies.npg_numba import aggregate
 from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when
 
@@ -160,15 +159,14 @@ def test_errors_match_slow_path(group_idx, a, size):
 
 
 def test_integer_sum_dtype_guess(rng):
-    # the 'sum' overflow guess is length dependent, so check several lengths
+    # the 'sum' overflow guess is length dependent, so check several lengths (the ladder itself: test_dtypes)
     for adtype in (np.int8, np.int16, np.int32, np.int64, np.uint8, np.uint32, np.bool_):
         for n in (10, 1000):
             group_idx = rng.integers(0, 4, n)
             a = (rng.random(n) > 0.5).astype(adtype)
-            desired_dtype = resolve_output_dtype(None, "sum", a.dtype, n)
             desired = aggregate(group_idx, a, func="sum", size=np.int64(4))
             fast = aggregate(group_idx, a, func="sum", size=4)
-            assert fast.dtype == desired.dtype == desired_dtype
+            assert fast.dtype == desired.dtype
             np.testing.assert_array_equal(fast, desired)
 
 

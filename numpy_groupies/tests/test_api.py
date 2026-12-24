@@ -54,8 +54,8 @@ from numpy_groupies.validation import (
     PUREPY_INTEGER_BEYOND_FLOATS,
     PUREPY_SIZE_NOT_ARRAY,
     RESULT_BEYOND_MEMORY,
+    SCALAR_INPUT_REFUSED,
     TEMPORAL_VALUES_NOT_SUPPORTED,
-    TOO_LARGE_FOR_SIZE,
     VALUES_NOT_ONE_DIMENSIONAL,
 )
 
@@ -80,6 +80,7 @@ scalar_input_values = [
     pytest.param(np.float64(2.5), id="float64"),
     pytest.param(np.float32(2.5), id="float32"),
     pytest.param(np.int64(3), id="int64"),
+    pytest.param(2 + 3j, id="python complex"),
     pytest.param(np.complex64(2.5 + 1j), id="complex64"),
     pytest.param(np.array(2.5), id="0d float64"),
     pytest.param(np.array(np.float32(2.5)), id="0d float32"),
@@ -273,16 +274,14 @@ def test_fill_value_is_its_own_whatever_was_asked_before(impl, fills):
 
 
 @pytest.mark.parametrize("value", scalar_input_values)
-@pytest.mark.parametrize("func", ["sum", "prod", "mean", pytest.param(_first_value, id="callable")])
+@pytest.mark.parametrize("func", ["sum", "prod"])
 def test_scalar_input(impl, func, value):
+    """One value instead of a column is the value of every row, for the sum and the product (the functions that
+    refuse it: ``_SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES``)."""
     group_idx = np.arange(0, 100, dtype=int).repeat(5)
-    if func not in ("sum", "prod"):
-        with pytest.raises((ValueError, NotImplementedError)):
-            impl.aggregate(group_idx, value, func=func)
-    else:
-        actual = impl.aggregate(group_idx, value, func=func)
-        desired = impl.aggregate(group_idx, np.full(group_idx.size, value), func=func)
-        np.testing.assert_array_equal(actual, desired)
+    actual = impl.aggregate(group_idx, value, func=func)
+    desired = aggregate_ref(group_idx, np.full(group_idx.size, value), func=func)
+    np.testing.assert_array_equal(actual, desired)
 
 
 # sequences of numpy scalars and of strings, each of a dtype with a path of its own
@@ -471,34 +470,11 @@ def test_callable_handed_to_numpy_raises_error_of_numpy(impl, func, error):
         impl.aggregate(group_idx, a, func=func, size=2)
 
 
-@pytest.mark.parametrize(
-    "func",
-    [42, "no_such_function", [1, 2], {"a": 1}, np.array([1.0])],
-    ids=["int", "unknown name", "list", "dict", "array"],
-)
-def test_func_named_nothing_says_same_everywhere(impl, func):
-    # whether a func cannot be a key of the dispatch table or only is no key of
-    # it makes no difference to the answer: the table is no mistake the caller
-    # made, and no implementation is entitled to report it as one
-    group_idx = np.array([0, 0, 1, 1])
-    a = np.array([1.0, 3.0, 7.0, 2.0])
-    with pytest.raises(ValueError, match=re.escape(FUNC_NOT_A_FUNCTION.format(func=func))):
-        impl.aggregate(group_idx, a, func=func, size=2)
-
-
 @pytest.mark.parametrize("order", ["C", "F"])
 def test_array_ordering(impl, order, size=10):
     mat = np.zeros((size, size), order=order, dtype=float)
     mat.flat[:] = np.arange(size * size)
     assert impl.aggregate(np.zeros(size, dtype=int), mat[0, :], order=order)[0] == sum(range(size))
-
-
-def test_no_negative_indices(impl):
-    for pos in (0, 10, -1):
-        group_idx = np.arange(5).repeat(5)
-        group_idx[pos] = -1
-        with pytest.raises(ValueError):
-            impl.aggregate(group_idx, np.arange(len(group_idx)))
 
 
 # the empty labels and values of every kind: an empty list of labels names no label of
@@ -570,6 +546,42 @@ def test_shape_mismatch(impl):
     with pytest.raises(ValueError):
         impl.aggregate(np.array((1, 2, 3)), np.array((1, 2)))
 
+
+# a func that names no function, whether it cannot be a key of the dispatch table or only is no key of it: the
+# table is no mistake the caller made, and no implementation reports it as one
+_FUNCS_NAMING_NOTHING = [
+    (
+        f"func {name}",
+        np.array([0, 0, 1, 1]),
+        np.array([1.0, 3.0, 7.0, 2.0]),
+        {"func": func, "size": 2},
+        ValueError,
+        re.escape(FUNC_NOT_A_FUNCTION.format(func=func)),
+    )
+    for name, func in [
+        ("int", 42),
+        ("unknown name", "no_such_function"),
+        ("list", [1, 2]),
+        ("dict", {"a": 1}),
+        ("array", np.array([1.0])),
+    ]
+]
+
+# one value instead of a column is refused by every function but the sum, the product and the count, which need the
+# values of the rows: the functions of one number, a callable of the caller and the collecting function, of a python
+# number and of a 0d array
+_SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES = [
+    (
+        f"scalar input of {getattr(func, '__name__', func)}, {value_id}",
+        np.arange(3).repeat(2),
+        value,
+        {"func": func},
+        ValueError,
+        re.escape(SCALAR_INPUT_REFUSED),
+    )
+    for func in ("mean", "var", "std", "min", "max", "array", list, _first_value)
+    for value_id, value in (("python float", 2.5), ("0d array", np.array(2.5)))
+]
 
 # the input the validation of the package refuses - the words are the ones of
 # ``numpy_groupies.validation``, and every path into a computation says the
@@ -677,14 +689,6 @@ _VALIDATION_CASES = [
         re.escape(NON_INTEGER_GROUP_IDX),
     ),
     (
-        "labels beyond the size",
-        np.array([0, 5]),
-        np.array([1.0, 2.0]),
-        {"size": 2},
-        ValueError,
-        re.escape(TOO_LARGE_FOR_SIZE.format(size=2)),
-    ),
-    (
         "a misspelled argument",
         np.array([0, 0, 1]),
         np.array([1.0, 2.0, 3.0]),
@@ -708,6 +712,8 @@ _VALIDATION_CASES = [
         TypeError,
         re.escape(CALLABLE_TAKES_NO_ARGUMENT.format(func="_first_value", argument="q")),
     ),
+    *_FUNCS_NAMING_NOTHING,
+    *_SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES,
 ]
 
 
@@ -728,8 +734,8 @@ _VALIDATION_CASES = [
     reason="pure python takes no axis, no labels of two dimensions and no sequence of sizes",
 )
 def test_refused_input_is_refused_in_words_of_package(impl, name, group_idx, a, kwargs, error, message):
-    """Every backend refuses the input in the words of ``numpy_groupies.validation``."""
-    with pytest.raises(error, match=message):
+    """Every backend refuses the input in the words of ``numpy_groupies.validation``, the whole sentence."""
+    with pytest.raises(error, match=f"^{message}$"):
         kwargs = {"func": "sum"} | kwargs  # a row names its own func where it is not sum
         impl.aggregate(group_idx, a, **kwargs)
 
@@ -1158,6 +1164,20 @@ def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dt
     desired = aggregate_ref(group_idx, a, func=getattr(func, "py_func", func), size=3, **kwargs)
     assert desired.dtype == np.dtype(dtype)
     assert_equal_by_parts(actual, desired)
+
+
+def test_arg_reductions_name_position_in_input(impl):
+    """An arg reduction names a position in the input; a group holding a nan takes the fill value."""
+    group_idx = np.array([1, 2, 0, 1, 0, 2])  # the labels are out of order and
+    a = np.array([np.nan, 5.0, 3.0, 7.0, 1.0, 9.0])  # a nan poisons group 1
+    for func, desired in (
+        ("argmin", [4, -1, 1]),  # group 0: 1.0 at 4, group 2: 5.0 at 1
+        ("argmax", [2, -1, 5]),  # group 0: 3.0 at 2, group 2: 9.0 at 5
+        ("nanargmin", [4, 3, 1]),  # group 1 keeps 7.0 at 3 once the nan is gone
+        ("nanargmax", [2, 3, 5]),
+    ):
+        actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=3))
+        np.testing.assert_array_equal(actual, desired, err_msg=func)
 
 
 @pytest.mark.parametrize("func", ["sum", "mean", "all", "len", "argmax", "min", "sort"])

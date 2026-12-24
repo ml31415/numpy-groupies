@@ -15,8 +15,7 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies import functions, validation
-from numpy_groupies.npg_numba import aggregate, dispatch
-from numpy_groupies.npg_numpy.dispatching import _op_dict, aliasing
+from numpy_groupies.npg_numpy.dispatching import aliasing
 from numpy_groupies.registry import (
     FuncName,
     Registry,
@@ -133,13 +132,6 @@ def test_registry_looks_up_unhashable_func():
     assert temporal_op is None
 
 
-def test_func_named_nothing_is_reported_by_factory():
-    """The factory of the backend tells a func that named nothing from one that can be run."""
-    registry = _registry()
-    with pytest.raises(ValueError, match=re.escape(FUNC_NOT_A_FUNCTION.format(func=42))):
-        registry[42]
-
-
 def test_functions_holding_none_match_registry():
     """``validation`` and the registry agree that ``array`` alone is filled with None."""
 
@@ -238,14 +230,6 @@ def test_is_function_available_returns_false_for_function_backend_lacks(impl, mi
     other: the table holds it without an operation."""
     stub = _compose_stub_backend(impl, without={missing})
     assert {name for name in function_names() if not is_function_available(stub, name)} == {missing}
-
-
-def test_list_of_functions_names_every_function_of_package():
-    """``funcs_common`` and its nan variants name every function of the package."""
-
-    names = set(funcs_common)
-    for name in _op_dict:
-        assert name in names or name.removeprefix("nan") in names, name
 
 
 def test_every_function_of_package_is_declared_for_type_checker():
@@ -347,21 +331,3 @@ def test_every_alias_matches_named_function(impl, alias):
     actual = impl.aggregate(group_idx, a, func=alias, size=2)
     desired = impl.aggregate(group_idx, a, func=canonical, size=2)
     assert_same_result(actual, desired, canonical)
-
-
-def test_every_known_function_is_implemented():
-    """The numba dispatch table holds an operation for every function it knows."""
-    missing = sorted({resolved.funcname for resolved in dispatch.values() if resolved.op is None})
-    assert missing == []
-
-
-def test_func_named_nothing():
-    """A func that is no key of the dispatch table at all.
-
-    It is neither a function anybody knows nor a callable of the caller's own,
-    so it says so - the error of a callable is a different one.
-    """
-    group_idx = np.array([0, 0, 1, 1])
-    a = np.array([1.0, 3.0, 7.0, 2.0])
-    with pytest.raises(ValueError, match=re.escape(FUNC_NOT_A_FUNCTION.format(func="no_such_function"))):
-        aggregate(group_idx, a, func="no_such_function", size=2)

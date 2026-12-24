@@ -1281,6 +1281,8 @@ _LADDER_EDGES = [
     # the negative end of int8 decides: int32 holds the sum of 2**24 rows of -128, not of one row more
     (np.int8, 2**24, 0, np.int32),
     (np.int8, 2**24, 1, np.int64),
+    # unsigned values widen to the unsigned dtype of 32 bits
+    (np.uint8, 3, 0, np.uint32),
 ]
 # the rows beyond which a case of the ladder takes seconds
 _LADDER_MANY_ROWS = 2**20
@@ -1317,7 +1319,9 @@ def test_derived_dtype_counts_all_rows_of_the_call(
     actual = impl.aggregate(group_idx, values, **kwargs)
     _assert_same_result_and_dtype(impl, actual, npg_numpy.aggregate(group_idx, values, **kwargs))
     # (200 is no int8: a sum of int8 widens to int32 for it, a wider one holds it)
-    desired = np.promote_types(ladder_dtype, np.int32) if fill_value == 200 else ladder_dtype
+    desired = (
+        np.promote_types(ladder_dtype, np.int32) if fill_value == 200 and ladder_dtype == np.int8 else ladder_dtype
+    )
     assert_result_dtype(impl, actual, desired)
 
 

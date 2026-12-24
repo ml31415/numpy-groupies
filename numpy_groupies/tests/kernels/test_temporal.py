@@ -511,3 +511,24 @@ def test_bare_tick_mean_is_exact_for_every_span(rng, count):
     ticks = np.array(groups, dtype=np.int64).ravel()
     actual = npg_numba.dispatching._tick_ops["mean"](group_idx, ticks, len(groups))
     assert [int(tick) for tick in actual] == [int(Fraction(sum(group), count)) for group in groups]
+
+
+# the ticks of two groups of two, the answer of the tick kernel: the tick of the NaT is the smallest one, and the
+# plain kernel takes its group over with it, the way the plain kernel of the numbers takes the group of a nan over,
+# and answers the NaT of the unit; the nan kernel leaves it out and answers the value of the ticks that remain.  An
+# even group whose middles sum beyond the window of int64: the exact average of (2**62, 2**62 + 1) is a half above
+# 2**62, and of their negatives a half below -2**62 - the half is cut towards zero
+_TICK_KERNEL_CALLS = [
+    ("mean", [10, NAT, 3, 5], [NAT, 4]),
+    ("nanmean", [10, NAT, 3, 5], [10, 4]),
+    ("median", [NAT, 10, 3, 5], [NAT, 4]),
+    ("nanmedian", [NAT, 10, 3, 5], [10, 4]),
+    ("nanmedian", [2**62, 2**62 + 1, -(2**62), -(2**62) - 1], [2**62, -(2**62)]),
+]
+
+
+@pytest.mark.parametrize(("func", "ticks", "desired"), _TICK_KERNEL_CALLS)
+def test_bare_tick_kernel_of_two_groups(func, ticks, desired):
+    """The tick kernel sees the ticks alone, of the NaT as well."""
+    actual = npg_numba.dispatching._tick_ops[func](np.array([0, 0, 1, 1]), np.array(ticks, dtype=np.int64), 2)
+    np.testing.assert_array_equal(actual, np.array(desired, dtype=np.int64))

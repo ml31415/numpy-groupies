@@ -15,7 +15,6 @@ from numpy_groupies import npg_numba, uaggregate
 from numpy_groupies.functions import has_one_result_per_item, has_position_result
 from numpy_groupies.gathering import UAGGREGATE_SKIPS_NO_ROW
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
-from numpy_groupies.temporal import TEMPORAL_DATETIME_REJECTED, TEMPORAL_TIMEDELTA_REJECTED
 from numpy_groupies.tests.helpers import (
     assert_same_result,
     deselect_when,
@@ -23,6 +22,7 @@ from numpy_groupies.tests.helpers import (
     is_numba,
     is_numpy_dtype_for_purepy,
     is_purepy,
+    is_temporal_function_refused,
     not_purepy,
 )
 from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_FOR_SIZE
@@ -36,11 +36,8 @@ def _fill_of(func):
     return {"fill_value": _ROW_FILL} if has_one_result_per_item(func) else {}
 
 
-def _is_refused_temporal(func, dtype):
-    """What numpy refuses of temporal values - known, so that no other
-    TypeError passes for a refusal."""
-    refused = TEMPORAL_DATETIME_REJECTED if dtype.kind == "M" else TEMPORAL_TIMEDELTA_REJECTED
-    return func.removeprefix("nan") in refused
+def _sum_of_group(values):
+    return sum(values)
 
 
 def _call(impl, group_idx, a, func, **kwargs):
@@ -68,7 +65,7 @@ def test_skipped_rows_are_in_no_group(impl, rng, func, size):
 
 @not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 @deselect_when(
-    lambda func, unit: _is_refused_temporal(func, np.dtype(unit)),
+    lambda func, unit: is_temporal_function_refused(func, unit),
     reason="numpy refuses some functions of temporal values",
 )
 @pytest.mark.parametrize(
@@ -90,7 +87,7 @@ def test_skipped_rows_of_temporal_values(impl, func, unit):
 
 
 @deselect_when(
-    lambda impl, func, a: a.dtype.kind in "mM" and (is_purepy(impl) or _is_refused_temporal(func, a.dtype)),
+    lambda impl, func, a: a.dtype.kind in "mM" and (is_purepy(impl) or is_temporal_function_refused(func, a.dtype)),
     reason="the pure python backend knows no temporal values, and numpy refuses some functions of them",
 )
 @pytest.mark.parametrize(
@@ -138,6 +135,9 @@ def test_every_label_negative(impl, func, a, labels):
     [
         {"group_idx": [0, -1, 1], "kwargs": {}, "error": NEGATIVE_INDICES},
         {"group_idx": [0, -1, 1], "kwargs": {"skip_negative_idx": False}, "error": NEGATIVE_INDICES},
+        {"group_idx": [-1, 0, 1], "kwargs": {}, "error": NEGATIVE_INDICES},
+        {"group_idx": [0, 1, -1], "kwargs": {}, "error": NEGATIVE_INDICES},
+        {"group_idx": [0, 5], "kwargs": {"size": 2}, "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=2))},
         {
             "group_idx": [0, 5, -1],
             "kwargs": {"size": 3, "skip_negative_idx": True},
@@ -169,6 +169,21 @@ def test_every_label_negative(impl, func, a, labels):
             "kwargs": {"size": 3, "skip_negative_idx": True},
             "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=3)),
         },
+        # the collecting function and a callable of the caller group the values on paths of their own
+        {"group_idx": [-1, 0, 0], "func": "array", "kwargs": {}, "error": NEGATIVE_INDICES},
+        {
+            "group_idx": [0, 1, 1],
+            "func": "array",
+            "kwargs": {"size": 1},
+            "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=1)),
+        },
+        {"group_idx": [0, -1, 0, 1], "func": _sum_of_group, "kwargs": {}, "error": NEGATIVE_INDICES},
+        {
+            "group_idx": [0, 1, 0, 1],
+            "func": _sum_of_group,
+            "kwargs": {"size": 1},
+            "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=1)),
+        },
         {"group_idx": [[0, 1], [-1, 0]], "kwargs": {"axis": 1}, "error": NEGATIVE_INDICES, "axis": True},
         {
             "group_idx": [0, -1, 1],
@@ -180,6 +195,9 @@ def test_every_label_negative(impl, func, a, labels):
     ids=[
         "by default",
         "asked to",
+        "first row",
+        "last row",
+        "beyond the size",
         "size too small",
         "first, a label beyond the size after it",
         "argmax of strings, a label beyond the size after it",
@@ -187,15 +205,19 @@ def test_every_label_negative(impl, func, a, labels):
         "max of strings, size too small",
         "argmax of strings",
         "argmax of strings, size too small",
+        "array",
+        "array, size too small",
+        "callable",
+        "callable, size too small",
         "label of a cell along an axis",
         "uaggregate",
     ],
 )
 def test_refused(impl, case):
     """A negative label is refused unless skipped - along an axis it would be
-    a group of the row before; a skip leaves the refusal of a label beyond the
-    size as it is; uaggregate answers every item by its group, which a
-    skipped one has none of."""
+    a group of the row before; a label beyond the size is refused, and a skip
+    leaves that refusal as it is; uaggregate answers every item by its group,
+    which a skipped one has none of."""
     group_idx = np.array(case["group_idx"])
     a = case.get("a", np.arange(float(group_idx.size)).reshape(group_idx.shape))
     # uaggregate is the package's own, bound to the backend it picks - its refusal is the same for every one
@@ -387,29 +409,11 @@ def test_integer_gates_see_rows_in_groups_alone(labels, a, func, size, desired):
         np.testing.assert_allclose(actual, desired)
 
 
-def test_kernel_called_by_name():
-    """A kernel called by its name refuses a negative label by default, and
-    skips its row where asked."""
-    group_idx = np.array([0, -1, 2, 0])
-    a = np.array([1.0, 10.0, 2.0, 3.0])
-    with pytest.raises(ValueError, match=NEGATIVE_INDICES):
-        npg_numba.sum(group_idx, a)
-    np.testing.assert_array_equal(npg_numba.sum(group_idx, a, skip_negative_idx=True), [4.0, 0.0, 2.0])
-    np.testing.assert_array_equal(npg_numba.argmax(group_idx, a, skip_negative_idx=True), [3, -1, 2])
-    np.testing.assert_array_equal(
-        npg_numba.cumsum(group_idx, a, fill_value=-7.0, skip_negative_idx=True), [1, -7, 2, 4]
-    )
-    np.testing.assert_array_equal(npg_numba.quantile(group_idx, a, 0.5, skip_negative_idx=True)[[0, 2]], [2.0, 2.0])
-    dates = np.array(["2021-01-03", "2021-01-09", "2021-01-02", "2021-01-05"], "datetime64[D]")
-    actual = npg_numba.max(group_idx, dates, skip_negative_idx=True)
-    np.testing.assert_array_equal(actual[[0, 2]], np.array(["2021-01-05", "2021-01-02"], "datetime64[D]"))
-    assert len(npg_numba.sum(np.array([-3, -5]), a[:2], skip_negative_idx=True)) == 0
-
-
-@nb.njit
-def _jitted_kernels(group_idx, a, dates):
+def _call_kernels(group_idx, a, dates):
     return (
         npg_numba.sum(group_idx, a, skip_negative_idx=True),
+        npg_numba.argmax(group_idx, a, skip_negative_idx=True),
+        npg_numba.cumsum(group_idx, a, fill_value=-7.0, skip_negative_idx=True),
         npg_numba.quantile(group_idx, a, 0.5, method="linear", skip_negative_idx=True),
         npg_numba.sort(group_idx, a, fill_value=-7.0, skip_negative_idx=True),
         npg_numba.max(group_idx, dates, skip_negative_idx=True),
@@ -417,26 +421,35 @@ def _jitted_kernels(group_idx, a, dates):
     )
 
 
-@nb.njit
-def _jitted_kernel_refusing(group_idx, a, skip_negative_idx):
+def _call_kernel_refusing(group_idx, a, skip_negative_idx):
     return npg_numba.sum(group_idx, a, skip_negative_idx=skip_negative_idx)
 
 
-def test_jitted_kernel_skips_negative_label():
-    """A jitted caller of a kernel skips the rows of a negative label in the
-    same compiled loop - no python on the way."""
+# the kernels called by their name, and from a jitted caller, which skips the rows in the same compiled loop
+@pytest.mark.parametrize(
+    ("call_kernels", "call_kernel_refusing"),
+    [
+        pytest.param(_call_kernels, _call_kernel_refusing, id="by name"),
+        pytest.param(nb.njit(_call_kernels), nb.njit(_call_kernel_refusing), id="jitted"),
+    ],
+)
+def test_kernel_skips_negative_label(call_kernels, call_kernel_refusing):
+    """A kernel refuses a negative label by default, and skips its row where asked - the rows left out are the
+    ones of a negative label alone; no python on the way of a jitted caller."""
     group_idx = np.array([0, -1, 2, 0])
     a = np.array([1.0, 10.0, 2.0, 3.0])
     dates = np.array(["2021-01-03", "2021-01-09", "2021-01-02", "2021-01-05"], "datetime64[D]")
-    total, median, ordered, latest, kept = _jitted_kernels(group_idx, a, dates)
+    total, position, running, median, ordered, latest, kept = call_kernels(group_idx, a, dates)
     np.testing.assert_array_equal(total, [4.0, 0.0, 2.0])
     np.testing.assert_array_equal(total, kept)
+    np.testing.assert_array_equal(position, [3, -1, 2])
+    np.testing.assert_array_equal(running, [1, -7, 2, 4])
     np.testing.assert_array_equal(median[[0, 2]], [2.0, 2.0])
     np.testing.assert_array_equal(ordered, [1.0, -7.0, 2.0, 3.0])
     np.testing.assert_array_equal(latest[[0, 2]], np.array(["2021-01-05", "2021-01-02"], "datetime64[D]"))
-    assert len(_jitted_kernel_refusing(np.array([-3, -5]), a[:2], True)) == 0
+    assert len(call_kernel_refusing(np.array([-3, -5]), a[:2], True)) == 0
     with pytest.raises(ValueError, match=NEGATIVE_INDICES):
-        _jitted_kernel_refusing(group_idx, a, False)
+        call_kernel_refusing(group_idx, a, False)
 
 
 # the values of the parallel path: floats with skipped rows among them, integers
