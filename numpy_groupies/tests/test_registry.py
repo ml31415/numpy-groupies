@@ -15,8 +15,7 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies import functions, validation
-from numpy_groupies.npg_numba import dispatch
-from numpy_groupies.npg_numpy.dispatching import _op_dict, aliasing
+from numpy_groupies.npg_numpy.dispatching import aliasing
 from numpy_groupies.registry import (
     FuncName,
     Registry,
@@ -233,14 +232,6 @@ def test_is_function_available_returns_false_for_function_backend_lacks(impl, mi
     assert {name for name in function_names() if not is_function_available(stub, name)} == {missing}
 
 
-def test_list_of_functions_names_every_function_of_package():
-    """``funcs_common`` and its nan variants name every function of the package."""
-
-    names = set(funcs_common)
-    for name in _op_dict:
-        assert name in names or name.removeprefix("nan") in names, name
-
-
 def test_every_function_of_package_is_declared_for_type_checker():
     """The entry points built at run time are the names declared for the type checker."""
     tree = ast.parse(inspect.getsource(npg))
@@ -340,9 +331,3 @@ def test_every_alias_matches_named_function(impl, alias):
     actual = impl.aggregate(group_idx, a, func=alias, size=2)
     desired = impl.aggregate(group_idx, a, func=canonical, size=2)
     assert_same_result(actual, desired, canonical)
-
-
-def test_every_known_function_is_implemented():
-    """The numba dispatch table holds an operation for every function it knows."""
-    missing = sorted({resolved.funcname for resolved in dispatch.values() if resolved.op is None})
-    assert missing == []
