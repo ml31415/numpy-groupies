@@ -264,6 +264,9 @@ Edge cases:
 ## Code
 
 - One central function per formula; preconditions are stated and held.
+- Keep the nesting shallow: a function that needs more than two or three levels of indentation is restructured.
+  Return early for the cases that end a function (`if not values: return fill`) instead of wrapping the rest in an
+  `else`, and give an inner block that does one job a function of its own.
 - The modules at the top level of the package import nothing from the implementations (`npg_numpy`, `npg_numba`,
   `npg_purepy`); the implementations import from them. `__init__.py`, which binds the implementations to the public
   names, and the benchmarks are the exceptions.
@@ -285,6 +288,10 @@ Edge cases:
 ## Tests
 
 - Add a row, not a function: one test per rule and per path that can really differ, with the paths as parameters.
+- Parametrizing must not cost readability. A long list of calls is built from named part lists, each with one
+  subject, a name that says it and a short comment that states its rule in plain words; the test takes the parts
+  joined at the end (`_ANSWERED_CALLS = [*_FILLS_OF_ANOTHER_UNIT, *_NAT_INSIDE_A_GROUP]`). A comprehension that
+  excludes cases says why, in one line.
 - The reference (`aggregate_ref`) is the yardstick; no hand-written expected values where it gives the result.
 - Refused calls and calls with a result go into separate lists, each with a parametrized test.
 - Message strings are pinned in `tests/test_validation.py` only.
