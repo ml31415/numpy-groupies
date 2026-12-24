@@ -133,8 +133,9 @@ _PYTHON_VALUE_TYPES = frozenset(_VALUE_TYPES_OF_A_KIND)
 def unpack(group_idx: npt.NDArray[np.integer] | Sequence[Any], ret: AResult | list[Any]) -> list[Any]:
     """The result of the group of every value; an index that names no group of ``ret`` is refused
     (``check_indices_in_range``)."""
-    check_indices_in_range(group_idx, len(ret))
-    return [ret[int(ix)] for ix in group_idx]
+    indices = [int(ix) for ix in group_idx]
+    check_indices_in_range(indices, len(ret))
+    return [ret[ix] for ix in indices]
 
 
 def _infer_python_type(a: Sequence[Any]) -> type:

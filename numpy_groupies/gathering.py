@@ -29,12 +29,6 @@ class UAggregate(Protocol):
     ) -> AResult | list[Any]: ...
 
 
-def has_result_per_item(func: object) -> bool:
-    """Whether ``aggregate`` with ``func`` answers a value per item (``cumsum``, ``sort`` and the other functions
-    of ``functions.has_one_result_per_item``, their aliases too), which ``uaggregate`` answers as it is."""
-    return has_one_result_per_item(resolve_name(func) or resolve_numpy_function(func))
-
-
 def bind_uaggregate(
     aggregate: Callable[..., Any],
     unpack: Callable[..., Any],
@@ -72,7 +66,8 @@ def bind_uaggregate(
         """
         if kwargs.get("skip_negative_idx"):
             raise ValueError(UAGGREGATE_SKIPS_NO_ROW)
-        if has_result_per_item(kwargs.get("func", "sum")):
+        func = kwargs.get("func", "sum")
+        if has_one_result_per_item(resolve_name(func) or resolve_numpy_function(func)):
             return aggregate(group_idx, a, out=out, **kwargs)  # type: ignore[no-any-return]
         ret = aggregate(group_idx, a, **kwargs)
         if gather_into is not None:

@@ -535,8 +535,8 @@ def run_gather_grid(sizes, thread_counts, rounds: int, cold: bool):
     print(f"--- the gather: {points} points ---", flush=True)
     print("warming up the gather ...", flush=True)
     warm = rng.integers(0, 10, 1000)
-    npg_numba.gather._gather_1d(rng.random(10), warm, np.empty(1000))
-    npg_numba.gather._gather_1d_mt(rng.random(10), warm, np.empty(1000), 2)
+    npg_numba.gather._gather_1d(rng.random(10), warm, np.empty(1000), True)
+    npg_numba.gather._gather_1d_mt(rng.random(10), warm, np.empty(1000), True, 2)
     print("         compiled, measuring", flush=True)
 
     for n_values in sizes:
@@ -546,14 +546,14 @@ def run_gather_grid(sizes, thread_counts, rounds: int, cold: bool):
         out = np.empty(n_values)
 
         def seq_call(group_idx=group_idx, ret=ret, out=out):
-            return npg_numba.gather._gather_1d(ret, group_idx, out)
+            return npg_numba.gather._gather_1d(ret, group_idx, out, True)
 
         for n_threads in thread_counts:
             if n_threads > pool:
                 continue
 
             def mt_call(group_idx=group_idx, ret=ret, out=out, n_threads=n_threads):
-                return npg_numba.gather._gather_1d_mt(ret, group_idx, out, n_threads)
+                return npg_numba.gather._gather_1d_mt(ret, group_idx, out, True, n_threads)
 
             want = seq_call()
             got = mt_call()

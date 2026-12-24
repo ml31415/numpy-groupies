@@ -52,14 +52,18 @@ def _gather_chunk(
     is_checked: bool,
 ) -> bool:
     """Whether an index of a range of positions names no row of ``ret``, checked only where ``is_checked``;
-    the values of the other positions are gathered.  The check of every index in the loop took the gather a
-    seventh to a third longer; one pass over the smallest and the largest index before it, a third to three
-    fifths."""
+    the values of the other positions are gathered.  Two loops, so that the unchecked one is the plain gather
+    by construction.  The check of every index costs the gather less than one pass over the smallest and the
+    largest index before it (the pass reads the labels a second time)."""
+    if not is_checked:
+        for i in range(start, stop):
+            out[i] = ret[group_idx[i]]
+        return False
     n_groups = ret.shape[0]
     has_index_out_of_range = False
     for i in range(start, stop):
         index = group_idx[i]
-        if is_checked and unlikely(is_index_out_of_range(index, n_groups)):
+        if unlikely(is_index_out_of_range(index, n_groups)):
             has_index_out_of_range = True
             continue
         out[i] = ret[index]
