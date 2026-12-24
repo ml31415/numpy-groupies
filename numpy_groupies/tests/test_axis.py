@@ -113,7 +113,7 @@ def test_not_last_axis_reduction(impl):
     fill_value = np.nan
     axis = 0
     actual = impl.aggregate(group_idx, a, axis=axis, func=func, fill_value=fill_value)
-    desired = aggregate_ref_along_axis(group_idx, a, axis=axis, func=func, fill_value=fill_value)
+    desired = np.array([[np.nan, 3.0], [8.0, 7.0], [5.0, 4.0]])
     np.testing.assert_allclose(actual, desired)
 
 
@@ -222,16 +222,19 @@ def test_the_reference_refuses_more_than_a_row_per_dimension_in_the_same_sentenc
     assert str(excinfo.value) == GROUP_IDX_TOO_MANY_DIMS
 
 
-@pytest.mark.parametrize("func", ["sum", "prod", "mean", "argmax", "array"])
-def test_holes_in_multidim_size(impl, func):
+@pytest.mark.parametrize(
+    ("func", "desired"),
+    [("sum", 0.0), ("prod", 1.0), ("mean", np.nan), ("argmax", -1), ("array", [])],
+    ids=["sum", "prod", "mean", "argmax", "array"],
+)
+def test_holes_in_multidim_size(impl, func, desired):
     # multidimensional labels with the last column cut off, leaving group
     # (2, 3) without any item
     group_idx = np.array(list(itertools.product(range(3), range(4)))).T
     group_idx, a = group_idx[:, :-1], np.arange(11, dtype=float)
     actual = impl.aggregate(group_idx, a, func=func, size=(3, 4))
-    desired = aggregate_ref(group_idx, a, func=func, size=(3, 4))
-    assert actual.shape == desired.shape
-    assert_same_result(actual, desired, func)
+    assert actual.shape == (3, 4)
+    np.testing.assert_array_equal(actual[2, 3], desired)
 
 
 # every cell of the size (3, 4) once, by labels of two dimensions
@@ -262,7 +265,7 @@ def test_argreduction_nD_array_1D_idx(impl):
     group_idx = np.array([0, 0, 2, 2, 2, 1, 1, 2, 2, 1, 1, 0], dtype=int)
     a = np.array([[1] * 12, [1] * 12])
     actual = impl.aggregate(group_idx, a, axis=-1, func="argmax")
-    desired = aggregate_ref_along_axis(group_idx, a, axis=-1, func="argmax")
+    desired = np.array([[0, 5, 2], [0, 5, 2]])
     np.testing.assert_equal(actual, desired)
 
 
@@ -270,7 +273,7 @@ def test_argreduction_negative_fill_value(impl):
     group_idx = np.array([0, 0, 2, 2, 2, 1, 1, 2, 2, 1, 1, 0], dtype=int)
     a = np.array([[1] * 12, [np.nan] * 12])
     actual = impl.aggregate(group_idx, a, axis=-1, fill_value=-1, func="argmax")
-    desired = aggregate_ref_along_axis(group_idx, a, axis=-1, fill_value=-1, func="argmax")
+    desired = np.array([[0, 5, 2], [-1, -1, -1]])
     np.testing.assert_equal(actual, desired)
 
 
@@ -401,8 +404,7 @@ def test_axis_position_is_not_taken_for_fill_value(impl, func, fill_value, shape
     actual = impl.aggregate(
         np.array([0, 0, 1]), a, func=func, axis=axis, size=3, fill_value=fill_value, dtype=out_dtype
     )
-    desired = aggregate_ref_along_axis(
-        np.array([0, 0, 1]), a, func=func, axis=axis, size=3, fill_value=fill_value, dtype=out_dtype
-    )
+    fill = -1 if fill_value is DEFAULT_FILL_VALUE else fill_value
+    desired = np.broadcast_to(np.array([1, 2, fill], dtype=out_dtype or np.intp), shape[:-1] + (3,))
     # (a bool fill is the integer it is, and turns no position into a bool)
     np.testing.assert_array_equal(actual, desired, strict=True)

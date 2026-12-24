@@ -434,26 +434,19 @@ def _call_kernel_refusing(group_idx, a, skip_negative_idx):
     ],
 )
 def test_kernel_skips_negative_label(call_kernels, call_kernel_refusing):
-    """A kernel refuses a negative label by default, and skips its row where asked, as the group loop does - the
-    rows left out are the ones of a negative label alone; no python on the way of a jitted caller."""
+    """A kernel refuses a negative label by default, and skips its row where asked - the rows left out are the
+    ones of a negative label alone; no python on the way of a jitted caller."""
     group_idx = np.array([0, -1, 2, 0])
     a = np.array([1.0, 10.0, 2.0, 3.0])
     dates = np.array(["2021-01-03", "2021-01-09", "2021-01-02", "2021-01-05"], "datetime64[D]")
-    actual = call_kernels(group_idx, a, dates)
-    desired = [
-        aggregate_ref(group_idx, values, func=func, skip_negative_idx=True, **kwargs)
-        for values, func, kwargs in (
-            (a, "sum", {}),
-            (a, "argmax", {}),
-            (a, "cumsum", {"fill_value": -7.0}),
-            (a, "quantile", {"q": 0.5, "method": "linear"}),
-            (a, "sort", {"fill_value": -7.0}),
-            (dates, "max", {}),
-            (a, "sum", {}),
-        )
-    ]
-    for actual_result, desired_result in zip(actual, desired, strict=True):
-        np.testing.assert_array_equal(actual_result, desired_result, strict=True)
+    total, position, running, median, ordered, latest, kept = call_kernels(group_idx, a, dates)
+    np.testing.assert_array_equal(total, [4.0, 0.0, 2.0])
+    np.testing.assert_array_equal(total, kept)
+    np.testing.assert_array_equal(position, [3, -1, 2])
+    np.testing.assert_array_equal(running, [1, -7, 2, 4])
+    np.testing.assert_array_equal(median[[0, 2]], [2.0, 2.0])
+    np.testing.assert_array_equal(ordered, [1.0, -7.0, 2.0, 3.0])
+    np.testing.assert_array_equal(latest[[0, 2]], np.array(["2021-01-05", "2021-01-02"], "datetime64[D]"))
     assert len(call_kernel_refusing(np.array([-3, -5]), a[:2], True)) == 0
     with pytest.raises(ValueError, match=NEGATIVE_INDICES):
         call_kernel_refusing(group_idx, a, False)

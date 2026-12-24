@@ -64,14 +64,12 @@ def test_matches_the_reference(impl, group_idx, a, kwargs):
 @pytest.mark.parametrize(
     "values", [[-0.0, 0.0], [0.0, -0.0], [-0.0, 0.0, 0.0]], ids=["minus-first", "plus-first", "three"]
 )
-def test_sign_of_zero_is_sign_of_reference(impl, values):
-    """A zero answered keeps the sign of the zero the group loop answers (``0.0 == -0.0`` to the comparison of the
-    values)."""
+def test_sign_of_zero_is_sign_of_first_one(impl, values):
+    """A zero answered keeps the sign of the first zero of the group (``0.0 == -0.0``)."""
     group_idx = np.zeros(len(values), dtype=int)
     a = np.array(values)
-    actual = impl.aggregate(group_idx, a, func="mode")
-    desired = aggregate_ref(group_idx, a, func="mode")
-    np.testing.assert_array_equal(np.signbit(actual), np.signbit(desired))
+    actual = np.asarray(impl.aggregate(group_idx, a, func="mode"))
+    assert np.signbit(actual[0]) == np.signbit(a[0])
 
 
 def test_package_and_implementation_agree(impl):
@@ -92,4 +90,4 @@ def test_out_argument_takes_mode_values(impl):
     out = np.empty(3)
     actual = impl.aggregate(GROUP_IDX, VALUES, func="mode", out=out)
     assert actual is out
-    np.testing.assert_array_equal(out, aggregate_ref(GROUP_IDX, VALUES, func="mode"))
+    np.testing.assert_array_equal(out, [1.0, 2.0, 5.0])

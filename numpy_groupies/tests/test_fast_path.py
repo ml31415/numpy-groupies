@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 
 from numpy_groupies.npg_numba import aggregate
-from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when
 
 
@@ -109,14 +108,14 @@ def test_integer_argreductions_preserve_comparisons(func, dtype, size):
     base = int(np.iinfo(dtype).max) - 8
     a = np.array([base + 1, base + 2, base + 2, base + 4, base + 3], dtype=dtype)
     group_idx = np.array([0, 0, 0, 1, 1])
-    desired = aggregate_ref(group_idx, a, func=func, size=3)
+    desired = [0, 4, -1] if "min" in func else [1, 3, -1]
     np.testing.assert_array_equal(aggregate(group_idx, a, func=func, size=size), desired)
 
 
 @pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax"])
 def test_integer_argreductions_along_axis(rng, func):
     a = np.array([[2**53 + 1, 2**53, 2**53 + 2], [-(2**53), -(2**53) - 1, -(2**53) - 2]])
-    desired = aggregate_ref_along_axis(np.array([0, 0, 1]), a, func=func, axis=1, size=3)
+    desired = [[1, 2, -1], [1, 2, -1]] if "min" in func else [[0, 2, -1], [0, 2, -1]]
     actual = aggregate(np.array([0, 0, 1]), a, func=func, axis=1, size=3)
     np.testing.assert_array_equal(actual, desired)
 

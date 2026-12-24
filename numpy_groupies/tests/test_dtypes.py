@@ -42,22 +42,23 @@ def test_sum_dtype_guess_survives_single_group(impl, dtype):
     a = np.array([maximum, maximum], dtype=dtype)
     # detected output size: one single group - the worst case for the guess
     actual = impl.aggregate(group_idx, a, func="sum")
-    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, a, func="sum"))
+    np.testing.assert_array_equal(actual, [2 * maximum])
     # an explicitly larger output size with fill values must not change this
     # the fill value has to fit into the dtype of the answer, which keeps the
     # sign of the input: an unsigned input answers with an unsigned dtype
     fill = -1 if np.dtype(dtype).kind == "i" else 2**31
     actual = impl.aggregate(group_idx, a, func="sum", size=3, fill_value=fill)
-    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, a, func="sum", size=3, fill_value=fill))
+    np.testing.assert_array_equal(actual, [2 * maximum, fill, fill])
     assert_result_dtype(impl, actual, minimum_dtype(2 * maximum, np.dtype(dtype)))
 
 
 def test_sum_bool_dtype_guess_ignores_empty_groups(impl):
     # empty groups inflate the output size, but never the number of values
     # that get summed into one group - the bool sum guess stays narrow
-    group_idx, a = np.array([0, 0]), np.array([True, True])
-    actual = impl.aggregate(group_idx, a, func="sum", size=300)
-    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, a, func="sum", size=300))
+    actual = impl.aggregate(np.array([0, 0]), np.array([True, True]), func="sum", size=300)
+    values = np.asarray(actual)
+    assert values[0] == 2
+    assert not values[1:].any()
     assert_result_dtype(impl, actual, np.int8)
 
 

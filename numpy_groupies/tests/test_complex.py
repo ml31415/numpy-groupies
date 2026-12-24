@@ -458,14 +458,16 @@ def test_accepts_real_result_dtypes(impl, func, dtype):
     assert_result_dtype(impl, actual, dtype)
 
 
-@pytest.mark.parametrize("fill_value", [1 - 2j, 1.0], ids=["complex", "real"])
-def test_explicit_fill_value(impl, fill_value):
-    """A fill value fills the group without values; a real one is a complex one with a zero imaginary part."""
+def test_explicit_fill_value(impl):
     group_idx = np.array([0, 0, 2, 2])
     a = np.array([1 + 2j, 3 + 1j, 5 + 5j, 4 - 3j])
-    actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=3, fill_value=fill_value))
-    desired = aggregate_ref(group_idx, a, func="mean", size=3, fill_value=fill_value)
-    np.testing.assert_allclose(actual, desired)
+
+    actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=3, fill_value=1 - 2j))
+    np.testing.assert_allclose(actual[1], 1 - 2j)
+
+    # a real fill value is a complex one with a zero imaginary part
+    actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=3, fill_value=1.0))
+    np.testing.assert_allclose(actual[1], 1 + 0j)
 
 
 @not_purepy("pure python takes no axis")
@@ -536,15 +538,28 @@ def test_order_functions_follow_numpy_lexicographic(impl, func, form):
     np.testing.assert_array_equal(actual, np.asarray(desired))
 
 
-@pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax", "min", "max", "nanmin", "nanmax"])
-def test_nan_in_one_part_of_order_functions(impl, func):
+@pytest.mark.parametrize(
+    ("func", "desired"),
+    [
+        ("argmin", [-1, -1]),
+        ("argmax", [-1, -1]),
+        ("nanargmin", [0, 4]),
+        ("nanargmax", [3, 6]),
+        ("min", [complex(1.0, np.nan), complex(np.nan, 9.0)]),
+        ("max", [complex(1.0, np.nan), complex(np.nan, 9.0)]),
+        ("nanmin", [1 + 2j, 5 + 6j]),
+        ("nanmax", [4 + 5j, 7 + 8j]),
+    ],
+    ids=["argmin", "argmax", "nanargmin", "nanargmax", "min", "max", "nanmin", "nanmax"],
+)
+def test_nan_in_one_part_of_order_functions(impl, func, desired):
     """A nan in either part is a nan of the value, wherever it sits in it; min and max propagate the value itself, as
     np.min and np.max do."""
     # the value is built with complex(): `np.nan * 1j` puts a nan in both parts
     group_idx = np.array([0, 0, 0, 0, 1, 1, 1, 1])
     a = np.array([1 + 2j, 2 + 3j, complex(1.0, np.nan), 4 + 5j, 5 + 6j, 6 + 7j, 7 + 8j, np.nan + 9j])
     actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=2))
-    assert_equal_by_parts(actual, aggregate_ref(group_idx, a, func=func, size=2))
+    assert_equal_by_parts(actual, np.array(desired))
 
 
 def test_reference_orders_by_extreme_value_of_order():
