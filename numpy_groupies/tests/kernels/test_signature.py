@@ -33,21 +33,27 @@ from numpy_groupies.tests.kernels.helpers import (
 from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_FOR_SIZE
 
 
+def _stub_of_kernel(name):
+    """The stub of the kernel ``name``, None if neither the package nor a pair of a module holds one."""
+    stub = getattr(npg_numba, name, None)
+    if stub is not None:
+        return stub
+    # the kernel of the ticks: no name of the package shadows it, and its stub
+    # lives on the pair of its module
+    base = name.removeprefix("nan")
+    for module in (averaging, order, sorting):
+        pair = getattr(module, base + "_k", None)
+        if pair is not None:
+            return pair.nan.stub if name.startswith("nan") else pair.plain.stub
+    return None
+
+
 # the stub (python) and the typing function of its overload (jitted code) take
 # the same arguments under the same names; numba binds a jitted call against
 # the typing function
 def test_python_and_jitted_signature_of_kernel_are_one():
     for name, typing_function in kernel_stub._TYPING_FUNCTIONS.items():
-        stub = getattr(npg_numba, name, None)
-        if stub is None:
-            # the kernel of the ticks: no name of the package shadows it, and
-            # its stub lives on the pair of its module
-            base = name.removeprefix("nan")
-            for module in (averaging, order, sorting):
-                pair = getattr(module, base + "_k", None)
-                if pair is not None:
-                    stub = pair.nan.stub if name.startswith("nan") else pair.plain.stub
-                    break
+        stub = _stub_of_kernel(name)
         assert stub is not None, name
         assert signature(stub).parameters == signature(typing_function).parameters, name
 

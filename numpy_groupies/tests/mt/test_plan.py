@@ -77,16 +77,14 @@ _GRID_CACHES = (2 << 20, 8 << 20, 12 << 20, 16 << 20, 32 << 20, 256 << 20)
 def test_plan_never_leaves_the_cores(cores):
     """No machine gets a team beyond its physical cores, and none a team that does not promise the margin
     itself, however close to the best it is."""
-    for cache in _GRID_CACHES:
+    grid = itertools.product(_GRID_CACHES, _GRID_VALUES, _GRID_GROUPS, _GRID_STATES)
+    for cache, n_values, n_groups, state_bytes in grid:
         machine = mt.MachineLimits(cache, cores)
-        for n_values in _GRID_VALUES:
-            for n_groups in _GRID_GROUPS:
-                for state_bytes in _GRID_STATES:
-                    threads = plan(n_groups, n_values, state_bytes, pool=2 * cores, machine=machine)
-                    assert 1 <= threads <= cores
-                    if threads > 1:
-                        ratio = mt.estimate_thread_ratio(n_groups, threads, n_values, state_bytes, cache, cores)
-                        assert ratio <= mt.MT_MAX_RATIO
+        threads = plan(n_groups, n_values, state_bytes, pool=2 * cores, machine=machine)
+        assert 1 <= threads <= cores
+        if threads > 1:
+            ratio = mt.estimate_thread_ratio(n_groups, threads, n_values, state_bytes, cache, cores)
+            assert ratio <= mt.MT_MAX_RATIO
 
 
 @pytest.mark.parametrize(

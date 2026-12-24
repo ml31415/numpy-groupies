@@ -125,29 +125,27 @@ def test_not_last_axis_reduction(impl):
     np.testing.assert_allclose(actual, desired)
 
 
-@pytest.mark.parametrize("axis", (0, 1))
-def test_along_axis_multidim(impl, axis):
+# the axis, the labels of the axis and labels that vary along the other axis as well
+_MULTIDIM_CASES = [
+    pytest.param(0, np.array([2, 0, 2]), np.array([[0, 1, 2, 2, 1], [1, 1, 0, 2, 1], [2, 0, 2, 0, 0]]), id="0"),
+    pytest.param(1, np.array([1, 1, 0, 2, 2]), np.array([[0, 1, 1, 2, 2], [2, 2, 1, 1, 0], [1, 1, 0, 0, 2]]), id="1"),
+]
+
+
+@pytest.mark.parametrize(("axis", "labels", "group_idx"), _MULTIDIM_CASES)
+def test_along_axis_multidim(impl, axis, labels, group_idx):
     a = np.arange(15, dtype=float).reshape(3, 5)
-    labels = np.array([1, 1, 0, 2, 2]) if axis == 1 else np.array([2, 0, 2])
     desired = impl.aggregate(labels, a, axis=axis, func="sum")
 
     # a single row/column of labels broadcasts over the remaining axes,
     # so it must give identical results to the equivalent 1d group_idx
-    group_idx = labels.reshape(1, -1) if axis == 1 else labels.reshape(-1, 1)
-    np.testing.assert_array_equal(impl.aggregate(group_idx, a, axis=axis, func="sum"), desired)
+    np.testing.assert_array_equal(impl.aggregate(np.expand_dims(labels, 1 - axis), a, axis=axis, func="sum"), desired)
 
-    # labels may also vary along the non-aggregated axes
-    if axis == 1:
-        group_idx = np.array([[0, 1, 1, 2, 2], [2, 2, 1, 1, 0], [1, 1, 0, 0, 2]])
-        desired = np.stack([np.bincount(row, weights=vals, minlength=3) for row, vals in zip(group_idx, a)])
-    else:
-        group_idx = np.array([[0, 1, 2, 2, 1], [1, 1, 0, 2, 1], [2, 0, 2, 0, 0]])
-        desired = np.zeros((3, 5))
-        for jj in range(a.shape[1]):
-            for lbl in range(3):
-                mask = group_idx[:, jj] == lbl
-                if mask.any():
-                    desired[lbl, jj] = a[mask, jj].sum()
+    # labels may also vary along the non-aggregated axes: the reference
+    # aggregates every slice of the axis with the labels of that slice
+    slices = zip(np.moveaxis(group_idx, axis, -1), np.moveaxis(a, axis, -1))
+    results = [aggregate_ref(labels_of_slice, values, func="sum", size=3) for labels_of_slice, values in slices]
+    desired = np.moveaxis(np.stack(results), -1, axis)
     np.testing.assert_array_equal(impl.aggregate(group_idx, a, axis=axis, func="sum", size=3), desired)
 
 

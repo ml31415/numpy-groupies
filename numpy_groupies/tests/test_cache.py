@@ -555,11 +555,8 @@ def _walk_dispatchers():
             continue
         push(item)
         if isinstance(item, Dispatcher):
-            for cell in item.py_func.__closure__ or ():
-                try:
-                    push(cell.cell_contents)
-                except ValueError:  # pragma: no cover - empty cell
-                    pass
+            for content in _cell_contents(item):
+                push(content)
     return found
 
 
