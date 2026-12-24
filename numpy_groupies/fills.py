@@ -66,7 +66,8 @@ def default_fill_value(func: FuncName | Callable[..., AScalar], dtype: npt.DType
     ``0``, ``mean`` of them answers ``float64`` and fills a nan).  ``dtype=None`` assumes a float
     answer.  The dtype is not checked against the function: ``mean`` with ``int32`` answers ``0``,
     the fill of an integer answer, although ``aggregate`` refuses that dtype for ``mean``.  ``func``
-    may be a name, an alias or a callable.
+    may be a name, an alias or a callable.  ``sort`` has no empty group: its ``[]`` is a placeholder,
+    a skipped row of it holds ``0``, an empty string or NaT.
     """
     return resolve_fill_value(func, DEFAULT_FILL_VALUE, float if dtype is None else dtype)
 

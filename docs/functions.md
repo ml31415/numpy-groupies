@@ -65,42 +65,24 @@ numbers of a list holding a complex number are read as complex numbers, as in ev
 
 ### The dtype of the result
 
-The rules: [conventions.md](conventions.md#the-dtype-of-the-result).
+The rules, the derived dtype and a `dtype` asked for: [conventions.md](conventions.md#the-dtype-of-the-result). Beside
+them:
 
-- **The derived dtype** (`dtype=None`) follows `a`, `func` and `fill_value`: the sums and the running sums widen with
-  the number of the rows of the call, skipped rows included ([the derived dtype](conventions.md#the-derived-dtype)); the
-  products and squared sums accumulate in `int64` or `uint64` by the sign of the input; the functions that hand out
-  values of the group (`min`, `max`, `sort`, `cummin`, `cummax`, `topk`, `mode`, `first`, `last`) keep the dtype of the
-  values; each widens for a `fill_value` it does not hold. `int64` and `uint64` input wrap as in numpy, except in the
-  pure Python implementation.
-- **A `dtype` of another kind than the answer** is a `TypeError` before anything is computed: positions and counts take
-  an integer dtype, `bool` is for flags alone (the result of `all`, `any`, …, and flags handed out: `first` of flags
-  takes it, `first` of integers and `sum` of flags refuse it), dates and durations keep the dtype of the values, strings
-  take a dtype of strings, and `dtype=object` is for `array` and custom functions only; `sort` and `topk` take no
-  `dtype`. A float answer takes no integer `dtype` (`mean`, `median`, `var`, … of integers included): cast the values
-  before the call or the answer after it.
-- **A wider `dtype`** is computed in from the start (`sum` of `int8` in `int64`, real values in a complex dtype); a
-  narrower integer one is checked on the answer: `sum` of `[100, 100, 100]` in `int8` raises an `OutOfRangeError`, of
-  `[1, 2, 3]` it is `6`.
-- **A `dtype` of a non-native byte order** (`">f8"` on a little-endian machine) is a `ValueError` before anything is
-  computed: cast the answer (`result.astype(">f8")`).
-- The pure Python implementation takes the Python number types alone (above).
+- The products and the squared sums accumulate in `int64` or `uint64` by the sign of the input; the functions that hand
+  out values of the group (`min`, `max`, `sort`, `cummin`, `cummax`, `topk`, `mode`, `first`, `last`) keep the dtype of
+  the values, widened for a `fill_value` it does not hold.
+- `bool` is for flags alone: the result of `all`, `any`, …, and flags handed out - `first` of flags takes it, `first` of
+  integers and `sum` of flags refuse it. Strings take a dtype of strings ([Strings](#strings)).
 
 ### Skipped rows
 
-With `skip_negative_idx=True` the row of a negative label is in no group. The rules:
-[conventions.md](conventions.md#labels-and-skipped-rows).
+With `skip_negative_idx=True` the row of a negative label is in no group, as if it had never been there; the one
+exception, the derived dtype of a sum, and the rules: [conventions.md](conventions.md#labels-and-skipped-rows).
 
 - A negative label is a missing key, not a missing value: `nan` in `a` is the business of the `nan` functions.
-- The one exception to "as if it had never been there" is the derived dtype of a sum, which counts the rows of the
-  call, skipped ones included: it is derived from the arguments and reads no label, so the same data with the skipped
-  rows removed by hand may sum into a narrower dtype.
-- With `size=None` the largest label that is not negative sets the size, and no group is left where every label is
-  negative.
-- The functions that answer per row (`cumsum`, `sort`, …) give a skipped row the `fill_value`: the `sort`, which fills
-  no hole of its own, a zero, an empty string or a `NaT` by default - its ticks are the `.view("i8")` of the answer,
-  since it takes no `dtype`; the running functions of dates or durations, `cumsum`, `cummax` and the others, read the
-  fill as a value of the input. The positions of `argmax`/`argmin` stay the ones of the input.
+- The functions that answer per row (`cumsum`, `sort`, …) give a skipped row the `fill_value`, the `sort` the one of
+  the [table](#fill-values); the running functions of dates or durations read the fill as a value of the input. The
+  positions of `argmax`/`argmin` stay the ones of the input.
 - With a row of labels per output dimension, a row is skipped where any of its labels is negative.
 - The Numba implementation skips the rows in its loops, the NumPy one takes them out of the call first. Unsigned labels
   have nothing to skip.
@@ -243,8 +225,8 @@ The contract of the nan forms says skip, and the package keeps it for every dtyp
 as they leave a NaN out: a truthy missing value decides neither.
 
 `allnan`, `anynan`, `sort`, `array`, `topk` and `mode` have no `nan` form: `allnan` and `anynan` ask for the NaNs, the
-`array` collects them as they are, and the missing values are in no selection of the `topk` and the `mode`, the way the
-`sort` of a group puts them last.
+`sort` of a group puts them last, the `array` collects them as they are, and the missing values are in no selection of
+the `topk` and the `mode`.
 
 A NaN or an infinity that the arithmetic of a group makes - `inf - inf` in a sum, `inf * 0` in a product, an overflow -
 is the answer of the group and no fault of the call: no implementation warns about it.
@@ -288,14 +270,9 @@ in the pure Python one.
 Any callable is a function as well: it is called with the values of one group at a time, and takes no keyword. The
 rules: [conventions.md](conventions.md#custom-callables).
 
-- **The results decide the dtype of the answer**, strings by the rules of `first` of strings, dates and durations by the
-  rules of `first` of them. A `dtype=` asked for is one of the kind of the results, refused as `first` refuses it once
-  the callable has run (in the Numba implementation by the type it infers, before its loop): strings take strings at
-  least as wide as the longest result (no dtype of numbers, flags, dates, durations or bytes), dates and durations their
-  own dtype alone (no other kind or unit), numbers and flags no string, bytes, date or duration dtype, floats and
-  complex numbers no integer dtype, complex numbers no real one and numbers no `bool`, which is the dtype of flags
-  alone; flags and integers take any dtype of numbers, an integer one holding every result (`OutOfRangeError`), a
-  narrower float one rounded once; `dtype=object` takes any result.
+- **The results decide the dtype of the answer**, and a `dtype=` asked for follows the rules of `first` of results of
+  their kind, as the conventions state; complex results take no real dtype, and numbers no `bool`. The Numba
+  implementation judges a `dtype=` by the type it infers, before its loop.
 - **The NumPy and the pure Python implementation** call the callable as they are given it.
 - **The Numba implementation** compiles a function into its loop over the groups, and calls a function compiled with
   `numba.njit` there as it is; what compiling gains shows the `arbitrary` row of the
@@ -335,20 +312,18 @@ The cumulative functions and `sort` return one value per input item, so no group
 `fill_value` fills only the rows of a skipped label - and for `nancummin` and `nancummax` the rows before the first
 value of a group that is not NaN (default `0`).
 
-A fill is one value - a sequence is a `TypeError`, except for `array`, `sort` and `topk` - and is checked before the
-input, in every implementation. A fill is never cut. A number is decided by its value: `3.0` among integers is the
-integer `3`, `3+0j` among real values the real number. Without a `dtype` the answer is derived from the values and the
-fill together: a fill the dtype of the values (or of their sums) does not hold widens it - a fraction or a `nan` takes
-integers to `float64`, a whole number out of their range to wider integers (`300` among `int8` and `-1` among `uint8`
-to `int32`), a float beyond the range of a float dtype to a wider float (`1e300` among `float32` to `float64`), while a
-float that merely rounds stays (`0.1` in `float16`) - and the answer is computed in the widened dtype. With a `dtype`
-nothing widens, and a fill that is no value of it is refused: a number out of its range with an `OutOfRangeError`, one
-inside it that the dtype holds only with a loss with a `LossyConversionError` (`3.5` or a `nan` for an integer dtype).
-A fill of another kind (a string among numbers, an imaginary part among real values) is a `TypeError`, a number beyond
-`float64` an `OutOfRangeError`, with or without `dtype`. The flags, the positions and the counts answer in a dtype of
-their own that no fill widens: the positions and the counts take a whole number (`3.0`, not `3.5`), the flags `True`,
-`False`, `1`, `0`, `1.0` or `0.0`. A 0-d array is the scalar it holds: `np.array(300)` fills, widens and is refused as
-`300` does. The rules: [conventions.md](conventions.md#fill-values), and the errors [there](conventions.md#errors).
+A fill is never cut. A number is decided by its value: `3.0` among integers is the integer `3`, `3+0j` among real values
+the real number. Without a `dtype` the answer is derived from the values and the fill together: a fill the dtype of the
+values (or of their sums) does not hold widens it - a fraction or a `nan` takes integers to `float64`, a whole number
+out of their range to wider integers (`-1` among `uint8` to `int32`), a float beyond the range of a float dtype to a
+wider float - and the answer is computed in the widened dtype. With a `dtype` the fill has to be a value of it, and is
+refused otherwise: a number out of its range with an `OutOfRangeError`, one inside it that the dtype holds only with a
+loss with a `LossyConversionError`. A fill of another kind (a string among numbers, an imaginary part among real values)
+is a `TypeError`, a number beyond `float64` an `OutOfRangeError`, with or without `dtype`. The flags, the positions and
+the counts answer in a dtype of their own that no fill widens; the flags take `True`, `False`, `1`, `0`, `1.0` or
+`0.0`. A 0-d array is the scalar it holds: `np.array(300)` fills, widens and is refused as `300` does. The rules, a
+sequence as the fill included: [conventions.md](conventions.md#fill-values); the errors:
+[Errors](conventions.md#errors).
 
 Query a default without repeating this table:
 
@@ -655,7 +630,8 @@ npg.aggregate(group_idx, a, func="cumsum")
 # array([ 3,  4,  5,  6, 15,  9, 15, 22,  7,  0, 15, 17,  6, 14, 31, 39])
 ```
 
-Custom function producing strings (the Numba implementation hands it to the NumPy one):
+Custom function producing strings, as objects (the Numba implementation hands it to the NumPy one; with `dtype=object`
+a group without values holds a `nan` where no `fill_value` is given):
 
 ```python
 group_idx = np.array([1, 0, 1, 4, 1])
