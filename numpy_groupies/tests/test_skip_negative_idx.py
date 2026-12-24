@@ -43,6 +43,10 @@ def _is_refused_temporal(func, dtype):
     return func.removeprefix("nan") in refused
 
 
+def _sum_of_group(values):
+    return sum(values)
+
+
 def _call(impl, group_idx, a, func, **kwargs):
     if is_purepy(impl) and isinstance(a, np.ndarray):
         return impl.aggregate(np.asarray(group_idx).tolist(), a.tolist(), func, **kwargs)
@@ -138,6 +142,8 @@ def test_every_label_negative(impl, func, a, labels):
     [
         {"group_idx": [0, -1, 1], "kwargs": {}, "error": NEGATIVE_INDICES},
         {"group_idx": [0, -1, 1], "kwargs": {"skip_negative_idx": False}, "error": NEGATIVE_INDICES},
+        {"group_idx": [-1, 0, 1], "kwargs": {}, "error": NEGATIVE_INDICES},
+        {"group_idx": [0, 1, -1], "kwargs": {}, "error": NEGATIVE_INDICES},
         {
             "group_idx": [0, 5, -1],
             "kwargs": {"size": 3, "skip_negative_idx": True},
@@ -169,6 +175,21 @@ def test_every_label_negative(impl, func, a, labels):
             "kwargs": {"size": 3, "skip_negative_idx": True},
             "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=3)),
         },
+        # the collecting function and a callable of the caller group the values on paths of their own
+        {"group_idx": [-1, 0, 0], "func": "array", "kwargs": {}, "error": NEGATIVE_INDICES},
+        {
+            "group_idx": [0, 1, 1],
+            "func": "array",
+            "kwargs": {"size": 1},
+            "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=1)),
+        },
+        {"group_idx": [0, -1, 0, 1], "func": _sum_of_group, "kwargs": {}, "error": NEGATIVE_INDICES},
+        {
+            "group_idx": [0, 1, 0, 1],
+            "func": _sum_of_group,
+            "kwargs": {"size": 1},
+            "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=1)),
+        },
         {"group_idx": [[0, 1], [-1, 0]], "kwargs": {"axis": 1}, "error": NEGATIVE_INDICES, "axis": True},
         {
             "group_idx": [0, -1, 1],
@@ -180,6 +201,8 @@ def test_every_label_negative(impl, func, a, labels):
     ids=[
         "by default",
         "asked to",
+        "first row",
+        "last row",
         "size too small",
         "first, a label beyond the size after it",
         "argmax of strings, a label beyond the size after it",
@@ -187,6 +210,10 @@ def test_every_label_negative(impl, func, a, labels):
         "max of strings, size too small",
         "argmax of strings",
         "argmax of strings, size too small",
+        "array",
+        "array, size too small",
+        "callable",
+        "callable, size too small",
         "label of a cell along an axis",
         "uaggregate",
     ],

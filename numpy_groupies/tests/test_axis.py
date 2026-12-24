@@ -245,16 +245,6 @@ def test_ndim_group_idx(impl, size, order):
     np.testing.assert_allclose(summed, desired * 2.5)
 
 
-def test_more_than_a_row_per_dimension_is_refused_in_one_sentence(impl):
-    """Labels of three dimensions are refused in the sentence of ``validation``."""
-    group_idx = np.zeros((2, 2, 3), dtype=int)
-
-    for kwargs in ({}, {"size": (2, 2, 2)}):
-        with pytest.raises(ValueError) as excinfo:
-            impl.aggregate(group_idx, np.ones(3), func="sum", **kwargs)
-        assert str(excinfo.value) == GROUP_IDX_TOO_MANY_DIMS
-
-
 def test_the_reference_refuses_more_than_a_row_per_dimension_in_the_same_sentence():
     """The loop the backends are measured against states the rule just the same."""
     with pytest.raises(ValueError) as excinfo:

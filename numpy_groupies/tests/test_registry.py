@@ -15,7 +15,7 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies import functions, validation
-from numpy_groupies.npg_numba import aggregate, dispatch
+from numpy_groupies.npg_numba import dispatch
 from numpy_groupies.npg_numpy.dispatching import _op_dict, aliasing
 from numpy_groupies.registry import (
     FuncName,
@@ -131,13 +131,6 @@ def test_registry_looks_up_unhashable_func():
     assert funcname is func
     assert impl is func
     assert temporal_op is None
-
-
-def test_func_named_nothing_is_reported_by_factory():
-    """The factory of the backend tells a func that named nothing from one that can be run."""
-    registry = _registry()
-    with pytest.raises(ValueError, match=re.escape(FUNC_NOT_A_FUNCTION.format(func=42))):
-        registry[42]
 
 
 def test_functions_holding_none_match_registry():
@@ -353,15 +346,3 @@ def test_every_known_function_is_implemented():
     """The numba dispatch table holds an operation for every function it knows."""
     missing = sorted({resolved.funcname for resolved in dispatch.values() if resolved.op is None})
     assert missing == []
-
-
-def test_func_named_nothing():
-    """A func that is no key of the dispatch table at all.
-
-    It is neither a function anybody knows nor a callable of the caller's own,
-    so it says so - the error of a callable is a different one.
-    """
-    group_idx = np.array([0, 0, 1, 1])
-    a = np.array([1.0, 3.0, 7.0, 2.0])
-    with pytest.raises(ValueError, match=re.escape(FUNC_NOT_A_FUNCTION.format(func="no_such_function"))):
-        aggregate(group_idx, a, func="no_such_function", size=2)

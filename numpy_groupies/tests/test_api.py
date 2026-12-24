@@ -471,34 +471,11 @@ def test_callable_handed_to_numpy_raises_error_of_numpy(impl, func, error):
         impl.aggregate(group_idx, a, func=func, size=2)
 
 
-@pytest.mark.parametrize(
-    "func",
-    [42, "no_such_function", [1, 2], {"a": 1}, np.array([1.0])],
-    ids=["int", "unknown name", "list", "dict", "array"],
-)
-def test_func_named_nothing_says_same_everywhere(impl, func):
-    # whether a func cannot be a key of the dispatch table or only is no key of
-    # it makes no difference to the answer: the table is no mistake the caller
-    # made, and no implementation is entitled to report it as one
-    group_idx = np.array([0, 0, 1, 1])
-    a = np.array([1.0, 3.0, 7.0, 2.0])
-    with pytest.raises(ValueError, match=re.escape(FUNC_NOT_A_FUNCTION.format(func=func))):
-        impl.aggregate(group_idx, a, func=func, size=2)
-
-
 @pytest.mark.parametrize("order", ["C", "F"])
 def test_array_ordering(impl, order, size=10):
     mat = np.zeros((size, size), order=order, dtype=float)
     mat.flat[:] = np.arange(size * size)
     assert impl.aggregate(np.zeros(size, dtype=int), mat[0, :], order=order)[0] == sum(range(size))
-
-
-def test_no_negative_indices(impl):
-    for pos in (0, 10, -1):
-        group_idx = np.arange(5).repeat(5)
-        group_idx[pos] = -1
-        with pytest.raises(ValueError):
-            impl.aggregate(group_idx, np.arange(len(group_idx)))
 
 
 # the empty labels and values of every kind: an empty list of labels names no label of
@@ -570,6 +547,26 @@ def test_shape_mismatch(impl):
     with pytest.raises(ValueError):
         impl.aggregate(np.array((1, 2, 3)), np.array((1, 2)))
 
+
+# a func that names no function, whether it cannot be a key of the dispatch table or only is no key of it: the
+# table is no mistake the caller made, and no implementation reports it as one
+_FUNCS_NAMING_NOTHING = [
+    (
+        f"func {name}",
+        np.array([0, 0, 1, 1]),
+        np.array([1.0, 3.0, 7.0, 2.0]),
+        {"func": func, "size": 2},
+        ValueError,
+        re.escape(FUNC_NOT_A_FUNCTION.format(func=func)),
+    )
+    for name, func in [
+        ("int", 42),
+        ("unknown name", "no_such_function"),
+        ("list", [1, 2]),
+        ("dict", {"a": 1}),
+        ("array", np.array([1.0])),
+    ]
+]
 
 # the input the validation of the package refuses - the words are the ones of
 # ``numpy_groupies.validation``, and every path into a computation says the
@@ -708,6 +705,7 @@ _VALIDATION_CASES = [
         TypeError,
         re.escape(CALLABLE_TAKES_NO_ARGUMENT.format(func="_first_value", argument="q")),
     ),
+    *_FUNCS_NAMING_NOTHING,
 ]
 
 

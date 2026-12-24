@@ -9,7 +9,7 @@ import pytest
 
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_same_result, not_purepy
-from numpy_groupies.validation import NEGATIVE_INDICES, SCALAR_INPUT_REFUSED, TOO_LARGE_FOR_SIZE
+from numpy_groupies.validation import SCALAR_INPUT_REFUSED
 
 
 @pytest.mark.parametrize("func", ["array", list])
@@ -80,16 +80,7 @@ def test_keeps_values_of_block(impl, block, values):
     assert_same_result(actual, desired, "array")
 
 
-@pytest.mark.parametrize(
-    ("group_idx", "a", "size", "message"),
-    [
-        # a scalar stands for one value, which the collecting function cannot take
-        ([0, 1, 1], 1.0, None, re.escape(SCALAR_INPUT_REFUSED)),
-        ([-1, 0, 0], np.arange(3.0), None, NEGATIVE_INDICES),
-        ([0, 1, 1], np.arange(3.0), 1, re.escape(TOO_LARGE_FOR_SIZE.format(size=1))),
-    ],
-    ids=["scalar", "negative label", "label beyond size"],
-)
-def test_collecting_refuses(impl, group_idx, a, size, message):
-    with pytest.raises(ValueError, match=message):
-        impl.aggregate(np.array(group_idx), a, func="array", size=size)
+def test_collecting_refuses_scalar(impl):
+    """A scalar stands for one value, which the collecting function cannot take."""
+    with pytest.raises(ValueError, match=re.escape(SCALAR_INPUT_REFUSED)):
+        impl.aggregate(np.array([0, 1, 1]), 1.0, func="array")
