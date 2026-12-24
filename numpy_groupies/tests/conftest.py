@@ -188,7 +188,8 @@ def pytest_collection_modifyitems(config, items):
     """Deselect cases that cannot run, mark the expected failures and the numba large sweep ``mt``, group tests
     by function for xdist.
 
-    Deselected: a backend that is not installed, a ``deselect_when`` hit, the large sweep size for purepy. A ``xfail_when`` hit is a strict ``xfail`` on an assertion.
+    Deselected: a backend that is not installed, a ``deselect_when`` hit, the large sweep size for purepy.
+    A ``xfail_when`` hit is a strict ``xfail`` on an assertion.
     ``tryfirst``: the xdist worker reads the groups in a hook of the same name.
     """
     removed, kept = [], []
