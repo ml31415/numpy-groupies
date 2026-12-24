@@ -5,7 +5,7 @@ kernel that takes temporal values as they are) into the operation for temporal i
 """
 
 import enum
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any, NamedTuple, cast
@@ -191,7 +191,7 @@ def resolve_temporal_fill_and_marker(
     fill_value: AFillValue,
     dtype: npt.DTypeLike | None,
     validated: ValidatedInput,
-    size: Any,
+    size: int | Sequence[int] | npt.NDArray[np.integer] | None,
     axis: int | None,
 ) -> tuple[AFillValue, AFillValue]:
     """The fill of a validated call of dates or durations, and the fill that marks its absent groups for the
@@ -199,8 +199,9 @@ def resolve_temporal_fill_and_marker(
     position resolved in intp, so that absent groups are marked as for numbers; the fill of a position or a
     count held by intp (``check_temporal_position_fill``); the result, a tick a group, in the memory
     (``inputs.check_call_result_fits_memory``).
-    Example: the argmax of dates along an axis with ``fill_value=3`` is marked with ``-1``, which no position
-    is; with the default fill it is filled and marked with ``-1``.
+    Example: the argmax of dates along an axis takes the default fill ``-1``, which marks its absent groups as
+    it is; with ``fill_value=3``, which could be a position, the absent groups are marked with ``-1`` and filled
+    with ``3`` once the positions are unraveled.
     """
     if has_position_result(funcname):
         fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))

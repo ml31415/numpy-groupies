@@ -1158,8 +1158,8 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
       values) takes no integer dtype: the mean of ``[1, 2]`` in int64 is refused, its sum is not; a real dtype of
       complex values is refused right after (``check_complex_dtype``)
 
-    ``values_dtype`` is None where the values have no dtype yet (a python number, a sequence of the pure python
-    implementation): only the rules of the function are asked.  A callable and the collecting function are not
+    ``values_dtype`` is None where the values have no dtype yet (a sequence or a number numpy reads as objects):
+    only the rules of the function are asked.  A callable and the collecting function are not
     asked.
     """
     spec = function_spec(func)

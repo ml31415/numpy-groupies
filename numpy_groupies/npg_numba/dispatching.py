@@ -44,7 +44,13 @@ from numpy_groupies.inputs import (
 from numpy_groupies.npg_numba.kernel.build import KernelHandle, KernelPair
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.checks import narrow_results, resolve_fill_plan
-from numpy_groupies.npg_numba.kernel.stub import KERNEL_ARGUMENT_DEFAULTS, round_float16, widen_float16
+from numpy_groupies.npg_numba.kernel.stub import (
+    FLOAT16,
+    FLOAT32,
+    KERNEL_ARGUMENT_DEFAULTS,
+    round_float16,
+    widen_float16,
+)
 from numpy_groupies.npg_numba.mt import (
     GROUP_MT_MIN_VALUES,
     group_chunk_count,
@@ -98,8 +104,7 @@ _N_DEPENDENT_FUNCS = frozenset(("sum", "nansum", "cumsum", "nancumsum"))
 
 # numba has no float16: a result asked for in it whose derived dtype float16
 # holds is computed in float32, which holds that dtype and every float16 fill
-_FLOAT16 = np.dtype(np.float16)
-_FLOAT16_NARROWING = Narrowing(np.dtype(np.float32), _FLOAT16, True)
+_FLOAT16_NARROWING = Narrowing(FLOAT32, FLOAT16, True)
 # the narrowings of a call without a dtype asked for
 _NO_NARROWINGS: tuple[Narrowing | None, Narrowing | None] = (None, None)
 
@@ -239,7 +244,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         or in float32 where float16 holds that one, and rounded once after
         the kernel, by a running kernel as well."""
         narrowing = resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value, widens_extremes=True)
-        if np.dtype(dtype) == _FLOAT16:
+        if np.dtype(dtype) == FLOAT16:
             narrowing = narrowing or _FLOAT16_NARROWING
             return narrowing, narrowing
         return narrowing, None if handle.narrows_at_write else narrowing
