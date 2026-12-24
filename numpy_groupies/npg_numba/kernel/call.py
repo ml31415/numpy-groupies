@@ -60,6 +60,44 @@ def build_driver_call(
             return threads, machine
         return n_threads, machine
 
+    def call_in_team(
+        parallel_driver: Callable[..., AResult | list[AResult]],
+        group_idx: npt.NDArray[np.integer],
+        a: npt.NDArray[np.number],
+        n_groups_requested: int,
+        out_dtype: np.dtype,
+        aux_dtype: np.dtype,
+        fill_value: AScalar,
+        extra: ExtraValues,
+        skip_negative_idx: bool,
+    ) -> AResult | list[AResult] | None:
+        """The result of the parallel driver run by a team of threads; None where the plan gives the call no
+        second thread."""
+        # the thread count is asked of every call, see above
+        n_threads = mt_thread_count()
+        if n_threads < 2:
+            # without a second thread the parallel region is pure overhead
+            return None
+        state_bytes = measure_state(StateLayout(out_dtype, aux_dtype, a.dtype))
+        threads, machine = plan_team(n_threads, group_idx.size, n_groups_requested, state_bytes)
+        if threads < 2:
+            return None
+        return run_in_team(
+            threads,
+            parallel_driver,
+            threads,
+            group_idx,
+            a,
+            n_groups_requested,
+            out_dtype,
+            aux_dtype,
+            fill_value,
+            skip_negative_idx,
+            0 if n_extras == 0 else extra[0] if n_extras == 1 else extra,
+            machine,
+            state_bytes,
+        )
+
     def call(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
@@ -80,28 +118,11 @@ def build_driver_call(
         # loops over an array of them (its rewrite of the array constructors
         # asks numpy for a dtype of the name numba has for it)
         if mt_driver is not None and group_idx.size >= min_values and not is_string_dtype(a.dtype):
-            # the thread count is asked of every call, see above
-            n_threads = mt_thread_count()
-            if n_threads > 1:
-                # without a second thread the parallel region is pure overhead
-                state_bytes = measure_state(StateLayout(out_dtype, aux_dtype, a.dtype))
-                threads, machine = plan_team(n_threads, group_idx.size, n_groups_requested, state_bytes)
-                if threads > 1:
-                    return run_in_team(
-                        threads,
-                        mt_driver,
-                        threads,
-                        group_idx,
-                        a,
-                        n_groups_requested,
-                        out_dtype,
-                        aux_dtype,
-                        fill_value,
-                        skip_negative_idx,
-                        0 if n_extras == 0 else extra[0] if n_extras == 1 else extra,
-                        machine,
-                        state_bytes,
-                    )
+            result = call_in_team(
+                mt_driver, group_idx, a, n_groups_requested, out_dtype, aux_dtype, fill_value, extra, skip_negative_idx
+            )
+            if result is not None:
+                return result
         if n_extras == 0:
             # most operations have no argument of their own, and the plain
             # call is the quicker one
