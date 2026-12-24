@@ -55,7 +55,6 @@ from numpy_groupies.npg_numba.ops import (
     reductions,
     sorting,
 )
-from numpy_groupies.npg_numba.steps import step_count, step_indices
 
 # numba never removes a cached compile: the ones of the cache revisions before
 # the one of this package are never read again, and are removed here - once
@@ -201,8 +200,6 @@ __all__ = [
     "skew",
     "sort",
     "std",
-    "step_count",
-    "step_indices",
     "sum",
     "sumofsquares",
     "to_labels",

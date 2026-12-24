@@ -1,77 +1,9 @@
-"""The runs of equal labels (``step_count``, ``step_indices``, public) and the
-counting sort that places the values of every group in a contiguous block."""
-
-from collections.abc import Callable
+"""The counting sort that places the values of every group in a contiguous block."""
 
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.inputs import cast_into_native_order
-from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_SIZE_PREFIX
-
-
-# the annotations of the jitted functions below are documentation only - numba
-# compiles from the argument types, the type checker needs them anyway
-@njit_stable
-def _count_steps(group_idx: npt.NDArray[np.integer]) -> int:
-    """The number of the runs of equal labels in ``group_idx``, none for an empty one."""
-    cmp_pos = 0
-    steps = 1
-    if len(group_idx) < 1:
-        return 0
-    for i in range(len(group_idx)):
-        if group_idx[cmp_pos] != group_idx[i]:
-            cmp_pos = i
-            steps += 1
-    return steps
-
-
-@njit_stable
-def _find_step_indices(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
-    """The edges of the runs of equal labels in ``group_idx``: the start of every run, then ``group_idx.size``."""
-    ilen = _count_steps(group_idx) + 1
-    indices = np.empty(ilen, np.intp)
-    indices[0] = 0
-    indices[-1] = group_idx.size
-    cmp_pos = 0
-    ri = 1
-    for i in range(len(group_idx)):
-        if group_idx[cmp_pos] != group_idx[i]:
-            cmp_pos = i
-            indices[ri] = i
-            ri += 1
-    return indices
-
-
-# the public functions take labels of a non-native byte order from python, read
-# in the native one as aggregate() reads them; jitted code calls the compiled
-# loops through the overloads below
-def step_count(group_idx: npt.NDArray[np.integer]) -> int:
-    """The number of the runs of equal labels in ``group_idx``, none for an empty one."""
-    return _count_steps(cast_into_native_order(np.asarray(group_idx)))
-
-
-def step_indices(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
-    """The edges of the runs of equal labels in ``group_idx``: the start of every run, then ``group_idx.size``."""
-    return _find_step_indices(cast_into_native_order(np.asarray(group_idx)))
-
-
-@register_overload(step_count)
-def _step_count_overload(group_idx: npt.NDArray[np.integer]) -> Callable[..., int]:
-    def _step_count(group_idx: npt.NDArray[np.integer]) -> int:
-        return _count_steps(group_idx)
-
-    return _step_count
-
-
-@register_overload(step_indices)
-def _step_indices_overload(group_idx: npt.NDArray[np.integer]) -> Callable[..., npt.NDArray[np.intp]]:
-    def _step_indices(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
-        return _find_step_indices(group_idx)
-
-    return _step_indices
-
 
 # the counting sort, as plain functions, compiled by their users
 # (``grouped.place``, ``dispatching``)

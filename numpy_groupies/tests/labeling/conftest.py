@@ -4,7 +4,7 @@ import pytest
 
 from numpy_groupies.reference_labels import to_labels_ref
 from numpy_groupies.tests.helpers import is_numba, is_purepy, write_protect
-from numpy_groupies.tests.labeling.helpers import compose_small_columns
+from numpy_groupies.tests.labeling.helpers import MISSING_ARGUMENTS, compose_small_columns
 
 
 @pytest.fixture(scope="module")
@@ -17,13 +17,17 @@ def small_columns(rng_mod):
 
 @pytest.fixture(scope="module")
 def small_column_labels(small_columns):
-    """The labelling of a small column as the reference spells it out - once, however many tests ask."""
+    """The labelling of a small column as the reference spells it out, for a name of ``MISSING_ARGUMENTS`` - once,
+    however many tests ask."""
     labels_of = {}
 
-    def label(column, sort):
-        if (column, sort) not in labels_of:
-            labels_of[column, sort] = to_labels_ref(small_columns[column], sort)
-        return labels_of[column, sort]
+    def label(column, sort, missing="default"):
+        if (column, sort, missing) not in labels_of:
+            reference_missing = MISSING_ARGUMENTS[missing][1]
+            # (the default of the reference where it is asked for)
+            kwargs = {} if reference_missing is None else {"missing": reference_missing}
+            labels_of[column, sort, missing] = to_labels_ref(small_columns[column], sort, **kwargs)
+        return labels_of[column, sort, missing]
 
     return label
 

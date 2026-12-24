@@ -38,8 +38,10 @@ SMALL_COLUMN_NAMES = (
     "datetime64[ns]",
     "timedelta64",
     "unicode",
+    "unicode with empty",
     "bytes",
     "objects",
+    "objects with missing",
     "strided",
     "big-endian float64",
     "big-endian unicode",
@@ -75,8 +77,13 @@ def compose_small_columns(rng: np.random.Generator) -> dict[str, np.ndarray]:
         "datetime64[ns]": (rng.integers(0, 50, _ROWS) * 10**9).astype("M8[ns]"),
         "timedelta64": np.array([2, 1, "NaT", 2, -5], dtype="m8[s]"),
         "unicode": np.array([f"k{i}" for i in rng.integers(0, 60, _ROWS)]),
+        "unicode with empty": np.array(["a", "", "b", "", "a", "k1"]),
         "bytes": np.array([f"k{i}".encode() for i in rng.integers(0, 60, _ROWS)]),
         "objects": np.array([f"k{i}" for i in rng.integers(0, 60, _ROWS)], dtype=object),
+        # None, the nan and the NaT among strings; the nan once as the object np.nan, twice as another one
+        "objects with missing": np.array(
+            ["b", None, "a", np.nan, "b", None, float("nan"), np.datetime64("NaT", "s"), "a", np.nan], dtype=object
+        ),
         "strided": rng.integers(0, 50, 2 * _ROWS)[::2],
         # labelled as the native column, the uniques native with it
         "big-endian float64": np.round(rng.standard_normal(_ROWS), 1).astype(">f8"),
@@ -90,8 +97,43 @@ def compose_small_columns(rng: np.random.Generator) -> dict[str, np.ndarray]:
 
 # the columns numba has no type for: jitted code cannot hold them
 NO_NUMBA_TYPE = frozenset(
-    {"float16", "longdouble", "objects", "empty objects", "big-endian float64", "big-endian unicode"}
+    {
+        "float16",
+        "longdouble",
+        "objects",
+        "objects with missing",
+        "empty objects",
+        "big-endian float64",
+        "big-endian unicode",
+    }
 )
+
+# the columns with a value of ``MISSING_VALUES`` among them: its label -1 does not fit into an unsigned dtype
+WITH_MISSING = frozenset(
+    {"float64", "float zeros and nans", "complex128", "datetime64[D]", "timedelta64", "objects with missing"}
+)
+
+# the columns whose missing values do not compare with the other values: no sort unless the default takes them out
+UNSORTABLE_MISSING = frozenset({"objects with missing"})
+
+# the values in no group a labelling is asked with, by name: the ``missing=`` of ``to_labels`` and the sequence of
+# ``to_labels_ref``; None for the default of each, which is the missing values of numpy and python
+MISSING_ARGUMENTS = {
+    "default": (None, None),
+    # nothing is missing, every value is labelled
+    "nothing": ((), ()),
+    "None for nothing": (None, ()),
+    # a scalar or a sequence replaces the default
+    "-1": (-1, (-1,)),
+    "-1 and 0": ([0, -1], (0, -1)),
+    "nan alone": (np.nan, (np.nan,)),
+    "nan and NaT": ((np.nan, np.datetime64("NaT", "s")), (np.nan, np.datetime64("NaT", "s"))),
+    # a string among numbers cannot occur there, and is none of them
+    "empty string": ("", ("",)),
+    "strings and nan": (("k1", "", np.nan), ("k1", "", np.nan)),
+    # a date of one unit among the dates of another
+    "a date": (np.datetime64("2021-01-02T00:00", "m"), (np.datetime64("2021-01-02T00:00", "m"),)),
+}
 
 
 def key_columns(rng: np.random.Generator, rows: int, groups: int | None) -> dict[str, np.ndarray]:
@@ -159,18 +201,24 @@ def assert_same_labelling(
 def assert_valid_labelling(values: np.ndarray, actual: tuple[np.ndarray, np.ndarray], sort: bool) -> None:
     """The answer is the labelling of the values - asked of the answer itself, so of a column of any size.
 
-    Four things make a labelling, and there is one answer that has them all:
-    every value is the value of its label, no two labels have the same value,
+    Five things make a labelling, and there is one answer that has them all:
+    a missing value has the label -1 and no label has a missing value, every
+    other value is the value of its label, no two labels have the same value,
     every label is used, and the labels count in the order their values appear
     first - or in the order of the sorted values.
     """
     labels, uniques = actual
-    rows = values.shape[0]
-    count = uniques.shape[0]
     assert labels.dtype == np.intp
     assert labels.shape == values.shape
     assert uniques.dtype == values.dtype
-    # every value is the value of its label - the nans and the two zeros are equal here
+    # the nan and the NaT are the values not equal to themselves
+    is_missing = values != values
+    np.testing.assert_array_equal(labels == -1, is_missing)
+    assert not (uniques != uniques).any()
+    labels, values = labels[~is_missing], values[~is_missing]
+    rows = values.shape[0]
+    count = uniques.shape[0]
+    # every value is the value of its label - the two zeros are equal here
     np.testing.assert_array_equal(uniques[labels], values)
     # no two labels have the same value: numpy takes the nans for one value as well
     assert np.unique(uniques).shape[0] == count

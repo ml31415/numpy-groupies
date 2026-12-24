@@ -8,7 +8,6 @@ from numpy_groupies.npg_numpy.dispatching import dispatch as dispatch
 from numpy_groupies.npg_numpy.gather import unpack
 from numpy_groupies.npg_numpy.labeling import factorize, to_labels
 from numpy_groupies.npg_numpy.ops.collect import blocks_to_object_array
-from numpy_groupies.npg_numpy.steps import step_count, step_indices
 from numpy_groupies.registry import function_names
 from numpy_groupies.validation import MODULE_NO_ATTRIBUTE
 
@@ -16,8 +15,6 @@ __all__ = [
     "aggregate",
     "blocks_to_object_array",
     "factorize",
-    "step_count",
-    "step_indices",
     "to_labels",
     "unpack",
 ]

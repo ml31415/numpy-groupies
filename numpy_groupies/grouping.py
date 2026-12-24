@@ -9,7 +9,6 @@ of a function or the plain one.
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from typing import Any, Generic, NamedTuple, Self, TypeVar, cast
 
@@ -19,6 +18,7 @@ import numpy.typing as npt
 import numpy_groupies as npg
 from numpy_groupies.functions import func_argument_names
 from numpy_groupies.inputs import cast_into_native_order
+from numpy_groupies.labels import find_missing_labelled, find_missing_objects, is_direct_span
 from numpy_groupies.registry import FuncName
 from numpy_groupies.validation import (
     AGG_FUNCTION_NOT_NAMED,
@@ -43,17 +43,16 @@ TResult = TypeVar("TResult")
 # the dtype kinds with a missing value of their own
 _KINDS_WITH_MISSING = "fcmM"
 _MAX_COMBINATIONS = np.iinfo(np.int64).max
-# keys below this many labels are taken as labels however few the rows are
-_MIN_DIRECT_SPAN = 1024
 # the labels of one key, its uniques, and whether rows are dropped (label ``len(uniques)``)
 _LabelledKey = tuple[npt.NDArray[Any], npt.NDArray[Any], bool]
 
 
 def _to_labels(values: npt.NDArray[Any], sort: bool) -> tuple[npt.NDArray[np.intp], npt.NDArray[Any]]:
-    """The labels and uniques of the values, by ``npg.to_labels``."""
+    """The labels and uniques of the values, by ``npg.to_labels``; a missing value has a label of its own, which
+    ``_label_key`` drops or keeps."""
     to_labels = npg.to_labels
     assert to_labels is not None
-    labels, uniques = to_labels(values, sort=sort)
+    labels, uniques = to_labels(values, sort=sort, missing=())
     # (the labels of the default dtype, intp)
     return cast("npt.NDArray[np.intp]", labels), uniques
 
@@ -63,11 +62,6 @@ def _aggregate(
 ) -> npt.NDArray[Any]:
     """One function over the values, by the labels, with the aggregate of the package."""
     return np.asarray(npg.aggregate(group_idx, values, func=func, size=size, **kwargs))
-
-
-def _is_direct_span(n_labels: int, n_rows: int) -> bool:
-    """Whether labels below ``n_labels`` are few enough to be taken as they are."""
-    return n_labels < max(2 * n_rows, _MIN_DIRECT_SPAN)
 
 
 class KeyColumn(NamedTuple):
@@ -128,60 +122,13 @@ class SizeColumn(str):
         return name
 
 
-def _is_missing_object(value: object) -> bool:
-    """Whether an object is a missing value: None, or one not equal to itself (the nan, the NaT).
-
-    A value whose comparison answers no flag (the NA of pandas) is none in a column of values, and left
-    to the refusal of ``aggregate``: ``pd.NA`` is no missing value there, ``float("nan")`` is one.  A
-    key column takes the NA as missing (``_is_missing_key``).
-    """
-    if value is None:
-        return True
-    is_unequal = value != value
-    return isinstance(is_unequal, (bool, np.bool_)) and bool(is_unequal)
-
-
-def _is_missing_key(value: object) -> bool:
-    """Whether an object key is missing: a missing object (``_is_missing_object``) or the NA of pandas.
-
-    The NA is the one of the pandas the caller imported (``sys.modules``): without pandas there is
-    none, and the package does not import it.
-    """
-    pandas = sys.modules.get("pandas")
-    return (pandas is not None and value is pandas.NA) or _is_missing_object(value)
-
-
-def _find_missing_objects(
-    values: npt.NDArray[np.object_], is_missing: Callable[[object], bool] = _is_missing_object
-) -> npt.NDArray[np.bool_]:
-    """The mask of the missing objects, ``is_missing`` telling one."""
-    try:
-        # (numpy's loops over the objects, five times the python loop at 10**6 values)
-        return cast("npt.NDArray[np.bool_]", (values == None) | (values != values))
-    except TypeError:
-        # a value whose comparison answers no flag (the NA of pandas): one by one
-        return np.fromiter((is_missing(value) for value in values), dtype=bool, count=len(values))
-
-
-def _find_missing(uniques: npt.NDArray[Any]) -> npt.NDArray[np.bool_] | None:
-    """The mask of the missing values among the uniques, None where the dtype has none."""
-    kind = uniques.dtype.kind
-    if kind in "fc":
-        return np.asarray(np.isnan(uniques), dtype=bool)
-    if kind in "mM":
-        return np.asarray(np.isnat(uniques), dtype=bool)
-    if kind == "O":
-        return _find_missing_objects(uniques, _is_missing_key)
-    return None
-
-
 def _label_key(key: KeyColumn, sort: bool, dropna: bool) -> _LabelledKey:
     """The labels of one key column, its uniques, and whether rows are dropped (label ``len(uniques)``)."""
     values = key.values
     # objects with a missing one among them do not sort: they are ordered below
     should_sort = sort and values.dtype.kind != "O"
     labels, uniques = _to_labels(values, should_sort)
-    missing = key.is_missing(uniques) if key.is_missing is not None else _find_missing(uniques)
+    missing = key.is_missing(uniques) if key.is_missing is not None else find_missing_labelled(uniques)
     has_missing = missing is not None and bool(missing.any())
     is_dropping = dropna and has_missing
     # nothing to reorder: sorted with no missing value among the keys, or kept as they appeared
@@ -214,7 +161,7 @@ def _find_label_span(values: npt.NDArray[Any], *, check_negative: bool) -> int |
     if values.dtype.kind == "b":
         return 2
     largest = int(values.max())
-    if largest < 0 or not _is_direct_span(largest, len(values)):
+    if largest < 0 or not is_direct_span(largest, len(values)):
         return None
     if check_negative and values.dtype.kind == "i" and values.min() < 0:
         return None
@@ -268,7 +215,7 @@ def label_keys(
     if is_dense:
         group_idx, take = combined, None
         ids = np.arange(n_combinations, dtype=np.intp)
-    elif label is False or (not label and _is_direct_span(n_combinations, n_rows)):
+    elif label is False or (not label and is_direct_span(n_combinations, n_rows)):
         group_idx = combined
         try:
             take = None if label is False else _take_observed(combined, size, n_combinations, sort)
@@ -371,7 +318,7 @@ class Frame(Generic[TResult]):
 
     def find_missing_objects(self, name: Hashable, values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
         """The rows of a missing value in a column ``get_values`` hands over as objects."""
-        return _find_missing_objects(values)
+        return find_missing_objects(values)
 
     def build_result(
         self, grouping: Grouping, columns: dict[Hashable, npt.NDArray[Any]], *, as_column: bool

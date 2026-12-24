@@ -294,6 +294,7 @@ UAGGREGATE_SKIPS_NO_ROW = (
     "an item of a skipped negative label has no group"
 )
 STEPS_NOT_1D = "n is supposed to be 1d array."
+MULTI_ARANGE_NEGATIVE_COUNT = "multi_arange takes no negative count, got {count}."
 
 # the labelling of values, and of several label vectors combined
 VALUES_NOT_1D = "the values must be a 1d array."
@@ -305,6 +306,15 @@ LABELS_DTYPE_NOT_INTEGER = "the labels must be of an integer dtype, got {dtype!r
 LABELS_DO_NOT_FIT = "the labels of {rows} values do not fit into {dtype}."
 # the same sentence for the compiled code, which can only concatenate
 LABELS_DO_NOT_FIT_PREFIX = "the labels of the values do not fit into "
+LABEL_OF_MISSING_NOT_UNSIGNED = (
+    "the label -1 of a value in no group does not fit into {dtype}: ask for a signed dtype, or for missing=()."
+)
+LABEL_NEGATIVE_WITHOUT_VALUE = "the label {label} is in no group and has no value: missing=() labels every value."
+TO_LABELS_MISSING_NOT_COMPILED = "to_labels: jitted code takes missing= as its default or (), got {missing}."
+LABELS_NOT_INTEGER = (
+    "{function} takes integer labels, got {dtype!r}: npg.to_labels(values).labels are the labels of values of "
+    "any dtype."
+)
 STRATA_NOT_1D = "the strata must be a 1d array."
 MASK_WITHOUT_GROUP_0 = "the mask must have a group 0."
 LABEL_VECTORS_NONE = "at least one label vector is needed."
@@ -314,6 +324,29 @@ COMBINED_LABELS_TOO_MANY = "the combined labels do not fit into an int64."
 DATETIMES_NOT_1D = "the datetimes must be a 1d array."
 DATETIMES_NOT_DATETIME = "the datetimes must be of a datetime dtype, got {dtype!r}."
 FREQUENCY_UNKNOWN = "unknown frequency {freq!r}, known are: {known}."
+
+# the labelling functions that run out, each with the line of numpy that does its job
+RELABEL_MASKED_DEPRECATED = (
+    "{name} is deprecated and will be removed in 1.0 at the latest: np.where(keep_group[group_idx], group_idx, -1) "
+    "marks the rows of the dropped groups for aggregate(..., skip_negative_idx=True), or "
+    "aggregate(group_idx, a)[keep_group] drops the groups after the aggregation."
+)
+RELABEL_GROUPS_UNIQUE_DEPRECATED = (
+    "relabel_groups_unique is deprecated and will be removed in 1.0 at the latest: use relabel_dense(group_idx)."
+)
+LABEL_CONTIGUOUS_DEPRECATED = (
+    "{name} is deprecated and will be removed in 1.0 at the latest: use np.cumsum(np.r_[False, x[1:] != x[:-1]])."
+)
+STEP_COUNT_DEPRECATED = (
+    "step_count is deprecated and will be removed in 1.0 at the latest: use 1 + np.count_nonzero(np.diff(group_idx))."
+)
+STEP_INDICES_DEPRECATED = (
+    "step_indices is deprecated and will be removed in 1.0 at the latest: use np.flatnonzero(np.diff(group_idx)) + 1."
+)
+MULTI_ARANGE_DEPRECATED = (
+    "multi_arange is deprecated and will be removed in 1.0 at the latest: "
+    "use np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)."
+)
 
 # the reference: the group loop of the tests, for the functions it knows
 REFERENCE_FUNCTION_UNKNOWN = "aggregate_ref does not know {func!r}"

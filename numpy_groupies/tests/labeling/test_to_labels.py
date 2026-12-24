@@ -10,28 +10,54 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
+from numpy_groupies.tests.helpers import deselect_when
 from numpy_groupies.tests.labeling.helpers import (
     COLUMN_SCALES,
     COLUMN_SHAPES,
+    MISSING_ARGUMENTS,
     SMALL_COLUMN_NAMES,
+    UNSORTABLE_MISSING,
+    WITH_MISSING,
     assert_same_labelling,
     assert_valid_labelling,
     shaped_key_columns,
 )
-from numpy_groupies.validation import LABELS_DO_NOT_FIT, LABELS_DTYPE_NOT_INTEGER, byte_order_refusal
+from numpy_groupies.validation import (
+    LABEL_OF_MISSING_NOT_UNSIGNED,
+    LABELS_DO_NOT_FIT,
+    LABELS_DTYPE_NOT_INTEGER,
+    byte_order_refusal,
+)
 
 both_sort_orders = pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
+# the missing objects among strings do not compare: their sort is refused (``test_to_labels_refuses``) unless the
+# default takes them all out
+no_sort_of_missing_objects = deselect_when(
+    lambda column, sort, missing: column in UNSORTABLE_MISSING and sort and missing != "default",
+    reason="the sort of missing objects among strings is refused",
+)
+
+
+def _missing_kwargs(missing):
+    """The keywords of ``to_labels`` for a name of ``MISSING_ARGUMENTS``: none for the default."""
+    argument = MISSING_ARGUMENTS[missing][0]
+    return {} if missing == "default" else {"missing": argument}
+
 
 # the labels in int64 of the other byte order than the machine's
 _NON_NATIVE_INT64 = np.dtype(np.int64).newbyteorder()
 _NON_NATIVE_WORDS = re.escape(str(byte_order_refusal(_NON_NATIVE_INT64)))
 
 
+@no_sort_of_missing_objects
+@pytest.mark.parametrize("missing", MISSING_ARGUMENTS)
 @both_sort_orders
 @pytest.mark.parametrize("column", SMALL_COLUMN_NAMES)
-def test_to_labels_matches_reference(impl, small_columns, small_column_labels, column, sort):
-    """Every dtype, with the values that are awkward in it: the labels and the values of the labels."""
-    assert_same_labelling(impl.to_labels(small_columns[column], sort=sort), small_column_labels(column, sort))
+def test_to_labels_matches_reference(impl, small_columns, small_column_labels, column, sort, missing):
+    """Every dtype, with the values that are awkward in it: the labels and the values of the labels, the values
+    ``missing`` names in no group (-1)."""
+    actual = impl.to_labels(small_columns[column], sort=sort, **_missing_kwargs(missing))
+    assert_same_labelling(actual, small_column_labels(column, sort, missing))
 
 
 @both_sort_orders
@@ -58,23 +84,30 @@ def test_to_labels_of_list(impl, sort, labels, uniques):
     assert actual.uniques.tolist() == uniques
 
 
-def test_to_labels_matches_pandas(impl):
+@pytest.mark.parametrize(
+    ("missing", "has_na"),
+    # pandas takes the missing values for one, where with missing=() each object is the one it is
+    [("default", True), ("nothing", False)],
+)
+def test_to_labels_matches_pandas(impl, missing, has_na):
+    """The missing values of pandas - ``None``, the nan and its NA - get the label -1 of pandas' sentinel."""
     pd = pytest.importorskip("pandas")
-    column = pd.Series(["b", "a", None, "b", None, "c"])
-    codes, uniques = pd.factorize(column, use_na_sentinel=False)
-    actual = impl.to_labels(column)
+    others = [pd.NA, np.nan] if has_na else [None, None]
+    column = pd.Series(["b", "a", None, "b", others[0], "c", others[1], None], dtype=object)
+    codes, uniques = pd.factorize(column, use_na_sentinel=has_na)
+    actual = impl.to_labels(column, **_missing_kwargs(missing))
     assert actual.labels.tolist() == codes.tolist()
     assert actual.uniques.tolist()[:2] == list(uniques[:2])
 
 
 def test_to_labels_objects(impl):
-    """The objects need not compare, and a missing one is told by its identity.
+    """The objects need not compare, and with ``missing=()`` a missing one is told by its identity.
 
     What python calls equal shares a label - the 1 and the 1.0 - and the value
     of the label is the one that appeared first.
     """
     values = np.array(["b", None, "a", None, np.nan, 1, 1.0, np.nan], dtype=object)
-    actual = impl.to_labels(values)
+    actual = impl.to_labels(values, missing=())
     assert actual.labels.tolist() == [0, 1, 2, 1, 3, 4, 4, 3]
     assert actual.uniques[:3].tolist() == ["b", None, "a"]
     assert type(actual.uniques[4]) is int
@@ -83,7 +116,7 @@ def test_to_labels_objects(impl):
 @pytest.mark.parametrize(
     ("values", "kwargs", "error", "words"),
     [
-        (np.array(["b", None, "a"], dtype=object), {"sort": True}, TypeError, "not supported between"),
+        (np.array(["b", None, "a"], dtype=object), {"sort": True, "missing": ()}, TypeError, "not supported between"),
         (np.array([[1], "a"], dtype=object), {}, TypeError, "unhashable"),
         ([[1, 2], [3, 4]], {}, ValueError, "1d"),
         # a dtype of a non-native byte order, as aggregate refuses it, before the values are looked at
@@ -91,6 +124,19 @@ def test_to_labels_objects(impl):
         ([[1, 2], [3, 4]], {"dtype": _NON_NATIVE_INT64}, ValueError, _NON_NATIVE_WORDS),
         # and a dtype that is no integer dtype
         ([[1, 2], [3, 4]], {"dtype": np.float64}, TypeError, re.escape(LABELS_DTYPE_NOT_INTEGER.split("{")[0])),
+        # the label -1 of a missing value in an unsigned dtype
+        (
+            np.array([1.0, np.nan]),
+            {"dtype": np.uint16},
+            npg.OutOfRangeError,
+            re.escape(LABEL_OF_MISSING_NOT_UNSIGNED.format(dtype=np.dtype(np.uint16))),
+        ),
+        (
+            np.array(["a", None], dtype=object),
+            {"dtype": np.uint8, "sort": True},
+            npg.OutOfRangeError,
+            re.escape(LABEL_OF_MISSING_NOT_UNSIGNED.format(dtype=np.dtype(np.uint8))),
+        ),
     ],
     ids=[
         "sort of uncomparable objects",
@@ -99,6 +145,8 @@ def test_to_labels_objects(impl):
         "non-native dtype",
         "non-native dtype of 2d",
         "float dtype of 2d",
+        "missing value in unsigned dtype",
+        "missing object in unsigned dtype",
     ],
 )
 def test_to_labels_refuses(impl, values, kwargs, error, words):
@@ -106,15 +154,20 @@ def test_to_labels_refuses(impl, values, kwargs, error, words):
         impl.to_labels(values, **kwargs)
 
 
+@deselect_when(
+    lambda column, dtype, missing: missing == "default" and column in WITH_MISSING and np.dtype(dtype).kind == "u",
+    reason="the label -1 of a missing value is refused in an unsigned dtype",
+)
+@no_sort_of_missing_objects
+@pytest.mark.parametrize("missing", ["default", "nothing"])
 @both_sort_orders
 @pytest.mark.parametrize("dtype", [np.int16, np.uint16, np.int32, np.uint32, np.int64, np.uint64])
 @pytest.mark.parametrize("column", SMALL_COLUMN_NAMES)
-def test_to_labels_of_dtype(impl, small_columns, small_column_labels, column, dtype, sort):
-    """The labels in the dtype asked for, signed or not, are the labels of the default one."""
-    for call in (impl.to_labels, impl.factorize):
-        assert_same_labelling(
-            call(small_columns[column], sort=sort, dtype=dtype), small_column_labels(column, sort), dtype
-        )
+def test_to_labels_of_dtype(impl, small_columns, small_column_labels, column, dtype, sort, missing):
+    """The labels in the dtype asked for, signed or not, are the labels of the default one - an unsigned one for
+    values without a missing one as well."""
+    actual = impl.to_labels(small_columns[column], sort=sort, dtype=dtype, **_missing_kwargs(missing))
+    assert_same_labelling(actual, small_column_labels(column, sort, missing), dtype)
 
 
 def test_to_labels_dtype_is_intp_by_default(impl):
@@ -139,10 +192,8 @@ def test_to_labels_refuses_dtype_that_is_no_integer_one(impl, dtype):
         impl.to_labels([1, 2], dtype=dtype)
 
 
-@both_sort_orders
-def test_factorize_is_to_labels(impl, sort):
-    values = np.array(["b", "a", "b", "c"])
-    assert_same_labelling(impl.factorize(values, sort=sort), impl.to_labels(values, sort=sort))
+def test_factorize_is_to_labels(impl):
+    assert impl.factorize is impl.to_labels
 
 
 def test_inverse(impl):
@@ -153,8 +204,9 @@ def test_inverse(impl):
 
 
 def test_labels_feed_aggregate(impl):
-    labels, uniques = impl.to_labels(np.array(["a", "b", "a", "c"]))
-    sums = impl.aggregate(labels, np.array([1.0, 2.0, 3.0, 4.0]), func="sum")
+    """The row of a missing value is in no group: ``skip_negative_idx`` skips it."""
+    labels, uniques = impl.to_labels(np.array(["a", "b", None, "a", "c"], dtype=object))
+    sums = impl.aggregate(labels, np.array([1.0, 2.0, 8.0, 3.0, 4.0]), func="sum", skip_negative_idx=True)
     assert dict(zip(uniques.tolist(), sums.tolist())) == {"a": 4.0, "b": 2.0, "c": 4.0}
 
 

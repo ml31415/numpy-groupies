@@ -17,7 +17,9 @@ byte patterns and jitted calls are sequential.  The table wins where values
 repeat or arrive unsorted; on a sorted column of distinct values the sort of
 the numpy implementation is quicker.
 
-The labels are non-negative, dense and the same in every process.
+The labels are dense and the same in every process; a value ``missing=``
+names gets the label -1 and leaves the distinct values after the table, so a
+column without one pays for a look at its distinct values only.
 """
 
 from __future__ import annotations
@@ -30,14 +32,23 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.inputs import cast_into_native_order
+from numpy_groupies.labels import MISSING_VALUES
 from numpy_groupies.npg_numba import mt
 from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern, rows_equal
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
-from numpy_groupies.npg_numpy.labeling import Factorization, check_label_room, label_dtype, sort_labels
+from numpy_groupies.npg_numba.ordering import is_missing
+from numpy_groupies.npg_numpy.labeling import (
+    Factorization,
+    check_label_room,
+    label_dtype,
+    order_labels,
+)
 from numpy_groupies.npg_numpy.labeling import to_labels as to_labels_np
 from numpy_groupies.validation import (
+    LABEL_OF_MISSING_NOT_UNSIGNED,
     LABELS_DO_NOT_FIT_PREFIX,
     TO_LABELS_DTYPE_NOT_INTEGER,
+    TO_LABELS_MISSING_NOT_COMPILED,
     TO_LABELS_NOT_COMPILED,
     TO_LABELS_REFUSED,
     TO_LABELS_VALUES_NOT_1D,
@@ -71,19 +82,26 @@ _TABLE_FULL = -1
 _GAVE_UP = -2
 
 
-def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = np.intp) -> Factorization:
+def to_labels(
+    values: npt.ArrayLike, *, sort: bool = False, missing: Any = MISSING_VALUES, dtype: npt.DTypeLike = np.intp
+) -> Factorization:
     """The dense labels of the values by equality, without sorting, and the
     distinct values.
 
     Labels count in the order of first appearance, as
     :func:`numpy_groupies.npg_numpy.labeling.to_labels` counts them;
     ``sort=True`` counts them in the sorted order of the distinct values.  The
-    labels are of ``dtype`` (``intp`` by default; from jitted code a numpy
-    integer type or its dtype).  Every dtype of the numpy implementation is taken,
-    from jitted code those numba has a type for.
+    values ``missing`` names get the label -1 and are not among the distinct
+    values, as the numpy implementation takes it; jitted code takes its default
+    (the nan and the NaT) or ``missing=()`` alone.  The labels are of ``dtype``
+    (``intp`` by default; from jitted code a numpy integer type or its dtype).
+    Every dtype of the numpy implementation is taken, from jitted code those
+    numba has a type for.
 
         >>> to_labels([3, 1, 3, 2]).labels
         array([0, 1, 0, 2])
+        >>> to_labels([3.0, np.nan, 3.0]).labels
+        array([ 0, -1,  0])
     """
     # the dtype asked for before the values, as in aggregate(); the values in native byte order, which numba
     # compiles
@@ -120,12 +138,13 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike
     else:
         # the objects, which numba cannot read and the numpy implementation hashes,
         # and the dtypes without a numba type
-        return to_labels_np(arr, sort=sort, dtype=labels_dtype)
+        return to_labels_np(arr, sort=sort, missing=missing, dtype=labels_dtype)
     # the value of every label is the value it appeared with first
     uniques = arr[first_row[:count]]
-    if sort:
-        labels, uniques = sort_labels(labels, uniques)
-        labels = labels.astype(labels_dtype, copy=False)
+    # the values in no group are looked for among the distinct values, not the rows
+    new_label, uniques = order_labels(uniques, labels_dtype, sort=sort, missing=missing)
+    if new_label is not None:
+        _renumber(labels, new_label)
     return Factorization(labels=labels, uniques=uniques)
 
 
@@ -197,17 +216,20 @@ def _complex_patterns(
     return patterns
 
 
-def factorize(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = np.intp) -> Factorization:
-    """:func:`to_labels`, named like ``pandas.factorize``, which labels alike."""
-    return to_labels(values, sort=sort, dtype=dtype)
+# the name of pandas, the same function - from jitted code as well
+factorize = to_labels
 
 
 @register_overload(to_labels)
-def _to_labels_overload(values: Any, sort: bool = False, dtype: Any = None) -> Callable[..., Factorization]:
+def _to_labels_overload(
+    values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None
+) -> Callable[..., Factorization]:
     """The jitted body of :func:`to_labels`, per dtype of the values and of
     the labels; the answer of the python call."""
     if not isinstance(values, nb.types.Array) or values.ndim != 1:
         raise nb.errors.TypingError(TO_LABELS_VALUES_NOT_1D)
+    # the default takes the nan and the NaT out, ``()`` and ``None`` nothing: known at the compile
+    is_dropping = _resolve_compiled_missing(missing)
     # the dtype of the labels is known at the compile: a numpy integer type or
     # a dtype of one, intp where none is given
     try:
@@ -217,23 +239,27 @@ def _to_labels_overload(values: Any, sort: bool = False, dtype: Any = None) -> C
     labels_type = labels_dtype.type
     labels_max = int(np.iinfo(labels_dtype).max)
     dtype_name = str(labels_dtype)
+    # the refusal of a missing value where its label -1 does not fit, none where it does
+    missing_refusal = LABEL_OF_MISSING_NOT_UNSIGNED.format(dtype=labels_dtype) if labels_dtype.kind == "u" else ""
     values_dtype = nb.np.numpy_support.as_dtype(values.dtype)
     kind = values_dtype.kind
     width = values_dtype.itemsize
     body: Callable[..., Factorization]
     if kind in "iub":
 
-        def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
+        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Factorization:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_keys(values.astype(np.int64), labels)
             return _compose_factorization(labels, values[first_row[:count]], sort)
 
     elif kind in "mM":
 
-        def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
+        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Factorization:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_keys(values.view(np.int64), labels)
             uniques = values[first_row[:count]]
+            if is_dropping:
+                uniques = _drop_missing(labels, uniques, missing_refusal)
             if sort:
                 # numba does not order dates: the ticks do, with the NaT - the
                 # smallest tick - wrapped to the largest, so that it comes last
@@ -244,35 +270,47 @@ def _to_labels_overload(values: Any, sort: bool = False, dtype: Any = None) -> C
 
     elif kind == "f" and width == 8:
 
-        def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
+        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Factorization:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_keys(_float_bits64(values), labels)
-            return _compose_factorization(labels, values[first_row[:count]], sort)
+            uniques = values[first_row[:count]]
+            if is_dropping:
+                uniques = _drop_missing(labels, uniques, missing_refusal)
+            return _compose_factorization(labels, uniques, sort)
 
     elif kind == "f" and width == 4:
 
-        def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
+        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Factorization:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_keys(_float_bits32(values), labels)
-            return _compose_factorization(labels, values[first_row[:count]], sort)
+            uniques = values[first_row[:count]]
+            if is_dropping:
+                uniques = _drop_missing(labels, uniques, missing_refusal)
+            return _compose_factorization(labels, uniques, sort)
 
     elif kind == "c" and width == 16:
 
-        def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
+        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Factorization:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_patterns(_complex_patterns128(values), labels)
-            return _compose_factorization(labels, values[first_row[:count]], sort)
+            uniques = values[first_row[:count]]
+            if is_dropping:
+                uniques = _drop_missing(labels, uniques, missing_refusal)
+            return _compose_factorization(labels, uniques, sort)
 
     elif kind == "c" and width == 8:
 
-        def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
+        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Factorization:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_patterns(_complex_patterns64(values), labels)
-            return _compose_factorization(labels, values[first_row[:count]], sort)
+            uniques = values[first_row[:count]]
+            if is_dropping:
+                uniques = _drop_missing(labels, uniques, missing_refusal)
+            return _compose_factorization(labels, uniques, sort)
 
     elif kind in "SU":
 
-        def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
+        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Factorization:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_patterns(_byte_patterns(values, width), labels)
             return _compose_factorization(labels, values[first_row[:count]], sort)
@@ -280,6 +318,17 @@ def _to_labels_overload(values: Any, sort: bool = False, dtype: Any = None) -> C
     else:
         raise nb.errors.TypingError(TO_LABELS_NOT_COMPILED.format(dtype=values_dtype))
     return body
+
+
+def _resolve_compiled_missing(missing: Any) -> bool:
+    """Whether a jitted call takes the nan and the NaT out (``missing`` omitted) or nothing (``()``, ``None``);
+    any other ``missing`` is refused with a ``TypingError``."""
+    # (an omitted argument arrives as the default of the overload itself)
+    if missing is MISSING_VALUES or isinstance(missing, nb.types.Omitted):
+        return True
+    if isinstance(missing, nb.types.NoneType) or (isinstance(missing, nb.types.BaseTuple) and len(missing) == 0):
+        return False
+    raise nb.errors.TypingError(TO_LABELS_MISSING_NOT_COMPILED.format(missing=missing))
 
 
 def _numpy_dtype_of(dtype: Any) -> Any:
@@ -292,16 +341,6 @@ def _numpy_dtype_of(dtype: Any) -> Any:
     if isinstance(dtype, nb.types.DType):
         return nb.np.numpy_support.as_dtype(dtype.dtype)
     raise nb.errors.TypingError(TO_LABELS_DTYPE_NOT_INTEGER.format(dtype=dtype))
-
-
-@register_overload(factorize)
-def _factorize_overload(values: Any, sort: bool = False, dtype: Any = None) -> Callable[..., Factorization]:
-    """The jitted body of the pandas name - the one of :func:`to_labels`."""
-
-    def body(values: Any, sort: bool = False, dtype: Any = None) -> Factorization:
-        return to_labels(values, sort=sort, dtype=dtype)
-
-    return body
 
 
 @njit_stable
@@ -327,12 +366,43 @@ def _compose_factorization(
 
 @njit_stable
 def _ranked(labels: npt.NDArray[np.integer[Any]], order: npt.NDArray[np.int64]) -> Any:
-    """The labels counted in the order given, in the dtype of the labels."""
+    """The labels counted in the order given, in the dtype of the labels; the label -1 stays."""
     rank = _rank_of(order)
     ranked = np.empty_like(labels)
     for i in range(labels.shape[0]):
-        ranked[i] = rank[labels[i]]
+        label = labels[i]
+        ranked[i] = label if label < 0 else rank[label]
     return ranked
+
+
+@njit_stable
+def _drop_missing(
+    labels: npt.NDArray[np.integer[Any]], uniques: npt.NDArray[np.generic], refusal: str
+) -> npt.NDArray[np.generic]:
+    """The distinct values without the missing ones, the labels renumbered in place: -1 for a missing value, the
+    others counted on without them - :func:`numpy_groupies.npg_numpy.labeling.order_labels` in
+    compiled code.  ``refusal`` is the message where the label -1 does not fit, empty where it does."""
+    renumbered = np.empty(uniques.shape[0], dtype=np.int64)
+    n_kept = 0
+    for k in range(uniques.shape[0]):
+        if is_missing(uniques[k]):
+            renumbered[k] = -1
+        else:
+            renumbered[k] = n_kept
+            n_kept += 1
+    if n_kept == uniques.shape[0]:
+        return uniques
+    if len(refusal) > 0:
+        raise OutOfRangeError(refusal)
+    _renumber(labels, renumbered)
+    return uniques[renumbered >= 0]
+
+
+@njit_stable
+def _renumber(labels: npt.NDArray[np.integer[Any]], renumbered: npt.NDArray[np.integer[Any]]) -> None:
+    """Replace every label by its new one, in place."""
+    for i in range(labels.shape[0]):
+        labels[i] = renumbered[labels[i]]
 
 
 @njit_stable

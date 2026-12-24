@@ -1,8 +1,9 @@
 """Labelling of values and group indices.
 
-``to_labels`` / ``factorize`` label values by equality; ``relabel_dense``, ``relabel_masked``,
-``label_contiguous`` and ``combine_labels`` work on group indices; ``label_periods`` groups datetimes
-into calendar periods. Labelling by byte patterns without a sort is in ``npg_numba.labeling``.
+Two kinds of input: ``to_labels`` (``factorize``) and ``label_periods`` label values, where a missing value gets
+the label -1; ``relabel_dense`` and ``combine_labels`` take integer labels, where a negative label is in no group
+and stays negative.  Every function answers the labels ``0 .. n-1`` and -1 for "in no group", ready for
+``aggregate(..., skip_negative_idx=True)``.  Labelling by byte patterns without a sort is in ``npg_numba.labeling``.
 """
 
 from __future__ import annotations
@@ -14,50 +15,54 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.inputs import cast_into_native_order
+from numpy_groupies.labels import MISSING_VALUES, find_missing_labelled, is_direct_span, resolve_missing_values
 from numpy_groupies.validation import (
     COMBINED_LABELS_TOO_MANY,
     DATETIMES_NOT_1D,
     DATETIMES_NOT_DATETIME,
     FREQUENCY_UNKNOWN,
+    LABEL_NEGATIVE_WITHOUT_VALUE,
+    LABEL_OF_MISSING_NOT_UNSIGNED,
     LABEL_VECTORS_LENGTHS,
     LABEL_VECTORS_NONE,
     LABEL_VECTORS_NOT_1D,
     LABELS_DO_NOT_FIT,
     LABELS_DTYPE_NOT_INTEGER,
-    MASK_WITHOUT_GROUP_0,
+    LABELS_NOT_INTEGER,
     STRATA_NOT_1D,
     VALUES_NOT_1D,
     OutOfRangeError,
     check_requested_byte_order,
+    is_integer_dtype,
 )
 
 __all__ = [
     "Factorization",
     "combine_labels",
     "factorize",
-    "label_contiguous",
-    "label_contiguous_1d",
     "label_periods",
+    "order_labels",
     "relabel_dense",
-    "relabel_groups_masked",
-    "relabel_groups_unique",
-    "relabel_masked",
-    "sort_labels",
     "to_labels",
 ]
 
 
 class Factorization(NamedTuple):
-    """The labels of the values and the value of each label: ``uniques[labels]`` restores the input."""
+    """The labels of the values and the value of each label: ``uniques[labels]`` restores the input where no
+    value is missing (a missing value has the label -1, which has no value)."""
 
     labels: npt.NDArray[np.integer[Any]]
     uniques: npt.NDArray[Any]
 
     def inverse(self, labels: npt.ArrayLike | None = None) -> npt.NDArray[Any]:
-        """``uniques``, or the values of the given ``labels``."""
+        """``uniques``, or the values of the given ``labels``; a negative label, which is in no group, is refused
+        with a ``ValueError``."""
         if labels is None:
             return self.uniques
-        values = self.uniques[np.asarray(labels)]
+        arr = np.asarray(labels)
+        if arr.size and arr.dtype.kind == "i" and arr.min() < 0:
+            raise ValueError(LABEL_NEGATIVE_WITHOUT_VALUE.format(label=int(arr.min())))
+        values = self.uniques[arr]
         return cast("npt.NDArray[Any]", values)
 
 
@@ -78,25 +83,36 @@ def check_label_room(rows: int, dtype: np.dtype[np.integer[Any]]) -> None:
         raise OutOfRangeError(LABELS_DO_NOT_FIT.format(rows=rows, dtype=dtype))
 
 
-def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = np.intp) -> Factorization:
-    """Dense integer labels of the values by equality, and the value of each label.
+def to_labels(
+    values: npt.ArrayLike, *, sort: bool = False, missing: Any = MISSING_VALUES, dtype: npt.DTypeLike = np.intp
+) -> Factorization:
+    """Dense integer labels of the values by equality, and the value of each label; -1 for a value in no group.
 
         >>> to_labels(["b", "a", "b"]).labels
         array([0, 1, 0])
         >>> to_labels(["b", "a", "b"]).uniques
         array(['b', 'a'], dtype='<U1')
+        >>> to_labels([1.0, np.nan, 1.0]).labels
+        array([ 0, -1,  0])
+        >>> to_labels(["b", "", "a"], missing="").labels
+        array([ 0, -1,  1])
 
     Labels count in the order of first appearance (as ``pandas.factorize``), or in sorted order with
-    ``sort`` (as ``np.unique``). A nan is a value with a label of its own; all nans share it (a complex value
-    with a nan in either part is one), and so do all NaT.
+    ``sort`` (as ``np.unique``). The values ``missing`` names get the label -1 and are not in ``uniques``, as
+    ``aggregate(..., skip_negative_idx=True)`` skips their rows: by default the missing values of numpy and python,
+    ``MISSING_VALUES`` - every nan (a complex value with a nan in either part), every NaT, ``None`` and the NA of
+    pandas. A scalar or a sequence replaces them (``missing=-1``, ``missing=("", np.nan)``,
+    ``missing=(*MISSING_VALUES, "")``); a nan in it stands for every nan, a NaT for every NaT, another value for the
+    values equal to it, and a value that cannot occur in the dtype of the values is none of them. With
+    ``missing=()`` every value has a label: all nans share one, and so do all NaT.
 
     An object array is labelled by hash and equality, as a dict tells values apart: the objects have to
     be hashable, and comparable only for ``sort``. What python calls equal shares a label (``1``, ``1.0``,
-    ``True``); ``None`` and ``np.nan`` have a label each.
+    ``True``); with ``missing=()`` ``None`` and ``np.nan`` have a label each.
 
     The labels are of ``dtype`` (``intp`` by default); a dtype too narrow for the number of values is an
-    ``OutOfRangeError`` (an ``OverflowError``), one that is no integer dtype a ``TypeError``, one of a non-native
-    byte order a ``ValueError``.
+    ``OutOfRangeError`` (an ``OverflowError``), and so is an unsigned one where a value is in no group; one that is
+    no integer dtype a ``TypeError``, one of a non-native byte order a ``ValueError``.
     """
     # the dtype asked for before the values, as in aggregate(); the values in native byte order, as those of
     # aggregate()
@@ -124,20 +140,36 @@ def to_labels(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike
         labels = _rank_of(order)[codes]
     # the value of every label is the value it appeared with first
     uniques = arr[first_index]
-    if sort:
-        labels, uniques = sort_labels(labels, uniques)
+    new_label, uniques = order_labels(uniques, labels_dtype, sort=sort, missing=missing)
+    if new_label is not None:
+        labels = new_label[labels]
     return Factorization(labels=labels.astype(labels_dtype, copy=False), uniques=uniques)
 
 
-def sort_labels(
-    labels: npt.NDArray[np.integer], uniques: npt.NDArray[Any]
-) -> tuple[npt.NDArray[np.intp], npt.NDArray[Any]]:
-    """The labels counted in the sorted order of their values, and the values sorted.
+def order_labels(
+    uniques: npt.NDArray[Any], labels_dtype: np.dtype[np.integer[Any]], *, sort: bool, missing: Any
+) -> tuple[npt.NDArray[np.intp] | None, npt.NDArray[Any]]:
+    """The new label of every label, and the uniques in the order of the new labels; None where every label stays.
 
-    The missing values sort as numpy sorts them: the nan and the NaT last.
+    A value ``missing`` names leaves the uniques and its label becomes -1, which an unsigned ``labels_dtype``
+    does not hold: an ``OutOfRangeError``.  With ``sort`` the labels count in the sorted order of their values, the
+    nan and the NaT last as numpy sorts them; a missing object is out before the sort, as it need not compare.
+    Only the uniques are looked at: values without a missing one pay for nothing else.
     """
-    order = np.argsort(uniques, kind="stable")
-    return _rank_of(order)[labels], uniques[order]
+    is_missing = find_missing_labelled(uniques, resolve_missing_values(missing))
+    if is_missing is None or not is_missing.any():
+        if not sort:
+            return None, uniques
+        order = np.argsort(uniques, kind="stable")
+        return _rank_of(order), uniques[order]
+    if labels_dtype.kind == "u":
+        raise OutOfRangeError(LABEL_OF_MISSING_NOT_UNSIGNED.format(dtype=labels_dtype))
+    kept = np.flatnonzero(~is_missing)
+    if sort:
+        kept = kept[np.argsort(uniques[kept], kind="stable")]
+    new_label = np.full(uniques.shape[0], -1, dtype=np.intp)
+    new_label[kept] = np.arange(kept.shape[0], dtype=np.intp)
+    return new_label, uniques[kept]
 
 
 def _rank_of(order: npt.NDArray[np.intp]) -> npt.NDArray[np.intp]:
@@ -176,121 +208,113 @@ def _pattern_sort_keys(values: npt.NDArray[np.generic]) -> npt.NDArray[np.generi
     return raw.reshape(-1).view(np.void(width))
 
 
-def factorize(values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = np.intp) -> Factorization:
-    """``to_labels`` under the name of pandas."""
-    return to_labels(values, sort=sort, dtype=dtype)
+# the name of pandas, the same function
+factorize = to_labels
 
 
-def relabel_dense(strata: npt.ArrayLike) -> npt.NDArray[np.intp]:
-    """Dense labels of the strata, in the ascending order of their values.
+def relabel_dense(labels: npt.ArrayLike) -> npt.NDArray[np.intp]:
+    """Dense labels of the integer labels, in their ascending order; a negative label is in no group and stays.
 
-    >>> relabel_dense([3, 1, 3, 2])
-    array([2, 0, 2, 1])
+    >>> relabel_dense([3, 1, 3, -1, 2])
+    array([ 2,  0,  2, -1,  1])
+
+    Labels of a span not far beyond the number of rows (``labels.is_direct_span``) are relabelled through a table
+    of the span, wider ones by a sort.  Labels that are no integers are refused with a ``TypeError``: ``to_labels``
+    labels the values of any dtype.
     """
-    arr = np.asanyarray(strata)
+    arr = cast_into_native_order(np.asanyarray(labels))
     if arr.ndim != 1:
         raise ValueError(STRATA_NOT_1D)
-    return np.unique(arr, return_inverse=True)[1].astype(np.intp, copy=False)
+    relabelled = _relabel_integer_labels(_resolve_integer_labels(arr, "relabel_dense"))
+    # (the labels of a relabelling are intp)
+    return cast("npt.NDArray[np.intp]", relabelled.labels)
 
 
-def relabel_masked(group_idx: npt.ArrayLike, keep_group: npt.ArrayLike) -> npt.NDArray[np.intp]:
-    """The group labels without the ones the mask drops, the gaps filled and the order kept.
-
-    The group 0 is always kept. Example: dropping group 2 of ``[0 3 3 0 2 5]`` relabels 3 and 5 to 2 and 4.
-    """
-    idx = np.asanyarray(group_idx)
-    keep = np.asanyarray(keep_group).astype(bool, copy=False)
-    if keep.size == 0:
-        raise ValueError(MASK_WITHOUT_GROUP_0)
-    if not keep[0]:  # the group 0 is always kept
-        keep = keep.copy()
-        keep[0] = True
-
-    relabel = np.zeros(keep.size, dtype=idx.dtype)
-    relabel[keep] = np.arange(np.count_nonzero(keep))
-    return cast("npt.NDArray[np.intp]", relabel[idx])
+def _relabel_integer_labels(labels: npt.NDArray[np.integer[Any]]) -> Factorization:
+    """The dense labels of the integer labels, the negative ones as they are, and the label each dense one was."""
+    is_kept = labels >= 0
+    if bool(is_kept.all()):
+        dense, uniques = _relabel_non_negative(labels)
+        return Factorization(labels=dense, uniques=uniques)
+    dense, uniques = _relabel_non_negative(labels[is_kept])
+    # (an intp holds every negative label: they are of a signed integer dtype)
+    relabelled = labels.astype(np.intp)
+    relabelled[is_kept] = dense
+    return Factorization(labels=relabelled, uniques=uniques)
 
 
-def label_contiguous(values: npt.ArrayLike) -> npt.NDArray[np.intp]:
-    """Labels of the contiguous blocks of equal (or truthy) values, numbered in order; falsy values get 0.
-
-    Example: ``[F T T F F T]`` gives ``[0 1 1 0 0 2]``.
-    """
-    arr = np.asanyarray(values)
-    if arr.ndim != 1:
-        raise ValueError(VALUES_NOT_1D)
+def _resolve_integer_labels(arr: npt.NDArray[Any], function: str) -> npt.NDArray[np.integer[Any]]:
+    """The labels a function of labels takes: integers; an empty array of any dtype is no label (a list of none is
+    of floats), refused otherwise with a ``TypeError`` that points to ``to_labels``."""
+    if is_integer_dtype(arr.dtype):
+        return cast("npt.NDArray[np.integer[Any]]", arr)
     if arr.size == 0:
         return np.zeros(0, dtype=np.intp)
-
-    is_start = np.empty(arr.shape[0], dtype=bool)
-    is_start[0] = bool(arr[0])
-
-    if arr.dtype.kind == "b":
-        # the kind test has established a boolean array, the signature says generic
-        mask = cast("npt.NDArray[np.bool_]", arr)
-        is_start[1:] = ~mask[:-1] & mask[1:]
-    else:
-        truthy = arr.astype(bool)
-        is_start[1:] = arr[:-1] != arr[1:]
-        is_start[~truthy] = False
-
-    labels = np.cumsum(is_start)
-    labels[~arr.astype(bool)] = 0
-    return cast("npt.NDArray[np.intp]", labels)
+    raise TypeError(LABELS_NOT_INTEGER.format(function=function, dtype=arr.dtype))
 
 
-def relabel_groups_unique(group_idx: npt.ArrayLike) -> npt.NDArray[np.intp]:
-    """The group labels with the gaps filled, the order kept and the group 0 kept even if it is empty
-    (``relabel_dense`` counts from zero).
-    """
-    idx = np.asanyarray(group_idx)
-    keep_group = np.zeros(np.max(idx) + 1, dtype=bool)
-    keep_group[0] = True
-    keep_group[idx] = True
-    return relabel_masked(idx, keep_group)
-
-
-# aliases of the two functions above
-label_contiguous_1d = label_contiguous
-relabel_groups_masked = relabel_masked
+def _relabel_non_negative(
+    labels: npt.NDArray[np.integer[Any]],
+) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.integer[Any]]]:
+    """The dense labels of labels that are not negative, and the label each of them was."""
+    if labels.size == 0:
+        return np.zeros(0, dtype=np.intp), labels[:0]
+    span = int(labels.max()) + 1
+    if not is_direct_span(span, labels.shape[0]):
+        uniques, dense = np.unique(labels, return_inverse=True)
+        return dense.astype(np.intp, copy=False), uniques
+    # a table of the span: the dense label of every label there is a row of
+    is_present = np.zeros(span, dtype=bool)
+    is_present[labels] = True
+    dense_of = np.cumsum(is_present, dtype=np.intp) - 1
+    return dense_of[labels], np.flatnonzero(is_present).astype(labels.dtype, copy=False)
 
 
 def combine_labels(label_arrays: Sequence[npt.ArrayLike]) -> npt.NDArray[np.int64]:
-    """One label vector for several: every distinct combination gets its own non-negative id.
+    """One label vector for several: every distinct combination gets its own non-negative id, a row with a
+    negative label in any of them -1.
 
-        >>> combine_labels([[0, 0, 1, 1], [0, 1, 0, 1]])
-        array([0, 1, 2, 3])
+        >>> combine_labels([[0, 0, 1, 1], [0, 1, 0, -1]])
+        array([ 0,  1,  2, -1])
 
-    The ids are a mixed radix code over the sorted values of each column, the first column the most
-    significant. They are not dense: a combination that does not occur leaves its id unused
-    (``relabel_dense`` closes the gaps).
+    The ids are a mixed radix code over the dense labels of each column (``relabel_dense``), the first column the
+    most significant. They are not dense: a combination that does not occur leaves its id unused
+    (``relabel_dense`` closes the gaps). The columns are integer labels; values of other dtypes are labelled first:
+    ``combine_labels([to_labels(a).labels, to_labels(b).labels])``. Combinations beyond int64 are refused with an
+    ``OutOfRangeError``.
     """
     if len(label_arrays) == 0:
         raise ValueError(LABEL_VECTORS_NONE)
-    columns: list[tuple[npt.NDArray[np.int64], int]] = []
+    columns: list[npt.NDArray[np.integer[Any]]] = []
+    radices: list[int] = []
     length: int | None = None
     for labels in label_arrays:
-        arr = np.asanyarray(labels)
+        arr = cast_into_native_order(np.asanyarray(labels))
         if arr.ndim != 1:
             raise ValueError(LABEL_VECTORS_NOT_1D)
         if length is None:
             length = arr.shape[0]
         elif arr.shape[0] != length:
             raise ValueError(LABEL_VECTORS_LENGTHS)
-        columns.append(_dense_codes(arr))
+        dense, uniques = _relabel_integer_labels(_resolve_integer_labels(arr, "combine_labels"))
+        columns.append(dense)
+        radices.append(uniques.shape[0])
     combined = np.zeros(length if length is not None else 0, dtype=np.int64)
+    is_skipped = np.zeros(combined.shape[0], dtype=bool)
     stride = 1
     # the last column is the least significant, so the ids are ordered by the
     # columns as they are given
-    for codes, radix in reversed(columns):
+    for dense, radix in zip(reversed(columns), reversed(radices)):
         if radix > 1 and stride > np.iinfo(np.int64).max // radix:
             raise OutOfRangeError(COMBINED_LABELS_TOO_MANY)
-        combined += codes * stride
+        combined += dense * stride
+        is_skipped |= dense < 0
         stride *= radix
+    combined[is_skipped] = -1
     return combined
 
 
-def label_periods(values: npt.ArrayLike, freq: str = "day") -> Factorization:
+def label_periods(values: npt.ArrayLike, freq: str = "day", *, missing: Any = MISSING_VALUES) -> Factorization:
     """Labels of the calendar periods of the datetimes, and the start of each period.
 
     ``freq`` is ``"year"``, ``"quarter"``, ``"month"``, ``"week"``, ``"day"`` (alias ``"date"``), ``"hour"``,
@@ -300,8 +324,9 @@ def label_periods(values: npt.ArrayLike, freq: str = "day") -> Factorization:
         >>> label_periods(dates, "month").uniques
         array(['2021-05', '2021-06'], dtype='datetime64[M]')
 
-    Quarters start in January, April, July and October; weeks on the Monday of the ISO week. NaT gets the
-    last label. Timezone-aware pandas columns arrive as objects and are refused: convert them first
+    Quarters start in January, April, July and October; weeks on the Monday of the ISO week. The datetimes
+    ``missing`` names (as ``to_labels`` takes it; by default the NaT) get the label -1 and are not among the
+    starts; they are compared with the datetimes before these are cut to their periods. Timezone-aware pandas columns arrive as objects and are refused: convert them first
     (``column.dt.tz_localize(None)``).
     """
     arr = np.asanyarray(values)
@@ -310,14 +335,14 @@ def label_periods(values: npt.ArrayLike, freq: str = "day") -> Factorization:
     if arr.dtype.kind != "M":
         raise ValueError(DATETIMES_NOT_DATETIME.format(dtype=arr.dtype))
     periods = _period_start(arr, freq)
-    uniques, labels = np.unique(periods, return_inverse=True)
-    return Factorization(labels=labels.astype(np.intp, copy=False), uniques=uniques)
-
-
-def _dense_codes(values: npt.NDArray[np.generic]) -> tuple[npt.NDArray[np.int64], int]:
-    """The dense codes of the values in sorted order, counted from zero, and the number of distinct values."""
-    uniques, codes = np.unique(values, return_inverse=True)
-    return codes.astype(np.int64, copy=False), uniques.shape[0]
+    is_missing = find_missing_labelled(arr, resolve_missing_values(missing))
+    if is_missing is None or not is_missing.any():
+        uniques, labels = np.unique(periods, return_inverse=True)
+        return Factorization(labels=labels.astype(np.intp, copy=False), uniques=uniques)
+    uniques, kept_labels = np.unique(periods[~is_missing], return_inverse=True)
+    labels = np.full(arr.shape[0], -1, dtype=np.intp)
+    labels[~is_missing] = kept_labels
+    return Factorization(labels=labels, uniques=uniques)
 
 
 # the periods a datetime can be grouped into, and the unit they are floored to

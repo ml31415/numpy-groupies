@@ -28,7 +28,12 @@ from numpy_groupies.tests.labeling.helpers import (
     key_columns,
     shaped_key_columns,
 )
-from numpy_groupies.validation import LABELS_DO_NOT_FIT_PREFIX, LABELS_DTYPE_NOT_INTEGER, TO_LABELS_REFUSED
+from numpy_groupies.validation import (
+    LABEL_OF_MISSING_NOT_UNSIGNED,
+    LABELS_DO_NOT_FIT_PREFIX,
+    LABELS_DTYPE_NOT_INTEGER,
+    TO_LABELS_REFUSED,
+)
 
 
 @njit_stable
@@ -44,16 +49,32 @@ def _factorize_jitted(values, sort=False):
 
 
 @njit_stable
+def _label_every_value_jitted(values, sort=False):
+    result = to_labels(values, sort=sort, missing=())
+    return result.labels, result.uniques
+
+
+@njit_stable
+def _label_but_minus_one_jitted(values):
+    return to_labels(values, missing=-1).labels
+
+
+@njit_stable
 def _labels_of_dtypes_jitted(values, sort=False):
-    """The labels in a numpy type, in a dtype and in the default one."""
-    unsigned = to_labels(values, sort=sort, dtype=np.uint16)
-    signed = factorize(values, sort=sort, dtype=np.dtype(np.int32))
-    return unsigned.labels, signed.labels, to_labels(values, sort=sort).labels
+    """The labels in a numpy type, in a dtype and in the default one, every value labelled."""
+    unsigned = to_labels(values, sort=sort, missing=(), dtype=np.uint16)
+    signed = factorize(values, sort=sort, missing=None, dtype=np.dtype(np.int32))
+    return unsigned.labels, signed.labels, to_labels(values, sort=sort, missing=()).labels
 
 
 @njit_stable
 def _labels_int8_jitted(values):
     return to_labels(values, dtype=np.int8).labels
+
+
+@njit_stable
+def _labels_uint8_jitted(values):
+    return to_labels(values, dtype=np.uint8).labels
 
 
 @njit_stable
@@ -74,11 +95,16 @@ def threads(request):
 # the jitted callers
 
 
-@pytest.mark.parametrize("call", [_to_labels_jitted, _factorize_jitted], ids=["to_labels", "factorize"])
+@pytest.mark.parametrize(
+    ("call", "missing"),
+    [(_to_labels_jitted, "default"), (_factorize_jitted, "default"), (_label_every_value_jitted, "nothing")],
+    ids=["to_labels", "factorize", "missing=()"],
+)
 @pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
 @pytest.mark.parametrize("column", [name for name in SMALL_COLUMN_NAMES if name not in NO_NUMBA_TYPE])
-def test_jitted_matches_reference(small_columns, small_column_labels, column, sort, call):
-    assert_same_labelling(call(small_columns[column], sort), small_column_labels(column, sort))
+def test_jitted_matches_reference(small_columns, small_column_labels, column, sort, call, missing):
+    """The default of ``missing`` and ``missing=()``, the two a jitted call takes."""
+    assert_same_labelling(call(small_columns[column], sort), small_column_labels(column, sort, missing))
 
 
 def test_jitted_table_growth(rng):
@@ -87,13 +113,17 @@ def test_jitted_table_growth(rng):
 
 
 @pytest.mark.parametrize(
-    "values, words",
-    [(np.zeros((2, 2)), "1d array"), (np.zeros(2, dtype=np.dtype([("a", "i8")])), "no labelling of")],
-    ids=["two dimensions", "a dtype without a labelling"],
+    "call, values, words",
+    [
+        (_to_labels_jitted, np.zeros((2, 2)), "1d array"),
+        (_to_labels_jitted, np.zeros(2, dtype=np.dtype([("a", "i8")])), "no labelling of"),
+        (_label_but_minus_one_jitted, np.zeros(2, dtype=np.int64), "takes missing= as its default or ()"),
+    ],
+    ids=["two dimensions", "a dtype without a labelling", "missing of the caller"],
 )
-def test_jitted_refuses_bad_input(values, words):
-    with pytest.raises(nb.errors.TypingError, match=words):
-        _to_labels_jitted(values)
+def test_jitted_refuses_bad_input(call, values, words):
+    with pytest.raises(nb.errors.TypingError, match=re.escape(words)):
+        call(values)
 
 
 @pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
@@ -109,6 +139,8 @@ def test_jitted_refuses_dtype_of_labels():
     assert _labels_int8_jitted(np.zeros(128)).dtype == np.int8
     with pytest.raises(OutOfRangeError, match=re.escape(LABELS_DO_NOT_FIT_PREFIX + "int8.")):
         _labels_int8_jitted(np.zeros(129))
+    with pytest.raises(OutOfRangeError, match=re.escape(LABEL_OF_MISSING_NOT_UNSIGNED.format(dtype="uint8"))):
+        _labels_uint8_jitted(np.array([1.0, np.nan]))
     refusal = TO_LABELS_REFUSED.format(error=LABELS_DTYPE_NOT_INTEGER.format(dtype=np.dtype(np.float64)))
     with pytest.raises(nb.errors.TypingError, match=re.escape(refusal)):
         _labels_float_jitted(np.zeros(2))
