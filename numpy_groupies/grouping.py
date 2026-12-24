@@ -175,7 +175,7 @@ def _find_missing(uniques: npt.NDArray[Any]) -> npt.NDArray[np.bool_] | None:
     return None
 
 
-def _label_key(key: KeyColumn, sort: bool, dropna: bool) -> tuple[npt.NDArray[np.intp], npt.NDArray[Any], bool]:
+def _label_key(key: KeyColumn, sort: bool, dropna: bool) -> _LabelledKey:
     """The labels of one key column, its uniques, and whether rows are dropped (label ``len(uniques)``)."""
     values = key.values
     # objects with a missing one among them do not sort: they are ordered below
@@ -254,7 +254,7 @@ def label_keys(
         raise ValueError(LABEL_KEYS_NONE)
     names = [key.name for key in keys]
     n_rows = len(keys[0].values)
-    labelled, is_taken = _label_each_key(keys, sort=sort, dropna=dropna, label=label)
+    labelled, is_taken = _label_each_key(keys, n_rows, sort=sort, dropna=dropna, label=label)
     if len(keys) == 1:
         combined, uniques, has_dropped = labelled[0]
         n_combinations = len(uniques)
@@ -283,10 +283,9 @@ def label_keys(
 
 
 def _label_each_key(
-    keys: Sequence[KeyColumn], *, sort: bool, dropna: bool, label: bool | None
+    keys: Sequence[KeyColumn], n_rows: int, *, sort: bool, dropna: bool, label: bool | None
 ) -> tuple[list[_LabelledKey], list[bool]]:
     """The labels, uniques and dropped flag of every key, and whether its values are taken as labels as they are."""
-    n_rows = len(keys[0].values)
     labelled: list[_LabelledKey] = []
     is_taken: list[bool] = []
     for key in keys:

@@ -430,6 +430,7 @@ class _SourceWalk:
                 self.reach(f"{module}.{imported_name}", imported, frozenset())
 
     def is_of_package(self, obj: Any) -> bool:
+        """Whether the object comes from a module of the package of the walked function."""
         module = getattr(obj, "__module__", None)
         return isinstance(module, str) and module.split(".")[0] == self.package
 
