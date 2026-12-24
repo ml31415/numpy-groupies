@@ -1166,6 +1166,20 @@ def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dt
     assert_equal_by_parts(actual, desired)
 
 
+def test_arg_reductions_name_position_in_input(impl):
+    """An arg reduction names a position in the input; a group holding a nan takes the fill value."""
+    group_idx = np.array([1, 2, 0, 1, 0, 2])  # the labels are out of order and
+    a = np.array([np.nan, 5.0, 3.0, 7.0, 1.0, 9.0])  # a nan poisons group 1
+    for func, desired in (
+        ("argmin", [4, -1, 1]),  # group 0: 1.0 at 4, group 2: 5.0 at 1
+        ("argmax", [2, -1, 5]),  # group 0: 3.0 at 2, group 2: 9.0 at 5
+        ("nanargmin", [4, 3, 1]),  # group 1 keeps 7.0 at 3 once the nan is gone
+        ("nanargmax", [2, 3, 5]),
+    ):
+        actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=3))
+        np.testing.assert_array_equal(actual, desired, err_msg=func)
+
+
 @pytest.mark.parametrize("func", ["sum", "mean", "all", "len", "argmax", "min", "sort"])
 def test_none_is_refused_where_no_result_holds_it(impl, func):
     """``fill_value=None`` is a value only an object answer holds; the default is ``DEFAULT_FILL_VALUE``."""
