@@ -5,9 +5,10 @@ import numpy as np
 import pytest
 
 from numpy_groupies.npg_numba import aggregate
+from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.ops import moments
 from numpy_groupies.tests.mt.helpers import MOMENTS, N_GROUPS, N_VALUES, is_planned_parallel, run_both_ways
-from numpy_groupies.validation import EXACT_FLOAT64_INTEGER_LIMIT, MOMENTS_NOT_FOR_COMPLEX
+from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX
 
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
@@ -48,13 +49,23 @@ def _reference_moment(group_idx: np.ndarray, values: np.ndarray, func: str, n_gr
     return out
 
 
-def test_moments_take_parallel_path(data):
+# the bytes of the state per group of the drivers of floats and of integers
+_FLOAT64_LAYOUT = StateLayout(np.dtype(np.float64), np.dtype(np.float64), np.dtype(np.float64))
+_INT64_LAYOUT = StateLayout(np.dtype(np.float64), np.dtype(np.float64), np.dtype(np.int64))
+_STATE_BYTES = {
+    "floats": moments.skew_k.plain.state_bytes_per_group_of(_FLOAT64_LAYOUT),
+    "integers": moments.skew_k.plain.integer_drivers.state_bytes(_INT64_LAYOUT),
+}
+
+
+@pytest.mark.parametrize("state_bytes", list(_STATE_BYTES.values()), ids=list(_STATE_BYTES))
+def test_moments_take_parallel_path(data, state_bytes):
     # the tests below compare the two paths with each other, and they would
     # compare the sequential path with itself if the cost model kept the
     # call single threaded - the state of the moments is the widest of the
     # package, and the model counts it
     _group_idx, values = data
-    assert is_planned_parallel(N_GROUPS, 2, len(values), 5)
+    assert is_planned_parallel(N_GROUPS, 2, len(values), state_bytes=state_bytes)
 
 
 @pytest.mark.parametrize("func", MOMENTS)
@@ -75,58 +86,31 @@ def test_moments_of_every_group_are_moments_of_group(func, group_data):
     np.testing.assert_allclose(parallel, desired, rtol=1e-9, atol=1e-9, equal_nan=True)
 
 
+_INT64 = np.iinfo(np.int64)
+_UINT64 = np.iinfo(np.uint64)
+# integers whose ``n * x - S`` int64 holds, the ones of every size of int64 and uint64, which it holds only within
+# the bounds of their group, and integers of 32 bits
+_INTEGER_VALUES = {
+    "small int64": lambda rng: rng.integers(-1000, 1000, N_VALUES, endpoint=True),
+    "int64 of every size": lambda rng: rng.integers(_INT64.min, _INT64.max, N_VALUES, endpoint=True),
+    "uint64 of every size": lambda rng: rng.integers(0, _UINT64.max, N_VALUES, dtype=np.uint64, endpoint=True),
+    "int32": lambda rng: rng.integers(-(2**31), 2**31, N_VALUES).astype(np.int32),
+}
+
+
+@pytest.mark.parametrize("values_of", list(_INTEGER_VALUES.values()), ids=list(_INTEGER_VALUES))
 @pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["every row", "half the rows skipped"])
 @pytest.mark.parametrize("func", ["skew", "kurt"])
-def test_moments_keep_result_of_integer_input(func, skip_negative_idx, rng):
-    # the integer input is tracked by the extrema that feed the exactness
-    # gate, and the extrema of the chunks have to be folded as well; the gate
-    # counts the rows in a group, which the counts of the chunks fold to: the
-    # values of the rows kept are as large as the gate lets them be, the
-    # skipped rows would push them beyond it
+def test_moments_keep_result_of_integer_input(func, skip_negative_idx, values_of, rng):
+    # the chunks of integer input sum their groups exactly and fold the sums,
+    # and add up the powers of the exact deviations from the mean of the
+    # whole group; a skipped row is in no sum
     group_idx = rng.integers(0, N_GROUPS, N_VALUES)
-    bound = 1000
     if skip_negative_idx:
         group_idx[::2] = -1
-        bound = EXACT_FLOAT64_INTEGER_LIMIT // (N_VALUES // 2)
-    values = rng.integers(-bound, bound, N_VALUES, endpoint=True)
+    values = values_of(rng)
     parallel, sequential = run_both_ways(group_idx, values, func, skip_negative_idx=skip_negative_idx)
-    np.testing.assert_allclose(parallel, sequential, rtol=1e-9, atol=1e-9, equal_nan=True)
-
-
-def test_fold_of_moments_takes_over_extrema_of_empty_chunk():
-    # A chunk that received no value at all has no extrema: its scratch is
-    # never seeded, and it holds whatever the allocator left there.  The
-    # fold of two such states has to take the extrema of the one that has
-    # values, and it has to leave the ones of the other alone.
-
-    def state(count: int, low: int, high: int) -> np.ndarray:
-        return moments.MomentState(
-            np.zeros(1),
-            np.zeros(1),
-            np.zeros(1),
-            np.zeros(1),
-            np.zeros(1),
-            np.array([count], np.int64),
-            np.array([low]),
-            np.array([high]),
-        )
-
-    # the accumulator has no values: the extrema of the other chunk are
-    # taken over as they are, the ones of the allocator left behind are not
-    # compared with anything - the garbage is the way round here, so that a
-    # comparison of the two would keep it
-    acc = state(0, -999, 999)
-    moments._moment_combine(acc, state(5, 7, -7), 0.0, 0)
-    assert acc.low[0] == 7
-    assert acc.high[0] == -7
-    assert acc.counts[0] == 5
-
-    # the other chunk has no values: its extrema are left out of the fold
-    acc = state(5, 7, -7)
-    moments._moment_combine(acc, state(0, 999, -999), 0.0, 0)
-    assert acc.low[0] == 7
-    assert acc.high[0] == -7
-    assert acc.counts[0] == 5
+    np.testing.assert_allclose(parallel, sequential, rtol=1e-10, atol=0, equal_nan=True)
 
 
 @pytest.mark.parametrize("func", MOMENTS)

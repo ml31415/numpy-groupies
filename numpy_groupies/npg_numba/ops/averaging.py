@@ -3,12 +3,11 @@
 The mean of integers is exact: every group sum is kept in two int64 words
 (``npg_numba.words``) and divided once.  Var and std of integers check,
 between the passes, that the exact centering fits int64 (``OverflowError``,
-the same inputs in every implementation).  The extrema the checks read are
-tracked here for the moments of ``ops.moments`` as well.
+the same inputs in every implementation).
 """
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import Any, NamedTuple
 
 import numba as nb
 import numpy as np
@@ -35,9 +34,6 @@ from numpy_groupies.validation import (
     INT64_MIN,
     variance_span_overflow_message,
 )
-
-if TYPE_CHECKING:
-    from numpy_groupies.npg_numba.ops.moments import MomentState
 
 
 # A function with an @register_overload implementation has no body of its own: numba
@@ -583,7 +579,7 @@ def _std_state_bytes(layout: StateLayout) -> int:
     return layout.out_dtype.itemsize + _INT64_BYTES + layout.aux_dtype.itemsize + layout.in_dtype.itemsize
 
 
-def seed_extrema(st: "StdState | MomentState", a: npt.NDArray[np.number]) -> None:
+def seed_extrema(st: "StdState", a: npt.NDArray[np.number]) -> None:
     """Seed the global extrema of the limit checks with the first value."""
     if len(a) > 0:
         st.low[0] = a[0]

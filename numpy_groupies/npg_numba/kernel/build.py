@@ -120,6 +120,16 @@ def _raise_fault(fault: int, n_groups: int, skip_negative_idx: bool) -> None:
         raise_too_large_for_size(n_groups)
 
 
+class IntegerDrivers(NamedTuple):
+    """The drivers of an operation for integers and flags, of both variants
+    (they have no nan): the sequential one, the parallel one and the bytes of
+    their state per group."""
+
+    driver: Callable[..., AResult]
+    mt_driver: Callable[..., AResult]
+    state_bytes: Callable[[StateLayout], int]
+
+
 class KernelHandle(NamedTuple):
     """The compiled artifact of one operation variant."""
 
@@ -162,6 +172,8 @@ class KernelHandle(NamedTuple):
     # it is an integer one, computing in the aux dtype: the running kernels of
     # ``build_kernel``
     narrows_at_write: bool = False
+    # the drivers of integers and flags, where the operation has its own
+    integer_drivers: IntegerDrivers | None = None
 
 
 class KernelPair(NamedTuple):
@@ -208,6 +220,7 @@ def build_kernel(
     doc: str | None = None,
     tick_kernel: TickKernel | None = None,
     string_driver: Callable[..., AResult] | None = None,
+    integer_drivers: IntegerDrivers | None = None,
 ) -> KernelPair:
     """The plain and (unless ``nans=False``) the nan variant of an operation,
     composed from jitted building blocks (``kernel`` module docstring).
@@ -220,7 +233,9 @@ def build_kernel(
     ``string_driver`` is the sequential driver of both variants for strings,
     which have no nan: the python call and the typing function of the kernel
     pick it by the type of the values, and the driver of the numbers stays
-    as the building blocks compose it.
+    as the building blocks compose it.  ``integer_drivers`` take the place of
+    the composed drivers for integers and flags in the same way, the parallel
+    one included.
     """
     init_c = njit_stable(init)
     state_bytes_per_group_of = state_bytes if state_bytes is not None else _proxy_state_bytes
@@ -472,6 +487,16 @@ def build_kernel(
                 _raise_fault(fault, n_groups, skip_negative_idx)
                 return finish_pass(acc, n_groups, n_values, fill_value, extra)
 
+        integer_call = None
+        if integer_drivers is not None:
+            integer_call = build_driver_call(
+                integer_drivers.driver,
+                integer_drivers.mt_driver,
+                MT_MIN_VALUES,
+                integer_drivers.state_bytes,
+                True,
+                n_extras,
+            )
         call = build_driver_call(
             driver,
             mt_driver,
@@ -480,6 +505,7 @@ def build_kernel(
             mt_driver is not None,
             n_extras,
             string_driver,
+            integer_call,
         )
         stub = make_stub(
             op_name,
@@ -491,6 +517,7 @@ def build_kernel(
             tick=tick_call(op_name, tick_kernel, nan_variant),
             tick_python=tick_python_call(tick_kernel, nan_variant),
             string_driver=string_driver,
+            integer_driver=integer_drivers.driver if integer_drivers is not None else None,
         )
         return KernelHandle(
             call=call,
@@ -511,6 +538,7 @@ def build_kernel(
             mt_min_values=MT_MIN_VALUES if mt_driver is not None else 0,
             state_bytes_per_group_of=state_bytes_per_group_of,
             narrows_at_write=nton,
+            integer_drivers=integer_drivers,
         )
 
     plain = build(False)

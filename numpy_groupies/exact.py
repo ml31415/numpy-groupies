@@ -1,4 +1,4 @@
-"""The exact mean of integers where float64 would round it, the cut of an exact quotient towards zero
+"""The exact sum and mean of integers where float64 would round them, the cut of an exact quotient towards zero
 that the mean, median and quantile of temporal values take, and the tick between two ticks
 (``interpolate_ticks``)."""
 
@@ -48,21 +48,14 @@ def interpolate_ticks(lower: int, upper: int, gamma: float) -> int:
     return cut_towards_zero(lower + quotient, remainder != 0)
 
 
-def exact_integer_group_mean(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.integer],
-    size: int,
-    fill_value: AScalar | DefaultFillMarker,
-    dtype: np.dtype,
-) -> npt.NDArray[np.inexact] | npt.NDArray[np.integer]:
-    """The mean of every group of integer values, exact where float64 would round it (e.g. datetime64 ticks
-    beyond +/-2**53).
+def exact_integer_group_sums(
+    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.integer], size: int
+) -> tuple[npt.NDArray[np.object_], npt.NDArray[np.intp]]:
+    """The exact sum of every group of 64-bit integer values, as python integers, and the count of every group.
 
     32-bit limbs (16-bit above 2**21 values, so that limb sums stay exact in float64) are summed with
-    ``bincount`` and combined as python integers.  An integer dtype (the ticks of dates and durations)
-    gets the exact quotient cut towards zero (``cut_towards_zero``); any other dtype the quotient rounded
-    once to float64 and cast.  Example: the mean of ``[2**60 + 128] * 16 + [2**60 + 129]`` is
-    ``2**60 + 128 + 1/17``, which rounds to ``2**60 + 256``.
+    ``bincount`` and combined as python integers.  Example: the sum of ``[2**63 - 1, 2**63 - 1]`` is
+    ``2**64 - 2``.
     """
     u = np.ascontiguousarray(a).view(np.uint64)
     width = 32 if len(group_idx) * (2**32 - 1) <= EXACT_FLOAT64_INTEGER_LIMIT else 16
@@ -85,6 +78,25 @@ def exact_integer_group_mean(
         # two's complement: one 2**64 too many per negative value
         negatives = np.bincount(group_idx, weights=u >= np.uint64(2**63), minlength=size)
         total -= negatives.astype(np.int64).astype(object) << 64
+    return total, counts
+
+
+def exact_integer_group_mean(
+    group_idx: npt.NDArray[np.integer],
+    a: npt.NDArray[np.integer],
+    size: int,
+    fill_value: AScalar | DefaultFillMarker,
+    dtype: np.dtype,
+) -> npt.NDArray[np.inexact] | npt.NDArray[np.integer]:
+    """The mean of every group of integer values, exact where float64 would round it (e.g. datetime64 ticks
+    beyond +/-2**53).
+
+    The sums are exact (``exact_integer_group_sums``).  An integer dtype (the ticks of dates and durations)
+    gets the exact quotient cut towards zero (``cut_towards_zero``); any other dtype the quotient rounded
+    once to float64 and cast.  Example: the mean of ``[2**60 + 128] * 16 + [2**60 + 129]`` is
+    ``2**60 + 128 + 1/17``, which rounds to ``2**60 + 256``.
+    """
+    total, counts = exact_integer_group_sums(group_idx, a, size)
     present = counts > 0
     if not np.issubdtype(dtype, np.integer):
         is_default_fill = fill_value is None or isinstance(fill_value, DefaultFillMarker)

@@ -208,6 +208,10 @@ _FROM_NJIT_CASES = [
     ("kurt", {}, [0, 0, 0, 0, 1, 1, 1, 1], [1.0, 2.0, 3.0, 10.0, 1.0, 2.0, 3.0, 4.0]),
     # float32 values whose running means are halves float32 does not hold: the moments are computed in float64
     ("kurt", {}, [0, 0, 0, 0], (2.0**23 + np.array([0.0, 1.0, 2.0, 9.0])).astype(np.float32)),
+    # integers float64 does not tell apart, and flags: the moments of their exact deviations from the mean
+    ("skew", {}, [0, 0, 0, 0, 1, 1, 1], 2**62 + np.array([0, 1, 3, 7, 0, 5, 9])),
+    ("nankurt", {}, [0, 0, 0, 0, 1, 1, 1, 1], np.array([0, 1, 2**64 - 1, 2**63, 5, 5, 6, 2**64 - 2], dtype=np.uint64)),
+    ("kurt", {}, [0, 0, 0, 0, 1, 1, 1, 1], [True, False, False, False, True, True, False, True]),
     ("median", {}, [0, 0, 1], [1 + 2j, 3 + 4j, 5 + 6j]),
     ("quantile", {"q": 0.5}, [0, 0, 1], [1 + 2j, 3 + 4j, 5 + 6j]),
     ("quantile", {"q": 0.5}, [0, 0, 1], [1 + 2j, complex(np.nan, 4.0), 5 + 6j]),

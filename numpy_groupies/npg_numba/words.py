@@ -1,5 +1,6 @@
 """The arithmetic of integers held in two words, for the kernels: the exact
-sums of the mean and the exact distances between ticks.
+sums of the mean and of the moments, the exact deviations of the moments and
+the exact distances between ticks.
 
 A sum is ``high * 2**64 + low`` in two int64: ``low`` is the sum wrapped into
 int64, ``high`` counts the wraps (+1 up, -1 down).  The low word adds as uint64
@@ -30,6 +31,9 @@ _SIGN_BIT = np.uint64(9223372036854775808)
 _SIGN_SHIFT = np.uint64(63)
 _ONE = np.uint64(1)
 _ZERO = np.uint64(0)
+# the bits of a half word, and the largest number it holds
+_HALF_SHIFT = np.uint64(32)
+_HALF_MASK = np.uint64(0xFFFFFFFF)
 # the bits the long division of the rounding draws at the least: the 53 of a
 # float64, the bit that rounds them and one below it
 _ROUNDING_FLOOR = np.uint64(2**54)
@@ -193,6 +197,23 @@ def _divide_words(high: np.uint64, low: np.uint64, divisor: np.uint64) -> tuple[
 
 
 @njit_stable
+def divide_words(high: np.uint64, low: np.uint64, divisor: np.uint64) -> tuple[np.uint64, np.uint64]:
+    """Quotient and remainder of ``high * 2**64 + low`` by ``divisor``; assumes
+    ``high < divisor < 2**63``.  A divisor below 2**32 divides the 32-bit
+    halves of the low word in two machine divisions (each dividend stays below
+    ``divisor * 2**32``), a larger one goes bit by bit (``_divide_words``)."""
+    if high == _ZERO:
+        return low // divisor, low % divisor
+    if divisor > _HALF_MASK:
+        return _divide_words(high, low, divisor)
+    upper = (high << _HALF_SHIFT) | (low >> _HALF_SHIFT)
+    upper_quotient = upper // divisor
+    lower = ((upper - upper_quotient * divisor) << _HALF_SHIFT) | (low & _HALF_MASK)
+    lower_quotient = lower // divisor
+    return (upper_quotient << _HALF_SHIFT) | lower_quotient, lower - lower_quotient * divisor
+
+
+@njit_stable
 def cut_mean_of_words(high: int, low: int, count: int) -> tuple[bool, np.uint64]:
     """Sign and floor of the magnitude of the exact mean (the tick of the mean
     of dates); assumes ``0 < count < 2**63``."""
@@ -251,6 +272,41 @@ def round_mean_of_words(high: int, low: int, count: int) -> float:
         exact: float = np.float64(low) / np.float64(count)
         return exact
     return _exact_mean_of_words(high, low, count)
+
+
+@njit_stable
+def round_scaled_distance(negative: bool, distance: np.uint64, count: int, remainder: int) -> float:
+    """``count * d - remainder`` rounded once to float64, of ``d`` given by its
+    sign and its magnitude ``distance``; assumes ``0 <= remainder < count`` and,
+    for a positive ``d``, ``distance >= 1``.  The product is formed in two
+    words, and the bits shifted out below the 64 kept are one sticky bit."""
+    product_high, product_low = multiply_words(distance, np.uint64(count))
+    remainder_bits = np.uint64(remainder)
+    if negative:
+        # -(count * |d| + remainder)
+        total_low = product_low + remainder_bits
+        if total_low < product_low:
+            product_high += _ONE
+        product_low = total_low
+    else:
+        if product_low < remainder_bits:
+            product_high -= _ONE
+        product_low = product_low - remainder_bits
+    magnitude: float
+    if product_high == _ZERO:
+        magnitude = np.float64(product_low)
+    else:
+        shift = 0
+        top = product_high
+        while top != _ZERO:
+            top = top >> _ONE
+            shift += 1
+        whole, has_remainder = shift_words_right(product_high, product_low, shift)
+        if has_remainder:
+            # far below the 53 bits kept: the rounding sees that a rest was left
+            whole |= _ONE
+        magnitude = math.ldexp(np.float64(whole), shift)
+    return -magnitude if negative else magnitude
 
 
 @njit_stable

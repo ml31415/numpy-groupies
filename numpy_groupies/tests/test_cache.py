@@ -47,7 +47,7 @@ from numpy_groupies.cache import (
 from numpy_groupies.npg_numba import jit, words
 from numpy_groupies.npg_numba.jit import _OVERLOADS, _ProcessSafeCacheFile, cache_revision, njit_stable
 from numpy_groupies.npg_numba.kernel import checks
-from numpy_groupies.npg_numba.ops import averaging, moments
+from numpy_groupies.npg_numba.ops import averaging, exact_moments
 from numpy_groupies.tests.helpers import compose_import_blocker
 
 PACKAGE = package_dir()
@@ -661,7 +661,7 @@ def test_overload_implementations_are_registered():
 
     for stub in (
         averaging.track_extrema,
-        moments._mean_limit_check,
+        exact_moments.order_bits,
         averaging._span_limit_check,
         averaging._mean_state,
         words.split_into_words,

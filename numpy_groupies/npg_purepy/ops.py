@@ -76,8 +76,8 @@ def _median(x: Sequence[Any]) -> Any:
 
 
 def _skew(x: Sequence[Any]) -> Any:
-    """The skewness of the values of one group, pandas-corrected for size. Of python ints also where the other
-    implementations refuse them, beyond 2**53: their deviations from the mean are exact (``compute_deviations``)."""
+    """The skewness of the values of one group, pandas-corrected for size. Of python ints of any size from their
+    exact deviations from the mean (``compute_deviations``)."""
     n = len(x)
     if n < 3:
         return float("nan")

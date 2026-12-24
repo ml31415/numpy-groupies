@@ -26,6 +26,48 @@ def test_every_group(impl, block, func, values):
     assert_matches_the_group_loop(impl, block.group_idx, getattr(block, values), func, block.size)
 
 
+_INT64 = np.iinfo(np.int64)
+_UINT64 = np.iinfo(np.uint64)
+# the moments of integers and flags are those of their exact deviations from the mean of the group, whatever the
+# size of the integers: values float64 does not tell apart, the ends of int64 and of uint64 in one group, timestamps
+# in nanoseconds, and flags
+_INTEGERS_OF_EVERY_SIZE = [
+    *(
+        (func, [0] * 10 + [1] * 4, 2**62 + np.array([0, 0, 0, 0, 0, 0, 2, 2, 3, 3, 0, 4, 4, 4]), None)
+        for func in _MOMENTS
+    ),
+    *(
+        (
+            func,
+            [0] * 4 + [1] * 4,
+            np.array([_INT64.min, -1, 0, _INT64.max, _INT64.min, _INT64.min, _INT64.max, 5]),
+            None,
+        )
+        for func in _MOMENTS
+    ),
+    *(
+        (
+            func,
+            [0] * 4 + [1] * 4,
+            np.array([0, 1, _UINT64.max, 2**63, _UINT64.max, 0, _UINT64.max - 7, 2**63 - 1], dtype=np.uint64),
+            None,
+        )
+        for func in ("skew", "nankurt")
+    ),
+    ("skew", [0] * 5, 1_700_000_000_123_456_789 + np.array([0, 17, 4_000, 1_000_000_000, 123]), None),
+    ("kurt", [0] * 5, 1_700_000_000_123_456_789 + np.array([0, 17, 4_000, 1_000_000_000, 123]), None),
+    ("skew", [0] * 3 + [1] * 4, np.array([True, False, False, True, True, False, True]), None),
+    ("nankurt", [0] * 3 + [1] * 4, np.array([True, False, False, True, True, False, True]), None),
+]
+# the smallest groups of integers beyond 2**53 have no moment, a group of equal ones the moment 0
+_FEW_OR_EQUAL_INTEGERS = [
+    *(
+        (func, [0, 1, 1, 2, 2, 2, 3, 3, 3, 3], 2**62 + np.array([5, 1, 2, 1, 2, 4, 3, 3, 3, 3]), None)
+        for func in ("skew", "kurt")
+    ),
+    ("nanskew", [0] * 6, np.full(6, _INT64.max), None),
+    ("kurt", [0] * 5, np.full(5, _UINT64.max, dtype=np.uint64), None),
+]
 # (func, group_idx, values, size)
 _GROUP_CASES = [
     *((func, [0] * 4 + [1] * 8, np.array([1, 2, 3, 4, 10, 20, 30, 40, 50, 60, 70, 80]), None) for func in _MOMENTS),
@@ -52,6 +94,8 @@ _GROUP_CASES = [
     ("nanskew", [0] * 4, np.array([1e120, -1e120, 0.0, 3e120]), None),
     ("skew", [0] * 4, np.array([1e-110, -1e-110, 0.0, 3e-110]), None),
     ("kurt", [0] * 4, np.array([1e-100, -1e-100, 0.0, 3e-100]), None),
+    *_INTEGERS_OF_EVERY_SIZE,
+    *_FEW_OR_EQUAL_INTEGERS,
 ]
 
 
