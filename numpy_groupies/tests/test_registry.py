@@ -152,22 +152,20 @@ def _the_support_matrix_of_the_docs():
     docs = Path(__file__).parents[2] / "docs" / "functions.md"
     if not docs.exists():  # pragma: no cover - the docs are not in the wheel
         pytest.skip("the docs are not there")
-    columns = []
-    rows = []
-    for line in docs.read_text().splitlines():
-        # the first cell names one function or several, each in backticks;
-        # the rows of the nan-variants and of the custom callables name no
-        # function of their own, and their marks carry a footnote
-        match = re.match(r"\|\s*(`[^|]+`)\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|", line)
-        if match is None:
-            if not columns:
-                # the head of the table names the backends in its columns
-                head = re.match(r"\|\s*Function\s*\|(.+)\|", line)
-                if head and "numba" in head.group(1):
-                    columns = [name.strip() for name in head.group(1).split("|")]
-            continue
-        names, numpy, numba, purepy = match.groups()
-        rows.append((tuple(n.strip().strip("`") for n in names.split(",")), numpy, numba, purepy))
+    lines = docs.read_text().splitlines()
+    # the head of the table names the backends in its columns
+    heads = (re.match(r"\|\s*Function\s*\|(.+)\|", line) for line in lines)
+    head = next((match for match in heads if match and "numba" in match.group(1)), None)
+    columns = [] if head is None else [name.strip() for name in head.group(1).split("|")]
+    # the first cell names one function or several, each in backticks;
+    # the rows of the nan-variants and of the custom callables name no
+    # function of their own, and their marks carry a footnote
+    matches = (re.match(r"\|\s*(`[^|]+`)\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|", line) for line in lines)
+    rows = [
+        (tuple(n.strip().strip("`") for n in match.group(1).split(",")), *match.group(2, 3, 4))
+        for match in matches
+        if match
+    ]
     assert rows, "the table of the supported functions is not in the docs"
     return columns, rows
 
