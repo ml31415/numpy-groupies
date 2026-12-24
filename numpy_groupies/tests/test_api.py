@@ -16,9 +16,9 @@ import numba as nb
 import numpy as np
 import pytest
 
-from numpy_groupies import LossyConversionError, OutOfRangeError, npg_numpy, npg_purepy
+from numpy_groupies import OutOfRangeError, npg_purepy
 from numpy_groupies.fills import default_fill_value
-from numpy_groupies.functions import default_fill_values, has_one_result_per_item, has_position_result
+from numpy_groupies.functions import default_fill_values, has_one_result_per_item
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.registry import fill_value_key, function_names
 from numpy_groupies.tests.helpers import (
@@ -39,18 +39,24 @@ from numpy_groupies.tests.helpers import (
     xfail_when,
 )
 from numpy_groupies.validation import (
+    AXIS_GROUP_IDX_NOT_BROADCAST,
+    AXIS_TOO_LARGE,
     CALLABLE_TAKES_NO_ARGUMENT,
     FILL_NONE_NOT_HELD,
-    FILL_NOT_COUNT,
-    FILL_NOT_POSITION,
     FUNC_NOT_A_FUNCTION,
     FUNCTION_TAKES_NO_ARGUMENT,
+    GROUP_IDX_TOO_MANY_DIMS,
+    NON_INTEGER_GROUP_IDX,
     OUT_ONLY_NUMBA,
+    OUTPUT_SIZE_DIMENSIONS,
+    OUTPUT_SIZE_NOT_SCALAR,
     PUREPY_DTYPE_NOT_PYTHON_NUMBER,
     PUREPY_INTEGER_BEYOND_FLOATS,
     PUREPY_SIZE_NOT_ARRAY,
     RESULT_BEYOND_MEMORY,
     TEMPORAL_VALUES_NOT_SUPPORTED,
+    TOO_LARGE_FOR_SIZE,
+    VALUES_NOT_ONE_DIMENSIONAL,
 )
 
 # the one-out-per-item functions (the cumulative ones, sort) have nothing to fill an absent
@@ -570,14 +576,14 @@ def test_shape_mismatch(impl):
 # same ones.
 _VALIDATION_CASES = [
     # (name, group_idx, a, kwargs, error, message)
-    ("axis too large", np.array([0, 1]), np.zeros((2, 2)), {"axis": 5}, ValueError, "axis arg too large"),
+    ("axis too large", np.array([0, 1]), np.zeros((2, 2)), {"axis": 5}, ValueError, re.escape(AXIS_TOO_LARGE)),
     (
         "a of two dimensions without an axis",
         np.array([0, 1]),
         np.zeros((2, 2)),
         {},
         ValueError,
-        "must be scalar or 1 dimensional",
+        re.escape(VALUES_NOT_ONE_DIMENSIONAL),
     ),
     (
         "labels of another shape than the values",
@@ -585,7 +591,7 @@ _VALIDATION_CASES = [
         np.zeros((2, 2)),
         {"axis": 0},
         ValueError,
-        "cannot be broadcast",
+        re.escape(AXIS_GROUP_IDX_NOT_BROADCAST.format(idx_shape=(2, 3), a_shape=(2, 2))),
     ),
     (
         "a sequence of sizes with flat labels",
@@ -593,7 +599,7 @@ _VALIDATION_CASES = [
         np.array([1.0, 2.0]),
         {"size": (2,)},
         ValueError,
-        "output size must be scalar",
+        re.escape(OUTPUT_SIZE_NOT_SCALAR),
     ),
     (
         "a sequence of sizes of another length",
@@ -601,7 +607,7 @@ _VALIDATION_CASES = [
         np.array([1.0, 2.0]),
         {"size": (2, 2, 2)},
         ValueError,
-        "output dimensions specified",
+        re.escape(OUTPUT_SIZE_DIMENSIONS.format(n_sizes=3, n_dims=2)),
     ),
     # one row of labels per dimension of the answer is as deep as labels ever
     # go - a dimension beyond that names no group in any backend
@@ -611,7 +617,7 @@ _VALIDATION_CASES = [
         np.array([1.0, 2.0, 3.0]),
         {},
         ValueError,
-        "or 2-D with one row",
+        re.escape(GROUP_IDX_TOO_MANY_DIMS),
     ),
     (
         "labels nested three deep in a list",
@@ -619,7 +625,7 @@ _VALIDATION_CASES = [
         np.array([1.0, 2.0]),
         {},
         ValueError,
-        "or 2-D with one row",
+        re.escape(GROUP_IDX_TOO_MANY_DIMS),
     ),
     (
         "labels of three dimensions and the sizes they would ask for",
@@ -627,7 +633,7 @@ _VALIDATION_CASES = [
         np.array([1.0, 2.0, 3.0]),
         {"size": (2, 2, 2)},
         ValueError,
-        "or 2-D with one row",
+        re.escape(GROUP_IDX_TOO_MANY_DIMS),
     ),
     # the cells of labels of two dimensions beyond memory, counted before numpy counts them in intp
     (
@@ -644,7 +650,7 @@ _VALIDATION_CASES = [
         np.array([1.0, 2.0]),
         {},
         TypeError,
-        "must be of integer type",
+        re.escape(NON_INTEGER_GROUP_IDX),
     ),
     (
         "labels that are flags",
@@ -652,7 +658,7 @@ _VALIDATION_CASES = [
         np.array([1.0, 2.0]),
         {},
         TypeError,
-        "must be of integer type",
+        re.escape(NON_INTEGER_GROUP_IDX),
     ),
     (
         "labels that are whole floats in a list",
@@ -660,7 +666,7 @@ _VALIDATION_CASES = [
         [1.0, 2.0],
         {},
         TypeError,
-        "must be of integer type",
+        re.escape(NON_INTEGER_GROUP_IDX),
     ),
     (
         "labels that are flags in a list",
@@ -668,7 +674,7 @@ _VALIDATION_CASES = [
         [1.0, 2.0],
         {},
         TypeError,
-        "must be of integer type",
+        re.escape(NON_INTEGER_GROUP_IDX),
     ),
     (
         "labels beyond the size",
@@ -676,7 +682,7 @@ _VALIDATION_CASES = [
         np.array([1.0, 2.0]),
         {"size": 2},
         ValueError,
-        "too large",
+        re.escape(TOO_LARGE_FOR_SIZE.format(size=2)),
     ),
     (
         "a misspelled argument",
@@ -736,7 +742,7 @@ def test_refused_input_is_refused_in_words_of_package(impl, name, group_idx, a, 
 def test_pure_python_path_refuses_non_sequence_values(values):
     """The pure python path refuses values that are no sequence: a mapping or a set
     yields its keys, a generator is spent by the first look."""
-    with pytest.raises(ValueError, match="must be scalar or 1 dimensional"):
+    with pytest.raises(ValueError, match=re.escape(VALUES_NOT_ONE_DIMENSIONAL)):
         npg_purepy.aggregate(np.array([0, 1]), values, func="sum", size=2)
 
 
@@ -747,14 +753,6 @@ def test_pure_python_path_refuses_temporal_values(dtype):
     a = np.array([10, 20, 30], dtype=np.int64).view(dtype)
     with pytest.raises(NotImplementedError, match=re.escape(TEMPORAL_VALUES_NOT_SUPPORTED)):
         npg_purepy.aggregate(group_idx, a, func="min", size=2)
-
-
-@pytest.mark.parametrize("fill", [np.datetime64("2000-01-01", "s"), np.timedelta64(5, "s")])
-def test_pure_python_path_refuses_temporal_fill_of_numbers(fill):
-    # same kind rule as the other two paths, in the same words
-    group_idx = np.array([0, 0, 1])
-    with pytest.raises(TypeError, match="is no number"):
-        npg_purepy.aggregate(group_idx, [1, 2, 3], func="sum", size=2, fill_value=fill)
 
 
 @pytest.mark.parametrize("func", ["sum", "array", _first_value], ids=["sum", "array", "callable"])
@@ -1160,104 +1158,6 @@ def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dt
     desired = aggregate_ref(group_idx, a, func=getattr(func, "py_func", func), size=3, **kwargs)
     assert desired.dtype == np.dtype(dtype)
     assert_equal_by_parts(actual, desired)
-
-
-def test_arg_reductions_name_position_in_input(impl):
-    """An arg reduction names a position in the input; a group holding a nan takes the fill value."""
-    group_idx = np.array([1, 2, 0, 1, 0, 2])  # the labels are out of order and
-    a = np.array([np.nan, 5.0, 3.0, 7.0, 1.0, 9.0])  # a nan poisons group 1
-    for func, desired in (
-        ("argmin", [4, -1, 1]),  # group 0: 1.0 at 4, group 2: 5.0 at 1
-        ("argmax", [2, -1, 5]),  # group 0: 3.0 at 2, group 2: 9.0 at 5
-        ("nanargmin", [4, 3, 1]),  # group 1 keeps 7.0 at 3 once the nan is gone
-        ("nanargmax", [2, 3, 5]),
-    ):
-        actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=3))
-        np.testing.assert_array_equal(actual, desired, err_msg=func)
-
-
-# the fills of a position and of a count, and the exception they are refused
-# with - none for a fill that is taken: a whole number, of any type
-_POSITION_FILLS = [
-    (5, None),
-    (np.int32(5), None),
-    (np.uint8(5), None),
-    (-1, None),
-    (True, None),
-    (np.bool_(True), None),
-    # a 0-d array is the scalar it holds
-    (np.array(5), None),
-    (5.0, None),
-    (np.float32(2), None),
-    (5 + 0j, None),
-    (np.nan, LossyConversionError),
-    (1.5, LossyConversionError),
-    # an infinity is beyond every integer
-    (np.inf, OutOfRangeError),
-    (5 + 1j, TypeError),
-    ("x", TypeError),
-    ([1], TypeError),
-    ((1,), TypeError),
-    (np.array([1]), TypeError),
-    (Fraction(5), TypeError),
-    (np.timedelta64(5, "s"), TypeError),
-]
-
-
-@pytest.mark.parametrize(
-    "func", ["argmin", "argmax", "nanargmin", "nanargmax", np.argmax, "len", "nanlen", "nunique", "nannunique", len]
-)
-@pytest.mark.parametrize("dtype", ["float64", "datetime64[D]"])
-@pytest.mark.parametrize(("fill_value", "refusal"), _POSITION_FILLS, ids=[repr(f) for f, _ in _POSITION_FILLS])
-@deselect_when(
-    lambda impl, dtype, refusal: is_purepy(impl) and dtype == "datetime64[D]" and refusal is None,
-    reason="pure python knows no datetime64 values; it refuses the fill before it looks at the values",
-)
-def test_position_or_count_takes_an_integer_fill_alone(impl, func, dtype, fill_value, refusal):
-    """The fill of a position or a count is a whole number: a number that is no
-    whole one is a ``LossyConversionError``, any other fill (a sequence, a duration) a ``TypeError``.
-    The values are numbers or dates alike."""
-    name = func if isinstance(func, str) else {np.argmax: "argmax", len: "len"}[func]
-    is_position = has_position_result(name)
-    group_idx = np.array([0, 2])
-    a = np.array([1, 2]).astype(dtype)
-    if refusal is not None:
-        # (a duration is refused by the rules of its kind, in their words)
-        result_words = "the position of a row" if is_position else "a count of rows"
-        words = None if isinstance(fill_value, np.timedelta64) else f"answers {result_words} - fill_value must be"
-        with pytest.raises(refusal, match=words):
-            impl.aggregate(group_idx, a, func=func, fill_value=fill_value)
-        return
-    actual = impl.aggregate(group_idx, a, func=func, fill_value=fill_value)
-    # (an integer answer whatever the fill - a bool fill turns none into bools)
-    desired = np.array([0 if is_position else 1, int(np.real(fill_value)), 1], dtype=np.intp)
-    np.testing.assert_array_equal(actual, desired, strict=True)
-
-
-@pytest.mark.parametrize("func", ["argmax", "nanargmin", "len", "nannunique"])
-@pytest.mark.parametrize("dtype", ["float64", "datetime64[D]"])
-@pytest.mark.parametrize(("fill_value", "refusal"), _POSITION_FILLS, ids=[repr(f) for f, _ in _POSITION_FILLS])
-def test_reference_takes_an_integer_fill_alone(func, dtype, fill_value, refusal):
-    """The reference refuses the fill of a position or a count that is no
-    whole number as the package does - the same sentence, said in its own
-    code; a duration by the rules of its kind, in their words, as the
-    backends."""
-    group_idx = np.array([0, 2])
-    a = np.array([1, 2]).astype(dtype)
-    if refusal is None:
-        aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
-        return
-    if isinstance(fill_value, np.timedelta64):
-        # a duration by the rules of its kind, in the words the backends say
-        with pytest.raises(TypeError) as desired:
-            npg_numpy.aggregate(group_idx, a, func=func, fill_value=fill_value)
-        with pytest.raises(TypeError) as actual:
-            aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
-        assert str(actual.value) == str(desired.value)
-        return
-    message = FILL_NOT_POSITION if has_position_result(func) else FILL_NOT_COUNT
-    with pytest.raises(refusal, match=re.escape(message.format(func=func, fill=fill_value))):
-        aggregate_ref(group_idx, a, func=func, fill_value=fill_value)
 
 
 @pytest.mark.parametrize("func", ["sum", "mean", "all", "len", "argmax", "min", "sort"])

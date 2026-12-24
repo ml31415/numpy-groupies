@@ -5,6 +5,7 @@ answered (every backend answers alike). Words of a refusal are pinned in ``test_
 """
 
 from decimal import Decimal
+from fractions import Fraction
 
 import numba as nb
 import numpy as np
@@ -111,6 +112,83 @@ def _calls(values, group_idx=GROUP_IDX, **common):
     return calls
 
 
+# the functions of a position and of a count, by name and as the callable of numpy or python that names them
+_POSITION_AND_COUNT_FUNCS = (
+    *("argmin", "argmax", "nanargmin", "nanargmax", np.argmax),
+    *("len", "nanlen", "nunique", "nannunique", len),
+)
+# the fill of a position and of a count is a whole number, of any type: a 0-d array is the scalar it holds, a
+# whole float and a complex number without an imaginary part are whole numbers
+_WHOLE_FILLS = (5, np.int32(5), np.uint8(5), -1, True, np.bool_(True), np.array(5), 5.0, np.float32(2), 5 + 0j)
+# and no other: a fraction, a nan, an infinity, which is beyond every integer, a complex number, a string, a
+# sequence, a fraction of python, a duration (refused by the rules of its kind)
+_NOT_WHOLE_FILLS = (np.nan, 1.5, np.inf, 5 + 1j, "x", [1], (1,), np.array([1]), Fraction(5), np.timedelta64(5, "s"))
+# the functions of a position and of a count that meet every one of these fills: a position and a count, by name
+# and as a callable
+_POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL = ("argmax", np.argmax, "nanlen", len)
+# and the others, which ask the same rule and meet one fill each
+_POSITION_AND_COUNT_FUNCS_OF_ONE_FILL = ("argmin", "nanargmin", "nanargmax", "len", "nunique", "nannunique")
+
+# a whole number is taken as the fill of a position or a count of numbers: the result is one of integers whatever
+# the fill, a flag fill included
+_WHOLE_POSITION_FILLS_OF_NUMBERS = [
+    (GROUP_IDX, FLOATS, {"func": func, "fill_value": fill_value})
+    for func in _POSITION_AND_COUNT_FUNCS
+    for fill_value in _WHOLE_FILLS
+]
+
+# and of dates, whose positions and counts are integers as well
+_WHOLE_POSITION_FILLS_OF_DATES = [
+    (GROUP_IDX, DATES, {"func": func, "fill_value": fill_value})
+    for func in _POSITION_AND_COUNT_FUNCS
+    for fill_value in _WHOLE_FILLS
+]
+
+# a fill of a position or a count of numbers that is no whole number is refused
+_NOT_WHOLE_POSITION_FILLS_OF_NUMBERS = [
+    (GROUP_IDX, FLOATS, {"func": func, "fill_value": fill_value})
+    for func in _POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL
+    for fill_value in _NOT_WHOLE_FILLS
+]
+
+# and of dates alike
+_NOT_WHOLE_POSITION_FILLS_OF_DATES = [
+    (GROUP_IDX, DATES, {"func": func, "fill_value": fill_value})
+    for func in _POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL
+    for fill_value in _NOT_WHOLE_FILLS
+]
+
+# the other functions of a position or a count refuse a fraction as well
+_NOT_WHOLE_POSITION_FILL_OF_THE_OTHER_FUNCS = [
+    (GROUP_IDX, FLOATS, {"func": func, "fill_value": 1.5}) for func in _POSITION_AND_COUNT_FUNCS_OF_ONE_FILL
+]
+
+# the refused fills of a position or a count, which pure python refuses before it looks at the values
+_REFUSED_POSITION_FILLS = [
+    *_NOT_WHOLE_POSITION_FILLS_OF_NUMBERS,
+    *_NOT_WHOLE_POSITION_FILLS_OF_DATES,
+    *_NOT_WHOLE_POSITION_FILL_OF_THE_OTHER_FUNCS,
+]
+
+# the functions a date or a duration as the fill of numbers is tried with: values, sums, counts and positions
+_FUNCS_OF_TEMPORAL_FILLS_OF_NUMBERS = ("min", "max", "sum", "mean", "len", "nunique", "argmin")
+
+# a date is no number: numpy casts it into the seconds since the epoch, and a compiled kernel refuses it with a
+# TypingError, which is no TypeError
+_DATE_FILLS_OF_NUMBERS = [
+    (GROUP_IDX, values, {"func": func, "fill_value": np.datetime64("2000-01-01", "s")})
+    for values in (INTS, FLOATS)
+    for func in _FUNCS_OF_TEMPORAL_FILLS_OF_NUMBERS
+]
+
+# nor is a duration, which numpy casts into its ticks: five seconds into 5
+_DURATION_FILLS_OF_NUMBERS = [
+    (GROUP_IDX, values, {"func": func, "fill_value": np.timedelta64(5, "s")})
+    for values in (INTS, FLOATS)
+    for func in _FUNCS_OF_TEMPORAL_FILLS_OF_NUMBERS
+]
+
+
 # the calls of the sweep the reference refuses - labels, values and keywords,
 # nothing about the refusal: the reference says what it is
 _REFUSED_CALLS = [
@@ -136,11 +214,13 @@ _REFUSED_CALLS = [
         {"func": "sum", "fill_value": 5 + 1j},
     ),
     # a number is decided by its value: no whole number among
-    # integers asked for (the fill of a position and of a count: test_api)
+    # integers asked for
     *_calls(INTS)(
         {"func": "max", "fill_value": 3.5, "dtype": np.int64},
         {"func": "first", "fill_value": 3.5 + 0j, "dtype": np.int8},
     ),
+    # nor as the fill of a position or a count, of numbers and of dates alike
+    *_REFUSED_POSITION_FILLS,
     # a float answer takes no integer dtype: of float or complex
     # values in any function, of a function that answers a float of integers
     *_calls(FLOATS)(
@@ -278,6 +358,9 @@ _REFUSED_CALLS = [
         {"func": "sum", "fill_value": np.timedelta64(1500, "ms")},
     ),
     *_calls(DATES)({"func": "max", "fill_value": np.datetime64(36, "h")}),
+    # a date or a duration is no number
+    *_DATE_FILLS_OF_NUMBERS,
+    *_DURATION_FILLS_OF_NUMBERS,
     # a date or a duration is no complex number, and no position or count whatever the values
     *_calls(COMPLEX)(
         {"func": "sum", "fill_value": np.datetime64(7, "D")},
@@ -515,7 +598,7 @@ _ANSWERED_CALLS = [
     ),
     # a number is decided by its value: a whole float among integers
     # asked for, a complex number without an imaginary part among real
-    # values (the fill of a position and of a count: test_api)
+    # values
     *_calls(INTS)(
         {"func": "sum", "fill_value": 3.0, "dtype": np.int64},
         {"func": "max", "fill_value": np.float32(-128.0), "dtype": np.int8},
@@ -523,6 +606,9 @@ _ANSWERED_CALLS = [
         {"func": "max", "fill_value": 3.5 + 0j},
         {"func": "allnan", "fill_value": 1.0},
     ),
+    # and as the fill of a position or a count, of numbers and of dates alike
+    *_WHOLE_POSITION_FILLS_OF_NUMBERS,
+    *_WHOLE_POSITION_FILLS_OF_DATES,
     *_calls(FLOATS)(
         {"func": "sum", "fill_value": 5 + 0j}, {"func": "first", "fill_value": 5 - 0j, "dtype": np.float32}
     ),
@@ -750,6 +836,19 @@ _REFUSED_CALLS_ALONG_AXIS = [
     (np.zeros(200, dtype=int), np.ones((2, 200), int), {"func": "len", "dtype": np.int8, "axis": 1}),
     (GROUP_IDX, np.ones((4, 2)), {"func": "len", "dtype": np.float64, "axis": 0}),
     (GROUP_IDX, np.ones((2, 3), int), {"func": "sort", "dtype": np.int64, "axis": 1}),
+    # a duration names no position and no count, along an axis of two dimensions as well
+    *[
+        (
+            GROUP_IDX,
+            np.array([[10, 20, 30]] * 2, dtype="m8[s]"),
+            {"func": func, "fill_value": np.timedelta64(5, "s"), "axis": 1},
+        )
+        for func in ("argmin", "argmax", "nanargmin", "nanargmax", "len", "nunique")
+    ],
+    # the topk answers a matrix with a row per group: an axis of a value of more dimensions makes labels of more
+    # dimensions, refused before anything else
+    (np.array([0, 1, 0]), np.zeros((3, 4)), {"func": "topk", "k": 1, "axis": 0}),
+    (np.array([0, 1, 0, 0]), np.zeros((3, 4)), {"func": "topk", "k": 1, "axis": -1}),
     # a position of dates beyond intp, which a mark stands in for along an axis
     (GROUP_IDX, np.ones((2, 3), int).astype("M8[D]"), {"func": "argmax", "fill_value": 2**63, "axis": 1}),
     # an answer larger than the memory: the groups along the axis in every cell across it
@@ -860,16 +959,23 @@ def _is_purepy_call_of_temporal_values(impl, call):
     return is_purepy(impl) and np.asarray(call[1]).dtype.kind in "mM"
 
 
+def _is_refused_position_fill(call):
+    """Whether the call is refused for a fill of a position or a count that is no whole number, which pure python
+    refuses before it looks at the values."""
+    return any(call is row for row in _REFUSED_POSITION_FILLS)
+
+
 @deselect_when(
     lambda impl, call: (
         is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
         or (is_purepy(impl) and isinstance(call[2].get("size"), np.ndarray))
         or (is_purepy(impl) and isinstance(call[2].get("size"), tuple) and call[2]["size"] == _SIZE_BEYOND_THE_MEMORY)
         or _is_purepy_moment_of_integers(impl, call)
-        or _is_purepy_call_of_temporal_values(impl, call)
+        or (_is_purepy_call_of_temporal_values(impl, call) and not _is_refused_position_fill(call))
     ),
     reason="pure python takes python number types alone, no array as the size and no sequence of sizes of valid "
-    "numbers, computes the moments of integers exactly (test_api) and knows no dates or durations",
+    "numbers, computes the moments of integers exactly (test_api) and knows no dates or durations, but refuses "
+    "the fill of a position or a count before it looks at the values",
 )
 @pytest.mark.parametrize("call", _REFUSED_CALLS, ids=_call_id)
 def test_backend_refuses_what_the_reference_refuses(impl, call):

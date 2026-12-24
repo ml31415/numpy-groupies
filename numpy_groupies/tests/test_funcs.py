@@ -10,6 +10,7 @@ import pytest
 from numpy_groupies.dtypes import resolve_output_dtype
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
+    assert_requested_dtype,
     assert_result_dtype,
     fail_on_runtime_warning,
     not_purepy,
@@ -18,29 +19,96 @@ from numpy_groupies.tests.helpers import (
 pytestmark = fail_on_runtime_warning
 
 
-@pytest.mark.parametrize("group_size", [1, 5, 7])
-def test_len(impl, group_size):
-    group_idx = np.arange(0, 100, 2, dtype=int).repeat(group_size)
-    a = np.arange(group_idx.size)
-    actual = np.asarray(impl.aggregate(group_idx, a, func="len"))
-    desired = impl.aggregate(group_idx, 1, func="sum")
-    assert issubclass(actual.dtype.type, np.integer)
-    np.testing.assert_array_equal(actual, desired)
-    group_idx = np.arange(0, 100, dtype=int).repeat(group_size)
-    a = np.arange(group_idx.size)
-    actual = np.asarray(impl.aggregate(group_idx, a, func=len))
-    assert np.all(actual == group_size)
+# groups of five values, every other label absent
+_FIVES = np.arange(0, 20, 2).repeat(5)
 
 
-@pytest.mark.parametrize("first_last", ["first", "last"])
-def test_first_last(impl, first_last):
-    group_idx = np.arange(0, 100, 2, dtype=int).repeat(5)
-    a = np.arange(group_idx.size)
-    actual = impl.aggregate(group_idx, a, func=first_last, fill_value=-1)
-    desired = np.zeros(np.max(group_idx) + 1)
-    desired.fill(-1)
-    desired[::2] = np.arange(0 if first_last == "first" else 4, group_idx.size, 5, dtype=int)
+def _nan_every_fifth(offset):
+    """The values of :data:`_FIVES` with a nan at ``offset`` of every group."""
+    a = np.arange(_FIVES.size, dtype=float)
+    a[offset::5] = np.nan
+    return a
+
+
+# the first, the last and the count of groups of five values, every other label absent
+_FIRST_LAST_AND_COUNT = {"groups of five": (_FIVES, np.arange(_FIVES.size), ("first", "last", "len", len))}
+
+# the nan forms of them leave out a nan first, in the middle and last of every group
+_NAN_FORMS_OF_FIRST_LAST_AND_COUNT = {
+    f"nan at {offset} of five": (_FIVES, _nan_every_fifth(offset), ("nanfirst", "nanlast", "nanlen"))
+    for offset in (0, 2, 4)
+}
+
+# an extreme two values of a group share is named by its first position; the mean of the same groups
+_TIES = {
+    "ties": (
+        np.array([0, 0, 0, 0, 3, 3, 3, 3]),
+        np.array([4, 4, 3, 1, 10, 9, 9, 11]),
+        ("argmax", "argmin", "nanargmax", "nanargmin", "mean"),
+    ),
+}
+
+# an infinity is a value of its own, and the extreme of a group of them is the infinity
+_INFINITIES = {
+    "negative infinities": (
+        np.array([0, 1, 2, 0, 1, 2]),
+        np.array([-np.inf, 0, -np.inf, -np.inf, 0, 0]),
+        ("max", "argmax"),
+    ),
+    "positive infinities": (
+        np.array([0, 1, 2, 0, 1, 2]),
+        np.array([np.inf, 0, np.inf, np.inf, 0, 0]),
+        ("min", "argmin"),
+    ),
+}
+
+# a nan of a group wins over its other values at every position, as in np.min and np.max, and leaves the plain
+# positions no extreme to point at; the nan forms leave the nans out and name the extreme of the values left, a
+# group of nothing but nans takes the fill value
+_NAN_IN_A_GROUP = {
+    name: (np.array([0, 0, 0, 0, 3, 3, 3, 3]), a, ("min", "max", "argmin", "argmax", "nanargmin", "nanargmax"))
+    for name, a in (
+        ("nan first", np.array([4, 4, 3, 1, np.nan, 1, 2, 3])),
+        ("nan inside", np.array([4, 3, np.nan, 1, 5, 9, 2, 7])),
+        ("group of nans", np.array([4, 4, np.nan, 1, np.nan, np.nan, np.nan, np.nan])),
+    )
+}
+
+# a position is the one in the input, of labels out of order as well
+_LABELS_OUT_OF_ORDER = {
+    "labels out of order": (
+        np.array([1, 2, 0, 1, 0, 2]),
+        np.array([np.nan, 5.0, 3.0, 7.0, 1.0, 9.0]),
+        ("argmin", "argmax", "nanargmin", "nanargmax"),
+    ),
+}
+
+# the cases of the reductions by name: the labels, the values and the functions asked
+_REDUCTION_CASES = {
+    **_FIRST_LAST_AND_COUNT,
+    **_NAN_FORMS_OF_FIRST_LAST_AND_COUNT,
+    **_TIES,
+    **_INFINITIES,
+    **_NAN_IN_A_GROUP,
+    **_LABELS_OUT_OF_ORDER,
+}
+
+
+@pytest.mark.parametrize(
+    ("group_idx", "a", "func"),
+    [
+        pytest.param(group_idx, a, func, id=f"{name}-{func if isinstance(func, str) else func.__name__ + '()'}")
+        for name, (group_idx, a, funcs) in _REDUCTION_CASES.items()
+        for func in funcs
+    ],
+)
+def test_reductions_match_reference(impl, group_idx, a, func):
+    """A value of a group, its position in the input or the count of its values, as the group loop answers them;
+    a group never named takes the fill value."""
+    actual = impl.aggregate(group_idx, a, func=func, fill_value=-1)
+    desired = aggregate_ref(group_idx, a, func=func, fill_value=-1)
     np.testing.assert_array_equal(actual, desired)
+    assert_requested_dtype(impl, actual, desired.dtype)
 
 
 @pytest.mark.parametrize("size", [3, 20])
@@ -73,54 +141,6 @@ def test_group_without_degrees_of_freedom_takes_fill_value(impl, func, ddof, fil
     actual = np.asarray(impl.aggregate(group_idx, a, func=func, ddof=ddof, **kwargs))
     desired = np.asarray(aggregate_ref(group_idx, a, func=func, ddof=ddof, **kwargs))
     np.testing.assert_allclose(actual, desired, equal_nan=True)
-    # the group of two values has no degrees of freedom from a ddof of two on,
-    # the group of three from a ddof of three on
-    for group, count in ((0, 2), (1, 3)):
-        if count - ddof <= 0:
-            if fill_value is None:
-                assert np.isnan(actual[group])
-            else:
-                assert actual[group] == fill_value
-
-
-def test_mean(impl):
-    group_idx = np.array([0, 0, 0, 0, 3, 3, 3, 3])
-    a = np.arange(len(group_idx))
-
-    actual = impl.aggregate(group_idx, a, func="mean")
-    np.testing.assert_allclose(actual, [1.5, np.nan, np.nan, 5.5], equal_nan=True)
-
-
-# the reductions that name a value of a group: the position of the extreme and
-# the extreme itself - over the values that make the difference, an infinity
-# among them
-_REDUCTION_CASES = [
-    # (group_idx, a, {func: desired})
-    (
-        np.array([0, 0, 0, 0, 3, 3, 3, 3]),
-        np.array([4, 4, 3, 1, 10, 9, 9, 11]),
-        {"argmax": [0, -1, -1, 7], "argmin": [3, -1, -1, 5]},
-    ),
-    # an infinity is a value of its own, and the extreme of a group of them is the infinity
-    (
-        np.array([0, 1, 2, 0, 1, 2]),
-        np.array([-np.inf, 0, -np.inf, -np.inf, 0, 0]),
-        {"max": [-np.inf, 0, 0], "argmax": [0, 1, 5]},
-    ),
-    (
-        np.array([0, 1, 2, 0, 1, 2]),
-        np.array([np.inf, 0, np.inf, np.inf, 0, 0]),
-        {"min": [np.inf, 0, 0], "argmin": [0, 1, 5]},
-    ),
-]
-
-
-@pytest.mark.parametrize(("group_idx", "a", "desired_by_func"), _REDUCTION_CASES)
-def test_reductions_pointing_at_value(impl, group_idx, a, desired_by_func):
-    """The extreme of a group and its position in the input; a group never named takes the fill value."""
-    for func, desired in desired_by_func.items():
-        actual = impl.aggregate(group_idx, a, func=func, fill_value=-1)
-        np.testing.assert_array_equal(actual, desired, err_msg=func)
 
 
 @not_purepy("pure python takes no axis")
@@ -129,7 +149,7 @@ def test_cumsum_accuracy(impl):
     group_idx = np.array([0, 0, 0, 0, 1])
 
     actual = impl.aggregate(group_idx, array, axis=-1, func="cumsum")
-    desired = array
+    desired = aggregate_ref(group_idx, array, func="cumsum")
     np.testing.assert_allclose(actual, desired)
 
 
@@ -199,11 +219,16 @@ def test_running_value_keeps_the_sign_of_a_zero(impl, func, values):
         np.testing.assert_array_equal(np.signbit(part(actual)), np.signbit(part(desired)))
 
 
-# the samples of a trapezoid, integrated in the order they appear in: one sample integrates to zero, a group
-# without one takes the fill; an infinity first, last, at both ends of one sign and of both, alone, between
-# finite samples and beside a nan, which the nan form leaves out
-_TRAPEZOID_CASES = {
-    "finite": ([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, 2.0, 2.0, 8.0, 7.0, 9.0, 3.0, 4.0]),
+# the samples of a trapezoid are integrated in the order they appear in: one sample integrates to zero, a group
+# without one takes the fill
+_FINITE_SAMPLES = {"finite": ([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, 2.0, 2.0, 8.0, 7.0, 9.0, 3.0, 4.0])}
+
+# a nan inside a group and last in one: the plain form answers nan, the nan form leaves it out
+_NAN_SAMPLES = {"nan": ([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, np.nan, 2.0, 8.0, 7.0, 9.0, np.nan, 3.0])}
+
+# an infinity first, last, at both ends of one sign and of both, alone, between finite samples and beside a nan,
+# which the nan form leaves out
+_INFINITE_SAMPLES = {
     "infinity first": ([0, 1, 0, 1, 1, 3], [np.inf, -np.inf, 7.0, 1.0, 2.0, 5.0]),
     "infinity last": ([0, 1, 0, 1, 1, 3], [7.0, 1.0, np.inf, 2.0, -np.inf, 5.0]),
     "infinities at both ends": ([0, 0, 1, 1, 0, 1, 3], [np.inf, 1.0, -np.inf, 2.0, np.inf, -np.inf, 5.0]),
@@ -212,6 +237,9 @@ _TRAPEZOID_CASES = {
     "infinity between": ([0, 0, 0, 1, 1, 1, 1, 3], [1.0, np.inf, 2.0, 1.0, -np.inf, np.inf, 2.0, 5.0]),
     "infinity beside a nan": ([0, 0, 0, 1, 1, 1, 3], [np.nan, 3.0, np.inf, np.inf, np.nan, -np.inf, 5.0]),
 }
+
+# the cases of the trapezoid by name: the labels and the samples
+_TRAPEZOID_CASES = {**_FINITE_SAMPLES, **_NAN_SAMPLES, **_INFINITE_SAMPLES}
 
 
 @pytest.mark.parametrize("dx", [1.0, -2.0, 0.0])
@@ -227,35 +255,34 @@ def test_trapezoid_matches_reference(impl, case, func, dx):
     np.testing.assert_allclose(actual, desired)
 
 
+# the groups are sorted one by one, whatever the order of their labels
+_SORT_OF_DESCENDING_LABELS = {
+    "groups descending": (np.array([3, 3, 3, 2, 2, 2, 1, 1, 1]), np.array([3, 2, 1, 3, 4, 5, 5, 10, 1]))
+}
+
+# a nan, which numpy orders as the largest value, is last in its group whatever the order - the descending pass
+# flips the ordered part of a group alone, and the builtin sorted of pure python compares a nan neither way
+_SORT_WITH_NAN = {"nan": (np.array([0, 0, 0, 0, 1, 1]), np.array([np.nan, 2.0, 1.0, np.nan, np.nan, 0.5]))}
+
+# values whose order cannot be reversed by negating them: the smallest value of a signed dtype survives negation as
+# itself, a zero of an unsigned one stays the smallest key, and flags cannot be negated at all
+_SORT_OF_VALUES_NEGATION_DOES_NOT_REVERSE = {
+    "int8-min": (np.zeros(4, dtype=int), np.array([-128, 5, 0, -3], dtype=np.int8)),
+    "uint8-zero": (np.zeros(4, dtype=int), np.array([3, 1, 0, 200], dtype=np.uint8)),
+    "uint64-zero": (np.zeros(4, dtype=int), np.array([1, 0, 2**63, 2], dtype=np.uint64)),
+    "bool": (np.zeros(3, dtype=int), np.array([True, False, True])),
+}
+
+# the cases of the sort by name, each sorted in both orders: the labels and the values
+_SORT_CASES = {**_SORT_OF_DESCENDING_LABELS, **_SORT_WITH_NAN, **_SORT_OF_VALUES_NEGATION_DOES_NOT_REVERSE}
+
+
 @pytest.mark.parametrize("reverse", [False, True], ids=["normal", "reverse"])
-def test_sort(impl, reverse):
-    group_idx = np.array([3, 3, 3, 2, 2, 2, 1, 1, 1])
-    a = np.array([3, 2, 1, 3, 4, 5, 5, 10, 1])
-    desired_normal = np.array([1, 2, 3, 3, 4, 5, 1, 5, 10])
-    desired_reverse = np.array([3, 2, 1, 5, 4, 3, 10, 5, 1])
-    desired = desired_reverse if reverse else desired_normal
-
+@pytest.mark.parametrize("case", list(_SORT_CASES))
+def test_sort_matches_reference(impl, case, reverse):
+    group_idx, a = _SORT_CASES[case]
     actual = impl.aggregate(group_idx, a, func="sort", reverse=reverse)
-    np.testing.assert_array_equal(actual, desired)
-
-
-@pytest.mark.parametrize(
-    ("a", "desired"),
-    [
-        (np.array([-128, 5, 0, -3], dtype=np.int8), [5, 0, -3, -128]),
-        (np.array([3, 1, 0, 200], dtype=np.uint8), [200, 3, 1, 0]),
-        (np.array([1, 0, 2**63, 2], dtype=np.uint64), [2**63, 2, 1, 0]),
-        (np.array([True, False, True]), [True, True, False]),
-    ],
-    ids=["int8-min", "uint8-zero", "uint64-zero", "bool"],
-)
-def test_sort_reverse_descends(impl, a, desired):
-    # reversing must not come from negating the values: the smallest value of a
-    # signed dtype survives negation as itself, a zero of an unsigned one stays
-    # the smallest key, and booleans cannot be negated at all
-    group_idx = np.zeros(a.size, dtype=int)
-    actual = impl.aggregate(group_idx, a, func="sort", reverse=True)
-    np.testing.assert_array_equal(np.asarray(actual), desired)
+    np.testing.assert_array_equal(np.asarray(actual), aggregate_ref(group_idx, a, func="sort", reverse=reverse))
 
 
 @pytest.mark.parametrize("size", [1, 2, 3, 8, 16, 31, 32, 33, 40, 500, 5000])

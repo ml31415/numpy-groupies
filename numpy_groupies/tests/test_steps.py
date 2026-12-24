@@ -4,6 +4,8 @@
 boundaries - the numpy and the numba backend answer them the same way.
 """
 
+import re
+
 import numba as nb
 import numpy as np
 import pytest
@@ -11,6 +13,7 @@ import pytest
 import numpy_groupies as npg
 from numpy_groupies import npg_numba
 from numpy_groupies.tests.helpers import deselect_when, is_numba, not_purepy
+from numpy_groupies.validation import STEPS_NOT_1D
 
 pytestmark = not_purepy("pure python has no step_count and no step_indices")
 
@@ -66,5 +69,5 @@ def test_multi_arange_of_empty_array():
 
 
 def test_multi_arange_refuses_array_of_more_than_one_dimension():
-    with pytest.raises(ValueError, match="1d array"):
+    with pytest.raises(ValueError, match=re.escape(STEPS_NOT_1D)):
         npg.multi_arange(np.zeros((2, 2), dtype=int))
