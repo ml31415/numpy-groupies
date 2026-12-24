@@ -30,22 +30,26 @@ def _nan_every_fifth(offset):
     return a
 
 
-# the reductions over the values that make the difference: the first, the last and the count of a group, the nan
-# forms of them over a nan first, in the middle and last; the position of the extreme and the extreme itself, an
-# infinity among the values, a nan of a group, a group of nothing but nans
-_REDUCTION_CASES = {
-    # name: (group_idx, a, funcs)
-    "groups of five": (_FIVES, np.arange(_FIVES.size), ("first", "last", "len", len)),
-    **{
-        f"nan at {offset} of five": (_FIVES, _nan_every_fifth(offset), ("nanfirst", "nanlast", "nanlen"))
-        for offset in (0, 2, 4)
-    },
+# the first, the last and the count of groups of five values, every other label absent
+_FIRST_LAST_AND_COUNT = {"groups of five": (_FIVES, np.arange(_FIVES.size), ("first", "last", "len", len))}
+
+# the nan forms of them leave out a nan first, in the middle and last of every group
+_NAN_FORMS_OF_FIRST_LAST_AND_COUNT = {
+    f"nan at {offset} of five": (_FIVES, _nan_every_fifth(offset), ("nanfirst", "nanlast", "nanlen"))
+    for offset in (0, 2, 4)
+}
+
+# an extreme two values of a group share is named by its first position; the mean of the same groups
+_TIES = {
     "ties": (
         np.array([0, 0, 0, 0, 3, 3, 3, 3]),
         np.array([4, 4, 3, 1, 10, 9, 9, 11]),
         ("argmax", "argmin", "nanargmax", "nanargmin", "mean"),
     ),
-    # an infinity is a value of its own, and the extreme of a group of them is the infinity
+}
+
+# an infinity is a value of its own, and the extreme of a group of them is the infinity
+_INFINITIES = {
     "negative infinities": (
         np.array([0, 1, 2, 0, 1, 2]),
         np.array([-np.inf, 0, -np.inf, -np.inf, 0, 0]),
@@ -56,23 +60,37 @@ _REDUCTION_CASES = {
         np.array([np.inf, 0, np.inf, np.inf, 0, 0]),
         ("min", "argmin"),
     ),
-    # a nan of a group wins over its other values at every position, as in np.min and np.max, and leaves the plain
-    # positions no extreme to point at; the nan forms leave the nans out and name the extreme of the values left,
-    # a group of nothing but nans takes the fill value
-    **{
-        name: (np.array([0, 0, 0, 0, 3, 3, 3, 3]), a, ("min", "max", "argmin", "argmax", "nanargmin", "nanargmax"))
-        for name, a in (
-            ("nan first", np.array([4, 4, 3, 1, np.nan, 1, 2, 3])),
-            ("nan inside", np.array([4, 3, np.nan, 1, 5, 9, 2, 7])),
-            ("group of nans", np.array([4, 4, np.nan, 1, np.nan, np.nan, np.nan, np.nan])),
-        )
-    },
-    # a position is the one in the input, of labels out of order as well
+}
+
+# a nan of a group wins over its other values at every position, as in np.min and np.max, and leaves the plain
+# positions no extreme to point at; the nan forms leave the nans out and name the extreme of the values left, a
+# group of nothing but nans takes the fill value
+_NAN_IN_A_GROUP = {
+    name: (np.array([0, 0, 0, 0, 3, 3, 3, 3]), a, ("min", "max", "argmin", "argmax", "nanargmin", "nanargmax"))
+    for name, a in (
+        ("nan first", np.array([4, 4, 3, 1, np.nan, 1, 2, 3])),
+        ("nan inside", np.array([4, 3, np.nan, 1, 5, 9, 2, 7])),
+        ("group of nans", np.array([4, 4, np.nan, 1, np.nan, np.nan, np.nan, np.nan])),
+    )
+}
+
+# a position is the one in the input, of labels out of order as well
+_LABELS_OUT_OF_ORDER = {
     "labels out of order": (
         np.array([1, 2, 0, 1, 0, 2]),
         np.array([np.nan, 5.0, 3.0, 7.0, 1.0, 9.0]),
         ("argmin", "argmax", "nanargmin", "nanargmax"),
     ),
+}
+
+# the cases of the reductions by name: the labels, the values and the functions asked
+_REDUCTION_CASES = {
+    **_FIRST_LAST_AND_COUNT,
+    **_NAN_FORMS_OF_FIRST_LAST_AND_COUNT,
+    **_TIES,
+    **_INFINITIES,
+    **_NAN_IN_A_GROUP,
+    **_LABELS_OUT_OF_ORDER,
 }
 
 
@@ -201,12 +219,16 @@ def test_running_value_keeps_the_sign_of_a_zero(impl, func, values):
         np.testing.assert_array_equal(np.signbit(part(actual)), np.signbit(part(desired)))
 
 
-# the samples of a trapezoid, integrated in the order they appear in: one sample integrates to zero, a group
-# without one takes the fill; a nan inside a group and last in one; an infinity first, last, at both ends of one sign and of both, alone, between
-# finite samples and beside a nan, which the nan form leaves out
-_TRAPEZOID_CASES = {
-    "finite": ([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, 2.0, 2.0, 8.0, 7.0, 9.0, 3.0, 4.0]),
-    "nan": ([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, np.nan, 2.0, 8.0, 7.0, 9.0, np.nan, 3.0]),
+# the samples of a trapezoid are integrated in the order they appear in: one sample integrates to zero, a group
+# without one takes the fill
+_FINITE_SAMPLES = {"finite": ([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, 2.0, 2.0, 8.0, 7.0, 9.0, 3.0, 4.0])}
+
+# a nan inside a group and last in one: the plain form answers nan, the nan form leaves it out
+_NAN_SAMPLES = {"nan": ([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, np.nan, 2.0, 8.0, 7.0, 9.0, np.nan, 3.0])}
+
+# an infinity first, last, at both ends of one sign and of both, alone, between finite samples and beside a nan,
+# which the nan form leaves out
+_INFINITE_SAMPLES = {
     "infinity first": ([0, 1, 0, 1, 1, 3], [np.inf, -np.inf, 7.0, 1.0, 2.0, 5.0]),
     "infinity last": ([0, 1, 0, 1, 1, 3], [7.0, 1.0, np.inf, 2.0, -np.inf, 5.0]),
     "infinities at both ends": ([0, 0, 1, 1, 0, 1, 3], [np.inf, 1.0, -np.inf, 2.0, np.inf, -np.inf, 5.0]),
@@ -215,6 +237,9 @@ _TRAPEZOID_CASES = {
     "infinity between": ([0, 0, 0, 1, 1, 1, 1, 3], [1.0, np.inf, 2.0, 1.0, -np.inf, np.inf, 2.0, 5.0]),
     "infinity beside a nan": ([0, 0, 0, 1, 1, 1, 3], [np.nan, 3.0, np.inf, np.inf, np.nan, -np.inf, 5.0]),
 }
+
+# the cases of the trapezoid by name: the labels and the samples
+_TRAPEZOID_CASES = {**_FINITE_SAMPLES, **_NAN_SAMPLES, **_INFINITE_SAMPLES}
 
 
 @pytest.mark.parametrize("dx", [1.0, -2.0, 0.0])
@@ -230,19 +255,26 @@ def test_trapezoid_matches_reference(impl, case, func, dx):
     np.testing.assert_allclose(actual, desired)
 
 
-# the values of a sort, in both orders: groups whose labels descend; a nan, which numpy orders as the largest
-# value, last in its group whatever the order - the descending pass flips the ordered part of a group alone, and
-# the builtin sorted of pure python compares a nan neither way; values the order cannot be reversed of by
-# negating them: the smallest value of a signed dtype survives negation as itself, a zero of an unsigned one stays
-# the smallest key, and flags cannot be negated at all
-_SORT_CASES = {
-    "groups descending": (np.array([3, 3, 3, 2, 2, 2, 1, 1, 1]), np.array([3, 2, 1, 3, 4, 5, 5, 10, 1])),
-    "nan": (np.array([0, 0, 0, 0, 1, 1]), np.array([np.nan, 2.0, 1.0, np.nan, np.nan, 0.5])),
+# the groups are sorted one by one, whatever the order of their labels
+_SORT_OF_DESCENDING_LABELS = {
+    "groups descending": (np.array([3, 3, 3, 2, 2, 2, 1, 1, 1]), np.array([3, 2, 1, 3, 4, 5, 5, 10, 1]))
+}
+
+# a nan, which numpy orders as the largest value, is last in its group whatever the order - the descending pass
+# flips the ordered part of a group alone, and the builtin sorted of pure python compares a nan neither way
+_SORT_WITH_NAN = {"nan": (np.array([0, 0, 0, 0, 1, 1]), np.array([np.nan, 2.0, 1.0, np.nan, np.nan, 0.5]))}
+
+# values whose order cannot be reversed by negating them: the smallest value of a signed dtype survives negation as
+# itself, a zero of an unsigned one stays the smallest key, and flags cannot be negated at all
+_SORT_OF_VALUES_NEGATION_DOES_NOT_REVERSE = {
     "int8-min": (np.zeros(4, dtype=int), np.array([-128, 5, 0, -3], dtype=np.int8)),
     "uint8-zero": (np.zeros(4, dtype=int), np.array([3, 1, 0, 200], dtype=np.uint8)),
     "uint64-zero": (np.zeros(4, dtype=int), np.array([1, 0, 2**63, 2], dtype=np.uint64)),
     "bool": (np.zeros(3, dtype=int), np.array([True, False, True])),
 }
+
+# the cases of the sort by name, each sorted in both orders: the labels and the values
+_SORT_CASES = {**_SORT_OF_DESCENDING_LABELS, **_SORT_WITH_NAN, **_SORT_OF_VALUES_NEGATION_DOES_NOT_REVERSE}
 
 
 @pytest.mark.parametrize("reverse", [False, True], ids=["normal", "reverse"])

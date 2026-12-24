@@ -45,7 +45,7 @@ NAT = np.iinfo(np.int64).min
 NAT_LABELS = np.array([0, 1, 0, 2, 1, 3, 0, 1, 2, 3, 1, 3])
 NAT_TICKS = np.array([-30, NAT, NAT, NAT, 60, 5, 11, 15, NAT, 5, NAT, 4])
 # the functions of dates whose answer the NaT decides: the plain forms take it, the nan forms leave it out, and
-# the mode counts it never (the positions and the counts: test_positions_and_counts_of_dates_as_reference)
+# the mode counts it never (the positions and the counts: _POSITIONS_AND_COUNTS_OF_DATES)
 NAT_DATE_FUNCS = [
     *NAT_FILL_FUNCS,
     *["sort", "mode", "allnan", "anynan", "quantile"],
@@ -93,80 +93,140 @@ def _fill_call(group_idx, kind, func, **kwargs):
     return group_idx, np.array([3, 5, 1, 2]).astype(kind), kwargs
 
 
+# a NaT in a group of dates, on a coarse unit and on nanoseconds: the plain forms answer NaT, the nan forms leave it
+# out, the mode never counts it
+_NAT_IN_A_GROUP_OF_DATES = [*_nat_calls("M8[s]", NAT_DATE_FUNCS), *_nat_calls("M8[ns]", NAT_DATE_FUNCS)]
+
+# a NaT in a group of durations, which numpy sums as well: the plain and the running forms carry it on, the nan
+# forms leave it out
+_NAT_IN_A_GROUP_OF_DURATIONS = [*_nat_calls("m8[s]", NAT_DURATION_FUNCS), *_nat_calls("m8[ns]", NAT_DURATION_FUNCS)]
+
+# the median of an even group of durations is the middle of its two middles, cut towards zero
+_MEDIAN_OF_AN_EVEN_GROUP_OF_DURATIONS = [
+    (np.array([0, 0, 1, 1, 2, 2]), np.array([1, 4, 2, 5, -5, -2], dtype="m8[s]"), {"func": "median"}),
+]
+
+# the functions whose fill the empty group 4 of NAT_LABELS takes, and of the nan forms also the group 2 of nothing
+# but NaT: of durations, and of dates
+_NAT_DURATION_FILL_FUNCS = [*DURATION_FILL_FUNCS, "nanmin", "nanmean"]
+_NAT_DATE_FILL_FUNCS = [*NAT_FILL_FUNCS, "nanmin", "nanmax", "nanfirst", "nanlast", "nanmean"]
+
+# a fill in the unit of the values is the value of the groups it fills
+_FILL_IN_THE_UNIT_OF_THE_VALUES = [
+    *_nat_calls("m8[s]", _NAT_DURATION_FILL_FUNCS, fill_value=np.timedelta64(5, "s")),
+    *_nat_calls("M8[ns]", _NAT_DATE_FILL_FUNCS, fill_value=NANOSECOND_DATE),
+]
+
+# a fill in another unit is read in the unit of the values: one of a finer unit that the values hold exactly, and
+# one of a coarser unit
+_FILL_IN_ANOTHER_UNIT = [
+    *_nat_calls("m8[s]", _NAT_DURATION_FILL_FUNCS, fill_value=np.timedelta64(5_000_000_000, "ns")),
+    *_nat_calls("M8[s]", _NAT_DATE_FILL_FUNCS, fill_value=WHOLE_SECOND_IN_NS),
+    *_nat_calls("m8[ns]", _NAT_DURATION_FILL_FUNCS, fill_value=np.timedelta64(5, "s")),
+]
+
+# a fill of NaT is the missing value: the groups it fills hold NaT
+_NAT_AS_THE_FILL = [
+    *_nat_calls("m8[s]", _NAT_DURATION_FILL_FUNCS, fill_value=np.timedelta64("NaT", "s")),
+    *_nat_calls("m8[ns]", _NAT_DURATION_FILL_FUNCS, fill_value=np.timedelta64("NaT", "ns")),
+    *_nat_calls("M8[s]", _NAT_DATE_FILL_FUNCS, fill_value=np.datetime64("NaT", "s")),
+]
+
+# a whole number as the fill of dates is a number of ticks: 0 is the epoch
+_TICKS_AS_THE_FILL = _nat_calls("M8[s]", _NAT_DATE_FILL_FUNCS, fill_value=0)
+
+# the nan positions leave out a NaT beside the extreme ticks, which the numpy backend stands in for it
+_NAN_POSITIONS_BESIDE_THE_EXTREME_TICKS = [
+    (np.array([0, 0, 1, 1]), EXTREME_TICKS, {"func": func}) for func in ("nanargmin", "nanargmax")
+]
+
+# the largest tick stands in for the NaT while a group is sorted: a group that holds that very tick as a value
+# keeps it, and as many NaT as it had, in both orders
+_SORT_OF_THE_LARGEST_TICK_BESIDE_NAT = [
+    (np.array([0, 0, 1, 0, 2, 2, 2]), LARGEST_TICK_BESIDE_NAT, {"func": "sort", "reverse": reverse})
+    for reverse in (False, True)
+]
+
+# a unit with a count, which numba has no type of and hands to numpy: a kernel that takes temporal values as they
+# are, a count (filled with a number), a function answered on the ticks, and a running one
+_UNIT_WITH_A_COUNT = [
+    (np.array([0, 0, 2, 2]), values, {"func": func, "fill_value": 0 if func == "len" else values[1]})
+    for values in (np.array([1, 3, 5, 4]).view("M8[2s]"), np.array([1, 3, 5, 4]).view("m8[7s]"))
+    for func in ("max", "len", "mean", "cummin")
+]
+
+# a callable of the caller sees the values as they came, and its result comes back in the dtype asked for
+_CALLABLE_OF_THE_CALLER = [
+    (np.array([0, 0]), np.array([1, 3], dtype="M8[s]"), {"func": lambda values: values[0], "dtype": "M8[s]"}),
+]
+
+# the positions and the counts of dates, whatever the fill and the dtype: the numba backend answers them with the
+# kernel that takes dates as they are, the numpy backend on their ticks
+_DATE_POSITION_AND_COUNT_FUNCS = (
+    *("argmin", "argmax", "nanargmin", "nanargmax"),
+    *("len", "nanlen", "nunique", "nannunique"),
+)
+_POSITION_AND_COUNT_KEYWORDS = ({}, {"fill_value": 7}, {"dtype": np.int32}, {"fill_value": 7, "dtype": np.int32})
+
+# a group holding a NaT answers the fill of the plain forms, as for a nan; the nan forms leave the NaT out
+_POSITIONS_AND_COUNTS_OF_DATES = [
+    (
+        POSITION_LABELS[POSITION_LABELS >= 0],
+        POSITION_DATES[POSITION_LABELS >= 0],
+        {"func": func, "size": 4, "skip_negative_idx": False, **kwargs},
+    )
+    for func in _DATE_POSITION_AND_COUNT_FUNCS
+    for kwargs in _POSITION_AND_COUNT_KEYWORDS
+]
+
+# the same with a skipped row, which counts nothing and is named by no position
+_POSITIONS_AND_COUNTS_OF_DATES_BESIDE_A_SKIPPED_ROW = [
+    (POSITION_LABELS, POSITION_DATES, {"func": func, "size": 4, "skip_negative_idx": True, **kwargs})
+    for func in _DATE_POSITION_AND_COUNT_FUNCS
+    for kwargs in _POSITION_AND_COUNT_KEYWORDS
+]
+
+# the fills that name a value of either kind, as the reference reads them: a whole number of ticks, and the missing
+# value as a nan, of every type
+_FILLS_NAMING_A_VALUE = (7, np.int32(7), True, np.nan, np.float32("nan"), np.array(7), np.array(np.nan))
+# the functions of dates whose fill such a value is: those of NO_VALUE_FILL_FUNCS but the position, whose fill is
+# a whole number of no kind, and but the running sum, the median and the sum, which numpy refuses of dates
+_DATE_FUNCS_FILLED_WITH_A_VALUE = ("sort", "max", "nanmax", "first", "mean", "quantile")
+# the functions of durations whose fill such a value is: numpy sums durations, and takes their median
+_DURATION_FUNCS_FILLED_WITH_A_VALUE = (*_DATE_FUNCS_FILLED_WITH_A_VALUE, "cumsum", "nanmedian", "sum")
+
+# a fill that names a duration is taken - and one in another unit: the empty group holds it, and a row of a skipped
+# label of the functions with a result per row
+_FILLS_NAMING_A_DURATION = [
+    _fill_call(np.array([0, 2, 0, -1]), "m8[s]", func, fill_value=fill_value, skip_negative_idx=True)
+    for func in _DURATION_FUNCS_FILLED_WITH_A_VALUE
+    for fill_value in (*_FILLS_NAMING_A_VALUE, np.timedelta64(1000, "ms"))
+]
+
+# a fill that names a date is taken the same way - and one in another unit
+_FILLS_NAMING_A_DATE = [
+    _fill_call(np.array([0, 2, 0, -1]), "M8[s]", func, fill_value=fill_value, skip_negative_idx=True)
+    for func in _DATE_FUNCS_FILLED_WITH_A_VALUE
+    for fill_value in (*_FILLS_NAMING_A_VALUE, np.datetime64(1000, "ms"))
+]
+
 # the calls of temporal values the reference answers: labels, values and keywords
 _ANSWERED_CALLS = [
-    # NaT in the reductions, in the unit of the values
-    *[call for unit in ("s", "ns") for call in _nat_calls(f"M8[{unit}]", NAT_DATE_FUNCS)],
-    *[call for unit in ("s", "ns") for call in _nat_calls(f"m8[{unit}]", NAT_DURATION_FUNCS)],
-    # the median of an even group of durations: the middle of its two middles, cut towards zero
-    (np.array([0, 0, 1, 1, 2, 2]), np.array([1, 4, 2, 5, -5, -2], dtype="m8[s]"), {"func": "median"}),
-    # the fill of a group without values, and of the groups of nothing but NaT of the nan forms: of the unit of the
-    # values, of a finer one they hold exactly, of a coarser one, NaT, and a whole number of ticks
-    *[
-        call
-        for dtype, fill_value in (
-            ("m8[s]", np.timedelta64(5, "s")),
-            ("m8[s]", np.timedelta64(5_000_000_000, "ns")),
-            ("m8[ns]", np.timedelta64(5, "s")),
-            ("m8[s]", np.timedelta64("NaT", "s")),
-            ("m8[ns]", np.timedelta64("NaT", "ns")),
-        )
-        for call in _nat_calls(dtype, [*DURATION_FILL_FUNCS, "nanmin", "nanmean"], fill_value=fill_value)
-    ],
-    *[
-        call
-        for dtype, fill_value in (
-            ("M8[s]", WHOLE_SECOND_IN_NS),
-            ("M8[ns]", NANOSECOND_DATE),
-            ("M8[s]", np.datetime64("NaT", "s")),
-            ("M8[s]", 0),
-        )
-        for call in _nat_calls(
-            dtype, [*NAT_FILL_FUNCS, "nanmin", "nanmax", "nanfirst", "nanlast", "nanmean"], fill_value=fill_value
-        )
-    ],
-    # the nan positions leave out a NaT beside the extreme ticks, which the numpy backend stands in for it
-    *[(np.array([0, 0, 1, 1]), EXTREME_TICKS, {"func": func}) for func in ("nanargmin", "nanargmax")],
-    # the largest tick stands in for the NaT while a group is sorted: a group that holds that very tick as a value
-    # keeps it, and as many NaT as it had
-    *[
-        (np.array([0, 0, 1, 0, 2, 2, 2]), LARGEST_TICK_BESIDE_NAT, {"func": "sort", "reverse": reverse})
-        for reverse in (False, True)
-    ],
-    # a unit with a count, which numba has no type of and hands to numpy: a kernel that takes temporal values as
-    # they are, a count, a function answered on the ticks, and a running one
-    *[
-        (np.array([0, 0, 2, 2]), values, {"func": func, "fill_value": 0 if func == "len" else values[1]})
-        for values in (np.array([1, 3, 5, 4]).view("M8[2s]"), np.array([1, 3, 5, 4]).view("m8[7s]"))
-        for func in ("max", "len", "mean", "cummin")
-    ],
-    # a callable of the caller sees the values as they came, and its result comes back in the dtype asked for
-    (np.array([0, 0]), np.array([1, 3], dtype="M8[s]"), {"func": lambda values: values[0], "dtype": "M8[s]"}),
-    # the positions and the counts of dates, answered by the kernel that takes them as they are in the numba
-    # backend whatever the fill and the dtype, as the numpy backend answers on their ticks; a group holding a NaT
-    # answers the fill of the plain forms, as for a nan
-    *[
-        (labels, dates, {"func": func, "size": 4, "skip_negative_idx": skip, **kwargs})
-        for labels, dates, skip in (
-            (POSITION_LABELS, POSITION_DATES, True),
-            (POSITION_LABELS[POSITION_LABELS >= 0], POSITION_DATES[POSITION_LABELS >= 0], False),
-        )
-        for func in ("argmin", "argmax", "nanargmin", "nanargmax", "len", "nanlen", "nunique", "nannunique")
-        for kwargs in ({}, {"fill_value": 7}, {"dtype": np.int32}, {"fill_value": 7, "dtype": np.int32})
-    ],
-    # a fill that names a value of the input is taken as the reference reads it: a whole number of ticks, a value
-    # of the same kind in another unit, and the missing value as a nan - the empty group holds it, a row of a
-    # skipped label of the answers per row (numpy refuses the running sum, the median and the sum of dates)
-    *[
-        _fill_call(np.array([0, 2, 0, -1]), kind, func, fill_value=fill_value, skip_negative_idx=True)
-        for kind in ("M8[s]", "m8[s]")
-        for func in NO_VALUE_FILL_FUNCS
-        if func != "argmax" and not (kind.startswith("M") and func in ("cumsum", "nanmedian", "sum"))
-        for fill_value in (
-            *(7, np.int32(7), True, np.nan, np.float32("nan"), np.array(7), np.array(np.nan)),
-            np.array(1000).astype(kind.replace("[s]", "[ms]"))[()],
-        )
-    ],
+    *_NAT_IN_A_GROUP_OF_DATES,
+    *_NAT_IN_A_GROUP_OF_DURATIONS,
+    *_MEDIAN_OF_AN_EVEN_GROUP_OF_DURATIONS,
+    *_FILL_IN_THE_UNIT_OF_THE_VALUES,
+    *_FILL_IN_ANOTHER_UNIT,
+    *_NAT_AS_THE_FILL,
+    *_TICKS_AS_THE_FILL,
+    *_NAN_POSITIONS_BESIDE_THE_EXTREME_TICKS,
+    *_SORT_OF_THE_LARGEST_TICK_BESIDE_NAT,
+    *_UNIT_WITH_A_COUNT,
+    *_CALLABLE_OF_THE_CALLER,
+    *_POSITIONS_AND_COUNTS_OF_DATES,
+    *_POSITIONS_AND_COUNTS_OF_DATES_BESIDE_A_SKIPPED_ROW,
+    *_FILLS_NAMING_A_DURATION,
+    *_FILLS_NAMING_A_DATE,
 ]
 
 
@@ -310,38 +370,63 @@ _TIMEDELTA_REFUSED = ["prod", "cumprod", "var", "std", "skew", "kurt", "trapezoi
 # the positions and the counts, which a duration names none of
 POSITION_AND_COUNT_FUNCS = ["argmin", "argmax", "nanargmin", "nanargmax", "len", "nunique"]
 
-# the calls of temporal values the reference refuses: labels, values and keywords, nothing about the refusal
-_REFUSED_CALLS = [
-    # what numpy refuses of dates and of durations
-    *_nat_calls("M8[s]", _DATETIME_REFUSED),
-    *_nat_calls("m8[s]", _TIMEDELTA_REFUSED),
-    # the methods numpy knows are the ones the package knows
-    *_nat_calls("M8[s]", ["quantile"], method="weibull"),
-    # a fill of the other kind: astype across kinds re-reads ticks - five seconds become 1970-01-05 - which
-    # fills nothing
+# what numpy refuses of dates and of durations
+_REFUSED_BY_NUMPY = [*_nat_calls("M8[s]", _DATETIME_REFUSED), *_nat_calls("m8[s]", _TIMEDELTA_REFUSED)]
+
+# the methods numpy knows are the ones the package knows
+_UNKNOWN_QUANTILE_METHOD = _nat_calls("M8[s]", ["quantile"], method="weibull")
+
+# a fill of the other kind: astype across kinds re-reads ticks - five seconds become 1970-01-05 - which fills
+# nothing
+_FILL_OF_THE_OTHER_KIND = [
     *_nat_calls("m8[s]", NAT_FILL_FUNCS, fill_value=np.datetime64("2012-01-01", "s")),
     *_nat_calls("M8[s]", NAT_FILL_FUNCS, fill_value=np.timedelta64(5, "s")),
-    # a duration names no position and no count - writing its tick into the int64 answer, or bending the answer
-    # into the dtype of the fill, would swallow the fill; with skipped rows as well, where the mark of an absent
-    # group could stand in for the fill on its way (along an axis: test_fill_dtype_rule)
-    *_nat_calls("m8[s]", POSITION_AND_COUNT_FUNCS, fill_value=np.timedelta64(5, "s")),
-    *[
-        (
-            np.array([0, -1, 2]),
-            np.array([10, 20, 30], dtype="m8[s]"),
-            {"func": func, "size": 3, "fill_value": np.timedelta64(5, "s"), "skip_negative_idx": True},
-        )
-        for func in POSITION_AND_COUNT_FUNCS
-    ],
-    # a fraction of a tick, a string or a sequence is no date and no duration: one TypeError before any stage
-    # reads it, with all labels and with a skipped one
-    *[
-        _fill_call(group_idx, kind, func, fill_value=fill_value, skip_negative_idx=skip)
-        for group_idx, skip in ((np.array([0, 1, 0, 1]), False), (np.array([0, -1, 0, 1]), True))
-        for kind in ("M8[s]", "m8[s]")
-        for func in NO_VALUE_FILL_FUNCS
-        for fill_value in (2.5, -0.5, np.float32(1.5), np.inf, np.array(2.5), "5", [1])
-    ],
+]
+
+# a duration names no position and no count - writing its tick into the int64 answer, or bending the answer into
+# the dtype of the fill, would swallow the fill (along an axis: test_fill_dtype_rule)
+_DURATION_FILLS_OF_POSITIONS_AND_COUNTS = _nat_calls(
+    "m8[s]", POSITION_AND_COUNT_FUNCS, fill_value=np.timedelta64(5, "s")
+)
+
+# the same with a skipped row, where the mark of an absent group could stand in for the fill on its way
+_DURATION_FILLS_OF_POSITIONS_AND_COUNTS_BESIDE_A_SKIPPED_ROW = [
+    (
+        np.array([0, -1, 2]),
+        np.array([10, 20, 30], dtype="m8[s]"),
+        {"func": func, "size": 3, "fill_value": np.timedelta64(5, "s"), "skip_negative_idx": True},
+    )
+    for func in POSITION_AND_COUNT_FUNCS
+]
+
+# the fills that name no value of either kind: a fraction of a tick, an infinity, a string, a sequence
+_FILLS_NAMING_NO_VALUE = (2.5, -0.5, np.float32(1.5), np.inf, np.array(2.5), "5", [1])
+
+# a fill that names no date and no duration is refused with one TypeError before any stage reads it
+_FILLS_NAMING_NO_TEMPORAL_VALUE = [
+    _fill_call(np.array([0, 1, 0, 1]), kind, func, fill_value=fill_value, skip_negative_idx=False)
+    for kind in ("M8[s]", "m8[s]")
+    for func in NO_VALUE_FILL_FUNCS
+    for fill_value in _FILLS_NAMING_NO_VALUE
+]
+
+# the same with a skipped label
+_FILLS_NAMING_NO_TEMPORAL_VALUE_BESIDE_A_SKIPPED_LABEL = [
+    _fill_call(np.array([0, -1, 0, 1]), kind, func, fill_value=fill_value, skip_negative_idx=True)
+    for kind in ("M8[s]", "m8[s]")
+    for func in NO_VALUE_FILL_FUNCS
+    for fill_value in _FILLS_NAMING_NO_VALUE
+]
+
+# the calls of temporal values the reference refuses: labels, values and keywords, nothing about the refusal
+_REFUSED_CALLS = [
+    *_REFUSED_BY_NUMPY,
+    *_UNKNOWN_QUANTILE_METHOD,
+    *_FILL_OF_THE_OTHER_KIND,
+    *_DURATION_FILLS_OF_POSITIONS_AND_COUNTS,
+    *_DURATION_FILLS_OF_POSITIONS_AND_COUNTS_BESIDE_A_SKIPPED_ROW,
+    *_FILLS_NAMING_NO_TEMPORAL_VALUE,
+    *_FILLS_NAMING_NO_TEMPORAL_VALUE_BESIDE_A_SKIPPED_LABEL,
 ]
 
 

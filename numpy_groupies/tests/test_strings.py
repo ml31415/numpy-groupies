@@ -77,44 +77,64 @@ def _calls(group_idx, values):
     return calls
 
 
-# the calls of strings the reference answers: labels, values and keywords
-_CALLS = [
-    # the functions that count, order or hand out values; a string is no missing value, so a nan form answers what
-    # the plain one does; the mode is the smallest of the strings that share the highest count
-    *_calls(GROUP_IDX, VALUES)(
-        *[{"func": func} for func in ("len", "first", "last", "min", "max", "argmin", "argmax", "nunique", "mode")],
-        *[{"func": func} for func in ("nanlen", "nanfirst", "nanlast", "nanmin", "nanmax", "nanargmin", "nanargmax")],
-        *[{"func": func} for func in ("sort", "array")],
-        {"func": "topk", "k": 2},
-        {"func": "topk", "k": 2, "largest": False},
-    ),
-    # the fill of strings is a string, the width of the strings is a fact of the data and no bound of the fill; a
-    # count and a position are numbers, and filled with one, as a callable of the caller is
-    *_calls(GROUP_IDX, VALUES)(
-        {"func": "min", "fill_value": "n/a"},
-        {"func": "min", "fill_value": "no value at all"},
-        {"func": "len", "fill_value": 7},
-        {"func": "argmax", "fill_value": 7},
-    ),
+# the functions that count, order or hand out values take strings; the mode is the smallest of the strings that
+# share the highest count
+_FUNCTIONS_THAT_TAKE_STRINGS = _calls(GROUP_IDX, VALUES)(
+    *[{"func": func} for func in ("len", "first", "last", "min", "max", "argmin", "argmax", "nunique", "mode")],
+    *[{"func": func} for func in ("sort", "array")],
+    {"func": "topk", "k": 2},
+    {"func": "topk", "k": 2, "largest": False},
+)
+
+# a string is no missing value: a nan form answers what the plain one does
+_NAN_FORMS_OF_STRINGS = _calls(GROUP_IDX, VALUES)(
+    *[{"func": func} for func in ("nanlen", "nanfirst", "nanlast", "nanmin", "nanmax", "nanargmin", "nanargmax")],
+)
+
+# the fill of strings is a string, and the width of the strings is a fact of the data and no bound of the fill: a
+# fill longer than every value widens the result
+_STRING_FILLS = [
+    *_calls(GROUP_IDX, VALUES)({"func": "min", "fill_value": "n/a"}, {"func": "min", "fill_value": "no value at all"}),
     *_calls(GAPPED_GROUP_IDX, GAPPED_VALUES)(
         {"func": "first", "fill_value": "n/a"},
         {"func": "mode", "fill_value": "n/a"},
         {"func": "topk", "k": 1, "fill_value": "n/a"},
-        {"func": len},
     ),
-    # a dtype of wider strings widens the result, a count keeps the dtype of numbers it is asked for
-    *_calls(GROUP_IDX, VALUES)(
-        *[{"func": func, "dtype": "U10"} for func in ("min", "max", "first", "last", "mode")],
-        {"func": "len", "dtype": np.int32},
-    ),
-    # the order is the one of the code points, as python and numpy order strings, and a nul inside a string is
-    # part of it
+]
+
+# a count and a position are numbers, and filled with one, as a callable of the caller is
+_NUMBER_FILLS_OF_COUNTS_AND_POSITIONS = [
+    *_calls(GROUP_IDX, VALUES)({"func": "len", "fill_value": 7}, {"func": "argmax", "fill_value": 7}),
+    *_calls(GAPPED_GROUP_IDX, GAPPED_VALUES)({"func": len}),
+]
+
+# a dtype of wider strings widens the result, a count keeps the dtype of numbers it is asked for
+_DTYPE_OF_THE_CALLER = _calls(GROUP_IDX, VALUES)(
+    *[{"func": func, "dtype": "U10"} for func in ("min", "max", "first", "last", "mode")],
+    {"func": "len", "dtype": np.int32},
+)
+
+# the order is the one of the code points, as python and numpy order strings, and a nul inside a string is part
+# of it
+_ORDER_OF_THE_CODE_POINTS = [
     *_calls(np.zeros(6, dtype=int), np.array(["Zebra", "apple", "Äpfel", "", "zoo", "apple pie"]))(
         {"func": "sort"}, {"func": "min"}, {"func": "max"}
     ),
     *_calls(np.zeros(2, dtype=int), np.array(["a\0b", "a"]))({"func": "max"}),
-    # labels of two dimensions
-    *_calls(np.array([[0, 0, 1, 1, 1, 1], [0, 1, 0, 1, 0, 1]]), VALUES)({"func": "min"}),
+]
+
+# labels of two dimensions name the groups of strings as they name those of numbers
+_LABELS_OF_TWO_DIMENSIONS = _calls(np.array([[0, 0, 1, 1, 1, 1], [0, 1, 0, 1, 0, 1]]), VALUES)({"func": "min"})
+
+# the calls of strings the reference answers: labels, values and keywords
+_CALLS = [
+    *_FUNCTIONS_THAT_TAKE_STRINGS,
+    *_NAN_FORMS_OF_STRINGS,
+    *_STRING_FILLS,
+    *_NUMBER_FILLS_OF_COUNTS_AND_POSITIONS,
+    *_DTYPE_OF_THE_CALLER,
+    *_ORDER_OF_THE_CODE_POINTS,
+    *_LABELS_OF_TWO_DIMENSIONS,
 ]
 
 
@@ -141,24 +161,37 @@ def test_matches_the_reference(impl, call, form):
     assert_result_dtype(impl, actual, desired.dtype)
 
 
-# the calls of strings the reference refuses: labels, values and keywords, nothing about the refusal
-_REFUSED_CALLS = [
-    # no string is a number, and none is cut short without a word
-    *[
-        (GROUP_IDX, VALUES, {"func": func, "dtype": dtype})
-        for dtype in (float, object, "U2")
-        for func in ("min", "first")
-    ],
-    # the caller named the width: the fill has to fit it
-    (GROUP_IDX, VALUES, {"func": "min", "dtype": "U6", "fill_value": "much too long"}),
-    # a result of strings holds no number and no sequence, and a count no string
+# no string is a number, and none is cut short without a word: a dtype of floats, of objects or of strings
+# narrower than the values is refused
+_DTYPES_THAT_HOLD_NO_STRINGS = [
+    (GROUP_IDX, VALUES, {"func": func, "dtype": dtype}) for dtype in (float, object, "U2") for func in ("min", "first")
+]
+
+# the caller named the width: the fill has to fit it
+_FILL_WIDER_THAN_THE_DTYPE = [(GROUP_IDX, VALUES, {"func": "min", "dtype": "U6", "fill_value": "much too long"})]
+
+# a result of strings holds no number and no sequence, and a count no string
+_FILLS_OF_THE_WRONG_KIND = [
     *[(GROUP_IDX, VALUES, {"func": "min", "fill_value": fill_value}) for fill_value in (["x"], 5, np.nan)],
     (GROUP_IDX, VALUES, {"func": "len", "fill_value": "none"}),
-    # byte strings are no strings
-    *[(np.array([0, 0]), np.array([b"pear", b"apple"]), {"func": func}) for func in ("first", "min", "len", "sort")],
-    # nothing is computed with a string: the sum, the mean and the others say so by name, and name the functions
-    # that take one
-    *[(GROUP_IDX, VALUES, {"func": func}) for func in OTHER_FUNCS],
+]
+
+# byte strings are no strings
+_BYTE_STRINGS = [
+    (np.array([0, 0]), np.array([b"pear", b"apple"]), {"func": func}) for func in ("first", "min", "len", "sort")
+]
+
+# nothing is computed with a string: the sum, the mean and the others say so by name, and name the functions that
+# take one
+_FUNCTIONS_THAT_COMPUTE = [(GROUP_IDX, VALUES, {"func": func}) for func in OTHER_FUNCS]
+
+# the calls of strings the reference refuses: labels, values and keywords, nothing about the refusal
+_REFUSED_CALLS = [
+    *_DTYPES_THAT_HOLD_NO_STRINGS,
+    *_FILL_WIDER_THAN_THE_DTYPE,
+    *_FILLS_OF_THE_WRONG_KIND,
+    *_BYTE_STRINGS,
+    *_FUNCTIONS_THAT_COMPUTE,
 ]
 
 

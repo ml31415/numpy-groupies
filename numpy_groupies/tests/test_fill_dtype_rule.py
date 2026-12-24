@@ -123,20 +123,69 @@ _WHOLE_FILLS = (5, np.int32(5), np.uint8(5), -1, True, np.bool_(True), np.array(
 # and no other: a fraction, a nan, an infinity, which is beyond every integer, a complex number, a string, a
 # sequence, a fraction of python, a duration (refused by the rules of its kind)
 _NOT_WHOLE_FILLS = (np.nan, 1.5, np.inf, 5 + 1j, "x", [1], (1,), np.array([1]), Fraction(5), np.timedelta64(5, "s"))
+# the functions of a position and of a count that meet every one of these fills: a position and a count, by name
+# and as a callable
 _POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL = ("argmax", np.argmax, "nanlen", len)
+# and the others, which ask the same rule and meet one fill each
+_POSITION_AND_COUNT_FUNCS_OF_ONE_FILL = ("argmin", "nanargmin", "nanargmax", "len", "nunique", "nannunique")
+
+# a whole number is taken as the fill of a position or a count of numbers: the result is one of integers whatever
+# the fill, a flag fill included
+_WHOLE_POSITION_FILLS_OF_NUMBERS = [
+    (GROUP_IDX, FLOATS, {"func": func, "fill_value": fill_value})
+    for func in _POSITION_AND_COUNT_FUNCS
+    for fill_value in _WHOLE_FILLS
+]
+
+# and of dates, whose positions and counts are integers as well
+_WHOLE_POSITION_FILLS_OF_DATES = [
+    (GROUP_IDX, DATES, {"func": func, "fill_value": fill_value})
+    for func in _POSITION_AND_COUNT_FUNCS
+    for fill_value in _WHOLE_FILLS
+]
+
+# a fill of a position or a count of numbers that is no whole number is refused
+_NOT_WHOLE_POSITION_FILLS_OF_NUMBERS = [
+    (GROUP_IDX, FLOATS, {"func": func, "fill_value": fill_value})
+    for func in _POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL
+    for fill_value in _NOT_WHOLE_FILLS
+]
+
+# and of dates alike
+_NOT_WHOLE_POSITION_FILLS_OF_DATES = [
+    (GROUP_IDX, DATES, {"func": func, "fill_value": fill_value})
+    for func in _POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL
+    for fill_value in _NOT_WHOLE_FILLS
+]
+
+# the other functions of a position or a count refuse a fraction as well
+_NOT_WHOLE_POSITION_FILL_OF_THE_OTHER_FUNCS = [
+    (GROUP_IDX, FLOATS, {"func": func, "fill_value": 1.5}) for func in _POSITION_AND_COUNT_FUNCS_OF_ONE_FILL
+]
+
+# the refused fills of a position or a count, which pure python refuses before it looks at the values
 _REFUSED_POSITION_FILLS = [
-    *(
-        (GROUP_IDX, values, {"func": func, "fill_value": fill_value})
-        for values in (FLOATS, DATES)
-        for func in _POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL
-        for fill_value in _NOT_WHOLE_FILLS
-    ),
-    # the other functions ask the same rule: one fill for each of them
-    *(
-        (GROUP_IDX, FLOATS, {"func": func, "fill_value": 1.5})
-        for func in _POSITION_AND_COUNT_FUNCS
-        if func not in _POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL
-    ),
+    *_NOT_WHOLE_POSITION_FILLS_OF_NUMBERS,
+    *_NOT_WHOLE_POSITION_FILLS_OF_DATES,
+    *_NOT_WHOLE_POSITION_FILL_OF_THE_OTHER_FUNCS,
+]
+
+# the functions a date or a duration as the fill of numbers is tried with: values, sums, counts and positions
+_FUNCS_OF_TEMPORAL_FILLS_OF_NUMBERS = ("min", "max", "sum", "mean", "len", "nunique", "argmin")
+
+# a date is no number: numpy casts it into the seconds since the epoch, and a compiled kernel refuses it with a
+# TypingError, which is no TypeError
+_DATE_FILLS_OF_NUMBERS = [
+    (GROUP_IDX, values, {"func": func, "fill_value": np.datetime64("2000-01-01", "s")})
+    for values in (INTS, FLOATS)
+    for func in _FUNCS_OF_TEMPORAL_FILLS_OF_NUMBERS
+]
+
+# nor is a duration, which numpy casts into its ticks: five seconds into 5
+_DURATION_FILLS_OF_NUMBERS = [
+    (GROUP_IDX, values, {"func": func, "fill_value": np.timedelta64(5, "s")})
+    for values in (INTS, FLOATS)
+    for func in _FUNCS_OF_TEMPORAL_FILLS_OF_NUMBERS
 ]
 
 
@@ -309,14 +358,9 @@ _REFUSED_CALLS = [
         {"func": "sum", "fill_value": np.timedelta64(1500, "ms")},
     ),
     *_calls(DATES)({"func": "max", "fill_value": np.datetime64(36, "h")}),
-    # a date or a duration is no number: numpy casts one into the other (five seconds into 5, a date into the
-    # seconds since the epoch), and a compiled kernel refuses it with a TypingError, which is no TypeError
-    *[
-        (GROUP_IDX, values, {"func": func, "fill_value": fill_value})
-        for values in (INTS, FLOATS)
-        for fill_value in (np.datetime64("2000-01-01", "s"), np.timedelta64(5, "s"))
-        for func in ("min", "max", "sum", "mean", "len", "nunique", "argmin")
-    ],
+    # a date or a duration is no number
+    *_DATE_FILLS_OF_NUMBERS,
+    *_DURATION_FILLS_OF_NUMBERS,
     # a date or a duration is no complex number, and no position or count whatever the values
     *_calls(COMPLEX)(
         {"func": "sum", "fill_value": np.datetime64(7, "D")},
@@ -562,14 +606,9 @@ _ANSWERED_CALLS = [
         {"func": "max", "fill_value": 3.5 + 0j},
         {"func": "allnan", "fill_value": 1.0},
     ),
-    # and as the fill of a position or a count, of numbers and of dates alike: the answer is one of integers
-    # whatever the fill, a flag fill included
-    *[
-        (GROUP_IDX, values, {"func": func, "fill_value": fill_value})
-        for values in (FLOATS, DATES)
-        for func in _POSITION_AND_COUNT_FUNCS
-        for fill_value in _WHOLE_FILLS
-    ],
+    # and as the fill of a position or a count, of numbers and of dates alike
+    *_WHOLE_POSITION_FILLS_OF_NUMBERS,
+    *_WHOLE_POSITION_FILLS_OF_DATES,
     *_calls(FLOATS)(
         {"func": "sum", "fill_value": 5 + 0j}, {"func": "first", "fill_value": 5 - 0j, "dtype": np.float32}
     ),

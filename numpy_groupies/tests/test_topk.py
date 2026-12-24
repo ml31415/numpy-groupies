@@ -31,40 +31,60 @@ VALUES = np.array([5.0, 9.0, 1.0, 7.0, 3.0, 4.0])
 FEW_GROUP_IDX = np.array([0, 0, 1])
 FEW_VALUES = np.array([5.0, 9.0, 4.0])
 
-# the calls of the topk the reference answers: labels, values and keywords
-_CALLS = [
+# the k largest values of every group by default, and the k smallest on request
+_LARGEST_AND_SMALLEST = [
     pytest.param(GROUP_IDX, VALUES, {"k": 2}, id="largest"),
     pytest.param(GROUP_IDX, VALUES, {"k": 2, "largest": False}, id="smallest"),
-    # the places a group has no value for are filled, of a group without values all of them
+]
+
+# the places a group has no value for are filled, of a group without values all of them; a k of zero selects
+# nothing
+_GROUPS_SHORT_OF_K = [
     pytest.param(FEW_GROUP_IDX, FEW_VALUES, {"k": 3}, id="too few values"),
     pytest.param(FEW_GROUP_IDX[:2], FEW_VALUES[:2], {"k": 2, "size": 3}, id="group without values"),
     pytest.param(FEW_GROUP_IDX, FEW_VALUES, {"k": 0}, id="k of zero"),
-    # a nan is neither the largest nor the smallest value of a group: the sort of a group puts the missing values
-    # last, so they are in no selection, and a group of nothing but them has no value to name at all
+]
+
+# a nan is neither the largest nor the smallest value of a group: the sort of a group puts the missing values last,
+# so they are in no selection, and a group of nothing but them has no value to name at all
+_MISSING_VALUES_IN_NO_SELECTION = [
     pytest.param(
         np.array([0, 0, 0, 1, 1]), np.array([5.0, np.nan, 9.0, np.nan, np.nan]), {"k": 3}, id="missing values"
     ),
-    # the dtype of the values, and an integer answer, which holds no nan, filled with the zero of the package
+]
+
+# the result keeps the dtype of the values: an integer result, which holds no nan, is filled with the zero of the
+# package; float16, which numba has no type of, runs on float32 and is rounded back; dates are ordered like any
+# other value, and their NaT is in no selection
+_DTYPE_OF_THE_VALUES = [
     pytest.param(FEW_GROUP_IDX, FEW_VALUES.astype(np.int32), {"k": 1}, id="dtype of values"),
     pytest.param(FEW_GROUP_IDX, FEW_VALUES.astype(np.int32), {"k": 3}, id="integers filled"),
-    # float16, which numba has no type of: its values run on float32, and the answer is rounded back
     pytest.param(FEW_GROUP_IDX, FEW_VALUES.astype(np.float16), {"k": 1}, id="float16"),
-    # the temporal values are ordered like any other value, and their NaT is in no selection
     pytest.param(
         np.array([0, 0, 0, 1]),
         np.array(["2011-01-03", "NaT", "2011-01-01", "2011-01-05"], dtype="datetime64[s]"),
         {"k": 2},
         id="dates",
     ),
-    # the k-th value of the group is the border of the selection: a group whose values are equal at the border
-    # has as many of them as the selection needs - the kernel fills the places the better values leave with the
-    # border itself, and it has to be a value the group holds; of the smallest values it is the k-th one of them
-    *[
-        pytest.param(
-            np.array([0, 0, 0, 0, 1, 1, 1]), np.array([7.0, 7.0, 7.0, 1.0, 5.0, 5.0, 9.0]), kwargs, id=f"border, {name}"
-        )
-        for name, kwargs in (("largest", {"k": 3}), ("smallest", {"k": 2, "largest": False}))
-    ],
+]
+
+# the k-th value of the group is the border of the selection: a group whose values are equal at the border has as
+# many of them as the selection needs, and they are values the group holds; of the smallest values the border is
+# the k-th smallest
+_BORDER_OF_THE_SELECTION = [
+    pytest.param(
+        np.array([0, 0, 0, 0, 1, 1, 1]), np.array([7.0, 7.0, 7.0, 1.0, 5.0, 5.0, 9.0]), kwargs, id=f"border, {name}"
+    )
+    for name, kwargs in (("largest", {"k": 3}), ("smallest", {"k": 2, "largest": False}))
+]
+
+# the calls of the topk the reference answers: labels, values and keywords
+_CALLS = [
+    *_LARGEST_AND_SMALLEST,
+    *_GROUPS_SHORT_OF_K,
+    *_MISSING_VALUES_IN_NO_SELECTION,
+    *_DTYPE_OF_THE_VALUES,
+    *_BORDER_OF_THE_SELECTION,
 ]
 
 
@@ -80,17 +100,19 @@ def test_matches_the_reference(impl, group_idx, a, kwargs):
     assert_requested_dtype(impl, actual, desired.dtype)
 
 
-# the refusals of the topk are a rule of the call, and not of a backend: the same bad call says the same words in
-# every one of them and in the reference
-_REFUSED_CALLS = [
+# k is a count, a whole number of no other type: a negative number, a fraction, a flag, a string and a sequence are
+# refused
+_K_NAMING_NO_COUNT = [
     pytest.param(FEW_GROUP_IDX, FEW_VALUES, {"k": -1}, id="negative k"),
-    # k is a whole number
     *[
         pytest.param(FEW_GROUP_IDX, FEW_VALUES, {"k": k}, id=name)
         for name, k in (("fraction", 1.5), ("flag", True), ("text", "2"), ("array", np.array([2])), ("list", [2]))
     ],
-    # labels of more dimensions name their groups in more than one way, and have no place in a matrix with a row
-    # per group: with a size and without (an axis of a value of more dimensions: test_fill_dtype_rule)
+]
+
+# labels of more dimensions name their groups in more than one way, and have no place in a matrix with a row per
+# group: with a size and without (an axis of a value of more dimensions: test_fill_dtype_rule)
+_LABELS_OF_TWO_DIMENSIONS = [
     pytest.param(np.array([[0, 1, 0, 1], [0, 0, 1, 1]]), np.arange(4.0), {"k": 1}, id="2d labels without a size"),
     pytest.param(
         np.array([[0, 1, 0, 1], [0, 0, 1, 1]]), np.arange(4.0), {"k": 1, "size": (2, 2)}, id="2d labels, size sequence"
@@ -99,6 +121,10 @@ _REFUSED_CALLS = [
         np.array([[0, 1, 0, 1], [0, 0, 1, 1]]), np.arange(4.0), {"k": 1, "size": [2, 2]}, id="2d labels, size list"
     ),
 ]
+
+# the refusals of the topk are a rule of the call, and not of a backend: the same bad call says the same words in
+# every one of them and in the reference
+_REFUSED_CALLS = [*_K_NAMING_NO_COUNT, *_LABELS_OF_TWO_DIMENSIONS]
 
 
 @pytest.mark.parametrize(("group_idx", "a", "kwargs"), _REFUSED_CALLS)
