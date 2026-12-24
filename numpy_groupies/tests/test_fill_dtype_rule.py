@@ -123,11 +123,20 @@ _WHOLE_FILLS = (5, np.int32(5), np.uint8(5), -1, True, np.bool_(True), np.array(
 # and no other: a fraction, a nan, an infinity, which is beyond every integer, a complex number, a string, a
 # sequence, a fraction of python, a duration (refused by the rules of its kind)
 _NOT_WHOLE_FILLS = (np.nan, 1.5, np.inf, 5 + 1j, "x", [1], (1,), np.array([1]), Fraction(5), np.timedelta64(5, "s"))
+_POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL = ("argmax", np.argmax, "nanlen", len)
 _REFUSED_POSITION_FILLS = [
-    (GROUP_IDX, values, {"func": func, "fill_value": fill_value})
-    for values in (FLOATS, DATES)
-    for func in ("argmax", np.argmax, "nanlen", len)
-    for fill_value in _NOT_WHOLE_FILLS
+    *(
+        (GROUP_IDX, values, {"func": func, "fill_value": fill_value})
+        for values in (FLOATS, DATES)
+        for func in _POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL
+        for fill_value in _NOT_WHOLE_FILLS
+    ),
+    # the other functions ask the same rule: one fill for each of them
+    *(
+        (GROUP_IDX, FLOATS, {"func": func, "fill_value": 1.5})
+        for func in _POSITION_AND_COUNT_FUNCS
+        if func not in _POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL
+    ),
 ]
 
 
