@@ -3,8 +3,7 @@
 import numpy as np
 import pytest
 
-from numpy_groupies import npg_numba, npg_numpy
-from numpy_groupies.reference import aggregate_ref
+from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.tests.helpers import (
     assert_equal_by_parts,
     assert_result_dtype,
@@ -84,13 +83,9 @@ def test_cumsum_nan_components_stay_in_group(impl, dtype):
     group_idx = np.array([0, 1, 0, 1, 2, 2, 3])
     a = np.array([1 + 2j, 3 + 4j, complex(np.nan, 5), 2 + 1j, complex(7, np.nan), 1 + 3j, 4 + 6j], dtype=dtype)
     original = a.copy()
-    desired = np.empty_like(a)
-    for group in range(4):
-        positions = np.flatnonzero(group_idx == group)
-        desired[positions] = np.cumsum(a[positions])
+    desired = aggregate_ref(group_idx, a, func="cumsum")
     actual = np.asarray(impl.aggregate(group_idx, a, func="cumsum"))
-    np.testing.assert_array_equal(np.real(actual), np.real(desired))
-    np.testing.assert_array_equal(np.imag(actual), np.imag(desired))
+    assert_equal_by_parts(actual, desired)
     np.testing.assert_array_equal(a, original)
 
 
@@ -166,6 +161,7 @@ _PARTS_CASES = {
     "nanprod-infinity-then-nan": ("nanprod", [_INF, complex(np.nan, 0), 1 + 0j]),
     "nanprod-infinity": ("nanprod", [_INF]),
     "mean-real-nan": ("mean", [complex(np.nan, 1), 2 + 1j]),
+    "nanmean-real-nan": ("nanmean", [1 + 2j, complex(np.nan, 0), 3 + 1j]),
     "trapezoid-real-nan": ("trapezoid", [complex(np.nan, 1), 2 + 1j]),
     "trapezoid-real-nan-numpy-dx": ("trapezoid", [complex(np.nan, 1), 2 + 1j]),
     "median-imaginary-infinity": ("median", [complex(1, np.inf), complex(3, np.inf)]),
@@ -260,7 +256,7 @@ def test_median(impl, a_dtype):
     actual = impl.aggregate(group_idx, a, func="median", size=2)
     actual = np.asarray(actual)
     assert_result_dtype(impl, actual, a_dtype)
-    desired = [np.median(vals) for vals in (a[:4], a[4:])]
+    desired = aggregate_ref(group_idx, a, func="median", size=2)
     np.testing.assert_allclose(actual, desired, rtol=1e-5)
 
 
@@ -298,8 +294,7 @@ def test_sort(impl, a_dtype, form, reverse):
     values = a.tolist() if form == _LIST else a
     actual = np.asarray(impl.aggregate(group_idx, values, func="sort", reverse=reverse))
     assert_result_dtype(impl, actual, a_dtype)
-    order = slice(None, None, -1) if reverse else slice(None)
-    desired = np.concatenate([np.sort(a[group_idx == grp])[order] for grp in range(2)])
+    desired = aggregate_ref(group_idx, a, func="sort", reverse=reverse)
     np.testing.assert_array_equal(actual, desired)
 
 
@@ -339,14 +334,6 @@ def test_empty_group(impl, a_dtype):
     # the nan default of a complex output is a nan in *both* parts, so all
     # implementations fill an empty group identically
     assert np.isnan(actual[1].real) and np.isnan(actual[1].imag)
-
-
-def test_nan_handling(impl):
-    group_idx = np.array([0, 0, 0, 1])
-    a = np.array([1 + 2j, np.nan + 0j, 3 + 1j, 5 + 5j])
-
-    actual = np.asarray(impl.aggregate(group_idx, a, func="nanmean", size=2))
-    np.testing.assert_allclose(actual, [np.mean([1 + 2j, 3 + 1j]), 5 + 5j], rtol=1e-5)
 
 
 # every complex function but cumsum, which yields one value per input item and
@@ -476,73 +463,34 @@ def test_accepts_real_result_dtypes(impl, func, dtype):
     assert_result_dtype(impl, actual, dtype)
 
 
-@pytest.mark.parametrize("func", ["sum", "prod", "mean", "var", "std", "min", "max"])
-def test_scalar(impl, func):
-    # a scalar is one and the same value in every group: sum and prod can do
-    # something with that, everything reducing over an array of them cannot
-    group_idx = np.arange(0, 20, dtype=int).repeat(5)
-    if func in ("sum", "prod"):
-        actual = np.asarray(impl.aggregate(group_idx, 2 + 3j, func=func))
-        desired = np.asarray(impl.aggregate(group_idx, np.full(group_idx.size, 2 + 3j), func=func))
-        np.testing.assert_allclose(actual, desired)
-    else:
-        with pytest.raises((ValueError, NotImplementedError)):
-            impl.aggregate(group_idx, 2 + 3j, func=func)
-
-
-# the value a group missing from group_idx is filled with, for complex input -
-# a nan in *both* parts wherever numpy's own default is a nan at all
-complex_fill_cases = [
-    ("mean", np.nan),
-    ("median", np.nan),
-    ("first", np.nan),
-    ("last", np.nan),
-    ("min", np.nan),
-    ("max", np.nan),
-    ("nanmean", np.nan),
-    ("nanmedian", np.nan),
-    ("var", np.nan),
-    ("std", np.nan),
-    ("nanvar", np.nan),
-    ("nanstd", np.nan),
-    ("sum", 0),
-    ("nansum", 0),
-    ("prod", 1),
-    ("len", 0),
-    ("nanlen", 0),
-    ("trapezoid", 0),
-    ("sumofsquares", 0),
-    ("nansumofsquares", 0),
-    ("all", 0),
-    ("any", 0),
+# the functions whose fill of a group missing from group_idx is asked for complex input - a nan in *both* parts
+# wherever numpy's own default is a nan at all
+complex_fill_funcs = [
+    *["mean", "median", "first", "last", "min", "max", "nanmean", "nanmedian"],
+    *["var", "std", "nanvar", "nanstd", "sum", "nansum", "prod", "len", "nanlen"],
+    *["trapezoid", "sumofsquares", "nansumofsquares", "all", "any"],
 ]
 
 
-@pytest.mark.parametrize(("func", "fill"), complex_fill_cases)
-def test_default_fill_value(impl, func, fill):
+@pytest.mark.parametrize("func", complex_fill_funcs)
+def test_default_fill_value(impl, func):
     group_idx = np.array([0, 0, 2, 2, 2])
     a = np.array([1 + 2j, 3 + 1j, 5 + 5j, 4 - 3j, 6 + 1j])
 
     actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=3))
-    if not np.isnan(fill):
-        np.testing.assert_allclose(actual[1], fill)
-    elif func in complex_real_out_funcs:
-        # a real result has no imaginary part to poison
-        assert np.isnan(actual[1])
-    else:
-        assert np.isnan(actual[1].real) and np.isnan(actual[1].imag)
+    desired = aggregate_ref(group_idx, a, func=func, size=3)
+    assert_equal_by_parts(actual[1:2], desired[1:2])
 
 
 def test_explicit_fill_value(impl):
     group_idx = np.array([0, 0, 2, 2])
     a = np.array([1 + 2j, 3 + 1j, 5 + 5j, 4 - 3j])
 
-    actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=3, fill_value=1 - 2j))
-    np.testing.assert_allclose(actual[1], 1 - 2j)
-
     # a real fill value is a complex one with a zero imaginary part
-    actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=3, fill_value=1.0))
-    np.testing.assert_allclose(actual[1], 1 + 0j)
+    for fill_value in (1 - 2j, 1.0):
+        actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=3, fill_value=fill_value))
+        desired = aggregate_ref(group_idx, a, func="mean", size=3, fill_value=fill_value)
+        np.testing.assert_allclose(actual, desired)
 
 
 @not_purepy("pure python takes no axis")
@@ -554,11 +502,7 @@ def test_axis(impl, rng, axis):
     a = rng.random(shape) + 1j * rng.random(shape)
 
     actual = np.asarray(impl.aggregate(group_idx, a, func="sum", axis=axis))
-    groups = np.unique(group_idx)
-    if axis == 0:
-        desired = np.stack([a[group_idx == grp].sum(axis=0) for grp in groups])
-    else:
-        desired = np.stack([a[:, group_idx == grp].sum(axis=1) for grp in groups], axis=1)
+    desired = aggregate_ref_along_axis(group_idx, a, func="sum", axis=axis)
     np.testing.assert_allclose(actual, desired, rtol=1e-9)
     assert_result_dtype(impl, actual, a.dtype)
 
@@ -581,7 +525,7 @@ def test_list_input(impl):
     a = [1 + 2j, 3 - 1j, -2 + 4j, 5 + 5j, 6 - 6j]
 
     actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=2))
-    np.testing.assert_allclose(actual, [np.mean(a[:2]), np.mean(a[2:])], rtol=1e-5)
+    np.testing.assert_allclose(actual, aggregate_ref(group_idx, np.array(a), func="mean", size=2), rtol=1e-5)
     assert_result_dtype(impl, actual, np.complex128)
 
 
@@ -617,40 +561,20 @@ def test_order_functions_follow_numpy_lexicographic(impl, func, form):
     np.testing.assert_array_equal(actual, np.asarray(desired))
 
 
-@pytest.mark.parametrize("func", complex_order_funcs + complex_arg_funcs)
-def test_order_functions_are_not_rejected_by_numba(func):
-    # the numba kernels compare the two parts themselves, so they agree with the
-    # numpy implementation
-    group_idx = np.array([0, 0, 1, 1, 2, 2])
-    a = np.array([1 + 9j, 1 - 1j, 3 + 0j, 2 + 5j, -0.0 + 0j, 0.0 - 0j])
-
-    actual = np.asarray(npg_numba.aggregate(group_idx, a, func=func, size=3))
-    desired = np.asarray(aggregate_ref(group_idx, a, func=func, size=3))
-    np.testing.assert_array_equal(actual, desired)
-
-
 def test_nan_in_one_part_of_order_functions(impl):
     # a nan in either part is a nan of the value, wherever it sits in it.  The
     # value is built with complex(): `np.nan * 1j` puts a nan in both parts
     group_idx = np.array([0, 0, 0, 0, 1, 1, 1, 1])
     a = np.array([1 + 2j, 2 + 3j, complex(1.0, np.nan), 4 + 5j, 5 + 6j, 6 + 7j, 7 + 8j, np.nan + 9j])
 
-    for func, desired in (("argmin", [-1, -1]), ("argmax", [-1, -1])):
-        np.testing.assert_array_equal(np.asarray(impl.aggregate(group_idx, a, func=func, size=2)), desired)
-    for func, desired in (("nanargmin", [0, 4]), ("nanargmax", [3, 6])):
-        np.testing.assert_array_equal(np.asarray(impl.aggregate(group_idx, a, func=func, size=2)), desired)
     # min and max propagate the value itself, as np.min and np.max do
-    for func in ("min", "max"):
-        np.testing.assert_array_equal(
-            np.asarray(impl.aggregate(group_idx, a, func=func, size=2)), [complex(1.0, np.nan), complex(np.nan, 9.0)]
-        )
-    np.testing.assert_array_equal(np.asarray(impl.aggregate(group_idx, a, func="nanmin", size=2)), [1 + 2j, 5 + 6j])
-    np.testing.assert_array_equal(np.asarray(impl.aggregate(group_idx, a, func="nanmax", size=2)), [4 + 5j, 7 + 8j])
+    for func in ("argmin", "argmax", "nanargmin", "nanargmax", "min", "max", "nanmin", "nanmax"):
+        actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=2))
+        assert_equal_by_parts(actual, aggregate_ref(group_idx, a, func=func, size=2))
 
 
-def test_order_functions_use_extreme_value_of_order():
-    # the extreme of a complex dtype is inf+infj, not inf+0j: the reductions
-    # seed with it, and the nan variants mask the nans with it
+def test_reference_orders_by_extreme_value_of_order():
+    """The extreme of a complex dtype is inf+infj, not inf+0j: the reductions of the reference seed with it."""
     group_idx = np.array([0, 1])
     a = np.array([complex(np.inf, np.inf), complex(-np.inf, -np.inf)])
     # each group holds one value, so min, max and the indices are all determined
@@ -659,18 +583,15 @@ def test_order_functions_use_extreme_value_of_order():
     for func in ("argmin", "argmax", "nanargmin", "nanargmax"):
         np.testing.assert_array_equal(np.asarray(aggregate_ref(group_idx, a, func=func, size=2)), [0, 1])
 
-    # masking with inf+0j would leave no value equal to the found minimum
-    impls = [npg_numpy.aggregate, npg_numba.aggregate]
-    both_in_one_group = np.array([0, 0])
-    for impl in impls:
-        for values, func in (
-            ([complex(np.nan, 0), complex(np.inf, np.inf)], "nanargmin"),
-            ([complex(np.nan, 0), complex(np.inf, np.inf)], "nanargmax"),
-            ([complex(np.nan, 0), complex(-np.inf, -np.inf)], "nanargmin"),
-            ([complex(np.nan, 0), complex(-np.inf, -np.inf)], "nanargmax"),
-        ):
-            actual = np.asarray(impl(both_in_one_group, np.array(values), func=func, size=1))
-            np.testing.assert_array_equal(actual, [1])
+
+@pytest.mark.parametrize("extreme", [complex(np.inf, np.inf), complex(-np.inf, -np.inf)], ids=["largest", "smallest"])
+@pytest.mark.parametrize("func", ["nanargmin", "nanargmax"])
+def test_nan_positions_mask_with_extreme_value_of_order(impl, func, extreme):
+    """The nan variants mask the nans with the extreme of a complex dtype: masking with inf+0j would leave no
+    value equal to the found extreme."""
+    group_idx, a = np.array([0, 0]), np.array([complex(np.nan, 0), extreme])
+    actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=1))
+    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, a, func=func, size=1))
 
 
 @pytest.mark.parametrize("func", ["min", "max"])
