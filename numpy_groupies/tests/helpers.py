@@ -67,21 +67,6 @@ def write_protect(*arrays):
     return arrays
 
 
-def is_function_available(impl, func):
-    """False only for a function of the package that the backend holds without an operation.
-
-    A callable of the caller or an unknown name is never missing. Reads the dispatch table; runs nothing."""
-    table = impl.dispatch
-    try:
-        # a get, not a subscript: the subscript resolves every func the table
-        # does not hold as a callable of the caller
-        resolved = table.get(func)
-    except TypeError:
-        # a func that cannot be a key of a dict is the caller's own
-        return True
-    return resolved is None or resolved.op is not None
-
-
 # The functions the sweeps of the suite ask for: every function the package
 # knows whose value the group loop of the reference computes as well.  The
 # list is derived from the registry of the package, so a function that is

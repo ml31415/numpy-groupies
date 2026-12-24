@@ -39,13 +39,10 @@ def test_module_shadows_no_name_of_package(package):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_families_name_functions_of_package(backend):
-    """The table of a backend is the tables of its families: every name in it
-    is a function of the package, and the numba backend has all of them."""
+    """The table of a backend is the tables of its families: it names exactly
+    the functions of the package, every backend has all of them."""
     dispatching = importlib.import_module(f"numpy_groupies.{backend}.dispatching")
-    names = set(dispatching._op_dict)
-    assert names <= set(function_names())
-    if backend == "npg_numba":
-        assert names == set(function_names())
+    assert set(dispatching._op_dict) == set(function_names())
 
 
 def test_merge_tables_refuses_name_twice():
