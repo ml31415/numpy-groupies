@@ -222,17 +222,16 @@ def test_the_reference_refuses_more_than_a_row_per_dimension_in_the_same_sentenc
     assert str(excinfo.value) == GROUP_IDX_TOO_MANY_DIMS
 
 
-def test_holes_in_multidim_size(impl):
+@pytest.mark.parametrize("func", ["sum", "prod", "mean", "argmax", "array"])
+def test_holes_in_multidim_size(impl, func):
     # multidimensional labels with the last column cut off, leaving group
     # (2, 3) without any item
     group_idx = np.array(list(itertools.product(range(3), range(4)))).T
     group_idx, a = group_idx[:, :-1], np.arange(11, dtype=float)
-
-    for func in ("sum", "prod", "mean", "argmax", "array"):
-        actual = impl.aggregate(group_idx, a, func=func, size=(3, 4))
-        desired = aggregate_ref(group_idx, a, func=func, size=(3, 4))
-        assert actual.shape == desired.shape
-        assert_same_result(actual, desired, func)
+    actual = impl.aggregate(group_idx, a, func=func, size=(3, 4))
+    desired = aggregate_ref(group_idx, a, func=func, size=(3, 4))
+    assert actual.shape == desired.shape
+    assert_same_result(actual, desired, func)
 
 
 # every cell of the size (3, 4) once, by labels of two dimensions

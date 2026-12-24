@@ -140,15 +140,15 @@ _SQUARES_IN_A_FLOAT_DTYPE = [
 # _SQUARE_OF_THE_WIDEST_VALUE)
 _NARROW_PRODUCTS_NEVER_WRAPPED = [
     pytest.param(
-        np.zeros(len(values_of(1)), dtype=int),
+        np.zeros(n_values, dtype=int),
         values_of(int(np.iinfo(dtype).max)).astype(dtype),
         {"func": func, "size": 1},
         id=f"{func} of {np.dtype(dtype)} not wrapped",
     )
     for dtype in _NARROW_INTEGER_DTYPES
-    for func, values_of in (
-        ("prod", lambda maximum: np.array([maximum, 2, 3])),
-        ("trapezoid", lambda maximum: np.array([maximum, 1])),
+    for func, n_values, values_of in (
+        ("prod", 3, lambda maximum: np.array([maximum, 2, 3])),
+        ("trapezoid", 2, lambda maximum: np.array([maximum, 1])),
     )
 ]
 
@@ -532,7 +532,7 @@ _SUM_LADDER = [*_SUM_LADDER_BOTTOM, *_SUM_LADDER_FIRST_STEP, *_SUM_LADDER_EDGES,
 
 
 @pytest.mark.parametrize(("dtype", "n", "desired"), _SUM_LADDER)
-def test_sum_ladder_at_its_edges(dtype, n, desired):
+def test_sum_ladder_by_number_of_rows(dtype, n, desired):
     """The dtype of a sum of ``n`` rows holds ``n`` times the smallest and ``n`` times the largest value;
     a sum no integer dtype holds answers float64, never float32."""
     assert resolve_output_dtype(None, "sum", np.dtype(dtype), n) == np.dtype(desired)

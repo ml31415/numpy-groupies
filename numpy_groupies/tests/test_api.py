@@ -54,8 +54,8 @@ from numpy_groupies.validation import (
     PUREPY_INTEGER_BEYOND_FLOATS,
     PUREPY_SIZE_NOT_ARRAY,
     RESULT_BEYOND_MEMORY,
+    SCALAR_INPUT_REFUSED,
     TEMPORAL_VALUES_NOT_SUPPORTED,
-    TOO_LARGE_FOR_SIZE,
     VALUES_NOT_ONE_DIMENSIONAL,
 )
 
@@ -275,18 +275,14 @@ def test_fill_value_is_its_own_whatever_was_asked_before(impl, fills):
 
 
 @pytest.mark.parametrize("value", scalar_input_values)
-@pytest.mark.parametrize(
-    "func", ["sum", "prod", "mean", "var", "std", "min", "max", pytest.param(_first_value, id="callable")]
-)
+@pytest.mark.parametrize("func", ["sum", "prod"])
 def test_scalar_input(impl, func, value):
+    """One value instead of a column is the value of every row, for the sum and the product (the functions that
+    refuse it: ``_SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES``)."""
     group_idx = np.arange(0, 100, dtype=int).repeat(5)
-    if func not in ("sum", "prod"):
-        with pytest.raises((ValueError, NotImplementedError)):
-            impl.aggregate(group_idx, value, func=func)
-    else:
-        actual = impl.aggregate(group_idx, value, func=func)
-        desired = impl.aggregate(group_idx, np.full(group_idx.size, value), func=func)
-        np.testing.assert_array_equal(actual, desired)
+    actual = impl.aggregate(group_idx, value, func=func)
+    desired = aggregate_ref(group_idx, np.full(group_idx.size, value), func=func)
+    np.testing.assert_array_equal(actual, desired)
 
 
 # sequences of numpy scalars and of strings, each of a dtype with a path of its own
@@ -357,7 +353,7 @@ def test_callable_of_caller_runs_as_is(impl):
     group_idx = np.array([0, 0, 1])
     a = np.array([1.0, 2.0, 3.0])
     actual = impl.aggregate(group_idx, a, func=len)
-    assert np.asarray(actual)[0] == 42.0
+    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, a, func=len))
 
 
 def test_custom_callable_gets_values_in_order_of_input(impl):
@@ -574,6 +570,22 @@ _FUNCS_NAMING_NOTHING = [
     ]
 ]
 
+# one value instead of a column is refused by every function but the sum, the product and the count, which need the
+# values of the rows: the functions of one number, a callable of the caller and the collecting function, of a python
+# number and of a 0d array
+_SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES = [
+    (
+        f"scalar input of {getattr(func, '__name__', func)}, {value_id}",
+        np.arange(3).repeat(2),
+        value,
+        {"func": func},
+        ValueError,
+        re.escape(SCALAR_INPUT_REFUSED),
+    )
+    for func in ("mean", "var", "std", "min", "max", "array", list, _first_value)
+    for value_id, value in (("python float", 2.5), ("0d array", np.array(2.5)))
+]
+
 # the input the validation of the package refuses - the words are the ones of
 # ``numpy_groupies.validation``, and every path into a computation says the
 # same ones.
@@ -680,14 +692,6 @@ _VALIDATION_CASES = [
         re.escape(NON_INTEGER_GROUP_IDX),
     ),
     (
-        "labels beyond the size",
-        np.array([0, 5]),
-        np.array([1.0, 2.0]),
-        {"size": 2},
-        ValueError,
-        re.escape(TOO_LARGE_FOR_SIZE.format(size=2)),
-    ),
-    (
         "a misspelled argument",
         np.array([0, 0, 1]),
         np.array([1.0, 2.0, 3.0]),
@@ -712,6 +716,7 @@ _VALIDATION_CASES = [
         re.escape(CALLABLE_TAKES_NO_ARGUMENT.format(func="_first_value", argument="q")),
     ),
     *_FUNCS_NAMING_NOTHING,
+    *_SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES,
 ]
 
 
@@ -732,8 +737,8 @@ _VALIDATION_CASES = [
     reason="pure python takes no axis, no labels of two dimensions and no sequence of sizes",
 )
 def test_refused_input_is_refused_in_words_of_package(impl, name, group_idx, a, kwargs, error, message):
-    """Every backend refuses the input in the words of ``numpy_groupies.validation``."""
-    with pytest.raises(error, match=message):
+    """Every backend refuses the input in the words of ``numpy_groupies.validation``, the whole sentence."""
+    with pytest.raises(error, match=f"^{message}$"):
         kwargs = {"func": "sum"} | kwargs  # a row names its own func where it is not sum
         impl.aggregate(group_idx, a, **kwargs)
 

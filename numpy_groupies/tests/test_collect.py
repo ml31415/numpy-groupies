@@ -2,14 +2,11 @@
 per group, in an object array or, from pure python, a list of lists.
 """
 
-import re
-
 import numpy as np
 import pytest
 
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_same_result, not_purepy
-from numpy_groupies.validation import SCALAR_INPUT_REFUSED
 
 
 @pytest.mark.parametrize("func", ["array", list])
@@ -78,9 +75,3 @@ def test_keeps_values_of_block(impl, block, values):
     actual = impl.aggregate(block.group_idx, data, func="array", size=block.size)
     desired = aggregate_ref(block.group_idx, data, func="array", size=block.size)
     assert_same_result(actual, desired, "array")
-
-
-def test_collecting_refuses_scalar(impl):
-    """A scalar stands for one value, which the collecting function cannot take."""
-    with pytest.raises(ValueError, match=re.escape(SCALAR_INPUT_REFUSED)):
-        impl.aggregate(np.array([0, 1, 1]), 1.0, func="array")

@@ -138,7 +138,8 @@ list_form_purepy_only = deselect_when(
 # the sign of a zero part of a sum on every python version, also for a python
 # list; a sum divided or scaled by a real number and two neighbours
 # interpolated part by part, so that a nan or an infinity stays in its part,
-# rounded once into complex64
+# rounded once into complex64; the positions of the nan forms beside the extreme
+# of the order, inf+infj and not inf+0j, which masks the nans
 _INF = complex(np.inf, np.inf)
 _PARTS_CASES = {
     "cummax-imaginary-nan": ("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),
@@ -170,6 +171,10 @@ _PARTS_CASES = {
     "sum-negative-zero": ("sum", [complex(1, -0.0), complex(1, -0.0)]),
     "trapezoid-negative-zero": ("trapezoid", [complex(1, -0.0), complex(1, -0.0)]),
     "nancumsum-nan-then-negative-zero": ("nancumsum", [complex(np.nan, 0), complex(1, -0.0)]),
+    "nanargmin-nan-then-largest": ("nanargmin", [complex(np.nan, 0), _INF]),
+    "nanargmax-nan-then-largest": ("nanargmax", [complex(np.nan, 0), _INF]),
+    "nanargmin-nan-then-smallest": ("nanargmin", [complex(np.nan, 0), -_INF]),
+    "nanargmax-nan-then-smallest": ("nanargmax", [complex(np.nan, 0), -_INF]),
 }
 # the own arguments of a case: fractions of the way other than a half, a spacing of numpy
 _PARTS_ARGUMENTS = {
@@ -222,13 +227,15 @@ def test_complex_parts_match_reference(impl, case, dtype, form, skip_negative_id
 @pytest.mark.parametrize("a_dtype", [np.complex64, np.complex128], ids=["complex64", "complex128"])
 @pytest.mark.parametrize("func", complex_funcs, ids=str)
 def test_matches_reference(impl, func, a_dtype):
-    group_idx = np.array([0, 1, 1, 2, 2, 2])
+    """The group 1 holds no value: its fill is a nan in *both* parts wherever numpy's own default is a nan at all,
+    so the parts are compared apart."""
+    group_idx = np.array([0, 2, 2, 3, 3, 3])
     a = np.array([1 + 2j, 3 + 1j, 5 + 5j, -2 + 0j, 4 - 3j, 6 - 6j]).astype(a_dtype)
 
-    actual = impl.aggregate(group_idx, a, func=func, size=3)
+    actual = impl.aggregate(group_idx, a, func=func, size=4)
     # the group loop of the reference is the yardstick - the same one every
     # other test of the suite measures a backend with
-    desired = aggregate_ref(group_idx, a, func=func, size=3)
+    desired = aggregate_ref(group_idx, a, func=func, size=4)
 
     actual = np.asarray(actual)
     if func in complex_bool_funcs:
@@ -243,7 +250,8 @@ def test_matches_reference(impl, func, a_dtype):
         assert_result_dtype(impl, actual, desired_real_dtype)
     else:
         assert_result_dtype(impl, actual, a_dtype)
-    np.testing.assert_allclose(actual, desired, rtol=1e-5)
+    for part in (np.real, np.imag):
+        np.testing.assert_allclose(part(actual), part(desired), rtol=1e-5)
 
 
 @pytest.mark.parametrize("a_dtype", [np.complex64, np.complex128], ids=["complex64", "complex128"])
@@ -321,19 +329,6 @@ def test_sort_moves_incomparable_values_last(impl, a_dtype, reverse):
     # runs on
     desired = aggregate_ref(group_idx, a, func="sort", reverse=reverse)
     np.testing.assert_array_equal(actual, desired)
-
-
-@pytest.mark.parametrize("a_dtype", [np.complex64, np.complex128], ids=["complex64", "complex128"])
-def test_empty_group(impl, a_dtype):
-    # an empty group takes the nan default, which complex dtypes can hold
-    group_idx = np.array([0, 0, 2, 2])
-    a = np.array([1 + 2j, 3 + 1j, 5 + 5j, 4 - 3j]).astype(a_dtype)
-
-    actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=3))
-    assert_result_dtype(impl, actual, a_dtype)
-    # the nan default of a complex output is a nan in *both* parts, so all
-    # implementations fill an empty group identically
-    assert np.isnan(actual[1].real) and np.isnan(actual[1].imag)
 
 
 # every complex function but cumsum, which yields one value per input item and
@@ -463,34 +458,14 @@ def test_accepts_real_result_dtypes(impl, func, dtype):
     assert_result_dtype(impl, actual, dtype)
 
 
-# the functions whose fill of a group missing from group_idx is asked for complex input - a nan in *both* parts
-# wherever numpy's own default is a nan at all
-complex_fill_funcs = [
-    *["mean", "median", "first", "last", "min", "max", "nanmean", "nanmedian"],
-    *["var", "std", "nanvar", "nanstd", "sum", "nansum", "prod", "len", "nanlen"],
-    *["trapezoid", "sumofsquares", "nansumofsquares", "all", "any"],
-]
-
-
-@pytest.mark.parametrize("func", complex_fill_funcs)
-def test_default_fill_value(impl, func):
-    group_idx = np.array([0, 0, 2, 2, 2])
-    a = np.array([1 + 2j, 3 + 1j, 5 + 5j, 4 - 3j, 6 + 1j])
-
-    actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=3))
-    desired = aggregate_ref(group_idx, a, func=func, size=3)
-    assert_equal_by_parts(actual[1:2], desired[1:2])
-
-
-def test_explicit_fill_value(impl):
+@pytest.mark.parametrize("fill_value", [1 - 2j, 1.0], ids=["complex", "real"])
+def test_explicit_fill_value(impl, fill_value):
+    """A fill value fills the group without values; a real one is a complex one with a zero imaginary part."""
     group_idx = np.array([0, 0, 2, 2])
     a = np.array([1 + 2j, 3 + 1j, 5 + 5j, 4 - 3j])
-
-    # a real fill value is a complex one with a zero imaginary part
-    for fill_value in (1 - 2j, 1.0):
-        actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=3, fill_value=fill_value))
-        desired = aggregate_ref(group_idx, a, func="mean", size=3, fill_value=fill_value)
-        np.testing.assert_allclose(actual, desired)
+    actual = np.asarray(impl.aggregate(group_idx, a, func="mean", size=3, fill_value=fill_value))
+    desired = aggregate_ref(group_idx, a, func="mean", size=3, fill_value=fill_value)
+    np.testing.assert_allclose(actual, desired)
 
 
 @not_purepy("pure python takes no axis")
@@ -561,16 +536,15 @@ def test_order_functions_follow_numpy_lexicographic(impl, func, form):
     np.testing.assert_array_equal(actual, np.asarray(desired))
 
 
-def test_nan_in_one_part_of_order_functions(impl):
-    # a nan in either part is a nan of the value, wherever it sits in it.  The
-    # value is built with complex(): `np.nan * 1j` puts a nan in both parts
+@pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax", "min", "max", "nanmin", "nanmax"])
+def test_nan_in_one_part_of_order_functions(impl, func):
+    """A nan in either part is a nan of the value, wherever it sits in it; min and max propagate the value itself, as
+    np.min and np.max do."""
+    # the value is built with complex(): `np.nan * 1j` puts a nan in both parts
     group_idx = np.array([0, 0, 0, 0, 1, 1, 1, 1])
     a = np.array([1 + 2j, 2 + 3j, complex(1.0, np.nan), 4 + 5j, 5 + 6j, 6 + 7j, 7 + 8j, np.nan + 9j])
-
-    # min and max propagate the value itself, as np.min and np.max do
-    for func in ("argmin", "argmax", "nanargmin", "nanargmax", "min", "max", "nanmin", "nanmax"):
-        actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=2))
-        assert_equal_by_parts(actual, aggregate_ref(group_idx, a, func=func, size=2))
+    actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=2))
+    assert_equal_by_parts(actual, aggregate_ref(group_idx, a, func=func, size=2))
 
 
 def test_reference_orders_by_extreme_value_of_order():
@@ -582,16 +556,6 @@ def test_reference_orders_by_extreme_value_of_order():
         np.testing.assert_array_equal(np.asarray(aggregate_ref(group_idx, a, func=func, size=2)), a)
     for func in ("argmin", "argmax", "nanargmin", "nanargmax"):
         np.testing.assert_array_equal(np.asarray(aggregate_ref(group_idx, a, func=func, size=2)), [0, 1])
-
-
-@pytest.mark.parametrize("extreme", [complex(np.inf, np.inf), complex(-np.inf, -np.inf)], ids=["largest", "smallest"])
-@pytest.mark.parametrize("func", ["nanargmin", "nanargmax"])
-def test_nan_positions_mask_with_extreme_value_of_order(impl, func, extreme):
-    """The nan variants mask the nans with the extreme of a complex dtype: masking with inf+0j would leave no
-    value equal to the found extreme."""
-    group_idx, a = np.array([0, 0]), np.array([complex(np.nan, 0), extreme])
-    actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=1))
-    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, a, func=func, size=1))
 
 
 @pytest.mark.parametrize("func", ["min", "max"])

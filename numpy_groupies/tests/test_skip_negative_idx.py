@@ -137,6 +137,7 @@ def test_every_label_negative(impl, func, a, labels):
         {"group_idx": [0, -1, 1], "kwargs": {"skip_negative_idx": False}, "error": NEGATIVE_INDICES},
         {"group_idx": [-1, 0, 1], "kwargs": {}, "error": NEGATIVE_INDICES},
         {"group_idx": [0, 1, -1], "kwargs": {}, "error": NEGATIVE_INDICES},
+        {"group_idx": [0, 5], "kwargs": {"size": 2}, "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=2))},
         {
             "group_idx": [0, 5, -1],
             "kwargs": {"size": 3, "skip_negative_idx": True},
@@ -196,6 +197,7 @@ def test_every_label_negative(impl, func, a, labels):
         "asked to",
         "first row",
         "last row",
+        "beyond the size",
         "size too small",
         "first, a label beyond the size after it",
         "argmax of strings, a label beyond the size after it",
@@ -213,9 +215,9 @@ def test_every_label_negative(impl, func, a, labels):
 )
 def test_refused(impl, case):
     """A negative label is refused unless skipped - along an axis it would be
-    a group of the row before; a skip leaves the refusal of a label beyond the
-    size as it is; uaggregate answers every item by its group, which a
-    skipped one has none of."""
+    a group of the row before; a label beyond the size is refused, and a skip
+    leaves that refusal as it is; uaggregate answers every item by its group,
+    which a skipped one has none of."""
     group_idx = np.array(case["group_idx"])
     a = case.get("a", np.arange(float(group_idx.size)).reshape(group_idx.shape))
     # uaggregate is the package's own, bound to the backend it picks - its refusal is the same for every one
@@ -424,17 +426,16 @@ def _call_kernel_refusing(group_idx, a, skip_negative_idx):
 
 
 # the kernels called by their name, and from a jitted caller, which skips the rows in the same compiled loop
-_KERNEL_CALLERS = {
-    "by name": (_call_kernels, _call_kernel_refusing),
-    "jitted": (nb.njit(_call_kernels), nb.njit(_call_kernel_refusing)),
-}
-
-
-@pytest.mark.parametrize("caller", list(_KERNEL_CALLERS))
-def test_kernel_skips_negative_label(caller):
+@pytest.mark.parametrize(
+    ("call_kernels", "call_kernel_refusing"),
+    [
+        pytest.param(_call_kernels, _call_kernel_refusing, id="by name"),
+        pytest.param(nb.njit(_call_kernels), nb.njit(_call_kernel_refusing), id="jitted"),
+    ],
+)
+def test_kernel_skips_negative_label(call_kernels, call_kernel_refusing):
     """A kernel refuses a negative label by default, and skips its row where asked, as the group loop does - the
     rows left out are the ones of a negative label alone; no python on the way of a jitted caller."""
-    call_kernels, call_kernel_refusing = _KERNEL_CALLERS[caller]
     group_idx = np.array([0, -1, 2, 0])
     a = np.array([1.0, 10.0, 2.0, 3.0])
     dates = np.array(["2021-01-03", "2021-01-09", "2021-01-02", "2021-01-05"], "datetime64[D]")
