@@ -21,7 +21,7 @@ import time
 import weakref
 from collections.abc import Callable, Generator
 from types import CodeType
-from typing import IO, Any, TypeVar, overload
+from typing import IO, Any, NamedTuple, TypeVar, overload
 
 import numba as nb
 import numpy as np
@@ -256,26 +256,33 @@ def _names_of_code(code: CodeType) -> tuple[frozenset[str], frozenset[str]]:
     of ``LOAD_ATTR`` (3.12 on) carries a flag in its lowest bit.
     """
     names = _NAMES_OF_CODE.get(code)
-    if names is None:
-        loaded: set[str] = set()
-        attributes: set[str] = set()
-        pending = [code]
-        while pending:
-            current = pending.pop()
-            co_names = current.co_names
-            raw = current.co_code
-            extended = 0
-            for position in range(0, len(raw), 2):
-                op = raw[position]
-                arg = raw[position + 1] | extended
-                extended = (arg << 8) if op == _EXTENDED_ARG else 0
-                if op in _GLOBAL_LOADS:
-                    loaded.add(co_names[arg >> _GLOBAL_LOADS[op]])
-                elif op in _ATTRIBUTE_LOADS:
-                    attributes.add(co_names[arg >> _ATTRIBUTE_LOADS[op]])
-            pending.extend(const for const in current.co_consts if isinstance(const, CodeType))
-        names = _NAMES_OF_CODE[code] = (frozenset(loaded), frozenset(attributes))
+    if names is not None:
+        return names
+    loaded: set[str] = set()
+    attributes: set[str] = set()
+    pending = [code]
+    while pending:
+        current = pending.pop()
+        _read_loads(current, loaded, attributes)
+        pending.extend(const for const in current.co_consts if isinstance(const, CodeType))
+    names = _NAMES_OF_CODE[code] = (frozenset(loaded), frozenset(attributes))
     return names
+
+
+def _read_loads(code: CodeType, loaded: set[str], attributes: set[str]) -> None:
+    """Add the names one code object loads as globals and reads as attributes
+    to the two sets (its nested code objects not)."""
+    co_names = code.co_names
+    raw = code.co_code
+    extended = 0
+    for position in range(0, len(raw), 2):
+        op = raw[position]
+        arg = raw[position + 1] | extended
+        extended = (arg << 8) if op == _EXTENDED_ARG else 0
+        if op in _GLOBAL_LOADS:
+            loaded.add(co_names[arg >> _GLOBAL_LOADS[op]])
+        elif op in _ATTRIBUTE_LOADS:
+            attributes.add(co_names[arg >> _ATTRIBUTE_LOADS[op]])
 
 
 def _source_of(obj: Any) -> str:
@@ -357,129 +364,173 @@ def _reached_sources(func: Callable[..., Any]) -> list[str]:
     versions are in the identity instead.  Functions already seen stop the
     walk, so a cycle cannot spin it forever.
     """
-    package = func.__module__.split(".")[0]
-    found: dict[str, str] = {}
+    walk = _start_walk(func)
+    while walk.pending:
+        path, current = walk.pending.pop()
+        if id(current) in walk.seen:
+            continue
+        walk.seen.add(id(current))
+        _walk_function(walk, path, current)
+    return [f"{label}: {walk.found[label]}" for label in sorted(walk.found)]
+
+
+class _SourceWalk(NamedTuple):
+    """The walk of ``_reached_sources`` from one function: what it found, by
+    label, the functions still to walk and the objects seen (the containers
+    change in place, the fields are never set again)."""
+
+    package: str
+    found: dict[str, str]
     # the functions to walk, with the label of the way they were reached: a
     # function made by a factory has the qualname of all the others the
     # factory made, its closure is told apart by the way to it
-    pending: list[tuple[str, Any]] = [(f"{func.__module__}.{func.__qualname__}", func)]
-    seen: set[int] = set()
+    pending: list[tuple[str, Any]]
+    seen: set[int]
 
-    def is_of_package(obj: Any) -> bool:
-        module = getattr(obj, "__module__", None)
-        return isinstance(module, str) and module.split(".")[0] == package
 
-    def reach(label: str, obj: Any, attributes: frozenset[str], modules: frozenset[str] = frozenset()) -> None:
-        implementation = _OVERLOADS.get(obj) if _is_hashable(obj) else None
-        if implementation is not None:
-            # the body may reach an overload of its own - numba inlines it, so
-            # it belongs to the identity too
-            found[f"overload {label}"] = _source_of(implementation)
-            pending.append((label, implementation))
-            if not (inspect.isfunction(obj) and is_of_package(obj)):
-                return
-            # an implementation may compile the python function it overloads
-            # (``kernel.checks``): its body and the constants it reads, the
-            # memory of the machine among them, belong to the identity as well,
-            # as the function of the package below
-        # (a ufunc of numba keeps its dispatcher)
-        obj = getattr(obj, "_dispatcher", obj)
-        uuid = getattr(obj, "_uuid", None)
-        py_func = getattr(obj, "py_func", None)
-        if py_func is not None:
-            # (a pinned uuid is 16 hex digits; one numba drew is a uuid4)
-            if isinstance(uuid, str) and _PINNED_UUID.fullmatch(uuid):
-                found[f"dispatcher {label}"] = uuid
-            else:
-                options = getattr(obj, "targetoptions", None)
-                found[f"dispatcher {label}"] = f"{_source_of(py_func)}\n{_describe_options(options or {})}"
-                pending.append((label, py_func))
-            return
-        if inspect.ismodule(obj):
-            # (the modules on the way stop a cycle of modules that import each other)
-            if obj.__name__.split(".")[0] == package and obj.__name__ not in modules:
-                for attribute in sorted(attributes):
-                    if attribute in vars(obj):
-                        reach(f"{obj.__name__}.{attribute}", vars(obj)[attribute], attributes, modules | {obj.__name__})
-            return
-        if isinstance(obj, functools.partial):
-            reach(f"{label}.func", obj.func, attributes, modules)
-            for position, argument in enumerate((*obj.args, *obj.keywords.values())):
-                reach(f"{label}.{position}", argument, attributes, modules)
-            return
-        definition = getattr(obj, "_defn", None)
-        if inspect.isfunction(definition) and is_of_package(definition):
-            # an intrinsic of the package: numba emits the code its definition
-            # generates into the caller
-            found[f"intrinsic {label}"] = _source_of(definition)
-            pending.append((label, definition))
-            return
-        if inspect.isfunction(obj) or isinstance(obj, type):
-            if is_of_package(obj):
-                found[f"source {label}"] = _source_of(obj)
-                if inspect.isfunction(obj):
-                    pending.append((label, obj))
-                else:
-                    # the classes it derives from, of the package (the methods
-                    # are in the source)
-                    for base in obj.__mro__[1:]:
-                        if is_of_package(base):
-                            found[f"source {label}.{base.__qualname__}"] = _source_of(base)
-            return
-        if isinstance(obj, (tuple, list)) and _describe_constant(obj) is None:
-            # a tuple of functions or of dispatchers (a list as well, which
-            # numba reads as a reflected list); a container is walked once,
-            # one that holds itself does not spin the walk
-            if id(obj) in seen:
-                return
-            seen.add(id(obj))
-            for position, item in enumerate(obj):
-                reach(f"{label}[{position}]", item, attributes, modules)
-            return
-        constant = _describe_constant(obj)
-        if constant is not None:
-            found[f"constant {label}"] = constant
+def _start_walk(func: Callable[..., Any]) -> _SourceWalk:
+    """The walk from the function, with the function itself still to walk."""
+    return _SourceWalk(
+        package=func.__module__.split(".")[0],
+        found={},
+        pending=[(f"{func.__module__}.{func.__qualname__}", func)],
+        seen=set(),
+    )
 
+
+def _walk_function(walk: _SourceWalk, path: str, current: Any) -> None:
+    """What one function reaches through its global names, its defaults and its closure cells."""
+    code = getattr(current, "__code__", None)
+    if code is None:  # pragma: no cover - no python function
+        return
+    loaded, attributes = _names_of_code(code)
+    globals_ = getattr(current, "__globals__", {})
+    module = getattr(current, "__module__", None) or ""
     # (in an order that is the same in every process: the names sorted, not in
     # the order of a set of strings, which differs per process)
-    while pending:
-        path, current = pending.pop()
-        if id(current) in seen:
+    for name in sorted(loaded):
+        if name in globals_:
+            _reach(walk, f"{module}.{name}", globals_[name], attributes)
+        elif not hasattr(builtins, name) and f"module {module}" not in walk.found:
+            _record_late_module(walk, module, globals_)
+    # the values of the defaults: numba freezes an omitted argument
+    for position, default in enumerate(getattr(current, "__defaults__", None) or ()):
+        _reach(walk, f"{path} default {position}", default, attributes)
+    for keyword, default in sorted((getattr(current, "__kwdefaults__", None) or {}).items()):
+        _reach(walk, f"{path} default {keyword}", default, attributes)
+    for name, cell in zip(code.co_freevars, current.__closure__ or ()):
+        try:
+            content = cell.cell_contents
+        except ValueError:  # pragma: no cover - empty cell
             continue
-        seen.add(id(current))
-        code = getattr(current, "__code__", None)
-        if code is None:  # pragma: no cover - no python function
-            continue
-        loaded, attributes = _names_of_code(code)
-        globals_ = getattr(current, "__globals__", {})
-        module = getattr(current, "__module__", None) or ""
-        for name in sorted(loaded):
-            if name in globals_:
-                reach(f"{module}.{name}", globals_[name], attributes)
-            elif not hasattr(builtins, name) and f"module {module}" not in found:
-                # a name defined further down the module: what it reaches is
-                # not known yet - the source of the whole module stands for
-                # it, and for what it may reach in other modules, everything
-                # the module imported from the package
-                found[f"module {module}"] = _hash_of_module(module)
-                for imported_name, imported in list(globals_.items()):
-                    if inspect.ismodule(imported):
-                        if imported.__name__.split(".")[0] == package:
-                            found[f"module {imported.__name__}"] = _hash_of_module(imported.__name__)
-                    elif is_of_package(imported) and getattr(imported, "__module__", None) != module:
-                        reach(f"{module}.{imported_name}", imported, frozenset())
-        # the values of the defaults: numba freezes an omitted argument
-        for position, default in enumerate(getattr(current, "__defaults__", None) or ()):
-            reach(f"{path} default {position}", default, attributes)
-        for keyword, default in sorted((getattr(current, "__kwdefaults__", None) or {}).items()):
-            reach(f"{path} default {keyword}", default, attributes)
-        for name, cell in zip(code.co_freevars, current.__closure__ or ()):
-            try:
-                content = cell.cell_contents
-            except ValueError:  # pragma: no cover - empty cell
-                continue
-            reach(f"{path}.{name}", content, attributes)
-    return [f"{label}: {found[label]}" for label in sorted(found)]
+        _reach(walk, f"{path}.{name}", content, attributes)
+
+
+def _record_late_module(walk: _SourceWalk, module: str, globals_: dict[str, Any]) -> None:
+    """A name defined further down the module: what it reaches is not known
+    yet - the source of the whole module stands for it, and for what it may
+    reach in other modules, everything the module imported from the package."""
+    walk.found[f"module {module}"] = _hash_of_module(module)
+    for imported_name, imported in list(globals_.items()):
+        if inspect.ismodule(imported):
+            if imported.__name__.split(".")[0] == walk.package:
+                walk.found[f"module {imported.__name__}"] = _hash_of_module(imported.__name__)
+        elif _is_of_package(walk, imported) and getattr(imported, "__module__", None) != module:
+            _reach(walk, f"{module}.{imported_name}", imported, frozenset())
+
+
+def _is_of_package(walk: _SourceWalk, obj: Any) -> bool:
+    """Whether the object comes from a module of the package of the walked function."""
+    module = getattr(obj, "__module__", None)
+    return isinstance(module, str) and module.split(".")[0] == walk.package
+
+
+def _reach(
+    walk: _SourceWalk, label: str, obj: Any, attributes: frozenset[str], modules: frozenset[str] = frozenset()
+) -> None:
+    """Record what the object reached under the label stands for, and queue the functions to walk."""
+    implementation = _OVERLOADS.get(obj) if _is_hashable(obj) else None
+    if implementation is not None:
+        # the body may reach an overload of its own - numba inlines it, so
+        # it belongs to the identity too
+        walk.found[f"overload {label}"] = _source_of(implementation)
+        walk.pending.append((label, implementation))
+        if not (inspect.isfunction(obj) and _is_of_package(walk, obj)):
+            return
+        # an implementation may compile the python function it overloads
+        # (``kernel.checks``): its body and the constants it reads, the
+        # memory of the machine among them, belong to the identity as well,
+        # as the function of the package below
+    # (a ufunc of numba keeps its dispatcher)
+    obj = getattr(obj, "_dispatcher", obj)
+    uuid = getattr(obj, "_uuid", None)
+    py_func = getattr(obj, "py_func", None)
+    if py_func is not None:
+        # (a pinned uuid is 16 hex digits; one numba drew is a uuid4)
+        if isinstance(uuid, str) and _PINNED_UUID.fullmatch(uuid):
+            walk.found[f"dispatcher {label}"] = uuid
+        else:
+            options = getattr(obj, "targetoptions", None)
+            walk.found[f"dispatcher {label}"] = f"{_source_of(py_func)}\n{_describe_options(options or {})}"
+            walk.pending.append((label, py_func))
+        return
+    if inspect.ismodule(obj):
+        _reach_module(walk, obj, attributes, modules)
+        return
+    if isinstance(obj, functools.partial):
+        _reach(walk, f"{label}.func", obj.func, attributes, modules)
+        for position, argument in enumerate((*obj.args, *obj.keywords.values())):
+            _reach(walk, f"{label}.{position}", argument, attributes, modules)
+        return
+    definition = getattr(obj, "_defn", None)
+    if inspect.isfunction(definition) and _is_of_package(walk, definition):
+        # an intrinsic of the package: numba emits the code its definition
+        # generates into the caller
+        walk.found[f"intrinsic {label}"] = _source_of(definition)
+        walk.pending.append((label, definition))
+        return
+    if inspect.isfunction(obj) or isinstance(obj, type):
+        _reach_function_or_class(walk, label, obj)
+        return
+    if isinstance(obj, (tuple, list)) and _describe_constant(obj) is None:
+        # a tuple of functions or of dispatchers (a list as well, which
+        # numba reads as a reflected list); a container is walked once,
+        # one that holds itself does not spin the walk
+        if id(obj) in walk.seen:
+            return
+        walk.seen.add(id(obj))
+        for position, item in enumerate(obj):
+            _reach(walk, f"{label}[{position}]", item, attributes, modules)
+        return
+    constant = _describe_constant(obj)
+    if constant is not None:
+        walk.found[f"constant {label}"] = constant
+
+
+def _reach_module(walk: _SourceWalk, module: Any, attributes: frozenset[str], modules: frozenset[str]) -> None:
+    """The objects of the attributes the code reads, for a module of the package."""
+    # (the modules on the way stop a cycle of modules that import each other)
+    if module.__name__.split(".")[0] != walk.package or module.__name__ in modules:
+        return
+    for attribute in sorted(attributes):
+        if attribute in vars(module):
+            _reach(
+                walk, f"{module.__name__}.{attribute}", vars(module)[attribute], attributes, modules | {module.__name__}
+            )
+
+
+def _reach_function_or_class(walk: _SourceWalk, label: str, obj: Any) -> None:
+    """The source of a function or a class of the package, a function followed on."""
+    if not _is_of_package(walk, obj):
+        return
+    walk.found[f"source {label}"] = _source_of(obj)
+    if inspect.isfunction(obj):
+        walk.pending.append((label, obj))
+        return
+    # the classes it derives from, of the package (the methods are in the source)
+    for base in obj.__mro__[1:]:
+        if _is_of_package(walk, base):
+            walk.found[f"source {label}.{base.__qualname__}"] = _source_of(base)
 
 
 def intrinsic_stable(definition: Callable[..., Any]) -> Any:
@@ -518,6 +569,20 @@ def _is_hashable(obj: Any) -> bool:
     return True
 
 
+def _describe_closure(func: Callable[..., Any]) -> list[str]:
+    """The descriptions of the closure cells of a function, the same in every process."""
+    cells = []
+    for cell in func.__closure__ or ():
+        try:
+            content = cell.cell_contents
+        except ValueError:  # pragma: no cover - empty cell
+            content = "<empty cell>"
+        # dispatchers were wrapped earlier and carry their pinned
+        # uuid, closures are created in order
+        cells.append(_stable_content(content))
+    return cells
+
+
 @overload
 def njit_stable(py_func: _FuncT, cache: bool = True, name: str | None = None, **options: Any) -> _FuncT: ...
 @overload
@@ -550,23 +615,13 @@ def njit_stable(
             # has to happen before nb.njit is reached
             func.__qualname__ = func.__name__ = name
         disp: Any = nb.njit(func, cache=cache, **options)
-        cells = []
-        if func.__closure__ is not None:
-            for cell in func.__closure__:
-                try:
-                    content = cell.cell_contents
-                except ValueError:  # pragma: no cover - empty cell
-                    content = "<empty cell>"
-                # dispatchers were wrapped earlier and carry their pinned
-                # uuid, closures are created in order
-                cells.append(_stable_content(content))
         fingerprint = "\n".join(
             [
                 func.__module__,
                 func.__qualname__,
                 inspect.getsource(func),
                 _describe_options(options),
-                repr(cells),
+                repr(_describe_closure(func)),
                 *_reached_sources(func),
                 # the numpy the kernels are compiled against (the version
                 # of numba is in the key of its cache already), and the

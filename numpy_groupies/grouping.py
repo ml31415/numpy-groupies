@@ -45,6 +45,8 @@ _KINDS_WITH_MISSING = "fcmM"
 _MAX_COMBINATIONS = np.iinfo(np.int64).max
 # keys below this many labels are taken as labels however few the rows are
 _MIN_DIRECT_SPAN = 1024
+# the labels of one key, its uniques, and whether rows are dropped (label ``len(uniques)``)
+_LabelledKey = tuple[npt.NDArray[Any], npt.NDArray[Any], bool]
 
 
 def _to_labels(values: npt.NDArray[Any], sort: bool) -> tuple[npt.NDArray[np.intp], npt.NDArray[Any]]:
@@ -173,7 +175,7 @@ def _find_missing(uniques: npt.NDArray[Any]) -> npt.NDArray[np.bool_] | None:
     return None
 
 
-def _label_key(key: KeyColumn, sort: bool, dropna: bool) -> tuple[npt.NDArray[np.intp], npt.NDArray[Any], bool]:
+def _label_key(key: KeyColumn, sort: bool, dropna: bool) -> _LabelledKey:
     """The labels of one key column, its uniques, and whether rows are dropped (label ``len(uniques)``)."""
     values = key.values
     # objects with a missing one among them do not sort: they are ordered below
@@ -252,44 +254,13 @@ def label_keys(
         raise ValueError(LABEL_KEYS_NONE)
     names = [key.name for key in keys]
     n_rows = len(keys[0].values)
-    labelled: list[tuple[npt.NDArray[Any], npt.NDArray[Any], bool]] = []
-    is_taken: list[bool] = []
-    for key in keys:
-        if len(key.values) != n_rows:
-            raise ValueError(LABEL_KEYS_LENGTHS)
-        span = None if label else _find_label_span(key.values, check_negative=len(keys) > 1)
-        is_taken.append(span is not None)
-        if span is not None:
-            # (in native byte order, as ``to_labels`` answers the keys it labels)
-            values = cast_into_native_order(key.values)
-            labelled.append((_as_labels(values), np.arange(span).astype(values.dtype), False))
-        elif label is False:
-            raise ValueError(LABEL_KEYS_NOT_LABELS)
-        else:
-            labelled.append(_label_key(key, sort, dropna))
-
+    labelled, is_taken = _label_each_key(keys, n_rows, sort=sort, dropna=dropna, label=label)
     if len(keys) == 1:
         combined, uniques, has_dropped = labelled[0]
         n_combinations = len(uniques)
         is_dense = not is_taken[0]
     else:
-        # the combinations as mixed radix numbers
-        combined = np.zeros(n_rows, dtype=np.int64)
-        n_combinations = 1
-        for labels, uniques, _ in labelled:
-            radix = max(len(uniques), 1)
-            if n_combinations > _MAX_COMBINATIONS // radix:
-                raise ValueError(LABEL_KEYS_TOO_MANY)
-            combined *= radix
-            combined += np.minimum(labels, radix - 1)
-            n_combinations *= radix
-        has_dropped = any(dropped for _, _, dropped in labelled)
-        if has_dropped:
-            is_dropped = np.zeros(n_rows, dtype=bool)
-            for labels, uniques, dropped in labelled:
-                if dropped:
-                    is_dropped |= labels == len(uniques)
-            combined[is_dropped] = n_combinations
+        combined, n_combinations, has_dropped = _combine_labels(labelled, n_rows)
         is_dense = False
 
     size = n_combinations + has_dropped
@@ -307,20 +278,72 @@ def label_keys(
             return label_keys(keys, sort=sort, dropna=dropna, label=True)
         ids = np.arange(n_combinations, dtype=np.intp) if take is None else take
     else:
-        group_idx, ids = _to_labels(combined, sort)
-        size, take = len(ids), None
-        if has_dropped:
-            dropped_label = int(np.flatnonzero(ids == n_combinations)[0])
-            if dropped_label != len(ids) - 1:
-                take = np.delete(np.arange(len(ids), dtype=np.intp), dropped_label)
-            ids = np.delete(ids, dropped_label)
+        group_idx, ids, size, take = _label_combinations(combined, n_combinations, has_dropped, sort)
+    return Grouping(group_idx, size, take, _decode_group_keys(keys, labelled, ids), names)
 
+
+def _label_each_key(
+    keys: Sequence[KeyColumn], n_rows: int, *, sort: bool, dropna: bool, label: bool | None
+) -> tuple[list[_LabelledKey], list[bool]]:
+    """The labels, uniques and dropped flag of every key, and whether its values are taken as labels as they are."""
+    labelled: list[_LabelledKey] = []
+    is_taken: list[bool] = []
+    for key in keys:
+        if len(key.values) != n_rows:
+            raise ValueError(LABEL_KEYS_LENGTHS)
+        span = None if label else _find_label_span(key.values, check_negative=len(keys) > 1)
+        is_taken.append(span is not None)
+        if span is not None:
+            # (in native byte order, as ``to_labels`` answers the keys it labels)
+            values = cast_into_native_order(key.values)
+            labelled.append((_as_labels(values), np.arange(span).astype(values.dtype), False))
+        elif label is False:
+            raise ValueError(LABEL_KEYS_NOT_LABELS)
+        else:
+            labelled.append(_label_key(key, sort, dropna))
+    return labelled, is_taken
+
+
+def _combine_labels(labelled: list[_LabelledKey], n_rows: int) -> tuple[npt.NDArray[np.int64], int, bool]:
+    """The combinations of the labels of the keys as mixed radix numbers, their number, and whether
+    rows are dropped (the combination ``n_combinations``)."""
+    combined = np.zeros(n_rows, dtype=np.int64)
+    n_combinations = 1
+    for labels, uniques, _ in labelled:
+        radix = max(len(uniques), 1)
+        if n_combinations > _MAX_COMBINATIONS // radix:
+            raise ValueError(LABEL_KEYS_TOO_MANY)
+        combined *= radix
+        combined += np.minimum(labels, radix - 1)
+        n_combinations *= radix
+    dropped_rows = [labels == len(uniques) for labels, uniques, dropped in labelled if dropped]
+    if dropped_rows:
+        combined[np.logical_or.reduce(dropped_rows)] = n_combinations
+    return combined, n_combinations, bool(dropped_rows)
+
+
+def _label_combinations(
+    combined: npt.NDArray[np.int64], n_combinations: int, has_dropped: bool, sort: bool
+) -> tuple[npt.NDArray[np.intp], npt.NDArray[Any], int, npt.NDArray[np.intp] | None]:
+    """The labels of the combinations that occur, the combinations, their number, and the groups to take
+    where the one of the dropped rows is not the last."""
+    group_idx, ids = _to_labels(combined, sort)
+    size = len(ids)
+    if not has_dropped:
+        return group_idx, ids, size, None
+    dropped_label = int(np.flatnonzero(ids == n_combinations)[0])
+    take = None if dropped_label == size - 1 else np.delete(np.arange(size, dtype=np.intp), dropped_label)
+    return group_idx, np.delete(ids, dropped_label), size, take
+
+
+def _decode_group_keys(keys: Sequence[KeyColumn], labelled: list[_LabelledKey], ids: npt.NDArray[Any]) -> list[Any]:
+    """The keys of the groups, one array per key column, from the ids of their combinations."""
     group_keys: list[Any] = []
     for key, (_, uniques, _) in zip(reversed(keys), reversed(labelled)):
         ids, codes = np.divmod(ids, max(len(uniques), 1))
         key_uniques = uniques[codes] if len(uniques) else uniques
         group_keys.append(key_uniques if key.restore is None else key.restore(key_uniques))
-    return Grouping(group_idx, size, take, group_keys[::-1], names)
+    return group_keys[::-1]
 
 
 class Frame(Generic[TResult]):
