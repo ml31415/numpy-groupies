@@ -16,6 +16,7 @@ import textwrap
 from fractions import Fraction
 from pathlib import Path
 
+import numba as nb
 import numpy as np
 import pytest
 
@@ -29,7 +30,8 @@ from numpy_groupies.fills import (
     resolve_call_fill_value,
     resolve_fill_value,
 )
-from numpy_groupies.tests.helpers import assert_refuses_alike, compose_import_blocker
+from numpy_groupies.npg_numba.kernel.temporal import resolve_unit_ratio
+from numpy_groupies.tests.helpers import assert_refuses_alike, compose_import_blocker, numba_only
 from numpy_groupies.validation import (
     CALLABLE_RESULTS_SUBJECT,
     DEFAULT_FILL_VALUE,
@@ -2304,3 +2306,37 @@ def test_rule_book_imports_neither_numpy_nor_numba_nor_a_backend():
     # nothing of numpy, numba or a backend - the modules of the rules alone
     assert not [name for name in loaded if name.startswith(("numpy.", "numba")) or name == "numpy"]
     assert not [name for name in loaded if name.startswith("numpy_groupies.npg_")]
+
+
+@numba_only("only the numba backend compiles the read of a fill of another unit")
+@pytest.mark.parametrize(
+    ("fill", "dtype", "message"),
+    [
+        (
+            "m8[D]",
+            "m8[as]",
+            (
+                "fill_value timedelta64[D] is of timedelta64[D], the values are of timedelta64[as] - compiled code "
+                "reads no tick of the one unit as ticks of the other where their ratio is beyond int64: hand over the "
+                "fill in the unit of the values"
+            ),
+        ),
+        (
+            "M8[Y]",
+            "M8[D]",
+            (
+                "fill_value datetime64[Y] is a date of datetime64[Y], the values are dates of datetime64[D] - compiled "
+                "code reads no date between years or months and a shorter unit: hand over the fill in the unit of the "
+                "values"
+            ),
+        ),
+    ],
+)
+def test_resolve_unit_ratio_refuses(impl, fill, dtype, message):
+    """A kernel called from compiled code reads a fill of another unit through
+    the ratio of the two units: a calendar date against a shorter unit and a
+    ratio beyond int64 are refused while it is planned."""
+    with pytest.raises(TypeError) as raised:
+        resolve_unit_ratio(nb.typeof(np.array(0, fill)[()]), np.dtype(dtype))
+    assert raised.type is TypeError
+    assert str(raised.value) == message

@@ -27,6 +27,7 @@ from numpy_groupies.npg_numba.kernel.checks import (
     resolve_numpy_dtype,
 )
 from numpy_groupies.temporal import (
+    _ATTOSECONDS_PER_UNIT,
     NAT_TICK,
     TEMPORAL_DATETIME_REJECTED,
     TEMPORAL_TIMEDELTA_REJECTED,
@@ -38,6 +39,7 @@ from numpy_groupies.typing import AResult
 from numpy_groupies.validation import (
     FILL_CALENDAR_UNIT_NOT_COMPILED,
     FILL_NOT_A_TEMPORAL_VALUE,
+    FILL_UNIT_RATIO_NOT_COMPILED,
     KERNEL_TEMPORAL_ON_TICKS,
     KERNEL_TEMPORAL_REFUSED,
     KIND_WORDS,
@@ -115,27 +117,27 @@ def resolve_unit_ratio(fill_type: Any, out_dtype: np.dtype) -> tuple[int, int]:
     """The factor and the divisor that read a tick of the unit of the fill as
     ticks of the unit of the answer, where the division leaves no rest.  A
     generic unit is a tick of the values; a date in years or months against
-    a date in a shorter unit is refused."""
+    a date in a shorter unit is refused, and so is a pair of units whose
+    ratio in lowest terms is beyond int64 (a year against attoseconds)."""
     fill_dtype = cast("np.dtype", resolve_numpy_dtype(fill_type))
     fill_unit, fill_count = np.datetime_data(fill_dtype)
     unit, count = np.datetime_data(out_dtype)
-    if fill_unit == "generic":
+    if "generic" in (fill_unit, unit):
         return 1, 1
-    fill_span = np.asarray(fill_count).astype(f"m8[{fill_unit}]")
-    span = np.asarray(count).astype(f"m8[{unit}]")
+    words = {"fill": fill_type, "fill_dtype": fill_dtype, "dtype": out_dtype}
     is_calendar_mix = (fill_unit in _CALENDAR_UNITS) != (unit in _CALENDAR_UNITS)
     if is_calendar_mix and out_dtype.kind == "M":
-        raise TypeError(FILL_CALENDAR_UNIT_NOT_COMPILED.format(fill=fill_type, fill_dtype=fill_dtype, dtype=out_dtype))
-    # the unit both spans are a whole number of: a duration of years or
-    # months is the fixed number of seconds numpy counts it as
-    fixed = [one.dtype for one in (fill_span, span) if np.datetime_data(one.dtype)[0] not in _CALENDAR_UNITS]
-    if is_calendar_mix:
-        fixed.append(np.dtype("m8[s]"))
-    common = np.promote_types(*fixed) if len(fixed) == 2 else np.dtype("m8[M]")
-    multiply = int(fill_span.astype(common).astype(np.int64))
-    divide = int(span.astype(common).astype(np.int64))
+        raise TypeError(FILL_CALENDAR_UNIT_NOT_COMPILED.format(**words))
+    # the ratio of the attoseconds of a tick of each, not numpy's common unit,
+    # which overflows for 26 pairs of each kind (a day against picoseconds); a duration of
+    # years or months is the fixed span numpy counts it as
+    multiply = fill_count * _ATTOSECONDS_PER_UNIT[fill_unit]
+    divide = count * _ATTOSECONDS_PER_UNIT[unit]
     shared = math.gcd(multiply, divide)
-    return multiply // shared, divide // shared
+    multiply, divide = multiply // shared, divide // shared
+    if multiply > INT64_MAX or divide > INT64_MAX:
+        raise TypeError(FILL_UNIT_RATIO_NOT_COMPILED.format(**words))
+    return multiply, divide
 
 
 def plan_temporal_fill(

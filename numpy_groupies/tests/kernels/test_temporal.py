@@ -23,10 +23,15 @@ from numpy_groupies import npg_numba
 from numpy_groupies.exact import interpolate_ticks
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.npg_numba.kernel.temporal import temporal_fill_scalar, tick_fill
+from numpy_groupies.npg_numba.kernel.temporal import (
+    fit_temporal_tick,
+    plan_temporal_fill,
+    temporal_fill_scalar,
+    tick_fill,
+)
 from numpy_groupies.npg_numba.ops.order import _interpolate_ticks, _tick_pair_average
 from numpy_groupies.temporal import NAT_TICK as NAT
-from numpy_groupies.temporal import resolve_temporal_fill_tick
+from numpy_groupies.temporal import resolve_temporal_fill_tick, resolve_temporal_value_tick
 from numpy_groupies.tests.helpers import INT64
 from numpy_groupies.validation import INTERPOLATION_FRACTION_OUT_OF_RANGE, KERNEL_TEMPORAL_NOT_TAKEN
 
@@ -330,6 +335,82 @@ def test_bare_kernel_reads_unit_of_fill(func):
     np.testing.assert_array_equal(kernel(group_idx, seconds, 3, np.timedelta64(5, "s"))[1], np.timedelta64(5, "s"))
     # plain number names tick of that unit, as for aggregate()
     np.testing.assert_array_equal(kernel(group_idx, seconds, 3, 7)[1], np.timedelta64(7, "s"))
+
+
+# the units of a fill and of the values, the generic one too
+_UNITS = ["Y", "M", "W", "D", "h", "m", "s", "ms", "us", "ns", "ps", "fs", "as", "generic"]
+# the ticks of a fill: NaT, the ends of int64 and ticks between them
+_FILL_TICKS = [NAT, 0, 1, -1, 12, 7 * 86400, 2**62, INT64.max, -INT64.max, 123_456_789_012_345, -987_654_321]
+# the pairs of units, either way round, of which one tick of the longer is more than int64 ticks of the shorter in
+# lowest terms (a day is 8.64e22 attoseconds), for dates and durations alike
+_RATIO_BEYOND_INT64 = {
+    "Y": ("ps", "fs", "as"),
+    "M": ("fs", "as"),
+    "W": ("fs", "as"),
+    "D": ("fs", "as"),
+    "h": ("as",),
+    "m": ("as",),
+}
+# the units shorter than a month, which a date in years or months is no fixed number of
+_SHORTER_THAN_MONTH = ("W", "D", "h", "m", "s", "ms", "us", "ns", "ps", "fs", "as")
+# the (kind, unit of the fill, unit of the values) compiled code refuses while it plans the kernel: a ratio beyond
+# int64, and a date in years or months against a date of a shorter unit
+_REFUSED_UNIT_PAIRS = frozenset(
+    {
+        (kind, *pair)
+        for kind in ("M", "m")
+        for longer, shorter_units in _RATIO_BEYOND_INT64.items()
+        for shorter in shorter_units
+        for pair in ((longer, shorter), (shorter, longer))
+    }
+    | {
+        ("M", *pair)
+        for calendar in ("Y", "M")
+        for shorter in _SHORTER_THAN_MONTH
+        for pair in ((calendar, shorter), (shorter, calendar))
+    }
+)
+
+
+@njit_stable
+def _fit_tick_compiled(fill, plan):
+    return fit_temporal_tick(fill, plan)
+
+
+def _read_outcome(read, *args):
+    """The tick ``read`` gives, or the class of its refusal.
+
+    Which ticks of a pair of units are refused at run time (beyond int64, or cut) is no list of its own, and the
+    two worlds word the same refusal differently - the class is what they share.
+    """
+    try:
+        return int(read(*args))
+    except (TypeError, ValueError, OverflowError) as error:
+        return type(error)
+
+
+@pytest.mark.parametrize("kind", ["M", "m"])
+@pytest.mark.parametrize("fill_unit", _UNITS)
+def test_compiled_fill_tick_agrees_with_python_for_every_unit(kind, fill_unit):
+    # a fill of another unit is read from compiled code as from python, or
+    # refused while it is planned - exactly the pairs of _REFUSED_UNIT_PAIRS,
+    # not with numpy's raw OverflowError of a common unit it cannot form
+    # (a day against picoseconds); the words are pinned in test_validation.py
+    fill_type = nb.typeof(np.array(0, np.int64).view(f"{kind}8[{fill_unit}]")[()])
+    refused = set()
+    for unit in _UNITS:
+        out_dtype = np.dtype(f"{kind}8[{unit}]")
+        try:
+            plan = plan_temporal_fill(fill_type, out_dtype, True)
+        except TypeError:
+            refused.add(unit)
+            continue
+        for tick in _FILL_TICKS:
+            fill = np.array(tick, np.int64).view(f"{kind}8[{fill_unit}]")[()]
+            actual = _read_outcome(_fit_tick_compiled, fill, plan)
+            desired = _read_outcome(resolve_temporal_value_tick, fill, out_dtype)
+            assert actual == desired, (unit, tick)
+    assert refused == {unit for unit in _UNITS if (kind, fill_unit, unit) in _REFUSED_UNIT_PAIRS}
 
 
 # ---------------------------------------------------------------------------

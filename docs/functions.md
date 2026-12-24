@@ -337,7 +337,8 @@ it, as pandas does, where numpy anchors at the upper tick - `percentile(29)` of 
   `np.timedelta64(5000, "ms")` fills five seconds where the values count seconds, `np.timedelta64(1500, "ms")` raises a
   `LossyConversionError` there instead of being cut to one second. A kernel called from compiled code reads it so as
   well, but for a date in years or months among dates of a shorter unit, or the other way round: that is a day of the
-  calendar, which compiled code does not count, and it raises a `TypeError`.
+  calendar, which compiled code does not count, and it raises a `TypeError`. So does a pair of units one tick of which
+  is more than int64 ticks of the other in lowest terms, such as a day against attoseconds.
 - **A plain integer** names the tick of that unit rather than a value of it: `0` fills the epoch instant or the zero
   duration, `1` the second tick. A float names no tick, `2.0` included (see below); a 0-d array is read as the scalar it
   holds.
