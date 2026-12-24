@@ -48,6 +48,7 @@ from numpy_groupies.validation import (
     check_filling_with_none,
     check_function_arguments,
     check_group_idx_rows,
+    check_indices_in_range,
     check_integer_mean_overflow,
     check_integer_variance_span_overflow,
     check_integers_fit_dtype,
@@ -1601,6 +1602,21 @@ def test_check_takes(check, arguments):
             ValueError,
             "one or more indices are too large for size 3 of dimension 0",
             id="check_labels_fit_dimensions-at the size",
+        ),
+        # an index of the gather at the number of groups of the result, or below minus it, names no group
+        pytest.param(
+            check_indices_in_range,
+            (np.array([0, 2]), 2),
+            ValueError,
+            "one or more indices are out of range for a result of 2 groups",
+            id="check_indices_in_range-at the number of groups",
+        ),
+        pytest.param(
+            check_indices_in_range,
+            ([0, -3], 2),
+            ValueError,
+            "one or more indices are out of range for a result of 2 groups",
+            id="check_indices_in_range-below minus the number of groups",
         ),
         # a label beyond a size that is beyond the memory is refused as a label beyond the size
         pytest.param(

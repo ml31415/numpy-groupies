@@ -287,6 +287,8 @@ OUT_ONLY_NAMED = "out= is only supported for named functions"
 OUT_SHAPE_OR_DTYPE = "out must have shape {shape} and dtype {dtype}, got shape {out_shape} and dtype {out_dtype}"
 UNPACK_OUT_SHAPE = "out with shape {out_shape} does not match the expected shape {shape}"
 UNPACK_OUT_DTYPE = "out dtype {out_dtype} does not match the result dtype {dtype}"
+# an index of the gather that names no row of the result
+UNPACK_INDEX_OUT_OF_RANGE = "one or more indices are out of range for a result of {n_groups} groups"
 UAGGREGATE_SKIPS_NO_ROW = (
     "uaggregate answers every item by its group and takes no skip_negative_idx=True - "
     "an item of a skipped negative label has no group"
@@ -421,6 +423,31 @@ def count_groups(group_idx: npt.NDArray[np.integer] | Sequence[int], itemsize: i
     if itemsize is not None:
         check_result_fits_memory(n_groups, itemsize)
     return n_groups
+
+
+def is_index_out_of_range(index: int, n_groups: int) -> bool:
+    """Whether ``index`` names no row of a result of ``n_groups`` rows: it is beyond ``n_groups - 1`` or below
+    ``-n_groups``.  Compiled code takes the overload of ``npg_numba.gather``."""
+    # a negative index within -n_groups counts from the end, as numpy indexes; what it means as a label is
+    # decided with the -1 rule of the labels (#555)
+    return not -n_groups <= index < n_groups
+
+
+def check_indices_in_range(group_idx: npt.NDArray[np.integer] | Sequence[int], n_groups: int) -> None:
+    """Refuse indices of which one names no row of a result of ``n_groups`` rows (``is_index_out_of_range``),
+    with a ``ValueError``, as ``aggregate`` refuses a label beyond its size.  ``[0, 5]`` and ``[0, -3]`` are
+    refused for a result of 2 rows, ``[0, -2]`` is taken.
+    """
+    if isinstance(group_idx, Sequence):
+        if not len(group_idx):
+            return
+        smallest, largest = int(min(group_idx)), int(max(group_idx))
+    else:
+        if not group_idx.size:
+            return
+        smallest, largest = int(group_idx.min()), int(group_idx.max())
+    if is_index_out_of_range(smallest, n_groups) or is_index_out_of_range(largest, n_groups):
+        raise ValueError(UNPACK_INDEX_OUT_OF_RANGE.format(n_groups=n_groups))
 
 
 def check_size_fits_memory(group_idx: npt.NDArray[np.integer] | Sequence[int], size: int, itemsize: int) -> None:

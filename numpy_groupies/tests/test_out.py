@@ -38,6 +38,8 @@ def _compose_input(rng, kind):
         ("uaggregate", "sum", _COMPLEX, np.complex128),
         # multidimensional labels fall back to fancy indexing assignment
         ("uaggregate", "sum", TWO_DIMENSIONS, np.float64),
+        # a function of a value per item writes its result as aggregate does
+        ("uaggregate", "cumsum", _REAL, np.float64),
     ],
 )
 def test_result_is_written_into_out(rng, entry, func, kind, out_dtype):
@@ -104,6 +106,15 @@ def test_result_is_written_into_out(rng, entry, func, kind, out_dtype):
             np.empty(300),
             TypeError,
             UNPACK_OUT_DTYPE.format(out_dtype="float64", dtype="complex128"),
+        ),
+        # a function of a value per item takes the out= of aggregate, as it answers the result of aggregate
+        (
+            "uaggregate",
+            "cumsum",
+            _REAL,
+            np.empty(299),
+            TypeError,
+            OUT_SHAPE_OR_DTYPE.format(shape=(300,), dtype="float64", out_shape=(299,), out_dtype="float64"),
         ),
     ],
 )
