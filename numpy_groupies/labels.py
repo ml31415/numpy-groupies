@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import numbers
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, NamedTuple, cast
 
 import numpy as np
@@ -71,14 +71,17 @@ def _is_nat(value: object) -> bool:
 
 
 def resolve_missing_values(missing: Any) -> MissingValues:
-    """The values in no group of a ``missing=``: a scalar, or a sequence (a list, a tuple, a set, an array) of them;
-    ``None`` or an empty sequence names none."""
+    """The values in no group of a ``missing=``: a scalar (a string or bytes among them), or any other iterable of
+    them (a list, a tuple, a set, an array, a pandas column); ``None`` or an empty one names none."""
     if missing is None:
         values: tuple[Any, ...] = ()
-    elif isinstance(missing, (list, tuple, set, frozenset, np.ndarray)):
-        values = tuple(missing.tolist() if isinstance(missing, np.ndarray) else missing)
-    else:
+    elif isinstance(missing, np.ndarray):
+        # (the scalars of numpy, not ``tolist``, which turns a NaT into None)
+        values = tuple(missing.ravel())
+    elif isinstance(missing, (str, bytes)) or not isinstance(missing, Iterable):
         values = (missing,)
+    else:
+        values = tuple(missing)
     has_none = any(value is None for value in values)
     has_nan = any(_is_nan(value) for value in values)
     has_nat = any(_is_nat(value) for value in values)

@@ -23,9 +23,14 @@ def small_column_labels(small_columns):
 
     def label(column, sort, missing="default"):
         if (column, sort, missing) not in labels_of:
-            reference_missing = MISSING_ARGUMENTS[missing][1]
-            # (the default of the reference where it is asked for)
-            kwargs = {} if reference_missing is None else {"missing": reference_missing}
+            argument = MISSING_ARGUMENTS[missing]
+            # the default of the reference where it is asked for, else the argument as a sequence
+            if missing == "default":
+                kwargs = {}
+            elif argument is None or isinstance(argument, (list, tuple, range)):
+                kwargs = {"missing": tuple(argument or ())}
+            else:
+                kwargs = {"missing": (argument,)}
             labels_of[column, sort, missing] = to_labels_ref(small_columns[column], sort, **kwargs)
         return labels_of[column, sort, missing]
 

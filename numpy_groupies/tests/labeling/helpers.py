@@ -116,23 +116,25 @@ WITH_MISSING = frozenset(
 # the columns whose missing values do not compare with the other values: no sort unless the default takes them out
 UNSORTABLE_MISSING = frozenset({"objects with missing"})
 
-# the values in no group a labelling is asked with, by name: the ``missing=`` of ``to_labels`` and the sequence of
-# ``to_labels_ref``; None for the default of each, which is the missing values of numpy and python
+# the values in no group a labelling is asked with, by name: the ``missing=`` of ``to_labels``, which the
+# reference takes as a sequence; the default of each where it is "default"
 MISSING_ARGUMENTS = {
-    "default": (None, None),
+    "default": None,
     # nothing is missing, every value is labelled
-    "nothing": ((), ()),
-    "None for nothing": (None, ()),
+    "nothing": (),
+    "None for nothing": None,
     # a scalar or a sequence replaces the default
-    "-1": (-1, (-1,)),
-    "-1 and 0": ([0, -1], (0, -1)),
-    "nan alone": (np.nan, (np.nan,)),
-    "nan and NaT": ((np.nan, np.datetime64("NaT", "s")), (np.nan, np.datetime64("NaT", "s"))),
+    "-1": -1,
+    "-1 and 0": [0, -1],
+    # any iterable but a string is a sequence
+    "-1 and 0 of a range": range(-1, 1),
+    "nan alone": np.nan,
+    "nan and NaT": (np.nan, np.datetime64("NaT", "s")),
     # a string among numbers cannot occur there, and is none of them
-    "empty string": ("", ("",)),
-    "strings and nan": (("k1", "", np.nan), ("k1", "", np.nan)),
+    "empty string": "",
+    "strings and nan": ("k1", "", np.nan),
     # a date of one unit among the dates of another
-    "a date": (np.datetime64("2021-01-02T00:00", "m"), (np.datetime64("2021-01-02T00:00", "m"),)),
+    "a date": np.datetime64("2021-01-02T00:00", "m"),
 }
 
 
@@ -202,7 +204,9 @@ def assert_valid_labelling(values: np.ndarray, actual: tuple[np.ndarray, np.ndar
     """The answer is the labelling of the values - asked of the answer itself, so of a column of any size.
 
     Five things make a labelling, and there is one answer that has them all:
-    a missing value has the label -1 and no label has a missing value, every
+    a missing value has the label -1 and no label has a missing value (the
+    missing values of the default ``missing=`` that are not equal to
+    themselves: a column with ``None`` is not asked here), every
     other value is the value of its label, no two labels have the same value,
     every label is used, and the labels count in the order their values appear
     first - or in the order of the sorted values.

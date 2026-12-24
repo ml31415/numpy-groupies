@@ -218,8 +218,8 @@ def relabel_dense(labels: npt.ArrayLike) -> npt.NDArray[np.intp]:
     >>> relabel_dense([3, 1, 3, -1, 2])
     array([ 2,  0,  2, -1,  1])
 
-    Labels of a span not far beyond the number of rows (``labels.is_direct_span``) are relabelled through a table
-    of the span, wider ones by a sort.  Labels that are no integers are refused with a ``TypeError``: ``to_labels``
+    Labels below twice the number of rows (or below 1024) are relabelled through a table of their span, wider
+    ones by a sort.  Labels that are no integers are refused with a ``TypeError``: ``to_labels``
     labels the values of any dtype.
     """
     arr = cast_into_native_order(np.asanyarray(labels))
@@ -326,8 +326,8 @@ def label_periods(values: npt.ArrayLike, freq: str = "day", *, missing: Any = MI
 
     Quarters start in January, April, July and October; weeks on the Monday of the ISO week. The datetimes
     ``missing`` names (as ``to_labels`` takes it; by default the NaT) get the label -1 and are not among the
-    starts; they are compared with the datetimes before these are cut to their periods. Timezone-aware pandas columns arrive as objects and are refused: convert them first
-    (``column.dt.tz_localize(None)``).
+    starts; they are compared with the datetimes before these are cut to their periods. Timezone-aware pandas
+    columns arrive as objects and are refused: convert them first (``column.dt.tz_localize(None)``).
     """
     arr = np.asanyarray(values)
     if arr.ndim != 1:

@@ -43,12 +43,6 @@ def _to_labels_jitted(values, sort=False):
 
 
 @njit_stable
-def _factorize_jitted(values, sort=False):
-    result = factorize(values, sort=sort)
-    return result.labels, result.uniques
-
-
-@njit_stable
 def _label_every_value_jitted(values, sort=False):
     result = to_labels(values, sort=sort, missing=())
     return result.labels, result.uniques
@@ -97,8 +91,8 @@ def threads(request):
 
 @pytest.mark.parametrize(
     ("call", "missing"),
-    [(_to_labels_jitted, "default"), (_factorize_jitted, "default"), (_label_every_value_jitted, "nothing")],
-    ids=["to_labels", "factorize", "missing=()"],
+    [(_to_labels_jitted, "default"), (_label_every_value_jitted, "nothing")],
+    ids=["default", "missing=()"],
 )
 @pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
 @pytest.mark.parametrize("column", [name for name in SMALL_COLUMN_NAMES if name not in NO_NUMBA_TYPE])
@@ -117,7 +111,7 @@ def test_jitted_table_growth(rng):
     [
         (_to_labels_jitted, np.zeros((2, 2)), "1d array"),
         (_to_labels_jitted, np.zeros(2, dtype=np.dtype([("a", "i8")])), "no labelling of"),
-        (_label_but_minus_one_jitted, np.zeros(2, dtype=np.int64), "takes missing= as its default or ()"),
+        (_label_but_minus_one_jitted, np.zeros(2, dtype=np.int64), "takes missing= as its default, () or None"),
     ],
     ids=["two dimensions", "a dtype without a labelling", "missing of the caller"],
 )

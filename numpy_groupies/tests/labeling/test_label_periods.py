@@ -51,29 +51,38 @@ def test_label_periods_below_day():
     assert npg.label_periods(stamps, "second").labels.tolist() == [0, 1]
 
 
-@pytest.mark.parametrize("freq", ["year", "quarter", "month", "week", "day", "hour"])
-def test_label_periods_nat(freq):
-    """A NaT is in no period: the label -1, and no start of a period."""
-    dates = np.array(["2021-05-03", "NaT", "2021-05-03", "2023-11-20"], dtype="datetime64[D]")
-    actual = npg.label_periods(dates, freq)
-    assert actual.labels.tolist() == [0, -1, 0, 1]
-    assert np.isnat(actual.uniques).tolist() == [False, False]
+# by default a NaT is in no period: the label -1, and no start of a period, at every frequency
+_NAT_IN_NO_PERIOD = [
+    ("year", {}, [0, -1, 0, 1], ["2021", "2023"]),
+    ("quarter", {}, [0, -1, 0, 1], ["2021-04", "2023-10"]),
+    ("month", {}, [0, -1, 0, 1], ["2021-05", "2023-11"]),
+    ("week", {}, [0, -1, 0, 1], ["2021-05-03", "2023-11-20"]),
+    ("day", {}, [0, -1, 0, 1], ["2021-05-03", "2023-11-20"]),
+    ("hour", {}, [0, -1, 0, 1], ["2021-05-03T00", "2023-11-20T00"]),
+]
+# missing= of the caller replaces the default; a date is compared before the dates are cut to their periods, so a day
+# of a month no row has takes no row of the month
+_NAMED_BY_THE_CALLER = [
+    ("month", {"missing": ()}, [0, 2, 0, 1], ["2021-05", "2023-11", "NaT"]),
+    ("month", {"missing": np.datetime64("2021-05-17")}, [0, 2, 0, 1], ["2021-05", "2023-11", "NaT"]),
+    ("month", {"missing": np.datetime64("2021-05-03")}, [-1, 1, -1, 0], ["2023-11", "NaT"]),
+    (
+        "month",
+        {"missing": [np.datetime64("NaT", "s"), np.datetime64("2023-11-20T00:00", "m")]},
+        [0, -1, 0, -1],
+        ["2021-05"],
+    ),
+]
 
 
 @pytest.mark.parametrize(
-    "missing, labels, starts",
-    [
-        # nothing is missing: the NaT is a period of its own, the last one
-        ((), [0, 2, 0, 1, 0], ["2021-05", "2023-11", "NaT"]),
-        # a date is compared before it is cut to its period: the other day of its month stays, and so the NaT
-        (np.datetime64("2021-05-03"), [-1, 2, -1, 1, 0], ["2021-05", "2023-11", "NaT"]),
-        ([np.datetime64("NaT", "s"), np.datetime64("2023-11-20T00:00", "m")], [0, -1, 0, -1, 0], ["2021-05"]),
-    ],
-    ids=["nothing", "a date", "NaT and a date"],
+    ("freq", "kwargs", "labels", "starts"),
+    [*_NAT_IN_NO_PERIOD, *_NAMED_BY_THE_CALLER],
+    ids=[*(row[0] for row in _NAT_IN_NO_PERIOD), "nothing", "a day no row has", "a day", "NaT and a date"],
 )
-def test_label_periods_missing(missing, labels, starts):
-    dates = np.array(["2021-05-03", "NaT", "2021-05-03", "2023-11-20", "2021-05-17"], dtype="datetime64[D]")
-    actual = npg.label_periods(dates, "month", missing=missing)
+def test_label_periods_missing(freq, kwargs, labels, starts):
+    dates = np.array(["2021-05-03", "NaT", "2021-05-03", "2023-11-20"], dtype="datetime64[D]")
+    actual = npg.label_periods(dates, freq, **kwargs)
     assert actual.labels.tolist() == labels
     assert actual.uniques.astype(str).tolist() == starts
 

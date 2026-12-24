@@ -93,7 +93,7 @@ def to_labels(
     ``sort=True`` counts them in the sorted order of the distinct values.  The
     values ``missing`` names get the label -1 and are not among the distinct
     values, as the numpy implementation takes it; jitted code takes its default
-    (the nan and the NaT) or ``missing=()`` alone.  The labels are of ``dtype``
+    (the nan and the NaT), ``missing=()`` or ``None`` alone.  The labels are of ``dtype``
     (``intp`` by default; from jitted code a numpy integer type or its dtype).
     Every dtype of the numpy implementation is taken, from jitted code those
     numba has a type for.

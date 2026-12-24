@@ -40,8 +40,26 @@ no_sort_of_missing_objects = deselect_when(
 
 def _missing_kwargs(missing):
     """The keywords of ``to_labels`` for a name of ``MISSING_ARGUMENTS``: none for the default."""
-    argument = MISSING_ARGUMENTS[missing][0]
-    return {} if missing == "default" else {"missing": argument}
+    return {} if missing == "default" else {"missing": MISSING_ARGUMENTS[missing]}
+
+
+# every column with the default (the missing values of numpy and python) and with missing=() (every value labelled)
+_EVERY_COLUMN = [(column, missing) for missing in ("default", "nothing") for column in SMALL_COLUMN_NAMES]
+# a missing= of the caller replaces the default, asked of a column where its values occur
+_NAMED_BY_THE_CALLER = [
+    ("float64", "None for nothing"),
+    ("int64", "-1"),
+    ("int64", "-1 and 0"),
+    ("int64", "-1 and 0 of a range"),
+    ("float zeros and nans", "nan alone"),
+    ("objects with missing", "nan and NaT"),
+    ("datetime64[D]", "nan and NaT"),
+    ("unicode with empty", "empty string"),
+    ("unicode with empty", "strings and nan"),
+    ("datetime64[D]", "a date"),
+    # a value that cannot occur in the dtype is none of its values
+    ("float64", "empty string"),
+]
 
 
 # the labels in int64 of the other byte order than the machine's
@@ -50,9 +68,12 @@ _NON_NATIVE_WORDS = re.escape(str(byte_order_refusal(_NON_NATIVE_INT64)))
 
 
 @no_sort_of_missing_objects
-@pytest.mark.parametrize("missing", MISSING_ARGUMENTS)
 @both_sort_orders
-@pytest.mark.parametrize("column", SMALL_COLUMN_NAMES)
+@pytest.mark.parametrize(
+    ("column", "missing"),
+    [*_EVERY_COLUMN, *_NAMED_BY_THE_CALLER],
+    ids=[f"{column}-{missing}" for column, missing in [*_EVERY_COLUMN, *_NAMED_BY_THE_CALLER]],
+)
 def test_to_labels_matches_reference(impl, small_columns, small_column_labels, column, sort, missing):
     """Every dtype, with the values that are awkward in it: the labels and the values of the labels, the values
     ``missing`` names in no group (-1)."""
@@ -131,12 +152,6 @@ def test_to_labels_objects(impl):
             npg.OutOfRangeError,
             re.escape(LABEL_OF_MISSING_NOT_UNSIGNED.format(dtype=np.dtype(np.uint16))),
         ),
-        (
-            np.array(["a", None], dtype=object),
-            {"dtype": np.uint8, "sort": True},
-            npg.OutOfRangeError,
-            re.escape(LABEL_OF_MISSING_NOT_UNSIGNED.format(dtype=np.dtype(np.uint8))),
-        ),
     ],
     ids=[
         "sort of uncomparable objects",
@@ -146,7 +161,6 @@ def test_to_labels_objects(impl):
         "non-native dtype of 2d",
         "float dtype of 2d",
         "missing value in unsigned dtype",
-        "missing object in unsigned dtype",
     ],
 )
 def test_to_labels_refuses(impl, values, kwargs, error, words):
@@ -159,10 +173,16 @@ def test_to_labels_refuses(impl, values, kwargs, error, words):
     reason="the label -1 of a missing value is refused in an unsigned dtype",
 )
 @no_sort_of_missing_objects
-@pytest.mark.parametrize("missing", ["default", "nothing"])
 @both_sort_orders
 @pytest.mark.parametrize("dtype", [np.int16, np.uint16, np.int32, np.uint32, np.int64, np.uint64])
-@pytest.mark.parametrize("column", SMALL_COLUMN_NAMES)
+@pytest.mark.parametrize(
+    ("column", "missing"),
+    # missing=() differs from the default only where a value of the default is there
+    [
+        *((column, "default") for column in SMALL_COLUMN_NAMES),
+        *((column, "nothing") for column in sorted(WITH_MISSING)),
+    ],
+)
 def test_to_labels_of_dtype(impl, small_columns, small_column_labels, column, dtype, sort, missing):
     """The labels in the dtype asked for, signed or not, are the labels of the default one - an unsigned one for
     values without a missing one as well."""

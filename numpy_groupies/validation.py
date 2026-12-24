@@ -310,7 +310,7 @@ LABEL_OF_MISSING_NOT_UNSIGNED = (
     "the label -1 of a value in no group does not fit into {dtype}: ask for a signed dtype, or for missing=()."
 )
 LABEL_NEGATIVE_WITHOUT_VALUE = "the label {label} is in no group and has no value: missing=() labels every value."
-TO_LABELS_MISSING_NOT_COMPILED = "to_labels: jitted code takes missing= as its default or (), got {missing}."
+TO_LABELS_MISSING_NOT_COMPILED = "to_labels: jitted code takes missing= as its default, () or None, got {missing}."
 LABELS_NOT_INTEGER = (
     "{function} takes integer labels, got {dtype!r}: npg.to_labels(values).labels are the labels of values of "
     "any dtype."
