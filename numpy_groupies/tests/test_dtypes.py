@@ -91,8 +91,6 @@ def test_integer_sums_wrap_in_accumulator(impl, func, values):
 
 
 _NARROW_INTEGER_DTYPES = [np.int8, np.uint8, np.int16, np.uint16, np.int32, np.uint32]
-
-
 _SQUARES_CASES = list(itertools.product(_NARROW_INTEGER_DTYPES, ("sumofsquares", "nansumofsquares")))
 
 
@@ -137,9 +135,9 @@ _SQUARES_IN_A_FLOAT_DTYPE = [
     for func in ("sumofsquares", "nansumofsquares")
 ]
 
-# no product, sum of squares or trapezoid of narrow integers is wrapped in their own dtype: the product of the
-# widest value and two small ones, the square of the widest value, the widest value and a one, whose pair added in
-# the dtype would wrap
+# no product or trapezoid of narrow integers is wrapped in their own dtype: the product of the widest value and two
+# small ones, the widest value and a one, whose pair added in the dtype would wrap (the square of the widest value:
+# _SQUARE_OF_THE_WIDEST_VALUE)
 _NARROW_PRODUCTS_NEVER_WRAPPED = [
     pytest.param(
         np.zeros(len(values_of(1)), dtype=int),
@@ -150,7 +148,6 @@ _NARROW_PRODUCTS_NEVER_WRAPPED = [
     for dtype in _NARROW_INTEGER_DTYPES
     for func, values_of in (
         ("prod", lambda maximum: np.array([maximum, 2, 3])),
-        ("sumofsquares", lambda maximum: np.array([maximum])),
         ("trapezoid", lambda maximum: np.array([maximum, 1])),
     )
 ]
