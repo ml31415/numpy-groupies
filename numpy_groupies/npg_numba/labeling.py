@@ -38,7 +38,7 @@ from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern, rows_equal
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.ordering import is_missing
 from numpy_groupies.npg_numpy.labeling import (
-    Factorization,
+    Labeling,
     check_label_room,
     label_dtype,
     order_labels,
@@ -84,7 +84,7 @@ _GAVE_UP = -2
 
 def to_labels(
     values: npt.ArrayLike, *, sort: bool = False, missing: Any = MISSING_VALUES, dtype: npt.DTypeLike = np.intp
-) -> Factorization:
+) -> Labeling:
     """The dense labels of the values by equality, without sorting, and the
     distinct values.
 
@@ -145,7 +145,7 @@ def to_labels(
     new_label, uniques = order_labels(uniques, labels_dtype, sort=sort, missing=missing)
     if new_label is not None:
         _renumber(labels, new_label)
-    return Factorization(labels=labels, uniques=uniques)
+    return Labeling(labels=labels, uniques=uniques)
 
 
 def _label_key_column(
@@ -223,7 +223,7 @@ factorize = to_labels
 @register_overload(to_labels)
 def _to_labels_overload(
     values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None
-) -> Callable[..., Factorization]:
+) -> Callable[..., Labeling]:
     """The jitted body of :func:`to_labels`, per dtype of the values and of
     the labels; the answer of the python call."""
     if not isinstance(values, nb.types.Array) or values.ndim != 1:
@@ -244,17 +244,17 @@ def _to_labels_overload(
     values_dtype = nb.np.numpy_support.as_dtype(values.dtype)
     kind = values_dtype.kind
     width = values_dtype.itemsize
-    body: Callable[..., Factorization]
+    body: Callable[..., Labeling]
     if kind in "iub":
 
-        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Factorization:
+        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_keys(values.astype(np.int64), labels)
-            return _compose_factorization(labels, values[first_row[:count]], sort)
+            return _compose_labeling(labels, values[first_row[:count]], sort)
 
     elif kind in "mM":
 
-        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Factorization:
+        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_keys(values.view(np.int64), labels)
             uniques = values[first_row[:count]]
@@ -265,55 +265,55 @@ def _to_labels_overload(
                 # smallest tick - wrapped to the largest, so that it comes last
                 # as numpy sorts it
                 order = np.argsort(uniques.view(np.int64) - 1)
-                return Factorization(_ranked(labels, order), uniques[order])
-            return Factorization(labels, uniques)
+                return Labeling(_ranked(labels, order), uniques[order])
+            return Labeling(labels, uniques)
 
     elif kind == "f" and width == 8:
 
-        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Factorization:
+        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_keys(_float_bits64(values), labels)
             uniques = values[first_row[:count]]
             if is_dropping:
                 uniques = _drop_missing(labels, uniques, missing_refusal)
-            return _compose_factorization(labels, uniques, sort)
+            return _compose_labeling(labels, uniques, sort)
 
     elif kind == "f" and width == 4:
 
-        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Factorization:
+        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_keys(_float_bits32(values), labels)
             uniques = values[first_row[:count]]
             if is_dropping:
                 uniques = _drop_missing(labels, uniques, missing_refusal)
-            return _compose_factorization(labels, uniques, sort)
+            return _compose_labeling(labels, uniques, sort)
 
     elif kind == "c" and width == 16:
 
-        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Factorization:
+        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_patterns(_complex_patterns128(values), labels)
             uniques = values[first_row[:count]]
             if is_dropping:
                 uniques = _drop_missing(labels, uniques, missing_refusal)
-            return _compose_factorization(labels, uniques, sort)
+            return _compose_labeling(labels, uniques, sort)
 
     elif kind == "c" and width == 8:
 
-        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Factorization:
+        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_patterns(_complex_patterns64(values), labels)
             uniques = values[first_row[:count]]
             if is_dropping:
                 uniques = _drop_missing(labels, uniques, missing_refusal)
-            return _compose_factorization(labels, uniques, sort)
+            return _compose_labeling(labels, uniques, sort)
 
     elif kind in "SU":
 
-        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Factorization:
+        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_patterns(_byte_patterns(values, width), labels)
-            return _compose_factorization(labels, values[first_row[:count]], sort)
+            return _compose_labeling(labels, values[first_row[:count]], sort)
 
     else:
         raise nb.errors.TypingError(TO_LABELS_NOT_COMPILED.format(dtype=values_dtype))
@@ -353,15 +353,13 @@ def _new_labels(rows: int, labels_type: Any, labels_max: int, dtype_name: str) -
 
 
 @njit_stable
-def _compose_factorization(
-    labels: npt.NDArray[np.integer[Any]], uniques: npt.NDArray[np.generic], sort: bool
-) -> Factorization:
+def _compose_labeling(labels: npt.NDArray[np.integer[Any]], uniques: npt.NDArray[np.generic], sort: bool) -> Labeling:
     """The answer of the labelling to a jitted caller; ``sort`` counts the
     labels in the sorted order of their values (the nan last)."""
     if sort:
         order = np.argsort(uniques)
-        return Factorization(_ranked(labels, order), uniques[order])
-    return Factorization(labels, uniques)
+        return Labeling(_ranked(labels, order), uniques[order])
+    return Labeling(labels, uniques)
 
 
 @njit_stable

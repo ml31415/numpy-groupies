@@ -37,7 +37,7 @@ from numpy_groupies.validation import (
 )
 
 __all__ = [
-    "Factorization",
+    "Labeling",
     "combine_labels",
     "factorize",
     "label_periods",
@@ -47,7 +47,7 @@ __all__ = [
 ]
 
 
-class Factorization(NamedTuple):
+class Labeling(NamedTuple):
     """The labels of the values and the value of each label: ``uniques[labels]`` restores the input where no
     value is missing (a missing value has the label -1, which has no value)."""
 
@@ -85,7 +85,7 @@ def check_label_room(rows: int, dtype: np.dtype[np.integer[Any]]) -> None:
 
 def to_labels(
     values: npt.ArrayLike, *, sort: bool = False, missing: Any = MISSING_VALUES, dtype: npt.DTypeLike = np.intp
-) -> Factorization:
+) -> Labeling:
     """Dense integer labels of the values by equality, and the value of each label; -1 for a value in no group.
 
         >>> to_labels(["b", "a", "b"]).labels
@@ -143,7 +143,7 @@ def to_labels(
     new_label, uniques = order_labels(uniques, labels_dtype, sort=sort, missing=missing)
     if new_label is not None:
         labels = new_label[labels]
-    return Factorization(labels=labels.astype(labels_dtype, copy=False), uniques=uniques)
+    return Labeling(labels=labels.astype(labels_dtype, copy=False), uniques=uniques)
 
 
 def order_labels(
@@ -230,17 +230,17 @@ def relabel_dense(labels: npt.ArrayLike) -> npt.NDArray[np.intp]:
     return cast("npt.NDArray[np.intp]", relabelled.labels)
 
 
-def _relabel_integer_labels(labels: npt.NDArray[np.integer[Any]]) -> Factorization:
+def _relabel_integer_labels(labels: npt.NDArray[np.integer[Any]]) -> Labeling:
     """The dense labels of the integer labels, the negative ones as they are, and the label each dense one was."""
     is_kept = labels >= 0
     if bool(is_kept.all()):
         dense, uniques = _relabel_non_negative(labels)
-        return Factorization(labels=dense, uniques=uniques)
+        return Labeling(labels=dense, uniques=uniques)
     dense, uniques = _relabel_non_negative(labels[is_kept])
     # (an intp holds every negative label: they are of a signed integer dtype)
     relabelled = labels.astype(np.intp)
     relabelled[is_kept] = dense
-    return Factorization(labels=relabelled, uniques=uniques)
+    return Labeling(labels=relabelled, uniques=uniques)
 
 
 def _resolve_integer_labels(arr: npt.NDArray[Any], function: str) -> npt.NDArray[np.integer[Any]]:
@@ -314,7 +314,7 @@ def combine_labels(label_arrays: Sequence[npt.ArrayLike]) -> npt.NDArray[np.int6
     return combined
 
 
-def label_periods(values: npt.ArrayLike, freq: str = "day", *, missing: Any = MISSING_VALUES) -> Factorization:
+def label_periods(values: npt.ArrayLike, freq: str = "day", *, missing: Any = MISSING_VALUES) -> Labeling:
     """Labels of the calendar periods of the datetimes, and the start of each period.
 
     ``freq`` is ``"year"``, ``"quarter"``, ``"month"``, ``"week"``, ``"day"`` (alias ``"date"``), ``"hour"``,
@@ -338,11 +338,11 @@ def label_periods(values: npt.ArrayLike, freq: str = "day", *, missing: Any = MI
     is_missing = find_missing_labelled(arr, resolve_missing_values(missing))
     if is_missing is None or not is_missing.any():
         uniques, labels = np.unique(periods, return_inverse=True)
-        return Factorization(labels=labels.astype(np.intp, copy=False), uniques=uniques)
+        return Labeling(labels=labels.astype(np.intp, copy=False), uniques=uniques)
     uniques, kept_labels = np.unique(periods[~is_missing], return_inverse=True)
     labels = np.full(arr.shape[0], -1, dtype=np.intp)
     labels[~is_missing] = kept_labels
-    return Factorization(labels=labels, uniques=uniques)
+    return Labeling(labels=labels, uniques=uniques)
 
 
 # the periods a datetime can be grouped into, and the unit they are floored to

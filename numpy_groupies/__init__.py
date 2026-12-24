@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     import numpy.typing as npt
 
     from numpy_groupies.grouping import GroupBy
-    from numpy_groupies.npg_numpy.labeling import Factorization
+    from numpy_groupies.npg_numpy.labeling import Labeling
     from numpy_groupies.registry import FuncName
     from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 
@@ -91,7 +91,7 @@ if TYPE_CHECKING:
 
         def __call__(
             self, values: npt.ArrayLike, *, sort: bool = False, missing: Any = ..., dtype: npt.DTypeLike = ...
-        ) -> Factorization: ...
+        ) -> Labeling: ...
 
     # tools needing a package the caller may not have: None where absent
     unpack_into: Callable[[npt.NDArray[np.integer], AResult, AResult], AResult] | None
@@ -110,7 +110,7 @@ if TYPE_CHECKING:
     relabel_groups_unique: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
     relabel_groups_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
     combine_labels: Callable[[Sequence[npt.ArrayLike]], npt.NDArray[np.int64]] | None
-    label_periods: Callable[..., Factorization] | None
+    label_periods: Callable[..., Labeling] | None
     # the values in no group of the labelling unless the caller names others
     MISSING_VALUES: tuple[Any, ...] | None
     default_fill_value: Callable[..., AFillValue] | None

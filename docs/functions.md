@@ -522,13 +522,13 @@ Every one of them answers the labels `0 .. n-1` and `-1` for "in no group", read
 
 ```python
 npg.to_labels(["b", "a", "b"])
-# Factorization(labels=array([0, 1, 0]), uniques=array(['b', 'a'], dtype='<U1'))
+# Labeling(labels=array([0, 1, 0]), uniques=array(['b', 'a'], dtype='<U1'))
 
 npg.to_labels(["b", "a", "b"], sort=True)
-# Factorization(labels=array([1, 0, 1]), uniques=array(['a', 'b'], dtype='<U1'))
+# Labeling(labels=array([1, 0, 1]), uniques=array(['a', 'b'], dtype='<U1'))
 
 npg.to_labels([1.5, np.nan, 1.5])
-# Factorization(labels=array([ 0, -1,  0]), uniques=array([1.5]))
+# Labeling(labels=array([ 0, -1,  0]), uniques=array([1.5]))
 ```
 
 The labels count in the order the values appear first, as `pandas.factorize` counts them; the values of the labels
@@ -550,7 +550,7 @@ npg.to_labels([1.5, np.nan, 1.5], missing=()).labels                # array([0, 
 A nan in `missing` stands for every nan, a NaT for every NaT of either kind, `None` for `None` and the `NA` of pandas;
 any other value for the values equal to it, as `to_labels` tells values apart. A value that cannot occur in the dtype
 of the values (a `""` among floats) is none of them, so one `missing=` serves several columns. Only the distinct values
-are looked at, after the labelling: values without a missing one pay for nothing else. `Factorization.inverse` refuses
+are looked at, after the labelling: values without a missing one pay for nothing else. `Labeling.inverse` refuses
 the label `-1`, which has no value.
 
 The labels are `intp` unless `dtype=` asks for another integer dtype — `np.int32` halves their memory, an unsigned one
@@ -574,7 +574,7 @@ get `-1`, compared before they are cut to their period:
 
 ```python
 npg.label_periods(np.array(["2021-05-03", "2021-05-17", "NaT"], dtype="datetime64[D]"), "month")
-# Factorization(labels=array([ 0,  0, -1]), uniques=array(['2021-05'], dtype='datetime64[M]'))
+# Labeling(labels=array([ 0,  0, -1]), uniques=array(['2021-05'], dtype='datetime64[M]'))
 ```
 
 `relabel_dense` closes the gaps of sparse labels — the output size of `aggregate` is `max(group_idx) + 1`, so sparse
