@@ -23,7 +23,6 @@ from numpy_groupies.functions import has_count_result, has_position_result
 from numpy_groupies.registry import function_names, missing_impl_error
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
 from numpy_groupies.validation import (
-    CALLABLE_RESULTS_SUBJECT,
     TEMPORAL_FUNCTION_REFUSED,
     VALUES_DTYPE_FUNCTIONS,
     VALUES_SUBJECT,
@@ -176,6 +175,19 @@ def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype, subject: str 
     raise temporal_fill_refusal(fill_value, a_dtype)
 
 
+def check_temporal_function(funcname: str, a_dtype: np.dtype) -> None:
+    """Refuse a function numpy computes nothing of for dates (``a_dtype`` of kind ``M``), or for durations, the nan
+    form as well. Example: the ``nansum`` of dates is refused, of durations it is taken."""
+    base = funcname.removeprefix("nan")
+    is_datetime = a_dtype.kind == "M"
+    if base in (TEMPORAL_DATETIME_REJECTED if is_datetime else TEMPORAL_TIMEDELTA_REJECTED):
+        raise TypeError(
+            TEMPORAL_FUNCTION_REFUSED.format(
+                func=funcname, dtype=a_dtype.name, base=base, kind="datetime64" if is_datetime else "timedelta64"
+            )
+        )
+
+
 def check_temporal_position_fill(func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None) -> None:
     """Refuse a fill intp cannot hold for a position or count of temporal values.
 
@@ -256,15 +268,20 @@ def resolve_temporal_fill_tick(fill_value: AFillValue, a_dtype: np.dtype, defaul
     return resolve_temporal_value_tick(fill_value, a_dtype)
 
 
-def resolve_callable_temporal_fill(fill_value: AFillValue, dtype: np.dtype) -> np.datetime64 | np.timedelta64:
-    """The fill of a callable of the caller whose result is of dates or durations, as a scalar of ``dtype``: read
-    as the fill of ``first`` of them (``check_temporal_fill``, ``resolve_temporal_fill_tick``), NaT by default.
+def resolve_temporal_fill(
+    fill_value: AFillValue, a_dtype: np.dtype, default_is_nat: bool, subject: str = VALUES_SUBJECT
+) -> np.datetime64 | np.timedelta64:
+    """The fill of a result of dates or durations as a scalar of ``a_dtype``, once checked
+    (``check_temporal_fill``, ``subject`` names what ``a_dtype`` is of in a refusal): the missing answer is NaT
+    or 0 as ``default_is_nat`` says, an integer is a tick, a date or duration is read in the unit of
+    ``a_dtype`` (``resolve_temporal_fill_tick``). A callable of the caller whose results are dates or durations
+    is filled as ``first`` of them, NaT by default.
 
     Example: ``np.datetime64(5000, "ms")`` and ``5`` are both the tick 5 of ``M8[s]``; ``1.5`` is a TypeError.
     """
-    check_temporal_fill(fill_value, dtype, CALLABLE_RESULTS_SUBJECT)
-    tick = resolve_temporal_fill_tick(fill_value, dtype, default_is_nat=True)
-    return cast("np.datetime64 | np.timedelta64", np.asarray(tick, dtype=np.int64).view(dtype)[()])
+    check_temporal_fill(fill_value, a_dtype, subject)
+    tick = resolve_temporal_fill_tick(fill_value, a_dtype, default_is_nat)
+    return cast("np.datetime64 | np.timedelta64", np.asarray(tick, dtype=np.int64).view(a_dtype)[()])
 
 
 def _groups_holding(
@@ -342,8 +359,6 @@ class _Policy:
     tick_op: Callable[..., AResult] | None  # the operation on the int64 ticks
     flag_op: Callable[..., AResult]
     call: Callable[..., AResult]  # how an operation of the implementation is called
-    rejects_datetime: bool
-    rejects_timedelta: bool
     is_native: bool  # the kernel takes temporal values as they are
     drops_nat: bool
     swaps_nat: bool  # nan-argreductions stand NaT rows in as a sentinel
@@ -435,8 +450,6 @@ def build_temporal_op(
         tick_op=tick_op,
         flag_op=flag_op,
         call=call,
-        rejects_datetime=base in TEMPORAL_DATETIME_REJECTED,
-        rejects_timedelta=base in TEMPORAL_TIMEDELTA_REJECTED,
         is_native=is_native,
         drops_nat=drops_nat,
         swaps_nat=swaps_nat,
@@ -530,21 +543,6 @@ class _Context:
             dtype,
             self.order,
             **kwargs,
-        )
-
-
-def _reject_unsupported(ctx: _Context) -> None:
-    """Refuse what numpy refuses for dates, or for durations."""
-    policy = ctx.policy
-    is_datetime = ctx.a_dtype.kind == "M"
-    if (is_datetime and policy.rejects_datetime) or (not is_datetime and policy.rejects_timedelta):
-        raise TypeError(
-            TEMPORAL_FUNCTION_REFUSED.format(
-                func=policy.funcname,
-                dtype=ctx.a_dtype.name,
-                base=policy.base,
-                kind="datetime64" if is_datetime else "timedelta64",
-            )
         )
 
 
@@ -797,7 +795,7 @@ def _temporal_aggregation(
         in_group = np.asarray(group_idx) >= 0
         if not in_group.all():
             ctx.in_group = in_group
-    _reject_unsupported(ctx)
+    check_temporal_function(policy.funcname, ctx.a_dtype)
     if policy.value_result:
         check_temporal_fill(fill_value, ctx.a_dtype)
 

@@ -158,7 +158,7 @@ def resolve_callable_dtype_and_fill(
     - the default fill is the one of that dtype (``resolve_fill_value``): a nan where it holds one, the empty
       string among strings, NaT among dates and durations, else 0; a fill of the caller the dtype does not hold
       is refused as for the named functions (a date or a duration among results of another kind as well), one
-      among dates and durations is left to be read in their unit (``temporal.resolve_callable_temporal_fill``)
+      among dates and durations is left to be read in their unit (``temporal.resolve_temporal_fill``)
 
     Example: ``np.sum(x)`` of int64 values answers int64, an absent group 0; with ``fill_value=np.nan``
     float64. ``len(x) > 1`` answers bool, an absent group False. ``x[0]`` of strings answers their dtype, an

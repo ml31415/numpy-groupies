@@ -2,17 +2,19 @@
 
 One numpy call per group; no bincount, no ufunc trick, no compiled kernel. Dtypes come from the numpy
 function of the same name, not from the package's widening policy, so the loop stays independent of
-the code it measures. The checks of fills, dtypes and arguments and the refusal texts come from
-``numpy_groupies.validation``, the default fills and their checks from ``numpy_groupies.fills``, so a refused call
-is refused in the same words.
+the code it measures. The rules of a call are the package's own, so a refused call is refused in the same words:
+the fill, the dtype asked for and the arguments are checked by the entry step of the implementations
+(``numpy_groupies.entry``), the other checks and the refusal texts come from ``numpy_groupies.validation``, the
+default fills from ``numpy_groupies.fills``, and the fill of dates and durations and what numpy refuses of them
+from ``numpy_groupies.temporal``.
 
 It is not an implementation of ``aggregate`` and is never picked by it. It lives in the package because the benchmarks
 use it (the ``grouploop`` column).
 """
 
 import builtins
-import datetime
 import math
+import operator
 from collections.abc import Callable
 from fractions import Fraction
 from typing import Any, NamedTuple, cast
@@ -20,31 +22,27 @@ from typing import Any, NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.entry import resolve_call_arguments
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_result_fill_value,
     default_fill_value,
     unwrap_scalar_fill,
 )
+from numpy_groupies.inputs import resolve_value_column
 from numpy_groupies.registry import FuncName
+from numpy_groupies.temporal import (
+    TEMPORAL_NAT_FILL,
+    TEMPORAL_VALUE_FUNCS,
+    check_temporal_function,
+    resolve_temporal_fill,
+)
 from numpy_groupies.typing import RavelOrder
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
-    CALLABLE_RESULT_NOT_A_STRING,
-    CALLABLE_RESULT_NOT_OF_TEMPORAL_DTYPE,
     CALLABLE_RESULTS_SUBJECT,
-    DTYPE_BOOL_NOT_HELD,
-    DTYPE_COMPLEX_NOT_HELD,
-    DTYPE_FLOAT_RESULT_NOT_INTEGER,
-    DTYPE_STRING_NOT_TAKEN,
-    DTYPE_TEMPORAL_KEPT,
-    DTYPE_TEMPORAL_NOT_TAKEN,
     EXACT_FLOAT64_INTEGER_LIMIT,
-    FILL_NOT_POSITION,
-    FILL_TEMPORAL_NOT_POSITION_OR_COUNT,
     GROUP_IDX_TOO_MANY_DIMS,
-    GROUP_IDX_WITHOUT_ROWS,
-    KIND_WORDS,
     LENGTH_MISMATCH_OR_SCALAR,
     MOMENTS_NOT_FOR_COMPLEX,
     NEGATIVE_INDICES,
@@ -52,38 +50,25 @@ from numpy_groupies.validation import (
     OUTPUT_SIZE_NOT_SCALAR,
     REFERENCE_FUNCTION_UNKNOWN,
     RESULT_BEYOND_MEMORY,
-    STRING_DTYPE_NEEDED,
-    STRING_DTYPE_TOO_NARROW,
-    TEMPORAL_FUNCTION_REFUSED,
     TEMPORAL_KINDS,
-    TOO_LARGE_FOR_DIMENSION,
     TOO_LARGE_FOR_SIZE,
-    TOPK_NEEDS_FLAT_GROUP_IDX,
-    VALUES_SUBJECT,
     OutOfRangeError,
+    check_callable_results_are_strings,
+    check_callable_results_are_temporal,
     check_complex_dtype,
-    check_fill_is_one_value,
     check_fill_kind,
     check_filling_with_none,
-    check_function_arguments,
+    check_group_idx_rows,
     check_integer_mean_overflow,
     check_integer_variance_span_overflow,
     check_integers_fit_dtype,
-    check_position_or_count_fill,
-    check_requested_byte_order,
+    check_labels_fit_dimensions,
     check_requested_dtype,
+    check_requested_dtype_of_callable_results,
     check_result_fits_memory,
     check_size_is_integer,
     check_string_function,
-    fill_unit_refusal,
-    name_dtype,
-    object_column_refusal,
-    position_or_count_refusal,
-    resolve_result_fill_number,
-    resolve_topk_count,
-    temporal_fill_refusal,
-    temporal_kind,
-    tick_range_refusal,
+    check_topk_input,
 )
 
 
@@ -203,6 +188,25 @@ def _median_ref(values: np.ndarray, pos: npt.NDArray[np.integer]) -> Any:
     return np.median(values)
 
 
+def _find_quantile_neighbours(n_values: int, q: float, method: str) -> tuple[int, int, float]:
+    """The ranks of the two ordered values around the rank ``q * (n_values - 1)``, by numpy's ``method``, and the
+    fraction of the way from the one to the other: one rank twice where the method picks a value (``nearest``,
+    ``lower``, ``higher``, or a rank on a value), and half the way for ``midpoint``.
+    Example: of 5 values, the quantile at 0.3 is 0.2 of the way from the rank 1 to the rank 2 (``linear``).
+    """
+    pos = q * (n_values - 1)
+    lower = int(np.floor(pos))
+    upper = min(int(np.ceil(pos)), n_values - 1)
+    if method == "nearest":
+        nearest = min(int(np.round(pos)), n_values - 1)
+        return nearest, nearest, 0.0
+    if method == "lower" or lower == upper:
+        return lower, lower, 0.0
+    if method == "higher":
+        return upper, upper, 0.0
+    return lower, upper, 0.5 if method == "midpoint" else pos - lower
+
+
 def _temporal_quantile_ref(values: npt.NDArray[np.generic], q: float, method: str) -> Any:
     """Quantile of dates or durations: exact interpolation between the neighbours on the ticks, cut towards zero.
 
@@ -211,21 +215,10 @@ def _temporal_quantile_ref(values: npt.NDArray[np.generic], q: float, method: st
     if np.isnat(values).any():
         return np.array("NaT", dtype=values.dtype)[()]
     ticks = sorted(int(tick) for tick in values.view(np.int64))
-    pos = q * (len(ticks) - 1)
-    lower = int(np.floor(pos))
-    upper = min(int(np.ceil(pos)), len(ticks) - 1)
-    if method == "nearest":
-        index = min(int(np.round(pos)), len(ticks) - 1)
-    elif method == "lower" or lower == upper:
-        index = lower
-    elif method == "higher":
-        index = upper
-    else:
-        fraction = Fraction(1, 2) if method == "midpoint" else Fraction(pos - lower)
-        # int() of a fraction cuts it towards zero
-        tick = int(ticks[lower] + (ticks[upper] - ticks[lower]) * fraction)
-        return np.array(tick, dtype=np.int64).view(values.dtype)[()]
-    return np.array(ticks[index], dtype=np.int64).view(values.dtype)[()]
+    lower, upper, gamma = _find_quantile_neighbours(len(ticks), q, method)
+    # int() of a fraction cuts it towards zero
+    tick = int(ticks[lower] + (ticks[upper] - ticks[lower]) * Fraction(gamma))
+    return np.array(tick, dtype=np.int64).view(values.dtype)[()]
 
 
 def _quantile_ref(values: npt.NDArray[np.number], q: float = 0.5, method: str = "linear") -> Any:
@@ -247,19 +240,10 @@ def _quantile_ref(values: npt.NDArray[np.number], q: float = 0.5, method: str = 
         # answers with a nan in both parts
         return numbers[0] * np.nan
     ordered = np.sort(numbers)
-    pos = q * (len(ordered) - 1)
-    lower = int(np.floor(pos))
-    upper = int(np.ceil(pos))
-    if method == "nearest":
-        return dtype.type(ordered[min(int(np.round(pos)), len(ordered) - 1)])
+    lower, upper, gamma = _find_quantile_neighbours(len(ordered), q, method)
     if lower == upper:
         return dtype.type(ordered[lower])
     low, high = ordered[lower], ordered[upper]
-    if method == "lower":
-        return dtype.type(low)
-    if method == "higher":
-        return dtype.type(high)
-    gamma = 0.5 if method == "midpoint" else pos - lower
     # integers as python integers, whose difference neither wraps nor rounds
     part = int if ordered.dtype.kind in "iu" else np.result_type(ordered.real.dtype, np.float64).type
     if dtype.kind != "c":
@@ -321,14 +305,21 @@ def _sum_of_squares(values: npt.NDArray[np.floating], pos: npt.NDArray[np.intege
     return np.sum(np.abs(values) ** 2)
 
 
-def _compute_spread(spread: Callable[..., Any], values: npt.NDArray[np.number], ddof: int) -> Any:
-    """``spread`` (``np.var`` or ``np.std``) of the values; float16 values are computed in float32 and rounded
-    back once, as their squares sum beyond float16 where their mean does not; a variance beyond float16 is
-    its infinity."""
-    if values.dtype == np.float16:
-        with np.errstate(over="ignore"):
-            return np.float16(spread(values, ddof=ddof, dtype=np.float32))
-    return spread(values, ddof=ddof)
+def _spread_ref(spread: Callable[..., Any]) -> Callable[..., Any]:
+    """The variance or the standard deviation of a group (``spread``: ``np.var`` or ``np.std``); None (the fill)
+    if the group has no more than ``ddof`` values. float16 values are computed in float32 and rounded back once,
+    as their squares sum beyond float16 where their mean does not; a variance beyond float16 is its infinity."""
+
+    def one_group(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer], ddof: int = 0) -> Any:
+        if len(values) - ddof <= 0:
+            return None
+        if values.dtype == np.float16:
+            with np.errstate(over="ignore"):
+                return np.float16(spread(values, ddof=ddof, dtype=np.float32))
+        return spread(values, ddof=ddof)
+
+    one_group.__name__ = spread.__name__
+    return one_group
 
 
 def _centre_integers_beyond_floats(values: npt.NDArray[np.number]) -> npt.NDArray[np.number]:
@@ -345,32 +336,11 @@ def _centre_integers_beyond_floats(values: npt.NDArray[np.number]) -> npt.NDArra
     return np.array([value - first for value in values.tolist()], dtype=np.int64)
 
 
-def _var_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer], ddof: int = 0) -> Any:
-    """Variance of a group; None (the fill) if the group has no more than ``ddof`` values."""
-    if len(values) - ddof <= 0:
-        return None
-    return _compute_spread(np.var, values, ddof)
-
-
-def _std_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer], ddof: int = 0) -> Any:
-    """Standard deviation of a group; None (the fill) if the group has no more than ``ddof`` values."""
-    if len(values) - ddof <= 0:
-        return None
-    return _compute_spread(np.std, values, ddof)
-
-
 def _nunique_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> int:
-    """The number of distinct values of a group; all nans (either part of a complex value) count as one."""
-    if values.dtype.kind in "fc":
-        nans = np.isnan(values)
-        usable = values[~nans]
-    else:
-        nans = None
-        usable = values
-    distinct = len(np.unique(usable))
-    if nans is not None and nans.any():
-        distinct += 1
-    return distinct
+    """The number of distinct values of a group; all missing values (a nan in either part of a complex value, a
+    NaT) count as one."""
+    missing = _mask_missing(values)
+    return len(np.unique(values[~missing])) + bool(missing.any())
 
 
 def _deviations(values: npt.NDArray[np.number]) -> npt.NDArray[np.floating]:
@@ -388,39 +358,39 @@ def _derive_moment_type(values: npt.NDArray[np.number]) -> type[np.floating]:
     return values.dtype.type if issubclass(values.dtype.type, np.floating) else np.float64
 
 
-def _skew_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> np.floating:
-    """Skewness with the pandas size correction, computed in float64; nan below 3 values, 0.0 for equal values."""
-    moment_type = _derive_moment_type(values)
-    n = len(values)
-    if n < 3:
-        return moment_type("nan")
-    devs = _deviations(values)
-    # the arithmetic of a group makes its infinity or its nan, without a warning
-    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
-        s2 = (devs**2).sum()
-        if s2 == 0:
-            return moment_type(0.0)
-        s3 = (devs**3).sum()
-        return moment_type(n * (n - 1) ** 0.5 / (n - 2) * s3 / s2**1.5)
+def _compute_skewness(n: int, devs: npt.NDArray[np.floating], s2: np.floating) -> Any:
+    """Skewness of ``n`` values of the deviations ``devs``, whose squares sum to ``s2``, with the pandas size
+    correction."""
+    s3 = (devs**3).sum()
+    return n * (n - 1) ** 0.5 / (n - 2) * s3 / s2**1.5
 
 
-def _kurt_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> np.floating:
-    """Excess kurtosis with the pandas size correction, computed in float64; nan below 4 values, 0.0 for equal
-    values."""
-    moment_type = _derive_moment_type(values)
-    n = len(values)
-    if n < 4:
-        return moment_type("nan")
-    devs = _deviations(values)
-    # the arithmetic of a group makes its infinity or its nan, without a warning
-    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
-        s2 = (devs**2).sum()
-        if s2 == 0:
-            return moment_type(0.0)
-        s4 = (devs**4).sum()
-        return moment_type(
-            n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
-        )
+def _compute_kurtosis(n: int, devs: npt.NDArray[np.floating], s2: np.floating) -> Any:
+    """Excess kurtosis of ``n`` values of the deviations ``devs``, whose squares sum to ``s2``, with the pandas
+    size correction."""
+    s4 = (devs**4).sum()
+    return n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
+
+
+def _moment_ref(min_values: int, compute: Callable[..., Any]) -> Callable[..., np.floating]:
+    """The skewness or the excess kurtosis of a group (``compute``: ``_compute_skewness`` or
+    ``_compute_kurtosis``), computed in float64 from the deviations of its values: nan below ``min_values``
+    values, 0.0 for equal values."""
+
+    def one_group(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> np.floating:
+        moment_type = _derive_moment_type(values)
+        n = len(values)
+        if n < min_values:
+            return moment_type("nan")
+        devs = _deviations(values)
+        # the arithmetic of a group makes its infinity or its nan, without a warning
+        with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+            s2 = (devs**2).sum()
+            if s2 == 0:
+                return moment_type(0.0)
+            return moment_type(compute(n, devs, s2))
+
+    return one_group
 
 
 def _is_rounded_to_infinity(number: Any, dtype: np.dtype) -> bool:
@@ -525,7 +495,7 @@ def _resolve_function_name(func: str | Callable[..., Any]) -> str:
 def _callers_call(func: Callable[..., Any]) -> Callable[..., Any]:
     """A callable of the caller as a one-group function: called with the values of the group alone."""
 
-    def one_group(values: np.ndarray, pos: npt.NDArray[np.integer], **kwargs: Any) -> Any:
+    def one_group(values: np.ndarray, pos: npt.NDArray[np.integer]) -> Any:
         return func(values)
 
     return one_group
@@ -548,127 +518,43 @@ def _resolve_callers_dtype(func: Any, results: list[Any], values_dtype: np.dtype
             results = []
     results_dtype: np.dtype | None = np.asarray(results).dtype if results else None
     if results_dtype is not None and results_dtype.kind == "U":
-        _check_callers_strings(func, results)
-    temporal_dtype = _resolve_callers_temporal_dtype(func, results)
-    if temporal_dtype is not None:
-        return temporal_dtype
-    if results_dtype is not None and results_dtype.kind in "biufcU":
+        check_callable_results_are_strings(func, results)
+    # (dates or durations of one dtype: numpy gives the results theirs)
+    check_callable_results_are_temporal(func, results)
+    if results_dtype is not None and results_dtype.kind in "biufcU" + TEMPORAL_KINDS:
         return results_dtype
     return values_dtype if values_dtype.kind in "fc" else np.dtype(np.float64)
 
 
-def _check_callers_strings(func: Any, results: list[Any]) -> None:
-    """Strings are the answers of every group of a callable of the caller: numpy would make strings of the
-    answers beside the strings."""
-    for value in results:
-        if not isinstance(value, str):
-            func_name = getattr(func, "__name__", func)
-            raise TypeError(CALLABLE_RESULT_NOT_A_STRING.format(func=func_name, value=value))
-
-
-def _resolve_callers_temporal_dtype(func: Any, results: list[Any]) -> np.dtype | None:
-    """The dtype of the dates or durations a callable of the caller answers, ``None`` where it answers none: every
-    answer is one of the kind and the unit of the first one."""
-    temporal = [value for value in results if temporal_kind(value) is not None]
-    if not temporal:
-        return None
-    temporal_dtype: np.dtype = temporal[0].dtype
-    for value in results:
-        if temporal_kind(value) is None or value.dtype != temporal_dtype:
-            raise TypeError(
-                CALLABLE_RESULT_NOT_OF_TEMPORAL_DTYPE.format(
-                    func=getattr(func, "__name__", func),
-                    value_word=KIND_WORDS[temporal_dtype.kind],
-                    dtype=temporal_dtype,
-                    value=value,
-                )
-            )
-    return temporal_dtype
-
-
-def _check_callers_dtype(func: Any, results: list[Any], dtype: npt.DTypeLike, values_dtype: np.dtype) -> None:
-    """A dtype asked for of a callable of the caller is one of the kind of its answers, as for ``first`` of values
-    of that kind, and the answers are of one kind as without it: strings take strings as wide as the longest of
-    them, dates and durations their own dtype alone, numbers and flags numbers or flags - a flag dtype flags
-    alone, an integer one no float or complex number, a real one no complex number. Objects are the callable's
-    own dtype and take any answer; answers of none of these kinds are not asked.
-    Example: ``x[-1]`` of ``["a", "bb", "ccc"]`` in ``"U5"`` is taken, in ``"U2"``, ``"S5"`` or ``int`` refused;
-    ``len(x)`` in ``float`` is taken, in ``"U5"``, ``"M8[D]"`` or ``bool`` refused; ``x.mean()`` in ``int``
-    refused; ``x[-1]`` of ``M8[D]`` dates in ``float`` or ``"M8[s]"`` refused.
-    """
-    requested = np.dtype(dtype)
-    if requested.kind == "O":
-        return
-    if any(isinstance(value, str) for value in results):
-        _check_callers_strings(func, results)
-        if requested.kind != "U":
-            raise TypeError(STRING_DTYPE_NEEDED.format(dtype=requested))
-        width = max(len(value) for value in results)
-        if requested.itemsize // np.dtype("U1").itemsize < width:
-            raise TypeError(STRING_DTYPE_TOO_NARROW.format(dtype=requested, width=width))
-        return
-    temporal_dtype = _resolve_callers_temporal_dtype(func, results)
-    if temporal_dtype is None:
-        if not results or not all(
-            isinstance(value, (bool, int, float, complex, np.number, np.bool_)) for value in results
-        ):
-            return
-        if requested.kind not in "USMm":
-            _check_callers_numbers_dtype(func, results, requested, dtype, values_dtype)
-            return
-    elif requested == temporal_dtype:
-        return
-    func_name = getattr(func, "__name__", func)
-    if requested.kind in "US":
-        raise TypeError(DTYPE_STRING_NOT_TAKEN.format(func=func_name, values=values_dtype, dtype=name_dtype(dtype)))
-    if requested.kind in TEMPORAL_KINDS and (temporal_dtype is None or requested.kind != temporal_dtype.kind):
-        raise TypeError(
-            DTYPE_TEMPORAL_NOT_TAKEN.format(
-                func=func_name, values=values_dtype, kind_word=KIND_WORDS[requested.kind], dtype=name_dtype(dtype)
-            )
-        )
-    # dates or durations in a dtype of numbers, flags, another kind or another unit
-    raise TypeError(DTYPE_TEMPORAL_KEPT.format(values=temporal_dtype, func=func_name, dtype=requested))
-
-
-def _check_callers_numbers_dtype(
-    func: Any, results: list[Any], requested: np.dtype, dtype: npt.DTypeLike, values_dtype: np.dtype
-) -> None:
-    """A dtype of numbers or flags asked for of a callable of the caller that answers numbers or flags holds every
-    kind of them, as for ``first`` of values of that kind: ``bool`` flags alone, an integer dtype no float or
-    complex number, a real dtype no complex number. Flags and integers are taken in any dtype of numbers."""
-    kinds = {np.asarray(value).dtype.kind for value in results}
-    func_name = getattr(func, "__name__", func)
-    if requested.kind == "b" and kinds != {"b"}:
-        raise TypeError(DTYPE_BOOL_NOT_HELD.format(func=func_name))
-    if requested.kind in "iu" and kinds & {"f", "c"}:
-        result = "complex number" if "c" in kinds else "float"
-        raise TypeError(
-            DTYPE_FLOAT_RESULT_NOT_INTEGER.format(
-                func=func_name, values=values_dtype, result=result, dtype=name_dtype(dtype)
-            )
-        )
-    if requested.kind == "f" and "c" in kinds:
-        raise TypeError(DTYPE_COMPLEX_NOT_HELD.format(func=func_name, dtype=dtype))
+def _run_skipping_nans(
+    values: npt.NDArray[np.number], out_dtype: np.dtype, start: Any, step: Callable[[Any, Any], Any]
+) -> npt.NDArray[np.number]:
+    """The running ``step`` of a group in ``out_dtype``: a place holds the step of the running value and its own
+    value, the first value itself; a nan (in either part of a complex value) is skipped and holds the running
+    value, a place before the first value ``start``."""
+    out = np.empty(values.size, dtype=out_dtype)
+    running = out.dtype.type(start)
+    seen = False
+    for index, value in enumerate(values):
+        if value == value:  # no nan
+            running = step(running, value) if seen else value
+            seen = True
+        out[index] = running
+    return out
 
 
 def _nan_cum_extreme(kind: str) -> Callable[..., Any]:
     """Running extreme of a group; nans are skipped and places before the first value hold the fill."""
+    # a tie takes the later value, as numpy's plain running extreme does
+    is_kept = operator.ge if kind == "max" else operator.le
 
     def one_group(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer], fill_value: Any = 0) -> Any:
-        out = np.empty(values.size, dtype=_resolve_dtype_for_fill(values.dtype, fill_value))
-        running = out.dtype.type(fill_value)
-        seen = False
-        for index, value in enumerate(values):
-            if value != value:  # a nan - in either part of a complex value
-                out[index] = running
-                continue
-            # a tie takes the later value, as numpy's plain running extreme does
-            if not seen or (value >= running if kind == "max" else value <= running):
-                running = value
-            seen = True
-            out[index] = running
-        return out
+        return _run_skipping_nans(
+            values,
+            _resolve_dtype_for_fill(values.dtype, fill_value),
+            fill_value,
+            lambda running, value: value if is_kept(value, running) else running,
+        )
 
     one_group.__name__ = f"nancum{kind}"
     return one_group
@@ -676,17 +562,7 @@ def _nan_cum_extreme(kind: str) -> Callable[..., Any]:
 
 def _nan_cumprod(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> Any:
     """Running product of a group; nans are skipped, places before the first value hold 1."""
-    out = np.empty(values.size, dtype=np.cumprod(values[:1]).dtype)
-    running = out.dtype.type(1)
-    seen = False
-    for index, value in enumerate(values):
-        if value != value:  # a nan - in either part of a complex value
-            out[index] = running
-            continue
-        running = value if not seen else running * value
-        seen = True
-        out[index] = running
-    return out
+    return _run_skipping_nans(values, np.cumprod(values[:1]).dtype, 1, operator.mul)
 
 
 def _sort_ref(values: npt.NDArray[np.number], reverse: bool = False) -> npt.NDArray[np.number]:
@@ -716,12 +592,7 @@ def _topk_ref(
 
 def _mode_ref(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> Any:
     """Most frequent value of a group, the smallest on a tie; None (the fill) if only missing values."""
-    if values.dtype.kind in "fc":
-        usable = values[~np.isnan(values)]
-    elif values.dtype.kind in "mM":
-        usable = values[~np.isnat(values)]
-    else:
-        usable = values
+    usable = values[~_mask_missing(values)]
     if usable.size == 0:
         return None
     ordered = np.sort(usable)
@@ -776,14 +647,14 @@ _REF_PLAIN_PER_GROUP: dict[str, Callable[..., Any]] = {
     "median": _median_ref,
     "quantile": _quantile_of,
     "percentile": _percentile_of,
-    "std": _std_ref,
-    "var": _var_ref,
+    "std": _spread_ref(np.std),
+    "var": _spread_ref(np.var),
     "trapezoid": _trapezoid_of,
     "sumofsquares": _sum_of_squares,
     "len": _len_ref,
     "nunique": _nunique_ref,
-    "skew": _skew_ref,
-    "kurt": _kurt_ref,
+    "skew": _moment_ref(3, _compute_skewness),
+    "kurt": _moment_ref(4, _compute_kurtosis),
     "first": _first_ref,
     "last": _last_ref,
 }
@@ -828,20 +699,6 @@ def reference_names() -> list[str]:
     return sorted(_REF_FUNCS)
 
 
-def _resolve_strings_of_object_column(values: np.ndarray) -> np.ndarray:
-    """The values of an object column as numpy's strings; the first value that is no string is refused."""
-    for value in values.flat:
-        if not isinstance(value, str):
-            raise object_column_refusal(value)
-    return values.astype(str)
-
-
-def _refuse_a_topk_out_of_a_matrix(name: str | None, ndim_result: int) -> None:
-    """Refuse a topk whose answer would have more than two dimensions."""
-    if name == "topk" and ndim_result > 2:
-        raise ValueError(TOPK_NEEDS_FLAT_GROUP_IDX)
-
-
 def _refuse_cells_int64_does_not_number(n_cells: int) -> None:
     """Refuse more cells than int64 numbers: the groups of every cell are numbered in it, also where the
     answer has one value per item, and that many cells are beyond the memory of any machine."""
@@ -879,13 +736,11 @@ def _refuse_inexact_moments_of_integers(name: str, values: np.ndarray, rows: npt
 def _prepare_group_values(values: np.ndarray, name: str, computing: np.dtype | None) -> np.ndarray:
     """The values of one group as the loop computes them: in ``computing`` where there is one, narrow integers
     widened to int64/uint64, as numpy accumulates them; the integers of a spread beyond float64 centred before
-    they become numbers of another dtype. A callable of the caller takes them as they are."""
+    they become numbers of another dtype."""
     if name in _REF_VARIANCES:
         values = _centre_integers_beyond_floats(values)
     if computing is not None:
         return values.astype(computing)
-    if name not in _REF_FUNCS:
-        return values
     if values.dtype.kind == "i" and values.dtype.itemsize < 8:
         return values.astype(np.int64)
     if values.dtype.kind == "u" and values.dtype.itemsize < 8:
@@ -923,10 +778,8 @@ def _resolve_result_fill_and_dtype(
     """The fill of a group without a result and the dtype of the result, which the dtypes and the arguments decide
     before a group is computed: the dtype numpy gives the function, or the one asked for, widened for the fill;
     a fill it does not hold refused. ``item_dtype``: the dtype of the results of a function of one result per
-    item. A callable of the caller has neither yet: its results decide them (None).
+    item.
     """
-    if name not in _REF_FUNCS:
-        return fill_value, None
     fill_name = cast("FuncName", name)
     is_requested = dtype is not None
     if name == "array":
@@ -940,7 +793,7 @@ def _resolve_result_fill_and_dtype(
     if name in _REF_ONE_PER_ITEM:
         out_dtype = dtype or item_dtype
         if fill_value is DEFAULT_FILL_VALUE and name == "sort":
-            # a skipped row of a sort holds an empty string or zero (a date: ``_temporal_fill_ref``)
+            # a skipped row of a sort holds an empty string or zero (a date: NaT, read by ``resolve_temporal_fill``)
             return ("" if out_dtype.kind in "US" else 0), out_dtype
         return _resolve_fill_and_dtype(
             fill_name, fill_value, out_dtype, is_widened=dtype is None, is_requested=is_requested
@@ -971,7 +824,7 @@ def _resolve_dtype_before_the_loop(
     otherwise."""
     if dtype is not None:
         return np.dtype(dtype)
-    if name == "array" or call is None or name not in _REF_FUNCS:
+    if name == "array" or call is None:
         return np.dtype(object)
     if name == "topk" or a.dtype.kind in TEMPORAL_KINDS:
         return a.dtype
@@ -984,172 +837,6 @@ _REF_FLAGS = frozenset({"all", "any", "nanall", "nanany", "allnan", "anynan"})
 _REF_POSITIONS_AND_COUNTS = frozenset(
     variant for name in ("argmax", "argmin", "len", "nunique") for variant in (name, "nan" + name)
 )
-
-
-def _refuse_a_temporal_fill_of_a_position(name: str | None, fill_value: Any) -> None:
-    """Refuse a date or a duration as the fill of a position or a count, whatever the values."""
-    refusal = position_or_count_refusal(name)
-    fill_kind = temporal_kind(fill_value)
-    if refusal is not None and fill_kind is not None:
-        result_kind = "position" if refusal == FILL_NOT_POSITION else "count"
-        what = "date" if fill_kind == "M" else "duration"
-        raise TypeError(
-            FILL_TEMPORAL_NOT_POSITION_OR_COUNT.format(func=name, result=result_kind, fill=fill_value, what=what)
-        )
-
-
-# what numpy refuses of dates and of durations, nan forms included
-_REF_REFUSED_OF_DATES = frozenset(
-    {"sum", "prod", "cumsum", "cumprod", "median", "var", "std", "skew", "kurt", "trapezoid", "sumofsquares"}
-)
-_REF_REFUSED_OF_DURATIONS = frozenset({"prod", "cumprod", "var", "std", "skew", "kurt", "trapezoid", "sumofsquares"})
-# functions answering a date of dates, a duration of durations, in their unit; sort, topk and mode have no nan form
-_REF_TEMPORAL_VALUES = frozenset(
-    {"sort", "topk", "mode"}
-    | {
-        variant
-        for name in ("min", "max", "sum", "mean", "median", "quantile", "percentile", "first", "last")
-        + ("cumsum", "cummax", "cummin")
-        for variant in (name, "nan" + name)
-    }
-)
-
-
-def _refuse_what_numpy_refuses_of_temporal(name: str, values_dtype: np.dtype) -> None:
-    """Refuse a function numpy computes nothing of for dates, or for durations."""
-    base = name.removeprefix("nan")
-    is_date = values_dtype.kind == "M"
-    if base in (_REF_REFUSED_OF_DATES if is_date else _REF_REFUSED_OF_DURATIONS):
-        kind = "datetime64" if is_date else "timedelta64"
-        raise TypeError(TEMPORAL_FUNCTION_REFUSED.format(func=name, dtype=values_dtype.name, base=base, kind=kind))
-
-
-def _is_missing_fill(fill_value: Any) -> bool:
-    """Whether the fill asks for the missing answer: the default of the function, or a nan."""
-    return fill_value is DEFAULT_FILL_VALUE or (
-        isinstance(fill_value, (float, np.floating)) and fill_value != fill_value
-    )
-
-
-# the gregorian calendar repeats after 400 years of 146097 days
-_REF_DAYS_OF_400_YEARS = 146097
-# the seconds of the units of numpy; a duration of a year is the mean year of the calendar, of a month a
-# twelfth of it
-_REF_SECONDS_OF_UNIT: dict[str, Fraction] = {
-    "Y": Fraction(_REF_DAYS_OF_400_YEARS * 86400, 400),
-    "M": Fraction(_REF_DAYS_OF_400_YEARS * 86400, 400 * 12),
-    "W": Fraction(7 * 86400),
-    "D": Fraction(86400),
-    "h": Fraction(3600),
-    "m": Fraction(60),
-    "s": Fraction(1),
-    **{prefix + "s": Fraction(1, 1000**power) for power, prefix in enumerate("munpfa", start=1)},
-}
-
-
-def _seconds_of_tick_ref(tick: int, dtype: np.dtype) -> Fraction:
-    """The seconds a tick of a date or duration dtype stands for, since the epoch for a date.
-
-    A date in years or months starts on the first day of its year or month, counted in whole calendars of
-    400 years and the days of the rest.
-    """
-    unit, count = np.datetime_data(dtype)
-    ticks = tick * count
-    if dtype.kind == "M" and unit in ("Y", "M"):
-        cycles, month = divmod(ticks * 12 if unit == "Y" else ticks, 400 * 12)
-        first_day = datetime.date(1970 + month // 12, month % 12 + 1, 1)
-        days = cycles * _REF_DAYS_OF_400_YEARS + (first_day - datetime.date(1970, 1, 1)).days
-        return Fraction(days * 86400)
-    return ticks * _REF_SECONDS_OF_UNIT[unit]
-
-
-def _tick_of_fill_ref(fill_value: Any, values_dtype: np.dtype, subject: str) -> int:
-    """The tick of the values' unit a date or duration of another unit stands for (``subject`` names the values
-    or the results of a callable in a refusal).
-
-    The fill lies from the start of the first tick on up to the start of the one past the last, else it is
-    beyond int64. The tick it lies in is the last one that starts no later than the fill, sought by halving
-    the ticks; the fill is held only where that tick starts at the fill.
-    """
-    fill = np.asarray(fill_value)
-    seconds = _seconds_of_tick_ref(int(fill.view(np.int64)), fill.dtype)
-    first, past_last = -(2**63) + 1, 2**63
-    if not _seconds_of_tick_ref(first, values_dtype) <= seconds < _seconds_of_tick_ref(past_last, values_dtype):
-        raise tick_range_refusal(fill_value)
-    while past_last - first > 1:
-        middle = (first + past_last) // 2
-        if _seconds_of_tick_ref(middle, values_dtype) <= seconds:
-            first = middle
-        else:
-            past_last = middle
-    if _seconds_of_tick_ref(first, values_dtype) != seconds:
-        raise fill_unit_refusal(fill_value, values_dtype, subject)
-    return first
-
-
-def _temporal_fill_ref(name: str, fill_value: Any, values_dtype: np.dtype, subject: str) -> np.generic:
-    """The fill as a scalar of the values' unit (``subject``: of the results of a callable).
-
-    A date or duration is read in that unit, an integer is a tick; the missing fill is NaT (or the unit's
-    zero for sums and running extremes).
-    """
-    if _is_missing_fill(fill_value):
-        default = default_fill_value(cast("FuncName", name), np.dtype(np.float64))
-        is_nat = name == "sort" or default != default
-        held = np.array("NaT" if is_nat else 0).astype(values_dtype)
-    elif temporal_kind(fill_value) is not None:
-        # a NaT of any unit and a duration of the generic unit are taken as they are, and so is any fill
-        # among values of the generic unit, which reads its ticks as ticks of the values; another unit
-        # is read in the values' unit where it holds it exactly, else refused
-        fill = np.asarray(fill_value)
-        if (
-            fill.dtype == values_dtype
-            or np.datetime_data(fill.dtype)[0] == "generic"
-            or fill_value != fill_value
-            or np.datetime_data(values_dtype)[0] == "generic"
-        ):
-            held = fill.view(np.int64).view(values_dtype)
-        else:
-            held = np.array(_tick_of_fill_ref(fill_value, values_dtype, subject), dtype=np.int64).view(values_dtype)
-    elif isinstance(fill_value, (bool, np.bool_, int, np.integer)):
-        resolve_result_fill_number(fill_value, np.int64, requested=True)
-        held = np.array(int(fill_value), dtype=np.int64).view(values_dtype)
-    else:
-        raise temporal_fill_refusal(fill_value, values_dtype)
-    return cast("np.generic", held[()])
-
-
-def _refuse_a_fill_or_dtype(
-    func: str | Callable[..., Any],
-    name: str | None,
-    fill_value: Any,
-    dtype: npt.DTypeLike | None,
-    values_dtype: np.dtype | None,
-) -> None:
-    """Check fill and dtype before labels and values are looked at; the refusals are those of ``validation``."""
-    check_requested_byte_order(dtype)
-    if fill_value is None:
-        check_filling_with_none(name or "")
-    if values_dtype is not None and name in _REF_FUNCS:
-        # (a callable of the caller decides the kind of its results, and of its fill, once it has run)
-        check_fill_kind(fill_value, values_dtype)
-    _refuse_a_temporal_fill_of_a_position(name, fill_value)
-    check_position_or_count_fill(name, fill_value)
-    if name in _REF_FLAGS:
-        check_fill_is_one_value(name, fill_value, bool)
-    check_requested_dtype(name, dtype, values_dtype)
-    if name in _REF_FUNCS and values_dtype is not None:
-        # a real dtype would drop the imaginary part of a complex result
-        check_complex_dtype(values_dtype, dtype, name)
-    # the dtype asked for holds the fill; a flag holds a flag whatever was asked for
-    held_dtype = dtype if dtype is not None else (bool if name in _REF_FLAGS else None)
-    if held_dtype is None:
-        return
-    if fill_value is DEFAULT_FILL_VALUE:
-        fill_value = default_fill_value(
-            cast("FuncName", func), held_dtype if held_dtype is bool else np.dtype(held_dtype)
-        )
-    resolve_result_fill_number(fill_value, held_dtype, requested=True)
 
 
 def _resolve_computing_dtype(
@@ -1237,9 +924,7 @@ def _resolve_labels(
     if group_idx.ndim > 2:
         # labels as deep as these name no group; the refusal text is the package's
         raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
-    if group_idx.ndim == 2 and not group_idx.shape[0]:
-        # labels of no row name no dimension of the answer
-        raise ValueError(GROUP_IDX_WITHOUT_ROWS)
+    check_group_idx_rows(group_idx.shape)
     # a negative label is refused before the size is checked
     in_group = cast("npt.NDArray[np.bool_]", (group_idx >= 0).all(axis=0) if group_idx.ndim > 1 else group_idx >= 0)
     if not skip_negative_idx and not in_group.all():
@@ -1267,10 +952,7 @@ def _resolve_labels(
     if group_idx.ndim <= 1 and rows.size and int(group_idx[rows].max()) >= n_groups:
         raise ValueError(TOO_LARGE_FOR_SIZE.format(size=n_groups))
     if group_idx.ndim > 1:
-        # a row of labels names the groups of its own dimension of the size, and no more
-        for dim, (row, length) in enumerate(zip(group_idx[:, rows], out_shape)):
-            if row.size and int(row.max()) >= length:
-                raise ValueError(TOO_LARGE_FOR_DIMENSION.format(size=length, dim=dim))
+        check_labels_fit_dimensions(group_idx[:, rows], out_shape)
         _refuse_cells_int64_does_not_number(n_groups)
     if n_values is not None and n_values != group_idx.shape[-1]:
         raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
@@ -1292,6 +974,7 @@ class _CheckedCall(NamedTuple):
 
     values: np.ndarray  # an object column read as strings; along an axis, with the axis moved last
     name: str  # of the function ``func`` stands for; empty for a callable of the caller
+    is_callers: bool  # ``func`` is a callable of the caller: no function of the loop
     call: Callable[..., Any]  # the one-group function
     labels: _Labels
     k: int  # of a topk
@@ -1338,22 +1021,26 @@ def _check_call_before_the_loop(
     is_callers = name not in _REF_FUNCS
     if values_dtype is not None and a.dtype.kind == "O":
         # an object column is taken as a column of strings only, before anything asks for its dtype
-        a = _resolve_strings_of_object_column(a)
+        a = resolve_value_column(a)
         values_dtype = a.dtype
-    # fill, dtype and arguments before labels and values, as in the package
-    _refuse_a_fill_or_dtype(func, name, fill_value, dtype, values_dtype)
-    check_function_arguments(func if is_callers else name, kwargs)
+    # fill, dtype and arguments before labels and values, in the entry step of the implementations; the loop
+    # reads the fill as the caller gave it, in the dtype of its result
+    _, kwargs = resolve_call_arguments(func if is_callers else name, fill_value, dtype, values_dtype, kwargs)
+    if is_callers and fill_value is None:
+        # None fills the result of no callable of the caller, whatever its name: the entry takes it from one named
+        # "array" (``registry.fill_value_key``)
+        check_filling_with_none("")
     if a.dtype.kind == "O":
         # a list numpy reads as objects has no dtype of its own: it is read with the values, after the fill
-        a = _resolve_strings_of_object_column(a)
+        a = resolve_value_column(a)
     # the size before the labels and before what a function asks of the values, as in the package
     check_size_is_integer(size)
     if a.dtype.kind == "S" and isinstance(func, str):
         raise TypeError(BYTES_NOT_TAKEN)
     if a.dtype.kind == "U":
         check_string_function(func)
-    # the default of k is written here: the reference must not import the defaults it measures
-    k = resolve_topk_count(kwargs.get("k", 5)) if name == "topk" else 0
+    # (the entry resolved the k of a topk, its default as well)
+    k = kwargs["k"] if name == "topk" else 0
     slice_shape: tuple[int, ...] = ()
     if axis is not None:
         # the slices across the axis, each labelled along it
@@ -1368,7 +1055,9 @@ def _check_call_before_the_loop(
             check_fill_kind(fill_value, a.dtype)
             check_complex_dtype(a.dtype, dtype, name)
 
-    _refuse_a_topk_out_of_a_matrix(name, len(slice_shape) + len(labels.out_shape) + 1)
+    if name == "topk":
+        # a row per group: no group of more than one dimension, also not of the slices along an axis
+        check_topk_input(len(slice_shape) + len(labels.out_shape))
     if name in _REF_MOMENTS and a.dtype.kind == "c":
         # a complex value has no skewness and no kurtosis, a column of them none, also of no value
         raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
@@ -1376,9 +1065,10 @@ def _check_call_before_the_loop(
     call = _callers_call(cast("Callable[..., Any]", func)) if is_callers else _REF_FUNCS[name]
     # dates and durations: computed in their own dtype, the fill read in it
     if a.dtype.kind in TEMPORAL_KINDS and not is_callers:
-        _refuse_what_numpy_refuses_of_temporal(name, a.dtype)
-        if name in _REF_TEMPORAL_VALUES:
-            fill_value = _temporal_fill_ref(name, fill_value, a.dtype, VALUES_SUBJECT)
+        check_temporal_function(name, a.dtype)
+        base = name.removeprefix("nan")
+        if base in TEMPORAL_VALUE_FUNCS:
+            fill_value = resolve_temporal_fill(fill_value, a.dtype, default_is_nat=base in TEMPORAL_NAT_FILL)
             dtype = None
 
     _refuse_one_per_item_out_of_a_matrix(name, group_idx.shape[-1], labels.out_shape)
@@ -1400,9 +1090,14 @@ def _check_call_before_the_loop(
         item_dtype = np.asarray(
             _compute_group(name, call, computing, fill_value, one_value, np.zeros(1, dtype=np.intp), kwargs)
         ).dtype
-    result_fill, result_dtype = _resolve_result_fill_and_dtype(name, call, fill_value, dtype, a.dtype, item_dtype)
+    # (a callable of the caller has neither yet: its results decide them)
+    result_fill, result_dtype = (
+        (fill_value, None)
+        if is_callers
+        else _resolve_result_fill_and_dtype(name, call, fill_value, dtype, a.dtype, item_dtype)
+    )
     _refuse_inexact_moments_of_integers(name, a, labels.rows)
-    return _CheckedCall(a, name, call, labels, k, fill_value, dtype, computing, result_fill, result_dtype)
+    return _CheckedCall(a, name, is_callers, call, labels, k, fill_value, dtype, computing, result_fill, result_dtype)
 
 
 def aggregate_ref(
@@ -1430,6 +1125,7 @@ def aggregate_ref(
     (
         a,
         name,
+        is_callers,
         call,
         (in_group, rows, labels, out_shape, n_groups),
         k,
@@ -1439,7 +1135,6 @@ def aggregate_ref(
         fill,
         out_dtype,
     ) = _check_call_before_the_loop(group_idx, a, func, None, size, fill_value, dtype, skip_negative_idx, order, kwargs)
-    is_callers = name not in _REF_FUNCS
 
     # the groups that have a row, each with its rows in input order (the arg reductions answer an input
     # position); a label far beyond the rows of the call names no group in between
@@ -1448,7 +1143,9 @@ def aggregate_ref(
     positions = {}
     results = {}
     for group, pos in zip(groups.tolist(), np.split(rows[by_group], starts[1:])):
-        value = _compute_group(name, call, computing, fill_value, a[pos], pos, kwargs)
+        value = (
+            call(a[pos], pos) if is_callers else _compute_group(name, call, computing, fill_value, a[pos], pos, kwargs)
+        )
         if value is None:
             # no answer: the group takes the fill
             continue
@@ -1456,7 +1153,7 @@ def aggregate_ref(
         results[group] = value
     if is_callers and dtype is not None:
         # the kind of the answers before their range
-        _check_callers_dtype(func, list(results.values()), dtype, a.dtype)
+        check_requested_dtype_of_callable_results(func, dtype, list(results.values()), a.dtype)
     _refuse_integer_result_out_of_range(name, results, positions, dtype)
 
     if name == "array":
@@ -1496,7 +1193,9 @@ def aggregate_ref(
         check_fill_kind(fill_value, results_dtype, CALLABLE_RESULTS_SUBJECT)
         if results_dtype.kind in TEMPORAL_KINDS:
             # dates or durations: filled as first of them, in their dtype
-            fill = _temporal_fill_ref("first", fill_value, results_dtype, CALLABLE_RESULTS_SUBJECT)
+            fill = resolve_temporal_fill(
+                fill_value, results_dtype, default_is_nat=True, subject=CALLABLE_RESULTS_SUBJECT
+            )
         else:
             fill, results_dtype = _resolve_fill_and_dtype(
                 cast("FuncName", func),
@@ -1557,66 +1256,3 @@ def aggregate_ref_along_axis(
     if moved.ndim == 1:
         return ret
     return np.moveaxis(ret, -1, axis)
-
-
-def _is_missing(value: Any) -> bool:
-    """Whether the value is the nan (either part of a complex value) or the NaT of its dtype."""
-    if isinstance(value, (np.floating, np.complexfloating)):
-        return bool(np.isnan(value))
-    if isinstance(value, (np.datetime64, np.timedelta64)):
-        return bool(np.isnat(value))
-    return False
-
-
-def _same_value(one: Any, other: Any) -> bool:
-    """Whether the labelling takes the two values for one.
-
-    All missing values of a dtype are one value. An object equals what python calls equal to it; an answer
-    that is neither yes nor no (``pandas.NA``) is not equal.
-    """
-    if one is other:
-        return True
-    if _is_missing(one) or _is_missing(other):
-        return _is_missing(one) and _is_missing(other)
-    try:
-        return bool(one == other)
-    except (TypeError, ValueError):
-        return False
-
-
-def _sort_key(value: Any) -> tuple[Any, ...]:
-    """The place of a value among the sorted ones, as numpy sorts: the missing last, the complex by their parts."""
-    if _is_missing(value):
-        return (1,)
-    if isinstance(value, np.complexfloating):
-        return (0, value.real, value.imag)
-    return (0, value)
-
-
-def to_labels_ref(values: npt.ArrayLike, sort: bool = False) -> tuple[npt.NDArray[np.intp], np.ndarray]:
-    """``to_labels`` as a quadratic loop: every value is compared with the first value of every label so far.
-
-    Shares no hash or sort with the implementations; for small columns only. ``sort`` numbers the labels in the
-    order of their sorted values.  Values of a non-native byte order are taken in the native one, their uniques
-    with them.
-    """
-    arr = np.asarray(values)
-    if not arr.dtype.isnative:
-        arr = arr.astype(arr.dtype.newbyteorder("="))
-    first_rows: list[int] = []
-    labels = np.empty(arr.shape[0], dtype=np.intp)
-    for row in range(arr.shape[0]):
-        for label, first_row in enumerate(first_rows):
-            if _same_value(arr[row], arr[first_row]):
-                labels[row] = label
-                break
-        else:
-            labels[row] = len(first_rows)
-            first_rows.append(row)
-    uniques = arr[np.array(first_rows, dtype=np.intp)]
-    if sort:
-        order = sorted(range(len(first_rows)), key=lambda label: _sort_key(uniques[label]))
-        rank = np.empty(len(order), dtype=np.intp)
-        rank[np.array(order, dtype=np.intp)] = np.arange(len(order), dtype=np.intp)
-        return rank[labels], uniques[np.array(order, dtype=np.intp)]
-    return labels, uniques

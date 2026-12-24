@@ -9,10 +9,11 @@ import numpy.typing as npt
 from numpy_groupies.dtypes import resolve_callable_dtype_and_fill, scalar_dtype
 from numpy_groupies.npg_numpy.steps import narrow_group_idx_for_sort
 from numpy_groupies.registry import call_on_no_values
-from numpy_groupies.temporal import resolve_callable_temporal_fill
+from numpy_groupies.temporal import resolve_temporal_fill
 from numpy_groupies.typing import AFillValue, AScalar
 from numpy_groupies.validation import (
     ARRAY_FILL_NOT_EMPTY,
+    CALLABLE_RESULTS_SUBJECT,
     INTEGER_KINDS,
     STRING_KINDS,
     TEMPORAL_KINDS,
@@ -69,7 +70,8 @@ def apply_callable_per_group(
     # (the fill is checked here, after the callable has run: only its results tell the dtype it has to hold)
     dtype, fill_value = resolve_callable_dtype_and_fill(func, dtype, result_dtype, scalar_dtype(a), fill_value)
     if dtype.kind in TEMPORAL_KINDS:
-        fill_value = resolve_callable_temporal_fill(fill_value, dtype)
+        # (filled as first of them)
+        fill_value = resolve_temporal_fill(fill_value, dtype, default_is_nat=True, subject=CALLABLE_RESULTS_SUBJECT)
     check_result_fits_memory(size, np.dtype(dtype).itemsize)
     ret = np.full(size, fill_value, dtype=dtype)
 
