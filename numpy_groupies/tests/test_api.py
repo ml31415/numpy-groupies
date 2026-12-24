@@ -275,7 +275,9 @@ def test_fill_value_is_its_own_whatever_was_asked_before(impl, fills):
 
 
 @pytest.mark.parametrize("value", scalar_input_values)
-@pytest.mark.parametrize("func", ["sum", "prod", "mean", pytest.param(_first_value, id="callable")])
+@pytest.mark.parametrize(
+    "func", ["sum", "prod", "mean", "var", "std", "min", "max", pytest.param(_first_value, id="callable")]
+)
 def test_scalar_input(impl, func, value):
     group_idx = np.arange(0, 100, dtype=int).repeat(5)
     if func not in ("sum", "prod"):
