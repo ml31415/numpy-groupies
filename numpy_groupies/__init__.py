@@ -180,8 +180,11 @@ else:
     if npg_numpy is not None:
         sys.modules["numpy_groupies.aggregate_numpy"] = npg_numpy
 
+    from numpy_groupies.fills import default_fill_value
+    from numpy_groupies.labels import MISSING_VALUES
+
     # the labelling helpers that run out, each a line of numpy with a warning
-    from numpy_groupies.deprecations import (
+    from numpy_groupies.npg_numpy.deprecations import (
         label_contiguous,
         label_contiguous_1d,
         multi_arange,
@@ -191,8 +194,6 @@ else:
         step_count,
         step_indices,
     )
-    from numpy_groupies.fills import default_fill_value
-    from numpy_groupies.labels import MISSING_VALUES
     from numpy_groupies.npg_numpy.labeling import (
         combine_labels,
         factorize,

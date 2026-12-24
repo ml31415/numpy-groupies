@@ -2,7 +2,7 @@
 
 ``relabel_dense`` and ``combine_labels`` take integer labels, where a negative label is in no group and stays
 negative; they are public names of the package, documented with an example each.  The helpers of
-``deprecations.py`` warn, name their replacement and answer what they answered so far.
+``npg_numpy/deprecations.py`` warn, name their replacement and answer what they answered so far.
 """
 
 from __future__ import annotations

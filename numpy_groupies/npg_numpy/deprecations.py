@@ -4,15 +4,18 @@ that names the replacement; they go in 1.0 at the latest.
 They keep what they answered so far - the dropped groups of ``relabel_masked`` in the group 0, the group 0 of
 ``relabel_groups_unique`` kept, the falsy values of ``label_contiguous`` at 0 - except what was wrong: a negative
 label is refused in the words of ``aggregate``, an empty input gives an empty result, a negative count of
-``multi_arange`` is refused.  numpy is imported inside them: the package loads without it.
+``multi_arange`` is refused.
 """
 
 from __future__ import annotations
 
 import warnings
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
-import numpy_groupies as npg
+import numpy as np
+import numpy.typing as npt
+
+from numpy_groupies.npg_numpy.labeling import relabel_dense
 from numpy_groupies.validation import (
     LABEL_CONTIGUOUS_DEPRECATED,
     MASK_WITHOUT_GROUP_0,
@@ -26,10 +29,6 @@ from numpy_groupies.validation import (
     STEPS_NOT_1D,
     VALUES_NOT_1D,
 )
-
-if TYPE_CHECKING:
-    import numpy as np
-    import numpy.typing as npt
 
 __all__ = [
     "label_contiguous",
@@ -50,8 +49,6 @@ def _warn_deprecated(message: str) -> None:
 
 def _read_labels(group_idx: npt.ArrayLike) -> npt.NDArray[Any]:
     """The labels as an array, an empty one of integers where there are none; a negative label is refused."""
-    import numpy as np  # noqa: PLC0415 - numpy is optional to this module
-
     labels = np.asarray(group_idx)
     if labels.size == 0:
         return np.zeros(0, dtype=np.intp)
@@ -62,8 +59,6 @@ def _read_labels(group_idx: npt.ArrayLike) -> npt.NDArray[Any]:
 
 def _relabel_into_group_0(group_idx: npt.ArrayLike, keep_group: npt.ArrayLike) -> npt.NDArray[np.intp]:
     """The labels of the groups kept, the gaps closed; the rows of a dropped group in the group 0, always kept."""
-    import numpy as np  # noqa: PLC0415 - numpy is optional to this module
-
     labels = _read_labels(group_idx)
     keep = np.asarray(keep_group).astype(bool)
     if keep.size == 0:
@@ -94,20 +89,14 @@ def relabel_groups_unique(group_idx: npt.ArrayLike) -> npt.NDArray[np.intp]:
 
     ``[3, 1, 3]`` gives ``[2, 1, 2]``, where ``relabel_dense`` gives ``[1, 0, 1]``.
     """
-    import numpy as np  # noqa: PLC0415 - numpy is optional to this module
-
     _warn_deprecated(RELABEL_GROUPS_UNIQUE_DEPRECATED)
     labels = _read_labels(group_idx)
     with_group_0 = np.concatenate([np.zeros(1, dtype=labels.dtype), labels])
-    relabel_dense = npg.relabel_dense
-    assert relabel_dense is not None
     return relabel_dense(with_group_0)[1:]
 
 
 def _label_blocks(values: npt.ArrayLike) -> npt.NDArray[np.intp]:
     """The contiguous blocks of equal truthy values numbered from 1 on, the falsy values 0."""
-    import numpy as np  # noqa: PLC0415 - numpy is optional to this module
-
     x = np.asarray(values)
     if x.ndim != 1:
         raise ValueError(VALUES_NOT_1D)
@@ -135,8 +124,6 @@ def label_contiguous_1d(values: npt.ArrayLike) -> npt.NDArray[np.intp]:
 
 def _read_runs(group_idx: npt.ArrayLike) -> npt.NDArray[Any]:
     """The values whose runs are asked for, a 1d array."""
-    import numpy as np  # noqa: PLC0415 - numpy is optional to this module
-
     values = np.asarray(group_idx)
     if values.ndim != 1:
         raise ValueError(VALUES_NOT_1D)
@@ -145,8 +132,6 @@ def _read_runs(group_idx: npt.ArrayLike) -> npt.NDArray[Any]:
 
 def step_count(group_idx: npt.ArrayLike) -> int:
     """The number of the runs of equal values in ``group_idx``, none for an empty one; deprecated."""
-    import numpy as np  # noqa: PLC0415 - numpy is optional to this module
-
     _warn_deprecated(STEP_COUNT_DEPRECATED)
     values = _read_runs(group_idx)
     if values.size == 0:
@@ -157,8 +142,6 @@ def step_count(group_idx: npt.ArrayLike) -> int:
 def step_indices(group_idx: npt.ArrayLike) -> npt.NDArray[np.intp]:
     """The edges of the runs of equal values in ``group_idx``: 0, the start of every other run and the size;
     ``[0]`` for an empty one; deprecated."""
-    import numpy as np  # noqa: PLC0415 - numpy is optional to this module
-
     _warn_deprecated(STEP_INDICES_DEPRECATED)
     values = _read_runs(group_idx)
     if values.size == 0:
@@ -170,8 +153,6 @@ def step_indices(group_idx: npt.ArrayLike) -> npt.NDArray[np.intp]:
 def multi_arange(n: npt.ArrayLike) -> npt.NDArray[np.intp]:
     """Concatenated ``np.arange`` runs: ``n = [0, 0, 3, 0, 2, 2, 1]`` gives ``[0, 1, 2, 0, 1, 0, 1, 0]``;
     deprecated. A negative count is refused with a ``ValueError``."""
-    import numpy as np  # noqa: PLC0415 - numpy is optional to this module
-
     _warn_deprecated(MULTI_ARANGE_DEPRECATED)
     counts = np.asarray(n)
     if counts.ndim != 1:
