@@ -292,7 +292,7 @@ Edge cases:
   subject, a name that says it and a short comment that states its rule in plain words; the test takes the parts
   joined at the end (`_ANSWERED_CALLS = [*_FILLS_OF_ANOTHER_UNIT, *_NAT_INSIDE_A_GROUP]`). A comprehension that
   excludes cases says why, in one line.
-- The reference (`aggregate_ref`) is the yardstick; no hand-written expected values where it gives the result.
+- The reference (`aggregate_ref`) is the yardstick, especially for parametrized tests and large inputs.
 - Refused calls and calls with a result go into separate lists, each with a parametrized test.
 - Message strings are pinned in `tests/test_validation.py` only.
 - The two sides of a comparison are `actual` and `desired`, in that order, as in `numpy.testing`.
