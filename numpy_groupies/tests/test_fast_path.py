@@ -9,8 +9,8 @@ the size is enough - takes the slow path, which is the yardstick here.
 import numpy as np
 import pytest
 
-from numpy_groupies.dtypes import resolve_output_dtype
 from numpy_groupies.npg_numba import aggregate
+from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when
 
 
@@ -109,14 +109,14 @@ def test_integer_argreductions_preserve_comparisons(func, dtype, size):
     base = int(np.iinfo(dtype).max) - 8
     a = np.array([base + 1, base + 2, base + 2, base + 4, base + 3], dtype=dtype)
     group_idx = np.array([0, 0, 0, 1, 1])
-    desired = [0, 4, -1] if "min" in func else [1, 3, -1]
+    desired = aggregate_ref(group_idx, a, func=func, size=3)
     np.testing.assert_array_equal(aggregate(group_idx, a, func=func, size=size), desired)
 
 
 @pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax"])
 def test_integer_argreductions_along_axis(rng, func):
     a = np.array([[2**53 + 1, 2**53, 2**53 + 2], [-(2**53), -(2**53) - 1, -(2**53) - 2]])
-    desired = [[1, 2, -1], [1, 2, -1]] if "min" in func else [[0, 2, -1], [0, 2, -1]]
+    desired = aggregate_ref_along_axis(np.array([0, 0, 1]), a, func=func, axis=1, size=3)
     actual = aggregate(np.array([0, 0, 1]), a, func=func, axis=1, size=3)
     np.testing.assert_array_equal(actual, desired)
 
@@ -160,15 +160,14 @@ def test_errors_match_slow_path(group_idx, a, size):
 
 
 def test_integer_sum_dtype_guess(rng):
-    # the 'sum' overflow guess is length dependent, so check several lengths
+    # the 'sum' overflow guess is length dependent, so check several lengths (the ladder itself: test_dtypes)
     for adtype in (np.int8, np.int16, np.int32, np.int64, np.uint8, np.uint32, np.bool_):
         for n in (10, 1000):
             group_idx = rng.integers(0, 4, n)
             a = (rng.random(n) > 0.5).astype(adtype)
-            desired_dtype = resolve_output_dtype(None, "sum", a.dtype, n)
             desired = aggregate(group_idx, a, func="sum", size=np.int64(4))
             fast = aggregate(group_idx, a, func="sum", size=4)
-            assert fast.dtype == desired.dtype == desired_dtype
+            assert fast.dtype == desired.dtype
             np.testing.assert_array_equal(fast, desired)
 
 
