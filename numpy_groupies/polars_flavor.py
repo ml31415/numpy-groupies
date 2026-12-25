@@ -21,7 +21,16 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from numpy_groupies.grouping import SERIES_COLUMN, Frame, GroupBy, Grouping, KeyColumn, is_code_missing
+from numpy_groupies.grouping import (
+    SERIES_COLUMN,
+    Frame,
+    GroupBy,
+    Grouping,
+    GroupingFunctions,
+    KeyColumn,
+    is_code_missing,
+    read_package_functions,
+)
 from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER
 
 __all__ = ["PolarsFrame", "groupby"]
@@ -120,6 +129,7 @@ class PolarsFrame(Frame["pl.DataFrame"]):
 def groupby(
     data: pl.DataFrame | pl.Series,
     by: Any,
+    functions: GroupingFunctions,
     *,
     sort: bool = True,
     dropna: bool = True,
@@ -129,7 +139,8 @@ def groupby(
     """The groupby of the rows of a ``DataFrame`` or a ``Series`` by the keys ``by``.
 
     ``by`` is the name of a column, a ``Series`` or an array of keys, or a
-    list of them.  See :func:`numpy_groupies.grouping.groupby`.
+    list of them; ``functions`` are the ones of the implementation it computes with.  See
+    :func:`numpy_groupies.groupby`.
     """
     if not isinstance(data, (pl.DataFrame, pl.Series)):
         raise TypeError(GROUPBY_POLARS_NOT_EAGER.format(type_name=type(data).__name__))
@@ -137,6 +148,7 @@ def groupby(
     return GroupBy(
         PolarsFrame(data),
         by,
+        functions,
         sort=sort,
         dropna=dropna,
         skipna=skipna,
@@ -156,7 +168,8 @@ class _Namespace:
         self, by: Any, *, sort: bool = True, dropna: bool = True, skipna: bool = True, label: bool | None = None
     ) -> GroupBy[pl.DataFrame]:
         """The groupby of the rows by the keys ``by`` - see :func:`numpy_groupies.groupby`."""
-        return groupby(self._data, by, sort=sort, dropna=dropna, skipna=skipna, label=label)
+        functions = read_package_functions()
+        return groupby(self._data, by, functions, sort=sort, dropna=dropna, skipna=skipna, label=label)
 
 
 pl.api.register_dataframe_namespace("npg")(_Namespace)

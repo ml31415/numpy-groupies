@@ -9,13 +9,15 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies.grouping import KeyColumn, label_keys
+from numpy_groupies.grouping import KeyColumn, label_keys, read_package_functions
 from numpy_groupies.validation import (
+    COMBINED_LABELS_TOO_MANY,
     FUNCTION_TAKES_NO_ARGUMENT,
     FUNCTIONS_TAKE_NO_ARGUMENT,
     GROUPBY_FUNCTION_UNKNOWN,
     GROUPBY_TYPE_UNKNOWN,
     LABEL_KEYS_NOT_LABELS,
+    LABEL_KEYS_TOO_MANY,
     NEGATIVE_INDICES,
     OBJECT_COLUMN_NOT_STRINGS,
 )
@@ -137,7 +139,7 @@ def test_label_keys_restores_codes():
     key = KeyColumn(
         "k", np.array([1, -1, 0, 1]), restore=lambda codes: np.array(["x", "y"])[codes], is_missing=lambda c: c < 0
     )
-    grouping = label_keys([key])
+    grouping = label_keys(read_package_functions(), [key])
     assert grouping.group_idx.tolist() == [1, 2, 0, 1]
     assert grouping.keys[0].tolist() == ["x", "y"]
     assert (grouping.n_groups, grouping.size) == (2, 3)
@@ -201,6 +203,12 @@ def test_groupby_label_option():
     trusted = npg.groupby(data, "key", label=False)["i"].sum()
     assert trusted["key"].tolist() == [0, 1, 2, 3]
     assert trusted["i"].tolist() == [1, 0, 0, 2]
+    # of several keys every combination of their labels up to the largest of each
+    grid = npg.groupby({"a": np.array([1, 0]), "b": np.array([2, 2]), "i": np.array([5, 7])}, ["a", "b"], label=False)
+    actual = grid["i"].sum()
+    assert actual["a"].tolist() == [0, 0, 0, 1, 1, 1]
+    assert actual["b"].tolist() == [0, 1, 2, 0, 1, 2]
+    assert actual["i"].tolist() == [0, 0, 7, 0, 0, 5]
 
 
 def test_groupby_labels_once():
@@ -231,6 +239,13 @@ def test_groupby_refuses_bad_input():
         TypeError, match=re.escape(FUNCTIONS_TAKE_NO_ARGUMENT.format(funcs="std and sum", argument="ddfo"))
     ):
         npg.groupby(DATA, "key").agg({"x": "std", "i": "sum"}, ddfo=0)
+    # more combinations of the keys than an int64 counts, 64 keys of two labels: refused by combine_labels, and
+    # with label=False by the grid of every combination
+    keys = {f"k{column}": np.array([0, 1]) for column in range(64)}
+    with pytest.raises(npg.OutOfRangeError, match=re.escape(COMBINED_LABELS_TOO_MANY)):
+        npg.groupby(keys, list(keys)).size()
+    with pytest.raises(ValueError, match=re.escape(LABEL_KEYS_TOO_MANY)):
+        npg.groupby(keys, list(keys), label=False).size()
     # the NA of pandas is no missing string of a mapping, and refused by its type
     pd = pytest.importorskip("pandas")
     data = {"key": [0, 0, 1], "word": np.array(["pear", pd.NA, "fig"], dtype=object)}

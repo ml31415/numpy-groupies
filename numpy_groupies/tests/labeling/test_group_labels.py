@@ -16,7 +16,6 @@ import pytest
 import numpy_groupies as npg
 from numpy_groupies.validation import (
     LABEL_CONTIGUOUS_DEPRECATED,
-    LABEL_NEGATIVE_WITHOUT_VALUE,
     LABELS_NOT_INTEGER,
     MASK_WITHOUT_GROUP_0,
     MULTI_ARANGE_DEPRECATED,
@@ -129,7 +128,7 @@ def test_combine_labels(columns, labels):
     assert npg.combine_labels(columns).tolist() == labels
 
 
-# the labeling of labels refuses what is no integer label, and the label -1 has no value
+# the labeling of labels refuses what is no integer label
 _REFUSED_LABELING = [
     pytest.param(lambda: npg.relabel_dense([[1, 2], [3, 4]]), ValueError, "1d", id="relabel_dense 2d"),
     pytest.param(
@@ -159,12 +158,6 @@ _REFUSED_LABELING = [
         npg.OutOfRangeError,
         "do not fit into an int64",
         id="combine_labels beyond int64",
-    ),
-    pytest.param(
-        lambda: npg.to_labels([1.0, np.nan], return_uniques=True).inverse([0, -1]),
-        ValueError,
-        LABEL_NEGATIVE_WITHOUT_VALUE.format(label=-1),
-        id="inverse of -1",
     ),
 ]
 

@@ -27,8 +27,8 @@ def small_column_labels(small_columns):
             # the default of the reference where it is asked for, else the argument as a sequence
             if missing == "default":
                 kwargs = {}
-            elif argument is None or isinstance(argument, (list, tuple, range)):
-                kwargs = {"missing": tuple(argument or ())}
+            elif isinstance(argument, (list, tuple, range)):
+                kwargs = {"missing": tuple(argument)}
             else:
                 kwargs = {"missing": (argument,)}
             labels_of[column, sort, missing, return_uniques] = to_labels_ref(

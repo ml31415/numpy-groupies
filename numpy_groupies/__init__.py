@@ -80,7 +80,16 @@ if TYPE_CHECKING:
 
     # the gather of a result: numpy and numba gather into an array, pure
     # python (without numpy) into a list
-    def unpack(group_idx: npt.NDArray[np.integer], ret: AResult | list[Any]) -> AResult | list[Any]: ...
+    def unpack(
+        group_idx: npt.NDArray[np.integer], ret: AResult | list[Any], fill_value: AFillValue = ...
+    ) -> AResult | list[Any]: ...
+
+    class UnpackInto(Protocol):
+        """The signature of ``unpack_into``: the gather into an array of the caller."""
+
+        def __call__(
+            self, group_idx: npt.NDArray[np.integer], ret: AResult, out: AResult, fill_value: AFillValue = ...
+        ) -> AResult: ...
 
     class ToLabels(Protocol):
         """The labeling of the values into the group labels the aggregations take.
@@ -141,21 +150,21 @@ if TYPE_CHECKING:
         ) -> Labeling: ...
 
     # tools needing a package the caller may not have: None where absent
-    unpack_into: Callable[[npt.NDArray[np.integer], AResult, AResult], AResult] | None
-    step_count: Callable[[npt.NDArray[np.integer]], int] | None
-    step_indices: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
-    multi_arange: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
-    label_contiguous: Callable[[npt.NDArray[np.number]], npt.NDArray[np.intp]] | None
+    unpack_into: UnpackInto | None
+    step_count: Callable[[npt.ArrayLike], int] | None
+    step_indices: Callable[[npt.ArrayLike], npt.NDArray[np.intp]] | None
+    multi_arange: Callable[[npt.ArrayLike], npt.NDArray[np.intp]] | None
+    label_contiguous: Callable[[npt.ArrayLike], npt.NDArray[np.intp]] | None
     relabel_dense: RelabelDense | None
-    relabel_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
+    relabel_masked: Callable[[npt.ArrayLike, npt.ArrayLike], npt.NDArray[np.intp]] | None
     to_labels: ToLabels | None
     factorize: Factorize | None
     to_labels_np: ToLabels | None
     to_labels_nb: ToLabels | None
     # the old names of two labeling functions that run out
-    label_contiguous_1d: Callable[[npt.NDArray[np.number]], npt.NDArray[np.intp]] | None
-    relabel_groups_unique: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
-    relabel_groups_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
+    label_contiguous_1d: Callable[[npt.ArrayLike], npt.NDArray[np.intp]] | None
+    relabel_groups_unique: Callable[[npt.ArrayLike], npt.NDArray[np.intp]] | None
+    relabel_groups_masked: Callable[[npt.ArrayLike, npt.ArrayLike], npt.NDArray[np.intp]] | None
     combine_labels: Callable[[Sequence[npt.ArrayLike]], npt.NDArray[np.int64]] | None
     label_periods: LabelPeriods | None
     # the values in no group of the labeling unless the caller names others
@@ -298,10 +307,13 @@ agg = aggregate
 count = _functions["len"]
 size = _functions["len"]
 
-# the groupby over named columns; it calls the aggregate and the labeling
-# bound above, so it is imported behind them
+# the groupby over named columns, over the aggregate and the labeling bound
+# above
 if npg_numpy is not None:
-    from numpy_groupies.grouping import groupby
+    from numpy_groupies.grouping import bind_groupby
+
+    # (both bound above, as npg_numpy is there)
+    groupby = bind_groupby(aggregate, cast("ToLabels", to_labels))
 
     # pandas and polars are no dependencies and are not imported here.  Where
     # the caller has imported one already, its objects get the ``npg`` accessor

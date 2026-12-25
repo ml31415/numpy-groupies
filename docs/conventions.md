@@ -58,8 +58,7 @@ direct Python call of a kernel refuses it with a `NotImplementedError`.
 
 - `-1` marks a missing label, and `skip_negative_idx` is a bool. With `skip_negative_idx=True` the row of a negative
   label is skipped: the call behaves as if the row were not there, except for the widening of integer sums by the
-  number of rows ([below](#the-derived-dtype)), which counts the skipped rows too. `uaggregate` refuses
-  `skip_negative_idx`.
+  number of rows ([below](#the-derived-dtype)), which counts the skipped rows too.
 - With labels of two dimensions, a function that returns one value per row (`cumsum`, `sort`) fills the groups of the
   size (the one given, or the one the labels ask for) with its values, one per row of the call. More or fewer values
   than groups are refused with a `ValueError` that names both counts.

@@ -489,9 +489,9 @@ it also works where NumPy is not installed.
 
 | Function                                     | Result |
 | -------------------------------------------- | ------ |
-| `uaggregate(group_idx, a, ...)`              | Same arguments as `aggregate`, but the result is broadcast back to the size of `a`, so every element carries the result of its own group. Equivalent to `unpack(group_idx, aggregate(...))`; a function of a value per item (`cumsum`, `sort`, ...) answers the result of `aggregate` as it is. |
-| `unpack(group_idx, ret)`                     | `ret[group_idx]` — expand a per-group result back to input length. An index that names no group of `ret` (from `len(ret)` on, or below `-len(ret)`) is refused with a `ValueError`. |
-| `unpack_into(group_idx, ret, out)` *(Numba only)* | Same, but gathered into a caller-provided `out`, which has to match the shape of `ret[group_idx]` and the dtype of `ret`. A jitted loop, noticeably faster than fancy indexing for large contiguous 1-D inputs. |
+| `uaggregate(group_idx, a, ...)`              | Same arguments as `aggregate`, but the result is broadcast back to the size of `a`, so every element carries the result of its own group. Equivalent to `unpack(group_idx, aggregate(...))`; with `skip_negative_idx=True` an element of a negative label gets the `fill_value` of the call, by default the fill of a group of no element (a nan for the `mean`, `0` for a `sum` of integers; for the arrays of `array` the nan of `unpack`). A function of a value per item (`cumsum`, `sort`, ...) answers the result of `aggregate` as it is. |
+| `unpack(group_idx, ret, fill_value=...)`     | `ret[group_idx]` — expand a per-group result back to input length. A negative index is a row in no group and gets the `fill_value`, by default the missing value of `ret` (see below). An index from `len(ret)` on is refused with a `ValueError`. |
+| `unpack_into(group_idx, ret, out, fill_value=...)` *(Numba only)* | Same, but gathered into a caller-provided `out`, which has to match the shape of `ret[group_idx]` and the dtype of `ret`, and hold the `fill_value`. A jitted loop, noticeably faster than fancy indexing for large contiguous 1-D inputs. |
 | `to_labels(values, *, sort=False, missing=MISSING_VALUES, dtype=np.intp, return_uniques=False)` | Labels the values by their equality, the labels counting in the order of the first appearance (as `pandas.factorize` does) or, with `sort=True`, in the sorted order of the values; the values `missing` names get `-1`. Returns the labels in the integer `dtype` asked for; with `return_uniques=True` the `Labeling` of the labels and the values of the labels. |
 | `factorize(values, *, sort=False, missing=MISSING_VALUES, dtype=np.intp)` | `to_labels(..., return_uniques=True)` under the name of pandas: always the `Labeling`, which unpacks into `labels, uniques` as `pandas.factorize` returns them. |
 | `label_periods(values, freq="day", *, missing=MISSING_VALUES, return_uniques=False)` | Groups the datetimes into the periods of a calendar — `year`, `quarter`, `month`, `week`, `day`, `hour`, `minute`, `second` and the smaller ones; a NaT gets `-1`. Returns the labels; with `return_uniques=True` the `Labeling` of the labels and the starts of the periods. |
@@ -507,6 +507,21 @@ is demeaning within groups:
 a - npg.uaggregate(group_idx, a, func="mean")
 ```
 
+A negative index of `unpack` is a row in no group, as for `aggregate(..., skip_negative_idx=True)`: it gets the
+`fill_value`; it does not count from the end of `ret` as an index of NumPy does. Without a `fill_value` it gets the
+missing value of the dtype of `ret`: a nan for floats, complex numbers and objects, NaT for dates and durations.
+Integers, flags and strings have no missing value: there a negative index is refused with a `ValueError`
+unless a `fill_value` is given - only where a negative index is there, labels without one need no fill. A `fill_value`
+is read as a value of the result, as by `first`: one the dtype of `ret` does not hold widens the result as `aggregate`
+widens it (a nan among integers gives `float64`, `300` among `int8` `int32`), and `unpack_into` refuses it where `out`
+does not hold it, as `aggregate` refuses it with `dtype=`. Labels that are no integers are refused with a `TypeError`.
+
+```python
+npg.unpack(np.array([1, -1, 0]), np.array([0.5, 2.0]))                # array([2. , nan, 0.5])
+npg.unpack(np.array([1, -1, 0]), np.array([5, 7]), fill_value=-1)     # array([ 7, -1,  5])
+npg.unpack(np.array([1, -1, 0]), np.array([5, 7]), fill_value=np.nan) # array([ 7., nan,  5.])
+```
+
 ### Labels
 
 The labeling functions take one of two kinds of input:
@@ -517,7 +532,9 @@ The labeling functions take one of two kinds of input:
   stays negative.
 
 Every one of them answers the labels `0 .. n-1` and `-1` for "in no group", ready for
-`aggregate(..., skip_negative_idx=True)`, which skips the rows of a negative label.
+`aggregate(..., skip_negative_idx=True)`, which skips the rows of a negative label - all of them dense, except the ids
+of `combine_labels`, which leave a gap for a combination that does not occur. On the way back, `unpack` gives a row of
+the label `-1` the `fill_value`.
 
 `to_labels` is the way to the group labels of the values that carry none — the strings, the floats, the dates:
 
@@ -546,13 +563,14 @@ labels, uniques = npg.to_labels(["b", "a", "b"], return_uniques=True)
 ```
 
 `npg.factorize` is `to_labels(..., return_uniques=True)` under the name pandas gives it: it always returns the
-`Labeling`, which unpacks into `labels, uniques` as `pandas.factorize` returns them.
+`Labeling`, which unpacks into `labels, uniques` as `pandas.factorize` returns them. Unlike `pandas.factorize` its
+`sort=` is a keyword alone, `missing=()` stands for `use_na_sentinel=False`, and `uniques` is an array, no `Index`.
 
 `missing=` names the values that are in no group: they get the label `-1` and are not among the `uniques`, as
 `pandas.factorize` gives its missing values `-1`. The package has no missing value of its own; by default it takes
 the ones of NumPy and Python, `npg.MISSING_VALUES`: every nan (a complex value with a nan in either part), every NaT of
-dates and durations, `None` and the `NA` of pandas. A scalar or a sequence replaces the default, and `missing=()` labels
-every value:
+dates and durations, `None` and the `NA` of pandas. A scalar or a sequence replaces the default - `missing=None` is the
+scalar `None` - and `missing=()`, the empty sequence, labels every value:
 
 ```python
 npg.to_labels(["b", "", "a"], missing="")                    # array([ 0, -1,  1])
@@ -561,11 +579,23 @@ npg.to_labels(["b", None, ""], missing=(*npg.MISSING_VALUES, ""))  # array([ 0, 
 npg.to_labels([1.5, np.nan, 1.5], missing=())                # array([0, 1, 0])
 ```
 
-A nan in `missing` stands for every nan, a NaT for every NaT of either kind, `None` for `None` and the `NA` of pandas;
-any other value for the values equal to it, as `to_labels` tells values apart. A value that cannot occur in the dtype
-of the values (a `""` among floats) is none of them, so one `missing=` serves several columns. Only the distinct values
-are looked at, after the labeling: values without a missing one pay for nothing else, and their labels alone not even
-for the gather of the distinct values. `Labeling.inverse` refuses the label `-1`, which has no value.
+A nan in `missing` stands for every nan, a NaT for every NaT of either kind, `None` for `None` and the `NA` of pandas
+(and the `NA` of pandas for both of them); any other value for the values equal to it, as `to_labels` tells values
+apart. A date or a duration of Python or pandas (`datetime`, `date`, `timedelta`, `pd.Timestamp`, `pd.Timedelta`, a
+pandas column of them) is the one of NumPy, and `pd.NaT` a NaT. A value that cannot occur in the dtype of the values (a
+`""` among floats, `None` among dates) is none of them, so one `missing=` serves several columns. Only the distinct
+values are looked at, after the labeling: values without a missing one pay for nothing else, and their labels alone not
+even for the gather of the distinct values.
+
+`Labeling.inverse(labels, fill_value=...)` is the `unpack` of the `uniques` by the labels: the label `-1` gets the
+`fill_value`, by default the missing value of the uniques (a nan, a NaT), and is refused without one where the uniques
+have none (integers, strings):
+
+```python
+labeling = npg.to_labels(["b", "", "a"], missing="", return_uniques=True)
+labeling.inverse(labeling.labels, fill_value="?")
+# array(['b', '?', 'a'], dtype='<U1')
+```
 
 The labels are `intp` unless `dtype=` asks for another integer dtype — `np.int32` halves their memory, an unsigned one
 is taken as well, but not where a value is in no group: its `-1` does not fit, an `OutOfRangeError`. A dtype too narrow
@@ -581,8 +611,11 @@ fine); only `sort=True` asks them to compare, and the values in no group are out
 The Numba implementation labels the values with a hash table instead of a sort, which is faster where the values repeat;
 `npg_numba.to_labels` is that function, `npg_numpy.to_labels` the sorting one, and their labels are the same. Jitted
 code can call `npg_numba.to_labels` (and `npg_numba.factorize`) as well, for every dtype Numba has a type for; it takes
-`missing=` as its default or `()`, and `return_uniques=` as a constant `True` or `False` written in the call (the type
-of the result depends on it; a flag computed at run time is refused with a `TypingError`).
+`missing=` as its default, `()` or `None` (which cannot occur in a column of a Numba type, so it labels every value as
+`()` does), and `return_uniques=` as a constant `True` or `False` written in the call (the type of the result depends
+on it; a flag computed at run time is refused with a `TypingError`). Numba types a tuple by the types of its values: an
+explicit `missing=npg.MISSING_VALUES` is no default to it and refused - the default is asked for by leaving `missing=`
+out.
 
 `label_periods` groups the datetimes into the periods of a calendar; the datetimes `missing` names (by default the NaT)
 get `-1`, compared before they are cut to their period:
@@ -622,7 +655,8 @@ npg.combine_labels([npg.to_labels(a), npg.to_labels(b)])
 
 These helpers warn with a `DeprecationWarning` and will be removed in 1.0 at the latest. Each is a line of NumPy, and
 the warning names it. Until they go, they answer what they answered before, except that a negative label is refused as
-`aggregate` refuses it, an empty input gives an empty result, and a negative count of `multi_arange` is refused. The
+`aggregate` refuses it, an empty input gives an empty result, a negative count of `multi_arange` is refused, and the
+labels are `intp` whatever the dtype of the labels given. The
 Numba `step_count` and `step_indices` (callable from jitted code) are gone already: compiled code cannot warn.
 
 | Deprecated                                   | Replacement |

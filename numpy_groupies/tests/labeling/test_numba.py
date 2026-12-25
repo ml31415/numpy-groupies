@@ -32,7 +32,11 @@ from numpy_groupies.validation import (
     LABEL_OF_MISSING_NOT_UNSIGNED,
     LABELS_DO_NOT_FIT_PREFIX,
     LABELS_DTYPE_NOT_INTEGER,
+    TO_LABELS_MISSING_NOT_COMPILED,
+    TO_LABELS_NOT_COMPILED,
     TO_LABELS_REFUSED,
+    TO_LABELS_RETURN_UNIQUES_NOT_CONSTANT,
+    TO_LABELS_VALUES_NOT_1D,
 )
 
 
@@ -116,10 +120,10 @@ def test_jitted_table_growth(rng):
 @pytest.mark.parametrize(
     "call, values, words",
     [
-        (_to_labels_jitted, np.zeros((2, 2)), "1d array"),
-        (_to_labels_jitted, np.zeros(2, dtype=np.dtype([("a", "i8")])), "no labeling of"),
-        (_label_but_minus_one_jitted, np.zeros(2, dtype=np.int64), "takes missing= as its default, () or None"),
-        (_labels_of_runtime_flag_jitted, np.zeros(2), "takes return_uniques= as a constant True or False"),
+        (_to_labels_jitted, np.zeros((2, 2)), TO_LABELS_VALUES_NOT_1D),
+        (_to_labels_jitted, np.zeros(2, dtype=np.dtype([("a", "i8")])), TO_LABELS_NOT_COMPILED.split("{")[0]),
+        (_label_but_minus_one_jitted, np.zeros(2, dtype=np.int64), TO_LABELS_MISSING_NOT_COMPILED.split("{")[0]),
+        (_labels_of_runtime_flag_jitted, np.zeros(2), TO_LABELS_RETURN_UNIQUES_NOT_CONSTANT.split("{")[0]),
     ],
     ids=["two dimensions", "a dtype without a labeling", "missing of the caller", "return_uniques not constant"],
 )

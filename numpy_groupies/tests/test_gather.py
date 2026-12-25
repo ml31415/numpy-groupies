@@ -1,5 +1,7 @@
 """The gather of a result: the answer of every group, back on the input, alike in every backend."""
 
+from functools import partial
+
 import numpy as np
 import pytest
 from numba.core.dispatcher import Dispatcher
@@ -9,21 +11,26 @@ from numpy_groupies.functions import FUNCTIONS
 from numpy_groupies.gathering import bind_uaggregate
 from numpy_groupies.npg_numba import gather, mt
 from numpy_groupies.npg_numba.gather import _gather_1d
+from numpy_groupies.npg_numpy.gather import (
+    check_rows_in_no_group_filled,
+    resolve_gather_dtype_and_fill,
+    resolve_gather_labels,
+)
+from numpy_groupies.npg_numpy.labeling import Labeling
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import assert_refuses_alike, is_numba, is_purepy
-from numpy_groupies.validation import check_indices_in_range
+from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when, is_numba, is_purepy
+from numpy_groupies.validation import DEFAULT_FILL_VALUE, check_indices_in_range
 
 
 @pytest.mark.parametrize(
-    ("groups", "byteorder", "first_label"),
-    # labels and a result of another byte order, gathered as the native ones into the native byte order; negative
-    # labels down to minus the number of groups count from the end, as numpy indexes
-    [(7, "=", 0), (1000, "=", 0), (7, ">", 0), (7, "=", -7)],
-    ids=["few groups", "many groups", "big-endian", "counted from the end"],
+    ("groups", "byteorder"),
+    # labels and a result of another byte order, gathered as the native ones into the native byte order
+    [(7, "="), (1000, "="), (7, ">")],
+    ids=["few groups", "many groups", "big-endian"],
 )
-def test_unpack_is_the_same(impl, rng, groups, byteorder, first_label):
+def test_unpack_is_the_same(impl, rng, groups, byteorder):
     """Every backend gathers the same, over labels in shuffled order and groups of equal size."""
-    group_idx = np.repeat(np.arange(first_label, first_label + groups), 20)
+    group_idx = np.repeat(np.arange(groups), 20)
     rng.shuffle(group_idx)
     vals = rng.standard_normal(groups)
     group_idx = group_idx.astype(group_idx.dtype.newbyteorder(byteorder))
@@ -38,46 +45,251 @@ def test_unpack_is_the_same(impl, rng, groups, byteorder, first_label):
         assert actual.dtype.isnative
 
 
+# the doors of the gather, each called with the labels, the result and the keywords of a row below: unpack of every
+# backend, the inverse of a labeling (the unpack of its uniques), and the paths of the numba gather beside its jitted
+# loop - into the caller's array, fancy indexing for a result compiled code takes no values of, and the chunks of the
+# parallel path
+
+
+def _unpack_purepy(group_idx, ret, **kwargs):
+    return npg_purepy.unpack(group_idx, ret, **kwargs)
+
+
+def _unpack_numpy(group_idx, ret, **kwargs):
+    return npg_numpy.unpack(group_idx, ret, **kwargs)
+
+
+def _unpack_numba(group_idx, ret, **kwargs):
+    return npg_numba.unpack(group_idx, ret, **kwargs)
+
+
+def _inverse(group_idx, ret, **kwargs):
+    return Labeling(group_idx, ret).inverse(group_idx, **kwargs)
+
+
+def _unpack_into(group_idx, ret, **kwargs):
+    return npg_numba.unpack_into(group_idx, ret, np.empty(group_idx.shape, ret.dtype), **kwargs)
+
+
+def _unpack_object_result(group_idx, ret, **kwargs):
+    return npg_numba.unpack(group_idx, ret.astype(object), **kwargs)
+
+
+def _unpack_on_parallel_path(group_idx, ret, **kwargs):
+    """The gather of the labels behind enough labels of the group 0 to reach the parallel path, of them alone."""
+    padding = np.zeros(4 * mt.GATHER_MT_MIN_VALUES, dtype=group_idx.dtype)
+    return npg_numba.unpack(np.r_[padding, group_idx], ret, **kwargs)[padding.size :]
+
+
+_GATHERS = [
+    pytest.param(_unpack_purepy, id="purepy"),
+    pytest.param(_unpack_numpy, id="numpy"),
+    pytest.param(_unpack_numba, id="numba"),
+    pytest.param(_inverse, id="inverse"),
+    pytest.param(_unpack_into, id="numba unpack_into"),
+    pytest.param(_unpack_object_result, id="numba object result"),
+    pytest.param(_unpack_on_parallel_path, id="numba parallel path", marks=pytest.mark.mt),
+]
+
+# the labels the fills below are gathered by: a row in no group between two rows of a group
+_ONE_ROW_IN_NO_GROUP = np.array([1, -1, 0])
+
+# without a fill a row in no group holds the missing value of the result
+_DEFAULT_FILLS = [
+    pytest.param(_ONE_ROW_IN_NO_GROUP, np.array([0.5, 2.0]), {}, np.array([2.0, np.nan, 0.5]), id="floats"),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
+        np.array([1 + 1j, 2.0]),
+        {},
+        np.array([2.0, complex(np.nan, np.nan), 1 + 1j]),
+        id="complex",
+    ),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
+        np.array(["x", None], dtype=object),
+        {},
+        np.array([None, np.nan, "x"], dtype=object),
+        id="objects",
+    ),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
+        np.array(["2021-01-02", "2021-03-04"], dtype="M8[D]"),
+        {},
+        np.array(["2021-03-04", "NaT", "2021-01-02"], dtype="M8[D]"),
+        id="dates",
+    ),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
+        np.array([5, 7], dtype="m8[s]"),
+        {},
+        np.array([7, "NaT", 5], dtype="m8[s]"),
+        id="durations",
+    ),
+    # the NaT of a result of the other byte order, which unpack_into gathers into an out of that byte order
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
+        np.array([5, 7], dtype=np.dtype("m8[s]").newbyteorder()),
+        {},
+        np.array([7, "NaT", 5], dtype="m8[s]"),
+        id="durations of the other byte order",
+    ),
+]
+# the fill of the caller is read as a value of the result: the dtype widens for a fill it does not hold
+_FILLS_OF_THE_CALLER = [
+    pytest.param(_ONE_ROW_IN_NO_GROUP, np.array([5, 7]), {"fill_value": -1}, np.array([7, -1, 5]), id="integers"),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
+        np.array([5, 7]),
+        {"fill_value": np.nan},
+        np.array([7.0, np.nan, 5.0]),
+        id="nan among integers",
+    ),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
+        np.array([5, 7], dtype=np.int8),
+        {"fill_value": 300},
+        np.array([7, 300, 5], dtype=np.int32),
+        id="300 in int8",
+    ),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP, np.array([True, False]), {"fill_value": True}, np.array([False, True, True]), id="flags"
+    ),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
+        np.array(["a", "bb"]),
+        {"fill_value": "ccc"},
+        np.array(["bb", "ccc", "a"]),
+        id="a longer string",
+    ),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
+        np.array([5, 7], dtype="m8[s]"),
+        {"fill_value": np.timedelta64(9000, "ms")},
+        np.array([7, 9, 5], dtype="m8[s]"),
+        id="a duration of another unit",
+    ),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
+        np.array(["2021-01-02", "2021-03-04"], dtype="M8[D]"),
+        {"fill_value": 0},
+        np.array(["2021-03-04", "1970-01-01", "2021-01-02"], dtype="M8[D]"),
+        id="a tick among dates",
+    ),
+]
+# a result without a missing value takes labels without a negative one; the dtype is the one the fill decides,
+# whether a row needs the fill or not
+_NO_ROW_IN_NO_GROUP = [
+    pytest.param(np.array([1, 0, 1]), np.array([5, 7]), {}, np.array([7, 5, 7]), id="integers without a fill"),
+    pytest.param(
+        np.array([1, 0, 1]), np.array(["a", "bb"]), {}, np.array(["bb", "a", "bb"]), id="strings without a fill"
+    ),
+    pytest.param(
+        np.array([1, 0, 1]), np.array([5, 7]), {"fill_value": 0.5}, np.array([7.0, 5.0, 7.0]), id="a fill of floats"
+    ),
+]
+
+
+@deselect_when(
+    lambda gather_labels, ret, desired: (
+        (gather_labels is _unpack_purepy and ret.dtype.kind in "mMO")
+        or (gather_labels is _unpack_into and desired.dtype != ret.dtype.newbyteorder("="))
+    ),
+    reason="the pure python backend knows no dates, durations or objects; the out of unpack_into has the dtype of "
+    "ret, which refuses a fill it does not hold (test_gather_refuses)",
+)
+@pytest.mark.parametrize(
+    ("group_idx", "ret", "kwargs", "desired"), [*_DEFAULT_FILLS, *_FILLS_OF_THE_CALLER, *_NO_ROW_IN_NO_GROUP]
+)
+# (the object result answers objects)
+@pytest.mark.parametrize("gather_labels", [door for door in _GATHERS if door.id != "numba object result"])
+def test_unpack_fills_rows_in_no_group(gather_labels, group_idx, ret, kwargs, desired):
+    """A negative index is a row in no group, on every path: it holds the fill, in the dtype of the result widened
+    for it."""
+    actual = gather_labels(group_idx, ret, **kwargs)
+    # (item by item: a nan among objects is equal to a nan here)
+    np.testing.assert_equal(list(actual), list(desired))
+    if not isinstance(actual, list):
+        # (unpack_into keeps the byte order of the caller's out)
+        assert actual.dtype.newbyteorder("=") == desired.dtype
+
+
 # the result the refused gathers below gather from: two groups
 _RET = np.array([10.0, 20.0])
 
-# an index at or beyond the number of groups of the result, or below minus it, names no group
+
+def _refused_index(group_idx, id):
+    """A row of labels of which one is beyond the rows of ``_RET``, refused as the package's check refuses it."""
+    return pytest.param(group_idx, _RET, {}, partial(check_indices_in_range, group_idx, _RET.size), id=id)
+
+
+def _refused_fill(ret, fill_value, id, requested=False):
+    """A row of a fill the result does not hold, refused as the fill of the gather is resolved."""
+    measure = partial(resolve_gather_dtype_and_fill, ret.dtype, fill_value, requested=requested)
+    return pytest.param(np.array([0, -1]), ret, {"fill_value": fill_value}, measure, id=id)
+
+
+# an index at or beyond the number of groups of the result names no row of it
 _INDICES_OUT_OF_RANGE = [
-    pytest.param(np.array([0, 2]), id="at the number of groups"),
-    pytest.param(np.array([5, 0]), id="beyond the number of groups"),
-    pytest.param(np.array([0, -3]), id="below minus the number of groups"),
-    pytest.param(np.array([0, 2], dtype=np.int8), id="int8"),
-    pytest.param(np.array([0, 2**63], dtype=np.uint64), id="uint64 beyond int64"),
+    _refused_index(np.array([0, 2]), "at the number of groups"),
+    _refused_index(np.array([5, 0]), "beyond the number of groups"),
+    _refused_index(np.array([-3, 5]), "beyond the number of groups, a row in no group before it"),
+    _refused_index(np.array([0, 2], dtype=np.int8), "int8"),
+    _refused_index(np.array([0, 2**63], dtype=np.uint64), "uint64 beyond int64"),
+    _refused_index(np.array([2**64 - 1], dtype=np.uint64), "the largest uint64"),
+]
+# a result without a missing value refuses a negative index without a fill
+_ROWS_IN_NO_GROUP_WITHOUT_FILL = [
+    pytest.param(
+        np.array([0, -1, 1]), ret, {}, partial(check_rows_in_no_group_filled, DEFAULT_FILL_VALUE, ret.dtype), id=id
+    )
+    for ret, id in [
+        (np.array([10, 20]), "integers"),
+        (np.array([True, False]), "flags"),
+        (np.array(["a", "bb"]), "strings"),
+    ]
+]
+# a fill of the wrong kind, and one out of the range of flags, which do not widen
+_FILLS_REFUSED = [
+    _refused_fill(_RET, np.datetime64(1, "s"), "a date among floats"),
+    _refused_fill(np.array([10, 20]), None, "None among integers"),
+    _refused_fill(np.array(["a", "bb"]), 1, "a number among strings"),
+    _refused_fill(np.array([True, False]), 3, "3 among flags"),
+]
+# the out of unpack_into holds the dtype of the result: a fill the others widen for is refused there
+_FILLS_OUT_DOES_NOT_HOLD = [_refused_fill(np.array([10, 20]), np.nan, "nan in the out of integers", requested=True)]
+# labels that are no integers name no row: a float or a flag is no label, a flag no mask
+_LABELS_REFUSED = [
+    pytest.param(labels, _RET, {}, partial(resolve_gather_labels, labels), id=id)
+    for labels, id in [(np.array([0.0, 1.0]), "floats"), (np.array([True, False]), "flags")]
 ]
 
 
-# the doors of the gather, each called with the labels of a row above: unpack of every backend, and the paths of
-# the numba gather beside its jitted loop - into the caller's array, fancy indexing for a result compiled code takes
-# no values of, and the chunks of the parallel path (the labels behind enough labels in range to reach it)
-_GATHERS = [
-    pytest.param(lambda group_idx: npg_purepy.unpack(group_idx, _RET), id="purepy"),
-    pytest.param(lambda group_idx: npg_numpy.unpack(group_idx, _RET), id="numpy"),
-    pytest.param(lambda group_idx: npg_numba.unpack(group_idx, _RET), id="numba"),
-    pytest.param(
-        lambda group_idx: npg_numba.unpack_into(group_idx, _RET, np.empty(group_idx.shape)), id="numba unpack_into"
-    ),
-    pytest.param(lambda group_idx: npg_numba.unpack(group_idx, _RET.astype(object)), id="numba object result"),
-    pytest.param(
-        lambda group_idx: npg_numba.unpack(
-            np.r_[np.zeros(4 * mt.GATHER_MT_MIN_VALUES, dtype=group_idx.dtype), group_idx], _RET
-        ),
-        id="numba parallel path",
-        marks=pytest.mark.mt,
-    ),
-]
+def _is_answered_by_the_door(gather_labels, measure):
+    """Whether a door answers a refused row: a result of objects holds any fill, and a fill a dtype does not hold is
+    refused by the out of unpack_into alone, where the others widen for it."""
+    if measure.keywords.get("requested"):
+        return gather_labels is not _unpack_into
+    is_fill_refused = measure.func in (check_rows_in_no_group_filled, resolve_gather_dtype_and_fill)
+    return gather_labels is _unpack_object_result and is_fill_refused
 
 
-@pytest.mark.parametrize("group_idx", _INDICES_OUT_OF_RANGE)
+@deselect_when(_is_answered_by_the_door, reason="the door answers the call: it holds the fill")
+@pytest.mark.parametrize(
+    ("group_idx", "ret", "kwargs", "measure"),
+    [
+        *_INDICES_OUT_OF_RANGE,
+        *_ROWS_IN_NO_GROUP_WITHOUT_FILL,
+        *_FILLS_REFUSED,
+        *_FILLS_OUT_DOES_NOT_HOLD,
+        *_LABELS_REFUSED,
+    ],
+)
 @pytest.mark.parametrize("gather_labels", _GATHERS)
-def test_gather_refuses_index_out_of_range(gather_labels, group_idx):
-    """Every backend and every path of the numba gather refuses an index that names no group of the result, as
-    the check of the package does."""
-    assert_refuses_alike(lambda: gather_labels(group_idx), lambda: check_indices_in_range(group_idx, _RET.size))
+def test_gather_refuses(gather_labels, group_idx, ret, kwargs, measure):
+    """Every backend and every path of the numba gather refuses what the checks of the package refuse: an index
+    beyond the rows of the result, a negative one without a fill, a fill the result does not hold, labels that are
+    no integers."""
+    assert_refuses_alike(lambda: gather_labels(group_idx, ret, **kwargs), measure)
 
 
 def _bind_uaggregate_of(impl):

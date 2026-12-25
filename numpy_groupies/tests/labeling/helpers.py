@@ -122,8 +122,8 @@ MISSING_ARGUMENTS = {
     "default": None,
     # nothing is missing, every value is labeled
     "nothing": (),
-    "None for nothing": None,
-    # a scalar or a sequence replaces the default
+    # a scalar or a sequence replaces the default, None as well
+    "None": None,
     "-1": -1,
     "-1 and 0": [0, -1],
     # any iterable but a string is a sequence
