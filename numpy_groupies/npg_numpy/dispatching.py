@@ -13,6 +13,7 @@ from numpy_groupies.npg_numpy.ops import (
     cumulative,
     distinct,
     integration,
+    moments,
     order,
     reductions,
     sorting,
@@ -34,7 +35,7 @@ from numpy_groupies.typing import AResult, AScalar
 aliasing = get_aliasing(get_numpy_aliasing(np))
 
 # the families of the functions, in the order of their registration
-_FAMILIES = (reductions, argreductions, averaging, order, integration, cumulative, sorting, distinct, collect)
+_FAMILIES = (reductions, argreductions, averaging, moments, order, integration, cumulative, sorting, distinct, collect)
 
 _op_dict: dict[str, Callable[..., AResult]] = add_nan_forms(merge_tables(_FAMILIES, "OPS"))
 
