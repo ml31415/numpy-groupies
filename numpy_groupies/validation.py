@@ -311,9 +311,11 @@ LABEL_OF_MISSING_NOT_UNSIGNED = (
 )
 LABEL_NEGATIVE_WITHOUT_VALUE = "the label {label} is in no group and has no value: missing=() labels every value."
 TO_LABELS_MISSING_NOT_COMPILED = "to_labels: jitted code takes missing= as its default, () or None, got {missing}."
+TO_LABELS_RETURN_UNIQUES_NOT_CONSTANT = (
+    "to_labels: jitted code takes return_uniques= as a constant True or False, got {return_uniques}."
+)
 LABELS_NOT_INTEGER = (
-    "{function} takes integer labels, got {dtype!r}: npg.to_labels(values).labels are the labels of values of "
-    "any dtype."
+    "{function} takes integer labels, got {dtype!r}: npg.to_labels(values) are the labels of values of any dtype."
 )
 STRATA_NOT_1D = "the strata must be a 1d array."
 MASK_WITHOUT_GROUP_0 = "the mask must have a group 0."

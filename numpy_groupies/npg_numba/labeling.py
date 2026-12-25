@@ -25,7 +25,7 @@ column without one pays for a look at its distinct values only.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal, overload
 
 import numba as nb
 import numpy as np
@@ -51,6 +51,7 @@ from numpy_groupies.validation import (
     TO_LABELS_MISSING_NOT_COMPILED,
     TO_LABELS_NOT_COMPILED,
     TO_LABELS_REFUSED,
+    TO_LABELS_RETURN_UNIQUES_NOT_CONSTANT,
     TO_LABELS_VALUES_NOT_1D,
     VALUES_NOT_1D,
     OutOfRangeError,
@@ -82,25 +83,54 @@ _TABLE_FULL = -1
 _GAVE_UP = -2
 
 
+@overload
 def to_labels(
-    values: npt.ArrayLike, *, sort: bool = False, missing: Any = MISSING_VALUES, dtype: npt.DTypeLike = np.intp
-) -> Labeling:
-    """The dense labels of the values by equality, without sorting, and the
-    distinct values.
+    values: npt.ArrayLike,
+    *,
+    sort: bool = ...,
+    missing: Any = ...,
+    dtype: npt.DTypeLike = ...,
+    return_uniques: Literal[False] = ...,
+) -> npt.NDArray[np.integer[Any]]: ...
+
+
+@overload
+def to_labels(
+    values: npt.ArrayLike,
+    *,
+    sort: bool = ...,
+    missing: Any = ...,
+    dtype: npt.DTypeLike = ...,
+    return_uniques: Literal[True],
+) -> Labeling: ...
+
+
+def to_labels(
+    values: npt.ArrayLike,
+    *,
+    sort: bool = False,
+    missing: Any = MISSING_VALUES,
+    dtype: npt.DTypeLike = np.intp,
+    return_uniques: bool = False,
+) -> npt.NDArray[np.integer[Any]] | Labeling:
+    """The dense labels of the values by equality, without sorting; with
+    ``return_uniques`` the ``Labeling`` of the labels and the distinct values.
 
     Labels count in the order of first appearance, as
     :func:`numpy_groupies.npg_numpy.labeling.to_labels` counts them;
     ``sort=True`` counts them in the sorted order of the distinct values.  The
     values ``missing`` names get the label -1 and are not among the distinct
     values, as the numpy implementation takes it; jitted code takes its default
-    (the nan and the NaT), ``missing=()`` or ``None`` alone.  The labels are of ``dtype``
+    (the nan and the NaT), ``missing=()`` or ``None`` alone, and
+    ``return_uniques`` as a constant ``True`` or ``False`` (the type of the result
+    depends on it).  The labels are of ``dtype``
     (``intp`` by default; from jitted code a numpy integer type or its dtype).
     Every dtype of the numpy implementation is taken, from jitted code those
     numba has a type for.
 
-        >>> to_labels([3, 1, 3, 2]).labels
+        >>> to_labels([3, 1, 3, 2])
         array([0, 1, 0, 2])
-        >>> to_labels([3.0, np.nan, 3.0]).labels
+        >>> to_labels([3.0, np.nan, 3.0])
         array([ 0, -1,  0])
     """
     # the dtype asked for before the values, as in aggregate(); the values in native byte order, which numba
@@ -135,16 +165,21 @@ def to_labels(
         labels, first_row, count = _label_pattern_column(patterns, labels_dtype)
     elif kind in "SU":
         labels, first_row, count = _label_pattern_column(_byte_patterns(arr, width), labels_dtype)
-    else:
+    elif return_uniques:
         # the objects, which numba cannot read and the numpy implementation hashes,
         # and the dtypes without a numba type
+        return to_labels_np(arr, sort=sort, missing=missing, dtype=labels_dtype, return_uniques=True)
+    else:
         return to_labels_np(arr, sort=sort, missing=missing, dtype=labels_dtype)
-    # the value of every label is the value it appeared with first
-    uniques = arr[first_row[:count]]
-    # the values in no group are looked for among the distinct values, not the rows
-    new_label, uniques = order_labels(uniques, labels_dtype, sort=sort, missing=missing)
+    # the value of every label is the value it appeared with first; the values in no group are looked for among
+    # the distinct values, not the rows
+    new_label, uniques = order_labels(
+        arr, first_row[:count], labels_dtype, sort=sort, missing=missing, return_uniques=return_uniques
+    )
     if new_label is not None:
         _renumber(labels, new_label)
+    if uniques is None:
+        return labels
     return Labeling(labels=labels, uniques=uniques)
 
 
@@ -216,20 +251,45 @@ def _complex_patterns(
     return patterns
 
 
-# the name of pandas, the same function - from jitted code as well
-factorize = to_labels
+def factorize(
+    values: npt.ArrayLike, *, sort: bool = False, missing: Any = MISSING_VALUES, dtype: npt.DTypeLike = np.intp
+) -> Labeling:
+    """``to_labels(..., return_uniques=True)`` under the name of pandas: always the ``Labeling``, which unpacks
+    into ``labels, uniques`` as ``pandas.factorize`` returns them - from jitted code as well."""
+    return to_labels(values, sort=sort, missing=missing, dtype=dtype, return_uniques=True)
+
+
+@register_overload(factorize)
+def _factorize_overload(
+    values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None
+) -> Callable[..., Labeling]:
+    """The jitted body of :func:`factorize`: the one of :func:`to_labels` with ``return_uniques=True``."""
+    # the two missing= a jitted call takes, each passed on as a constant: the default, or nothing
+    if _resolve_compiled_missing(missing):
+
+        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
+            return to_labels(values, sort=sort, dtype=dtype, return_uniques=True)
+
+        return body
+
+    def body_every_value(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
+        return to_labels(values, sort=sort, missing=(), dtype=dtype, return_uniques=True)
+
+    return body_every_value
 
 
 @register_overload(to_labels)
 def _to_labels_overload(
-    values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None
-) -> Callable[..., Labeling]:
+    values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None, return_uniques: Any = False
+) -> Callable[..., Any]:
     """The jitted body of :func:`to_labels`, per dtype of the values and of
-    the labels; the answer of the python call."""
+    the labels and per ``return_uniques``; the result of the python call."""
     if not isinstance(values, nb.types.Array) or values.ndim != 1:
         raise nb.errors.TypingError(TO_LABELS_VALUES_NOT_1D)
     # the default takes the nan and the NaT out, ``()`` and ``None`` nothing: known at the compile
     is_dropping = _resolve_compiled_missing(missing)
+    # the labels alone or the labeling: the type of the result, known at the compile
+    compose = _compose_labeling if _resolve_compiled_return_uniques(return_uniques) else _compose_labels
     # the dtype of the labels is known at the compile: a numpy integer type or
     # a dtype of one, intp where none is given
     try:
@@ -244,17 +304,29 @@ def _to_labels_overload(
     values_dtype = nb.np.numpy_support.as_dtype(values.dtype)
     kind = values_dtype.kind
     width = values_dtype.itemsize
-    body: Callable[..., Labeling]
+    body: Callable[..., Any]
     if kind in "iub":
 
-        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
+        def body(
+            values: Any,
+            sort: bool = False,
+            missing: Any = MISSING_VALUES,
+            dtype: Any = None,
+            return_uniques: Any = False,
+        ) -> Any:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_keys(values.astype(np.int64), labels)
-            return _compose_labeling(labels, values[first_row[:count]], sort)
+            return compose(labels, values[first_row[:count]], sort)
 
     elif kind in "mM":
 
-        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
+        def body(
+            values: Any,
+            sort: bool = False,
+            missing: Any = MISSING_VALUES,
+            dtype: Any = None,
+            return_uniques: Any = False,
+        ) -> Any:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_keys(values.view(np.int64), labels)
             uniques = values[first_row[:count]]
@@ -265,55 +337,85 @@ def _to_labels_overload(
                 # smallest tick - wrapped to the largest, so that it comes last
                 # as numpy sorts it
                 order = np.argsort(uniques.view(np.int64) - 1)
-                return Labeling(_ranked(labels, order), uniques[order])
-            return Labeling(labels, uniques)
+                return compose(_ranked(labels, order), uniques[order], False)
+            return compose(labels, uniques, False)
 
     elif kind == "f" and width == 8:
 
-        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
+        def body(
+            values: Any,
+            sort: bool = False,
+            missing: Any = MISSING_VALUES,
+            dtype: Any = None,
+            return_uniques: Any = False,
+        ) -> Any:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_keys(_float_bits64(values), labels)
             uniques = values[first_row[:count]]
             if is_dropping:
                 uniques = _drop_missing(labels, uniques, missing_refusal)
-            return _compose_labeling(labels, uniques, sort)
+            return compose(labels, uniques, sort)
 
     elif kind == "f" and width == 4:
 
-        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
+        def body(
+            values: Any,
+            sort: bool = False,
+            missing: Any = MISSING_VALUES,
+            dtype: Any = None,
+            return_uniques: Any = False,
+        ) -> Any:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_keys(_float_bits32(values), labels)
             uniques = values[first_row[:count]]
             if is_dropping:
                 uniques = _drop_missing(labels, uniques, missing_refusal)
-            return _compose_labeling(labels, uniques, sort)
+            return compose(labels, uniques, sort)
 
     elif kind == "c" and width == 16:
 
-        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
+        def body(
+            values: Any,
+            sort: bool = False,
+            missing: Any = MISSING_VALUES,
+            dtype: Any = None,
+            return_uniques: Any = False,
+        ) -> Any:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_patterns(_complex_patterns128(values), labels)
             uniques = values[first_row[:count]]
             if is_dropping:
                 uniques = _drop_missing(labels, uniques, missing_refusal)
-            return _compose_labeling(labels, uniques, sort)
+            return compose(labels, uniques, sort)
 
     elif kind == "c" and width == 8:
 
-        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
+        def body(
+            values: Any,
+            sort: bool = False,
+            missing: Any = MISSING_VALUES,
+            dtype: Any = None,
+            return_uniques: Any = False,
+        ) -> Any:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_patterns(_complex_patterns64(values), labels)
             uniques = values[first_row[:count]]
             if is_dropping:
                 uniques = _drop_missing(labels, uniques, missing_refusal)
-            return _compose_labeling(labels, uniques, sort)
+            return compose(labels, uniques, sort)
 
     elif kind in "SU":
 
-        def body(values: Any, sort: bool = False, missing: Any = MISSING_VALUES, dtype: Any = None) -> Labeling:
+        def body(
+            values: Any,
+            sort: bool = False,
+            missing: Any = MISSING_VALUES,
+            dtype: Any = None,
+            return_uniques: Any = False,
+        ) -> Any:
             labels = _new_labels(values.shape[0], labels_type, labels_max, dtype_name)
             first_row, count = _label_patterns(_byte_patterns(values, width), labels)
-            return _compose_labeling(labels, values[first_row[:count]], sort)
+            return compose(labels, values[first_row[:count]], sort)
 
     else:
         raise nb.errors.TypingError(TO_LABELS_NOT_COMPILED.format(dtype=values_dtype))
@@ -329,6 +431,19 @@ def _resolve_compiled_missing(missing: Any) -> bool:
     if isinstance(missing, nb.types.NoneType) or (isinstance(missing, nb.types.BaseTuple) and len(missing) == 0):
         return False
     raise nb.errors.TypingError(TO_LABELS_MISSING_NOT_COMPILED.format(missing=missing))
+
+
+def _resolve_compiled_return_uniques(return_uniques: Any) -> bool:
+    """Whether a jitted call asks for the labeling (``return_uniques=True``) or the labels alone (``False``,
+    omitted); a ``return_uniques`` that is no constant is refused with a ``TypingError``: the type of the result
+    depends on it."""
+    # (an omitted argument arrives as the default of the overload itself; numba types the arguments without their
+    # constants first, and asks again with them where that is refused)
+    if return_uniques is False or isinstance(return_uniques, nb.types.Omitted):
+        return False
+    if isinstance(return_uniques, nb.types.BooleanLiteral):
+        return bool(return_uniques.literal_value)
+    raise nb.errors.TypingError(TO_LABELS_RETURN_UNIQUES_NOT_CONSTANT.format(return_uniques=return_uniques))
 
 
 def _numpy_dtype_of(dtype: Any) -> Any:
@@ -354,12 +469,23 @@ def _new_labels(rows: int, labels_type: Any, labels_max: int, dtype_name: str) -
 
 @njit_stable
 def _compose_labeling(labels: npt.NDArray[np.integer[Any]], uniques: npt.NDArray[np.generic], sort: bool) -> Labeling:
-    """The answer of the labeling to a jitted caller; ``sort`` counts the
+    """The labeling a jitted caller asks for with ``return_uniques=True``; ``sort`` counts the
     labels in the sorted order of their values (the nan last)."""
     if sort:
         order = np.argsort(uniques)
         return Labeling(_ranked(labels, order), uniques[order])
     return Labeling(labels, uniques)
+
+
+@njit_stable
+def _compose_labels(
+    labels: npt.NDArray[np.integer[Any]], uniques: npt.NDArray[np.generic], sort: bool
+) -> npt.NDArray[np.integer[Any]]:
+    """The labels alone, the default of a jitted caller - see :func:`_compose_labeling`."""
+    if sort:
+        ranked: npt.NDArray[np.integer[Any]] = _ranked(labels, np.argsort(uniques))
+        return ranked
+    return labels
 
 
 @njit_stable

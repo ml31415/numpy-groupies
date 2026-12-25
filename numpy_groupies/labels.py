@@ -21,6 +21,7 @@ import numpy.typing as npt
 __all__ = [
     "MISSING_VALUES",
     "MissingValues",
+    "can_be_missing",
     "find_missing_labeled",
     "find_missing_objects",
     "is_direct_span",
@@ -104,25 +105,37 @@ def _can_occur(value: object, kind: str) -> bool:
     return False
 
 
+def can_be_missing(kind: str, missing: MissingValues) -> bool:
+    """Whether a value of ``missing`` can occur in a column of the dtype kind: the dtype alone tells, the values
+    are not looked at."""
+    if kind == "O":
+        return not missing.is_empty
+    return (
+        (missing.has_nan and kind in "fc")
+        or (missing.has_nat and kind in "mM")
+        or any(_can_occur(value, kind) for value in missing.others)
+    )
+
+
 def find_missing_labeled(
     values: npt.NDArray[Any], missing: MissingValues | None = None
 ) -> npt.NDArray[np.bool_] | None:
     """The mask of the values that are in no group among values that are labeled (the distinct values of
     ``to_labels``, the keys of a groupby), None where none of ``missing`` (``MISSING_VALUES`` by default) can
-    occur in their dtype."""
+    occur in their dtype (``can_be_missing``)."""
     if missing is None:
         missing = resolve_missing_values(MISSING_VALUES)
     kind = values.dtype.kind
+    if not can_be_missing(kind, missing):
+        return None
     if kind == "O":
-        return None if missing.is_empty else _find_missing_labeled_objects(values, missing)
+        return _find_missing_labeled_objects(values, missing)
     found: list[npt.NDArray[np.bool_]] = []
     if missing.has_nan and kind in "fc":
         found.append(np.asarray(np.isnan(values), dtype=bool))
     if missing.has_nat and kind in "mM":
         found.append(np.asarray(np.isnat(values), dtype=bool))
     found.extend(np.asarray(values == value, dtype=bool) for value in missing.others if _can_occur(value, kind))
-    if not found:
-        return None
     return cast("npt.NDArray[np.bool_]", np.logical_or.reduce(found))
 
 

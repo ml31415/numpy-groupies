@@ -88,14 +88,18 @@ def _sort_key(value: Any) -> tuple[Any, ...]:
 
 
 def to_labels_ref(
-    values: npt.ArrayLike, sort: bool = False, missing: Sequence[Any] = (None, np.nan, np.datetime64("NaT", "s"))
-) -> tuple[npt.NDArray[np.intp], np.ndarray]:
+    values: npt.ArrayLike,
+    sort: bool = False,
+    missing: Sequence[Any] = (None, np.nan, np.datetime64("NaT", "s")),
+    return_uniques: bool = False,
+) -> npt.NDArray[np.intp] | tuple[npt.NDArray[np.intp], np.ndarray]:
     """``to_labels`` as a quadratic loop: every value is compared with the first value of every label so far.
 
     Shares no hash or sort with the implementations; for small columns only. ``sort`` numbers the labels in the
     order of their sorted values.  A value ``missing`` names (a sequence of the values in no group) gets the label
     -1 and is not among the uniques; the others are values, the nans of a dtype one value, and so the NaT, a missing
     object the one it is.  Values of a non-native byte order are taken in the native one, their uniques with them.
+    The labels alone, or with ``return_uniques`` the pair of the labels and the value of every label.
     """
     arr = np.asarray(values)
     if not arr.dtype.isnative:
@@ -119,5 +123,7 @@ def to_labels_ref(
         # the rank of every label, and the -1 of the missing values behind them
         rank = np.full(len(order) + 1, -1, dtype=np.intp)
         rank[np.array(order, dtype=np.intp)] = np.arange(len(order), dtype=np.intp)
-        return rank[labels], uniques[np.array(order, dtype=np.intp)]
-    return labels, uniques
+        labels, uniques = rank[labels], uniques[np.array(order, dtype=np.intp)]
+    if return_uniques:
+        return labels, uniques
+    return labels

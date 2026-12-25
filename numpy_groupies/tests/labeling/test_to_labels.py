@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
+from numpy_groupies.npg_numpy.labeling import Labeling
 from numpy_groupies.tests.helpers import deselect_when
 from numpy_groupies.tests.labeling.helpers import (
     COLUMN_SCALES,
@@ -75,10 +76,10 @@ _NON_NATIVE_WORDS = re.escape(str(byte_order_refusal(_NON_NATIVE_INT64)))
     ids=[f"{column}-{missing}" for column, missing in [*_EVERY_COLUMN, *_NAMED_BY_THE_CALLER]],
 )
 def test_to_labels_matches_reference(impl, small_columns, small_column_labels, column, sort, missing):
-    """Every dtype, with the values that are awkward in it: the labels and the values of the labels, the values
-    ``missing`` names in no group (-1)."""
-    actual = impl.to_labels(small_columns[column], sort=sort, **_missing_kwargs(missing))
-    assert_same_labeling(actual, small_column_labels(column, sort, missing))
+    """Every dtype, with the values that are awkward in it: the labels and the values of the labels
+    (``return_uniques=True``), the values ``missing`` names in no group (-1)."""
+    actual = impl.to_labels(small_columns[column], sort=sort, return_uniques=True, **_missing_kwargs(missing))
+    assert_same_labeling(actual, small_column_labels(column, sort, missing, return_uniques=True))
 
 
 @both_sort_orders
@@ -91,18 +92,27 @@ def test_to_labels_key_columns(impl, rng, shape, scale, sort):
     the sequential pass and the parallel one answer the same questions.
     """
     for values in shaped_key_columns(rng, shape, scale).values():
-        assert_valid_labeling(values, impl.to_labels(values, sort=sort), sort)
+        assert_valid_labeling(values, impl.to_labels(values, sort=sort, return_uniques=True), sort)
+
+
+# the labels by default, the labeling of the labels and the uniques with return_uniques=True
+_FORMS_OF_A_LIST = [
+    ({}, [0, 1, 0, 2]),
+    ({"sort": True}, [1, 0, 1, 2]),
+    ({"return_uniques": True}, ([0, 1, 0, 2], ["b", "a", "c"])),
+    ({"sort": True, "return_uniques": True}, ([1, 0, 1, 2], ["a", "b", "c"])),
+]
 
 
 @pytest.mark.parametrize(
-    ("sort", "labels", "uniques"),
-    [(False, [0, 1, 0, 2], ["b", "a", "c"]), (True, [1, 0, 1, 2], ["a", "b", "c"])],
-    ids=["first appearance", "sorted"],
+    ("kwargs", "desired"),
+    _FORMS_OF_A_LIST,
+    ids=["first appearance", "sorted", "first appearance with uniques", "sorted with uniques"],
 )
-def test_to_labels_of_list(impl, sort, labels, uniques):
-    actual = impl.to_labels(["b", "a", "b", "c"], sort=sort)
-    assert actual.labels.tolist() == labels
-    assert actual.uniques.tolist() == uniques
+def test_to_labels_of_list(impl, kwargs, desired):
+    actual = impl.to_labels(["b", "a", "b", "c"], **kwargs)
+    assert isinstance(actual, Labeling) is kwargs.get("return_uniques", False)
+    np.testing.assert_equal(actual, desired)
 
 
 @pytest.mark.parametrize(
@@ -116,9 +126,9 @@ def test_to_labels_matches_pandas(impl, missing, has_na):
     others = [pd.NA, np.nan] if has_na else [None, None]
     column = pd.Series(["b", "a", None, "b", others[0], "c", others[1], None], dtype=object)
     codes, uniques = pd.factorize(column, use_na_sentinel=has_na)
-    actual = impl.to_labels(column, **_missing_kwargs(missing))
-    assert actual.labels.tolist() == codes.tolist()
-    assert actual.uniques.tolist()[:2] == list(uniques[:2])
+    labels, actual_uniques = impl.to_labels(column, return_uniques=True, **_missing_kwargs(missing))
+    assert labels.tolist() == codes.tolist()
+    assert actual_uniques.tolist()[:2] == list(uniques[:2])
 
 
 def test_to_labels_objects(impl):
@@ -128,7 +138,7 @@ def test_to_labels_objects(impl):
     of the label is the one that appeared first.
     """
     values = np.array(["b", None, "a", None, np.nan, 1, 1.0, np.nan], dtype=object)
-    actual = impl.to_labels(values, missing=())
+    actual = impl.to_labels(values, missing=(), return_uniques=True)
     assert actual.labels.tolist() == [0, 1, 2, 1, 3, 4, 4, 3]
     assert actual.uniques[:3].tolist() == ["b", None, "a"]
     assert type(actual.uniques[4]) is int
@@ -184,22 +194,23 @@ def test_to_labels_refuses(impl, values, kwargs, error, words):
     ],
 )
 def test_to_labels_of_dtype(impl, small_columns, small_column_labels, column, dtype, sort, missing):
-    """The labels in the dtype asked for, signed or not, are the labels of the default one - an unsigned one for
-    values without a missing one as well."""
+    """The labels alone (the default of ``return_uniques``) in the dtype asked for, signed or not, are the labels of
+    the default one - an unsigned one for values without a missing one as well."""
     actual = impl.to_labels(small_columns[column], sort=sort, dtype=dtype, **_missing_kwargs(missing))
-    assert_same_labeling(actual, small_column_labels(column, sort, missing), dtype)
+    assert actual.dtype == np.dtype(dtype)
+    assert actual.tolist() == small_column_labels(column, sort, missing).tolist()
 
 
 def test_to_labels_dtype_is_intp_by_default(impl):
-    assert impl.to_labels(np.array(["b", "a"])).labels.dtype == np.intp
+    assert impl.to_labels(np.array(["b", "a"])).dtype == np.intp
     assert impl.factorize(np.array([2.0, 1.0]), sort=True).labels.dtype == np.intp
 
 
 def test_to_labels_refuses_dtype_too_narrow_for_values(impl):
     """Every value may be one of its own: the dtype has to count up to the
     number of the values, whatever the number of the distinct ones."""
-    assert impl.to_labels(np.zeros(128), dtype=np.int8).labels.dtype == np.int8
-    assert impl.to_labels(np.zeros(256), dtype=np.uint8).labels.dtype == np.uint8
+    assert impl.to_labels(np.zeros(128), dtype=np.int8).dtype == np.int8
+    assert impl.to_labels(np.zeros(256), dtype=np.uint8).dtype == np.uint8
     with pytest.raises(npg.OutOfRangeError, match=re.escape(LABELS_DO_NOT_FIT.format(rows=129, dtype="int8"))):
         impl.to_labels(np.zeros(129), dtype=np.int8)
     with pytest.raises(npg.OutOfRangeError, match=re.escape(LABELS_DO_NOT_FIT.format(rows=257, dtype="uint8"))):
@@ -212,12 +223,26 @@ def test_to_labels_refuses_dtype_that_is_no_integer_one(impl, dtype):
         impl.to_labels([1, 2], dtype=dtype)
 
 
-def test_factorize_is_to_labels(impl):
-    assert impl.factorize is impl.to_labels
+# the keywords of factorize are the ones of to_labels but return_uniques
+_FACTORIZED = [
+    ("float64", {}),
+    ("unicode", {"sort": True}),
+    ("objects with missing", {"missing": ()}),
+    ("int64", {"missing": -1, "dtype": np.int32}),
+]
+
+
+@pytest.mark.parametrize(("column", "kwargs"), _FACTORIZED, ids=[column for column, _ in _FACTORIZED])
+def test_factorize_is_to_labels_with_uniques(impl, small_columns, column, kwargs):
+    """``factorize`` is always the labeling, as ``to_labels(..., return_uniques=True)`` returns it."""
+    actual = impl.factorize(small_columns[column], **kwargs)
+    assert isinstance(actual, Labeling)
+    desired = impl.to_labels(small_columns[column], return_uniques=True, **kwargs)
+    assert_same_labeling(actual, desired, kwargs.get("dtype", np.intp))
 
 
 def test_inverse(impl):
-    actual = impl.to_labels(["b", "a", "b"])
+    actual = impl.to_labels(["b", "a", "b"], return_uniques=True)
     assert actual.inverse().tolist() == ["b", "a"]
     assert actual.inverse([1, 0, 1]).tolist() == ["a", "b", "a"]
     assert actual.inverse(actual.labels).tolist() == ["b", "a", "b"]
@@ -225,7 +250,7 @@ def test_inverse(impl):
 
 def test_labels_feed_aggregate(impl):
     """The row of a missing value is in no group: ``skip_negative_idx`` skips it."""
-    labels, uniques = impl.to_labels(np.array(["a", "b", None, "a", "c"], dtype=object))
+    labels, uniques = impl.to_labels(np.array(["a", "b", None, "a", "c"], dtype=object), return_uniques=True)
     sums = impl.aggregate(labels, np.array([1.0, 2.0, 8.0, 3.0, 4.0]), func="sum", skip_negative_idx=True)
     assert dict(zip(uniques.tolist(), sums.tolist())) == {"a": 4.0, "b": 2.0, "c": 4.0}
 

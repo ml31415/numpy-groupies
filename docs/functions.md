@@ -492,9 +492,10 @@ it also works where NumPy is not installed.
 | `uaggregate(group_idx, a, ...)`              | Same arguments as `aggregate`, but the result is broadcast back to the size of `a`, so every element carries the result of its own group. Equivalent to `unpack(group_idx, aggregate(...))`; a function of a value per item (`cumsum`, `sort`, ...) answers the result of `aggregate` as it is. |
 | `unpack(group_idx, ret)`                     | `ret[group_idx]` — expand a per-group result back to input length. An index that names no group of `ret` (from `len(ret)` on, or below `-len(ret)`) is refused with a `ValueError`. |
 | `unpack_into(group_idx, ret, out)` *(Numba only)* | Same, but gathered into a caller-provided `out`, which has to match the shape of `ret[group_idx]` and the dtype of `ret`. A jitted loop, noticeably faster than fancy indexing for large contiguous 1-D inputs. |
-| `to_labels(values, *, sort=False, missing=MISSING_VALUES, dtype=np.intp)` | Labels the values by their equality, the labels counting in the order of the first appearance (as `pandas.factorize` does) or, with `sort=True`, in the sorted order of the values; the values `missing` names get `-1`. Answers the labels and the values of the labels, the labels in the integer `dtype` asked for. `factorize` is the same function under the name of pandas. |
-| `label_periods(values, freq="day", *, missing=MISSING_VALUES)` | Groups the datetimes into the periods of a calendar — `year`, `quarter`, `month`, `week`, `day`, `hour`, `minute`, `second` and the smaller ones; a NaT gets `-1`. Answers the labels and the starts of the periods. |
-| `relabel_dense(labels)`                      | Relabels integer labels densely, by their ascending order — the group labels without the gaps; a negative label stays as it is. |
+| `to_labels(values, *, sort=False, missing=MISSING_VALUES, dtype=np.intp, return_uniques=False)` | Labels the values by their equality, the labels counting in the order of the first appearance (as `pandas.factorize` does) or, with `sort=True`, in the sorted order of the values; the values `missing` names get `-1`. Returns the labels in the integer `dtype` asked for; with `return_uniques=True` the `Labeling` of the labels and the values of the labels. |
+| `factorize(values, *, sort=False, missing=MISSING_VALUES, dtype=np.intp)` | `to_labels(..., return_uniques=True)` under the name of pandas: always the `Labeling`, which unpacks into `labels, uniques` as `pandas.factorize` returns them. |
+| `label_periods(values, freq="day", *, missing=MISSING_VALUES, return_uniques=False)` | Groups the datetimes into the periods of a calendar — `year`, `quarter`, `month`, `week`, `day`, `hour`, `minute`, `second` and the smaller ones; a NaT gets `-1`. Returns the labels; with `return_uniques=True` the `Labeling` of the labels and the starts of the periods. |
+| `relabel_dense(labels, *, return_uniques=False)` | Relabels integer labels densely, by their ascending order — the group labels without the gaps; a negative label stays as it is. With `return_uniques=True` the `Labeling` of the dense labels and the label each of them was. |
 | `combine_labels(label_arrays)`               | Combines several vectors of integer labels into one, every distinct combination getting an id of its own (a mixed radix code over the columns); a row with a negative label in any of them gets `-1`. |
 | `default_fill_value(func, dtype=None)`       | The `fill_value` `aggregate` would use for empty groups, see [Fill values](#fill-values). `func` may be a name, an alias or a callable; pass the `dtype` of the answer (not of the values) to get the value that would actually be used. |
 | `purge_cache()`                               | Removes the cached compiles of the Numba implementation — the directory `$NUMBA_CACHE_DIR` (or `~/.cache/numba/numpy_groupies`) and the `.nbi`/`.nbc` leftovers next to the source. Returns the number of the files removed. Needs no NumPy. Pass `cache_dir` and `source_tree` to sweep other directories than the ones of the package. |
@@ -522,17 +523,30 @@ Every one of them answers the labels `0 .. n-1` and `-1` for "in no group", read
 
 ```python
 npg.to_labels(["b", "a", "b"])
-# Labeling(labels=array([0, 1, 0]), uniques=array(['b', 'a'], dtype='<U1'))
+# array([0, 1, 0])
 
 npg.to_labels(["b", "a", "b"], sort=True)
-# Labeling(labels=array([1, 0, 1]), uniques=array(['a', 'b'], dtype='<U1'))
+# array([1, 0, 1])
 
 npg.to_labels([1.5, np.nan, 1.5])
-# Labeling(labels=array([ 0, -1,  0]), uniques=array([1.5]))
+# array([ 0, -1,  0])
+
+names = np.array(["b", "a", "b"])
+npg.aggregate(npg.to_labels(names), np.array([1.0, 2.0, 3.0]))
+# array([4., 2.])
 ```
 
-The labels count in the order the values appear first, as `pandas.factorize` counts them; the values of the labels
-follow the labels. `npg.factorize` is the same function under the name pandas gives it.
+The labels count in the order the values appear first, as `pandas.factorize` counts them. `return_uniques=True` returns
+the values of the labels as well, as `np.unique(..., return_inverse=True)` returns more on request: a `Labeling`, which
+unpacks into the labels and the `uniques`, the values in the order of the labels:
+
+```python
+labels, uniques = npg.to_labels(["b", "a", "b"], return_uniques=True)
+# array([0, 1, 0]), array(['b', 'a'], dtype='<U1')
+```
+
+`npg.factorize` is `to_labels(..., return_uniques=True)` under the name pandas gives it: it always returns the
+`Labeling`, which unpacks into `labels, uniques` as `pandas.factorize` returns them.
 
 `missing=` names the values that are in no group: they get the label `-1` and are not among the `uniques`, as
 `pandas.factorize` gives its missing values `-1`. The package has no missing value of its own; by default it takes
@@ -541,17 +555,17 @@ dates and durations, `None` and the `NA` of pandas. A scalar or a sequence repla
 every value:
 
 ```python
-npg.to_labels(["b", "", "a"], missing="").labels                    # array([ 0, -1,  1])
-npg.to_labels([3, -1, 3, 0], missing=-1).labels                     # array([ 0, -1,  0,  1])
-npg.to_labels(["b", None, ""], missing=(*npg.MISSING_VALUES, "")).labels  # array([ 0, -1, -1])
-npg.to_labels([1.5, np.nan, 1.5], missing=()).labels                # array([0, 1, 0])
+npg.to_labels(["b", "", "a"], missing="")                    # array([ 0, -1,  1])
+npg.to_labels([3, -1, 3, 0], missing=-1)                     # array([ 0, -1,  0,  1])
+npg.to_labels(["b", None, ""], missing=(*npg.MISSING_VALUES, ""))  # array([ 0, -1, -1])
+npg.to_labels([1.5, np.nan, 1.5], missing=())                # array([0, 1, 0])
 ```
 
 A nan in `missing` stands for every nan, a NaT for every NaT of either kind, `None` for `None` and the `NA` of pandas;
 any other value for the values equal to it, as `to_labels` tells values apart. A value that cannot occur in the dtype
 of the values (a `""` among floats) is none of them, so one `missing=` serves several columns. Only the distinct values
-are looked at, after the labeling: values without a missing one pay for nothing else. `Labeling.inverse` refuses
-the label `-1`, which has no value.
+are looked at, after the labeling: values without a missing one pay for nothing else, and their labels alone not even
+for the gather of the distinct values. `Labeling.inverse` refuses the label `-1`, which has no value.
 
 The labels are `intp` unless `dtype=` asks for another integer dtype — `np.int32` halves their memory, an unsigned one
 is taken as well, but not where a value is in no group: its `-1` does not fit, an `OutOfRangeError`. A dtype too narrow
@@ -566,14 +580,18 @@ fine); only `sort=True` asks them to compare, and the values in no group are out
 
 The Numba implementation labels the values with a hash table instead of a sort, which is faster where the values repeat;
 `npg_numba.to_labels` is that function, `npg_numpy.to_labels` the sorting one, and their labels are the same. Jitted
-code can call `npg_numba.to_labels` as well, for every dtype Numba has a type for; it takes `missing=` as its default
-or `()`.
+code can call `npg_numba.to_labels` (and `npg_numba.factorize`) as well, for every dtype Numba has a type for; it takes
+`missing=` as its default or `()`, and `return_uniques=` as a constant `True` or `False` written in the call (the type
+of the result depends on it; a flag computed at run time is refused with a `TypingError`).
 
 `label_periods` groups the datetimes into the periods of a calendar; the datetimes `missing` names (by default the NaT)
 get `-1`, compared before they are cut to their period:
 
 ```python
 npg.label_periods(np.array(["2021-05-03", "2021-05-17", "NaT"], dtype="datetime64[D]"), "month")
+# array([ 0,  0, -1])
+
+npg.label_periods(np.array(["2021-05-03", "2021-05-17", "NaT"], dtype="datetime64[D]"), "month", return_uniques=True)
 # Labeling(labels=array([ 0,  0, -1]), uniques=array(['2021-05'], dtype='datetime64[M]'))
 ```
 
@@ -584,6 +602,9 @@ through a table, wider ones by a sort:
 ```python
 npg.relabel_dense(np.array([0, 3, 3, -1, 0, 5]))
 # array([ 0,  1,  1, -1,  0,  2])
+
+npg.relabel_dense(np.array([0, 3, 3, -1, 0, 5]), return_uniques=True).uniques
+# array([0, 3, 5]): uniques[k] is the label that became k; the negative label is in no group and not among them
 ```
 
 `combine_labels` puts several label vectors into one — every combination gets an id, the ones that do not occur
@@ -594,7 +615,7 @@ included, so `relabel_dense` closes the gaps where they are in the way; a row wi
 npg.combine_labels([[0, 0, 1, 1], [0, 1, 0, -1]])
 # array([ 0,  1,  2, -1])
 
-npg.combine_labels([npg.to_labels(a).labels, npg.to_labels(b).labels])
+npg.combine_labels([npg.to_labels(a), npg.to_labels(b)])
 ```
 
 ### The labeling helpers that run out

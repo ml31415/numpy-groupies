@@ -27,7 +27,7 @@ from numpy_groupies.validation import DtypeValueError, LossyConversionError, Out
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from typing import Protocol
+    from typing import Literal, Protocol, overload
 
     import numpy.typing as npt
 
@@ -89,8 +89,55 @@ if TYPE_CHECKING:
         implementation at import time).
         """
 
+        @overload
+        def __call__(
+            self,
+            values: npt.ArrayLike,
+            *,
+            sort: bool = ...,
+            missing: Any = ...,
+            dtype: npt.DTypeLike = ...,
+            return_uniques: Literal[False] = ...,
+        ) -> npt.NDArray[np.integer[Any]]: ...
+
+        @overload
+        def __call__(
+            self,
+            values: npt.ArrayLike,
+            *,
+            sort: bool = ...,
+            missing: Any = ...,
+            dtype: npt.DTypeLike = ...,
+            return_uniques: Literal[True],
+        ) -> Labeling: ...
+
+    class Factorize(Protocol):
+        """The signature of the public ``factorize``: ``to_labels`` with ``return_uniques=True``."""
+
         def __call__(
             self, values: npt.ArrayLike, *, sort: bool = False, missing: Any = ..., dtype: npt.DTypeLike = ...
+        ) -> Labeling: ...
+
+    class RelabelDense(Protocol):
+        """The signature of the public ``relabel_dense``."""
+
+        @overload
+        def __call__(self, labels: npt.ArrayLike, *, return_uniques: Literal[False] = ...) -> npt.NDArray[np.intp]: ...
+
+        @overload
+        def __call__(self, labels: npt.ArrayLike, *, return_uniques: Literal[True]) -> Labeling: ...
+
+    class LabelPeriods(Protocol):
+        """The signature of the public ``label_periods``."""
+
+        @overload
+        def __call__(
+            self, values: npt.ArrayLike, freq: str = ..., *, missing: Any = ..., return_uniques: Literal[False] = ...
+        ) -> npt.NDArray[np.intp]: ...
+
+        @overload
+        def __call__(
+            self, values: npt.ArrayLike, freq: str = ..., *, missing: Any = ..., return_uniques: Literal[True]
         ) -> Labeling: ...
 
     # tools needing a package the caller may not have: None where absent
@@ -99,10 +146,10 @@ if TYPE_CHECKING:
     step_indices: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
     multi_arange: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
     label_contiguous: Callable[[npt.NDArray[np.number]], npt.NDArray[np.intp]] | None
-    relabel_dense: Callable[[npt.ArrayLike], npt.NDArray[np.intp]] | None
+    relabel_dense: RelabelDense | None
     relabel_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
     to_labels: ToLabels | None
-    factorize: ToLabels | None
+    factorize: Factorize | None
     to_labels_np: ToLabels | None
     to_labels_nb: ToLabels | None
     # the old names of two labeling functions that run out
@@ -110,7 +157,7 @@ if TYPE_CHECKING:
     relabel_groups_unique: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
     relabel_groups_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
     combine_labels: Callable[[Sequence[npt.ArrayLike]], npt.NDArray[np.int64]] | None
-    label_periods: Callable[..., Labeling] | None
+    label_periods: LabelPeriods | None
     # the values in no group of the labeling unless the caller names others
     MISSING_VALUES: tuple[Any, ...] | None
     default_fill_value: Callable[..., AFillValue] | None
@@ -157,7 +204,7 @@ except ImportError:
     label_periods = None
     MISSING_VALUES = None
     to_labels = cast("ToLabels", None)
-    factorize = cast("ToLabels", None)
+    factorize = cast("Factorize", None)
     to_labels_np = None
     label_contiguous_1d = None
     relabel_groups_unique = None

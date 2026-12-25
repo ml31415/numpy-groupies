@@ -52,7 +52,7 @@ def _to_labels(values: npt.NDArray[Any], sort: bool) -> tuple[npt.NDArray[np.int
     ``_label_key`` drops or keeps."""
     to_labels = npg.to_labels
     assert to_labels is not None
-    labels, uniques = to_labels(values, sort=sort, missing=())
+    labels, uniques = to_labels(values, sort=sort, missing=(), return_uniques=True)
     # (the labels of the default dtype, intp)
     return cast("npt.NDArray[np.intp]", labels), uniques
 

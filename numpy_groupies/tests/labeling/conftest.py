@@ -18,11 +18,11 @@ def small_columns(rng_mod):
 @pytest.fixture(scope="module")
 def small_column_labels(small_columns):
     """The labeling of a small column as the reference spells it out, for a name of ``MISSING_ARGUMENTS`` - once,
-    however many tests ask."""
+    however many tests ask: the labels, or with ``return_uniques`` the labels and the uniques."""
     labels_of = {}
 
-    def label(column, sort, missing="default"):
-        if (column, sort, missing) not in labels_of:
+    def label(column, sort, missing="default", return_uniques=False):
+        if (column, sort, missing, return_uniques) not in labels_of:
             argument = MISSING_ARGUMENTS[missing]
             # the default of the reference where it is asked for, else the argument as a sequence
             if missing == "default":
@@ -31,8 +31,10 @@ def small_column_labels(small_columns):
                 kwargs = {"missing": tuple(argument or ())}
             else:
                 kwargs = {"missing": (argument,)}
-            labels_of[column, sort, missing] = to_labels_ref(small_columns[column], sort, **kwargs)
-        return labels_of[column, sort, missing]
+            labels_of[column, sort, missing, return_uniques] = to_labels_ref(
+                small_columns[column], sort, return_uniques=return_uniques, **kwargs
+            )
+        return labels_of[column, sort, missing, return_uniques]
 
     return label
 

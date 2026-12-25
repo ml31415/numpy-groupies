@@ -86,9 +86,15 @@ _RELABELED = [*_DENSE_LABELS, *_LABELS_OF_A_SPAN]
     ],
 )
 def test_relabel_dense(labels, desired):
+    """The labels by default; with ``return_uniques`` the same labels and the label each of them was, the negative
+    ones not among them."""
     actual = npg.relabel_dense(labels)
     assert actual.dtype == np.intp
     np.testing.assert_array_equal(actual, desired)
+    actual_labels, actual_uniques = npg.relabel_dense(labels, return_uniques=True)
+    np.testing.assert_array_equal(actual_labels, desired)
+    labels = np.asarray(labels)
+    np.testing.assert_array_equal(actual_uniques, np.unique(labels[labels >= 0]))
 
 
 @pytest.mark.parametrize(
@@ -155,7 +161,7 @@ _REFUSED_LABELING = [
         id="combine_labels beyond int64",
     ),
     pytest.param(
-        lambda: npg.to_labels([1.0, np.nan]).inverse([0, -1]),
+        lambda: npg.to_labels([1.0, np.nan], return_uniques=True).inverse([0, -1]),
         ValueError,
         LABEL_NEGATIVE_WITHOUT_VALUE.format(label=-1),
         id="inverse of -1",
