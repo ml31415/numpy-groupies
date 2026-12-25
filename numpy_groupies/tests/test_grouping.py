@@ -245,7 +245,10 @@ def test_groupby_refuses_bad_input():
         npg.groupby(keys, list(keys)).size()
     with pytest.raises(npg.OutOfRangeError, match=re.escape(COMBINED_LABELS_TOO_MANY)):
         npg.groupby(keys, list(keys), label=False).size()
-    # the NA of pandas is no missing string of a mapping, and refused by its type
+
+
+def test_groupby_refuses_na_of_pandas_in_mapping():
+    """The NA of pandas is no missing string of a mapping, and refused by its type."""
     pd = pytest.importorskip("pandas")
     data = {"key": [0, 0, 1], "word": np.array(["pear", pd.NA, "fig"], dtype=object)}
     with pytest.raises(TypeError, match=re.escape(OBJECT_COLUMN_NOT_STRINGS.format(type_name="NAType"))):
