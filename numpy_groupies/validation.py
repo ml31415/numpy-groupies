@@ -361,7 +361,6 @@ REFERENCE_FUNCTION_UNKNOWN = "aggregate_ref does not know {func!r}"
 LABEL_KEYS_NONE = "label_keys: at least one key is needed."
 LABEL_KEYS_LENGTHS = "label_keys: the keys must have the same lengths."
 LABEL_KEYS_NOT_LABELS = "label_keys: label=False takes keys that are group labels - integers from 0 on."
-LABEL_KEYS_TOO_MANY = "label_keys: too many combinations of the keys for 64 bit ids."
 GROUPBY_COLUMN_NOT_FOUND = "Column not found: {name!r}"
 GROUPBY_FUNCTION_UNKNOWN = "groupby: unknown function {func!r}; known are {known}."
 GROUPBY_TYPE_UNKNOWN = "groupby: no grouping of a {type_name}; a mapping of arrays, a pandas or a polars object is."
@@ -1142,7 +1141,7 @@ def check_requested_dtype_of_result_kinds(
             )
         )
     if kind == "f" and "c" in result_kinds:
-        raise TypeError(DTYPE_COMPLEX_NOT_HELD.format(func=func_name, dtype=dtype))
+        raise TypeError(DTYPE_COMPLEX_NOT_HELD.format(func=func_name, dtype=name_dtype(dtype)))
 
 
 def _check_dtype_of_another_kind(
@@ -1183,7 +1182,7 @@ def check_complex_dtype(
     if dtype is None or not is_complex_dtype(a_dtype) or func_str in complex_real_result:
         return
     if not is_complex_dtype(dtype):
-        raise TypeError(DTYPE_COMPLEX_NOT_HELD.format(func=func_str, dtype=dtype))
+        raise TypeError(DTYPE_COMPLEX_NOT_HELD.format(func=func_str, dtype=name_dtype(dtype)))
 
 
 def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None = None) -> None:

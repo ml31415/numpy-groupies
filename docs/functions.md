@@ -277,13 +277,16 @@ rules: [conventions.md](conventions.md#custom-callables).
 - **The Numba implementation** compiles a function into its loop over the groups, and calls a function compiled with
   `numba.njit` there as it is; what compiling gains shows the `arbitrary` row of the
   [benchmarks](benchmarks.md#results). Every other call it hands to the NumPy implementation, where it runs at the
-  speed of NumPy - it does not fail: a callable *object* (a `functools.partial`, a class instance with a `__call__`, a
-  NumPy function the package does not name, like `np.ptp`), which is no function to a compiler; a function it fails to
-  compile for the values; a compiled function its loop cannot call (a parallel one, one of object mode, one whose
-  signature does not fit the values, dates and strings); and a call whose results its loop cannot store (no number or
-  flag - strings, objects -, `dtype=object`, a date, duration or string dtype, `float16`, an integer result in an
-  integer dtype with values its own dtype does not hold, like `int64` results in `uint64`; in a narrower integer dtype,
-  like `int32`, the loop computes in the dtype of the results and checks the range after it).
+  speed of NumPy - it does not fail:
+  - a callable *object*, which is no function to a compiler: a `functools.partial`, a class instance with a
+    `__call__`, a NumPy function the package does not name, like `np.ptp`;
+  - a function it fails to compile for the values;
+  - a compiled function its loop cannot call: a parallel one, one of object mode, one whose signature does not fit the
+    values, dates and strings;
+  - a call whose results its loop cannot store: no number or flag (strings, objects), `dtype=object`, a date, duration
+    or string dtype, `float16`, an integer result in an integer dtype with values its own dtype does not hold, like
+    `int64` results in `uint64`. In a narrower integer dtype, like `int32`, the loop computes in the dtype of the
+    results and checks the range after it.
 - **Where no group has a value**, the Numba implementation takes the type numba infers for the values and does not run
   the callable: `lambda x: x[0]` of no integers gives integers there, `float64` in NumPy.
 
