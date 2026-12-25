@@ -33,7 +33,6 @@ from numpy_groupies.validation import (
     LABEL_OF_MISSING_NOT_UNSIGNED,
     LABEL_VECTORS_LENGTHS,
     LABEL_VECTORS_NONE,
-    LABEL_VECTORS_NOT_1D,
     LABELS_DO_NOT_FIT,
     LABELS_DTYPE_NOT_INTEGER,
     LABELS_NOT_1D,
@@ -297,17 +296,23 @@ def relabel_dense(labels: npt.ArrayLike, *, return_uniques: bool = False) -> npt
     of rows (or below 1024) are relabeled through a table of their span, wider ones by a sort.  Labels that are no
     integers are refused with a ``TypeError``: ``to_labels`` labels the values of any dtype.
     """
-    arr = cast_into_native_order(np.asanyarray(labels))
-    if arr.ndim != 1:
-        raise ValueError(LABELS_NOT_1D)
-    relabeled = _relabel_integer_labels(_resolve_integer_labels(arr, "relabel_dense"))
-    if relabeled.labels is arr:
+    relabeled = _relabel_dense_labeling(labels)
+    if relabeled.labels is labels:
         # dense labels already, of the dtype of the labels: a result of their own
-        relabeled = relabeled._replace(labels=arr.copy())
+        relabeled = relabeled._replace(labels=relabeled.labels.copy())
     if return_uniques:
         return relabeled
     # (the labels of a relabeling are intp)
     return cast("npt.NDArray[np.intp]", relabeled.labels)
+
+
+def _relabel_dense_labeling(labels: npt.ArrayLike) -> Labeling:
+    """The ``Labeling`` of ``relabel_dense``, whose labels are the array of the labels itself where they are dense
+    already, of the dtype of the labels: ``combine_labels`` only reads them."""
+    arr = cast_into_native_order(np.asanyarray(labels))
+    if arr.ndim != 1:
+        raise ValueError(LABELS_NOT_1D)
+    return _relabel_integer_labels(_resolve_integer_labels(arr, "relabel_dense"))
 
 
 def _relabel_integer_labels(labels: npt.NDArray[np.integer[Any]]) -> Labeling:
@@ -370,16 +375,10 @@ def combine_labels(label_arrays: Sequence[npt.ArrayLike]) -> npt.NDArray[np.int6
         raise ValueError(LABEL_VECTORS_NONE)
     columns: list[npt.NDArray[np.integer[Any]]] = []
     radices: list[int] = []
-    length: int | None = None
     for labels in label_arrays:
-        arr = cast_into_native_order(np.asanyarray(labels))
-        if arr.ndim != 1:
-            raise ValueError(LABEL_VECTORS_NOT_1D)
-        if length is None:
-            length = arr.shape[0]
-        elif arr.shape[0] != length:
+        dense, uniques = _relabel_dense_labeling(labels)
+        if columns and dense.shape[0] != columns[0].shape[0]:
             raise ValueError(LABEL_VECTORS_LENGTHS)
-        dense, uniques = _relabel_integer_labels(_resolve_integer_labels(arr, "combine_labels"))
         columns.append(dense)
         radices.append(uniques.shape[0])
     combined, _ = combine_dense_labels(columns, radices)
