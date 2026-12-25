@@ -230,12 +230,12 @@ def check_result_fill_value(
     is_sequence = isinstance(number, (list, tuple, np.ndarray))
     if is_string_dtype(out_dtype) and is_sequence and len(cast("Sized", number)):
         # numpy would make the one string of the whole sequence
-        raise ValueError(FILL_NOT_A_STRING.format(fill=number))
+        raise TypeError(FILL_NOT_A_STRING.format(fill=number))
     if is_string_dtype(out_dtype) and not is_sequence:
         # numpy makes a string of anything, a nan as well - a fill that is
         # none is refused, and one the result would cut short
         if not isinstance(number, str):
-            raise ValueError(FILL_NOT_A_STRING.format(fill=number))
+            raise TypeError(FILL_NOT_A_STRING.format(fill=number))
         width = out_dtype.itemsize // np.dtype("U1").itemsize
         if len(number) > width:
             raise LossyConversionError(FILL_STRING_TOO_LONG.format(fill=number, width=width))

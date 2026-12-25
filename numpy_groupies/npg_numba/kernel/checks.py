@@ -261,7 +261,7 @@ def plan_fill(fill_type: Any, out_dtype: np.dtype) -> tuple[np.dtype, Callable[.
         if isinstance(fill_type, nb.types.UnicodeCharSeq):
             raise TypeError(FILL_IS_STRING_OF_ARRAY)
         if kind != "U":
-            raise ValueError(FILL_NOT_A_STRING.format(fill=fill_type))
+            raise TypeError(FILL_NOT_A_STRING.format(fill=fill_type))
         width = string_width(out_dtype)
         return out_dtype, fit_string_fill, (width, *split_fill_words(FILL_STRING_TOO_LONG, width=width))
     if kind == "f" and out_dtype.kind in INTEGER_KINDS:

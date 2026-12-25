@@ -2050,9 +2050,9 @@ def test_check_result_fill_value_takes(func, fill, dtype, requested):
             LossyConversionError,
             "the fill value 'abcd' is longer than the strings of the result (3 characters)",
         ),
-        ("first", 5, "U3", False, ValueError, "the fill value of a result of strings is a string, not 5"),
-        ("first", np.nan, "U3", False, ValueError, "the fill value of a result of strings is a string, not nan"),
-        ("sort", ["a"], "U3", False, ValueError, "the fill value of a result of strings is a string, not ['a']"),
+        ("first", 5, "U3", False, TypeError, "the fill value of a result of strings is a string, not 5"),
+        ("first", np.nan, "U3", False, TypeError, "the fill value of a result of strings is a string, not nan"),
+        ("sort", ["a"], "U3", False, TypeError, "the fill value of a result of strings is a string, not ['a']"),
         # in any other dtype a fill numpy converts into it
         ("array", None, bool, False, ValueError, "Value not boolean"),
         ("array", None, np.int64, False, ValueError, "fill_value must be convertible into int64"),

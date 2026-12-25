@@ -429,7 +429,7 @@ def _resolve_callable_result(
         check_callable_results_are_strings(func, results)
         fill = "" if fill_value is DEFAULT_FILL_VALUE else fill_value
         if not isinstance(fill, str):
-            raise ValueError(FILL_NOT_A_STRING.format(fill=fill))
+            raise TypeError(FILL_NOT_A_STRING.format(fill=fill))
         return [value if group in groups_with_values else fill for group, value in enumerate(ret)], None
     if not kinds <= _PYTHON_TYPE_OF_KIND.keys():
         return ret, None
@@ -590,7 +590,7 @@ def _check_values_for_function(
             and fill_value is not None
             and not isinstance(fill_value, str)
         ):
-            raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
+            raise TypeError(FILL_NOT_A_STRING.format(fill=fill_value))
     elif values_type is int and any(isinstance(value, bytes) for value in vals):
         raise TypeError(BYTES_NOT_TAKEN)
     elif values_type is complex and funcname.removeprefix("nan") in ("skew", "kurt"):
