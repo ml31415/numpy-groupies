@@ -71,12 +71,13 @@ def test_skipped_rows_are_in_no_group(impl, rng, func, size):
 )
 @pytest.mark.parametrize(
     "func",
-    ["max", "nanmax", "argmax", "argmin", "nanargmax", "nanargmin", "first", "mean", "sort", "len", "cumsum", "median"],
+    ["max", "nanmax", "argmax", "argmin", "nanargmax", "nanargmin", "first", "mean", "sort", "len", "cumsum", "median"]
+    + ["cummax", "cummin", "nancummax", "nancummin"],
 )
 @pytest.mark.parametrize("unit", ["datetime64[D]", "timedelta64[s]"])
 def test_skipped_rows_of_temporal_values(impl, func, unit):
     """A skipped row of a temporal answer per row takes the default fill of
-    the function - a NaT for the sort, no duration for the running sum."""
+    the function - a NaT for the sort and the running extremes, no duration for the running sum."""
     group_idx = np.array([0, -1, 1, 0, -2, 2, 1])
     # (the mean and the median of the group 0 leave a half of a tick, cut
     # towards zero by numpy and the package alike)
@@ -487,6 +488,8 @@ def _call_kernels(group_idx, a, dates):
         npg_numba.sort(group_idx, a, fill_value=-7.0, skip_negative_idx=True),
         npg_numba.max(group_idx, dates, skip_negative_idx=True),
         npg_numba.sum(group_idx[group_idx >= 0], a[group_idx >= 0]),
+        npg_numba.nancummax(group_idx, a, skip_negative_idx=True),
+        npg_numba.cummin(group_idx, dates, skip_negative_idx=True),
     )
 
 
@@ -508,7 +511,7 @@ def test_kernel_skips_negative_label(call_kernels, call_kernel_refusing):
     group_idx = np.array([0, -1, 2, 0])
     a = np.array([1.0, 10.0, 2.0, 3.0])
     dates = np.array(["2021-01-03", "2021-01-09", "2021-01-02", "2021-01-05"], "datetime64[D]")
-    total, position, running, median, ordered, latest, kept = call_kernels(group_idx, a, dates)
+    total, position, running, median, ordered, latest, kept, running_max, earliest = call_kernels(group_idx, a, dates)
     np.testing.assert_array_equal(total, [4.0, 0.0, 2.0])
     np.testing.assert_array_equal(total, kept)
     np.testing.assert_array_equal(position, [3, -1, 2])
@@ -516,6 +519,11 @@ def test_kernel_skips_negative_label(call_kernels, call_kernel_refusing):
     np.testing.assert_array_equal(median[[0, 2]], [2.0, 2.0])
     np.testing.assert_array_equal(ordered, [1.0, -7.0, 2.0, 3.0])
     np.testing.assert_array_equal(latest[[0, 2]], np.array(["2021-01-05", "2021-01-02"], "datetime64[D]"))
+    # the running extremes fill a skipped row as max and min fill a group of no row
+    np.testing.assert_array_equal(running_max, [1.0, np.nan, 2.0, 3.0])
+    np.testing.assert_array_equal(
+        earliest, np.array(["2021-01-03", "NaT", "2021-01-02", "2021-01-03"], "datetime64[D]")
+    )
     assert len(call_kernel_refusing(np.array([-3, -5]), a[:2], True)) == 0
     with pytest.raises(ValueError, match=NEGATIVE_INDICES):
         call_kernel_refusing(group_idx, a, False)

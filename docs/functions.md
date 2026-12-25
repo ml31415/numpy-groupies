@@ -303,6 +303,7 @@ returns for empty input:
 | `mean`, `median`, `var`, `std`, `skew`, `kurt` (and `nan`-forms) | `nan`    |
 | `quantile`, `percentile` (and `nan`-forms)             | `nan`              |
 | `min`, `max`, `first`, `last` (and `nan`-forms)        | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |
+| `cummin`, `cummax` (and `nan`-forms)                   | as `min` and `max` (`NaT` for dates and durations), for the rows of a skipped label and the rows of the `nan`-forms before the first value of a group that is not NaN |
 | `argmax`, `argmin` (and `nan`-forms)                   | `-1` — for a group without items, and for a group whose items include a NaN (an index cannot be a NaN, so there is nothing to name); `nanargmax` / `nanargmin` name an index for such a group, unless all of its items are NaN |
 | `trapezoid`, `nantrapezoid`                            | `0`, as for a single sample |
 | `array`                                                | an empty sequence  |
@@ -313,7 +314,7 @@ returns for empty input:
 
 The cumulative functions and `sort` return one value per input item, so no group is ever empty in their output and
 `fill_value` fills only the rows of a skipped label - and for `nancummin` and `nancummax` the rows before the first
-value of a group that is not NaN (default `0`).
+value of a group that is not NaN (by default the fill of `min` and `max`).
 
 A fill is never cut. A number is decided by its value: `3.0` among integers is the integer `3`, `3+0j` among real values
 the real number. Without a `dtype` the answer is derived from the values and the fill together: a fill the dtype of the

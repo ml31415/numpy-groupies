@@ -19,7 +19,7 @@ from numpy_groupies.fills import (
     resolve_fill_value,
     unwrap_scalar_fill,
 )
-from numpy_groupies.functions import has_count_result, has_position_result
+from numpy_groupies.functions import default_fill_values, has_count_result, has_position_result
 from numpy_groupies.inputs import check_call_result_fits_memory, position_marker
 from numpy_groupies.registry import function_names, refuse_missing_operation
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder, ValidatedInput
@@ -134,9 +134,10 @@ TEMPORAL_NATIVE_FUNCS = frozenset(
 )
 # plain forms whose group a single NaT poisons (a duration sum would wrap in int64)
 TEMPORAL_NAT_POISON = frozenset({"sum", "mean", "max", "median", "quantile", "percentile"})
-# value functions whose default fill is NaT; the others fill with 0 (the epoch, no duration)
+# value functions whose default fill is NaT: those whose default is a nan, and the sort, whose default is a
+# placeholder; the others fill with 0 (the epoch, no duration)
 TEMPORAL_NAT_FILL = frozenset(
-    {"min", "max", "mean", "median", "quantile", "percentile", "first", "last", "topk", "mode", "sort"}
+    {name for name in TEMPORAL_VALUE_FUNCS if default_fill_values[name] != default_fill_values[name]} | {"sort"}
 )
 
 # the functions answering a position or a count: a date or duration fill names neither

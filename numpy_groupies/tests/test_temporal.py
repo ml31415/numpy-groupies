@@ -209,6 +209,13 @@ _FILLS_NAMING_A_DATE = [
     for fill_value in (*_FILLS_NAMING_A_VALUE, np.datetime64(1000, "ms"))
 ]
 
+# the nan forms of the running extremes fill as nanmax and nanmin do: the rows of a group before its first value that
+# is no NaT (group 1 of NAT_LABELS), and of a group of nothing but NaT (group 2), hold NaT
+_NAT_BEFORE_THE_FIRST_VALUE_OF_A_RUNNING_EXTREME = [
+    *_nat_calls("M8[s]", ["nancummax", "nancummin"]),
+    *_nat_calls("m8[s]", ["nancummax", "nancummin"]),
+]
+
 # the calls of temporal values the reference answers: labels, values and keywords
 _ANSWERED_CALLS = [
     *_NAT_IN_A_GROUP_OF_DATES,
@@ -226,6 +233,7 @@ _ANSWERED_CALLS = [
     *_POSITIONS_AND_COUNTS_OF_DATES_BESIDE_A_SKIPPED_ROW,
     *_FILLS_NAMING_A_DURATION,
     *_FILLS_NAMING_A_DATE,
+    *_NAT_BEFORE_THE_FIRST_VALUE_OF_A_RUNNING_EXTREME,
 ]
 
 

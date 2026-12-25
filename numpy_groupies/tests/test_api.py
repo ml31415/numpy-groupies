@@ -164,8 +164,6 @@ def test_default_fill_value_of_float16_result(impl, func):
         # the running values
         ("cumsum", "float64", 0),
         ("cumprod", "float64", 1),
-        ("cummax", "float64", 0),
-        ("cummin", "float64", 0),
         # the averages and the order statistics: a nan, where the answer can
         # hold one
         ("mean", "float64", np.nan),
@@ -182,6 +180,8 @@ def test_default_fill_value_of_float16_result(impl, func):
         ("last", "float64", np.nan),
         ("topk", "float64", np.nan),
         ("mode", "float64", np.nan),
+        ("cummax", "float64", np.nan),
+        ("cummin", "float64", np.nan),
         # an integer output cannot hold a nan, so those keep the
         # conservative 0
         ("mean", "int64", 0),
@@ -196,6 +196,8 @@ def test_default_fill_value_of_float16_result(impl, func):
         ("last", "int64", 0),
         ("topk", "int64", 0),
         ("mode", "int64", 0),
+        ("cummax", "int64", 0),
+        ("cummin", "int64", 0),
         # the nan variants inherit the default of the function they skip the
         # nans of
         ("nanmean", "float64", np.nan),
@@ -222,8 +224,8 @@ def test_default_fill_value_of_float16_result(impl, func):
         ("nanany", "bool", False),
         ("nancumsum", "float64", 0),
         ("nancumprod", "float64", 1),
-        ("nancummax", "float64", 0),
-        ("nancummin", "float64", 0),
+        ("nancummax", "float64", np.nan),
+        ("nancummin", "float64", np.nan),
         # the dtype in any spelling numpy reads: a scalar type, a short name, a python type
         (_first_value, np.float32, np.nan),
         (_first_value, np.complex64, complex(np.nan, np.nan)),
