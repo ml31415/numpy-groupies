@@ -204,6 +204,13 @@ _REFUSED_CALLS = [
         {"func": "sum", "fill_value": None},
         # a group holds one value, and a sequence names one per place
         {"func": "sum", "fill_value": [1, 2]},
+        # and so does every empty place of a topk: no fill per column, none per cell, no fraction cut among
+        # integers
+        {"func": "topk", "k": 2, "fill_value": [1, 2]},
+        {"func": "topk", "k": 2, "fill_value": (7,)},
+        {"func": "topk", "k": 2, "fill_value": np.array([[1, 2], [3, 4], [5, 6]])},
+        {"func": "topk", "k": 2, "fill_value": [1.5, 2]},
+        {"func": "topk", "k": 5, "fill_value": [1, 2]},
     ),
     *_calls(FLOATS)(
         {"func": "mean", "fill_value": 1j, "dtype": np.float32},
