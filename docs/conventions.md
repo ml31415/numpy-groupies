@@ -262,7 +262,10 @@ Edge cases:
 
 ## Code
 
-- One central function per formula; preconditions are stated and held.
+- **Less is more.** A rule is one check with one message, a formula one function, whatever the kinds, dtypes or
+  functions it is asked for. A new case becomes a row of the table the general path reads, not a branch of its own:
+  before adding an `if` for one kind or one function, extend the path the others take.
+- Preconditions are stated and held.
 - Keep the nesting shallow: a function that needs more than two or three levels of indentation is restructured.
   Return early for the cases that end a function (`if not values: return fill`) instead of wrapping the rest in an
   `else`, and give an inner block that does one job a function of its own.
@@ -291,6 +294,8 @@ Edge cases:
   subject, a name that says it and a short comment that states its rule in plain words; the test takes the parts
   joined at the end (`_ANSWERED_CALLS = [*_FILLS_OF_ANOTHER_UNIT, *_NAT_INSIDE_A_GROUP]`). A comprehension that
   excludes cases says why, in one line.
+- No dicts as the rows of a parametrized test: a row is a tuple or a `pytest.param(..., id=...)`, and its items are
+  the arguments of the test.
 - The reference (`aggregate_ref`) is the yardstick, especially for parametrized tests and large inputs.
 - Refused calls and calls with a result go into separate lists, each with a parametrized test.
 - Message strings are pinned in `tests/test_validation.py` only.
