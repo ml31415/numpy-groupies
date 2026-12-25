@@ -1123,6 +1123,9 @@ def test_check_complex_dtype_takes(func, a_dtype, dtype):
     ("func", "a_dtype", "dtype", "dtype_name"),
     [
         ("sum", np.complex128, np.dtype("float64"), "float64"),
+        # a dtype handed as a type or as a string is named as numpy names it
+        pytest.param("sum", np.complex128, np.float64, "float64", id="sum-complex128-type-float64"),
+        pytest.param("sum", np.complex128, "float64", "float64", id="sum-complex128-string-float64"),
         ("mean", "complex64", "float32", "float32"),
         # every dtype that is not complex, whatever its kind
         ("max", "complex64", "int64", "int64"),
@@ -1218,6 +1221,16 @@ def test_check_requested_dtype_of_result_kinds_takes(dtype, result_kinds, values
             ),
         ),
         # x[-1] of complex numbers in float
+        pytest.param(
+            np.float32,
+            "c",
+            np.dtype("complex128"),
+            (
+                "function last_value cannot aggregate complex values into the non-complex dtype float32 - pass a "
+                "complex dtype to keep the imaginary part"
+            ),
+            id="type-float32-c-complex128",
+        ),
         (
             np.dtype("float32"),
             "c",

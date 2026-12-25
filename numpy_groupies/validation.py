@@ -1141,7 +1141,7 @@ def check_requested_dtype_of_result_kinds(
             )
         )
     if kind == "f" and "c" in result_kinds:
-        raise TypeError(DTYPE_COMPLEX_NOT_HELD.format(func=func_name, dtype=dtype))
+        raise TypeError(DTYPE_COMPLEX_NOT_HELD.format(func=func_name, dtype=name_dtype(dtype)))
 
 
 def _check_dtype_of_another_kind(
@@ -1182,7 +1182,7 @@ def check_complex_dtype(
     if dtype is None or not is_complex_dtype(a_dtype) or func_str in complex_real_result:
         return
     if not is_complex_dtype(dtype):
-        raise TypeError(DTYPE_COMPLEX_NOT_HELD.format(func=func_str, dtype=dtype))
+        raise TypeError(DTYPE_COMPLEX_NOT_HELD.format(func=func_str, dtype=name_dtype(dtype)))
 
 
 def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None = None) -> None:
