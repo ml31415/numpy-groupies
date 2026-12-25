@@ -1,86 +1,31 @@
 """skew and kurt: the third and the fourth standardized moment of every
-group, from the running central moments of its values (Welford), folded
-across chunks after Chan et al.
-
-Skew and kurt of integers check, between the passes, that the number of their
-values times their largest magnitude stays within 2**53 (``OverflowError``,
-the same inputs in every implementation).
+group.  Of floats from the running central moments of its values (Welford),
+folded across chunks after Chan et al.; of integers and flags from the exact
+deviations of their values from the mean (``ops.exact_moments``).
 """
 
 from collections.abc import Callable
 from typing import NamedTuple
 
-import numba as nb
 import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
-from numpy_groupies.npg_numba.jit import njit_stable, register_overload
+from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.rules import rule_moments
-from numpy_groupies.npg_numba.ops.averaging import seed_extrema, track_extrema
-from numpy_groupies.npg_numba.ordering import is_less
-from numpy_groupies.validation import (
-    EXACT_FLOAT64_INTEGER_LIMIT,
-    INT64_MIN,
-    MOMENTS_NOT_FOR_COMPLEX,
-    mean_overflow_message,
-)
+from numpy_groupies.npg_numba.ops.exact_moments import build_integer_drivers
+from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX
 
 # the bytes of the count of a group
 _INT64_BYTES = 8
 
-# a compiled copy of ``validation``'s message builder - numba cannot call a
-# python function, but it can compile one
-_mean_overflow_message: Callable[[int, int], str] = njit_stable(mean_overflow_message, name="mean_overflow_message")
-
-
-# no body of its own: numba compiles the implementation of its overload for the
-# argument types
-def _mean_limit_check(low: float, high: float, count: int) -> None:
-    """Refuse integer moments float64 cannot compute exactly."""
-    raise NotImplementedError
-
-
-@register_overload(_mean_limit_check)
-def _mean_limit_check_overload(low: float, high: float, count: int) -> Callable[..., None]:
-    if not isinstance(low, nb.types.Integer):
-
-        def _impl_inexact(low: float, high: float, count: int) -> None:
-            pass
-
-        return _impl_inexact
-
-    if not low.signed:
-
-        def _impl_unsigned(low: float, high: float, count: int) -> None:
-            # uint64 is non-negative: the largest magnitude is the maximum;
-            # compare by division, count * high would wrap, and in uint64:
-            # numba compares uint64 with int64 in float64, where 2**53 + 1 is 2**53
-            if count > 0 and high > np.uint64(EXACT_FLOAT64_INTEGER_LIMIT // count):
-                raise OverflowError(_mean_overflow_message(count, high))
-
-        return _impl_unsigned
-
-    def _impl_signed(low: float, high: float, count: int) -> None:
-        # -low wraps at int64-min and count * bound wraps - the former is the
-        # out-of-range case, the latter compared by division
-        if count > 0:
-            if low == INT64_MIN:
-                # |int64-min| is no int64 - the uint64 constant keeps the
-                # reported magnitude from wrapping
-                raise OverflowError(_mean_overflow_message(count, np.uint64(2**63)))
-            if max(high, -low) > EXACT_FLOAT64_INTEGER_LIMIT // count:
-                raise OverflowError(_mean_overflow_message(count, max(high, -low)))
-
-    return _impl_signed
-
 
 class MomentState(NamedTuple):
-    """The running central moments of skew/kurt: ``m1`` the mean,
-    ``m2``/``m3``/``m4`` the deviation powers, in the aux dtype, the counts
-    and the gate extrema.  Kept flat: numba cannot type inherited NamedTuples."""
+    """The running central moments of skew/kurt of floats: ``m1`` the mean,
+    ``m2``/``m3``/``m4`` the deviation powers, in the aux dtype, and the
+    counts."""
 
     out: npt.NDArray[np.floating]
     m1: npt.NDArray[np.floating]
@@ -88,8 +33,6 @@ class MomentState(NamedTuple):
     m3: npt.NDArray[np.floating]
     m4: npt.NDArray[np.floating]
     counts: npt.NDArray[np.int64]
-    low: npt.NDArray[np.number]
-    high: npt.NDArray[np.number]
 
 
 def _moment_init(
@@ -108,9 +51,6 @@ def _moment_init(
         np.zeros(n_groups, aux_dtype),
         np.zeros(n_groups, aux_dtype),
         np.zeros(n_groups, np.int64),
-        # extrema for the gate; unseeded (zero) if no row came
-        np.zeros(1, in_dtype),
-        np.zeros(1, in_dtype),
     )
 
 
@@ -145,7 +85,6 @@ def _moment_update_factory(nans: bool) -> Callable[..., None]:
         st.m3[ri] += term1 * delta_n * (n - 2) - 3 * delta_n * st.m2[ri]
         st.m2[ri] += term1
         st.m1[ri] += delta_n
-        track_extrema(val, st.low, st.high)
 
     # the variants differ in their closure alone: a name each (see ``njit_stable``)
     _moment_update.__name__ = _moment_update.__qualname__ = f"{'nan' if nans else ''}moment_update"
@@ -156,11 +95,6 @@ _moment_update = _moment_update_factory(False)
 _moment_update_nan = _moment_update_factory(True)
 
 
-def _moment_gate(st: MomentState, n_values: int) -> None:
-    # (the values of the groups: a skipped row is no value of the call)
-    _mean_limit_check(st.low[0], st.high[0], int(st.counts.sum()))
-
-
 def _moment_combine(acc: MomentState, other: MomentState, fill_value: float, extra: ExtraSlot) -> None:
     """Fold two chunk states (Chan et al.: each chunk's Welford moments are
     about its own mean).  Not the sequential arithmetic: the result differs in
@@ -168,7 +102,6 @@ def _moment_combine(acc: MomentState, other: MomentState, fill_value: float, ext
     n_a = acc.counts
     n_b = other.counts
     total = n_a + n_b
-    acc_empty = acc.counts.sum() == 0
     fa = n_a.astype(np.float64)
     fb = n_b.astype(np.float64)
     safe = np.where(total > 0, total.astype(np.float64), 1.0)
@@ -196,52 +129,57 @@ def _moment_combine(acc: MomentState, other: MomentState, fill_value: float, ext
     acc.m4[:] = m4
     acc.counts[:] = total
 
-    # an empty chunk's extrema are never seeded
-    if other.counts.sum() > 0:
-        if acc_empty:
-            acc.low[0] = other.low[0]
-            acc.high[0] = other.high[0]
-        else:
-            if is_less(other.low[0], acc.low[0]):
-                acc.low[0] = other.low[0]
-            if is_less(acc.high[0], other.high[0]):
-                acc.high[0] = other.high[0]
 
-
-def _skew_finish(st: MomentState, g: int, fill_value: float, extra: ExtraSlot) -> float:
-    n = st.counts[g]
+@njit_stable
+def compute_skewness(n: int, squares: float, cubes: float, fill_value: float) -> float:
+    """The skewness of a group of ``n`` values from the sums of the squares and
+    of the cubes of their deviations from the mean, or of any multiple of the
+    deviations: the scale cancels.  The fill for no value, a nan for fewer
+    than three."""
     if n == 0:
         return fill_value
     if n < 3:
         # fewer than three values have no skewness
         return np.nan
-    if st.m2[g] == 0:
+    if squares == 0:
         # no spread, no skewness - pandas answers a zero
         return 0.0
-    spread = st.m2[g] ** 1.5
+    spread = squares**1.5
     if spread == 0:
         # a power below the floats: the nan or the infinity numpy divides to, no ZeroDivisionError
-        return np.nan if st.m3[g] == 0 else np.inf * np.sign(st.m3[g])
-    skew: float = n * np.sqrt(n - 1) / (n - 2) * st.m3[g] / spread
+        return np.nan if cubes == 0 else np.inf * np.sign(cubes)
+    skew: float = n * np.sqrt(n - 1) / (n - 2) * cubes / spread
     return skew
 
 
-def _kurt_finish(st: MomentState, g: int, fill_value: float, extra: ExtraSlot) -> float:
-    n = st.counts[g]
+@njit_stable
+def compute_kurtosis(n: int, squares: float, fourth_powers: float, fill_value: float) -> float:
+    """The excess kurtosis of a group of ``n`` values from the sums of the
+    squares and of the fourth powers of their deviations from the mean, or of
+    any multiple of the deviations: the scale cancels.  The fill for no value,
+    a nan for fewer than four."""
     if n == 0:
         return fill_value
     if n < 4:
         # fewer than four values have no kurtosis
         return np.nan
-    if st.m2[g] == 0:
+    if squares == 0:
         return 0.0
-    spread = (n - 2) * (n - 3) * st.m2[g] ** 2
+    spread = (n - 2) * (n - 3) * squares**2
     if spread == 0:
         # a power below the floats: the nan or the infinity numpy divides to, no ZeroDivisionError
-        return np.nan if st.m4[g] == 0 else np.inf
+        return np.nan if fourth_powers == 0 else np.inf
     # the kurtosis of the group
-    kurt: float = n * (n + 1) * (n - 1) * st.m4[g] / spread - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
+    kurt: float = n * (n + 1) * (n - 1) * fourth_powers / spread - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
     return kurt
+
+
+def _skew_finish(st: MomentState, g: int, fill_value: float, extra: ExtraSlot) -> float:
+    return compute_skewness(st.counts[g], st.m2[g], st.m3[g], fill_value)
+
+
+def _kurt_finish(st: MomentState, g: int, fill_value: float, extra: ExtraSlot) -> float:
+    return compute_kurtosis(st.counts[g], st.m2[g], st.m4[g], fill_value)
 
 
 skew_k = build_kernel(
@@ -249,8 +187,6 @@ skew_k = build_kernel(
     init=_moment_init,
     update=_moment_update,
     update_nan=_moment_update_nan,
-    seed=seed_extrema,
-    gate=_moment_gate,
     finish=_skew_finish,
     combine=_moment_combine,
     forced_fill=0,
@@ -261,6 +197,7 @@ skew_k = build_kernel(
     refusal=MOMENTS_NOT_FOR_COMPLEX,
     doc="Skewness of the values of every group",
     state_bytes=_moment_state_bytes,
+    integer_drivers=build_integer_drivers("skew", 3, compute_skewness),
 )
 
 
@@ -269,8 +206,6 @@ kurt_k = build_kernel(
     init=_moment_init,
     update=_moment_update,
     update_nan=_moment_update_nan,
-    seed=seed_extrema,
-    gate=_moment_gate,
     finish=_kurt_finish,
     combine=_moment_combine,
     forced_fill=0,
@@ -281,6 +216,7 @@ kurt_k = build_kernel(
     refusal=MOMENTS_NOT_FOR_COMPLEX,
     doc="Excess kurtosis of the values of every group",
     state_bytes=_moment_state_bytes,
+    integer_drivers=build_integer_drivers("kurt", 4, compute_kurtosis),
 )
 
 

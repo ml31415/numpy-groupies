@@ -786,16 +786,13 @@ def _compute_exact_moment(func, values):
     return float(excess)
 
 
-# integers float64 does not tell apart (it gives the moments of equal values, 0.0), whose deviations from the mean
-# are exact in python ints; their powers and sums are exact floats (16 the sum of the squares of the skewed ones, its
-# 1.5th power 64), so the moment is the exact one rounded once on any platform
-_SKEWED_BEYOND_2_53 = [2**62 + offset for offset in (0, 0, 0, 0, 0, 0, 2, 2, 3, 3)]
-_PEAKED_BEYOND_2_53 = [2**62 + offset for offset in (0, 4, 4, 4)]
+# ints beyond the floats, whose deviations from the mean are exact in python ints; their powers and sums are exact
+# floats, so the moment is the exact one rounded once on any platform
 _PEAKED_BEYOND_FLOATS = [2**1100 + offset for offset in (0, 4, 4, 4)]
 
 # values pure python computes exactly where the reference refuses them or rounds them: python ints beyond int64,
 # which numpy reads as objects, long doubles, which keep their width (float64 would sum the first group to 0), and
-# the moments of ints beyond 2**53, whose deviations are exact; a float the ints give beyond the floats is the
+# the moments of ints beyond the floats, whose deviations are exact; a float the ints give beyond the floats is the
 # infinity of its sign, as a float overflow gives it, a deviation as well (a nan of the moments of ``2**1100`` and
 # small ints) - no other implementation holds such ints
 _EXACT_VALUES = [
@@ -816,18 +813,6 @@ _EXACT_VALUES = [
     pytest.param([2**1100, 1, 5], {"func": "trapezoid"}, [math.inf, 0.0], id="trapezoid"),
     pytest.param([2**1100, 0, 0, 5], {"func": "skew"}, [math.nan, math.nan], id="skew"),
     pytest.param([2**1100, 0, 0, 0, 5], {"func": "nankurt"}, [math.nan, math.nan], id="kurt"),
-    pytest.param(
-        [*_SKEWED_BEYOND_2_53, 5],
-        {"func": "skew"},
-        [_compute_exact_moment("skew", _SKEWED_BEYOND_2_53), math.nan],
-        id="skew of ints beyond 2**53",
-    ),
-    pytest.param(
-        [*_PEAKED_BEYOND_2_53, 5],
-        {"func": "nankurt"},
-        [_compute_exact_moment("kurt", _PEAKED_BEYOND_2_53), math.nan],
-        id="kurt of ints beyond 2**53",
-    ),
     pytest.param(
         [*_PEAKED_BEYOND_FLOATS, 5],
         {"func": "kurt"},

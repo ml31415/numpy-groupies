@@ -12,6 +12,9 @@ from numpy_groupies.npg_numba.mt import MachineLimits, machine_limits, mt_thread
 from numpy_groupies.typing import AResult, AScalar
 from numpy_groupies.validation import STRING_KINDS, is_string_dtype
 
+# the kinds of the values the drivers of integers take
+INTEGER_AND_FLAG_KINDS = "iub"
+
 
 class StateLayout(NamedTuple):
     """The dtypes of the call the bytes of the state of an operation depend on."""
@@ -29,6 +32,7 @@ def build_driver_call(
     plans_threads: bool,
     n_extras: int,
     string_driver: Callable[..., AResult] | None = None,
+    integer_call: Callable[..., AResult | list[AResult]] | None = None,
 ) -> Callable[..., AResult | list[AResult]]:
     """The python call of the drivers of one kernel: the sequential driver,
     or the parallel one where the cost model (``npg_numba.mt``) says it pays.
@@ -39,7 +43,9 @@ def build_driver_call(
     call, and only from ``min_values`` on.  The own arguments of the operation
     arrive as one tuple and travel as the contract of ``kernel.build`` says.
     ``measure_state`` gives the bytes of the state per group;
-    ``string_driver`` takes the place of ``driver`` for strings.
+    ``string_driver`` takes the place of ``driver`` for strings, and
+    ``integer_call`` (the call of the drivers of integers) the place of the
+    whole call for integers and flags.
     """
 
     def plan_team(
@@ -75,6 +81,10 @@ def build_driver_call(
         if string_driver is not None and a.dtype.kind in STRING_KINDS:
             return string_driver(
                 group_idx, a, n_groups_requested, out_dtype, aux_dtype, fill_value, skip_negative_idx, *extra
+            )
+        if integer_call is not None and a.dtype.kind in INTEGER_AND_FLAG_KINDS:
+            return integer_call(
+                group_idx, a, n_groups_requested, out_dtype, aux_dtype, fill_value, extra, skip_negative_idx
             )
         # strings stay sequential: the compiler does not build the parallel
         # loops over an array of them (its rewrite of the array constructors

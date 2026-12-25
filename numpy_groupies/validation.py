@@ -1071,23 +1071,7 @@ def resolve_result_fill_number(fill_value: AFillValue, dtype: npt.DTypeLike, req
 
 
 # ---------------------------------------------------------------------------
-# the checks of the exact integer mean and variance: refused where float64 or int64 would round
-
-
-def mean_overflow_message(count: int, bound: int) -> str:
-    """The complaint about an integer mean float64 cannot compute exactly,
-    built by concatenation so numba can build it too.
-    """
-    return (
-        "cannot compute an exact mean of "
-        + str(count)
-        + " integer values with magnitude up to "
-        + str(bound)
-        + ": their sums can exceed +/-"
-        + str(EXACT_FLOAT64_INTEGER_LIMIT)
-        + ", the range float64 represents exactly - cast the input to a float dtype to accept "
-        + "rounding, or use sum and len"
-    )
+# the check of the exact integer variance: refused where int64 would not hold its deviations
 
 
 def variance_span_overflow_message(low_text: str, high: int) -> str:
@@ -1106,12 +1090,6 @@ def variance_span_overflow_message(low_text: str, high: int) -> str:
         + ", so centering each group on its first value would overflow the signed 64-bit "
         + "deviation - cast the input to a float dtype first"
     )
-
-
-def check_integer_mean_overflow(count: int, bound: int) -> None:
-    """Refuse integer moments float64 cannot compute exactly."""
-    if count * bound > EXACT_FLOAT64_INTEGER_LIMIT:
-        raise OverflowError(mean_overflow_message(count, bound))
 
 
 def check_integer_variance_span_overflow(low: int, high: int) -> None:

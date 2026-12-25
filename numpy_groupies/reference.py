@@ -59,7 +59,6 @@ from numpy_groupies.validation import (
     check_fill_kind,
     check_filling_with_none,
     check_group_idx_rows,
-    check_integer_mean_overflow,
     check_integer_variance_span_overflow,
     check_integers_fit_dtype,
     check_labels_fit_dimensions,
@@ -358,37 +357,51 @@ def _derive_moment_type(values: npt.NDArray[np.number]) -> type[np.floating]:
     return values.dtype.type if issubclass(values.dtype.type, np.floating) else np.float64
 
 
-def _compute_skewness(n: int, devs: npt.NDArray[np.floating], s2: np.floating) -> Any:
-    """Skewness of ``n`` values of the deviations ``devs``, whose squares sum to ``s2``, with the pandas size
-    correction."""
-    s3 = (devs**3).sum()
-    return n * (n - 1) ** 0.5 / (n - 2) * s3 / s2**1.5
+def _compute_skewness(n: int, s2: np.floating, s3: np.floating) -> np.floating:
+    """Skewness of ``n`` values whose deviations from the mean have the sums ``s2`` of their squares and ``s3`` of
+    their cubes, with the pandas size correction."""
+    skewness: np.floating = n * (n - 1) ** 0.5 / (n - 2) * s3 / s2**1.5
+    return skewness
 
 
-def _compute_kurtosis(n: int, devs: npt.NDArray[np.floating], s2: np.floating) -> Any:
-    """Excess kurtosis of ``n`` values of the deviations ``devs``, whose squares sum to ``s2``, with the pandas
-    size correction."""
-    s4 = (devs**4).sum()
+def _compute_kurtosis(n: int, s2: np.floating, s4: np.floating) -> np.floating:
+    """Excess kurtosis of ``n`` values whose deviations from the mean have the sums ``s2`` of their squares and
+    ``s4`` of their fourth powers, with the pandas size correction."""
     return n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
 
 
-def _moment_ref(min_values: int, compute: Callable[..., Any]) -> Callable[..., np.floating]:
-    """The skewness or the excess kurtosis of a group (``compute``: ``_compute_skewness`` or
-    ``_compute_kurtosis``), computed in float64 from the deviations of its values: nan below ``min_values``
-    values, 0.0 for equal values."""
+def _scaled_power_sums_of_integers(values: npt.NDArray[np.integer], order: int) -> tuple[np.floating, np.floating]:
+    """The sums of the squares and of the ``order``-th powers of ``n * x - S`` of integers or flags, ``S`` the sum
+    of the ``n`` values: ``n`` times their deviations from the mean, whose scale the moments cancel. Exact in python
+    integers, each rounded to a float once."""
+    integers = [int(value) for value in values.tolist()]
+    n = len(integers)
+    total = sum(integers)
+    scaled = [n * value - total for value in integers]
+    return np.float64(sum(t * t for t in scaled)), np.float64(sum(t**order for t in scaled))
+
+
+def _moment_ref(order: int, compute: Callable[..., Any]) -> Callable[..., np.floating]:
+    """The skewness (``order`` 3) or the excess kurtosis (4) of a group (``compute``: ``_compute_skewness`` or
+    ``_compute_kurtosis``): nan below ``order`` values, 0.0 for equal values. Of floats in float64 from the
+    deviations of the values; of integers and flags from their exact deviations from the mean
+    (``_scaled_power_sums_of_integers``)."""
 
     def one_group(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer]) -> np.floating:
         moment_type = _derive_moment_type(values)
         n = len(values)
-        if n < min_values:
+        if n < order:
             return moment_type("nan")
-        devs = _deviations(values)
         # the arithmetic of a group makes its infinity or its nan, without a warning
         with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
-            s2 = (devs**2).sum()
+            if values.dtype.kind in "iub":
+                s2, s_order = _scaled_power_sums_of_integers(cast("npt.NDArray[np.integer]", values), order)
+            else:
+                devs = _deviations(values)
+                s2, s_order = (devs**2).sum(), (devs**order).sum()
             if s2 == 0:
                 return moment_type(0.0)
-            return moment_type(compute(n, devs, s2))
+            return moment_type(compute(n, s2, s_order))
 
     return one_group
 
@@ -706,37 +719,34 @@ def _refuse_cells_int64_does_not_number(n_cells: int) -> None:
         raise OutOfRangeError(RESULT_BEYOND_MEMORY)
 
 
-# the moments float64 computes from the powers of the deviations
+# the skewness and the kurtosis: refused for complex values; of integers computed from their exact deviations,
+# whatever dtype is asked for
 _REF_MOMENTS = frozenset({"skew", "kurt", "nanskew", "nankurt"})
 # the spreads computed from the deviations of integers from the first value of their group
 _REF_VARIANCES = frozenset({"var", "std", "nanvar", "nanstd"})
 
 
-def _refuse_inexact_moments_of_integers(name: str, values: np.ndarray, rows: npt.NDArray[np.intp]) -> None:
-    """Refuse the skewness and the kurtosis of integers where float64 would round their powers: where the
-    number of the values times their largest magnitude passes 2**53 (``check_integer_mean_overflow``); and the
-    variance and the standard deviation of integers whose deviations from the first value of a group int64 would
-    not hold: where their largest and smallest value lie further apart (``check_integer_variance_span_overflow``).
-    The values are those of the whole call in the ``rows`` that are in a group (along the last axis), of every
-    slice along an axis - not those of one group, and no skipped row.
+def _refuse_inexact_spreads_of_integers(name: str, values: np.ndarray, rows: npt.NDArray[np.intp]) -> None:
+    """Refuse the variance and the standard deviation of integers whose deviations from the first value of a group
+    int64 would not hold: where their largest and smallest value lie further apart
+    (``check_integer_variance_span_overflow``). The values are those of the whole call in the ``rows`` that are in
+    a group (along the last axis), of every slice along an axis - not those of one group, and no skipped row.
     """
-    if (name not in _REF_MOMENTS and name not in _REF_VARIANCES) or values.dtype.kind not in "iu":
+    if name not in _REF_VARIANCES or values.dtype.kind not in "iu":
         return
     # (no value, also with rows in a group beside an empty dimension along an axis: nothing to refuse)
     counted = values[..., rows]
     if not counted.size:
         return
-    low, high = int(counted.min()), int(counted.max())
-    if name in _REF_VARIANCES:
-        check_integer_variance_span_overflow(low, high)
-    else:
-        check_integer_mean_overflow(counted.size, max(high, -low))
+    check_integer_variance_span_overflow(int(counted.min()), int(counted.max()))
 
 
 def _prepare_group_values(values: np.ndarray, name: str, computing: np.dtype | None) -> np.ndarray:
     """The values of one group as the loop computes them: in ``computing`` where there is one, narrow integers
     widened to int64/uint64, as numpy accumulates them; the integers of a spread beyond float64 centred before
-    they become numbers of another dtype."""
+    they become numbers of another dtype, and those of a moment as they are."""
+    if name in _REF_MOMENTS and values.dtype.kind in "iub":
+        return values
     if name in _REF_VARIANCES:
         values = _centre_integers_beyond_floats(values)
     if computing is not None:
@@ -1095,7 +1105,7 @@ def _check_call_before_the_loop(
         if is_callers
         else _resolve_result_fill_and_dtype(name, call, fill_value, dtype, a.dtype, item_dtype)
     )
-    _refuse_inexact_moments_of_integers(name, a, labels.rows)
+    _refuse_inexact_spreads_of_integers(name, a, labels.rows)
     return _CheckedCall(a, name, is_callers, call, labels, k, fill_value, dtype, computing, result_fill, result_dtype)
 
 

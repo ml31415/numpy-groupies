@@ -49,7 +49,6 @@ from numpy_groupies.validation import (
     check_function_arguments,
     check_group_idx_rows,
     check_indices_in_range,
-    check_integer_mean_overflow,
     check_integer_variance_span_overflow,
     check_integers_fit_dtype,
     check_labels_fit_dimensions,
@@ -1467,10 +1466,6 @@ def test_check_integers_fit_dtype_refuses(values, dtype, message):
             check_result_fits_memory, (count_groups_fitting_memory(8), 8), id="check_result_fits_memory-at the limit"
         ),
         pytest.param(check_result_fits_memory, (RESULT_BYTES_LIMIT, 0), id="check_result_fits_memory-of no byte"),
-        # the sums of the mean reach 2**53, which float64 holds exactly
-        (check_integer_mean_overflow, (2**20, 2**33)),
-        (check_integer_mean_overflow, (1, 2**53)),
-        (check_integer_mean_overflow, (0, 2**63)),
         # the values of the variance span 2**63 - 1, the deviation int64 holds
         (check_integer_variance_span_overflow, (-(2**62), 2**62 - 1)),
         (check_integer_variance_span_overflow, (0, 2**63 - 1)),
@@ -1633,28 +1628,8 @@ def test_check_takes(check, arguments):
             "one or more indices are too large for size 1125899906842624",
             id="check_size_fits_memory-at the size",
         ),
-        # an integer mean float64 would round, and an integer variance whose centering int64 would overflow: a plain
-        # OverflowError, a limit of the exact computation, not a value a dtype does not hold
-        (
-            check_integer_mean_overflow,
-            (3, 2**52),
-            OverflowError,
-            (
-                "cannot compute an exact mean of 3 integer values with magnitude up to 4503599627370496: their sums "
-                "can exceed +/-9007199254740992, the range float64 represents exactly - cast the input to a float "
-                "dtype to accept rounding, or use sum and len"
-            ),
-        ),
-        (
-            check_integer_mean_overflow,
-            (2**53 + 1, 1),
-            OverflowError,
-            (
-                "cannot compute an exact mean of 9007199254740993 integer values with magnitude up to 1: their sums "
-                "can exceed +/-9007199254740992, the range float64 represents exactly - cast the input to a float "
-                "dtype to accept rounding, or use sum and len"
-            ),
-        ),
+        # an integer variance whose centering int64 would overflow: a plain OverflowError, a limit of the exact
+        # computation, not a value a dtype does not hold
         (
             check_integer_variance_span_overflow,
             (-(2**63), 0),

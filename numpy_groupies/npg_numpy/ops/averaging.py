@@ -8,23 +8,32 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import has_wide_longdouble, is_complex_input
-from numpy_groupies.exact import exact_integer_group_mean
+from numpy_groupies.exact import exact_integer_group_mean, exact_integer_group_sums
 from numpy_groupies.npg_numpy.ops.reductions import first_op, sum_complex_groups, sum_real_groups
 from numpy_groupies.typing import AScalar
 from numpy_groupies.validation import (
     EXACT_FLOAT64_INTEGER_LIMIT,
+    INT64_MAX,
     MEAN_OF_SCALAR,
     MOMENTS_NOT_FOR_COMPLEX,
     VARIANCE_OF_SCALAR,
-    check_integer_mean_overflow,
     check_integer_variance_span_overflow,
     is_scalar_input,
 )
+
+# the sign bit of an int64 as a uint64: flipped, it orders int64 values as uint64
+_SIGN_BIT = np.uint64(2**63)
 
 
 def _integer_bound(a: npt.NDArray[np.number]) -> int:
     """The largest magnitude in the non-empty integer array ``a``."""
     return max(int(a.max()), -int(a.min()))
+
+
+def _is_integer_sum_beyond_floats(a: npt.NDArray[np.number]) -> bool:
+    """Whether float64 may round a sum of the integer values ``a``: their number times their largest magnitude
+    passes 2**53."""
+    return a.dtype.kind in "iu" and a.size > 0 and a.size * _integer_bound(a) > EXACT_FLOAT64_INTEGER_LIMIT
 
 
 def mean_op(
@@ -37,7 +46,7 @@ def mean_op(
     if is_scalar_input(a):
         raise ValueError(MEAN_OF_SCALAR)
     # integer sums beyond 2**53 round in float64: the limb sums answer the mean exactly
-    if a.dtype.kind in "iu" and a.size and a.size * _integer_bound(a) > EXACT_FLOAT64_INTEGER_LIMIT:
+    if _is_integer_sum_beyond_floats(a):
         return cast(
             "npt.NDArray[np.inexact]",
             exact_integer_group_mean(
@@ -88,6 +97,45 @@ def _central_moments(
     return counts, s2, s3, s4
 
 
+def _order_as_unsigned(values: npt.NDArray[np.integer]) -> npt.NDArray[np.uint64]:
+    """64-bit integers as uint64 in the same order, so that the distance of two is an exact uint64: int64 with
+    the sign bit flipped, uint64 as they are."""
+    if values.dtype.kind == "u":
+        return cast("npt.NDArray[np.uint64]", values)
+    return values.view(np.uint64) ^ _SIGN_BIT
+
+
+def _scaled_deviations(
+    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.integer], size: int
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.intp]]:
+    """``t = n * x - S`` of every integer value, ``n`` the count and ``S`` the exact sum of its group, rounded to
+    float64 once, and the counts: ``n`` times the deviation of the value from the mean of its group.
+
+    With ``S = n * q + r`` (``q`` the floor of the mean, ``0 <= r < n``), ``t = n * (x - q) - r`` is formed in
+    int64 where it holds it, in python integers for the other values.
+    """
+    wide = a.astype(np.uint64 if a.dtype.kind == "u" else np.int64, copy=False)
+    totals, counts = exact_integer_group_sums(group_idx, wide, size)
+    divisors = np.maximum(counts, 1).astype(object)
+    floors = totals // divisors
+    remainders = (totals - floors * divisors).astype(np.int64)[group_idx]
+    # (the floor of a mean lies between the values: their dtype holds it)
+    values_order = _order_as_unsigned(wide)
+    floors_order = _order_as_unsigned(floors.astype(wide.dtype))[group_idx]
+    is_above = values_order >= floors_order
+    distances = np.where(is_above, values_order - floors_order, floors_order - values_order)
+    n = counts[group_idx]
+    fits = distances <= ((INT64_MAX - remainders) // n).astype(np.uint64)
+    scaled = distances[fits].astype(np.int64) * n[fits]
+    t = np.empty(a.size, dtype=np.float64)
+    t[fits] = np.where(is_above[fits], scaled, -scaled) - remainders[fits]
+    rest = ~fits
+    if rest.any():
+        rest_groups = group_idx[rest]
+        t[rest] = (n[rest].astype(object) * wide[rest].astype(object) - totals[rest_groups]).astype(np.float64)
+    return t, counts
+
+
 def _moment_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
@@ -102,14 +150,20 @@ def _moment_op(
     group without spread."""
     if is_complex_input(a):
         raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
-    if a.dtype.kind in "iu" and a.size:
-        # the powers leave the exact float64 window: refused, not rounded
-        check_integer_mean_overflow(a.size, _integer_bound(a))
-    counts, s2, s3, s4 = _central_moments(group_idx, a, size)
+    if _is_integer_sum_beyond_floats(a):
+        # float64 would round the deviations: their powers from the exact ones, ``n`` times the deviations, in
+        # which the scale of the moments cancels
+        t, counts = _scaled_deviations(group_idx, cast("npt.NDArray[np.integer]", a), size)
+        squares = t * t
+        s2 = sum_real_groups(group_idx, squares, size)
+        s_order = sum_real_groups(group_idx, squares * t if order == 3 else squares * squares, size)
+    else:
+        counts, s2, s3, s4 = _central_moments(group_idx, a, size)
+        s_order = s3 if order == 3 else s4
     present = counts > 0
     enough = counts >= order
     with np.errstate(divide="ignore", invalid="ignore"):
-        values = formula(counts.astype(np.float64), s2, s3 if order == 3 else s4)
+        values = formula(counts.astype(np.float64), s2, s_order)
     # a group without spread answers zero, as in pandas
     values = np.where(enough & (s2 == 0), 0.0, values)
     values = np.where(enough, values, np.nan)

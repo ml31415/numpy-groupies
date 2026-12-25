@@ -137,6 +137,10 @@ def _all_drivers():
         yield name, handle.driver
         if handle.mt_driver is not None:
             yield f"{name} parallel", handle.mt_driver
+        # (the drivers of integers are the ones of both variants)
+        if handle.integer_drivers is not None and not handle.nans:
+            yield f"{name} of integers", handle.integer_drivers.driver
+            yield f"{name} of integers parallel", handle.integer_drivers.mt_driver
 
 
 # every handle of the backend by its name, plain and nan variant - the kernels
@@ -250,21 +254,32 @@ def test_drivers_follow_one_contract(name):
     and the arguments of the operation in one slot - no other compiled level
     around them."""
     handle = _HANDLES[name]
-    assert handle.driver.py_func.__qualname__ == f"{name}_driver"
-    parameters = list(signature(handle.driver.py_func).parameters)
-    assert parameters[: len(_SEQUENTIAL_PARAMETERS)] == _SEQUENTIAL_PARAMETERS
-    # one parameter per argument of the operation - a composed driver has the
-    # one slot of its single argument, with the default of the operations
-    # that have none
-    own = parameters[len(_SEQUENTIAL_PARAMETERS) :]
-    n_extras = len(func_extras(name))
-    assert len(own) == n_extras or (own == ["extra"] and n_extras <= 1)
-    if handle.mt_driver is not None:
-        assert handle.mt_driver.py_func.__qualname__ == f"{name}_mt_driver"
-        parallel = signature(handle.mt_driver.py_func).parameters
-        assert list(parallel) == _PARALLEL_PARAMETERS
-        # no default: an omitted argument would be a signature of its own
-        assert all(parameter.default is Parameter.empty for parameter in parallel.values())
+    pairs = [(handle.driver, handle.mt_driver, name)]
+    if handle.integer_drivers is not None:
+        # (the drivers of integers are the ones of both variants, named after the plain one)
+        pairs.append(
+            (
+                handle.integer_drivers.driver,
+                handle.integer_drivers.mt_driver,
+                f"{handle.name.removeprefix('nan')}_integer",
+            )
+        )
+    for driver, mt_driver, prefix in pairs:
+        assert driver.py_func.__qualname__ == f"{prefix}_driver"
+        parameters = list(signature(driver.py_func).parameters)
+        assert parameters[: len(_SEQUENTIAL_PARAMETERS)] == _SEQUENTIAL_PARAMETERS
+        # one parameter per argument of the operation - a composed driver has the
+        # one slot of its single argument, with the default of the operations
+        # that have none
+        own = parameters[len(_SEQUENTIAL_PARAMETERS) :]
+        n_extras = len(func_extras(name))
+        assert len(own) == n_extras or (own == ["extra"] and n_extras <= 1)
+        if mt_driver is not None:
+            assert mt_driver.py_func.__qualname__ == f"{prefix}_mt_driver"
+            parallel = signature(mt_driver.py_func).parameters
+            assert list(parallel) == _PARALLEL_PARAMETERS
+            # no default: an omitted argument would be a signature of its own
+            assert all(parameter.default is Parameter.empty for parameter in parallel.values())
 
 
 def test_plain_and_nan_variant_of_one_operation_are_distinct():
