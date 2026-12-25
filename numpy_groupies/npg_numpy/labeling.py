@@ -18,6 +18,7 @@ from numpy_groupies.inputs import cast_into_native_order
 from numpy_groupies.labeling import (
     MISSING_VALUES,
     can_be_missing,
+    combine_dense_labels,
     find_missing_labeled,
     is_direct_span,
     resolve_missing_values,
@@ -25,7 +26,6 @@ from numpy_groupies.labeling import (
 from numpy_groupies.npg_numpy.gather import unpack
 from numpy_groupies.typing import AFillValue
 from numpy_groupies.validation import (
-    COMBINED_LABELS_TOO_MANY,
     DATETIMES_NOT_1D,
     DATETIMES_NOT_DATETIME,
     DEFAULT_FILL_VALUE,
@@ -382,16 +382,7 @@ def combine_labels(label_arrays: Sequence[npt.ArrayLike]) -> npt.NDArray[np.int6
         dense, uniques = _relabel_integer_labels(_resolve_integer_labels(arr, "combine_labels"))
         columns.append(dense)
         radices.append(uniques.shape[0])
-    # the ids by Horner's rule, the first column the most significant, so that they are ordered by the columns as
-    # they are given; in place, without a temporary array of a column
-    combined = columns[0].astype(np.int64)
-    n_ids = radices[0]
-    for dense, radix in zip(columns[1:], radices[1:]):
-        if radix > 1 and n_ids > np.iinfo(np.int64).max // radix:
-            raise OutOfRangeError(COMBINED_LABELS_TOO_MANY)
-        combined *= radix
-        combined += dense
-        n_ids *= radix
+    combined, _ = combine_dense_labels(columns, radices)
     # a row with a negative label in any column is in no group: the ids of its other labels are no matter
     is_skipped = [dense < 0 for dense in columns if dense.size and dense.min() < 0]
     if is_skipped:

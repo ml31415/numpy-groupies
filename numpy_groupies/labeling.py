@@ -1,5 +1,6 @@
 """What the labeling of the implementations and the groupby over named columns share: the values that are in no
-group, and the span of labels few enough to be taken as they are.
+group, the span of labels few enough to be taken as they are, and the ids of the combinations of several columns of
+labels.
 
 The values in no group are the ones the caller names (``missing=``), by default ``MISSING_VALUES``: the missing
 values numpy and python have.  ``None`` stands for ``None`` and the NA of pandas, a nan for every nan (a complex
@@ -14,16 +15,19 @@ from __future__ import annotations
 import datetime
 import numbers
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any, NamedTuple, cast
 
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.validation import COMBINED_LABELS_TOO_MANY, OutOfRangeError
+
 __all__ = [
     "MISSING_VALUES",
     "MissingValues",
     "can_be_missing",
+    "combine_dense_labels",
     "find_missing_labeled",
     "find_missing_objects",
     "is_direct_span",
@@ -42,6 +46,26 @@ def is_direct_span(n_labels: int, n_rows: int) -> bool:
     """Whether labels below ``n_labels`` are few enough to be taken as they are, as the index of a table of
     ``n_labels`` entries: fewer than twice the rows, or than ``_MIN_DIRECT_SPAN``."""
     return n_labels < max(2 * n_rows, _MIN_DIRECT_SPAN)
+
+
+def combine_dense_labels(
+    columns: Sequence[npt.NDArray[np.integer[Any]]], radices: Sequence[int]
+) -> tuple[npt.NDArray[np.int64], int]:
+    """The ids of the combinations of the labels of the columns, and their number: a mixed radix code, the labels
+    of a column below its radix, the first column the most significant, so that the ids are ordered by the columns
+    as they are given.  A combination that no row has leaves its id unused.  More ids than an int64 counts are
+    refused with an ``OutOfRangeError``."""
+    # by Horner's rule, in place, without a temporary array of a column
+    combined = columns[0].astype(np.int64)
+    n_ids = radices[0]
+    for labels, radix in zip(columns[1:], radices[1:]):
+        if radix > 1 and n_ids > np.iinfo(np.int64).max // radix:
+            raise OutOfRangeError(COMBINED_LABELS_TOO_MANY)
+        combined *= radix
+        # (labels of any integer dtype, an unsigned one as well: below their radix, they are exact in an int64)
+        np.add(combined, labels, out=combined, dtype=np.int64, casting="unsafe")
+        n_ids *= radix
+    return combined, n_ids
 
 
 class MissingValues(NamedTuple):

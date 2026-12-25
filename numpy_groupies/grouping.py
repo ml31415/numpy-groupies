@@ -1,5 +1,5 @@
 """The groupby over named columns: the key columns are labeled (``to_labels``), several of them combined
-(``combine_labels``), the value columns handed to ``aggregate``, and the groups answered with their keys.
+(``combine_dense_labels``), the value columns handed to ``aggregate``, and the groups answered with their keys.
 
 :class:`GroupBy` works on numpy arrays; what is special to a library is its :class:`Frame`:
 :class:`MappingFrame` here, the ones of pandas and polars in ``pandas_flavor`` and ``polars_flavor``,
@@ -18,7 +18,7 @@ import numpy.typing as npt
 
 from numpy_groupies.functions import func_argument_names
 from numpy_groupies.inputs import cast_into_native_order
-from numpy_groupies.labeling import find_missing_labeled, find_missing_objects, is_direct_span
+from numpy_groupies.labeling import combine_dense_labels, find_missing_labeled, find_missing_objects, is_direct_span
 from numpy_groupies.registry import FuncName
 from numpy_groupies.validation import (
     AGG_FUNCTION_NOT_NAMED,
@@ -58,12 +58,10 @@ _LabeledKey = tuple[npt.NDArray[Any], npt.NDArray[Any], bool]
 
 class GroupingFunctions(NamedTuple):
     """The functions of an implementation the groupby computes with, handed in where the package binds it
-    (``bind_groupby``): its ``aggregate``, its labeling of values (``to_labels``) and of several label columns
-    (``combine_labels``)."""
+    (``bind_groupby``): its ``aggregate`` and its labeling of values (``to_labels``)."""
 
     aggregate: Callable[..., Any]
     to_labels: Callable[..., Any]
-    combine_labels: Callable[..., npt.NDArray[np.int64]]
 
 
 def _to_labels(
@@ -242,7 +240,7 @@ def label_keys(
         combined, n_combinations = _combine_keys_as_grid(labeled)
         has_dropped, is_dense = False, False
     else:
-        labeled, combined, n_combinations, has_dropped = _combine_keys(functions, labeled, is_taken)
+        combined, n_combinations, has_dropped = _combine_keys(labeled)
         is_dense = False
 
     size = n_combinations + has_dropped
@@ -292,30 +290,17 @@ def _label_each_key(
     return labeled, is_taken
 
 
-def _combine_keys(
-    functions: GroupingFunctions, labeled: list[_LabeledKey], is_taken: list[bool]
-) -> tuple[list[_LabeledKey], npt.NDArray[np.int64], int, bool]:
-    """The ids of the combinations of the labels of the keys that occur (``combine_labels``: ordered by the keys,
-    the first most significant), the number of the ids, and whether rows are dropped: they have the id
-    ``n_combinations``.  The labeled keys come back with the uniques of the labels that occur, the digits of the
-    ids, as ``combine_labels`` counts them."""
-    combined = functions.combine_labels([labels for labels, _, _ in labeled])
-    n_combinations = int(combined.max()) + 1 if len(combined) else 0
+def _combine_keys(labeled: list[_LabeledKey]) -> tuple[npt.NDArray[np.int64], int, bool]:
+    """The ids of the combinations of the labels of the keys (ordered by the keys, the first most significant),
+    the number of the ids, and whether rows are dropped: they have the id ``n_combinations``."""
+    # the labels of a key are below its uniques and its label of the dropped rows, the radix of its digit
+    radices = [len(uniques) + dropped for _, uniques, dropped in labeled]
+    combined, n_combinations = combine_dense_labels([labels for labels, _, _ in labeled], radices)
     # a row is dropped where one of its keys is: the label of that key is the one after its uniques
     dropped_rows = [labels == len(uniques) for labels, uniques, dropped in labeled if dropped]
     if dropped_rows:
         combined[np.logical_or.reduce(dropped_rows)] = n_combinations
-    # every label of a labeled key occurs; of a key taken as labels, those that occur are the digits
-    digits = [_keep_occurring(key) if taken else key for key, taken in zip(labeled, is_taken)]
-    return digits, combined, n_combinations, bool(dropped_rows)
-
-
-def _keep_occurring(labeled_key: _LabeledKey) -> _LabeledKey:
-    """A key taken as labels with the uniques of the labels a row has."""
-    labels, uniques, dropped = labeled_key
-    is_occurring = np.zeros(len(uniques), dtype=bool)
-    is_occurring[labels] = True
-    return labels, uniques[is_occurring], dropped
+    return combined, n_combinations, bool(dropped_rows)
 
 
 def _combine_keys_as_grid(labeled: list[_LabeledKey]) -> tuple[npt.NDArray[np.intp], int]:
@@ -688,12 +673,10 @@ class GroupBy(Generic[TResult]):
 _PACKAGE_FUNCTIONS: list[GroupingFunctions] = []
 
 
-def bind_groupby(
-    aggregate: Callable[..., Any], to_labels: Callable[..., Any], combine_labels: Callable[..., npt.NDArray[np.int64]]
-) -> Callable[..., GroupBy[Any]]:
+def bind_groupby(aggregate: Callable[..., Any], to_labels: Callable[..., Any]) -> Callable[..., GroupBy[Any]]:
     """The ``groupby`` of the package over the aggregate and the labeling of an implementation, which the accessors
     of pandas and polars group with as well (``read_package_functions``)."""
-    functions = GroupingFunctions(aggregate, to_labels, combine_labels)
+    functions = GroupingFunctions(aggregate, to_labels)
     _PACKAGE_FUNCTIONS[:] = [functions]
 
     def groupby(

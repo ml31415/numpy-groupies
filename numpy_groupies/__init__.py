@@ -313,7 +313,7 @@ if npg_numpy is not None:
     from numpy_groupies.grouping import bind_groupby
 
     # (both bound above, as npg_numpy is there)
-    groupby = bind_groupby(aggregate, cast("ToLabels", to_labels), cast("Callable[..., Any]", combine_labels))
+    groupby = bind_groupby(aggregate, cast("ToLabels", to_labels))
 
     # pandas and polars are no dependencies and are not imported here.  Where
     # the caller has imported one already, its objects get the ``npg`` accessor
