@@ -13,6 +13,7 @@ from numpy_groupies.dtypes import (
     resolve_output_dtype_for_input,
     widen_for_fill,
 )
+from numpy_groupies.exact import exact_integer_group_mean
 from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.inputs import check_nton_shape
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
@@ -493,6 +494,26 @@ def test_integer_mean_beyond_exact_window_exact(impl, func, values, dtype, fill_
     assert_requested_dtype(impl, actual, dtype)
     desired = aggregate_ref(group_idx, values, **kwargs)
     assert_equal_by_parts(actual, desired)
+
+
+# the exact mean of flags and of integers narrower than 64 bits, at the ends of their dtype: the means of the groups
+# [first, second] and [3]. The building block is called directly, as a call of aggregate reaches it for these dtypes
+# only from millions of rows (the number of the values times their largest magnitude beyond 2**53)
+_EXACT_MEAN_OF_NARROW_VALUES = [
+    pytest.param(np.array([True, False, True]), [0.5, 1.0], id="bool"),
+    pytest.param(np.array([127, -128, 3], dtype=np.int8), [-0.5, 3.0], id="int8"),
+    pytest.param(np.array([32767, -32768, 3], dtype=np.int16), [-0.5, 3.0], id="int16"),
+    pytest.param(np.array([2**31 - 1, -(2**31), 3], dtype=np.int32), [-0.5, 3.0], id="int32"),
+    pytest.param(np.array([255, 0, 3], dtype=np.uint8), [127.5, 3.0], id="uint8"),
+    pytest.param(np.array([65535, 0, 3], dtype=np.uint16), [32767.5, 3.0], id="uint16"),
+    pytest.param(np.array([2**32 - 1, 0, 3], dtype=np.uint32), [2147483647.5, 3.0], id="uint32"),
+]
+
+
+@pytest.mark.parametrize(("values", "desired"), _EXACT_MEAN_OF_NARROW_VALUES)
+def test_exact_integer_group_mean_of_narrow_values(values, desired):
+    actual = exact_integer_group_mean(np.array([0, 0, 1]), values, 2, DEFAULT_FILL_VALUE, np.dtype(np.float64))
+    np.testing.assert_array_equal(actual, desired)
 
 
 INTEGER_DTYPES = ["bool", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"]
