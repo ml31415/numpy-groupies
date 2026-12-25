@@ -17,11 +17,10 @@ from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar
 from numpy_groupies.validation import (
+    COUNT_RESULT,
     FILL_IS_STRING_OF_ARRAY,
-    FILL_NOT_HELD,
     FILL_OUT_OF_RANGE,
     FILL_STRING_TOO_LONG,
-    HELD_FILL_KINDS,
     INT64_MAX,
     INT64_MIN,
     INTEGER_KINDS,
@@ -29,18 +28,23 @@ from numpy_groupies.validation import (
     LENGTH_MISMATCH,
     NEGATIVE_INDICES,
     NON_INTEGER_GROUP_IDX,
+    NONE_KIND,
+    OBJECT_KIND,
+    POSITION_RESULT,
     RESULT_BEYOND_MEMORY,
     RESULT_OUT_OF_RANGE,
+    SEQUENCE_KIND,
     SIZE_NOT_INTEGER,
     TEMPORAL_KINDS,
     TOO_LARGE_SIZE_PREFIX,
     LossyConversionError,
     OutOfRangeError,
+    check_fill_kind,
     check_result_fits_memory,
     check_size_fits_memory,
     count_groups,
     count_groups_fitting_memory,
-    describe_fill,
+    fill_kind_refusal,
     is_integer_dtype,
     is_numeric_dtype,
     is_string_dtype,
@@ -138,19 +142,6 @@ def resolve_numpy_dtype(dtype: Any) -> np.dtype | None:
     return nb.np.numpy_support.as_dtype(dtype)
 
 
-def is_integer_fill_type(fill_type: Any) -> bool:
-    """Whether the numba type of the fill is an integer or a bool, or asks for
-    the default: the fill of a position and of a count.  A date or a duration
-    is none."""
-    if fill_type is None or isinstance(fill_type, (nb.types.NoneType, nb.types.Integer, nb.types.Boolean)):
-        return True
-    if isinstance(fill_type, nb.types.Omitted):
-        return fill_type.value is None
-    if isinstance(fill_type, nb.types.Optional):
-        return isinstance(fill_type.type, (nb.types.Integer, nb.types.Boolean))
-    return False
-
-
 def resolve_fill_type(fill_type: Any) -> Any:
     """The type of a fill the rules are asked of: the type an optional holds,
     without a literal value."""
@@ -159,7 +150,7 @@ def resolve_fill_type(fill_type: Any) -> Any:
     return nb.types.unliteral(fill_type)
 
 
-# the kinds of the numba types of a fill value, as numpy spells them
+# the kinds of the numba types of a fill value, as numpy spells them (``validation.resolve_fill_kind``)
 _FILL_TYPE_KINDS: tuple[tuple[type, str], ...] = (
     (nb.types.Boolean, "b"),
     (nb.types.Float, "f"),
@@ -169,24 +160,41 @@ _FILL_TYPE_KINDS: tuple[tuple[type, str], ...] = (
     (nb.types.Bytes, "S"),
     (nb.types.NPDatetime, "M"),
     (nb.types.NPTimedelta, "m"),
+    (nb.types.Array, SEQUENCE_KIND),
+    (nb.types.BaseTuple, SEQUENCE_KIND),
+    (nb.types.List, SEQUENCE_KIND),
+    (nb.types.NoneType, NONE_KIND),
 )
 
 
-def resolve_fill_type_kind(fill_type: Any) -> str | None:
-    """The numpy kind of a numba fill type (``validation.resolve_fill_kind``
-    of a type); None for a sequence or an array."""
+def resolve_fill_type_kind(fill_type: Any) -> str:
+    """The kind of a numba fill type, as ``validation.resolve_fill_kind`` reads the kind of a value: the numpy
+    kind of a scalar, a sequence, None, or an object for a type of no kind."""
     if isinstance(fill_type, nb.types.Integer):
         return "i" if getattr(fill_type, "signed", True) else "u"
     for numba_type, kind in _FILL_TYPE_KINDS:
         if isinstance(fill_type, numba_type):
             return kind
-    return None
+    return OBJECT_KIND
 
 
-def describe_fill_type(fill_type: Any) -> str:
-    """What a fill value of a type is, in the words of the complaints (``validation.describe_fill``)."""
-    is_sequence = isinstance(fill_type, (nb.types.Array, nb.types.BaseTuple, nb.types.List))
-    return describe_fill(resolve_fill_type_kind(fill_type), is_sequence)
+# the results whose dtype a float fill does not widen, by its value alone (``1.0`` is a flag, ``5.0`` a
+# position): the type of jitted code does not tell it, so it is no fill of them there
+_FLOAT_TYPE_REFUSED_RESULTS = frozenset({"b", POSITION_RESULT, COUNT_RESULT})
+
+
+def check_fill_type(fill_type: Any, result: str) -> None:
+    """Refuse the type of the fill of jitted code that the result does not hold, as ``validation.check_fill_kind``
+    refuses a value: by the kind of the type, and a float among flags, positions and counts, whose value alone
+    makes it one of theirs.  A float among dates and durations is a nan, their NaT, or refused by its value when
+    the call runs (``temporal.fit_temporal_tick``, in the words of ``validation.fill_kind_refusal``).
+    """
+    fill_kind = resolve_fill_type_kind(fill_type)
+    if fill_kind == "f" and result in TEMPORAL_KINDS:
+        return
+    if fill_kind == "f" and result in _FLOAT_TYPE_REFUSED_RESULTS:
+        raise fill_kind_refusal(fill_type, fill_kind, result)
+    check_fill_kind(fill_type, fill_kind, result)
 
 
 def split_fill_words(template: str, **words: Any) -> tuple[str, str]:
@@ -242,12 +250,12 @@ def resolve_default_driver_fill(fill_default: AScalar, out_dtype: np.dtype) -> A
 def plan_fill(fill_type: Any, out_dtype: np.dtype) -> tuple[np.dtype, Callable[..., Any], tuple[Any, ...]]:
     """The dtype of the answer, the compiled function that hands the fill to
     the driver, and its plan: the rule of ``resolve_fill_plan`` asked of the
-    type of the fill, for an answer of numbers, flags or strings.
+    type of the fill, for an answer of numbers, flags or strings whose kind
+    holds it (``check_fill_type``).
 
     The type decides the widening (a float fill of integers gives float64);
     what depends on the value (a range, the length of a string) is refused at
-    run time with an ``OutOfRangeError`` or a ``LossyConversionError``, what
-    depends on the type here.
+    run time with an ``OutOfRangeError`` or a ``LossyConversionError``.
     """
     fill_type = resolve_fill_type(fill_type)
     kind = resolve_fill_type_kind(fill_type)
@@ -257,8 +265,6 @@ def plan_fill(fill_type: Any, out_dtype: np.dtype) -> tuple[np.dtype, Callable[.
         # a fraction, a nan or an infinity is no integer at all
         out_dtype = np.dtype(np.float64)
     name = name_numpy_dtype(out_dtype)
-    if kind is None or kind not in HELD_FILL_KINDS[out_dtype.kind]:
-        raise TypeError(FILL_NOT_HELD.format(fill=fill_type, fill_word=describe_fill_type(fill_type), dtype=name))
     if is_string_dtype(out_dtype):
         width = string_width(out_dtype)
         return out_dtype, fit_string_fill, (width, *split_fill_words(FILL_STRING_TOO_LONG, width=width))

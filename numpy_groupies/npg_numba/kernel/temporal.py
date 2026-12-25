@@ -21,7 +21,6 @@ from numpy_groupies.functions import func_extras
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.checks import (
     INT64_MAX,
-    describe_fill_type,
     resolve_fill_type,
     resolve_fill_type_kind,
     resolve_numpy_dtype,
@@ -38,14 +37,13 @@ from numpy_groupies.temporal import (
 from numpy_groupies.typing import AResult
 from numpy_groupies.validation import (
     FILL_CALENDAR_UNIT_NOT_COMPILED,
-    FILL_NOT_A_TEMPORAL_VALUE,
     FILL_UNIT_RATIO_NOT_COMPILED,
     KERNEL_TEMPORAL_ON_TICKS,
     KERNEL_TEMPORAL_REFUSED,
-    KIND_WORDS,
     TEMPORAL_KINDS,
     LossyConversionError,
     OutOfRangeError,
+    fill_kind_refusal,
     fill_unit_refusal,
     tick_range_refusal,
 )
@@ -143,29 +141,21 @@ def resolve_unit_ratio(fill_type: Any, out_dtype: np.dtype) -> tuple[int, int]:
 def plan_temporal_fill(
     fill_type: Any, out_dtype: np.dtype, default_is_nat: bool
 ) -> tuple[int, int, int, str, str, str]:
-    """The plan of ``fit_temporal_tick`` for ``fill_type``: the default tick,
-    the ratio of the units, and the words of the refusals at run time, with
-    the type where ``aggregate()`` names the value."""
+    """The plan of ``fit_temporal_tick`` for ``fill_type``, of a kind the answer holds (``checks.check_fill_type``):
+    the default tick, the ratio of the units, and the words of the refusals at run time, with the type where
+    ``aggregate()`` names the value."""
     fill_type = resolve_fill_type(fill_type)
-    kind = resolve_fill_type_kind(fill_type)
-    words = {
-        "fill": fill_type,
-        "fill_word": describe_fill_type(fill_type),
-        "value_word": KIND_WORDS[out_dtype.kind],
-        "dtype": out_dtype.name,
-    }
     multiply, divide = 1, 1
-    if kind == out_dtype.kind:
+    if resolve_fill_type_kind(fill_type) == out_dtype.kind:
         multiply, divide = resolve_unit_ratio(fill_type, out_dtype)
-    elif kind not in ("b", "i", "u", "f"):
-        raise TypeError(FILL_NOT_A_TEMPORAL_VALUE.format(**words))
-    # (a tick beyond int64 - an unsigned fill, a fill read in a finer unit -
-    # and a fill the unit of the values holds no whole number of ticks of,
-    # refused as temporal.check_temporal_fill refuses them)
+    # (a float that is no nan is no tick, refused when the call runs as the kind of a fill is refused; a tick
+    # beyond int64 - an unsigned fill, a fill read in a finer unit - and a fill the unit of the values holds no
+    # whole number of ticks of, refused as temporal.check_temporal_fill refuses them)
+    fraction = str(fill_kind_refusal(fill_type, "f", out_dtype.kind))
     beyond = str(tick_range_refusal(fill_type))
     inexact = str(fill_unit_refusal(fill_type, out_dtype))
     default_tick = resolve_temporal_fill_tick(None, out_dtype, default_is_nat)
-    return default_tick, multiply, divide, FILL_NOT_A_TEMPORAL_VALUE.format(**words), beyond, inexact
+    return default_tick, multiply, divide, fraction, beyond, inexact
 
 
 def fit_temporal_tick(fill_value: Any, plan: tuple[int, int, int, str, str, str]) -> int:

@@ -56,8 +56,7 @@ from numpy_groupies.validation import (
     check_callable_results_are_strings,
     check_callable_results_are_temporal,
     check_complex_dtype,
-    check_fill_kind,
-    check_filling_with_none,
+    check_fill_held,
     check_group_idx_rows,
     check_integer_variance_span_overflow,
     check_integers_fit_dtype,
@@ -68,6 +67,8 @@ from numpy_groupies.validation import (
     check_size_is_integer,
     check_string_function,
     check_topk_input,
+    resolve_dtype_result,
+    resolve_fill_result,
 )
 
 
@@ -486,6 +487,8 @@ def _resolve_fill_and_dtype(
     it where ``is_widened`` - refused where that dtype does not hold it."""
     if fill_value is DEFAULT_FILL_VALUE:
         return default_fill_value(name, out_dtype), out_dtype
+    # the kind of the fill before the dtype widens for it
+    check_fill_held(fill_value, resolve_dtype_result(out_dtype))
     if is_widened:
         out_dtype = _resolve_dtype_for_fill(out_dtype, fill_value)
     check_result_fill_value(fill_value, out_dtype, name, requested=is_requested)
@@ -1035,10 +1038,6 @@ def _check_call_before_the_loop(
     # fill, dtype and arguments before labels and values, in the entry step of the implementations; the loop
     # reads the fill as the caller gave it, in the dtype of its result
     _, kwargs = resolve_call_arguments(func if is_callers else name, fill_value, dtype, values_dtype, kwargs)
-    if is_callers and fill_value is None:
-        # None fills the result of no callable of the caller, whatever its name: the entry takes it from one named
-        # "array" (``registry.fill_value_key``)
-        check_filling_with_none("")
     if a.dtype.kind == "O":
         # a list numpy reads as objects has no dtype of its own: it is read with the values, after the fill
         a = resolve_value_column(a)
@@ -1059,9 +1058,9 @@ def _check_call_before_the_loop(
         group_idx, a.shape[-1] if a.ndim == 1 or axis is not None else None, size, skip_negative_idx, order
     )
     if values_dtype is None:
+        check_fill_held(fill_value, resolve_fill_result(func if is_callers else name, dtype, a.dtype))
         check_requested_dtype(name, dtype, a.dtype)
         if not is_callers:
-            check_fill_kind(fill_value, a.dtype)
             check_complex_dtype(a.dtype, dtype, name)
 
     if name == "topk":
@@ -1199,7 +1198,6 @@ def aggregate_ref(
         results_dtype = (
             np.dtype(dtype) if dtype is not None else _resolve_callers_dtype(func, list(results.values()), a.dtype)
         )
-        check_fill_kind(fill_value, results_dtype, CALLABLE_RESULTS_SUBJECT)
         if results_dtype.kind in TEMPORAL_KINDS:
             # dates or durations: filled as first of them, in their dtype
             fill = resolve_temporal_fill(

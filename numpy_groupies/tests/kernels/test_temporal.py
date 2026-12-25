@@ -177,8 +177,8 @@ def test_bare_kernel_returns_mean_and_median_of_durations_on_ticks(func):
 @pytest.mark.parametrize(
     ("fill_value", "error", "words"),
     [
-        (2.5, TypeError, "names no duration of timedelta64"),
-        ("5", TypeError, "names no duration of timedelta64"),
+        (2.5, TypeError, "is a float, which a result of durations does not hold"),
+        ("5", TypeError, "is a string, which a result of durations does not hold"),
     ],
     ids=["fraction", "string"],
 )
@@ -309,7 +309,7 @@ def test_bare_kernel_refuses_temporal_fill(func, fill):
     group_idx = np.array([0, 0, 2])
     a = np.array([1, 2, 3])
     kernel = getattr(npg_numba, func)
-    with pytest.raises(TypeError, match="is no number"):
+    with pytest.raises(TypeError, match=r"is a (date|duration), which a result of \w+ does not hold"):
         kernel(group_idx, a, 3, fill)
 
 
@@ -319,7 +319,7 @@ def test_bare_kernel_refuses_fill_of_other_kind(func):
     group_idx = np.array([0, 0, 2])
     a = np.array([10, 20, 30], dtype=np.int64).view("m8[s]")
     kernel = getattr(npg_numba, func)
-    with pytest.raises(TypeError, match="is a date, the values are durations"):
+    with pytest.raises(TypeError, match=r"is a date, which a result of \w+ does not hold"):
         kernel(group_idx, a, 3, np.datetime64("2000-01-01", "s"))
 
 

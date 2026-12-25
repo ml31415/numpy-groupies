@@ -16,7 +16,6 @@ from numpy_groupies.validation import (
     NON_INTEGER_GROUP_IDX,
     TEMPORAL_KINDS,
     UNPACK_FILL_MISSING,
-    check_fill_kind,
     check_indices_in_range,
     holds_nan,
 )
@@ -45,7 +44,6 @@ def resolve_gather_dtype_and_fill(
         return dtype, nan_of(dtype) if holds_nan(dtype) else DEFAULT_FILL_VALUE
     if dtype.hasobject:
         return dtype, fill_value
-    check_fill_kind(fill_value, dtype)
     return resolve_dtype_and_fill("first", dtype, fill_value, requested)
 
 

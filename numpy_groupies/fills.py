@@ -22,15 +22,13 @@ from numpy_groupies.functions import (
 from numpy_groupies.registry import FuncName, fill_value_key
 from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
-    FILL_NOT_BOOLEAN,
-    FILL_NOT_CONVERTIBLE,
     FILL_STRING_TOO_LONG,
+    NONE_RESULT_FUNCTIONS,
+    OWN_FILL_SHAPE_FUNCTIONS,
     TEMPORAL_KINDS,
     LossyConversionError,
     check_complex_dtype,
-    check_fill_is_one_value,
-    check_fill_kind,
-    check_filling_with_none,
+    check_fill_held,
     check_position_or_count_fill,
     check_requested_dtype,
     holds_nan,
@@ -39,12 +37,13 @@ from numpy_groupies.validation import (
     is_placeholder_fill,
     is_string_dtype,
     resolve_dtype_kind,
+    resolve_fill_result,
     resolve_position_or_count_fill,
     resolve_result_fill_number,
+    string_width,
 )
 
 if TYPE_CHECKING:
-    import numpy as np
     import numpy.typing as npt
 
     from numpy_groupies.typing import AFillValue, AScalar
@@ -90,10 +89,8 @@ def resolve_fill_value(
     func: str | Callable[..., AScalar], fill_value: AFillValue, dtype: npt.DTypeLike | None
 ) -> AFillValue:
     """The fill value with ``DEFAULT_FILL_VALUE`` replaced by the default of ``func`` against ``dtype``
-    (``0`` where a nan default does not fit); ``None`` is refused except for ``array``.
+    (``0`` where a nan default does not fit); any other fill as it is.
     """
-    if fill_value is None:
-        check_filling_with_none(fill_value_key(func))
     if fill_value is not DEFAULT_FILL_VALUE:
         return fill_value
     if not isinstance(func, str) and dtype is not None and resolve_dtype_kind(dtype) in TEMPORAL_KINDS:
@@ -133,12 +130,6 @@ def resolve_fill_value(
 # the checks of the fill value of a call
 
 
-def check_boolean(x: AFillValue) -> None:
-    """Refuse a fill value that is not one of the two booleans."""
-    if x not in (0, 1):
-        raise ValueError(FILL_NOT_BOOLEAN)
-
-
 def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None) -> None:
     """Refuse a fill the requested dtype does not hold, and a fill of a flag that is no flag:
     the two results known before the input.  Callables are held to their requested dtype too."""
@@ -146,7 +137,7 @@ def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.D
     if target is None or (dtype is None and fill_value is DEFAULT_FILL_VALUE):
         return
     fill = resolve_fill_value(cast("str | Callable[..., AScalar]", func_name), fill_value, target)
-    if not is_placeholder_fill(fill):
+    if not _is_no_value_of_result(func_name, fill, requested=True):
         resolve_result_fill_number(fill, target, requested=True)
 
 
@@ -185,24 +176,18 @@ def memoize_by_fill(resolve: Callable[P, R]) -> Callable[P, R]:
 def resolve_call_fill_value(
     func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None, /
 ) -> AFillValue:
-    """The fill value as the call takes it, after the checks that need no input, in this order: ``None``, the
-    kind of the fill against the values (where they have a dtype, of a named function), the integer rule of
-    positions and counts, a flag's fill of one value, the requested dtype against the function and the values
-    (``validation.check_requested_dtype``, ``validation.check_complex_dtype``), and the fill against the
-    requested dtype.
+    """The fill value as the call takes it, after the checks that need no input, in this order: the kind of the
+    fill against the result the function, the dtype asked for and the values decide (``validation.check_fill_held``
+    of ``validation.resolve_fill_result``; of a callable of the caller and of values of no dtype yet, against what
+    any result but the collection of ``array`` holds), a position or a count that is no whole number, the
+    requested dtype against the function and the values (``validation.check_requested_dtype``,
+    ``validation.check_complex_dtype``), and the fill against the requested dtype.
 
     Positions and counts take the integer the fill is decided to be
     (``validation.resolve_position_or_count_fill``).  Memoized (``memoize_by_fill``).
     """
-    if fill_value is None:
-        check_filling_with_none(fill_value_key(cast("str | Callable[..., AScalar]", func_name)))
-    if values_dtype is not None and not callable(func_name):
-        # (a callable of the caller decides the kind of its results: the fill is asked of them once it has run,
-        # ``dtypes.resolve_callable_dtype_and_fill``)
-        check_fill_kind(fill_value, values_dtype)
+    check_fill_held(fill_value, resolve_fill_result(func_name, dtype, values_dtype))
     check_position_or_count_fill(func_name, fill_value)
-    if has_flag_result(func_name):
-        check_fill_is_one_value(func_name, fill_value, bool)
     check_requested_dtype(func_name, dtype, values_dtype)
     if values_dtype is not None and not callable(func_name):
         check_complex_dtype(values_dtype, dtype, cast("str", func_name))
@@ -210,36 +195,34 @@ def resolve_call_fill_value(
     return resolve_position_or_count_fill(func_name, fill_value)
 
 
+def _is_no_value_of_result(func: object, fill_value: AFillValue, requested: bool) -> bool:
+    """Whether the fill of ``func`` is no value of its result, asked of no dtype: the collection of ``array``
+    holds any fill (``validation.ARRAY_RESULT``) where the dtype of its items is not asked for, and the empty
+    sequence of a function whose fill has a shape of its own (``OWN_FILL_SHAPE_FUNCTIONS``) is its placeholder."""
+    if not isinstance(func, str):
+        return False
+    return (func in NONE_RESULT_FUNCTIONS and not requested) or (
+        func in OWN_FILL_SHAPE_FUNCTIONS and is_placeholder_fill(fill_value)
+    )
+
+
 def check_result_fill_value(
     fill_value: AFillValue,
     dtype: npt.DTypeLike,
-    func: str | Callable[..., AScalar] | None = None,
+    func: object = None,
     *,
     requested: bool,
 ) -> None:
     """Refuse a fill value the result of ``dtype`` does not hold: its kind and a number by
-    ``resolve_result_fill_number``, a flag's fill against ``bool``; among strings a string longer than they are;
-    in any other dtype a fill numpy does not convert into it.  ``requested``: the dtype is the caller's."""
-    check_fill_is_one_value(func, fill_value, dtype)
-    if has_flag_result(func):
-        resolve_result_fill_number(fill_value, bool, requested=True)
+    ``resolve_result_fill_number`` (a flag's fill against ``bool``), among strings a string longer than they are.
+    ``requested``: the dtype is the caller's.  The empty sequence of a function whose fill has a shape of its own
+    (``OWN_FILL_SHAPE_FUNCTIONS``) is its placeholder, no value of the result; the collection of ``array`` holds any
+    fill (``validation.ARRAY_RESULT``), asked here of the dtype of its items where one is asked for."""
+    if _is_no_value_of_result(func, fill_value, requested):
         return
-    import numpy as np
-
-    number = fill_value if is_placeholder_fill(fill_value) else resolve_result_fill_number(fill_value, dtype, requested)
-    out_dtype: np.dtype = np.dtype(dtype)
-    is_sequence = isinstance(number, (list, tuple, np.ndarray))
-    if is_string_dtype(out_dtype) and not is_sequence:
+    number = resolve_result_fill_number(fill_value, bool if has_flag_result(func) else dtype, requested)
+    if is_string_dtype(dtype):
         # (its kind asked above) a string longer than the strings of the result would be cut short
-        width = out_dtype.itemsize // np.dtype("U1").itemsize
+        width = string_width(dtype)
         if len(cast("str", number)) > width:
             raise LossyConversionError(FILL_STRING_TOO_LONG.format(fill=number, width=width))
-        return
-    if issubclass(out_dtype.type, np.bool_) and not is_sequence:
-        # a sequence fill (the sorting function) is no boolean and need not be one
-        check_boolean(number)
-        return
-    try:
-        out_dtype.type(number)
-    except (ValueError, TypeError, OverflowError) as err:
-        raise ValueError(FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__)) from err

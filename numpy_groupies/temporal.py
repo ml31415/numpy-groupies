@@ -13,7 +13,7 @@ from typing import Any, NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import is_temporal_scalar, is_tick_number, scalar_dtype
+from numpy_groupies.dtypes import is_tick_number, scalar_dtype
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     resolve_fill_value,
@@ -27,11 +27,10 @@ from numpy_groupies.validation import (
     TEMPORAL_FUNCTION_REFUSED,
     VALUES_DTYPE_FUNCTIONS,
     VALUES_SUBJECT,
-    check_fill_kind,
+    check_fill_held,
     check_scalar_input,
     fill_unit_refusal,
     resolve_result_fill_number,
-    temporal_fill_refusal,
     tick_range_refusal,
 )
 
@@ -158,23 +157,19 @@ def _is_default_missing_fill(fill_value: Any) -> bool:
 def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype, subject: str = VALUES_SUBJECT) -> None:
     """Refuse a fill that names no date or duration.
 
-    Taken: a same-kind temporal value (any unit), an int64 tick, the default, ``None`` or a nan. A fraction, string or
-    sequence is a TypeError; a tick beyond int64 is an OutOfRangeError, an inexact unit a
-    LossyConversionError. ``subject`` names what ``a_dtype`` is of in the refusals: the values, or the results
-    of a callable.
+    Taken: a same-kind temporal value (any unit), an int64 tick, the default, ``None`` or a nan. A fill of another
+    kind (a fraction, a string, a sequence) is the TypeError of ``validation.check_fill_held``; a tick beyond int64
+    is an OutOfRangeError, an inexact unit a LossyConversionError. ``subject`` names what ``a_dtype`` is of in the
+    refusals: the values, or the results of a callable.
     """
-    if is_temporal_scalar(fill_value):
-        check_fill_kind(fill_value, a_dtype, subject)
+    if _is_default_missing_fill(fill_value):
+        return
+    check_fill_held(fill_value, a_dtype.kind)
     if is_tick_number(fill_value):
         # the ticks are int64 and widen for no fill
         resolve_result_fill_number(fill_value, np.int64, requested=True)
         return
-    if is_temporal_scalar(fill_value):
-        resolve_temporal_value_tick(fill_value, a_dtype, subject)
-        return
-    if _is_default_missing_fill(fill_value):
-        return
-    raise temporal_fill_refusal(fill_value, a_dtype)
+    resolve_temporal_value_tick(fill_value, a_dtype, subject)
 
 
 def check_temporal_function(funcname: str, a_dtype: np.dtype) -> None:
@@ -195,7 +190,11 @@ def check_temporal_position_fill(func_name: object, fill_value: AFillValue, dtyp
 
     Example: argmax of dates with ``fill_value=2**63`` is an OutOfRangeError.
     """
-    if dtype is None and (has_position_result(func_name) or has_count_result(func_name)):
+    if (
+        dtype is None
+        and fill_value is not DEFAULT_FILL_VALUE
+        and (has_position_result(func_name) or has_count_result(func_name))
+    ):
         resolve_result_fill_number(fill_value, np.intp, requested=True)
 
 

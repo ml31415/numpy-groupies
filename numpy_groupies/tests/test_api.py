@@ -42,7 +42,6 @@ from numpy_groupies.validation import (
     AXIS_GROUP_IDX_NOT_BROADCAST,
     AXIS_TOO_LARGE,
     CALLABLE_TAKES_NO_ARGUMENT,
-    FILL_NONE_NOT_HELD,
     FUNC_NOT_A_FUNCTION,
     FUNCTION_TAKES_NO_ARGUMENT,
     GROUP_IDX_TOO_MANY_DIMS,
@@ -1177,5 +1176,5 @@ def test_none_is_refused_where_no_result_holds_it(impl, func):
     """``fill_value=None`` is a value only an object answer holds; the default is ``DEFAULT_FILL_VALUE``."""
     labels = np.array([0, 2])
     a = np.array([1.0, 2.0])  # group 1 is never named
-    with pytest.raises(TypeError, match=re.escape(FILL_NONE_NOT_HELD)):
+    with pytest.raises(TypeError, match=re.escape("fill_value None is no value, which a result of ")):
         impl.aggregate(labels, a, func=func, size=3, fill_value=None)

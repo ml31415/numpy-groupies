@@ -21,8 +21,6 @@ from numpy_groupies.tests.kernels.helpers import (
     INT_A,
 )
 from numpy_groupies.validation import (
-    FILL_NOT_COUNT,
-    FILL_NOT_POSITION,
     KERNEL_TEMPORAL_NOT_TAKEN,
     LENGTH_MISMATCH,
     LENGTH_MISMATCH_OR_SCALAR,
@@ -277,17 +275,16 @@ def _fill_caller(kernel_name):
 
 @pytest.mark.parametrize("style", [FROM_PYTHON, FROM_JITTED])
 @pytest.mark.parametrize(
-    ("kernel_name", "message"),
-    [("argmax", FILL_NOT_POSITION), ("nanargmin", FILL_NOT_POSITION), ("len", FILL_NOT_COUNT)],
+    ("kernel_name", "result"),
+    [("argmax", "positions"), ("nanargmin", "positions"), ("len", "counts")],
     ids=["argmax", "nanargmin", "len"],
 )
-def test_kernel_refuses_duration_as_fill_of_position_or_count(kernel_name, message, style):
+def test_kernel_refuses_duration_as_fill_of_position_or_count(kernel_name, result, style):
     """A kernel called on its own refuses a duration as the fill of a position
-    or a count of durations, in the words of the integer rule: no temporal
-    operation stands before a kernel, as it stands before ``aggregate()`` and
-    refuses it in words of its own, and the tick would be read as the fill."""
+    or a count of durations, in the words of every fill of another kind, as
+    ``aggregate()`` does: the tick would be read as the fill."""
     # (jitted code names the fill by its type, python by its value)
-    words = message.partition("{fill!r}")[0].format(func=kernel_name)
+    words = f"is a duration, which a result of {result} does not hold"
     with pytest.raises(TypeError, match=re.escape(words)):
         _call_kernel(style, kernel_name, FLOAT_A.astype("m8[s]"), np.timedelta64(5, "s"))
 

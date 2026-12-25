@@ -24,7 +24,6 @@ import numpy_groupies as npg
 from numpy_groupies import validation
 from numpy_groupies.dtypes import resolve_callable_dtype_and_fill, resolve_held_fill
 from numpy_groupies.fills import (
-    check_boolean,
     check_requested_fill,
     check_result_fill_value,
     resolve_call_fill_value,
@@ -34,19 +33,20 @@ from numpy_groupies.npg_numba.kernel.temporal import resolve_unit_ratio
 from numpy_groupies.npg_numpy.gather import check_rows_in_no_group_filled
 from numpy_groupies.tests.helpers import assert_refuses_alike, compose_import_blocker, numba_only
 from numpy_groupies.validation import (
+    ARRAY_RESULT,
     CALLABLE_RESULTS_SUBJECT,
+    COUNT_RESULT,
     DEFAULT_FILL_VALUE,
+    POSITION_RESULT,
     RESULT_BYTES_LIMIT,
-    VALUES_SUBJECT,
+    UNKNOWN_RESULT,
     LossyConversionError,
     OutOfRangeError,
     byte_order_refusal,
     check_callable_results_are_strings,
     check_callable_results_are_temporal,
     check_complex_dtype,
-    check_fill_is_one_value,
-    check_fill_kind,
-    check_filling_with_none,
+    check_fill_held,
     check_function_arguments,
     check_group_idx_rows,
     check_indices_in_range,
@@ -79,6 +79,7 @@ from numpy_groupies.validation import (
     resolve_dtype_kind,
     resolve_fill_kind,
     resolve_fill_number,
+    resolve_fill_result,
     resolve_float_range,
     resolve_integer_range,
     resolve_position_or_count_fill,
@@ -186,12 +187,12 @@ def test_resolve_python_number_type_refuses(dtype, name):
         (np.datetime64(1, "D"), "M"),
         (np.datetime64("NaT", "s"), "M"),
         (np.timedelta64(1, "s"), "m"),
-        ([1, 2], None),
-        ((1, 2), None),
-        (np.array(5), None),
-        (np.array([5]), None),
-        (None, None),
-        (Fraction(1, 3), None),
+        ([1, 2], "sequence"),
+        ((1, 2), "sequence"),
+        (np.array(5), "i"),
+        (np.array([5]), "sequence"),
+        (None, "None"),
+        (Fraction(1, 3), "O"),
     ],
     ids=_named,
 )
@@ -300,10 +301,9 @@ def test_string_width():
         (0.0, bool, True, 0),
         (5 + 0j, np.float64, False, 5.0),
         (3 - 0j, np.int8, True, 3),
-        # among numbers dates, durations, sequences and None have rules of their own, as results of other kinds
-        (np.datetime64(1, "D"), np.int64, True, np.datetime64(1, "D")),
-        ([], np.int64, True, []),
-        (None, np.float64, True, None),
+        # the fill of a flag, as a flag is read (a whole float of the range of bool too)
+        (1.0, bool, True, 1),
+        # an object result holds any value
         (5, object, True, 5),
         # a string among strings, of any length (the length is the caller's to ask)
         ("abcd", "U3", True, "abcd"),
@@ -344,10 +344,10 @@ def test_resolve_result_fill_number_takes(fill, dtype, requested, desired):
             np.float64,
             False,
             TypeError,
-            "fill_value (5+1j) is a complex number, which a result of float64 does not hold",
+            "fill_value (5+1j) is a complex number, which a result of floats does not hold",
         ),
-        (1j, "float32", True, TypeError, "fill_value 1j is a complex number, which a result of float32 does not hold"),
-        (1j, np.int8, True, TypeError, "fill_value 1j is a complex number, which a result of int8 does not hold"),
+        (1j, "float32", True, TypeError, "fill_value 1j is a complex number, which a result of floats does not hold"),
+        (1j, np.int8, True, TypeError, "fill_value 1j is a complex number, which a result of integers does not hold"),
         (2.0, bool, True, OutOfRangeError, "fill_value 2.0 is out of the range of bool, 0 to 1"),
         (
             0.5,
@@ -360,13 +360,24 @@ def test_resolve_result_fill_number_takes(fill, dtype, requested, desired):
         (np.inf, np.int8, True, OutOfRangeError, "fill_value inf is out of the range of int8, -128 to 127"),
         (-np.inf, bool, True, OutOfRangeError, "fill_value -inf is out of the range of bool, 0 to 1"),
         (300.0, np.int8, True, OutOfRangeError, "fill_value 300.0 is out of the range of int8, -128 to 127"),
-        ("x", np.float64, False, TypeError, "fill_value 'x' is a string, which a result of float64 does not hold"),
+        ("x", np.float64, False, TypeError, "fill_value 'x' is a string, which a result of floats does not hold"),
         # a result of strings holds strings alone
-        (None, "U3", True, TypeError, "fill_value None is a value, which a result of <U3 does not hold"),
-        (b"1", np.int8, True, TypeError, "fill_value b'1' is a byte string, which a result of int8 does not hold"),
+        (None, "U3", True, TypeError, "fill_value None is no value, which a result of strings does not hold"),
+        (b"1", np.int8, True, TypeError, "fill_value b'1' is a byte string, which a result of integers does not hold"),
+        # a result of numbers or flags holds no date, no duration, no sequence and no None
+        (
+            np.datetime64(1, "D"),
+            np.int64,
+            True,
+            TypeError,
+            "fill_value np.datetime64('1970-01-02') is a date, which a result of integers does not hold",
+        ),
+        ([], np.int64, True, TypeError, "fill_value [] is a sequence, which a result of integers does not hold"),
+        (None, np.float64, True, TypeError, "fill_value None is no value, which a result of floats does not hold"),
+        (None, bool, True, TypeError, "fill_value None is no value, which a result of flags does not hold"),
         (300, np.int8, True, OutOfRangeError, "fill_value 300 is out of the range of int8, -128 to 127"),
         (300, "i1", True, OutOfRangeError, "fill_value 300 is out of the range of int8, -128 to 127"),
-        (1j, "f4", True, TypeError, "fill_value 1j is a complex number, which a result of float32 does not hold"),
+        (1j, "f4", True, TypeError, "fill_value 1j is a complex number, which a result of floats does not hold"),
         (300, np.int8, False, OutOfRangeError, "fill_value 300 is out of the range of int8, -128 to 127"),
         (-1, "uint8", True, OutOfRangeError, "fill_value -1 is out of the range of uint8, 0 to 255"),
         (256, "uint8", True, OutOfRangeError, "fill_value 256 is out of the range of uint8, 0 to 255"),
@@ -449,75 +460,97 @@ def test_resolve_result_fill_number_refuses(fill, dtype, requested, error, messa
 
 
 @pytest.mark.parametrize(
-    ("fill", "values"),
+    ("fill", "result"),
     [
-        (5, np.dtype("float64")),
-        (np.datetime64(1, "D"), np.dtype("M8[s]")),
-        (np.timedelta64(1, "s"), np.dtype("m8[ms]")),
-        (np.datetime64(1, "D"), np.dtype(object)),
-        (np.datetime64(1, "D"), np.dtype("U3")),
-        (np.datetime64(1, "D"), np.dtype("S3")),
-        (None, np.dtype("float64")),
-        # the python types of values that hold no number, as their numpy dtypes
-        (np.datetime64(1, "D"), str),
-        (np.timedelta64(1, "s"), object),
+        (5, "f"),
+        (np.datetime64(1, "D"), "M"),
+        (np.timedelta64(1, "s"), "m"),
+        (np.datetime64(1, "D"), "O"),
+        (np.timedelta64(1, "s"), "O"),
+        # the result of values of no kind the table has (bytes) is decided after the input
+        (np.datetime64(1, "D"), UNKNOWN_RESULT),
+        # one value of numbers or flags, a 0-d array the scalar it holds; a date among dates
+        (5, "i"),
+        (np.array(5), "i"),
+        (False, "b"),
+        (np.datetime64(1, "s"), "M"),
+        # the fill of the sort and of a callable of the caller is asked of their result after the input, the
+        # collection of array holds any fill
+        ([], UNKNOWN_RESULT),
+        ([1, 2], UNKNOWN_RESULT),
+        ([1, 2], ARRAY_RESULT),
     ],
     ids=_named,
 )
-def test_check_fill_kind_takes(fill, values):
-    check_fill_kind(fill, values)
+def test_check_fill_held_takes(fill, result):
+    check_fill_held(fill, result)
 
 
 @pytest.mark.parametrize(
-    ("fill", "values", "subject", "words"),
+    ("fill", "result", "words"),
     [
-        (
-            np.datetime64(1, "D"),
-            np.dtype("float64"),
-            VALUES_SUBJECT,
-            "is a date, the values are numbers (float64) - a date is no number",
-        ),
-        (
-            np.timedelta64(5, "s"),
-            np.dtype("M8[D]"),
-            VALUES_SUBJECT,
-            "is a duration, the values are dates (datetime64[D]) - a duration is no date",
-        ),
-        (
-            np.datetime64(1, "D"),
-            float,
-            VALUES_SUBJECT,
-            "is a date, the values are numbers (float) - a date is no number",
-        ),
-        (np.datetime64(1, "D"), int, VALUES_SUBJECT, "is a date, the values are numbers (int) - a date is no number"),
-        (
-            np.datetime64(1, "D"),
-            np.dtype(bool),
-            VALUES_SUBJECT,
-            "is a date, the values are numbers (bool) - a date is no number",
-        ),
-        (
-            np.timedelta64(5, "s"),
-            np.dtype("complex128"),
-            VALUES_SUBJECT,
-            "is a duration, the values are numbers (complex128) - a duration is no number",
-        ),
-        # the fill of a callable of the caller, asked of its results
-        (
-            np.datetime64(1, "D"),
-            np.dtype("int64"),
-            CALLABLE_RESULTS_SUBJECT,
-            "is a date, the results of the callable are numbers (int64) - a date is no number",
-        ),
+        (np.datetime64(1, "D"), "f", "is a date, which a result of floats does not hold"),
+        (np.timedelta64(5, "s"), "M", "is a duration, which a result of dates does not hold"),
+        (np.datetime64(1, "D"), "i", "is a date, which a result of integers does not hold"),
+        (np.datetime64(1, "D"), "b", "is a date, which a result of flags does not hold"),
+        (np.timedelta64(5, "s"), "c", "is a duration, which a result of complex numbers does not hold"),
+        (np.datetime64(1, "s"), "b", "is a date, which a result of flags does not hold"),
+        (np.timedelta64(5, "s"), "b", "is a duration, which a result of flags does not hold"),
+        (np.datetime64(1, "D"), "U", "is a date, which a result of strings does not hold"),
+        # a fill is one value: no sequence for a result of one value per group
+        ([1, 2], "i", "is a sequence, which a result of integers does not hold"),
+        ((1,), "f", "is a sequence, which a result of floats does not hold"),
+        ([1.0], "f", "is a sequence, which a result of floats does not hold"),
+        (np.array([True]), "b", "is a sequence, which a result of flags does not hold"),
+        (["a"], "U", "is a sequence, which a result of strings does not hold"),
+        # a string among numbers, and None for every result but the collection of array
+        ("ab", "i", "is a string, which a result of integers does not hold"),
+        (None, "f", "is no value, which a result of floats does not hold"),
+        (None, UNKNOWN_RESULT, "is no value, which a result of values does not hold"),
+        # the fill of a position or a count is a number
+        ("x", POSITION_RESULT, "is a string, which a result of positions does not hold"),
+        (1 + 1j, COUNT_RESULT, "is a complex number, which a result of counts does not hold"),
+        (b"1", COUNT_RESULT, "is a byte string, which a result of counts does not hold"),
+        ([1], COUNT_RESULT, "is a sequence, which a result of counts does not hold"),
+        (np.timedelta64(5, "s"), POSITION_RESULT, "is a duration, which a result of positions does not hold"),
+        (np.datetime64(7, "D"), COUNT_RESULT, "is a date, which a result of counts does not hold"),
     ],
     ids=_named,
 )
-def test_check_fill_kind_refuses(fill, values, subject, words):
-    """A date and a duration are no value of numbers, and the one no value of
-    the other (the fill is named as numpy prints it)."""
+def test_check_fill_held_refuses(fill, result, words):
+    """A fill of a kind the result does not hold is one ``TypeError``, whatever the kinds (the fill is named as
+    numpy prints it)."""
     with pytest.raises(TypeError) as raised:
-        check_fill_kind(fill, values, subject)
+        check_fill_held(fill, result)
+    assert raised.type is TypeError
     assert str(raised.value) == f"fill_value {fill!r} {words}"
+
+
+@pytest.mark.parametrize(
+    ("func", "dtype", "values", "desired"),
+    [
+        # the result the function decides, whatever the dtype and the values
+        ("argmax", np.float64, np.dtype("M8[D]"), POSITION_RESULT),
+        ("nanlen", None, np.dtype("float64"), COUNT_RESULT),
+        ("anynan", None, np.dtype("float64"), "b"),
+        ("array", "U3", np.dtype("U3"), ARRAY_RESULT),
+        # the dtype asked for, else the result of the function of the values: of their dtype or python type
+        ("first", np.float64, np.dtype("U3"), "f"),
+        ("mean", None, np.dtype("int64"), "f"),
+        ("first", None, str, "U"),
+        ("first", None, float, "f"),
+        ("first", None, int, "i"),
+        # decided after the input: of values of no dtype or of a kind the table has not, of a callable of the
+        # caller, and of a function whose fill has a shape of its own
+        ("sum", None, None, UNKNOWN_RESULT),
+        ("sum", None, np.dtype("S3"), UNKNOWN_RESULT),
+        (np.ptp, None, np.dtype("int64"), UNKNOWN_RESULT),
+        ("sort", None, np.dtype("int64"), UNKNOWN_RESULT),
+    ],
+    ids=_named,
+)
+def test_resolve_fill_result(func, dtype, values, desired):
+    assert resolve_fill_result(func, dtype, values) == desired
 
 
 @pytest.mark.parametrize(
@@ -546,12 +579,9 @@ def test_check_fill_kind_refuses(fill, values, subject, words):
         ),
         (
             fill_kind_refusal,
-            ("fill_value np.timedelta64(1,'s')", "m", np.dtype("M8[s]"), None, CALLABLE_RESULTS_SUBJECT),
+            (np.timedelta64(1, "s"), "m", "M"),
             TypeError,
-            (
-                "fill_value np.timedelta64(1,'s') is a duration, the results of the callable are dates "
-                "(datetime64[s]) - a duration is no date"
-            ),
+            "fill_value np.timedelta64(1,'s') is a duration, which a result of dates does not hold",
         ),
         # an object column of values holding no string
         (
@@ -642,157 +672,48 @@ def test_resolve_position_or_count_fill(func, fill, desired):
 
 
 @pytest.mark.parametrize(
-    ("func", "fill", "is_kernel", "error", "message"),
+    ("func", "fill", "error", "message"),
     [
         (
             "argmax",
             5.5,
-            False,
             LossyConversionError,
             "argmax answers the position of a row - fill_value must be an integer, not 5.5",
         ),
         (
             "nanargmin",
             np.nan,
-            False,
             LossyConversionError,
             "nanargmin answers the position of a row - fill_value must be an integer, not nan",
         ),
         (
             "argmax",
             -np.inf,
-            False,
             OutOfRangeError,
             "argmax answers the position of a row - fill_value must be an integer, not -inf",
         ),
         (
             "len",
             1.5 + 0j,
-            False,
             LossyConversionError,
             "len answers a count of rows - fill_value must be an integer, not (1.5+0j)",
         ),
         (
-            "nanargmax",
-            "x",
-            False,
-            TypeError,
-            "nanargmax answers the position of a row - fill_value must be an integer, not 'x'",
-        ),
-        ("len", 1 + 1j, False, TypeError, "len answers a count of rows - fill_value must be an integer, not (1+1j)"),
-        ("len", b"1", False, TypeError, "len answers a count of rows - fill_value must be an integer, not b'1'"),
-        (
             "nunique",
             np.inf,
-            False,
             OutOfRangeError,
             "nunique answers a count of rows - fill_value must be an integer, not inf",
         ),
-        (
-            "nannunique",
-            [1],
-            False,
-            TypeError,
-            "nannunique answers a count of rows - fill_value must be an integer, not [1]",
-        ),
-        (
-            "argmin",
-            np.timedelta64(5, "s"),
-            True,
-            TypeError,
-            f"argmin answers the position of a row - fill_value must be an integer, not {np.timedelta64(5, 's')!r}",
-        ),
-        # a date or a duration whatever the values, in the words of the temporal operation
-        (
-            "argmax",
-            np.timedelta64(5, "s"),
-            False,
-            TypeError,
-            (
-                "aggregate 'argmax' answers the position of every group, not a temporal value - "
-                f"fill_value {np.timedelta64(5, 's')!r} is a duration, which names no position"
-            ),
-        ),
-        (
-            "nanlen",
-            np.datetime64(7, "D"),
-            False,
-            TypeError,
-            (
-                "aggregate 'nanlen' answers the count of every group, not a temporal value - "
-                f"fill_value {np.datetime64(7, 'D')!r} is a date, which names no count"
-            ),
-        ),
     ],
     ids=_named,
 )
-def test_check_position_or_count_fill_refuses(func, fill, is_kernel, error, message):
-    """The fill of a position and of a count is a whole number: a fill that is
-    no number is a ``TypeError``, a number that is no whole one a
-    ``LossyConversionError``."""
+def test_check_position_or_count_fill_refuses(func, fill, error, message):
+    """The fill of a position and of a count is a whole number: a number that is no whole one is a
+    ``LossyConversionError``, an infinity an ``OutOfRangeError`` (one of another kind: ``check_fill_held``)."""
     assert position_or_count_refusal(func) is not None
     with pytest.raises(error) as raised:
-        check_position_or_count_fill(func, fill, is_kernel)
+        check_position_or_count_fill(func, fill)
     assert raised.type is error
-    assert str(raised.value) == message
-
-
-@pytest.mark.parametrize(
-    ("func", "fill", "dtype"),
-    [
-        ("sum", 5, np.int64),
-        ("sum", np.array(5), np.int64),
-        ("anynan", False, bool),
-        ("max", np.datetime64(1, "s"), "M8[s]"),
-        # the sort, the collection and a callable have rules of their own
-        ("sort", [], np.int64),
-        ("array", [1, 2], object),
-        (np.ptp, [1, 2], np.int64),
-        ("first", ["a"], "U3"),
-        # a string is one value, and a date one of a number: refused by the rules of their kinds
-        ("sum", "ab", np.int64),
-        ("sum", np.datetime64(1, "D"), np.int64),
-    ],
-    ids=_named,
-)
-def test_check_fill_is_one_value_takes(func, fill, dtype):
-    check_fill_is_one_value(func, fill, dtype)
-
-
-@pytest.mark.parametrize(
-    ("func", "fill", "dtype", "message"),
-    [
-        ("sum", [1, 2], np.int64, "fill_value [1, 2] is a sequence, which a result of int64 does not hold"),
-        ("cumsum", (1,), "f4", "fill_value (1,) is a sequence, which a result of float32 does not hold"),
-        ("nanmean", [1.0], float, "fill_value [1.0] is a sequence, which a result of float64 does not hold"),
-        # a topk fills every empty place of a group with the one value
-        ("topk", [1, 2], np.int64, "fill_value [1, 2] is a sequence, which a result of int64 does not hold"),
-        (
-            "any",
-            np.array([True]),
-            bool,
-            "fill_value array([ True]) is a sequence, which a result of bool does not hold",
-        ),
-        (
-            "anynan",
-            np.datetime64(1, "s"),
-            bool,
-            "fill_value np.datetime64('1970-01-01T00:00:01') is a date, which a result of bool does not hold",
-        ),
-        (
-            "nanall",
-            np.timedelta64(5, "s"),
-            np.int64,
-            "fill_value np.timedelta64(5,'s') is a duration, which a result of bool does not hold",
-        ),
-    ],
-    ids=_named,
-)
-def test_check_fill_is_one_value_refuses(func, fill, dtype, message):
-    """A result of numbers or flags holds one value per group: no sequence,
-    and a flag no date and no duration."""
-    with pytest.raises(TypeError) as raised:
-        check_fill_is_one_value(func, fill, dtype)
     assert str(raised.value) == message
 
 
@@ -1415,7 +1336,6 @@ def test_check_integers_fit_dtype_refuses(values, dtype, message):
 @pytest.mark.parametrize(
     ("check", "arguments"),
     [
-        (check_filling_with_none, ("array",)),
         (check_scalar_input, ("sum",)),
         (check_scalar_input, ("prod",)),
         (check_scalar_input, ("len",)),
@@ -1428,10 +1348,6 @@ def test_check_integers_fit_dtype_refuses(values, dtype, message):
         (check_string_function, ("array",)),
         (check_string_function, ("mode",)),
         pytest.param(check_string_function, (last_value,), id="check_string_function-a callable"),
-        (check_boolean, (0,)),
-        (check_boolean, (True,)),
-        (check_boolean, (np.True_,)),
-        (check_boolean, (1.0,)),
         (check_quantile_arguments, ("quantile", 0, "linear")),
         (check_quantile_arguments, ("quantile", 1.0, "nearest")),
         (check_quantile_arguments, ("nanquantile", np.float32(0.5), "higher")),
@@ -1487,25 +1403,6 @@ def test_check_takes(check, arguments):
 @pytest.mark.parametrize(
     ("check", "arguments", "error", "message"),
     [
-        # ``None`` fills the object answer of the collecting function alone (a callable's key is its name)
-        (
-            check_filling_with_none,
-            ("sum",),
-            TypeError,
-            (
-                "fill_value=None fills an object result, which is what func='array' returns and no other function "
-                "does (the default of a function is asked for with DEFAULT_FILL_VALUE)"
-            ),
-        ),
-        (
-            check_filling_with_none,
-            ("last_value",),
-            TypeError,
-            (
-                "fill_value=None fills an object result, which is what func='array' returns and no other function "
-                "does (the default of a function is asked for with DEFAULT_FILL_VALUE)"
-            ),
-        ),
         # a single value stands for the values of a function that needs no more than the number of rows
         (check_scalar_input, ("mean",), ValueError, "scalar inputs are supported only for 'sum', 'prod' and 'len'"),
         (check_scalar_input, ("nansum",), ValueError, "scalar inputs are supported only for 'sum', 'prod' and 'len'"),
@@ -1527,10 +1424,6 @@ def test_check_takes(check, arguments):
                 "len, nunique, max, min, argmax, argmin, sort, array, topk, mode"
             ),
         ),
-        (check_boolean, (2,), ValueError, "Value not boolean"),
-        (check_boolean, (-1,), ValueError, "Value not boolean"),
-        (check_boolean, (0.5,), ValueError, "Value not boolean"),
-        (check_boolean, (None,), ValueError, "Value not boolean"),
         # a call wrong in the quantile and in the method is refused for the quantile
         (
             check_quantile_arguments,
@@ -2054,20 +1947,34 @@ def test_check_result_fill_value_takes(func, fill, dtype, requested):
             "the fill value 'abcd' is longer than the strings of the result (3 characters)",
         ),
         # and nothing but a string (an empty sequence is the placeholder of sort and array)
-        ("first", 5, "U3", False, TypeError, "fill_value 5 is an integer, which a result of <U3 does not hold"),
-        ("first", np.nan, "U3", False, TypeError, "fill_value nan is a float, which a result of <U3 does not hold"),
+        ("first", 5, "U3", False, TypeError, "fill_value 5 is an integer, which a result of strings does not hold"),
+        ("first", np.nan, "U3", False, TypeError, "fill_value nan is a float, which a result of strings does not hold"),
         (
             "first",
             np.datetime64(1, "D"),
             "U3",
             False,
             TypeError,
-            "fill_value np.datetime64('1970-01-02') is a date, which a result of <U3 does not hold",
+            "fill_value np.datetime64('1970-01-02') is a date, which a result of strings does not hold",
         ),
-        ("sort", ["a"], "U3", False, TypeError, "fill_value ['a'] is a sequence, which a result of <U3 does not hold"),
-        # in any other dtype a fill numpy converts into it
-        ("array", None, bool, False, ValueError, "Value not boolean"),
-        ("array", None, np.int64, False, ValueError, "fill_value must be convertible into int64"),
+        (
+            "sort",
+            ["a"],
+            "U3",
+            False,
+            TypeError,
+            "fill_value ['a'] is a sequence, which a result of strings does not hold",
+        ),
+        # the items of array in a dtype asked for hold the kinds of that dtype
+        ("array", None, bool, True, TypeError, "fill_value None is no value, which a result of flags does not hold"),
+        (
+            "array",
+            None,
+            np.int64,
+            True,
+            TypeError,
+            "fill_value None is no value, which a result of integers does not hold",
+        ),
     ],
     ids=_named,
 )
@@ -2140,20 +2047,10 @@ def test_resolve_held_fill(dtype, fill, desired):
 @pytest.mark.parametrize(
     ("call", "check"),
     [
-        pytest.param(
-            lambda: resolve_fill_value("sum", None, np.int64),
-            lambda: check_filling_with_none("sum"),
-            id="resolve_fill_value-None",
-        ),
-        pytest.param(
-            lambda: resolve_fill_value(last_value, None, np.float64),
-            lambda: check_filling_with_none("last_value"),
-            id="resolve_fill_value-None of a callable",
-        ),
         # the fill of a dtype asked for, the default of the function too, and of a flag without one
         pytest.param(
             lambda: check_requested_fill("sum", None, np.int64),
-            lambda: check_filling_with_none("sum"),
+            lambda: check_fill_held(None, "i"),
             id="check_requested_fill-None",
         ),
         pytest.param(
@@ -2171,16 +2068,16 @@ def test_resolve_held_fill(dtype, fill, desired):
             lambda: resolve_result_fill_number(2, bool, True),
             id="check_requested_fill-flag",
         ),
-        # in their order: None, the kind of the fill against the values, the fill of a position, a flag's fill of
-        # one value, the dtype asked for, the fill against it - each row also wrong in a later check
+        # in their order: the kind of the fill against the result (None, a date, a sequence of a flag), the fill
+        # of a position, the dtype asked for, the fill against it - each row also wrong in a later check
         pytest.param(
             lambda: resolve_call_fill_value("sum", None, "M8[D]", np.dtype("float64")),
-            lambda: check_filling_with_none("sum"),
+            lambda: check_fill_held(None, "M"),
             id="resolve_call_fill_value-None",
         ),
         pytest.param(
-            lambda: resolve_call_fill_value("sum", np.datetime64(1, "D"), "M8[D]", np.dtype("float64")),
-            lambda: check_fill_kind(np.datetime64(1, "D"), np.dtype("float64")),
+            lambda: resolve_call_fill_value("sum", np.datetime64(1, "D"), "U5", np.dtype("float64")),
+            lambda: check_fill_held(np.datetime64(1, "D"), "U"),
             id="resolve_call_fill_value-fill kind",
         ),
         pytest.param(
@@ -2190,7 +2087,7 @@ def test_resolve_held_fill(dtype, fill, desired):
         ),
         pytest.param(
             lambda: resolve_call_fill_value("any", [1], np.float64, np.dtype("float64")),
-            lambda: check_fill_is_one_value("any", [1], bool),
+            lambda: check_fill_held([1], "b"),
             id="resolve_call_fill_value-flag",
         ),
         pytest.param(
@@ -2211,7 +2108,7 @@ def test_resolve_held_fill(dtype, fill, desired):
         ),
         pytest.param(
             lambda: check_result_fill_value([1], np.int64, "sum", requested=False),
-            lambda: check_fill_is_one_value("sum", [1], np.int64),
+            lambda: check_fill_held([1], "i"),
             id="check_result_fill_value-sequence",
         ),
         pytest.param(
@@ -2240,7 +2137,7 @@ def test_resolve_held_fill(dtype, fill, desired):
             lambda: resolve_callable_dtype_and_fill(
                 last_value, None, np.dtype("f8"), np.dtype("f8"), np.datetime64(1, "D")
             ),
-            lambda: check_fill_kind(np.datetime64(1, "D"), np.dtype("f8"), CALLABLE_RESULTS_SUBJECT),
+            lambda: check_fill_held(np.datetime64(1, "D"), "f"),
             id="resolve_callable_dtype_and_fill-date",
         ),
         # the dtype asked for of a callable of the caller by the kind of its results: strings, numbers, of one kind

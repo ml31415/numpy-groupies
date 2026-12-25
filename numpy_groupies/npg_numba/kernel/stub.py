@@ -22,16 +22,15 @@ from numpy_groupies.npg_numba.kernel.checks import (
     NO_FILL_REFUSAL,
     NUMERIC_VALUES,
     cast_fill,
+    check_fill_type,
     check_input_lengths,
     check_size_type,
-    is_integer_fill_type,
     plan_fill,
     resolve_array_type,
     resolve_default_driver_fill,
     resolve_default_fill,
     resolve_fill_plan,
     resolve_fill_type,
-    resolve_fill_type_kind,
     resolve_kernel_inputs,
     resolve_numpy_dtype,
     take_fill,
@@ -53,16 +52,15 @@ from numpy_groupies.validation import (
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
     TEMPORAL_KINDS,
-    check_fill_kind,
+    check_fill_held,
     check_position_or_count_fill,
     check_size_is_integer,
     check_string_function,
-    fill_kind_refusal,
     is_beyond_float_range,
     is_integer_dtype,
     is_numeric_dtype,
     is_string_dtype,
-    position_or_count_refusal,
+    resolve_fill_result,
 )
 
 # the defaults of the own arguments of the operations, as in
@@ -128,12 +126,11 @@ def _python_prologue(
             # for ``aggregate()`` - compiled code knows the type of the result
             # alone, and refuses the fill
             a = widen_strings(a, stub_name, fill_value, None)
-        # the kind of the fill before any conversion, as the typing function
-        # asks it
-        check_fill_kind(fill_value, a.dtype)
-        # (a date or a duration as a position or a count is refused in the
-        # words of the other fills of a kernel)
-        check_position_or_count_fill(stub_name, fill_value, is_kernel=True)
+        if fill_value is not None:
+            # the kind of the fill before any conversion, as for aggregate()
+            # and as the typing function asks it of its type
+            check_fill_held(fill_value, resolve_fill_result(stub_name, None, a.dtype))
+            check_position_or_count_fill(stub_name, fill_value)
         if reject_fill and fill_value is not None:
             # this driver cannot place a fill value - refusing is clearer than
             # silently ignoring the argument
@@ -210,15 +207,8 @@ def _typing_prologue(
         # the kind before the fit; a complaint about the fill is the exception
         # of the package (numba hands it on), with the type where the python
         # call names the value
-        fill_type = resolve_fill_type(fill_value)
-        fill_kind = resolve_fill_type_kind(fill_type)
-        if fill_kind in ("M", "m") and (a_dtype is None or a_dtype.kind != fill_kind):
-            raise fill_kind_refusal(f"fill_value {fill_type}", fill_kind, a_dtype)
-        # the fill of a position and of a count is an integer, as the python
-        # half asks of the value - here a type, in the same words
-        refusal = position_or_count_refusal(stub_name)
-        if refusal is not None and not is_integer_fill_type(fill_value):
-            raise TypeError(refusal.format(func=stub_name, fill=fill_type))
+        if not _is_default_fill_type(fill_value):
+            check_fill_type(resolve_fill_type(fill_value), resolve_fill_result(stub_name, None, a_dtype))
         if reject_fill and not _is_default_fill_type(fill_value):
             raise nb.TypingError(NO_FILL_REFUSAL.format(name=stub_name))
         if temporal and tick is not None:

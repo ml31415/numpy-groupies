@@ -322,12 +322,13 @@ values (or of their sums) does not hold widens it - a fraction or a `nan` takes 
 out of their range to wider integers (`-1` among `uint8` to `int32`), a float beyond the range of a float dtype to a
 wider float - and the answer is computed in the widened dtype. With a `dtype` the fill has to be a value of it, and is
 refused otherwise: a number out of its range with an `OutOfRangeError`, one inside it that the dtype holds only with a
-loss with a `LossyConversionError`. A fill of another kind (a string among numbers, anything but a string among strings,
-an imaginary part among real values) is a `TypeError`, a number beyond `float64` an `OutOfRangeError`, with or without
-`dtype`. The flags, the positions and the counts answer in a dtype of their own that no fill widens; the flags take
-`True`, `False`, `1`, `0`, `1.0` or `0.0`. A 0-d array is the scalar it holds: `np.array(300)` fills, widens and is
-refused as `300` does. The rules, a sequence as the fill included: [conventions.md](conventions.md#fill-values); the
-errors: [Errors](conventions.md#errors).
+loss with a `LossyConversionError`. A fill of a kind the result does not hold is one `TypeError`, whatever the kinds: a
+string among numbers, anything but a string among strings, a date among numbers, an imaginary part among real values, a
+sequence, `None`, or a value of no kind such as a `Decimal` or a `Fraction`. A number beyond `float64` is an
+`OutOfRangeError`, with or without `dtype`. The flags, the positions and the counts answer in a dtype of their own that
+no fill widens; the flags take `True`, `False`, `1`, `0`, `1.0` or `0.0`. A 0-d array is the scalar it holds:
+`np.array(300)` fills, widens and is refused as `300` does. The rules, a sequence as the fill included:
+[conventions.md](conventions.md#fill-values); the errors: [Errors](conventions.md#errors).
 
 Query a default without repeating this table:
 
