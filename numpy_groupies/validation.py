@@ -833,7 +833,8 @@ _NUMBER_KIND_OF_RESULT = {POSITION_RESULT: "i", COUNT_RESULT: "i"}
 def describe_fill(fill: object, fill_kind: str) -> str:
     """A fill of a kind (``resolve_fill_kind``) in the words of the complaints, the one place that words it: a
     value of no kind by the name of its type (``a Decimal``)."""
-    return FILL_WORDS.get(fill_kind) or f"a {type(fill).__name__}"
+    name = type(fill).__name__
+    return FILL_WORDS.get(fill_kind) or f"{'an' if name[0] in 'AEIOUaeiou' else 'a'} {name}"
 
 
 def fill_kind_refusal(fill: object, fill_kind: str, result: str) -> TypeError:

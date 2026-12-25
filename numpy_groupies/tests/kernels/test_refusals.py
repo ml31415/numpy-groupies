@@ -21,6 +21,7 @@ from numpy_groupies.tests.kernels.helpers import (
     INT_A,
 )
 from numpy_groupies.validation import (
+    FILL_NOT_HELD,
     KERNEL_TEMPORAL_NOT_TAKEN,
     LENGTH_MISMATCH,
     LENGTH_MISMATCH_OR_SCALAR,
@@ -281,7 +282,7 @@ def test_kernel_refuses_duration_as_fill_of_position_or_count(kernel_name, resul
     or a count of durations, in the words of every fill of another kind, as
     ``aggregate()`` does: the tick would be read as the fill."""
     # (jitted code names the fill by its type, python by its value)
-    words = f"is a duration, which a result of {result} does not hold"
+    words = FILL_NOT_HELD.partition("{fill!r}")[2].format(fill_word="a duration", result=result)
     with pytest.raises(TypeError, match=re.escape(words)):
         _call_kernel(style, kernel_name, FLOAT_A.astype("m8[s]"), np.timedelta64(5, "s"))
 

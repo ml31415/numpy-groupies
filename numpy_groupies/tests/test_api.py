@@ -253,16 +253,10 @@ def test_every_function_of_registry_has_default():
         assert fill_value_key(name) in default_fill_values, name
 
 
-@pytest.mark.parametrize(["func", "fill_value"], [(np.sum, -1)], ids=["sum"])
-def test_fill_value(impl, func, fill_value):
+def test_fill_value(impl):
     group_idx = np.array([0, 2, 2], dtype=int)
-    actual = impl.aggregate(
-        group_idx,
-        np.arange(len(group_idx), dtype=int),
-        func=func,
-        fill_value=fill_value,
-    )
-    assert actual[1] == fill_value
+    actual = impl.aggregate(group_idx, np.arange(len(group_idx), dtype=int), func=np.sum, fill_value=-1)
+    assert actual[1] == -1
 
 
 @pytest.mark.parametrize("fills", [(5, 5.0, 5 + 0j), (5 + 0j, 5.0, 5)], ids=["int first", "complex first"])
@@ -1169,12 +1163,3 @@ def test_arg_reductions_name_position_in_input(impl):
     ):
         actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=3))
         np.testing.assert_array_equal(actual, desired, err_msg=func)
-
-
-@pytest.mark.parametrize("func", ["sum", "mean", "all", "len", "argmax", "min"])
-def test_none_is_refused_where_no_result_holds_it(impl, func):
-    """``fill_value=None`` is a value only an object answer holds; the default is ``DEFAULT_FILL_VALUE``."""
-    labels = np.array([0, 2])
-    a = np.array([1.0, 2.0])  # group 1 is never named
-    with pytest.raises(TypeError, match=re.escape("fill_value None is no value, which a result of ")):
-        impl.aggregate(labels, a, func=func, size=3, fill_value=None)

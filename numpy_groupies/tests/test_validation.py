@@ -533,7 +533,6 @@ def test_check_fill_held_refuses(fill, result, words):
         ("anynan", None, np.dtype("float64"), "b"),
         # the dtype asked for, else the result of the function of the values: of their dtype or python type
         ("first", np.float64, np.dtype("U3"), "f"),
-        ("array", "U3", np.dtype("U3"), "U"),
         ("mean", None, np.dtype("int64"), "f"),
         ("first", None, str, "U"),
         ("first", None, float, "f"),

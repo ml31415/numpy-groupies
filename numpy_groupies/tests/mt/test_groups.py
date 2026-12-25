@@ -52,7 +52,8 @@ def test_untouched_groups_of_group_path_keep_fill_value(func, group_data):
     per_group = func != "sort"
     columns = 5 if func == "topk" else 0
     # (an integer fill, which a count takes as the values do)
-    for fill in (DEFAULT_FILL_VALUE, -7) if per_group else (DEFAULT_FILL_VALUE,):
+    fills = (DEFAULT_FILL_VALUE, -7) if per_group else (DEFAULT_FILL_VALUE,)
+    for fill in fills:
         parallel, sequential = run_both_ways(group_idx, values, func, size=500, fill_value=fill)
         assert_same(parallel, sequential, 0)
         if per_group:

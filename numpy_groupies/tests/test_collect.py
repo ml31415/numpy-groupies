@@ -5,7 +5,6 @@ per group, in an object array or, from pure python, a list of lists.
 import numpy as np
 import pytest
 
-from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_same_result, not_purepy
 
@@ -40,22 +39,6 @@ def test_aliases(impl, func):
     a = np.arange(3.0)
     actual = impl.aggregate(group_idx, a, func=func)
     np.testing.assert_array_equal(actual[1], [1.0, 2.0])
-
-
-@pytest.mark.parametrize("fill_value", [DEFAULT_FILL_VALUE, []], ids=["default", "empty"])
-def test_fill_value(impl, fill_value):
-    # a group without values holds the empty sequence: the default, also as its placeholder
-    group_idx = np.array([0, 2, 2])
-    a = np.arange(3.0)
-    actual = impl.aggregate(group_idx, a, func="array", fill_value=fill_value)
-    assert len(actual[1]) == 0
-
-
-@pytest.mark.parametrize("fill_value", [None, -1, np.nan, [1.0]], ids=["none", "int", "nan", "sequence"])
-def test_fill_value_refused(impl, fill_value):
-    # the collection takes no fill, None neither
-    with pytest.raises(TypeError):
-        impl.aggregate(np.array([0, 2, 2]), np.arange(3.0), func="array", fill_value=fill_value)
 
 
 @not_purepy("pure python hands out the python numbers of the values")

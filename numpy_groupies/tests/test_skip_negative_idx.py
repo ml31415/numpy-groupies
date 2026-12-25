@@ -121,7 +121,9 @@ def test_every_label_negative(impl, func, a, labels):
     group_idx = np.array(labels)
     if has_one_result_per_item(func):
         row_fill = a[0] if is_temporal else _ROW_FILL
-        for kwargs in ({"fill_value": row_fill}, {}) if func != "sort" else ({},):
+        # (the sort takes no fill)
+        calls = ({},) if func == "sort" else ({"fill_value": row_fill}, {})
+        for kwargs in calls:
             actual = _call(impl, group_idx, a, func, skip_negative_idx=True, **kwargs)
             desired = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True, **kwargs)
             assert_same_result(actual, desired, func)

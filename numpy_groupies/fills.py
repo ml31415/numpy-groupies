@@ -176,9 +176,10 @@ def resolve_call_fill_value(
     func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None, /
 ) -> AFillValue:
     """The fill value as the call takes it, after the checks that need no input, in this order: a fill of a
-    function that takes none (``validation.resolve_untaken_fill``), the kind of the fill against the result the function, the dtype asked for and the values decide (``validation.check_fill_held``
-    of ``validation.resolve_fill_result``; of a callable of the caller and of values of no dtype yet, against what
-    any result but the collection of ``array`` holds), a position or a count that is no whole number, the
+    function that takes none (``validation.resolve_untaken_fill``), the kind of the fill against the result the
+    function, the dtype asked for and the values decide (``validation.check_fill_held`` of
+    ``validation.resolve_fill_result``; of a callable of the caller and of values of no dtype yet, against what any
+    result holds), a position or a count that is no whole number, the
     requested dtype against the function and the values (``validation.check_requested_dtype``,
     ``validation.check_complex_dtype``), and the fill against the requested dtype.
 

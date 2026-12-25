@@ -34,7 +34,6 @@ from numpy_groupies.npg_purepy.ops import (
     _ONE_PER_ITEM,
     ARITHMETIC_WARNINGS,
     _array,
-    _sort,
     _std,
     _topk,
     _var,
@@ -690,12 +689,10 @@ def aggregate(
         kwargs = {name: _as_python_value(value) for name, value in kwargs.items()}
     # skipped rows leave after the checks; the others keep their input positions
     pos: Sequence[int] = range(n_rows)
+    # (the values of every row, which a row the sort skipped keeps)
+    rows = vals
     if skip_negative_idx and any(int(value) < 0 for value in idx):
-        rows = vals
         pos, idx, vals = _drop_skipped_rows(idx, vals)
-        if op is _sort:
-            # the sort takes no fill: a skipped row keeps its own value
-            fill_value = list(rows)
 
     # the running nan forms keep the nan rows
     if isinstance(funcname, str) and funcname.startswith("nan") and op not in _ONE_PER_ITEM:
@@ -708,7 +705,7 @@ def aggregate(
     # a nan or an infinity that the arithmetic of a group makes is a result, not a warning
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", ARITHMETIC_WARNINGS, RuntimeWarning)
-        ret = apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows)
+        ret = apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows, rows)
     if not isinstance(funcname, str) and dtype is None:
         callers_fill = DEFAULT_FILL_VALUE if is_default_fill else fill_value
         ret, number_type = _resolve_callable_result(funcname, ret, {int(ix) for ix in idx}, callers_fill, values_type)

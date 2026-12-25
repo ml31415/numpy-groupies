@@ -260,10 +260,10 @@ def plan_fill(fill_type: Any, out_dtype: np.dtype) -> tuple[np.dtype, Callable[.
     if kind == "f" and out_dtype.kind in INTEGER_KINDS:
         # a fraction, a nan or an infinity is no integer at all
         out_dtype = np.dtype(np.float64)
-    name = name_numpy_dtype(out_dtype)
     if is_string_dtype(out_dtype):
         width = string_width(out_dtype)
         return out_dtype, fit_string_fill, (width, *split_fill_words(FILL_STRING_TOO_LONG, width=width))
+    name = name_numpy_dtype(out_dtype)
     fill_dtype = cast("np.dtype", resolve_numpy_dtype(fill_type))
     if out_dtype.kind in "b" + INTEGER_KINDS:
         if kind == "b" or np.can_cast(fill_dtype, out_dtype):

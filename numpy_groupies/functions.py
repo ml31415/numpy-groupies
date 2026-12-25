@@ -299,8 +299,8 @@ aggregate_common_doc = """
         function (``nan`` in ``a`` is a matter for the nan functions).  The derived dtype of a sum
         still counts the skipped rows.  With ``size=None`` the largest non-negative label sets the
         size.  Functions answering per row (``cumsum``, ...) give a skipped row the ``fill_value``,
-        ``sort`` keeps its value; argmax/argmin keep input positions.  With a row of labels per output dimension, a row is skipped where any label is
-        negative.
+        ``sort`` keeps its value; argmax/argmin keep input positions.  With a row of labels per
+        output dimension, a row is skipped where any label is negative.
     reverse: default=False
         ``func='sort'`` only: sort each group in descending order.
     k: default=5

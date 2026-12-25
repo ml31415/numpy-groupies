@@ -27,16 +27,19 @@ def apply_to_groups(
     k: int,
     largest: bool,
     n_rows: int | None = None,
+    rows: Sequence[Any] = (),
 ) -> list[Any]:
     """The answer of every group, the operation of the group applied to it.
 
     ``pos`` are the positions of the rows in the input, which holds ``n_rows``
     of them - more than the rows given, where the rows of a skipped negative
-    label were left out: an answer per row takes the fill value for them.
+    label were left out: an answer per row takes the fill value for them, the
+    sort, which takes no fill, their values in ``rows``, the values of every
+    row of the input.
     """
     n_rows = len(pos) if n_rows is None else n_rows
     if op is _sort:
-        return _sort_within_groups(pos, idx, vals, fill_value, kwargs, n_rows)
+        return _sort_within_groups(pos, idx, vals, rows, kwargs, n_rows)
     if op in _ONE_PER_ITEM:
         return _accumulate_within_groups(op, pos, idx, vals, fill_value, kwargs, n_rows)
     if op is _topk:
@@ -47,14 +50,19 @@ def apply_to_groups(
 
 
 def _sort_within_groups(
-    pos: Sequence[int], idx: Sequence[Any], vals: Sequence[Any], fill_value: Any, kwargs: dict[str, Any], n_rows: int
+    pos: Sequence[int],
+    idx: Sequence[Any],
+    vals: Sequence[Any],
+    rows: Sequence[Any],
+    kwargs: dict[str, Any],
+    n_rows: int,
 ) -> list[Any]:
     """The values of every group sorted among the positions the group occupies; a skipped row keeps its own
-    value, of the values of every row the caller hands over as ``fill_value`` (the sort takes no fill)."""
+    value, of ``rows``, the values of every row (the sort takes no fill)."""
     ordered = cast("list[Any]", _sort(idx, vals, reverse=kwargs.get("reverse", False)))
     if n_rows == len(pos):
         return ordered
-    sort_ret = list(fill_value)
+    sort_ret = list(rows)
     for p, value in zip(pos, ordered):
         sort_ret[p] = value
     return sort_ret

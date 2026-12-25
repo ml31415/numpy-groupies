@@ -19,6 +19,7 @@ from numpy_groupies.tests.helpers import (
     assert_refuses_alike,
     assert_requested_dtype,
     assert_result_dtype,
+    assert_same_result,
     deselect_when,
     is_numba,
     is_numpy_dtype_for_purepy,
@@ -185,17 +186,13 @@ _DURATION_FILLS_OF_NUMBERS = [
     for func in _FUNCS_OF_TEMPORAL_FILLS_OF_NUMBERS
 ]
 
-# the sort takes no fill: a fill of it but its default and its placeholder is refused, a number among numbers,
-# a longer string among strings, anything among strings
-_FILLS_OF_THE_SORT = [
-    *_calls(INTS)({"func": "sort", "fill_value": 1.5}),
-    *[
-        (NEGATIVE, values, {"func": "sort", "fill_value": fill_value, "skip_negative_idx": True})
-        for values in (INTS, INTS8)
-        for fill_value in (1.5, 0.1)
-    ],
+# the sort and the array take no fill: a fill of them but their default and its placeholder is refused - a number
+# among numbers, a longer string among strings, anything among strings, None
+_FILLS_TAKEN_BY_NONE = [
+    *_calls(INTS, NEGATIVE, skip_negative_idx=True)({"func": "sort", "fill_value": 1.5}),
     *_calls(STRINGS, NEGATIVE, skip_negative_idx=True)({"func": "sort", "fill_value": "long string"}),
     *_calls(STRINGS)({"func": "sort", "fill_value": 5}),
+    *_calls(FLOATS)(*({"func": "array", "fill_value": fill_value} for fill_value in (None, -1, np.nan, [1.0]))),
 ]
 
 # a sequence is no fill of a result of strings, an empty one neither, as of a result of numbers
@@ -216,8 +213,8 @@ _REFUSED_CALLS = [
         # a dtype in another spelling is named as numpy names it
         {"func": "sum", "fill_value": 300, "dtype": "i1"},
         {"func": "sum", "fill_value": 1j, "dtype": "f4"},
-        # None fills the collecting function alone
-        {"func": "sum", "fill_value": None},
+        # None is the fill of no result
+        *({"func": func, "fill_value": None} for func in ("sum", "mean", "all", "len", "argmax", "min")),
         # a group holds one value, and a sequence names one per place
         {"func": "sum", "fill_value": [1, 2]},
         # and so does every empty place of a topk: no fill per column, none per cell, no fraction cut among
@@ -409,7 +406,6 @@ _REFUSED_CALLS = [
     # a tick beyond int64, which the ticks of dates and durations widen for
     # no fill
     *_calls(DATES, NEGATIVE, skip_negative_idx=True)(
-        {"func": "sort", "fill_value": 2**63},
         {"func": "topk", "fill_value": -(2**70)},
         {"func": "max", "fill_value": 2**63},
         # and a position or a count beyond intp
@@ -484,7 +480,7 @@ _REFUSED_CALLS = [
         {"func": lambda values: values[0] if len(values) > 1 else 1, "dtype": "U5"},
     ),
     *_EMPTY_SEQUENCE_FILLS_OF_STRINGS,
-    *_FILLS_OF_THE_SORT,
+    *_FILLS_TAKEN_BY_NONE,
     # a result of dates or durations holds dates or durations of one unit alone, of a callable of the caller as of
     # first of them: a fill that names none, a fill of another unit it does not hold, a fill of the other kind; a
     # number (also in a dtype of dates asked for), a duration or a date of another unit beside dates, a number
@@ -826,6 +822,8 @@ _ANSWERED_CALLS = [
         {"func": "nanmin"},
         {"func": "topk", "k": 2, "fill_value": "long string"},
     ),
+    # a group of the array without values holds the empty array, its default given in either spelling
+    *_calls(FLOATS)({"func": "array"}, {"func": "array", "fill_value": []}),
     # a skipped row of the sort keeps its own value, its default given in either spelling
     *_calls(STRINGS, NEGATIVE, skip_negative_idx=True)({"func": "sort"}, {"func": "sort", "fill_value": []}),
     *_calls(INTS8, NEGATIVE, skip_negative_idx=True)({"func": "sort", "reverse": True}),
@@ -957,7 +955,12 @@ def _is_numba_sparse_call(impl, call):
 def _assert_same_result_and_dtype(impl, actual, desired):
     """The answer of a backend is the one of the measure, in its values and
     in its dtype - pure python's in the python numbers of the kind of that
-    dtype, all of one kind; a complex answer part by part."""
+    dtype, all of one kind; a complex answer part by part; the groups of an array one by one, in the dtype of the
+    values (pure python's lists of python numbers)."""
+    if desired.dtype == object:
+        assert_same_result(actual, desired, "array")
+        assert is_purepy(impl) or [group.dtype for group in actual] == [group.dtype for group in desired]
+        return
     assert_equal_by_parts(actual, desired)
     assert_requested_dtype(impl, actual, desired.dtype)
 
