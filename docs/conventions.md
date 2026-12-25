@@ -262,7 +262,10 @@ Edge cases:
 
 ## Code
 
-- One central function per formula; preconditions are stated and held.
+- **Less is more.** A rule is one check with one message, a formula one function, whatever the kinds, dtypes or
+  functions it is asked for. A new case becomes a row of the table the general path reads, not a branch of its own:
+  before adding an `if` for one kind or one function, extend the path the others take.
+- Preconditions are stated and held.
 - Keep the nesting shallow: a function that needs more than two or three levels of indentation is restructured.
   Return early for the cases that end a function (`if not values: return fill`) instead of wrapping the rest in an
   `else`, and give an inner block that does one job a function of its own.
