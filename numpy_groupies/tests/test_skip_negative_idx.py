@@ -240,7 +240,7 @@ def test_refused(impl, case):
             "a": [1.0, 2.0, 3.0, 4.0],
             "func": "sum",
             "skip": (False, True),
-            "desired": [1, 3, 6],
+            "desired": [1.0, 3.0, 6.0],
         },
         {"group_idx": [0, -1, 1, 0], "a": np.array(["b", "zz", "a", "a"]), "func": "max", "desired": ["b", "a"]},
         {
@@ -253,7 +253,7 @@ def test_refused(impl, case):
             "group_idx": [0, -1, 1, 0, -2],
             "a": [1.0, 10.0, 2.0, 3.0, 20.0],
             "func": lambda v: np.sum(v) * 2,
-            "desired": [8, 4],
+            "desired": [8.0, 4.0],
         },
         # a position is an integer: in the narrower integer dtype asked for, a float dtype is refused
         {"group_idx": [0, -1, 0], "a": [1.0, 9.0, 3.0], "func": "argmax", "dtype": np.int32, "desired": [2]},
@@ -339,7 +339,10 @@ def test_forms_of_input(impl, case):
             actual = _call_uaggregate(impl, case["group_idx"], a, case["func"], **kwargs)
         else:
             actual = _call(impl, case["group_idx"], a, case["func"], skip_negative_idx=skip_negative_idx, **kwargs)
-        np.testing.assert_array_equal(list(actual), case["desired"])
+        # item by item, a nan equal to a nan, and of the kind of the desired values: a sum of integers answers
+        # integers
+        np.testing.assert_equal(list(actual), list(case["desired"]))
+        assert np.asarray(actual).dtype.kind == np.asarray(case["desired"]).dtype.kind
         if case.get("out"):
             assert actual is kwargs["out"]
 

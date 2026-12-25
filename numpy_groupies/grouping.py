@@ -728,5 +728,6 @@ def bind_groupby(
 
 
 def read_package_functions() -> GroupingFunctions:
-    """The functions the package bound (``bind_groupby``), which the accessors of pandas and polars group with."""
+    """The functions the package bound (``bind_groupby``), which the accessors of pandas and polars group with: they
+    are its only readers, and the import of the package binds them before a flavor can be imported."""
     return _PACKAGE_FUNCTIONS[0]

@@ -168,8 +168,8 @@ def unpack(
 
 def _resolve_unpack_fill(ret: Sequence[Any], values_type: type, fill_value: AFillValue) -> tuple[type, Any]:
     """The python type of a gather from the results ``ret`` of ``values_type`` and the fill of its rows in no group;
-    ``DEFAULT_FILL_VALUE`` for the fill where none is given and the type has no missing value. A fill of the caller is read as the
-    fill of ``first`` (``_check_fill_of_derived_result``, by numpy's rules where numpy is there)."""
+    ``DEFAULT_FILL_VALUE`` for the fill where none is given and the type has no missing value. A fill of the caller
+    is read as the fill of ``first`` (``_check_fill_of_derived_result``, by numpy's rules where numpy is there)."""
     if any(isinstance(value, list) for value in ret):
         # the lists of ``array`` and ``topk``, which hold any fill, a nan by default
         return list, nan_of(float) if fill_value is DEFAULT_FILL_VALUE else fill_value
@@ -181,7 +181,8 @@ def _resolve_unpack_fill(ret: Sequence[Any], values_type: type, fill_value: AFil
         if not isinstance(fill_value, str):
             raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
         return str, fill_value
-    check_fill_kind(fill_value, values_type)
+    # (against the dtype of an array of numpy, as the other implementations name it)
+    check_fill_kind(fill_value, getattr(ret, "dtype", values_type))
     fill_type = _widen_type_for_fill(values_type, fill_value)
     resolve_result_fill_number(fill_value, fill_type, requested=False)
     _check_fill_of_derived_result("first", ret, fill_value, len(ret))

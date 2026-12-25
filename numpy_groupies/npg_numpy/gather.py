@@ -38,8 +38,10 @@ def resolve_gather_dtype_and_fill(
     """
     fill_value = unwrap_scalar_fill(fill_value)
     if dtype.kind in TEMPORAL_KINDS:
-        # NaT by default, a nan as NaT, an integer as a tick, a date or a duration in the unit of the result
-        return dtype, resolve_temporal_fill(fill_value, dtype, default_is_nat=True)
+        # NaT by default, a nan as NaT, an integer as a tick, a date or a duration in the unit of the result; the
+        # scalar of the native byte order, which an array of the other one takes as its value
+        native = dtype.newbyteorder("=")
+        return dtype, resolve_temporal_fill(fill_value, native, default_is_nat=True)
     if fill_value is DEFAULT_FILL_VALUE:
         return dtype, nan_of(dtype) if holds_nan(dtype) else DEFAULT_FILL_VALUE
     if dtype.hasobject:
@@ -76,6 +78,9 @@ def gather_rows(ret: npt.NDArray[np.generic], group_idx: npt.ArrayLike, fill: AF
         gathered_of_scalar: npt.NDArray[np.generic] = ret[labels]
         return gathered_of_scalar
     n_groups = ret.shape[0]
+    if labels.dtype == np.uint64:
+        # (take reads a uint64 beyond int64 as a negative intp, which it would count from the end)
+        check_indices_in_range(labels, n_groups)
     if labels.dtype.kind == "u" or not labels.size or labels.min() >= 0:
         try:
             # (take checks the bounds as it gathers, and gathers faster than fancy indexing)
