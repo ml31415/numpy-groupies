@@ -1,4 +1,4 @@
-"""What only the numba backend has of the labelling: the jitted callers, the table and the threads.
+"""What only the numba backend has of the labeling: the jitted callers, the table and the threads.
 
 The answers are the ones of ``test_to_labels.py`` - the same columns, held
 against the same reference and the same properties - reached the ways only
@@ -23,42 +23,63 @@ from numpy_groupies.tests.labeling.helpers import (
     EVERY_VALUE_ONCE,
     NO_NUMBA_TYPE,
     SMALL_COLUMN_NAMES,
-    assert_same_labelling,
-    assert_valid_labelling,
+    assert_same_labeling,
+    assert_valid_labeling,
     key_columns,
     shaped_key_columns,
 )
-from numpy_groupies.validation import LABELS_DO_NOT_FIT_PREFIX, LABELS_DTYPE_NOT_INTEGER, TO_LABELS_REFUSED
+from numpy_groupies.validation import (
+    LABEL_OF_MISSING_NOT_UNSIGNED,
+    LABELS_DO_NOT_FIT_PREFIX,
+    LABELS_DTYPE_NOT_INTEGER,
+    TO_LABELS_REFUSED,
+)
 
 
 @njit_stable
 def _to_labels_jitted(values, sort=False):
-    result = to_labels(values, sort=sort)
+    result = to_labels(values, sort=sort, return_uniques=True)
     return result.labels, result.uniques
 
 
 @njit_stable
-def _factorize_jitted(values, sort=False):
-    result = factorize(values, sort=sort)
+def _label_every_value_jitted(values, sort=False):
+    result = to_labels(values, sort=sort, missing=(), return_uniques=True)
     return result.labels, result.uniques
+
+
+@njit_stable
+def _label_but_minus_one_jitted(values):
+    return to_labels(values, missing=-1)
+
+
+@njit_stable
+def _labels_of_runtime_flag_jitted(values):
+    return to_labels(values, return_uniques=values.shape[0] > 0)
 
 
 @njit_stable
 def _labels_of_dtypes_jitted(values, sort=False):
-    """The labels in a numpy type, in a dtype and in the default one."""
-    unsigned = to_labels(values, sort=sort, dtype=np.uint16)
-    signed = factorize(values, sort=sort, dtype=np.dtype(np.int32))
-    return unsigned.labels, signed.labels, to_labels(values, sort=sort).labels
+    """The labels in a numpy type (the labels alone), in a dtype (of ``factorize``) and in the default one (of the
+    labeling), every value labeled."""
+    unsigned = to_labels(values, sort=sort, missing=(), dtype=np.uint16)
+    signed = factorize(values, sort=sort, missing=None, dtype=np.dtype(np.int32))
+    return unsigned, signed.labels, to_labels(values, sort=sort, missing=(), return_uniques=True).labels
 
 
 @njit_stable
 def _labels_int8_jitted(values):
-    return to_labels(values, dtype=np.int8).labels
+    return to_labels(values, dtype=np.int8)
+
+
+@njit_stable
+def _labels_uint8_jitted(values):
+    return to_labels(values, dtype=np.uint8)
 
 
 @njit_stable
 def _labels_float_jitted(values):
-    return to_labels(values, dtype=np.float64).labels
+    return to_labels(values, dtype=np.float64)
 
 
 @pytest.fixture
@@ -74,32 +95,44 @@ def threads(request):
 # the jitted callers
 
 
-@pytest.mark.parametrize("call", [_to_labels_jitted, _factorize_jitted], ids=["to_labels", "factorize"])
+@pytest.mark.parametrize(
+    ("call", "missing"),
+    [(_to_labels_jitted, "default"), (_label_every_value_jitted, "nothing")],
+    ids=["default", "missing=()"],
+)
 @pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
 @pytest.mark.parametrize("column", [name for name in SMALL_COLUMN_NAMES if name not in NO_NUMBA_TYPE])
-def test_jitted_matches_reference(small_columns, small_column_labels, column, sort, call):
-    assert_same_labelling(call(small_columns[column], sort), small_column_labels(column, sort))
+def test_jitted_matches_reference(small_columns, small_column_labels, column, sort, call, missing):
+    """The default of ``missing`` and ``missing=()``, the two a jitted call takes."""
+    desired = small_column_labels(column, sort, missing, return_uniques=True)
+    assert_same_labeling(call(small_columns[column], sort), desired)
 
 
 def test_jitted_table_growth(rng):
     values = key_columns(rng, 700_000, None)["int64"]
-    assert_valid_labelling(values, _to_labels_jitted(values), sort=False)
+    assert_valid_labeling(values, _to_labels_jitted(values), sort=False)
 
 
 @pytest.mark.parametrize(
-    "values, words",
-    [(np.zeros((2, 2)), "1d array"), (np.zeros(2, dtype=np.dtype([("a", "i8")])), "no labelling of")],
-    ids=["two dimensions", "a dtype without a labelling"],
+    "call, values, words",
+    [
+        (_to_labels_jitted, np.zeros((2, 2)), "1d array"),
+        (_to_labels_jitted, np.zeros(2, dtype=np.dtype([("a", "i8")])), "no labeling of"),
+        (_label_but_minus_one_jitted, np.zeros(2, dtype=np.int64), "takes missing= as its default, () or None"),
+        (_labels_of_runtime_flag_jitted, np.zeros(2), "takes return_uniques= as a constant True or False"),
+    ],
+    ids=["two dimensions", "a dtype without a labeling", "missing of the caller", "return_uniques not constant"],
 )
-def test_jitted_refuses_bad_input(values, words):
-    with pytest.raises(nb.errors.TypingError, match=words):
-        _to_labels_jitted(values)
+def test_jitted_refuses_bad_input(call, values, words):
+    with pytest.raises(nb.errors.TypingError, match=re.escape(words)):
+        call(values)
 
 
 @pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
 @pytest.mark.parametrize("column", [name for name in SMALL_COLUMN_NAMES if name not in NO_NUMBA_TYPE])
 def test_jitted_labels_of_dtype(small_columns, column, sort):
-    """A jitted caller names the dtype of the labels by a numpy type or a dtype."""
+    """A jitted caller names the dtype of the labels by a numpy type or a dtype; the labels alone, those of
+    ``factorize`` and those of ``return_uniques=True`` are the same."""
     unsigned, signed, plain = _labels_of_dtypes_jitted(small_columns[column], sort)
     assert (unsigned.dtype, signed.dtype, plain.dtype) == (np.uint16, np.int32, np.intp)
     assert unsigned.tolist() == plain.tolist() == signed.tolist()
@@ -109,6 +142,8 @@ def test_jitted_refuses_dtype_of_labels():
     assert _labels_int8_jitted(np.zeros(128)).dtype == np.int8
     with pytest.raises(OutOfRangeError, match=re.escape(LABELS_DO_NOT_FIT_PREFIX + "int8.")):
         _labels_int8_jitted(np.zeros(129))
+    with pytest.raises(OutOfRangeError, match=re.escape(LABEL_OF_MISSING_NOT_UNSIGNED.format(dtype="uint8"))):
+        _labels_uint8_jitted(np.array([1.0, np.nan]))
     refusal = TO_LABELS_REFUSED.format(error=LABELS_DTYPE_NOT_INTEGER.format(dtype=np.dtype(np.float64)))
     with pytest.raises(nb.errors.TypingError, match=re.escape(refusal)):
         _labels_float_jitted(np.zeros(2))
@@ -120,9 +155,9 @@ def test_jitted_refuses_dtype_of_labels():
 def test_labels_of_dtype_across_threads(rng, threads, dtype):
     """The chunks of the threads write the labels in the dtype asked for."""
     values = rng.integers(0, 1000, 2 * mt.LABEL_MT_MIN_VALUES)
-    labels = to_labels(values, dtype=dtype).labels
+    labels = to_labels(values, dtype=dtype)
     assert labels.dtype == dtype
-    assert labels.tolist() == to_labels(values).labels.tolist()
+    assert labels.tolist() == to_labels(values).tolist()
 
 
 # ---------------------------------------------------------------------------
@@ -140,7 +175,7 @@ def test_table_growth_steps():
 
 def test_pattern_table_growth(rng):
     values = np.array([f"id{i:06d}".encode() for i in rng.permutation(50_000)], dtype="S8")
-    assert_valid_labelling(values, to_labels(values), sort=False)
+    assert_valid_labeling(values, to_labels(values, return_uniques=True), sort=False)
 
 
 # ---------------------------------------------------------------------------
@@ -158,7 +193,7 @@ def test_labels_independent_of_threads(rng, threads, shape, scale, sort):
     path answers the same labels - where it runs through, and where it gives up.
     """
     for values in shaped_key_columns(rng, shape, scale).values():
-        assert_valid_labelling(values, to_labels(values, sort=sort), sort)
+        assert_valid_labeling(values, to_labels(values, sort=sort, return_uniques=True), sort)
 
 
 @pytest.mark.mt
@@ -173,7 +208,7 @@ def test_chunks_give_up_on_many_new_values(rng, threads):
     merged = labeling._label_keys_mt(few, labels, threads)
     assert merged is not None
     first_row, count = merged
-    assert_valid_labelling(few, (labels, few[first_row[:count]]), sort=False)
+    assert_valid_labeling(few, (labels, few[first_row[:count]]), sort=False)
     assert labeling._label_keys_mt(many, labels, threads) is None
 
 

@@ -35,7 +35,7 @@ df.npg.groupby(["key", "day"]).mean()      # the namespace, registered as the ac
 ```
 
 polars is no dependency either (`numpy-groupies[polars]` installs the two together), and the module is
-`numpy_groupies.polars_flavor`. What is said below about the functions, the options and the labelling holds for polars
+`numpy_groupies.polars_flavor`. What is said below about the functions, the options and the labeling holds for polars
 as well, with these differences:
 
 - **A `null` is a nan.** The values are handed to `aggregate` as numpy arrays, which know one missing value.
@@ -46,7 +46,7 @@ as well, with these differences:
   `maintain_order=True` of polars). The rows of a null key are left out; `dropna=False` keeps them as the last group.
 - **No `LazyFrame` and no expressions.** The functions are given by their names; collect a lazy frame first.
 - **The key columns.** Numbers and booleans without a null are read as they are, without a copy - integers from zero on
-  are group labels already. Every other key column (strings, categories, dates, columns with a null) is labelled through
+  are group labels already. Every other key column (strings, categories, dates, columns with a null) is labeled through
   the ranks polars gives its values.
 - The answer of `size()` is a column named `size`.
 
@@ -83,16 +83,16 @@ g["word"].min()
 Beside it the package has the names a pandas user looks for: `npg.agg` is `npg.aggregate`, and `npg.count` and
 `npg.size` are `npg.len`.
 
-## When the keys are labelled
+## When the keys are labeled
 
-The labelling of the keys is the larger part of the time of a groupby, so it is done only where it is needed, and once:
+The labeling of the keys is the larger part of the time of a groupby, so it is done only where it is needed, and once:
 
-- Nothing is labelled before the first answer is asked for (the selection `g["x"]` included), and the labels are kept:
+- Nothing is labeled before the first answer is asked for (the selection `g["x"]` included), and the labels are kept:
   hold on to `g` and every further answer reuses them. A new `df.npg.groupby(...)` labels anew.
 - Integer and boolean keys from zero on are group labels already and are taken as they are - the categorical columns of
   pandas through their codes. The labels no row has are left out of the answer. Several such keys are combined without a
-  labelling as long as their combinations are not far more than the rows.
-- Everything else is labelled by `to_labels`: floats, datetimes, negative or far apart integers, and the keys with a
+  labeling as long as their combinations are not far more than the rows.
+- Everything else is labeled by `to_labels`: floats, datetimes, negative or far apart integers, and the keys with a
   missing value.
 - `label=True` labels in any case. `label=False` never does: the keys have to be labels, and every label up to the
   largest is a group of the answer, whether a row has it or not - the answer of `aggregate` itself, without a pass over
@@ -148,6 +148,6 @@ Two million rows, two float columns, six threads, integer keys that are labels a
 | 100 000 | `mean` | 17.7 | 58.8 |
 | 100 000 | `median` | 54.3 | 132.5 |
 
-Keys that have to be labelled cost the labelling on top: about 5 ms for a thousand distinct values here, 35 ms for 100
-000. String keys of pandas are labelled by `pandas.factorize` itself, so a groupby over them takes about as long as the
+Keys that have to be labeled cost the labeling on top: about 5 ms for a thousand distinct values here, 35 ms for 100
+000. String keys of pandas are labeled by `pandas.factorize` itself, so a groupby over them takes about as long as the
 one of pandas.

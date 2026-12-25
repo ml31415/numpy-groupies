@@ -86,8 +86,8 @@ _SCRIPT_WITHOUT_NUMBA = textwrap.dedent(
     assert npg.aggregate(group_idx, a, func="mean").tolist() == [1.5, 5.0]
     assert npg.median(group_idx, a).tolist() == [1.5, 5.0]
     assert npg.uaggregate(group_idx, a, func="sum").tolist() == [3.0, 3.0, 5.0]
-    # the labelling and the groupby over named columns need no kernel
-    labels, uniques = npg.to_labels(np.array(["b", "a", "b"]))
+    # the labeling and the groupby over named columns need no kernel
+    labels, uniques = npg.to_labels(np.array(["b", "a", "b"]), return_uniques=True)
     assert labels.tolist() == [0, 1, 0] and uniques.tolist() == ["b", "a"]
     grouped = npg.groupby({"k": np.array([3, 3, 7]), "x": a}, "k").sum()
     assert grouped["k"].tolist() == [3, 7] and grouped["x"].tolist() == [3.0, 5.0]

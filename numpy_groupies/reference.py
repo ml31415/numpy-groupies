@@ -1042,7 +1042,7 @@ def _check_call_before_the_loop(
     k = kwargs["k"] if name == "topk" else 0
     slice_shape: tuple[int, ...] = ()
     if axis is not None:
-        # the slices across the axis, each labelled along it
+        # the slices across the axis, each labeled along it
         a = np.moveaxis(a, axis % a.ndim, -1)
         slice_shape = a.shape[:-1]
     labels = _resolve_labels(

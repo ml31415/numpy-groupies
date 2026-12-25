@@ -1,10 +1,10 @@
-"""The collection of the labelling tests: a backend without a labelling is not asked, and the large columns are marked."""
+"""The collection of the labeling tests: a backend without a labeling is not asked, and the large columns are marked."""
 
 import pytest
 
 from numpy_groupies.reference_labels import to_labels_ref
 from numpy_groupies.tests.helpers import is_numba, is_purepy, write_protect
-from numpy_groupies.tests.labeling.helpers import compose_small_columns
+from numpy_groupies.tests.labeling.helpers import MISSING_ARGUMENTS, compose_small_columns
 
 
 @pytest.fixture(scope="module")
@@ -17,19 +17,30 @@ def small_columns(rng_mod):
 
 @pytest.fixture(scope="module")
 def small_column_labels(small_columns):
-    """The labelling of a small column as the reference spells it out - once, however many tests ask."""
+    """The labeling of a small column as the reference spells it out, for a name of ``MISSING_ARGUMENTS`` - once,
+    however many tests ask: the labels, or with ``return_uniques`` the labels and the uniques."""
     labels_of = {}
 
-    def label(column, sort):
-        if (column, sort) not in labels_of:
-            labels_of[column, sort] = to_labels_ref(small_columns[column], sort)
-        return labels_of[column, sort]
+    def label(column, sort, missing="default", return_uniques=False):
+        if (column, sort, missing, return_uniques) not in labels_of:
+            argument = MISSING_ARGUMENTS[missing]
+            # the default of the reference where it is asked for, else the argument as a sequence
+            if missing == "default":
+                kwargs = {}
+            elif argument is None or isinstance(argument, (list, tuple, range)):
+                kwargs = {"missing": tuple(argument or ())}
+            else:
+                kwargs = {"missing": (argument,)}
+            labels_of[column, sort, missing, return_uniques] = to_labels_ref(
+                small_columns[column], sort, return_uniques=return_uniques, **kwargs
+            )
+        return labels_of[column, sort, missing, return_uniques]
 
     return label
 
 
 def pytest_collection_modifyitems(config, items):
-    """Deselect the cases of the pure python backend, which has no labelling, and mark
+    """Deselect the cases of the pure python backend, which has no labeling, and mark
     the large scale of the numba backend ``mt``.
     """
     removed, kept = [], []

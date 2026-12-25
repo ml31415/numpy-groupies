@@ -131,7 +131,7 @@ def test_groupby_string_column_matches_polars(frame, func, skipna):
 
 
 def test_groupby_takes_integer_keys_as_labels(frame):
-    """The integer column of polars is the group_idx itself: a view, and nothing labelled."""
+    """The integer column of polars is the group_idx itself: a view, and nothing labeled."""
     grouped = npg.groupby(frame, "num")
     assert np.shares_memory(grouped.grouping.group_idx, frame["num"].to_numpy())
 

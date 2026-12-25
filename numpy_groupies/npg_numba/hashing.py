@@ -1,4 +1,4 @@
-"""The hashes of the numba implementation, for the hash tables of the labelling, the
+"""The hashes of the numba implementation, for the hash tables of the labeling, the
 distinct count and the mode: :func:`hash_key` mixes a 64 bit key,
 :func:`hash_value` hashes a number, :func:`hash_pattern` the bytes of a
 pattern, :func:`hash_code_points` a string with the multipliers of

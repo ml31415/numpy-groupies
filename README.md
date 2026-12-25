@@ -78,8 +78,9 @@ implementation runs without NumPy as well (see [Implementations](#implementation
 **Counting, and other reductions.** The default function is `sum`; pass a scalar to count items per group (this is what
 `np.bincount` does under the hood in the NumPy implementation). Labels must be non-negative integers;
 `skip_negative_idx=True` skips the rows of a negative one instead of refusing it - the row is in no group. For strings
-or other objects, map them first with `npg.to_labels(labels)` and pass its `labels` as `group_idx`. `a` are the values
-that you want to run your reductions on.
+or other objects, map them first with `npg.to_labels(labels)` and pass the labels it returns as `group_idx` (a missing
+value gets the label `-1`, which `skip_negative_idx=True` skips). `a` are the values that you want to run your
+reductions on.
 
 ```python
 npg.aggregate(group_idx, 1)  # items per group
@@ -292,14 +293,16 @@ a - npg.uaggregate(group_idx, a, func="mean")  # demean within each group
 ```
 
 The rest of the exports are small and situational: `unpack` (broadcast a per-group result back) and `unpack_into` (the
-same, into a preallocated array — Numba only), `step_count` and `step_indices` (runs of equal labels), `multi_arange`,
-and the labelling of the values and of the group indices: `to_labels` (the labels of the strings, the floats, the dates,
-the objects of a pandas column — counted as `pandas.factorize` counts them, and reachable under that name as well),
-`relabel_dense` and `relabel_masked` (close gaps in sparse labels), `label_contiguous` (the labels of the contiguous
-blocks of equal values; `label_contiguous_1d`, `relabel_groups_unique` and `relabel_groups_masked` are aliases),
-`combine_labels` (several label vectors into one) and `label_periods` (the periods of a calendar); `default_fill_value`
-and `purge_cache` (remove the cached compiles of the Numba implementation, see below). All of them are described in the
-[reference](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md#helper-functions).
+same, into a preallocated array — Numba only), and the labeling of the values and of the group indices, which answers
+`-1` for a row in no group: `to_labels` (the labels of the strings, the floats, the dates, the objects of a pandas
+column — counted as `pandas.factorize` counts them; `missing=` names the values in no group, by default
+`npg.MISSING_VALUES`; `return_uniques=True` returns the values of the labels as well, as `factorize` always does),
+`label_periods` (the periods of a calendar), `relabel_dense` (close the gaps in sparse integer labels) and
+`combine_labels` (several label vectors into one); `default_fill_value` and
+`purge_cache` (remove the cached compiles of the Numba implementation, see below). `relabel_masked`,
+`relabel_groups_masked`, `relabel_groups_unique`, `label_contiguous`, `label_contiguous_1d`, `step_count`,
+`step_indices` and `multi_arange` are deprecated: each is a line of NumPy, which its warning names. All of them are
+described in the [reference](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md#helper-functions).
 
 ### The cache of the compiled kernels
 

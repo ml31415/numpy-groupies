@@ -27,12 +27,12 @@ from numpy_groupies.validation import DtypeValueError, LossyConversionError, Out
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from typing import Protocol
+    from typing import Literal, Protocol, overload
 
     import numpy.typing as npt
 
     from numpy_groupies.grouping import GroupBy
-    from numpy_groupies.npg_numpy.labeling import Factorization
+    from numpy_groupies.npg_numpy.labeling import Labeling
     from numpy_groupies.registry import FuncName
     from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 
@@ -83,15 +83,62 @@ if TYPE_CHECKING:
     def unpack(group_idx: npt.NDArray[np.integer], ret: AResult | list[Any]) -> AResult | list[Any]: ...
 
     class ToLabels(Protocol):
-        """The labelling of the values into the group labels the aggregations take.
+        """The labeling of the values into the group labels the aggregations take.
 
         The signature of the public ``to_labels`` (bound to the best
         implementation at import time).
         """
 
+        @overload
         def __call__(
-            self, values: npt.ArrayLike, *, sort: bool = False, dtype: npt.DTypeLike = ...
-        ) -> Factorization: ...
+            self,
+            values: npt.ArrayLike,
+            *,
+            sort: bool = ...,
+            missing: Any = ...,
+            dtype: npt.DTypeLike = ...,
+            return_uniques: Literal[False] = ...,
+        ) -> npt.NDArray[np.integer[Any]]: ...
+
+        @overload
+        def __call__(
+            self,
+            values: npt.ArrayLike,
+            *,
+            sort: bool = ...,
+            missing: Any = ...,
+            dtype: npt.DTypeLike = ...,
+            return_uniques: Literal[True],
+        ) -> Labeling: ...
+
+    class Factorize(Protocol):
+        """The signature of the public ``factorize``: ``to_labels`` with ``return_uniques=True``."""
+
+        def __call__(
+            self, values: npt.ArrayLike, *, sort: bool = False, missing: Any = ..., dtype: npt.DTypeLike = ...
+        ) -> Labeling: ...
+
+    class RelabelDense(Protocol):
+        """The signature of the public ``relabel_dense``."""
+
+        @overload
+        def __call__(self, labels: npt.ArrayLike, *, return_uniques: Literal[False] = ...) -> npt.NDArray[np.intp]: ...
+
+        @overload
+        def __call__(self, labels: npt.ArrayLike, *, return_uniques: Literal[True]) -> Labeling: ...
+
+    class LabelPeriods(Protocol):
+        """The signature of the public ``label_periods``."""
+
+        @overload
+        def __call__(
+            self, values: npt.ArrayLike, freq: str = ..., *, missing: Any = ..., return_uniques: Literal[False] = ...
+        ) -> npt.NDArray[np.intp]: ...
+
+        @overload
+        def __call__(
+            self, values: npt.ArrayLike, freq: str = ..., *, missing: Any = ..., return_uniques: Literal[True]
+        ) -> Labeling: ...
 
     # tools needing a package the caller may not have: None where absent
     unpack_into: Callable[[npt.NDArray[np.integer], AResult, AResult], AResult] | None
@@ -99,18 +146,20 @@ if TYPE_CHECKING:
     step_indices: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
     multi_arange: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
     label_contiguous: Callable[[npt.NDArray[np.number]], npt.NDArray[np.intp]] | None
-    relabel_dense: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
+    relabel_dense: RelabelDense | None
     relabel_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
     to_labels: ToLabels | None
-    factorize: ToLabels | None
+    factorize: Factorize | None
     to_labels_np: ToLabels | None
     to_labels_nb: ToLabels | None
-    # aliases of the labelling functions
+    # the old names of two labeling functions that run out
     label_contiguous_1d: Callable[[npt.NDArray[np.number]], npt.NDArray[np.intp]] | None
     relabel_groups_unique: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
     relabel_groups_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
     combine_labels: Callable[[Sequence[npt.ArrayLike]], npt.NDArray[np.int64]] | None
-    label_periods: Callable[..., Factorization] | None
+    label_periods: LabelPeriods | None
+    # the values in no group of the labeling unless the caller names others
+    MISSING_VALUES: tuple[Any, ...] | None
     default_fill_value: Callable[..., AFillValue] | None
     groupby: Callable[..., GroupBy[Any]] | None
 
@@ -153,8 +202,9 @@ except ImportError:
     relabel_masked = None
     combine_labels = None
     label_periods = None
+    MISSING_VALUES = None
     to_labels = cast("ToLabels", None)
-    factorize = cast("ToLabels", None)
+    factorize = cast("Factorize", None)
     to_labels_np = None
     label_contiguous_1d = None
     relabel_groups_unique = None
@@ -170,7 +220,7 @@ except ImportError:
 else:
     # importing the module also sets it as the package attribute
     from numpy_groupies import npg_numpy
-    from numpy_groupies.npg_numpy import aggregate, step_count, step_indices, unpack
+    from numpy_groupies.npg_numpy import aggregate, unpack
 
     aggregate_np = aggregate
     aggregate_numpy = npg_numpy
@@ -178,19 +228,26 @@ else:
         sys.modules["numpy_groupies.aggregate_numpy"] = npg_numpy
 
     from numpy_groupies.fills import default_fill_value
-    from numpy_groupies.npg_numpy.labeling import (
-        combine_labels,
-        factorize,
+    from numpy_groupies.labeling import MISSING_VALUES
+
+    # the labeling helpers that run out, each a line of numpy with a warning
+    from numpy_groupies.npg_numpy.deprecations import (
         label_contiguous,
         label_contiguous_1d,
-        label_periods,
-        relabel_dense,
+        multi_arange,
         relabel_groups_masked,
         relabel_groups_unique,
         relabel_masked,
+        step_count,
+        step_indices,
+    )
+    from numpy_groupies.npg_numpy.labeling import (
+        combine_labels,
+        factorize,
+        label_periods,
+        relabel_dense,
         to_labels,
     )
-    from numpy_groupies.npg_numpy.steps import multi_arange
 
     to_labels_np = to_labels
 
@@ -207,7 +264,7 @@ except ImportError:
 else:
     # importing the module also sets it as the package attribute
     from numpy_groupies import npg_numba
-    from numpy_groupies.npg_numba import aggregate, step_count, step_indices, unpack, unpack_into
+    from numpy_groupies.npg_numba import aggregate, unpack, unpack_into
     from numpy_groupies.npg_numba.gather import gather_into as _gather_into_nb
     from numpy_groupies.npg_numba.labeling import factorize, to_labels
 
@@ -241,7 +298,7 @@ agg = aggregate
 count = _functions["len"]
 size = _functions["len"]
 
-# the groupby over named columns; it calls the aggregate and the labelling
+# the groupby over named columns; it calls the aggregate and the labeling
 # bound above, so it is imported behind them
 if npg_numpy is not None:
     from numpy_groupies.grouping import groupby

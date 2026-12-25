@@ -1,29 +1,9 @@
-"""The group boundaries of the numpy implementation and the gathering of the values group by group."""
+"""The gathering of the values group by group of the numpy implementation, and the bounds of the groups."""
 
-from typing import NamedTuple, cast
+from typing import NamedTuple
 
 import numpy as np
 import numpy.typing as npt
-
-from numpy_groupies.validation import STEPS_NOT_1D
-
-
-def step_count(group_idx: npt.NDArray[np.integer]) -> int:
-    """The number of contiguous runs in ``group_idx``, as ``npg_numba.step_count``."""
-    group_idx = np.asarray(group_idx)
-    if group_idx.size < 1:
-        return 0
-    return 1 + int(np.count_nonzero(np.diff(group_idx) != 0))
-
-
-def step_indices(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
-    """The run edges of ``group_idx``: 0, the start of every new run and the size; ``[0]`` for an empty input."""
-    group_idx = np.asarray(group_idx)
-    n = group_idx.size
-    if n < 1:
-        return np.array([0], dtype=np.intp)
-    starts = np.flatnonzero(np.diff(group_idx) != 0) + 1
-    return np.concatenate(([0], starts, [n])).astype(np.intp, copy=False)
 
 
 class GroupOrder(NamedTuple):
@@ -77,18 +57,3 @@ def gather_groups(
         a_srt = a[good][sortidx]
     starts, counts = find_group_bounds(group_idx_srt)
     return GroupOrder(sortidx, group_idx_srt, a_srt, starts, counts)
-
-
-def multi_arange(n: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
-    """Concatenated ``np.arange`` runs: ``n = [0, 0, 3, 0, 2, 2, 1]`` gives ``[0, 1, 2, 0, 1, 0, 1, 0]``."""
-    if n.ndim != 1:
-        raise ValueError(STEPS_NOT_1D)
-    if n.size == 0:
-        return np.zeros(0, dtype=np.intp)
-
-    n_mask = n.astype(bool)
-    n_cumsum = np.cumsum(n)
-    ret = np.ones(n_cumsum[-1] + 1, dtype=int)
-    ret[n_cumsum[n_mask]] -= n[n_mask]
-    ret[0] -= 1
-    return cast("npt.NDArray[np.intp]", np.cumsum(ret)[:-1])

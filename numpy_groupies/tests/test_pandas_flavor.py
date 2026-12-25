@@ -52,7 +52,7 @@ def assert_same_groupby_result(actual, desired):
 
 @pytest.mark.parametrize("dropna", [True, False])
 @pytest.mark.parametrize("sort", [True, False])
-@pytest.mark.parametrize("label", [None, True], ids=["as needed", "labelled"])
+@pytest.mark.parametrize("label", [None, True], ids=["as needed", "labeled"])
 @pytest.mark.parametrize("by", KEYS, ids=str)
 @pytest.mark.parametrize("func", FUNCS)
 def test_groupby_matches_pandas(frame, func, by, label, sort, dropna):
