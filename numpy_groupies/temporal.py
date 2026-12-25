@@ -585,14 +585,16 @@ def _native_fill_value(ctx: _Context) -> Any:
 def _swap_nat_rows(ctx: _Context) -> None:
     """Replace the NaT rows of the nan-argreductions by the tick the reduction skips; groups of only NaT
     keep the fill.
+
+    Every row is in a group here: an implementation that skips rows in its kernels answers the
+    argreductions natively.
     """
     nat = np.isnat(ctx.values)
     skip = _MAX_TICK if ctx.policy.base == "argmin" else NAT_TICK + 1
     ctx.values = np.where(nat, np.int64(skip), ctx.values.view(np.int64)).view(ctx.a_dtype)
-    only_nat = _groups_holding(ctx.group_idx, ctx.in_groups(nat), ctx.size)
-    labels = ctx.grouped(ctx.group_idx)
-    counts = np.bincount(labels, minlength=ctx.size)
-    only_nat &= counts == np.bincount(labels, weights=ctx.grouped(nat), minlength=ctx.size)
+    only_nat = _groups_holding(ctx.group_idx, nat, ctx.size)
+    counts = np.bincount(ctx.group_idx, minlength=ctx.size)
+    only_nat &= counts == np.bincount(ctx.group_idx, weights=nat, minlength=ctx.size)
     ctx.empty_groups = only_nat
 
 
@@ -643,7 +645,8 @@ def _nan_patches(ctx: _Context) -> None:
     if not nat.any():
         return
     if policy.patch is _NatPatch.ARG:
-        ctx.empty_groups = _groups_holding(ctx.group_idx, ctx.in_groups(nat), ctx.size)
+        # every row is in a group, as in _swap_nat_rows
+        ctx.empty_groups = _groups_holding(ctx.group_idx, nat, ctx.size)
         return
     if policy.patch is _NatPatch.POISON:
         patches.nat_groups = _groups_holding(ctx.group_idx, ctx.in_groups(nat), ctx.size)
