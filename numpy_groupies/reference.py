@@ -149,8 +149,12 @@ def _compose_complex(real: Any, imag: Any, dtype: np.dtype) -> np.complexfloatin
 def _interpolate_part(low: Any, high: Any, gamma: float) -> Any:
     """The value a fraction ``gamma`` of the way from one real part to the other: from the lower one below a
     half, from the upper one from a half on, as numpy's ``_lerp``; where their difference is not finite, the
-    weighted sum, which keeps an infinity. The rule of ``interpolation.interpolate``, stated here in the
-    reference's own words, not imported."""
+    weighted sum, which keeps an infinity. The middle of two python integers is their exact sum halved, rounded
+    once. The rule of ``interpolation.interpolate``, stated here in the reference's own words, not imported.
+    Example: the middle of ``3`` and ``2**54 + 1`` is ``2.0**53 + 2``.
+    """
+    if gamma == 0.5 and isinstance(low, int) and isinstance(high, int):
+        return (low + high) / 2
     # no warning: a nan or an infinity of the arithmetic is the result, as in the implementations
     with np.errstate(invalid="ignore", over="ignore"):
         diff = high - low
@@ -178,13 +182,9 @@ def _mean_ref(values: np.ndarray, pos: npt.NDArray[np.integer]) -> Any:
 
 
 def _median_ref(values: np.ndarray, pos: npt.NDArray[np.integer]) -> Any:
-    """Median of a group; complex values, dates and durations: the quantile at 0.5."""
-    if values.dtype.kind in TEMPORAL_KINDS:
-        return _temporal_quantile_ref(values, 0.5, "linear")
-    if values.dtype.kind == "c":
-        # the middle of two complex values part by part, where np.median divides their sum as a complex number
-        return _quantile_ref(values, 0.5)
-    return np.median(values)
+    """Median of a group: the quantile at 0.5, whose middle of two values neither overflows nor rounds integers
+    twice, where np.median sums them in float64 and divides two complex values as a complex number."""
+    return _quantile_ref(values, 0.5)
 
 
 def _find_quantile_neighbours(n_values: int, q: float, method: str) -> tuple[int, int, float]:

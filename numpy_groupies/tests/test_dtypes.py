@@ -391,60 +391,52 @@ def test_sums_widened_by_the_rows_match_the_reference(impl, group_idx, a, kwargs
         assert actual.dtype.kind == desired.dtype.kind
 
 
-@pytest.mark.parametrize(
-    "func, kwargs",
-    [
-        ("median", {}),
-        ("nanmedian", {}),
-        ("quantile", {}),
-        ("quantile", {"method": "midpoint"}),
-        ("nanquantile", {}),
-    ],
-    ids=["median", "nanmedian", "quantile", "quantile midpoint", "nanquantile"],
-)
-@pytest.mark.parametrize(
-    ("a", "desired"),
-    [
-        (np.array([True, True]), 1.0),
-        (np.array([False, False]), 0.0),
-        (np.array([False, True]), 0.5),
-        (np.array([100, 100], dtype=np.int8), 100.0),
-        (np.array([100, 104], dtype=np.int8), 102.0),
-        (np.array([200, 200], dtype=np.uint8), 200.0),
-        (np.array([30000, 32000], dtype=np.int16), 31000.0),
-        (np.array([np.int64(2**62), np.int64(2**62)]), 2.0**62),
-        (np.array([INT64.min, INT64.max]), -0.5),
-        (np.array([3, 2**54 + 1]), 2.0**53 + 2),
-        (np.array([2**64 - 4, 2**64 - 1], dtype=np.uint64), 2.0**64),
-        (np.array([FLOAT_MAX, FLOAT_MAX]), FLOAT_MAX),
-        (np.array([FLOAT_MAX / 2, FLOAT_MAX]), 0.75 * FLOAT_MAX),
-        (np.array([1.0, np.inf]), np.inf),
-        (np.array([-np.inf, np.inf]), np.nan),
-        (np.array([np.inf, np.inf]), np.inf),
-        (np.array([-np.inf, -np.inf]), -np.inf),
-        (np.array([1 + 2j, 3 - 1j]), 2 + 0.5j),
-    ],
-    ids=[
-        "bool",
-        "bool zero",
-        "bool half",
-        "int8",
-        "int8 sum",
-        "uint8",
-        "int16",
-        "int64",
-        "int64 ends",
-        "int64 wide",
-        "uint64 wide",
-        "float ends",
-        "float sum",
-        "infinity",
-        "infinities",
-        "one infinity twice",
-        "one negative infinity twice",
-        "complex",
-    ],
-)
+# the functions that answer the middle of the two values of an even group
+_MIDDLE_FUNCTIONS = [
+    pytest.param("median", {}, id="median"),
+    pytest.param("nanmedian", {}, id="nanmedian"),
+    pytest.param("quantile", {}, id="quantile"),
+    pytest.param("quantile", {"method": "midpoint"}, id="quantile midpoint"),
+    pytest.param("nanquantile", {}, id="nanquantile"),
+]
+# flags and narrow integers are not summed in their dtype, which overflows and adds flags as a logical or
+_MIDDLES_OF_FLAGS_AND_NARROW_INTEGERS = [
+    pytest.param(np.array([True, True]), 1.0, id="bool"),
+    pytest.param(np.array([False, False]), 0.0, id="bool zero"),
+    pytest.param(np.array([False, True]), 0.5, id="bool half"),
+    pytest.param(np.array([100, 100], dtype=np.int8), 100.0, id="int8"),
+    pytest.param(np.array([100, 104], dtype=np.int8), 102.0, id="int8 sum"),
+    pytest.param(np.array([200, 200], dtype=np.uint8), 200.0, id="uint8"),
+    pytest.param(np.array([30000, 32000], dtype=np.int16), 31000.0, id="int16"),
+]
+# integers of 64 bits: the exact middle, rounded once, also beyond the mantissa and the range of int64
+_MIDDLES_OF_WIDE_INTEGERS = [
+    pytest.param(np.array([np.int64(2**62), np.int64(2**62)]), 2.0**62, id="int64"),
+    pytest.param(np.array([INT64.min, INT64.max]), -0.5, id="int64 ends"),
+    pytest.param(np.array([3, 2**54 + 1]), 2.0**53 + 2, id="int64 wide"),
+    pytest.param(np.array([2**64 - 4, 2**64 - 1], dtype=np.uint64), 2.0**64, id="uint64 wide"),
+]
+# floats: no overflow at the ends of their range, an infinity where one is among the values
+_MIDDLES_OF_FLOATS = [
+    pytest.param(np.array([FLOAT_MAX, FLOAT_MAX]), FLOAT_MAX, id="float ends"),
+    pytest.param(np.array([FLOAT_MAX / 2, FLOAT_MAX]), 0.75 * FLOAT_MAX, id="float sum"),
+    pytest.param(np.array([1.0, np.inf]), np.inf, id="infinity"),
+    pytest.param(np.array([-np.inf, np.inf]), np.nan, id="infinities"),
+    pytest.param(np.array([np.inf, np.inf]), np.inf, id="one infinity twice"),
+    pytest.param(np.array([-np.inf, -np.inf]), -np.inf, id="one negative infinity twice"),
+]
+# complex values: the middle part by part
+_MIDDLES_OF_COMPLEX_VALUES = [pytest.param(np.array([1 + 2j, 3 - 1j]), 2 + 0.5j, id="complex")]
+_MIDDLES_OF_EVEN_GROUPS = [
+    *_MIDDLES_OF_FLAGS_AND_NARROW_INTEGERS,
+    *_MIDDLES_OF_WIDE_INTEGERS,
+    *_MIDDLES_OF_FLOATS,
+    *_MIDDLES_OF_COMPLEX_VALUES,
+]
+
+
+@pytest.mark.parametrize(("func", "kwargs"), _MIDDLE_FUNCTIONS)
+@pytest.mark.parametrize(("a", "desired"), _MIDDLES_OF_EVEN_GROUPS)
 def test_middle_of_even_group(impl, func, kwargs, a, desired):
     """The middle of the two values of an even group: not summed in the dtype
     of the values, which overflows for narrow integers and makes bool
@@ -453,6 +445,14 @@ def test_middle_of_even_group(impl, func, kwargs, a, desired):
     the median and the quantile at a half, in every backend."""
     group_idx = np.array([0, 0])
     np.testing.assert_array_equal(impl.aggregate(group_idx, a, func, size=1, **kwargs), [desired])
+
+
+@pytest.mark.parametrize(("func", "kwargs"), _MIDDLE_FUNCTIONS)
+@pytest.mark.parametrize(("a", "desired"), _MIDDLES_OF_EVEN_GROUPS)
+def test_reference_middle_of_even_group(func, kwargs, a, desired):
+    """The group loop answers the middles of ``test_middle_of_even_group``, the yardstick of the sweeps."""
+    actual = aggregate_ref(np.array([0, 0]), a, func=func, size=1, **kwargs)
+    np.testing.assert_array_equal(actual, [desired])
 
 
 @pytest.mark.parametrize("func", ["var", "std"])
