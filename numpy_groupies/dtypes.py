@@ -544,9 +544,9 @@ def widen_strings(a: Any, func: Any, fill_value: Any, dtype: npt.DTypeLike | Non
 
     A group is answered with one of its strings, so a requested string dtype, or a fill longer than the
     strings, widens the values (compiled code writes no string into an array of another width).  Functions
-    answering numbers return ``a`` as it is; ``sort`` hands out strings and fills skipped rows.
+    answering numbers return ``a`` as it is, and so does ``sort``, which takes neither a dtype nor a fill.
     """
-    if not (hands_out_values(func) or func == "sort"):
+    if not hands_out_values(func):
         return a
     if isinstance(a, (list, tuple)) and (isinstance(fill_value, str) or dtype is not None):
         a = np.asarray(a)

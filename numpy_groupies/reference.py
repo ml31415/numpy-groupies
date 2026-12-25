@@ -69,6 +69,7 @@ from numpy_groupies.validation import (
     check_topk_input,
     resolve_dtype_result,
     resolve_fill_result,
+    resolve_untaken_fill,
 )
 
 
@@ -803,11 +804,11 @@ def _resolve_result_fill_and_dtype(
     if name == "topk":
         # a row of k values per group, in the values' dtype (topk takes none), widened for the fill
         return _resolve_fill_and_dtype(fill_name, fill_value, values_dtype, is_widened=True, is_requested=is_requested)
+    if name == "sort":
+        # the sort takes no fill, a skipped row keeps its own value, and no dtype: the one of the values
+        return DEFAULT_FILL_VALUE, values_dtype
     if name in _REF_ONE_PER_ITEM:
         out_dtype = dtype or item_dtype
-        if fill_value is DEFAULT_FILL_VALUE and name == "sort":
-            # a skipped row of a sort holds an empty string or zero (a date: NaT, read by ``resolve_temporal_fill``)
-            return ("" if out_dtype.kind in "US" else 0), out_dtype
         return _resolve_fill_and_dtype(
             fill_name, fill_value, out_dtype, is_widened=dtype is None, is_requested=is_requested
         )
@@ -1038,6 +1039,8 @@ def _check_call_before_the_loop(
     # fill, dtype and arguments before labels and values, in the entry step of the implementations; the loop
     # reads the fill as the caller gave it, in the dtype of its result
     _, kwargs = resolve_call_arguments(func if is_callers else name, fill_value, dtype, values_dtype, kwargs)
+    # (the sort takes no fill: its placeholder is its default)
+    fill_value = resolve_untaken_fill(name, fill_value)
     if a.dtype.kind == "O":
         # a list numpy reads as objects has no dtype of its own: it is read with the values, after the fill
         a = resolve_value_column(a)
@@ -1181,10 +1184,10 @@ def aggregate_ref(
         return top_values
 
     if name in _REF_ONE_PER_ITEM:
-        # one slot per input item; skipped rows take the fill
+        # one slot per input item; skipped rows take the fill, those of the sort, which takes none, their own value
         per_item = np.empty(a.shape, dtype=out_dtype)
         if rows.size < a.size:
-            per_item[~in_group] = fill
+            per_item[~in_group] = a[~in_group] if name == "sort" else fill
         for group, values in results.items():
             per_item[positions[group]] = values
         if len(out_shape) > 1:

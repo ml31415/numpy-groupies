@@ -22,6 +22,7 @@ from numpy_groupies.functions import (
 from numpy_groupies.registry import FuncName, fill_value_key
 from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
+    FILL_NOT_TAKEN_FUNCTIONS,
     FILL_STRING_TOO_LONG,
     NONE_RESULT_FUNCTIONS,
     OWN_FILL_SHAPE_FUNCTIONS,
@@ -40,6 +41,7 @@ from numpy_groupies.validation import (
     resolve_fill_result,
     resolve_position_or_count_fill,
     resolve_result_fill_number,
+    resolve_untaken_fill,
     string_width,
 )
 
@@ -65,8 +67,8 @@ def default_fill_value(func: FuncName | Callable[..., AScalar], dtype: npt.DType
     ``0``, ``mean`` of them answers ``float64`` and fills a nan).  ``dtype=None`` assumes a float
     answer.  The dtype is not checked against the function: ``mean`` with ``int32`` answers ``0``,
     the fill of an integer answer, although ``aggregate`` refuses that dtype for ``mean``.  ``func``
-    may be a name, an alias or a callable.  ``sort`` has no empty group: its ``[]`` is a placeholder,
-    a skipped row of it holds ``0``, an empty string or NaT.
+    may be a name, an alias or a callable.  ``sort`` takes no fill: its ``[]`` is a placeholder, and a
+    skipped row of it keeps its own value.
     """
     return resolve_fill_value(func, DEFAULT_FILL_VALUE, float if dtype is None else dtype)
 
@@ -176,8 +178,8 @@ def memoize_by_fill(resolve: Callable[P, R]) -> Callable[P, R]:
 def resolve_call_fill_value(
     func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None, /
 ) -> AFillValue:
-    """The fill value as the call takes it, after the checks that need no input, in this order: the kind of the
-    fill against the result the function, the dtype asked for and the values decide (``validation.check_fill_held``
+    """The fill value as the call takes it, after the checks that need no input, in this order: a fill of a
+    function that takes none (``validation.resolve_untaken_fill``), the kind of the fill against the result the function, the dtype asked for and the values decide (``validation.check_fill_held``
     of ``validation.resolve_fill_result``; of a callable of the caller and of values of no dtype yet, against what
     any result but the collection of ``array`` holds), a position or a count that is no whole number, the
     requested dtype against the function and the values (``validation.check_requested_dtype``,
@@ -186,6 +188,7 @@ def resolve_call_fill_value(
     Positions and counts take the integer the fill is decided to be
     (``validation.resolve_position_or_count_fill``).  Memoized (``memoize_by_fill``).
     """
+    fill_value = resolve_untaken_fill(func_name, fill_value)
     check_fill_held(fill_value, resolve_fill_result(func_name, dtype, values_dtype))
     check_position_or_count_fill(func_name, fill_value)
     check_requested_dtype(func_name, dtype, values_dtype)
@@ -196,13 +199,16 @@ def resolve_call_fill_value(
 
 
 def _is_no_value_of_result(func: object, fill_value: AFillValue, requested: bool) -> bool:
-    """Whether the fill of ``func`` is no value of its result, asked of no dtype: the collection of ``array``
-    holds any fill (``validation.ARRAY_RESULT``) where the dtype of its items is not asked for, and the empty
-    sequence of a function whose fill has a shape of its own (``OWN_FILL_SHAPE_FUNCTIONS``) is its placeholder."""
+    """Whether the fill of ``func`` is no value of its result, asked of no dtype: a function that takes no fill
+    has none (``FILL_NOT_TAKEN_FUNCTIONS``), the collection of ``array`` holds any fill
+    (``validation.ARRAY_RESULT``) where the dtype of its items is not asked for, and the empty sequence of a
+    function whose fill has a shape of its own (``OWN_FILL_SHAPE_FUNCTIONS``) is its placeholder."""
     if not isinstance(func, str):
         return False
-    return (func in NONE_RESULT_FUNCTIONS and not requested) or (
-        func in OWN_FILL_SHAPE_FUNCTIONS and is_placeholder_fill(fill_value)
+    return (
+        func in FILL_NOT_TAKEN_FUNCTIONS
+        or (func in NONE_RESULT_FUNCTIONS and not requested)
+        or (func in OWN_FILL_SHAPE_FUNCTIONS and is_placeholder_fill(fill_value))
     )
 
 

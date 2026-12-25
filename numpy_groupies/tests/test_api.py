@@ -1171,7 +1171,7 @@ def test_arg_reductions_name_position_in_input(impl):
         np.testing.assert_array_equal(actual, desired, err_msg=func)
 
 
-@pytest.mark.parametrize("func", ["sum", "mean", "all", "len", "argmax", "min", "sort"])
+@pytest.mark.parametrize("func", ["sum", "mean", "all", "len", "argmax", "min"])
 def test_none_is_refused_where_no_result_holds_it(impl, func):
     """``fill_value=None`` is a value only an object answer holds; the default is ``DEFAULT_FILL_VALUE``."""
     labels = np.array([0, 2])

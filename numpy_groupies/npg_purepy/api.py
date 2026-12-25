@@ -691,10 +691,11 @@ def aggregate(
     # skipped rows leave after the checks; the others keep their input positions
     pos: Sequence[int] = range(n_rows)
     if skip_negative_idx and any(int(value) < 0 for value in idx):
+        rows = vals
         pos, idx, vals = _drop_skipped_rows(idx, vals)
-        if op is _sort and (fill_value is None or isinstance(fill_value, list)):
-            # a skipped row of a sort holds an empty string or zero
-            fill_value = "" if values_type is str else 0
+        if op is _sort:
+            # the sort takes no fill: a skipped row keeps its own value
+            fill_value = list(rows)
 
     # the running nan forms keep the nan rows
     if isinstance(funcname, str) and funcname.startswith("nan") and op not in _ONE_PER_ITEM:

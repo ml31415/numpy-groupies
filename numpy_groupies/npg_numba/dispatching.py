@@ -221,8 +221,8 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
     extra_defaults = tuple(KERNEL_ARGUMENT_DEFAULTS.get(name, default) for name, _annotation, default in extras)
     extra_arguments = tuple(zip(extra_names, extra_defaults, strict=True))
     driver_call = handle.call
-    # the sort fills no hole: its default fill becomes the scalar the driver
-    # takes
+    # the sort takes no fill: the driver, which places none, is handed a
+    # scalar of the dtype it is compiled for
     scalar_default_fill = func == "sort"
     # the dtype of a sum climbs with the rows of the call: they are a part of
     # the key of the plan

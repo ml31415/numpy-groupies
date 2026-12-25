@@ -80,9 +80,9 @@ With `skip_negative_idx=True` the row of a negative label is in no group, as if 
 exception, the derived dtype of a sum, and the rules: [conventions.md](conventions.md#labels-and-skipped-rows).
 
 - A negative label is a missing key, not a missing value: `nan` in `a` is the business of the `nan` functions.
-- The functions that answer per row (`cumsum`, `sort`, …) give a skipped row the `fill_value`, the `sort` the one of
-  the [table](#fill-values); the running functions of dates or durations read the fill as a value of the input. The
-  positions of `argmax`/`argmin` stay the ones of the input.
+- The functions that answer per row (`cumsum`, …) give a skipped row the `fill_value`; the running functions of dates
+  or durations read the fill as a value of the input. The `sort` takes no fill: a skipped row keeps its own value at its
+  place. The positions of `argmax`/`argmin` stay the ones of the input.
 - With a row of labels per output dimension, a row is skipped where any of its labels is negative.
 - The Numba implementation skips the rows in its loops, the NumPy one takes them out of the call first. Unsigned labels
   have nothing to skip.
@@ -307,14 +307,14 @@ returns for empty input:
 | `argmax`, `argmin` (and `nan`-forms)                   | `-1` — for a group without items, and for a group whose items include a NaN (an index cannot be a NaN, so there is nothing to name); `nanargmax` / `nanargmin` name an index for such a group, unless all of its items are NaN |
 | `trapezoid`, `nantrapezoid`                            | `0`, as for a single sample |
 | `array`                                                | an empty sequence  |
-| `sort`                                                 | `0` (`""` for strings, `NaT` for dates), for the rows of a skipped label only |
+| `sort`                                                 | none: it takes no `fill_value`, a skipped row keeps its own value (any fill but the default, or its placeholder `[]`, is a `TypeError`) |
 | `topk`                                                 | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |
 | `mode`                                                 | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |
 | a custom `func`                                        | the default of the dtype of its results: `nan` for a float or complex result, `0` for an integer one, `False` for a flag, `""` for strings, `NaT` for dates and durations |
 
 The cumulative functions and `sort` return one value per input item, so no group is ever empty in their output and
-`fill_value` fills only the rows of a skipped label - and for `nancummin` and `nancummax` the rows before the first
-value of a group that is not NaN (by default the fill of `min` and `max`).
+`fill_value` fills only the rows of a skipped label of the cumulative functions - and for `nancummin` and `nancummax`
+the rows before the first value of a group that is not NaN (by default the fill of `min` and `max`).
 
 A fill is never cut. A number is decided by its value: `3.0` among integers is the integer `3`, `3+0j` among real values
 the real number. Without a `dtype` the answer is derived from the values and the fill together: a fill the dtype of the
@@ -340,8 +340,8 @@ npg.default_fill_value("argmin")         # -1
 
 The `dtype` is the dtype of the answer, not of the values: decide it first (`mean` of integers answers `float64`), then
 ask for its fill. The dtype is not checked against the function: `npg.default_fill_value("mean", np.int32)` is `0`, the
-fill of an integer answer, although `aggregate` refuses an integer dtype for `mean`. The `sort` has no empty group, and
-`npg.default_fill_value("sort")` is `[]`, a placeholder: a skipped row of it holds the fill of the table above.
+fill of an integer answer, although `aggregate` refuses an integer dtype for `mean`. The `sort` takes no fill, and
+`npg.default_fill_value("sort")` is `[]`, a placeholder that means nothing.
 
 ## Temporal values
 

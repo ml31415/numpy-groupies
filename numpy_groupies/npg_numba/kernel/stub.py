@@ -61,6 +61,7 @@ from numpy_groupies.validation import (
     is_numeric_dtype,
     is_string_dtype,
     resolve_fill_result,
+    resolve_untaken_fill,
 )
 
 # the defaults of the own arguments of the operations, as in
@@ -114,9 +115,6 @@ def _python_prologue(
     def resolve(group_idx: Any, a: Any, size: int, fill_value: AFillScalar | None) -> _PythonCall:
         # a fill of no dimension is the scalar it holds, as for aggregate()
         fill_value = cast("AFillScalar | None", unwrap_scalar_fill(fill_value))
-        if fill_value is DEFAULT_FILL_VALUE:
-            # the marker of aggregate()'s default asks for the kernel's own
-            fill_value = None
         group_idx, a = resolve_kernel_inputs(group_idx, a)
         if a.dtype.kind in TEMPORAL_KINDS:
             temporal_gate(stub_name, a.dtype)
@@ -126,6 +124,12 @@ def _python_prologue(
             # for ``aggregate()`` - compiled code knows the type of the result
             # alone, and refuses the fill
             a = widen_strings(a, stub_name, fill_value, None)
+        if fill_value is not None:
+            # a kernel that takes no fill refuses one, and takes its placeholder for the default
+            fill_value = cast("AFillScalar | None", resolve_untaken_fill(stub_name, fill_value))
+        if fill_value is DEFAULT_FILL_VALUE:
+            # the marker of aggregate()'s default asks for the kernel's own
+            fill_value = None
         if fill_value is not None:
             # the kind of the fill before any conversion, as for aggregate()
             # and as the typing function asks it of its type
@@ -208,6 +212,7 @@ def _typing_prologue(
         # of the package (numba hands it on), with the type where the python
         # call names the value
         if not _is_default_fill_type(fill_value):
+            resolve_untaken_fill(stub_name, resolve_fill_type(fill_value))
             check_fill_type(resolve_fill_type(fill_value), resolve_fill_result(stub_name, None, a_dtype))
         if reject_fill and not _is_default_fill_type(fill_value):
             raise nb.TypingError(NO_FILL_REFUSAL.format(name=stub_name))

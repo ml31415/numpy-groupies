@@ -337,10 +337,11 @@ def _reference(name, group_idx, n_groups_requested, skip_negative_idx):
             **kwargs,
         )
         return desired.view(np.int64)
-    if name == "array":
-        # the collecting function places no fill: a group without a value
-        # holds the empty sequence, the default of the reference
-        return aggregate_ref(group_idx, values, func=name, size=size, skip_negative_idx=skip_negative_idx)
+    if name in ("array", "sort"):
+        # the collecting function and the sort take no fill: a group without
+        # a value holds the empty sequence, a skipped row of the sort its own
+        # value
+        return aggregate_ref(group_idx, values, func=name, size=size, skip_negative_idx=skip_negative_idx, **kwargs)
     return aggregate_ref(
         group_idx, values, func=name, size=size, fill_value=0, skip_negative_idx=skip_negative_idx, **kwargs
     )

@@ -18,6 +18,7 @@ from numpy_groupies.validation import (
     AXIS_LENGTH_MISMATCH,
     AXIS_SIZE_NOT_SCALAR,
     AXIS_TOO_LARGE,
+    FILL_NOT_TAKEN_FUNCTIONS,
     GROUP_IDX_TOO_MANY_DIMS,
     INT64_MAX,
     LENGTH_MISMATCH_OR_SCALAR,
@@ -226,11 +227,13 @@ def restore_skipped_rows(
     func_name: str | Callable[..., AScalar] | None,
     fill_value: AFillValue,
     absent: AFillValue,
+    values: Any,
 ) -> AResult:
-    """The answer for the rows of the input, after ``drop_skipped_rows``.
+    """The answer for the rows of the input, after ``drop_skipped_rows`` of ``values``.
 
     A position becomes the one of the input, an absent group (-1) takes ``absent``; an answer per row
-    takes the fill value for dropped rows; every other answer is unchanged.
+    takes the fill value for dropped rows, and the sort, which takes no fill, their own values; every other
+    answer is unchanged.
     """
     if keep is None or not isinstance(func_name, str):
         return ret
@@ -242,11 +245,10 @@ def restore_skipped_rows(
         positions[~found] = cast("int | np.integer | np.bool_", absent)
         return ret
     if has_one_result_per_item(func_name):
-        row_fill: Any = fill_value
-        if not np.isscalar(row_fill):
-            # (the sort resolves no scalar fill: an empty string or a zero)
-            row_fill = "" if ret.dtype.kind in "US" else 0
-        full = np.full(keep.shape[0], row_fill, dtype=ret.dtype)
+        if func_name in FILL_NOT_TAKEN_FUNCTIONS:
+            full = np.array(values, dtype=ret.dtype)
+        else:
+            full = np.full(keep.shape[0], fill_value, dtype=ret.dtype)
         full[keep] = ret
         return cast("AResult", full)
     return ret

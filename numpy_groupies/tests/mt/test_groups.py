@@ -47,12 +47,12 @@ def test_untouched_groups_of_group_path_keep_fill_value(func, group_data):
     # hold nothing but groups that are empty
     group_idx, values = group_data
     # the sort writes one value per value and not one per group, so it has no
-    # cell a fill value could stand in; the topk writes k values per group, so
-    # its answer is a matrix with a row per group
+    # cell a fill value could stand in, and takes none; the topk writes k
+    # values per group, so its answer is a matrix with a row per group
     per_group = func != "sort"
     columns = 5 if func == "topk" else 0
     # (an integer fill, which a count takes as the values do)
-    for fill in (DEFAULT_FILL_VALUE, -7):
+    for fill in (DEFAULT_FILL_VALUE, -7) if per_group else (DEFAULT_FILL_VALUE,):
         parallel, sequential = run_both_ways(group_idx, values, func, size=500, fill_value=fill)
         assert_same(parallel, sequential, 0)
         if per_group:

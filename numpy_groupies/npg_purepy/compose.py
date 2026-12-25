@@ -49,11 +49,12 @@ def apply_to_groups(
 def _sort_within_groups(
     pos: Sequence[int], idx: Sequence[Any], vals: Sequence[Any], fill_value: Any, kwargs: dict[str, Any], n_rows: int
 ) -> list[Any]:
-    """The values of every group sorted among the positions the group occupies; a skipped row holds the fill."""
+    """The values of every group sorted among the positions the group occupies; a skipped row keeps its own
+    value, of the values of every row the caller hands over as ``fill_value`` (the sort takes no fill)."""
     ordered = cast("list[Any]", _sort(idx, vals, reverse=kwargs.get("reverse", False)))
     if n_rows == len(pos):
         return ordered
-    sort_ret = [fill_value] * n_rows
+    sort_ret = list(fill_value)
     for p, value in zip(pos, ordered):
         sort_ret[p] = value
     return sort_ret

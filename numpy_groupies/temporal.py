@@ -651,9 +651,9 @@ def _nan_patches(ctx: _Context) -> None:
         patches.nat_groups = _groups_holding(ctx.group_idx, nat if in_group is None else nat & in_group, ctx.size)
         return
     if policy.patch is _NatPatch.SORT:
-        # the largest tick stands in for NaT through the sort
-        ctx.ticks = np.where(nat, _MAX_TICK, ctx.ticks)
+        # the largest tick stands in for NaT through the sort; a skipped row keeps its own value
         patches.sort_nat = nat if in_group is None else nat & in_group
+        ctx.ticks = np.where(patches.sort_nat, _MAX_TICK, ctx.ticks)
         return
     if policy.patch is _NatPatch.SKIP_RUNNING:
         # NaT stands in as the tick that loses every comparison

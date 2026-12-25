@@ -141,6 +141,8 @@ def _aggregate(
             return compose_result_with_placeholders(compute, narrowing, funcname, fill_value)
         dtype = narrowing.computing
     keep = None
+    # (the values of every row, which the rows a sort skipped keep)
+    values = a
     if skip_negative_idx:
         group_idx, a, keep = drop_skipped_rows(group_idx, a)
 
@@ -169,7 +171,7 @@ def _aggregate(
         if marker is fill_value:
             # the fill as the temporal operation read it; the caller's where a mark stood in for it
             fill_value = fill_after_skipping(funcname, fill_value, fill_in_result, keep)
-        ret = restore_skipped_rows(ret, keep, funcname, fill_value, position_marker(validated, fill_value))
+        ret = restore_skipped_rows(ret, keep, funcname, fill_value, position_marker(validated, fill_value), values)
     elif not isinstance(funcname, str):
         if is_scalar_input(a):
             # (a callable is handed the values of a group, which one value is not)
@@ -194,7 +196,7 @@ def _aggregate(
         marker = position_marker(validated, fill_value)
         op_fill = marker if keep is None else skipped_rows_marker(funcname, marker)
         ret = op(group_idx, a, flat_size, fill_value=op_fill, dtype=dtype, **kwargs)
-        ret = restore_skipped_rows(ret, keep, funcname, fill_value, marker)
+        ret = restore_skipped_rows(ret, keep, funcname, fill_value, marker, values)
 
     ret = finish_result(
         ret,

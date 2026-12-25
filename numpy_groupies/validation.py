@@ -201,6 +201,8 @@ DTYPE_STRING_NOT_TAKEN = (
 DTYPE_NOT_TAKEN = (
     "{func} answers in the dtype of the values and takes no dtype, not {dtype} - cast or view the answer instead"
 )
+# sort fills no group: a row in no group keeps its own value
+FILL_NOT_TAKEN = "{func} fills no group and takes no fill_value, not {fill!r} - leave it out"
 # only 'array' and callables answer objects
 DTYPE_OBJECT_NOT_TAKEN = (
     "{func} answers no objects - dtype {dtype} is the dtype of func='array' and of a callable of the caller's own"
@@ -392,7 +394,9 @@ NONE_RESULT_FUNCTIONS = frozenset({"array"})
 # the functions that answer in the dtype of the values and take no dtype
 VALUES_DTYPE_FUNCTIONS = frozenset({"sort", "topk"})
 # the functions whose fill is no single value of a group
-OWN_FILL_SHAPE_FUNCTIONS = NONE_RESULT_FUNCTIONS | {"sort"}
+OWN_FILL_SHAPE_FUNCTIONS = NONE_RESULT_FUNCTIONS
+# the functions that take no fill: their default and its placeholder, an empty sequence, mean nothing
+FILL_NOT_TAKEN_FUNCTIONS = frozenset({"sort"})
 
 # integers beyond 2**53 round in float64 (2**53 itself is exact)
 EXACT_FLOAT64_INTEGER_LIMIT = 2**53
@@ -878,8 +882,7 @@ def resolve_fill_result(func: object, dtype: npt.DTypeLike | None, values_dtype:
     """The row of ``HELD_FILL_KINDS`` the fill of a call is asked of before the input: the result the function
     decides (a position, a count, a flag, the collection of ``array``), else the kind of the dtype asked for, else
     the kind of the result of the function of the values (``resolve_result_kind``).  The result of a callable of
-    the caller and of values of no dtype yet is decided after the input (``UNKNOWN_RESULT``); so is the one of
-    a function whose fill has a shape of its own (``OWN_FILL_SHAPE_FUNCTIONS``), asked of its result there.
+    the caller and of values of no dtype yet is decided after the input (``UNKNOWN_RESULT``).
 
     Example: the argmax of anything is a position, the mean of integers floats, the first of strings with
     ``dtype=float`` floats.
@@ -894,8 +897,6 @@ def resolve_fill_result(func: object, dtype: npt.DTypeLike | None, values_dtype:
         return "b"
     if func in NONE_RESULT_FUNCTIONS:
         return ARRAY_RESULT
-    if func in OWN_FILL_SHAPE_FUNCTIONS:
-        return UNKNOWN_RESULT
     if dtype is not None and func not in VALUES_DTYPE_FUNCTIONS:
         return resolve_dtype_result(dtype)
     if values_dtype is None:
@@ -909,6 +910,21 @@ def resolve_dtype_result(dtype: npt.DTypeLike) -> str:
     the input (``UNKNOWN_RESULT``) for a kind the table has not (bytes)."""
     kind = resolve_dtype_kind(dtype)
     return kind if kind in HELD_FILL_KINDS else UNKNOWN_RESULT
+
+
+def resolve_untaken_fill(func: object, fill_value: AFillValue) -> AFillValue:
+    """The fill of a function that takes none (``FILL_NOT_TAKEN_FUNCTIONS``): its default, also as its
+    placeholder (an empty sequence, ``default_fill_value``), is ``DEFAULT_FILL_VALUE``; any other fill is refused
+    with a ``TypeError``, as a dtype is refused of a function that takes none.  The fill of any other function as
+    it is.
+
+    Example: the sort takes ``[]`` and refuses ``0``.
+    """
+    if not isinstance(func, str) or func not in FILL_NOT_TAKEN_FUNCTIONS or fill_value is DEFAULT_FILL_VALUE:
+        return fill_value
+    if not is_placeholder_fill(fill_value):
+        raise TypeError(FILL_NOT_TAKEN.format(func=func, fill=fill_value))
+    return DEFAULT_FILL_VALUE
 
 
 def is_placeholder_fill(fill_value: AFillValue) -> bool:

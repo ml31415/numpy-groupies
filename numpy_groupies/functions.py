@@ -270,9 +270,8 @@ aggregate_common_doc = """
         slice: ``0`` for sums, counts and ``trapezoid``, ``1`` for products, ``False`` for flags,
         ``nan`` for the averages and for min/max/first/last/cummin/cummax of floats (``0`` where the dtype
         holds no nan), ``-1`` for argmax/argmin, an empty list for array; a complex default is nan in both
-        parts.  ``npg.default_fill_value(func, dtype)`` returns it.  ``sort`` has no empty group and
-        fills only a skipped row, with ``0``, an empty string or NaT (``default_fill_value`` answers
-        the placeholder ``[]`` for it).  ``None`` fills only the object result of ``array``.  Without
+        parts.  ``npg.default_fill_value(func, dtype)`` returns it.  ``sort`` takes no fill: any but
+        the default (or its placeholder ``[]``) raises ``TypeError``.  ``None`` fills only the object result of ``array``.  Without
         ``dtype`` the answer widens to hold the fill (a fraction: floats; a large whole number: wider
         integers; a float beyond range: a wider float); with ``dtype`` a fill of another type raises
         ``TypeError``, one out of range ``OutOfRangeError`` (an ``OverflowError`` too), one the dtype
@@ -298,9 +297,8 @@ aggregate_common_doc = """
         a negative label raises ``ValueError``; with ``True`` its row is in no group, for every
         function (``nan`` in ``a`` is a matter for the nan functions).  The derived dtype of a sum
         still counts the skipped rows.  With ``size=None`` the largest non-negative label sets the
-        size.  Functions answering per row (``cumsum``, ``sort``, ...) give a skipped row the
-        ``fill_value`` (``sort``: 0, an empty string or NaT by default); argmax/argmin keep input
-        positions.  With a row of labels per output dimension, a row is skipped where any label is
+        size.  Functions answering per row (``cumsum``, ...) give a skipped row the ``fill_value``,
+        ``sort`` keeps its value; argmax/argmin keep input positions.  With a row of labels per output dimension, a row is skipped where any label is
         negative.
     reverse: default=False
         ``func='sort'`` only: sort each group in descending order.

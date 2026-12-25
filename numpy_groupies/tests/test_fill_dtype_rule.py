@@ -78,7 +78,7 @@ SPAN_BEYOND_INT64_UNSIGNED = np.array([0, np.iinfo(np.uint64).max], dtype=np.uin
 
 # every function of an answer of the values or of their sums, with the labels
 # and the arguments it fills under: a group without values, the places of a
-# group with fewer than k values, a skipped row of an answer per row
+# group with fewer than k values, a skipped row of an answer per row (but of the sort, which takes no fill)
 _FILLING = [
     *[
         (func, GROUP_IDX, {})
@@ -88,8 +88,7 @@ _FILLING = [
     ("topk", GROUP_IDX, {"k": 2}),
     *[
         (func, NEGATIVE, {"skip_negative_idx": True})
-        for func in ("sort", "cumsum", "cumprod", "cummax", "cummin")
-        + ("nancumsum", "nancumprod", "nancummax", "nancummin")
+        for func in ("cumsum", "cumprod", "cummax", "cummin") + ("nancumsum", "nancumprod", "nancummax", "nancummin")
     ],
 ]
 # the ones that hand out no value, and answer a number of flags as well
@@ -184,6 +183,19 @@ _DURATION_FILLS_OF_NUMBERS = [
     (GROUP_IDX, values, {"func": func, "fill_value": np.timedelta64(5, "s")})
     for values in (INTS, FLOATS)
     for func in _FUNCS_OF_TEMPORAL_FILLS_OF_NUMBERS
+]
+
+# the sort takes no fill: a fill of it but its default and its placeholder is refused, a number among numbers,
+# a longer string among strings, anything among strings
+_FILLS_OF_THE_SORT = [
+    *_calls(INTS)({"func": "sort", "fill_value": 1.5}),
+    *[
+        (NEGATIVE, values, {"func": "sort", "fill_value": fill_value, "skip_negative_idx": True})
+        for values in (INTS, INTS8)
+        for fill_value in (1.5, 0.1)
+    ],
+    *_calls(STRINGS, NEGATIVE, skip_negative_idx=True)({"func": "sort", "fill_value": "long string"}),
+    *_calls(STRINGS)({"func": "sort", "fill_value": 5}),
 ]
 
 # a sequence is no fill of a result of strings, an empty one neither, as of a result of numbers
@@ -472,6 +484,7 @@ _REFUSED_CALLS = [
         {"func": lambda values: values[0] if len(values) > 1 else 1, "dtype": "U5"},
     ),
     *_EMPTY_SEQUENCE_FILLS_OF_STRINGS,
+    *_FILLS_OF_THE_SORT,
     # a result of dates or durations holds dates or durations of one unit alone, of a callable of the caller as of
     # first of them: a fill that names none, a fill of another unit it does not hold, a fill of the other kind; a
     # number (also in a dtype of dates asked for), a duration or a date of another unit beside dates, a number
@@ -721,7 +734,7 @@ _ANSWERED_CALLS = [
         for fill_value in (1.5, 0.1)
     ],
     # (an answer per row holds the fill where it fills no row, too)
-    *_calls(INTS)({"func": "cumsum", "fill_value": 1.5}, {"func": "sort", "fill_value": 1.5}),
+    *_calls(INTS)({"func": "cumsum", "fill_value": 1.5}),
     # a finite fill beyond the range of a float dtype: a derived one widens,
     # and a fill that rounds is held
     *[
@@ -806,15 +819,17 @@ _ANSWERED_CALLS = [
     # ticks
     *_calls(INTS.astype("m8"))({"func": "max", "fill_value": np.timedelta64(5, "s")}),
     # strings: handed out in a dtype of strings as wide as they are, ordered,
-    # and widened for a longer fill, the one of the skipped rows of the
-    # sort too
+    # and widened for a longer fill
     *_calls(STRINGS)(
         {"func": "first", "dtype": "U5", "fill_value": "zz"},
         {"func": "max", "fill_value": "long string"},
         {"func": "nanmin"},
         {"func": "topk", "k": 2, "fill_value": "long string"},
     ),
-    *_calls(STRINGS, NEGATIVE, skip_negative_idx=True)({"func": "sort", "fill_value": "long string"}),
+    # a skipped row of the sort keeps its own value, its default given in either spelling
+    *_calls(STRINGS, NEGATIVE, skip_negative_idx=True)({"func": "sort"}, {"func": "sort", "fill_value": []}),
+    *_calls(INTS8, NEGATIVE, skip_negative_idx=True)({"func": "sort", "reverse": True}),
+    *_calls(DATES, NEGATIVE, skip_negative_idx=True)({"func": "sort"}),
     # the running product of flags is one of integers, like numpy's
     *_calls(BOOLS)({"func": "nancumprod"}),
     # a result per row has no cell per group: a label far beyond the rows of the call asks for no memory
