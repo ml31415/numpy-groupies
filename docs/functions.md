@@ -30,7 +30,7 @@ aggregate(group_idx, a, func="sum", size=None, fill_value=DEFAULT_FILL_VALUE,
 | `a`          | Array of values to aggregate. Normally 1-D; can be a scalar in some cases (see [forms](#input-forms-in-detail)). |
 | `func`       | Aggregation function. Default `'sum'`. A name from [Available functions](#available-functions), an alias (defined in `registry.py`), a NumPy function or builtin (`np.max`, `max`, `len`, …), or any callable, see [Custom callables](#custom-callables). A NumPy function among them (`np.argmax`, `np.nanmean`, …) is the function of the package it names in every implementation - the pure Python one takes it of the NumPy the caller has. |
 | `size`       | Shape of the output. `None` means: the maximum of `group_idx` (plus one) determines the size. For multi-dimensional output, give the size of every dimension (or `None`). A size is an integer, as a shape of NumPy is: a float, also a whole one (`3.0`, `(3.0, 2)`), and a flag are a `TypeError`. |
-| `fill_value` | Value for the groups that never occur in `group_idx`. By default chosen per function, which `DEFAULT_FILL_VALUE` stands for, and `None` is a fill of its own for the object answer of `array` only; how a fill is read, widens the answer or is refused is in [Fill values](#fill-values). |
+| `fill_value` | Value for the groups that never occur in `group_idx`. By default chosen per function, which `DEFAULT_FILL_VALUE` stands for; `None` is no fill of any function, and `sort` and `array` take none; how a fill is read, widens the answer or is refused is in [Fill values](#fill-values). |
 | `order`      | `'C'` (default) or `'F'`. Memory layout of multi-dimensional output. Hardly affects the speed of `aggregate`, but may matter for your downstream use of the result. |
 | `dtype`      | Output dtype. `None` derives it from `a`, `func` and `fill_value`; a `dtype` of another kind than the answer is a `TypeError` before anything is computed, see [The dtype of the result](#the-dtype-of-the-result). |
 | `axis`       | Aggregate along one axis of a multi-dimensional `a`. See form 3 below. Not supported by the pure Python implementation. |
@@ -258,7 +258,7 @@ is held by the answer: without a `dtype` a fill the values do not hold widens it
 
 | Function | Result |
 | -------- | ------ |
-| `array`  | The grouped items themselves, in the order they appear in `a` — one sequence per group. (aliases: `split`, `splice`) |
+| `array`  | The grouped items themselves, in the order they appear in `a` — one sequence per group, an empty one for a group without items: the `array` takes no `fill_value`. (aliases: `split`, `splice`) |
 | `topk`  | The `k` largest values of every group (`largest=False` for the `k` smallest ones), in the order of their rank — the largest one first. The output is a matrix with one row per group and `k` columns; a group with fewer than `k` values fills the places it has none with the fill value, one value for all of them (a sequence is a `TypeError`). The matrix is of the dtype of the values - the `topk` takes no `dtype` - or of a wider one that holds the fill. The missing values - the nans, the NaT of the temporal ones - are in no selection: they are neither the largest nor the smallest value of a group, the way the `sort` of a group puts them last. A `group_idx` of more than one dimension has no place in a matrix of groups, so the `topk` refuses it — and with it the `axis` of a multi-dimensional `a`, which is what makes such an index. The `axis` of a one-dimensional `a` leaves the labels flat and the answer a matrix, and is granted. |
 
 The NumPy and the Numba implementation hand out an object array whose entries are the arrays of the groups; the pure
@@ -306,7 +306,7 @@ returns for empty input:
 | `cummin`, `cummax` (and `nan`-forms)                   | as `min` and `max` (`NaT` for dates and durations), for the rows of a skipped label and the rows of the `nan`-forms before the first value of a group that is not NaN |
 | `argmax`, `argmin` (and `nan`-forms)                   | `-1` — for a group without items, and for a group whose items include a NaN (an index cannot be a NaN, so there is nothing to name); `nanargmax` / `nanargmin` name an index for such a group, unless all of its items are NaN |
 | `trapezoid`, `nantrapezoid`                            | `0`, as for a single sample |
-| `array`                                                | an empty sequence  |
+| `array`                                                | none: it takes no `fill_value`, a group without items holds an empty array (an empty list in pure Python); any fill but the default (or its placeholder `[]`) is a `TypeError` |
 | `sort`                                                 | none: it takes no `fill_value`, a skipped row keeps its own value (any fill but the default, or its placeholder `[]`, is a `TypeError`) |
 | `topk`                                                 | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |
 | `mode`                                                 | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |

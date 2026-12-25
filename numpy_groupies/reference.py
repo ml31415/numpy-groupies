@@ -797,10 +797,8 @@ def _resolve_result_fill_and_dtype(
     fill_name = cast("FuncName", name)
     is_requested = dtype is not None
     if name == "array":
-        # a sequence per group: the default fill is an empty array of the values' dtype
-        if fill_value is not DEFAULT_FILL_VALUE:
-            check_result_fill_value(fill_value, dtype or np.dtype(object), name, requested=is_requested)
-        return fill_value, dtype
+        # a sequence per group, which takes no fill: a group of no row is an empty array of the values' dtype
+        return DEFAULT_FILL_VALUE, dtype
     if name == "topk":
         # a row of k values per group, in the values' dtype (topk takes none), widened for the fill
         return _resolve_fill_and_dtype(fill_name, fill_value, values_dtype, is_widened=True, is_requested=is_requested)
@@ -1168,10 +1166,10 @@ def aggregate_ref(
     _refuse_integer_result_out_of_range(name, results, positions, dtype)
 
     if name == "array":
-        # a sequence per group, built element by element; the default fill is an empty array of the values' dtype
+        # a sequence per group, built element by element; a group of no row is an empty array of the values' dtype
         flat = np.empty(n_groups, dtype=object)
         for group in range(n_groups):
-            flat[group] = np.empty(0, dtype=a.dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
+            flat[group] = np.empty(0, dtype=a.dtype)
         for group, value in results.items():
             flat[group] = value
         return flat.reshape(out_shape, order=order)

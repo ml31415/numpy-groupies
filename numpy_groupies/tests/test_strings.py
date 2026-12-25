@@ -387,13 +387,6 @@ def test_fill_value_longer_than_list_of_strings_widens_result(impl):
     assert list(actual) == ["a", "none", "b"]
 
 
-@not_purepy("a list of python has no width")
-def test_fill_value_widens_no_result_of_numbers_or_arrays(impl):
-    """Only a group that is answered with one of its strings is filled with one."""
-    blocks = impl.aggregate(GAPPED_GROUP_IDX, GAPPED_VALUES, func="array", fill_value="none")
-    assert blocks[0].dtype == np.dtype("U1")
-
-
 @not_purepy("the pure python backend knows no axis")
 @pytest.mark.parametrize(
     ("func", "desired"),

@@ -43,8 +43,8 @@ _TWO_D, _ONE_D = "2-D", "1-D"
 def _is_refused(func, call, kind):
     """Whether the rule refuses ``func`` with the call ``call`` for values of ``kind``:
     what numpy refuses, a fill or dtype of a flag that is no flag, a dtype of numbers
-    of an answer of the values (of sort and topk any dtype), a fill of the sort."""
-    if is_temporal_function_refused(func, kind) or (func == "sort" and "fill_value" in CALLS[call]):
+    of an answer of the values (of sort and topk any dtype), a fill of the sort and of the array."""
+    if is_temporal_function_refused(func, kind) or (func in ("sort", "array") and "fill_value" in CALLS[call]):
         return True
     if has_flag_result(func):
         # a dtype of bool alone (validation.check_requested_dtype), and a fill

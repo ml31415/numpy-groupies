@@ -8,7 +8,6 @@ hit of the memo, and a fill that does not hash is resolved without it.  The chec
 import numpy as np
 import pytest
 
-from numpy_groupies import npg_purepy
 from numpy_groupies.fills import memoize_by_fill
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import not_purepy
@@ -42,16 +41,6 @@ def test_memoize_by_fill_answers_the_fill_of_the_call(fills):
         actual = resolve_fill_as_given("sum", fill_value)
         assert actual == fill_value
         assert compose_types(actual) == compose_types(fill_value)
-
-
-def test_tuple_fill_of_array_in_pure_python_is_the_fill_of_the_call():
-    """An absent group of the collection holds the tuple fill of the call, not an equal one of an earlier call."""
-    group_idx, a = [0, 0, 2], [1.0, 2.0, 3.0]
-    for fill_value in [(1, 2), (1.0, 2), (True, 2)]:
-        actual = npg_purepy.aggregate(group_idx, a, func="array", fill_value=fill_value)[1]
-        desired = aggregate_ref(group_idx, a, func="array", fill_value=fill_value)[1]
-        assert actual == desired
-        assert compose_types(actual) == compose_types(desired)
 
 
 @not_purepy("the pure python backend knows no datetime64 values")

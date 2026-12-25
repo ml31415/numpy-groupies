@@ -18,7 +18,6 @@ from numpy_groupies.validation import (
     AXIS_LENGTH_MISMATCH,
     AXIS_SIZE_NOT_SCALAR,
     AXIS_TOO_LARGE,
-    FILL_NOT_TAKEN_FUNCTIONS,
     GROUP_IDX_TOO_MANY_DIMS,
     INT64_MAX,
     LENGTH_MISMATCH_OR_SCALAR,
@@ -39,6 +38,7 @@ from numpy_groupies.validation import (
     check_size_fits_memory,
     check_topk_shape,
     count_groups,
+    has_no_fill,
     is_integer_dtype,
     is_result_beyond_memory,
     object_column_refusal,
@@ -245,7 +245,7 @@ def restore_skipped_rows(
         positions[~found] = cast("int | np.integer | np.bool_", absent)
         return ret
     if has_one_result_per_item(func_name):
-        if func_name in FILL_NOT_TAKEN_FUNCTIONS:
+        if has_no_fill(func_name):
             full = np.array(values, dtype=ret.dtype)
         else:
             full = np.full(keep.shape[0], fill_value, dtype=ret.dtype)

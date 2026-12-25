@@ -83,10 +83,6 @@ _SCALAR_INPUT = "the kernels take one value per label - a scalar is not supporte
 NUMERIC_VALUES = "the kernels take numeric values"
 
 
-# the kernel that cannot place a fill: an absent group holds an empty sequence
-NO_FILL_REFUSAL = "The {name} kernel has no fill_value - an absent group holds an empty sequence"
-
-
 def _ndim(x: Any) -> int:
     """The number of dimensions of an argument before its conversion, which
     would make a scalar a one-element array."""

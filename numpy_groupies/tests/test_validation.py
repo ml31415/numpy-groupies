@@ -33,7 +33,6 @@ from numpy_groupies.npg_numba.kernel.temporal import resolve_unit_ratio
 from numpy_groupies.npg_numpy.gather import check_rows_in_no_group_filled
 from numpy_groupies.tests.helpers import assert_refuses_alike, compose_import_blocker, numba_only
 from numpy_groupies.validation import (
-    ARRAY_RESULT,
     CALLABLE_RESULTS_SUBJECT,
     COUNT_RESULT,
     DEFAULT_FILL_VALUE,
@@ -475,11 +474,9 @@ def test_resolve_result_fill_number_refuses(fill, dtype, requested, error, messa
         (np.array(5), "i"),
         (False, "b"),
         (np.datetime64(1, "s"), "M"),
-        # the fill of a callable of the caller is asked of its result after the input, the collection of array
-        # holds any fill
+        # the fill of a callable of the caller is asked of its result after the input
         ([], UNKNOWN_RESULT),
         ([1, 2], UNKNOWN_RESULT),
-        ([1, 2], ARRAY_RESULT),
     ],
     ids=_named,
 )
@@ -534,9 +531,9 @@ def test_check_fill_held_refuses(fill, result, words):
         ("argmax", np.float64, np.dtype("M8[D]"), POSITION_RESULT),
         ("nanlen", None, np.dtype("float64"), COUNT_RESULT),
         ("anynan", None, np.dtype("float64"), "b"),
-        ("array", "U3", np.dtype("U3"), ARRAY_RESULT),
         # the dtype asked for, else the result of the function of the values: of their dtype or python type
         ("first", np.float64, np.dtype("U3"), "f"),
+        ("array", "U3", np.dtype("U3"), "U"),
         ("mean", None, np.dtype("int64"), "f"),
         ("first", None, str, "U"),
         ("first", None, float, "f"),
@@ -558,11 +555,12 @@ def test_resolve_fill_result(func, dtype, values, desired):
 @pytest.mark.parametrize(
     ("func", "fill", "desired"),
     [
-        # the sort takes no fill: its default, also as its placeholder, an empty sequence
+        # the sort and the array take no fill: their default, also as its placeholder, an empty sequence
         ("sort", DEFAULT_FILL_VALUE, DEFAULT_FILL_VALUE),
         ("sort", [], DEFAULT_FILL_VALUE),
         ("sort", (), DEFAULT_FILL_VALUE),
         ("sort", np.array([]), DEFAULT_FILL_VALUE),
+        ("array", [], DEFAULT_FILL_VALUE),
         # the fill of every other function as it is
         ("sum", [], []),
         ("first", 5, 5),
@@ -575,15 +573,25 @@ def test_resolve_untaken_fill_takes(func, fill, desired):
 
 @pytest.mark.parametrize(
     ("func", "fill"),
-    [("sort", 0), ("sort", ["a"]), ("sort", None), ("sort", np.datetime64(1, "D")), ("sort", "x")],
+    [
+        ("sort", 0),
+        ("sort", ["a"]),
+        ("sort", None),
+        ("sort", np.datetime64(1, "D")),
+        ("sort", "x"),
+        # None is no fill of the collection either, nor a sequence of values
+        ("array", None),
+        ("array", [1, 2]),
+        ("array", 5),
+    ],
     ids=_named,
 )
 def test_resolve_untaken_fill_refuses(func, fill):
-    """A fill of the sort, which takes none, is a ``TypeError``, as a dtype of it."""
+    """A fill of the sort and of the array, which take none, is a ``TypeError``, as a dtype of them."""
     with pytest.raises(TypeError) as raised:
         resolve_untaken_fill(func, fill)
     assert raised.type is TypeError
-    assert str(raised.value) == f"sort fills no group and takes no fill_value, not {fill!r} - leave it out"
+    assert str(raised.value) == f"{func} takes no fill_value, not {fill!r} - leave it out"
 
 
 @pytest.mark.parametrize(
@@ -1935,7 +1943,6 @@ def test_check_requested_fill_takes(func, fill, dtype):
         ("sum", 5, None, np.dtype("int64"), 5),
         ("sum", 5, np.int8, None, 5),
         ("max", np.datetime64(1, "D"), None, np.dtype("M8[s]"), np.datetime64(1, "D")),
-        ("array", None, None, np.dtype("float64"), None),
         ("any", DEFAULT_FILL_VALUE, None, np.dtype("float64"), DEFAULT_FILL_VALUE),
         # a position or a count as the integer it is
         ("argmax", 5.0, None, np.dtype("float64"), 5),
@@ -1989,16 +1996,6 @@ def test_check_result_fill_value_takes(func, fill, dtype, requested):
             False,
             TypeError,
             "fill_value np.datetime64('1970-01-02') is a date, which a result of strings does not hold",
-        ),
-        # the items of array in a dtype asked for hold the kinds of that dtype
-        ("array", None, bool, True, TypeError, "fill_value None is no value, which a result of flags does not hold"),
-        (
-            "array",
-            None,
-            np.int64,
-            True,
-            TypeError,
-            "fill_value None is no value, which a result of integers does not hold",
         ),
     ],
     ids=_named,

@@ -569,7 +569,6 @@ def build_custom_kernel(
     placeable: Callable[[np.dtype | None], bool] | None = None,
     post: Callable[..., AResult] | None = None,
     assembles: bool = False,
-    reject_fill: bool = False,
     mt_driver_factory: Callable[[bool, Callable[..., Any]], Any] | None = None,
     plans_threads: bool = False,
     doc: str | None = None,
@@ -581,9 +580,7 @@ def build_custom_kernel(
 
     ``driver_factory(nans)`` returns the sequential driver,
     ``mt_driver_factory(nans, driver)`` the parallel one, which falls back to
-    ``driver``.  ``reject_fill``: the driver cannot place a fill value, and
-    the kernel refuses one (a typing error to jitted code, a ValueError to
-    python).  ``string_driver`` is the sequential driver of both variants for
+    ``driver``.  ``string_driver`` is the sequential driver of both variants for
     strings, as in ``build_kernel``.
     """
 
@@ -607,7 +604,6 @@ def build_custom_kernel(
             rule,
             _read_fill_default(name),
             doc,
-            reject_fill,
             tick=tick_call(stub_name_variant, tick_kernel, nan_variant),
             tick_python=tick_python_call(tick_kernel, nan_variant),
             string_driver=string_driver,

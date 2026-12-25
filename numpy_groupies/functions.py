@@ -269,9 +269,10 @@ aggregate_common_doc = """
         the value of a group without data.  By default per function, as numpy answers for an empty
         slice: ``0`` for sums, counts and ``trapezoid``, ``1`` for products, ``False`` for flags,
         ``nan`` for the averages and for min/max/first/last/cummin/cummax of floats (``0`` where the dtype
-        holds no nan), ``-1`` for argmax/argmin, an empty list for array; a complex default is nan in both
-        parts.  ``npg.default_fill_value(func, dtype)`` returns it.  ``sort`` takes no fill: any but
-        the default (or its placeholder ``[]``) raises ``TypeError``.  ``None`` fills only the object result of ``array``.  Without
+        holds no nan), ``-1`` for argmax/argmin; a complex default is nan in both parts.
+        ``npg.default_fill_value(func, dtype)`` returns it.  ``sort`` and ``array`` take no fill: any
+        but the default (or its placeholder ``[]``) raises ``TypeError``; a group of ``array`` without
+        data holds an empty array.  ``None`` is no fill of any function.  Without
         ``dtype`` the answer widens to hold the fill (a fraction: floats; a large whole number: wider
         integers; a float beyond range: a wider float); with ``dtype`` a fill of another type raises
         ``TypeError``, one out of range ``OutOfRangeError`` (an ``OverflowError`` too), one the dtype

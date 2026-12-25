@@ -253,7 +253,7 @@ def test_every_function_of_registry_has_default():
         assert fill_value_key(name) in default_fill_values, name
 
 
-@pytest.mark.parametrize(["func", "fill_value"], [(np.array, None), (np.sum, -1)], ids=["array", "sum"])
+@pytest.mark.parametrize(["func", "fill_value"], [(np.sum, -1)], ids=["sum"])
 def test_fill_value(impl, func, fill_value):
     group_idx = np.array([0, 2, 2], dtype=int)
     actual = impl.aggregate(

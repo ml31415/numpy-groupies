@@ -90,8 +90,8 @@ def test_along_axis(impl, rng, func, size, axis):
         a[[1, 4, 5], ...] = np.nan
     elif "nanarg" in func and a.ndim > 1 and a.size:
         a[[1, 4, 5], 1] = np.nan
-    # (the sort takes no fill)
-    fill_value = DEFAULT_FILL_VALUE if func == "sort" else 5
+    # (the sort and the array take no fill)
+    fill_value = DEFAULT_FILL_VALUE if func in ("sort", "array") else 5
     if func in ("any", "all", "nanany", "nanall"):
         a = a > 0.5
     if func in ("any", "all", "nanany", "nanall", "anynan", "allnan"):

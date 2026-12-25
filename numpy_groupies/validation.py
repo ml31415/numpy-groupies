@@ -82,12 +82,10 @@ KIND_WORDS = {"M": "date", "m": "duration"}
 SEQUENCE_KIND = "sequence"
 NONE_KIND = "None"
 OBJECT_KIND = "O"
-# the results that are no values of a dtype: the position of a row, a count of rows, the collection of
-# ``array``, and a result of a kind decided after the input (of a callable of the caller before it ran, of
-# values of no dtype yet)
+# the results that are no values of a dtype: the position of a row, a count of rows, and a result of a kind
+# decided after the input (of a callable of the caller before it ran, of values of no dtype yet)
 POSITION_RESULT = "position"
 COUNT_RESULT = "count"
-ARRAY_RESULT = "array"
 UNKNOWN_RESULT = "unknown"
 
 # the fill value of a call
@@ -120,7 +118,6 @@ RESULT_WORDS = {
     OBJECT_KIND: "objects",
     POSITION_RESULT: "positions",
     COUNT_RESULT: "counts",
-    ARRAY_RESULT: "arrays",
     UNKNOWN_RESULT: "values",
 }
 # a float among integers or flags is taken where it is whole
@@ -201,8 +198,9 @@ DTYPE_STRING_NOT_TAKEN = (
 DTYPE_NOT_TAKEN = (
     "{func} answers in the dtype of the values and takes no dtype, not {dtype} - cast or view the answer instead"
 )
-# sort fills no group: a row in no group keeps its own value
-FILL_NOT_TAKEN = "{func} fills no group and takes no fill_value, not {fill!r} - leave it out"
+# sort and array take no fill: a row of the sort in no group keeps its own value, a group of array of no row is the
+# empty array
+FILL_NOT_TAKEN = "{func} takes no fill_value, not {fill!r} - leave it out"
 # only 'array' and callables answer objects
 DTYPE_OBJECT_NOT_TAKEN = (
     "{func} answers no objects - dtype {dtype} is the dtype of func='array' and of a callable of the caller's own"
@@ -243,7 +241,6 @@ NAN_VERSION_SCALAR = "nan-version not supported for scalar input."
 MEAN_OF_SCALAR = "cannot take mean with scalar a"
 VARIANCE_OF_SCALAR = "cannot take variance with scalar a"
 DTYPE_UNDETERMINED = "Can not determine dtype of {value!r}"
-ARRAY_FILL_NOT_EMPTY = "fill_value must be None, a scalar or an empty sequence"
 COMPLEX_NOT_COMPARABLE = "can not compare float with complex"
 
 # the names of the functions, and what an implementation has of them
@@ -389,14 +386,10 @@ FILL_STRING_TOO_LONG = "the fill value {fill!r} is longer than the strings of th
 INTEGER_KINDS = "iu"
 NUMERIC_KINDS = "iufcb"
 
-# the functions whose result holds a None
-NONE_RESULT_FUNCTIONS = frozenset({"array"})
 # the functions that answer in the dtype of the values and take no dtype
 VALUES_DTYPE_FUNCTIONS = frozenset({"sort", "topk"})
-# the functions whose fill is no single value of a group
-OWN_FILL_SHAPE_FUNCTIONS = NONE_RESULT_FUNCTIONS
 # the functions that take no fill: their default and its placeholder, an empty sequence, mean nothing
-FILL_NOT_TAKEN_FUNCTIONS = frozenset({"sort"})
+FILL_NOT_TAKEN_FUNCTIONS = frozenset({"sort", "array"})
 
 # integers beyond 2**53 round in float64 (2**53 itself is exact)
 EXACT_FLOAT64_INTEGER_LIMIT = 2**53
@@ -829,10 +822,9 @@ HELD_FILL_KINDS: dict[str, frozenset[str]] = {
     "m": frozenset("mbiu"),
     POSITION_RESULT: _REAL_FILL_KINDS,
     COUNT_RESULT: _REAL_FILL_KINDS,
-    # an object result holds any value, and the collection of ``array`` None as well
+    # an object result holds any value but None, which no result holds
     OBJECT_KIND: _EVERY_FILL_KIND - {NONE_KIND},
     UNKNOWN_RESULT: _EVERY_FILL_KIND - {NONE_KIND},
-    ARRAY_RESULT: _EVERY_FILL_KIND,
 }
 # the kind of the numbers a result takes a fill for (``resolve_fill_number``), where it is no kind of values
 _NUMBER_KIND_OF_RESULT = {POSITION_RESULT: "i", COUNT_RESULT: "i"}
@@ -880,7 +872,7 @@ def check_fill_held(fill_value: AFillValue, result: str) -> None:
 
 def resolve_fill_result(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None) -> str:
     """The row of ``HELD_FILL_KINDS`` the fill of a call is asked of before the input: the result the function
-    decides (a position, a count, a flag, the collection of ``array``), else the kind of the dtype asked for, else
+    decides (a position, a count, a flag), else the kind of the dtype asked for, else
     the kind of the result of the function of the values (``resolve_result_kind``).  The result of a callable of
     the caller and of values of no dtype yet is decided after the input (``UNKNOWN_RESULT``).
 
@@ -895,8 +887,6 @@ def resolve_fill_result(func: object, dtype: npt.DTypeLike | None, values_dtype:
         return COUNT_RESULT
     if has_flag_result(func):
         return "b"
-    if func in NONE_RESULT_FUNCTIONS:
-        return ARRAY_RESULT
     if dtype is not None and func not in VALUES_DTYPE_FUNCTIONS:
         return resolve_dtype_result(dtype)
     if values_dtype is None:
@@ -912,24 +902,24 @@ def resolve_dtype_result(dtype: npt.DTypeLike) -> str:
     return kind if kind in HELD_FILL_KINDS else UNKNOWN_RESULT
 
 
-def resolve_untaken_fill(func: object, fill_value: AFillValue) -> AFillValue:
-    """The fill of a function that takes none (``FILL_NOT_TAKEN_FUNCTIONS``): its default, also as its
-    placeholder (an empty sequence, ``default_fill_value``), is ``DEFAULT_FILL_VALUE``; any other fill is refused
-    with a ``TypeError``, as a dtype is refused of a function that takes none.  The fill of any other function as
-    it is.
+def has_no_fill(func: object) -> bool:
+    """Whether the function takes no fill (``FILL_NOT_TAKEN_FUNCTIONS``): the sort and the collection of ``array``."""
+    return isinstance(func, str) and func in FILL_NOT_TAKEN_FUNCTIONS
 
-    Example: the sort takes ``[]`` and refuses ``0``.
+
+def resolve_untaken_fill(func: object, fill_value: AFillValue) -> AFillValue:
+    """The fill of a function that takes none (``has_no_fill``): its default, also as its placeholder (an empty
+    sequence, ``default_fill_value``), is ``DEFAULT_FILL_VALUE``; any other fill is refused with a ``TypeError``, as
+    a dtype is refused of a function that takes none.  The fill of any other function as it is.
+
+    Example: the sort and the array take ``[]`` and refuse ``0`` and ``None``.
     """
-    if not isinstance(func, str) or func not in FILL_NOT_TAKEN_FUNCTIONS or fill_value is DEFAULT_FILL_VALUE:
+    if not has_no_fill(func) or fill_value is DEFAULT_FILL_VALUE:
         return fill_value
-    if not is_placeholder_fill(fill_value):
+    # (the placeholder: an empty sequence)
+    if getattr(fill_value, "size", None) != 0 and not (isinstance(fill_value, (list, tuple)) and not fill_value):
         raise TypeError(FILL_NOT_TAKEN.format(func=func, fill=fill_value))
     return DEFAULT_FILL_VALUE
-
-
-def is_placeholder_fill(fill_value: AFillValue) -> bool:
-    """Whether the fill is an empty sequence: the placeholder of ``sort`` and ``array``, no value of a result."""
-    return getattr(fill_value, "size", None) == 0 or (isinstance(fill_value, (list, tuple)) and not fill_value)
 
 
 def position_or_count_refusal(func_name: object) -> str | None:

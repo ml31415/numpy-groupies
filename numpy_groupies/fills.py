@@ -22,20 +22,17 @@ from numpy_groupies.functions import (
 from numpy_groupies.registry import FuncName, fill_value_key
 from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
-    FILL_NOT_TAKEN_FUNCTIONS,
     FILL_STRING_TOO_LONG,
-    NONE_RESULT_FUNCTIONS,
-    OWN_FILL_SHAPE_FUNCTIONS,
     TEMPORAL_KINDS,
     LossyConversionError,
     check_complex_dtype,
     check_fill_held,
     check_position_or_count_fill,
     check_requested_dtype,
+    has_no_fill,
     holds_nan,
     is_complex_dtype,
     is_integer_dtype,
-    is_placeholder_fill,
     is_string_dtype,
     resolve_dtype_kind,
     resolve_fill_result,
@@ -139,7 +136,7 @@ def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.D
     if target is None or (dtype is None and fill_value is DEFAULT_FILL_VALUE):
         return
     fill = resolve_fill_value(cast("str | Callable[..., AScalar]", func_name), fill_value, target)
-    if not _is_no_value_of_result(func_name, fill, requested=True):
+    if not has_no_fill(func_name):
         resolve_result_fill_number(fill, target, requested=True)
 
 
@@ -198,20 +195,6 @@ def resolve_call_fill_value(
     return resolve_position_or_count_fill(func_name, fill_value)
 
 
-def _is_no_value_of_result(func: object, fill_value: AFillValue, requested: bool) -> bool:
-    """Whether the fill of ``func`` is no value of its result, asked of no dtype: a function that takes no fill
-    has none (``FILL_NOT_TAKEN_FUNCTIONS``), the collection of ``array`` holds any fill
-    (``validation.ARRAY_RESULT``) where the dtype of its items is not asked for, and the empty sequence of a
-    function whose fill has a shape of its own (``OWN_FILL_SHAPE_FUNCTIONS``) is its placeholder."""
-    if not isinstance(func, str):
-        return False
-    return (
-        func in FILL_NOT_TAKEN_FUNCTIONS
-        or (func in NONE_RESULT_FUNCTIONS and not requested)
-        or (func in OWN_FILL_SHAPE_FUNCTIONS and is_placeholder_fill(fill_value))
-    )
-
-
 def check_result_fill_value(
     fill_value: AFillValue,
     dtype: npt.DTypeLike,
@@ -221,10 +204,9 @@ def check_result_fill_value(
 ) -> None:
     """Refuse a fill value the result of ``dtype`` does not hold: its kind and a number by
     ``resolve_result_fill_number`` (a flag's fill against ``bool``), among strings a string longer than they are.
-    ``requested``: the dtype is the caller's.  The empty sequence of a function whose fill has a shape of its own
-    (``OWN_FILL_SHAPE_FUNCTIONS``) is its placeholder, no value of the result; the collection of ``array`` holds any
-    fill (``validation.ARRAY_RESULT``), asked here of the dtype of its items where one is asked for."""
-    if _is_no_value_of_result(func, fill_value, requested):
+    ``requested``: the dtype is the caller's.  A function that takes no fill has none to refuse
+    (``validation.has_no_fill``)."""
+    if has_no_fill(func):
         return
     number = resolve_result_fill_number(fill_value, bool if has_flag_result(func) else dtype, requested)
     if is_string_dtype(dtype):

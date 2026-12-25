@@ -70,8 +70,6 @@ array_k = build_custom_kernel(
     placeable=_is_placeable,
     post=blocks_to_object_array,
     assembles=True,
-    # an absent group holds an empty sequence: a fill is refused, not ignored
-    reject_fill=True,
     doc="The values of every group, one sequence per group",
 )
 

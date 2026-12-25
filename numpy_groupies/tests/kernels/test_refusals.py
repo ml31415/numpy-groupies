@@ -63,26 +63,23 @@ def _make_jitted_caller(kernel, name):
 def test_collecting_kernel_refuses_fill_value():
     """The collecting kernel cannot place a fill value.
 
-    An absent group holds an empty sequence, and the driver cannot put
-    anything else there - so the kernel says so instead of ignoring the
-    argument, as no other kernel does.
+    An absent group holds an empty sequence, and the collection takes no fill:
+    the kernel refuses one as aggregate() does.
     """
 
     @njit_stable
     def caller(group_idx, a, fill_value):
         return npg_numba.array(group_idx, a, -1, fill_value)
 
-    with pytest.raises(nb.TypingError, match="has no fill_value"):
+    with pytest.raises(TypeError, match="takes no fill_value"):
         caller(GROUP_IDX, FLOAT_A, 7.0)
 
 
 def test_pure_python_call_refuses_fill_value_as_jitted_code_does():
-    """The refusal of the collecting kernel is the same sentence in both worlds.
-
-    Jitted code is answered with a typing error, a python call with the plain
-    ValueError of its own world - but with the words of the same complaint.
+    """The refusal of the collecting kernel is the same sentence in both worlds,
+    the TypeError of a function that takes no fill.
     """
-    with pytest.raises(ValueError, match="has no fill_value"):
+    with pytest.raises(TypeError, match="takes no fill_value"):
         npg_numba.array(GROUP_IDX, FLOAT_A, -1, 7.0)
 
 
