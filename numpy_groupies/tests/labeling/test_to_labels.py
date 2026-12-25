@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies.npg_numpy.labeling import Labeling
+from numpy_groupies.npg_numpy.labeling import Labeling, argsort_values
 from numpy_groupies.tests.helpers import deselect_when
 from numpy_groupies.tests.labeling.helpers import (
     COLUMN_SCALES,
@@ -136,6 +136,26 @@ def test_to_labels_key_columns(impl, rng, shape, scale, sort):
     """
     for values in shaped_key_columns(rng, shape, scale).values():
         assert_valid_labeling(values, impl.to_labels(values, sort=sort, return_uniques=True), sort)
+
+
+# all distinct, in a random order
+_IDS = np.random.default_rng(0).permutation(5000)
+# numpy's default argsort and that of the ticks of the dates order distinct values as the stable sort does, the nan
+# and the NaT last
+_DISTINCT_VALUES = [
+    pytest.param(_IDS * 7 - 1000, id="int64"),
+    pytest.param(_IDS.astype(np.uint64) + np.uint64(2**63 - 5), id="uint64 beyond int64"),
+    pytest.param(np.where(_IDS == 17, np.nan, _IDS * 0.25 - 3.0), id="float64"),
+    pytest.param(np.where(_IDS == 17, np.nan, _IDS * 0.25 - 3.0).astype(np.float32), id="float32"),
+    pytest.param(np.where(_IDS == 17, np.datetime64("NaT", "s"), (_IDS * 86_400).astype("M8[s]")), id="datetime64"),
+    pytest.param(np.where(_IDS == 17, np.timedelta64("NaT", "s"), (_IDS * 86_400).astype("m8[s]")), id="timedelta64"),
+    pytest.param(_IDS.astype("U4"), id="str"),
+]
+
+
+@pytest.mark.parametrize("values", _DISTINCT_VALUES)
+def test_argsort_values_of_distinct_values(values):
+    assert argsort_values(values).tolist() == np.argsort(values, kind="stable").tolist()
 
 
 # the labels by default, the labeling of the labels and the uniques with return_uniques=True
