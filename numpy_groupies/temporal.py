@@ -7,7 +7,7 @@ kernel that takes temporal values as they are) into the operation for temporal i
 import enum
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cached_property, lru_cache
 from typing import Any, NamedTuple, cast
 
 import numpy as np
@@ -578,7 +578,14 @@ def _native_fill_value(ctx: _Context) -> Any:
         return resolve_fill_value(policy.funcname, ctx.fill_value, np.dtype(np.bool_))
     if base == "array":
         return resolve_fill_value(policy.funcname, ctx.fill_value, np.dtype(object))
-    return np.asarray(ctx.fill_tick, dtype=np.int64).view(ctx.a_dtype)[()]
+    return _view_tick_as_value(ctx.fill_tick, ctx.a_dtype)
+
+
+@lru_cache(maxsize=256)
+def _view_tick_as_value(tick: int, a_dtype: np.dtype) -> np.datetime64 | np.timedelta64:
+    """The tick as a value of ``a_dtype``, one object per tick and dtype: an implementation may memoize by the
+    fill, and a NaT, unequal to itself, is found there as the same object only (as the one ``np.nan``)."""
+    return cast("np.datetime64 | np.timedelta64", np.asarray(tick, dtype=np.int64).view(a_dtype)[()])
 
 
 def _swap_nat_rows(ctx: _Context) -> None:
