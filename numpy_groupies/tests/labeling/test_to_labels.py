@@ -65,34 +65,44 @@ _NAMED_BY_THE_CALLER = [
 ]
 
 
+def _import_pandas():
+    """pandas, imported by the rows that need it: without pandas these rows alone are skipped."""
+    return pytest.importorskip("pandas")
+
+
 # a date or a duration of python or pandas in missing= is the one of numpy, the NaT of pandas a NaT, the NA of pandas
 # what None is (None and the NA); the desired labels by hand, as the reference compares numpy's scalars alone
 _DATES = np.array(["2021-01-02", "NaT", "2021-01-03"], dtype="M8[D]")
 _DURATIONS = np.array([5, "NaT", 7], dtype="m8[s]")
 _MISSING_OF_PYTHON_AND_PANDAS = [
-    pytest.param(lambda pd: _DATES, lambda pd: pd.NaT, [0, -1, 1], id="NaT of pandas"),
-    pytest.param(lambda pd: _DATES, lambda pd: pd.Timestamp("2021-01-03"), [0, 1, -1], id="Timestamp"),
-    pytest.param(lambda pd: _DATES, lambda pd: datetime.datetime(2021, 1, 3), [0, 1, -1], id="datetime"),
-    pytest.param(lambda pd: _DATES, lambda pd: datetime.date(2021, 1, 2), [-1, 0, 1], id="date"),
+    pytest.param(lambda: _DATES, lambda: _import_pandas().NaT, [0, -1, 1], id="NaT of pandas"),
+    pytest.param(lambda: _DATES, lambda: _import_pandas().Timestamp("2021-01-03"), [0, 1, -1], id="Timestamp"),
+    pytest.param(lambda: _DATES, lambda: datetime.datetime(2021, 1, 3), [0, 1, -1], id="datetime"),
+    pytest.param(lambda: _DATES, lambda: datetime.date(2021, 1, 2), [-1, 0, 1], id="date"),
     pytest.param(
-        lambda pd: _DATES, lambda pd: pd.Series(pd.to_datetime(["2021-01-02", None])), [-1, -1, 0], id="column of dates"
+        lambda: _DATES,
+        lambda: _import_pandas().Series(_import_pandas().to_datetime(["2021-01-02", None])),
+        [-1, -1, 0],
+        id="column of dates",
     ),
-    pytest.param(lambda pd: _DURATIONS, lambda pd: pd.NaT, [0, -1, 1], id="NaT of pandas among durations"),
-    pytest.param(lambda pd: _DURATIONS, lambda pd: pd.Timedelta(7, "s"), [0, 1, -1], id="Timedelta"),
-    pytest.param(lambda pd: _DURATIONS, lambda pd: datetime.timedelta(seconds=5), [-1, 0, 1], id="timedelta"),
+    pytest.param(lambda: _DURATIONS, lambda: _import_pandas().NaT, [0, -1, 1], id="NaT of pandas among durations"),
+    pytest.param(lambda: _DURATIONS, lambda: _import_pandas().Timedelta(7, "s"), [0, 1, -1], id="Timedelta"),
+    pytest.param(lambda: _DURATIONS, lambda: datetime.timedelta(seconds=5), [-1, 0, 1], id="timedelta"),
     pytest.param(
-        lambda pd: np.array(["b", pd.NA, None, "a"], dtype=object), lambda pd: pd.NA, [0, -1, -1, 1], id="NA of pandas"
+        lambda: np.array(["b", _import_pandas().NA, None, "a"], dtype=object),
+        lambda: _import_pandas().NA,
+        [0, -1, -1, 1],
+        id="NA of pandas",
     ),
     pytest.param(
-        lambda pd: np.array(["b", None, "a", np.nan], dtype=object), lambda pd: None, [0, -1, 1, 2], id="None alone"
+        lambda: np.array(["b", None, "a", np.nan], dtype=object), lambda: None, [0, -1, 1, 2], id="None alone"
     ),
 ]
 
 
 @pytest.mark.parametrize(("make_values", "make_missing", "desired"), _MISSING_OF_PYTHON_AND_PANDAS)
 def test_to_labels_missing_of_python_and_pandas(impl, make_values, make_missing, desired):
-    pd = pytest.importorskip("pandas")
-    actual = impl.to_labels(make_values(pd), missing=make_missing(pd))
+    actual = impl.to_labels(make_values(), missing=make_missing())
     assert actual.tolist() == desired
 
 

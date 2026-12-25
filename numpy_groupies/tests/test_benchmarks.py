@@ -206,6 +206,10 @@ def test_versions_line_names_machine_and_threads_of_participants():
     assert read_cpu_model() in line
     assert f"{PHYSICAL_CORES} cores" in line
     assert compose_threads_note(["numpy", "numba", "polars"]) in line
+
+
+def test_threads_note_names_numba_and_not_numpy():
+    """The numpy column works on one thread and has no note, the numba one names its threads."""
     assert compose_threads_note(["numpy"]) == ""
     assert compose_threads_note(["numba"]).startswith("numba ")
 

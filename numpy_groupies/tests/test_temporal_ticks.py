@@ -139,26 +139,33 @@ def test_quantile_sweep_is_monotonic_without_jump_at_half(impl, pair):
     assert actual[qs.index(0.49)] == actual[qs.index(0.5)] == int(Fraction(sum(pair), 2))
 
 
-@pytest.mark.parametrize(
-    ("values", "func", "q"),
-    [
-        *[pytest.param(pair, "quantile", 0.5, id=f"{pair}-0.5") for pair in NUMPY_MEDIAN_PAIRS],
-        pytest.param(list(range(101)), "quantile", 0.29, id="0..100-0.29"),
-        pytest.param(list(range(101)), "percentile", 58, id="0..100-percentile-58"),
-    ],
-)
+# the decision of numpy/numpy#33692 and its limit: the quantile at a half is
+# the median, where numpy's rounds a positive half up - and the answer is exact
+# for the float q, whose position may lie a few ulp below a whole index (0.29 *
+# 100 is 28.999999999999996, and 28 is the answer, where numpy anchors at the
+# upper tick and answers 29)
+_QUANTILES_AT_A_HALF_AND_BELOW_AN_INDEX = [
+    *[pytest.param(pair, "quantile", 0.5, id=f"{pair}-0.5") for pair in NUMPY_MEDIAN_PAIRS],
+    pytest.param(list(range(101)), "quantile", 0.29, id="0..100-0.29"),
+    pytest.param(list(range(101)), "percentile", 58, id="0..100-percentile-58"),
+]
+
+
+@pytest.mark.parametrize(("values", "func", "q"), _QUANTILES_AT_A_HALF_AND_BELOW_AN_INDEX)
 def test_temporal_quantile_matches_pandas(impl, values, func, q):
-    # the decision of numpy/numpy#33692 and its limit, against pandas: the
-    # quantile at a half is the median, where numpy's rounds a positive half
-    # up - and the answer is exact for the float q, whose position may lie a
-    # few ulp below a whole index (0.29 * 100 is 28.999999999999996, and 28
-    # is the answer, where numpy anchors at the upper tick and answers 29)
     pd = pytest.importorskip("pandas")
     a = np.array(values, dtype=np.int64).view("m8[ns]")
     group_idx = np.zeros(len(values), dtype=int)
     actual = impl.aggregate(group_idx, a, func=func, q=q)
     fraction = q / 100 if func == "percentile" else q
     assert int(np.asarray(actual).view(np.int64)[0]) == pd.Series(a).quantile(fraction).value
+
+
+@pytest.mark.parametrize(("values", "func", "q"), _QUANTILES_AT_A_HALF_AND_BELOW_AN_INDEX)
+def test_temporal_quantile_matches_reference(impl, values, func, q):
+    a = np.array(values, dtype=np.int64).view("m8[ns]")
+    group_idx = np.zeros(len(values), dtype=int)
+    actual = impl.aggregate(group_idx, a, func=func, q=q)
     np.testing.assert_array_equal(actual, aggregate_ref(group_idx, a, func=func, q=q))
 
 
