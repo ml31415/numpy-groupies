@@ -31,7 +31,6 @@ from numpy_groupies.validation import (
     LABEL_KEYS_LENGTHS,
     LABEL_KEYS_NONE,
     LABEL_KEYS_NOT_LABELS,
-    LABEL_KEYS_TOO_MANY,
     NEGATIVE_INDICES,
     NUMERIC_KINDS,
 )
@@ -236,9 +235,6 @@ def label_keys(
         combined, uniques, has_dropped = labeled[0]
         n_combinations = len(uniques)
         is_dense = not is_taken[0]
-    elif label is False:
-        combined, n_combinations = _combine_keys_as_grid(labeled)
-        has_dropped, is_dense = False, False
     else:
         combined, n_combinations, has_dropped = _combine_keys(labeled)
         is_dense = False
@@ -292,7 +288,8 @@ def _label_each_key(
 
 def _combine_keys(labeled: list[_LabeledKey]) -> tuple[npt.NDArray[np.int64], int, bool]:
     """The ids of the combinations of the labels of the keys (ordered by the keys, the first most significant),
-    the number of the ids, and whether rows are dropped: they have the id ``n_combinations``."""
+    the number of the ids, and whether rows are dropped: they have the id ``n_combinations``.  Of keys taken as
+    labels as they are, every label up to the largest is a digit, so the ids are the grid ``label=False`` asks for."""
     # the labels of a key are below its uniques and its label of the dropped rows, the radix of its digit
     radices = [len(uniques) + dropped for _, uniques, dropped in labeled]
     combined, n_combinations = combine_dense_labels([labels for labels, _, _ in labeled], radices)
@@ -301,18 +298,6 @@ def _combine_keys(labeled: list[_LabeledKey]) -> tuple[npt.NDArray[np.int64], in
     if dropped_rows:
         combined[np.logical_or.reduce(dropped_rows)] = n_combinations
     return combined, n_combinations, bool(dropped_rows)
-
-
-def _combine_keys_as_grid(labeled: list[_LabeledKey]) -> tuple[npt.NDArray[np.intp], int]:
-    """The ids of every combination of the labels of keys taken as labels as they are (``label=False``), whether a
-    row has it or not, and their number: every label up to the largest of every key is a digit."""
-    spans = [len(uniques) for _, uniques, _ in labeled]
-    n_combinations = 1
-    for span in spans:
-        if span > 1 and n_combinations > np.iinfo(np.int64).max // span:
-            raise ValueError(LABEL_KEYS_TOO_MANY)
-        n_combinations *= span
-    return np.ravel_multi_index([labels for labels, _, _ in labeled], spans), n_combinations
 
 
 def _label_combinations(

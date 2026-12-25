@@ -17,7 +17,6 @@ from numpy_groupies.validation import (
     GROUPBY_FUNCTION_UNKNOWN,
     GROUPBY_TYPE_UNKNOWN,
     LABEL_KEYS_NOT_LABELS,
-    LABEL_KEYS_TOO_MANY,
     NEGATIVE_INDICES,
     OBJECT_COLUMN_NOT_STRINGS,
 )
@@ -239,12 +238,12 @@ def test_groupby_refuses_bad_input():
         TypeError, match=re.escape(FUNCTIONS_TAKE_NO_ARGUMENT.format(funcs="std and sum", argument="ddfo"))
     ):
         npg.groupby(DATA, "key").agg({"x": "std", "i": "sum"}, ddfo=0)
-    # more combinations of the keys than an int64 counts, 64 keys of two labels: refused by combine_labels, and
-    # with label=False by the grid of every combination
+    # more combinations of the keys than an int64 counts, 64 keys of two labels: refused by combine_labels, with
+    # label=False as well
     keys = {f"k{column}": np.array([0, 1]) for column in range(64)}
     with pytest.raises(npg.OutOfRangeError, match=re.escape(COMBINED_LABELS_TOO_MANY)):
         npg.groupby(keys, list(keys)).size()
-    with pytest.raises(ValueError, match=re.escape(LABEL_KEYS_TOO_MANY)):
+    with pytest.raises(npg.OutOfRangeError, match=re.escape(COMBINED_LABELS_TOO_MANY)):
         npg.groupby(keys, list(keys), label=False).size()
     # the NA of pandas is no missing string of a mapping, and refused by its type
     pd = pytest.importorskip("pandas")
