@@ -225,8 +225,7 @@ Edge cases:
   they refuse it (a complex fill of real results, a nan among flags).
 - **A result of strings follows the rules of `first` of strings**: a custom callable that returns strings gives a dtype
   of strings as wide as the longest result and the fill, the empty string as the default fill, also in a `dtype=` of
-  strings asked for; a fill that is no string is a `ValueError`. A string for one group and a number for another is a
-  `TypeError`.
+  strings asked for. A string for one group and a number for another is a `TypeError`.
 - **A result of dates or durations follows the rules of `first` of them**: a custom callable that returns dates
   (durations) gives a result of dates (durations) in the dtype of its results, `NaT` as the default fill, also in a
   `dtype=` of dates or durations asked for. The fill is read as `first` reads it
