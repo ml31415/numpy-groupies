@@ -510,8 +510,6 @@ class _Context:
     order: RavelOrder
     # the operations of the implementation skip the rows of a negative label
     skip_negative_idx: bool
-    # the rows of a label that is not negative, where some are skipped (the NaT patches read it)
-    in_group: npt.NDArray[np.bool_] | None = None
     ticks: npt.NDArray[np.int64] = field(init=False)  # the int64 the kernels work on
     empty_groups: npt.NDArray[np.bool_] | None = None  # groups that answer the fill value
     patches: _Patches = field(default_factory=_Patches)
@@ -523,14 +521,6 @@ class _Context:
     def fill_tick(self) -> int:
         """The tick of the fill of an answer of values, read once."""
         return resolve_temporal_fill_tick(self.fill_value, self.a_dtype, self.policy.fill_is_nat)
-
-    def in_groups(self, mask: npt.NDArray[np.bool_]) -> npt.NDArray[np.bool_]:
-        """The rows of a mask that are in a group."""
-        return mask if self.in_group is None else mask & self.in_group
-
-    def grouped(self, rows: npt.NDArray[Any]) -> npt.NDArray[Any]:
-        """The entries of the rows that are in a group: the labels, the ticks, a mask."""
-        return rows if self.in_group is None else rows[self.in_group]
 
     def call(
         self,
@@ -606,8 +596,6 @@ def _drop_nat_rows(ctx: _Context) -> None:
     good = ~nat
     ctx.values = ctx.values[good]
     ctx.group_idx = ctx.group_idx[good]
-    if ctx.in_group is not None:
-        ctx.in_group = ctx.in_group[good]
 
 
 def _flag_result(ctx: _Context) -> tuple[AResult, AFillValue]:
@@ -648,33 +636,33 @@ def _nan_patches(ctx: _Context) -> None:
         # every row is in a group, as in _swap_nat_rows
         ctx.empty_groups = _groups_holding(ctx.group_idx, nat, ctx.size)
         return
+    # the rows of a label that is not negative, where some are skipped (of the rows _drop_nat_rows kept)
+    in_group = ctx.group_idx >= 0 if ctx.skip_negative_idx else None
+    if in_group is not None and in_group.all():
+        in_group = None
     if policy.patch is _NatPatch.POISON:
-        patches.nat_groups = _groups_holding(ctx.group_idx, ctx.in_groups(nat), ctx.size)
+        patches.nat_groups = _groups_holding(ctx.group_idx, nat if in_group is None else nat & in_group, ctx.size)
         return
     if policy.patch is _NatPatch.SORT:
         # the largest tick stands in for NaT through the sort
         ctx.ticks = np.where(nat, _MAX_TICK, ctx.ticks)
-        patches.sort_nat = ctx.in_groups(nat)
+        patches.sort_nat = nat if in_group is None else nat & in_group
         return
     if policy.patch is _NatPatch.SKIP_RUNNING:
         # NaT stands in as the tick that loses every comparison
         if policy.base == "cummin":
             ctx.ticks = np.where(nat, _MAX_TICK, ctx.ticks)
-        if ctx.in_group is None:
+        if in_group is None:
             patches.leading_nat = ~_per_group_running_mask(ctx.group_idx, ~nat, ctx.size)
         else:
             patches.leading_nat = np.zeros_like(nat)
-            patches.leading_nat[ctx.in_group] = ~_per_group_running_mask(
-                ctx.grouped(ctx.group_idx), ctx.grouped(~nat), ctx.size
-            )
+            patches.leading_nat[in_group] = ~_per_group_running_mask(ctx.group_idx[in_group], ~nat[in_group], ctx.size)
         return
-    if ctx.in_group is None:
+    if in_group is None:
         patches.running_nat = _per_group_running_mask(ctx.group_idx, nat, ctx.size)
     else:
         patches.running_nat = np.zeros_like(nat)
-        patches.running_nat[ctx.in_group] = _per_group_running_mask(
-            ctx.grouped(ctx.group_idx), ctx.grouped(nat), ctx.size
-        )
+        patches.running_nat[in_group] = _per_group_running_mask(ctx.group_idx[in_group], nat[in_group], ctx.size)
 
 
 class _TickResult(NamedTuple):
@@ -813,11 +801,6 @@ def _temporal_aggregation(
         fill = _native_fill_value(ctx)
         ret = ctx.call(policy.op, ctx.values, fill, ctx.user_dtype, **kwargs)
         return ret, fill_value
-    # the mask of the skipped rows, built after the native kernels, which skip them in their loop
-    if skip_negative_idx:
-        in_group = np.asarray(group_idx) >= 0
-        if not in_group.all():
-            ctx.in_group = in_group
 
     if policy.swaps_nat:
         _swap_nat_rows(ctx)
