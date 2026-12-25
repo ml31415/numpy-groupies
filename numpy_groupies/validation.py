@@ -392,7 +392,7 @@ NONE_RESULT_FUNCTIONS = frozenset({"array"})
 # the functions that answer in the dtype of the values and take no dtype
 VALUES_DTYPE_FUNCTIONS = frozenset({"sort", "topk"})
 # the functions whose fill is no single value of a group
-OWN_FILL_SHAPE_FUNCTIONS = VALUES_DTYPE_FUNCTIONS | NONE_RESULT_FUNCTIONS
+OWN_FILL_SHAPE_FUNCTIONS = NONE_RESULT_FUNCTIONS | {"sort"}
 
 # integers beyond 2**53 round in float64 (2**53 itself is exact)
 EXACT_FLOAT64_INTEGER_LIMIT = 2**53
@@ -868,9 +868,9 @@ def check_filling_with_none(key: str) -> None:
 
 def check_fill_is_one_value(func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike) -> None:
     """Refuse a fill that is no single value of a numeric or flag result: a sequence,
-    or a date or a duration for a flag.  ``sort``, ``topk``, ``array`` and callables are not asked.
+    or a date or a duration for a flag.  ``sort``, ``array`` and callables are not asked.
 
-    Example: ``fill_value=[1, 2]`` for ``sum`` is a ``TypeError``.
+    Example: ``fill_value=[1, 2]`` for ``sum`` or ``topk`` is a ``TypeError``.
     """
     if function_spec(func_name) is None or func_name in OWN_FILL_SHAPE_FUNCTIONS:
         return

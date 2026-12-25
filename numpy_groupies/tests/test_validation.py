@@ -755,9 +755,8 @@ def test_check_position_or_count_fill_refuses(func, fill, is_kernel, error, mess
         ("sum", np.array(5), np.int64),
         ("anynan", False, bool),
         ("max", np.datetime64(1, "s"), "M8[s]"),
-        # the sort, the topk, the collection and a callable have rules of their own
+        # the sort, the collection and a callable have rules of their own
         ("sort", [], np.int64),
-        ("topk", [1, 2], np.int64),
         ("array", [1, 2], object),
         (np.ptp, [1, 2], np.int64),
         ("first", ["a"], "U3"),
@@ -777,6 +776,8 @@ def test_check_fill_is_one_value_takes(func, fill, dtype):
         ("sum", [1, 2], np.int64, "fill_value [1, 2] is a sequence, which a result of int64 does not hold"),
         ("cumsum", (1,), "f4", "fill_value (1,) is a sequence, which a result of float32 does not hold"),
         ("nanmean", [1.0], float, "fill_value [1.0] is a sequence, which a result of float64 does not hold"),
+        # a topk fills every empty place of a group with the one value
+        ("topk", [1, 2], np.int64, "fill_value [1, 2] is a sequence, which a result of int64 does not hold"),
         (
             "any",
             np.array([True]),
