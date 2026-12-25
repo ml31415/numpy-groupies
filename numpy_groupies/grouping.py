@@ -18,7 +18,7 @@ import numpy.typing as npt
 import numpy_groupies as npg
 from numpy_groupies.functions import func_argument_names
 from numpy_groupies.inputs import cast_into_native_order
-from numpy_groupies.labels import find_missing_labeled, find_missing_objects, is_direct_span
+from numpy_groupies.labeling import find_missing_labeled, find_missing_objects, is_direct_span
 from numpy_groupies.registry import FuncName
 from numpy_groupies.validation import (
     AGG_FUNCTION_NOT_NAMED,

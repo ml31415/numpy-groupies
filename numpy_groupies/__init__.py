@@ -228,7 +228,7 @@ else:
         sys.modules["numpy_groupies.aggregate_numpy"] = npg_numpy
 
     from numpy_groupies.fills import default_fill_value
-    from numpy_groupies.labels import MISSING_VALUES
+    from numpy_groupies.labeling import MISSING_VALUES
 
     # the labeling helpers that run out, each a line of numpy with a warning
     from numpy_groupies.npg_numpy.deprecations import (

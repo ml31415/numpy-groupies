@@ -32,7 +32,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.inputs import cast_into_native_order
-from numpy_groupies.labels import MISSING_VALUES
+from numpy_groupies.labeling import MISSING_VALUES
 from numpy_groupies.npg_numba import mt
 from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern, rows_equal
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload

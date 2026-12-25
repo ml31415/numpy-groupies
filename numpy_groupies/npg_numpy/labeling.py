@@ -15,7 +15,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.inputs import cast_into_native_order
-from numpy_groupies.labels import (
+from numpy_groupies.labeling import (
     MISSING_VALUES,
     can_be_missing,
     find_missing_labeled,
