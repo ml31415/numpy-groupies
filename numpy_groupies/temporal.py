@@ -509,7 +509,9 @@ class _Context:
     user_dtype: np.dtype | None
     kwargs: dict[str, Any]
     order: RavelOrder
-    # the rows of a label that is not negative, where some are skipped
+    # the operations of the implementation skip the rows of a negative label
+    skip_negative_idx: bool
+    # the rows of a label that is not negative, where some are skipped (the NaT patches read it)
     in_group: npt.NDArray[np.bool_] | None = None
     ticks: npt.NDArray[np.int64] = field(init=False)  # the int64 the kernels work on
     empty_groups: npt.NDArray[np.bool_] | None = None  # groups that answer the fill value
@@ -540,7 +542,7 @@ class _Context:
         **kwargs: Any,
     ) -> AResult:
         """Call an operation of the implementation; it skips the rows of a negative label itself."""
-        if self.in_group is not None:
+        if self.skip_negative_idx:
             kwargs["skip_negative_idx"] = True
         return self.policy.call(
             op,
@@ -803,11 +805,8 @@ def _temporal_aggregation(
         user_dtype=np.dtype(dtype) if dtype is not None and is_position_or_count else None,
         kwargs=kwargs,
         order=order,
+        skip_negative_idx=skip_negative_idx,
     )
-    if skip_negative_idx:
-        in_group = np.asarray(group_idx) >= 0
-        if not in_group.all():
-            ctx.in_group = in_group
     check_temporal_function(policy.funcname, ctx.a_dtype)
     if policy.value_result:
         check_temporal_fill(fill_value, ctx.a_dtype)
@@ -819,6 +818,11 @@ def _temporal_aggregation(
         fill = _native_fill_value(ctx)
         ret = ctx.call(policy.op, ctx.values, fill, ctx.user_dtype, **kwargs)
         return ret, fill_value
+    # the mask of the skipped rows, built after the native kernels, which skip them in their loop
+    if skip_negative_idx:
+        in_group = np.asarray(group_idx) >= 0
+        if not in_group.all():
+            ctx.in_group = in_group
 
     if policy.swaps_nat:
         _swap_nat_rows(ctx)
