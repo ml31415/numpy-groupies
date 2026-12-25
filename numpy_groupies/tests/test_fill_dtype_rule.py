@@ -186,6 +186,10 @@ _DURATION_FILLS_OF_NUMBERS = [
     for func in _FUNCS_OF_TEMPORAL_FILLS_OF_NUMBERS
 ]
 
+# a sequence is no fill of a result of strings, an empty one neither, as of a result of numbers
+_EMPTY_SEQUENCE_FILLS_OF_STRINGS = [
+    (GROUP_IDX, ["a", "bb", "c"], {"func": func, "fill_value": fill}) for func in ("first", "mode") for fill in ([], ())
+]
 
 # the calls of the sweep the reference refuses - labels, values and keywords,
 # nothing about the refusal: the reference says what it is
@@ -467,6 +471,7 @@ _REFUSED_CALLS = [
         {"func": lambda values: values[0] if len(values) > 1 else 1},
         {"func": lambda values: values[0] if len(values) > 1 else 1, "dtype": "U5"},
     ),
+    *_EMPTY_SEQUENCE_FILLS_OF_STRINGS,
     # a result of dates or durations holds dates or durations of one unit alone, of a callable of the caller as of
     # first of them: a fill that names none, a fill of another unit it does not hold, a fill of the other kind; a
     # number (also in a dtype of dates asked for), a duration or a date of another unit beside dates, a number
