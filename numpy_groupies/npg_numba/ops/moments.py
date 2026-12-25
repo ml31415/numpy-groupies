@@ -190,7 +190,6 @@ skew_k = build_kernel(
     finish=_skew_finish,
     combine=_moment_combine,
     forced_fill=0,
-    fill_default=np.nan,
     rule=rule_moments,
     aux_widen=True,
     # refused ahead of the kernel: an exception cannot leave the parallel region
@@ -209,7 +208,6 @@ kurt_k = build_kernel(
     finish=_kurt_finish,
     combine=_moment_combine,
     forced_fill=0,
-    fill_default=np.nan,
     rule=rule_moments,
     aux_widen=True,
     # the refusal stands ahead of the kernel, like the skewness's

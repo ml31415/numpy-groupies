@@ -13,7 +13,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.functions import ExtraSlot, nan
+from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.grouped.drivers import group_driver_factories
 from numpy_groupies.npg_numba.hashing import hash_code_points, hash_value, make_position_multipliers, rows_equal
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
@@ -236,7 +236,6 @@ nunique_k = build_custom_kernel(
     driver_factory=_nunique_driver_factory,
     mt_driver_factory=_nunique_mt_driver_factory,
     rule=rule_int64,
-    fill_default=0,
     doc="Number of distinct values of every group",
 )
 
@@ -367,7 +366,6 @@ mode_k = build_custom_kernel(
     driver_factory=_mode_driver_factory,
     mt_driver_factory=_mode_mt_driver_factory,
     rule=rule_same,
-    fill_default=nan,
     nans=False,
     doc="The most frequent value of every group - the smallest of the values that share the highest count",
 )

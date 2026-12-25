@@ -370,7 +370,6 @@ tick_median_k = build_custom_kernel(
     driver_factory=_tick_median_driver_factory,
     mt_driver_factory=_tick_median_mt_driver_factory,
     rule=rule_int64,
-    fill_default=0,
     doc="Median of the ticks of every group, the exact middle of the ticks - the tick of a NaT poisons its group, and the nan form leaves it out",
 )
 
@@ -380,7 +379,6 @@ median_k = build_custom_kernel(
     driver_factory=_median_driver_factory,
     mt_driver_factory=_median_mt_driver_factory,
     rule=rule_float,
-    fill_default=np.nan,
     doc="Median of the values of every group",
     # the temporal input runs the kernel of the ticks
     tick_kernel=TickKernel(tick_median_k),
@@ -392,7 +390,6 @@ tick_quantile_k = build_custom_kernel(
     driver_factory=_tick_quantile_driver_factory,
     mt_driver_factory=_tick_quantile_mt_driver_factory,
     rule=rule_int64,
-    fill_default=0,
     doc="Quantile of the ticks of every group, the exact value cut towards zero - the tick of a NaT poisons its group, and the nan form leaves it out",
 )
 
@@ -402,7 +399,6 @@ quantile_k = build_custom_kernel(
     driver_factory=_quantile_driver_factory,
     mt_driver_factory=_quantile_mt_driver_factory,
     rule=rule_float,
-    fill_default=np.nan,
     doc="Quantile of the values of every group",
     tick_kernel=TickKernel(tick_quantile_k),
 )
@@ -413,7 +409,6 @@ percentile_k = build_custom_kernel(
     driver_factory=_percentile_driver_factory,
     mt_driver_factory=_percentile_mt_driver_factory,
     rule=rule_float,
-    fill_default=np.nan,
     doc="Percentile of the values of every group - the quantile in percent",
     tick_kernel=TickKernel(tick_quantile_k, divisor=100.0),
 )

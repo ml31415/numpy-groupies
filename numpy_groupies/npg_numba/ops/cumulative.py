@@ -2,17 +2,16 @@
 ``build_kernel`` writes it to the position of the value that arrived
 (range-checked into a narrower integer dtype); order-sensitive."""
 
-from typing import NamedTuple, cast
+from typing import NamedTuple
 
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.functions import ExtraSlot, default_fill_values
+from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.arithmetic import multiply
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.rules import rule_same, rule_widen_int
 from numpy_groupies.npg_numba.ordering import is_less
-from numpy_groupies.typing import AScalar
 
 
 class CumulativeState(NamedTuple):
@@ -69,7 +68,6 @@ cumsum_k = build_kernel(
     update=_cumsum_update,
     update_nan=_cumsum_update_nan,
     rule=rule_widen_int,
-    fill_default=0,
     nton=True,
     doc="Running sum within every group",
 )
@@ -127,7 +125,6 @@ cumprod_k = build_kernel(
     update=_cumprod_update,
     update_nan=_cumprod_update_nan,
     rule=rule_widen_int,
-    fill_default=0,
     nton=True,
     doc="Running product within every group",
 )
@@ -176,7 +173,6 @@ cummax_k = build_kernel(
     update=_cummax_update,
     update_nan=_cummax_update_nan,
     rule=rule_same,
-    fill_default=cast("AScalar", default_fill_values["cummax"]),
     nton=True,
     doc="Running maximum within every group",
 )
@@ -209,7 +205,6 @@ cummin_k = build_kernel(
     update=_cummin_update,
     update_nan=_cummin_update_nan,
     rule=rule_same,
-    fill_default=cast("AScalar", default_fill_values["cummin"]),
     nton=True,
     doc="Running minimum within every group",
 )

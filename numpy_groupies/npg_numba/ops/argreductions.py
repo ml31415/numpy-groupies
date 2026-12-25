@@ -318,7 +318,6 @@ argmax_k = build_custom_kernel(
     mt_driver_factory=functools.partial(_arg_mt_driver_factory, greater=True),
     plans_threads=True,
     rule=rule_int64,
-    fill_default=-1,
     string_driver=_arg_string_driver_factory(greater=True),
     doc="Position of the maximum value of every group",
 )
@@ -330,7 +329,6 @@ argmin_k = build_custom_kernel(
     mt_driver_factory=functools.partial(_arg_mt_driver_factory, greater=False),
     plans_threads=True,
     rule=rule_int64,
-    fill_default=-1,
     string_driver=_arg_string_driver_factory(greater=False),
     doc="Position of the minimum value of every group",
 )
