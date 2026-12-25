@@ -156,10 +156,7 @@ Edge cases:
   checked for the range only.
 - Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `LossyConversionError`, an infinity an
   `OutOfRangeError`.
-- A fill of the wrong kind is a `TypeError`: one that is not a number (a string, a date among numbers); a sequence, as
-  a fill is one value, for a result with one number or flag per group; a date or a duration for a flag, a position or
-  a count, whatever the values. `array`, `sort` and `topk` have rules of their own.
-- A string fill longer than the strings widens the result, for `sort` as for `topk` and `first`.
+- A fill of a kind the result does not hold is a `TypeError`, whatever the kinds.
 - The fill is checked first, before the input (the fill of a custom callable: against its results, see
   [Custom callables](#custom-callables)).
 - [Dates and durations](#dates-and-durations), [custom callables](#custom-callables) and
