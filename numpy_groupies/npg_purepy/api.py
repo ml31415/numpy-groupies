@@ -481,6 +481,78 @@ def _check_labels(idx: Sequence[Any], size: int, skip_negative_idx: bool, is_top
             raise ValueError(TOO_LARGE_FOR_SIZE.format(size=size))
 
 
+def _check_form_of_input(idx: Sequence[Any], vals: Sequence[Any], size: int | Sequence[int] | None) -> None:
+    """Refuse values that are no flat sequence of one kind, a size that is no integer and labels of more than
+    two dimensions or of no integers, in the order of every implementation."""
+    if not is_scalar_input(vals):
+        if not _is_flat(vals):
+            raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
+        _check_values_of_a_kind(vals)
+    # the size before the labels, as in every implementation; an array of numpy is none here, of any dimension
+    if HAS_NUMPY and isinstance(size, np.ndarray):
+        raise TypeError(PUREPY_SIZE_NOT_ARRAY.format(size=size))
+    check_size_is_integer(size)
+    # labels of more than two dimensions are refused in every implementation in the same words
+    if count_dimensions(idx) > 2:
+        raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
+    # and labels of two dimensions with no row, before this implementation refuses labels of two dimensions
+    check_group_idx_rows(getattr(idx, "shape", ()))
+    labels_dtype = getattr(idx, "dtype", None)
+    if labels_dtype is not None and not is_integer_dtype(labels_dtype):
+        raise TypeError(NON_INTEGER_GROUP_IDX)
+
+
+def _check_kinds_of_values_and_fill(
+    funcname: str | Callable[..., AScalar],
+    vals: Sequence[Any],
+    values_dtype: Any,
+    fill_value: AFillValue,
+    is_array: bool,
+) -> None:
+    """Refuse dates and durations as the values, and a fill of another kind than the values where the entry of
+    the call did not ask it."""
+    # dates and durations: this implementation has no numpy to reach their ticks
+    kind = getattr(values_dtype, "kind", None)
+    if isinstance(kind, str) and kind in TEMPORAL_KINDS:
+        raise NotImplementedError(TEMPORAL_VALUES_NOT_SUPPORTED)
+    # no number is a date or a duration: asked here of a callable of the caller and of values of no dtype (a
+    # python number, a sequence - of the python type of its values as well: a string is no date either)
+    if is_array and isinstance(funcname, str):
+        return
+    if values_dtype is None and temporal_kind(fill_value) is not None:
+        check_fill_kind(fill_value, _resolve_numpy_dtype(vals))
+    check_fill_kind(fill_value, values_dtype if values_dtype is not None else _infer_python_type(vals))
+
+
+def _check_values_for_function(
+    funcname: str | Callable[..., AScalar], values_type: type, vals: Sequence[Any], fill_value: AFillValue
+) -> None:
+    """Refuse values a named function does not take: strings of a function of numbers (and a fill of no string
+    for a function that hands out strings), bytes among integers, complex values of the moments."""
+    if not isinstance(funcname, str):
+        return
+    if values_type is str:
+        check_string_function(funcname)
+        if (
+            hands_out_values(funcname)
+            and fill_value is not DEFAULT_FILL_VALUE
+            and fill_value is not None
+            and not isinstance(fill_value, str)
+        ):
+            raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
+    elif values_type is int and any(isinstance(value, bytes) for value in vals):
+        raise TypeError(BYTES_NOT_TAKEN)
+    elif values_type is complex and funcname.removeprefix("nan") in ("skew", "kurt"):
+        # by the kind of the values, as the other implementations: also of no value and of a nan
+        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
+
+
+def _drop_skipped_rows(idx: Sequence[Any], vals: Sequence[Any]) -> tuple[Sequence[int], Sequence[Any], Sequence[Any]]:
+    """The rows of no negative label: their positions in the input, their labels and their values."""
+    pos = [row for row, value in enumerate(idx) if int(value) >= 0]
+    return pos, [idx[row] for row in pos], [vals[row] for row in pos]
+
+
 def aggregate(
     group_idx: npt.NDArray[np.integer] | Sequence[Any],
     a: AValue | Sequence[Any],
@@ -527,23 +599,7 @@ def aggregate(
     fill_value, kwargs = resolve_call_arguments(funcname, fill_value, dtype, values_dtype_at_entry, kwargs)
 
     n_rows = len(idx)
-    if not is_scalar_input(vals):
-        if not _is_flat(vals):
-            raise ValueError(VALUES_NOT_ONE_DIMENSIONAL)
-        _check_values_of_a_kind(vals)
-    # the size before the labels, as in every implementation; an array of numpy is none here, of any dimension
-    if HAS_NUMPY and isinstance(size, np.ndarray):
-        raise TypeError(PUREPY_SIZE_NOT_ARRAY.format(size=size))
-    check_size_is_integer(size)
-    # labels of more than two dimensions are refused in every implementation in the same words
-    if count_dimensions(idx) > 2:
-        raise ValueError(GROUP_IDX_TOO_MANY_DIMS)
-    # and labels of two dimensions with no row, before this implementation refuses labels of two dimensions
-    check_group_idx_rows(getattr(idx, "shape", ()))
-    labels_dtype = getattr(idx, "dtype", None)
-    if labels_dtype is not None and not is_integer_dtype(labels_dtype):
-        raise TypeError(NON_INTEGER_GROUP_IDX)
-
+    _check_form_of_input(idx, vals, size)
     size = _resolve_size(idx, size, is_topk=op is _topk)
     k = 0
     largest = True
@@ -563,34 +619,10 @@ def aggregate(
     elif n_rows != len(vals):
         raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
 
-    # dates and durations: this implementation has no numpy to reach their ticks
     values_dtype = _find_values_dtype(vals)
-    kind = getattr(values_dtype, "kind", None)
-    if isinstance(kind, str) and kind in TEMPORAL_KINDS:
-        raise NotImplementedError(TEMPORAL_VALUES_NOT_SUPPORTED)
-    # no number is a date or a duration: asked here of a callable of the caller and of values of no dtype (a
-    # python number, a sequence - of the python type of its values as well: a string is no date either)
-    if not is_array or not isinstance(funcname, str):
-        if values_dtype is None and temporal_kind(fill_value) is not None:
-            check_fill_kind(fill_value, _resolve_numpy_dtype(vals))
-        check_fill_kind(fill_value, values_dtype if values_dtype is not None else _infer_python_type(vals))
-
+    _check_kinds_of_values_and_fill(funcname, vals, values_dtype, fill_value, is_array)
     values_type = _infer_values_type(vals)
-    if isinstance(funcname, str):
-        if values_type is str:
-            check_string_function(funcname)
-            if (
-                hands_out_values(funcname)
-                and fill_value is not DEFAULT_FILL_VALUE
-                and fill_value is not None
-                and not isinstance(fill_value, str)
-            ):
-                raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
-        elif values_type is int and any(isinstance(value, bytes) for value in vals):
-            raise TypeError(BYTES_NOT_TAKEN)
-        elif values_type is complex and funcname.removeprefix("nan") in ("skew", "kurt"):
-            # by the kind of the values, as the other implementations: also of no value and of a nan
-            raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
+    _check_values_for_function(funcname, values_type, vals, fill_value)
     result_type = _resolve_result_type(funcname, values_type)
     # a requested dtype is the one of the answer, except for the values of ``array``, kept as they are
     requested_type = None if op is _array else python_dtype
@@ -628,9 +660,7 @@ def aggregate(
     # skipped rows leave after the checks; the others keep their input positions
     pos: Sequence[int] = range(n_rows)
     if skip_negative_idx and any(int(value) < 0 for value in idx):
-        pos = [row for row, value in enumerate(idx) if int(value) >= 0]
-        idx = [idx[row] for row in pos]
-        vals = [vals[row] for row in pos]
+        pos, idx, vals = _drop_skipped_rows(idx, vals)
         if op is _sort and (fill_value is None or isinstance(fill_value, list)):
             # a skipped row of a sort holds an empty string or zero
             fill_value = "" if values_type is str else 0

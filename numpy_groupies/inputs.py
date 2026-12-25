@@ -351,6 +351,21 @@ def _ravel_labels_of_two_dimensions(
         raise
 
 
+def _shape_labels_of_dimension(
+    group_idx: npt.NDArray[np.integer], dim: int, length: int, axis: int, ndim: int
+) -> npt.NDArray[np.integer]:
+    """The labels of one dimension of the values, shaped to broadcast against the others: the group labels along
+    the axis, the positions along every other dimension."""
+    shape = [1] * ndim
+    shape[dim] = length
+    if dim != axis:
+        return np.arange(length).reshape(shape)
+    if group_idx.ndim == 1:
+        # broadcast 1d labels against the other dimensions
+        return group_idx.reshape(shape)
+    return group_idx
+
+
 def _ravel_group_idx(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
@@ -360,38 +375,21 @@ def _ravel_group_idx(
     is_offset: bool = False,
     skip_negative_idx: bool = False,
 ) -> tuple[Any, Any]:
-    ndim_a = a.ndim
-    group_idx_in = group_idx
     # the cells of a skipped negative label, which raveling would put into another row
     skipped = _skipped_cells(group_idx, a.shape, axis) if skip_negative_idx else None
-    if skipped is not None:
-        group_idx_in = np.where(group_idx_in < 0, 0, group_idx_in)
-    # the labels are collected per input dimension before ravel_multi_index folds them
-    labels: list[npt.NDArray[np.integer]] = []
-    size = []
-    ravel = not is_offset
-    for ii, s in enumerate(a.shape):
-        if ravel:
-            if ii == axis:
-                ii_idx = group_idx_in
-                if ii_idx.ndim == 1:
-                    # broadcast 1d labels against the other dimensions
-                    ii_shape = [1] * ndim_a
-                    ii_shape[ii] = s
-                    ii_idx = ii_idx.reshape(ii_shape)
-            else:
-                ii_shape = [1] * ndim_a
-                ii_shape[ii] = s
-                ii_idx = np.arange(s).reshape(ii_shape)
-            labels.append(ii_idx)
-        size.append(n_groups if ii == axis else s)
-    if ravel and skipped is not None and n_groups == 0:
+    group_idx_in = group_idx if skipped is None else np.where(group_idx < 0, 0, group_idx)
+    size = [n_groups if dim == axis else length for dim, length in enumerate(a.shape)]
+    if is_offset:
+        group_idx = _offset_labels(group_idx_in, a.shape, n_groups)
+    elif skipped is not None and n_groups == 0:
         # every label is skipped: there is no group to ravel into
         group_idx = np.full(a.shape, -1, dtype=np.intp)
-    elif ravel:
-        group_idx = np.ravel_multi_index(labels, size, order=order, mode="raise")
     else:
-        group_idx = _offset_labels(group_idx_in, a.shape, n_groups)
+        # the labels are collected per input dimension before ravel_multi_index folds them
+        labels = [
+            _shape_labels_of_dimension(group_idx_in, dim, length, axis, a.ndim) for dim, length in enumerate(a.shape)
+        ]
+        group_idx = np.ravel_multi_index(labels, size, order=order, mode="raise")
     if skipped is not None:
         group_idx = np.where(skipped, -1, group_idx)
     return group_idx, size
@@ -548,45 +546,62 @@ def _validate_labels(
     ndim_idx = group_idx.ndim
     ndim_a = getattr(a, "ndim", 0)
     if ndim_idx == 1:
-        if size is None:
-            size = count_groups(group_idx)
-        else:
-            if not np.isscalar(size):
-                raise ValueError(OUTPUT_SIZE_NOT_SCALAR)
-            scalar_size = cast("int | float | np.number", size)
-            if check_bounds and np.any(group_idx > scalar_size - 1):
-                raise ValueError(TOO_LARGE_FOR_SIZE.format(size=scalar_size))
-        flat_size = size
+        size = flat_size = _resolve_size_of_flat_labels(group_idx, size, check_bounds)
     else:
-        # a value with a negative label in any dimension is in no group
-        skipped = (group_idx < 0).any(axis=0) if skip_negative_idx else None
-        if skipped is not None and not skipped.any():
-            skipped = None
-        if skipped is not None:
-            group_idx = np.where(skipped, -1, group_idx)
-        if size is None:
-            # the size of every output dimension, in python ints: a uint64 label beyond int64 wraps in intp
-            size = tuple(count_groups(row) for row in group_idx)
-            _check_cells_fit_memory(size, func_name)
-        else:
-            if np.isscalar(size):
-                raise ValueError(OUTPUT_SIZE_LENGTH.format(n_dims=len(group_idx)))
-            if len(size) != len(group_idx):
-                raise ValueError(OUTPUT_SIZE_DIMENSIONS.format(n_sizes=len(size), n_dims=len(group_idx)))
-            _check_cells_fit_memory(size, func_name, group_idx)
-        if skipped is None:
-            group_idx = _ravel_labels_of_two_dimensions(group_idx, size, order)
-        elif skipped.all():
-            group_idx = np.full(group_idx.shape[1], -1, dtype=np.intp)
-        else:
-            group_idx = _ravel_labels_of_two_dimensions(np.where(skipped, 0, group_idx), size, order)
-            group_idx[skipped] = -1
+        group_idx, size = _ravel_rows_of_labels(group_idx, size, order, func_name, skip_negative_idx)
         flat_size = np.prod(size)
 
     if not (ndim_a == 0 or len(a) == group_idx.size):
         raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
 
     return ValidatedInput(group_idx, a, flat_size, ndim_idx, size, None)
+
+
+def _resolve_size_of_flat_labels(group_idx: npt.NDArray[np.integer], size: Any, check_bounds: bool) -> Any:
+    """The number of groups of flat labels: ``size``, or counted from the labels."""
+    if size is None:
+        return count_groups(group_idx)
+    if not np.isscalar(size):
+        raise ValueError(OUTPUT_SIZE_NOT_SCALAR)
+    scalar_size = cast("int | float | np.number", size)
+    if check_bounds and np.any(group_idx > scalar_size - 1):
+        raise ValueError(TOO_LARGE_FOR_SIZE.format(size=scalar_size))
+    return size
+
+
+def _ravel_rows_of_labels(
+    group_idx: npt.NDArray[np.integer], size: Any, order: RavelOrder, func_name: str | None, skip_negative_idx: bool
+) -> tuple[npt.NDArray[np.intp], Any]:
+    """A row of labels per output dimension raveled to flat labels, and the size of every dimension."""
+    # a value with a negative label in any dimension is in no group
+    skipped = (group_idx < 0).any(axis=0) if skip_negative_idx else None
+    if skipped is not None and not skipped.any():
+        skipped = None
+    if skipped is not None:
+        group_idx = np.where(skipped, -1, group_idx)
+    size = _resolve_size_of_each_dimension(group_idx, size, func_name)
+    if skipped is None:
+        return _ravel_labels_of_two_dimensions(group_idx, size, order), size
+    if skipped.all():
+        return np.full(group_idx.shape[1], -1, dtype=np.intp), size
+    raveled = _ravel_labels_of_two_dimensions(np.where(skipped, 0, group_idx), size, order)
+    raveled[skipped] = -1
+    return raveled, size
+
+
+def _resolve_size_of_each_dimension(group_idx: npt.NDArray[np.integer], size: Any, func_name: str | None) -> Any:
+    """The size of every output dimension of a row of labels per dimension: ``size``, or counted from the rows."""
+    if size is None:
+        # the size of every output dimension, in python ints: a uint64 label beyond int64 wraps in intp
+        size = tuple(count_groups(row) for row in group_idx)
+        _check_cells_fit_memory(size, func_name)
+        return size
+    if np.isscalar(size):
+        raise ValueError(OUTPUT_SIZE_LENGTH.format(n_dims=len(group_idx)))
+    if len(size) != len(group_idx):
+        raise ValueError(OUTPUT_SIZE_DIMENSIONS.format(n_sizes=len(size), n_dims=len(group_idx)))
+    _check_cells_fit_memory(size, func_name, group_idx)
+    return size
 
 
 def check_call_result_fits_memory(
