@@ -108,13 +108,6 @@ def assert_same_value(actual, desired):
     assert type(actual) is type(desired)
 
 
-# the python type of values of no number kind (``str``, ``object``) read as the kind '', which ``KNOWN_KINDS``
-# holds: a date or a duration among them is refused where it is taken among their numpy dtype
-xfail_python_type_of_no_kind = pytest.mark.xfail(
-    strict=True, reason="#540: check_fill_kind reads str and object as the kind '', and '' in KNOWN_KINDS is True"
-)
-
-
 @pytest.mark.parametrize(
     ("dtype", "kind"),
     [
@@ -463,16 +456,8 @@ def test_resolve_result_fill_number_refuses(fill, dtype, requested, error, messa
         (np.datetime64(1, "D"), np.dtype("S3")),
         (None, np.dtype("float64")),
         # the python types of values that hold no number, as their numpy dtypes
-        pytest.param(
-            np.datetime64(1, "D"),
-            str,
-            marks=xfail_python_type_of_no_kind,
-        ),
-        pytest.param(
-            np.timedelta64(1, "s"),
-            object,
-            marks=xfail_python_type_of_no_kind,
-        ),
+        (np.datetime64(1, "D"), str),
+        (np.timedelta64(1, "s"), object),
     ],
     ids=_named,
 )

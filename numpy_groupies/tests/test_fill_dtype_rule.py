@@ -454,9 +454,12 @@ _REFUSED_CALLS = [
         {"func": "argmax", "fill_value": np.datetime64(1, "D")},
     ),
     # a result of strings holds strings alone, of a named function and of a callable of the caller alike: none
-    # cut to a narrower dtype of strings asked for, held as bytes or read as numbers, and no number beside them
+    # cut to a narrower dtype of strings asked for, held as bytes or read as numbers, no number beside them, and no
+    # date or duration as their fill
     *_calls(["a", "bb", "c"])(
         {"func": "first", "dtype": "U1"},
+        {"func": "first", "fill_value": np.datetime64(1, "D")},
+        {"func": "first", "fill_value": np.timedelta64(1, "s")},
         {"func": lambda values: values[-1], "dtype": "U1"},
         {"func": lambda values: values[-1], "dtype": "S2"},
         {"func": lambda values: str(len(values)), "dtype": int},

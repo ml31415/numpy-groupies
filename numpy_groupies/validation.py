@@ -847,8 +847,8 @@ def check_fill_kind(fill_value: AFillValue, a_dtype: Any, subject: str = VALUES_
         return
     kind = getattr(a_dtype, "kind", None)
     if not isinstance(kind, str):
-        # no dtype: the python type of the values, where one exists
-        kind = PYTHON_KINDS.get(a_dtype, "") if isinstance(a_dtype, type) else ""
+        # no dtype: the python type of the values, where one exists, read as numpy reads it (str as 'U')
+        kind = resolve_dtype_kind(a_dtype) if isinstance(a_dtype, type) else ""
     if kind not in KNOWN_KINDS or kind == fill_kind:
         return
     raise fill_kind_refusal(f"fill_value {fill_value!r}", fill_kind, a_dtype, kind, subject)
