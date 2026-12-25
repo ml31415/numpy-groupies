@@ -49,15 +49,16 @@ def interpolate_ticks(lower: int, upper: int, gamma: float) -> int:
 
 
 def exact_integer_group_sums(
-    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.integer], size: int
+    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.integer | np.bool_], size: int
 ) -> tuple[npt.NDArray[np.object_], npt.NDArray[np.intp]]:
-    """The exact sum of every group of 64-bit integer values, as python integers, and the count of every group.
+    """The exact sum of every group of integer or flag values, as python integers, and the count of every group.
 
-    32-bit limbs (16-bit above 2**21 values, so that limb sums stay exact in float64) are summed with
-    ``bincount`` and combined as python integers.  Example: the sum of ``[2**63 - 1, 2**63 - 1]`` is
-    ``2**64 - 2``.
+    The values are widened to 64 bits of their sign first.  32-bit limbs (16-bit above 2**21 values, so that limb
+    sums stay exact in float64) are summed with ``bincount`` and combined as python integers.  Example: the sum of
+    ``[2**63 - 1, 2**63 - 1]`` is ``2**64 - 2``.
     """
-    u = np.ascontiguousarray(a).view(np.uint64)
+    wide = a.astype(np.int64 if a.dtype.kind == "i" else np.uint64, copy=False)
+    u = np.ascontiguousarray(wide).view(np.uint64)
     width = 32 if len(group_idx) * (2**32 - 1) <= EXACT_FLOAT64_INTEGER_LIMIT else 16
     mask = np.uint64((1 << width) - 1)
     shifts = tuple(range(0, 64, width))
@@ -83,12 +84,12 @@ def exact_integer_group_sums(
 
 def exact_integer_group_mean(
     group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[np.integer],
+    a: npt.NDArray[np.integer | np.bool_],
     size: int,
     fill_value: AScalar | DefaultFillMarker,
     dtype: np.dtype,
 ) -> npt.NDArray[np.inexact] | npt.NDArray[np.integer]:
-    """The mean of every group of integer values, exact where float64 would round it (e.g. datetime64 ticks
+    """The mean of every group of integer or flag values, exact where float64 would round it (e.g. datetime64 ticks
     beyond +/-2**53).
 
     The sums are exact (``exact_integer_group_sums``).  An integer dtype (the ticks of dates and durations)
