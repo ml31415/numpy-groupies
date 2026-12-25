@@ -320,7 +320,6 @@ LABELS_NOT_INTEGER = (
 LABELS_NOT_1D = "the labels must be a 1d array."
 MASK_WITHOUT_GROUP_0 = "the mask must have a group 0."
 LABEL_VECTORS_NONE = "at least one label vector is needed."
-LABEL_VECTORS_NOT_1D = "the label vectors must be 1d arrays."
 LABEL_VECTORS_LENGTHS = "the label vectors must have the same lengths."
 COMBINED_LABELS_TOO_MANY = "the combined labels do not fit into an int64."
 DATETIMES_NOT_1D = "the datetimes must be a 1d array."

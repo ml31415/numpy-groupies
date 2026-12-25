@@ -149,7 +149,7 @@ _REFUSED_LABELING = [
     pytest.param(
         lambda: npg.combine_labels([[0, 1], ["a", "b"]]),
         TypeError,
-        LABELS_NOT_INTEGER.format(function="combine_labels", dtype=np.dtype("U1")),
+        LABELS_NOT_INTEGER.format(function="relabel_dense", dtype=np.dtype("U1")),
         id="combine_labels strings",
     ),
     # 2**64 combinations of 64 columns of two labels each
