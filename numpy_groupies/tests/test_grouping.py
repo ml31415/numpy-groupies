@@ -170,11 +170,17 @@ def test_groupby_takes_several_integer_keys_without_labeling():
 
 @pytest.mark.parametrize(
     ("keys", "refusal"),
-    [([-1, 0, 1], NEGATIVE_INDICES), ([0, 10**9, 0], LABEL_KEYS_NOT_LABELS), ([0.0, 1.0, 0.0], LABEL_KEYS_NOT_LABELS)],
-    ids=["negative", "far", "floats"],
+    [
+        ([-1, 0, 1], NEGATIVE_INDICES),
+        ([0, 10**9, 0], LABEL_KEYS_NOT_LABELS),
+        ([0.0, 1.0, 0.0], LABEL_KEYS_NOT_LABELS),
+        # 1000 rows and the largest label 1999: a span of twice the rows is too wide to be taken as labels
+        ([0] * 999 + [1999], LABEL_KEYS_NOT_LABELS),
+    ],
+    ids=["negative", "far", "floats", "span of twice the rows"],
 )
 def test_groupby_labels_keys_that_are_no_labels(keys, refusal):
-    data = {"key": np.array(keys), "i": np.arange(3)}
+    data = {"key": np.array(keys), "i": np.arange(len(keys))}
     grouped = npg.groupby(data, "key")
     assert grouped.grouping.group_idx is not data["key"]
     assert grouped["i"].sum()["key"].tolist() == sorted(set(keys))

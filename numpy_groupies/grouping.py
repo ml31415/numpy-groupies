@@ -181,12 +181,12 @@ def _find_label_span(values: npt.NDArray[Any], *, check_negative: bool) -> int |
         return None
     if values.dtype.kind == "b":
         return 2
-    largest = int(values.max())
-    if largest < 0 or not is_direct_span(largest, len(values)):
+    span = int(values.max()) + 1
+    if span < 1 or not is_direct_span(span, len(values)):
         return None
     if check_negative and values.dtype.kind == "i" and values.min() < 0:
         return None
-    return largest + 1
+    return span
 
 
 def _take_observed(
