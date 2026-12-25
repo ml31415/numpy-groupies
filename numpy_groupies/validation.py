@@ -291,8 +291,8 @@ UNPACK_OUT_DTYPE = "out dtype {out_dtype} does not match the result dtype {dtype
 UNPACK_INDEX_OUT_OF_RANGE = "one or more indices are out of range for a result of {n_groups} groups"
 # a negative index of the gather, a row in no group, where the result has no missing value to fill it with
 UNPACK_FILL_MISSING = (
-    "a negative index is a row in no group, and a result of {dtype} has no missing value to fill it with - pass "
-    "a fill_value"
+    "group_idx holds negative values, which are rows in no group: a result of {dtype} has no missing value of its "
+    "own, give a fill_value"
 )
 STEPS_NOT_1D = "n is supposed to be 1d array."
 MULTI_ARANGE_NEGATIVE_COUNT = "multi_arange takes no negative count, got {count}."

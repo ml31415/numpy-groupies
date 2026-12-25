@@ -143,7 +143,7 @@ def unpack(
 
     As ``npg_numpy.gather.unpack`` takes it: without ``fill_value`` a row in no group holds the nan of floats and
     complex numbers, and among integers, flags and strings a negative index is refused (a
-    ``LossyConversionError``); a fill the results do not hold widens them, ``0.5`` among integers makes them floats.
+    ``ValueError``); a fill the results do not hold widens them, ``0.5`` among integers makes them floats.
     An index beyond the results is refused (``check_indices_in_range``), one that is no integer with a
     ``TypeError``.  Example: ``unpack([1, -1, 0], [5, 7], fill_value=0.5)`` is ``[7.0, 0.5, 5.0]``.
     """
@@ -160,7 +160,7 @@ def unpack(
     if fill is DEFAULT_FILL_VALUE and any(ix < 0 for ix in indices):
         # (the dtype of an array of numpy, as the other implementations name it)
         dtype = getattr(ret, "dtype", None)
-        raise LossyConversionError(UNPACK_FILL_MISSING.format(dtype=values_type.__name__ if dtype is None else dtype))
+        raise ValueError(UNPACK_FILL_MISSING.format(dtype=values_type.__name__ if dtype is None else dtype))
     if fill_value is DEFAULT_FILL_VALUE:
         return gathered
     return _cast_into_python_type(fill_type, gathered)

@@ -510,7 +510,7 @@ a - npg.uaggregate(group_idx, a, func="mean")
 A negative index of `unpack` is a row in no group, as for `aggregate(..., skip_negative_idx=True)`: it gets the
 `fill_value`; it does not count from the end of `ret` as an index of NumPy does. Without a `fill_value` it gets the
 missing value of the dtype of `ret`: a nan for floats, complex numbers and objects, NaT for dates and durations.
-Integers, flags and strings have no missing value: there a negative index is refused with a `LossyConversionError`
+Integers, flags and strings have no missing value: there a negative index is refused with a `ValueError`
 unless a `fill_value` is given - only where a negative index is there, labels without one need no fill. A `fill_value`
 is read as a value of the result, as by `first`: one the dtype of `ret` does not hold widens the result as `aggregate`
 widens it (a nan among integers gives `float64`, `300` among `int8` `int32`), and `unpack_into` refuses it where `out`

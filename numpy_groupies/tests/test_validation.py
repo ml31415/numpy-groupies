@@ -1623,9 +1623,9 @@ def test_check_takes(check, arguments):
         pytest.param(
             check_rows_in_no_group_filled,
             (DEFAULT_FILL_VALUE, np.dtype(np.int64)),
-            npg.LossyConversionError,
-            "a negative index is a row in no group, and a result of int64 has no missing value to fill it with - "
-            "pass a fill_value",
+            ValueError,
+            "group_idx holds negative values, which are rows in no group: a result of int64 has no missing value of "
+            "its own, give a fill_value",
             id="check_rows_in_no_group_filled-int64",
         ),
         # a label beyond a size that is beyond the memory is refused as a label beyond the size

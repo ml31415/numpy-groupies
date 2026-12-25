@@ -16,7 +16,6 @@ from numpy_groupies.validation import (
     NON_INTEGER_GROUP_IDX,
     TEMPORAL_KINDS,
     UNPACK_FILL_MISSING,
-    LossyConversionError,
     check_fill_kind,
     check_indices_in_range,
     holds_nan,
@@ -54,7 +53,7 @@ def check_rows_in_no_group_filled(fill: AFillValue, dtype: np.dtype) -> None:
     """Refuse a gather with a negative index, a row in no group, where there is no fill for it
     (``DEFAULT_FILL_VALUE``, ``resolve_gather_dtype_and_fill``)."""
     if fill is DEFAULT_FILL_VALUE:
-        raise LossyConversionError(UNPACK_FILL_MISSING.format(dtype=dtype))
+        raise ValueError(UNPACK_FILL_MISSING.format(dtype=dtype))
 
 
 def resolve_gather_labels(group_idx: npt.ArrayLike) -> npt.NDArray[np.integer]:
@@ -106,7 +105,7 @@ def unpack(
 
     Without ``fill_value`` a row in no group holds the missing value of ``ret``: a nan of floats, complex numbers and
     objects, the NaT of dates and durations.  Integers, flags and strings have none, and a negative index among them
-    is refused without a ``fill_value`` (a ``LossyConversionError``); an index beyond the rows of ``ret`` is refused
+    is refused without a ``fill_value`` (a ``ValueError``); an index beyond the rows of ``ret`` is refused
     with a ``ValueError``.  A ``fill_value`` that ``ret`` does not hold widens the result as ``aggregate`` widens it
     (``resolve_gather_dtype_and_fill``).
 
