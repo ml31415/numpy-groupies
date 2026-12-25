@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies.grouping import KeyColumn, label_keys
+from numpy_groupies.grouping import KeyColumn, label_keys, read_package_functions
 from numpy_groupies.validation import (
     FUNCTION_TAKES_NO_ARGUMENT,
     FUNCTIONS_TAKE_NO_ARGUMENT,
@@ -137,7 +137,7 @@ def test_label_keys_restores_codes():
     key = KeyColumn(
         "k", np.array([1, -1, 0, 1]), restore=lambda codes: np.array(["x", "y"])[codes], is_missing=lambda c: c < 0
     )
-    grouping = label_keys([key])
+    grouping = label_keys(read_package_functions(), [key])
     assert grouping.group_idx.tolist() == [1, 2, 0, 1]
     assert grouping.keys[0].tolist() == ["x", "y"]
     assert (grouping.n_groups, grouping.size) == (2, 3)
@@ -201,6 +201,12 @@ def test_groupby_label_option():
     trusted = npg.groupby(data, "key", label=False)["i"].sum()
     assert trusted["key"].tolist() == [0, 1, 2, 3]
     assert trusted["i"].tolist() == [1, 0, 0, 2]
+    # of several keys every combination of their labels up to the largest of each
+    grid = npg.groupby({"a": np.array([1, 0]), "b": np.array([2, 2]), "i": np.array([5, 7])}, ["a", "b"], label=False)
+    actual = grid["i"].sum()
+    assert actual["a"].tolist() == [0, 0, 0, 1, 1, 1]
+    assert actual["b"].tolist() == [0, 1, 2, 0, 1, 2]
+    assert actual["i"].tolist() == [0, 0, 7, 0, 0, 5]
 
 
 def test_groupby_labels_once():

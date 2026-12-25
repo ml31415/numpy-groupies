@@ -13,7 +13,8 @@ import pytest
 
 from numpy_groupies import npg_numba, uaggregate
 from numpy_groupies.functions import has_one_result_per_item, has_position_result
-from numpy_groupies.gathering import UAGGREGATE_SKIPS_NO_ROW
+from numpy_groupies.gathering import bind_uaggregate
+from numpy_groupies.npg_numba import gather
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.tests.helpers import (
     assert_same_result,
@@ -185,12 +186,8 @@ def test_every_label_negative(impl, func, a, labels):
             "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=1)),
         },
         {"group_idx": [[0, 1], [-1, 0]], "kwargs": {"axis": 1}, "error": NEGATIVE_INDICES, "axis": True},
-        {
-            "group_idx": [0, -1, 1],
-            "kwargs": {"skip_negative_idx": True},
-            "error": re.escape(UAGGREGATE_SKIPS_NO_ROW),
-            "call": "uaggregate",
-        },
+        # uaggregate refuses what aggregate refuses
+        {"group_idx": [0, -1, 1], "kwargs": {}, "error": NEGATIVE_INDICES, "call": "uaggregate"},
     ],
     ids=[
         "by default",
@@ -216,8 +213,7 @@ def test_every_label_negative(impl, func, a, labels):
 def test_refused(impl, case):
     """A negative label is refused unless skipped - along an axis it would be
     a group of the row before; a label beyond the size is refused, and a skip
-    leaves that refusal as it is; uaggregate answers every item by its group,
-    which a skipped one has none of."""
+    leaves that refusal as it is."""
     group_idx = np.array(case["group_idx"])
     a = case.get("a", np.arange(float(group_idx.size)).reshape(group_idx.shape))
     # uaggregate is the package's own, bound to the backend it picks - its refusal is the same for every one
@@ -228,9 +224,12 @@ def test_refused(impl, case):
 
 @deselect_when(
     lambda impl, case: (
-        (case.get("out", False) and not is_numba(impl)) or is_numpy_dtype_for_purepy(impl, case.get("dtype"))
+        (case.get("out", False) and not is_numba(impl))
+        or is_numpy_dtype_for_purepy(impl, case.get("dtype"))
+        or (is_purepy(impl) and np.asarray(case["a"]).dtype.kind in "mM")
     ),
-    reason="only the numba backend writes into an array of the caller; pure python takes python number types alone",
+    reason="only the numba backend writes into an array of the caller; pure python takes python number types alone "
+    "and no dates",
 )
 @pytest.mark.parametrize(
     "case",
@@ -261,6 +260,53 @@ def test_refused(impl, case):
         # float64 rounds 2**62 + 513 to 2**62 + 1024: a mean of the rounded values says 512
         {"group_idx": [0, 0, -1], "a": [2**62 + 513, -(2**62), 5], "func": "mean", "desired": [256.5]},
         {"group_idx": [0, -1, 1], "a": [1.0, 2.0, 3.0], "func": "sum", "out": True, "desired": [1.0, 3.0]},
+        # uaggregate gives a skipped row the fill of the call, by default the one aggregate gives a group of no row
+        {
+            "group_idx": [0, -1, 1, 0],
+            "a": [1.0, 2.0, 3.0, 4.0],
+            "func": "mean",
+            "call": "uaggregate",
+            "desired": [2.5, np.nan, 3.0, 2.5],
+        },
+        {"group_idx": [0, -1, 1, 0], "a": [1, 2, 3, 4], "func": "sum", "call": "uaggregate", "desired": [5, 0, 3, 5]},
+        {
+            "group_idx": [0, -1, 1, 0],
+            "a": [1, 2, 3, 4],
+            "func": "sum",
+            "fill_value": -5,
+            "call": "uaggregate",
+            "desired": [5, -5, 3, 5],
+        },
+        {
+            "group_idx": [0, -1, 1, 0],
+            "a": np.array(["b", "zz", "a", "a"]),
+            "func": "max",
+            "call": "uaggregate",
+            "desired": ["b", "", "a", "b"],
+        },
+        {
+            "group_idx": [0, -1, 1, 0],
+            "a": np.array([3, 9, 5, 4], dtype="M8[D]"),
+            "func": "max",
+            "call": "uaggregate",
+            "desired": np.array([4, "NaT", 5, 4], dtype="M8[D]"),
+        },
+        {
+            "group_idx": [0, -1, 1, 0],
+            "a": [1.0, 2.0, 3.0, 4.0],
+            "func": "mean",
+            "out": True,
+            "call": "uaggregate",
+            "desired": [2.5, np.nan, 3.0, 2.5],
+        },
+        # a function of a value per item answers the result of aggregate, its skipped row filled by aggregate
+        {
+            "group_idx": [0, -1, 1, 0],
+            "a": [1, 2, 3, 4],
+            "func": "cumsum",
+            "call": "uaggregate",
+            "desired": [1, 0, 3, 5],
+        },
     ],
     ids=[
         "scalar",
@@ -271,21 +317,40 @@ def test_refused(impl, case):
         "position as int32",
         "exact mean",
         "out",
+        "uaggregate of a mean",
+        "uaggregate of a sum of integers",
+        "uaggregate with a fill",
+        "uaggregate of strings",
+        "uaggregate of dates",
+        "uaggregate into out",
+        "uaggregate of a value per item",
     ],
 )
 def test_forms_of_input(impl, case):
     """A scalar, unsigned labels, strings, a callable, a narrow position dtype, the exact
-    integer mean, an ``out=`` - the labels a list unless said otherwise.
+    integer mean, an ``out=``, the ``uaggregate`` of the backend - the labels a list unless said otherwise.
     """
     a = case["a"] if np.isscalar(case["a"]) else np.asarray(case["a"])
-    kwargs = {"dtype": case["dtype"]} if "dtype" in case else {}
+    kwargs = {name: case[name] for name in ("dtype", "fill_value") if name in case}
     if case.get("out"):
         kwargs["out"] = np.empty(len(case["desired"]))
     for skip_negative_idx in case.get("skip", (True,)):
-        actual = _call(impl, case["group_idx"], a, case["func"], skip_negative_idx=skip_negative_idx, **kwargs)
-        assert list(actual) == case["desired"]
+        if case.get("call") == "uaggregate":
+            actual = _call_uaggregate(impl, case["group_idx"], a, case["func"], **kwargs)
+        else:
+            actual = _call(impl, case["group_idx"], a, case["func"], skip_negative_idx=skip_negative_idx, **kwargs)
+        np.testing.assert_array_equal(list(actual), case["desired"])
         if case.get("out"):
             assert actual is kwargs["out"]
+
+
+def _call_uaggregate(impl, group_idx, a, func, **kwargs):
+    """The ``uaggregate`` of the backend, bound as the package binds its own, with the rows of negative labels
+    skipped."""
+    uaggregate_of_impl = bind_uaggregate(impl.aggregate, impl.unpack, gather.gather_into if is_numba(impl) else None)
+    if is_purepy(impl):
+        group_idx, a = list(group_idx), a.tolist()
+    return uaggregate_of_impl(group_idx, a, func=func, skip_negative_idx=True, **kwargs)
 
 
 @not_purepy("the pure python backend takes no axis and no labels of more dimensions")

@@ -1,10 +1,11 @@
-"""The groupby over named columns: the key columns are labeled (``to_labels``), the value columns
-handed to ``aggregate``, and the groups answered with their keys.
+"""The groupby over named columns: the key columns are labeled (``to_labels``), several of them combined
+(``combine_labels``), the value columns handed to ``aggregate``, and the groups answered with their keys.
 
 :class:`GroupBy` works on numpy arrays; what is special to a library is its :class:`Frame`:
 :class:`MappingFrame` here, the ones of pandas and polars in ``pandas_flavor`` and ``polars_flavor``,
 imported the first time an object of their library is grouped.  ``skipna`` picks the ``nan...`` form
-of a function or the plain one.
+of a function or the plain one.  The functions it computes with are the ones of the implementation the package
+binds (``bind_groupby``, ``GroupingFunctions``).
 """
 
 from __future__ import annotations
@@ -15,7 +16,6 @@ from typing import Any, Generic, NamedTuple, Self, TypeVar, cast
 import numpy as np
 import numpy.typing as npt
 
-import numpy_groupies as npg
 from numpy_groupies.functions import func_argument_names
 from numpy_groupies.inputs import cast_into_native_order
 from numpy_groupies.labeling import find_missing_labeled, find_missing_objects, is_direct_span
@@ -36,32 +36,56 @@ from numpy_groupies.validation import (
     NUMERIC_KINDS,
 )
 
-__all__ = ["Frame", "GroupBy", "Grouping", "KeyColumn", "MappingFrame", "groupby", "label_keys"]
+__all__ = [
+    "Frame",
+    "GroupBy",
+    "Grouping",
+    "GroupingFunctions",
+    "KeyColumn",
+    "MappingFrame",
+    "bind_groupby",
+    "label_keys",
+    "read_package_functions",
+]
 
 TResult = TypeVar("TResult")
 
 # the dtype kinds with a missing value of their own
 _KINDS_WITH_MISSING = "fcmM"
-_MAX_COMBINATIONS = np.iinfo(np.int64).max
 # the labels of one key, its uniques, and whether rows are dropped (label ``len(uniques)``)
 _LabeledKey = tuple[npt.NDArray[Any], npt.NDArray[Any], bool]
 
 
-def _to_labels(values: npt.NDArray[Any], sort: bool) -> tuple[npt.NDArray[np.intp], npt.NDArray[Any]]:
-    """The labels and uniques of the values, by ``npg.to_labels``; a missing value has a label of its own, which
-    ``_label_key`` drops or keeps."""
-    to_labels = npg.to_labels
-    assert to_labels is not None
-    labels, uniques = to_labels(values, sort=sort, missing=(), return_uniques=True)
+class GroupingFunctions(NamedTuple):
+    """The functions of an implementation the groupby computes with, handed in where the package binds it
+    (``bind_groupby``): its ``aggregate``, its labeling of values (``to_labels``) and of several label columns
+    (``combine_labels``)."""
+
+    aggregate: Callable[..., Any]
+    to_labels: Callable[..., Any]
+    combine_labels: Callable[..., npt.NDArray[np.int64]]
+
+
+def _to_labels(
+    functions: GroupingFunctions, values: npt.NDArray[Any], sort: bool
+) -> tuple[npt.NDArray[np.intp], npt.NDArray[Any]]:
+    """The labels and uniques of the values; a missing value has a label of its own, which ``_label_key`` drops or
+    keeps."""
+    labels, uniques = functions.to_labels(values, sort=sort, missing=(), return_uniques=True)
     # (the labels of the default dtype, intp)
     return cast("npt.NDArray[np.intp]", labels), uniques
 
 
 def _aggregate(
-    group_idx: npt.NDArray[Any], values: npt.NDArray[Any], func: FuncName, size: int, **kwargs: Any
+    functions: GroupingFunctions,
+    group_idx: npt.NDArray[Any],
+    values: npt.NDArray[Any],
+    func: FuncName,
+    size: int,
+    **kwargs: Any,
 ) -> npt.NDArray[Any]:
-    """One function over the values, by the labels, with the aggregate of the package."""
-    return np.asarray(npg.aggregate(group_idx, values, func=func, size=size, **kwargs))
+    """One function over the values, by the labels."""
+    return np.asarray(functions.aggregate(group_idx, values, func=func, size=size, **kwargs))
 
 
 class KeyColumn(NamedTuple):
@@ -122,12 +146,12 @@ class SizeColumn(str):
         return name
 
 
-def _label_key(key: KeyColumn, sort: bool, dropna: bool) -> _LabeledKey:
+def _label_key(functions: GroupingFunctions, key: KeyColumn, sort: bool, dropna: bool) -> _LabeledKey:
     """The labels of one key column, its uniques, and whether rows are dropped (label ``len(uniques)``)."""
     values = key.values
     # objects with a missing one among them do not sort: they are ordered below
     should_sort = sort and values.dtype.kind != "O"
-    labels, uniques = _to_labels(values, should_sort)
+    labels, uniques = _to_labels(functions, values, should_sort)
     missing = key.is_missing(uniques) if key.is_missing is not None else find_missing_labeled(uniques)
     has_missing = missing is not None and bool(missing.any())
     is_dropping = dropna and has_missing
@@ -168,16 +192,18 @@ def _find_label_span(values: npt.NDArray[Any], *, check_negative: bool) -> int |
     return largest + 1
 
 
-def _take_observed(group_idx: npt.NDArray[Any], size: int, n_labels: int, sort: bool) -> npt.NDArray[np.intp] | None:
+def _take_observed(
+    functions: GroupingFunctions, group_idx: npt.NDArray[Any], size: int, n_labels: int, sort: bool
+) -> npt.NDArray[np.intp] | None:
     """The labels below ``n_labels`` that a row has, sorted or in the order of their first rows;
     None where that is all of them in order."""
-    counts = _aggregate(group_idx, group_idx, "len", size)[:n_labels]
+    counts = _aggregate(functions, group_idx, group_idx, "len", size)[:n_labels]
     if sort and size == n_labels and bool(counts.all()):
         return None
     take = np.flatnonzero(counts)
     if not sort:
         rows = np.arange(len(group_idx), dtype=np.intp)
-        first_row = _aggregate(group_idx, rows, "first", size)
+        first_row = _aggregate(functions, group_idx, rows, "first", size)
         take = take[np.argsort(first_row[take], kind="stable")]
     return take
 
@@ -188,9 +214,15 @@ def _as_labels(values: npt.NDArray[Any]) -> npt.NDArray[Any]:
 
 
 def label_keys(
-    keys: Sequence[KeyColumn], *, sort: bool = True, dropna: bool = True, label: bool | None = None
+    functions: GroupingFunctions,
+    keys: Sequence[KeyColumn],
+    *,
+    sort: bool = True,
+    dropna: bool = True,
+    label: bool | None = None,
 ) -> Grouping:
-    """The groups of the rows by the combinations of their keys.
+    """The groups of the rows by the combinations of their keys, computed with the ``functions`` of an
+    implementation.
 
     ``sort`` orders the groups by their keys (the first most significant), else by first appearance.
     ``dropna`` takes rows with a missing key out.  Integer keys from zero on are taken as labels; a
@@ -201,13 +233,16 @@ def label_keys(
         raise ValueError(LABEL_KEYS_NONE)
     names = [key.name for key in keys]
     n_rows = len(keys[0].values)
-    labeled, is_taken = _label_each_key(keys, n_rows, sort=sort, dropna=dropna, label=label)
+    labeled, is_taken = _label_each_key(functions, keys, n_rows, sort=sort, dropna=dropna, label=label)
     if len(keys) == 1:
         combined, uniques, has_dropped = labeled[0]
         n_combinations = len(uniques)
         is_dense = not is_taken[0]
+    elif label is False:
+        combined, n_combinations = _combine_keys_as_grid(labeled)
+        has_dropped, is_dense = False, False
     else:
-        combined, n_combinations, has_dropped = _combine_labels(labeled, n_rows)
+        labeled, combined, n_combinations, has_dropped = _combine_keys(functions, labeled, is_taken)
         is_dense = False
 
     size = n_combinations + has_dropped
@@ -218,19 +253,25 @@ def label_keys(
     elif label is False or (not label and is_direct_span(n_combinations, n_rows)):
         group_idx = combined
         try:
-            take = None if label is False else _take_observed(combined, size, n_combinations, sort)
+            take = None if label is False else _take_observed(functions, combined, size, n_combinations, sort)
         except ValueError as error:
             if str(error) != NEGATIVE_INDICES:
                 raise
-            return label_keys(keys, sort=sort, dropna=dropna, label=True)
+            return label_keys(functions, keys, sort=sort, dropna=dropna, label=True)
         ids = np.arange(n_combinations, dtype=np.intp) if take is None else take
     else:
-        group_idx, ids, size, take = _label_combinations(combined, n_combinations, has_dropped, sort)
+        group_idx, ids, size, take = _label_combinations(functions, combined, n_combinations, has_dropped, sort)
     return Grouping(group_idx, size, take, _decode_group_keys(keys, labeled, ids), names)
 
 
 def _label_each_key(
-    keys: Sequence[KeyColumn], n_rows: int, *, sort: bool, dropna: bool, label: bool | None
+    functions: GroupingFunctions,
+    keys: Sequence[KeyColumn],
+    n_rows: int,
+    *,
+    sort: bool,
+    dropna: bool,
+    label: bool | None,
 ) -> tuple[list[_LabeledKey], list[bool]]:
     """The labels, uniques and dropped flag of every key, and whether its values are taken as labels as they are."""
     labeled: list[_LabeledKey] = []
@@ -247,34 +288,54 @@ def _label_each_key(
         elif label is False:
             raise ValueError(LABEL_KEYS_NOT_LABELS)
         else:
-            labeled.append(_label_key(key, sort, dropna))
+            labeled.append(_label_key(functions, key, sort, dropna))
     return labeled, is_taken
 
 
-def _combine_labels(labeled: list[_LabeledKey], n_rows: int) -> tuple[npt.NDArray[np.int64], int, bool]:
-    """The combinations of the labels of the keys as mixed radix numbers, their number, and whether
-    rows are dropped (the combination ``n_combinations``)."""
-    combined = np.zeros(n_rows, dtype=np.int64)
-    n_combinations = 1
-    for labels, uniques, _ in labeled:
-        radix = max(len(uniques), 1)
-        if n_combinations > _MAX_COMBINATIONS // radix:
-            raise ValueError(LABEL_KEYS_TOO_MANY)
-        combined *= radix
-        combined += np.minimum(labels, radix - 1)
-        n_combinations *= radix
+def _combine_keys(
+    functions: GroupingFunctions, labeled: list[_LabeledKey], is_taken: list[bool]
+) -> tuple[list[_LabeledKey], npt.NDArray[np.int64], int, bool]:
+    """The ids of the combinations of the labels of the keys that occur (``combine_labels``: ordered by the keys,
+    the first most significant), the number of the ids, and whether rows are dropped: they have the id
+    ``n_combinations``.  The labeled keys come back with the uniques of the labels that occur, the digits of the
+    ids, as ``combine_labels`` counts them."""
+    combined = functions.combine_labels([labels for labels, _, _ in labeled])
+    n_combinations = int(combined.max()) + 1 if len(combined) else 0
+    # a row is dropped where one of its keys is: the label of that key is the one after its uniques
     dropped_rows = [labels == len(uniques) for labels, uniques, dropped in labeled if dropped]
     if dropped_rows:
         combined[np.logical_or.reduce(dropped_rows)] = n_combinations
-    return combined, n_combinations, bool(dropped_rows)
+    # every label of a labeled key occurs; of a key taken as labels, those that occur are the digits
+    digits = [_keep_occurring(key) if taken else key for key, taken in zip(labeled, is_taken)]
+    return digits, combined, n_combinations, bool(dropped_rows)
+
+
+def _keep_occurring(labeled_key: _LabeledKey) -> _LabeledKey:
+    """A key taken as labels with the uniques of the labels a row has."""
+    labels, uniques, dropped = labeled_key
+    is_occurring = np.zeros(len(uniques), dtype=bool)
+    is_occurring[labels] = True
+    return labels, uniques[is_occurring], dropped
+
+
+def _combine_keys_as_grid(labeled: list[_LabeledKey]) -> tuple[npt.NDArray[np.intp], int]:
+    """The ids of every combination of the labels of keys taken as labels as they are (``label=False``), whether a
+    row has it or not, and their number: every label up to the largest of every key is a digit."""
+    spans = [len(uniques) for _, uniques, _ in labeled]
+    n_combinations = 1
+    for span in spans:
+        if span > 1 and n_combinations > np.iinfo(np.int64).max // span:
+            raise ValueError(LABEL_KEYS_TOO_MANY)
+        n_combinations *= span
+    return np.ravel_multi_index([labels for labels, _, _ in labeled], spans), n_combinations
 
 
 def _label_combinations(
-    combined: npt.NDArray[np.int64], n_combinations: int, has_dropped: bool, sort: bool
+    functions: GroupingFunctions, combined: npt.NDArray[np.int64], n_combinations: int, has_dropped: bool, sort: bool
 ) -> tuple[npt.NDArray[np.intp], npt.NDArray[Any], int, npt.NDArray[np.intp] | None]:
     """The labels of the combinations that occur, the combinations, their number, and the groups to take
     where the one of the dropped rows is not the last."""
-    group_idx, ids = _to_labels(combined, sort)
+    group_idx, ids = _to_labels(functions, combined, sort)
     size = len(ids)
     if not has_dropped:
         return group_idx, ids, size, None
@@ -284,10 +345,11 @@ def _label_combinations(
 
 
 def _decode_group_keys(keys: Sequence[KeyColumn], labeled: list[_LabeledKey], ids: npt.NDArray[Any]) -> list[Any]:
-    """The keys of the groups, one array per key column, from the ids of their combinations."""
+    """The keys of the groups, one array per key column, from the ids of their combinations: a digit of an id per
+    key, of its uniques and its label of the dropped rows; the last key the least significant."""
     group_keys: list[Any] = []
-    for key, (_, uniques, _) in zip(reversed(keys), reversed(labeled)):
-        ids, codes = np.divmod(ids, max(len(uniques), 1))
+    for key, (_, uniques, dropped) in zip(reversed(keys), reversed(labeled)):
+        ids, codes = np.divmod(ids, max(len(uniques) + dropped, 1))
         key_uniques = uniques[codes] if len(uniques) else uniques
         group_keys.append(key_uniques if key.restore is None else key.restore(key_uniques))
     return group_keys[::-1]
@@ -393,6 +455,7 @@ _STRING_POISONED_BY: dict[str, FuncName] = {"first": "first", "last": "last", "m
 
 
 def _reduce_present_objects(
+    functions: GroupingFunctions,
     grouping: Grouping,
     values: npt.NDArray[np.object_],
     missing: npt.NDArray[np.bool_],
@@ -414,14 +477,15 @@ def _reduce_present_objects(
     group_idx, size = grouping.group_idx, grouping.size
     is_present = ~missing
     core_func: FuncName = "len" if func == "count" else _REDUCTIONS[func][0]
-    result = _aggregate(group_idx[is_present], values[is_present], core_func, size, **kwargs)
+    result = _aggregate(functions, group_idx[is_present], values[is_present], core_func, size, **kwargs)
     if func == "nunique" and not skipna:
-        result += _aggregate(group_idx, missing, "any", size)
+        result += _aggregate(functions, group_idx, missing, "any", size)
         return result
     if func not in _STRING_POISONED_BY:
         return result
     # the labels no row has keep the fill of ``aggregate``, as in a column without a missing string
-    is_missing = _aggregate(group_idx, missing, "all" if skipna else _STRING_POISONED_BY[func], size, fill_value=False)
+    poisoned_by = "all" if skipna else _STRING_POISONED_BY[func]
+    is_missing = _aggregate(functions, group_idx, missing, poisoned_by, size, fill_value=False)
     if not is_missing.any():
         return result
     return np.ma.MaskedArray(result, mask=is_missing)
@@ -458,12 +522,14 @@ def _reduce_by_name(name: str) -> Callable[..., Any]:
 
 
 class GroupBy(Generic[TResult]):
-    """The rows of a frame grouped by its keys, labeled at the first answer; one ``aggregate`` per column."""
+    """The rows of a frame grouped by its keys, labeled at the first answer; one ``aggregate`` per column, with the
+    ``functions`` of an implementation."""
 
     def __init__(
         self,
         frame: Frame[TResult],
         by: Any,
+        functions: GroupingFunctions,
         *,
         sort: bool = True,
         dropna: bool = True,
@@ -474,6 +540,7 @@ class GroupBy(Generic[TResult]):
         grouping: Grouping | None = None,
     ) -> None:
         self._frame = frame
+        self._functions = functions
         # a list is several keys
         self._by = list(by) if isinstance(by, list) else [by]
         self._sort = sort
@@ -489,7 +556,7 @@ class GroupBy(Generic[TResult]):
         """The groups of the rows; labeled at the first use."""
         if self._grouping is None:
             keys = [self._frame.get_key(by) for by in self._by]
-            self._grouping = label_keys(keys, sort=self._sort, dropna=self._dropna, label=self._label)
+            self._grouping = label_keys(self._functions, keys, sort=self._sort, dropna=self._dropna, label=self._label)
         return self._grouping
 
     @property
@@ -507,6 +574,7 @@ class GroupBy(Generic[TResult]):
         return type(self)(
             self._frame,
             self._by,
+            self._functions,
             sort=self._sort,
             dropna=self._dropna,
             skipna=self._skipna,
@@ -535,13 +603,14 @@ class GroupBy(Generic[TResult]):
         if values.dtype.kind == "O":
             missing = self._frame.find_missing_objects(name, values)
             if missing.any():
-                return grouping.select(_reduce_present_objects(grouping, values, missing, func, skipna, own))
+                reduced = _reduce_present_objects(self._functions, grouping, values, missing, func, skipna, own)
+                return grouping.select(reduced)
         plain, skipping = _REDUCTIONS[func]
         # only the dtypes with a missing value have something to skip
         core_func = skipping if skipna and values.dtype.kind in _KINDS_WITH_MISSING else plain
         if func == "count" and values.dtype.kind not in _KINDS_WITH_MISSING:
             core_func = "len"
-        return grouping.select(_aggregate(grouping.group_idx, values, core_func, grouping.size, **own))
+        return grouping.select(_aggregate(self._functions, grouping.group_idx, values, core_func, grouping.size, **own))
 
     def agg(self, func: Any = None, *, skipna: bool | None = None, **kwargs: Any) -> TResult:
         """The selected columns aggregated by group, as the result type of the frame.
@@ -588,7 +657,9 @@ class GroupBy(Generic[TResult]):
     def size(self) -> TResult:
         """The number of the rows of every group."""
         grouping = self.grouping
-        counts = grouping.select(_aggregate(grouping.group_idx, grouping.group_idx, "len", grouping.size))
+        counts = grouping.select(
+            _aggregate(self._functions, grouping.group_idx, grouping.group_idx, "len", grouping.size)
+        )
         selected = self._selection[0] if self._as_column and self._selection else None
         return self._frame.build_result(grouping, {SizeColumn(selected): counts}, as_column=True)
 
@@ -612,30 +683,50 @@ class GroupBy(Generic[TResult]):
         return self.agg("quantile", skipna=skipna, q=q)
 
 
-def groupby(
-    data: Any, by: Any, *, sort: bool = True, dropna: bool = True, skipna: bool = True, label: bool | None = None
-) -> GroupBy[Any]:
-    """The rows of ``data`` grouped by the keys ``by``.
+# the functions the package binds (``bind_groupby``): the accessors of pandas and polars group with them, registered
+# with the import of their flavor, which knows no implementation
+_PACKAGE_FUNCTIONS: list[GroupingFunctions] = []
 
-    ``data`` is a mapping of names to arrays, or a pandas or polars ``DataFrame`` or ``Series``; the
-    answers are of its kind.  ``by`` is a column name, the keys themselves, or a list of either.
 
-        >>> g = groupby({"key": ["b", "a", "b"], "x": [1.0, 2.0, 3.0]}, "key")
-        >>> g["x"].sum()
-        {'key': array(['a', 'b'], dtype='<U1'), 'x': array([2., 4.])}
+def bind_groupby(
+    aggregate: Callable[..., Any], to_labels: Callable[..., Any], combine_labels: Callable[..., npt.NDArray[np.int64]]
+) -> Callable[..., GroupBy[Any]]:
+    """The ``groupby`` of the package over the aggregate and the labeling of an implementation, which the accessors
+    of pandas and polars group with as well (``read_package_functions``)."""
+    functions = GroupingFunctions(aggregate, to_labels, combine_labels)
+    _PACKAGE_FUNCTIONS[:] = [functions]
 
-    ``sort`` orders the groups by their keys, ``dropna`` leaves rows with a missing key out, ``skipna``
-    picks the nan forms (``nansum``).  ``label``: see ``label_keys``.
-    """
-    library = type(data).__module__.partition(".")[0]
-    if library == "pandas":
-        from numpy_groupies import pandas_flavor  # noqa: PLC0415 - optional dependency
+    def groupby(
+        data: Any, by: Any, *, sort: bool = True, dropna: bool = True, skipna: bool = True, label: bool | None = None
+    ) -> GroupBy[Any]:
+        """The rows of ``data`` grouped by the keys ``by``.
 
-        return pandas_flavor.groupby(data, by, sort=sort, dropna=dropna, skipna=skipna, label=label)
-    if library == "polars":
-        from numpy_groupies import polars_flavor  # noqa: PLC0415 - optional dependency
+        ``data`` is a mapping of names to arrays, or a pandas or polars ``DataFrame`` or ``Series``; the
+        answers are of its kind.  ``by`` is a column name, the keys themselves, or a list of either.
 
-        return polars_flavor.groupby(data, by, sort=sort, dropna=dropna, skipna=skipna, label=label)
-    if isinstance(data, Mapping):
-        return GroupBy(MappingFrame(data), by, sort=sort, dropna=dropna, skipna=skipna, label=label)
-    raise TypeError(GROUPBY_TYPE_UNKNOWN.format(type_name=type(data).__name__))
+            >>> g = groupby({"key": ["b", "a", "b"], "x": [1.0, 2.0, 3.0]}, "key")
+            >>> g["x"].sum()
+            {'key': array(['a', 'b'], dtype='<U1'), 'x': array([2., 4.])}
+
+        ``sort`` orders the groups by their keys, ``dropna`` leaves rows with a missing key out, ``skipna``
+        picks the nan forms (``nansum``).  ``label``: see ``label_keys``.
+        """
+        library = type(data).__module__.partition(".")[0]
+        if library == "pandas":
+            from numpy_groupies import pandas_flavor  # noqa: PLC0415 - optional dependency
+
+            return pandas_flavor.groupby(data, by, functions, sort=sort, dropna=dropna, skipna=skipna, label=label)
+        if library == "polars":
+            from numpy_groupies import polars_flavor  # noqa: PLC0415 - optional dependency
+
+            return polars_flavor.groupby(data, by, functions, sort=sort, dropna=dropna, skipna=skipna, label=label)
+        if isinstance(data, Mapping):
+            return GroupBy(MappingFrame(data), by, functions, sort=sort, dropna=dropna, skipna=skipna, label=label)
+        raise TypeError(GROUPBY_TYPE_UNKNOWN.format(type_name=type(data).__name__))
+
+    return groupby
+
+
+def read_package_functions() -> GroupingFunctions:
+    """The functions the package bound (``bind_groupby``), which the accessors of pandas and polars group with."""
+    return _PACKAGE_FUNCTIONS[0]

@@ -22,20 +22,22 @@ from numpy_groupies.labeling import (
     is_direct_span,
     resolve_missing_values,
 )
+from numpy_groupies.npg_numpy.gather import unpack
+from numpy_groupies.typing import AFillValue
 from numpy_groupies.validation import (
     COMBINED_LABELS_TOO_MANY,
     DATETIMES_NOT_1D,
     DATETIMES_NOT_DATETIME,
+    DEFAULT_FILL_VALUE,
     FREQUENCY_UNKNOWN,
-    LABEL_NEGATIVE_WITHOUT_VALUE,
     LABEL_OF_MISSING_NOT_UNSIGNED,
     LABEL_VECTORS_LENGTHS,
     LABEL_VECTORS_NONE,
     LABEL_VECTORS_NOT_1D,
     LABELS_DO_NOT_FIT,
     LABELS_DTYPE_NOT_INTEGER,
+    LABELS_NOT_1D,
     LABELS_NOT_INTEGER,
-    STRATA_NOT_1D,
     VALUES_NOT_1D,
     OutOfRangeError,
     check_requested_byte_order,
@@ -60,16 +62,20 @@ class Labeling(NamedTuple):
     labels: npt.NDArray[np.integer[Any]]
     uniques: npt.NDArray[Any]
 
-    def inverse(self, labels: npt.ArrayLike | None = None) -> npt.NDArray[Any]:
-        """``uniques``, or the values of the given ``labels``; a negative label, which is in no group, is refused
-        with a ``ValueError``."""
+    def inverse(
+        self, labels: npt.ArrayLike | None = None, fill_value: AFillValue = DEFAULT_FILL_VALUE
+    ) -> npt.NDArray[Any]:
+        """``uniques``, or the values of the given ``labels``: ``unpack(labels, uniques, fill_value)``.  A negative
+        label is in no group and gets ``fill_value``, by default the missing value of the uniques (a nan, a NaT);
+        uniques without one (integers, strings) refuse a negative label where no ``fill_value`` is given.
+
+            >>> labeling = to_labels(["b", "", "a"], missing="", return_uniques=True)
+            >>> labeling.inverse(labeling.labels, fill_value="?")
+            array(['b', '?', 'a'], dtype='<U1')
+        """
         if labels is None:
             return self.uniques
-        arr = np.asarray(labels)
-        if arr.size and arr.dtype.kind == "i" and arr.min() < 0:
-            raise ValueError(LABEL_NEGATIVE_WITHOUT_VALUE.format(label=int(arr.min())))
-        values = self.uniques[arr]
-        return cast("npt.NDArray[Any]", values)
+        return cast("npt.NDArray[Any]", unpack(np.asarray(labels), self.uniques, fill_value))
 
 
 def label_dtype(dtype: npt.DTypeLike) -> np.dtype[np.integer[Any]]:
@@ -137,10 +143,11 @@ def to_labels(
     ``sort`` (as ``np.unique``). The values ``missing`` names get the label -1 and are not in ``uniques``, as
     ``aggregate(..., skip_negative_idx=True)`` skips their rows: by default the missing values of numpy and python,
     ``MISSING_VALUES`` - every nan (a complex value with a nan in either part), every NaT, ``None`` and the NA of
-    pandas. A scalar or a sequence replaces them (``missing=-1``, ``missing=("", np.nan)``,
-    ``missing=(*MISSING_VALUES, "")``); a nan in it stands for every nan, a NaT for every NaT, another value for the
-    values equal to it, and a value that cannot occur in the dtype of the values is none of them. With
-    ``missing=()`` every value has a label: all nans share one, and so do all NaT.
+    pandas. A scalar or a sequence replaces them (``missing=-1``, ``missing=None``, ``missing=("", np.nan)``,
+    ``missing=(*MISSING_VALUES, "")``); a nan in it stands for every nan, a NaT for every NaT, ``None`` for ``None``
+    and the NA of pandas, another value for the values equal to it (a date or a duration of python or pandas as the
+    one of numpy), and a value that cannot occur in the dtype of the values is none of them. With ``missing=()``
+    every value has a label: all nans share one, and so do all NaT.
 
     An object array is labeled by hash and equality, as a dict tells values apart: the objects have to
     be hashable, and comparable only for ``sort``. What python calls equal shares a label (``1``, ``1.0``,
@@ -292,8 +299,11 @@ def relabel_dense(labels: npt.ArrayLike, *, return_uniques: bool = False) -> npt
     """
     arr = cast_into_native_order(np.asanyarray(labels))
     if arr.ndim != 1:
-        raise ValueError(STRATA_NOT_1D)
+        raise ValueError(LABELS_NOT_1D)
     relabeled = _relabel_integer_labels(_resolve_integer_labels(arr, "relabel_dense"))
+    if relabeled.labels is arr:
+        # dense labels already, of the dtype of the labels: a result of their own
+        relabeled = relabeled._replace(labels=arr.copy())
     if return_uniques:
         return relabeled
     # (the labels of a relabeling are intp)
@@ -302,10 +312,10 @@ def relabel_dense(labels: npt.ArrayLike, *, return_uniques: bool = False) -> npt
 
 def _relabel_integer_labels(labels: npt.NDArray[np.integer[Any]]) -> Labeling:
     """The dense labels of the integer labels, the negative ones as they are, and the label each dense one was."""
-    is_kept = labels >= 0
-    if bool(is_kept.all()):
+    if labels.dtype.kind == "u" or labels.size == 0 or labels.min() >= 0:
         dense, uniques = _relabel_non_negative(labels)
         return Labeling(labels=dense, uniques=uniques)
+    is_kept = labels >= 0
     dense, uniques = _relabel_non_negative(labels[is_kept])
     # (an intp holds every negative label: they are of a signed integer dtype)
     relabeled = labels.astype(np.intp)
@@ -336,6 +346,9 @@ def _relabel_non_negative(
     # a table of the span: the dense label of every label there is a row of
     is_present = np.zeros(span, dtype=bool)
     is_present[labels] = True
+    if is_present.all():
+        # the labels are dense already: they are their dense labels (the labels themselves where they are intp)
+        return labels.astype(np.intp, copy=False), np.arange(span, dtype=labels.dtype)
     dense_of = np.cumsum(is_present, dtype=np.intp) - 1
     return dense_of[labels], np.flatnonzero(is_present).astype(labels.dtype, copy=False)
 
@@ -369,18 +382,20 @@ def combine_labels(label_arrays: Sequence[npt.ArrayLike]) -> npt.NDArray[np.int6
         dense, uniques = _relabel_integer_labels(_resolve_integer_labels(arr, "combine_labels"))
         columns.append(dense)
         radices.append(uniques.shape[0])
-    combined = np.zeros(length if length is not None else 0, dtype=np.int64)
-    is_skipped = np.zeros(combined.shape[0], dtype=bool)
-    stride = 1
-    # the last column is the least significant, so the ids are ordered by the
-    # columns as they are given
-    for dense, radix in zip(reversed(columns), reversed(radices)):
-        if radix > 1 and stride > np.iinfo(np.int64).max // radix:
+    # the ids by Horner's rule, the first column the most significant, so that they are ordered by the columns as
+    # they are given; in place, without a temporary array of a column
+    combined = columns[0].astype(np.int64)
+    n_ids = radices[0]
+    for dense, radix in zip(columns[1:], radices[1:]):
+        if radix > 1 and n_ids > np.iinfo(np.int64).max // radix:
             raise OutOfRangeError(COMBINED_LABELS_TOO_MANY)
-        combined += dense * stride
-        is_skipped |= dense < 0
-        stride *= radix
-    combined[is_skipped] = -1
+        combined *= radix
+        combined += dense
+        n_ids *= radix
+    # a row with a negative label in any column is in no group: the ids of its other labels are no matter
+    is_skipped = [dense < 0 for dense in columns if dense.size and dense.min() < 0]
+    if is_skipped:
+        combined[np.logical_or.reduce(is_skipped)] = -1
     return combined
 
 

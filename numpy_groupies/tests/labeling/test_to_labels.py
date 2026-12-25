@@ -4,6 +4,7 @@ columns, the properties of a labeling, below and above the thread floor of numba
 
 from __future__ import annotations
 
+import datetime
 import re
 
 import numpy as np
@@ -48,7 +49,8 @@ def _missing_kwargs(missing):
 _EVERY_COLUMN = [(column, missing) for missing in ("default", "nothing") for column in SMALL_COLUMN_NAMES]
 # a missing= of the caller replaces the default, asked of a column where its values occur
 _NAMED_BY_THE_CALLER = [
-    ("float64", "None for nothing"),
+    ("objects with missing", "None"),
+    ("float64", "None"),
     ("int64", "-1"),
     ("int64", "-1 and 0"),
     ("int64", "-1 and 0 of a range"),
@@ -61,6 +63,37 @@ _NAMED_BY_THE_CALLER = [
     # a value that cannot occur in the dtype is none of its values
     ("float64", "empty string"),
 ]
+
+
+# a date or a duration of python or pandas in missing= is the one of numpy, the NaT of pandas a NaT, the NA of pandas
+# what None is (None and the NA); the desired labels by hand, as the reference compares numpy's scalars alone
+_DATES = np.array(["2021-01-02", "NaT", "2021-01-03"], dtype="M8[D]")
+_DURATIONS = np.array([5, "NaT", 7], dtype="m8[s]")
+_MISSING_OF_PYTHON_AND_PANDAS = [
+    pytest.param(lambda pd: _DATES, lambda pd: pd.NaT, [0, -1, 1], id="NaT of pandas"),
+    pytest.param(lambda pd: _DATES, lambda pd: pd.Timestamp("2021-01-03"), [0, 1, -1], id="Timestamp"),
+    pytest.param(lambda pd: _DATES, lambda pd: datetime.datetime(2021, 1, 3), [0, 1, -1], id="datetime"),
+    pytest.param(lambda pd: _DATES, lambda pd: datetime.date(2021, 1, 2), [-1, 0, 1], id="date"),
+    pytest.param(
+        lambda pd: _DATES, lambda pd: pd.Series(pd.to_datetime(["2021-01-02", None])), [-1, -1, 0], id="column of dates"
+    ),
+    pytest.param(lambda pd: _DURATIONS, lambda pd: pd.NaT, [0, -1, 1], id="NaT of pandas among durations"),
+    pytest.param(lambda pd: _DURATIONS, lambda pd: pd.Timedelta(7, "s"), [0, 1, -1], id="Timedelta"),
+    pytest.param(lambda pd: _DURATIONS, lambda pd: datetime.timedelta(seconds=5), [-1, 0, 1], id="timedelta"),
+    pytest.param(
+        lambda pd: np.array(["b", pd.NA, None, "a"], dtype=object), lambda pd: pd.NA, [0, -1, -1, 1], id="NA of pandas"
+    ),
+    pytest.param(
+        lambda pd: np.array(["b", None, "a", np.nan], dtype=object), lambda pd: None, [0, -1, 1, 2], id="None alone"
+    ),
+]
+
+
+@pytest.mark.parametrize(("make_values", "make_missing", "desired"), _MISSING_OF_PYTHON_AND_PANDAS)
+def test_to_labels_missing_of_python_and_pandas(impl, make_values, make_missing, desired):
+    pd = pytest.importorskip("pandas")
+    actual = impl.to_labels(make_values(pd), missing=make_missing(pd))
+    assert actual.tolist() == desired
 
 
 # the labels in int64 of the other byte order than the machine's
@@ -241,18 +274,30 @@ def test_factorize_is_to_labels_with_uniques(impl, small_columns, column, kwargs
     assert_same_labeling(actual, desired, kwargs.get("dtype", np.intp))
 
 
-def test_inverse(impl):
-    actual = impl.to_labels(["b", "a", "b"], return_uniques=True)
-    assert actual.inverse().tolist() == ["b", "a"]
-    assert actual.inverse([1, 0, 1]).tolist() == ["a", "b", "a"]
-    assert actual.inverse(actual.labels).tolist() == ["b", "a", "b"]
+# the values of labels are the uniques gathered by them, as unpack gathers; the label -1 of a value in no group
+# holds the fill, by default the missing value of the uniques
+_INVERSES = [
+    pytest.param(["b", "a", "b"], {}, (), ["b", "a"], id="the uniques"),
+    pytest.param(["b", "a", "b"], {}, ([1, 0, 1],), ["a", "b", "a"], id="labels"),
+    pytest.param([1.5, np.nan, 1.5], {}, ([0, -1, 0],), [1.5, np.nan, 1.5], id="-1 of floats"),
+    pytest.param(["b", "", "a"], {"missing": ""}, ([0, -1, 1], "?"), ["b", "?", "a"], id="-1 of strings with a fill"),
+    pytest.param([3, -1, 3], {"missing": -1}, ([0, -1, 0], np.nan), [3.0, np.nan, 3.0], id="-1 of integers with nan"),
+]
+
+
+@pytest.mark.parametrize(("values", "kwargs", "args", "desired"), _INVERSES)
+def test_inverse(impl, values, kwargs, args, desired):
+    labeling = impl.to_labels(values, return_uniques=True, **kwargs)
+    np.testing.assert_array_equal(labeling.inverse(*args), desired)
 
 
 def test_labels_feed_aggregate(impl):
-    """The row of a missing value is in no group: ``skip_negative_idx`` skips it."""
+    """The row of a missing value is in no group: ``skip_negative_idx`` skips it, and ``unpack`` gives it the fill
+    on the way back to the rows."""
     labels, uniques = impl.to_labels(np.array(["a", "b", None, "a", "c"], dtype=object), return_uniques=True)
     sums = impl.aggregate(labels, np.array([1.0, 2.0, 8.0, 3.0, 4.0]), func="sum", skip_negative_idx=True)
     assert dict(zip(uniques.tolist(), sums.tolist())) == {"a": 4.0, "b": 2.0, "c": 4.0}
+    np.testing.assert_array_equal(impl.unpack(labels, sums), [4.0, 2.0, np.nan, 4.0, 4.0])
 
 
 def test_package_binds_numba_labeling():

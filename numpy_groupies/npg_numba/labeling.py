@@ -121,7 +121,8 @@ def to_labels(
     ``sort=True`` counts them in the sorted order of the distinct values.  The
     values ``missing`` names get the label -1 and are not among the distinct
     values, as the numpy implementation takes it; jitted code takes its default
-    (the nan and the NaT), ``missing=()`` or ``None`` alone, and
+    (the nan and the NaT), ``missing=()`` or ``missing=None`` alone (``None``
+    cannot occur in a column jitted code takes: every value is labeled), and
     ``return_uniques`` as a constant ``True`` or ``False`` (the type of the result
     depends on it).  The labels are of ``dtype``
     (``intp`` by default; from jitted code a numpy integer type or its dtype).
@@ -286,7 +287,8 @@ def _to_labels_overload(
     the labels and per ``return_uniques``; the result of the python call."""
     if not isinstance(values, nb.types.Array) or values.ndim != 1:
         raise nb.errors.TypingError(TO_LABELS_VALUES_NOT_1D)
-    # the default takes the nan and the NaT out, ``()`` and ``None`` nothing: known at the compile
+    # the default takes the nan and the NaT out, ``()`` nothing and ``None`` nothing that can occur: known at the
+    # compile
     is_dropping = _resolve_compiled_missing(missing)
     # the labels alone or the labeling: the type of the result, known at the compile
     compose = _compose_labeling if _resolve_compiled_return_uniques(return_uniques) else _compose_labels
@@ -423,8 +425,9 @@ def _to_labels_overload(
 
 
 def _resolve_compiled_missing(missing: Any) -> bool:
-    """Whether a jitted call takes the nan and the NaT out (``missing`` omitted) or nothing (``()``, ``None``);
-    any other ``missing`` is refused with a ``TypingError``."""
+    """Whether a jitted call takes the nan and the NaT out (``missing`` omitted) or nothing (``()``, and ``None``,
+    which cannot occur in a column of a numba type); any other ``missing`` is refused with a ``TypingError``: numba
+    types a tuple by the types of its values, so an explicit ``MISSING_VALUES`` is no default to it."""
     # (an omitted argument arrives as the default of the overload itself)
     if missing is MISSING_VALUES or isinstance(missing, nb.types.Omitted):
         return True

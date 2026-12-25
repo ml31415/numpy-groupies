@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import re
 
 import numpy as np
@@ -75,13 +76,22 @@ _NAMED_BY_THE_CALLER = [
         [0, -1, 0, -1],
         ["2021-05"],
     ),
+    # a date of python is the one of numpy
+    ("month", {"missing": datetime.date(2021, 5, 3)}, [-1, 1, -1, 0], ["2023-11", "NaT"]),
 ]
 
 
 @pytest.mark.parametrize(
     ("freq", "kwargs", "labels", "starts"),
     [*_NAT_IN_NO_PERIOD, *_NAMED_BY_THE_CALLER],
-    ids=[*(row[0] for row in _NAT_IN_NO_PERIOD), "nothing", "a day no row has", "a day", "NaT and a date"],
+    ids=[
+        *(row[0] for row in _NAT_IN_NO_PERIOD),
+        "nothing",
+        "a day no row has",
+        "a day",
+        "NaT and a date",
+        "a date of python",
+    ],
 )
 def test_label_periods_missing(freq, kwargs, labels, starts):
     dates = np.array(["2021-05-03", "NaT", "2021-05-03", "2023-11-20"], dtype="datetime64[D]")

@@ -5,11 +5,13 @@ The values in no group are the ones the caller names (``missing=``), by default 
 values numpy and python have.  ``None`` stands for ``None`` and the NA of pandas, a nan for every nan (a complex
 value with a nan in either part, a nan among objects), the NaT for every NaT of dates and of durations (and an
 object not equal to itself that is no number, the NaT of pandas); any other value for the values equal to it, as
-``to_labels`` tells values apart.  A value that cannot occur in the dtype of a column is no value of it.
+``to_labels`` tells values apart.  A date or a duration of python or pandas is the one of numpy, the NaT of pandas
+a NaT, the NA of pandas what ``None`` is.  A value that cannot occur in the dtype of a column is no value of it.
 """
 
 from __future__ import annotations
 
+import datetime
 import numbers
 import sys
 from collections.abc import Callable, Iterable
@@ -72,17 +74,18 @@ def _is_nat(value: object) -> bool:
 
 
 def resolve_missing_values(missing: Any) -> MissingValues:
-    """The values in no group of a ``missing=``: a scalar (a string or bytes among them), or any other iterable of
-    them (a list, a tuple, a set, an array, a pandas column); ``None`` or an empty one names none."""
-    if missing is None:
-        values: tuple[Any, ...] = ()
-    elif isinstance(missing, np.ndarray):
+    """The values in no group of a ``missing=``: a scalar (``None``, a string or bytes among them), or any other
+    iterable of them (a list, a tuple, a set, an array, a pandas column); an empty one names none.  Each value as
+    numpy compares it (``_as_numpy_value``)."""
+    values: tuple[Any, ...]
+    if isinstance(missing, np.ndarray):
         # (the scalars of numpy, not ``tolist``, which turns a NaT into None)
         values = tuple(missing.ravel())
-    elif isinstance(missing, (str, bytes)) or not isinstance(missing, Iterable):
+    elif missing is None or isinstance(missing, (str, bytes)) or not isinstance(missing, Iterable):
         values = (missing,)
     else:
         values = tuple(missing)
+    values = tuple(map(_as_numpy_value, values))
     has_none = any(value is None for value in values)
     has_nan = any(_is_nan(value) for value in values)
     has_nat = any(_is_nat(value) for value in values)
@@ -90,9 +93,28 @@ def resolve_missing_values(missing: Any) -> MissingValues:
     return MissingValues(has_none, has_nan, has_nat, others)
 
 
+def _as_numpy_value(value: object) -> object:
+    """A value of ``missing=`` as numpy compares the values with it: a date of python or pandas (``datetime``,
+    ``date``, ``pd.Timestamp``, ``pd.NaT``) as a ``np.datetime64``, a duration (``timedelta``, ``pd.Timedelta``) as a
+    ``np.timedelta64``, the NA of pandas as ``None``, which stands for it; any other value as it is."""
+    if _is_pandas_na(value):
+        return None
+    if not isinstance(value, (datetime.date, datetime.timedelta)):
+        return value
+    # the ones of pandas in their own ticks, nanoseconds, which a datetime of python does not hold; the NaT of pandas
+    # is a date to python
+    to_numpy = getattr(value, "to_datetime64", None) or getattr(value, "to_timedelta64", None)
+    if to_numpy is not None:
+        return to_numpy()
+    return np.datetime64(value) if isinstance(value, datetime.date) else np.timedelta64(value)
+
+
 def _can_occur(value: object, kind: str) -> bool:
     """Whether a value other than None, a nan or a NaT can be one of a column of the dtype kind."""
-    if kind in "iubfc":
+    if kind == "b":
+        # a flag equals the number 0 or 1
+        return _is_number(value) and value in (0, 1)
+    if kind in "iufc":
         return _is_number(value)
     if kind == "M":
         return isinstance(value, np.datetime64)
@@ -146,7 +168,10 @@ def _find_missing_labeled_objects(values: npt.NDArray[np.object_], missing: Miss
         is_missing = np.zeros(values.shape[0], dtype=bool)
         if missing.has_none:
             is_missing |= values == None
-        if missing.has_nan or missing.has_nat:
+        # numpy reads the comparison of the NA of pandas with None as False, but raises on its comparison with
+        # itself: the objects go one by one then (``_is_missing_labeled_object``)
+        is_na_possible = missing.has_none and sys.modules.get("pandas") is not None
+        if missing.has_nan or missing.has_nat or is_na_possible:
             # the objects not equal to themselves are few: told apart one by one
             for row in np.flatnonzero(values != values):
                 is_missing[row] = missing.has_nan if _is_number(values[row]) else missing.has_nat

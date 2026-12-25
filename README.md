@@ -292,11 +292,14 @@ npg.uaggregate(group_idx, a, func="mean")
 a - npg.uaggregate(group_idx, a, func="mean")  # demean within each group
 ```
 
-The rest of the exports are small and situational: `unpack` (broadcast a per-group result back) and `unpack_into` (the
-same, into a preallocated array — Numba only), and the labeling of the values and of the group indices, which answers
-`-1` for a row in no group: `to_labels` (the labels of the strings, the floats, the dates, the objects of a pandas
-column — counted as `pandas.factorize` counts them; `missing=` names the values in no group, by default
-`npg.MISSING_VALUES`; `return_uniques=True` returns the values of the labels as well, as `factorize` always does),
+With `skip_negative_idx=True` an element of a negative label is in no group and gets the `fill_value` of the call.
+
+The rest of the exports are small and situational: `unpack` (broadcast a per-group result back; a negative label gets
+the `fill_value`, by default the nan or NaT of the result) and `unpack_into` (the same, into a preallocated array —
+Numba only), and the labeling of the values and of the group indices, which answers `-1` for a row in no group:
+`to_labels` (the labels of the strings, the floats, the dates, the objects of a pandas column — counted as
+`pandas.factorize` counts them; `missing=` names the values in no group, by default `npg.MISSING_VALUES`, and
+`missing=()` none; `return_uniques=True` returns the values of the labels as well, as `factorize` always does),
 `label_periods` (the periods of a calendar), `relabel_dense` (close the gaps in sparse integer labels) and
 `combine_labels` (several label vectors into one); `default_fill_value` and
 `purge_cache` (remove the cached compiles of the Numba implementation, see below). `relabel_masked`,

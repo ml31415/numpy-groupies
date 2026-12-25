@@ -13,6 +13,7 @@ from numpy_groupies.entry import resolve_call_arguments, resolve_operation
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     check_result_fill_value,
+    nan_of,
     resolve_fill_value,
 )
 from numpy_groupies.functions import (
@@ -67,12 +68,14 @@ from numpy_groupies.validation import (
     TEMPORAL_VALUES_NOT_SUPPORTED,
     TOO_LARGE_FOR_SIZE,
     TOPK_NEEDS_FLAT_GROUP_IDX,
+    UNPACK_FILL_MISSING,
     VALUES_NOT_ONE_DIMENSIONAL,
     LossyConversionError,
     OutOfRangeError,
     check_callable_results_are_strings,
     check_complex_dtype,
     check_fill_kind,
+    check_filling_with_none,
     check_group_idx_rows,
     check_indices_in_range,
     check_integer_variance_span_overflow,
@@ -90,6 +93,7 @@ from numpy_groupies.validation import (
     resolve_fill_kind,
     resolve_fill_number,
     resolve_python_number_type,
+    resolve_result_fill_number,
     temporal_kind,
 )
 
@@ -130,12 +134,58 @@ _VALUE_TYPES_OF_A_KIND = (bool, int, float, complex, str, bytes)
 _PYTHON_VALUE_TYPES = frozenset(_VALUE_TYPES_OF_A_KIND)
 
 
-def unpack(group_idx: npt.NDArray[np.integer] | Sequence[Any], ret: AResult | list[Any]) -> list[Any]:
-    """The result of the group of every value; an index that names no group of ``ret`` is refused
-    (``check_indices_in_range``)."""
-    indices = [int(ix) for ix in group_idx]
-    check_indices_in_range(indices, len(ret))
-    return [ret[ix] for ix in indices]
+def unpack(
+    group_idx: npt.NDArray[np.integer] | Sequence[Any],
+    ret: AResult | list[Any],
+    fill_value: AFillValue = DEFAULT_FILL_VALUE,
+) -> list[Any]:
+    """The result of the group of every value, and ``fill_value`` for a negative index, a row in no group.
+
+    As ``npg_numpy.gather.unpack`` takes it: without ``fill_value`` a row in no group holds the nan of floats and
+    complex numbers, and among integers, flags and strings a negative index is refused (a
+    ``LossyConversionError``); a fill the results do not hold widens them, ``0.5`` among integers makes them floats.
+    An index beyond the results is refused (``check_indices_in_range``), one that is no integer with a
+    ``TypeError``.  Example: ``unpack([1, -1, 0], [5, 7], fill_value=0.5)`` is ``[7.0, 0.5, 5.0]``.
+    """
+    # (an array of numpy is a sequence as well)
+    results = cast("Sequence[Any]", ret)
+    values_type = _infer_values_type(results)
+    fill_type, fill = _resolve_unpack_fill(results, values_type, fill_value)
+    indices = list(group_idx)
+    for ix in indices:
+        if isinstance(ix, bool) or not isinstance(ix, numbers.Integral):
+            raise TypeError(NON_INTEGER_GROUP_IDX)
+    check_indices_in_range(indices, len(results))
+    gathered = [results[ix] if ix >= 0 else fill for ix in indices]
+    if fill is DEFAULT_FILL_VALUE and any(ix < 0 for ix in indices):
+        # (the dtype of an array of numpy, as the other implementations name it)
+        dtype = getattr(ret, "dtype", None)
+        raise LossyConversionError(UNPACK_FILL_MISSING.format(dtype=values_type.__name__ if dtype is None else dtype))
+    if fill_value is DEFAULT_FILL_VALUE:
+        return gathered
+    return _cast_into_python_type(fill_type, gathered)
+
+
+def _resolve_unpack_fill(ret: Sequence[Any], values_type: type, fill_value: AFillValue) -> tuple[type, Any]:
+    """The python type of a gather from the results ``ret`` of ``values_type`` and the fill of its rows in no group;
+    ``DEFAULT_FILL_VALUE`` for the fill where none is given and the type has no missing value. A fill of the caller is read as the
+    fill of ``first`` (``_check_fill_of_derived_result``, by numpy's rules where numpy is there)."""
+    if any(isinstance(value, list) for value in ret):
+        # the lists of ``array`` and ``topk``, which hold any fill, a nan by default
+        return list, nan_of(float) if fill_value is DEFAULT_FILL_VALUE else fill_value
+    if fill_value is DEFAULT_FILL_VALUE:
+        return values_type, nan_of(values_type) if values_type in (float, complex) else DEFAULT_FILL_VALUE
+    if fill_value is None:
+        check_filling_with_none("first")
+    if values_type is str:
+        if not isinstance(fill_value, str):
+            raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
+        return str, fill_value
+    check_fill_kind(fill_value, values_type)
+    fill_type = _widen_type_for_fill(values_type, fill_value)
+    resolve_result_fill_number(fill_value, fill_type, requested=False)
+    _check_fill_of_derived_result("first", ret, fill_value, len(ret))
+    return fill_type, resolve_fill_number(fill_value, PYTHON_KINDS[fill_type])
 
 
 def _infer_python_type(a: Sequence[Any]) -> type:

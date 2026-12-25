@@ -287,11 +287,12 @@ OUT_ONLY_NAMED = "out= is only supported for named functions"
 OUT_SHAPE_OR_DTYPE = "out must have shape {shape} and dtype {dtype}, got shape {out_shape} and dtype {out_dtype}"
 UNPACK_OUT_SHAPE = "out with shape {out_shape} does not match the expected shape {shape}"
 UNPACK_OUT_DTYPE = "out dtype {out_dtype} does not match the result dtype {dtype}"
-# an index of the gather that names no row of the result
+# an index of the gather beyond the rows of the result
 UNPACK_INDEX_OUT_OF_RANGE = "one or more indices are out of range for a result of {n_groups} groups"
-UAGGREGATE_SKIPS_NO_ROW = (
-    "uaggregate answers every item by its group and takes no skip_negative_idx=True - "
-    "an item of a skipped negative label has no group"
+# a negative index of the gather, a row in no group, where the result has no missing value to fill it with
+UNPACK_FILL_MISSING = (
+    "a negative index is a row in no group, and a result of {dtype} has no missing value to fill it with - pass "
+    "a fill_value"
 )
 STEPS_NOT_1D = "n is supposed to be 1d array."
 MULTI_ARANGE_NEGATIVE_COUNT = "multi_arange takes no negative count, got {count}."
@@ -309,7 +310,6 @@ LABELS_DO_NOT_FIT_PREFIX = "the labels of the values do not fit into "
 LABEL_OF_MISSING_NOT_UNSIGNED = (
     "the label -1 of a value in no group does not fit into {dtype}: ask for a signed dtype, or for missing=()."
 )
-LABEL_NEGATIVE_WITHOUT_VALUE = "the label {label} is in no group and has no value: missing=() labels every value."
 TO_LABELS_MISSING_NOT_COMPILED = "to_labels: jitted code takes missing= as its default, () or None, got {missing}."
 TO_LABELS_RETURN_UNIQUES_NOT_CONSTANT = (
     "to_labels: jitted code takes return_uniques= as a constant True or False, got {return_uniques}."
@@ -317,7 +317,7 @@ TO_LABELS_RETURN_UNIQUES_NOT_CONSTANT = (
 LABELS_NOT_INTEGER = (
     "{function} takes integer labels, got {dtype!r}: npg.to_labels(values) are the labels of values of any dtype."
 )
-STRATA_NOT_1D = "the strata must be a 1d array."
+LABELS_NOT_1D = "the labels must be a 1d array."
 MASK_WITHOUT_GROUP_0 = "the mask must have a group 0."
 LABEL_VECTORS_NONE = "at least one label vector is needed."
 LABEL_VECTORS_NOT_1D = "the label vectors must be 1d arrays."
@@ -331,19 +331,23 @@ FREQUENCY_UNKNOWN = "unknown frequency {freq!r}, known are: {known}."
 RELABEL_MASKED_DEPRECATED = (
     "{name} is deprecated and will be removed in 1.0 at the latest: np.where(keep_group[group_idx], group_idx, -1) "
     "marks the rows of the dropped groups for aggregate(..., skip_negative_idx=True), or "
-    "aggregate(group_idx, a)[keep_group] drops the groups after the aggregation."
+    "aggregate(group_idx, a)[keep_group] drops the groups after the aggregation - neither closes the gaps of the "
+    "dropped groups, relabel_dense does."
 )
 RELABEL_GROUPS_UNIQUE_DEPRECATED = (
     "relabel_groups_unique is deprecated and will be removed in 1.0 at the latest: use relabel_dense(group_idx)."
 )
 LABEL_CONTIGUOUS_DEPRECATED = (
-    "{name} is deprecated and will be removed in 1.0 at the latest: use np.cumsum(np.r_[False, x[1:] != x[:-1]])."
+    "{name} is deprecated and will be removed in 1.0 at the latest: use np.cumsum(np.r_[False, x[1:] != x[:-1]]), "
+    "which numbers every block from 0, the blocks of falsy values as well."
 )
 STEP_COUNT_DEPRECATED = (
-    "step_count is deprecated and will be removed in 1.0 at the latest: use 1 + np.count_nonzero(np.diff(group_idx))."
+    "step_count is deprecated and will be removed in 1.0 at the latest: use 1 + np.count_nonzero(np.diff(group_idx)), "
+    "which is 1 for no label."
 )
 STEP_INDICES_DEPRECATED = (
-    "step_indices is deprecated and will be removed in 1.0 at the latest: use np.flatnonzero(np.diff(group_idx)) + 1."
+    "step_indices is deprecated and will be removed in 1.0 at the latest: use np.flatnonzero(np.diff(group_idx)) + 1, "
+    "without the 0 and the len(group_idx) at its ends."
 )
 MULTI_ARANGE_DEPRECATED = (
     "multi_arange is deprecated and will be removed in 1.0 at the latest: "
@@ -460,28 +464,20 @@ def count_groups(group_idx: npt.NDArray[np.integer] | Sequence[int], itemsize: i
     return n_groups
 
 
-def is_index_out_of_range(index: int, n_groups: int) -> bool:
-    """Whether ``index`` names no row of a result of ``n_groups`` rows: it is beyond ``n_groups - 1`` or below
-    ``-n_groups``.  Compiled code takes the overload of ``npg_numba.gather``."""
-    # a negative index within -n_groups counts from the end, as numpy indexes; what it means as a label is
-    # decided with the -1 rule of the labels (#555)
-    return not -n_groups <= index < n_groups
-
-
 def check_indices_in_range(group_idx: npt.NDArray[np.integer] | Sequence[int], n_groups: int) -> None:
-    """Refuse indices of which one names no row of a result of ``n_groups`` rows (``is_index_out_of_range``),
-    with a ``ValueError``, as ``aggregate`` refuses a label beyond its size.  ``[0, 5]`` and ``[0, -3]`` are
-    refused for a result of 2 rows, ``[0, -2]`` is taken.
+    """Refuse indices of which one is beyond the rows of a result of ``n_groups`` rows, with a ``ValueError``, as
+    ``aggregate`` refuses a label beyond its size.  A negative index is a row in no group, not out of range:
+    ``[0, 5]`` is refused for a result of 2 rows, ``[0, -3]`` is taken.
     """
     if isinstance(group_idx, Sequence):
         if not len(group_idx):
             return
-        smallest, largest = int(min(group_idx)), int(max(group_idx))
+        largest = int(max(group_idx))
     else:
         if not group_idx.size:
             return
-        smallest, largest = int(group_idx.min()), int(group_idx.max())
-    if is_index_out_of_range(smallest, n_groups) or is_index_out_of_range(largest, n_groups):
+        largest = int(group_idx.max())
+    if largest >= n_groups:
         raise ValueError(UNPACK_INDEX_OUT_OF_RANGE.format(n_groups=n_groups))
 
 

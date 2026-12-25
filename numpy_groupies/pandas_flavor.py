@@ -17,7 +17,17 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from numpy_groupies.grouping import SERIES_COLUMN, Frame, GroupBy, Grouping, KeyColumn, SizeColumn, is_code_missing
+from numpy_groupies.grouping import (
+    SERIES_COLUMN,
+    Frame,
+    GroupBy,
+    Grouping,
+    GroupingFunctions,
+    KeyColumn,
+    SizeColumn,
+    is_code_missing,
+    read_package_functions,
+)
 
 __all__ = ["PandasFrame", "groupby"]
 
@@ -123,6 +133,7 @@ class PandasFrame(Frame[Any]):
 def groupby(
     data: pd.DataFrame | pd.Series,
     by: Any,
+    functions: GroupingFunctions,
     *,
     sort: bool = True,
     dropna: bool = True,
@@ -132,12 +143,14 @@ def groupby(
     """The groupby of the rows of a ``DataFrame`` or a ``Series`` by the keys ``by``.
 
     ``by`` is the name of a column, a ``Series`` or an array of keys, or a
-    list of them.  See :func:`numpy_groupies.grouping.groupby`.
+    list of them; ``functions`` are the ones of the implementation it computes with.  See
+    :func:`numpy_groupies.groupby`.
     """
     is_series = isinstance(data, pd.Series)
     return GroupBy(
         PandasFrame(data),
         by,
+        functions,
         sort=sort,
         dropna=dropna,
         skipna=skipna,
@@ -157,7 +170,8 @@ class _Accessor:
         self, by: Any, *, sort: bool = True, dropna: bool = True, skipna: bool = True, label: bool | None = None
     ) -> GroupBy[Any]:
         """The groupby of the rows by the keys ``by`` - see :func:`numpy_groupies.groupby`."""
-        return groupby(self._data, by, sort=sort, dropna=dropna, skipna=skipna, label=label)
+        functions = read_package_functions()
+        return groupby(self._data, by, functions, sort=sort, dropna=dropna, skipna=skipna, label=label)
 
 
 pd.api.extensions.register_dataframe_accessor("npg")(_Accessor)
