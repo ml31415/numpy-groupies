@@ -233,6 +233,11 @@ def test_default_fill_value_of_float16_result(impl, func):
         (_first_value, object, np.nan),
         ("max", np.float16, np.nan),
         ("max", np.int32, 0),
+        # a string output holds the empty string, whatever the function (aggregate refuses a sum of strings); the
+        # collection keeps its placeholder
+        ("first", "U3", ""),
+        ("sum", "U3", ""),
+        ("array", "U3", []),
     ],
 )
 def test_default_fill_value_table(func, dtype, desired):

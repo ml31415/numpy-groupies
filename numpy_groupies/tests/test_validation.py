@@ -300,12 +300,13 @@ def test_string_width():
         (0.0, bool, True, 0),
         (5 + 0j, np.float64, False, 5.0),
         (3 - 0j, np.int8, True, 3),
-        # dates, durations, sequences, None and results of other kinds have rules of their own
+        # among numbers dates, durations, sequences and None have rules of their own, as results of other kinds
         (np.datetime64(1, "D"), np.int64, True, np.datetime64(1, "D")),
         ([], np.int64, True, []),
         (None, np.float64, True, None),
-        (5, "U3", True, 5),
         (5, object, True, 5),
+        # a string among strings, of any length (the length is the caller's to ask)
+        ("abcd", "U3", True, "abcd"),
     ],
     ids=_named,
 )
@@ -360,6 +361,8 @@ def test_resolve_result_fill_number_takes(fill, dtype, requested, desired):
         (-np.inf, bool, True, OutOfRangeError, "fill_value -inf is out of the range of bool, 0 to 1"),
         (300.0, np.int8, True, OutOfRangeError, "fill_value 300.0 is out of the range of int8, -128 to 127"),
         ("x", np.float64, False, TypeError, "fill_value 'x' is a string, which a result of float64 does not hold"),
+        # a result of strings holds strings alone
+        (None, "U3", True, TypeError, "fill_value None is a value, which a result of <U3 does not hold"),
         (b"1", np.int8, True, TypeError, "fill_value b'1' is a byte string, which a result of int8 does not hold"),
         (300, np.int8, True, OutOfRangeError, "fill_value 300 is out of the range of int8, -128 to 127"),
         (300, "i1", True, OutOfRangeError, "fill_value 300 is out of the range of int8, -128 to 127"),
@@ -2050,9 +2053,18 @@ def test_check_result_fill_value_takes(func, fill, dtype, requested):
             LossyConversionError,
             "the fill value 'abcd' is longer than the strings of the result (3 characters)",
         ),
-        ("first", 5, "U3", False, TypeError, "the fill value of a result of strings is a string, not 5"),
-        ("first", np.nan, "U3", False, TypeError, "the fill value of a result of strings is a string, not nan"),
-        ("sort", ["a"], "U3", False, TypeError, "the fill value of a result of strings is a string, not ['a']"),
+        # and nothing but a string (an empty sequence is the placeholder of sort and array)
+        ("first", 5, "U3", False, TypeError, "fill_value 5 is an integer, which a result of <U3 does not hold"),
+        ("first", np.nan, "U3", False, TypeError, "fill_value nan is a float, which a result of <U3 does not hold"),
+        (
+            "first",
+            np.datetime64(1, "D"),
+            "U3",
+            False,
+            TypeError,
+            "fill_value np.datetime64('1970-01-02') is a date, which a result of <U3 does not hold",
+        ),
+        ("sort", ["a"], "U3", False, TypeError, "fill_value ['a'] is a sequence, which a result of <U3 does not hold"),
         # in any other dtype a fill numpy converts into it
         ("array", None, bool, False, ValueError, "Value not boolean"),
         ("array", None, np.int64, False, ValueError, "fill_value must be convertible into int64"),

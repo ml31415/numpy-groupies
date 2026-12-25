@@ -18,17 +18,14 @@ from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar
 from numpy_groupies.validation import (
     FILL_IS_STRING_OF_ARRAY,
-    FILL_NOT_A_STRING,
     FILL_NOT_HELD,
     FILL_OUT_OF_RANGE,
     FILL_STRING_TOO_LONG,
-    FILL_WORDS,
     HELD_FILL_KINDS,
     INT64_MAX,
     INT64_MIN,
     INTEGER_KINDS,
     KERNEL_NO_NUMBA_TYPE,
-    KIND_WORDS,
     LENGTH_MISMATCH,
     NEGATIVE_INDICES,
     NON_INTEGER_GROUP_IDX,
@@ -43,6 +40,7 @@ from numpy_groupies.validation import (
     check_size_fits_memory,
     count_groups,
     count_groups_fitting_memory,
+    describe_fill,
     is_integer_dtype,
     is_numeric_dtype,
     is_string_dtype,
@@ -186,13 +184,9 @@ def resolve_fill_type_kind(fill_type: Any) -> str | None:
 
 
 def describe_fill_type(fill_type: Any) -> str:
-    """What a fill value of a type is, in the words of the complaints."""
-    kind = resolve_fill_type_kind(fill_type)
-    if kind in FILL_WORDS:
-        return FILL_WORDS[kind]
-    if kind is not None:
-        return f"a {KIND_WORDS[kind]}"
-    return "a sequence" if isinstance(fill_type, (nb.types.Array, nb.types.BaseTuple, nb.types.List)) else "a value"
+    """What a fill value of a type is, in the words of the complaints (``validation.describe_fill``)."""
+    is_sequence = isinstance(fill_type, (nb.types.Array, nb.types.BaseTuple, nb.types.List))
+    return describe_fill(resolve_fill_type_kind(fill_type), is_sequence)
 
 
 def split_fill_words(template: str, **words: Any) -> tuple[str, str]:
@@ -257,19 +251,17 @@ def plan_fill(fill_type: Any, out_dtype: np.dtype) -> tuple[np.dtype, Callable[.
     """
     fill_type = resolve_fill_type(fill_type)
     kind = resolve_fill_type_kind(fill_type)
-    if is_string_dtype(out_dtype):
-        if isinstance(fill_type, nb.types.UnicodeCharSeq):
-            raise TypeError(FILL_IS_STRING_OF_ARRAY)
-        if kind != "U":
-            raise TypeError(FILL_NOT_A_STRING.format(fill=fill_type))
-        width = string_width(out_dtype)
-        return out_dtype, fit_string_fill, (width, *split_fill_words(FILL_STRING_TOO_LONG, width=width))
+    if is_string_dtype(out_dtype) and isinstance(fill_type, nb.types.UnicodeCharSeq):
+        raise TypeError(FILL_IS_STRING_OF_ARRAY)
     if kind == "f" and out_dtype.kind in INTEGER_KINDS:
         # a fraction, a nan or an infinity is no integer at all
         out_dtype = np.dtype(np.float64)
     name = name_numpy_dtype(out_dtype)
     if kind is None or kind not in HELD_FILL_KINDS[out_dtype.kind]:
         raise TypeError(FILL_NOT_HELD.format(fill=fill_type, fill_word=describe_fill_type(fill_type), dtype=name))
+    if is_string_dtype(out_dtype):
+        width = string_width(out_dtype)
+        return out_dtype, fit_string_fill, (width, *split_fill_words(FILL_STRING_TOO_LONG, width=width))
     fill_dtype = cast("np.dtype", resolve_numpy_dtype(fill_type))
     if out_dtype.kind in "b" + INTEGER_KINDS:
         if kind == "b" or np.can_cast(fill_dtype, out_dtype):

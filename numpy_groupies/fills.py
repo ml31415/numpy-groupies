@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import functools
 import inspect
-from collections.abc import Callable, Sized
+from collections.abc import Callable
 from typing import TYPE_CHECKING, ParamSpec, TypeVar, cast
 
 from numpy_groupies.functions import (
@@ -22,7 +22,6 @@ from numpy_groupies.functions import (
 from numpy_groupies.registry import FuncName, fill_value_key
 from numpy_groupies.validation import (
     DEFAULT_FILL_VALUE,
-    FILL_NOT_A_STRING,
     FILL_NOT_BOOLEAN,
     FILL_NOT_CONVERTIBLE,
     FILL_STRING_TOO_LONG,
@@ -37,6 +36,7 @@ from numpy_groupies.validation import (
     holds_nan,
     is_complex_dtype,
     is_integer_dtype,
+    is_placeholder_fill,
     is_string_dtype,
     resolve_dtype_kind,
     resolve_position_or_count_fill,
@@ -107,9 +107,9 @@ def resolve_fill_value(
         dtype is None or key in forced_float_types or key in forced_real_float_types or holds_nan(dtype)
     )
     value = default_fill_values.get(key)
-    if is_string_dtype(dtype) and (not isinstance(func, str) or value != value):
-        # the nan default of strings is the empty string, as the one of a callable of the caller (also of one
-        # named like a function of the package)
+    if is_string_dtype(dtype) and (not isinstance(func, str) or not isinstance(value, list)):
+        # the default of strings is the empty string, as the one of a callable of the caller (also of one named
+        # like a function of the package) - but the placeholder of sort and array
         return ""
     if value is None:
         # a custom callable has no function specific default
@@ -145,8 +145,9 @@ def check_requested_fill(func_name: object, fill_value: AFillValue, dtype: npt.D
     target = dtype if dtype is not None else (bool if has_flag_result(func_name) else None)
     if target is None or (dtype is None and fill_value is DEFAULT_FILL_VALUE):
         return
-    key = cast("str | Callable[..., AScalar]", func_name)
-    resolve_result_fill_number(resolve_fill_value(key, fill_value, target), target, requested=True)
+    fill = resolve_fill_value(cast("str | Callable[..., AScalar]", func_name), fill_value, target)
+    if not is_placeholder_fill(fill):
+        resolve_result_fill_number(fill, target, requested=True)
 
 
 def memoize_by_fill(resolve: Callable[P, R]) -> Callable[P, R]:
@@ -216,28 +217,22 @@ def check_result_fill_value(
     *,
     requested: bool,
 ) -> None:
-    """Refuse a fill value the result of ``dtype`` does not hold: a number by ``resolve_result_fill_number``,
-    a flag's fill against ``bool``; among strings anything but a string no longer than they are; in any other
-    dtype a fill numpy does not convert into it.  ``requested``: the dtype is the caller's."""
+    """Refuse a fill value the result of ``dtype`` does not hold: its kind and a number by
+    ``resolve_result_fill_number``, a flag's fill against ``bool``; among strings a string longer than they are;
+    in any other dtype a fill numpy does not convert into it.  ``requested``: the dtype is the caller's."""
     check_fill_is_one_value(func, fill_value, dtype)
     if has_flag_result(func):
         resolve_result_fill_number(fill_value, bool, requested=True)
         return
-    number = resolve_result_fill_number(fill_value, dtype, requested)
     import numpy as np
 
+    number = fill_value if is_placeholder_fill(fill_value) else resolve_result_fill_number(fill_value, dtype, requested)
     out_dtype: np.dtype = np.dtype(dtype)
     is_sequence = isinstance(number, (list, tuple, np.ndarray))
-    if is_string_dtype(out_dtype) and is_sequence and len(cast("Sized", number)):
-        # numpy would make the one string of the whole sequence
-        raise TypeError(FILL_NOT_A_STRING.format(fill=number))
     if is_string_dtype(out_dtype) and not is_sequence:
-        # numpy makes a string of anything, a nan as well - a fill that is
-        # none is refused, and one the result would cut short
-        if not isinstance(number, str):
-            raise TypeError(FILL_NOT_A_STRING.format(fill=number))
+        # (its kind asked above) a string longer than the strings of the result would be cut short
         width = out_dtype.itemsize // np.dtype("U1").itemsize
-        if len(number) > width:
+        if len(cast("str", number)) > width:
             raise LossyConversionError(FILL_STRING_TOO_LONG.format(fill=number, width=width))
         return
     if issubclass(out_dtype.type, np.bool_) and not is_sequence:

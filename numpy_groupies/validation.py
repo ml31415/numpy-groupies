@@ -379,7 +379,6 @@ OBJECT_COLUMN_NOT_STRINGS = (
 STRING_DTYPE_NEEDED = "the dtype of a result of strings is one of strings, not {dtype}"
 STRING_DTYPE_TOO_NARROW = "the dtype {dtype} is narrower than the strings of the values ({width} characters)"
 FILL_IS_STRING_OF_ARRAY = "the fill value is the element of an array of strings - hand it over as str(value)"
-FILL_NOT_A_STRING = "the fill value of a result of strings is a string, not {fill!r}"
 CALLABLE_RESULT_NOT_A_STRING = (
     "the callable {func} answers strings, and a result of strings holds strings alone, not {value!r}"
 )
@@ -799,13 +798,18 @@ def tick_range_refusal(fill: Any) -> OutOfRangeError:
     return OutOfRangeError(FILL_OUT_OF_RANGE.format(fill=fill, dtype="int64", low=low, high=high))
 
 
+def describe_fill(fill_kind: str | None, is_sequence: bool) -> str:
+    """A fill of a kind (``resolve_fill_kind``) in the words of the complaints; of none, a sequence or a value."""
+    if fill_kind is None:
+        return "a sequence" if is_sequence else "a value"
+    if fill_kind in TEMPORAL_KINDS:
+        return f"a {KIND_WORDS[fill_kind]}"
+    return FILL_WORDS.get(fill_kind, "a value")
+
+
 def temporal_fill_refusal(fill_value: Any, a_dtype: Any) -> TypeError:
     """The complaint about a fill of dates or durations that names none (a fraction, a string, a sequence)."""
-    fill_kind = resolve_fill_kind(fill_value)
-    if fill_kind is not None:
-        fill_word = FILL_WORDS.get(fill_kind, "a value")
-    else:
-        fill_word = "a sequence" if hasattr(fill_value, "__len__") else "a value"
+    fill_word = describe_fill(resolve_fill_kind(fill_value), hasattr(fill_value, "__len__"))
     return TypeError(
         FILL_NOT_A_TEMPORAL_VALUE.format(
             fill=fill_value, fill_word=fill_word, value_word=KIND_WORDS[a_dtype.kind], dtype=a_dtype.name
@@ -877,13 +881,18 @@ def check_fill_is_one_value(func_name: object, fill_value: AFillValue, dtype: np
     if (ndim is not None and ndim > 0) or (
         ndim is None and isinstance(fill_value, Sequence) and not isinstance(fill_value, (str, bytes))
     ):
-        fill_word = "a sequence"
+        fill_word = describe_fill(None, is_sequence=True)
     elif is_flag and fill_kind is not None:
-        fill_word = f"a {KIND_WORDS[fill_kind]}"
+        fill_word = describe_fill(fill_kind, is_sequence=False)
     else:
         return
     dtype_name = "bool" if is_flag else name_numpy_dtype(dtype)
     raise TypeError(FILL_NOT_HELD.format(fill=fill_value, fill_word=fill_word, dtype=dtype_name))
+
+
+def is_placeholder_fill(fill_value: AFillValue) -> bool:
+    """Whether the fill is an empty sequence: the placeholder of ``sort`` and ``array``, no value of a result."""
+    return getattr(fill_value, "size", None) == 0 or (isinstance(fill_value, (list, tuple)) and not fill_value)
 
 
 def position_or_count_refusal(func_name: object) -> str | None:
@@ -961,8 +970,8 @@ def is_infinite(number: AFillValue) -> bool:
     return abs(float(cast("float", number))) == float("inf")
 
 
-# the fill kinds a result kind holds (each inside its range)
-HELD_FILL_KINDS = {"b": "biu", "i": "biu", "u": "biu", "f": "biuf", "c": "biufc"}
+# the fill kinds a result kind holds (each inside its range, a string inside the width)
+HELD_FILL_KINDS = {"b": "biu", "i": "biu", "u": "biu", "f": "biuf", "c": "biufc", "U": "U"}
 
 
 def resolve_integer_range(dtype: npt.DTypeLike) -> tuple[int, int] | None:
@@ -1023,18 +1032,17 @@ def resolve_result_fill_number(fill_value: AFillValue, dtype: npt.DTypeLike, req
     """The fill as the number a result of ``dtype`` holds, refused where it holds none.
 
     A number is decided by its value: ``3.0`` among integers is ``3``, ``3+0j`` among floats ``3.0``.
-    ``TypeError``: a fill of another type (a complex number for integers or floats, a string).
+    ``TypeError``: a fill of a kind the result does not hold (``HELD_FILL_KINDS``; among strings, all but a string).
     ``OutOfRangeError``: out of range, a float beyond the dtype's largest, an infinity among integers or
     flags; ``LossyConversionError``: a non-whole float among integers or flags when ``requested``.
     Without ``requested`` the dtype was widened for the fill (``dtypes.widen_for_fill``), so only
     another kind or a number beyond float64 is refused.
-    Sequences, dates and durations have rules of their own.
+    Among numbers, sequences, dates and durations have rules of their own; the length of a string is the caller's.
     """
     fill_kind = resolve_fill_kind(fill_value)
     result_kind = resolve_dtype_kind(dtype)
-    if fill_kind is None or fill_kind in TEMPORAL_KINDS or result_kind not in NUMERIC_KINDS:
+    if result_kind not in HELD_FILL_KINDS or (result_kind in NUMERIC_KINDS and fill_kind in (None, *TEMPORAL_KINDS)):
         return fill_value
-    words = {"fill": fill_value, "dtype": name_numpy_dtype(dtype)}
     number = fill_value
     if fill_kind in ("f", "c"):
         # (an integer, a flag and a string are what they are)
@@ -1045,23 +1053,29 @@ def resolve_result_fill_number(fill_value: AFillValue, dtype: npt.DTypeLike, req
             return number
         bounds = resolve_integer_range(dtype)
         if is_infinite(number) and bounds is not None:
-            raise OutOfRangeError(FILL_OUT_OF_RANGE.format(low=bounds[0], high=bounds[1], **words))
+            raise OutOfRangeError(_word_refusal(FILL_OUT_OF_RANGE, fill_value, dtype, low=bounds[0], high=bounds[1]))
         if is_infinite(number):
             # (the integers of python without numpy have no range to name)
-            raise OutOfRangeError(FILL_NOT_WHOLE.format(**words))
-        raise LossyConversionError(FILL_NOT_WHOLE.format(**words))
-    if fill_kind not in HELD_FILL_KINDS[result_kind]:
-        raise TypeError(FILL_NOT_HELD.format(fill_word=FILL_WORDS.get(fill_kind, "a value"), **words))
+            raise OutOfRangeError(_word_refusal(FILL_NOT_WHOLE, fill_value, dtype))
+        raise LossyConversionError(_word_refusal(FILL_NOT_WHOLE, fill_value, dtype))
+    if fill_kind is None or fill_kind not in HELD_FILL_KINDS[result_kind]:
+        fill_word = describe_fill(fill_kind, hasattr(fill_value, "__len__"))
+        raise TypeError(_word_refusal(FILL_NOT_HELD, fill_value, dtype, fill_word=fill_word))
     if result_kind in "b" + INTEGER_KINDS:
         bounds = resolve_integer_range(dtype)
         if bounds is not None and not bounds[0] <= int(cast("SupportsInt", number)) <= bounds[1]:
-            raise OutOfRangeError(FILL_OUT_OF_RANGE.format(low=bounds[0], high=bounds[1], **words))
+            raise OutOfRangeError(_word_refusal(FILL_OUT_OF_RANGE, fill_value, dtype, low=bounds[0], high=bounds[1]))
         return number
-    if is_beyond_float_range(number, dtype):
+    if result_kind in "fc" and is_beyond_float_range(number, dtype):
         low, high = cast("tuple[np.floating, np.floating]", resolve_float_range(dtype))
         # (as numpy writes a float of the dtype - formatted, it would be a float64)
-        raise OutOfRangeError(FILL_OUT_OF_RANGE.format(low=str(low), high=str(high), **words))
+        raise OutOfRangeError(_word_refusal(FILL_OUT_OF_RANGE, fill_value, dtype, low=str(low), high=str(high)))
     return number
+
+
+def _word_refusal(template: str, fill_value: AFillValue, dtype: npt.DTypeLike, **words: object) -> str:
+    """A refusal of a fill in ``template``; the dtype is named here alone, as naming it costs more than the check."""
+    return template.format(fill=fill_value, dtype=name_numpy_dtype(dtype), **words)
 
 
 # ---------------------------------------------------------------------------

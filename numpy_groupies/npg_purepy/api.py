@@ -47,7 +47,6 @@ from numpy_groupies.registry import (
 )
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
-    FILL_NOT_A_STRING,
     GROUP_IDX_TOO_MANY_DIMS,
     LENGTH_MISMATCH_OR_SCALAR,
     MOMENTS_NOT_FOR_COMPLEX,
@@ -427,9 +426,9 @@ def _resolve_callable_result(
     if "U" in kinds and kinds <= _KINDS_NUMPY_READS_AS_STRINGS:
         # a string among the answers, the others strings too or numbers numpy would make strings of
         check_callable_results_are_strings(func, results)
+        if fill_value is not DEFAULT_FILL_VALUE:
+            resolve_result_fill_number(fill_value, _resolve_numpy_dtype(results), requested=False)
         fill = "" if fill_value is DEFAULT_FILL_VALUE else fill_value
-        if not isinstance(fill, str):
-            raise TypeError(FILL_NOT_A_STRING.format(fill=fill))
         return [value if group in groups_with_values else fill for group, value in enumerate(ret)], None
     if not kinds <= _PYTHON_TYPE_OF_KIND.keys():
         return ret, None
@@ -584,13 +583,8 @@ def _check_values_for_function(
         return
     if values_type is str:
         check_string_function(funcname)
-        if (
-            hands_out_values(funcname)
-            and fill_value is not DEFAULT_FILL_VALUE
-            and fill_value is not None
-            and not isinstance(fill_value, str)
-        ):
-            raise TypeError(FILL_NOT_A_STRING.format(fill=fill_value))
+        if hands_out_values(funcname) and fill_value is not DEFAULT_FILL_VALUE and fill_value is not None:
+            resolve_result_fill_number(fill_value, _resolve_numpy_dtype(vals), requested=True)
     elif values_type is int and any(isinstance(value, bytes) for value in vals):
         raise TypeError(BYTES_NOT_TAKEN)
     elif values_type is complex and funcname.removeprefix("nan") in ("skew", "kurt"):
@@ -694,8 +688,8 @@ def aggregate(
                 funcname, dtype, values_dtype if values_dtype is not None else _resolve_numpy_dtype(vals)
             )
             check_complex_dtype(_infer_python_type(vals), dtype, funcname)
-    elif isinstance(funcname, str) and not is_default_fill:
-        # a pass over the values, only for a fill of the caller's own
+    elif isinstance(funcname, str) and not is_default_fill and values_type in _WIDENING_ORDER:
+        # a pass over the numbers, only for a fill of the caller's own (of strings: ``_check_values_for_function``)
         _check_fill_of_derived_result(funcname, vals, fill_value, n_rows)
     # the python numbers of the answer: of the dtype asked for, else of the derived one widened for the fill
     # (of a callable of the caller: of its answers, below)
