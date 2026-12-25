@@ -46,37 +46,87 @@ _ONE_ROW_IN_NO_GROUP = np.array([1, -1, 0])
 
 # without a fill a row in no group holds the missing value of the result
 _DEFAULT_FILLS = [
-    pytest.param(np.array([0.5, 2.0]), {}, np.array([2.0, np.nan, 0.5]), id="floats"),
-    pytest.param(np.array([1 + 1j, 2.0]), {}, np.array([2.0, complex(np.nan, np.nan), 1 + 1j]), id="complex"),
-    pytest.param(np.array(["x", None], dtype=object), {}, np.array([None, np.nan, "x"], dtype=object), id="objects"),
+    pytest.param(_ONE_ROW_IN_NO_GROUP, np.array([0.5, 2.0]), {}, np.array([2.0, np.nan, 0.5]), id="floats"),
     pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
+        np.array([1 + 1j, 2.0]),
+        {},
+        np.array([2.0, complex(np.nan, np.nan), 1 + 1j]),
+        id="complex",
+    ),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
+        np.array(["x", None], dtype=object),
+        {},
+        np.array([None, np.nan, "x"], dtype=object),
+        id="objects",
+    ),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
         np.array(["2021-01-02", "2021-03-04"], dtype="M8[D]"),
         {},
         np.array(["2021-03-04", "NaT", "2021-01-02"], dtype="M8[D]"),
         id="dates",
     ),
-    pytest.param(np.array([5, 7], dtype="m8[s]"), {}, np.array([7, "NaT", 5], dtype="m8[s]"), id="durations"),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
+        np.array([5, 7], dtype="m8[s]"),
+        {},
+        np.array([7, "NaT", 5], dtype="m8[s]"),
+        id="durations",
+    ),
 ]
 # the fill of the caller is read as a value of the result: the dtype widens for a fill it does not hold
 _FILLS_OF_THE_CALLER = [
-    pytest.param(np.array([5, 7]), {"fill_value": -1}, np.array([7, -1, 5]), id="integers"),
-    pytest.param(np.array([5, 7]), {"fill_value": np.nan}, np.array([7.0, np.nan, 5.0]), id="nan among integers"),
+    pytest.param(_ONE_ROW_IN_NO_GROUP, np.array([5, 7]), {"fill_value": -1}, np.array([7, -1, 5]), id="integers"),
     pytest.param(
-        np.array([5, 7], dtype=np.int8), {"fill_value": 300}, np.array([7, 300, 5], dtype=np.int32), id="300 in int8"
+        _ONE_ROW_IN_NO_GROUP,
+        np.array([5, 7]),
+        {"fill_value": np.nan},
+        np.array([7.0, np.nan, 5.0]),
+        id="nan among integers",
     ),
-    pytest.param(np.array([True, False]), {"fill_value": True}, np.array([False, True, True]), id="flags"),
-    pytest.param(np.array(["a", "bb"]), {"fill_value": "ccc"}, np.array(["bb", "ccc", "a"]), id="a longer string"),
     pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
+        np.array([5, 7], dtype=np.int8),
+        {"fill_value": 300},
+        np.array([7, 300, 5], dtype=np.int32),
+        id="300 in int8",
+    ),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP, np.array([True, False]), {"fill_value": True}, np.array([False, True, True]), id="flags"
+    ),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
+        np.array(["a", "bb"]),
+        {"fill_value": "ccc"},
+        np.array(["bb", "ccc", "a"]),
+        id="a longer string",
+    ),
+    pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
         np.array([5, 7], dtype="m8[s]"),
         {"fill_value": np.timedelta64(9000, "ms")},
         np.array([7, 9, 5], dtype="m8[s]"),
         id="a duration of another unit",
     ),
     pytest.param(
+        _ONE_ROW_IN_NO_GROUP,
         np.array(["2021-01-02", "2021-03-04"], dtype="M8[D]"),
         {"fill_value": 0},
         np.array(["2021-03-04", "1970-01-01", "2021-01-02"], dtype="M8[D]"),
         id="a tick among dates",
+    ),
+]
+# a result without a missing value takes labels without a negative one; the dtype is the one the fill decides,
+# whether a row needs the fill or not
+_NO_ROW_IN_NO_GROUP = [
+    pytest.param(np.array([1, 0, 1]), np.array([5, 7]), {}, np.array([7, 5, 7]), id="integers without a fill"),
+    pytest.param(
+        np.array([1, 0, 1]), np.array(["a", "bb"]), {}, np.array(["bb", "a", "bb"]), id="strings without a fill"
+    ),
+    pytest.param(
+        np.array([1, 0, 1]), np.array([5, 7]), {"fill_value": 0.5}, np.array([7.0, 5.0, 7.0]), id="a fill of floats"
     ),
 ]
 
@@ -85,28 +135,14 @@ _FILLS_OF_THE_CALLER = [
     lambda impl, ret: is_purepy(impl) and ret.dtype.kind in "mMO",
     reason="the pure python backend knows no dates, durations or objects",
 )
-@pytest.mark.parametrize(("ret", "kwargs", "desired"), [*_DEFAULT_FILLS, *_FILLS_OF_THE_CALLER])
-def test_unpack_fills_rows_in_no_group(impl, ret, kwargs, desired):
+@pytest.mark.parametrize(
+    ("group_idx", "ret", "kwargs", "desired"), [*_DEFAULT_FILLS, *_FILLS_OF_THE_CALLER, *_NO_ROW_IN_NO_GROUP]
+)
+def test_unpack_fills_rows_in_no_group(impl, group_idx, ret, kwargs, desired):
     """A negative index is a row in no group: it holds the fill, in the dtype of the result widened for it."""
-    actual = impl.unpack(_ONE_ROW_IN_NO_GROUP, ret, **kwargs)
+    actual = impl.unpack(group_idx, ret, **kwargs)
     # (item by item: a nan among objects is equal to a nan here)
     np.testing.assert_equal(list(actual), list(desired))
-    if not is_purepy(impl):
-        assert actual.dtype == desired.dtype
-
-
-@pytest.mark.parametrize(
-    ("ret", "fill_value"),
-    # a result without a missing value takes labels without a negative one, also with a fill it does not hold
-    [(np.array([5, 7]), DEFAULT_FILL_VALUE), (np.array(["a", "bb"]), DEFAULT_FILL_VALUE), (np.array([5, 7]), 0.5)],
-    ids=["integers", "strings", "integers with a fill of floats"],
-)
-def test_unpack_needs_no_fill_without_negative_index(impl, ret, fill_value):
-    """Integers and strings have no missing value, and need a fill only where a row is in no group; the dtype is
-    the one the fill decides, whether a row needs it or not."""
-    actual = impl.unpack(np.array([1, 0, 1]), ret, fill_value=fill_value)
-    desired = ret[[1, 0, 1]] if fill_value is DEFAULT_FILL_VALUE else ret[[1, 0, 1]].astype(np.float64)
-    np.testing.assert_array_equal(actual, desired)
     if not is_purepy(impl):
         assert actual.dtype == desired.dtype
 
