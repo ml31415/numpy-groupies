@@ -15,7 +15,7 @@ from __future__ import annotations
 import datetime
 import numbers
 import sys
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any, NamedTuple, cast
 
 import numpy as np
@@ -242,13 +242,11 @@ def is_missing_object(value: object) -> bool:
     return isinstance(is_unequal, (bool, np.bool_)) and bool(is_unequal)
 
 
-def find_missing_objects(
-    values: npt.NDArray[np.object_], is_missing: Callable[[object], bool] = is_missing_object
-) -> npt.NDArray[np.bool_]:
-    """The mask of the missing objects of a column of values, ``is_missing`` telling one."""
+def find_missing_objects(values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
+    """The mask of the missing objects of a column of values, ``is_missing_object`` telling one."""
     try:
         # (numpy's loops over the objects, five times the python loop at 10**6 values)
         return cast("npt.NDArray[np.bool_]", (values == None) | (values != values))
     except TypeError:
         # a value whose comparison answers no flag (the NA of pandas): one by one
-        return np.fromiter((is_missing(value) for value in values), dtype=bool, count=len(values))
+        return np.fromiter((is_missing_object(value) for value in values), dtype=bool, count=len(values))
