@@ -261,6 +261,12 @@ def label_keys(
     return Grouping(group_idx, size, take, _decode_group_keys(keys, labeled, ids), names)
 
 
+def _check_rows(length: int, n_rows: int) -> None:
+    """Refuse a key or a column that has not one value per row of the data."""
+    if length != n_rows:
+        raise ValueError(LABEL_KEYS_LENGTHS.format(length=length, n_rows=n_rows))
+
+
 def _label_each_key(
     functions: GroupingFunctions,
     keys: Sequence[KeyColumn],
@@ -274,8 +280,7 @@ def _label_each_key(
     labeled: list[_LabeledKey] = []
     is_taken: list[bool] = []
     for key in keys:
-        if len(key.values) != n_rows:
-            raise ValueError(LABEL_KEYS_LENGTHS.format(length=len(key.values), n_rows=n_rows))
+        _check_rows(len(key.values), n_rows)
         span = None if label else _find_label_span(key.values, check_negative=len(keys) > 1)
         is_taken.append(span is not None)
         if span is not None:
@@ -380,12 +385,14 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
         return list(self._data)
 
     def count_rows(self) -> int | None:
-        # the length of the first column of one dimension; a mapping of none (scalars, nothing) does not tell it
-        for column in self._data.values():
-            shape = np.shape(column)
-            if len(shape) == 1:
-                return int(shape[0])
-        return None
+        # the length every column of one dimension has, as the columns of a frame have one; a scalar is broadcast
+        # by ``aggregate``, and a mapping of no column of one dimension does not tell the rows
+        lengths = [int(shape[0]) for shape in map(np.shape, self._data.values()) if len(shape) == 1]
+        if not lengths:
+            return None
+        for length in lengths[1:]:
+            _check_rows(length, lengths[0])
+        return lengths[0]
 
     def has_column(self, name: Any) -> bool:
         return isinstance(name, Hashable) and name in self._data

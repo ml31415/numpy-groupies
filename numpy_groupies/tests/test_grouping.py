@@ -253,11 +253,18 @@ _KEYS_OF_ANOTHER_LENGTH = [
     pytest.param({"x": np.array([5, 10])}, np.array(["web", "web", "store", "store"]), 4, 2, id="4 keys for 2 rows"),
     pytest.param({"x": [5, 10], "k": [0, 1]}, ["k", np.array([0, 0, 1])], 3, 2, id="a name and 3 keys for 2 rows"),
 ]
+# the columns of one dimension of a mapping have one length, as the ones of a frame: a column of another length
+# than the first is refused when the keys are labeled, whether the groupby asks for it or not
+_COLUMNS_OF_ANOTHER_LENGTH = [
+    pytest.param({"x": [5, 10], "k": [0, 0, 1]}, "k", 3, 2, id="a key column of 3 rows beside 2"),
+    pytest.param({"k": [0, 0, 1], "x": [5, 10]}, "k", 2, 3, id="a column of 2 rows beside 3"),
+    pytest.param({"k": [0, 0, 1], "y": [1, 2, 3], "x": [5, 10]}, "k", 2, 3, id="a column not asked for"),
+]
 
 
 @pytest.mark.parametrize("accessor", GROUPBY_ACCESSORS)
-@pytest.mark.parametrize(("data", "by", "length", "n_rows"), _KEYS_OF_ANOTHER_LENGTH)
-def test_groupby_refuses_key_of_another_length(data, by, length, n_rows, accessor):
+@pytest.mark.parametrize(("data", "by", "length", "n_rows"), [*_KEYS_OF_ANOTHER_LENGTH, *_COLUMNS_OF_ANOTHER_LENGTH])
+def test_groupby_refuses_key_or_column_of_another_length(data, by, length, n_rows, accessor):
     grouped = npg.groupby(data, by)
     with pytest.raises(ValueError, match=re.escape(LABEL_KEYS_LENGTHS.format(length=length, n_rows=n_rows))):
         accessor(grouped)

@@ -60,6 +60,9 @@ g["x"].sum()
 # {'key': array(['a', 'b'], dtype='<U1'), 'x': array([2., 4.])}
 ```
 
+Its columns have one length, as the ones of a frame: a column of another length is refused when the keys are labeled,
+whether it is asked for or not.
+
 A missing string (`None`, or a `nan` in an object array) is skipped as in a frame. Where a group answers a missing
 string (`first`, `last`, `min`, `max`), the column is a masked array of numpy strings, masked at those groups:
 
