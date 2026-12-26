@@ -84,13 +84,14 @@ from numpy_groupies.registry import (
 from numpy_groupies.temporal import build_temporal_op
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
+    UNTAKEN_DRIVER_FILL,
     DefaultFillMarker,
     check_requested_dtype_of_result_kinds,
     check_scalar_input,
     check_topk_input,
+    has_no_fill,
     is_complex_dtype,
     is_scalar_input,
-    is_string_dtype,
 )
 
 # input dtypes whose 'sum' output dtype depends on the input length (the
@@ -203,9 +204,9 @@ def _widen_real_into_complex(a: npt.NDArray[np.number], dtype: npt.DTypeLike) ->
 
 
 def _driver_fill(handle: KernelHandle, fill_value: AFillValue) -> AFillScalar:
-    """The fill the driver takes; an assembling driver (the collecting
-    function, which fills with a sequence) gets a placeholder."""
-    return 0.0 if handle.assembles else cast("AFillScalar", fill_value)
+    """The fill the driver takes; the driver of a function that takes no fill
+    (the sort, the collecting function) gets ``UNTAKEN_DRIVER_FILL``, which it places nowhere."""
+    return UNTAKEN_DRIVER_FILL if has_no_fill(handle.name) else cast("AFillScalar", fill_value)
 
 
 def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult]:
@@ -221,9 +222,6 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
     extra_defaults = tuple(KERNEL_ARGUMENT_DEFAULTS.get(name, default) for name, _annotation, default in extras)
     extra_arguments = tuple(zip(extra_names, extra_defaults, strict=True))
     driver_call = handle.call
-    # the sort fills no hole: its default fill becomes the scalar the driver
-    # takes
-    scalar_default_fill = func == "sort"
     # the dtype of a sum climbs with the rows of the call: they are a part of
     # the key of the plan
     is_row_count_dependent = func in _N_DEPENDENT_FUNCS
@@ -423,9 +421,6 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         extra = extra_defaults
         if kwargs and extra_names:
             extra = tuple([kwargs.pop(name, default) for name, default in extra_arguments])
-        if scalar_default_fill and fill_value is DEFAULT_FILL_VALUE:
-            # of the dtype the driver is compiled for: a number, or a string
-            fill_value = "" if is_string_dtype(getattr(a, "dtype", None)) else 0
         a = widen_strings(a, func, fill_value, dtype)
         rounds_to_float16 = False
         if not handle.assembles:

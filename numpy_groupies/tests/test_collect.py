@@ -41,20 +41,6 @@ def test_aliases(impl, func):
     np.testing.assert_array_equal(actual[1], [1.0, 2.0])
 
 
-@pytest.mark.parametrize("fill_value", [None, -1, np.nan, []], ids=["none", "int", "nan", "empty"])
-def test_fill_value(impl, fill_value):
-    # a group without values takes the fill value; an empty sequence leaves
-    # the empty sequence of the group alone
-    group_idx = np.array([0, 2, 2])
-    a = np.arange(3.0)
-    actual = impl.aggregate(group_idx, a, func="array", fill_value=fill_value)
-    if fill_value is None:
-        # the fill value is a value of its own, not a request for a default
-        assert actual[1] is None
-    else:
-        np.testing.assert_equal(actual[1], fill_value)
-
-
 @not_purepy("pure python hands out the python numbers of the values")
 @pytest.mark.parametrize("dtype", [np.float16, np.longdouble])
 def test_keeps_dtype(impl, dtype):

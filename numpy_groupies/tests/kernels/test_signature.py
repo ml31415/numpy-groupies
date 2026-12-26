@@ -30,7 +30,7 @@ from numpy_groupies.tests.kernels.helpers import (
     layer2_result,
     python_kernel_result,
 )
-from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_FOR_SIZE
+from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_FOR_SIZE, UNTAKEN_DRIVER_FILL
 
 
 def _stub_of_kernel(name):
@@ -183,7 +183,7 @@ def _uncached_jitted_caller(name):
     kernel = getattr(npg_numba, name)
 
     def caller(group_idx, a, fill_value):
-        return kernel(group_idx, a, -1, fill_value)
+        return kernel(group_idx, a, size=-1, fill_value=fill_value)
 
     return nb.njit(caller)
 
@@ -210,6 +210,22 @@ def test_fill_of_any_type_compiles_one_driver_per_result_dtype(name, values, cal
     result_and_fill_types = {(types[3].dtype, types[5]) for types in signatures}
     result_types |= {result_type for result_type, _fill_type in result_and_fill_types}
     assert result_and_fill_types == {(result_type, result_type) for result_type in result_types}
+
+
+@pytest.mark.parametrize(
+    "call",
+    [_aggregate_with_fill, _python_kernel_with_fill, _jitted_kernel_with_fill],
+    ids=["aggregate", FROM_PYTHON, FROM_JITTED],
+)
+@pytest.mark.parametrize("name, values", [("sort", INT_A.astype(np.int16)), ("array", FLOAT_A)])
+def test_driver_of_a_function_that_takes_no_fill_is_handed_one_fill(name, values, call):
+    """The driver of a function that takes no fill is handed ``UNTAKEN_DRIVER_FILL`` on every path, whatever the
+    dtype: one type of fill, not one per path.  (The rows share the driver, and each reads the signatures of the
+    rows before it too.)"""
+    call(name, values, None)
+    labels_type = nb.typeof(_UINT16_GROUP_IDX)
+    signatures = [types for types in _HANDLES[name].driver.signatures if types[0] == labels_type]
+    assert {types[5] for types in signatures} == {nb.typeof(UNTAKEN_DRIVER_FILL)}
 
 
 def _identity(function):
@@ -337,10 +353,11 @@ def _reference(name, group_idx, n_groups_requested, skip_negative_idx):
             **kwargs,
         )
         return desired.view(np.int64)
-    if name == "array":
-        # the collecting function places no fill: a group without a value
-        # holds the empty sequence, the default of the reference
-        return aggregate_ref(group_idx, values, func=name, size=size, skip_negative_idx=skip_negative_idx)
+    if name in ("array", "sort"):
+        # the collecting function and the sort take no fill: a group without
+        # a value holds the empty sequence, a skipped row of the sort its own
+        # value
+        return aggregate_ref(group_idx, values, func=name, size=size, skip_negative_idx=skip_negative_idx, **kwargs)
     return aggregate_ref(
         group_idx, values, func=name, size=size, fill_value=0, skip_negative_idx=skip_negative_idx, **kwargs
     )

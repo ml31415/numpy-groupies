@@ -42,7 +42,6 @@ from numpy_groupies.validation import (
     AXIS_GROUP_IDX_NOT_BROADCAST,
     AXIS_TOO_LARGE,
     CALLABLE_TAKES_NO_ARGUMENT,
-    FILL_NONE_NOT_HELD,
     FUNC_NOT_A_FUNCTION,
     FUNCTION_TAKES_NO_ARGUMENT,
     GROUP_IDX_TOO_MANY_DIMS,
@@ -233,6 +232,11 @@ def test_default_fill_value_of_float16_result(impl, func):
         (_first_value, object, np.nan),
         ("max", np.float16, np.nan),
         ("max", np.int32, 0),
+        # a string output holds the empty string, whatever the function (aggregate refuses a sum of strings); the
+        # collection keeps its placeholder
+        ("first", "U3", ""),
+        ("sum", "U3", ""),
+        ("array", "U3", []),
     ],
 )
 def test_default_fill_value_table(func, dtype, desired):
@@ -249,16 +253,10 @@ def test_every_function_of_registry_has_default():
         assert fill_value_key(name) in default_fill_values, name
 
 
-@pytest.mark.parametrize(["func", "fill_value"], [(np.array, None), (np.sum, -1)], ids=["array", "sum"])
-def test_fill_value(impl, func, fill_value):
+def test_fill_value(impl):
     group_idx = np.array([0, 2, 2], dtype=int)
-    actual = impl.aggregate(
-        group_idx,
-        np.arange(len(group_idx), dtype=int),
-        func=func,
-        fill_value=fill_value,
-    )
-    assert actual[1] == fill_value
+    actual = impl.aggregate(group_idx, np.arange(len(group_idx), dtype=int), func=np.sum, fill_value=-1)
+    assert actual[1] == -1
 
 
 @pytest.mark.parametrize("fills", [(5, 5.0, 5 + 0j), (5 + 0j, 5.0, 5)], ids=["int first", "complex first"])
@@ -1165,12 +1163,3 @@ def test_arg_reductions_name_position_in_input(impl):
     ):
         actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=3))
         np.testing.assert_array_equal(actual, desired, err_msg=func)
-
-
-@pytest.mark.parametrize("func", ["sum", "mean", "all", "len", "argmax", "min", "sort"])
-def test_none_is_refused_where_no_result_holds_it(impl, func):
-    """``fill_value=None`` is a value only an object answer holds; the default is ``DEFAULT_FILL_VALUE``."""
-    labels = np.array([0, 2])
-    a = np.array([1.0, 2.0])  # group 1 is never named
-    with pytest.raises(TypeError, match=re.escape(FILL_NONE_NOT_HELD)):
-        impl.aggregate(labels, a, func=func, size=3, fill_value=None)

@@ -33,8 +33,9 @@ _ROW_FILL = -7.0
 
 
 def _fill_of(func):
-    """The fill of the rows a function that answers per row skips, as the keywords of a call."""
-    return {"fill_value": _ROW_FILL} if has_one_result_per_item(func) else {}
+    """The fill of the rows a function that answers per row skips, as the keywords of a call; the sort takes
+    none."""
+    return {"fill_value": _ROW_FILL} if has_one_result_per_item(func) and func != "sort" else {}
 
 
 def _sum_of_group(values):
@@ -77,7 +78,8 @@ def test_skipped_rows_are_in_no_group(impl, rng, func, size):
 @pytest.mark.parametrize("unit", ["datetime64[D]", "timedelta64[s]"])
 def test_skipped_rows_of_temporal_values(impl, func, unit):
     """A skipped row of a temporal answer per row takes the default fill of
-    the function - a NaT for the sort and the running extremes, no duration for the running sum."""
+    the function - a NaT for the running extremes, no duration for the running
+    sum; the sort, which takes no fill, keeps its value."""
     group_idx = np.array([0, -1, 1, 0, -2, 2, 1])
     # (the mean and the median of the group 0 leave a half of a tick, cut
     # towards zero by numpy and the package alike)
@@ -114,12 +116,14 @@ def test_every_label_negative(impl, func, a, labels):
     """No group without a size, and with one the fill of every group as the
     reference fills a group of no row, in the dtype the values say.  An
     answer per row fills every row: with the caller's fill, and with the
-    default one of the function."""
+    default one of the function (the sort, which takes no fill, keeps them)."""
     is_temporal = a.dtype.kind in "mM"
     group_idx = np.array(labels)
     if has_one_result_per_item(func):
         row_fill = a[0] if is_temporal else _ROW_FILL
-        for kwargs in ({"fill_value": row_fill}, {}):
+        # (the sort takes no fill)
+        calls = ({},) if func == "sort" else ({"fill_value": row_fill}, {})
+        for kwargs in calls:
             actual = _call(impl, group_idx, a, func, skip_negative_idx=True, **kwargs)
             desired = aggregate_ref(group_idx, a, func=func, skip_negative_idx=True, **kwargs)
             assert_same_result(actual, desired, func)
@@ -248,7 +252,7 @@ def test_refused(impl, case):
             "group_idx": [0, -1, 1, 0],
             "a": np.array(["b", "zz", "a", "a"]),
             "func": "sort",
-            "desired": ["a", "", "a", "b"],
+            "desired": ["a", "zz", "a", "b"],
         },
         {
             "group_idx": [0, -1, 1, 0, -2],
@@ -485,7 +489,7 @@ def _call_kernels(group_idx, a, dates):
         npg_numba.argmax(group_idx, a, skip_negative_idx=True),
         npg_numba.cumsum(group_idx, a, fill_value=-7.0, skip_negative_idx=True),
         npg_numba.quantile(group_idx, a, 0.5, method="linear", skip_negative_idx=True),
-        npg_numba.sort(group_idx, a, fill_value=-7.0, skip_negative_idx=True),
+        npg_numba.sort(group_idx, a, skip_negative_idx=True),
         npg_numba.max(group_idx, dates, skip_negative_idx=True),
         npg_numba.sum(group_idx[group_idx >= 0], a[group_idx >= 0]),
         npg_numba.nancummax(group_idx, a, skip_negative_idx=True),
@@ -521,7 +525,8 @@ def test_kernel_skips_negative_label(call_kernels, call_kernel_refusing):
     np.testing.assert_array_equal(position, [3, -1, 2])
     np.testing.assert_array_equal(running, [1, -7, 2, 4])
     np.testing.assert_array_equal(median[[0, 2]], [2.0, 2.0])
-    np.testing.assert_array_equal(ordered, [1.0, -7.0, 2.0, 3.0])
+    # (the sort takes no fill: the skipped row keeps its value)
+    np.testing.assert_array_equal(ordered, [1.0, 10.0, 2.0, 3.0])
     np.testing.assert_array_equal(latest[[0, 2]], np.array(["2021-01-05", "2021-01-02"], "datetime64[D]"))
     # the running extremes fill a skipped row as max and min fill a group of no row
     np.testing.assert_array_equal(running_max, [1.0, np.nan, 2.0, 3.0])

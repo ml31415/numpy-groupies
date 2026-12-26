@@ -15,12 +15,12 @@ from numpy_groupies.fills import (
     check_result_fill_value,
     nan_of,
     resolve_fill_value,
+    unwrap_scalar_fill,
 )
 from numpy_groupies.functions import (
     aggregate_common_doc,
     forced_real_float_types,
     func_argument_default,
-    hands_out_values,
     has_count_result,
     has_flag_result,
     has_float_result_of_integers,
@@ -34,7 +34,6 @@ from numpy_groupies.npg_purepy.ops import (
     _ONE_PER_ITEM,
     ARITHMETIC_WARNINGS,
     _array,
-    _sort,
     _std,
     _topk,
     _var,
@@ -47,7 +46,6 @@ from numpy_groupies.registry import (
 )
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
-    FILL_NOT_A_STRING,
     GROUP_IDX_TOO_MANY_DIMS,
     LENGTH_MISMATCH_OR_SCALAR,
     MOMENTS_NOT_FOR_COMPLEX,
@@ -74,8 +72,7 @@ from numpy_groupies.validation import (
     OutOfRangeError,
     check_callable_results_are_strings,
     check_complex_dtype,
-    check_fill_kind,
-    check_filling_with_none,
+    check_fill_held,
     check_group_idx_rows,
     check_indices_in_range,
     check_integer_variance_span_overflow,
@@ -92,9 +89,9 @@ from numpy_groupies.validation import (
     object_column_refusal,
     resolve_fill_kind,
     resolve_fill_number,
+    resolve_fill_result,
     resolve_python_number_type,
     resolve_result_fill_number,
-    temporal_kind,
 )
 
 try:
@@ -169,23 +166,22 @@ def unpack(
 def _resolve_unpack_fill(ret: Sequence[Any], values_type: type, fill_value: AFillValue) -> tuple[type, Any]:
     """The python type of a gather from the results ``ret`` of ``values_type`` and the fill of its rows in no group;
     ``DEFAULT_FILL_VALUE`` for the fill where none is given and the type has no missing value. A fill of the caller
-    is read as the fill of ``first`` (``_check_fill_of_derived_result``, by numpy's rules where numpy is there)."""
+    is read as the fill of ``first`` (``_check_fill_of_derived_result``, by numpy's rules where numpy is there), one
+    of no dimension as the scalar it holds."""
+    fill_value = unwrap_scalar_fill(fill_value)
     if any(isinstance(value, list) for value in ret):
         # the lists of ``array`` and ``topk``, which hold any fill, a nan by default
         return list, nan_of(float) if fill_value is DEFAULT_FILL_VALUE else fill_value
     if fill_value is DEFAULT_FILL_VALUE:
         return values_type, nan_of(values_type) if values_type in (float, complex) else DEFAULT_FILL_VALUE
-    if fill_value is None:
-        check_filling_with_none("first")
+    # the kind of the fill against the results, of the dtype of an array of numpy as the other implementations
+    # read it
+    check_fill_held(fill_value, resolve_fill_result("first", None, getattr(ret, "dtype", values_type)))
     if values_type is str:
-        if not isinstance(fill_value, str):
-            raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
         return str, fill_value
-    # (against the dtype of an array of numpy, as the other implementations name it)
-    check_fill_kind(fill_value, getattr(ret, "dtype", values_type))
     fill_type = _widen_type_for_fill(values_type, fill_value)
     resolve_result_fill_number(fill_value, fill_type, requested=False)
-    _check_fill_of_derived_result("first", ret, fill_value, len(ret))
+    _check_fill_of_derived_result("first", ret, getattr(ret, "dtype", None), fill_value, len(ret))
     return fill_type, resolve_fill_number(fill_value, PYTHON_KINDS[fill_type])
 
 
@@ -248,7 +244,7 @@ def _widen_type_for_fill(result_type: type, fill_value: AFillValue) -> type:
     its width. A type of no number and a fill of no number leave it as it is.
     Example: integers with the fill ``2.5`` are floats, with ``2**70`` integers; flags with the fill ``1`` flags.
     """
-    fill_type = _PYTHON_TYPE_OF_KIND.get(resolve_fill_kind(fill_value) or "")
+    fill_type = _PYTHON_TYPE_OF_KIND.get(resolve_fill_kind(fill_value))
     if result_type not in _WIDENING_ORDER or fill_type is None:
         return result_type
     if result_type is bool and fill_value in (0, 1):
@@ -427,9 +423,8 @@ def _resolve_callable_result(
     if "U" in kinds and kinds <= _KINDS_NUMPY_READS_AS_STRINGS:
         # a string among the answers, the others strings too or numbers numpy would make strings of
         check_callable_results_are_strings(func, results)
+        check_fill_held(fill_value, "U")
         fill = "" if fill_value is DEFAULT_FILL_VALUE else fill_value
-        if not isinstance(fill, str):
-            raise ValueError(FILL_NOT_A_STRING.format(fill=fill))
         return [value if group in groups_with_values else fill for group, value in enumerate(ret)], None
     if not kinds <= _PYTHON_TYPE_OF_KIND.keys():
         return ret, None
@@ -464,13 +459,17 @@ def _is_flag(value: Any) -> bool:
     return isinstance(value, bool) or getattr(getattr(value, "dtype", None), "kind", None) == "b"
 
 
-def _check_fill_of_derived_result(funcname: str, vals: Sequence[Any], fill_value: AFillValue, n: int) -> None:
+def _check_fill_of_derived_result(
+    funcname: str, vals: Sequence[Any], values_dtype: Any, fill_value: AFillValue, n: int
+) -> None:
     """Refuse a fill no dtype numpy derives for these values holds, where no dtype was asked for; nothing
-    without numpy. ``n`` is the number of rows of the call, skipped ones included.
+    without numpy. ``values_dtype`` is the dtype numpy reads of them where the entry read it, ``n`` the number of
+    rows of the call, skipped ones included.
     """
     if not HAS_NUMPY:
         return
-    values_dtype = np.asarray(vals).dtype
+    if values_dtype is None:
+        values_dtype = np.asarray(vals).dtype
     if values_dtype.kind not in "biufc":
         return
     derived = resolve_output_dtype(None, funcname, values_dtype, n)
@@ -553,44 +552,20 @@ def _check_form_of_input(idx: Sequence[Any], vals: Sequence[Any], size: int | Se
         raise TypeError(NON_INTEGER_GROUP_IDX)
 
 
-def _check_kinds_of_values_and_fill(
-    funcname: str | Callable[..., AScalar],
-    vals: Sequence[Any],
-    values_dtype: Any,
-    fill_value: AFillValue,
-    is_array: bool,
-) -> None:
-    """Refuse dates and durations as the values, and a fill of another kind than the values where the entry of
-    the call did not ask it."""
-    # dates and durations: this implementation has no numpy to reach their ticks
+def _check_values_are_not_temporal(values_dtype: Any) -> None:
+    """Refuse dates and durations as the values: this implementation has no numpy to reach their ticks."""
     kind = getattr(values_dtype, "kind", None)
     if isinstance(kind, str) and kind in TEMPORAL_KINDS:
         raise NotImplementedError(TEMPORAL_VALUES_NOT_SUPPORTED)
-    # no number is a date or a duration: asked here of a callable of the caller and of values of no dtype (a
-    # python number, a sequence - of the python type of its values as well: a string is no date either)
-    if is_array and isinstance(funcname, str):
-        return
-    if values_dtype is None and temporal_kind(fill_value) is not None:
-        check_fill_kind(fill_value, _resolve_numpy_dtype(vals))
-    check_fill_kind(fill_value, values_dtype if values_dtype is not None else _infer_python_type(vals))
 
 
-def _check_values_for_function(
-    funcname: str | Callable[..., AScalar], values_type: type, vals: Sequence[Any], fill_value: AFillValue
-) -> None:
-    """Refuse values a named function does not take: strings of a function of numbers (and a fill of no string
-    for a function that hands out strings), bytes among integers, complex values of the moments."""
+def _check_values_for_function(funcname: str | Callable[..., AScalar], values_type: type, vals: Sequence[Any]) -> None:
+    """Refuse values a named function does not take: strings of a function of numbers, bytes among integers,
+    complex values of the moments."""
     if not isinstance(funcname, str):
         return
     if values_type is str:
         check_string_function(funcname)
-        if (
-            hands_out_values(funcname)
-            and fill_value is not DEFAULT_FILL_VALUE
-            and fill_value is not None
-            and not isinstance(fill_value, str)
-        ):
-            raise ValueError(FILL_NOT_A_STRING.format(fill=fill_value))
     elif values_type is int and any(isinstance(value, bytes) for value in vals):
         raise TypeError(BYTES_NOT_TAKEN)
     elif values_type is complex and funcname.removeprefix("nan") in ("skew", "kurt"):
@@ -638,14 +613,12 @@ def aggregate(
         # for its dtype
         vals = resolve_value_column(vals)
     # fill, dtype and arguments before the input, as in every implementation: of a sequence or a python number,
-    # against the dtype numpy reads of it, as of its array, where the entry asks it - for a dtype asked for, and a
-    # date or a duration as the fill (a sequence is read by numpy only there).  Each check runs once: the entry
-    # asks the values of an array and of such a sequence or number; what it cannot ask - the values of a sequence
-    # or a number numpy reads as objects, and the fill kind of a callable of the caller - is asked below, where
-    # ``is_array`` and ``values_dtype_at_entry`` say so
+    # against the dtype numpy reads of it, as of its array, where a dtype or a fill is asked for (a sequence is
+    # read by numpy only there, and once).  Each check runs once: the entry asks the values of an array and of
+    # such a sequence or number; what it cannot ask - the values numpy reads as objects or not at all - is asked
+    # below, where ``values_dtype_at_entry`` says so
     values_dtype_at_entry = getattr(vals, "dtype", None)
-    is_array = values_dtype_at_entry is not None
-    if not is_array and (dtype is not None or temporal_kind(fill_value) is not None):
+    if values_dtype_at_entry is None and (dtype is not None or fill_value is not DEFAULT_FILL_VALUE):
         values_dtype_at_entry = _resolve_sequence_dtype(funcname, vals)
     fill_value, kwargs = resolve_call_arguments(funcname, fill_value, dtype, values_dtype_at_entry, kwargs)
 
@@ -671,13 +644,18 @@ def aggregate(
         raise ValueError(LENGTH_MISMATCH_OR_SCALAR)
 
     values_dtype = _find_values_dtype(vals)
-    _check_kinds_of_values_and_fill(funcname, vals, values_dtype, fill_value, is_array)
+    _check_values_are_not_temporal(values_dtype)
     values_type = _infer_values_type(vals)
-    _check_values_for_function(funcname, values_type, vals, fill_value)
+    if values_dtype_at_entry is None:
+        # the entry asked the fill of values of no dtype by the function alone: here against the result of the
+        # function of their kind, as the entry asks it of an array
+        check_fill_held(
+            fill_value, resolve_fill_result(funcname, dtype, values_dtype if values_dtype is not None else values_type)
+        )
+    _check_values_for_function(funcname, values_type, vals)
     result_type = _resolve_result_type(funcname, values_type)
-    # a requested dtype is the one of the answer, except for the values of ``array``, kept as they are
-    requested_type = None if op is _array else python_dtype
-    fill_dtype: Any = requested_type if requested_type is not None else result_type
+    # a requested dtype is the one of the answer (``array`` takes none)
+    fill_dtype: Any = python_dtype if python_dtype is not None else result_type
     is_default_fill = fill_value is DEFAULT_FILL_VALUE
     fill_value = resolve_fill_value(funcname, fill_value, fill_dtype)
     # the kind of a fill is read from its value, whatever its type
@@ -694,12 +672,12 @@ def aggregate(
                 funcname, dtype, values_dtype if values_dtype is not None else _resolve_numpy_dtype(vals)
             )
             check_complex_dtype(_infer_python_type(vals), dtype, funcname)
-    elif isinstance(funcname, str) and not is_default_fill:
-        # a pass over the values, only for a fill of the caller's own
-        _check_fill_of_derived_result(funcname, vals, fill_value, n_rows)
+    elif isinstance(funcname, str) and not is_default_fill and values_type in _WIDENING_ORDER:
+        # a pass over the numbers, only for a fill of the caller's own
+        _check_fill_of_derived_result(funcname, vals, values_dtype_at_entry, fill_value, n_rows)
     # the python numbers of the answer: of the dtype asked for, else of the derived one widened for the fill
     # (of a callable of the caller: of its answers, below)
-    number_type = requested_type
+    number_type = python_dtype
     if dtype is None and op is not _array and isinstance(funcname, str):
         number_type = _widen_type_for_fill(result_type, fill_value)
 
@@ -710,11 +688,10 @@ def aggregate(
         kwargs = {name: _as_python_value(value) for name, value in kwargs.items()}
     # skipped rows leave after the checks; the others keep their input positions
     pos: Sequence[int] = range(n_rows)
+    # (the values of every row, which a row the sort skipped keeps)
+    rows = vals
     if skip_negative_idx and any(int(value) < 0 for value in idx):
         pos, idx, vals = _drop_skipped_rows(idx, vals)
-        if op is _sort and (fill_value is None or isinstance(fill_value, list)):
-            # a skipped row of a sort holds an empty string or zero
-            fill_value = "" if values_type is str else 0
 
     # the running nan forms keep the nan rows
     if isinstance(funcname, str) and funcname.startswith("nan") and op not in _ONE_PER_ITEM:
@@ -727,7 +704,7 @@ def aggregate(
     # a nan or an infinity that the arithmetic of a group makes is a result, not a warning
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", ARITHMETIC_WARNINGS, RuntimeWarning)
-        ret = apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows)
+        ret = apply_to_groups(pos, idx, vals, op, size, fill_value, kwargs, k, largest, n_rows, rows)
     if not isinstance(funcname, str) and dtype is None:
         callers_fill = DEFAULT_FILL_VALUE if is_default_fill else fill_value
         ret, number_type = _resolve_callable_result(funcname, ret, {int(ix) for ix in idx}, callers_fill, values_type)

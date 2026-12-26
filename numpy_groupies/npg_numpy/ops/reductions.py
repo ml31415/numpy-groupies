@@ -13,9 +13,13 @@ from numpy_groupies.dtypes import (
     minval,
     scalar_dtype,
 )
-from numpy_groupies.fills import check_boolean
 from numpy_groupies.typing import AFillScalar, AResult, AScalar
-from numpy_groupies.validation import EXACT_FLOAT64_INTEGER_LIMIT, is_scalar_input, is_string_dtype
+from numpy_groupies.validation import (
+    EXACT_FLOAT64_INTEGER_LIMIT,
+    is_scalar_input,
+    is_string_dtype,
+    resolve_result_fill_number,
+)
 
 
 def fold_at(
@@ -155,7 +159,7 @@ def all_op(
     fill_value: AScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.bool_]:
-    check_boolean(fill_value)
+    resolve_result_fill_number(fill_value, bool, requested=True)
     ret = np.full(size, fill_value, dtype=bool)
     if not fill_value:
         ret[group_idx] = True
@@ -170,7 +174,7 @@ def any_op(
     fill_value: AScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.bool_]:
-    check_boolean(fill_value)
+    resolve_result_fill_number(fill_value, bool, requested=True)
     ret = np.full(size, fill_value, dtype=bool)
     if fill_value:
         ret[group_idx] = False

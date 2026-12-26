@@ -135,7 +135,7 @@ Edge cases:
   values in it are computed in the complex dtype whose parts hold their result (`float64` values with `dtype=complex64`
   in `complex128`), their products in the float dtype of those parts (in `float64`); what they give is in
   [Complex values](#complex-values).
-- `dtype=object` is a `TypeError`, except for `array` and callables. `sort` and `topk` take no `dtype`.
+- `dtype=object` is a `TypeError`, except for callables.
 - An extreme of floats (`min`, `max`, their running and nan forms) is one of the values, exact in their dtype, also in a
   wider dtype asked for.
 - An integer result asked for in a narrower float or complex dtype is rounded twice: a `sum` of `int64` in `float32` or
@@ -156,10 +156,7 @@ Edge cases:
   checked for the range only.
 - Positions and counts take a fill by the same rule: `3.0` is taken, `3.5` is a `LossyConversionError`, an infinity an
   `OutOfRangeError`.
-- A fill of the wrong kind is a `TypeError`: one that is not a number (a string, a date among numbers); a sequence, as
-  a fill is one value, for a result with one number or flag per group; a date or a duration for a flag, a position or
-  a count, whatever the values. `array`, `sort` and `topk` have rules of their own.
-- A string fill longer than the strings widens the result, for `sort` as for `topk` and `first`.
+- A fill of a kind the result does not hold is a `TypeError`, whatever the kinds.
 - The fill is checked first, before the input (the fill of a custom callable: against its results, see
   [Custom callables](#custom-callables)).
 - [Dates and durations](#dates-and-durations), [custom callables](#custom-callables) and
@@ -225,8 +222,7 @@ Edge cases:
   they refuse it (a complex fill of real results, a nan among flags).
 - **A result of strings follows the rules of `first` of strings**: a custom callable that returns strings gives a dtype
   of strings as wide as the longest result and the fill, the empty string as the default fill, also in a `dtype=` of
-  strings asked for; a fill that is no string is a `ValueError`. A string for one group and a number for another is a
-  `TypeError`.
+  strings asked for. A string for one group and a number for another is a `TypeError`.
 - **A result of dates or durations follows the rules of `first` of them**: a custom callable that returns dates
   (durations) gives a result of dates (durations) in the dtype of its results, `NaT` as the default fill, also in a
   `dtype=` of dates or durations asked for. The fill is read as `first` reads it

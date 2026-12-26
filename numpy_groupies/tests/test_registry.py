@@ -12,7 +12,6 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies import functions, validation
 from numpy_groupies.npg_numpy.dispatching import aliasing
 from numpy_groupies.registry import (
     FuncName,
@@ -121,13 +120,6 @@ def test_registry_looks_up_unhashable_func():
     assert funcname is func
     assert impl is func
     assert temporal_op is None
-
-
-def test_functions_holding_none_match_registry():
-    """``validation`` and the registry agree that ``array`` alone is filled with None."""
-
-    assert validation.NONE_RESULT_FUNCTIONS == frozenset({"array"})
-    assert frozenset(functions.default_fill_values) - validation.NONE_RESULT_FUNCTIONS
 
 
 def test_every_function_of_package_is_declared_for_type_checker():

@@ -56,8 +56,7 @@ from numpy_groupies.validation import (
     check_callable_results_are_strings,
     check_callable_results_are_temporal,
     check_complex_dtype,
-    check_fill_kind,
-    check_filling_with_none,
+    check_fill_held,
     check_group_idx_rows,
     check_integer_variance_span_overflow,
     check_integers_fit_dtype,
@@ -68,6 +67,9 @@ from numpy_groupies.validation import (
     check_size_is_integer,
     check_string_function,
     check_topk_input,
+    resolve_dtype_result,
+    resolve_fill_result,
+    resolve_untaken_fill,
 )
 
 
@@ -438,9 +440,10 @@ _REF_WIDER_FLOATS = (np.dtype(np.float32), np.dtype(np.float64))
 _REF_WIDER_COMPLEX = (np.dtype(np.complex128),)
 
 
-def _read_fill_in(dtype: np.dtype, fill: Any) -> Any:
-    """The fill as a number of ``dtype``: a complex fill with no imaginary part is real where ``dtype`` is."""
-    if isinstance(fill, (complex, np.complexfloating)) and fill.imag == 0 and dtype.kind in "biuf":
+def _read_fill_in(dtype: npt.DTypeLike, fill: Any) -> Any:
+    """The fill as a number of ``dtype``, in any spelling: a complex fill with no imaginary part is real where
+    ``dtype`` is."""
+    if isinstance(fill, (complex, np.complexfloating)) and fill.imag == 0 and np.dtype(dtype).kind in "biuf":
         return fill.real
     return fill
 
@@ -486,6 +489,8 @@ def _resolve_fill_and_dtype(
     it where ``is_widened`` - refused where that dtype does not hold it."""
     if fill_value is DEFAULT_FILL_VALUE:
         return default_fill_value(name, out_dtype), out_dtype
+    # the kind of the fill before the dtype widens for it
+    check_fill_held(fill_value, resolve_dtype_result(out_dtype))
     if is_widened:
         out_dtype = _resolve_dtype_for_fill(out_dtype, fill_value)
     check_result_fill_value(fill_value, out_dtype, name, requested=is_requested)
@@ -793,18 +798,16 @@ def _resolve_result_fill_and_dtype(
     fill_name = cast("FuncName", name)
     is_requested = dtype is not None
     if name == "array":
-        # a sequence per group: the default fill is an empty array of the values' dtype
-        if fill_value is not DEFAULT_FILL_VALUE:
-            check_result_fill_value(fill_value, dtype or np.dtype(object), name, requested=is_requested)
-        return fill_value, dtype
+        # a sequence per group, which takes no fill: a group of no row is an empty array of the values' dtype
+        return DEFAULT_FILL_VALUE, dtype
     if name == "topk":
         # a row of k values per group, in the values' dtype (topk takes none), widened for the fill
         return _resolve_fill_and_dtype(fill_name, fill_value, values_dtype, is_widened=True, is_requested=is_requested)
+    if name == "sort":
+        # the sort takes no fill, a skipped row keeps its own value, and no dtype: the one of the values
+        return DEFAULT_FILL_VALUE, values_dtype
     if name in _REF_ONE_PER_ITEM:
         out_dtype = dtype or item_dtype
-        if fill_value is DEFAULT_FILL_VALUE and name == "sort":
-            # a skipped row of a sort holds an empty string or zero (a date: NaT, read by ``resolve_temporal_fill``)
-            return ("" if out_dtype.kind in "US" else 0), out_dtype
         return _resolve_fill_and_dtype(
             fill_name, fill_value, out_dtype, is_widened=dtype is None, is_requested=is_requested
         )
@@ -900,7 +903,7 @@ def _refuse_integer_result_out_of_range(
     name: str, results: dict[int, Any], positions: dict[int, Any], dtype: npt.DTypeLike | None
 ) -> None:
     """Refuse an integer answer the requested integer dtype cannot hold."""
-    if dtype is None or np.dtype(dtype).kind not in "iu" or name == "array":
+    if dtype is None or np.dtype(dtype).kind not in "iu":
         return
     if name in _REF_ONE_PER_ITEM:
         rows = sorted(
@@ -1035,10 +1038,8 @@ def _check_call_before_the_loop(
     # fill, dtype and arguments before labels and values, in the entry step of the implementations; the loop
     # reads the fill as the caller gave it, in the dtype of its result
     _, kwargs = resolve_call_arguments(func if is_callers else name, fill_value, dtype, values_dtype, kwargs)
-    if is_callers and fill_value is None:
-        # None fills the result of no callable of the caller, whatever its name: the entry takes it from one named
-        # "array" (``registry.fill_value_key``)
-        check_filling_with_none("")
+    # (the sort takes no fill: its placeholder is its default)
+    fill_value = resolve_untaken_fill(name, fill_value)
     if a.dtype.kind == "O":
         # a list numpy reads as objects has no dtype of its own: it is read with the values, after the fill
         a = resolve_value_column(a)
@@ -1059,9 +1060,9 @@ def _check_call_before_the_loop(
         group_idx, a.shape[-1] if a.ndim == 1 or axis is not None else None, size, skip_negative_idx, order
     )
     if values_dtype is None:
+        check_fill_held(fill_value, resolve_fill_result(func if is_callers else name, dtype, a.dtype))
         check_requested_dtype(name, dtype, a.dtype)
         if not is_callers:
-            check_fill_kind(fill_value, a.dtype)
             check_complex_dtype(a.dtype, dtype, name)
 
     if name == "topk":
@@ -1166,10 +1167,10 @@ def aggregate_ref(
     _refuse_integer_result_out_of_range(name, results, positions, dtype)
 
     if name == "array":
-        # a sequence per group, built element by element; the default fill is an empty array of the values' dtype
+        # a sequence per group, built element by element; a group of no row is an empty array of the values' dtype
         flat = np.empty(n_groups, dtype=object)
         for group in range(n_groups):
-            flat[group] = np.empty(0, dtype=a.dtype) if fill_value is DEFAULT_FILL_VALUE else fill_value
+            flat[group] = np.empty(0, dtype=a.dtype)
         for group, value in results.items():
             flat[group] = value
         return flat.reshape(out_shape, order=order)
@@ -1182,10 +1183,10 @@ def aggregate_ref(
         return top_values
 
     if name in _REF_ONE_PER_ITEM:
-        # one slot per input item; skipped rows take the fill
+        # one slot per input item; skipped rows take the fill, those of the sort, which takes none, their own value
         per_item = np.empty(a.shape, dtype=out_dtype)
         if rows.size < a.size:
-            per_item[~in_group] = fill
+            per_item[~in_group] = a[~in_group] if name == "sort" else fill
         for group, values in results.items():
             per_item[positions[group]] = values
         if len(out_shape) > 1:
@@ -1199,7 +1200,6 @@ def aggregate_ref(
         results_dtype = (
             np.dtype(dtype) if dtype is not None else _resolve_callers_dtype(func, list(results.values()), a.dtype)
         )
-        check_fill_kind(fill_value, results_dtype, CALLABLE_RESULTS_SUBJECT)
         if results_dtype.kind in TEMPORAL_KINDS:
             # dates or durations: filled as first of them, in their dtype
             fill = resolve_temporal_fill(

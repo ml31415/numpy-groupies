@@ -12,7 +12,6 @@ from numpy_groupies.registry import call_on_no_values
 from numpy_groupies.temporal import resolve_temporal_fill
 from numpy_groupies.typing import AFillValue, AScalar
 from numpy_groupies.validation import (
-    ARRAY_FILL_NOT_EMPTY,
     CALLABLE_RESULTS_SUBJECT,
     INTEGER_KINDS,
     STRING_KINDS,
@@ -114,20 +113,13 @@ def blocks_to_object_array(
     fill_value: AScalar | Sequence[AScalar] | None,
 ) -> npt.NDArray[np.object_]:
     """The blocks as an object array, one sequence per group, built element by element (``np.asanyarray``
-    would stack equal-length blocks). Empty groups take the fill. The numba implementation collects with it too.
+    would stack equal-length blocks). An empty group holds its empty block: ``array`` takes no fill, and
+    ``fill_value`` is its placeholder. The numba implementation collects with it too.
     """
-    if fill_value is not None and not (
-        np.isscalar(fill_value) or (isinstance(fill_value, Sequence) and len(fill_value) == 0)
-    ):
-        raise ValueError(ARRAY_FILL_NOT_EMPTY)
     blocks = list(blocks)
     ret = np.empty(len(blocks), dtype=object)
     for g, block in enumerate(blocks):
         ret[g] = block
-    if fill_value is None or np.isscalar(fill_value):
-        for g, block in enumerate(blocks):
-            if len(block) == 0:
-                ret[g] = fill_value
     return ret
 
 

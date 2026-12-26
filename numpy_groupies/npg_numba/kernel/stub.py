@@ -19,19 +19,17 @@ from numpy_groupies.functions import Extras, ExtraValue, func_extras
 from numpy_groupies.npg_numba.jit import register_overload
 from numpy_groupies.npg_numba.kernel.checks import (
     FLAT_INPUT,
-    NO_FILL_REFUSAL,
     NUMERIC_VALUES,
     cast_fill,
+    check_fill_type,
     check_input_lengths,
     check_size_type,
-    is_integer_fill_type,
     plan_fill,
     resolve_array_type,
     resolve_default_driver_fill,
     resolve_default_fill,
     resolve_fill_plan,
     resolve_fill_type,
-    resolve_fill_type_kind,
     resolve_kernel_inputs,
     resolve_numpy_dtype,
     take_fill,
@@ -53,16 +51,16 @@ from numpy_groupies.validation import (
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
     TEMPORAL_KINDS,
-    check_fill_kind,
+    check_fill_held,
     check_position_or_count_fill,
     check_size_is_integer,
     check_string_function,
-    fill_kind_refusal,
     is_beyond_float_range,
     is_integer_dtype,
     is_numeric_dtype,
     is_string_dtype,
-    position_or_count_refusal,
+    resolve_fill_result,
+    resolve_untaken_fill,
 )
 
 # the defaults of the own arguments of the operations, as in
@@ -105,7 +103,6 @@ def _python_prologue(
     rule: Callable[[nb.types.Type], tuple[np.dtype, np.dtype]],
     fill_default: AScalar,
     default_is_nat: bool,
-    reject_fill: bool,
     stub_name: str,
 ) -> _PythonPrologue:
     """The python half of a call of a kernel: the arrays, the dtypes and the
@@ -116,9 +113,6 @@ def _python_prologue(
     def resolve(group_idx: Any, a: Any, size: int, fill_value: AFillScalar | None) -> _PythonCall:
         # a fill of no dimension is the scalar it holds, as for aggregate()
         fill_value = cast("AFillScalar | None", unwrap_scalar_fill(fill_value))
-        if fill_value is DEFAULT_FILL_VALUE:
-            # the marker of aggregate()'s default asks for the kernel's own
-            fill_value = None
         group_idx, a = resolve_kernel_inputs(group_idx, a)
         if a.dtype.kind in TEMPORAL_KINDS:
             temporal_gate(stub_name, a.dtype)
@@ -128,20 +122,21 @@ def _python_prologue(
             # for ``aggregate()`` - compiled code knows the type of the result
             # alone, and refuses the fill
             a = widen_strings(a, stub_name, fill_value, None)
-        # the kind of the fill before any conversion, as the typing function
-        # asks it
-        check_fill_kind(fill_value, a.dtype)
-        # (a date or a duration as a position or a count is refused in the
-        # words of the other fills of a kernel)
-        check_position_or_count_fill(stub_name, fill_value, is_kernel=True)
-        if reject_fill and fill_value is not None:
-            # this driver cannot place a fill value - refusing is clearer than
-            # silently ignoring the argument
-            raise ValueError(NO_FILL_REFUSAL.format(name=stub_name))
+        if fill_value is not None:
+            # a kernel that takes no fill refuses one, and takes its placeholder for the default
+            fill_value = cast("AFillScalar | None", resolve_untaken_fill(stub_name, fill_value))
+        if fill_value is DEFAULT_FILL_VALUE:
+            # the marker of aggregate()'s default asks for the kernel's own
+            fill_value = None
+        if fill_value is not None:
+            # the kind of the fill before any conversion, as for aggregate()
+            # and as the typing function asks it of its type
+            check_fill_held(fill_value, resolve_fill_result(stub_name, None, a.dtype))
+            check_position_or_count_fill(stub_name, fill_value)
         _check_input_lengths(group_idx, a)
         out_dtype, aux_dtype = rule(resolve_array_type(a.dtype))
         if fill_value is None:
-            fill_value = resolve_default_driver_fill(fill_default, out_dtype)
+            fill_value = resolve_default_driver_fill(stub_name, fill_default, out_dtype)
         elif out_dtype.kind in TEMPORAL_KINDS:
             fill_value = temporal_fill_scalar(fill_value, out_dtype, default_is_nat)
         else:
@@ -168,7 +163,6 @@ def _typing_prologue(
     rule: Callable[[nb.types.Type], tuple[np.dtype, np.dtype]],
     fill_default: AScalar,
     default_is_nat: bool,
-    reject_fill: bool,
     stub_name: str,
     tick: Callable[..., Any] | None = None,
 ) -> _TypingPrologue:
@@ -210,17 +204,9 @@ def _typing_prologue(
         # the kind before the fit; a complaint about the fill is the exception
         # of the package (numba hands it on), with the type where the python
         # call names the value
-        fill_type = resolve_fill_type(fill_value)
-        fill_kind = resolve_fill_type_kind(fill_type)
-        if fill_kind in ("M", "m") and (a_dtype is None or a_dtype.kind != fill_kind):
-            raise fill_kind_refusal(f"fill_value {fill_type}", fill_kind, a_dtype)
-        # the fill of a position and of a count is an integer, as the python
-        # half asks of the value - here a type, in the same words
-        refusal = position_or_count_refusal(stub_name)
-        if refusal is not None and not is_integer_fill_type(fill_value):
-            raise TypeError(refusal.format(func=stub_name, fill=fill_type))
-        if reject_fill and not _is_default_fill_type(fill_value):
-            raise nb.TypingError(NO_FILL_REFUSAL.format(name=stub_name))
+        if not _is_default_fill_type(fill_value):
+            resolve_untaken_fill(stub_name, resolve_fill_type(fill_value))
+            check_fill_type(resolve_fill_type(fill_value), resolve_fill_result(stub_name, None, a_dtype))
         if temporal and tick is not None:
             # the tick kernel answers the ticks - viewed back into the unit -
             # and fills with a tick
@@ -231,8 +217,8 @@ def _typing_prologue(
             plan = plan_temporal_fill(fill_value, out_dtype, default_is_nat)
             return out_dtype, aux_dtype, default_tick, fit_temporal_tick, plan
         out_dtype, aux_dtype = rule(a)
-        if reject_fill or _is_default_fill_type(fill_value):
-            return out_dtype, aux_dtype, resolve_default_driver_fill(fill_default, out_dtype), take_fill, ()
+        if _is_default_fill_type(fill_value):
+            return out_dtype, aux_dtype, resolve_default_driver_fill(stub_name, fill_default, out_dtype), take_fill, ()
         if out_dtype.kind in TEMPORAL_KINDS:
             default_fill = resolve_default_fill(fill_default, out_dtype)
             # (the default of the answer is the value whose type the tick takes)
@@ -241,7 +227,7 @@ def _typing_prologue(
         filled_dtype, fit, plan = plan_fill(fill_value, out_dtype)
         if filled_dtype != out_dtype:
             aux_dtype = np.promote_types(aux_dtype, filled_dtype)
-        return filled_dtype, aux_dtype, resolve_default_driver_fill(fill_default, filled_dtype), fit, plan
+        return filled_dtype, aux_dtype, resolve_default_driver_fill(stub_name, fill_default, filled_dtype), fit, plan
 
     return prepare
 
@@ -454,7 +440,6 @@ def make_stub(
     rule: Callable[[nb.types.Type], tuple[np.dtype, np.dtype]],
     fill_default: AScalar,
     doc: str | None,
-    reject_fill: bool = False,
     tick: Callable[..., Any] | None = None,
     tick_python: Callable[..., Any] | None = None,
     string_driver: Callable[..., Any] | None = None,
@@ -476,8 +461,8 @@ def make_stub(
     # a nan fill of dates or durations is the kernel's default, as for
     # aggregate()
     default_is_nat = fill_default != fill_default
-    resolve = _python_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name)
-    prepare = _typing_prologue(rule, fill_default, default_is_nat, reject_fill, stub_name, tick)
+    resolve = _python_prologue(rule, fill_default, default_is_nat, stub_name)
+    prepare = _typing_prologue(rule, fill_default, default_is_nat, stub_name, tick)
     stub, typing = _kernel_builder(func_extras(stub_name))(
         stub_name, driver, call, resolve, prepare, tick, tick_python, default_is_nat, string_driver, integer_driver
     )

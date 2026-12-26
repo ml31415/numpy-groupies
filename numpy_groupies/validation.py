@@ -75,27 +75,24 @@ LENGTH_MISMATCH_OR_SCALAR = f"{LENGTH_MISMATCH}, or a can be scalar"
 
 # kind letters, named here so that no numpy import is needed
 TEMPORAL_KINDS = "Mm"
-# kinds a dtype states itself (an object column does not)
-KNOWN_KINDS = "biufcMm"
-KIND_WORDS = {
-    "M": "date",
-    "m": "duration",
-    # the word of the values: the fill of a sum of flags is a number
-    "b": "number",
-    "i": "number",
-    "u": "number",
-    "f": "number",
-    "c": "number",
-    "O": "object",
-    "U": "text",
-    "S": "text",
-}
+KIND_WORDS = {"M": "date", "m": "duration"}
+
+# the kinds of a fill no dtype of numpy has (``resolve_fill_kind``): a sequence, None, and a value of no kind
+# numpy names, an object (a ``Decimal``, a ``Fraction``, an object of the caller's)
+SEQUENCE_KIND = "sequence"
+NONE_KIND = "None"
+OBJECT_KIND = "O"
+# the results that are no values of a dtype: the position of a row, a count of rows, and a result of a kind
+# decided after the input (of a callable of the caller before it ran, of values of no dtype yet)
+POSITION_RESULT = "position"
+COUNT_RESULT = "count"
+UNKNOWN_RESULT = "unknown"
 
 # the fill value of a call
-FILL_NOT_BOOLEAN = "Value not boolean"
-# TypeError: a type the result does not hold; OutOfRangeError: out of its range
-FILL_NOT_HELD = "fill_value {fill!r} is {fill_word}, which a result of {dtype} does not hold"
+# TypeError: a fill of a kind the result does not hold (``HELD_FILL_KINDS``); OutOfRangeError: out of its range
+FILL_NOT_HELD = "fill_value {fill!r} is {fill_word}, which a result of {result} does not hold"
 FILL_OUT_OF_RANGE = "fill_value {fill!r} is out of the range of {dtype}, {low} to {high}"
+# a fill of a kind, and a result of a kind, in the words of ``FILL_NOT_HELD``; a value of no kind by its type
 FILL_WORDS = {
     "b": "a flag",
     "i": "an integer",
@@ -104,32 +101,35 @@ FILL_WORDS = {
     "c": "a complex number",
     "U": "a string",
     "S": "a byte string",
+    "M": "a date",
+    "m": "a duration",
+    SEQUENCE_KIND: "a sequence",
+    NONE_KIND: "no value",
+}
+RESULT_WORDS = {
+    "b": "flags",
+    "i": "integers",
+    "u": "integers",
+    "f": "floats",
+    "c": "complex numbers",
+    "U": "strings",
+    "M": "dates",
+    "m": "durations",
+    OBJECT_KIND: "objects",
+    POSITION_RESULT: "positions",
+    COUNT_RESULT: "counts",
+    UNKNOWN_RESULT: "values",
 }
 # a float among integers or flags is taken where it is whole
 FILL_NOT_WHOLE = "fill_value {fill!r} is no whole number, which a result of {dtype} does not hold"
-FILL_NOT_CONVERTIBLE = "fill_value must be convertible into {dtype}"
 MOMENTS_NOT_FOR_COMPLEX = "the skewness and the kurtosis are not defined for complex values"
-# the fill of a position or a count: TypeError for no number, LossyConversionError for no whole one
+# the fill of a position or a count that is no whole number: LossyConversionError, an infinity OutOfRangeError
 FILL_NOT_POSITION = "{func} answers the position of a row - fill_value must be an integer, not {fill!r}"
 FILL_NOT_COUNT = "{func} answers a count of rows - fill_value must be an integer, not {fill!r}"
-# a date or a duration as the fill of a position or a count
-FILL_TEMPORAL_NOT_POSITION_OR_COUNT = (
-    "aggregate {func!r} answers the {result} of every group, not a temporal value - "
-    "fill_value {fill!r} is a {what}, which names no {result}"
-)
-# a date or a duration among values of another kind, or among results of a callable of the caller
-FILL_NOT_A_VALUE_OF_THESE = (
-    "{fill} is a {fill_kind}, {subject} are {value_word}s ({dtype}) - a {fill_kind} is no {value_word}"
-)
 # the subjects of the fill messages: the fill of a named function is read in the values, the one of a
 # callable of the caller in its results
 VALUES_SUBJECT = "the values"
 CALLABLE_RESULTS_SUBJECT = "the results of the callable"
-# the fill of dates or durations: one of their kind, a whole tick of their unit, or a nan
-FILL_NOT_A_TEMPORAL_VALUE = (
-    "fill_value {fill!r} is {fill_word}, which names no {value_word} of {dtype} - "
-    "the fill of {value_word}s is a {value_word}, an integer tick of their unit or a nan"
-)
 # the results of a callable of the caller of dates or durations: of one kind and one unit
 CALLABLE_RESULT_NOT_OF_TEMPORAL_DTYPE = (
     "the callable {func} answers {value_word}s of {dtype}, and a result of {value_word}s holds {value_word}s of "
@@ -194,14 +194,15 @@ DTYPE_TEMPORAL_KEPT = (
 DTYPE_STRING_NOT_TAKEN = (
     "{func} of {values} values answers no string - dtype {dtype} is the dtype of a function that hands out strings"
 )
-# sort and topk take no dtype, like numpy's sort and partition
+# sort, topk and array take no dtype, like numpy's sort and partition
 DTYPE_NOT_TAKEN = (
     "{func} answers in the dtype of the values and takes no dtype, not {dtype} - cast or view the answer instead"
 )
-# only 'array' and callables answer objects
-DTYPE_OBJECT_NOT_TAKEN = (
-    "{func} answers no objects - dtype {dtype} is the dtype of func='array' and of a callable of the caller's own"
-)
+# sort and array take no fill: a row of the sort in no group keeps its own value, a group of array of no row is the
+# empty array
+FILL_NOT_TAKEN = "{func} takes no fill_value, not {fill!r} - leave it out"
+# only callables of the caller answer objects
+DTYPE_OBJECT_NOT_TAKEN = "{func} answers no objects - dtype {dtype} is the dtype of a callable of the caller's own"
 # a dtype of a non-native byte order asked for: no result is computed in it
 DTYPE_NOT_NATIVE_ORDER = (
     "dtype {dtype} is of a non-native byte order, in which no result is computed - ask for {native} and cast the "
@@ -224,10 +225,6 @@ ONE_PER_ITEM_NO_PLACE = (
 TOPK_NEEDS_FLAT_GROUP_IDX = "the topk needs a flat group index, because its answer is a matrix with a row per group"
 TOPK_K_NOT_WHOLE = "k must be a whole number of values, got {k!r}"
 TOPK_K_NEGATIVE = "k must not be negative, got {k}"
-FILL_NONE_NOT_HELD = (
-    "fill_value=None fills an object result, which is what func='array' returns and no other function does "
-    "(the default of a function is asked for with DEFAULT_FILL_VALUE)"
-)
 
 # the shape of the input along an axis, and of a size per output dimension
 VALUES_NOT_ONE_DIMENSIONAL = "a must be scalar or 1 dimensional, use .ravel to flatten. Alternatively specify axis."
@@ -242,7 +239,6 @@ NAN_VERSION_SCALAR = "nan-version not supported for scalar input."
 MEAN_OF_SCALAR = "cannot take mean with scalar a"
 VARIANCE_OF_SCALAR = "cannot take variance with scalar a"
 DTYPE_UNDETERMINED = "Can not determine dtype of {value!r}"
-ARRAY_FILL_NOT_EMPTY = "fill_value must be None, a scalar or an empty sequence"
 COMPLEX_NOT_COMPARABLE = "can not compare float with complex"
 
 # the names of the functions, and what an implementation has of them
@@ -379,7 +375,6 @@ OBJECT_COLUMN_NOT_STRINGS = (
 STRING_DTYPE_NEEDED = "the dtype of a result of strings is one of strings, not {dtype}"
 STRING_DTYPE_TOO_NARROW = "the dtype {dtype} is narrower than the strings of the values ({width} characters)"
 FILL_IS_STRING_OF_ARRAY = "the fill value is the element of an array of strings - hand it over as str(value)"
-FILL_NOT_A_STRING = "the fill value of a result of strings is a string, not {fill!r}"
 CALLABLE_RESULT_NOT_A_STRING = (
     "the callable {func} answers strings, and a result of strings holds strings alone, not {value!r}"
 )
@@ -389,12 +384,13 @@ FILL_STRING_TOO_LONG = "the fill value {fill!r} is longer than the strings of th
 INTEGER_KINDS = "iu"
 NUMERIC_KINDS = "iufcb"
 
-# the functions whose result holds a None
-NONE_RESULT_FUNCTIONS = frozenset({"array"})
-# the functions that answer in the dtype of the values and take no dtype
-VALUES_DTYPE_FUNCTIONS = frozenset({"sort", "topk"})
-# the functions whose fill is no single value of a group
-OWN_FILL_SHAPE_FUNCTIONS = NONE_RESULT_FUNCTIONS | {"sort"}
+# the functions that answer in the dtype of the values and take no dtype (array: the items of its groups)
+VALUES_DTYPE_FUNCTIONS = frozenset({"sort", "topk", "array"})
+# the functions that take no fill: their default and its placeholder, an empty sequence, mean nothing
+FILL_NOT_TAKEN_FUNCTIONS = frozenset({"sort", "array"})
+# the fill a numba driver of a function that takes no fill is handed (the drivers share one call shape) and places
+# nowhere: one value of one type on every path, so the driver is compiled for one type of fill
+UNTAKEN_DRIVER_FILL = 0.0
 
 # integers beyond 2**53 round in float64 (2**53 itself is exact)
 EXACT_FLOAT64_INTEGER_LIMIT = 2**53
@@ -735,8 +731,16 @@ def resolve_python_number_type(dtype: npt.DTypeLike | None) -> type | None:
     raise TypeError(PUREPY_DTYPE_NOT_PYTHON_NUMBER.format(dtype=dtype))
 
 
-def resolve_fill_kind(value: Any) -> str | None:
-    """The numpy kind of a scalar fill value, or ``None`` for a sequence, an array, ``None`` or an object."""
+def resolve_fill_kind(value: Any) -> str:
+    """The kind of a fill value, the one reader of it: the numpy kind of a number, a string, a date or a
+    duration, of python and of numpy alike (an array of no dimension the kind of its dtype); ``SEQUENCE_KIND``
+    for a sequence and an array, ``NONE_KIND`` for ``None``, and ``OBJECT_KIND`` for a value of no kind numpy
+    names (a ``Decimal``, a ``Fraction``, an object of the caller's): such a value is decided here alone.
+
+    Example: ``3`` and ``np.int8(3)`` are ``i``, ``np.datetime64(1, "D")`` is ``M``, ``[1, 2]`` a sequence.
+    """
+    if value is None:
+        return NONE_KIND
     kind = temporal_kind(value)
     if kind is not None:
         return kind
@@ -744,9 +748,11 @@ def resolve_fill_kind(value: Any) -> str | None:
         if isinstance(value, python_type):
             return python_kind
     numpy_kind = getattr(getattr(value, "dtype", None), "kind", None)
-    if isinstance(numpy_kind, str) and not hasattr(value, "__len__"):
+    if isinstance(numpy_kind, str) and getattr(value, "ndim", 0) == 0:
         return numpy_kind
-    return None
+    if isinstance(value, Sequence) or numpy_kind is not None:
+        return SEQUENCE_KIND
+    return OBJECT_KIND
 
 
 def name_numpy_dtype(dtype: npt.DTypeLike) -> str:
@@ -799,95 +805,128 @@ def tick_range_refusal(fill: Any) -> OutOfRangeError:
     return OutOfRangeError(FILL_OUT_OF_RANGE.format(fill=fill, dtype="int64", low=low, high=high))
 
 
-def temporal_fill_refusal(fill_value: Any, a_dtype: Any) -> TypeError:
-    """The complaint about a fill of dates or durations that names none (a fraction, a string, a sequence)."""
-    fill_kind = resolve_fill_kind(fill_value)
-    if fill_kind is not None:
-        fill_word = FILL_WORDS.get(fill_kind, "a value")
-    else:
-        fill_word = "a sequence" if hasattr(fill_value, "__len__") else "a value"
+# the kinds of fill each result holds, a row per result: a kind of values (numpy's kind of their dtype), or a
+# result that is no values of a dtype.  What a row holds is still decided by its value after it: a number in the
+# range of the dtype, a float whole among integers, flags, positions and counts, a string no longer than the
+# strings of a result that does not widen, a date or a duration in a whole number of ticks of the unit
+_REAL_FILL_KINDS = frozenset("biuf")
+_EVERY_FILL_KIND = frozenset({*FILL_WORDS, OBJECT_KIND})
+HELD_FILL_KINDS: dict[str, frozenset[str]] = {
+    "b": _REAL_FILL_KINDS,
+    "i": _REAL_FILL_KINDS,
+    "u": _REAL_FILL_KINDS,
+    "f": _REAL_FILL_KINDS,
+    "c": _REAL_FILL_KINDS | {"c"},
+    "U": frozenset("U"),
+    # a date (a duration) of any unit, or an integer tick of their unit
+    "M": frozenset("Mbiu"),
+    "m": frozenset("mbiu"),
+    POSITION_RESULT: _REAL_FILL_KINDS,
+    COUNT_RESULT: _REAL_FILL_KINDS,
+    # an object result holds any value but None, which no result holds
+    OBJECT_KIND: _EVERY_FILL_KIND - {NONE_KIND},
+    UNKNOWN_RESULT: _EVERY_FILL_KIND - {NONE_KIND},
+}
+# the kind of the numbers a result takes a fill for (``resolve_fill_number``), where it is no kind of values
+_NUMBER_KIND_OF_RESULT = {POSITION_RESULT: "i", COUNT_RESULT: "i"}
+
+
+def describe_fill(fill: object, fill_kind: str) -> str:
+    """A fill of a kind (``resolve_fill_kind``) in the words of the complaints, the one place that words it: a
+    value of no kind by the name of its type (``a Decimal``)."""
+    name = type(fill).__name__
+    return FILL_WORDS.get(fill_kind) or f"{'an' if name[0] in 'AEIOUaeiou' else 'a'} {name}"
+
+
+def fill_kind_refusal(fill: object, fill_kind: str, result: str) -> TypeError:
+    """The complaint about a fill of a kind the result does not hold: ``fill`` as it is (in compiled code its
+    type), its kind and the result in words.  Compiled code raises its words where the value decides."""
     return TypeError(
-        FILL_NOT_A_TEMPORAL_VALUE.format(
-            fill=fill_value, fill_word=fill_word, value_word=KIND_WORDS[a_dtype.kind], dtype=a_dtype.name
-        )
+        FILL_NOT_HELD.format(fill=fill, fill_word=describe_fill(fill, fill_kind), result=RESULT_WORDS[result])
     )
 
 
-def fill_kind_refusal(
-    fill: str, fill_kind: str, a_dtype: Any, a_kind: str | None = None, subject: str = VALUES_SUBJECT
-) -> TypeError:
-    """The complaint about a fill of one kind among values of another (``subject``: among the results of a
-    callable).
+def check_fill_kind(fill: object, fill_kind: str, result: str) -> None:
+    """Refuse a fill of a kind the result does not hold (``HELD_FILL_KINDS``) with one ``TypeError``, whatever the
+    kinds: the one check of the kind of a fill, asked of a value (``check_fill_held``) and, in compiled code, of
+    the type of one.  ``result`` is a kind of values or one of the results that are none (``POSITION_RESULT``).
 
-    ``fill`` is the subject of the sentence; ``a_kind`` the kind of the values where the
-    caller had to look it up (a python type has no dtype).
+    Example: a string among integers, a date among flags, a sequence among floats and None among strings are
+    refused; an integer among dates (a tick) is taken.
     """
-    fill_word = KIND_WORDS[fill_kind]
-    kind = a_kind if a_kind is not None else getattr(a_dtype, "kind", None)
-    value_word = KIND_WORDS.get(kind if isinstance(kind, str) else "?", "value")
-    return TypeError(
-        FILL_NOT_A_VALUE_OF_THESE.format(
-            fill=fill,
-            fill_kind=fill_word,
-            subject=subject,
-            value_word=value_word,
-            dtype=getattr(a_dtype, "name", None) or getattr(a_dtype, "__name__", None) or "no dtype",
-        )
-    )
+    if fill_kind not in HELD_FILL_KINDS[result]:
+        raise fill_kind_refusal(fill, fill_kind, result)
 
 
-def check_fill_kind(fill_value: AFillValue, a_dtype: Any, subject: str = VALUES_SUBJECT) -> None:
-    """Refuse a date or a duration as the fill of values that hold neither.
+def check_fill_held(fill_value: AFillValue, result: str) -> None:
+    """Refuse a fill value of a kind the result does not hold (``check_fill_kind``), its kind decided by its value
+    (``resolve_fill_number``: ``3+0j`` among floats is a float, a nan among dates their NaT) and read by
+    ``resolve_fill_kind``.  The default is held by every result.
 
-    Asked of the dtype of the values, not of the answer: numpy would cast it into ticks. A callable of the
-    caller decides the kind of its results: asked of their dtype, ``subject`` names them.
+    Example: ``"x"`` and ``[1, 2]`` are refused for the sum of integers, ``1+0j`` is taken; ``1.5`` is taken by
+    the kind, and refused by the value where the result is an integer one.
     """
-    fill_kind = temporal_kind(fill_value)
-    if fill_kind is None:
+    if fill_value is DEFAULT_FILL_VALUE:
         return
-    kind = getattr(a_dtype, "kind", None)
-    if not isinstance(kind, str):
-        # no dtype: the python type of the values, where one exists
-        kind = PYTHON_KINDS.get(a_dtype, "") if isinstance(a_dtype, type) else ""
-    if kind not in KNOWN_KINDS or kind == fill_kind:
-        return
-    raise fill_kind_refusal(f"fill_value {fill_value!r}", fill_kind, a_dtype, kind, subject)
+    number = resolve_fill_number(fill_value, _NUMBER_KIND_OF_RESULT.get(result, result))
+    check_fill_kind(fill_value, resolve_fill_kind(number), result)
 
 
-def check_filling_with_none(key: str) -> None:
-    """Refuse ``None`` as fill except for ``func='array'``; ``key`` is the name in the fill value table."""
-    if key not in NONE_RESULT_FUNCTIONS:
-        raise TypeError(FILL_NONE_NOT_HELD)
+def resolve_fill_result(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None) -> str:
+    """The row of ``HELD_FILL_KINDS`` the fill of a call is asked of before the input: the result the function
+    decides (a position, a count, a flag), else the kind of the dtype asked for, else
+    the kind of the result of the function of the values (``resolve_result_kind``).  The result of a callable of
+    the caller and of values of no dtype yet is decided after the input (``UNKNOWN_RESULT``).
 
-
-def check_fill_is_one_value(func_name: object, fill_value: AFillValue, dtype: npt.DTypeLike) -> None:
-    """Refuse a fill that is no single value of a numeric or flag result: a sequence,
-    or a date or a duration for a flag.  ``sort``, ``array`` and callables are not asked.
-
-    Example: ``fill_value=[1, 2]`` for ``sum`` or ``topk`` is a ``TypeError``.
+    Example: the argmax of anything is a position, the mean of integers floats, the first of strings with
+    ``dtype=float`` floats.
     """
-    if function_spec(func_name) is None or func_name in OWN_FILL_SHAPE_FUNCTIONS:
-        return
-    is_flag = has_flag_result(func_name)
-    result_kind = "b" if is_flag else resolve_dtype_kind(dtype)
-    if result_kind not in NUMERIC_KINDS:
-        return
-    ndim = getattr(fill_value, "ndim", None)
-    fill_kind = temporal_kind(fill_value)
-    if (ndim is not None and ndim > 0) or (
-        ndim is None and isinstance(fill_value, Sequence) and not isinstance(fill_value, (str, bytes))
-    ):
-        fill_word = "a sequence"
-    elif is_flag and fill_kind is not None:
-        fill_word = f"a {KIND_WORDS[fill_kind]}"
-    else:
-        return
-    dtype_name = "bool" if is_flag else name_numpy_dtype(dtype)
-    raise TypeError(FILL_NOT_HELD.format(fill=fill_value, fill_word=fill_word, dtype=dtype_name))
+    if not isinstance(func, str):
+        return UNKNOWN_RESULT if dtype is None else resolve_dtype_result(dtype)
+    if has_position_result(func):
+        return POSITION_RESULT
+    if has_count_result(func):
+        return COUNT_RESULT
+    if has_flag_result(func):
+        return "b"
+    if dtype is not None and func not in VALUES_DTYPE_FUNCTIONS:
+        return resolve_dtype_result(dtype)
+    if values_dtype is None:
+        return UNKNOWN_RESULT
+    kind = resolve_dtype_kind(values_dtype)
+    return resolve_result_kind(func, kind) if kind in NUMERIC_KINDS else resolve_dtype_result(values_dtype)
+
+
+def resolve_dtype_result(dtype: npt.DTypeLike) -> str:
+    """The row of ``HELD_FILL_KINDS`` of a result of ``dtype``: the kind of the dtype, or a result decided after
+    the input (``UNKNOWN_RESULT``) for a kind the table has not (bytes)."""
+    kind = resolve_dtype_kind(dtype)
+    return kind if kind in HELD_FILL_KINDS else UNKNOWN_RESULT
+
+
+def has_no_fill(func: object) -> bool:
+    """Whether the function takes no fill (``FILL_NOT_TAKEN_FUNCTIONS``): the sort and the collection of ``array``."""
+    return isinstance(func, str) and func in FILL_NOT_TAKEN_FUNCTIONS
+
+
+def resolve_untaken_fill(func: object, fill_value: AFillValue) -> AFillValue:
+    """The fill of a function that takes none (``has_no_fill``): its default, also as its placeholder (an empty
+    sequence, ``default_fill_value``), is ``DEFAULT_FILL_VALUE``; any other fill is refused with a ``TypeError``, as
+    a dtype is refused of a function that takes none.  The fill of any other function as it is.
+
+    Example: the sort and the array take ``[]`` and refuse ``0`` and ``None``.
+    """
+    if not has_no_fill(func) or fill_value is DEFAULT_FILL_VALUE:
+        return fill_value
+    # (the placeholder: an empty sequence)
+    if getattr(fill_value, "size", None) != 0 and not (isinstance(fill_value, (list, tuple)) and not fill_value):
+        raise TypeError(FILL_NOT_TAKEN.format(func=func, fill=fill_value))
+    return DEFAULT_FILL_VALUE
 
 
 def position_or_count_refusal(func_name: object) -> str | None:
-    """The message refusing a non-integer fill of a position or a count; ``None`` for other functions."""
+    """The message refusing a fill of a position or a count that is no whole number; ``None`` for other
+    functions."""
     if has_position_result(func_name):
         return FILL_NOT_POSITION
     if has_count_result(func_name):
@@ -897,8 +936,8 @@ def position_or_count_refusal(func_name: object) -> str | None:
 
 def resolve_fill_number(fill_value: AFillValue, result_kind: str) -> AFillValue:
     """The fill as the number an answer of ``result_kind`` takes it for: a complex with a
-    zero imaginary part among reals is real, a whole float among integers or flags an int.
-    Every other fill as it is.
+    zero imaginary part among reals is real, a whole float among integers or flags an int, a nan among dates
+    or durations their NaT, which asks for the default.  Every other fill as it is.
 
     Example: ``3+0j`` among floats is ``3.0``; ``3.0`` among integers is ``3``; ``3.5`` stays.
     """
@@ -913,6 +952,10 @@ def resolve_fill_number(fill_value: AFillValue, result_kind: str) -> AFillValue:
         # (the float of its own width: a long double holds integers no
         # float64 holds, which a detour through it would round)
         return int(cast("float", fill_value))
+    if fill_kind == "f" and result_kind in TEMPORAL_KINDS and fill_value != fill_value:
+        import numpy as np  # noqa: PLC0415 - dates and durations come with numpy
+
+        return np.datetime64("NaT", "s") if result_kind == "M" else np.timedelta64("NaT", "s")
     return fill_value
 
 
@@ -924,45 +967,25 @@ def resolve_position_or_count_fill(func_name: object, fill_value: AFillValue) ->
     return resolve_fill_number(fill_value, "i")
 
 
-def check_position_or_count_fill(func_name: object, fill_value: AFillValue, is_kernel: bool = False) -> None:
-    """Refuse a fill that is no whole number for a position or a count.
-
-    ``5.0`` is 5; ``1.5`` and nan are a ``LossyConversionError``, inf an ``OutOfRangeError``;
-    a sequence, a string, a complex with an imaginary part a ``TypeError``.  A date or a duration
-    is a ``TypeError`` whatever the values, in the words of the temporal operation of ``aggregate``,
-    or of the other fills on a bare kernel (``is_kernel``).
+def check_position_or_count_fill(func_name: object, fill_value: AFillValue) -> None:
+    """Refuse a fill of a position or a count that is a number but no whole one, once its kind is held
+    (``check_fill_held``): ``5.0`` is 5; ``1.5`` and nan are a ``LossyConversionError``, inf an
+    ``OutOfRangeError``.
     """
-    if fill_value is None or isinstance(fill_value, DefaultFillMarker):
-        return
     refusal = position_or_count_refusal(func_name)
-    if refusal is None:
+    if refusal is None or fill_value is DEFAULT_FILL_VALUE:
         return
-    fill_kind = temporal_kind(fill_value)
-    if fill_kind is not None and not is_kernel:
-        result = "position" if has_position_result(func_name) else "count"
-        raise TypeError(
-            FILL_TEMPORAL_NOT_POSITION_OR_COUNT.format(
-                func=func_name, result=result, fill=fill_value, what=KIND_WORDS[fill_kind]
-            )
-        )
-    # (an array has a length, even of no dimension: no scalar)
     number = resolve_fill_number(fill_value, "i")
-    if resolve_fill_kind(number) in ("b", "i", "u") and not hasattr(number, "__len__"):
+    if resolve_fill_kind(number) != "f":
         return
-    if resolve_fill_kind(number) == "f":
-        if is_infinite(number):
-            raise OutOfRangeError(refusal.format(func=func_name, fill=fill_value))
-        raise LossyConversionError(refusal.format(func=func_name, fill=fill_value))
-    raise TypeError(refusal.format(func=func_name, fill=fill_value))
+    if is_infinite(number):
+        raise OutOfRangeError(refusal.format(func=func_name, fill=fill_value))
+    raise LossyConversionError(refusal.format(func=func_name, fill=fill_value))
 
 
 def is_infinite(number: AFillValue) -> bool:
     """Whether a float is an infinity, beyond the range of every integer dtype."""
     return abs(float(cast("float", number))) == float("inf")
-
-
-# the fill kinds a result kind holds (each inside its range)
-HELD_FILL_KINDS = {"b": "biu", "i": "biu", "u": "biu", "f": "biuf", "c": "biufc"}
 
 
 def resolve_integer_range(dtype: npt.DTypeLike) -> tuple[int, int] | None:
@@ -995,7 +1018,7 @@ def is_beyond_float_range(fill_value: AFillValue, dtype: npt.DTypeLike) -> bool:
     Example: in float32, ``1e300`` is beyond the range, ``3.4028235e+38`` rounds to its largest.
     """
     fill_kind = resolve_fill_kind(fill_value)
-    if fill_kind is None or fill_kind not in "biufc":
+    if fill_kind not in HELD_FILL_KINDS["c"]:
         return False
     try:
         import numpy as np  # noqa: PLC0415 - numpy is optional to this module
@@ -1023,45 +1046,41 @@ def resolve_result_fill_number(fill_value: AFillValue, dtype: npt.DTypeLike, req
     """The fill as the number a result of ``dtype`` holds, refused where it holds none.
 
     A number is decided by its value: ``3.0`` among integers is ``3``, ``3+0j`` among floats ``3.0``.
-    ``TypeError``: a fill of another type (a complex number for integers or floats, a string).
+    ``TypeError``: a fill of a kind the result does not hold (``check_fill_kind``).
     ``OutOfRangeError``: out of range, a float beyond the dtype's largest, an infinity among integers or
     flags; ``LossyConversionError``: a non-whole float among integers or flags when ``requested``.
     Without ``requested`` the dtype was widened for the fill (``dtypes.widen_for_fill``), so only
-    another kind or a number beyond float64 is refused.
-    Sequences, dates and durations have rules of their own.
+    another kind or a number beyond float64 is refused.  The length of a string is the caller's.
     """
-    fill_kind = resolve_fill_kind(fill_value)
     result_kind = resolve_dtype_kind(dtype)
-    if fill_kind is None or fill_kind in TEMPORAL_KINDS or result_kind not in NUMERIC_KINDS:
-        return fill_value
-    words = {"fill": fill_value, "dtype": name_numpy_dtype(dtype)}
-    number = fill_value
-    if fill_kind in ("f", "c"):
-        # (an integer, a flag and a string are what they are)
-        number = resolve_fill_number(fill_value, result_kind)
-        fill_kind = cast("str", resolve_fill_kind(number))
+    number = resolve_fill_number(fill_value, result_kind)
+    fill_kind = resolve_fill_kind(number)
+    check_fill_kind(fill_value, fill_kind, resolve_dtype_result(dtype))
     if fill_kind == "f" and result_kind in "b" + INTEGER_KINDS:
         if result_kind in INTEGER_KINDS and not requested:
             return number
         bounds = resolve_integer_range(dtype)
         if is_infinite(number) and bounds is not None:
-            raise OutOfRangeError(FILL_OUT_OF_RANGE.format(low=bounds[0], high=bounds[1], **words))
+            raise OutOfRangeError(_word_refusal(FILL_OUT_OF_RANGE, fill_value, dtype, low=bounds[0], high=bounds[1]))
         if is_infinite(number):
             # (the integers of python without numpy have no range to name)
-            raise OutOfRangeError(FILL_NOT_WHOLE.format(**words))
-        raise LossyConversionError(FILL_NOT_WHOLE.format(**words))
-    if fill_kind not in HELD_FILL_KINDS[result_kind]:
-        raise TypeError(FILL_NOT_HELD.format(fill_word=FILL_WORDS.get(fill_kind, "a value"), **words))
+            raise OutOfRangeError(_word_refusal(FILL_NOT_WHOLE, fill_value, dtype))
+        raise LossyConversionError(_word_refusal(FILL_NOT_WHOLE, fill_value, dtype))
     if result_kind in "b" + INTEGER_KINDS:
         bounds = resolve_integer_range(dtype)
         if bounds is not None and not bounds[0] <= int(cast("SupportsInt", number)) <= bounds[1]:
-            raise OutOfRangeError(FILL_OUT_OF_RANGE.format(low=bounds[0], high=bounds[1], **words))
+            raise OutOfRangeError(_word_refusal(FILL_OUT_OF_RANGE, fill_value, dtype, low=bounds[0], high=bounds[1]))
         return number
-    if is_beyond_float_range(number, dtype):
+    if result_kind in "fc" and is_beyond_float_range(number, dtype):
         low, high = cast("tuple[np.floating, np.floating]", resolve_float_range(dtype))
         # (as numpy writes a float of the dtype - formatted, it would be a float64)
-        raise OutOfRangeError(FILL_OUT_OF_RANGE.format(low=str(low), high=str(high), **words))
+        raise OutOfRangeError(_word_refusal(FILL_OUT_OF_RANGE, fill_value, dtype, low=str(low), high=str(high)))
     return number
+
+
+def _word_refusal(template: str, fill_value: AFillValue, dtype: npt.DTypeLike, **words: object) -> str:
+    """A refusal of a fill in ``template``; the dtype is named here alone, as naming it costs more than the check."""
+    return template.format(fill=fill_value, dtype=name_numpy_dtype(dtype), **words)
 
 
 # ---------------------------------------------------------------------------
@@ -1187,7 +1206,8 @@ def check_complex_dtype(
 def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None = None) -> None:
     """Refuse a ``dtype`` of another kind than the answer, before anything is computed.
 
-    - position, count: an integer dtype; flag: ``bool``; ``sort``, ``topk``: no dtype
+    - position, count: an integer dtype; flag: ``bool``; ``sort``, ``topk``, ``array``: no dtype
+    - ``object``: the dtype of a callable of the caller's alone
     - ``bool``: a flag, or values of flags handed out (``has_values_result``: ``first``, ``max``, ``cummin``, ...)
     - strings handed out: a string dtype at least as wide as the values
     - dates and durations: the dtype of the values (``check_temporal_dtype``)
@@ -1197,11 +1217,11 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
       complex values is refused right after (``check_complex_dtype``)
 
     ``values_dtype`` is None where the values have no dtype yet (a sequence or a number numpy reads as objects):
-    only the rules of the function are asked.  A callable and the collecting function are not
-    asked.
+    only the rules of the function are asked.  A callable is not asked (``check_requested_dtype_of_callable_results``
+    once it has run).
     """
     spec = function_spec(func)
-    if dtype is None or spec is None or spec.result is object:
+    if dtype is None or spec is None:
         return
     kind = resolve_dtype_kind(dtype)
     words = {"func": func, "dtype": name_dtype(dtype)}

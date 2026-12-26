@@ -27,13 +27,11 @@ from numpy_groupies.functions import (
 from numpy_groupies.typing import AFillValue, AResult, AScalar
 from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
-    CALLABLE_RESULTS_SUBJECT,
     DTYPE_UNDETERMINED,
     HELD_FILL_KINDS,
     INTEGER_KINDS,
     STRING_KINDS,
     TEMPORAL_KINDS,
-    check_fill_kind,
     check_integers_fit_dtype,
     check_requested_string_dtype,
     check_scalar_input,
@@ -170,8 +168,6 @@ def resolve_callable_dtype_and_fill(
         return resolved, resolve_fill_value(func, fill_value, resolved)
     if resolved.kind in TEMPORAL_KINDS:
         return resolved, fill_value
-    # (a date or a duration is no fill of numbers or flags)
-    check_fill_kind(fill_value, resolved, CALLABLE_RESULTS_SUBJECT)
     if dtype is None:
         resolved = widen_for_fill(func, resolved, fill_value)
     check_result_fill_value(fill_value, resolved, func=func, requested=dtype is not None)
@@ -317,11 +313,11 @@ def widen_for_fill(func: object, dtype: np.dtype, fill_value: AFillValue) -> np.
     if dtype.kind in STRING_KINDS and isinstance(fill_value, str) and len(fill_value) > string_width(dtype):
         return np.dtype(f"U{len(fill_value)}")
     fill_kind = resolve_fill_kind(fill_value)
-    if (isinstance(func, str) and func in fixed_result_types) or dtype.kind not in "iufc" or fill_kind is None:
+    if (isinstance(func, str) and func in fixed_result_types) or dtype.kind not in "iufc":
         return dtype
     if fill_kind in ("f", "c"):
         fill_value = resolve_fill_number(fill_value, dtype.kind)
-        fill_kind = cast("str", resolve_fill_kind(fill_value))
+        fill_kind = resolve_fill_kind(fill_value)
     if fill_kind not in HELD_FILL_KINDS["c" if dtype.kind == "c" else "f"]:
         return dtype
     if dtype.kind in "fc":
@@ -548,9 +544,9 @@ def widen_strings(a: Any, func: Any, fill_value: Any, dtype: npt.DTypeLike | Non
 
     A group is answered with one of its strings, so a requested string dtype, or a fill longer than the
     strings, widens the values (compiled code writes no string into an array of another width).  Functions
-    answering numbers return ``a`` as it is; ``sort`` hands out strings and fills skipped rows.
+    answering numbers return ``a`` as it is, and so does ``sort``, which takes neither a dtype nor a fill.
     """
-    if not (hands_out_values(func) or func == "sort"):
+    if not hands_out_values(func):
         return a
     if isinstance(a, (list, tuple)) and (isinstance(fill_value, str) or dtype is not None):
         a = np.asarray(a)

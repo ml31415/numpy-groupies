@@ -33,7 +33,7 @@ from numpy_groupies.npg_numba.ops.order import _interpolate_ticks, _tick_pair_av
 from numpy_groupies.temporal import NAT_TICK as NAT
 from numpy_groupies.temporal import resolve_temporal_fill_tick, resolve_temporal_value_tick
 from numpy_groupies.tests.helpers import INT64
-from numpy_groupies.validation import INTERPOLATION_FRACTION_OUT_OF_RANGE, KERNEL_TEMPORAL_NOT_TAKEN
+from numpy_groupies.validation import FILL_NOT_HELD, INTERPOLATION_FRACTION_OUT_OF_RANGE, KERNEL_TEMPORAL_NOT_TAKEN
 
 # ---------------------------------------------------------------------------
 # the bare numba kernels, called directly and not through ``aggregate``
@@ -177,8 +177,8 @@ def test_bare_kernel_returns_mean_and_median_of_durations_on_ticks(func):
 @pytest.mark.parametrize(
     ("fill_value", "error", "words"),
     [
-        (2.5, TypeError, "names no duration of timedelta64"),
-        ("5", TypeError, "names no duration of timedelta64"),
+        (2.5, TypeError, FILL_NOT_HELD.format(fill=2.5, fill_word="a float", result="durations")),
+        ("5", TypeError, FILL_NOT_HELD.format(fill="5", fill_word="a string", result="durations")),
     ],
     ids=["fraction", "string"],
 )
@@ -188,7 +188,7 @@ def test_bare_kernel_refuses_fill_naming_no_duration(func, fill_value, error, wo
     group_idx = np.array([0, 0])
     a = np.array([1, 2], dtype="m8[s]")
     kwargs = {} if func == "cumsum" else {"size": 3}
-    with pytest.raises(error, match=words):
+    with pytest.raises(error, match=re.escape(words)):
         getattr(npg_numba, func)(group_idx, a, fill_value=fill_value, **kwargs)
 
 
@@ -301,26 +301,50 @@ def test_bare_kernels_and_aggregate_entry_agree():
 # fill value of another kind
 
 
-@pytest.mark.parametrize("func", ["sum", "min", "max", "mean", "median", "nunique", "argmin"])
-@pytest.mark.parametrize("fill", [np.datetime64("2000-01-01", "s"), np.timedelta64(5, "s")])
-def test_bare_kernel_refuses_temporal_fill(func, fill):
-    # no number is a date and no number a duration: kernels answered compiler
-    # TypingError, which is neither the class of the complaint nor its message
-    group_idx = np.array([0, 0, 2])
-    a = np.array([1, 2, 3])
-    kernel = getattr(npg_numba, func)
-    with pytest.raises(TypeError, match="is no number"):
-        kernel(group_idx, a, 3, fill)
+_DATE = np.datetime64("2000-01-01", "s")
+_DURATION = np.timedelta64(5, "s")
+_INTEGERS = np.array([1, 2, 3])
+_DURATIONS = np.array([10, 20, 30]).view("m8[s]")
+
+# what each kernel answers of integers and of durations, in the words of the refusal
+_RESULT_OF_INTEGERS = [
+    ("sum", "integers"),
+    ("min", "integers"),
+    ("max", "integers"),
+    ("mean", "floats"),
+    ("median", "floats"),
+    ("nunique", "counts"),
+    ("argmin", "positions"),
+]
+_RESULT_OF_DURATIONS = [
+    ("sum", "durations"),
+    ("min", "durations"),
+    ("max", "durations"),
+    ("mean", "durations"),
+    ("median", "durations"),
+    ("nunique", "counts"),
+    ("argmin", "positions"),
+]
+
+# no number is a date and none a duration (the kernels answered the TypingError of the compiler)
+_TEMPORAL_FILLS_OF_INTEGERS = [
+    pytest.param(func, _INTEGERS, fill, fill_word, result, id=f"{func} of integers, {fill_word}")
+    for func, result in _RESULT_OF_INTEGERS
+    for fill, fill_word in [(_DATE, "a date"), (_DURATION, "a duration")]
+]
+# a date is no duration (it was read as ticks of one)
+_DATE_FILLS_OF_DURATIONS = [
+    pytest.param(func, _DURATIONS, _DATE, "a date", result, id=f"{func} of durations, a date")
+    for func, result in _RESULT_OF_DURATIONS
+]
+_REFUSED_TEMPORAL_FILLS = [*_TEMPORAL_FILLS_OF_INTEGERS, *_DATE_FILLS_OF_DURATIONS]
 
 
-@pytest.mark.parametrize("func", ["min", "max", "sum", "mean", "median", "argmin", "nunique"])
-def test_bare_kernel_refuses_fill_of_other_kind(func):
-    # five seconds are no date, date no duration: one read as ticks of other
-    group_idx = np.array([0, 0, 2])
-    a = np.array([10, 20, 30], dtype=np.int64).view("m8[s]")
-    kernel = getattr(npg_numba, func)
-    with pytest.raises(TypeError, match="is a date, the values are durations"):
-        kernel(group_idx, a, 3, np.datetime64("2000-01-01", "s"))
+@pytest.mark.parametrize(("func", "a", "fill", "fill_word", "result"), _REFUSED_TEMPORAL_FILLS)
+def test_bare_kernel_refuses_temporal_fill(func, a, fill, fill_word, result):
+    with pytest.raises(TypeError) as refusal:
+        getattr(npg_numba, func)(np.array([0, 0, 2]), a, 3, fill)
+    assert str(refusal.value) == FILL_NOT_HELD.format(fill=fill, fill_word=fill_word, result=result)
 
 
 @pytest.mark.parametrize("func", ["sum", "mean", "min"])

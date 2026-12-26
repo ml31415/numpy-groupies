@@ -21,8 +21,7 @@ from numpy_groupies.tests.kernels.helpers import (
     INT_A,
 )
 from numpy_groupies.validation import (
-    FILL_NOT_COUNT,
-    FILL_NOT_POSITION,
+    FILL_NOT_HELD,
     KERNEL_TEMPORAL_NOT_TAKEN,
     LENGTH_MISMATCH,
     LENGTH_MISMATCH_OR_SCALAR,
@@ -65,26 +64,23 @@ def _make_jitted_caller(kernel, name):
 def test_collecting_kernel_refuses_fill_value():
     """The collecting kernel cannot place a fill value.
 
-    An absent group holds an empty sequence, and the driver cannot put
-    anything else there - so the kernel says so instead of ignoring the
-    argument, as no other kernel does.
+    An absent group holds an empty sequence, and the collection takes no fill:
+    the kernel refuses one as aggregate() does.
     """
 
     @njit_stable
     def caller(group_idx, a, fill_value):
         return npg_numba.array(group_idx, a, -1, fill_value)
 
-    with pytest.raises(nb.TypingError, match="has no fill_value"):
+    with pytest.raises(TypeError, match="takes no fill_value"):
         caller(GROUP_IDX, FLOAT_A, 7.0)
 
 
 def test_pure_python_call_refuses_fill_value_as_jitted_code_does():
-    """The refusal of the collecting kernel is the same sentence in both worlds.
-
-    Jitted code is answered with a typing error, a python call with the plain
-    ValueError of its own world - but with the words of the same complaint.
+    """The refusal of the collecting kernel is the same sentence in both worlds,
+    the TypeError of a function that takes no fill.
     """
-    with pytest.raises(ValueError, match="has no fill_value"):
+    with pytest.raises(TypeError, match="takes no fill_value"):
         npg_numba.array(GROUP_IDX, FLOAT_A, -1, 7.0)
 
 
@@ -277,17 +273,16 @@ def _fill_caller(kernel_name):
 
 @pytest.mark.parametrize("style", [FROM_PYTHON, FROM_JITTED])
 @pytest.mark.parametrize(
-    ("kernel_name", "message"),
-    [("argmax", FILL_NOT_POSITION), ("nanargmin", FILL_NOT_POSITION), ("len", FILL_NOT_COUNT)],
+    ("kernel_name", "result"),
+    [("argmax", "positions"), ("nanargmin", "positions"), ("len", "counts")],
     ids=["argmax", "nanargmin", "len"],
 )
-def test_kernel_refuses_duration_as_fill_of_position_or_count(kernel_name, message, style):
+def test_kernel_refuses_duration_as_fill_of_position_or_count(kernel_name, result, style):
     """A kernel called on its own refuses a duration as the fill of a position
-    or a count of durations, in the words of the integer rule: no temporal
-    operation stands before a kernel, as it stands before ``aggregate()`` and
-    refuses it in words of its own, and the tick would be read as the fill."""
+    or a count of durations, in the words of every fill of another kind, as
+    ``aggregate()`` does: the tick would be read as the fill."""
     # (jitted code names the fill by its type, python by its value)
-    words = message.partition("{fill!r}")[0].format(func=kernel_name)
+    words = FILL_NOT_HELD.partition("{fill!r}")[2].format(fill_word="a duration", result=result)
     with pytest.raises(TypeError, match=re.escape(words)):
         _call_kernel(style, kernel_name, FLOAT_A.astype("m8[s]"), np.timedelta64(5, "s"))
 

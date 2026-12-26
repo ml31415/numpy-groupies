@@ -12,7 +12,7 @@ import numpy.typing as npt
 
 from numpy_groupies.npg_numba.grouped.place import group_mt_setup, place_values
 from numpy_groupies.npg_numba.grouped.select import select_value, sort_block
-from numpy_groupies.npg_numba.jit import njit_stable, register_overload
+from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import (
     build_custom_kernel,
 )
@@ -114,44 +114,21 @@ def _sort_blocks(
             _order_block(a_sorted, starts[g], counts[g], reverse)
 
 
-def _fill_row(out: npt.NDArray[Any], i: int, fill_value: Any) -> None:
-    """Write the fill value into the row of a skipped negative index."""
-    out[i] = fill_value
-
-
-@register_overload(_fill_row)
-def _fill_row_overload(out: Any, i: Any, fill_value: Any) -> Any:
-    """The fill of a skipped row; a string column takes "" for a numeric fill
-    (the default of a kernel called from jitted code)."""
-    if isinstance(out.dtype, nb.types.UnicodeCharSeq) and not isinstance(
-        fill_value, (nb.types.UnicodeType, nb.types.UnicodeCharSeq, nb.types.StringLiteral)
-    ):
-
-        def fill_string(out: Any, i: Any, fill_value: Any) -> None:
-            out[i] = ""
-
-        return fill_string
-
-    def fill(out: Any, i: Any, fill_value: Any) -> None:
-        out[i] = fill_value
-
-    return fill
-
-
 def _sort_scatter(
     group_idx: npt.NDArray[np.integer],
+    a: npt.NDArray[np.number],
     a_sorted: npt.NDArray[np.number],
     starts: npt.NDArray[np.int64],
     out: npt.NDArray[np.number],
-    fill_value: Any,
 ) -> None:
     """Write the ordered blocks back: the j-th value of a group to its j-th
-    position in the input, the fill to a skipped row."""
+    position in the input; a skipped row keeps its own value (the sort takes
+    no fill)."""
     cursor = starts.copy()
     for i in range(len(group_idx)):
         g = group_idx[i]
         if g < 0:
-            _fill_row(out, i, fill_value)
+            out[i] = a[i]
             continue
         out[i] = a_sorted[cursor[g]]
         cursor[g] += 1
@@ -175,7 +152,7 @@ def _sort_driver_factory(nans: bool) -> Callable[..., npt.NDArray[np.number]]:
         counts, starts, a_sorted = place_values(group_idx, a, n_groups, skip_negative_idx)
         _blocks(a_sorted, counts, starts, reverse)
         out = np.empty(group_idx.size, out_dtype)
-        _scatter(group_idx, a_sorted, starts, out, fill_value)
+        _scatter(group_idx, a, a_sorted, starts, out)
         return out
 
     # (sort has no nan variant)
@@ -218,7 +195,7 @@ def _sort_mt_driver_factory(
                 if counts[g] > 1:
                     _order_block(a_sorted, starts[g], counts[g], reverse)
         out = np.empty(group_idx.size, out_dtype)
-        _scatter(group_idx, a_sorted, starts, out, fill_value)
+        _scatter(group_idx, a, a_sorted, starts, out)
         return out
 
     return njit_stable(mt_driver, name="sort_mt_driver", parallel=True)

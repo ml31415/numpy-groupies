@@ -91,7 +91,7 @@ FUNCTIONS: dict[str, FunctionSpec] = {
     "min": FunctionSpec(nan, strings=True),
     "argmax": FunctionSpec(-1, int, position=True, strings=True),
     "argmin": FunctionSpec(-1, int, position=True, strings=True),
-    # the fill is a placeholder: a skipped row holds 0, "" or NaT, of the dtype of the values
+    # takes no fill: the [] is a placeholder, a skipped row keeps its own value
     "sort": FunctionSpec(
         [], None, (Extra("reverse", "bool", False),), nan_variant=False, one_per_item=True, strings=True
     ),
@@ -269,10 +269,10 @@ aggregate_common_doc = """
         the value of a group without data.  By default per function, as numpy answers for an empty
         slice: ``0`` for sums, counts and ``trapezoid``, ``1`` for products, ``False`` for flags,
         ``nan`` for the averages and for min/max/first/last/cummin/cummax of floats (``0`` where the dtype
-        holds no nan), ``-1`` for argmax/argmin, an empty list for array; a complex default is nan in both
-        parts.  ``npg.default_fill_value(func, dtype)`` returns it.  ``sort`` has no empty group and
-        fills only a skipped row, with ``0``, an empty string or NaT (``default_fill_value`` answers
-        the placeholder ``[]`` for it).  ``None`` fills only the object result of ``array``.  Without
+        holds no nan), ``-1`` for argmax/argmin; a complex default is nan in both parts.
+        ``npg.default_fill_value(func, dtype)`` returns it.  ``sort`` and ``array`` take no fill: any
+        but the default (or its placeholder ``[]``) raises ``TypeError``; a group of ``array`` without
+        data holds an empty array.  ``None`` is no fill of any function.  Without
         ``dtype`` the answer widens to hold the fill (a fraction: floats; a large whole number: wider
         integers; a float beyond range: a wider float); with ``dtype`` a fill of another type raises
         ``TypeError``, one out of range ``OutOfRangeError`` (an ``OverflowError`` too), one the dtype
@@ -289,7 +289,8 @@ aggregate_common_doc = """
         argmax, argmin (and nan forms) order complex values lexicographically in every implementation.
         A dtype of another kind than the answer is refused before computing: integer for positions and
         counts, ``bool`` for flags, the dtype of the values for temporal values, a string dtype for
-        strings, ``object`` for ``array`` and callables only.  ``sort`` and ``topk`` take no ``dtype``.
+        strings, ``object`` for callables only.  ``sort``, ``topk`` and ``array`` take no ``dtype``:
+        they answer in the dtype of the values (the items of ``array``).
     axis: default=None
         aggregate along one axis of a multi-dimensional ``a``.  ``group_idx`` is
         1D of length ``a.shape[axis]``, or of the dimensionality of ``a`` and
@@ -298,10 +299,9 @@ aggregate_common_doc = """
         a negative label raises ``ValueError``; with ``True`` its row is in no group, for every
         function (``nan`` in ``a`` is a matter for the nan functions).  The derived dtype of a sum
         still counts the skipped rows.  With ``size=None`` the largest non-negative label sets the
-        size.  Functions answering per row (``cumsum``, ``sort``, ...) give a skipped row the
-        ``fill_value`` (``sort``: 0, an empty string or NaT by default); argmax/argmin keep input
-        positions.  With a row of labels per output dimension, a row is skipped where any label is
-        negative.
+        size.  Functions answering per row (``cumsum``, ...) give a skipped row the ``fill_value``,
+        ``sort`` keeps its value; argmax/argmin keep input positions.  With a row of labels per
+        output dimension, a row is skipped where any label is negative.
     reverse: default=False
         ``func='sort'`` only: sort each group in descending order.
     k: default=5

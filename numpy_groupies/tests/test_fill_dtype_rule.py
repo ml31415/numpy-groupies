@@ -19,6 +19,7 @@ from numpy_groupies.tests.helpers import (
     assert_refuses_alike,
     assert_requested_dtype,
     assert_result_dtype,
+    assert_same_result,
     deselect_when,
     is_numba,
     is_numpy_dtype_for_purepy,
@@ -78,7 +79,7 @@ SPAN_BEYOND_INT64_UNSIGNED = np.array([0, np.iinfo(np.uint64).max], dtype=np.uin
 
 # every function of an answer of the values or of their sums, with the labels
 # and the arguments it fills under: a group without values, the places of a
-# group with fewer than k values, a skipped row of an answer per row
+# group with fewer than k values, a skipped row of an answer per row (but of the sort, which takes no fill)
 _FILLING = [
     *[
         (func, GROUP_IDX, {})
@@ -88,8 +89,7 @@ _FILLING = [
     ("topk", GROUP_IDX, {"k": 2}),
     *[
         (func, NEGATIVE, {"skip_negative_idx": True})
-        for func in ("sort", "cumsum", "cumprod", "cummax", "cummin")
-        + ("nancumsum", "nancumprod", "nancummax", "nancummin")
+        for func in ("cumsum", "cumprod", "cummax", "cummin") + ("nancumsum", "nancumprod", "nancummax", "nancummin")
     ],
 ]
 # the ones that hand out no value, and answer a number of flags as well
@@ -186,6 +186,19 @@ _DURATION_FILLS_OF_NUMBERS = [
     for func in _FUNCS_OF_TEMPORAL_FILLS_OF_NUMBERS
 ]
 
+# the sort and the array take no fill: a fill of them but their default and its placeholder is refused - a number
+# among numbers, a longer string among strings, anything among strings, None
+_FILLS_TAKEN_BY_NONE = [
+    *_calls(INTS, NEGATIVE, skip_negative_idx=True)({"func": "sort", "fill_value": 1.5}),
+    *_calls(STRINGS, NEGATIVE, skip_negative_idx=True)({"func": "sort", "fill_value": "long string"}),
+    *_calls(STRINGS)({"func": "sort", "fill_value": 5}),
+    *_calls(FLOATS)(*({"func": "array", "fill_value": fill_value} for fill_value in (None, -1, np.nan, [1.0]))),
+]
+
+# a sequence is no fill of a result of strings, an empty one neither, as of a result of numbers
+_EMPTY_SEQUENCE_FILLS_OF_STRINGS = [
+    (GROUP_IDX, ["a", "bb", "c"], {"func": func, "fill_value": fill}) for func in ("first", "mode") for fill in ([], ())
+]
 
 # the calls of the sweep the reference refuses - labels, values and keywords,
 # nothing about the refusal: the reference says what it is
@@ -200,8 +213,8 @@ _REFUSED_CALLS = [
         # a dtype in another spelling is named as numpy names it
         {"func": "sum", "fill_value": 300, "dtype": "i1"},
         {"func": "sum", "fill_value": 1j, "dtype": "f4"},
-        # None fills the collecting function alone
-        {"func": "sum", "fill_value": None},
+        # None is the fill of no result
+        *({"func": func, "fill_value": None} for func in ("sum", "mean", "all", "len", "argmax", "min")),
         # a group holds one value, and a sequence names one per place
         {"func": "sum", "fill_value": [1, 2]},
         # and so does every empty place of a topk: no fill per column, none per cell, no fraction cut among
@@ -284,16 +297,25 @@ _REFUSED_CALLS = [
         {"func": "mean", "fill_value": -65520.0, "dtype": np.float16},
     ),
     *_calls(INTS)({"func": "sum", "fill_value": 2**1100}, {"func": "mode", "fill_value": -(2**1100)}),
-    # sort and topk take no dtype, the one of the values neither
+    # sort, topk and array take no dtype, the one of the values neither, object neither
     *_calls(INTS)(
         {"func": "sort", "dtype": np.float32},
         {"func": "sort", "dtype": np.int64},
         {"func": "topk", "k": 1, "dtype": np.float32},
         {"func": "topk", "dtype": np.int64, "fill_value": 1.5},
+        {"func": "array", "dtype": np.float64},
+        {"func": "array", "dtype": np.int64},
     ),
-    *_calls(DATES)({"func": "sort", "dtype": np.int64}, {"func": "topk", "dtype": "M8[D]"}),
-    *_calls(STRINGS)({"func": "sort", "dtype": "U5"}),
-    # an object answer is the collecting function's alone
+    *_calls(FLOATS)({"func": "sort", "dtype": object}, {"func": "array", "dtype": object}),
+    *_calls(DATES)(
+        {"func": "sort", "dtype": np.int64},
+        {"func": "topk", "dtype": "M8[D]"},
+        {"func": "array", "dtype": "M8[D]"},
+        {"func": "topk", "dtype": "O"},
+        {"func": "array", "dtype": "O"},
+    ),
+    *_calls(STRINGS)({"func": "sort", "dtype": "U5"}, {"func": "array", "dtype": "U5"}),
+    # an object answer is a callable's alone
     *[
         (GROUP_IDX, values, {"func": func, "dtype": dtype})
         for func in ("sum", "max", "first", "mode", "mean", "argmax", "len", "any", "cumsum")
@@ -318,8 +340,8 @@ _REFUSED_CALLS = [
     ),
     *_calls(FLOATS)({"func": "max", "dtype": "m8[s]"}),
     # bool holds flags handed out, not numbers handed out (also of a list, of no dtype before it is read), dates
-    # handed out keep their dtype (of a list as well), and no result of flags that is no flag; sort and topk take no
-    # dtype
+    # handed out keep their dtype (of a list as well), and no result of flags that is no flag; sort, topk and array
+    # take no dtype
     *_calls(INTS)({"func": "first", "dtype": bool}, {"func": "nancummax", "dtype": bool}),
     *_calls(FLOATS)({"func": "mode", "dtype": bool}),
     *_calls([1, 2, 3])({"func": "max", "dtype": bool}),
@@ -331,6 +353,7 @@ _REFUSED_CALLS = [
         {"func": "argmax", "dtype": bool},
         {"func": "sort", "dtype": bool},
         {"func": "topk", "dtype": bool},
+        {"func": "array", "dtype": bool},
     ),
     # the fill of a flag
     *_calls(INTS)(
@@ -393,7 +416,6 @@ _REFUSED_CALLS = [
     # a tick beyond int64, which the ticks of dates and durations widen for
     # no fill
     *_calls(DATES, NEGATIVE, skip_negative_idx=True)(
-        {"func": "sort", "fill_value": 2**63},
         {"func": "topk", "fill_value": -(2**70)},
         {"func": "max", "fill_value": 2**63},
         # and a position or a count beyond intp
@@ -454,9 +476,12 @@ _REFUSED_CALLS = [
         {"func": "argmax", "fill_value": np.datetime64(1, "D")},
     ),
     # a result of strings holds strings alone, of a named function and of a callable of the caller alike: none
-    # cut to a narrower dtype of strings asked for, held as bytes or read as numbers, and no number beside them
+    # cut to a narrower dtype of strings asked for, held as bytes or read as numbers, no number beside them, and no
+    # date or duration as their fill
     *_calls(["a", "bb", "c"])(
         {"func": "first", "dtype": "U1"},
+        {"func": "first", "fill_value": np.datetime64(1, "D")},
+        {"func": "first", "fill_value": np.timedelta64(1, "s")},
         {"func": lambda values: values[-1], "dtype": "U1"},
         {"func": lambda values: values[-1], "dtype": "S2"},
         {"func": lambda values: str(len(values)), "dtype": int},
@@ -464,6 +489,8 @@ _REFUSED_CALLS = [
         {"func": lambda values: values[0] if len(values) > 1 else 1},
         {"func": lambda values: values[0] if len(values) > 1 else 1, "dtype": "U5"},
     ),
+    *_EMPTY_SEQUENCE_FILLS_OF_STRINGS,
+    *_FILLS_TAKEN_BY_NONE,
     # a result of dates or durations holds dates or durations of one unit alone, of a callable of the caller as of
     # first of them: a fill that names none, a fill of another unit it does not hold, a fill of the other kind; a
     # number (also in a dtype of dates asked for), a duration or a date of another unit beside dates, a number
@@ -603,6 +630,8 @@ _ANSWERED_CALLS = [
         {"func": "max", "fill_value": 3.5 + 0j},
         {"func": "allnan", "fill_value": 1.0},
     ),
+    # (of a skipped row of a result per row, the dtype asked for as a scalar type)
+    *_calls(BOOLS, NEGATIVE, skip_negative_idx=True)({"func": "cumsum", "fill_value": 1 + 0j, "dtype": np.int64}),
     # and as the fill of a position or a count, of numbers and of dates alike
     *_WHOLE_POSITION_FILLS_OF_NUMBERS,
     *_WHOLE_POSITION_FILLS_OF_DATES,
@@ -713,7 +742,7 @@ _ANSWERED_CALLS = [
         for fill_value in (1.5, 0.1)
     ],
     # (an answer per row holds the fill where it fills no row, too)
-    *_calls(INTS)({"func": "cumsum", "fill_value": 1.5}, {"func": "sort", "fill_value": 1.5}),
+    *_calls(INTS)({"func": "cumsum", "fill_value": 1.5}),
     # a finite fill beyond the range of a float dtype: a derived one widens,
     # and a fill that rounds is held
     *[
@@ -798,15 +827,19 @@ _ANSWERED_CALLS = [
     # ticks
     *_calls(INTS.astype("m8"))({"func": "max", "fill_value": np.timedelta64(5, "s")}),
     # strings: handed out in a dtype of strings as wide as they are, ordered,
-    # and widened for a longer fill, the one of the skipped rows of the
-    # sort too
+    # and widened for a longer fill
     *_calls(STRINGS)(
         {"func": "first", "dtype": "U5", "fill_value": "zz"},
         {"func": "max", "fill_value": "long string"},
         {"func": "nanmin"},
         {"func": "topk", "k": 2, "fill_value": "long string"},
     ),
-    *_calls(STRINGS, NEGATIVE, skip_negative_idx=True)({"func": "sort", "fill_value": "long string"}),
+    # a group of the array without values holds the empty array, its default given in either spelling
+    *_calls(FLOATS)({"func": "array"}, {"func": "array", "fill_value": []}),
+    # a skipped row of the sort keeps its own value, its default given in either spelling
+    *_calls(STRINGS, NEGATIVE, skip_negative_idx=True)({"func": "sort"}, {"func": "sort", "fill_value": []}),
+    *_calls(INTS8, NEGATIVE, skip_negative_idx=True)({"func": "sort", "reverse": True}),
+    *_calls(DATES, NEGATIVE, skip_negative_idx=True)({"func": "sort"}),
     # the running product of flags is one of integers, like numpy's
     *_calls(BOOLS)({"func": "nancumprod"}),
     # a result per row has no cell per group: a label far beyond the rows of the call asks for no memory
@@ -934,7 +967,12 @@ def _is_numba_sparse_call(impl, call):
 def _assert_same_result_and_dtype(impl, actual, desired):
     """The answer of a backend is the one of the measure, in its values and
     in its dtype - pure python's in the python numbers of the kind of that
-    dtype, all of one kind; a complex answer part by part."""
+    dtype, all of one kind; a complex answer part by part; the groups of an array one by one, in the dtype of the
+    values (pure python's lists of python numbers)."""
+    if desired.dtype == object:
+        assert_same_result(actual, desired, "array")
+        assert is_purepy(impl) or [group.dtype for group in actual] == [group.dtype for group in desired]
+        return
     assert_equal_by_parts(actual, desired)
     assert_requested_dtype(impl, actual, desired.dtype)
 

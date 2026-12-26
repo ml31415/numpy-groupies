@@ -33,8 +33,10 @@ from numpy_groupies.typing import AResult, AScalar
 from numpy_groupies.validation import (
     NEGATIVE_INDICES,
     NO_NAN_VERSION,
+    UNTAKEN_DRIVER_FILL,
     check_size_fits_memory,
     count_groups,
+    has_no_fill,
 )
 
 # ---------------------------------------------------------------------------
@@ -90,10 +92,11 @@ def _read_fill_default(name: str) -> AScalar:
     """The default fill of the kernel of the function ``name``, read from the
     table of the functions (``functions.default_fill_values``): the kernel of
     the ticks of a function (``tick_mean``) has the function's, whose nan is
-    the 0 of its int64 answer, and the placeholder of the functions that fill
-    no group with it (``sort``, ``array``) is the 0 of numbers."""
-    fill = default_fill_values[name.removeprefix("tick_")]
-    return 0 if isinstance(fill, list) else cast("AScalar", fill)
+    the 0 of its int64 answer, and a function that takes no fill
+    (``validation.has_no_fill``: ``sort``, ``array``) the fill its driver
+    is handed and places nowhere (``validation.UNTAKEN_DRIVER_FILL``)."""
+    base = name.removeprefix("tick_")
+    return UNTAKEN_DRIVER_FILL if has_no_fill(base) else cast("AScalar", default_fill_values[base])
 
 
 @njit_stable
@@ -569,7 +572,6 @@ def build_custom_kernel(
     placeable: Callable[[np.dtype | None], bool] | None = None,
     post: Callable[..., AResult] | None = None,
     assembles: bool = False,
-    reject_fill: bool = False,
     mt_driver_factory: Callable[[bool, Callable[..., Any]], Any] | None = None,
     plans_threads: bool = False,
     doc: str | None = None,
@@ -581,9 +583,7 @@ def build_custom_kernel(
 
     ``driver_factory(nans)`` returns the sequential driver,
     ``mt_driver_factory(nans, driver)`` the parallel one, which falls back to
-    ``driver``.  ``reject_fill``: the driver cannot place a fill value, and
-    the kernel refuses one (a typing error to jitted code, a ValueError to
-    python).  ``string_driver`` is the sequential driver of both variants for
+    ``driver``.  ``string_driver`` is the sequential driver of both variants for
     strings, as in ``build_kernel``.
     """
 
@@ -607,7 +607,6 @@ def build_custom_kernel(
             rule,
             _read_fill_default(name),
             doc,
-            reject_fill,
             tick=tick_call(stub_name_variant, tick_kernel, nan_variant),
             tick_python=tick_python_call(tick_kernel, nan_variant),
             string_driver=string_driver,

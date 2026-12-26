@@ -30,9 +30,9 @@ aggregate(group_idx, a, func="sum", size=None, fill_value=DEFAULT_FILL_VALUE,
 | `a`          | Array of values to aggregate. Normally 1-D; can be a scalar in some cases (see [forms](#input-forms-in-detail)). |
 | `func`       | Aggregation function. Default `'sum'`. A name from [Available functions](#available-functions), an alias (defined in `registry.py`), a NumPy function or builtin (`np.max`, `max`, `len`, …), or any callable, see [Custom callables](#custom-callables). A NumPy function among them (`np.argmax`, `np.nanmean`, …) is the function of the package it names in every implementation - the pure Python one takes it of the NumPy the caller has. |
 | `size`       | Shape of the output. `None` means: the maximum of `group_idx` (plus one) determines the size. For multi-dimensional output, give the size of every dimension (or `None`). A size is an integer, as a shape of NumPy is: a float, also a whole one (`3.0`, `(3.0, 2)`), and a flag are a `TypeError`. |
-| `fill_value` | Value for the groups that never occur in `group_idx`. By default chosen per function, which `DEFAULT_FILL_VALUE` stands for, and `None` is a fill of its own for the object answer of `array` only; how a fill is read, widens the answer or is refused is in [Fill values](#fill-values). |
+| `fill_value` | Value for the groups that never occur in `group_idx`. By default chosen per function, which `DEFAULT_FILL_VALUE` stands for; `None` is no fill of any function, and `sort` and `array` take none; how a fill is read, widens the answer or is refused is in [Fill values](#fill-values). |
 | `order`      | `'C'` (default) or `'F'`. Memory layout of multi-dimensional output. Hardly affects the speed of `aggregate`, but may matter for your downstream use of the result. |
-| `dtype`      | Output dtype. `None` derives it from `a`, `func` and `fill_value`; a `dtype` of another kind than the answer is a `TypeError` before anything is computed, see [The dtype of the result](#the-dtype-of-the-result). |
+| `dtype`      | Output dtype. `None` derives it from `a`, `func` and `fill_value`; a `dtype` of another kind than the answer is a `TypeError` before anything is computed - `sort`, `topk` and `array` take none, `object` is the dtype of a callable alone - see [The dtype of the result](#the-dtype-of-the-result). |
 | `axis`       | Aggregate along one axis of a multi-dimensional `a`. See form 3 below. Not supported by the pure Python implementation. |
 | `skip_negative_idx` | What a negative label in `group_idx` does: refused with a `ValueError` by default (`False`), its row skipped with `True` - the row is in no group, as if it had never been there, for every function alike, see [Skipped rows](#skipped-rows). |
 | `out`        | An array the result is copied into, which has to match its shape and its dtype - the dtype of the answer, a wider one where the `fill_value` widened it (`float64` for a fraction among integers). Only the Numba implementation supports it, for a named function; the others, and the Numba one for a callable, raise `NotImplementedError`. |
@@ -80,9 +80,9 @@ With `skip_negative_idx=True` the row of a negative label is in no group, as if 
 exception, the derived dtype of a sum, and the rules: [conventions.md](conventions.md#labels-and-skipped-rows).
 
 - A negative label is a missing key, not a missing value: `nan` in `a` is the business of the `nan` functions.
-- The functions that answer per row (`cumsum`, `sort`, …) give a skipped row the `fill_value`, the `sort` the one of
-  the [table](#fill-values); the running functions of dates or durations read the fill as a value of the input. The
-  positions of `argmax`/`argmin` stay the ones of the input.
+- The functions that answer per row (`cumsum`, …) give a skipped row the `fill_value`; the running functions of dates
+  or durations read the fill as a value of the input. The `sort` takes no fill: a skipped row keeps its own value at its
+  place. The positions of `argmax`/`argmin` stay the ones of the input.
 - With a row of labels per output dimension, a row is skipped where any of its labels is negative.
 - The Numba implementation skips the rows in its loops, the NumPy one takes them out of the call first. Unsigned labels
   have nothing to skip.
@@ -258,7 +258,7 @@ is held by the answer: without a `dtype` a fill the values do not hold widens it
 
 | Function | Result |
 | -------- | ------ |
-| `array`  | The grouped items themselves, in the order they appear in `a` — one sequence per group. (aliases: `split`, `splice`) |
+| `array`  | The grouped items themselves, in the order they appear in `a` — one sequence per group, an empty one for a group without items: the `array` takes no `fill_value` and no `dtype` - the items keep the dtype of the values. (aliases: `split`, `splice`) |
 | `topk`  | The `k` largest values of every group (`largest=False` for the `k` smallest ones), in the order of their rank — the largest one first. The output is a matrix with one row per group and `k` columns; a group with fewer than `k` values fills the places it has none with the fill value, one value for all of them (a sequence is a `TypeError`). The matrix is of the dtype of the values - the `topk` takes no `dtype` - or of a wider one that holds the fill. The missing values - the nans, the NaT of the temporal ones - are in no selection: they are neither the largest nor the smallest value of a group, the way the `sort` of a group puts them last. A `group_idx` of more than one dimension has no place in a matrix of groups, so the `topk` refuses it — and with it the `axis` of a multi-dimensional `a`, which is what makes such an index. The `axis` of a one-dimensional `a` leaves the labels flat and the answer a matrix, and is granted. |
 
 The NumPy and the Numba implementation hand out an object array whose entries are the arrays of the groups; the pure
@@ -306,15 +306,15 @@ returns for empty input:
 | `cummin`, `cummax` (and `nan`-forms)                   | as `min` and `max` (`NaT` for dates and durations), for the rows of a skipped label and the rows of the `nan`-forms before the first value of a group that is not NaN |
 | `argmax`, `argmin` (and `nan`-forms)                   | `-1` — for a group without items, and for a group whose items include a NaN (an index cannot be a NaN, so there is nothing to name); `nanargmax` / `nanargmin` name an index for such a group, unless all of its items are NaN |
 | `trapezoid`, `nantrapezoid`                            | `0`, as for a single sample |
-| `array`                                                | an empty sequence  |
-| `sort`                                                 | `0` (`""` for strings, `NaT` for dates), for the rows of a skipped label only |
+| `array`                                                | none: it takes no `fill_value`, a group without items holds an empty array (an empty list in pure Python); any fill but the default (or its placeholder `[]`) is a `TypeError` |
+| `sort`                                                 | none: it takes no `fill_value`, a skipped row keeps its own value (any fill but the default, or its placeholder `[]`, is a `TypeError`) |
 | `topk`                                                 | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |
 | `mode`                                                 | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |
 | a custom `func`                                        | the default of the dtype of its results: `nan` for a float or complex result, `0` for an integer one, `False` for a flag, `""` for strings, `NaT` for dates and durations |
 
 The cumulative functions and `sort` return one value per input item, so no group is ever empty in their output and
-`fill_value` fills only the rows of a skipped label - and for `nancummin` and `nancummax` the rows before the first
-value of a group that is not NaN (by default the fill of `min` and `max`).
+`fill_value` fills only the rows of a skipped label of the cumulative functions - and for `nancummin` and `nancummax`
+the rows before the first value of a group that is not NaN (by default the fill of `min` and `max`).
 
 A fill is never cut. A number is decided by its value: `3.0` among integers is the integer `3`, `3+0j` among real values
 the real number. Without a `dtype` the answer is derived from the values and the fill together: a fill the dtype of the
@@ -322,12 +322,13 @@ values (or of their sums) does not hold widens it - a fraction or a `nan` takes 
 out of their range to wider integers (`-1` among `uint8` to `int32`), a float beyond the range of a float dtype to a
 wider float - and the answer is computed in the widened dtype. With a `dtype` the fill has to be a value of it, and is
 refused otherwise: a number out of its range with an `OutOfRangeError`, one inside it that the dtype holds only with a
-loss with a `LossyConversionError`. A fill of another kind (a string among numbers, an imaginary part among real values)
-is a `TypeError`, a number beyond `float64` an `OutOfRangeError`, with or without `dtype`. The flags, the positions and
-the counts answer in a dtype of their own that no fill widens; the flags take `True`, `False`, `1`, `0`, `1.0` or
-`0.0`. A 0-d array is the scalar it holds: `np.array(300)` fills, widens and is refused as `300` does. The rules, a
-sequence as the fill included: [conventions.md](conventions.md#fill-values); the errors:
-[Errors](conventions.md#errors).
+loss with a `LossyConversionError`. A fill of a kind the result does not hold is one `TypeError`, whatever the kinds: a
+string among numbers, anything but a string among strings, a date among numbers, an imaginary part among real values, a
+sequence, `None`, or a value of no kind such as a `Decimal` or a `Fraction`. A number beyond `float64` is an
+`OutOfRangeError`, with or without `dtype`. The flags, the positions and the counts answer in a dtype of their own that
+no fill widens; the flags take `True`, `False`, `1`, `0`, `1.0` or `0.0`. A 0-d array is the scalar it holds:
+`np.array(300)` fills, widens and is refused as `300` does. The rules, a sequence as the fill included:
+[conventions.md](conventions.md#fill-values); the errors: [Errors](conventions.md#errors).
 
 Query a default without repeating this table:
 
@@ -339,8 +340,8 @@ npg.default_fill_value("argmin")         # -1
 
 The `dtype` is the dtype of the answer, not of the values: decide it first (`mean` of integers answers `float64`), then
 ask for its fill. The dtype is not checked against the function: `npg.default_fill_value("mean", np.int32)` is `0`, the
-fill of an integer answer, although `aggregate` refuses an integer dtype for `mean`. The `sort` has no empty group, and
-`npg.default_fill_value("sort")` is `[]`, a placeholder: a skipped row of it holds the fill of the table above.
+fill of an integer answer, although `aggregate` refuses an integer dtype for `mean`. The `sort` takes no fill, and
+`npg.default_fill_value("sort")` is `[]`, a placeholder that means nothing.
 
 ## Temporal values
 
@@ -374,8 +375,8 @@ it, as pandas does, where numpy anchors at the upper tick - `percentile(29)` of 
   `TypeError` as well, before anything is computed, in the same words in the NumPy and the Numba implementation (and on
   the bare kernels of the latter, called from Python, and from compiled code with the type of the fill in place of its
   value) and for every function that answers a value of the input:
-  `fill_value 2.5 is a float, which names no duration of timedelta64[s]`. (The collecting `array` answers an object per
-  group and takes any fill as that object.)
+  `fill_value 2.5 is a float, which names no duration of timedelta64[s]`. (The `sort` and the collecting `array` take no
+  fill at all.)
 - **A temporal fill of values that hold neither** — of numbers, of flags, of strings — raises a `TypeError` too: no
   number is a date. The rule is the same in the NumPy and the Numba implementation and on the bare kernels of the
   latter, which refuse with the `TypeError` of this package and not the `TypingError` of the compiler.
@@ -442,8 +443,8 @@ npg.aggregate(group_idx, a, func="nunique")  # [2, 2, 0, 1]
 - **The order** is the one of the code points, as Python and NumPy order strings: capitals before small letters, and no
   locale.
 - **A group without items** holds the empty string `""` where it is answered with one of its strings - a result of
-  strings has no `nan` - and its `fill_value` is a string. A count and a position are numbers and are filled with a
-  number, `0` and `-1` by default.
+  strings has no `nan` - and its `fill_value` is a string; any other fill is a `TypeError`. A count and a position are
+  numbers and are filled with a number, `0` and `-1` by default.
 - **The result has the dtype of the values** in the NumPy and in the Numba implementation; the pure Python one answers a
   list of strings. A `fill_value` that is longer than the longest string widens the result, and so does a `dtype` of
   wider strings - at the price of a copy of the values. A `dtype` that is none of strings, or a narrower one, raises a
@@ -476,8 +477,8 @@ order, an answer of strings - in the Numba implementation as well.
   of `[2**1100, 1]` is `inf`.
 - **Any other list**, and a Python number as the values, is the array NumPy makes of it (`5` is `np.array(5)`, of
   `int64`): the fill and a `dtype=` asked for are checked against that array, at the same place and in the same words.
-- **`dtype=object`** as the dtype of the answer is another rule: it is the dtype of `array` and of a callable of the
-  caller, see `dtype` above.
+- **`dtype=object`** as the dtype of the answer is another rule: it is the dtype of a callable of the caller alone,
+  see `dtype` above.
 
 ```python
 gi = np.array([0, 0, 1])

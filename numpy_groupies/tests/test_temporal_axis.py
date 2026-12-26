@@ -43,15 +43,14 @@ _TWO_D, _ONE_D = "2-D", "1-D"
 def _is_refused(func, call, kind):
     """Whether the rule refuses ``func`` with the call ``call`` for values of ``kind``:
     what numpy refuses, a fill or dtype of a flag that is no flag, a dtype of numbers
-    of an answer of the values (of sort and topk any dtype)."""
-    if is_temporal_function_refused(func, kind):
+    of an answer of the values (of sort, topk and array any dtype), a fill of the sort and of the array."""
+    if is_temporal_function_refused(func, kind) or (func in ("sort", "array") and "fill_value" in CALLS[call]):
         return True
     if has_flag_result(func):
         # a dtype of bool alone (validation.check_requested_dtype), and a fill
         # a bool holds (validation.resolve_result_fill_number)
         return "dtype" in CALLS[call] or CALLS[call].get("fill_value", 0) not in (0, 1)
-    # (the collecting function answers objects, whatever the dtype)
-    return "dtype" in CALLS[call] and not (has_position_result(func) or has_count_result(func) or func == "array")
+    return "dtype" in CALLS[call] and not (has_position_result(func) or has_count_result(func))
 
 
 def _sweep(funcs, calls=tuple(CALLS)):

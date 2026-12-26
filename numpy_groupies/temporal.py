@@ -13,7 +13,7 @@ from typing import Any, NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import is_temporal_scalar, is_tick_number, scalar_dtype
+from numpy_groupies.dtypes import is_tick_number, scalar_dtype
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
     resolve_fill_value,
@@ -27,11 +27,10 @@ from numpy_groupies.validation import (
     TEMPORAL_FUNCTION_REFUSED,
     VALUES_DTYPE_FUNCTIONS,
     VALUES_SUBJECT,
-    check_fill_kind,
+    check_fill_held,
     check_scalar_input,
     fill_unit_refusal,
     resolve_result_fill_number,
-    temporal_fill_refusal,
     tick_range_refusal,
 )
 
@@ -134,10 +133,9 @@ TEMPORAL_NATIVE_FUNCS = frozenset(
 )
 # plain forms whose group a single NaT poisons (a duration sum would wrap in int64)
 TEMPORAL_NAT_POISON = frozenset({"sum", "mean", "max", "median", "quantile", "percentile"})
-# value functions whose default fill is NaT: those whose default is a nan, and the sort, whose default is a
-# placeholder; the others fill with 0 (the epoch, no duration)
+# value functions whose default fill is NaT: those whose default is a nan; sum and cumsum fill with 0, sort takes none
 TEMPORAL_NAT_FILL = frozenset(
-    {name for name in TEMPORAL_VALUE_FUNCS if default_fill_values[name] != default_fill_values[name]} | {"sort"}
+    {name for name in TEMPORAL_VALUE_FUNCS if default_fill_values[name] != default_fill_values[name]}
 )
 
 # the functions answering a position or a count: a date or duration fill names neither
@@ -158,23 +156,19 @@ def _is_default_missing_fill(fill_value: Any) -> bool:
 def check_temporal_fill(fill_value: AFillValue, a_dtype: np.dtype, subject: str = VALUES_SUBJECT) -> None:
     """Refuse a fill that names no date or duration.
 
-    Taken: a same-kind temporal value (any unit), an int64 tick, the default, ``None`` or a nan. A fraction, string or
-    sequence is a TypeError; a tick beyond int64 is an OutOfRangeError, an inexact unit a
-    LossyConversionError. ``subject`` names what ``a_dtype`` is of in the refusals: the values, or the results
-    of a callable.
+    Taken: a same-kind temporal value (any unit), an int64 tick, the default, ``None`` or a nan. A fill of another
+    kind (a fraction, a string, a sequence) is the TypeError of ``validation.check_fill_held``; a tick beyond int64
+    is an OutOfRangeError, an inexact unit a LossyConversionError. ``subject`` names what ``a_dtype`` is of in the
+    refusals: the values, or the results of a callable.
     """
-    if is_temporal_scalar(fill_value):
-        check_fill_kind(fill_value, a_dtype, subject)
+    if _is_default_missing_fill(fill_value):
+        return
+    check_fill_held(fill_value, a_dtype.kind)
     if is_tick_number(fill_value):
         # the ticks are int64 and widen for no fill
         resolve_result_fill_number(fill_value, np.int64, requested=True)
         return
-    if is_temporal_scalar(fill_value):
-        resolve_temporal_value_tick(fill_value, a_dtype, subject)
-        return
-    if _is_default_missing_fill(fill_value):
-        return
-    raise temporal_fill_refusal(fill_value, a_dtype)
+    resolve_temporal_value_tick(fill_value, a_dtype, subject)
 
 
 def check_temporal_function(funcname: str, a_dtype: np.dtype) -> None:
@@ -195,7 +189,11 @@ def check_temporal_position_fill(func_name: object, fill_value: AFillValue, dtyp
 
     Example: argmax of dates with ``fill_value=2**63`` is an OutOfRangeError.
     """
-    if dtype is None and (has_position_result(func_name) or has_count_result(func_name)):
+    if (
+        dtype is None
+        and fill_value is not DEFAULT_FILL_VALUE
+        and (has_position_result(func_name) or has_count_result(func_name))
+    ):
         resolve_result_fill_number(fill_value, np.intp, requested=True)
 
 
@@ -559,8 +557,8 @@ def _resolve_position_or_count(policy: _Policy) -> str | None:
 
 
 def _native_fill_value(ctx: _Context) -> Any:
-    """The fill of a native kernel: a number, flag or object for positions, counts, flags and arrays; the fill
-    tick in the unit of the values otherwise.
+    """The fill of a native kernel: a number or flag for positions, counts and flags, the placeholder of ``array``
+    (which takes no fill); the fill tick in the unit of the values otherwise.
     """
     policy = ctx.policy
     base = policy.base
@@ -652,9 +650,9 @@ def _nan_patches(ctx: _Context) -> None:
         patches.nat_groups = _groups_holding(ctx.group_idx, nat if in_group is None else nat & in_group, ctx.size)
         return
     if policy.patch is _NatPatch.SORT:
-        # the largest tick stands in for NaT through the sort
-        ctx.ticks = np.where(nat, _MAX_TICK, ctx.ticks)
+        # the largest tick stands in for NaT through the sort; a skipped row keeps its own value
         patches.sort_nat = nat if in_group is None else nat & in_group
+        ctx.ticks = np.where(patches.sort_nat, _MAX_TICK, ctx.ticks)
         return
     if policy.patch is _NatPatch.SKIP_RUNNING:
         # NaT stands in as the tick that loses every comparison

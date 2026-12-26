@@ -189,8 +189,9 @@ _POSITIONS_AND_COUNTS_OF_DATES_BESIDE_A_SKIPPED_ROW = [
 # value as a nan, of every type
 _FILLS_NAMING_A_VALUE = (7, np.int32(7), True, np.nan, np.float32("nan"), np.array(7), np.array(np.nan))
 # the functions of dates whose fill such a value is: those of NO_VALUE_FILL_FUNCS but the position, whose fill is
-# a whole number of no kind, and but the running sum, the median and the sum, which numpy refuses of dates
-_DATE_FUNCS_FILLED_WITH_A_VALUE = ("sort", "max", "nanmax", "first", "mean", "quantile")
+# a whole number of no kind, but the sort, which takes no fill, and but the running sum, the median and the sum,
+# which numpy refuses of dates
+_DATE_FUNCS_FILLED_WITH_A_VALUE = ("max", "nanmax", "first", "mean", "quantile")
 # the functions of durations whose fill such a value is: numpy sums durations, and takes their median
 _DURATION_FUNCS_FILLED_WITH_A_VALUE = (*_DATE_FUNCS_FILLED_WITH_A_VALUE, "cumsum", "nanmedian", "sum")
 
@@ -799,8 +800,15 @@ _FILLS_NAMING_NO_TEMPORAL_VALUE_BESIDE_A_SKIPPED_LABEL = [
 ]
 
 # the calls of temporal values the reference refuses: labels, values and keywords, nothing about the refusal
+# the sort takes no fill, of dates and durations neither: a skipped row keeps its own value
+_FILLS_OF_THE_SORT = [
+    _fill_call(np.array([0, 2, 0, -1]), kind, "sort", fill_value=fill_value, skip_negative_idx=True)
+    for kind, fill_value in (("M8[s]", 7), ("m8[s]", np.nan), ("m8[s]", np.timedelta64(1000, "ms")))
+]
+
 _REFUSED_CALLS = [
     *_REFUSED_BY_NUMPY,
+    *_FILLS_OF_THE_SORT,
     *_UNKNOWN_QUANTILE_METHOD,
     *_FILL_OF_THE_OTHER_KIND,
     *_DURATION_FILLS_OF_POSITIONS_AND_COUNTS,
