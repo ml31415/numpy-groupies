@@ -222,13 +222,32 @@ def order_labels(
             raise OutOfRangeError(LABEL_OF_MISSING_NOT_UNSIGNED.format(dtype=labels_dtype))
         kept = np.flatnonzero(~is_missing)
     if sort:
-        order = np.argsort(uniques if kept is None else uniques[kept], kind="stable")
+        order = argsort_values(uniques if kept is None else uniques[kept])
         kept = order if kept is None else kept[order]
     if kept is None:
         return None, uniques if return_uniques else None
     new_label = np.full(uniques.shape[0], -1, dtype=np.intp)
     new_label[kept] = np.arange(kept.shape[0], dtype=np.intp)
     return new_label, uniques[kept] if return_uniques else None
+
+
+def argsort_values(values: npt.NDArray[Any]) -> npt.NDArray[np.intp]:
+    """The order that sorts the values as numpy sorts them, the nan and the NaT last.
+
+    Distinct numbers and dates never sort as equal, so every sort gives the one order and numpy's default sort,
+    which has vector loops for them, is taken.  Objects and structured values may be distinct and still sort as
+    equal (two sets, two records with a nan): they keep the stable sort, in the order they come, and so do strings,
+    for which numpy has no vector loop.
+    """
+    if values.dtype.kind in "OVU":
+        stable_order: npt.NDArray[np.intp] = np.argsort(values, kind="stable")
+        return stable_order
+    if values.dtype.kind in "mM":
+        # numpy sorts dates and durations without its vector loops, their ticks with them: the NaT, the smallest
+        # tick, wrapped to the largest, comes last
+        order: npt.NDArray[np.intp] = np.argsort(values.view(np.int64) - 1)
+        return order
+    return np.argsort(values)
 
 
 def _rank_of(order: npt.NDArray[np.intp]) -> npt.NDArray[np.intp]:
