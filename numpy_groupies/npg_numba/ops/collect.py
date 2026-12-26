@@ -41,7 +41,7 @@ def _is_placeable(dtype: np.dtype | None) -> bool:
 def _array_driver_factory(nans: bool) -> Callable[..., list[npt.NDArray[np.generic]]]:
     """The driver of ``array``: the values placed group by group, each
     sequence a slice of one array, as a list of arrays.  An absent group holds
-    an empty array (the post hook applies the fill)."""
+    an empty array (``array`` takes no fill)."""
 
     def driver(
         group_idx: npt.NDArray[np.integer],

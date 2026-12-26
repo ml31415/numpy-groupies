@@ -15,9 +15,9 @@ Every kernel takes ``(group_idx, a, <its own arguments>, size=-1, fill_value=<de
 skip_negative_idx=False)``; the own arguments are ``ddof``, ``q`` and ``method``, ``dx``, ``k`` and
 ``largest``, or ``reverse`` (which sorts each group descending).  ``size=-1`` detects the group count from the data; the
 ``fill_value`` default is nan for inexact results, 0 otherwise, and None asks
-for it.  ``array`` hands out a list of the arrays of the groups (numba cannot
-hold an object array), an empty group an empty one - a custom fill value is
-applied by ``aggregate()``.  ``topk`` answers a (size, k) matrix of the k
+for it; ``sort`` and ``array`` take no fill.  ``array`` hands out a list of the
+arrays of the groups (numba cannot hold an object array), an empty group an
+empty one.  ``topk`` answers a (size, k) matrix of the k
 largest values, the missing values (nans, NaT) in no selection.
 
 Against ``aggregate()`` the kernels are restricted to flat 1d input: sum

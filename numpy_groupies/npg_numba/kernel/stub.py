@@ -136,7 +136,7 @@ def _python_prologue(
         _check_input_lengths(group_idx, a)
         out_dtype, aux_dtype = rule(resolve_array_type(a.dtype))
         if fill_value is None:
-            fill_value = resolve_default_driver_fill(fill_default, out_dtype)
+            fill_value = resolve_default_driver_fill(stub_name, fill_default, out_dtype)
         elif out_dtype.kind in TEMPORAL_KINDS:
             fill_value = temporal_fill_scalar(fill_value, out_dtype, default_is_nat)
         else:
@@ -218,7 +218,7 @@ def _typing_prologue(
             return out_dtype, aux_dtype, default_tick, fit_temporal_tick, plan
         out_dtype, aux_dtype = rule(a)
         if _is_default_fill_type(fill_value):
-            return out_dtype, aux_dtype, resolve_default_driver_fill(fill_default, out_dtype), take_fill, ()
+            return out_dtype, aux_dtype, resolve_default_driver_fill(stub_name, fill_default, out_dtype), take_fill, ()
         if out_dtype.kind in TEMPORAL_KINDS:
             default_fill = resolve_default_fill(fill_default, out_dtype)
             # (the default of the answer is the value whose type the tick takes)
@@ -227,7 +227,7 @@ def _typing_prologue(
         filled_dtype, fit, plan = plan_fill(fill_value, out_dtype)
         if filled_dtype != out_dtype:
             aux_dtype = np.promote_types(aux_dtype, filled_dtype)
-        return filled_dtype, aux_dtype, resolve_default_driver_fill(fill_default, filled_dtype), fit, plan
+        return filled_dtype, aux_dtype, resolve_default_driver_fill(stub_name, fill_default, filled_dtype), fit, plan
 
     return prepare
 

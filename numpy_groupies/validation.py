@@ -390,6 +390,9 @@ NUMERIC_KINDS = "iufcb"
 VALUES_DTYPE_FUNCTIONS = frozenset({"sort", "topk"})
 # the functions that take no fill: their default and its placeholder, an empty sequence, mean nothing
 FILL_NOT_TAKEN_FUNCTIONS = frozenset({"sort", "array"})
+# the fill a numba driver of a function that takes no fill is handed (the drivers share one call shape) and places
+# nowhere: one value of one type on every path, so the driver is compiled for one type of fill
+UNTAKEN_DRIVER_FILL = 0.0
 
 # integers beyond 2**53 round in float64 (2**53 itself is exact)
 EXACT_FLOAT64_INTEGER_LIMIT = 2**53

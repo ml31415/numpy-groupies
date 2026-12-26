@@ -37,6 +37,7 @@ from numpy_groupies.validation import (
     SIZE_NOT_INTEGER,
     TEMPORAL_KINDS,
     TOO_LARGE_SIZE_PREFIX,
+    UNTAKEN_DRIVER_FILL,
     LossyConversionError,
     OutOfRangeError,
     check_fill_kind,
@@ -45,6 +46,7 @@ from numpy_groupies.validation import (
     count_groups,
     count_groups_fitting_memory,
     fill_kind_refusal,
+    has_no_fill,
     is_integer_dtype,
     is_numeric_dtype,
     is_string_dtype,
@@ -236,10 +238,14 @@ def resolve_driver_fill(out_dtype: np.dtype, fill_value: AFillValue) -> AFillVal
 
 
 @functools.lru_cache(maxsize=256, typed=True)
-def resolve_default_driver_fill(fill_default: AScalar, out_dtype: np.dtype) -> AFillScalar:
-    """The default fill of a kernel in ``out_dtype`` (``resolve_default_fill``)
-    as its driver takes it (``resolve_driver_fill``).  Memoized: the python
-    call of a kernel without a fill asks it every time."""
+def resolve_default_driver_fill(func_name: str, fill_default: AScalar, out_dtype: np.dtype) -> AFillScalar:
+    """The default fill of the kernel ``func_name`` in ``out_dtype``
+    (``resolve_default_fill``) as its driver takes it (``resolve_driver_fill``);
+    the driver of a function that takes no fill (``has_no_fill``)
+    ``UNTAKEN_DRIVER_FILL`` as it is, in every dtype, as ``aggregate()`` hands
+    it.  Memoized: the python call of a kernel without a fill asks it every time."""
+    if has_no_fill(func_name):
+        return UNTAKEN_DRIVER_FILL
     return cast("AFillScalar", resolve_driver_fill(out_dtype, resolve_default_fill(fill_default, out_dtype)))
 
 

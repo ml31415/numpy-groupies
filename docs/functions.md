@@ -375,8 +375,8 @@ it, as pandas does, where numpy anchors at the upper tick - `percentile(29)` of 
   `TypeError` as well, before anything is computed, in the same words in the NumPy and the Numba implementation (and on
   the bare kernels of the latter, called from Python, and from compiled code with the type of the fill in place of its
   value) and for every function that answers a value of the input:
-  `fill_value 2.5 is a float, which names no duration of timedelta64[s]`. (The collecting `array` answers an object per
-  group and takes any fill as that object.)
+  `fill_value 2.5 is a float, which names no duration of timedelta64[s]`. (The `sort` and the collecting `array` take no
+  fill at all.)
 - **A temporal fill of values that hold neither** — of numbers, of flags, of strings — raises a `TypeError` too: no
   number is a date. The rule is the same in the NumPy and the Numba implementation and on the bare kernels of the
   latter, which refuse with the `TypeError` of this package and not the `TypingError` of the compiler.

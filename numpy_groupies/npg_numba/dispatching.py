@@ -84,6 +84,7 @@ from numpy_groupies.registry import (
 from numpy_groupies.temporal import build_temporal_op
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
+    UNTAKEN_DRIVER_FILL,
     DefaultFillMarker,
     check_requested_dtype_of_result_kinds,
     check_scalar_input,
@@ -204,8 +205,8 @@ def _widen_real_into_complex(a: npt.NDArray[np.number], dtype: npt.DTypeLike) ->
 
 def _driver_fill(handle: KernelHandle, fill_value: AFillValue) -> AFillScalar:
     """The fill the driver takes; the driver of a function that takes no fill
-    (the sort, the collecting function) gets a placeholder it places nowhere."""
-    return 0.0 if has_no_fill(handle.name) else cast("AFillScalar", fill_value)
+    (the sort, the collecting function) gets ``UNTAKEN_DRIVER_FILL``, which it places nowhere."""
+    return UNTAKEN_DRIVER_FILL if has_no_fill(handle.name) else cast("AFillScalar", fill_value)
 
 
 def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult]:

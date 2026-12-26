@@ -133,8 +133,7 @@ TEMPORAL_NATIVE_FUNCS = frozenset(
 )
 # plain forms whose group a single NaT poisons (a duration sum would wrap in int64)
 TEMPORAL_NAT_POISON = frozenset({"sum", "mean", "max", "median", "quantile", "percentile"})
-# value functions whose default fill is NaT: those whose default is a nan; the others fill with 0 (the epoch, no
-# duration)
+# value functions whose default fill is NaT: those whose default is a nan; sum and cumsum fill with 0, sort takes none
 TEMPORAL_NAT_FILL = frozenset(
     {name for name in TEMPORAL_VALUE_FUNCS if default_fill_values[name] != default_fill_values[name]}
 )
@@ -558,8 +557,8 @@ def _resolve_position_or_count(policy: _Policy) -> str | None:
 
 
 def _native_fill_value(ctx: _Context) -> Any:
-    """The fill of a native kernel: a number, flag or object for positions, counts, flags and arrays; the fill
-    tick in the unit of the values otherwise.
+    """The fill of a native kernel: a number or flag for positions, counts and flags, the placeholder of ``array``
+    (which takes no fill); the fill tick in the unit of the values otherwise.
     """
     policy = ctx.policy
     base = policy.base

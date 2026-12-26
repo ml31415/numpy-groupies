@@ -103,7 +103,7 @@ def resolve_fill_value(
         dtype is None or key in forced_float_types or key in forced_real_float_types or holds_nan(dtype)
     )
     value = default_fill_values.get(key)
-    if is_string_dtype(dtype) and (not isinstance(func, str) or not isinstance(value, list)):
+    if is_string_dtype(dtype) and not (isinstance(func, str) and has_no_fill(key)):
         # the default of strings is the empty string, as the one of a callable of the caller (also of one named
         # like a function of the package) - but the placeholder of sort and array
         return ""

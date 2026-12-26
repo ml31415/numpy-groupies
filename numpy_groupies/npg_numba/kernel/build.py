@@ -33,6 +33,7 @@ from numpy_groupies.typing import AResult, AScalar
 from numpy_groupies.validation import (
     NEGATIVE_INDICES,
     NO_NAN_VERSION,
+    UNTAKEN_DRIVER_FILL,
     check_size_fits_memory,
     count_groups,
     has_no_fill,
@@ -92,10 +93,10 @@ def _read_fill_default(name: str) -> AScalar:
     table of the functions (``functions.default_fill_values``): the kernel of
     the ticks of a function (``tick_mean``) has the function's, whose nan is
     the 0 of its int64 answer, and a function that takes no fill
-    (``validation.has_no_fill``: ``sort``, ``array``) the placeholder 0,
-    which its driver places nowhere."""
+    (``validation.has_no_fill``: ``sort``, ``array``) the fill its driver
+    is handed and places nowhere (``validation.UNTAKEN_DRIVER_FILL``)."""
     base = name.removeprefix("tick_")
-    return 0 if has_no_fill(base) else cast("AScalar", default_fill_values[base])
+    return UNTAKEN_DRIVER_FILL if has_no_fill(base) else cast("AScalar", default_fill_values[base])
 
 
 @njit_stable
