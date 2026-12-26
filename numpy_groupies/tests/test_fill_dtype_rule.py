@@ -1614,23 +1614,18 @@ def test_derived_dtype_counts_all_rows_of_the_call(
     assert_result_dtype(impl, actual, desired)
 
 
+_LABELS_OF_TWO_DIMENSIONS = np.array([[0] * 125 + [-1] * 5, [0] * 120 + [-1] * 5 + [0] * 5])
+_LAST_TEN_SKIPPED = np.r_[np.zeros(60, int), -np.ones(10, int)]
+_BEYOND_ONE_DIMENSION = [
+    # a row of labels per dimension: a row is skipped where any of them is negative
+    pytest.param(_LABELS_OF_TWO_DIMENSIONS, np.ones(130, bool), {"size": (1, 1)}, id="labels of two dimensions"),
+    # along an axis: the skipped label skips its column of every row
+    pytest.param(_LAST_TEN_SKIPPED, np.ones((2, 70), bool), {"axis": 1, "size": 1}, id="axis"),
+]
+
+
 @not_purepy("the pure python backend takes no labels of more dimensions and no axis")
-@pytest.mark.parametrize(
-    ("group_idx", "values", "kwargs"),
-    [
-        # a row of labels per dimension: a row is skipped where any of them is negative
-        pytest.param(
-            np.array([[0] * 125 + [-1] * 5, [0] * 120 + [-1] * 5 + [0] * 5]),
-            np.ones(130, bool),
-            {"size": (1, 1)},
-            id="labels of two dimensions",
-        ),
-        # along an axis: the skipped label skips its column of every row
-        pytest.param(
-            np.r_[np.zeros(60, int), -np.ones(10, int)], np.ones((2, 70), bool), {"axis": 1, "size": 1}, id="axis"
-        ),
-    ],
-)
+@pytest.mark.parametrize(("group_idx", "values", "kwargs"), _BEYOND_ONE_DIMENSION)
 def test_derived_dtype_counts_all_rows_of_the_call_beyond_one_dimension(impl, group_idx, values, kwargs):
     """All rows of the call count with labels of more dimensions and along an axis too."""
     kwargs = {"func": "sum", "skip_negative_idx": True, **kwargs}

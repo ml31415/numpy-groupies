@@ -112,6 +112,7 @@ def test_to_labels_missing_of_python_and_pandas(impl, make_values, make_missing,
 
 # the labels in int64 of the other byte order than the machine's
 _NON_NATIVE_INT64 = np.dtype(np.int64).newbyteorder()
+_IN_NON_NATIVE_INT64 = {"dtype": _NON_NATIVE_INT64}
 _NON_NATIVE_WORDS = re.escape(str(byte_order_refusal(_NON_NATIVE_INT64)))
 
 
@@ -206,47 +207,28 @@ def test_to_labels_objects(impl):
     assert type(actual.uniques[4]) is int
 
 
-@pytest.mark.parametrize(
-    ("values", "kwargs", "error", "words"),
-    [
-        pytest.param(
-            np.array(["b", None, "a"], dtype=object),
-            {"sort": True, "missing": ()},
-            TypeError,
-            "not supported between",
-            id="sort of uncomparable objects",
-        ),
-        pytest.param(np.array([[1], "a"], dtype=object), {}, TypeError, "unhashable", id="unhashable objects"),
-        pytest.param([[1, 2], [3, 4]], {}, ValueError, "1d", id="2d"),
-        # a dtype of a non-native byte order, as aggregate refuses it, before the values are looked at
-        pytest.param(
-            np.array([1.0, 2.0, 1.0]),
-            {"dtype": _NON_NATIVE_INT64},
-            ValueError,
-            _NON_NATIVE_WORDS,
-            id="non-native dtype",
-        ),
-        pytest.param(
-            [[1, 2], [3, 4]], {"dtype": _NON_NATIVE_INT64}, ValueError, _NON_NATIVE_WORDS, id="non-native dtype of 2d"
-        ),
-        # and a dtype that is no integer dtype
-        pytest.param(
-            [[1, 2], [3, 4]],
-            {"dtype": np.float64},
-            TypeError,
-            re.escape(LABELS_DTYPE_NOT_INTEGER.split("{")[0]),
-            id="float dtype of 2d",
-        ),
-        # the label -1 of a missing value in an unsigned dtype
-        pytest.param(
-            np.array([1.0, np.nan]),
-            {"dtype": np.uint16},
-            npg.OutOfRangeError,
-            re.escape(LABEL_OF_MISSING_NOT_UNSIGNED.format(dtype=np.dtype(np.uint16))),
-            id="missing value in unsigned dtype",
-        ),
-    ],
-)
+# a sort that takes None for a value (missing=() names nothing missing), of objects that do not compare
+_UNCOMPARABLE = np.array(["b", None, "a"], dtype=object)
+_SORT_WITH_NONE = {"sort": True, "missing": ()}
+# the words of a dtype that is no integer dtype, and of the label -1 of a missing value in uint16
+_NOT_INTEGER_WORDS = re.escape(LABELS_DTYPE_NOT_INTEGER.split("{")[0])
+_WITH_NAN = np.array([1.0, np.nan])
+_UNSIGNED_WORDS = re.escape(LABEL_OF_MISSING_NOT_UNSIGNED.format(dtype=np.dtype(np.uint16)))
+_REFUSED_VALUES = [
+    pytest.param(_UNCOMPARABLE, _SORT_WITH_NONE, TypeError, "not supported between", id="sort of uncomparable objects"),
+    pytest.param(np.array([[1], "a"], dtype=object), {}, TypeError, "unhashable", id="unhashable objects"),
+    pytest.param([[1, 2], [3, 4]], {}, ValueError, "1d", id="2d"),
+    # a dtype of a non-native byte order, as aggregate refuses it, before the values are looked at
+    pytest.param(np.array([1.0, 2.0, 1.0]), _IN_NON_NATIVE_INT64, ValueError, _NON_NATIVE_WORDS, id="non-native dtype"),
+    pytest.param([[1, 2], [3, 4]], _IN_NON_NATIVE_INT64, ValueError, _NON_NATIVE_WORDS, id="non-native dtype of 2d"),
+    # and a dtype that is no integer dtype
+    pytest.param([[1, 2], [3, 4]], {"dtype": np.float64}, TypeError, _NOT_INTEGER_WORDS, id="float dtype of 2d"),
+    # the label -1 of a missing value in an unsigned dtype
+    pytest.param(_WITH_NAN, {"dtype": np.uint16}, npg.OutOfRangeError, _UNSIGNED_WORDS, id="missing value in uint16"),
+]
+
+
+@pytest.mark.parametrize(("values", "kwargs", "error", "words"), _REFUSED_VALUES)
 def test_to_labels_refuses(impl, values, kwargs, error, words):
     with pytest.raises(error, match=words):
         impl.to_labels(values, **kwargs)

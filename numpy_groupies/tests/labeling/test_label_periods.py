@@ -67,21 +67,17 @@ _NAT_IN_NO_PERIOD = [
 # missing= of the caller replaces the default; a date is compared before the dates are cut to their periods, so a day
 # of a month no row has takes no row of the month
 _NAT_AND_A_DATE = [np.datetime64("NaT", "s"), np.datetime64("2023-11-20T00:00", "m")]
+_A_DAY_NO_ROW_HAS = np.datetime64("2021-05-17")
+_A_DATE_OF_PYTHON = datetime.date(2021, 5, 3)
+# the starts of the months with the NaT a value of its own
+_MONTHS_AND_NAT = ["2021-05", "2023-11", "NaT"]
 _NAMED_BY_THE_CALLER = [
-    pytest.param("month", {"missing": ()}, [0, 2, 0, 1], ["2021-05", "2023-11", "NaT"], id="nothing"),
-    pytest.param(
-        "month",
-        {"missing": np.datetime64("2021-05-17")},
-        [0, 2, 0, 1],
-        ["2021-05", "2023-11", "NaT"],
-        id="a day no row has",
-    ),
+    pytest.param("month", {"missing": ()}, [0, 2, 0, 1], _MONTHS_AND_NAT, id="nothing"),
+    pytest.param("month", {"missing": _A_DAY_NO_ROW_HAS}, [0, 2, 0, 1], _MONTHS_AND_NAT, id="a day no row has"),
     pytest.param("month", {"missing": np.datetime64("2021-05-03")}, [-1, 1, -1, 0], ["2023-11", "NaT"], id="a day"),
     pytest.param("month", {"missing": _NAT_AND_A_DATE}, [0, -1, 0, -1], ["2021-05"], id="NaT and a date"),
     # a date of python is the one of numpy
-    pytest.param(
-        "month", {"missing": datetime.date(2021, 5, 3)}, [-1, 1, -1, 0], ["2023-11", "NaT"], id="a date of python"
-    ),
+    pytest.param("month", {"missing": _A_DATE_OF_PYTHON}, [-1, 1, -1, 0], ["2023-11", "NaT"], id="a python date"),
 ]
 
 

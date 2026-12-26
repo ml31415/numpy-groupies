@@ -747,9 +747,7 @@ _EXACT_VALUES = [
     _exact([2**1100, 1, 5], [math.inf, 0.0], func="trapezoid", id="trapezoid"),
     _exact([2**1100, 0, 0, 5], [math.nan, math.nan], func="skew", id="skew"),
     _exact([2**1100, 0, 0, 0, 5], [math.nan, math.nan], func="nankurt", id="kurt"),
-    _exact(
-        [*_PEAKED_BEYOND_FLOATS, 5], [_PEAKED_KURT, math.nan], func="kurt", id="kurt of close ints beyond the floats"
-    ),
+    _exact([*_PEAKED_BEYOND_FLOATS, 5], [_PEAKED_KURT, math.nan], func="kurt", id="kurt of close ints beyond floats"),
     _exact([2**1100, 1, 5], [math.inf, 5.0], dtype=float, id="sum in float"),
     _exact([-(2**1100), 1, 5], [complex(-math.inf), 5 + 0j], dtype=complex, id="sum in complex"),
 ]

@@ -141,6 +141,7 @@ list_form_purepy_only = deselect_when(
 # rounded once into complex64; the positions of the nan forms beside the extreme
 # of the order, inf+infj and not inf+0j, which masks the nans
 _INF = complex(np.inf, np.inf)
+_NAN_BETWEEN_INFINITIES = [complex(-np.inf, 0.5), complex(np.nan, 0), _INF, 1 + 0j]
 _PARTS_CASES = [
     pytest.param("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j], {}, id="cummax-imaginary-nan"),
     pytest.param("cummin", [3 + 0j, complex(2, np.nan), 1 + 0j], {}, id="cummin-imaginary-nan"),
@@ -150,9 +151,7 @@ _PARTS_CASES = [
     pytest.param("nancumprod", [_INF, _INF], {}, id="nancumprod-infinity"),
     pytest.param("cumprod", [2, _INF], {}, id="cumprod-times-infinity"),
     pytest.param("cumprod", [complex(np.nan, 0.5), complex(-np.inf, -0.0)], {}, id="cumprod-nan-times-infinity"),
-    pytest.param(
-        "nancumprod", [complex(-np.inf, 0.5), complex(np.nan, 0), _INF, 1 + 0j], {}, id="nancumprod-nan-between"
-    ),
+    pytest.param("nancumprod", _NAN_BETWEEN_INFINITIES, {}, id="nancumprod-nan-between"),
     pytest.param("nancumprod", [_INF, complex(np.nan, 0)], {}, id="nancumprod-infinity-then-nan"),
     pytest.param("nancumprod", [complex(np.nan, 0), complex(-0.0, -2.0)], {}, id="nancumprod-nan-then-negative-zero"),
     pytest.param("prod", [_INF], {}, id="prod-infinity"),

@@ -119,30 +119,20 @@ def test_jitted_table_growth(rng):
     assert_valid_labeling(values, _to_labels_jitted(values), sort=False)
 
 
-@pytest.mark.parametrize(
-    "call, values, words",
-    [
-        pytest.param(_to_labels_jitted, np.zeros((2, 2)), TO_LABELS_VALUES_NOT_1D, id="two dimensions"),
-        pytest.param(
-            _to_labels_jitted,
-            np.zeros(2, dtype=np.dtype([("a", "i8")])),
-            TO_LABELS_NOT_COMPILED.split("{")[0],
-            id="a dtype without a labeling",
-        ),
-        pytest.param(
-            _label_but_minus_one_jitted,
-            np.zeros(2, dtype=np.int64),
-            TO_LABELS_MISSING_NOT_COMPILED.split("{")[0],
-            id="missing of the caller",
-        ),
-        pytest.param(
-            _labels_of_runtime_flag_jitted,
-            np.zeros(2),
-            TO_LABELS_RETURN_UNIQUES_NOT_CONSTANT.split("{")[0],
-            id="return_uniques not constant",
-        ),
-    ],
-)
+# the words of the refusals before their placeholders, and values of a dtype the labeling has no compiled form of
+_NOT_COMPILED_WORDS = TO_LABELS_NOT_COMPILED.split("{")[0]
+_MISSING_WORDS = TO_LABELS_MISSING_NOT_COMPILED.split("{")[0]
+_NOT_CONSTANT_WORDS = TO_LABELS_RETURN_UNIQUES_NOT_CONSTANT.split("{")[0]
+_STRUCTURED = np.zeros(2, dtype=np.dtype([("a", "i8")]))
+_REFUSED_JITTED_CALLS = [
+    pytest.param(_to_labels_jitted, np.zeros((2, 2)), TO_LABELS_VALUES_NOT_1D, id="two dimensions"),
+    pytest.param(_to_labels_jitted, _STRUCTURED, _NOT_COMPILED_WORDS, id="a dtype without a labeling"),
+    pytest.param(_label_but_minus_one_jitted, np.zeros(2, dtype=np.int64), _MISSING_WORDS, id="missing of the caller"),
+    pytest.param(_labels_of_runtime_flag_jitted, np.zeros(2), _NOT_CONSTANT_WORDS, id="return_uniques not constant"),
+]
+
+
+@pytest.mark.parametrize("call, values, words", _REFUSED_JITTED_CALLS)
 def test_jitted_refuses_bad_input(call, values, words):
     with pytest.raises(nb.errors.TypingError, match=re.escape(words)):
         call(values)

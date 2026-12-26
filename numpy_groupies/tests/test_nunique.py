@@ -31,6 +31,8 @@ def test_distinct_values_of_every_group(impl, block, func, values):
 _NAN_GROUP_IDX = [0, 0, 0, 1, 2, 2]
 _FLOAT_NANS = [np.nan, np.nan, np.nan, 1.0, np.nan, 1.0]
 _COMPLEX_NANS = [np.nan + 0j, complex(1, np.nan), np.nan, 1 + 0j, complex(np.nan, 1), 1 + 0j]
+# four groups (the labels name three) and the fill value 7
+_FILLED_WITH_7 = {"size": 4, "fill_value": 7}
 
 
 @pytest.mark.parametrize(
@@ -41,12 +43,10 @@ _COMPLEX_NANS = [np.nan + 0j, complex(1, np.nan), np.nan, 1 + 0j, complex(np.nan
         pytest.param("nunique", [0, 0, 0, 1, 1, 1], [1, 2, 2, True, False, True], {}, id="integers and flags"),
         # a group of nothing but nans keeps the fill value in the nan variant,
         # as the group the labels never name does
-        pytest.param("nunique", _NAN_GROUP_IDX, _FLOAT_NANS, {"size": 4, "fill_value": 7}, id="nans"),
-        pytest.param("nannunique", _NAN_GROUP_IDX, _FLOAT_NANS, {"size": 4, "fill_value": 7}, id="nans of nan variant"),
-        pytest.param("nunique", _NAN_GROUP_IDX, _COMPLEX_NANS, {"size": 4, "fill_value": 7}, id="complex nans"),
-        pytest.param(
-            "nannunique", _NAN_GROUP_IDX, _COMPLEX_NANS, {"size": 4, "fill_value": 7}, id="complex nans of nan variant"
-        ),
+        pytest.param("nunique", _NAN_GROUP_IDX, _FLOAT_NANS, _FILLED_WITH_7, id="nans"),
+        pytest.param("nannunique", _NAN_GROUP_IDX, _FLOAT_NANS, _FILLED_WITH_7, id="nans of nan variant"),
+        pytest.param("nunique", _NAN_GROUP_IDX, _COMPLEX_NANS, _FILLED_WITH_7, id="complex nans"),
+        pytest.param("nannunique", _NAN_GROUP_IDX, _COMPLEX_NANS, _FILLED_WITH_7, id="complex nans of nan variant"),
         # a group without values takes the fill value
         pytest.param("nunique", [0, 0], [1.0, 2.0], {"size": 3}, id="absent group"),
     ],

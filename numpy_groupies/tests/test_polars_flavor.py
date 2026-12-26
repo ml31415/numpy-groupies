@@ -136,14 +136,15 @@ def test_groupby_takes_integer_keys_as_labels(frame):
     assert np.shares_memory(grouped.grouping.group_idx, frame["num"].to_numpy())
 
 
+# every column, the strings with nulls included
+_EVERY_COLUMN = ["num", "name", "fkey", "cat", "day", "inull", "flag", "x", "i", "nullable", "word"]
+
+
 @pytest.mark.parametrize(
     ("func", "columns"),
     [
         pytest.param("sum", ["num", "fkey", "inull", "flag", "x", "i", "nullable"], id="sum"),
-        # every column, the strings with nulls included
-        pytest.param(
-            "first", ["num", "name", "fkey", "cat", "day", "inull", "flag", "x", "i", "nullable", "word"], id="first"
-        ),
+        pytest.param("first", _EVERY_COLUMN, id="first"),
     ],
 )
 def test_groupby_all_columns(frame, func, columns):
