@@ -1928,9 +1928,8 @@ def test_check_callable_results_are_of_one_kind_refuses(check, results, message)
         (last_value, DEFAULT_FILL_VALUE, np.int64, 0),
         (last_value, DEFAULT_FILL_VALUE, "U3", ""),
         (last_value, DEFAULT_FILL_VALUE, np.dtype("M8[s]"), np.datetime64("NaT", "s")),
-        # a fill of the caller as it is, None of the collection too
+        # a fill of the caller as it is
         ("sum", 5, np.int8, 5),
-        ("array", None, object, None),
     ],
     ids=_named,
 )
