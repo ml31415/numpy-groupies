@@ -301,32 +301,46 @@ def test_bare_kernels_and_aggregate_entry_agree():
 # fill value of another kind
 
 
-# the result of every kernel of integers and of durations, which no fill of the other temporal kind names
-_RESULTS_OF_INTEGERS = {"sum": "integers", "min": "integers", "max": "integers", "mean": "floats", "median": "floats"}
-_RESULTS_OF_DURATIONS = dict.fromkeys(_RESULTS_OF_INTEGERS, "durations")
-_RESULTS_OF_BOTH = {"nunique": "counts", "argmin": "positions"}
 _DATE = np.datetime64("2000-01-01", "s")
 _DURATION = np.timedelta64(5, "s")
+_INTEGERS = np.array([1, 2, 3])
+_DURATIONS = np.array([10, 20, 30]).view("m8[s]")
+
+# what each kernel answers of integers and of durations, in the words of the refusal
+_RESULT_OF_INTEGERS = [
+    ("sum", "integers"),
+    ("min", "integers"),
+    ("max", "integers"),
+    ("mean", "floats"),
+    ("median", "floats"),
+    ("nunique", "counts"),
+    ("argmin", "positions"),
+]
+_RESULT_OF_DURATIONS = [
+    ("sum", "durations"),
+    ("min", "durations"),
+    ("max", "durations"),
+    ("mean", "durations"),
+    ("median", "durations"),
+    ("nunique", "counts"),
+    ("argmin", "positions"),
+]
+
+# no number is a date and none a duration (the kernels answered the TypingError of the compiler)
+_TEMPORAL_FILLS_OF_INTEGERS = [
+    pytest.param(func, _INTEGERS, fill, fill_word, result, id=f"{func} of integers, {fill_word}")
+    for func, result in _RESULT_OF_INTEGERS
+    for fill, fill_word in [(_DATE, "a date"), (_DURATION, "a duration")]
+]
+# a date is no duration (it was read as ticks of one)
+_DATE_FILLS_OF_DURATIONS = [
+    pytest.param(func, _DURATIONS, _DATE, "a date", result, id=f"{func} of durations, a date")
+    for func, result in _RESULT_OF_DURATIONS
+]
+_REFUSED_TEMPORAL_FILLS = [*_TEMPORAL_FILLS_OF_INTEGERS, *_DATE_FILLS_OF_DURATIONS]
 
 
-@pytest.mark.parametrize(
-    ("func", "a", "fill", "fill_word", "result"),
-    [
-        # no number is a date and no number a duration: kernels answered compiler TypingError, which is neither the
-        # class of the complaint nor its message
-        *[
-            (func, np.array([1, 2, 3]), fill, word, result)
-            for func, result in {**_RESULTS_OF_INTEGERS, **_RESULTS_OF_BOTH}.items()
-            for fill, word in ((_DATE, "a date"), (_DURATION, "a duration"))
-        ],
-        # five seconds are no date, a date no duration: one read as ticks of the other
-        *[
-            (func, np.array([10, 20, 30]).view("m8[s]"), _DATE, "a date", result)
-            for func, result in {**_RESULTS_OF_DURATIONS, **_RESULTS_OF_BOTH}.items()
-        ],
-    ],
-    ids=lambda value: getattr(value, "dtype", value),
-)
+@pytest.mark.parametrize(("func", "a", "fill", "fill_word", "result"), _REFUSED_TEMPORAL_FILLS)
 def test_bare_kernel_refuses_temporal_fill(func, a, fill, fill_word, result):
     with pytest.raises(TypeError) as refusal:
         getattr(npg_numba, func)(np.array([0, 0, 2]), a, 3, fill)
