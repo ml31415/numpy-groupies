@@ -41,7 +41,7 @@ def test_uint64_sum_kernel_keeps_integer_precision(name, large):
         assert [int(value) for value in actual] == [large + 1, 7, 7]
 
 
-# (kernel name, kwargs, values) - the kernels run inside a jitted caller and as a
+# (kernel name, kwargs) - the kernels run inside a jitted caller and as a
 # plain python call, and both are compared against the python-level
 # aggregate() of the same name
 _FLOAT_OPS = [
