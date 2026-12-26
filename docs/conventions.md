@@ -135,7 +135,7 @@ Edge cases:
   values in it are computed in the complex dtype whose parts hold their result (`float64` values with `dtype=complex64`
   in `complex128`), their products in the float dtype of those parts (in `float64`); what they give is in
   [Complex values](#complex-values).
-- `dtype=object` is a `TypeError`, except for `array` and callables. `sort` and `topk` take no `dtype`.
+- `dtype=object` is a `TypeError`, except for `array` and callables.
 - An extreme of floats (`min`, `max`, their running and nan forms) is one of the values, exact in their dtype, also in a
   wider dtype asked for.
 - An integer result asked for in a narrower float or complex dtype is rounded twice: a `sum` of `int64` in `float32` or
