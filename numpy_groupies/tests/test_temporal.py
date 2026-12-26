@@ -74,19 +74,17 @@ NO_VALUE_FILL_FUNCS = ["cumsum", "sort", "max", "nanmax", "first", "mean", "nanm
 def _nat_calls(dtype, funcs, **common):
     """The calls of ``funcs`` over :data:`NAT_TICKS` in ``dtype``, with the keywords handed over."""
     values = NAT_TICKS.view(dtype)
-    return [
-        row(values, func, group_idx=NAT_LABELS, size=5, **({"q": 0.5} if "quantile" in func else {}), **common) for func in funcs
-    ]
+    return [row(NAT_LABELS, values, func, size=5, **({"q": 0.5} if "quantile" in func else {}), **common) for func in funcs]
 
 
-def _fill_call(kind, func, *, group_idx, **kwargs):
-    """A call of ``func`` over four values of ``kind`` by the labels ``group_idx=`` (as in :func:`row`), with the
-    keywords handed over, a size where the result has a cell per group and the q of a quantile."""
+def _fill_call(group_idx, kind, func, **kwargs):
+    """A call of ``func`` by the labels ``group_idx`` over four values of ``kind`` (in the order of :func:`row`), with
+    the keywords handed over, a size where the result has a cell per group and the q of a quantile."""
     if not has_one_result_per_item(func):
         kwargs["size"] = 3
     if func == "quantile":
         kwargs["q"] = 0.5
-    return row(np.array([3, 5, 1, 2]).astype(kind), func, group_idx=group_idx, **kwargs)
+    return row(group_idx, np.array([3, 5, 1, 2]).astype(kind), func, **kwargs)
 
 
 # a NaT in a group of dates, on a coarse unit and on nanoseconds: the plain forms answer NaT, the nan forms leave it
@@ -99,7 +97,7 @@ _NAT_IN_A_GROUP_OF_DURATIONS = [*_nat_calls("m8[s]", NAT_DURATION_FUNCS), *_nat_
 
 # the median of an even group of durations is the middle of its two middles, cut towards zero
 _MEDIAN_OF_AN_EVEN_GROUP_OF_DURATIONS = [
-    row(np.array([1, 4, 2, 5, -5, -2], dtype="m8[s]"), "median", group_idx=np.array([0, 0, 1, 1, 2, 2])),
+    row(np.array([0, 0, 1, 1, 2, 2]), np.array([1, 4, 2, 5, -5, -2], dtype="m8[s]"), "median"),
 ]
 
 # the functions whose fill the empty group 4 of NAT_LABELS takes, and of the nan forms also the group 2 of nothing
@@ -133,19 +131,19 @@ _TICKS_AS_THE_FILL = _nat_calls("M8[s]", _NAT_DATE_FILL_FUNCS, fill_value=0)
 
 # the nan positions leave out a NaT beside the extreme ticks, which the numpy backend stands in for it
 _NAN_POSITIONS_BESIDE_THE_EXTREME_TICKS = [
-    row(EXTREME_TICKS, func, group_idx=np.array([0, 0, 1, 1])) for func in ("nanargmin", "nanargmax")
+    row(np.array([0, 0, 1, 1]), EXTREME_TICKS, func) for func in ("nanargmin", "nanargmax")
 ]
 
 # the largest tick stands in for the NaT while a group is sorted: a group that holds that very tick as a value
 # keeps it, and as many NaT as it had, in both orders
 _SORT_OF_THE_LARGEST_TICK_BESIDE_NAT = [
-    row(LARGEST_TICK_BESIDE_NAT, "sort", group_idx=np.array([0, 0, 1, 0, 2, 2, 2]), reverse=reverse) for reverse in (False, True)
+    row(np.array([0, 0, 1, 0, 2, 2, 2]), LARGEST_TICK_BESIDE_NAT, "sort", reverse=reverse) for reverse in (False, True)
 ]
 
 # a unit with a count, which numba has no type of and hands to numpy: a kernel that takes temporal values as they
 # are, a count (filled with a number), a function answered on the ticks, and a running one
 _UNIT_WITH_A_COUNT = [
-    row(values, func, group_idx=np.array([0, 0, 2, 2]), fill_value=0 if func == "len" else values[1])
+    row(np.array([0, 0, 2, 2]), values, func, fill_value=0 if func == "len" else values[1])
     for values in (np.array([1, 3, 5, 4]).view("M8[2s]"), np.array([1, 3, 5, 4]).view("m8[7s]"))
     for func in ("max", "len", "mean", "cummin")
 ]
@@ -157,7 +155,7 @@ def _first_value(values):
 
 
 _CALLABLE_OF_THE_CALLER = [
-    row(np.array([1, 3], dtype="M8[s]"), _first_value, group_idx=np.array([0, 0]), dtype="M8[s]"),
+    row(np.array([0, 0]), np.array([1, 3], dtype="M8[s]"), _first_value, dtype="M8[s]"),
 ]
 
 # the positions and the counts of dates, whatever the fill and the dtype: the numba backend answers them with the
@@ -171,9 +169,9 @@ _POSITION_AND_COUNT_KEYWORDS = ({}, {"fill_value": 7}, {"dtype": np.int32}, {"fi
 # a group holding a NaT answers the fill of the plain forms, as for a nan; the nan forms leave the NaT out
 _POSITIONS_AND_COUNTS_OF_DATES = [
     row(
+        POSITION_LABELS[POSITION_LABELS >= 0],
         POSITION_DATES[POSITION_LABELS >= 0],
         func,
-        group_idx=POSITION_LABELS[POSITION_LABELS >= 0],
         size=4,
         skip_negative_idx=False,
         **kwargs,
@@ -184,7 +182,7 @@ _POSITIONS_AND_COUNTS_OF_DATES = [
 
 # the same with a skipped row, which counts nothing and is named by no position
 _POSITIONS_AND_COUNTS_OF_DATES_BESIDE_A_SKIPPED_ROW = [
-    row(POSITION_DATES, func, group_idx=POSITION_LABELS, size=4, skip_negative_idx=True, **kwargs)
+    row(POSITION_LABELS, POSITION_DATES, func, size=4, skip_negative_idx=True, **kwargs)
     for func in _DATE_POSITION_AND_COUNT_FUNCS
     for kwargs in _POSITION_AND_COUNT_KEYWORDS
 ]
@@ -202,14 +200,14 @@ _DURATION_FUNCS_FILLED_WITH_A_VALUE = (*_DATE_FUNCS_FILLED_WITH_A_VALUE, "cumsum
 # a fill that names a duration is taken - and one in another unit: the empty group holds it, and a row of a skipped
 # label of the functions with a result per row
 _FILLS_NAMING_A_DURATION = [
-    _fill_call("m8[s]", func, group_idx=np.array([0, 2, 0, -1]), fill_value=fill_value, skip_negative_idx=True)
+    _fill_call(np.array([0, 2, 0, -1]), "m8[s]", func, fill_value=fill_value, skip_negative_idx=True)
     for func in _DURATION_FUNCS_FILLED_WITH_A_VALUE
     for fill_value in (*_FILLS_NAMING_A_VALUE, np.timedelta64(1000, "ms"))
 ]
 
 # a fill that names a date is taken the same way - and one in another unit
 _FILLS_NAMING_A_DATE = [
-    _fill_call("M8[s]", func, group_idx=np.array([0, 2, 0, -1]), fill_value=fill_value, skip_negative_idx=True)
+    _fill_call(np.array([0, 2, 0, -1]), "M8[s]", func, fill_value=fill_value, skip_negative_idx=True)
     for func in _DATE_FUNCS_FILLED_WITH_A_VALUE
     for fill_value in (*_FILLS_NAMING_A_VALUE, np.datetime64(1000, "ms"))
 ]
@@ -765,9 +763,9 @@ _DURATION_FILLS_OF_POSITIONS_AND_COUNTS = _nat_calls("m8[s]", POSITION_AND_COUNT
 # the same with a skipped row, where the mark of an absent group could stand in for the fill on its way
 _DURATION_FILLS_OF_POSITIONS_AND_COUNTS_BESIDE_A_SKIPPED_ROW = [
     row(
+        np.array([0, -1, 2]),
         np.array([10, 20, 30], dtype="m8[s]"),
         func,
-        group_idx=np.array([0, -1, 2]),
         size=3,
         fill_value=np.timedelta64(5, "s"),
         skip_negative_idx=True,
@@ -780,7 +778,7 @@ _FILLS_NAMING_NO_VALUE = (2.5, -0.5, np.float32(1.5), np.inf, np.array(2.5), "5"
 
 # a fill that names no date and no duration is refused with one TypeError before any stage reads it
 _FILLS_NAMING_NO_TEMPORAL_VALUE = [
-    _fill_call(kind, func, group_idx=np.array([0, 1, 0, 1]), fill_value=fill_value, skip_negative_idx=False)
+    _fill_call(np.array([0, 1, 0, 1]), kind, func, fill_value=fill_value, skip_negative_idx=False)
     for kind in ("M8[s]", "m8[s]")
     for func in NO_VALUE_FILL_FUNCS
     for fill_value in _FILLS_NAMING_NO_VALUE
@@ -788,7 +786,7 @@ _FILLS_NAMING_NO_TEMPORAL_VALUE = [
 
 # the same with a skipped label
 _FILLS_NAMING_NO_TEMPORAL_VALUE_BESIDE_A_SKIPPED_LABEL = [
-    _fill_call(kind, func, group_idx=np.array([0, -1, 0, 1]), fill_value=fill_value, skip_negative_idx=True)
+    _fill_call(np.array([0, -1, 0, 1]), kind, func, fill_value=fill_value, skip_negative_idx=True)
     for kind in ("M8[s]", "m8[s]")
     for func in NO_VALUE_FILL_FUNCS
     for fill_value in _FILLS_NAMING_NO_VALUE
@@ -797,7 +795,7 @@ _FILLS_NAMING_NO_TEMPORAL_VALUE_BESIDE_A_SKIPPED_LABEL = [
 # the calls of temporal values the reference refuses: labels, values and keywords, nothing about the refusal
 # the sort takes no fill, of dates and durations neither: a skipped row keeps its own value
 _FILLS_OF_THE_SORT = [
-    _fill_call(kind, "sort", group_idx=np.array([0, 2, 0, -1]), fill_value=fill_value, skip_negative_idx=True)
+    _fill_call(np.array([0, 2, 0, -1]), kind, "sort", fill_value=fill_value, skip_negative_idx=True)
     for kind, fill_value in (("M8[s]", 7), ("m8[s]", np.nan), ("m8[s]", np.timedelta64(1000, "ms")))
 ]
 

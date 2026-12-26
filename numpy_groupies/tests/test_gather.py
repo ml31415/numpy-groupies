@@ -98,17 +98,21 @@ _GATHERS = [
 _ONE_ROW_IN_NO_GROUP = np.array([1, -1, 0])
 
 
-def _gathered(ret, desired, *, group_idx=_ONE_ROW_IN_NO_GROUP, id, **kwargs):
+def _gathered(group_idx, ret, desired, *, id, **kwargs):
     """The row of a gather of ``ret`` by ``group_idx`` with the keywords of the call and its result checked by hand:
-    the result and the gathered values positional, the rest by keyword."""
+    the labels, the result and the gathered values positional, the rest by keyword."""
     return pytest.param(group_idx, ret, kwargs, desired, id=id)
+
+
+# the gather of a row of the fills below, by the labels of a row in no group
+_with_a_row_in_no_group = partial(_gathered, _ONE_ROW_IN_NO_GROUP)
 
 
 # without a fill a row in no group holds the missing value of the result
 _DEFAULT_FILLS = [
-    _gathered(np.array([0.5, 2.0]), np.array([2.0, np.nan, 0.5]), id="floats"),
-    _gathered(np.array([1 + 1j, 2.0]), np.array([2.0, complex(np.nan, np.nan), 1 + 1j]), id="complex"),
-    _gathered(np.array(["x", None], dtype=object), np.array([None, np.nan, "x"], dtype=object), id="objects"),
+    _with_a_row_in_no_group(np.array([0.5, 2.0]), np.array([2.0, np.nan, 0.5]), id="floats"),
+    _with_a_row_in_no_group(np.array([1 + 1j, 2.0]), np.array([2.0, complex(np.nan, np.nan), 1 + 1j]), id="complex"),
+    _with_a_row_in_no_group(np.array(["x", None], dtype=object), np.array([None, np.nan, "x"], dtype=object), id="objects"),
     pytest.param(
         _ONE_ROW_IN_NO_GROUP,
         np.array(["2021-01-02", "2021-03-04"], dtype="M8[D]"),
@@ -116,7 +120,7 @@ _DEFAULT_FILLS = [
         np.array(["2021-03-04", "NaT", "2021-01-02"], dtype="M8[D]"),
         id="dates",
     ),
-    _gathered(np.array([5, 7], dtype="m8[s]"), np.array([7, "NaT", 5], dtype="m8[s]"), id="durations"),
+    _with_a_row_in_no_group(np.array([5, 7], dtype="m8[s]"), np.array([7, "NaT", 5], dtype="m8[s]"), id="durations"),
     # the NaT of a result of the other byte order, which unpack_into gathers into an out of that byte order
     pytest.param(
         _ONE_ROW_IN_NO_GROUP,
@@ -128,11 +132,13 @@ _DEFAULT_FILLS = [
 ]
 # the fill of the caller is read as a value of the result: the dtype widens for a fill it does not hold
 _FILLS_OF_THE_CALLER = [
-    _gathered(np.array([5, 7]), np.array([7, -1, 5]), fill_value=-1, id="integers"),
-    _gathered(np.array([5, 7]), np.array([7.0, np.nan, 5.0]), fill_value=np.nan, id="nan among integers"),
-    _gathered(np.array([5, 7], dtype=np.int8), np.array([7, 300, 5], dtype=np.int32), fill_value=300, id="300 in int8"),
-    _gathered(np.array([True, False]), np.array([False, True, True]), fill_value=True, id="flags"),
-    _gathered(np.array(["a", "bb"]), np.array(["bb", "ccc", "a"]), fill_value="ccc", id="a longer string"),
+    _with_a_row_in_no_group(np.array([5, 7]), np.array([7, -1, 5]), fill_value=-1, id="integers"),
+    _with_a_row_in_no_group(np.array([5, 7]), np.array([7.0, np.nan, 5.0]), fill_value=np.nan, id="nan among integers"),
+    _with_a_row_in_no_group(
+        np.array([5, 7], dtype=np.int8), np.array([7, 300, 5], dtype=np.int32), fill_value=300, id="300 in int8"
+    ),
+    _with_a_row_in_no_group(np.array([True, False]), np.array([False, True, True]), fill_value=True, id="flags"),
+    _with_a_row_in_no_group(np.array(["a", "bb"]), np.array(["bb", "ccc", "a"]), fill_value="ccc", id="a longer string"),
     pytest.param(
         _ONE_ROW_IN_NO_GROUP,
         np.array([5, 7], dtype="m8[s]"),
@@ -150,7 +156,7 @@ _FILLS_OF_THE_CALLER = [
 ]
 # a result without a missing value takes labels without a negative one; the dtype is the one the fill decides,
 # whether a row needs the fill or not
-_every_row_in_a_group = partial(_gathered, group_idx=np.array([1, 0, 1]))
+_every_row_in_a_group = partial(_gathered, np.array([1, 0, 1]))
 _NO_ROW_IN_NO_GROUP = [
     _every_row_in_a_group(np.array([5, 7]), np.array([7, 5, 7]), id="integers without a fill"),
     _every_row_in_a_group(np.array(["a", "bb"]), np.array(["bb", "a", "bb"]), id="strings without a fill"),

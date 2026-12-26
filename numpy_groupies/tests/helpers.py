@@ -246,37 +246,30 @@ def assert_refuses_alike(call, measure):
     assert str(actual.value) == str(desired.value)
 
 
-# the labels of a row of a call that names none of its own: three rows, the group 1 absent; write protected, as
-# every such row hands the one array to the call
-GROUP_IDX = np.array([0, 0, 2])
-write_protect(GROUP_IDX)
-
-
-def row(values, func, *, group_idx=GROUP_IDX, id=None, **kwargs):
+def row(group_idx, values, func, *, id=None, **kwargs):
     """The row of the call ``aggregate(group_idx, values, func, **kwargs)``, with an id that reads like it, or the
     one given (named short, not by a verb, so that a row fits a line).
 
-    The values and the function come first and positional; the labels ``group_idx=``, the id ``id=`` and the
-    keywords of the call follow by keyword. The test takes the arguments ``group_idx, values, func, kwargs``:
-    ``row(INTS, "sum", fill_value=1.5)`` is the id ``sum of int64[3], fill_value=1.5``.
+    The arguments of ``aggregate``, in its order: the labels, the values and the function positional, the keywords
+    of the call and the id ``id=`` by keyword. The test takes the arguments ``group_idx, values, func, kwargs``:
+    ``row(np.array([0, 1, 1]), INTS, "sum", fill_value=1.5)`` is the id
+    ``sum of int64[3], labels=[0, 1, 1], fill_value=1.5``.
     """
-    return pytest.param(group_idx, values, func, kwargs, id=id or _describe_call(values, func, group_idx, kwargs))
+    return pytest.param(group_idx, values, func, kwargs, id=id or _describe_call(group_idx, values, func, kwargs))
 
 
-def checked(values, func, desired, *, group_idx=GROUP_IDX, id=None, **kwargs):
-    """The row of a call (:func:`row`) and its result checked by hand: the values, the function and the result
-    positional, the rest by keyword as in :func:`row`. The test takes ``group_idx, values, func, kwargs, desired``.
+def checked(group_idx, values, func, desired, *, id=None, **kwargs):
+    """The row of a call (:func:`row`) and its result checked by hand: the arguments of ``aggregate`` in its order
+    and the result positional, the rest by keyword as in :func:`row`. The test takes ``group_idx, values, func,
+    kwargs, desired``.
     """
-    row_id = id or _describe_call(values, func, group_idx, kwargs)
+    row_id = id or _describe_call(group_idx, values, func, kwargs)
     return pytest.param(group_idx, values, func, kwargs, desired, id=row_id)
 
 
-def _describe_call(values, func, group_idx, kwargs):
-    """The id of a row of a call: the function, the values, the labels where they are not ``GROUP_IDX``, the
-    keywords."""
-    words = [f"{_describe_function(func)} of {_describe_values(values)}"]
-    if group_idx is not GROUP_IDX:
-        words.append(f"labels={_describe_labels(group_idx)}")
+def _describe_call(group_idx, values, func, kwargs):
+    """The id of a row of a call: the function, the values, the labels, the keywords."""
+    words = [f"{_describe_function(func)} of {_describe_values(values)}", f"labels={_describe_labels(group_idx)}"]
     words += [f"{key}={_describe_keyword(value)}" for key, value in kwargs.items()]
     return ", ".join(words)
 

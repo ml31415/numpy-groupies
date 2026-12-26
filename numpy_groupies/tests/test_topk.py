@@ -137,9 +137,9 @@ def test_refuses_what_the_reference_refuses(impl, group_idx, values, kwargs):
     )
 
 
-def _matrix(values, desired, *, group_idx, id, **kwargs):
+def _matrix(group_idx, values, desired, *, id, **kwargs):
     """The row of the call ``aggregate(group_idx, values, func="topk", **kwargs)`` and its matrix checked by hand: the
-    values and the matrix positional, the rest by keyword, the labels ``group_idx=``."""
+    labels, the values and the matrix positional, the rest by keyword."""
     return pytest.param(group_idx, values, kwargs, desired, id=id)
 
 
@@ -147,30 +147,30 @@ def _matrix(values, desired, *, group_idx, id, **kwargs):
 # every group; the places a group has no value for are filled, of a group without values all of them, and a k of
 # zero selects nothing; a nan is in no selection; an integer result is filled with zero; the border of the
 # selection is a value the group holds
-_of_the_groups = partial(_matrix, VALUES, group_idx=GROUP_IDX)
-_of_few = partial(_matrix, FEW_VALUES, group_idx=FEW_GROUP_IDX)
-_of_few_ints = partial(_matrix, FEW_VALUES.astype(np.int32), group_idx=FEW_GROUP_IDX)
-_of_the_border = partial(_matrix, BORDER_VALUES, group_idx=BORDER_GROUP_IDX)
+_of_the_groups = partial(_matrix, GROUP_IDX, VALUES)
+_of_few = partial(_matrix, FEW_GROUP_IDX, FEW_VALUES)
+_of_few_ints = partial(_matrix, FEW_GROUP_IDX, FEW_VALUES.astype(np.int32))
+_of_the_border = partial(_matrix, BORDER_GROUP_IDX, BORDER_VALUES)
 _HAND_CHECKED_MATRICES = [
     _of_the_groups([[9.0, 5.0], [7.0, 3.0], [4.0, np.nan]], k=2, id="largest"),
     _of_the_groups([[5.0, 9.0], [1.0, 3.0], [4.0, np.nan]], k=2, largest=False, id="smallest"),
     _of_few([[9.0, 5.0, np.nan], [4.0, np.nan, np.nan]], k=3, id="too few values"),
     _matrix(
+        FEW_GROUP_IDX[:2],
         FEW_VALUES[:2],
         [[9.0, 5.0], [np.nan, np.nan], [np.nan, np.nan]],
-        group_idx=FEW_GROUP_IDX[:2],
         k=2,
         size=3,
         id="group without values",
     ),
     _of_few(np.zeros((2, 0)), k=0, id="k of zero"),
-    _matrix(NAN_VALUES, [[9.0, 5.0, np.nan], [np.nan, np.nan, np.nan]], group_idx=NAN_GROUP_IDX, k=3, id="missing values"),
+    _matrix(NAN_GROUP_IDX, NAN_VALUES, [[9.0, 5.0, np.nan], [np.nan, np.nan, np.nan]], k=3, id="missing values"),
     _of_few_ints([[9], [4]], k=1, id="dtype of values"),
     _of_few_ints([[9, 5, 0], [4, 0, 0]], k=3, id="integers filled"),
     _matrix(
+        DATE_GROUP_IDX,
         DATES,
         np.array([["2011-01-03", "2011-01-01"], ["2011-01-05", "NaT"]], dtype="datetime64[s]"),
-        group_idx=DATE_GROUP_IDX,
         k=2,
         id="dates",
     ),

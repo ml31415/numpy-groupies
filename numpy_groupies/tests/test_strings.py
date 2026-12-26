@@ -86,53 +86,52 @@ all_string_forms = pytest.mark.parametrize("form", [str, object], ids=["str", "o
 # the functions that count, order or hand out values take strings; the mode is the smallest of the strings that
 # share the highest count
 _FUNCTIONS_THAT_TAKE_STRINGS = [
-    *[row(VALUES, func, group_idx=GROUP_IDX) for func in ("len", "first", "last", "min", "max", "argmin", "argmax")],
-    *[row(VALUES, func, group_idx=GROUP_IDX) for func in ("nunique", "mode", "sort", "array")],
-    row(VALUES, "topk", group_idx=GROUP_IDX, k=2),
-    row(VALUES, "topk", group_idx=GROUP_IDX, k=2, largest=False),
+    *[row(GROUP_IDX, VALUES, func) for func in ("len", "first", "last", "min", "max", "argmin", "argmax")],
+    *[row(GROUP_IDX, VALUES, func) for func in ("nunique", "mode", "sort", "array")],
+    row(GROUP_IDX, VALUES, "topk", k=2),
+    row(GROUP_IDX, VALUES, "topk", k=2, largest=False),
 ]
 
 # a string is no missing value: a nan form answers what the plain one does
 _NAN_FORMS_OF_STRINGS = [
-    row(VALUES, func, group_idx=GROUP_IDX)
-    for func in ("nanlen", "nanfirst", "nanlast", "nanmin", "nanmax", "nanargmin", "nanargmax")
+    row(GROUP_IDX, VALUES, func) for func in ("nanlen", "nanfirst", "nanlast", "nanmin", "nanmax", "nanargmin", "nanargmax")
 ]
 
 # the fill of strings is a string, and the width of the strings is a fact of the data and no bound of the fill: a
 # fill longer than every value widens the result
 _STRING_FILLS = [
-    row(VALUES, "min", group_idx=GROUP_IDX, fill_value="n/a"),
-    row(VALUES, "min", group_idx=GROUP_IDX, fill_value="no value at all"),
-    row(GAPPED_VALUES, "first", group_idx=GAPPED_GROUP_IDX, fill_value="n/a"),
-    row(GAPPED_VALUES, "mode", group_idx=GAPPED_GROUP_IDX, fill_value="n/a"),
-    row(GAPPED_VALUES, "topk", group_idx=GAPPED_GROUP_IDX, k=1, fill_value="n/a"),
+    row(GROUP_IDX, VALUES, "min", fill_value="n/a"),
+    row(GROUP_IDX, VALUES, "min", fill_value="no value at all"),
+    row(GAPPED_GROUP_IDX, GAPPED_VALUES, "first", fill_value="n/a"),
+    row(GAPPED_GROUP_IDX, GAPPED_VALUES, "mode", fill_value="n/a"),
+    row(GAPPED_GROUP_IDX, GAPPED_VALUES, "topk", k=1, fill_value="n/a"),
 ]
 
 # a count and a position are numbers, and filled with one, as a callable of the caller is
 _NUMBER_FILLS_OF_COUNTS_AND_POSITIONS = [
-    row(VALUES, "len", group_idx=GROUP_IDX, fill_value=7),
-    row(VALUES, "argmax", group_idx=GROUP_IDX, fill_value=7),
-    row(GAPPED_VALUES, len, group_idx=GAPPED_GROUP_IDX),
+    row(GROUP_IDX, VALUES, "len", fill_value=7),
+    row(GROUP_IDX, VALUES, "argmax", fill_value=7),
+    row(GAPPED_GROUP_IDX, GAPPED_VALUES, len),
 ]
 
 # a dtype of wider strings widens the result, a count keeps the dtype of numbers it is asked for
 _DTYPE_OF_THE_CALLER = [
-    *[row(VALUES, func, group_idx=GROUP_IDX, dtype="U10") for func in ("min", "max", "first", "last", "mode")],
-    row(VALUES, "len", group_idx=GROUP_IDX, dtype=np.int32),
+    *[row(GROUP_IDX, VALUES, func, dtype="U10") for func in ("min", "max", "first", "last", "mode")],
+    row(GROUP_IDX, VALUES, "len", dtype=np.int32),
 ]
 
 # the order is the one of the code points, as python and numpy order strings, and a nul inside a string is part
 # of it
 _ORDER_OF_THE_CODE_POINTS = [
     *[
-        row(np.array(["Zebra", "apple", "Äpfel", "", "zoo", "apple pie"]), func, group_idx=np.zeros(6, dtype=int))
+        row(np.zeros(6, dtype=int), np.array(["Zebra", "apple", "Äpfel", "", "zoo", "apple pie"]), func)
         for func in ("sort", "min", "max")
     ],
-    row(np.array(["a\0b", "a"]), "max", group_idx=np.zeros(2, dtype=int)),
+    row(np.zeros(2, dtype=int), np.array(["a\0b", "a"]), "max"),
 ]
 
 # labels of two dimensions name the groups of strings as they name those of numbers
-_LABELS_OF_TWO_DIMENSIONS = [row(VALUES, "min", group_idx=np.array([[0, 0, 1, 1, 1, 1], [0, 1, 0, 1, 0, 1]]))]
+_LABELS_OF_TWO_DIMENSIONS = [row(np.array([[0, 0, 1, 1, 1, 1], [0, 1, 0, 1, 0, 1]]), VALUES, "min")]
 
 # the calls of strings the reference answers
 _CALLS = [
@@ -165,24 +164,24 @@ def test_matches_the_reference(impl, group_idx, values, func, kwargs, form):
 # no string is a number, and none is cut short without a word: a dtype of floats, of objects or of strings
 # narrower than the values is refused
 _DTYPES_THAT_HOLD_NO_STRINGS = [
-    row(VALUES, func, group_idx=GROUP_IDX, dtype=dtype) for dtype in (float, object, "U2") for func in ("min", "first")
+    row(GROUP_IDX, VALUES, func, dtype=dtype) for dtype in (float, object, "U2") for func in ("min", "first")
 ]
 
 # the caller named the width: the fill has to fit it
-_FILL_WIDER_THAN_THE_DTYPE = [row(VALUES, "min", group_idx=GROUP_IDX, dtype="U6", fill_value="much too long")]
+_FILL_WIDER_THAN_THE_DTYPE = [row(GROUP_IDX, VALUES, "min", dtype="U6", fill_value="much too long")]
 
 # a result of strings holds no number and no sequence, and a count no string
 _FILLS_OF_THE_WRONG_KIND = [
-    *[row(VALUES, "min", group_idx=GROUP_IDX, fill_value=fill_value) for fill_value in (["x"], 5, np.nan)],
-    row(VALUES, "len", group_idx=GROUP_IDX, fill_value="none"),
+    *[row(GROUP_IDX, VALUES, "min", fill_value=fill_value) for fill_value in (["x"], 5, np.nan)],
+    row(GROUP_IDX, VALUES, "len", fill_value="none"),
 ]
 
 # byte strings are no strings
-_BYTE_STRINGS = [row(np.array([b"pear", b"apple"]), func, group_idx=np.array([0, 0])) for func in ("first", "min", "len", "sort")]
+_BYTE_STRINGS = [row(np.array([0, 0]), np.array([b"pear", b"apple"]), func) for func in ("first", "min", "len", "sort")]
 
 # nothing is computed with a string: the sum, the mean and the others say so by name, and name the functions that
 # take one
-_FUNCTIONS_THAT_COMPUTE = [row(VALUES, func, group_idx=GROUP_IDX) for func in OTHER_FUNCS]
+_FUNCTIONS_THAT_COMPUTE = [row(GROUP_IDX, VALUES, func) for func in OTHER_FUNCS]
 
 # the calls of strings the reference refuses, nothing about the refusal
 _REFUSED_CALLS = [

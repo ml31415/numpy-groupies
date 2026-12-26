@@ -135,10 +135,10 @@ def test_every_label_negative(impl, func, a, labels):
     assert_same_result(actual, aggregate_ref(group_idx, a, func=func, size=3, skip_negative_idx=True), func)
 
 
-def _refused(error, *, group_idx, values=None, func="sum", id, **kwargs):
-    """The row of a refused call ``aggregate(group_idx, values, func, **kwargs)`` and the pattern of its refusal:
-    the pattern positional, the rest by keyword, the labels ``group_idx=`` as in :func:`row`; the values a float per
-    label where the row names none."""
+def _refused(group_idx, values=None, func="sum", *, error, id, **kwargs):
+    """The row of a refused call ``aggregate(group_idx, values, func, **kwargs)`` and the pattern of its refusal
+    ``error=``: the arguments of ``aggregate`` in its order as in :func:`row`, the rest by keyword; the values a float
+    per label where the row names none."""
     group_idx = np.array(group_idx)
     if values is None:
         values = np.arange(float(group_idx.size)).reshape(group_idx.shape)
@@ -151,50 +151,48 @@ def _too_large_for(size):
 
 
 # a negative label is refused unless its row is skipped, wherever it stands
-_negative = functools.partial(_refused, NEGATIVE_INDICES)
+_negative = functools.partial(_refused, error=NEGATIVE_INDICES)
 _NEGATIVE_LABELS = [
-    _negative(group_idx=[0, -1, 1], id="by default"),
-    _negative(group_idx=[0, -1, 1], skip_negative_idx=False, id="asked to"),
-    _negative(group_idx=[-1, 0, 1], id="first row"),
-    _negative(group_idx=[0, 1, -1], id="last row"),
+    _negative([0, -1, 1], id="by default"),
+    _negative([0, -1, 1], skip_negative_idx=False, id="asked to"),
+    _negative([-1, 0, 1], id="first row"),
+    _negative([0, 1, -1], id="last row"),
 ]
 
 # the maximum of strings and its position have drivers of their own in the numba backend
 _STRINGS_3 = ["b", "a", "c"]
-_negative_among_strings = functools.partial(_negative, group_idx=[0, -1, 1], values=_STRINGS_3)
+_negative_among_strings = functools.partial(_negative, [0, -1, 1], _STRINGS_3)
 _NEGATIVE_LABELS_OF_STRINGS = [
-    _negative_among_strings(func="max", id="max of strings"),
-    _negative_among_strings(func="argmax", id="argmax of strings"),
+    _negative_among_strings("max", id="max of strings"),
+    _negative_among_strings("argmax", id="argmax of strings"),
 ]
 
 # a label beyond the size is refused, and a skip leaves that refusal as it is, of the strings as well
-_beyond_the_size_with_a_skip = functools.partial(
-    _refused, _too_large_for(3), group_idx=[0, 5, -1], size=3, skip_negative_idx=True
-)
+_beyond_the_size_with_a_skip = functools.partial(_refused, [0, 5, -1], error=_too_large_for(3), size=3, skip_negative_idx=True)
 _LABELS_BEYOND_THE_SIZE = [
-    _refused(_too_large_for(2), group_idx=[0, 5], size=2, id="beyond the size"),
+    _refused([0, 5], error=_too_large_for(2), size=2, id="beyond the size"),
     _beyond_the_size_with_a_skip(id="size too small"),
-    _beyond_the_size_with_a_skip(values=_STRINGS_3, func="max", id="max of strings, size too small"),
-    _beyond_the_size_with_a_skip(values=_STRINGS_3, func="argmax", id="argmax of strings, size too small"),
+    _beyond_the_size_with_a_skip(_STRINGS_3, "max", id="max of strings, size too small"),
+    _beyond_the_size_with_a_skip(_STRINGS_3, "argmax", id="argmax of strings, size too small"),
 ]
 
 # a negative label ahead of one beyond the size is refused as negative, also by the scans of first and argmax
-_ahead_of_beyond_size = functools.partial(_negative, group_idx=[0, -1, 5, 1], size=3)
+_ahead_of_beyond_size = functools.partial(_negative, [0, -1, 5, 1], size=3)
 _NEGATIVE_AHEAD_OF_BEYOND_THE_SIZE = [
     _ahead_of_beyond_size(func="first", id="first, a label beyond the size after it"),
-    _ahead_of_beyond_size(values=["b", "a", "c", "d"], func="argmax", id="argmax of strings, a label beyond the size after it"),
+    _ahead_of_beyond_size(["b", "a", "c", "d"], "argmax", id="argmax of strings, a label beyond the size after it"),
 ]
 
 # the collecting function and a callable of the caller group the values on paths of their own
 _PATHS_OF_THEIR_OWN = [
-    _negative(group_idx=[-1, 0, 0], func="array", id="array"),
-    _refused(_too_large_for(1), group_idx=[0, 1, 1], func="array", size=1, id="array, size too small"),
-    _negative(group_idx=[0, -1, 0, 1], func=_sum_of_group, id="callable"),
-    _refused(_too_large_for(1), group_idx=[0, 1, 0, 1], func=_sum_of_group, size=1, id="callable, size too small"),
+    _negative([-1, 0, 0], func="array", id="array"),
+    _refused([0, 1, 1], func="array", error=_too_large_for(1), size=1, id="array, size too small"),
+    _negative([0, -1, 0, 1], func=_sum_of_group, id="callable"),
+    _refused([0, 1, 0, 1], func=_sum_of_group, error=_too_large_for(1), size=1, id="callable, size too small"),
 ]
 
 # along an axis a negative label would be a group of the row before
-_ALONG_AN_AXIS = [_negative(group_idx=[[0, 1], [-1, 0]], axis=1, id="label of a cell along an axis")]
+_ALONG_AN_AXIS = [_negative([[0, 1], [-1, 0]], axis=1, id="label of a cell along an axis")]
 
 _REFUSED = [
     *_NEGATIVE_LABELS,
@@ -223,7 +221,7 @@ def test_uaggregate_refuses_what_aggregate_refuses(impl):
 
 
 # the rows of a negative label skipped, and the labels of no negative one asked with a skip and without
-def _form(values, func, desired, *, group_idx, skips=(True,), id, **kwargs):
+def _form(group_idx, values, func, desired, *, skips=(True,), id, **kwargs):
     """The row of the call ``aggregate(group_idx, values, func, skip_negative_idx=skip, **kwargs)`` for each skip of
     ``skips`` and its desired values, the arguments in the order of :func:`checked`; the labels as they are, the
     values an array unless a scalar."""
@@ -232,28 +230,23 @@ def _form(values, func, desired, *, group_idx, skips=(True,), id, **kwargs):
 
 
 # a scalar, unsigned labels, strings, a callable - the labels a list unless said otherwise
-_a_row_skipped = functools.partial(_form, group_idx=[0, -1, 1, 0])
+_a_row_skipped = functools.partial(_form, [0, -1, 1, 0])
 _FORMS_OF_VALUES_AND_LABELS = [
     _a_row_skipped(1, "sum", [2, 1], id="scalar"),
     _form(
-        [1.0, 2.0, 3.0, 4.0],
-        "sum",
-        [1.0, 3.0, 6.0],
-        group_idx=np.array([0, 2, 1, 2], np.uint32),
-        skips=(False, True),
-        id="unsigned labels",
+        np.array([0, 2, 1, 2], np.uint32), [1.0, 2.0, 3.0, 4.0], "sum", [1.0, 3.0, 6.0], skips=(False, True), id="unsigned labels"
     ),
     _a_row_skipped(["b", "zz", "a", "a"], "max", ["b", "a"], id="strings"),
     _a_row_skipped(["b", "zz", "a", "a"], "sort", ["a", "zz", "a", "b"], id="sort of strings"),
-    _form([1.0, 10.0, 2.0, 3.0, 20.0], lambda v: np.sum(v) * 2, [8.0, 4.0], group_idx=[0, -1, 1, 0, -2], id="callable"),
+    _form([0, -1, 1, 0, -2], [1.0, 10.0, 2.0, 3.0, 20.0], lambda v: np.sum(v) * 2, [8.0, 4.0], id="callable"),
 ]
 
 # a position is an integer: in the narrower integer dtype asked for, a float dtype is refused; float64 rounds
 # 2**62 + 513 to 2**62 + 1024: a mean of the rounded values says 512; an array of the caller written into
 _DTYPES_AND_OUT = [
-    _form([1.0, 9.0, 3.0], "argmax", [2], group_idx=[0, -1, 0], dtype=np.int32, id="position as int32"),
-    _form([2**62 + 513, -(2**62), 5], "mean", [256.5], group_idx=[0, 0, -1], id="exact mean"),
-    _form([1.0, 2.0, 3.0], "sum", [1.0, 3.0], group_idx=[0, -1, 1], out=np.empty(2), id="out"),
+    _form([0, -1, 0], [1.0, 9.0, 3.0], "argmax", [2], dtype=np.int32, id="position as int32"),
+    _form([0, 0, -1], [2**62 + 513, -(2**62), 5], "mean", [256.5], id="exact mean"),
+    _form([0, -1, 1], [1.0, 2.0, 3.0], "sum", [1.0, 3.0], out=np.empty(2), id="out"),
 ]
 
 _FORMS_OF_INPUT = [*_FORMS_OF_VALUES_AND_LABELS, *_DTYPES_AND_OUT]
@@ -354,44 +347,41 @@ _BEYOND_EXACT_ROWS = np.array([[2**62, 5, 2**60, 2**62], [-(2**61), 7, 2**58, 2*
 
 # the input of each part bound once above its rows: a row of labels per dimension, a value with a negative one in no
 # group
-_per_dimension = functools.partial(checked, _FIVE, group_idx=[[0, 1, -1, 1, 0], [0, 0, 1, -1, 1]])
+_per_dimension = functools.partial(checked, [[0, 1, -1, 1, 0], [0, 0, 1, -1, 1]], _FIVE)
 # a skipped label sets no size and is checked against none
-_skipped_label = functools.partial(checked, _FIVE[:2], "sum", group_idx=[[7, 0], [-1, 1]])
+_skipped_label = functools.partial(checked, [[7, 0], [-1, 1]], _FIVE[:2], "sum")
 # every label along an axis negative
-_negative_along_axis_0 = functools.partial(checked, np.arange(6.0).reshape(2, 3), "sum", np.empty((0, 3)), axis=0)
+_negative_along_axis_0 = functools.partial(
+    checked, values=np.arange(6.0).reshape(2, 3), func="sum", desired=np.empty((0, 3)), axis=0
+)
 _LABELS_OF_MORE_DIMENSIONS = [
     _per_dimension("sum", [[1.0, 16.0], [2.0, 0.0]], id="per dimension"),
     _per_dimension("sum", [[1.0, 16.0], [2.0, 0.0], [0.0, 0.0]], size=(3, 2), id="per dimension with a size"),
     _per_dimension("argmax", [[0, 4], [1, -1]], size=(2, 2), id="position per dimension"),
     _skipped_label([[0.0, 2.0]], id="skipped label sets no size"),
     _skipped_label([[0.0, 2.0], [0.0, 0.0], [0.0, 0.0]], size=(3, 2), id="skipped label checked against no size"),
-    checked(_FIVE[:2], "sum", np.empty((0, 0)), group_idx=[[0, -1], [-1, 1]], id="no value in a group"),
+    checked([[0, -1], [-1, 1]], _FIVE[:2], "sum", np.empty((0, 0)), id="no value in a group"),
     checked(
+        [[0, -1, 1, 0], [1, 1, -1, 0]],
         np.arange(8.0).reshape(2, 4),
         "sum",
         [[3.0, 2.0], [7.0, 9.0]],
-        group_idx=[[0, -1, 1, 0], [1, 1, -1, 0]],
         axis=1,
         id="label of every cell along an axis",
     ),
-    _negative_along_axis_0(group_idx=[-1, -2], id="every label along an axis negative"),
-    _negative_along_axis_0(group_idx=[-3, -5], order="F", id="every label along an axis below -1 in fortran order"),
+    _negative_along_axis_0([-1, -2], id="every label along an axis negative"),
+    _negative_along_axis_0([-3, -5], order="F", id="every label along an axis below -1 in fortran order"),
     # the exact mean of integers whose sums leave the +/-2**53 window
     checked(
+        [[0, 1, -1, 0, 0], [0, 0, 1, 1, 1]],
         _BEYOND_EXACT,
         "mean",
         [[2.0**62, 13 * 2.0**57], [2.0**60, np.nan]],
-        group_idx=[[0, 1, -1, 0, 0], [0, 0, 1, 1, 1]],
         size=(2, 2),
         id="exact mean per dimension",
     ),
     checked(
-        _BEYOND_EXACT_ROWS,
-        "mean",
-        [[2.0**62, 2.0**60], [0.0, 2.0**58]],
-        group_idx=[0, -1, 1, 0],
-        axis=1,
-        id="exact mean along an axis",
+        [0, -1, 1, 0], _BEYOND_EXACT_ROWS, "mean", [[2.0**62, 2.0**60], [0.0, 2.0**58]], axis=1, id="exact mean along an axis"
     ),
 ]
 

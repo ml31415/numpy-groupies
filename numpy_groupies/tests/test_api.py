@@ -286,17 +286,17 @@ def test_scalar_input(impl, func, value):
 
 # sequences of numpy scalars and of strings, each of a dtype with a path of its own
 _SEQUENCES = [
-    pytest.param("sum", [np.float16(1.5), np.float16(2), np.float16(3)], id="float16"),
-    pytest.param("max", [np.datetime64(1, "D"), np.datetime64("NaT", "D"), np.datetime64(3, "D")], id="datetime64"),
-    pytest.param("sum", [np.timedelta64(1, "s"), np.timedelta64(2, "s"), np.timedelta64(3, "s")], id="timedelta64"),
-    pytest.param("len", ["a", "bb", "c"], id="str"),
-    pytest.param("mean", (np.longdouble(2**53 + 1), np.longdouble(-(2**53)), np.longdouble(3)), id="longdouble"),
+    pytest.param([np.float16(1.5), np.float16(2), np.float16(3)], "sum", id="float16"),
+    pytest.param([np.datetime64(1, "D"), np.datetime64("NaT", "D"), np.datetime64(3, "D")], "max", id="datetime64"),
+    pytest.param([np.timedelta64(1, "s"), np.timedelta64(2, "s"), np.timedelta64(3, "s")], "sum", id="timedelta64"),
+    pytest.param(["a", "bb", "c"], "len", id="str"),
+    pytest.param((np.longdouble(2**53 + 1), np.longdouble(-(2**53)), np.longdouble(3)), "mean", id="longdouble"),
 ]
 
 
 @not_purepy("pure python answers the python values of a sequence, not the array numpy reads of it")
-@pytest.mark.parametrize(("func", "values"), _SEQUENCES)
-def test_sequence_of_values_is_answered_as_its_array(impl, func, values):
+@pytest.mark.parametrize(("values", "func"), _SEQUENCES)
+def test_sequence_of_values_is_answered_as_its_array(impl, values, func):
     """A list or a tuple of values is answered as the array numpy reads of it, whatever its dtype."""
     group_idx = np.array([0, 0, 2])
     actual = impl.aggregate(group_idx, values, func=func)
@@ -549,10 +549,10 @@ def test_shape_mismatch(impl):
         impl.aggregate(np.array((1, 2, 3)), np.array((1, 2)))
 
 
-def _refused_in_words(values, words, *, group_idx, error=ValueError, func="sum", id, **kwargs):
+def _refused_in_words(group_idx, values, func="sum", *, words, error=ValueError, id, **kwargs):
     """The row of a call the validation refuses, ``aggregate(group_idx, values, func, **kwargs)``, with the class of
-    the refusal and its whole words: the values and the words positional, the rest by keyword, the labels
-    ``group_idx=`` as in :func:`row`."""
+    the refusal and its whole words: the arguments of ``aggregate`` in its order as in :func:`row`, the rest by
+    keyword."""
     return pytest.param(group_idx, values, func, kwargs, error, re.escape(words), id=id)
 
 
@@ -562,21 +562,21 @@ _VALUES_OF_TWO_ROWS = np.array([1.0, 2.0])
 _VALUES_OF_THREE_ROWS = np.array([1.0, 2.0, 3.0])
 
 # the axis, and the shapes of the values, the labels and the sizes that do not fit one another
-_of_2_by_2 = functools.partial(_refused_in_words, np.zeros((2, 2)))
-_of_two_rows = functools.partial(_refused_in_words, _VALUES_OF_TWO_ROWS)
+_of_2_by_2 = functools.partial(_refused_in_words, values=np.zeros((2, 2)))
+_of_two_rows = functools.partial(_refused_in_words, values=_VALUES_OF_TWO_ROWS)
 _SHAPES_THAT_DO_NOT_FIT = [
-    _of_2_by_2(AXIS_TOO_LARGE, group_idx=_TWO_LABELS, axis=5, id="axis too large"),
-    _of_2_by_2(VALUES_NOT_ONE_DIMENSIONAL, group_idx=_TWO_LABELS, id="a of two dimensions without an axis"),
+    _of_2_by_2(_TWO_LABELS, words=AXIS_TOO_LARGE, axis=5, id="axis too large"),
+    _of_2_by_2(_TWO_LABELS, words=VALUES_NOT_ONE_DIMENSIONAL, id="a of two dimensions without an axis"),
     _of_2_by_2(
-        AXIS_GROUP_IDX_NOT_BROADCAST.format(idx_shape=(2, 3), a_shape=(2, 2)),
-        group_idx=np.zeros((2, 3), int),
+        np.zeros((2, 3), int),
+        words=AXIS_GROUP_IDX_NOT_BROADCAST.format(idx_shape=(2, 3), a_shape=(2, 2)),
         axis=0,
         id="labels of another shape than the values",
     ),
-    _of_two_rows(OUTPUT_SIZE_NOT_SCALAR, group_idx=_TWO_LABELS, size=(2,), id="a sequence of sizes with flat labels"),
+    _of_two_rows(_TWO_LABELS, words=OUTPUT_SIZE_NOT_SCALAR, size=(2,), id="a sequence of sizes with flat labels"),
     _of_two_rows(
-        OUTPUT_SIZE_DIMENSIONS.format(n_sizes=3, n_dims=2),
-        group_idx=np.zeros((2, 2), int),
+        np.zeros((2, 2), int),
+        words=OUTPUT_SIZE_DIMENSIONS.format(n_sizes=3, n_dims=2),
         size=(2, 2, 2),
         id="a sequence of sizes of another length",
     ),
@@ -585,19 +585,19 @@ _SHAPES_THAT_DO_NOT_FIT = [
 # one row of labels per dimension of the answer is as deep as labels ever go - a dimension beyond that names no
 # group in any backend, also where the sizes ask for it
 _too_deep = functools.partial(_refused_in_words, words=GROUP_IDX_TOO_MANY_DIMS)
-_three_dimensions = functools.partial(_too_deep, _VALUES_OF_THREE_ROWS, group_idx=np.zeros((2, 2, 3), int))
+_three_dimensions = functools.partial(_too_deep, np.zeros((2, 2, 3), int), _VALUES_OF_THREE_ROWS)
 _LABELS_OF_THREE_DIMENSIONS = [
     _three_dimensions(id="labels of three dimensions"),
-    _too_deep(_VALUES_OF_TWO_ROWS, group_idx=[[[0, 1]]], id="labels nested three deep in a list"),
+    _too_deep([[[0, 1]]], _VALUES_OF_TWO_ROWS, id="labels nested three deep in a list"),
     _three_dimensions(size=(2, 2, 2), id="labels of three dimensions and the sizes they would ask for"),
 ]
 
 # the cells of labels of two dimensions beyond memory, counted before numpy counts them in intp
 _LABELS_BEYOND_THE_MEMORY = [
     _refused_in_words(
+        np.array([[0, 2**63], [0, 1]], np.uint64),
         _VALUES_OF_TWO_ROWS,
-        RESULT_BEYOND_MEMORY,
-        group_idx=np.array([[0, 2**63], [0, 1]], np.uint64),
+        words=RESULT_BEYOND_MEMORY,
         error=OutOfRangeError,
         id="labels of two dimensions of uint64 beyond the memory",
     ),
@@ -606,27 +606,29 @@ _LABELS_BEYOND_THE_MEMORY = [
 # labels that are no whole numbers, flags, whole floats or flags in a list
 _not_integers = functools.partial(_refused_in_words, words=NON_INTEGER_GROUP_IDX, error=TypeError)
 _LABELS_OF_NO_INTEGERS = [
-    _not_integers(_VALUES_OF_TWO_ROWS, group_idx=np.array([0.5, 1.0]), id="labels that are no numbers"),
-    _not_integers(_VALUES_OF_TWO_ROWS, group_idx=np.array([True, False]), id="labels that are flags"),
-    _not_integers([1.0, 2.0], group_idx=[0.0, 1.0], id="labels that are whole floats in a list"),
-    _not_integers([1.0, 2.0], group_idx=[True, False], id="labels that are flags in a list"),
+    _not_integers(np.array([0.5, 1.0]), _VALUES_OF_TWO_ROWS, id="labels that are no numbers"),
+    _not_integers(np.array([True, False]), _VALUES_OF_TWO_ROWS, id="labels that are flags"),
+    _not_integers([0.0, 1.0], [1.0, 2.0], id="labels that are whole floats in a list"),
+    _not_integers([True, False], [1.0, 2.0], id="labels that are flags in a list"),
 ]
 
 # an argument the function does not take: misspelled, the reverse of the sort given to the topk, a keyword of a
 # callable of the caller
-_not_taken = functools.partial(_refused_in_words, _VALUES_OF_THREE_ROWS, group_idx=np.array([0, 0, 1]), error=TypeError)
+_not_taken = functools.partial(_refused_in_words, np.array([0, 0, 1]), _VALUES_OF_THREE_ROWS, error=TypeError)
 _ARGUMENTS_NOT_TAKEN = [
-    _not_taken(FUNCTION_TAKES_NO_ARGUMENT.format(func="sum", argument="fill_valeu"), fill_valeu=-1, id="a misspelled argument"),
     _not_taken(
-        FUNCTION_TAKES_NO_ARGUMENT.format(func="topk", argument="reverse"),
-        func="topk",
+        words=FUNCTION_TAKES_NO_ARGUMENT.format(func="sum", argument="fill_valeu"), fill_valeu=-1, id="a misspelled argument"
+    ),
+    _not_taken(
+        "topk",
+        words=FUNCTION_TAKES_NO_ARGUMENT.format(func="topk", argument="reverse"),
         k=1,
         reverse=True,
         id="reverse, an argument of the sort, given to the topk (the numpy driver resolves its k apart)",
     ),
     _not_taken(
-        CALLABLE_TAKES_NO_ARGUMENT.format(func="_first_value", argument="q"),
-        func=_first_value,
+        _first_value,
+        words=CALLABLE_TAKES_NO_ARGUMENT.format(func="_first_value", argument="q"),
         q=0.5,
         id="a keyword of a callable of the caller, called with the values of a group alone",
     ),
@@ -636,11 +638,11 @@ _ARGUMENTS_NOT_TAKEN = [
 # table is no mistake the caller made, and no implementation reports it as one
 _FUNCS_NAMING_NOTHING = [
     _refused_in_words(
+        np.array([0, 0, 1, 1]),
         np.array([1.0, 3.0, 7.0, 2.0]),
-        FUNC_NOT_A_FUNCTION.format(func=func),
-        group_idx=np.array([0, 0, 1, 1]),
+        func,
+        words=FUNC_NOT_A_FUNCTION.format(func=func),
         size=2,
-        func=func,
         id=f"func {name}",
     )
     for name, func in [
@@ -657,10 +659,10 @@ _FUNCS_NAMING_NOTHING = [
 # number and of a 0d array
 _SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES = [
     _refused_in_words(
+        np.arange(3).repeat(2),
         value,
-        SCALAR_INPUT_REFUSED,
-        group_idx=np.arange(3).repeat(2),
-        func=func,
+        func,
+        words=SCALAR_INPUT_REFUSED,
         id=f"scalar input of {getattr(func, '__name__', func)}, {value_id}",
     )
     for func in ("mean", "var", "std", "min", "max", "array", list, _first_value)
@@ -973,7 +975,8 @@ def _values(dtype, n_values=3):
 
 def _dtype_of(values, func, result_dtype, *, id, **kwargs):
     """The row of the call ``aggregate(labels, values, func, size=3, **kwargs)`` of a callable of the caller and the
-    dtype of its result, the arguments in the order of :func:`checked` (``dtype=`` is a keyword of the call)."""
+    dtype of its result, the arguments in the order of :func:`checked` without the labels, which the test makes
+    (``dtype=`` is a keyword of the call)."""
     return pytest.param(values, func, kwargs, result_dtype, id=id)
 
 

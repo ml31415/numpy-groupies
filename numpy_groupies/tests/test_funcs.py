@@ -241,32 +241,32 @@ def test_running_value_keeps_the_sign_of_a_zero(impl, func, values):
         np.testing.assert_array_equal(np.signbit(part(actual)), np.signbit(part(desired)))
 
 
-def _samples(values, group_idx, *, id):
-    """The row of the samples of a trapezoid and their labels, both as arrays."""
+def _samples(group_idx, values, *, id):
+    """The row of the labels and the samples of a trapezoid, both as arrays."""
     return pytest.param(np.array(group_idx), np.array(values), id=id)
 
 
 # the samples of a trapezoid are integrated in the order they appear in: one sample integrates to zero, a group
 # without one takes the fill
 _FINITE_SAMPLES = [
-    _samples([1.0, 5.0, 2.0, 2.0, 8.0, 7.0, 9.0, 3.0, 4.0], [0, 0, 0, 1, 1, 2, 4, 4, 4], id="finite"),
+    _samples([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, 2.0, 2.0, 8.0, 7.0, 9.0, 3.0, 4.0], id="finite"),
 ]
 
 # a nan inside a group and last in one: the plain form answers nan, the nan form leaves it out
 _NAN_SAMPLES = [
-    _samples([1.0, 5.0, np.nan, 2.0, 8.0, 7.0, 9.0, np.nan, 3.0], [0, 0, 0, 1, 1, 2, 4, 4, 4], id="nan"),
+    _samples([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, np.nan, 2.0, 8.0, 7.0, 9.0, np.nan, 3.0], id="nan"),
 ]
 
 # an infinity first, last, at both ends of one sign and of both, alone, between finite samples and beside a nan,
 # which the nan form leaves out
 _INFINITE_SAMPLES = [
-    _samples([np.inf, -np.inf, 7.0, 1.0, 2.0, 5.0], [0, 1, 0, 1, 1, 3], id="infinity first"),
-    _samples([7.0, 1.0, np.inf, 2.0, -np.inf, 5.0], [0, 1, 0, 1, 1, 3], id="infinity last"),
-    _samples([np.inf, 1.0, -np.inf, 2.0, np.inf, -np.inf, 5.0], [0, 0, 1, 1, 0, 1, 3], id="infinities at both ends"),
-    _samples([np.inf, 1.0, -np.inf, -np.inf, np.inf, 5.0], [0, 0, 0, 1, 1, 3], id="opposite infinities at the ends"),
-    _samples([np.inf, -np.inf, 3.0, 5.0], [0, 1, 1, 3], id="infinity alone"),
-    _samples([1.0, np.inf, 2.0, 1.0, -np.inf, np.inf, 2.0, 5.0], [0, 0, 0, 1, 1, 1, 1, 3], id="infinity between"),
-    _samples([np.nan, 3.0, np.inf, np.inf, np.nan, -np.inf, 5.0], [0, 0, 0, 1, 1, 1, 3], id="infinity beside a nan"),
+    _samples([0, 1, 0, 1, 1, 3], [np.inf, -np.inf, 7.0, 1.0, 2.0, 5.0], id="infinity first"),
+    _samples([0, 1, 0, 1, 1, 3], [7.0, 1.0, np.inf, 2.0, -np.inf, 5.0], id="infinity last"),
+    _samples([0, 0, 1, 1, 0, 1, 3], [np.inf, 1.0, -np.inf, 2.0, np.inf, -np.inf, 5.0], id="infinities at both ends"),
+    _samples([0, 0, 0, 1, 1, 3], [np.inf, 1.0, -np.inf, -np.inf, np.inf, 5.0], id="opposite infinities at the ends"),
+    _samples([0, 1, 1, 3], [np.inf, -np.inf, 3.0, 5.0], id="infinity alone"),
+    _samples([0, 0, 0, 1, 1, 1, 1, 3], [1.0, np.inf, 2.0, 1.0, -np.inf, np.inf, 2.0, 5.0], id="infinity between"),
+    _samples([0, 0, 0, 1, 1, 1, 3], [np.nan, 3.0, np.inf, np.inf, np.nan, -np.inf, 5.0], id="infinity beside a nan"),
 ]
 
 # the rows of the trapezoid: the labels and the samples
@@ -327,7 +327,7 @@ def test_sort_matches_reference(impl, group_idx, values, reverse):
 # the answers checked by hand of small groups, each part's input bound once above its rows: the mean of groups never
 # named among them; an extreme two values of a group share is named by its first position, and a group never named
 # takes the fill value
-_in_groups_0_and_3 = functools.partial(checked, group_idx=np.array([0, 0, 0, 0, 3, 3, 3, 3]))
+_in_groups_0_and_3 = functools.partial(checked, np.array([0, 0, 0, 0, 3, 3, 3, 3]))
 _ties_in_groups_0_and_3 = functools.partial(_in_groups_0_and_3, np.array([4, 4, 3, 1, 10, 9, 9, 11]), fill_value=-1)
 _HAND_CHECKED_MEAN_AND_POSITIONS = [
     _in_groups_0_and_3(np.arange(8), "mean", [1.5, np.nan, np.nan, 5.5], id="mean"),
@@ -336,7 +336,7 @@ _HAND_CHECKED_MEAN_AND_POSITIONS = [
 ]
 
 # an infinity is a value of its own, and the extreme of a group of them is the infinity
-_in_three_groups = functools.partial(checked, group_idx=np.array([0, 1, 2, 0, 1, 2]), fill_value=-1)
+_in_three_groups = functools.partial(checked, np.array([0, 1, 2, 0, 1, 2]), fill_value=-1)
 _negative_infinities = functools.partial(_in_three_groups, np.array([-np.inf, 0, -np.inf, -np.inf, 0, 0]))
 _positive_infinities = functools.partial(_in_three_groups, np.array([np.inf, 0, np.inf, np.inf, 0, 0]))
 _HAND_CHECKED_INFINITIES = [
@@ -349,14 +349,14 @@ _HAND_CHECKED_INFINITIES = [
 
 def _reversed_in_a_group(values, desired, *, id):
     """The row of the descending sort of values in one group and its result checked by hand."""
-    return checked(values, "sort", desired, group_idx=np.zeros(values.size, dtype=int), reverse=True, id=id)
+    return checked(np.zeros(values.size, dtype=int), values, "sort", desired, reverse=True, id=id)
 
 
 # the groups are sorted one by one, whatever the order of their labels; the descending order comes from no negation
 # of the values: the smallest value of a signed dtype survives negation as itself, a zero of an unsigned one stays
 # the smallest key, and flags cannot be negated at all
 _sort_of_descending_labels = functools.partial(
-    checked, np.array([3, 2, 1, 3, 4, 5, 5, 10, 1]), "sort", group_idx=np.array([3, 3, 3, 2, 2, 2, 1, 1, 1])
+    checked, np.array([3, 3, 3, 2, 2, 2, 1, 1, 1]), np.array([3, 2, 1, 3, 4, 5, 5, 10, 1]), "sort"
 )
 _HAND_CHECKED_SORTS = [
     _sort_of_descending_labels([1, 2, 3, 3, 4, 5, 1, 5, 10], reverse=False, id="sort, reverse False"),

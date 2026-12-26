@@ -142,44 +142,44 @@ list_form_purepy_only = deselect_when(
 # of the order, inf+infj and not inf+0j, which masks the nans
 _INF = complex(np.inf, np.inf)
 _PARTS_CASES = [
-    pytest.param("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j], {}, id="cummax-imaginary-nan"),
-    pytest.param("cummin", [3 + 0j, complex(2, np.nan), 1 + 0j], {}, id="cummin-imaginary-nan"),
-    pytest.param("nancummax", [1 + 0j, complex(2, np.nan), 3 + 0j], {}, id="nancummax-imaginary-nan"),
-    pytest.param("nancummin", [3 + 0j, complex(2, np.nan), 1 + 0j], {}, id="nancummin-imaginary-nan"),
-    pytest.param("cumprod", [_INF, _INF], {}, id="cumprod-infinity"),
-    pytest.param("nancumprod", [_INF, _INF], {}, id="nancumprod-infinity"),
-    pytest.param("cumprod", [2, _INF], {}, id="cumprod-times-infinity"),
-    pytest.param("cumprod", [complex(np.nan, 0.5), complex(-np.inf, -0.0)], {}, id="cumprod-nan-times-infinity"),
-    pytest.param("nancumprod", [complex(-np.inf, 0.5), complex(np.nan, 0), _INF, 1 + 0j], {}, id="nancumprod-nan-between"),
-    pytest.param("nancumprod", [_INF, complex(np.nan, 0)], {}, id="nancumprod-infinity-then-nan"),
-    pytest.param("nancumprod", [complex(np.nan, 0), complex(-0.0, -2.0)], {}, id="nancumprod-nan-then-negative-zero"),
-    pytest.param("prod", [_INF], {}, id="prod-infinity"),
-    pytest.param("prod", [complex(-0.0, -2.0)], {}, id="prod-negative-zero"),
-    pytest.param("prod", [complex(-2, np.nan)], {}, id="prod-imaginary-nan"),
-    pytest.param("prod", [2, _INF], {}, id="prod-times-infinity"),
-    pytest.param("prod", [complex(np.nan, 0.5), complex(-np.inf, -0.0)], {}, id="prod-nan-times-infinity"),
-    pytest.param("nanprod", [complex(np.nan, 0), complex(-0.0, -2.0)], {}, id="nanprod-negative-zero"),
-    pytest.param("nanprod", [_INF, complex(np.nan, 0), 1 + 0j], {}, id="nanprod-infinity-then-nan"),
-    pytest.param("nanprod", [_INF], {}, id="nanprod-infinity"),
-    pytest.param("nanmean", [1 + 2j, complex(np.nan, 0), 3 + 1j], {}, id="nanmean-real-nan"),
-    pytest.param("median", [complex(1, np.inf), complex(3, np.inf)], {}, id="median-imaginary-infinity"),
-    pytest.param("quantile", [complex(1, np.inf), complex(3, np.inf)], {"q": 0.25}, id="quantile-imaginary-infinity"),
-    pytest.param("quantile", [2 + 1j, complex(4.1, -np.inf)], {"q": 0.7}, id="quantile-rounded-real-part"),
-    pytest.param("sum", [complex(1, -0.0), complex(1, -0.0)], {}, id="sum-negative-zero"),
-    pytest.param("trapezoid", [complex(1, -0.0), complex(1, -0.0)], {}, id="trapezoid-negative-zero"),
-    pytest.param("nancumsum", [complex(np.nan, 0), complex(1, -0.0)], {}, id="nancumsum-nan-then-negative-zero"),
-    pytest.param("nanargmin", [complex(np.nan, 0), _INF], {}, id="nanargmin-nan-then-largest"),
-    pytest.param("nanargmax", [complex(np.nan, 0), _INF], {}, id="nanargmax-nan-then-largest"),
-    pytest.param("nanargmin", [complex(np.nan, 0), -_INF], {}, id="nanargmin-nan-then-smallest"),
-    pytest.param("nanargmax", [complex(np.nan, 0), -_INF], {}, id="nanargmax-nan-then-smallest"),
+    pytest.param([1 + 0j, complex(2, np.nan), 3 + 0j], "cummax", {}, id="cummax-imaginary-nan"),
+    pytest.param([3 + 0j, complex(2, np.nan), 1 + 0j], "cummin", {}, id="cummin-imaginary-nan"),
+    pytest.param([1 + 0j, complex(2, np.nan), 3 + 0j], "nancummax", {}, id="nancummax-imaginary-nan"),
+    pytest.param([3 + 0j, complex(2, np.nan), 1 + 0j], "nancummin", {}, id="nancummin-imaginary-nan"),
+    pytest.param([_INF, _INF], "cumprod", {}, id="cumprod-infinity"),
+    pytest.param([_INF, _INF], "nancumprod", {}, id="nancumprod-infinity"),
+    pytest.param([2, _INF], "cumprod", {}, id="cumprod-times-infinity"),
+    pytest.param([complex(np.nan, 0.5), complex(-np.inf, -0.0)], "cumprod", {}, id="cumprod-nan-times-infinity"),
+    pytest.param([complex(-np.inf, 0.5), complex(np.nan, 0), _INF, 1 + 0j], "nancumprod", {}, id="nancumprod-nan-between"),
+    pytest.param([_INF, complex(np.nan, 0)], "nancumprod", {}, id="nancumprod-infinity-then-nan"),
+    pytest.param([complex(np.nan, 0), complex(-0.0, -2.0)], "nancumprod", {}, id="nancumprod-nan-then-negative-zero"),
+    pytest.param([_INF], "prod", {}, id="prod-infinity"),
+    pytest.param([complex(-0.0, -2.0)], "prod", {}, id="prod-negative-zero"),
+    pytest.param([complex(-2, np.nan)], "prod", {}, id="prod-imaginary-nan"),
+    pytest.param([2, _INF], "prod", {}, id="prod-times-infinity"),
+    pytest.param([complex(np.nan, 0.5), complex(-np.inf, -0.0)], "prod", {}, id="prod-nan-times-infinity"),
+    pytest.param([complex(np.nan, 0), complex(-0.0, -2.0)], "nanprod", {}, id="nanprod-negative-zero"),
+    pytest.param([_INF, complex(np.nan, 0), 1 + 0j], "nanprod", {}, id="nanprod-infinity-then-nan"),
+    pytest.param([_INF], "nanprod", {}, id="nanprod-infinity"),
+    pytest.param([1 + 2j, complex(np.nan, 0), 3 + 1j], "nanmean", {}, id="nanmean-real-nan"),
+    pytest.param([complex(1, np.inf), complex(3, np.inf)], "median", {}, id="median-imaginary-infinity"),
+    pytest.param([complex(1, np.inf), complex(3, np.inf)], "quantile", {"q": 0.25}, id="quantile-imaginary-infinity"),
+    pytest.param([2 + 1j, complex(4.1, -np.inf)], "quantile", {"q": 0.7}, id="quantile-rounded-real-part"),
+    pytest.param([complex(1, -0.0), complex(1, -0.0)], "sum", {}, id="sum-negative-zero"),
+    pytest.param([complex(1, -0.0), complex(1, -0.0)], "trapezoid", {}, id="trapezoid-negative-zero"),
+    pytest.param([complex(np.nan, 0), complex(1, -0.0)], "nancumsum", {}, id="nancumsum-nan-then-negative-zero"),
+    pytest.param([complex(np.nan, 0), _INF], "nanargmin", {}, id="nanargmin-nan-then-largest"),
+    pytest.param([complex(np.nan, 0), _INF], "nanargmax", {}, id="nanargmax-nan-then-largest"),
+    pytest.param([complex(np.nan, 0), -_INF], "nanargmin", {}, id="nanargmin-nan-then-smallest"),
+    pytest.param([complex(np.nan, 0), -_INF], "nanargmax", {}, id="nanargmax-nan-then-smallest"),
 ]
 # the cases a real number divides or scales, of one column with a nan in its real part (the own arguments of a case:
 # fractions of the way other than a half, a spacing of numpy)
 _REAL_NAN_SCALED = [complex(np.nan, 1), 2 + 1j]
 _SCALED_PARTS_CASES = [
-    pytest.param("mean", _REAL_NAN_SCALED, {}, id="mean-real-nan"),
-    pytest.param("trapezoid", _REAL_NAN_SCALED, {}, id="trapezoid-real-nan"),
-    pytest.param("trapezoid", _REAL_NAN_SCALED, {"dx": np.float32(0.5)}, id="trapezoid-real-nan-numpy-dx"),
+    pytest.param(_REAL_NAN_SCALED, "mean", {}, id="mean-real-nan"),
+    pytest.param(_REAL_NAN_SCALED, "trapezoid", {}, id="trapezoid-real-nan"),
+    pytest.param(_REAL_NAN_SCALED, "trapezoid", {"dx": np.float32(0.5)}, id="trapezoid-real-nan-numpy-dx"),
 ]
 # every case as an array of either complex dtype, and as a python list
 _FORMS_OF_PARTS_CASES = [
@@ -196,8 +196,8 @@ _FORMS_OF_PARTS_CASES = [
 )
 @pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["all-rows", "skipped-row"])
 @pytest.mark.parametrize(("dtype", "form"), _FORMS_OF_PARTS_CASES)
-@pytest.mark.parametrize(("func", "values", "kwargs"), [*_PARTS_CASES, *_SCALED_PARTS_CASES])
-def test_complex_parts_match_reference(impl, func, values, kwargs, dtype, form, skip_negative_idx):
+@pytest.mark.parametrize(("values", "func", "kwargs"), [*_PARTS_CASES, *_SCALED_PARTS_CASES])
+def test_complex_parts_match_reference(impl, values, func, kwargs, dtype, form, skip_negative_idx):
     """Each part of the answer against the group loop - a nan in one part of
     a complex value is a nan of the whole value to numpy's testing, whatever
     the other part holds, and a zero equals a negative zero, so the signs of

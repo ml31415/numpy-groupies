@@ -69,21 +69,21 @@ def test_sum_bool_dtype_guess_ignores_empty_groups(impl):
 # below the end of the range; the samples of a trapezoid, added in the same accumulator: they wrap there,
 # are turned into a float once (beyond 2**53) and do not wrap in their own narrow dtype, as in np.trapezoid
 _INTEGER_SUMS_IN_ACCUMULATOR = [
-    pytest.param("sum", np.array([2**64 - 1, 2**64 - 1], dtype=np.uint64), id="sum uint64"),
-    pytest.param("sum", np.array([2**63 - 1, 2**63 - 1], dtype=np.int64), id="sum int64"),
-    pytest.param("trapezoid", np.array([2**64 - 1, 1], dtype=np.uint64), id="trapezoid uint64"),
-    pytest.param("trapezoid", np.array([2**63 - 1, 1], dtype=np.int64), id="trapezoid int64"),
-    pytest.param("trapezoid", np.array([2**53 + 1, 2**53 + 2], dtype=np.int64), id="trapezoid beyond 2**53"),
-    pytest.param("trapezoid", np.array([127, 1], dtype=np.int8), id="trapezoid int8"),
-    pytest.param("sum", np.array([2**31 - 1, 2**31 - 1], dtype=np.int32), id="sum int32"),
-    pytest.param("trapezoid", np.array([2**31 - 1, 1], dtype=np.int32), id="trapezoid int32"),
-    pytest.param("trapezoid", np.array([2**32 - 1, 1], dtype=np.uint32), id="trapezoid uint32"),
+    pytest.param(np.array([2**64 - 1, 2**64 - 1], dtype=np.uint64), "sum", id="sum uint64"),
+    pytest.param(np.array([2**63 - 1, 2**63 - 1], dtype=np.int64), "sum", id="sum int64"),
+    pytest.param(np.array([2**64 - 1, 1], dtype=np.uint64), "trapezoid", id="trapezoid uint64"),
+    pytest.param(np.array([2**63 - 1, 1], dtype=np.int64), "trapezoid", id="trapezoid int64"),
+    pytest.param(np.array([2**53 + 1, 2**53 + 2], dtype=np.int64), "trapezoid", id="trapezoid beyond 2**53"),
+    pytest.param(np.array([127, 1], dtype=np.int8), "trapezoid", id="trapezoid int8"),
+    pytest.param(np.array([2**31 - 1, 2**31 - 1], dtype=np.int32), "sum", id="sum int32"),
+    pytest.param(np.array([2**31 - 1, 1], dtype=np.int32), "trapezoid", id="trapezoid int32"),
+    pytest.param(np.array([2**32 - 1, 1], dtype=np.uint32), "trapezoid", id="trapezoid uint32"),
 ]
 
 
 @not_purepy("pure python adds python integers, which do not wrap")
-@pytest.mark.parametrize(("func", "values"), _INTEGER_SUMS_IN_ACCUMULATOR)
-def test_integer_sums_wrap_in_accumulator(impl, func, values):
+@pytest.mark.parametrize(("values", "func"), _INTEGER_SUMS_IN_ACCUMULATOR)
+def test_integer_sums_wrap_in_accumulator(impl, values, func):
     """The sums of integers, and the integer samples a trapezoid adds, wrap in the accumulator of their
     sign, as numpy's do, and are turned into a float once (pure python, with python integers, does not wrap)."""
     group_idx = np.zeros(values.size, dtype=int)
@@ -104,7 +104,7 @@ def _compose_widest_values(dtype):
 
 # the sum of the squares of integers is exact in the accumulator of their sign; a signed one fills a third group
 # with -1
-_in_two_pairs = functools.partial(row, group_idx=np.array([0, 0, 1, 1]))
+_in_two_pairs = functools.partial(row, np.array([0, 0, 1, 1]))
 _SQUARES_OF_NARROW_INTEGERS = [
     _in_two_pairs(
         _compose_widest_values(dtype),
@@ -118,16 +118,16 @@ _SQUARES_OF_NARROW_INTEGERS = [
 # the square of the widest value of the dtype is exact as well, one value per group: two squares of the widest
 # uint32 leave even the uint64
 _SQUARE_OF_THE_WIDEST_VALUE = [
-    row(np.array([np.iinfo(dtype).max], dtype), func, group_idx=np.array([0]), size=1, id=f"{func} {dtype}, widest value")
+    row(np.array([0]), np.array([np.iinfo(dtype).max], dtype), func, size=1, id=f"{func} {dtype}, widest value")
     for dtype, func in _SQUARES_CASES
 ]
 
 # a float dtype asked for takes the exact sum of the squares
 _SQUARES_IN_A_FLOAT_DTYPE = [
     row(
+        np.array([0, 0]),
         np.array([[20000, -20000], [10000, -10000]], dtype=np.int16),
         func,
-        group_idx=np.array([0, 0]),
         axis=1,
         dtype=np.float64,
         id=f"{func} int16 in float64",
@@ -136,23 +136,23 @@ _SQUARES_IN_A_FLOAT_DTYPE = [
 ]
 
 
-def _narrow_product(func, dtype):
+def _narrow_product(dtype, func):
     """The row of a product of the widest value of ``dtype`` and two small ones, or of a trapezoid of it and a one."""
     maximum = int(np.iinfo(dtype).max)
     values = np.array([maximum, 2, 3] if func == "prod" else [maximum, 1], dtype=dtype)
     one_group = np.zeros(values.size, dtype=int)
-    return row(values, func, group_idx=one_group, size=1, id=f"{func} of {dtype} not wrapped")
+    return row(one_group, values, func, size=1, id=f"{func} of {dtype} not wrapped")
 
 
 # no product or trapezoid of narrow integers is wrapped in their own dtype: the product of the widest value and two
 # small ones, the widest value and a one, whose pair added in the dtype would wrap (the square of the widest value:
 # _SQUARE_OF_THE_WIDEST_VALUE)
 _NARROW_PRODUCTS_NEVER_WRAPPED = [
-    _narrow_product(func, dtype) for dtype in _NARROW_INTEGER_DTYPES for func in ("prod", "trapezoid")
+    _narrow_product(dtype, func) for dtype in _NARROW_INTEGER_DTYPES for func in ("prod", "trapezoid")
 ]
 
 # an integer sum is exact where its partial sums leave float64: of uint64 beyond int64, with a fill or without
-_in_groups_0_2 = functools.partial(row, group_idx=np.array([0, 2, 0, 2]), size=4)
+_in_groups_0_2 = functools.partial(row, np.array([0, 2, 0, 2]), size=4)
 _SUMS_OF_UINT64_BEYOND_INT64 = [
     _in_groups_0_2(np.array([big, 3, 1, 4], np.uint64), func, fill_value=fill, id=f"{func} uint64 {big}, fill {fill}")
     for func, big, fill in itertools.product(("sum", "nansum"), (10**18, 2**63, 2**64 - 2), (0, 7))
@@ -178,23 +178,19 @@ _SUMS_BEYOND_2_60 = [
 _SUMS_AT_THE_EDGES_OF_FLOAT64 = [
     *[
         row(
-            np.array([2**60 + 1, INT64.min, -(2**60), INT64.max]),
-            func,
-            group_idx=np.array([0, 1, 0, 1]),
-            size=2,
-            id=f"{func} cancellation",
+            np.array([0, 1, 0, 1]), np.array([2**60 + 1, INT64.min, -(2**60), INT64.max]), func, size=2, id=f"{func} cancellation"
         )
         for func in ("sum", "nansum")
     ],
     *[
-        row(np.array([-(2**52), 2**52]), func, group_idx=np.zeros(2, dtype=int), size=1, id=f"{func} inside float64")
+        row(np.zeros(2, dtype=int), np.array([-(2**52), 2**52]), func, size=1, id=f"{func} inside float64")
         for func in ("sum", "nansum")
     ],
     *[
         row(
+            np.zeros(2, dtype=int),
             np.array([[2**60 + 1, -(2**60)], [2**53 + 1, -(2**53)]]),
             func,
-            group_idx=np.zeros(2, dtype=int),
             axis=1,
             id=f"{func} along an axis",
         )
@@ -211,11 +207,11 @@ _NARROW_MEDIAN_ORDER = (np.arange(_NARROW_MEDIAN_LABELS.size) * 8) % _NARROW_MED
 
 _MEDIAN_OF_NARROW_INTEGERS = [
     row(
+        _NARROW_MEDIAN_LABELS,
         (_NARROW_MEDIAN_ORDER % 2 == 0)
         if dtype is np.bool_
         else np.linspace(0, np.iinfo(dtype).max, _NARROW_MEDIAN_LABELS.size)[_NARROW_MEDIAN_ORDER].astype(dtype),
         func,
-        group_idx=_NARROW_MEDIAN_LABELS,
         id=f"{func} of {np.dtype(dtype)}",
     )
     for func in ("median", "nanmedian")
@@ -231,7 +227,7 @@ def _compose_uint64_values(base):
     return np.array([base + 1, base, base + 2, base + 3, base + 2, base + 3], dtype=np.uint64)
 
 
-_position_of_uint64 = functools.partial(row, group_idx=_UINT64_POSITION_LABELS, fill_value=-1)
+_position_of_uint64 = functools.partial(row, _UINT64_POSITION_LABELS, fill_value=-1)
 _POSITIONS_OF_UINT64 = [
     _position_of_uint64(_compose_uint64_values(base), func, id=f"{func} of uint64 at {base}")
     for func, base in _UINT64_POSITION_CASES
@@ -261,24 +257,24 @@ _VARIANCE_OF_INTEGERS = [
         for dtype, ddof in itertools.product(map(np.dtype, (np.int64, np.uint64)), (0, 1))
     ],
     row(
+        np.array([0, 0]),
         np.array([2**63 + 10**18, 2**63 + 10**18 + 4], dtype=np.uint64),
         "var",
-        group_idx=np.array([0, 0]),
         size=1,
         id="var of uint64 beyond 2**63",
     ),
     row(
+        np.array([0, 0, 1, 1]),
         np.array([2**31 - 1, -(2**31) + 3, 2**31 - 1, -(2**31) + 7], dtype=np.int32),
         "var",
-        group_idx=np.array([0, 0, 1, 1]),
         size=2,
         id="var of int32 at its ends",
     ),
-    row(np.array([100, 103, -50, -46], dtype=np.int16), "var", group_idx=np.array([0, 0, 1, 1]), size=2, id="var"),
+    row(np.array([0, 0, 1, 1]), np.array([100, 103, -50, -46], dtype=np.int16), "var", size=2, id="var"),
     row(
+        np.array([0, 0]),
         np.array([[2**60, 2**60 + 1], [2**60 + 10, 2**60 + 13]], dtype=np.int64),
         "var",
-        group_idx=np.array([0, 0]),
         axis=1,
         id="var at 2**60 along an axis",
     ),
@@ -289,28 +285,28 @@ _VARIANCE_OF_INTEGERS = [
 _MEAN_OF_INTEGERS = [
     *[
         row(
+            np.array([0, 0, 1, 1, 1]),
             np.array([INT64.max, -INT64.max + 1, INT64.max, INT64.max, INT64.max]),
             func,
-            group_idx=np.array([0, 0, 1, 1, 1]),
             size=3,
             id=f"{func} cancelling at the ends of int64",
         )
         for func in ("mean", "nanmean")
     ],
-    row(np.array([2**52, 2**52]), "mean", group_idx=np.array([0, 0]), size=1, id="mean at 2**53"),
-    row(np.array([2**52, 2**52, 2**52]), "mean", group_idx=np.array([0, 0, 0]), size=1, id="mean beyond 2**53"),
-    row(np.array([1, 2, 3, 4, 5, 6]), "mean", group_idx=np.array([0, 0, 0, 1, 1, 1]), size=2, id="mean"),
+    row(np.array([0, 0]), np.array([2**52, 2**52]), "mean", size=1, id="mean at 2**53"),
+    row(np.array([0, 0, 0]), np.array([2**52, 2**52, 2**52]), "mean", size=1, id="mean beyond 2**53"),
+    row(np.array([0, 0, 0, 1, 1, 1]), np.array([1, 2, 3, 4, 5, 6]), "mean", size=2, id="mean"),
 ]
 
 # a function of the floats answers a float of integers
 _FLOATS_OF_INTEGERS = [
-    row(np.arange(30), func, group_idx=np.arange(10).repeat(3), id=f"{func.__name__} of integers")
+    row(np.arange(10).repeat(3), np.arange(30), func, id=f"{func.__name__} of integers")
     for func in (np.std, np.var, np.mean, np.median, np.nanmedian, np.trapezoid)
 ]
 
 # flags have a smallest and a largest value, and the positions name them; a product of flags is an integer
 _FLAGS = [
-    row(np.array([True, False, False, True]), func, group_idx=np.array([0, 0, 1, 1]), size=2, id=func)
+    row(np.array([0, 0, 1, 1]), np.array([True, False, False, True]), func, size=2, id=func)
     for func in ("min", "max", "argmin", "argmax", "prod")
 ]
 
@@ -355,18 +351,15 @@ def test_matches_the_reference(impl, group_idx, values, func, kwargs):
 _SUMS_WIDENED_BY_THE_ROWS = [
     *[
         row(
+            np.zeros(3, dtype=int),
             np.array([np.iinfo(dtype).max] * 2 + [np.iinfo(dtype).max // 2], dtype),
             func,
-            group_idx=np.zeros(3, dtype=int),
             size=1,
             id=f"{func} of {dtype} not wrapped",
         )
         for dtype, func in itertools.product(_NARROW_INTEGER_DTYPES, ("sum", "cumsum"))
     ],
-    *[
-        row(np.array([True, False, False, True]), func, group_idx=np.array([0, 0, 1, 1]), size=2, id=func)
-        for func in ("sum", "cumsum")
-    ],
+    *[row(np.array([0, 0, 1, 1]), np.array([True, False, False, True]), func, size=2, id=func) for func in ("sum", "cumsum")],
 ]
 
 

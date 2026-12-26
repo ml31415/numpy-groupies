@@ -312,54 +312,46 @@ def test_axis_refuses_label_beyond_size(impl, group_idx):
 # labels of two dimensions of a sum of two ones in the size (3, 2), of three ones beside a skipped row; a size of two
 # dimensions of two ones beyond the memory, labels beyond it, the result per row of a size beyond intp; labels along
 # an axis of the values beyond intp of a result per row, wrapping into another row, beyond a size beyond the memory
-_sum_in_3_by_2 = functools.partial(row, np.ones(2), "sum", size=(3, 2))
+_sum_in_3_by_2 = functools.partial(row, values=np.ones(2), func="sum", size=(3, 2))
 _SQUARE_LABELS = np.array([[0, 1], [0, 1]])
-_in_2_40_squared = functools.partial(row, np.ones(2), size=(2**40, 2**40))
+_in_2_40_squared = functools.partial(row, values=np.ones(2), size=(2**40, 2**40))
 _BEYOND_SIZE_OR_MEMORY = [
-    _sum_in_3_by_2(group_idx=np.array([[0, 5], [0, 1]]), id="labels of two dimensions beyond dimension 0"),
-    _sum_in_3_by_2(group_idx=np.array([[0, 1], [0, 5]]), id="labels of two dimensions beyond dimension 1"),
+    _sum_in_3_by_2(np.array([[0, 5], [0, 1]]), id="labels of two dimensions beyond dimension 0"),
+    _sum_in_3_by_2(np.array([[0, 1], [0, 5]]), id="labels of two dimensions beyond dimension 1"),
     _sum_in_3_by_2(
-        group_idx=np.array([[0, 2**63], [0, 1]], np.uint64), id="labels of two dimensions of uint64 beyond int64 and dimension 0"
+        np.array([[0, 2**63], [0, 1]], np.uint64), id="labels of two dimensions of uint64 beyond int64 and dimension 0"
     ),
     row(
+        np.array([[0, 5, -1], [0, 1, 1]]),
         np.ones(3),
         "sum",
-        group_idx=np.array([[0, 5, -1], [0, 1, 1]]),
         size=(3, 2),
         skip_negative_idx=True,
         id="labels of two dimensions beyond dimension 0 beside a skipped row",
     ),
-    row(np.ones(2), "sum", group_idx=_SQUARE_LABELS, size=(2**20, 2**20), id="a size of two dimensions beyond the memory"),
-    _in_2_40_squared(
-        "sum", group_idx=np.array([[0, 1], [0, 2**41]]), id="labels of two dimensions beyond a size beyond the memory"
-    ),
-    _in_2_40_squared("cumsum", group_idx=_SQUARE_LABELS, id="a size of two dimensions beyond intp of a result per row"),
+    row(_SQUARE_LABELS, np.ones(2), "sum", size=(2**20, 2**20), id="a size of two dimensions beyond the memory"),
+    _in_2_40_squared(np.array([[0, 1], [0, 2**41]]), func="sum", id="labels of two dimensions beyond a size beyond the memory"),
+    _in_2_40_squared(_SQUARE_LABELS, func="cumsum", id="a size of two dimensions beyond intp of a result per row"),
+    row(np.array([0, 2**62, 1]), np.ones((3, 2)), "cumsum", axis=0, id="a label along axis 0 beyond intp of a result per row"),
     row(
-        np.ones((3, 2)),
-        "cumsum",
-        group_idx=np.array([0, 2**62, 1]),
-        axis=0,
-        id="a label along axis 0 beyond intp of a result per row",
-    ),
-    row(
+        np.array([0, 2**63, 1], dtype=np.uint64),
         np.ones((2, 3)),
         "cumsum",
-        group_idx=np.array([0, 2**63, 1], dtype=np.uint64),
         axis=1,
         id="a uint64 label along axis 1 beyond intp of a result per row",
     ),
     # (the offset of the fourth row wrapped its label 2**62 onto the label 3 of the first)
     row(
+        np.array([3, 2**62]),
         np.arange(1.0, 9.0).reshape(4, 2),
         "cumsum",
-        group_idx=np.array([3, 2**62]),
         axis=1,
         id="labels along axis 1 whose offsets wrap into another row",
     ),
     row(
+        np.array([0, 2**62 + 5, 1]),
         np.ones((3, 2)),
         "sum",
-        group_idx=np.array([0, 2**62 + 5, 1]),
         axis=0,
         size=2**62,
         id="a label along an axis beyond a size beyond the memory",

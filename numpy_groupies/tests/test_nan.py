@@ -101,7 +101,7 @@ def test_nan_first_last(impl, first_last, nanoffset):
 # the answers checked by hand of small groups holding a nan, each part's input bound once above its rows: a nan of a
 # group wins over its other values at every position, as in np.min and np.max
 _nan_in_group_0 = functools.partial(
-    checked, np.array([4, 3, np.nan, 1, 5, 9, 2, 7]), group_idx=np.array([0, 0, 0, 0, 1, 1, 1, 1]), fill_value=np.nan
+    checked, np.array([0, 0, 0, 0, 1, 1, 1, 1]), np.array([4, 3, np.nan, 1, 5, 9, 2, 7]), fill_value=np.nan
 )
 _NAN_WINS_THE_EXTREME = [
     _nan_in_group_0("min", [np.nan, 2], id="min"),
@@ -110,7 +110,7 @@ _NAN_WINS_THE_EXTREME = [
 
 # a nan in a group leaves the plain arg reductions no extreme to point at; the nan forms leave the nans out and name
 # the position in the input, and a group that is never named takes the fill value
-_filled_in_groups_0_and_3 = functools.partial(checked, group_idx=np.array([0, 0, 0, 0, 3, 3, 3, 3]), fill_value=-1)
+_filled_in_groups_0_and_3 = functools.partial(checked, np.array([0, 0, 0, 0, 3, 3, 3, 3]), fill_value=-1)
 _nan_first_in_group_3 = functools.partial(_filled_in_groups_0_and_3, np.array([4, 4, 3, 1, np.nan, 1, 2, 3]))
 _group_3_of_nans = functools.partial(_filled_in_groups_0_and_3, np.array([4, 4, np.nan, 1, np.nan, np.nan, np.nan, np.nan]))
 _no_nan_in_groups_0_and_3 = functools.partial(_filled_in_groups_0_and_3, np.array([4, 4, 3, 1, 10, 9, 9, 11]))
@@ -126,19 +126,10 @@ _POSITIONS_OF_GROUPS_WITH_NANS = [
 # the running sum of the nan form skips the nan; the plain median and trapezoid answer it, the nan forms leave it
 # out and bridge the gap; a group without a member keeps the fill value
 _in_five_groups_with_nans = functools.partial(
-    checked,
-    np.array([1.0, 5.0, np.nan, 2.0, 8.0, 7.0, 9.0, np.nan, 3.0]),
-    group_idx=np.array([0, 0, 0, 1, 1, 2, 4, 4, 4]),
-    fill_value=-1.0,
+    checked, np.array([0, 0, 0, 1, 1, 2, 4, 4, 4]), np.array([1.0, 5.0, np.nan, 2.0, 8.0, 7.0, 9.0, np.nan, 3.0]), fill_value=-1.0
 )
 _NAN_IN_RUNNING_SUM_MEDIAN_AND_TRAPEZOID = [
-    checked(
-        [2, 2, np.nan, 2, 2, 2, 2],
-        "nancumsum",
-        [2.0, 4.0, 4.0, 2.0, 4.0, 6.0, 8.0],
-        group_idx=[0, 0, 0, 1, 1, 0, 0],
-        id="nancumsum",
-    ),
+    checked([0, 0, 0, 1, 1, 0, 0], [2, 2, np.nan, 2, 2, 2, 2], "nancumsum", [2.0, 4.0, 4.0, 2.0, 4.0, 6.0, 8.0], id="nancumsum"),
     _in_five_groups_with_nans("median", [np.nan, 5.0, 7.0, -1.0, np.nan], id="median"),
     _in_five_groups_with_nans("nanmedian", [3.0, 5.0, 7.0, -1.0, 6.0], id="nanmedian"),
     _in_five_groups_with_nans("trapezoid", [np.nan, 5.0, 0.0, -1.0, np.nan], id="trapezoid"),
@@ -147,7 +138,7 @@ _NAN_IN_RUNNING_SUM_MEDIAN_AND_TRAPEZOID = [
 
 # numpy orders a nan as the largest value, so it ends up last, in the descending order as well
 _sort_of_nans = functools.partial(
-    checked, np.array([np.nan, 2.0, 1.0, np.nan, np.nan, 0.5]), "sort", group_idx=np.array([0, 0, 0, 0, 1, 1])
+    checked, np.array([0, 0, 0, 0, 1, 1]), np.array([np.nan, 2.0, 1.0, np.nan, np.nan, 0.5]), "sort"
 )
 _NAN_LAST_IN_SORT = [
     _sort_of_nans([1.0, 2.0, np.nan, np.nan, 0.5, np.nan], reverse=False, id="sort, reverse False"),
@@ -158,20 +149,16 @@ _NAN_LAST_IN_SORT = [
 # of a nan form before the first value of its group that is not nan
 _NAN_FILL_OF_RUNNING_EXTREMES = [
     checked(
+        np.array([0, -1, 1, 0]),
         np.array([3.0, 5.0, 7.0, 2.0]),
         "cummax",
         [3.0, np.nan, 7.0, 3.0],
-        group_idx=np.array([0, -1, 1, 0]),
         skip_negative_idx=True,
         id="cummax, skipped row",
     ),
-    checked(np.array([np.nan, 1.0, 2.0]), "nancummax", [np.nan, 1.0, 2.0], group_idx=np.array([0, 0, 0]), id="nancummax"),
+    checked(np.array([0, 0, 0]), np.array([np.nan, 1.0, 2.0]), "nancummax", [np.nan, 1.0, 2.0], id="nancummax"),
     checked(
-        np.array([np.nan, np.nan, 2.0, 1.0]),
-        "nancummin",
-        [np.nan, np.nan, 2.0, 1.0],
-        group_idx=np.array([0, 1, 0, 1]),
-        id="nancummin",
+        np.array([0, 1, 0, 1]), np.array([np.nan, np.nan, 2.0, 1.0]), "nancummin", [np.nan, np.nan, 2.0, 1.0], id="nancummin"
     ),
 ]
 
