@@ -69,7 +69,6 @@ trapezoid_k = build_kernel(
     update=_trapezoid_update,
     untouched=_trapezoid_untouched,
     forced_fill=0,
-    fill_default=0,
     rule=rule_float,
     doc="Trapezoidal integration of the samples of every group",
     state_bytes=_trapezoid_state_bytes,

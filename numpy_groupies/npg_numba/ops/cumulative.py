@@ -68,7 +68,6 @@ cumsum_k = build_kernel(
     update=_cumsum_update,
     update_nan=_cumsum_update_nan,
     rule=rule_widen_int,
-    fill_default=0,
     nton=True,
     doc="Running sum within every group",
 )
@@ -126,7 +125,6 @@ cumprod_k = build_kernel(
     update=_cumprod_update,
     update_nan=_cumprod_update_nan,
     rule=rule_widen_int,
-    fill_default=0,
     nton=True,
     doc="Running product within every group",
 )
@@ -175,7 +173,6 @@ cummax_k = build_kernel(
     update=_cummax_update,
     update_nan=_cummax_update_nan,
     rule=rule_same,
-    fill_default=0,
     nton=True,
     doc="Running maximum within every group",
 )
@@ -208,7 +205,6 @@ cummin_k = build_kernel(
     update=_cummin_update,
     update_nan=_cummin_update_nan,
     rule=rule_same,
-    fill_default=0,
     nton=True,
     doc="Running minimum within every group",
 )

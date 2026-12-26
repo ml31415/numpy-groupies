@@ -10,7 +10,6 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.functions import nan
 from numpy_groupies.npg_numba.grouped.place import group_mt_setup, place_values
 from numpy_groupies.npg_numba.grouped.select import select_value, sort_block
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
@@ -404,7 +403,6 @@ topk_k = build_custom_kernel(
     driver_factory=_topk_driver_factory,
     mt_driver_factory=_topk_mt_driver_factory,
     rule=rule_same,
-    fill_default=nan,
     nans=False,
     doc="The k largest, or with largest=False the k smallest, values of every group",
 )

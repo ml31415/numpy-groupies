@@ -164,11 +164,34 @@ _NAN_LAST_IN_SORT = [
     )
 ]
 
+# a running extreme fills with a nan, as max and min fill a group of no row: the row of a skipped label, and a row
+# of a nan form before the first value of its group that is not nan
+_NAN_FILL_OF_RUNNING_EXTREMES = [
+    pytest.param(
+        np.array([0, -1, 1, 0]),
+        np.array([3.0, 5.0, 7.0, 2.0]),
+        {"func": "cummax", "skip_negative_idx": True},
+        [3.0, np.nan, 7.0, 3.0],
+        id="cummax, skipped row",
+    ),
+    pytest.param(
+        np.array([0, 0, 0]), np.array([np.nan, 1.0, 2.0]), {"func": "nancummax"}, [np.nan, 1.0, 2.0], id="nancummax"
+    ),
+    pytest.param(
+        np.array([0, 1, 0, 1]),
+        np.array([np.nan, np.nan, 2.0, 1.0]),
+        {"func": "nancummin"},
+        [np.nan, np.nan, 2.0, 1.0],
+        id="nancummin",
+    ),
+]
+
 _HAND_CHECKED_NANS = [
     *_NAN_WINS_THE_EXTREME,
     *_POSITIONS_OF_GROUPS_WITH_NANS,
     *_NAN_IN_RUNNING_SUM_MEDIAN_AND_TRAPEZOID,
     *_NAN_LAST_IN_SORT,
+    *_NAN_FILL_OF_RUNNING_EXTREMES,
 ]
 
 

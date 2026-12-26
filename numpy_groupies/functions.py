@@ -106,8 +106,10 @@ FUNCTIONS: dict[str, FunctionSpec] = {
     "sumofsquares": FunctionSpec(0, REAL_FLOAT),
     "cumsum": FunctionSpec(0, one_per_item=True),
     "cumprod": FunctionSpec(1, one_per_item=True),
-    "cummax": FunctionSpec(0, one_per_item=True),
-    "cummin": FunctionSpec(0, one_per_item=True),
+    # a skipped row, and a row of the nan form before the first value, are filled as max and min fill a group
+    # of no row
+    "cummax": FunctionSpec(nan, one_per_item=True),
+    "cummin": FunctionSpec(nan, one_per_item=True),
 }
 
 
@@ -266,8 +268,8 @@ aggregate_common_doc = """
     fill_value: default=DEFAULT_FILL_VALUE
         the value of a group without data.  By default per function, as numpy answers for an empty
         slice: ``0`` for sums, counts and ``trapezoid``, ``1`` for products, ``False`` for flags,
-        ``nan`` for the averages and for min/max/first/last of floats (``0`` where the dtype holds no
-        nan), ``-1`` for argmax/argmin, an empty list for array; a complex default is nan in both
+        ``nan`` for the averages and for min/max/first/last/cummin/cummax of floats (``0`` where the dtype
+        holds no nan), ``-1`` for argmax/argmin, an empty list for array; a complex default is nan in both
         parts.  ``npg.default_fill_value(func, dtype)`` returns it.  ``sort`` has no empty group and
         fills only a skipped row, with ``0``, an empty string or NaT (``default_fill_value`` answers
         the placeholder ``[]`` for it).  ``None`` fills only the object result of ``array``.  Without

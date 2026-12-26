@@ -7,7 +7,7 @@ kernel that takes temporal values as they are) into the operation for temporal i
 import enum
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cached_property, lru_cache
 from typing import Any, NamedTuple, cast
 
 import numpy as np
@@ -19,7 +19,7 @@ from numpy_groupies.fills import (
     resolve_fill_value,
     unwrap_scalar_fill,
 )
-from numpy_groupies.functions import has_count_result, has_position_result
+from numpy_groupies.functions import default_fill_values, has_count_result, has_position_result
 from numpy_groupies.inputs import check_call_result_fits_memory, position_marker
 from numpy_groupies.registry import function_names, refuse_missing_operation
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder, ValidatedInput
@@ -134,9 +134,10 @@ TEMPORAL_NATIVE_FUNCS = frozenset(
 )
 # plain forms whose group a single NaT poisons (a duration sum would wrap in int64)
 TEMPORAL_NAT_POISON = frozenset({"sum", "mean", "max", "median", "quantile", "percentile"})
-# value functions whose default fill is NaT; the others fill with 0 (the epoch, no duration)
+# value functions whose default fill is NaT: those whose default is a nan, and the sort, whose default is a
+# placeholder; the others fill with 0 (the epoch, no duration)
 TEMPORAL_NAT_FILL = frozenset(
-    {"min", "max", "mean", "median", "quantile", "percentile", "first", "last", "topk", "mode", "sort"}
+    {name for name in TEMPORAL_VALUE_FUNCS if default_fill_values[name] != default_fill_values[name]} | {"sort"}
 )
 
 # the functions answering a position or a count: a date or duration fill names neither
@@ -577,7 +578,14 @@ def _native_fill_value(ctx: _Context) -> Any:
         return resolve_fill_value(policy.funcname, ctx.fill_value, np.dtype(np.bool_))
     if base == "array":
         return resolve_fill_value(policy.funcname, ctx.fill_value, np.dtype(object))
-    return np.asarray(ctx.fill_tick, dtype=np.int64).view(ctx.a_dtype)[()]
+    return _view_tick_as_value(ctx.fill_tick, ctx.a_dtype)
+
+
+@lru_cache(maxsize=256)
+def _view_tick_as_value(tick: int, a_dtype: np.dtype) -> np.datetime64 | np.timedelta64:
+    """The tick as a value of ``a_dtype``, one object per tick and dtype: an implementation may memoize by the
+    fill, and a NaT, unequal to itself, is found there as the same object only (as the one ``np.nan``)."""
+    return cast("np.datetime64 | np.timedelta64", np.asarray(tick, dtype=np.int64).view(a_dtype)[()])
 
 
 def _swap_nat_rows(ctx: _Context) -> None:

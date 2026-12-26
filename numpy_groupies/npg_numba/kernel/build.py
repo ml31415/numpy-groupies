@@ -3,13 +3,13 @@ from its building blocks, behind the stub of its signature.
 """
 
 from collections.abc import Callable
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.functions import ExtraSlot, func_extras
+from numpy_groupies.functions import ExtraSlot, default_fill_values, func_extras
 from numpy_groupies.npg_numba.hints import align_function_and_loops, unlikely
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.call import StateLayout, build_driver_call
@@ -84,6 +84,16 @@ def _proxy_state_bytes(layout: StateLayout) -> int:
     a factor of two for float32 and complex input, which is why operations
     can declare their own."""
     return 8
+
+
+def _read_fill_default(name: str) -> AScalar:
+    """The default fill of the kernel of the function ``name``, read from the
+    table of the functions (``functions.default_fill_values``): the kernel of
+    the ticks of a function (``tick_mean``) has the function's, whose nan is
+    the 0 of its int64 answer, and the placeholder of the functions that fill
+    no group with it (``sort``, ``array``) is the 0 of numbers."""
+    fill = default_fill_values[name.removeprefix("tick_")]
+    return 0 if isinstance(fill, list) else cast("AScalar", fill)
 
 
 @njit_stable
@@ -199,7 +209,6 @@ def build_kernel(
     init: Callable[..., Any],
     update: Callable[..., None],
     rule: Callable[[nb.types.Type], tuple[np.dtype, np.dtype]],
-    fill_default: AScalar = 0,
     forced_fill: float | None = None,
     seed: Callable[..., None] | None = None,
     gate: Callable[..., None] | None = None,
@@ -512,7 +521,7 @@ def build_kernel(
             driver,
             call,
             rule,
-            fill_default,
+            _read_fill_default(name),
             doc,
             tick=tick_call(op_name, tick_kernel, nan_variant),
             tick_python=tick_python_call(tick_kernel, nan_variant),
@@ -551,7 +560,6 @@ def build_custom_kernel(
     *,
     driver_factory: Callable[[bool], Any],
     rule: Callable[[nb.types.Type], tuple[np.dtype, np.dtype]],
-    fill_default: AScalar = 0,
     forced_fill: float | None = None,
     nans: bool = True,
     aux_widen: bool = False,
@@ -597,7 +605,7 @@ def build_custom_kernel(
             driver,
             call,
             rule,
-            fill_default,
+            _read_fill_default(name),
             doc,
             reject_fill,
             tick=tick_call(stub_name_variant, tick_kernel, nan_variant),

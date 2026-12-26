@@ -64,7 +64,6 @@ array_k = build_custom_kernel(
     "array",
     driver_factory=_array_driver_factory,
     rule=rule_object,
-    fill_default=0,
     nans=False,
     # the dtypes the driver does not place (float16, float128, objects, strings, dates and durations)
     fallback=aggregate_np,

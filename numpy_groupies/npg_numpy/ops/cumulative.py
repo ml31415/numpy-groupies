@@ -181,7 +181,7 @@ def nancummax_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
-    fill_value: AScalar = 0,
+    fill_value: AScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.number]:
     """Running maximum per group, nans left out; rows before the first value hold the fill."""
@@ -203,7 +203,7 @@ def nancummin_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
-    fill_value: AScalar = 0,
+    fill_value: AScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.number]:
     """Running minimum per group, nans left out; rows before the first value hold the fill."""

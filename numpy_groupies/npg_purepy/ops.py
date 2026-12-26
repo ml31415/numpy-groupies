@@ -323,7 +323,7 @@ def _cum_extreme(kind: str, skip_nan: bool) -> Callable[..., list[Any]]:
     fill.
     """
 
-    def one_group(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
+    def one_group(x: Sequence[Any], fill_value: Any, **kwargs: Any) -> list[Any]:
         return running_extremes((x, fill_value))
 
     def running_extremes_in(x_and_fill: tuple[Sequence[Any], Any], order: OrderKey | None) -> list[Any]:
