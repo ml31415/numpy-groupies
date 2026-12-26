@@ -73,6 +73,9 @@ class PandasFrame(Frame[Any]):
     def list_columns(self) -> list[Hashable]:
         return [SERIES_COLUMN] if self._is_series else list(self._data.columns)
 
+    def count_rows(self) -> int:
+        return len(self._data)
+
     def has_column(self, name: Any) -> bool:
         if self._is_series:
             return isinstance(name, str) and name == SERIES_COLUMN
@@ -84,7 +87,7 @@ class PandasFrame(Frame[Any]):
         if isinstance(by, (pd.Series, pd.Index)):
             return _compose_key(by.name, by)
         keys = np.asarray(by)
-        if keys.ndim != 1 or len(keys) != len(self._data):
+        if keys.ndim != 1:
             raise KeyError(by)
         return _compose_key(None, pd.Series(keys))
 

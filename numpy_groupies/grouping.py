@@ -214,6 +214,7 @@ def label_keys(
     functions: GroupingFunctions,
     keys: Sequence[KeyColumn],
     *,
+    n_rows: int | None = None,
     sort: bool = True,
     dropna: bool = True,
     label: bool | None = None,
@@ -221,15 +222,17 @@ def label_keys(
     """The groups of the rows by the combinations of their keys, computed with the ``functions`` of an
     implementation.
 
-    ``sort`` orders the groups by their keys (the first most significant), else by first appearance.
-    ``dropna`` takes rows with a missing key out.  Integer keys from zero on are taken as labels; a
-    negative one found by ``aggregate`` makes them labeled.  ``label=True`` always labels;
-    ``label=False`` never does, and every label up to the largest is a group.
+    Every key has a value for each of the ``n_rows`` rows of the data (None: the rows of the first key);
+    a key of another length is refused.  ``sort`` orders the groups by their keys (the first most
+    significant), else by first appearance.  ``dropna`` takes rows with a missing key out.  Integer keys
+    from zero on are taken as labels; a negative one found by ``aggregate`` makes them labeled.
+    ``label=True`` always labels; ``label=False`` never does, and every label up to the largest is a group.
     """
     if not keys:
         raise ValueError(LABEL_KEYS_NONE)
     names = [key.name for key in keys]
-    n_rows = len(keys[0].values)
+    if n_rows is None:
+        n_rows = len(keys[0].values)
     labeled, is_taken = _label_each_key(functions, keys, n_rows, sort=sort, dropna=dropna, label=label)
     if len(keys) == 1:
         combined, uniques, has_dropped = labeled[0]
@@ -251,7 +254,7 @@ def label_keys(
         except ValueError as error:
             if str(error) != NEGATIVE_INDICES:
                 raise
-            return label_keys(functions, keys, sort=sort, dropna=dropna, label=True)
+            return label_keys(functions, keys, n_rows=n_rows, sort=sort, dropna=dropna, label=True)
         ids = np.arange(n_combinations, dtype=np.intp) if take is None else take
     else:
         group_idx, ids, size, take = _label_combinations(functions, combined, n_combinations, has_dropped, sort)
@@ -272,7 +275,7 @@ def _label_each_key(
     is_taken: list[bool] = []
     for key in keys:
         if len(key.values) != n_rows:
-            raise ValueError(LABEL_KEYS_LENGTHS)
+            raise ValueError(LABEL_KEYS_LENGTHS.format(length=len(key.values), n_rows=n_rows))
         span = None if label else _find_label_span(key.values, check_negative=len(keys) > 1)
         is_taken.append(span is not None)
         if span is not None:
@@ -332,6 +335,10 @@ class Frame(Generic[TResult]):
         """The names of the columns."""
         raise NotImplementedError
 
+    def count_rows(self) -> int | None:
+        """The number of the rows, which every key has a value for; None where the frame does not tell it."""
+        raise NotImplementedError
+
     def has_column(self, name: Any) -> bool:
         """Whether the name is the one of a column."""
         raise NotImplementedError
@@ -371,6 +378,14 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
 
     def list_columns(self) -> list[Hashable]:
         return list(self._data)
+
+    def count_rows(self) -> int | None:
+        # the length of the first column of one dimension; a mapping of none (scalars, nothing) does not tell it
+        for column in self._data.values():
+            shape = np.shape(column)
+            if len(shape) == 1:
+                return int(shape[0])
+        return None
 
     def has_column(self, name: Any) -> bool:
         return isinstance(name, Hashable) and name in self._data
@@ -526,7 +541,14 @@ class GroupBy(Generic[TResult]):
         """The groups of the rows; labeled at the first use."""
         if self._grouping is None:
             keys = [self._frame.get_key(by) for by in self._by]
-            self._grouping = label_keys(self._functions, keys, sort=self._sort, dropna=self._dropna, label=self._label)
+            self._grouping = label_keys(
+                self._functions,
+                keys,
+                n_rows=self._frame.count_rows(),
+                sort=self._sort,
+                dropna=self._dropna,
+                label=self._label,
+            )
         return self._grouping
 
     @property

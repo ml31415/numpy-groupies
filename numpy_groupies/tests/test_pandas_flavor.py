@@ -1,10 +1,13 @@
 """The groupby of the package on pandas objects, held against the groupby of pandas."""
 
+import re
+
 import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies.tests.helpers import compose_missing_words
+from numpy_groupies.tests.helpers import GROUPBY_ACCESSORS, compose_missing_words
+from numpy_groupies.validation import LABEL_KEYS_LENGTHS
 
 pd = pytest.importorskip("pandas")
 import numpy_groupies.pandas_flavor
@@ -143,6 +146,30 @@ def test_series_groupby(frame):
 def test_groupby_keys_as_array(frame):
     keys = frame["num"].to_numpy() % 2
     assert_same_groupby_result(frame.npg.groupby(keys)["i"].sum(), frame.groupby(keys)["i"].sum())
+
+
+# the orders of the issue: four amounts, their channel by the same index, and the two small ones kept
+AMOUNT = pd.Series([5, 10, 90, 80], index=list("ABCD"))
+CHANNEL = pd.Series(["web", "web", "store", "store"], index=AMOUNT.index)
+SMALL = AMOUNT[AMOUNT < 20]
+
+# keys that have not one value per row of the object grouped, refused when they are labeled
+_KEYS_OF_ANOTHER_LENGTH = [
+    pytest.param(SMALL, CHANNEL, 4, 2, id="Series of 4 keys for a Series of 2"),
+    pytest.param(SMALL.to_frame("x"), CHANNEL, 4, 2, id="Series of 4 keys for a DataFrame of 2"),
+    pytest.param(AMOUNT, CHANNEL[SMALL.index], 2, 4, id="Series of 2 keys for a Series of 4"),
+    pytest.param(SMALL, CHANNEL.to_numpy(), 4, 2, id="array of 4 keys"),
+    pytest.param(SMALL, pd.Index(CHANNEL), 4, 2, id="Index of 4 keys"),
+    pytest.param(SMALL.to_frame("x"), ["x", CHANNEL.to_numpy()], 4, 2, id="a name and an array of 4 keys"),
+]
+
+
+@pytest.mark.parametrize("accessor", GROUPBY_ACCESSORS)
+@pytest.mark.parametrize(("data", "by", "length", "n_rows"), _KEYS_OF_ANOTHER_LENGTH)
+def test_groupby_refuses_key_of_another_length(data, by, length, n_rows, accessor):
+    grouped = npg.groupby(data, by)
+    with pytest.raises(ValueError, match=re.escape(LABEL_KEYS_LENGTHS.format(length=length, n_rows=n_rows))):
+        accessor(grouped)
 
 
 def test_groupby_keeps_name_of_column_called_size():

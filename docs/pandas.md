@@ -89,6 +89,8 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
 
 - Nothing is labeled before the first answer is asked for (the selection `g["x"]` included), and the labels are kept:
   hold on to `g` and every further answer reuses them. A new `df.npg.groupby(...)` labels anew.
+- A key has one value per row of the data: a key of another length is refused there, for every answer alike, with
+  both lengths named.
 - Integer and boolean keys from zero on are group labels already and are taken as they are - the categorical columns of
   pandas through their codes. The labels no row has are left out of the answer. Several such keys are combined without a
   labeling as long as their combinations are not far more than the rows.

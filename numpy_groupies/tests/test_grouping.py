@@ -10,12 +10,14 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies.grouping import KeyColumn, label_keys, read_package_functions
+from numpy_groupies.tests.helpers import GROUPBY_ACCESSORS
 from numpy_groupies.validation import (
     COMBINED_LABELS_TOO_MANY,
     FUNCTION_TAKES_NO_ARGUMENT,
     FUNCTIONS_TAKE_NO_ARGUMENT,
     GROUPBY_FUNCTION_UNKNOWN,
     GROUPBY_TYPE_UNKNOWN,
+    LABEL_KEYS_LENGTHS,
     LABEL_KEYS_NOT_LABELS,
     NEGATIVE_INDICES,
     OBJECT_COLUMN_NOT_STRINGS,
@@ -244,6 +246,21 @@ def test_groupby_refuses_bad_input():
         npg.groupby(keys, list(keys)).size()
     with pytest.raises(npg.OutOfRangeError, match=re.escape(COMBINED_LABELS_TOO_MANY)):
         npg.groupby(keys, list(keys), label=False).size()
+
+
+# keys that have not one value per row of the mapping, refused when they are labeled
+_KEYS_OF_ANOTHER_LENGTH = [
+    pytest.param({"x": np.array([5, 10])}, np.array(["web", "web", "store", "store"]), 4, 2, id="4 keys for 2 rows"),
+    pytest.param({"x": [5, 10], "k": [0, 1]}, ["k", np.array([0, 0, 1])], 3, 2, id="a name and 3 keys for 2 rows"),
+]
+
+
+@pytest.mark.parametrize("accessor", GROUPBY_ACCESSORS)
+@pytest.mark.parametrize(("data", "by", "length", "n_rows"), _KEYS_OF_ANOTHER_LENGTH)
+def test_groupby_refuses_key_of_another_length(data, by, length, n_rows, accessor):
+    grouped = npg.groupby(data, by)
+    with pytest.raises(ValueError, match=re.escape(LABEL_KEYS_LENGTHS.format(length=length, n_rows=n_rows))):
+        accessor(grouped)
 
 
 def test_groupby_refuses_na_of_pandas_in_mapping():

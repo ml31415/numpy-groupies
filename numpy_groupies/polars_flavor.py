@@ -85,6 +85,9 @@ class PolarsFrame(Frame["pl.DataFrame"]):
             return [SERIES_COLUMN]
         return list(self._data.columns)
 
+    def count_rows(self) -> int:
+        return len(self._data)
+
     def has_column(self, name: Any) -> bool:
         return isinstance(name, str) and name in self.list_columns()
 
@@ -98,7 +101,7 @@ class PolarsFrame(Frame["pl.DataFrame"]):
         if isinstance(by, pl.Series):
             return _compose_key(by.name or None, by)
         keys = np.asarray(by)
-        if keys.ndim != 1 or len(keys) != len(self._data):
+        if keys.ndim != 1:
             raise KeyError(by)
         return KeyColumn(None, keys)
 

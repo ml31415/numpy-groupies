@@ -354,7 +354,7 @@ REFERENCE_FUNCTION_UNKNOWN = "aggregate_ref does not know {func!r}"
 
 # the groupby over named columns
 LABEL_KEYS_NONE = "label_keys: at least one key is needed."
-LABEL_KEYS_LENGTHS = "label_keys: the keys must have the same lengths."
+LABEL_KEYS_LENGTHS = "label_keys: a key of {length} values for {n_rows} rows; a key has one value per row."
 LABEL_KEYS_NOT_LABELS = "label_keys: label=False takes keys that are group labels - integers from 0 on."
 GROUPBY_COLUMN_NOT_FOUND = "Column not found: {name!r}"
 GROUPBY_FUNCTION_UNKNOWN = "groupby: unknown function {func!r}; known are {known}."

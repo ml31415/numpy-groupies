@@ -23,6 +23,19 @@ def compose_missing_words(rng, num):
     return words
 
 
+# the answers of a groupby, of the flavor tests and the one of a mapping: every one labels the keys first, so a
+# refusal of the keys is one of them all - ``size`` does not answer what ``sum`` refuses
+GROUPBY_ACCESSORS = [
+    pytest.param(lambda grouped: grouped.size(), id="size"),
+    pytest.param(lambda grouped: grouped.agg("size"), id="agg size"),
+    pytest.param(lambda grouped: grouped.ngroups, id="ngroups"),
+    pytest.param(lambda grouped: grouped.grouping, id="grouping"),
+    pytest.param(lambda grouped: grouped.sum(), id="sum"),
+    pytest.param(lambda grouped: grouped.count(), id="count"),
+    pytest.param(lambda grouped: grouped.agg("sum"), id="agg sum"),
+]
+
+
 def impl_name(impl):
     """Short backend name ("purepy", "numpy", ...) of a backend module.
 

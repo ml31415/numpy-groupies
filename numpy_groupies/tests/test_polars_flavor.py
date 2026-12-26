@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies.tests.helpers import compose_missing_words
-from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER
+from numpy_groupies.tests.helpers import GROUPBY_ACCESSORS, compose_missing_words
+from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER, LABEL_KEYS_LENGTHS
 
 pl = pytest.importorskip("polars")
 pl_testing = pytest.importorskip("polars.testing")
@@ -173,6 +173,24 @@ def test_series_groupby(frame):
     unnamed = npg.groupby(pl.Series([1.0, 2.0, 3.0]), np.array([1, 0, 1])).sum()
     assert unnamed.columns == ["key_0", "value"]
     assert unnamed["value"].to_list() == [2.0, 4.0]
+
+
+# keys that have not one value per row of the object grouped, refused when they are labeled, as polars refuses them
+_KEYS_OF_ANOTHER_LENGTH = [
+    pytest.param(
+        pl.Series("amount", [5, 10]), pl.Series("channel", ["web", "web", "store", "store"]), 4, 2, id="Series"
+    ),
+    pytest.param(pl.DataFrame({"x": [5, 10]}), pl.Series("channel", [0, 0, 1, 1]), 4, 2, id="Series for a DataFrame"),
+    pytest.param(pl.DataFrame({"x": [5, 10, 90]}), np.array([0, 1]), 2, 3, id="array for a DataFrame"),
+]
+
+
+@pytest.mark.parametrize("accessor", GROUPBY_ACCESSORS)
+@pytest.mark.parametrize(("data", "by", "length", "n_rows"), _KEYS_OF_ANOTHER_LENGTH)
+def test_groupby_refuses_key_of_another_length(data, by, length, n_rows, accessor):
+    grouped = npg.groupby(data, by)
+    with pytest.raises(ValueError, match=re.escape(LABEL_KEYS_LENGTHS.format(length=length, n_rows=n_rows))):
+        accessor(grouped)
 
 
 def test_groupby_refuses_lazy_frame(frame):
