@@ -110,6 +110,47 @@ def _calls(values, group_idx=GROUP_IDX, **common):
     return calls
 
 
+def _call(values, func, group_idx=GROUP_IDX, **kwargs):
+    """The row of the call ``aggregate(group_idx, values, func, **kwargs)``, with an id that reads like it."""
+    words = [f"{_describe_function(func)} of {_describe_values(values)}"]
+    if group_idx is not GROUP_IDX:
+        words.append(f"labels={_describe_labels(group_idx)}")
+    words += [f"{key}={_describe_keyword(value)}" for key, value in kwargs.items()]
+    return pytest.param(group_idx, values, func, kwargs, id=", ".join(words))
+
+
+def _describe_function(func):
+    """A function in the id of a call: by its name, a callable of numpy or python by its module as well."""
+    if isinstance(func, str):
+        return func
+    module = "np" if func.__module__ == "numpy" else func.__module__
+    return f"{module}.{func.__name__}"
+
+
+def _describe_values(values):
+    """Values in the id of a call: a list by its length, an array by its dtype and shape."""
+    if isinstance(values, list):
+        return f"list[{len(values)}]"
+    return f"{values.dtype}{list(values.shape)}"
+
+
+def _describe_keyword(value):
+    """A keyword in the id of a case; a date or a duration by its unit and its ticks, since the repr
+    of a date of a unit with a count overflows near the ends of int64."""
+    if isinstance(value, (np.datetime64, np.timedelta64)):
+        return f"{value.dtype}({value.view(np.int64)})"
+    if isinstance(value, np.ndarray):
+        return f"array({value.tolist()})"
+    return getattr(value, "__name__", None) or repr(value)
+
+
+def _describe_labels(group_idx):
+    """Labels in the id of a call: a few of them as they are, more by their dtype and shape."""
+    if group_idx.size <= 6:
+        return str(group_idx.tolist())
+    return _describe_values(group_idx)
+
+
 # the functions of a position and of a count, by name and as the callable of numpy or python that names them
 _POSITION_AND_COUNT_FUNCS = (
     *("argmin", "argmax", "nanargmin", "nanargmax", np.argmax),
@@ -144,21 +185,21 @@ _WHOLE_POSITION_FILLS_OF_DATES = [
 
 # a fill of a position or a count of numbers that is no whole number is refused
 _NOT_WHOLE_POSITION_FILLS_OF_NUMBERS = [
-    (GROUP_IDX, FLOATS, {"func": func, "fill_value": fill_value})
+    _call(FLOATS, func, fill_value=fill_value)
     for func in _POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL
     for fill_value in _NOT_WHOLE_FILLS
 ]
 
 # and of dates alike
 _NOT_WHOLE_POSITION_FILLS_OF_DATES = [
-    (GROUP_IDX, DATES, {"func": func, "fill_value": fill_value})
+    _call(DATES, func, fill_value=fill_value)
     for func in _POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL
     for fill_value in _NOT_WHOLE_FILLS
 ]
 
 # the other functions of a position or a count refuse a fraction as well
 _NOT_WHOLE_POSITION_FILL_OF_THE_OTHER_FUNCS = [
-    (GROUP_IDX, FLOATS, {"func": func, "fill_value": 1.5}) for func in _POSITION_AND_COUNT_FUNCS_OF_ONE_FILL
+    _call(FLOATS, func, fill_value=1.5) for func in _POSITION_AND_COUNT_FUNCS_OF_ONE_FILL
 ]
 
 # the refused fills of a position or a count, which pure python refuses before it looks at the values
@@ -200,57 +241,67 @@ _EMPTY_SEQUENCE_FILLS_OF_STRINGS = [
     (GROUP_IDX, ["a", "bb", "c"], {"func": func, "fill_value": fill}) for func in ("first", "mode") for fill in ([], ())
 ]
 
+# a fill of another type than the dtype asked for or derived, or out of its range; a dtype in another spelling is
+# named as numpy names it
+_FILLS_OF_ANOTHER_TYPE_THAN_THE_DTYPE = [
+    _call(INTS, "sum", fill_value=1.5, dtype=np.int64),
+    _call(INTS, "sum", fill_value=1.5, dtype=int),
+    _call(INTS, "sum", fill_value=300, dtype=np.int8),
+    _call(INTS, "sum", fill_value=-1, dtype=np.uint8),
+    _call(INTS, "nansum", fill_value=300, dtype=np.int8),
+    _call(INTS, "sum", fill_value=300, dtype="i1"),
+    _call(INTS, "sum", fill_value=1j, dtype="f4"),
+    _call(FLOATS, "mean", fill_value=1j, dtype=np.float32),
+    _call(FLOATS, "max", fill_value="x"),
+    _call(FLOATS, "max", fill_value=b"1.5"),
+    _call(FLOATS, "sum", fill_value=5 + 1j),
+]
+
+# None is the fill of no result
+_NONE_AS_THE_FILL = [_call(INTS, func, fill_value=None) for func in ("sum", "mean", "all", "len", "argmax", "min")]
+
+# a group holds one value, and a sequence names one per place; so does every empty place of a topk: no fill per
+# column, none per cell, no fraction cut among integers
+_SEQUENCES_AS_THE_FILL = [
+    _call(INTS, "sum", fill_value=[1, 2]),
+    _call(INTS, "topk", k=2, fill_value=[1, 2]),
+    _call(INTS, "topk", k=2, fill_value=(7,)),
+    _call(INTS, "topk", k=2, fill_value=np.array([[1, 2], [3, 4], [5, 6]])),
+    _call(INTS, "topk", k=2, fill_value=[1.5, 2]),
+    _call(INTS, "topk", k=5, fill_value=[1, 2]),
+]
+
+# a number is decided by its value: no whole number among integers asked for (nor as the fill of a position or a
+# count: _REFUSED_POSITION_FILLS)
+_FRACTIONS_AMONG_INTEGERS = [
+    _call(INTS, "max", fill_value=3.5, dtype=np.int64),
+    _call(INTS, "first", fill_value=3.5 + 0j, dtype=np.int8),
+]
+
+# a float answer takes no integer dtype: of float or complex values in any function
+_FLOAT_RESULTS_IN_AN_INTEGER_DTYPE = [
+    _call(FLOATS, "sum", dtype=np.int64),
+    _call(FLOATS, "max", dtype=int),
+    _call(FLOATS, "max", dtype=np.uint8),
+    _call(FLOATS, "cumsum", dtype=np.int32),
+    _call(FLOATS, "mean", dtype=np.int64),
+    _call(COMPLEX, "prod", dtype=np.int64),
+    _call(COMPLEX, "var", dtype=np.int64),
+]
+
+# a complex answer takes no real dtype, which would drop its imaginary part
+_COMPLEX_RESULTS_IN_A_REAL_DTYPE = [_call(COMPLEX, "sum", dtype=float), _call(COMPLEX, "cumsum", dtype=np.float32)]
+
 # the calls of the sweep the reference refuses - labels, values and keywords,
 # nothing about the refusal: the reference says what it is
-_REFUSED_CALLS = [
-    # a fill of another type than the dtype asked for, or out of its range
-    *_calls(INTS)(
-        {"func": "sum", "fill_value": 1.5, "dtype": np.int64},
-        {"func": "sum", "fill_value": 1.5, "dtype": int},
-        {"func": "sum", "fill_value": 300, "dtype": np.int8},
-        {"func": "sum", "fill_value": -1, "dtype": np.uint8},
-        {"func": "nansum", "fill_value": 300, "dtype": np.int8},
-        # a dtype in another spelling is named as numpy names it
-        {"func": "sum", "fill_value": 300, "dtype": "i1"},
-        {"func": "sum", "fill_value": 1j, "dtype": "f4"},
-        # None is the fill of no result
-        *({"func": func, "fill_value": None} for func in ("sum", "mean", "all", "len", "argmax", "min")),
-        # a group holds one value, and a sequence names one per place
-        {"func": "sum", "fill_value": [1, 2]},
-        # and so does every empty place of a topk: no fill per column, none per cell, no fraction cut among
-        # integers
-        {"func": "topk", "k": 2, "fill_value": [1, 2]},
-        {"func": "topk", "k": 2, "fill_value": (7,)},
-        {"func": "topk", "k": 2, "fill_value": np.array([[1, 2], [3, 4], [5, 6]])},
-        {"func": "topk", "k": 2, "fill_value": [1.5, 2]},
-        {"func": "topk", "k": 5, "fill_value": [1, 2]},
-    ),
-    *_calls(FLOATS)(
-        {"func": "mean", "fill_value": 1j, "dtype": np.float32},
-        {"func": "max", "fill_value": "x"},
-        {"func": "max", "fill_value": b"1.5"},
-        {"func": "sum", "fill_value": 5 + 1j},
-    ),
-    # a number is decided by its value: no whole number among
-    # integers asked for
-    *_calls(INTS)(
-        {"func": "max", "fill_value": 3.5, "dtype": np.int64},
-        {"func": "first", "fill_value": 3.5 + 0j, "dtype": np.int8},
-    ),
-    # nor as the fill of a position or a count, of numbers and of dates alike
+_REFUSED_CALLS_STAGE_1 = [
+    *_FILLS_OF_ANOTHER_TYPE_THAN_THE_DTYPE,
+    *_NONE_AS_THE_FILL,
+    *_SEQUENCES_AS_THE_FILL,
+    *_FRACTIONS_AMONG_INTEGERS,
     *_REFUSED_POSITION_FILLS,
-    # a float answer takes no integer dtype: of float or complex
-    # values in any function, of a function that answers a float of integers
-    *_calls(FLOATS)(
-        {"func": "sum", "dtype": np.int64},
-        {"func": "max", "dtype": int},
-        {"func": "max", "dtype": np.uint8},
-        {"func": "cumsum", "dtype": np.int32},
-        {"func": "mean", "dtype": np.int64},
-    ),
-    *_calls(COMPLEX)({"func": "prod", "dtype": np.int64}, {"func": "var", "dtype": np.int64}),
-    # a complex answer takes no real dtype, which would drop its imaginary part
-    *_calls(COMPLEX)({"func": "sum", "dtype": float}, {"func": "cumsum", "dtype": np.float32}),
+    *_FLOAT_RESULTS_IN_AN_INTEGER_DTYPE,
+    *_COMPLEX_RESULTS_IN_A_REAL_DTYPE,
     # a duration of the generic unit has no hash: a sequence of numbers asked
     # for in a narrower dtype is refused without the memo of the narrowing
     *_calls(INTS.tolist())({"func": "sum", "fill_value": INTS.astype("m8")[0], "dtype": np.int8}),
@@ -579,6 +630,13 @@ _REFUSED_CALLS = [
     *_calls(INTS, dtype=np.dtype(">i4"))({"func": "argmax"}),
     *_calls(DATES, dtype=">M8[D]")({"func": "max"}),
     *_calls(STRINGS, dtype=">U5")({"func": "first"}),
+]
+# (stage 1 of the rebuild: the rows not rebuilt yet, as rows)
+_REFUSED_CALLS = [
+    row
+    if hasattr(row, "marks")
+    else _call(row[1], row[2]["func"], row[0], **{k: v for k, v in row[2].items() if k != "func"})
+    for row in _REFUSED_CALLS_STAGE_1
 ]
 
 # the calls of the sweep the reference answers
@@ -950,14 +1008,6 @@ def _call_id(call):
     return f"{values_word}-{np.shape(group_idx)}-" + ",".join(words)
 
 
-def _describe_keyword(value):
-    """A keyword in the id of a case; a date or a duration by its unit and its ticks, since the repr
-    of a date of a unit with a count overflows near the ends of int64."""
-    if isinstance(value, (np.datetime64, np.timedelta64)):
-        return f"{value.dtype}({value.view(np.int64)})"
-    return repr(getattr(value, "__name__", value))
-
-
 def _is_numba_sparse_call(impl, call):
     """Whether numba is asked for a result per row of labels whose groups the memory does not hold: its kernels
     keep a state with a cell per group, and refuse it."""
@@ -982,30 +1032,34 @@ def _is_purepy_call_of_temporal_values(impl, call):
     return is_purepy(impl) and np.asarray(call[1]).dtype.kind in "mM"
 
 
-def _is_refused_position_fill(call):
+def _is_purepy_of_temporal_values(impl, values):
+    """Whether pure python is asked for dates or durations, which it does not know."""
+    return is_purepy(impl) and np.asarray(values).dtype.kind in "mM"
+
+
+def _is_refused_position_fill(kwargs):
     """Whether the call is refused for a fill of a position or a count that is no whole number, which pure python
-    refuses before it looks at the values."""
-    return any(call is row for row in _REFUSED_POSITION_FILLS)
+    refuses before it looks at the values: its keywords are those of a row of the list."""
+    return any(kwargs is row.values[3] for row in _REFUSED_POSITION_FILLS)
 
 
 @deselect_when(
-    lambda impl, call: (
-        is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))
-        or (is_purepy(impl) and isinstance(call[2].get("size"), np.ndarray))
-        or (is_purepy(impl) and isinstance(call[2].get("size"), tuple) and call[2]["size"] == _SIZE_BEYOND_THE_MEMORY)
-        or (_is_purepy_call_of_temporal_values(impl, call) and not _is_refused_position_fill(call))
+    lambda impl, values, kwargs: (
+        is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
+        or (is_purepy(impl) and isinstance(kwargs.get("size"), np.ndarray))
+        or (is_purepy(impl) and isinstance(kwargs.get("size"), tuple) and kwargs["size"] == _SIZE_BEYOND_THE_MEMORY)
+        or (_is_purepy_of_temporal_values(impl, values) and not _is_refused_position_fill(kwargs))
     ),
     reason="pure python takes python number types alone, no array as the size and no sequence of sizes of valid "
     "numbers and knows no dates or durations, but refuses the fill of a position or a count before it looks at the "
     "values",
 )
-@pytest.mark.parametrize("call", _REFUSED_CALLS, ids=_call_id)
-def test_backend_refuses_what_the_reference_refuses(impl, call):
+@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _REFUSED_CALLS)
+def test_backend_refuses_what_the_reference_refuses(impl, group_idx, values, func, kwargs):
     """Every backend refuses what the group loop refuses, in the same words."""
-    group_idx, values, kwargs = call
     assert_refuses_alike(
-        lambda: impl.aggregate(group_idx, values, **kwargs),
-        lambda: aggregate_ref(group_idx, values, **kwargs),
+        lambda: impl.aggregate(group_idx, values, func=func, **kwargs),
+        lambda: aggregate_ref(group_idx, values, func=func, **kwargs),
     )
 
 

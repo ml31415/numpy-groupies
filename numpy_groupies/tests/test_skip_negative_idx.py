@@ -133,232 +133,317 @@ def test_every_label_negative(impl, func, a, labels):
     assert_same_result(actual, aggregate_ref(group_idx, a, func=func, size=3, skip_negative_idx=True), func)
 
 
+# the values of a refused call, a float per label, where they do not matter
+_TWO_VALUES, _THREE_VALUES, _FOUR_VALUES = np.arange(2.0), np.arange(3.0), np.arange(4.0)
+
+
+def _too_large_for(size):
+    """The refusal of a label beyond ``size``, as a pattern."""
+    return re.escape(TOO_LARGE_FOR_SIZE.format(size=size))
+
+
+# a negative label is refused unless its row is skipped, wherever it stands
+_NEGATIVE_LABELS = [
+    pytest.param("aggregate", [0, -1, 1], _THREE_VALUES, "sum", {}, NEGATIVE_INDICES, id="by default"),
+    pytest.param(
+        "aggregate", [0, -1, 1], _THREE_VALUES, "sum", {"skip_negative_idx": False}, NEGATIVE_INDICES, id="asked to"
+    ),
+    pytest.param("aggregate", [-1, 0, 1], _THREE_VALUES, "sum", {}, NEGATIVE_INDICES, id="first row"),
+    pytest.param("aggregate", [0, 1, -1], _THREE_VALUES, "sum", {}, NEGATIVE_INDICES, id="last row"),
+]
+
+# a label beyond the size is refused, and a skip leaves that refusal as it is
+_LABELS_BEYOND_THE_SIZE = [
+    pytest.param("aggregate", [0, 5], _TWO_VALUES, "sum", {"size": 2}, _too_large_for(2), id="beyond the size"),
+    pytest.param(
+        "aggregate",
+        [0, 5, -1],
+        _THREE_VALUES,
+        "sum",
+        {"size": 3, "skip_negative_idx": True},
+        _too_large_for(3),
+        id="size too small",
+    ),
+]
+
+# a negative label ahead of one beyond the size is refused as negative, also by the scans of first and argmax
+_NEGATIVE_AHEAD_OF_BEYOND_THE_SIZE = [
+    pytest.param(
+        "aggregate",
+        [0, -1, 5, 1],
+        _FOUR_VALUES,
+        "first",
+        {"size": 3},
+        NEGATIVE_INDICES,
+        id="first, a label beyond the size after it",
+    ),
+    pytest.param(
+        "aggregate",
+        [0, -1, 5, 1],
+        ["b", "a", "c", "d"],
+        "argmax",
+        {"size": 3},
+        NEGATIVE_INDICES,
+        id="argmax of strings, a label beyond the size after it",
+    ),
+]
+
+# the maximum of strings and its position have drivers of their own in the numba backend
+_MAXIMUM_OF_STRINGS = [
+    pytest.param("aggregate", [0, -1, 1], ["b", "a", "c"], "max", {}, NEGATIVE_INDICES, id="max of strings"),
+    pytest.param(
+        "aggregate",
+        [0, 5, -1],
+        ["b", "a", "c"],
+        "max",
+        {"size": 3, "skip_negative_idx": True},
+        _too_large_for(3),
+        id="max of strings, size too small",
+    ),
+    pytest.param("aggregate", [0, -1, 1], ["b", "a", "c"], "argmax", {}, NEGATIVE_INDICES, id="argmax of strings"),
+    pytest.param(
+        "aggregate",
+        [0, 5, -1],
+        ["b", "a", "c"],
+        "argmax",
+        {"size": 3, "skip_negative_idx": True},
+        _too_large_for(3),
+        id="argmax of strings, size too small",
+    ),
+]
+
+# the collecting function and a callable of the caller group the values on paths of their own
+_PATHS_OF_THEIR_OWN = [
+    pytest.param("aggregate", [-1, 0, 0], _THREE_VALUES, "array", {}, NEGATIVE_INDICES, id="array"),
+    pytest.param(
+        "aggregate", [0, 1, 1], _THREE_VALUES, "array", {"size": 1}, _too_large_for(1), id="array, size too small"
+    ),
+    pytest.param("aggregate", [0, -1, 0, 1], _FOUR_VALUES, _sum_of_group, {}, NEGATIVE_INDICES, id="callable"),
+    pytest.param(
+        "aggregate",
+        [0, 1, 0, 1],
+        _FOUR_VALUES,
+        _sum_of_group,
+        {"size": 1},
+        _too_large_for(1),
+        id="callable, size too small",
+    ),
+]
+
+# along an axis a negative label would be a group of the row before
+_ALONG_AN_AXIS = [
+    pytest.param(
+        "aggregate",
+        [[0, 1], [-1, 0]],
+        _FOUR_VALUES.reshape(2, 2),
+        "sum",
+        {"axis": 1},
+        NEGATIVE_INDICES,
+        id="label of a cell along an axis",
+    ),
+]
+
+# uaggregate refuses what aggregate refuses
+_THROUGH_UAGGREGATE = [
+    pytest.param("uaggregate", [0, -1, 1], _THREE_VALUES, "sum", {}, NEGATIVE_INDICES, id="uaggregate"),
+]
+
+_REFUSED = [
+    *_NEGATIVE_LABELS,
+    *_LABELS_BEYOND_THE_SIZE,
+    *_NEGATIVE_AHEAD_OF_BEYOND_THE_SIZE,
+    *_MAXIMUM_OF_STRINGS,
+    *_PATHS_OF_THEIR_OWN,
+    *_ALONG_AN_AXIS,
+    *_THROUGH_UAGGREGATE,
+]
+
+
 @deselect_when(
-    lambda impl, case: case.get("axis", False) and is_purepy(impl), reason="the pure python backend takes no axis"
+    lambda impl, kwargs: "axis" in kwargs and is_purepy(impl), reason="the pure python backend takes no axis"
 )
-@pytest.mark.parametrize(
-    "case",
-    [
-        {"group_idx": [0, -1, 1], "kwargs": {}, "error": NEGATIVE_INDICES},
-        {"group_idx": [0, -1, 1], "kwargs": {"skip_negative_idx": False}, "error": NEGATIVE_INDICES},
-        {"group_idx": [-1, 0, 1], "kwargs": {}, "error": NEGATIVE_INDICES},
-        {"group_idx": [0, 1, -1], "kwargs": {}, "error": NEGATIVE_INDICES},
-        {"group_idx": [0, 5], "kwargs": {"size": 2}, "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=2))},
-        {
-            "group_idx": [0, 5, -1],
-            "kwargs": {"size": 3, "skip_negative_idx": True},
-            "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=3)),
-        },
-        # a negative label ahead of one beyond the size is refused as negative, also by the scans of first and argmax
-        {"group_idx": [0, -1, 5, 1], "func": "first", "kwargs": {"size": 3}, "error": NEGATIVE_INDICES},
-        {
-            "group_idx": [0, -1, 5, 1],
-            "a": ["b", "a", "c", "d"],
-            "func": "argmax",
-            "kwargs": {"size": 3},
-            "error": NEGATIVE_INDICES,
-        },
-        # the maximum of strings and its position have drivers of their own in the numba backend
-        {"group_idx": [0, -1, 1], "a": ["b", "a", "c"], "func": "max", "kwargs": {}, "error": NEGATIVE_INDICES},
-        {
-            "group_idx": [0, 5, -1],
-            "a": ["b", "a", "c"],
-            "func": "max",
-            "kwargs": {"size": 3, "skip_negative_idx": True},
-            "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=3)),
-        },
-        {"group_idx": [0, -1, 1], "a": ["b", "a", "c"], "func": "argmax", "kwargs": {}, "error": NEGATIVE_INDICES},
-        {
-            "group_idx": [0, 5, -1],
-            "a": ["b", "a", "c"],
-            "func": "argmax",
-            "kwargs": {"size": 3, "skip_negative_idx": True},
-            "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=3)),
-        },
-        # the collecting function and a callable of the caller group the values on paths of their own
-        {"group_idx": [-1, 0, 0], "func": "array", "kwargs": {}, "error": NEGATIVE_INDICES},
-        {
-            "group_idx": [0, 1, 1],
-            "func": "array",
-            "kwargs": {"size": 1},
-            "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=1)),
-        },
-        {"group_idx": [0, -1, 0, 1], "func": _sum_of_group, "kwargs": {}, "error": NEGATIVE_INDICES},
-        {
-            "group_idx": [0, 1, 0, 1],
-            "func": _sum_of_group,
-            "kwargs": {"size": 1},
-            "error": re.escape(TOO_LARGE_FOR_SIZE.format(size=1)),
-        },
-        {"group_idx": [[0, 1], [-1, 0]], "kwargs": {"axis": 1}, "error": NEGATIVE_INDICES, "axis": True},
-        # uaggregate refuses what aggregate refuses
-        {"group_idx": [0, -1, 1], "kwargs": {}, "error": NEGATIVE_INDICES, "call": "uaggregate"},
-    ],
-    ids=[
-        "by default",
-        "asked to",
-        "first row",
-        "last row",
-        "beyond the size",
-        "size too small",
-        "first, a label beyond the size after it",
-        "argmax of strings, a label beyond the size after it",
-        "max of strings",
-        "max of strings, size too small",
-        "argmax of strings",
-        "argmax of strings, size too small",
-        "array",
-        "array, size too small",
-        "callable",
-        "callable, size too small",
-        "label of a cell along an axis",
-        "uaggregate",
-    ],
-)
-def test_refused(impl, case):
+@pytest.mark.parametrize(("entry", "group_idx", "a", "func", "kwargs", "error"), _REFUSED)
+def test_refused(impl, entry, group_idx, a, func, kwargs, error):
     """A negative label is refused unless skipped - along an axis it would be
     a group of the row before; a label beyond the size is refused, and a skip
     leaves that refusal as it is."""
-    group_idx = np.array(case["group_idx"])
-    a = case.get("a", np.arange(float(group_idx.size)).reshape(group_idx.shape))
     # uaggregate is the package's own, bound to the backend it picks - its refusal is the same for every one
-    call = uaggregate if case.get("call") == "uaggregate" else impl.aggregate
-    with pytest.raises(ValueError, match=case["error"]):
-        call(group_idx, a, func=case.get("func", "sum"), **case["kwargs"])
+    call = uaggregate if entry == "uaggregate" else impl.aggregate
+    with pytest.raises(ValueError, match=error):
+        call(np.array(group_idx), a, func=func, **kwargs)
+
+
+# the rows of a negative label skipped, and the labels of no negative one asked with a skip and without
+_SKIPPED, _SKIPPED_OR_NOT = (True,), (False, True)
+
+# a scalar, unsigned labels, strings, a callable - the labels a list unless said otherwise
+_FORMS_OF_VALUES_AND_LABELS = [
+    pytest.param("aggregate", [0, -1, 1, 0], 1, "sum", _SKIPPED, {}, [2, 1], id="scalar"),
+    pytest.param(
+        "aggregate",
+        np.array([0, 2, 1, 2], np.uint32),
+        [1.0, 2.0, 3.0, 4.0],
+        "sum",
+        _SKIPPED_OR_NOT,
+        {},
+        [1.0, 3.0, 6.0],
+        id="unsigned labels",
+    ),
+    pytest.param(
+        "aggregate", [0, -1, 1, 0], np.array(["b", "zz", "a", "a"]), "max", _SKIPPED, {}, ["b", "a"], id="strings"
+    ),
+    pytest.param(
+        "aggregate",
+        [0, -1, 1, 0],
+        np.array(["b", "zz", "a", "a"]),
+        "sort",
+        _SKIPPED,
+        {},
+        ["a", "zz", "a", "b"],
+        id="sort of strings",
+    ),
+    pytest.param(
+        "aggregate",
+        [0, -1, 1, 0, -2],
+        [1.0, 10.0, 2.0, 3.0, 20.0],
+        lambda v: np.sum(v) * 2,
+        _SKIPPED,
+        {},
+        [8.0, 4.0],
+        id="callable",
+    ),
+]
+
+# a position is an integer: in the narrower integer dtype asked for, a float dtype is refused; float64 rounds
+# 2**62 + 513 to 2**62 + 1024: a mean of the rounded values says 512; an array of the caller written into
+_DTYPES_AND_OUT = [
+    pytest.param(
+        "aggregate", [0, -1, 0], [1.0, 9.0, 3.0], "argmax", _SKIPPED, {"dtype": np.int32}, [2], id="position as int32"
+    ),
+    pytest.param("aggregate", [0, 0, -1], [2**62 + 513, -(2**62), 5], "mean", _SKIPPED, {}, [256.5], id="exact mean"),
+    pytest.param("aggregate", [0, -1, 1], [1.0, 2.0, 3.0], "sum", _SKIPPED, {"out": np.empty(2)}, [1.0, 3.0], id="out"),
+]
+
+# uaggregate gives a skipped row the fill of the call, by default the one aggregate gives a group of no row
+_UAGGREGATE_FILLS = [
+    pytest.param(
+        "uaggregate",
+        [0, -1, 1, 0],
+        [1.0, 2.0, 3.0, 4.0],
+        "mean",
+        _SKIPPED,
+        {},
+        [2.5, np.nan, 3.0, 2.5],
+        id="uaggregate of a mean",
+    ),
+    pytest.param(
+        "uaggregate",
+        [0, -1, 1, 0],
+        [1, 2, 3, 4],
+        "sum",
+        _SKIPPED,
+        {},
+        [5, 0, 3, 5],
+        id="uaggregate of a sum of integers",
+    ),
+    pytest.param(
+        "uaggregate",
+        [0, -1, 1, 0],
+        [1, 2, 3, 4],
+        "sum",
+        _SKIPPED,
+        {"fill_value": -5},
+        [5, -5, 3, 5],
+        id="uaggregate with a fill",
+    ),
+    pytest.param(
+        "uaggregate",
+        [0, -1, 1, 0],
+        np.array(["b", "zz", "a", "a"]),
+        "max",
+        _SKIPPED,
+        {},
+        ["b", "", "a", "b"],
+        id="uaggregate of strings",
+    ),
+    pytest.param(
+        "uaggregate",
+        [0, -1, 1, 0],
+        np.array([3, 9, 5, 4], dtype="M8[D]"),
+        "max",
+        _SKIPPED,
+        {},
+        np.array([4, "NaT", 5, 4], dtype="M8[D]"),
+        id="uaggregate of dates",
+    ),
+    pytest.param(
+        "uaggregate",
+        [0, -1, 1, 0],
+        [1.0, 2.0, 3.0, 4.0],
+        "mean",
+        _SKIPPED,
+        {"out": np.empty(4)},
+        [2.5, np.nan, 3.0, 2.5],
+        id="uaggregate into out",
+    ),
+]
+
+# a function of a value per item answers the result of aggregate, its skipped row filled by aggregate
+_UAGGREGATE_OF_A_VALUE_PER_ITEM = [
+    pytest.param(
+        "uaggregate",
+        [0, -1, 1, 0],
+        [1, 2, 3, 4],
+        "cumsum",
+        _SKIPPED,
+        {},
+        [1, 0, 3, 5],
+        id="uaggregate of a value per item",
+    ),
+]
+
+_FORMS_OF_INPUT = [
+    *_FORMS_OF_VALUES_AND_LABELS,
+    *_DTYPES_AND_OUT,
+    *_UAGGREGATE_FILLS,
+    *_UAGGREGATE_OF_A_VALUE_PER_ITEM,
+]
 
 
 @deselect_when(
-    lambda impl, case: (
-        (case.get("out", False) and not is_numba(impl))
-        or is_numpy_dtype_for_purepy(impl, case.get("dtype"))
-        or (is_purepy(impl) and np.asarray(case["a"]).dtype.kind in "mM")
+    lambda impl, a, kwargs: (
+        ("out" in kwargs and not is_numba(impl))
+        or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
+        or (is_purepy(impl) and np.asarray(a).dtype.kind in "mM")
     ),
     reason="only the numba backend writes into an array of the caller; pure python takes python number types alone "
     "and no dates",
 )
-@pytest.mark.parametrize(
-    "case",
-    [
-        {"group_idx": [0, -1, 1, 0], "a": 1, "func": "sum", "desired": [2, 1]},
-        {
-            "group_idx": np.array([0, 2, 1, 2], np.uint32),
-            "a": [1.0, 2.0, 3.0, 4.0],
-            "func": "sum",
-            "skip": (False, True),
-            "desired": [1.0, 3.0, 6.0],
-        },
-        {"group_idx": [0, -1, 1, 0], "a": np.array(["b", "zz", "a", "a"]), "func": "max", "desired": ["b", "a"]},
-        {
-            "group_idx": [0, -1, 1, 0],
-            "a": np.array(["b", "zz", "a", "a"]),
-            "func": "sort",
-            "desired": ["a", "zz", "a", "b"],
-        },
-        {
-            "group_idx": [0, -1, 1, 0, -2],
-            "a": [1.0, 10.0, 2.0, 3.0, 20.0],
-            "func": lambda v: np.sum(v) * 2,
-            "desired": [8.0, 4.0],
-        },
-        # a position is an integer: in the narrower integer dtype asked for, a float dtype is refused
-        {"group_idx": [0, -1, 0], "a": [1.0, 9.0, 3.0], "func": "argmax", "dtype": np.int32, "desired": [2]},
-        # float64 rounds 2**62 + 513 to 2**62 + 1024: a mean of the rounded values says 512
-        {"group_idx": [0, 0, -1], "a": [2**62 + 513, -(2**62), 5], "func": "mean", "desired": [256.5]},
-        {"group_idx": [0, -1, 1], "a": [1.0, 2.0, 3.0], "func": "sum", "out": True, "desired": [1.0, 3.0]},
-        # uaggregate gives a skipped row the fill of the call, by default the one aggregate gives a group of no row
-        {
-            "group_idx": [0, -1, 1, 0],
-            "a": [1.0, 2.0, 3.0, 4.0],
-            "func": "mean",
-            "call": "uaggregate",
-            "desired": [2.5, np.nan, 3.0, 2.5],
-        },
-        {"group_idx": [0, -1, 1, 0], "a": [1, 2, 3, 4], "func": "sum", "call": "uaggregate", "desired": [5, 0, 3, 5]},
-        {
-            "group_idx": [0, -1, 1, 0],
-            "a": [1, 2, 3, 4],
-            "func": "sum",
-            "fill_value": -5,
-            "call": "uaggregate",
-            "desired": [5, -5, 3, 5],
-        },
-        {
-            "group_idx": [0, -1, 1, 0],
-            "a": np.array(["b", "zz", "a", "a"]),
-            "func": "max",
-            "call": "uaggregate",
-            "desired": ["b", "", "a", "b"],
-        },
-        {
-            "group_idx": [0, -1, 1, 0],
-            "a": np.array([3, 9, 5, 4], dtype="M8[D]"),
-            "func": "max",
-            "call": "uaggregate",
-            "desired": np.array([4, "NaT", 5, 4], dtype="M8[D]"),
-        },
-        {
-            "group_idx": [0, -1, 1, 0],
-            "a": [1.0, 2.0, 3.0, 4.0],
-            "func": "mean",
-            "out": True,
-            "call": "uaggregate",
-            "desired": [2.5, np.nan, 3.0, 2.5],
-        },
-        # a function of a value per item answers the result of aggregate, its skipped row filled by aggregate
-        {
-            "group_idx": [0, -1, 1, 0],
-            "a": [1, 2, 3, 4],
-            "func": "cumsum",
-            "call": "uaggregate",
-            "desired": [1, 0, 3, 5],
-        },
-    ],
-    ids=[
-        "scalar",
-        "unsigned labels",
-        "strings",
-        "sort of strings",
-        "callable",
-        "position as int32",
-        "exact mean",
-        "out",
-        "uaggregate of a mean",
-        "uaggregate of a sum of integers",
-        "uaggregate with a fill",
-        "uaggregate of strings",
-        "uaggregate of dates",
-        "uaggregate into out",
-        "uaggregate of a value per item",
-    ],
-)
-def test_forms_of_input(impl, case):
+@pytest.mark.parametrize(("entry", "group_idx", "a", "func", "skip_negative_idx", "kwargs", "desired"), _FORMS_OF_INPUT)
+def test_forms_of_input(impl, entry, group_idx, a, func, skip_negative_idx, kwargs, desired):
     """A scalar, unsigned labels, strings, a callable, a narrow position dtype, the exact
     integer mean, an ``out=``, the ``uaggregate`` of the backend - the labels a list unless said otherwise.
     """
-    a = case["a"] if np.isscalar(case["a"]) else np.asarray(case["a"])
-    kwargs = {name: case[name] for name in ("dtype", "fill_value") if name in case}
-    if case.get("out"):
-        kwargs["out"] = np.empty(len(case["desired"]))
-    for skip_negative_idx in case.get("skip", (True,)):
-        if case.get("call") == "uaggregate":
-            actual = _call_uaggregate(impl, case["group_idx"], a, case["func"], **kwargs)
+    a = a if np.isscalar(a) else np.asarray(a)
+    for skip in skip_negative_idx:
+        if entry == "uaggregate":
+            actual = _call_uaggregate(impl, group_idx, a, func, skip_negative_idx=skip, **kwargs)
         else:
-            actual = _call(impl, case["group_idx"], a, case["func"], skip_negative_idx=skip_negative_idx, **kwargs)
+            actual = _call(impl, group_idx, a, func, skip_negative_idx=skip, **kwargs)
         # item by item, a nan equal to a nan, and of the kind of the desired values: a sum of integers answers
         # integers
-        np.testing.assert_equal(list(actual), list(case["desired"]))
-        assert np.asarray(actual).dtype.kind == np.asarray(case["desired"]).dtype.kind
-        if case.get("out"):
+        np.testing.assert_equal(list(actual), list(desired))
+        assert np.asarray(actual).dtype.kind == np.asarray(desired).dtype.kind
+        if "out" in kwargs:
             assert actual is kwargs["out"]
 
 
 def _call_uaggregate(impl, group_idx, a, func, **kwargs):
-    """The ``uaggregate`` of the backend, bound as the package binds its own, with the rows of negative labels
-    skipped."""
+    """The ``uaggregate`` of the backend, bound as the package binds its own."""
     uaggregate_of_impl = bind_uaggregate(impl.aggregate, impl.unpack, gather.gather_into if is_numba(impl) else None)
     if is_purepy(impl):
         group_idx, a = list(group_idx), a.tolist()
-    return uaggregate_of_impl(group_idx, a, func=func, skip_negative_idx=True, **kwargs)
+    return uaggregate_of_impl(group_idx, a, func=func, **kwargs)
 
 
 @not_purepy("the pure python backend takes no axis and no labels of more dimensions")
