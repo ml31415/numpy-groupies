@@ -29,6 +29,7 @@ from numpy_groupies.tests.helpers import (
     is_purepy,
     not_purepy,
     numpy_dtypes_not_purepy,
+    row,
 )
 from numpy_groupies.validation import ONE_PER_ITEM_NO_PLACE
 
@@ -105,10 +106,11 @@ def _compose_widest_values(dtype):
 # the sum of the squares of integers is exact in the accumulator of their sign; a signed one fills a third group
 # with -1
 _SQUARES_OF_NARROW_INTEGERS = [
-    pytest.param(
-        np.array([0, 0, 1, 1]),
+    row(
         _compose_widest_values(dtype),
-        {"func": func, "size": 3, "fill_value": -1} if np.dtype(dtype).kind == "i" else {"func": func, "size": 2},
+        func,
+        group_idx=np.array([0, 0, 1, 1]),
+        **({"size": 3, "fill_value": -1} if np.dtype(dtype).kind == "i" else {"size": 2}),
         id=f"{func} {np.dtype(dtype)}",
     )
     for dtype, func in _SQUARES_CASES
@@ -117,10 +119,11 @@ _SQUARES_OF_NARROW_INTEGERS = [
 # the square of the widest value of the dtype is exact as well, one value per group: two squares of the widest
 # uint32 leave even the uint64
 _SQUARE_OF_THE_WIDEST_VALUE = [
-    pytest.param(
-        np.array([0]),
+    row(
         np.array([np.iinfo(dtype).max], dtype=dtype),
-        {"func": func, "size": 1},
+        func,
+        group_idx=np.array([0]),
+        size=1,
         id=f"{func} {np.dtype(dtype)}, widest value",
     )
     for dtype, func in _SQUARES_CASES
@@ -128,10 +131,12 @@ _SQUARE_OF_THE_WIDEST_VALUE = [
 
 # a float dtype asked for takes the exact sum of the squares
 _SQUARES_IN_A_FLOAT_DTYPE = [
-    pytest.param(
-        np.array([0, 0]),
+    row(
         np.array([[20000, -20000], [10000, -10000]], dtype=np.int16),
-        {"func": func, "axis": 1, "dtype": np.float64},
+        func,
+        group_idx=np.array([0, 0]),
+        axis=1,
+        dtype=np.float64,
         id=f"{func} int16 in float64",
     )
     for func in ("sumofsquares", "nansumofsquares")
@@ -141,10 +146,11 @@ _SQUARES_IN_A_FLOAT_DTYPE = [
 # small ones, the widest value and a one, whose pair added in the dtype would wrap (the square of the widest value:
 # _SQUARE_OF_THE_WIDEST_VALUE)
 _NARROW_PRODUCTS_NEVER_WRAPPED = [
-    pytest.param(
-        np.zeros(n_values, dtype=int),
+    row(
         values_of(int(np.iinfo(dtype).max)).astype(dtype),
-        {"func": func, "size": 1},
+        func,
+        group_idx=np.zeros(n_values, dtype=int),
+        size=1,
         id=f"{func} of {np.dtype(dtype)} not wrapped",
     )
     for dtype in _NARROW_INTEGER_DTYPES
@@ -156,10 +162,12 @@ _NARROW_PRODUCTS_NEVER_WRAPPED = [
 
 # an integer sum is exact where its partial sums leave float64: of uint64 beyond int64, with a fill or without
 _SUMS_OF_UINT64_BEYOND_INT64 = [
-    pytest.param(
-        np.array([0, 2, 0, 2]),
+    row(
         np.array([large, 3, 1, 4], dtype=np.uint64),
-        {"func": func, "size": 4, "fill_value": fill_value},
+        func,
+        group_idx=np.array([0, 2, 0, 2]),
+        size=4,
+        fill_value=fill_value,
         id=f"{func} uint64 {large}, fill {fill_value}",
     )
     for func, large, fill_value in itertools.product(("sum", "nansum"), (10**18, 2**63, 2**64 - 2), (0, 7))
@@ -167,10 +175,13 @@ _SUMS_OF_UINT64_BEYOND_INT64 = [
 
 # sums beyond 2**60 that fit the dtype, the one derived and the one asked for
 _SUMS_BEYOND_2_60 = [
-    pytest.param(
-        np.array([0, 2, 0, 2]),
+    row(
         np.array([2**60 + 1, 2**53 + 1, 2**60 + 2, 2**53 + 2], dtype=dtype),
-        {"func": func, "size": 4, "fill_value": fill_value, "dtype": dtype if is_requested else None},
+        func,
+        group_idx=np.array([0, 2, 0, 2]),
+        size=4,
+        fill_value=fill_value,
+        dtype=dtype if is_requested else None,
         id=f"{func} {np.dtype(dtype)} beyond 2**60, fill {fill_value}" + (", dtype asked for" if is_requested else ""),
     )
     for func, dtype, fill_value, is_requested in itertools.product(
@@ -182,25 +193,25 @@ _SUMS_BEYOND_2_60 = [
 # path; along an axis the sums are exact as well
 _SUMS_AT_THE_EDGES_OF_FLOAT64 = [
     *[
-        pytest.param(
-            np.array([0, 1, 0, 1]),
+        row(
             np.array([2**60 + 1, INT64.min, -(2**60), INT64.max]),
-            {"func": func, "size": 2},
+            func,
+            group_idx=np.array([0, 1, 0, 1]),
+            size=2,
             id=f"{func} cancellation",
         )
         for func in ("sum", "nansum")
     ],
     *[
-        pytest.param(
-            np.zeros(2, dtype=int), np.array([-(2**52), 2**52]), {"func": func, "size": 1}, id=f"{func} inside float64"
-        )
+        row(np.array([-(2**52), 2**52]), func, group_idx=np.zeros(2, dtype=int), size=1, id=f"{func} inside float64")
         for func in ("sum", "nansum")
     ],
     *[
-        pytest.param(
-            np.zeros(2, dtype=int),
+        row(
             np.array([[2**60 + 1, -(2**60)], [2**53 + 1, -(2**53)]]),
-            {"func": func, "axis": 1},
+            func,
+            group_idx=np.zeros(2, dtype=int),
+            axis=1,
             id=f"{func} along an axis",
         )
         for func in ("sum", "nansum")
@@ -213,12 +224,12 @@ _NARROW_MEDIAN_COUNTS = [1, 2, 3, 4, 5, 2, 4]
 _NARROW_MEDIAN_LABELS = np.repeat(np.arange(len(_NARROW_MEDIAN_COUNTS)), _NARROW_MEDIAN_COUNTS)
 _NARROW_MEDIAN_ORDER = (np.arange(_NARROW_MEDIAN_LABELS.size) * 8) % _NARROW_MEDIAN_LABELS.size
 _MEDIAN_OF_NARROW_INTEGERS = [
-    pytest.param(
-        _NARROW_MEDIAN_LABELS,
+    row(
         (_NARROW_MEDIAN_ORDER % 2 == 0)
         if dtype is np.bool_
         else np.linspace(0, np.iinfo(dtype).max, _NARROW_MEDIAN_LABELS.size)[_NARROW_MEDIAN_ORDER].astype(dtype),
-        {"func": func},
+        func,
+        group_idx=_NARROW_MEDIAN_LABELS,
         id=f"{func} of {np.dtype(dtype)}",
     )
     for func in ("median", "nanmedian")
@@ -237,19 +248,22 @@ def _compose_uint64_values(base):
 
 
 _POSITIONS_OF_UINT64 = [
-    pytest.param(
-        _UINT64_POSITION_LABELS,
+    row(
         _compose_uint64_values(base),
-        {"func": func, "fill_value": -1},
+        func,
+        group_idx=_UINT64_POSITION_LABELS,
+        fill_value=-1,
         id=f"{func} of uint64 at {base}",
     )
     for func, base in _UINT64_POSITION_CASES
 ]
 _POSITIONS_OF_UINT64_ALONG_AN_AXIS = [
-    pytest.param(
-        _UINT64_POSITION_LABELS,
+    row(
         np.stack([_compose_uint64_values(base)] * 2),
-        {"func": func, "fill_value": -1, "axis": -1},
+        func,
+        group_idx=_UINT64_POSITION_LABELS,
+        fill_value=-1,
+        axis=-1,
         id=f"{func} of uint64 at {base} along an axis",
     )
     for func, base in _UINT64_POSITION_CASES
@@ -259,68 +273,56 @@ _POSITIONS_OF_UINT64_ALONG_AN_AXIS = [
 # comes out of the bit pattern of the difference), with or without a degree of freedom and along an axis; the
 # squared deviations of int32 still dominate the variance below the gate of exactness, where the plain path of
 # float64 is taken
+_UINT64_BEYOND_2_63 = np.array([2**63 + 10**18, 2**63 + 10**18 + 4], dtype=np.uint64)
+_INT32_AT_ITS_ENDS = np.array([2**31 - 1, -(2**31) + 3, 2**31 - 1, -(2**31) + 7], dtype=np.int32)
+_SLICES_AT_2_60 = np.array([[2**60, 2**60 + 1], [2**60 + 10, 2**60 + 13]], dtype=np.int64)
 _VARIANCE_OF_INTEGERS = [
     *[
-        pytest.param(
-            np.array([0, 0, 1, 1]),
+        row(
             np.array([2**60, 2**60 + 1, 2**60 + 7, 2**60 + 10], dtype=dtype),
-            {"func": func, "ddof": ddof, "size": 3, "fill_value": 7},
+            func,
+            group_idx=np.array([0, 0, 1, 1]),
+            ddof=ddof,
+            size=3,
+            fill_value=7,
             id=f"{func} of {np.dtype(dtype)} at 2**60, ddof {ddof}",
         )
         for func in ("var", "std", "nanvar", "nanstd")
         for dtype, ddof in itertools.product((np.int64, np.uint64), (0, 1))
     ],
-    pytest.param(
-        np.array([0, 0]),
-        np.array([2**63 + 10**18, 2**63 + 10**18 + 4], dtype=np.uint64),
-        {"func": "var", "size": 1},
-        id="var of uint64 beyond 2**63",
-    ),
-    pytest.param(
-        np.array([0, 0, 1, 1]),
-        np.array([2**31 - 1, -(2**31) + 3, 2**31 - 1, -(2**31) + 7], dtype=np.int32),
-        {"func": "var", "size": 2},
-        id="var of int32 at its ends",
-    ),
-    pytest.param(
-        np.array([0, 0, 1, 1]), np.array([100, 103, -50, -46], dtype=np.int16), {"func": "var", "size": 2}, id="var"
-    ),
-    pytest.param(
-        np.array([0, 0]),
-        np.array([[2**60, 2**60 + 1], [2**60 + 10, 2**60 + 13]], dtype=np.int64),
-        {"func": "var", "axis": 1},
-        id="var at 2**60 along an axis",
-    ),
+    row(_UINT64_BEYOND_2_63, "var", group_idx=np.array([0, 0]), size=1, id="var of uint64 beyond 2**63"),
+    row(_INT32_AT_ITS_ENDS, "var", group_idx=np.array([0, 0, 1, 1]), size=2, id="var of int32 at its ends"),
+    row(np.array([100, 103, -50, -46], dtype=np.int16), "var", group_idx=np.array([0, 0, 1, 1]), size=2, id="var"),
+    row(_SLICES_AT_2_60, "var", group_idx=np.array([0, 0]), axis=1, id="var at 2**60 along an axis"),
 ]
 
 # the mean of integers is exact whatever the size of its total: sums that cancel to a small mean at the ends of
 # int64, a total at the gate 2**53 and beyond it, and small integers
 _MEAN_OF_INTEGERS = [
     *[
-        pytest.param(
-            np.array([0, 0, 1, 1, 1]),
+        row(
             np.array([INT64.max, -INT64.max + 1, INT64.max, INT64.max, INT64.max], dtype=np.int64),
-            {"func": func, "size": 3},
+            func,
+            group_idx=np.array([0, 0, 1, 1, 1]),
+            size=3,
             id=f"{func} cancelling at the ends of int64",
         )
         for func in ("mean", "nanmean")
     ],
-    pytest.param(np.array([0, 0]), np.array([2**52, 2**52]), {"func": "mean", "size": 1}, id="mean at 2**53"),
-    pytest.param(
-        np.array([0, 0, 0]), np.array([2**52, 2**52, 2**52]), {"func": "mean", "size": 1}, id="mean beyond 2**53"
-    ),
-    pytest.param(np.array([0, 0, 0, 1, 1, 1]), np.array([1, 2, 3, 4, 5, 6]), {"func": "mean", "size": 2}, id="mean"),
+    row(np.array([2**52, 2**52]), "mean", group_idx=np.array([0, 0]), size=1, id="mean at 2**53"),
+    row(np.array([2**52, 2**52, 2**52]), "mean", group_idx=np.array([0, 0, 0]), size=1, id="mean beyond 2**53"),
+    row(np.array([1, 2, 3, 4, 5, 6]), "mean", group_idx=np.array([0, 0, 0, 1, 1, 1]), size=2, id="mean"),
 ]
 
 # a function of the floats answers a float of integers
 _FLOATS_OF_INTEGERS = [
-    pytest.param(np.arange(10).repeat(3), np.arange(30), {"func": func}, id=f"{func.__name__} of integers")
+    row(np.arange(30), func, group_idx=np.arange(10).repeat(3), id=f"{func.__name__} of integers")
     for func in (np.std, np.var, np.mean, np.median, np.nanmedian, np.trapezoid)
 ]
 
 # flags have a smallest and a largest value, and the positions name them; a product of flags is an integer
 _FLAGS = [
-    pytest.param(np.array([0, 0, 1, 1]), np.array([True, False, False, True]), {"func": func, "size": 2}, id=func)
+    row(np.array([True, False, False, True]), func, group_idx=np.array([0, 0, 1, 1]), size=2, id=func)
     for func in ("min", "max", "argmin", "argmax", "prod")
 ]
 
@@ -348,13 +350,13 @@ _ANSWERED_CALLS = [
     lambda impl, kwargs: is_numpy_dtype_for_purepy(impl, kwargs.get("dtype")),
     reason="pure python takes python number types alone",
 )
-@pytest.mark.parametrize(("group_idx", "a", "kwargs"), _ANSWERED_CALLS)
-def test_matches_the_reference(impl, group_idx, a, kwargs):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs"), _ANSWERED_CALLS)
+def test_matches_the_reference(impl, group_idx, a, func, kwargs):
     """Every backend answers the value of the group loop exactly, in its dtype, and leaves the values as they were."""
     before = a.copy()
     reference = aggregate_ref_along_axis if "axis" in kwargs else aggregate_ref
-    actual = impl.aggregate(group_idx, a, **kwargs)
-    desired = reference(group_idx, a, **kwargs)
+    actual = impl.aggregate(group_idx, a, func=func, **kwargs)
+    desired = reference(group_idx, a, func=func, **kwargs)
     assert_requested_dtype(impl, actual, desired.dtype)
     np.testing.assert_array_equal(np.asarray(actual), desired)
     np.testing.assert_array_equal(a, before)
@@ -364,27 +366,28 @@ def test_matches_the_reference(impl, group_idx, a, kwargs):
 # half of it, and two flags, whose sum is a count
 _SUMS_WIDENED_BY_THE_ROWS = [
     *[
-        pytest.param(
-            np.zeros(3, dtype=int),
+        row(
             np.array([np.iinfo(dtype).max, np.iinfo(dtype).max, np.iinfo(dtype).max // 2], dtype=dtype),
-            {"func": func, "size": 1},
+            func,
+            group_idx=np.zeros(3, dtype=int),
+            size=1,
             id=f"{func} of {np.dtype(dtype)} not wrapped",
         )
         for dtype, func in itertools.product(_NARROW_INTEGER_DTYPES, ("sum", "cumsum"))
     ],
     *[
-        pytest.param(np.array([0, 0, 1, 1]), np.array([True, False, False, True]), {"func": func, "size": 2}, id=func)
+        row(np.array([True, False, False, True]), func, group_idx=np.array([0, 0, 1, 1]), size=2, id=func)
         for func in ("sum", "cumsum")
     ],
 ]
 
 
-@pytest.mark.parametrize(("group_idx", "a", "kwargs"), _SUMS_WIDENED_BY_THE_ROWS)
-def test_sums_widened_by_the_rows_match_the_reference(impl, group_idx, a, kwargs):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs"), _SUMS_WIDENED_BY_THE_ROWS)
+def test_sums_widened_by_the_rows_match_the_reference(impl, group_idx, a, func, kwargs):
     """Every backend answers the sum of the group loop exactly, in the kind of its dtype: the width of a sum
     widened by the rows is the package's own (``test_fill_dtype_rule``), the reference sums in the accumulator."""
-    actual = impl.aggregate(group_idx, a, **kwargs)
-    desired = aggregate_ref(group_idx, a, **kwargs)
+    actual = impl.aggregate(group_idx, a, func=func, **kwargs)
+    desired = aggregate_ref(group_idx, a, func=func, **kwargs)
     np.testing.assert_array_equal(np.asarray(actual), desired)
     if is_purepy(impl):
         assert_requested_dtype(impl, actual, desired.dtype)

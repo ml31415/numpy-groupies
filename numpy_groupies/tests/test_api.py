@@ -36,6 +36,7 @@ from numpy_groupies.tests.helpers import (
     is_purepy,
     not_purepy,
     numpy_dtypes_not_purepy,
+    row,
     xfail_when,
 )
 from numpy_groupies.validation import (
@@ -428,7 +429,7 @@ _UNCOMPILABLE_FUNCTIONS = [
 
 @pytest.mark.parametrize(("factory", "kwargs"), _CALLABLE_OBJECTS + _COMPILED_FUNCTIONS + _UNCOMPILABLE_FUNCTIONS)
 @deselect_when(
-    lambda impl, factory: is_purepy(impl) and any(factory is row[0] for row in _COMPILED_FUNCTIONS),
+    lambda impl, factory: is_purepy(impl) and any(factory is listed[0] for listed in _COMPILED_FUNCTIONS),
     reason="pure python hands a group as a list, which a compiled function takes as a reflected list at best",
 )
 @deselect_when(lambda impl, kwargs: is_purepy(impl) and "axis" in kwargs, reason="pure python takes no axis")
@@ -547,17 +548,72 @@ def test_shape_mismatch(impl):
         impl.aggregate(np.array((1, 2, 3)), np.array((1, 2)))
 
 
+def _refused(group_idx, a, words, *, id, error=ValueError, func="sum", **kwargs):
+    """The row of a call the validation refuses, ``aggregate(group_idx, a, func, **kwargs)``, with the class of the
+    refusal and its whole words."""
+    return pytest.param(*row(a, func, group_idx=group_idx, **kwargs).values, error, re.escape(words), id=id)
+
+
+_TWO_LABELS, _THREE_LABELS, _TWO_PAIRS = np.array([0, 1]), np.array([0, 0, 1]), np.array([0, 0, 1, 1])
+_LABELS_2_2, _LABELS_2_3, _LABELS_2_2_3 = np.zeros((2, 2), int), np.zeros((2, 3), int), np.zeros((2, 2, 3), int)
+# labels of two dimensions whose cells the memory does not hold
+_UINT64_LABELS = np.array([[0, 2**63], [0, 1]], np.uint64)
+_TWO_FLOATS, _THREE_FLOATS = np.array([1.0, 2.0]), np.array([1.0, 2.0, 3.0])
+_FOUR_FLOATS = np.array([1.0, 3.0, 7.0, 2.0])
+_FLOATS_2_2 = np.zeros((2, 2))
+# the words of the refusals of a row below that take its numbers
+_NOT_BROADCAST = AXIS_GROUP_IDX_NOT_BROADCAST.format(idx_shape=(2, 3), a_shape=(2, 2))
+_THREE_SIZES_OF_TWO_DIMENSIONS = OUTPUT_SIZE_DIMENSIONS.format(n_sizes=3, n_dims=2)
+_SUM_TAKES_NO_FILL_VALEU = FUNCTION_TAKES_NO_ARGUMENT.format(func="sum", argument="fill_valeu")
+_TOPK_TAKES_NO_REVERSE = FUNCTION_TAKES_NO_ARGUMENT.format(func="topk", argument="reverse")
+_CALLABLE_TAKES_NO_Q = CALLABLE_TAKES_NO_ARGUMENT.format(func="_first_value", argument="q")
+
+# the axis, and the shapes of the values, the labels and the sizes that do not fit one another
+_SHAPES_THAT_DO_NOT_FIT = [
+    _refused(_TWO_LABELS, _FLOATS_2_2, AXIS_TOO_LARGE, axis=5, id="axis too large"),
+    _refused(_TWO_LABELS, _FLOATS_2_2, VALUES_NOT_ONE_DIMENSIONAL, id="a of two dimensions without an axis"),
+    _refused(_LABELS_2_3, _FLOATS_2_2, _NOT_BROADCAST, axis=0, id="labels of another shape than the values"),
+    _refused(_TWO_LABELS, _TWO_FLOATS, OUTPUT_SIZE_NOT_SCALAR, size=(2,), id="a sequence of sizes with flat labels"),
+    _refused(_LABELS_2_2, _TWO_FLOATS, _THREE_SIZES_OF_TWO_DIMENSIONS, size=(2, 2, 2), id="sizes of another length"),
+]
+
+# one row of labels per dimension of the answer is as deep as labels ever go - a dimension beyond that names no
+# group in any backend, also where the sizes ask for it
+_too_deep = functools.partial(_refused, words=GROUP_IDX_TOO_MANY_DIMS)
+_LABELS_OF_THREE_DIMENSIONS = [
+    _too_deep(_LABELS_2_2_3, _THREE_FLOATS, id="labels of three dimensions"),
+    _too_deep([[[0, 1]]], _TWO_FLOATS, id="labels nested three deep in a list"),
+    _too_deep(_LABELS_2_2_3, _THREE_FLOATS, size=(2, 2, 2), id="labels of three dimensions and their sizes"),
+]
+
+# the cells of labels of two dimensions beyond memory, counted before numpy counts them in intp
+_LABELS_BEYOND_THE_MEMORY = [
+    _refused(_UINT64_LABELS, _TWO_FLOATS, RESULT_BEYOND_MEMORY, error=OutOfRangeError, id="uint64 beyond memory"),
+]
+
+# labels that are no whole numbers, flags, whole floats or flags in a list
+_not_integers = functools.partial(_refused, words=NON_INTEGER_GROUP_IDX, error=TypeError)
+_LABELS_OF_NO_INTEGERS = [
+    _not_integers(np.array([0.5, 1.0]), _TWO_FLOATS, id="labels that are no numbers"),
+    _not_integers(np.array([True, False]), _TWO_FLOATS, id="labels that are flags"),
+    _not_integers([0.0, 1.0], [1.0, 2.0], id="labels that are whole floats in a list"),
+    _not_integers([True, False], [1.0, 2.0], id="labels that are flags in a list"),
+]
+
+# an argument the function does not take: misspelled, the reverse of the sort given to the topk (the numpy driver
+# resolves its k apart), a keyword of a callable of the caller, which is called with the values of a group alone
+_not_taken = functools.partial(_refused, _THREE_LABELS, _THREE_FLOATS, error=TypeError)
+_ARGUMENTS_NOT_TAKEN = [
+    _not_taken(_SUM_TAKES_NO_FILL_VALEU, fill_valeu=-1, id="a misspelled argument"),
+    _not_taken(_TOPK_TAKES_NO_REVERSE, func="topk", k=1, reverse=True, id="reverse, an argument of the sort, of topk"),
+    _not_taken(_CALLABLE_TAKES_NO_Q, func=_first_value, q=0.5, id="a keyword of a callable of the caller"),
+]
+
 # a func that names no function, whether it cannot be a key of the dispatch table or only is no key of it: the
 # table is no mistake the caller made, and no implementation reports it as one
+_naming_nothing = functools.partial(_refused, _TWO_PAIRS, _FOUR_FLOATS, size=2)
 _FUNCS_NAMING_NOTHING = [
-    (
-        f"func {name}",
-        np.array([0, 0, 1, 1]),
-        np.array([1.0, 3.0, 7.0, 2.0]),
-        {"func": func, "size": 2},
-        ValueError,
-        re.escape(FUNC_NOT_A_FUNCTION.format(func=func)),
-    )
+    _naming_nothing(FUNC_NOT_A_FUNCTION.format(func=func), func=func, id=f"func {name}")
     for name, func in [
         ("int", 42),
         ("unknown name", "no_such_function"),
@@ -570,158 +626,27 @@ _FUNCS_NAMING_NOTHING = [
 # one value instead of a column is refused by every function but the sum, the product and the count, which need the
 # values of the rows: the functions of one number, a callable of the caller and the collecting function, of a python
 # number and of a 0d array
+_scalar_input = functools.partial(_refused, np.arange(3).repeat(2), words=SCALAR_INPUT_REFUSED)
 _SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES = [
-    (
-        f"scalar input of {getattr(func, '__name__', func)}, {value_id}",
-        np.arange(3).repeat(2),
-        value,
-        {"func": func},
-        ValueError,
-        re.escape(SCALAR_INPUT_REFUSED),
-    )
+    _scalar_input(value, func=func, id=f"scalar input of {getattr(func, '__name__', func)}, {value_id}")
     for func in ("mean", "var", "std", "min", "max", "array", list, _first_value)
     for value_id, value in (("python float", 2.5), ("0d array", np.array(2.5)))
 ]
 
-# the input the validation of the package refuses - the words are the ones of
-# ``numpy_groupies.validation``, and every path into a computation says the
-# same ones.
+# the input the validation of the package refuses - the words are the ones of ``numpy_groupies.validation``, and
+# every path into a computation says the same ones
 _VALIDATION_CASES = [
-    # (name, group_idx, a, kwargs, error, message)
-    ("axis too large", np.array([0, 1]), np.zeros((2, 2)), {"axis": 5}, ValueError, re.escape(AXIS_TOO_LARGE)),
-    (
-        "a of two dimensions without an axis",
-        np.array([0, 1]),
-        np.zeros((2, 2)),
-        {},
-        ValueError,
-        re.escape(VALUES_NOT_ONE_DIMENSIONAL),
-    ),
-    (
-        "labels of another shape than the values",
-        np.zeros((2, 3), dtype=int),
-        np.zeros((2, 2)),
-        {"axis": 0},
-        ValueError,
-        re.escape(AXIS_GROUP_IDX_NOT_BROADCAST.format(idx_shape=(2, 3), a_shape=(2, 2))),
-    ),
-    (
-        "a sequence of sizes with flat labels",
-        np.array([0, 1]),
-        np.array([1.0, 2.0]),
-        {"size": (2,)},
-        ValueError,
-        re.escape(OUTPUT_SIZE_NOT_SCALAR),
-    ),
-    (
-        "a sequence of sizes of another length",
-        np.zeros((2, 2), dtype=int),
-        np.array([1.0, 2.0]),
-        {"size": (2, 2, 2)},
-        ValueError,
-        re.escape(OUTPUT_SIZE_DIMENSIONS.format(n_sizes=3, n_dims=2)),
-    ),
-    # one row of labels per dimension of the answer is as deep as labels ever
-    # go - a dimension beyond that names no group in any backend
-    (
-        "labels of three dimensions",
-        np.zeros((2, 2, 3), dtype=int),
-        np.array([1.0, 2.0, 3.0]),
-        {},
-        ValueError,
-        re.escape(GROUP_IDX_TOO_MANY_DIMS),
-    ),
-    (
-        "labels nested three deep in a list",
-        [[[0, 1]]],
-        np.array([1.0, 2.0]),
-        {},
-        ValueError,
-        re.escape(GROUP_IDX_TOO_MANY_DIMS),
-    ),
-    (
-        "labels of three dimensions and the sizes they would ask for",
-        np.zeros((2, 2, 3), dtype=int),
-        np.array([1.0, 2.0, 3.0]),
-        {"size": (2, 2, 2)},
-        ValueError,
-        re.escape(GROUP_IDX_TOO_MANY_DIMS),
-    ),
-    # the cells of labels of two dimensions beyond memory, counted before numpy counts them in intp
-    (
-        "labels of two dimensions of uint64 beyond the memory",
-        np.array([[0, 2**63], [0, 1]], dtype=np.uint64),
-        np.array([1.0, 2.0]),
-        {},
-        OutOfRangeError,
-        re.escape(RESULT_BEYOND_MEMORY),
-    ),
-    (
-        "labels that are no numbers",
-        np.array([0.5, 1.0]),
-        np.array([1.0, 2.0]),
-        {},
-        TypeError,
-        re.escape(NON_INTEGER_GROUP_IDX),
-    ),
-    (
-        "labels that are flags",
-        np.array([True, False]),
-        np.array([1.0, 2.0]),
-        {},
-        TypeError,
-        re.escape(NON_INTEGER_GROUP_IDX),
-    ),
-    (
-        "labels that are whole floats in a list",
-        [0.0, 1.0],
-        [1.0, 2.0],
-        {},
-        TypeError,
-        re.escape(NON_INTEGER_GROUP_IDX),
-    ),
-    (
-        "labels that are flags in a list",
-        [True, False],
-        [1.0, 2.0],
-        {},
-        TypeError,
-        re.escape(NON_INTEGER_GROUP_IDX),
-    ),
-    (
-        "a misspelled argument",
-        np.array([0, 0, 1]),
-        np.array([1.0, 2.0, 3.0]),
-        {"fill_valeu": -1},
-        TypeError,
-        re.escape(FUNCTION_TAKES_NO_ARGUMENT.format(func="sum", argument="fill_valeu")),
-    ),
-    (
-        "reverse, an argument of the sort, given to the topk (the numpy driver resolves its k apart)",
-        np.array([0, 0, 1]),
-        np.array([1.0, 2.0, 3.0]),
-        {"func": "topk", "k": 1, "reverse": True},
-        TypeError,
-        re.escape(FUNCTION_TAKES_NO_ARGUMENT.format(func="topk", argument="reverse")),
-    ),
-    (
-        "a keyword of a callable of the caller, called with the values of a group alone",
-        np.array([0, 0, 1]),
-        np.array([1.0, 2.0, 3.0]),
-        {"func": _first_value, "q": 0.5},
-        TypeError,
-        re.escape(CALLABLE_TAKES_NO_ARGUMENT.format(func="_first_value", argument="q")),
-    ),
+    *_SHAPES_THAT_DO_NOT_FIT,
+    *_LABELS_OF_THREE_DIMENSIONS,
+    *_LABELS_BEYOND_THE_MEMORY,
+    *_LABELS_OF_NO_INTEGERS,
+    *_ARGUMENTS_NOT_TAKEN,
     *_FUNCS_NAMING_NOTHING,
     *_SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES,
 ]
 
 
-@pytest.mark.parametrize(
-    ("name", "group_idx", "a", "kwargs", "error", "message"),
-    _VALIDATION_CASES,
-    ids=[case[0] for case in _VALIDATION_CASES],
-)
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs", "error", "message"), _VALIDATION_CASES)
 @deselect_when(
     lambda impl, group_idx, kwargs: (
         is_purepy(impl)
@@ -733,11 +658,10 @@ _VALIDATION_CASES = [
     ),
     reason="pure python takes no axis, no labels of two dimensions and no sequence of sizes",
 )
-def test_refused_input_is_refused_in_words_of_package(impl, name, group_idx, a, kwargs, error, message):
+def test_refused_input_is_refused_in_words_of_package(impl, group_idx, a, func, kwargs, error, message):
     """Every backend refuses the input in the words of ``numpy_groupies.validation``, the whole sentence."""
     with pytest.raises(error, match=f"^{message}$"):
-        kwargs = {"func": "sum"} | kwargs  # a row names its own func where it is not sum
-        impl.aggregate(group_idx, a, **kwargs)
+        impl.aggregate(group_idx, a, func=func, **kwargs)
 
 
 @pytest.mark.parametrize(
@@ -790,45 +714,50 @@ def _compute_exact_moment(func, values):
 # floats, so the moment is the exact one rounded once on any platform
 _PEAKED_BEYOND_FLOATS = [2**1100 + offset for offset in (0, 4, 4, 4)]
 
+
 # values pure python computes exactly where the reference refuses them or rounds them: python ints beyond int64,
 # which numpy reads as objects, long doubles, which keep their width (float64 would sum the first group to 0), and
 # the moments of ints beyond the floats, whose deviations are exact; a float the ints give beyond the floats is the
 # infinity of its sign, as a float overflow gives it, a deviation as well (a nan of the moments of ``2**1100`` and
 # small ints) - no other implementation holds such ints
+def _exact(values, desired, *, id, func="sum", marks=(), **kwargs):
+    """The row of the call ``aggregate(labels, values, func, **kwargs)`` of pure python and its exact result, the
+    last value a group of its own."""
+    return pytest.param(values, func, kwargs, desired, id=id, marks=marks)
+
+
+skip_unless_wider_longdouble = pytest.mark.skipif(
+    np.finfo(np.longdouble).nmant <= 52, reason="the long double is a float64 here"
+)
+# long doubles whose first group float64 sums to 0
+_LONGDOUBLES = np.array([2**53 + 1, -(2**53), 3], dtype=np.longdouble)
+# the excess kurtosis of the close ints beyond the floats
+_PEAKED_KURT = _compute_exact_moment("kurt", _PEAKED_BEYOND_FLOATS)
 _EXACT_VALUES = [
-    pytest.param([2**70, 1, 5], {}, [2**70 + 1, 5], id="int beyond int64"),
-    pytest.param(
-        np.array([2**53 + 1, -(2**53), 3], dtype=np.longdouble),
-        {},
-        [1.0, 3.0],
-        id="long double",
-        marks=pytest.mark.skipif(np.finfo(np.longdouble).nmant <= 52, reason="the long double is a float64 here"),
+    _exact([2**70, 1, 5], [2**70 + 1, 5], id="int beyond int64"),
+    _exact(_LONGDOUBLES, [1.0, 3.0], id="long double", marks=skip_unless_wider_longdouble),
+    _exact([2**1100, 1, 5], [math.inf, 5.0], func="mean", id="mean beyond the floats"),
+    _exact([-(2**1100), 1, 5], [-math.inf, 5.0], func="nanmedian", id="median between two ints"),
+    _exact([2**1100, 2**1100, 0, 5], [math.inf, 5.0], func="median", id="median of an odd count"),
+    _exact([-(2**1100), 0, 5], [-math.inf, 5.0], func="quantile", q=0.25, id="quantile"),
+    _exact([-(2**1098), 3 * 2**1098, 5], [0.0, 5.0], func="quantile", q=0.25, id="quantile inside"),
+    _exact([2**1100, 0, 5], [math.inf, 5.0], func="percentile", method="higher", id="percentile"),
+    _exact([2**1100, 1, 5], [math.inf, 0.0], func="trapezoid", id="trapezoid"),
+    _exact([2**1100, 0, 0, 5], [math.nan, math.nan], func="skew", id="skew"),
+    _exact([2**1100, 0, 0, 0, 5], [math.nan, math.nan], func="nankurt", id="kurt"),
+    _exact(
+        [*_PEAKED_BEYOND_FLOATS, 5], [_PEAKED_KURT, math.nan], func="kurt", id="kurt of close ints beyond the floats"
     ),
-    pytest.param([2**1100, 1, 5], {"func": "mean"}, [math.inf, 5.0], id="mean beyond the floats"),
-    pytest.param([-(2**1100), 1, 5], {"func": "nanmedian"}, [-math.inf, 5.0], id="median between two ints"),
-    pytest.param([2**1100, 2**1100, 0, 5], {"func": "median"}, [math.inf, 5.0], id="median of an odd count"),
-    pytest.param([-(2**1100), 0, 5], {"func": "quantile", "q": 0.25}, [-math.inf, 5.0], id="quantile"),
-    pytest.param([-(2**1098), 3 * 2**1098, 5], {"func": "quantile", "q": 0.25}, [0.0, 5.0], id="quantile inside"),
-    pytest.param([2**1100, 0, 5], {"func": "percentile", "method": "higher"}, [math.inf, 5.0], id="percentile"),
-    pytest.param([2**1100, 1, 5], {"func": "trapezoid"}, [math.inf, 0.0], id="trapezoid"),
-    pytest.param([2**1100, 0, 0, 5], {"func": "skew"}, [math.nan, math.nan], id="skew"),
-    pytest.param([2**1100, 0, 0, 0, 5], {"func": "nankurt"}, [math.nan, math.nan], id="kurt"),
-    pytest.param(
-        [*_PEAKED_BEYOND_FLOATS, 5],
-        {"func": "kurt"},
-        [_compute_exact_moment("kurt", _PEAKED_BEYOND_FLOATS), math.nan],
-        id="kurt of close ints beyond the floats",
-    ),
-    pytest.param([2**1100, 1, 5], {"dtype": float}, [math.inf, 5.0], id="sum in float"),
-    pytest.param([-(2**1100), 1, 5], {"dtype": complex}, [complex(-math.inf), 5 + 0j], id="sum in complex"),
+    _exact([2**1100, 1, 5], [math.inf, 5.0], dtype=float, id="sum in float"),
+    _exact([-(2**1100), 1, 5], [complex(-math.inf), 5 + 0j], dtype=complex, id="sum in complex"),
 ]
 
 
-@pytest.mark.parametrize(("values", "kwargs", "desired"), _EXACT_VALUES)
-def test_pure_python_path_computes_exactly(values, kwargs, desired):
+@pytest.mark.parametrize(("values", "func", "kwargs", "desired"), _EXACT_VALUES)
+def test_pure_python_path_computes_exactly(values, func, kwargs, desired):
     """The last value is a group of its own, the others are one."""
     group_idx = [0] * (len(values) - 1) + [1]
-    actual = npg_purepy.aggregate(group_idx, values, **{"func": "sum"} | kwargs)
+    actual = npg_purepy.aggregate(group_idx, values, func=func, **kwargs)
     np.testing.assert_equal(actual, desired)
     assert [type(value) for value in actual] == [type(value) for value in desired]
 

@@ -20,6 +20,7 @@ from numpy_groupies.tests.helpers import (
     is_purepy,
     not_purepy,
     numba_only,
+    row,
 )
 from numpy_groupies.validation import (
     FILL_IS_STRING_OF_ARRAY,
@@ -65,6 +66,8 @@ def aggregate_strings(impl, group_idx, values, **kwargs):
 # strings whose order is the one of their code points: the empty one, a
 # prefix, a nul inside, capitals before small letters, an umlaut after them
 ORDERED_WORDS = np.array(["", "a", "a\0b", "ab", "Zebra", "apple", "apple pie", "Äpfel"])
+# words out of the order of their code points, one of them empty
+UNORDERED_WORDS = np.array(["Zebra", "apple", "Äpfel", "", "zoo", "apple pie"])
 
 
 def compose_words(rng, n_values, n_words, letters="abcdefghij", prefix=""):
@@ -82,65 +85,55 @@ OWN_ARGUMENTS = {"topk": {"k": 3}}
 all_string_forms = pytest.mark.parametrize("form", [str, object], ids=["str", "object"])
 
 
-def _calls(group_idx, values):
-    """Calls of every set of keywords handed over, on the same labels and values."""
-
-    def calls(*keywords):
-        return [(group_idx, values, kwargs) for kwargs in keywords]
-
-    return calls
-
-
 # the functions that count, order or hand out values take strings; the mode is the smallest of the strings that
 # share the highest count
-_FUNCTIONS_THAT_TAKE_STRINGS = _calls(GROUP_IDX, VALUES)(
-    *[{"func": func} for func in ("len", "first", "last", "min", "max", "argmin", "argmax", "nunique", "mode")],
-    *[{"func": func} for func in ("sort", "array")],
-    {"func": "topk", "k": 2},
-    {"func": "topk", "k": 2, "largest": False},
-)
+_FUNCTIONS_THAT_TAKE_STRINGS = [
+    *[row(VALUES, func, group_idx=GROUP_IDX) for func in ("len", "first", "last", "min", "max", "argmin", "argmax")],
+    *[row(VALUES, func, group_idx=GROUP_IDX) for func in ("nunique", "mode", "sort", "array")],
+    row(VALUES, "topk", group_idx=GROUP_IDX, k=2),
+    row(VALUES, "topk", group_idx=GROUP_IDX, k=2, largest=False),
+]
 
 # a string is no missing value: a nan form answers what the plain one does
-_NAN_FORMS_OF_STRINGS = _calls(GROUP_IDX, VALUES)(
-    *[{"func": func} for func in ("nanlen", "nanfirst", "nanlast", "nanmin", "nanmax", "nanargmin", "nanargmax")],
-)
+_NAN_FORMS_OF_STRINGS = [
+    row(VALUES, func, group_idx=GROUP_IDX)
+    for func in ("nanlen", "nanfirst", "nanlast", "nanmin", "nanmax", "nanargmin", "nanargmax")
+]
 
 # the fill of strings is a string, and the width of the strings is a fact of the data and no bound of the fill: a
 # fill longer than every value widens the result
 _STRING_FILLS = [
-    *_calls(GROUP_IDX, VALUES)({"func": "min", "fill_value": "n/a"}, {"func": "min", "fill_value": "no value at all"}),
-    *_calls(GAPPED_GROUP_IDX, GAPPED_VALUES)(
-        {"func": "first", "fill_value": "n/a"},
-        {"func": "mode", "fill_value": "n/a"},
-        {"func": "topk", "k": 1, "fill_value": "n/a"},
-    ),
+    row(VALUES, "min", group_idx=GROUP_IDX, fill_value="n/a"),
+    row(VALUES, "min", group_idx=GROUP_IDX, fill_value="no value at all"),
+    row(GAPPED_VALUES, "first", group_idx=GAPPED_GROUP_IDX, fill_value="n/a"),
+    row(GAPPED_VALUES, "mode", group_idx=GAPPED_GROUP_IDX, fill_value="n/a"),
+    row(GAPPED_VALUES, "topk", group_idx=GAPPED_GROUP_IDX, k=1, fill_value="n/a"),
 ]
 
 # a count and a position are numbers, and filled with one, as a callable of the caller is
 _NUMBER_FILLS_OF_COUNTS_AND_POSITIONS = [
-    *_calls(GROUP_IDX, VALUES)({"func": "len", "fill_value": 7}, {"func": "argmax", "fill_value": 7}),
-    *_calls(GAPPED_GROUP_IDX, GAPPED_VALUES)({"func": len}),
+    row(VALUES, "len", group_idx=GROUP_IDX, fill_value=7),
+    row(VALUES, "argmax", group_idx=GROUP_IDX, fill_value=7),
+    row(GAPPED_VALUES, len, group_idx=GAPPED_GROUP_IDX),
 ]
 
 # a dtype of wider strings widens the result, a count keeps the dtype of numbers it is asked for
-_DTYPE_OF_THE_CALLER = _calls(GROUP_IDX, VALUES)(
-    *[{"func": func, "dtype": "U10"} for func in ("min", "max", "first", "last", "mode")],
-    {"func": "len", "dtype": np.int32},
-)
+_DTYPE_OF_THE_CALLER = [
+    *[row(VALUES, func, group_idx=GROUP_IDX, dtype="U10") for func in ("min", "max", "first", "last", "mode")],
+    row(VALUES, "len", group_idx=GROUP_IDX, dtype=np.int32),
+]
 
 # the order is the one of the code points, as python and numpy order strings, and a nul inside a string is part
 # of it
 _ORDER_OF_THE_CODE_POINTS = [
-    *_calls(np.zeros(6, dtype=int), np.array(["Zebra", "apple", "Äpfel", "", "zoo", "apple pie"]))(
-        {"func": "sort"}, {"func": "min"}, {"func": "max"}
-    ),
-    *_calls(np.zeros(2, dtype=int), np.array(["a\0b", "a"]))({"func": "max"}),
+    *[row(UNORDERED_WORDS, func, group_idx=np.zeros(6, dtype=int)) for func in ("sort", "min", "max")],
+    row(np.array(["a\0b", "a"]), "max", group_idx=np.zeros(2, dtype=int)),
 ]
 
 # labels of two dimensions name the groups of strings as they name those of numbers
-_LABELS_OF_TWO_DIMENSIONS = _calls(np.array([[0, 0, 1, 1, 1, 1], [0, 1, 0, 1, 0, 1]]), VALUES)({"func": "min"})
+_LABELS_OF_TWO_DIMENSIONS = [row(VALUES, "min", group_idx=np.array([[0, 0, 1, 1, 1, 1], [0, 1, 0, 1, 0, 1]]))]
 
-# the calls of strings the reference answers: labels, values and keywords
+# the calls of strings the reference answers
 _CALLS = [
     *_FUNCTIONS_THAT_TAKE_STRINGS,
     *_NAN_FORMS_OF_STRINGS,
@@ -152,54 +145,47 @@ _CALLS = [
 ]
 
 
-def _call_id(call):
-    """The id of a call: the shape of the labels and the keywords, a function by its name."""
-    group_idx, _, kwargs = call
-    return f"{list(group_idx.shape)}-" + ",".join(
-        f"{key}={getattr(value, '__name__', value)}" for key, value in kwargs.items()
-    )
-
-
 @deselect_when(
-    lambda impl, call: is_purepy(impl) and (call[0].ndim > 1 or is_numpy_dtype_for_purepy(impl, call[2].get("dtype"))),
+    lambda impl, group_idx, kwargs: (
+        is_purepy(impl) and (group_idx.ndim > 1 or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype")))
+    ),
     reason="the pure python backend takes flat labels and python number types alone",
 )
 @all_string_forms
-@pytest.mark.parametrize("call", _CALLS, ids=_call_id)
-def test_matches_the_reference(impl, call, form):
+@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _CALLS)
+def test_matches_the_reference(impl, group_idx, values, func, kwargs, form):
     """Every backend answers what the group loop answers, in the dtype of the loop."""
-    group_idx, values, kwargs = call
-    actual = aggregate_strings(impl, group_idx, values.astype(form), **kwargs)
-    desired = aggregate_ref(group_idx, values, **kwargs)
-    assert_same_result(actual, desired, kwargs["func"])
+    actual = aggregate_strings(impl, group_idx, values.astype(form), func=func, **kwargs)
+    desired = aggregate_ref(group_idx, values, func=func, **kwargs)
+    assert_same_result(actual, desired, func)
     assert_result_dtype(impl, actual, desired.dtype)
 
 
 # no string is a number, and none is cut short without a word: a dtype of floats, of objects or of strings
 # narrower than the values is refused
 _DTYPES_THAT_HOLD_NO_STRINGS = [
-    (GROUP_IDX, VALUES, {"func": func, "dtype": dtype}) for dtype in (float, object, "U2") for func in ("min", "first")
+    row(VALUES, func, group_idx=GROUP_IDX, dtype=dtype) for dtype in (float, object, "U2") for func in ("min", "first")
 ]
 
 # the caller named the width: the fill has to fit it
-_FILL_WIDER_THAN_THE_DTYPE = [(GROUP_IDX, VALUES, {"func": "min", "dtype": "U6", "fill_value": "much too long"})]
+_FILL_WIDER_THAN_THE_DTYPE = [row(VALUES, "min", group_idx=GROUP_IDX, dtype="U6", fill_value="much too long")]
 
 # a result of strings holds no number and no sequence, and a count no string
 _FILLS_OF_THE_WRONG_KIND = [
-    *[(GROUP_IDX, VALUES, {"func": "min", "fill_value": fill_value}) for fill_value in (["x"], 5, np.nan)],
-    (GROUP_IDX, VALUES, {"func": "len", "fill_value": "none"}),
+    *[row(VALUES, "min", group_idx=GROUP_IDX, fill_value=fill_value) for fill_value in (["x"], 5, np.nan)],
+    row(VALUES, "len", group_idx=GROUP_IDX, fill_value="none"),
 ]
 
 # byte strings are no strings
 _BYTE_STRINGS = [
-    (np.array([0, 0]), np.array([b"pear", b"apple"]), {"func": func}) for func in ("first", "min", "len", "sort")
+    row(np.array([b"pear", b"apple"]), func, group_idx=np.array([0, 0])) for func in ("first", "min", "len", "sort")
 ]
 
 # nothing is computed with a string: the sum, the mean and the others say so by name, and name the functions that
 # take one
-_FUNCTIONS_THAT_COMPUTE = [(GROUP_IDX, VALUES, {"func": func}) for func in OTHER_FUNCS]
+_FUNCTIONS_THAT_COMPUTE = [row(VALUES, func, group_idx=GROUP_IDX) for func in OTHER_FUNCS]
 
-# the calls of strings the reference refuses: labels, values and keywords, nothing about the refusal
+# the calls of strings the reference refuses, nothing about the refusal
 _REFUSED_CALLS = [
     *_DTYPES_THAT_HOLD_NO_STRINGS,
     *_FILL_WIDER_THAN_THE_DTYPE,
@@ -210,16 +196,15 @@ _REFUSED_CALLS = [
 
 
 @deselect_when(
-    lambda impl, call: is_numpy_dtype_for_purepy(impl, call[2].get("dtype")),
+    lambda impl, kwargs: is_numpy_dtype_for_purepy(impl, kwargs.get("dtype")),
     reason="the pure python backend takes python number types alone",
 )
-@pytest.mark.parametrize("call", _REFUSED_CALLS, ids=_call_id)
-def test_refuses_what_the_reference_refuses(impl, call):
+@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _REFUSED_CALLS)
+def test_refuses_what_the_reference_refuses(impl, group_idx, values, func, kwargs):
     """Every backend refuses what the group loop refuses, in the same words."""
-    group_idx, values, kwargs = call
     assert_refuses_alike(
-        lambda: aggregate_strings(impl, group_idx, values, **kwargs),
-        lambda: aggregate_ref(group_idx, values, **kwargs),
+        lambda: aggregate_strings(impl, group_idx, values, func=func, **kwargs),
+        lambda: aggregate_ref(group_idx, values, func=func, **kwargs),
     )
 
 

@@ -254,9 +254,9 @@ def assert_refuses_alike(call, measure):
 GROUP_IDX = np.array([0, 0, 2])
 
 
-def row(values, func, group_idx=GROUP_IDX, **kwargs):
-    """The row of the call ``aggregate(group_idx, values, func, **kwargs)``, with an id that reads like it (named
-    short, not by a verb, so that a row fits a line).
+def row(values, func, group_idx=GROUP_IDX, id=None, **kwargs):
+    """The row of the call ``aggregate(group_idx, values, func, **kwargs)``, with an id that reads like it, or the
+    one given (named short, not by a verb, so that a row fits a line).
 
     The test takes the arguments ``group_idx, values, func, kwargs``:
     ``row(INTS, "sum", fill_value=1.5)`` is the id ``sum of int64[3], fill_value=1.5``.
@@ -265,14 +265,16 @@ def row(values, func, group_idx=GROUP_IDX, **kwargs):
     if group_idx is not GROUP_IDX:
         words.append(f"labels={_describe_labels(group_idx)}")
     words += [f"{key}={_describe_keyword(value)}" for key, value in kwargs.items()]
-    return pytest.param(group_idx, values, func, kwargs, id=", ".join(words))
+    return pytest.param(group_idx, values, func, kwargs, id=id or ", ".join(words))
 
 
 def _describe_function(func):
     """A function in the id of a call: by its name, a callable of numpy or python by its module as well, one
-    compiled with numba as such."""
+    compiled with numba as such, anything else by its repr."""
     if isinstance(func, str):
         return func
+    if not callable(func):
+        return repr(func)
     if getattr(func, "py_func", None) is not None:
         return f"nb.njit({func.__name__})"
     module = {"numpy": "np.", "builtins": "builtins."}.get(func.__module__, "")

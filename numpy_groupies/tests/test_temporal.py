@@ -19,6 +19,7 @@ from numpy_groupies.tests.helpers import (
     assert_refuses_alike,
     is_numpy,
     not_purepy,
+    row,
     xfail_when,
 )
 from numpy_groupies.validation import KERNEL_NO_NUMBA_TYPE, SCALAR_INPUT_REFUSED
@@ -67,6 +68,9 @@ POSITION_LABELS = np.array([0, 0, 0, 1, 1, 3, -1, 0])
 POSITION_DATES = np.array(
     ["2021-01-03", "NaT", "2021-01-05", "NaT", "NaT", "2021-01-02", "2021-01-09", "2021-01-01"], "M8[D]"
 )
+# and the rows of these but the skipped one
+POSITION_LABELS_KEPT = POSITION_LABELS[POSITION_LABELS >= 0]
+POSITION_DATES_KEPT = POSITION_DATES[POSITION_LABELS >= 0]
 # a value per row, the values of a group handed out, one answered by the kernel
 # that takes the values as they are, ones answered on the ticks, and a position
 NO_VALUE_FILL_FUNCS = ["cumsum", "sort", "max", "nanmax", "first", "mean", "nanmedian", "quantile", "sum", "argmax"]
@@ -76,7 +80,7 @@ def _nat_calls(dtype, funcs, **common):
     """The calls of ``funcs`` over :data:`NAT_TICKS` in ``dtype``, with the keywords handed over."""
     values = NAT_TICKS.view(dtype)
     return [
-        (NAT_LABELS, values, {"func": func, "size": 5, **({"q": 0.5} if "quantile" in func else {}), **common})
+        row(values, func, group_idx=NAT_LABELS, size=5, **({"q": 0.5} if "quantile" in func else {}), **common)
         for func in funcs
     ]
 
@@ -84,12 +88,11 @@ def _nat_calls(dtype, funcs, **common):
 def _fill_call(group_idx, kind, func, **kwargs):
     """A call of ``func`` over four values of ``kind``, with the keywords handed over, a size where the result has
     a cell per group and the q of a quantile."""
-    kwargs = {"func": func, **kwargs}
     if not has_one_result_per_item(func):
         kwargs["size"] = 3
     if func == "quantile":
         kwargs["q"] = 0.5
-    return group_idx, np.array([3, 5, 1, 2]).astype(kind), kwargs
+    return row(np.array([3, 5, 1, 2]).astype(kind), func, group_idx=group_idx, **kwargs)
 
 
 # a NaT in a group of dates, on a coarse unit and on nanoseconds: the plain forms answer NaT, the nan forms leave it
@@ -102,7 +105,7 @@ _NAT_IN_A_GROUP_OF_DURATIONS = [*_nat_calls("m8[s]", NAT_DURATION_FUNCS), *_nat_
 
 # the median of an even group of durations is the middle of its two middles, cut towards zero
 _MEDIAN_OF_AN_EVEN_GROUP_OF_DURATIONS = [
-    (np.array([0, 0, 1, 1, 2, 2]), np.array([1, 4, 2, 5, -5, -2], dtype="m8[s]"), {"func": "median"}),
+    row(np.array([1, 4, 2, 5, -5, -2], dtype="m8[s]"), "median", group_idx=np.array([0, 0, 1, 1, 2, 2])),
 ]
 
 # the functions whose fill the empty group 4 of NAT_LABELS takes, and of the nan forms also the group 2 of nothing
@@ -136,27 +139,32 @@ _TICKS_AS_THE_FILL = _nat_calls("M8[s]", _NAT_DATE_FILL_FUNCS, fill_value=0)
 
 # the nan positions leave out a NaT beside the extreme ticks, which the numpy backend stands in for it
 _NAN_POSITIONS_BESIDE_THE_EXTREME_TICKS = [
-    (np.array([0, 0, 1, 1]), EXTREME_TICKS, {"func": func}) for func in ("nanargmin", "nanargmax")
+    row(EXTREME_TICKS, func, group_idx=np.array([0, 0, 1, 1])) for func in ("nanargmin", "nanargmax")
 ]
 
 # the largest tick stands in for the NaT while a group is sorted: a group that holds that very tick as a value
 # keeps it, and as many NaT as it had, in both orders
 _SORT_OF_THE_LARGEST_TICK_BESIDE_NAT = [
-    (np.array([0, 0, 1, 0, 2, 2, 2]), LARGEST_TICK_BESIDE_NAT, {"func": "sort", "reverse": reverse})
+    row(LARGEST_TICK_BESIDE_NAT, "sort", group_idx=np.array([0, 0, 1, 0, 2, 2, 2]), reverse=reverse)
     for reverse in (False, True)
 ]
 
 # a unit with a count, which numba has no type of and hands to numpy: a kernel that takes temporal values as they
 # are, a count (filled with a number), a function answered on the ticks, and a running one
 _UNIT_WITH_A_COUNT = [
-    (np.array([0, 0, 2, 2]), values, {"func": func, "fill_value": 0 if func == "len" else values[1]})
+    row(values, func, group_idx=np.array([0, 0, 2, 2]), fill_value=0 if func == "len" else values[1])
     for values in (np.array([1, 3, 5, 4]).view("M8[2s]"), np.array([1, 3, 5, 4]).view("m8[7s]"))
     for func in ("max", "len", "mean", "cummin")
 ]
 
+
 # a callable of the caller sees the values as they came, and its result comes back in the dtype asked for
+def _first_value(values):
+    return values[0]
+
+
 _CALLABLE_OF_THE_CALLER = [
-    (np.array([0, 0]), np.array([1, 3], dtype="M8[s]"), {"func": lambda values: values[0], "dtype": "M8[s]"}),
+    row(np.array([1, 3], dtype="M8[s]"), _first_value, group_idx=np.array([0, 0]), dtype="M8[s]"),
 ]
 
 # the positions and the counts of dates, whatever the fill and the dtype: the numba backend answers them with the
@@ -169,18 +177,14 @@ _POSITION_AND_COUNT_KEYWORDS = ({}, {"fill_value": 7}, {"dtype": np.int32}, {"fi
 
 # a group holding a NaT answers the fill of the plain forms, as for a nan; the nan forms leave the NaT out
 _POSITIONS_AND_COUNTS_OF_DATES = [
-    (
-        POSITION_LABELS[POSITION_LABELS >= 0],
-        POSITION_DATES[POSITION_LABELS >= 0],
-        {"func": func, "size": 4, "skip_negative_idx": False, **kwargs},
-    )
+    row(POSITION_DATES_KEPT, func, group_idx=POSITION_LABELS_KEPT, size=4, skip_negative_idx=False, **kwargs)
     for func in _DATE_POSITION_AND_COUNT_FUNCS
     for kwargs in _POSITION_AND_COUNT_KEYWORDS
 ]
 
 # the same with a skipped row, which counts nothing and is named by no position
 _POSITIONS_AND_COUNTS_OF_DATES_BESIDE_A_SKIPPED_ROW = [
-    (POSITION_LABELS, POSITION_DATES, {"func": func, "size": 4, "skip_negative_idx": True, **kwargs})
+    row(POSITION_DATES, func, group_idx=POSITION_LABELS, size=4, skip_negative_idx=True, **kwargs)
     for func in _DATE_POSITION_AND_COUNT_FUNCS
     for kwargs in _POSITION_AND_COUNT_KEYWORDS
 ]
@@ -238,22 +242,15 @@ _ANSWERED_CALLS = [
 ]
 
 
-def _call_id(call):
-    """The id of a call: the dtype of the values and the keywords, a function by its name."""
-    _, values, kwargs = call
-    return f"{values.dtype}-" + ",".join(f"{key}={getattr(value, '__name__', value)}" for key, value in kwargs.items())
-
-
 @xfail_when(
-    lambda impl, call: is_numpy(impl) and call[1] is EXTREME_TICKS and call[2]["func"] == "nanargmax",
+    lambda impl, values, func: is_numpy(impl) and values is EXTREME_TICKS and func == "nanargmax",
     reason="the numpy backend stands in the extreme ticks for NaT, which collide with timestamps of their own",
 )
-@pytest.mark.parametrize("call", _ANSWERED_CALLS, ids=_call_id)
-def test_matches_the_reference(impl, call):
+@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _ANSWERED_CALLS)
+def test_matches_the_reference(impl, group_idx, values, func, kwargs):
     """Every backend answers what the group loop answers, in the dtype of the loop."""
-    group_idx, values, kwargs = call
-    actual = impl.aggregate(group_idx, values, **kwargs)
-    desired = aggregate_ref(group_idx, values, **kwargs)
+    actual = impl.aggregate(group_idx, values, func=func, **kwargs)
+    desired = aggregate_ref(group_idx, values, func=func, **kwargs)
     np.testing.assert_array_equal(actual, desired, strict=True)
 
 
@@ -771,12 +768,11 @@ _DURATION_FILLS_OF_POSITIONS_AND_COUNTS = _nat_calls(
 )
 
 # the same with a skipped row, where the mark of an absent group could stand in for the fill on its way
+_THREE_DURATIONS = np.array([10, 20, 30], dtype="m8[s]")
+_SKIPPED_MIDDLE = np.array([0, -1, 2])
+_FIVE_SECONDS = np.timedelta64(5, "s")
 _DURATION_FILLS_OF_POSITIONS_AND_COUNTS_BESIDE_A_SKIPPED_ROW = [
-    (
-        np.array([0, -1, 2]),
-        np.array([10, 20, 30], dtype="m8[s]"),
-        {"func": func, "size": 3, "fill_value": np.timedelta64(5, "s"), "skip_negative_idx": True},
-    )
+    row(_THREE_DURATIONS, func, group_idx=_SKIPPED_MIDDLE, size=3, fill_value=_FIVE_SECONDS, skip_negative_idx=True)
     for func in POSITION_AND_COUNT_FUNCS
 ]
 
@@ -818,12 +814,12 @@ _REFUSED_CALLS = [
 ]
 
 
-@pytest.mark.parametrize("call", _REFUSED_CALLS, ids=_call_id)
-def test_refuses_what_the_reference_refuses(impl, call):
+@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _REFUSED_CALLS)
+def test_refuses_what_the_reference_refuses(impl, group_idx, values, func, kwargs):
     """Every backend refuses what the group loop refuses, in the same words."""
-    group_idx, values, kwargs = call
     assert_refuses_alike(
-        partial(impl.aggregate, group_idx, values, **kwargs), partial(aggregate_ref, group_idx, values, **kwargs)
+        partial(impl.aggregate, group_idx, values, func=func, **kwargs),
+        partial(aggregate_ref, group_idx, values, func=func, **kwargs),
     )
 
 
