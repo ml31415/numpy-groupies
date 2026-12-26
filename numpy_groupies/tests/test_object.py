@@ -45,9 +45,7 @@ def _first_value(x):
 
 
 @deselect_when(
-    lambda impl, door, values: (
-        (door == "kernel" and not is_numba(impl)) or (door == "callable" and not isinstance(values, list))
-    ),
+    lambda impl, door, values: (door == "kernel" and not is_numba(impl)) or (door == "callable" and not isinstance(values, list)),
     reason="the kernels are numba's; an object array is refused by its dtype whatever the function",
 )
 @pytest.mark.parametrize("values", _REFUSED_VALUES, ids=_REFUSED_IDS)

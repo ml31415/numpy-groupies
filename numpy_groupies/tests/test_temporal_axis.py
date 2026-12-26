@@ -220,9 +220,7 @@ def test_running_refusals_of_ticks_match_native_kernel(impl, func, call, kind, s
 # dimensions and of one - the topk needs a flat group index, which an
 # axis of values of two dimensions does not make (refused in ``test_topk``)
 _DIMS = (_TWO_D, _ONE_D)
-_ANSWERED_AS_REFERENCE = [
-    (*row, dims) for row in _ANSWERED_BY_RULE for dims in _DIMS if row[0] != "topk" or dims == _ONE_D
-]
+_ANSWERED_AS_REFERENCE = [(*row, dims) for row in _ANSWERED_BY_RULE for dims in _DIMS if row[0] != "topk" or dims == _ONE_D]
 _REFUSED_AS_REFERENCE = [(*row, dims) for row in _REFUSED_BY_RULE for dims in _DIMS]
 
 

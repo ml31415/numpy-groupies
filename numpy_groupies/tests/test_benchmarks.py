@@ -308,15 +308,14 @@ def test_crossover_grid_does_not_reach_is_no_number():
     assert "beyond the grid" in mt._values(cross)
 
 
-@pytest.mark.parametrize(
-    ("cross", "below", "desired"),
-    [
-        (2000.0, 1000.0, "warm at 2,000 values (below 1,000 values it does not pay)"),
-        (1000.0, 0.0, "warm at 1,000 values (it pays at every measured size)"),
-        (float("inf"), 8000.0, "warm at beyond the grid (below 8,000 values it does not pay)"),
-    ],
-    ids=["straddled", "pays at every size", "beyond the grid"],
-)
+_CROSSOVER_LINES = [
+    pytest.param(2000.0, 1000.0, "warm at 2,000 values (below 1,000 values it does not pay)", id="straddled"),
+    pytest.param(1000.0, 0.0, "warm at 1,000 values (it pays at every measured size)", id="pays at every size"),
+    pytest.param(math.inf, 8000.0, "warm at beyond the grid (below 8,000 values it does not pay)", id="beyond the grid"),
+]
+
+
+@pytest.mark.parametrize(("cross", "below", "desired"), _CROSSOVER_LINES)
 def test_crossover_line_names_a_size_below_only_where_one_was_measured(cross, below, desired):
     assert mt.compose_crossover("warm", cross, below) == desired
 
@@ -380,9 +379,7 @@ def test_regime_names_values_and_states_against_cache():
     # states of 3.2 MB beside 16 MB of values
     assert mt.regime_of(1_000_000, 100_000, 4, 8, cache) == "the values in the cache, the states in the cache"
     # states of 32 MB
-    assert (
-        mt.regime_of(10_000_000, 1_000_000, 4, 8, cache) == "the values beyond the cache, the states beyond the cache"
-    )
+    assert mt.regime_of(10_000_000, 1_000_000, 4, 8, cache) == "the values beyond the cache, the states beyond the cache"
 
 
 def test_turns_are_measured_round_after_round():

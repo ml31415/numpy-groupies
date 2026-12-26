@@ -2,6 +2,7 @@
 the group loop applied to the slices, over every axis, memory order and dimension.
 """
 
+import functools
 import itertools
 import re
 
@@ -18,6 +19,7 @@ from numpy_groupies.tests.helpers import (
     assert_same_result,
     func_list,
     not_purepy,
+    row,
 )
 from numpy_groupies.validation import GROUP_IDX_TOO_MANY_DIMS, TOO_LARGE_FOR_SIZE
 
@@ -143,9 +145,7 @@ def test_along_axis_multidim(impl, axis, labels, group_idx):
     np.testing.assert_array_equal(impl.aggregate(group_idx, a, axis=axis, func="sum", size=3), desired)
 
 
-@pytest.mark.parametrize(
-    "func", ["cumsum", np.cumsum, "nancumsum", np.nancumsum, "sort", np.sort, "cumprod", "cummin", "cummax"]
-)
+@pytest.mark.parametrize("func", ["cumsum", np.cumsum, "nancumsum", np.nancumsum, "sort", np.sort, "cumprod", "cummin", "cummax"])
 @pytest.mark.parametrize("axis", [0, -1])
 @pytest.mark.parametrize("order", ["C", "F"])
 def test_one_to_one_axis_shape(impl, func, axis, order):
@@ -211,9 +211,7 @@ def test_ndim_group_idx(impl, size, order):
     np.testing.assert_array_equal(counted, aggregate_ref(group_idx, np.ones(100, dtype=int), func="sum", size=size))
 
     summed = impl.aggregate(group_idx, 2.5, func="sum", size=size, order=order, fill_value=0.0)
-    np.testing.assert_allclose(
-        summed, aggregate_ref(group_idx, np.full(100, 2.5), func="sum", size=size, fill_value=0.0)
-    )
+    np.testing.assert_allclose(summed, aggregate_ref(group_idx, np.full(100, 2.5), func="sum", size=size, fill_value=0.0))
 
 
 def test_the_reference_refuses_more_than_a_row_per_dimension_in_the_same_sentence():
@@ -225,8 +223,13 @@ def test_the_reference_refuses_more_than_a_row_per_dimension_in_the_same_sentenc
 
 @pytest.mark.parametrize(
     ("func", "desired"),
-    [("sum", 0.0), ("prod", 1.0), ("mean", np.nan), ("argmax", -1), ("array", [])],
-    ids=["sum", "prod", "mean", "argmax", "array"],
+    [
+        pytest.param("sum", 0.0, id="sum"),
+        pytest.param("prod", 1.0, id="prod"),
+        pytest.param("mean", np.nan, id="mean"),
+        pytest.param("argmax", -1, id="argmax"),
+        pytest.param("array", [], id="array"),
+    ],
 )
 def test_holes_in_multidim_size(impl, func, desired):
     # multidimensional labels with the last column cut off, leaving group
@@ -245,11 +248,10 @@ _CELLS_3_BY_4 = np.array(list(itertools.product(range(3), range(4)))).T
 @pytest.mark.parametrize(
     ("group_idx", "size"),
     [
-        (_CELLS_3_BY_4[:, :-1], (3, 4)),
-        (np.hstack([_CELLS_3_BY_4, [[0], [0]]]), (3, 4)),
-        (np.hstack([_CELLS_3_BY_4, [[0], [0]]]), None),
+        pytest.param(_CELLS_3_BY_4[:, :-1], (3, 4), id="fewer values than cells"),
+        pytest.param(np.hstack([_CELLS_3_BY_4, [[0], [0]]]), (3, 4), id="more values than cells"),
+        pytest.param(np.hstack([_CELLS_3_BY_4, [[0], [0]]]), None, id="more values than the cells the labels ask for"),
     ],
-    ids=["fewer values than cells", "more values than cells", "more values than the cells the labels ask for"],
 )
 @pytest.mark.parametrize("func", ["sort", "cumsum", "cumprod"])
 def test_one_out_per_in_needs_as_many_cells_as_values(impl, func, group_idx, size):
@@ -307,87 +309,86 @@ def test_axis_refuses_label_beyond_size(impl, group_idx):
 
 # labels beyond their size, and cells beyond the memory or beyond what intp numbers, that numpy's
 # ravel_multi_index and the offsets of the labels along the last axis would refuse in their words or wrap
+# labels of two dimensions of a sum of two ones in the size (3, 2), of three ones beside a skipped row; a size of two
+# dimensions of two ones beyond the memory, labels beyond it, the result per row of a size beyond intp; labels along
+# an axis of the values beyond intp of a result per row, wrapping into another row, beyond a size beyond the memory
+_sum_in_3_by_2 = functools.partial(row, np.ones(2), "sum", size=(3, 2))
+_SQUARE_LABELS = np.array([[0, 1], [0, 1]])
+_in_2_40_squared = functools.partial(row, np.ones(2), size=(2**40, 2**40))
 _BEYOND_SIZE_OR_MEMORY = [
-    ("labels of two dimensions beyond dimension 0", np.array([[0, 5], [0, 1]]), np.ones(2), {"size": (3, 2)}),
-    ("labels of two dimensions beyond dimension 1", np.array([[0, 1], [0, 5]]), np.ones(2), {"size": (3, 2)}),
-    (
-        "labels of two dimensions of uint64 beyond int64 and dimension 0",
-        np.array([[0, 2**63], [0, 1]], dtype=np.uint64),
-        np.ones(2),
-        {"size": (3, 2)},
+    _sum_in_3_by_2(group_idx=np.array([[0, 5], [0, 1]]), id="labels of two dimensions beyond dimension 0"),
+    _sum_in_3_by_2(group_idx=np.array([[0, 1], [0, 5]]), id="labels of two dimensions beyond dimension 1"),
+    _sum_in_3_by_2(
+        group_idx=np.array([[0, 2**63], [0, 1]], np.uint64), id="labels of two dimensions of uint64 beyond int64 and dimension 0"
     ),
-    (
-        "labels of two dimensions beyond dimension 0 beside a skipped row",
-        np.array([[0, 5, -1], [0, 1, 1]]),
+    row(
         np.ones(3),
-        {"size": (3, 2), "skip_negative_idx": True},
+        "sum",
+        group_idx=np.array([[0, 5, -1], [0, 1, 1]]),
+        size=(3, 2),
+        skip_negative_idx=True,
+        id="labels of two dimensions beyond dimension 0 beside a skipped row",
     ),
-    (
-        "a size of two dimensions beyond the memory",
-        np.array([[0, 1], [0, 1]]),
-        np.ones(2),
-        {"size": (2**20, 2**20)},
+    row(np.ones(2), "sum", group_idx=_SQUARE_LABELS, size=(2**20, 2**20), id="a size of two dimensions beyond the memory"),
+    _in_2_40_squared(
+        "sum", group_idx=np.array([[0, 1], [0, 2**41]]), id="labels of two dimensions beyond a size beyond the memory"
     ),
-    (
-        "labels of two dimensions beyond a size beyond the memory",
-        np.array([[0, 1], [0, 2**41]]),
-        np.ones(2),
-        {"size": (2**40, 2**40)},
-    ),
-    (
-        "a size of two dimensions beyond intp of a result per row",
-        np.array([[0, 1], [0, 1]]),
-        np.ones(2),
-        {"func": "cumsum", "size": (2**40, 2**40)},
-    ),
-    (
-        "a label along axis 0 beyond intp of a result per row",
-        np.array([0, 2**62, 1]),
+    _in_2_40_squared("cumsum", group_idx=_SQUARE_LABELS, id="a size of two dimensions beyond intp of a result per row"),
+    row(
         np.ones((3, 2)),
-        {"func": "cumsum", "axis": 0},
+        "cumsum",
+        group_idx=np.array([0, 2**62, 1]),
+        axis=0,
+        id="a label along axis 0 beyond intp of a result per row",
     ),
-    (
-        "a uint64 label along axis 1 beyond intp of a result per row",
-        np.array([0, 2**63, 1], dtype=np.uint64),
+    row(
         np.ones((2, 3)),
-        {"func": "cumsum", "axis": 1},
+        "cumsum",
+        group_idx=np.array([0, 2**63, 1], dtype=np.uint64),
+        axis=1,
+        id="a uint64 label along axis 1 beyond intp of a result per row",
     ),
     # (the offset of the fourth row wrapped its label 2**62 onto the label 3 of the first)
-    (
-        "labels along axis 1 whose offsets wrap into another row",
-        np.array([3, 2**62]),
+    row(
         np.arange(1.0, 9.0).reshape(4, 2),
-        {"func": "cumsum", "axis": 1},
+        "cumsum",
+        group_idx=np.array([3, 2**62]),
+        axis=1,
+        id="labels along axis 1 whose offsets wrap into another row",
     ),
-    (
-        "a label along an axis beyond a size beyond the memory",
-        np.array([0, 2**62 + 5, 1]),
+    row(
         np.ones((3, 2)),
-        {"axis": 0, "size": 2**62},
+        "sum",
+        group_idx=np.array([0, 2**62 + 5, 1]),
+        axis=0,
+        size=2**62,
+        id="a label along an axis beyond a size beyond the memory",
     ),
 ]
 
 
-@pytest.mark.parametrize(
-    ("group_idx", "a", "kwargs"),
-    [case[1:] for case in _BEYOND_SIZE_OR_MEMORY],
-    ids=[case[0] for case in _BEYOND_SIZE_OR_MEMORY],
-)
-def test_labels_beyond_the_size_or_the_memory_are_refused_as_the_reference_refuses(impl, group_idx, a, kwargs):
+@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _BEYOND_SIZE_OR_MEMORY)
+def test_labels_beyond_the_size_or_the_memory_are_refused_as_the_reference_refuses(impl, group_idx, values, func, kwargs):
     """A label beyond its dimension of the size is refused as one beyond the size, also where the size is
     beyond the memory; cells beyond the memory, and the cells of a result per row beyond what intp numbers,
     are refused by the rule of the memory."""
-    kwargs = {"func": "sum"} | kwargs
     reference = aggregate_ref_along_axis if "axis" in kwargs else aggregate_ref
-    assert_refuses_alike(lambda: impl.aggregate(group_idx, a, **kwargs), lambda: reference(group_idx, a, **kwargs))
+    assert_refuses_alike(
+        lambda: impl.aggregate(group_idx, values, func=func, **kwargs),
+        lambda: reference(group_idx, values, func=func, **kwargs),
+    )
 
 
 @pytest.mark.parametrize("func", ["argmax", "argmin", "nanargmax", "nanargmin"])
 @pytest.mark.parametrize("fill_value", [DEFAULT_FILL_VALUE, -1, 0, 2, 5, True])
 @pytest.mark.parametrize(
     ("shape", "axis"),
-    [((2, 3), 1), ((2, 3), -1), ((3,), 0), ((3,), -1)],
-    ids=["2d-ax1", "2d-ax-1", "1d-ax0", "1d-ax-1"],
+    [
+        pytest.param((2, 3), 1, id="2d-ax1"),
+        pytest.param((2, 3), -1, id="2d-ax-1"),
+        pytest.param((3,), 0, id="1d-ax0"),
+        pytest.param((3,), -1, id="1d-ax-1"),
+    ],
 )
 @pytest.mark.parametrize("dtype", ["float64", "datetime64[D]"])
 @pytest.mark.parametrize("out_dtype", [None, np.int32])
@@ -402,9 +403,7 @@ def test_axis_position_is_not_taken_for_fill_value(impl, func, fill_value, shape
     if "min" in func:
         a = -a
     a = a.astype(dtype)
-    actual = impl.aggregate(
-        np.array([0, 0, 1]), a, func=func, axis=axis, size=3, fill_value=fill_value, dtype=out_dtype
-    )
+    actual = impl.aggregate(np.array([0, 0, 1]), a, func=func, axis=axis, size=3, fill_value=fill_value, dtype=out_dtype)
     fill = -1 if fill_value is DEFAULT_FILL_VALUE else fill_value
     desired = np.broadcast_to(np.array([1, 2, fill], dtype=out_dtype or np.intp), shape[:-1] + (3,))
     # (a bool fill is the integer it is, and turns no position into a bool)

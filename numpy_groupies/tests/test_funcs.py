@@ -2,6 +2,7 @@
 pass, the running functions and the sort, against numpy or the group loop.
 """
 
+import functools
 import itertools
 
 import numpy as np
@@ -12,6 +13,7 @@ from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
     assert_requested_dtype,
     assert_result_dtype,
+    checked,
     fail_on_runtime_warning,
     not_purepy,
 )
@@ -60,8 +62,7 @@ _FIRST_LAST_AND_COUNT = {"groups of five": (_FIVES, np.arange(_FIVES.size), ("fi
 
 # the nan forms of them leave out a nan first, in the middle and last of every group
 _NAN_FORMS_OF_FIRST_LAST_AND_COUNT = {
-    f"nan at {offset} of five": (_FIVES, _nan_every_fifth(offset), ("nanfirst", "nanlast", "nanlen"))
-    for offset in (0, 2, 4)
+    f"nan at {offset} of five": (_FIVES, _nan_every_fifth(offset), ("nanfirst", "nanlast", "nanlen")) for offset in (0, 2, 4)
 }
 
 # an extreme two values of a group share is named by its first position; the mean of the same groups
@@ -202,9 +203,7 @@ _RUNNING_VALUES = {
     ids=["default", "fill", "dtype", "skip"],
 )
 @pytest.mark.parametrize("values", list(_RUNNING_VALUES))
-@pytest.mark.parametrize(
-    "func", ["cumsum", "nancumsum", "cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"]
-)
+@pytest.mark.parametrize("func", ["cumsum", "nancumsum", "cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"])
 def test_running_functions_match_reference(impl, func, values, call):
     # the running sum, product and extremes of every group against the group
     # loop, in the dtype the package resolves for them: the sum widened by the rows,
@@ -223,162 +222,158 @@ def test_running_functions_match_reference(impl, func, values, call):
 
 # a negative zero alone in its group: the running sum and product start at it,
 # 0 + -0.0 and (1+0j) * (-0-2j) would lose its sign
-_SIGNED_ZEROS = {
-    "float64": np.array([-0.0]),
-    "float32": np.array([-0.0], dtype=np.float32),
-    "complex128": np.array([complex(-0.0, -2.0)]),
-    "complex64": np.array([complex(-0.0, -0.0)], dtype=np.complex64),
-}
+_SIGNED_ZEROS = [
+    pytest.param(np.array([-0.0]), id="float64"),
+    pytest.param(np.array([-0.0], dtype=np.float32), id="float32"),
+    pytest.param(np.array([complex(-0.0, -2.0)]), id="complex128"),
+    pytest.param(np.array([complex(-0.0, -0.0)], dtype=np.complex64), id="complex64"),
+]
 
 
-@pytest.mark.parametrize("values", list(_SIGNED_ZEROS))
+@pytest.mark.parametrize("values", _SIGNED_ZEROS)
 @pytest.mark.parametrize("func", ["cumsum", "nancumsum", "cumprod", "nancumprod"])
 def test_running_value_keeps_the_sign_of_a_zero(impl, func, values):
-    a = _SIGNED_ZEROS[values]
-    group_idx = np.zeros(a.size, dtype=int)
-    actual = np.asarray(impl.aggregate(group_idx, a, func=func), dtype=a.dtype)
-    desired = aggregate_ref(group_idx, a, func=func)
+    group_idx = np.zeros(values.size, dtype=int)
+    actual = np.asarray(impl.aggregate(group_idx, values, func=func), dtype=values.dtype)
+    desired = aggregate_ref(group_idx, values, func=func)
     np.testing.assert_array_equal(actual, desired)
     for part in (np.real, np.imag):
         np.testing.assert_array_equal(np.signbit(part(actual)), np.signbit(part(desired)))
 
 
+def _samples(values, group_idx, *, id):
+    """The row of the samples of a trapezoid and their labels, both as arrays."""
+    return pytest.param(np.array(group_idx), np.array(values), id=id)
+
+
 # the samples of a trapezoid are integrated in the order they appear in: one sample integrates to zero, a group
 # without one takes the fill
-_FINITE_SAMPLES = {"finite": ([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, 2.0, 2.0, 8.0, 7.0, 9.0, 3.0, 4.0])}
+_FINITE_SAMPLES = [
+    _samples([1.0, 5.0, 2.0, 2.0, 8.0, 7.0, 9.0, 3.0, 4.0], [0, 0, 0, 1, 1, 2, 4, 4, 4], id="finite"),
+]
 
 # a nan inside a group and last in one: the plain form answers nan, the nan form leaves it out
-_NAN_SAMPLES = {"nan": ([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, np.nan, 2.0, 8.0, 7.0, 9.0, np.nan, 3.0])}
+_NAN_SAMPLES = [
+    _samples([1.0, 5.0, np.nan, 2.0, 8.0, 7.0, 9.0, np.nan, 3.0], [0, 0, 0, 1, 1, 2, 4, 4, 4], id="nan"),
+]
 
 # an infinity first, last, at both ends of one sign and of both, alone, between finite samples and beside a nan,
 # which the nan form leaves out
-_INFINITE_SAMPLES = {
-    "infinity first": ([0, 1, 0, 1, 1, 3], [np.inf, -np.inf, 7.0, 1.0, 2.0, 5.0]),
-    "infinity last": ([0, 1, 0, 1, 1, 3], [7.0, 1.0, np.inf, 2.0, -np.inf, 5.0]),
-    "infinities at both ends": ([0, 0, 1, 1, 0, 1, 3], [np.inf, 1.0, -np.inf, 2.0, np.inf, -np.inf, 5.0]),
-    "opposite infinities at the ends": ([0, 0, 0, 1, 1, 3], [np.inf, 1.0, -np.inf, -np.inf, np.inf, 5.0]),
-    "infinity alone": ([0, 1, 1, 3], [np.inf, -np.inf, 3.0, 5.0]),
-    "infinity between": ([0, 0, 0, 1, 1, 1, 1, 3], [1.0, np.inf, 2.0, 1.0, -np.inf, np.inf, 2.0, 5.0]),
-    "infinity beside a nan": ([0, 0, 0, 1, 1, 1, 3], [np.nan, 3.0, np.inf, np.inf, np.nan, -np.inf, 5.0]),
-}
+_INFINITE_SAMPLES = [
+    _samples([np.inf, -np.inf, 7.0, 1.0, 2.0, 5.0], [0, 1, 0, 1, 1, 3], id="infinity first"),
+    _samples([7.0, 1.0, np.inf, 2.0, -np.inf, 5.0], [0, 1, 0, 1, 1, 3], id="infinity last"),
+    _samples([np.inf, 1.0, -np.inf, 2.0, np.inf, -np.inf, 5.0], [0, 0, 1, 1, 0, 1, 3], id="infinities at both ends"),
+    _samples([np.inf, 1.0, -np.inf, -np.inf, np.inf, 5.0], [0, 0, 0, 1, 1, 3], id="opposite infinities at the ends"),
+    _samples([np.inf, -np.inf, 3.0, 5.0], [0, 1, 1, 3], id="infinity alone"),
+    _samples([1.0, np.inf, 2.0, 1.0, -np.inf, np.inf, 2.0, 5.0], [0, 0, 0, 1, 1, 1, 1, 3], id="infinity between"),
+    _samples([np.nan, 3.0, np.inf, np.inf, np.nan, -np.inf, 5.0], [0, 0, 0, 1, 1, 1, 3], id="infinity beside a nan"),
+]
 
-# the cases of the trapezoid by name: the labels and the samples
-_TRAPEZOID_CASES = {**_FINITE_SAMPLES, **_NAN_SAMPLES, **_INFINITE_SAMPLES}
+# the rows of the trapezoid: the labels and the samples
+_TRAPEZOID_CASES = [
+    *_FINITE_SAMPLES,
+    *_NAN_SAMPLES,
+    *_INFINITE_SAMPLES,
+]
 
 
 @pytest.mark.parametrize("dx", [1.0, -2.0, 0.0])
 @pytest.mark.parametrize("func", ["trapezoid", "nantrapezoid"])
-@pytest.mark.parametrize("case", list(_TRAPEZOID_CASES))
-def test_trapezoid_matches_reference(impl, case, func, dx):
+@pytest.mark.parametrize(("group_idx", "values"), _TRAPEZOID_CASES)
+def test_trapezoid_matches_reference(impl, group_idx, values, func, dx):
     """The trapezoidal integral of every group against the group loop: an infinity at an end of a group is its
     integral, a nan where the opposite infinity is among its samples too or ``dx`` is 0."""
-    group_idx, a = (np.array(values) for values in _TRAPEZOID_CASES[case])
-    actual = impl.aggregate(group_idx, a, func=func, dx=dx, fill_value=-1.0)
+    actual = impl.aggregate(group_idx, values, func=func, dx=dx, fill_value=-1.0)
     with np.errstate(all="ignore"):
-        desired = aggregate_ref(group_idx, a, func=func, dx=dx, fill_value=-1.0)
+        desired = aggregate_ref(group_idx, values, func=func, dx=dx, fill_value=-1.0)
     np.testing.assert_allclose(actual, desired)
 
 
 # the groups are sorted one by one, whatever the order of their labels
-_SORT_OF_DESCENDING_LABELS = {
-    "groups descending": (np.array([3, 3, 3, 2, 2, 2, 1, 1, 1]), np.array([3, 2, 1, 3, 4, 5, 5, 10, 1]))
-}
+_SORT_OF_DESCENDING_LABELS = [
+    pytest.param(np.array([3, 3, 3, 2, 2, 2, 1, 1, 1]), np.array([3, 2, 1, 3, 4, 5, 5, 10, 1]), id="groups descending"),
+]
 
 # a nan, which numpy orders as the largest value, is last in its group whatever the order - the descending pass
 # flips the ordered part of a group alone, and the builtin sorted of pure python compares a nan neither way
-_SORT_WITH_NAN = {"nan": (np.array([0, 0, 0, 0, 1, 1]), np.array([np.nan, 2.0, 1.0, np.nan, np.nan, 0.5]))}
+_SORT_WITH_NAN = [
+    pytest.param(np.array([0, 0, 0, 0, 1, 1]), np.array([np.nan, 2.0, 1.0, np.nan, np.nan, 0.5]), id="nan"),
+]
 
 # values whose order cannot be reversed by negating them: the smallest value of a signed dtype survives negation as
 # itself, a zero of an unsigned one stays the smallest key, and flags cannot be negated at all
-_SORT_OF_VALUES_NEGATION_DOES_NOT_REVERSE = {
-    "int8-min": (np.zeros(4, dtype=int), np.array([-128, 5, 0, -3], dtype=np.int8)),
-    "uint8-zero": (np.zeros(4, dtype=int), np.array([3, 1, 0, 200], dtype=np.uint8)),
-    "uint64-zero": (np.zeros(4, dtype=int), np.array([1, 0, 2**63, 2], dtype=np.uint64)),
-    "bool": (np.zeros(3, dtype=int), np.array([True, False, True])),
-}
+_SORT_OF_VALUES_NEGATION_DOES_NOT_REVERSE = [
+    pytest.param(np.zeros(4, dtype=int), np.array([-128, 5, 0, -3], dtype=np.int8), id="int8-min"),
+    pytest.param(np.zeros(4, dtype=int), np.array([3, 1, 0, 200], dtype=np.uint8), id="uint8-zero"),
+    pytest.param(np.zeros(4, dtype=int), np.array([1, 0, 2**63, 2], dtype=np.uint64), id="uint64-zero"),
+    pytest.param(np.zeros(3, dtype=int), np.array([True, False, True]), id="bool"),
+]
 
-# the cases of the sort by name, each sorted in both orders: the labels and the values
-_SORT_CASES = {**_SORT_OF_DESCENDING_LABELS, **_SORT_WITH_NAN, **_SORT_OF_VALUES_NEGATION_DOES_NOT_REVERSE}
+# the rows of the sort, each sorted in both orders: the labels and the values
+_SORT_CASES = [
+    *_SORT_OF_DESCENDING_LABELS,
+    *_SORT_WITH_NAN,
+    *_SORT_OF_VALUES_NEGATION_DOES_NOT_REVERSE,
+]
 
 
 @pytest.mark.parametrize("reverse", [False, True], ids=["normal", "reverse"])
-@pytest.mark.parametrize("case", list(_SORT_CASES))
-def test_sort_matches_reference(impl, case, reverse):
-    group_idx, a = _SORT_CASES[case]
-    actual = impl.aggregate(group_idx, a, func="sort", reverse=reverse)
-    np.testing.assert_array_equal(np.asarray(actual), aggregate_ref(group_idx, a, func="sort", reverse=reverse))
+@pytest.mark.parametrize(("group_idx", "values"), _SORT_CASES)
+def test_sort_matches_reference(impl, group_idx, values, reverse):
+    actual = impl.aggregate(group_idx, values, func="sort", reverse=reverse)
+    np.testing.assert_array_equal(np.asarray(actual), aggregate_ref(group_idx, values, func="sort", reverse=reverse))
 
 
-# the answers checked by hand of small groups: the mean of groups never named among them; an extreme two values of
-# a group share is named by its first position, and a group never named takes the fill value
+# the answers checked by hand of small groups, each part's input bound once above its rows: the mean of groups never
+# named among them; an extreme two values of a group share is named by its first position, and a group never named
+# takes the fill value
+_in_groups_0_and_3 = functools.partial(checked, group_idx=np.array([0, 0, 0, 0, 3, 3, 3, 3]))
+_ties_in_groups_0_and_3 = functools.partial(_in_groups_0_and_3, np.array([4, 4, 3, 1, 10, 9, 9, 11]), fill_value=-1)
 _HAND_CHECKED_MEAN_AND_POSITIONS = [
-    pytest.param(
-        np.array([0, 0, 0, 0, 3, 3, 3, 3]), np.arange(8), {"func": "mean"}, [1.5, np.nan, np.nan, 5.5], id="mean"
-    ),
-    *[
-        pytest.param(
-            np.array([0, 0, 0, 0, 3, 3, 3, 3]),
-            np.array([4, 4, 3, 1, 10, 9, 9, 11]),
-            {"func": func, "fill_value": -1},
-            desired,
-            id=f"{func} of ties",
-        )
-        for func, desired in (("argmax", [0, -1, -1, 7]), ("argmin", [3, -1, -1, 5]))
-    ],
+    _in_groups_0_and_3(np.arange(8), "mean", [1.5, np.nan, np.nan, 5.5], id="mean"),
+    _ties_in_groups_0_and_3("argmax", [0, -1, -1, 7], id="argmax of ties"),
+    _ties_in_groups_0_and_3("argmin", [3, -1, -1, 5], id="argmin of ties"),
 ]
 
 # an infinity is a value of its own, and the extreme of a group of them is the infinity
+_in_three_groups = functools.partial(checked, group_idx=np.array([0, 1, 2, 0, 1, 2]), fill_value=-1)
+_negative_infinities = functools.partial(_in_three_groups, np.array([-np.inf, 0, -np.inf, -np.inf, 0, 0]))
+_positive_infinities = functools.partial(_in_three_groups, np.array([np.inf, 0, np.inf, np.inf, 0, 0]))
 _HAND_CHECKED_INFINITIES = [
-    pytest.param(np.array([0, 1, 2, 0, 1, 2]), a, {"func": func, "fill_value": -1}, desired, id=f"{func} of {name}")
-    for name, a, desired_by_func in (
-        (
-            "negative infinities",
-            np.array([-np.inf, 0, -np.inf, -np.inf, 0, 0]),
-            {"max": [-np.inf, 0, 0], "argmax": [0, 1, 5]},
-        ),
-        (
-            "positive infinities",
-            np.array([np.inf, 0, np.inf, np.inf, 0, 0]),
-            {"min": [np.inf, 0, 0], "argmin": [0, 1, 5]},
-        ),
-    )
-    for func, desired in desired_by_func.items()
+    _negative_infinities("max", [-np.inf, 0, 0], id="max of negative infinities"),
+    _negative_infinities("argmax", [0, 1, 5], id="argmax of negative infinities"),
+    _positive_infinities("min", [np.inf, 0, 0], id="min of positive infinities"),
+    _positive_infinities("argmin", [0, 1, 5], id="argmin of positive infinities"),
 ]
+
+
+def _reversed_in_a_group(values, desired, *, id):
+    """The row of the descending sort of values in one group and its result checked by hand."""
+    return checked(values, "sort", desired, group_idx=np.zeros(values.size, dtype=int), reverse=True, id=id)
+
 
 # the groups are sorted one by one, whatever the order of their labels; the descending order comes from no negation
 # of the values: the smallest value of a signed dtype survives negation as itself, a zero of an unsigned one stays
 # the smallest key, and flags cannot be negated at all
+_sort_of_descending_labels = functools.partial(
+    checked, np.array([3, 2, 1, 3, 4, 5, 5, 10, 1]), "sort", group_idx=np.array([3, 3, 3, 2, 2, 2, 1, 1, 1])
+)
 _HAND_CHECKED_SORTS = [
-    *[
-        pytest.param(
-            np.array([3, 3, 3, 2, 2, 2, 1, 1, 1]),
-            np.array([3, 2, 1, 3, 4, 5, 5, 10, 1]),
-            {"func": "sort", "reverse": reverse},
-            desired,
-            id=f"sort, reverse {reverse}",
-        )
-        for reverse, desired in ((False, [1, 2, 3, 3, 4, 5, 1, 5, 10]), (True, [3, 2, 1, 5, 4, 3, 10, 5, 1]))
-    ],
-    *[
-        pytest.param(
-            np.zeros(a.size, dtype=int), a, {"func": "sort", "reverse": True}, desired, id=f"sort reverse {name}"
-        )
-        for name, a, desired in (
-            ("int8-min", np.array([-128, 5, 0, -3], dtype=np.int8), [5, 0, -3, -128]),
-            ("uint8-zero", np.array([3, 1, 0, 200], dtype=np.uint8), [200, 3, 1, 0]),
-            ("uint64-zero", np.array([1, 0, 2**63, 2], dtype=np.uint64), [2**63, 2, 1, 0]),
-            ("bool", np.array([True, False, True]), [True, True, False]),
-        )
-    ],
+    _sort_of_descending_labels([1, 2, 3, 3, 4, 5, 1, 5, 10], reverse=False, id="sort, reverse False"),
+    _sort_of_descending_labels([3, 2, 1, 5, 4, 3, 10, 5, 1], reverse=True, id="sort, reverse True"),
+    _reversed_in_a_group(np.array([-128, 5, 0, -3], dtype=np.int8), [5, 0, -3, -128], id="sort reverse int8-min"),
+    _reversed_in_a_group(np.array([3, 1, 0, 200], dtype=np.uint8), [200, 3, 1, 0], id="sort reverse uint8-zero"),
+    _reversed_in_a_group(np.array([1, 0, 2**63, 2], dtype=np.uint64), [2**63, 2, 1, 0], id="sort reverse uint64-zero"),
+    _reversed_in_a_group(np.array([True, False, True]), [True, True, False], id="sort reverse bool"),
 ]
 
 _HAND_CHECKED_CALLS = [*_HAND_CHECKED_MEAN_AND_POSITIONS, *_HAND_CHECKED_INFINITIES, *_HAND_CHECKED_SORTS]
 
 
-@pytest.mark.parametrize(("group_idx", "a", "kwargs", "desired"), _HAND_CHECKED_CALLS)
-def test_hand_checked_answers(impl, group_idx, a, kwargs, desired):
+@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs", "desired"), _HAND_CHECKED_CALLS)
+def test_hand_checked_answers(impl, group_idx, values, func, kwargs, desired):
     """Every backend answers the values checked by hand of a small case."""
-    actual = impl.aggregate(group_idx, a, **kwargs)
+    actual = impl.aggregate(group_idx, values, func=func, **kwargs)
     np.testing.assert_array_equal(np.asarray(actual), desired)
 
 

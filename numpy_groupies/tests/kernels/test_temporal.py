@@ -173,15 +173,15 @@ def test_bare_kernel_returns_mean_and_median_of_durations_on_ticks(func):
     np.testing.assert_array_equal(actual, np.array([2, -2, "NaT"], dtype="m8[s]"))
 
 
+# a fraction of a tick and a string name no duration
+_FILLS_NAMING_NO_DURATION = [
+    pytest.param(2.5, TypeError, FILL_NOT_HELD.format(fill=2.5, fill_word="a float", result="durations"), id="fraction"),
+    pytest.param("5", TypeError, FILL_NOT_HELD.format(fill="5", fill_word="a string", result="durations"), id="string"),
+]
+
+
 @pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian", "max", "first", "sum", "cumsum"])
-@pytest.mark.parametrize(
-    ("fill_value", "error", "words"),
-    [
-        (2.5, TypeError, FILL_NOT_HELD.format(fill=2.5, fill_word="a float", result="durations")),
-        ("5", TypeError, FILL_NOT_HELD.format(fill="5", fill_word="a string", result="durations")),
-    ],
-    ids=["fraction", "string"],
-)
+@pytest.mark.parametrize(("fill_value", "error", "words"), _FILLS_NAMING_NO_DURATION)
 def test_bare_kernel_refuses_fill_naming_no_duration(func, fill_value, error, words):
     # a fraction of a tick names no duration: refused in the words of
     # aggregate()
@@ -518,9 +518,7 @@ for group in groups:
     assert int(compose_int64(*cut_mean_of_words(high, low, len(group)))) == int(exact), group
 """
     env = {**os.environ, "NUMBA_DISABLE_JIT": "1"}
-    done = subprocess.run(
-        [sys.executable, "-c", script], check=False, env=env, capture_output=True, text=True, timeout=600
-    )
+    done = subprocess.run([sys.executable, "-c", script], check=False, env=env, capture_output=True, text=True, timeout=600)
     assert done.returncode == 0, done.stderr
 
 

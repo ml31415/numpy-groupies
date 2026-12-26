@@ -5,6 +5,7 @@ neither may let it reach into a neighbouring group.  A group of nothing but
 nans is an empty group for the nan counterparts, so it takes the fill value.
 """
 
+import functools
 import itertools
 import warnings
 
@@ -13,6 +14,7 @@ import pytest
 
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
+    checked,
     deselect_when,
     fail_on_runtime_warning,
     is_numpy_dtype_for_purepy,
@@ -45,8 +47,11 @@ def test_nan_input(impl, rng, func, dtype, groups):
 )
 @pytest.mark.parametrize(
     ("dtype", "kwargs"),
-    [(np.float32, {}), (np.float32, {"dtype": np.float64}), (np.complex64, {})],
-    ids=["float32", "float32 in float64", "complex64"],
+    [
+        pytest.param(np.float32, {}, id="float32"),
+        pytest.param(np.float32, {"dtype": np.float64}, id="float32 in float64"),
+        pytest.param(np.complex64, {}, id="complex64"),
+    ],
 )
 @pytest.mark.parametrize("func", ["nansum", "nanprod", "nansumofsquares", "nancumsum", "nancumprod"])
 def test_nan_counterparts_leave_nans_out(impl, rng, func, dtype, kwargs):
@@ -93,95 +98,79 @@ def test_nan_first_last(impl, first_last, nanoffset):
     np.testing.assert_array_equal(actual, desired)
 
 
-# the answers checked by hand of small groups holding a nan: a nan of a group wins over its other values at every
-# position, as in np.min and np.max
+# the answers checked by hand of small groups holding a nan, each part's input bound once above its rows: a nan of a
+# group wins over its other values at every position, as in np.min and np.max
+_nan_in_group_0 = functools.partial(
+    checked, np.array([4, 3, np.nan, 1, 5, 9, 2, 7]), group_idx=np.array([0, 0, 0, 0, 1, 1, 1, 1]), fill_value=np.nan
+)
 _NAN_WINS_THE_EXTREME = [
-    pytest.param(
-        np.array([0, 0, 0, 0, 1, 1, 1, 1]),
-        np.array([4, 3, np.nan, 1, 5, 9, 2, 7]),
-        {"func": func, "fill_value": np.nan},
-        desired,
-        id=func,
-    )
-    for func, desired in (("min", [np.nan, 2]), ("max", [np.nan, 9]))
+    _nan_in_group_0("min", [np.nan, 2], id="min"),
+    _nan_in_group_0("max", [np.nan, 9], id="max"),
 ]
 
 # a nan in a group leaves the plain arg reductions no extreme to point at; the nan forms leave the nans out and name
 # the position in the input, and a group that is never named takes the fill value
+_filled_in_groups_0_and_3 = functools.partial(checked, group_idx=np.array([0, 0, 0, 0, 3, 3, 3, 3]), fill_value=-1)
+_nan_first_in_group_3 = functools.partial(_filled_in_groups_0_and_3, np.array([4, 4, 3, 1, np.nan, 1, 2, 3]))
+_group_3_of_nans = functools.partial(_filled_in_groups_0_and_3, np.array([4, 4, np.nan, 1, np.nan, np.nan, np.nan, np.nan]))
+_no_nan_in_groups_0_and_3 = functools.partial(_filled_in_groups_0_and_3, np.array([4, 4, 3, 1, 10, 9, 9, 11]))
 _POSITIONS_OF_GROUPS_WITH_NANS = [
-    pytest.param(np.array([0, 0, 0, 0, 3, 3, 3, 3]), a, {"func": func, "fill_value": -1}, desired, id=f"{func} {name}")
-    for name, a, desired_by_func in (
-        ("nan first", np.array([4, 4, 3, 1, np.nan, 1, 2, 3]), {"argmax": [0, -1, -1, -1], "argmin": [3, -1, -1, -1]}),
-        (
-            "group of nans",
-            np.array([4, 4, np.nan, 1, np.nan, np.nan, np.nan, np.nan]),
-            {"nanargmax": [0, -1, -1, -1], "nanargmin": [3, -1, -1, -1]},
-        ),
-        ("no nan", np.array([4, 4, 3, 1, 10, 9, 9, 11]), {"nanargmax": [0, -1, -1, 7], "nanargmin": [3, -1, -1, 5]}),
-    )
-    for func, desired in desired_by_func.items()
+    _nan_first_in_group_3("argmax", [0, -1, -1, -1], id="argmax nan first"),
+    _nan_first_in_group_3("argmin", [3, -1, -1, -1], id="argmin nan first"),
+    _group_3_of_nans("nanargmax", [0, -1, -1, -1], id="nanargmax group of nans"),
+    _group_3_of_nans("nanargmin", [3, -1, -1, -1], id="nanargmin group of nans"),
+    _no_nan_in_groups_0_and_3("nanargmax", [0, -1, -1, 7], id="nanargmax no nan"),
+    _no_nan_in_groups_0_and_3("nanargmin", [3, -1, -1, 5], id="nanargmin no nan"),
 ]
 
 # the running sum of the nan form skips the nan; the plain median and trapezoid answer it, the nan forms leave it
 # out and bridge the gap; a group without a member keeps the fill value
+_in_five_groups_with_nans = functools.partial(
+    checked,
+    np.array([1.0, 5.0, np.nan, 2.0, 8.0, 7.0, 9.0, np.nan, 3.0]),
+    group_idx=np.array([0, 0, 0, 1, 1, 2, 4, 4, 4]),
+    fill_value=-1.0,
+)
 _NAN_IN_RUNNING_SUM_MEDIAN_AND_TRAPEZOID = [
-    pytest.param(
-        [0, 0, 0, 1, 1, 0, 0],
+    checked(
         [2, 2, np.nan, 2, 2, 2, 2],
-        {"func": "nancumsum"},
+        "nancumsum",
         [2.0, 4.0, 4.0, 2.0, 4.0, 6.0, 8.0],
+        group_idx=[0, 0, 0, 1, 1, 0, 0],
         id="nancumsum",
     ),
-    *[
-        pytest.param(
-            np.array([0, 0, 0, 1, 1, 2, 4, 4, 4]),
-            np.array([1.0, 5.0, np.nan, 2.0, 8.0, 7.0, 9.0, np.nan, 3.0]),
-            {"func": func, "fill_value": -1.0},
-            desired,
-            id=func,
-        )
-        for func, desired in (
-            ("median", [np.nan, 5.0, 7.0, -1.0, np.nan]),
-            ("nanmedian", [3.0, 5.0, 7.0, -1.0, 6.0]),
-            ("trapezoid", [np.nan, 5.0, 0.0, -1.0, np.nan]),
-            ("nantrapezoid", [3.0, 5.0, 0.0, -1.0, 6.0]),
-        )
-    ],
+    _in_five_groups_with_nans("median", [np.nan, 5.0, 7.0, -1.0, np.nan], id="median"),
+    _in_five_groups_with_nans("nanmedian", [3.0, 5.0, 7.0, -1.0, 6.0], id="nanmedian"),
+    _in_five_groups_with_nans("trapezoid", [np.nan, 5.0, 0.0, -1.0, np.nan], id="trapezoid"),
+    _in_five_groups_with_nans("nantrapezoid", [3.0, 5.0, 0.0, -1.0, 6.0], id="nantrapezoid"),
 ]
 
 # numpy orders a nan as the largest value, so it ends up last, in the descending order as well
+_sort_of_nans = functools.partial(
+    checked, np.array([np.nan, 2.0, 1.0, np.nan, np.nan, 0.5]), "sort", group_idx=np.array([0, 0, 0, 0, 1, 1])
+)
 _NAN_LAST_IN_SORT = [
-    pytest.param(
-        np.array([0, 0, 0, 0, 1, 1]),
-        np.array([np.nan, 2.0, 1.0, np.nan, np.nan, 0.5]),
-        {"func": "sort", "reverse": reverse},
-        desired,
-        id=f"sort, reverse {reverse}",
-    )
-    for reverse, desired in (
-        (False, [1.0, 2.0, np.nan, np.nan, 0.5, np.nan]),
-        (True, [2.0, 1.0, np.nan, np.nan, 0.5, np.nan]),
-    )
+    _sort_of_nans([1.0, 2.0, np.nan, np.nan, 0.5, np.nan], reverse=False, id="sort, reverse False"),
+    _sort_of_nans([2.0, 1.0, np.nan, np.nan, 0.5, np.nan], reverse=True, id="sort, reverse True"),
 ]
 
 # a running extreme fills with a nan, as max and min fill a group of no row: the row of a skipped label, and a row
 # of a nan form before the first value of its group that is not nan
 _NAN_FILL_OF_RUNNING_EXTREMES = [
-    pytest.param(
-        np.array([0, -1, 1, 0]),
+    checked(
         np.array([3.0, 5.0, 7.0, 2.0]),
-        {"func": "cummax", "skip_negative_idx": True},
+        "cummax",
         [3.0, np.nan, 7.0, 3.0],
+        group_idx=np.array([0, -1, 1, 0]),
+        skip_negative_idx=True,
         id="cummax, skipped row",
     ),
-    pytest.param(
-        np.array([0, 0, 0]), np.array([np.nan, 1.0, 2.0]), {"func": "nancummax"}, [np.nan, 1.0, 2.0], id="nancummax"
-    ),
-    pytest.param(
-        np.array([0, 1, 0, 1]),
+    checked(np.array([np.nan, 1.0, 2.0]), "nancummax", [np.nan, 1.0, 2.0], group_idx=np.array([0, 0, 0]), id="nancummax"),
+    checked(
         np.array([np.nan, np.nan, 2.0, 1.0]),
-        {"func": "nancummin"},
+        "nancummin",
         [np.nan, np.nan, 2.0, 1.0],
+        group_idx=np.array([0, 1, 0, 1]),
         id="nancummin",
     ),
 ]
@@ -195,10 +184,10 @@ _HAND_CHECKED_NANS = [
 ]
 
 
-@pytest.mark.parametrize(("group_idx", "a", "kwargs", "desired"), _HAND_CHECKED_NANS)
-def test_hand_checked_answers_of_nans(impl, group_idx, a, kwargs, desired):
+@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs", "desired"), _HAND_CHECKED_NANS)
+def test_hand_checked_answers_of_nans(impl, group_idx, values, func, kwargs, desired):
     """Every backend answers the values checked by hand of a small group holding a nan."""
-    actual = impl.aggregate(group_idx, a, **kwargs)
+    actual = impl.aggregate(group_idx, values, func=func, **kwargs)
     np.testing.assert_array_equal(actual, desired)
 
 
@@ -217,9 +206,7 @@ def test_cumsum_nan(impl):
 
 @numpy_dtypes_not_purepy
 @pytest.mark.parametrize("dtype", [np.float32, float, np.complex64, complex])
-@pytest.mark.parametrize(
-    "func", ["cumsum", "nancumsum", "cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"]
-)
+@pytest.mark.parametrize("func", ["cumsum", "nancumsum", "cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"])
 @pytest.mark.parametrize("large", [2.0**60, np.inf, -np.inf, np.nan])
 def test_running_groups_are_independent(impl, dtype, func, large):
     # a value that dwarfs the others, an infinity or a nan in one group leaves

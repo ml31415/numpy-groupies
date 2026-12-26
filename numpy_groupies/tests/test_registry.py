@@ -209,8 +209,7 @@ _ALIASES = sorted(alias for alias in aliasing if isinstance(alias, str)) + sorte
     "alias",
     _ALIASES,
     ids=[
-        alias if isinstance(alias, str) else f"{'np.' if alias in _NUMPY_FUNCTIONS else ''}{alias.__name__}"
-        for alias in _ALIASES
+        alias if isinstance(alias, str) else f"{'np.' if alias in _NUMPY_FUNCTIONS else ''}{alias.__name__}" for alias in _ALIASES
     ],
 )
 def test_every_alias_matches_named_function(impl, alias):

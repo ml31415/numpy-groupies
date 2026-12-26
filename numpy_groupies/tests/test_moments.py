@@ -37,12 +37,7 @@ _INTEGERS_OF_EVERY_SIZE = [
         for func in ("skew", "nankurt")
     ),
     *(
-        (
-            func,
-            [0] * 4 + [1] * 4,
-            np.array([_INT64.min, -1, 0, _INT64.max, _INT64.min, _INT64.min, _INT64.max, 5]),
-            None,
-        )
+        (func, [0] * 4 + [1] * 4, np.array([_INT64.min, -1, 0, _INT64.max, _INT64.min, _INT64.min, _INT64.max, 5]), None)
         for func in ("skew", "nankurt")
     ),
     *(
@@ -73,10 +68,7 @@ _GROUP_CASES = [
     *((func, [0] * 4 + [1] * 8, np.array([1, 2, 3, 4, 10, 20, 30, 40, 50, 60, 70, 80]), None) for func in _MOMENTS),
     # the deviations are carried in float64, not in the dtype of the values: a
     # 0 against an origin of 100 would be a -156 in int8
-    *(
-        (func, [0] * 4 + [1] * 4, np.array([100, -100, 0, 50, -128, 127, -1, 0], dtype=np.int8), None)
-        for func in _MOMENTS
-    ),
+    *((func, [0] * 4 + [1] * 4, np.array([100, -100, 0, 50, -128, 127, -1, 0], dtype=np.int8), None) for func in _MOMENTS),
     # two values have no skewness, three no kurtosis
     ("skew", [0, 0, 1, 1, 1], np.array([1.0, 2.0, 1.0, 2.0, 5.0]), None),
     ("kurt", [0, 0, 0, 1, 1, 1, 1], np.array([1.0, 2.0, 5.0, 1.0, 2.0, 3.0, 9.0]), None),
@@ -107,11 +99,10 @@ def test_moments_of_group_match_reference(impl, func, group_idx, a, size):
 @pytest.mark.parametrize(
     ("dtype", "values"),
     [
-        (np.complex128, [1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j]),
-        (np.complex64, [1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j]),
-        (np.complex128, []),
+        pytest.param(np.complex128, [1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j], id="complex128"),
+        pytest.param(np.complex64, [1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j], id="complex64"),
+        pytest.param(np.complex128, [], id="no value"),
     ],
-    ids=["complex128", "complex64", "no value"],
 )
 @pytest.mark.parametrize("func", _MOMENTS)
 def test_complex_values_are_refused(impl, func, dtype, values):

@@ -83,14 +83,7 @@ def test_result_is_written_into_out(rng, entry, func, kind, out_dtype):
         # custom callables do not support out
         ("aggregate", lambda x: np.sum(x), _REAL, np.empty(6), NotImplementedError, OUT_ONLY_NAMED),
         # the shape of ret[group_idx] is enforced
-        (
-            "uaggregate",
-            "sum",
-            _REAL,
-            np.empty(299),
-            ValueError,
-            UNPACK_OUT_SHAPE.format(out_shape=(299,), shape=(300,)),
-        ),
+        ("uaggregate", "sum", _REAL, np.empty(299), ValueError, UNPACK_OUT_SHAPE.format(out_shape=(299,), shape=(300,))),
         (
             "uaggregate",
             "sum",

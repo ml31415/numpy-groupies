@@ -199,9 +199,7 @@ _TEMPORAL_TIMEDELTA_KERNELS = frozenset({"cumsum", "median", "nancumsum", "nanme
 @pytest.mark.parametrize("style", [FROM_PYTHON, FROM_JITTED, _THROUGH_AGGREGATE])
 @pytest.mark.parametrize("kernel_name", _FAULT_KERNELS)
 @pytest.mark.parametrize("group_idx, values, size, kernel_words, call_words", _SAME_WORDS)
-def test_every_call_refuses_input_driver_cannot_read(
-    kernel_name, style, group_idx, values, size, kernel_words, call_words
-):
+def test_every_call_refuses_input_driver_cannot_read(kernel_name, style, group_idx, values, size, kernel_words, call_words):
     """The lengths and the bounds of the labels are checked before the driver runs, in the
     words of ``validation``, by every way of calling a kernel.
     """
@@ -274,8 +272,11 @@ def _fill_caller(kernel_name):
 @pytest.mark.parametrize("style", [FROM_PYTHON, FROM_JITTED])
 @pytest.mark.parametrize(
     ("kernel_name", "result"),
-    [("argmax", "positions"), ("nanargmin", "positions"), ("len", "counts")],
-    ids=["argmax", "nanargmin", "len"],
+    [
+        pytest.param("argmax", "positions", id="argmax"),
+        pytest.param("nanargmin", "positions", id="nanargmin"),
+        pytest.param("len", "counts", id="len"),
+    ],
 )
 def test_kernel_refuses_duration_as_fill_of_position_or_count(kernel_name, result, style):
     """A kernel called on its own refuses a duration as the fill of a position

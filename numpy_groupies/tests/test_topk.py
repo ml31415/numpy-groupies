@@ -2,6 +2,8 @@
 a row per group; the sweep measures the backends against the group loop.
 """
 
+from functools import partial
+
 import numpy as np
 import pytest
 
@@ -30,6 +32,17 @@ VALUES = np.array([5.0, 9.0, 1.0, 7.0, 3.0, 4.0])
 # two groups, the second of one value
 FEW_GROUP_IDX = np.array([0, 0, 1])
 FEW_VALUES = np.array([5.0, 9.0, 4.0])
+# a group holding a nan, and a group of nothing but nans
+NAN_GROUP_IDX = np.array([0, 0, 0, 1, 1])
+NAN_VALUES = np.array([5.0, np.nan, 9.0, np.nan, np.nan])
+# dates and a NaT
+DATE_GROUP_IDX = np.array([0, 0, 0, 1])
+DATES = np.array(["2011-01-03", "NaT", "2011-01-01", "2011-01-05"], dtype="datetime64[s]")
+# groups whose values are equal at the border of the selection
+BORDER_GROUP_IDX = np.array([0, 0, 0, 0, 1, 1, 1])
+BORDER_VALUES = np.array([7.0, 7.0, 7.0, 1.0, 5.0, 5.0, 9.0])
+# labels of two dimensions
+LABELS_2D = np.array([[0, 1, 0, 1], [0, 0, 1, 1]])
 
 # the k largest values of every group by default, and the k smallest on request
 _LARGEST_AND_SMALLEST = [
@@ -48,9 +61,7 @@ _GROUPS_SHORT_OF_K = [
 # a nan is neither the largest nor the smallest value of a group: the sort of a group puts the missing values last,
 # so they are in no selection, and a group of nothing but them has no value to name at all
 _MISSING_VALUES_IN_NO_SELECTION = [
-    pytest.param(
-        np.array([0, 0, 0, 1, 1]), np.array([5.0, np.nan, 9.0, np.nan, np.nan]), {"k": 3}, id="missing values"
-    ),
+    pytest.param(NAN_GROUP_IDX, NAN_VALUES, {"k": 3}, id="missing values"),
 ]
 
 # the result keeps the dtype of the values: an integer result, which holds no nan, is filled with the zero of the
@@ -60,22 +71,15 @@ _DTYPE_OF_THE_VALUES = [
     pytest.param(FEW_GROUP_IDX, FEW_VALUES.astype(np.int32), {"k": 1}, id="dtype of values"),
     pytest.param(FEW_GROUP_IDX, FEW_VALUES.astype(np.int32), {"k": 3}, id="integers filled"),
     pytest.param(FEW_GROUP_IDX, FEW_VALUES.astype(np.float16), {"k": 1}, id="float16"),
-    pytest.param(
-        np.array([0, 0, 0, 1]),
-        np.array(["2011-01-03", "NaT", "2011-01-01", "2011-01-05"], dtype="datetime64[s]"),
-        {"k": 2},
-        id="dates",
-    ),
+    pytest.param(DATE_GROUP_IDX, DATES, {"k": 2}, id="dates"),
 ]
 
 # the k-th value of the group is the border of the selection: a group whose values are equal at the border has as
 # many of them as the selection needs, and they are values the group holds; of the smallest values the border is
 # the k-th smallest
 _BORDER_OF_THE_SELECTION = [
-    pytest.param(
-        np.array([0, 0, 0, 0, 1, 1, 1]), np.array([7.0, 7.0, 7.0, 1.0, 5.0, 5.0, 9.0]), kwargs, id=f"border, {name}"
-    )
-    for name, kwargs in (("largest", {"k": 3}), ("smallest", {"k": 2, "largest": False}))
+    pytest.param(BORDER_GROUP_IDX, BORDER_VALUES, {"k": 3}, id="border, largest"),
+    pytest.param(BORDER_GROUP_IDX, BORDER_VALUES, {"k": 2, "largest": False}, id="border, smallest"),
 ]
 
 # the calls of the topk the reference answers: labels, values and keywords
@@ -89,13 +93,14 @@ _CALLS = [
 
 
 @deselect_when(
-    lambda impl, a: is_purepy(impl) and a.dtype.kind == "M", reason="the pure python backend refuses temporal values"
+    lambda impl, values: is_purepy(impl) and values.dtype.kind == "M",
+    reason="the pure python backend refuses temporal values",
 )
-@pytest.mark.parametrize(("group_idx", "a", "kwargs"), _CALLS)
-def test_matches_the_reference(impl, group_idx, a, kwargs):
+@pytest.mark.parametrize(("group_idx", "values", "kwargs"), _CALLS)
+def test_matches_the_reference(impl, group_idx, values, kwargs):
     """Every backend answers the rows of the group loop, in its dtype."""
-    actual = impl.aggregate(group_idx, a, func="topk", **kwargs)
-    desired = aggregate_ref(group_idx, a, func="topk", **kwargs)
+    actual = impl.aggregate(group_idx, values, func="topk", **kwargs)
+    desired = aggregate_ref(group_idx, values, func="topk", **kwargs)
     np.testing.assert_array_equal(_rows(actual), desired)
     assert_requested_dtype(impl, actual, desired.dtype)
 
@@ -113,13 +118,9 @@ _K_NAMING_NO_COUNT = [
 # labels of more dimensions name their groups in more than one way, and have no place in a matrix with a row per
 # group: with a size and without (an axis of a value of more dimensions: test_fill_dtype_rule)
 _LABELS_OF_TWO_DIMENSIONS = [
-    pytest.param(np.array([[0, 1, 0, 1], [0, 0, 1, 1]]), np.arange(4.0), {"k": 1}, id="2d labels without a size"),
-    pytest.param(
-        np.array([[0, 1, 0, 1], [0, 0, 1, 1]]), np.arange(4.0), {"k": 1, "size": (2, 2)}, id="2d labels, size sequence"
-    ),
-    pytest.param(
-        np.array([[0, 1, 0, 1], [0, 0, 1, 1]]), np.arange(4.0), {"k": 1, "size": [2, 2]}, id="2d labels, size list"
-    ),
+    pytest.param(LABELS_2D, np.arange(4.0), {"k": 1}, id="2d labels without a size"),
+    pytest.param(LABELS_2D, np.arange(4.0), {"k": 1, "size": (2, 2)}, id="2d labels, size sequence"),
+    pytest.param(LABELS_2D, np.arange(4.0), {"k": 1, "size": [2, 2]}, id="2d labels, size list"),
 ]
 
 # the refusals of the topk are a rule of the call, and not of a backend: the same bad call says the same words in
@@ -127,69 +128,65 @@ _LABELS_OF_TWO_DIMENSIONS = [
 _REFUSED_CALLS = [*_K_NAMING_NO_COUNT, *_LABELS_OF_TWO_DIMENSIONS]
 
 
-@pytest.mark.parametrize(("group_idx", "a", "kwargs"), _REFUSED_CALLS)
-def test_refuses_what_the_reference_refuses(impl, group_idx, a, kwargs):
+@pytest.mark.parametrize(("group_idx", "values", "kwargs"), _REFUSED_CALLS)
+def test_refuses_what_the_reference_refuses(impl, group_idx, values, kwargs):
     """Every backend refuses what the group loop refuses, in the same words."""
     assert_refuses_alike(
-        lambda: impl.aggregate(group_idx, a, func="topk", **kwargs),
-        lambda: aggregate_ref(group_idx, a, func="topk", **kwargs),
+        lambda: impl.aggregate(group_idx, values, func="topk", **kwargs),
+        lambda: aggregate_ref(group_idx, values, func="topk", **kwargs),
     )
 
 
-# the matrices checked by hand: the largest and the smallest values of every group; the places a group has no value
-# for are filled, of a group without values all of them, and a k of zero selects nothing; a nan is in no selection;
-# an integer result is filled with zero; the border of the selection is a value the group holds
+def _matrix(values, desired, *, group_idx, id, **kwargs):
+    """The row of the call ``aggregate(group_idx, values, func="topk", **kwargs)`` and its matrix checked by hand: the
+    values and the matrix positional, the rest by keyword, the labels ``group_idx=``."""
+    return pytest.param(group_idx, values, kwargs, desired, id=id)
+
+
+# the matrices checked by hand, the input of each bound once above its rows: the largest and the smallest values of
+# every group; the places a group has no value for are filled, of a group without values all of them, and a k of
+# zero selects nothing; a nan is in no selection; an integer result is filled with zero; the border of the
+# selection is a value the group holds
+_of_the_groups = partial(_matrix, VALUES, group_idx=GROUP_IDX)
+_of_few = partial(_matrix, FEW_VALUES, group_idx=FEW_GROUP_IDX)
+_of_few_ints = partial(_matrix, FEW_VALUES.astype(np.int32), group_idx=FEW_GROUP_IDX)
+_of_the_border = partial(_matrix, BORDER_VALUES, group_idx=BORDER_GROUP_IDX)
 _HAND_CHECKED_MATRICES = [
-    pytest.param(GROUP_IDX, VALUES, {"k": 2}, [[9.0, 5.0], [7.0, 3.0], [4.0, np.nan]], id="largest"),
-    pytest.param(GROUP_IDX, VALUES, {"k": 2, "largest": False}, [[5.0, 9.0], [1.0, 3.0], [4.0, np.nan]], id="smallest"),
-    pytest.param(FEW_GROUP_IDX, FEW_VALUES, {"k": 3}, [[9.0, 5.0, np.nan], [4.0, np.nan, np.nan]], id="too few values"),
-    pytest.param(
-        FEW_GROUP_IDX[:2],
+    _of_the_groups([[9.0, 5.0], [7.0, 3.0], [4.0, np.nan]], k=2, id="largest"),
+    _of_the_groups([[5.0, 9.0], [1.0, 3.0], [4.0, np.nan]], k=2, largest=False, id="smallest"),
+    _of_few([[9.0, 5.0, np.nan], [4.0, np.nan, np.nan]], k=3, id="too few values"),
+    _matrix(
         FEW_VALUES[:2],
-        {"k": 2, "size": 3},
         [[9.0, 5.0], [np.nan, np.nan], [np.nan, np.nan]],
+        group_idx=FEW_GROUP_IDX[:2],
+        k=2,
+        size=3,
         id="group without values",
     ),
-    pytest.param(FEW_GROUP_IDX, FEW_VALUES, {"k": 0}, np.zeros((2, 0)), id="k of zero"),
-    pytest.param(
-        np.array([0, 0, 0, 1, 1]),
-        np.array([5.0, np.nan, 9.0, np.nan, np.nan]),
-        {"k": 3},
-        [[9.0, 5.0, np.nan], [np.nan, np.nan, np.nan]],
-        id="missing values",
-    ),
-    pytest.param(FEW_GROUP_IDX, FEW_VALUES.astype(np.int32), {"k": 1}, [[9], [4]], id="dtype of values"),
-    pytest.param(FEW_GROUP_IDX, FEW_VALUES.astype(np.int32), {"k": 3}, [[9, 5, 0], [4, 0, 0]], id="integers filled"),
-    pytest.param(
-        np.array([0, 0, 0, 1]),
-        np.array(["2011-01-03", "NaT", "2011-01-01", "2011-01-05"], dtype="datetime64[s]"),
-        {"k": 2},
+    _of_few(np.zeros((2, 0)), k=0, id="k of zero"),
+    _matrix(NAN_VALUES, [[9.0, 5.0, np.nan], [np.nan, np.nan, np.nan]], group_idx=NAN_GROUP_IDX, k=3, id="missing values"),
+    _of_few_ints([[9], [4]], k=1, id="dtype of values"),
+    _of_few_ints([[9, 5, 0], [4, 0, 0]], k=3, id="integers filled"),
+    _matrix(
+        DATES,
         np.array([["2011-01-03", "2011-01-01"], ["2011-01-05", "NaT"]], dtype="datetime64[s]"),
+        group_idx=DATE_GROUP_IDX,
+        k=2,
         id="dates",
     ),
-    *[
-        pytest.param(
-            np.array([0, 0, 0, 0, 1, 1, 1]),
-            np.array([7.0, 7.0, 7.0, 1.0, 5.0, 5.0, 9.0]),
-            kwargs,
-            desired,
-            id=f"border, {name}",
-        )
-        for name, kwargs, desired in (
-            ("largest", {"k": 3}, [[7.0, 7.0, 7.0], [9.0, 5.0, 5.0]]),
-            ("smallest", {"k": 2, "largest": False}, [[1.0, 7.0], [5.0, 5.0]]),
-        )
-    ],
+    _of_the_border([[7.0, 7.0, 7.0], [9.0, 5.0, 5.0]], k=3, id="border, largest"),
+    _of_the_border([[1.0, 7.0], [5.0, 5.0]], k=2, largest=False, id="border, smallest"),
 ]
 
 
 @deselect_when(
-    lambda impl, a: is_purepy(impl) and a.dtype.kind == "M", reason="the pure python backend refuses temporal values"
+    lambda impl, values: is_purepy(impl) and values.dtype.kind == "M",
+    reason="the pure python backend refuses temporal values",
 )
-@pytest.mark.parametrize(("group_idx", "a", "kwargs", "desired"), _HAND_CHECKED_MATRICES)
-def test_hand_checked_matrices(impl, group_idx, a, kwargs, desired):
+@pytest.mark.parametrize(("group_idx", "values", "kwargs", "desired"), _HAND_CHECKED_MATRICES)
+def test_hand_checked_matrices(impl, group_idx, values, kwargs, desired):
     """Every backend answers the matrix checked by hand of a small case."""
-    actual = _rows(impl.aggregate(group_idx, a, func="topk", **kwargs))
+    actual = _rows(impl.aggregate(group_idx, values, func="topk", **kwargs))
     np.testing.assert_array_equal(actual, desired)
 
 
@@ -239,9 +236,7 @@ def test_package_and_implementation_agree(impl):
 def test_function_is_the_same_as_call(impl):
     """The function of the implementation - the bare kernel of the numba one -
     and the call of the backend answer the same rows."""
-    np.testing.assert_array_equal(
-        impl.topk(GROUP_IDX, VALUES, k=2), impl.aggregate(GROUP_IDX, VALUES, func="topk", k=2)
-    )
+    np.testing.assert_array_equal(impl.topk(GROUP_IDX, VALUES, k=2), impl.aggregate(GROUP_IDX, VALUES, func="topk", k=2))
 
 
 @numba_only("out= is an argument of the numba backend")

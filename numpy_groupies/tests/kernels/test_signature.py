@@ -358,9 +358,7 @@ def _reference(name, group_idx, n_groups_requested, skip_negative_idx):
         # a value holds the empty sequence, a skipped row of the sort its own
         # value
         return aggregate_ref(group_idx, values, func=name, size=size, skip_negative_idx=skip_negative_idx, **kwargs)
-    return aggregate_ref(
-        group_idx, values, func=name, size=size, fill_value=0, skip_negative_idx=skip_negative_idx, **kwargs
-    )
+    return aggregate_ref(group_idx, values, func=name, size=size, fill_value=0, skip_negative_idx=skip_negative_idx, **kwargs)
 
 
 def _assert_matches_reference(name, actual, desired):
@@ -371,9 +369,7 @@ def _assert_matches_reference(name, actual, desired):
         for actual_group, desired_group in zip(actual, desired):
             # strict: an empty group is the empty sequence, not a scalar that
             # an empty array would broadcast against
-            np.testing.assert_array_equal(
-                actual_group, np.asarray(desired_group, dtype=actual_group.dtype), strict=True
-            )
+            np.testing.assert_array_equal(actual_group, np.asarray(desired_group, dtype=actual_group.dtype), strict=True)
         return
     np.testing.assert_allclose(actual, desired, rtol=1e-12, equal_nan=True)
 
@@ -392,10 +388,9 @@ def test_sequential_driver_resolves_n_groups_itself(name, n_groups_requested):
 @pytest.mark.parametrize(
     "group_idx, n_groups_requested, message",
     [
-        (np.array([0, -1, 1]), -1, NEGATIVE_INDICES),
-        (GROUP_IDX, 2, TOO_LARGE_FOR_SIZE.format(size=2)),
+        pytest.param(np.array([0, -1, 1]), -1, NEGATIVE_INDICES, id="negative"),
+        pytest.param(GROUP_IDX, 2, TOO_LARGE_FOR_SIZE.format(size=2), id="too-large"),
     ],
-    ids=["negative", "too-large"],
 )
 @pytest.mark.parametrize("name", sorted(_HANDLES))
 def test_sequential_driver_complains_about_indices(name, group_idx, n_groups_requested, message):

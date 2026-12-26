@@ -82,17 +82,18 @@ def _emit_asm(dispatcher):
 
 _GROUP_IDX = np.array([0, 1, 0])
 _FLOAT = np.dtype(np.float64)
+# a function that asks for the alignment, its caller, and the driver of the sum with its arguments: labels, values,
+# two groups, the dtypes of the result and of the accumulator, the fill, no skip of negative labels
+_ALIGNED_CALLS = [
+    pytest.param(_aligned_total, (_GROUP_IDX, np.ones(3), np.zeros(2)), 2, id="function"),
+    pytest.param(_caller_of_aligned_total, (_GROUP_IDX, np.ones(3), np.zeros(2)), 1, id="caller"),
+    pytest.param(
+        KERNELS["sum"].plain.driver, (_GROUP_IDX, np.ones(3), 2, _FLOAT, _FLOAT, 0.0, False), 2, id="kernel of build_kernel"
+    ),
+]
 
 
-@pytest.mark.parametrize(
-    ("compiled", "args", "n_aligned"),
-    [
-        (_aligned_total, (_GROUP_IDX, np.ones(3), np.zeros(2)), 2),
-        (_caller_of_aligned_total, (_GROUP_IDX, np.ones(3), np.zeros(2)), 1),
-        (KERNELS["sum"].plain.driver, (_GROUP_IDX, np.ones(3), 2, _FLOAT, _FLOAT, 0.0, False), 2),
-    ],
-    ids=["function", "caller", "kernel of build_kernel"],
-)
+@pytest.mark.parametrize(("compiled", "args", "n_aligned"), _ALIGNED_CALLS)
 def test_alignment_reaches_function_and_loops(compiled, args, n_aligned):
     """The function that asks for the alignment starts on a boundary of
     ``CODE_ALIGNMENT`` bytes and so does its loop; in a caller the loop does,
