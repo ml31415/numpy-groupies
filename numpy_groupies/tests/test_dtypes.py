@@ -67,23 +67,21 @@ def test_sum_bool_dtype_guess_ignores_empty_groups(impl):
 # the sums of the two largest values of the uint64 and the int64 accumulator, which wrap to the value
 # below the end of the range; the samples of a trapezoid, added in the same accumulator: they wrap there,
 # are turned into a float once (beyond 2**53) and do not wrap in their own narrow dtype, as in np.trapezoid
-_INTEGER_SUMS_IN_ACCUMULATOR = {
-    "sum uint64": ("sum", np.array([2**64 - 1, 2**64 - 1], dtype=np.uint64)),
-    "sum int64": ("sum", np.array([2**63 - 1, 2**63 - 1], dtype=np.int64)),
-    "trapezoid uint64": ("trapezoid", np.array([2**64 - 1, 1], dtype=np.uint64)),
-    "trapezoid int64": ("trapezoid", np.array([2**63 - 1, 1], dtype=np.int64)),
-    "trapezoid beyond 2**53": ("trapezoid", np.array([2**53 + 1, 2**53 + 2], dtype=np.int64)),
-    "trapezoid int8": ("trapezoid", np.array([127, 1], dtype=np.int8)),
-    "sum int32": ("sum", np.array([2**31 - 1, 2**31 - 1], dtype=np.int32)),
-    "trapezoid int32": ("trapezoid", np.array([2**31 - 1, 1], dtype=np.int32)),
-    "trapezoid uint32": ("trapezoid", np.array([2**32 - 1, 1], dtype=np.uint32)),
-}
+_INTEGER_SUMS_IN_ACCUMULATOR = [
+    pytest.param("sum", np.array([2**64 - 1, 2**64 - 1], dtype=np.uint64), id="sum uint64"),
+    pytest.param("sum", np.array([2**63 - 1, 2**63 - 1], dtype=np.int64), id="sum int64"),
+    pytest.param("trapezoid", np.array([2**64 - 1, 1], dtype=np.uint64), id="trapezoid uint64"),
+    pytest.param("trapezoid", np.array([2**63 - 1, 1], dtype=np.int64), id="trapezoid int64"),
+    pytest.param("trapezoid", np.array([2**53 + 1, 2**53 + 2], dtype=np.int64), id="trapezoid beyond 2**53"),
+    pytest.param("trapezoid", np.array([127, 1], dtype=np.int8), id="trapezoid int8"),
+    pytest.param("sum", np.array([2**31 - 1, 2**31 - 1], dtype=np.int32), id="sum int32"),
+    pytest.param("trapezoid", np.array([2**31 - 1, 1], dtype=np.int32), id="trapezoid int32"),
+    pytest.param("trapezoid", np.array([2**32 - 1, 1], dtype=np.uint32), id="trapezoid uint32"),
+]
 
 
 @not_purepy("pure python adds python integers, which do not wrap")
-@pytest.mark.parametrize(
-    ("func", "values"), list(_INTEGER_SUMS_IN_ACCUMULATOR.values()), ids=list(_INTEGER_SUMS_IN_ACCUMULATOR)
-)
+@pytest.mark.parametrize(("func", "values"), _INTEGER_SUMS_IN_ACCUMULATOR)
 def test_integer_sums_wrap_in_accumulator(impl, func, values):
     """The sums of integers, and the integer samples a trapezoid adds, wrap in the accumulator of their
     sign, as numpy's do, and are turned into a float once (pure python, with python integers, does not wrap)."""
@@ -621,8 +619,11 @@ def test_check_nton_shape_names_values_and_cells(n_values):
 
 @pytest.mark.parametrize(
     ("size", "desired"),
-    [(3, "(3,)"), ((3,), "(3,)"), (np.array([3]), "(3,)")],
-    ids=["int", "tuple", "array"],
+    [
+        pytest.param(3, "(3,)", id="int"),
+        pytest.param((3,), "(3,)", id="tuple"),
+        pytest.param(np.array([3]), "(3,)", id="array"),
+    ],
 )
 def test_check_nton_shape_names_size_in_all_forms(size, desired):
     """The size is a tuple of its dimensions, no matter how the caller wrote it."""

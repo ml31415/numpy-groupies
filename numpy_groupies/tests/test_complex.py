@@ -141,63 +141,69 @@ list_form_purepy_only = deselect_when(
 # rounded once into complex64; the positions of the nan forms beside the extreme
 # of the order, inf+infj and not inf+0j, which masks the nans
 _INF = complex(np.inf, np.inf)
-_PARTS_CASES = {
-    "cummax-imaginary-nan": ("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),
-    "cummin-imaginary-nan": ("cummin", [3 + 0j, complex(2, np.nan), 1 + 0j]),
-    "nancummax-imaginary-nan": ("nancummax", [1 + 0j, complex(2, np.nan), 3 + 0j]),
-    "nancummin-imaginary-nan": ("nancummin", [3 + 0j, complex(2, np.nan), 1 + 0j]),
-    "cumprod-infinity": ("cumprod", [_INF, _INF]),
-    "nancumprod-infinity": ("nancumprod", [_INF, _INF]),
-    "cumprod-times-infinity": ("cumprod", [2, _INF]),
-    "cumprod-nan-times-infinity": ("cumprod", [complex(np.nan, 0.5), complex(-np.inf, -0.0)]),
-    "nancumprod-nan-between": ("nancumprod", [complex(-np.inf, 0.5), complex(np.nan, 0), _INF, 1 + 0j]),
-    "nancumprod-infinity-then-nan": ("nancumprod", [_INF, complex(np.nan, 0)]),
-    "nancumprod-nan-then-negative-zero": ("nancumprod", [complex(np.nan, 0), complex(-0.0, -2.0)]),
-    "prod-infinity": ("prod", [_INF]),
-    "prod-negative-zero": ("prod", [complex(-0.0, -2.0)]),
-    "prod-imaginary-nan": ("prod", [complex(-2, np.nan)]),
-    "prod-times-infinity": ("prod", [2, _INF]),
-    "prod-nan-times-infinity": ("prod", [complex(np.nan, 0.5), complex(-np.inf, -0.0)]),
-    "nanprod-negative-zero": ("nanprod", [complex(np.nan, 0), complex(-0.0, -2.0)]),
-    "nanprod-infinity-then-nan": ("nanprod", [_INF, complex(np.nan, 0), 1 + 0j]),
-    "nanprod-infinity": ("nanprod", [_INF]),
-    "mean-real-nan": ("mean", [complex(np.nan, 1), 2 + 1j]),
-    "nanmean-real-nan": ("nanmean", [1 + 2j, complex(np.nan, 0), 3 + 1j]),
-    "trapezoid-real-nan": ("trapezoid", [complex(np.nan, 1), 2 + 1j]),
-    "trapezoid-real-nan-numpy-dx": ("trapezoid", [complex(np.nan, 1), 2 + 1j]),
-    "median-imaginary-infinity": ("median", [complex(1, np.inf), complex(3, np.inf)]),
-    "quantile-imaginary-infinity": ("quantile", [complex(1, np.inf), complex(3, np.inf)]),
-    "quantile-rounded-real-part": ("quantile", [2 + 1j, complex(4.1, -np.inf)]),
-    "sum-negative-zero": ("sum", [complex(1, -0.0), complex(1, -0.0)]),
-    "trapezoid-negative-zero": ("trapezoid", [complex(1, -0.0), complex(1, -0.0)]),
-    "nancumsum-nan-then-negative-zero": ("nancumsum", [complex(np.nan, 0), complex(1, -0.0)]),
-    "nanargmin-nan-then-largest": ("nanargmin", [complex(np.nan, 0), _INF]),
-    "nanargmax-nan-then-largest": ("nanargmax", [complex(np.nan, 0), _INF]),
-    "nanargmin-nan-then-smallest": ("nanargmin", [complex(np.nan, 0), -_INF]),
-    "nanargmax-nan-then-smallest": ("nanargmax", [complex(np.nan, 0), -_INF]),
-}
-# the own arguments of a case: fractions of the way other than a half, a spacing of numpy
-_PARTS_ARGUMENTS = {
-    "quantile-imaginary-infinity": {"q": 0.25},
-    "quantile-rounded-real-part": {"q": 0.7},
-    "trapezoid-real-nan-numpy-dx": {"dx": np.float32(0.5)},
-}
-# the cases a real number divides or scales
-_SCALED_CASES = {"mean-real-nan", "trapezoid-real-nan", "trapezoid-real-nan-numpy-dx"}
+_PARTS_CASES = [
+    pytest.param("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j], {}, id="cummax-imaginary-nan"),
+    pytest.param("cummin", [3 + 0j, complex(2, np.nan), 1 + 0j], {}, id="cummin-imaginary-nan"),
+    pytest.param("nancummax", [1 + 0j, complex(2, np.nan), 3 + 0j], {}, id="nancummax-imaginary-nan"),
+    pytest.param("nancummin", [3 + 0j, complex(2, np.nan), 1 + 0j], {}, id="nancummin-imaginary-nan"),
+    pytest.param("cumprod", [_INF, _INF], {}, id="cumprod-infinity"),
+    pytest.param("nancumprod", [_INF, _INF], {}, id="nancumprod-infinity"),
+    pytest.param("cumprod", [2, _INF], {}, id="cumprod-times-infinity"),
+    pytest.param("cumprod", [complex(np.nan, 0.5), complex(-np.inf, -0.0)], {}, id="cumprod-nan-times-infinity"),
+    pytest.param(
+        "nancumprod", [complex(-np.inf, 0.5), complex(np.nan, 0), _INF, 1 + 0j], {}, id="nancumprod-nan-between"
+    ),
+    pytest.param("nancumprod", [_INF, complex(np.nan, 0)], {}, id="nancumprod-infinity-then-nan"),
+    pytest.param("nancumprod", [complex(np.nan, 0), complex(-0.0, -2.0)], {}, id="nancumprod-nan-then-negative-zero"),
+    pytest.param("prod", [_INF], {}, id="prod-infinity"),
+    pytest.param("prod", [complex(-0.0, -2.0)], {}, id="prod-negative-zero"),
+    pytest.param("prod", [complex(-2, np.nan)], {}, id="prod-imaginary-nan"),
+    pytest.param("prod", [2, _INF], {}, id="prod-times-infinity"),
+    pytest.param("prod", [complex(np.nan, 0.5), complex(-np.inf, -0.0)], {}, id="prod-nan-times-infinity"),
+    pytest.param("nanprod", [complex(np.nan, 0), complex(-0.0, -2.0)], {}, id="nanprod-negative-zero"),
+    pytest.param("nanprod", [_INF, complex(np.nan, 0), 1 + 0j], {}, id="nanprod-infinity-then-nan"),
+    pytest.param("nanprod", [_INF], {}, id="nanprod-infinity"),
+    pytest.param("nanmean", [1 + 2j, complex(np.nan, 0), 3 + 1j], {}, id="nanmean-real-nan"),
+    pytest.param("median", [complex(1, np.inf), complex(3, np.inf)], {}, id="median-imaginary-infinity"),
+    pytest.param("quantile", [complex(1, np.inf), complex(3, np.inf)], {"q": 0.25}, id="quantile-imaginary-infinity"),
+    pytest.param("quantile", [2 + 1j, complex(4.1, -np.inf)], {"q": 0.7}, id="quantile-rounded-real-part"),
+    pytest.param("sum", [complex(1, -0.0), complex(1, -0.0)], {}, id="sum-negative-zero"),
+    pytest.param("trapezoid", [complex(1, -0.0), complex(1, -0.0)], {}, id="trapezoid-negative-zero"),
+    pytest.param("nancumsum", [complex(np.nan, 0), complex(1, -0.0)], {}, id="nancumsum-nan-then-negative-zero"),
+    pytest.param("nanargmin", [complex(np.nan, 0), _INF], {}, id="nanargmin-nan-then-largest"),
+    pytest.param("nanargmax", [complex(np.nan, 0), _INF], {}, id="nanargmax-nan-then-largest"),
+    pytest.param("nanargmin", [complex(np.nan, 0), -_INF], {}, id="nanargmin-nan-then-smallest"),
+    pytest.param("nanargmax", [complex(np.nan, 0), -_INF], {}, id="nanargmax-nan-then-smallest"),
+]
+# the cases a real number divides or scales (the own arguments of a case: fractions of the way other than a half,
+# a spacing of numpy)
+_SCALED_PARTS_CASES = [
+    pytest.param("mean", [complex(np.nan, 1), 2 + 1j], {}, id="mean-real-nan"),
+    pytest.param("trapezoid", [complex(np.nan, 1), 2 + 1j], {}, id="trapezoid-real-nan"),
+    pytest.param("trapezoid", [complex(np.nan, 1), 2 + 1j], {"dx": np.float32(0.5)}, id="trapezoid-real-nan-numpy-dx"),
+]
+# every case of an array of either complex dtype, and of a python list
+_PARTS_OF_EVERY_FORM = [
+    *[
+        pytest.param(*case.values, dtype, _ARRAY, id=f"{case.id}-{np.dtype(dtype)}-{_ARRAY}")
+        for case in [*_PARTS_CASES, *_SCALED_PARTS_CASES]
+        for dtype in (np.complex64, np.complex128)
+    ],
+    *[
+        pytest.param(*case.values, np.complex128, _LIST, id=f"{case.id}-complex128-{_LIST}")
+        for case in [*_PARTS_CASES, *_SCALED_PARTS_CASES]
+    ],
+]
 
 
 @list_form_purepy_only
 @xfail_when(
-    lambda impl, case: is_numpy(impl) and case in _SCALED_CASES,
+    lambda impl, values: is_numpy(impl) and any(values is scaled.values[1] for scaled in _SCALED_PARTS_CASES),
     reason="numpy turns the real divisor or factor into a complex one first, numpy/numpy#20332",
 )
 @pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["all-rows", "skipped-row"])
-@pytest.mark.parametrize(
-    ("case", "dtype", "form"),
-    [(case, dtype, _ARRAY) for case in _PARTS_CASES for dtype in (np.complex64, np.complex128)]
-    + [(case, np.complex128, _LIST) for case in _PARTS_CASES],
-)
-def test_complex_parts_match_reference(impl, case, dtype, form, skip_negative_idx):
+@pytest.mark.parametrize(("func", "values", "kwargs", "dtype", "form"), _PARTS_OF_EVERY_FORM)
+def test_complex_parts_match_reference(impl, func, values, kwargs, dtype, form, skip_negative_idx):
     """Each part of the answer against the group loop - a nan in one part of
     a complex value is a nan of the whole value to numpy's testing, whatever
     the other part holds, and a zero equals a negative zero, so the signs of
@@ -206,8 +212,6 @@ def test_complex_parts_match_reference(impl, case, dtype, form, skip_negative_id
     of complex numbers as in the array, which the pure python implementation
     multiplies by numpy's formula, sums from the complex zero, divides, scales
     and interpolates part by part and orders by numpy's order as well."""
-    func, values = _PARTS_CASES[case]
-    kwargs = _PARTS_ARGUMENTS.get(case, {})
     group_idx = np.zeros(len(values), dtype=int)
     if skip_negative_idx:
         group_idx = np.r_[-1, group_idx]
@@ -289,8 +293,11 @@ def test_median_of_poisoned_group(impl, a_dtype, poisoned_part):
 @list_form_purepy_only
 @pytest.mark.parametrize(
     ("a_dtype", "form"),
-    [(np.complex64, _ARRAY), (np.complex128, _ARRAY), (np.complex128, _LIST)],
-    ids=["complex64", "complex128", "complex128-list"],
+    [
+        pytest.param(np.complex64, _ARRAY, id="complex64"),
+        pytest.param(np.complex128, _ARRAY, id="complex128"),
+        pytest.param(np.complex128, _LIST, id="complex128-list"),
+    ],
 )
 @pytest.mark.parametrize("reverse", [False, True], ids=["ascending", "descending"])
 def test_sort(impl, a_dtype, form, reverse):
@@ -541,16 +548,15 @@ def test_order_functions_follow_numpy_lexicographic(impl, func, form):
 @pytest.mark.parametrize(
     ("func", "desired"),
     [
-        ("argmin", [-1, -1]),
-        ("argmax", [-1, -1]),
-        ("nanargmin", [0, 4]),
-        ("nanargmax", [3, 6]),
-        ("min", [complex(1.0, np.nan), complex(np.nan, 9.0)]),
-        ("max", [complex(1.0, np.nan), complex(np.nan, 9.0)]),
-        ("nanmin", [1 + 2j, 5 + 6j]),
-        ("nanmax", [4 + 5j, 7 + 8j]),
+        pytest.param("argmin", [-1, -1], id="argmin"),
+        pytest.param("argmax", [-1, -1], id="argmax"),
+        pytest.param("nanargmin", [0, 4], id="nanargmin"),
+        pytest.param("nanargmax", [3, 6], id="nanargmax"),
+        pytest.param("min", [complex(1.0, np.nan), complex(np.nan, 9.0)], id="min"),
+        pytest.param("max", [complex(1.0, np.nan), complex(np.nan, 9.0)], id="max"),
+        pytest.param("nanmin", [1 + 2j, 5 + 6j], id="nanmin"),
+        pytest.param("nanmax", [4 + 5j, 7 + 8j], id="nanmax"),
     ],
-    ids=["argmin", "argmax", "nanargmin", "nanargmax", "min", "max", "nanmin", "nanmax"],
 )
 def test_nan_in_one_part_of_order_functions(impl, func, desired):
     """A nan in either part is a nan of the value, wherever it sits in it; min and max propagate the value itself, as

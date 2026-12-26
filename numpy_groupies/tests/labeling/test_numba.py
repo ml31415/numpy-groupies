@@ -101,8 +101,10 @@ def threads(request):
 
 @pytest.mark.parametrize(
     ("call", "missing"),
-    [(_to_labels_jitted, "default"), (_label_every_value_jitted, "nothing")],
-    ids=["default", "missing=()"],
+    [
+        pytest.param(_to_labels_jitted, "default", id="default"),
+        pytest.param(_label_every_value_jitted, "nothing", id="missing=()"),
+    ],
 )
 @pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
 @pytest.mark.parametrize("column", [name for name in SMALL_COLUMN_NAMES if name not in NO_NUMBA_TYPE])
@@ -120,12 +122,26 @@ def test_jitted_table_growth(rng):
 @pytest.mark.parametrize(
     "call, values, words",
     [
-        (_to_labels_jitted, np.zeros((2, 2)), TO_LABELS_VALUES_NOT_1D),
-        (_to_labels_jitted, np.zeros(2, dtype=np.dtype([("a", "i8")])), TO_LABELS_NOT_COMPILED.split("{")[0]),
-        (_label_but_minus_one_jitted, np.zeros(2, dtype=np.int64), TO_LABELS_MISSING_NOT_COMPILED.split("{")[0]),
-        (_labels_of_runtime_flag_jitted, np.zeros(2), TO_LABELS_RETURN_UNIQUES_NOT_CONSTANT.split("{")[0]),
+        pytest.param(_to_labels_jitted, np.zeros((2, 2)), TO_LABELS_VALUES_NOT_1D, id="two dimensions"),
+        pytest.param(
+            _to_labels_jitted,
+            np.zeros(2, dtype=np.dtype([("a", "i8")])),
+            TO_LABELS_NOT_COMPILED.split("{")[0],
+            id="a dtype without a labeling",
+        ),
+        pytest.param(
+            _label_but_minus_one_jitted,
+            np.zeros(2, dtype=np.int64),
+            TO_LABELS_MISSING_NOT_COMPILED.split("{")[0],
+            id="missing of the caller",
+        ),
+        pytest.param(
+            _labels_of_runtime_flag_jitted,
+            np.zeros(2),
+            TO_LABELS_RETURN_UNIQUES_NOT_CONSTANT.split("{")[0],
+            id="return_uniques not constant",
+        ),
     ],
-    ids=["two dimensions", "a dtype without a labeling", "missing of the caller", "return_uniques not constant"],
 )
 def test_jitted_refuses_bad_input(call, values, words):
     with pytest.raises(nb.errors.TypingError, match=re.escape(words)):

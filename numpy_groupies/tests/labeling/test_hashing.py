@@ -95,16 +95,16 @@ def test_hash_spreads_low_bits():
 # the published test vectors of MurmurHash3_x64_128 with the
 # seed 0: the first half of the hash of the text
 _MURMUR3_VECTORS = [
-    (b"", 0x0000000000000000),
-    (b"hello", 0xCBD8A7B341BD9B02),
-    (b"hello, world", 0x342FAC623A5EBC8E),
-    (b"19 Jan 2038 at 3:14:07 AM", 0xB89E5988B737AFFC),
-    (b"The quick brown fox jumps over the lazy dog", 0xE34BBC7BBC071B6C),
-    (b"The quick brown fox jumps over the lazy dog.", 0xCD99481F9EE902C9),
+    pytest.param(b"", 0x0000000000000000, id="0"),
+    pytest.param(b"hello", 0xCBD8A7B341BD9B02, id="5"),
+    pytest.param(b"hello, world", 0x342FAC623A5EBC8E, id="12"),
+    pytest.param(b"19 Jan 2038 at 3:14:07 AM", 0xB89E5988B737AFFC, id="25"),
+    pytest.param(b"The quick brown fox jumps over the lazy dog", 0xE34BBC7BBC071B6C, id="43"),
+    pytest.param(b"The quick brown fox jumps over the lazy dog.", 0xCD99481F9EE902C9, id="44"),
 ]
 
 
-@pytest.mark.parametrize("text, first_half", _MURMUR3_VECTORS, ids=[str(len(text)) for text, _ in _MURMUR3_VECTORS])
+@pytest.mark.parametrize("text, first_half", _MURMUR3_VECTORS)
 def test_hash_pattern_murmur3_vectors(text, first_half):
     """The lengths cover no block, a tail of every half, whole blocks and a block with a tail."""
     pattern = np.frombuffer(text, dtype=np.uint8)

@@ -37,25 +37,18 @@ _COMPLEX_NANS = [np.nan + 0j, complex(1, np.nan), np.nan, 1 + 0j, complex(np.nan
     ("func", "group_idx", "a", "kwargs"),
     [
         # the values that are equal are one value, whatever their type is
-        ("nunique", [0] * 6, [1.0, 1, 1.0, 0.0, -0.0, np.nan], {}),
-        ("nunique", [0, 0, 0, 1, 1, 1], [1, 2, 2, True, False, True], {}),
+        pytest.param("nunique", [0] * 6, [1.0, 1, 1.0, 0.0, -0.0, np.nan], {}, id="equal values"),
+        pytest.param("nunique", [0, 0, 0, 1, 1, 1], [1, 2, 2, True, False, True], {}, id="integers and flags"),
         # a group of nothing but nans keeps the fill value in the nan variant,
         # as the group the labels never name does
-        ("nunique", _NAN_GROUP_IDX, _FLOAT_NANS, {"size": 4, "fill_value": 7}),
-        ("nannunique", _NAN_GROUP_IDX, _FLOAT_NANS, {"size": 4, "fill_value": 7}),
-        ("nunique", _NAN_GROUP_IDX, _COMPLEX_NANS, {"size": 4, "fill_value": 7}),
-        ("nannunique", _NAN_GROUP_IDX, _COMPLEX_NANS, {"size": 4, "fill_value": 7}),
+        pytest.param("nunique", _NAN_GROUP_IDX, _FLOAT_NANS, {"size": 4, "fill_value": 7}, id="nans"),
+        pytest.param("nannunique", _NAN_GROUP_IDX, _FLOAT_NANS, {"size": 4, "fill_value": 7}, id="nans of nan variant"),
+        pytest.param("nunique", _NAN_GROUP_IDX, _COMPLEX_NANS, {"size": 4, "fill_value": 7}, id="complex nans"),
+        pytest.param(
+            "nannunique", _NAN_GROUP_IDX, _COMPLEX_NANS, {"size": 4, "fill_value": 7}, id="complex nans of nan variant"
+        ),
         # a group without values takes the fill value
-        ("nunique", [0, 0], [1.0, 2.0], {"size": 3}),
-    ],
-    ids=[
-        "equal values",
-        "integers and flags",
-        "nans",
-        "nans of nan variant",
-        "complex nans",
-        "complex nans of nan variant",
-        "absent group",
+        pytest.param("nunique", [0, 0], [1.0, 2.0], {"size": 3}, id="absent group"),
     ],
 )
 def test_distinct_values_of_group_match_reference(impl, func, group_idx, a, kwargs):

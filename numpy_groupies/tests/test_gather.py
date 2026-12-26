@@ -25,8 +25,11 @@ from numpy_groupies.validation import DEFAULT_FILL_VALUE, check_indices_in_range
 @pytest.mark.parametrize(
     ("groups", "byteorder"),
     # labels and a result of another byte order, gathered as the native ones into the native byte order
-    [(7, "="), (1000, "="), (7, ">")],
-    ids=["few groups", "many groups", "big-endian"],
+    [
+        pytest.param(7, "=", id="few groups"),
+        pytest.param(1000, "=", id="many groups"),
+        pytest.param(7, ">", id="big-endian"),
+    ],
 )
 def test_unpack_is_the_same(impl, rng, groups, byteorder):
     """Every backend gathers the same, over labels in shuffled order and groups of equal size."""

@@ -177,10 +177,13 @@ def test_bare_kernel_returns_mean_and_median_of_durations_on_ticks(func):
 @pytest.mark.parametrize(
     ("fill_value", "error", "words"),
     [
-        (2.5, TypeError, FILL_NOT_HELD.format(fill=2.5, fill_word="a float", result="durations")),
-        ("5", TypeError, FILL_NOT_HELD.format(fill="5", fill_word="a string", result="durations")),
+        pytest.param(
+            2.5, TypeError, FILL_NOT_HELD.format(fill=2.5, fill_word="a float", result="durations"), id="fraction"
+        ),
+        pytest.param(
+            "5", TypeError, FILL_NOT_HELD.format(fill="5", fill_word="a string", result="durations"), id="string"
+        ),
     ],
-    ids=["fraction", "string"],
 )
 def test_bare_kernel_refuses_fill_naming_no_duration(func, fill_value, error, words):
     # a fraction of a tick names no duration: refused in the words of

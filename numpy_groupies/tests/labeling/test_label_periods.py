@@ -57,41 +57,37 @@ def test_label_periods_below_day():
 
 # by default a NaT is in no period: the label -1, and no start of a period, at every frequency
 _NAT_IN_NO_PERIOD = [
-    ("year", {}, [0, -1, 0, 1], ["2021", "2023"]),
-    ("quarter", {}, [0, -1, 0, 1], ["2021-04", "2023-10"]),
-    ("month", {}, [0, -1, 0, 1], ["2021-05", "2023-11"]),
-    ("week", {}, [0, -1, 0, 1], ["2021-05-03", "2023-11-20"]),
-    ("day", {}, [0, -1, 0, 1], ["2021-05-03", "2023-11-20"]),
-    ("hour", {}, [0, -1, 0, 1], ["2021-05-03T00", "2023-11-20T00"]),
+    pytest.param("year", {}, [0, -1, 0, 1], ["2021", "2023"], id="year"),
+    pytest.param("quarter", {}, [0, -1, 0, 1], ["2021-04", "2023-10"], id="quarter"),
+    pytest.param("month", {}, [0, -1, 0, 1], ["2021-05", "2023-11"], id="month"),
+    pytest.param("week", {}, [0, -1, 0, 1], ["2021-05-03", "2023-11-20"], id="week"),
+    pytest.param("day", {}, [0, -1, 0, 1], ["2021-05-03", "2023-11-20"], id="day"),
+    pytest.param("hour", {}, [0, -1, 0, 1], ["2021-05-03T00", "2023-11-20T00"], id="hour"),
 ]
 # missing= of the caller replaces the default; a date is compared before the dates are cut to their periods, so a day
 # of a month no row has takes no row of the month
+_NAT_AND_A_DATE = [np.datetime64("NaT", "s"), np.datetime64("2023-11-20T00:00", "m")]
 _NAMED_BY_THE_CALLER = [
-    ("month", {"missing": ()}, [0, 2, 0, 1], ["2021-05", "2023-11", "NaT"]),
-    ("month", {"missing": np.datetime64("2021-05-17")}, [0, 2, 0, 1], ["2021-05", "2023-11", "NaT"]),
-    ("month", {"missing": np.datetime64("2021-05-03")}, [-1, 1, -1, 0], ["2023-11", "NaT"]),
-    (
+    pytest.param("month", {"missing": ()}, [0, 2, 0, 1], ["2021-05", "2023-11", "NaT"], id="nothing"),
+    pytest.param(
         "month",
-        {"missing": [np.datetime64("NaT", "s"), np.datetime64("2023-11-20T00:00", "m")]},
-        [0, -1, 0, -1],
-        ["2021-05"],
+        {"missing": np.datetime64("2021-05-17")},
+        [0, 2, 0, 1],
+        ["2021-05", "2023-11", "NaT"],
+        id="a day no row has",
     ),
+    pytest.param("month", {"missing": np.datetime64("2021-05-03")}, [-1, 1, -1, 0], ["2023-11", "NaT"], id="a day"),
+    pytest.param("month", {"missing": _NAT_AND_A_DATE}, [0, -1, 0, -1], ["2021-05"], id="NaT and a date"),
     # a date of python is the one of numpy
-    ("month", {"missing": datetime.date(2021, 5, 3)}, [-1, 1, -1, 0], ["2023-11", "NaT"]),
+    pytest.param(
+        "month", {"missing": datetime.date(2021, 5, 3)}, [-1, 1, -1, 0], ["2023-11", "NaT"], id="a date of python"
+    ),
 ]
 
 
 @pytest.mark.parametrize(
     ("freq", "kwargs", "labels", "starts"),
     [*_NAT_IN_NO_PERIOD, *_NAMED_BY_THE_CALLER],
-    ids=[
-        *(row[0] for row in _NAT_IN_NO_PERIOD),
-        "nothing",
-        "a day no row has",
-        "a day",
-        "NaT and a date",
-        "a date of python",
-    ],
 )
 def test_label_periods_missing(freq, kwargs, labels, starts):
     dates = np.array(["2021-05-03", "NaT", "2021-05-03", "2023-11-20"], dtype="datetime64[D]")

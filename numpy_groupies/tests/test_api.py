@@ -287,16 +287,16 @@ def test_scalar_input(impl, func, value):
 
 # sequences of numpy scalars and of strings, each of a dtype with a path of its own
 _SEQUENCES = [
-    ("sum", [np.float16(1.5), np.float16(2), np.float16(3)]),
-    ("max", [np.datetime64(1, "D"), np.datetime64("NaT", "D"), np.datetime64(3, "D")]),
-    ("sum", [np.timedelta64(1, "s"), np.timedelta64(2, "s"), np.timedelta64(3, "s")]),
-    ("len", ["a", "bb", "c"]),
-    ("mean", (np.longdouble(2**53 + 1), np.longdouble(-(2**53)), np.longdouble(3))),
+    pytest.param("sum", [np.float16(1.5), np.float16(2), np.float16(3)], id="float16"),
+    pytest.param("max", [np.datetime64(1, "D"), np.datetime64("NaT", "D"), np.datetime64(3, "D")], id="datetime64"),
+    pytest.param("sum", [np.timedelta64(1, "s"), np.timedelta64(2, "s"), np.timedelta64(3, "s")], id="timedelta64"),
+    pytest.param("len", ["a", "bb", "c"], id="str"),
+    pytest.param("mean", (np.longdouble(2**53 + 1), np.longdouble(-(2**53)), np.longdouble(3)), id="longdouble"),
 ]
 
 
 @not_purepy("pure python answers the python values of a sequence, not the array numpy reads of it")
-@pytest.mark.parametrize(("func", "values"), _SEQUENCES, ids=[type(values[0]).__name__ for _, values in _SEQUENCES])
+@pytest.mark.parametrize(("func", "values"), _SEQUENCES)
 def test_sequence_of_values_is_answered_as_its_array(impl, func, values):
     """A list or a tuple of values is answered as the array numpy reads of it, whatever its dtype."""
     group_idx = np.array([0, 0, 2])
@@ -455,8 +455,10 @@ def _first_two_values(x):
 
 @pytest.mark.parametrize(
     ("func", "error"),
-    [(_unknown_attribute, AttributeError), (_first_two_values, ValueError)],
-    ids=["fails to compile", "tuple result"],
+    [
+        pytest.param(_unknown_attribute, AttributeError, id="fails to compile"),
+        pytest.param(_first_two_values, ValueError, id="tuple result"),
+    ],
 )
 @deselect_when(
     lambda impl, func: is_purepy(impl) and func is _first_two_values,
@@ -764,8 +766,11 @@ def test_pure_python_path_computes_exactly(values, func, kwargs, desired):
 
 @pytest.mark.parametrize(
     ("values", "func"),
-    [([2**1100, 1.5], "sum"), ([2**1100, 1j], "sum"), ([1j, -(2**1100)], "len")],
-    ids=["float", "complex", "complex first, len"],
+    [
+        pytest.param([2**1100, 1.5], "sum", id="float"),
+        pytest.param([2**1100, 1j], "sum", id="complex"),
+        pytest.param([1j, -(2**1100)], "len", id="complex first, len"),
+    ],
 )
 def test_pure_python_path_refuses_integer_beyond_floats(values, func):
     """A python int beyond the floats among floats or complex numbers, which are computed in floats, is out of
@@ -778,11 +783,10 @@ def test_pure_python_path_refuses_integer_beyond_floats(values, func):
 @pytest.mark.parametrize(
     ("group_idx", "size"),
     [
-        ([0, 1], np.array(3)),
-        ([0, 1], np.array(3.0)),
-        (np.array([[0, 1], [0, 1]]), np.array([3, 2])),
+        pytest.param([0, 1], np.array(3), id="0-d"),
+        pytest.param([0, 1], np.array(3.0), id="0-d of floats"),
+        pytest.param(np.array([[0, 1], [0, 1]]), np.array([3, 2]), id="1-d of labels of two dimensions"),
     ],
-    ids=["0-d", "0-d of floats", "1-d of labels of two dimensions"],
 )
 def test_pure_python_path_refuses_array_as_size(group_idx, size):
     """An array of numpy is no size here, of any dimension and dtype, before the labels are looked at."""
@@ -831,18 +835,14 @@ def test_out_argument_is_of_numba_backend(impl):
 # combos are dropped here at the collection, where they show up as
 # deselected instead of as a skip at the runtime
 _FILL_CASES = [
-    (func, fill)
+    pytest.param(func, fill, id=f"{func}-{fill}")
     for func in default_fill_funcs
     for fill in (0, np.nan)
     if fill != default_fill_value(func, np.float64) or fill != fill
 ]
 
 
-@pytest.mark.parametrize(
-    ("func", "fill_value"),
-    _FILL_CASES,
-    ids=[f"{func}-{fill}" for func, fill in _FILL_CASES],
-)
+@pytest.mark.parametrize(("func", "fill_value"), _FILL_CASES)
 def test_fill_value_matches_group_loop(impl, func, fill_value, block):
     """An absent group takes the fill value as the group loop fills it; a nan for a count,
     a flag or a position is refused before anything is computed."""
@@ -865,13 +865,12 @@ _TOTAL_FLOATS = np.array([1.0, 2.0, 4.0, 8.0])
 @pytest.mark.parametrize(
     ("values", "dtype", "desired"),
     [
-        (_TOTAL_INTEGERS, None, [3.0, np.nan, 12.0]),
-        (_TOTAL_FLOATS, None, [3.0, np.nan, 12.0]),
+        pytest.param(_TOTAL_INTEGERS, None, [3.0, np.nan, 12.0], id="integers"),
+        pytest.param(_TOTAL_FLOATS, None, [3.0, np.nan, 12.0], id="floats"),
         # a numpy scalar type is read as its dtype
-        (_TOTAL_FLOATS, np.float32, [3.0, np.nan, 12.0]),
-        (_TOTAL_FLOATS, np.complex64, [3.0, complex(np.nan, np.nan), 12.0]),
+        pytest.param(_TOTAL_FLOATS, np.float32, [3.0, np.nan, 12.0], id="float32 scalar type"),
+        pytest.param(_TOTAL_FLOATS, np.complex64, [3.0, complex(np.nan, np.nan), 12.0], id="complex64 scalar type"),
     ],
-    ids=["integers", "floats", "float32 scalar type", "complex64 scalar type"],
 )
 @numpy_dtypes_not_purepy
 def test_callable_of_caller_fills_absent_group_like_result(impl, values, dtype, desired):

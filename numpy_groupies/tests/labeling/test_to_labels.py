@@ -46,22 +46,26 @@ def _missing_kwargs(missing):
 
 
 # every column with the default (the missing values of numpy and python) and with missing=() (every value labeled)
-_EVERY_COLUMN = [(column, missing) for missing in ("default", "nothing") for column in SMALL_COLUMN_NAMES]
+_EVERY_COLUMN = [
+    pytest.param(column, missing, id=f"{column}-{missing}")
+    for missing in ("default", "nothing")
+    for column in SMALL_COLUMN_NAMES
+]
 # a missing= of the caller replaces the default, asked of a column where its values occur
 _NAMED_BY_THE_CALLER = [
-    ("objects with missing", "None"),
-    ("float64", "None"),
-    ("int64", "-1"),
-    ("int64", "-1 and 0"),
-    ("int64", "-1 and 0 of a range"),
-    ("float zeros and nans", "nan alone"),
-    ("objects with missing", "nan and NaT"),
-    ("datetime64[D]", "nan and NaT"),
-    ("unicode with empty", "empty string"),
-    ("unicode with empty", "strings and nan"),
-    ("datetime64[D]", "a date"),
+    pytest.param("objects with missing", "None", id="objects with missing-None"),
+    pytest.param("float64", "None", id="float64-None"),
+    pytest.param("int64", "-1", id="int64--1"),
+    pytest.param("int64", "-1 and 0", id="int64--1 and 0"),
+    pytest.param("int64", "-1 and 0 of a range", id="int64--1 and 0 of a range"),
+    pytest.param("float zeros and nans", "nan alone", id="float zeros and nans-nan alone"),
+    pytest.param("objects with missing", "nan and NaT", id="objects with missing-nan and NaT"),
+    pytest.param("datetime64[D]", "nan and NaT", id="datetime64[D]-nan and NaT"),
+    pytest.param("unicode with empty", "empty string", id="unicode with empty-empty string"),
+    pytest.param("unicode with empty", "strings and nan", id="unicode with empty-strings and nan"),
+    pytest.param("datetime64[D]", "a date", id="datetime64[D]-a date"),
     # a value that cannot occur in the dtype is none of its values
-    ("float64", "empty string"),
+    pytest.param("float64", "empty string", id="float64-empty string"),
 ]
 
 
@@ -116,7 +120,6 @@ _NON_NATIVE_WORDS = re.escape(str(byte_order_refusal(_NON_NATIVE_INT64)))
 @pytest.mark.parametrize(
     ("column", "missing"),
     [*_EVERY_COLUMN, *_NAMED_BY_THE_CALLER],
-    ids=[f"{column}-{missing}" for column, missing in [*_EVERY_COLUMN, *_NAMED_BY_THE_CALLER]],
 )
 def test_to_labels_matches_reference(impl, small_columns, small_column_labels, column, sort, missing):
     """Every dtype, with the values that are awkward in it: the labels and the values of the labels
@@ -160,18 +163,14 @@ def test_argsort_values_of_distinct_values(values):
 
 # the labels by default, the labeling of the labels and the uniques with return_uniques=True
 _FORMS_OF_A_LIST = [
-    ({}, [0, 1, 0, 2]),
-    ({"sort": True}, [1, 0, 1, 2]),
-    ({"return_uniques": True}, ([0, 1, 0, 2], ["b", "a", "c"])),
-    ({"sort": True, "return_uniques": True}, ([1, 0, 1, 2], ["a", "b", "c"])),
+    pytest.param({}, [0, 1, 0, 2], id="first appearance"),
+    pytest.param({"sort": True}, [1, 0, 1, 2], id="sorted"),
+    pytest.param({"return_uniques": True}, ([0, 1, 0, 2], ["b", "a", "c"]), id="first appearance with uniques"),
+    pytest.param({"sort": True, "return_uniques": True}, ([1, 0, 1, 2], ["a", "b", "c"]), id="sorted with uniques"),
 ]
 
 
-@pytest.mark.parametrize(
-    ("kwargs", "desired"),
-    _FORMS_OF_A_LIST,
-    ids=["first appearance", "sorted", "first appearance with uniques", "sorted with uniques"],
-)
+@pytest.mark.parametrize(("kwargs", "desired"), _FORMS_OF_A_LIST)
 def test_to_labels_of_list(impl, kwargs, desired):
     actual = impl.to_labels(["b", "a", "b", "c"], **kwargs)
     assert isinstance(actual, Labeling) is kwargs.get("return_uniques", False)
@@ -210,30 +209,42 @@ def test_to_labels_objects(impl):
 @pytest.mark.parametrize(
     ("values", "kwargs", "error", "words"),
     [
-        (np.array(["b", None, "a"], dtype=object), {"sort": True, "missing": ()}, TypeError, "not supported between"),
-        (np.array([[1], "a"], dtype=object), {}, TypeError, "unhashable"),
-        ([[1, 2], [3, 4]], {}, ValueError, "1d"),
+        pytest.param(
+            np.array(["b", None, "a"], dtype=object),
+            {"sort": True, "missing": ()},
+            TypeError,
+            "not supported between",
+            id="sort of uncomparable objects",
+        ),
+        pytest.param(np.array([[1], "a"], dtype=object), {}, TypeError, "unhashable", id="unhashable objects"),
+        pytest.param([[1, 2], [3, 4]], {}, ValueError, "1d", id="2d"),
         # a dtype of a non-native byte order, as aggregate refuses it, before the values are looked at
-        (np.array([1.0, 2.0, 1.0]), {"dtype": _NON_NATIVE_INT64}, ValueError, _NON_NATIVE_WORDS),
-        ([[1, 2], [3, 4]], {"dtype": _NON_NATIVE_INT64}, ValueError, _NON_NATIVE_WORDS),
+        pytest.param(
+            np.array([1.0, 2.0, 1.0]),
+            {"dtype": _NON_NATIVE_INT64},
+            ValueError,
+            _NON_NATIVE_WORDS,
+            id="non-native dtype",
+        ),
+        pytest.param(
+            [[1, 2], [3, 4]], {"dtype": _NON_NATIVE_INT64}, ValueError, _NON_NATIVE_WORDS, id="non-native dtype of 2d"
+        ),
         # and a dtype that is no integer dtype
-        ([[1, 2], [3, 4]], {"dtype": np.float64}, TypeError, re.escape(LABELS_DTYPE_NOT_INTEGER.split("{")[0])),
+        pytest.param(
+            [[1, 2], [3, 4]],
+            {"dtype": np.float64},
+            TypeError,
+            re.escape(LABELS_DTYPE_NOT_INTEGER.split("{")[0]),
+            id="float dtype of 2d",
+        ),
         # the label -1 of a missing value in an unsigned dtype
-        (
+        pytest.param(
             np.array([1.0, np.nan]),
             {"dtype": np.uint16},
             npg.OutOfRangeError,
             re.escape(LABEL_OF_MISSING_NOT_UNSIGNED.format(dtype=np.dtype(np.uint16))),
+            id="missing value in unsigned dtype",
         ),
-    ],
-    ids=[
-        "sort of uncomparable objects",
-        "unhashable objects",
-        "2d",
-        "non-native dtype",
-        "non-native dtype of 2d",
-        "float dtype of 2d",
-        "missing value in unsigned dtype",
     ],
 )
 def test_to_labels_refuses(impl, values, kwargs, error, words):
@@ -288,14 +299,14 @@ def test_to_labels_refuses_dtype_that_is_no_integer_one(impl, dtype):
 
 # the keywords of factorize are the ones of to_labels but return_uniques
 _FACTORIZED = [
-    ("float64", {}),
-    ("unicode", {"sort": True}),
-    ("objects with missing", {"missing": ()}),
-    ("int64", {"missing": -1, "dtype": np.int32}),
+    pytest.param("float64", {}, id="float64"),
+    pytest.param("unicode", {"sort": True}, id="unicode"),
+    pytest.param("objects with missing", {"missing": ()}, id="objects with missing"),
+    pytest.param("int64", {"missing": -1, "dtype": np.int32}, id="int64"),
 ]
 
 
-@pytest.mark.parametrize(("column", "kwargs"), _FACTORIZED, ids=[column for column, _ in _FACTORIZED])
+@pytest.mark.parametrize(("column", "kwargs"), _FACTORIZED)
 def test_factorize_is_to_labels_with_uniques(impl, small_columns, column, kwargs):
     """``factorize`` is always the labeling, as ``to_labels(..., return_uniques=True)`` returns it."""
     actual = impl.factorize(small_columns[column], **kwargs)

@@ -107,11 +107,10 @@ def test_moments_of_group_match_reference(impl, func, group_idx, a, size):
 @pytest.mark.parametrize(
     ("dtype", "values"),
     [
-        (np.complex128, [1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j]),
-        (np.complex64, [1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j]),
-        (np.complex128, []),
+        pytest.param(np.complex128, [1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j], id="complex128"),
+        pytest.param(np.complex64, [1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j], id="complex64"),
+        pytest.param(np.complex128, [], id="no value"),
     ],
-    ids=["complex128", "complex64", "no value"],
 )
 @pytest.mark.parametrize("func", _MOMENTS)
 def test_complex_values_are_refused(impl, func, dtype, values):

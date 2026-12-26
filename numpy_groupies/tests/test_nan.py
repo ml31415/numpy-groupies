@@ -46,8 +46,11 @@ def test_nan_input(impl, rng, func, dtype, groups):
 )
 @pytest.mark.parametrize(
     ("dtype", "kwargs"),
-    [(np.float32, {}), (np.float32, {"dtype": np.float64}), (np.complex64, {})],
-    ids=["float32", "float32 in float64", "complex64"],
+    [
+        pytest.param(np.float32, {}, id="float32"),
+        pytest.param(np.float32, {"dtype": np.float64}, id="float32 in float64"),
+        pytest.param(np.complex64, {}, id="complex64"),
+    ],
 )
 @pytest.mark.parametrize("func", ["nansum", "nanprod", "nansumofsquares", "nancumsum", "nancumprod"])
 def test_nan_counterparts_leave_nans_out(impl, rng, func, dtype, kwargs):

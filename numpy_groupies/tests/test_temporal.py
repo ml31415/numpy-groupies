@@ -431,12 +431,19 @@ def test_nan_argreductions_of_temporal_group_skip_nat(impl):
         # a group that holds nothing but NaT has nothing to name, and answers
         # the fill value - like the plain forms of a group without any item;
         # the group 1 names the positions of its extremes
-        ([0, 0, 1, 1], ["NaT", "NaT", "2020-01-01", "2020-02-01"], [-1, 2], [-1, 3]),
+        pytest.param(
+            [0, 0, 1, 1], ["NaT", "NaT", "2020-01-01", "2020-02-01"], [-1, 2], [-1, 3], id="group of NaT alone"
+        ),
         # the positions are the ones of the input - the NaT at the position 3
         # is skipped, and does not shift the positions behind it
-        ([0, 0, 1, 1, 1], ["NaT", "2020-01-01", "2020-03-01", "NaT", "2020-02-01"], [1, 4], [1, 2]),
+        pytest.param(
+            [0, 0, 1, 1, 1],
+            ["NaT", "2020-01-01", "2020-03-01", "NaT", "2020-02-01"],
+            [1, 4],
+            [1, 2],
+            id="positions of input",
+        ),
     ],
-    ids=["group of NaT alone", "positions of input"],
 )
 def test_nan_argreductions_of_temporal_group_name_positions_of_input(impl, group_idx, a, desired_min, desired_max):
     group_idx = np.array(group_idx)

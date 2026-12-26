@@ -224,18 +224,17 @@ def test_running_functions_match_reference(impl, func, values, call):
 
 # a negative zero alone in its group: the running sum and product start at it,
 # 0 + -0.0 and (1+0j) * (-0-2j) would lose its sign
-_SIGNED_ZEROS = {
-    "float64": np.array([-0.0]),
-    "float32": np.array([-0.0], dtype=np.float32),
-    "complex128": np.array([complex(-0.0, -2.0)]),
-    "complex64": np.array([complex(-0.0, -0.0)], dtype=np.complex64),
-}
+_SIGNED_ZEROS = [
+    pytest.param(np.array([-0.0]), id="float64"),
+    pytest.param(np.array([-0.0], dtype=np.float32), id="float32"),
+    pytest.param(np.array([complex(-0.0, -2.0)]), id="complex128"),
+    pytest.param(np.array([complex(-0.0, -0.0)], dtype=np.complex64), id="complex64"),
+]
 
 
-@pytest.mark.parametrize("values", list(_SIGNED_ZEROS))
+@pytest.mark.parametrize("a", _SIGNED_ZEROS)
 @pytest.mark.parametrize("func", ["cumsum", "nancumsum", "cumprod", "nancumprod"])
-def test_running_value_keeps_the_sign_of_a_zero(impl, func, values):
-    a = _SIGNED_ZEROS[values]
+def test_running_value_keeps_the_sign_of_a_zero(impl, func, a):
     group_idx = np.zeros(a.size, dtype=int)
     actual = np.asarray(impl.aggregate(group_idx, a, func=func), dtype=a.dtype)
     desired = aggregate_ref(group_idx, a, func=func)
@@ -246,34 +245,42 @@ def test_running_value_keeps_the_sign_of_a_zero(impl, func, values):
 
 # the samples of a trapezoid are integrated in the order they appear in: one sample integrates to zero, a group
 # without one takes the fill
-_FINITE_SAMPLES = {"finite": ([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, 2.0, 2.0, 8.0, 7.0, 9.0, 3.0, 4.0])}
+_FINITE_SAMPLES = [
+    pytest.param([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, 2.0, 2.0, 8.0, 7.0, 9.0, 3.0, 4.0], id="finite"),
+]
 
 # a nan inside a group and last in one: the plain form answers nan, the nan form leaves it out
-_NAN_SAMPLES = {"nan": ([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, np.nan, 2.0, 8.0, 7.0, 9.0, np.nan, 3.0])}
+_NAN_SAMPLES = [
+    pytest.param([0, 0, 0, 1, 1, 2, 4, 4, 4], [1.0, 5.0, np.nan, 2.0, 8.0, 7.0, 9.0, np.nan, 3.0], id="nan"),
+]
 
 # an infinity first, last, at both ends of one sign and of both, alone, between finite samples and beside a nan,
 # which the nan form leaves out
-_INFINITE_SAMPLES = {
-    "infinity first": ([0, 1, 0, 1, 1, 3], [np.inf, -np.inf, 7.0, 1.0, 2.0, 5.0]),
-    "infinity last": ([0, 1, 0, 1, 1, 3], [7.0, 1.0, np.inf, 2.0, -np.inf, 5.0]),
-    "infinities at both ends": ([0, 0, 1, 1, 0, 1, 3], [np.inf, 1.0, -np.inf, 2.0, np.inf, -np.inf, 5.0]),
-    "opposite infinities at the ends": ([0, 0, 0, 1, 1, 3], [np.inf, 1.0, -np.inf, -np.inf, np.inf, 5.0]),
-    "infinity alone": ([0, 1, 1, 3], [np.inf, -np.inf, 3.0, 5.0]),
-    "infinity between": ([0, 0, 0, 1, 1, 1, 1, 3], [1.0, np.inf, 2.0, 1.0, -np.inf, np.inf, 2.0, 5.0]),
-    "infinity beside a nan": ([0, 0, 0, 1, 1, 1, 3], [np.nan, 3.0, np.inf, np.inf, np.nan, -np.inf, 5.0]),
-}
+_INFINITE_SAMPLES = [
+    pytest.param([0, 1, 0, 1, 1, 3], [np.inf, -np.inf, 7.0, 1.0, 2.0, 5.0], id="infinity first"),
+    pytest.param([0, 1, 0, 1, 1, 3], [7.0, 1.0, np.inf, 2.0, -np.inf, 5.0], id="infinity last"),
+    pytest.param([0, 0, 1, 1, 0, 1, 3], [np.inf, 1.0, -np.inf, 2.0, np.inf, -np.inf, 5.0], id="infinities at the ends"),
+    pytest.param([0, 0, 0, 1, 1, 3], [np.inf, 1.0, -np.inf, -np.inf, np.inf, 5.0], id="opposite infinities"),
+    pytest.param([0, 1, 1, 3], [np.inf, -np.inf, 3.0, 5.0], id="infinity alone"),
+    pytest.param([0, 0, 0, 1, 1, 1, 1, 3], [1.0, np.inf, 2.0, 1.0, -np.inf, np.inf, 2.0, 5.0], id="infinity between"),
+    pytest.param([0, 0, 0, 1, 1, 1, 3], [np.nan, 3.0, np.inf, np.inf, np.nan, -np.inf, 5.0], id="infinity by a nan"),
+]
 
 # the cases of the trapezoid by name: the labels and the samples
-_TRAPEZOID_CASES = {**_FINITE_SAMPLES, **_NAN_SAMPLES, **_INFINITE_SAMPLES}
+_TRAPEZOID_CASES = [
+    *_FINITE_SAMPLES,
+    *_NAN_SAMPLES,
+    *_INFINITE_SAMPLES,
+]
 
 
 @pytest.mark.parametrize("dx", [1.0, -2.0, 0.0])
 @pytest.mark.parametrize("func", ["trapezoid", "nantrapezoid"])
-@pytest.mark.parametrize("case", list(_TRAPEZOID_CASES))
-def test_trapezoid_matches_reference(impl, case, func, dx):
+@pytest.mark.parametrize(("group_idx", "a"), _TRAPEZOID_CASES)
+def test_trapezoid_matches_reference(impl, group_idx, a, func, dx):
     """The trapezoidal integral of every group against the group loop: an infinity at an end of a group is its
     integral, a nan where the opposite infinity is among its samples too or ``dx`` is 0."""
-    group_idx, a = (np.array(values) for values in _TRAPEZOID_CASES[case])
+    group_idx, a = np.array(group_idx), np.array(a)
     actual = impl.aggregate(group_idx, a, func=func, dx=dx, fill_value=-1.0)
     with np.errstate(all="ignore"):
         desired = aggregate_ref(group_idx, a, func=func, dx=dx, fill_value=-1.0)
@@ -281,31 +288,36 @@ def test_trapezoid_matches_reference(impl, case, func, dx):
 
 
 # the groups are sorted one by one, whatever the order of their labels
-_SORT_OF_DESCENDING_LABELS = {
-    "groups descending": (np.array([3, 3, 3, 2, 2, 2, 1, 1, 1]), np.array([3, 2, 1, 3, 4, 5, 5, 10, 1]))
-}
+_SORT_OF_DESCENDING_LABELS = [
+    pytest.param(np.array([3, 3, 3, 2, 2, 2, 1, 1, 1]), np.array([3, 2, 1, 3, 4, 5, 5, 10, 1]), id="groups descending"),
+]
 
 # a nan, which numpy orders as the largest value, is last in its group whatever the order - the descending pass
 # flips the ordered part of a group alone, and the builtin sorted of pure python compares a nan neither way
-_SORT_WITH_NAN = {"nan": (np.array([0, 0, 0, 0, 1, 1]), np.array([np.nan, 2.0, 1.0, np.nan, np.nan, 0.5]))}
+_SORT_WITH_NAN = [
+    pytest.param(np.array([0, 0, 0, 0, 1, 1]), np.array([np.nan, 2.0, 1.0, np.nan, np.nan, 0.5]), id="nan"),
+]
 
 # values whose order cannot be reversed by negating them: the smallest value of a signed dtype survives negation as
 # itself, a zero of an unsigned one stays the smallest key, and flags cannot be negated at all
-_SORT_OF_VALUES_NEGATION_DOES_NOT_REVERSE = {
-    "int8-min": (np.zeros(4, dtype=int), np.array([-128, 5, 0, -3], dtype=np.int8)),
-    "uint8-zero": (np.zeros(4, dtype=int), np.array([3, 1, 0, 200], dtype=np.uint8)),
-    "uint64-zero": (np.zeros(4, dtype=int), np.array([1, 0, 2**63, 2], dtype=np.uint64)),
-    "bool": (np.zeros(3, dtype=int), np.array([True, False, True])),
-}
+_SORT_OF_VALUES_NEGATION_DOES_NOT_REVERSE = [
+    pytest.param(np.zeros(4, dtype=int), np.array([-128, 5, 0, -3], dtype=np.int8), id="int8-min"),
+    pytest.param(np.zeros(4, dtype=int), np.array([3, 1, 0, 200], dtype=np.uint8), id="uint8-zero"),
+    pytest.param(np.zeros(4, dtype=int), np.array([1, 0, 2**63, 2], dtype=np.uint64), id="uint64-zero"),
+    pytest.param(np.zeros(3, dtype=int), np.array([True, False, True]), id="bool"),
+]
 
 # the cases of the sort by name, each sorted in both orders: the labels and the values
-_SORT_CASES = {**_SORT_OF_DESCENDING_LABELS, **_SORT_WITH_NAN, **_SORT_OF_VALUES_NEGATION_DOES_NOT_REVERSE}
+_SORT_CASES = [
+    *_SORT_OF_DESCENDING_LABELS,
+    *_SORT_WITH_NAN,
+    *_SORT_OF_VALUES_NEGATION_DOES_NOT_REVERSE,
+]
 
 
 @pytest.mark.parametrize("reverse", [False, True], ids=["normal", "reverse"])
-@pytest.mark.parametrize("case", list(_SORT_CASES))
-def test_sort_matches_reference(impl, case, reverse):
-    group_idx, a = _SORT_CASES[case]
+@pytest.mark.parametrize(("group_idx", "a"), _SORT_CASES)
+def test_sort_matches_reference(impl, group_idx, a, reverse):
     actual = impl.aggregate(group_idx, a, func="sort", reverse=reverse)
     np.testing.assert_array_equal(np.asarray(actual), aggregate_ref(group_idx, a, func="sort", reverse=reverse))
 

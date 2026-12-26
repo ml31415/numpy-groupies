@@ -155,8 +155,10 @@ def test_dispersion_keeps_result_of_integer_input(rng, kind):
 
 @pytest.mark.parametrize(
     ("low", "high", "dtype"),
-    [(-(2**63), 2**63 - 1, np.int64), (2**64 - 2**40, 2**64 - 1, np.uint64)],
-    ids=["across int64", "top of uint64"],
+    [
+        pytest.param(-(2**63), 2**63 - 1, np.int64, id="across int64"),
+        pytest.param(2**64 - 2**40, 2**64 - 1, np.uint64, id="top of uint64"),
+    ],
 )
 def test_integer_mean_folds_exact_sums(rng, low, high, dtype):
     # the chunks fold the exact sums of their groups in two words, so every

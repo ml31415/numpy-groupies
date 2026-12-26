@@ -139,11 +139,12 @@ def test_groupby_takes_integer_keys_as_labels(frame):
 @pytest.mark.parametrize(
     ("func", "columns"),
     [
-        ("sum", ["num", "fkey", "inull", "flag", "x", "i", "nullable"]),
+        pytest.param("sum", ["num", "fkey", "inull", "flag", "x", "i", "nullable"], id="sum"),
         # every column, the strings with nulls included
-        ("first", ["num", "name", "fkey", "cat", "day", "inull", "flag", "x", "i", "nullable", "word"]),
+        pytest.param(
+            "first", ["num", "name", "fkey", "cat", "day", "inull", "flag", "x", "i", "nullable", "word"], id="first"
+        ),
     ],
-    ids=["sum", "first"],
 )
 def test_groupby_all_columns(frame, func, columns):
     """Without a selection: every numeric column, and for ``first`` every column."""

@@ -225,10 +225,9 @@ def test_nan_function_matches_plain_one_on_strings(impl, func):
 @pytest.mark.parametrize(
     ("largest", "desired"),
     [
-        (True, [["pear", "apple"], ["kiwi", "fig"], ["", ""], ["date", ""]]),
-        (False, [["apple", "pear"], ["fig", "fig"], ["", ""], ["date", ""]]),
+        pytest.param(True, [["pear", "apple"], ["kiwi", "fig"], ["", ""], ["date", ""]], id="largest"),
+        pytest.param(False, [["apple", "pear"], ["fig", "fig"], ["", ""], ["date", ""]], id="smallest"),
     ],
-    ids=["largest", "smallest"],
 )
 @all_string_forms
 def test_topk_returns_strings(impl, largest, desired, form):
@@ -311,17 +310,16 @@ def test_strings_with_two_dimensional_labels(impl):
 @pytest.mark.parametrize(
     ("n_values", "letters", "prefix", "byteorder"),
     [
-        (500, "abcdefghij", "", "="),
-        (250_000, "abcdefghij", "", "="),
+        pytest.param(500, "abcdefghij", "", "=", id="few"),
+        pytest.param(250_000, "abcdefghij", "", "=", id="many"),
         # words longer than the numpy backend packs into one integer, tied over the first ones, with a
         # nul inside, and code points of one, two and four bytes
-        (500, "ab\0", "sixteen letters ", "="),
-        (500, "a\0Ä€", "€€€€", "="),
-        (500, "a\0😀", "😀😀", "="),
+        pytest.param(500, "ab\0", "sixteen letters ", "=", id="long"),
+        pytest.param(500, "a\0Ä€", "€€€€", "=", id="two-byte"),
+        pytest.param(500, "a\0😀", "😀😀", "=", id="four-byte"),
         # the two-byte words in a big-endian column, which answers as the native one
-        (500, "a\0Ä€", "€€€€", ">"),
+        pytest.param(500, "a\0Ä€", "€€€€", ">", id="big-endian"),
     ],
-    ids=["few", "many", "long", "two-byte", "four-byte", "big-endian"],
 )
 @pytest.mark.parametrize(
     "func",
@@ -340,8 +338,7 @@ def test_function_matches_group_loop_on_strings(impl, rng, func, n_values, lette
     ("n_values", "byteorder"),
     # few values, and more than the numba backend spreads over its threads from; a big-endian column,
     # which numpy's lexsort misorders (numpy/numpy#33747)
-    [(500, "="), (250_000, "="), (500, ">")],
-    ids=["few", "many", "big-endian"],
+    [pytest.param(500, "=", id="few"), pytest.param(250_000, "=", id="many"), pytest.param(500, ">", id="big-endian")],
 )
 @pytest.mark.parametrize("reverse", [False, True])
 def test_sort_orders_strings_within_every_group(impl, rng, reverse, n_values, byteorder):
@@ -376,11 +373,10 @@ def test_fill_value_longer_than_list_of_strings_widens_result(impl):
 @pytest.mark.parametrize(
     ("func", "desired"),
     [
-        ("max", [["pear", "fig"], ["kiwi", "fig"]]),
-        ("argmax", [[0, 2], [0, 2]]),
-        ("sort", [["apple", "pear", "fig"], ["date", "kiwi", "fig"]]),
+        pytest.param("max", [["pear", "fig"], ["kiwi", "fig"]], id="max"),
+        pytest.param("argmax", [[0, 2], [0, 2]], id="argmax"),
+        pytest.param("sort", [["apple", "pear", "fig"], ["date", "kiwi", "fig"]], id="sort"),
     ],
-    ids=["max", "argmax", "sort"],
 )
 def test_strings_along_axis(impl, func, desired):
     values = VALUES.reshape(2, 3)
@@ -435,8 +431,10 @@ def test_jitted_kernel_refuses_element_of_string_array_as_fill(impl):
 @numba_only("only the numba backend has kernels")
 @pytest.mark.parametrize(
     ("reverse", "desired"),
-    [(False, DESIRED["sort"]), (True, ["pear", "apple", "kiwi", "fig", "date", "fig"])],
-    ids=["False", "True"],
+    [
+        pytest.param(False, DESIRED["sort"], id="False"),
+        pytest.param(True, ["pear", "apple", "kiwi", "fig", "date", "fig"], id="True"),
+    ],
 )
 def test_kernel_sorts_strings_from_jitted_code(impl, reverse, desired):
     @nb.njit
@@ -455,7 +453,8 @@ def test_kernel_sorts_strings_from_jitted_code(impl, reverse, desired):
 # the dtype of the longest word, and a wide one whose nuls pad every word; the
 # fill does not depend on the width, so each width takes one of the fills
 @pytest.mark.parametrize(
-    ("dtype", "own_fill"), [("U9", True), ("U100", False)], ids=["U9, own fill", "U100, default fill"]
+    ("dtype", "own_fill"),
+    [pytest.param("U9", True, id="U9, own fill"), pytest.param("U100", False, id="U100, default fill")],
 )
 def test_kernel_matches_group_loop_on_strings(impl, rng, kernel, jitted, dtype, own_fill):
     """The kernels that count in a hash table or compare strings take them

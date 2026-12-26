@@ -87,15 +87,15 @@ def test_values_of_block_match_reference(impl, block, func, values, kwargs):
 @pytest.mark.parametrize(
     ("func", "kwargs", "message"),
     [
-        ("quantile", {"q": 1.5}, QUANTILE_OUT_OF_RANGE),
-        ("percentile", {"q": -1.0}, PERCENTILE_OUT_OF_RANGE),
-        (
+        pytest.param("quantile", {"q": 1.5}, QUANTILE_OUT_OF_RANGE, id="quantile beyond 1"),
+        pytest.param("percentile", {"q": -1.0}, PERCENTILE_OUT_OF_RANGE, id="percentile below 0"),
+        pytest.param(
             "quantile",
             {"q": 0.5, "method": "cubic"},
             QUANTILE_METHOD_UNKNOWN.format(method="cubic", known=sorted(QUANTILE_METHODS)),
+            id="unknown method",
         ),
     ],
-    ids=["quantile beyond 1", "percentile below 0", "unknown method"],
 )
 def test_argument_out_of_its_range_is_refused(impl, block, func, kwargs, message):
     with pytest.raises(ValueError, match=re.escape(message)):
@@ -106,11 +106,10 @@ def test_argument_out_of_its_range_is_refused(impl, block, func, kwargs, message
 @pytest.mark.parametrize(
     "a, desired",
     [
-        (np.array([1, 2, 3, 4, 5], dtype=np.int8), [2.0, 4.5]),
-        (np.array([100, 102, 104, 110, 114], dtype=np.int8), [102.0, 112.0]),
-        (np.array([240, 242, 244, 250, 254], dtype=np.uint8), [242.0, 252.0]),
+        pytest.param(np.array([1, 2, 3, 4, 5], dtype=np.int8), [2.0, 4.5], id="int8"),
+        pytest.param(np.array([100, 102, 104, 110, 114], dtype=np.int8), [102.0, 112.0], id="int8 beyond its sum"),
+        pytest.param(np.array([240, 242, 244, 250, 254], dtype=np.uint8), [242.0, 252.0], id="uint8 beyond its sum"),
     ],
-    ids=["int8", "int8 beyond its sum", "uint8 beyond its sum"],
 )
 def test_integer_values_return_float(impl, a, desired, method):
     """The quantile of integers is a float, as it is in numpy - the value
@@ -129,18 +128,19 @@ _FLOAT32_MAX = float(np.finfo(np.float32).max)
     "a, q, desired, rtol",
     [
         # the difference of the two in their own dtype wraps, np.quantile -114
-        (np.array([-100, 100], dtype=np.int8), 0.25, -50.0, 0),
-        (np.array([INT64.min, INT64.max]), 0.25, -(2.0**62), 0),
-        (np.array([INT64.min, INT64.max]), 0.75, 2.0**62, 1e-15),
+        pytest.param(np.array([-100, 100], dtype=np.int8), 0.25, -50.0, 0, id="int8"),
+        pytest.param(np.array([INT64.min, INT64.max]), 0.25, -(2.0**62), 0, id="int64 quarter"),
+        pytest.param(np.array([INT64.min, INT64.max]), 0.75, 2.0**62, 1e-15, id="int64 three quarters"),
         # beyond the mantissa: the exact difference, rounded once
-        (np.array([2**53, 2**53 + 3]), 0.3, 2.0**53, 0),
+        pytest.param(np.array([2**53, 2**53 + 3]), 0.3, 2.0**53, 0, id="int64 wide"),
         # (shrunk from the upper value, which is a float of 2**53 + 4 itself, as in np.quantile)
-        (np.array([2**53, 2**53 + 3], dtype=np.uint64), 0.7, 2.0**53 + 4, 0),
+        pytest.param(np.array([2**53, 2**53 + 3], dtype=np.uint64), 0.7, 2.0**53 + 4, 0, id="uint64 wide"),
         # the difference leaves the range of a float, the weighted sum does not
-        (np.array([-FLOAT_MAX, FLOAT_MAX]), 0.25, -FLOAT_MAX / 2, 1e-15),
-        (np.array([-_FLOAT32_MAX, _FLOAT32_MAX], dtype=np.float32), 0.25, -_FLOAT32_MAX / 2, 1e-6),
+        pytest.param(np.array([-FLOAT_MAX, FLOAT_MAX]), 0.25, -FLOAT_MAX / 2, 1e-15, id="float64"),
+        pytest.param(
+            np.array([-_FLOAT32_MAX, _FLOAT32_MAX], dtype=np.float32), 0.25, -_FLOAT32_MAX / 2, 1e-6, id="float32"
+        ),
     ],
-    ids=["int8", "int64 quarter", "int64 three quarters", "int64 wide", "uint64 wide", "float64", "float32"],
 )
 def test_interpolation_at_end_of_range(impl, a, q, desired, rtol):
     """A fraction of the way between two values whose sum or difference leaves

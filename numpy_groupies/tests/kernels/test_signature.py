@@ -392,10 +392,9 @@ def test_sequential_driver_resolves_n_groups_itself(name, n_groups_requested):
 @pytest.mark.parametrize(
     "group_idx, n_groups_requested, message",
     [
-        (np.array([0, -1, 1]), -1, NEGATIVE_INDICES),
-        (GROUP_IDX, 2, TOO_LARGE_FOR_SIZE.format(size=2)),
+        pytest.param(np.array([0, -1, 1]), -1, NEGATIVE_INDICES, id="negative"),
+        pytest.param(GROUP_IDX, 2, TOO_LARGE_FOR_SIZE.format(size=2), id="too-large"),
     ],
-    ids=["negative", "too-large"],
 )
 @pytest.mark.parametrize("name", sorted(_HANDLES))
 def test_sequential_driver_complains_about_indices(name, group_idx, n_groups_requested, message):

@@ -311,11 +311,12 @@ def test_crossover_grid_does_not_reach_is_no_number():
 @pytest.mark.parametrize(
     ("cross", "below", "desired"),
     [
-        (2000.0, 1000.0, "warm at 2,000 values (below 1,000 values it does not pay)"),
-        (1000.0, 0.0, "warm at 1,000 values (it pays at every measured size)"),
-        (float("inf"), 8000.0, "warm at beyond the grid (below 8,000 values it does not pay)"),
+        pytest.param(2000.0, 1000.0, "warm at 2,000 values (below 1,000 values it does not pay)", id="straddled"),
+        pytest.param(1000.0, 0.0, "warm at 1,000 values (it pays at every measured size)", id="pays at every size"),
+        pytest.param(
+            float("inf"), 8000.0, "warm at beyond the grid (below 8,000 values it does not pay)", id="beyond the grid"
+        ),
     ],
-    ids=["straddled", "pays at every size", "beyond the grid"],
 )
 def test_crossover_line_names_a_size_below_only_where_one_was_measured(cross, below, desired):
     assert mt.compose_crossover("warm", cross, below) == desired

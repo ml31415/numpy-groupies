@@ -1557,22 +1557,22 @@ def test_fill_beyond_int64_after_a_smaller_one(impl, through_kernel):
 # call decides, the skipped ones among them, on either side of the edge -
 # the values, the rows in groups, the rows skipped, the dtype of the sum
 _LADDER_EDGES = [
-    (np.bool_, 127, 0, np.int8),
-    (np.bool_, 117, 10, np.int8),
-    (np.bool_, 118, 10, np.int32),
+    pytest.param(np.bool_, 127, 0, np.int8, id="bool-127+0"),
+    pytest.param(np.bool_, 117, 10, np.int8, id="bool-117+10"),
+    pytest.param(np.bool_, 118, 10, np.int32, id="bool-118+10"),
     # a sum of 130 rows of flags widens past int8
-    (np.bool_, 120, 10, np.int32),
-    (np.bool_, 128, 0, np.int32),
+    pytest.param(np.bool_, 120, 10, np.int32, id="bool-120+10"),
+    pytest.param(np.bool_, 128, 0, np.int32, id="bool-128+0"),
     # a sum of one flag and of none counts them as well
-    (np.bool_, 1, 0, np.int8),
-    (np.bool_, 0, 1, np.int8),
-    (np.int8, 1, 0, np.int8),
-    (np.int8, 1, 1, np.int32),
+    pytest.param(np.bool_, 1, 0, np.int8, id="bool-1+0"),
+    pytest.param(np.bool_, 0, 1, np.int8, id="bool-0+1"),
+    pytest.param(np.int8, 1, 0, np.int8, id="int8-1+0"),
+    pytest.param(np.int8, 1, 1, np.int32, id="int8-1+1"),
     # the negative end of int8 decides: int32 holds the sum of 2**24 rows of -128, not of one row more
-    (np.int8, 2**24, 0, np.int32),
-    (np.int8, 2**24, 1, np.int64),
+    pytest.param(np.int8, 2**24, 0, np.int32, id="int8-16777216+0"),
+    pytest.param(np.int8, 2**24, 1, np.int64, id="int8-16777216+1"),
     # unsigned values widen to the unsigned dtype of 32 bits
-    (np.uint8, 3, 0, np.uint32),
+    pytest.param(np.uint8, 3, 0, np.uint32, id="uint8-3+0"),
 ]
 # the rows beyond which a case of the ladder takes seconds
 _LADDER_MANY_ROWS = 2**20
@@ -1594,7 +1594,6 @@ def _is_repeated_case_of_many_rows(impl, func, fill_value, size, in_groups, skip
 @pytest.mark.parametrize(
     ("values_dtype", "in_groups", "skipped", "ladder_dtype"),
     _LADDER_EDGES,
-    ids=[f"{np.dtype(dtype)}-{rows}+{skipped}" for dtype, rows, skipped, _ in _LADDER_EDGES],
 )
 @pytest.mark.parametrize("labels_dtype", [np.int64, np.int32])
 def test_derived_dtype_counts_all_rows_of_the_call(
@@ -1620,15 +1619,17 @@ def test_derived_dtype_counts_all_rows_of_the_call(
     ("group_idx", "values", "kwargs"),
     [
         # a row of labels per dimension: a row is skipped where any of them is negative
-        (
+        pytest.param(
             np.array([[0] * 125 + [-1] * 5, [0] * 120 + [-1] * 5 + [0] * 5]),
             np.ones(130, bool),
             {"size": (1, 1)},
+            id="labels of two dimensions",
         ),
         # along an axis: the skipped label skips its column of every row
-        (np.r_[np.zeros(60, int), -np.ones(10, int)], np.ones((2, 70), bool), {"axis": 1, "size": 1}),
+        pytest.param(
+            np.r_[np.zeros(60, int), -np.ones(10, int)], np.ones((2, 70), bool), {"axis": 1, "size": 1}, id="axis"
+        ),
     ],
-    ids=["labels of two dimensions", "axis"],
 )
 def test_derived_dtype_counts_all_rows_of_the_call_beyond_one_dimension(impl, group_idx, values, kwargs):
     """All rows of the call count with labels of more dimensions and along an axis too."""
