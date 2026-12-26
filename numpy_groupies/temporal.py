@@ -133,10 +133,10 @@ TEMPORAL_NATIVE_FUNCS = frozenset(
 )
 # plain forms whose group a single NaT poisons (a duration sum would wrap in int64)
 TEMPORAL_NAT_POISON = frozenset({"sum", "mean", "max", "median", "quantile", "percentile"})
-# value functions whose default fill is NaT: those whose default is a nan, and the sort, whose default is a
-# placeholder; the others fill with 0 (the epoch, no duration)
+# value functions whose default fill is NaT: those whose default is a nan; the others fill with 0 (the epoch, no
+# duration)
 TEMPORAL_NAT_FILL = frozenset(
-    {name for name in TEMPORAL_VALUE_FUNCS if default_fill_values[name] != default_fill_values[name]} | {"sort"}
+    {name for name in TEMPORAL_VALUE_FUNCS if default_fill_values[name] != default_fill_values[name]}
 )
 
 # the functions answering a position or a count: a date or duration fill names neither

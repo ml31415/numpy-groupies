@@ -35,6 +35,7 @@ from numpy_groupies.validation import (
     NO_NAN_VERSION,
     check_size_fits_memory,
     count_groups,
+    has_no_fill,
 )
 
 # ---------------------------------------------------------------------------
@@ -90,10 +91,11 @@ def _read_fill_default(name: str) -> AScalar:
     """The default fill of the kernel of the function ``name``, read from the
     table of the functions (``functions.default_fill_values``): the kernel of
     the ticks of a function (``tick_mean``) has the function's, whose nan is
-    the 0 of its int64 answer, and the placeholder of the functions that fill
-    no group with it (``sort``, ``array``) is the 0 of numbers."""
-    fill = default_fill_values[name.removeprefix("tick_")]
-    return 0 if isinstance(fill, list) else cast("AScalar", fill)
+    the 0 of its int64 answer, and a function that takes no fill
+    (``validation.has_no_fill``: ``sort``, ``array``) the placeholder 0,
+    which its driver places nowhere."""
+    base = name.removeprefix("tick_")
+    return 0 if has_no_fill(base) else cast("AScalar", default_fill_values[base])
 
 
 @njit_stable

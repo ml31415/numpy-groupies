@@ -91,7 +91,7 @@ FUNCTIONS: dict[str, FunctionSpec] = {
     "min": FunctionSpec(nan, strings=True),
     "argmax": FunctionSpec(-1, int, position=True, strings=True),
     "argmin": FunctionSpec(-1, int, position=True, strings=True),
-    # the fill is a placeholder: a skipped row holds 0, "" or NaT, of the dtype of the values
+    # takes no fill: the [] is a placeholder, a skipped row keeps its own value
     "sort": FunctionSpec(
         [], None, (Extra("reverse", "bool", False),), nan_variant=False, one_per_item=True, strings=True
     ),
