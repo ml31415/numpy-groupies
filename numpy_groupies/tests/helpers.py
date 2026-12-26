@@ -268,6 +268,12 @@ def row(values, func, group_idx=GROUP_IDX, id=None, **kwargs):
     return pytest.param(group_idx, values, func, kwargs, id=id or ", ".join(words))
 
 
+def checked(values, func, desired, group_idx=GROUP_IDX, id=None, **kwargs):
+    """The row of a call (:func:`row`) and its result checked by hand, the argument ``desired`` of the test."""
+    call = row(values, func, group_idx=group_idx, id=id, **kwargs)
+    return pytest.param(*call.values, desired, id=call.id)
+
+
 def _describe_function(func):
     """A function in the id of a call: by its name, a callable of numpy or python by its module as well, one
     compiled with numba as such, anything else by its repr."""

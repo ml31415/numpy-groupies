@@ -12,6 +12,7 @@ from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
     assert_requested_dtype,
     assert_result_dtype,
+    checked,
     fail_on_runtime_warning,
     not_purepy,
 )
@@ -311,25 +312,18 @@ def test_sort_matches_reference(impl, case, reverse):
 
 # the answers checked by hand of small groups: the mean of groups never named among them; an extreme two values of
 # a group share is named by its first position, and a group never named takes the fill value
+_GROUPS_0_AND_3, _VALUES_OF_TIES = np.array([0, 0, 0, 0, 3, 3, 3, 3]), np.array([4, 4, 3, 1, 10, 9, 9, 11])
 _HAND_CHECKED_MEAN_AND_POSITIONS = [
-    pytest.param(
-        np.array([0, 0, 0, 0, 3, 3, 3, 3]), np.arange(8), {"func": "mean"}, [1.5, np.nan, np.nan, 5.5], id="mean"
-    ),
+    checked(np.arange(8), "mean", [1.5, np.nan, np.nan, 5.5], group_idx=_GROUPS_0_AND_3, id="mean"),
     *[
-        pytest.param(
-            np.array([0, 0, 0, 0, 3, 3, 3, 3]),
-            np.array([4, 4, 3, 1, 10, 9, 9, 11]),
-            {"func": func, "fill_value": -1},
-            desired,
-            id=f"{func} of ties",
-        )
+        checked(_VALUES_OF_TIES, func, desired, group_idx=_GROUPS_0_AND_3, fill_value=-1, id=f"{func} of ties")
         for func, desired in (("argmax", [0, -1, -1, 7]), ("argmin", [3, -1, -1, 5]))
     ],
 ]
 
 # an infinity is a value of its own, and the extreme of a group of them is the infinity
 _HAND_CHECKED_INFINITIES = [
-    pytest.param(np.array([0, 1, 2, 0, 1, 2]), a, {"func": func, "fill_value": -1}, desired, id=f"{func} of {name}")
+    checked(a, func, desired, group_idx=np.array([0, 1, 2, 0, 1, 2]), fill_value=-1, id=f"{func} of {name}")
     for name, a, desired_by_func in (
         (
             "negative infinities",
@@ -348,21 +342,14 @@ _HAND_CHECKED_INFINITIES = [
 # the groups are sorted one by one, whatever the order of their labels; the descending order comes from no negation
 # of the values: the smallest value of a signed dtype survives negation as itself, a zero of an unsigned one stays
 # the smallest key, and flags cannot be negated at all
+_SORT_LABELS, _TO_SORT = np.array([3, 3, 3, 2, 2, 2, 1, 1, 1]), np.array([3, 2, 1, 3, 4, 5, 5, 10, 1])
 _HAND_CHECKED_SORTS = [
     *[
-        pytest.param(
-            np.array([3, 3, 3, 2, 2, 2, 1, 1, 1]),
-            np.array([3, 2, 1, 3, 4, 5, 5, 10, 1]),
-            {"func": "sort", "reverse": reverse},
-            desired,
-            id=f"sort, reverse {reverse}",
-        )
+        checked(_TO_SORT, "sort", desired, group_idx=_SORT_LABELS, reverse=reverse, id=f"sort, reverse {reverse}")
         for reverse, desired in ((False, [1, 2, 3, 3, 4, 5, 1, 5, 10]), (True, [3, 2, 1, 5, 4, 3, 10, 5, 1]))
     ],
     *[
-        pytest.param(
-            np.zeros(a.size, dtype=int), a, {"func": "sort", "reverse": True}, desired, id=f"sort reverse {name}"
-        )
+        checked(a, "sort", desired, group_idx=np.zeros(a.size, dtype=int), reverse=True, id=f"sort reverse {name}")
         for name, a, desired in (
             ("int8-min", np.array([-128, 5, 0, -3], dtype=np.int8), [5, 0, -3, -128]),
             ("uint8-zero", np.array([3, 1, 0, 200], dtype=np.uint8), [200, 3, 1, 0]),
@@ -375,10 +362,10 @@ _HAND_CHECKED_SORTS = [
 _HAND_CHECKED_CALLS = [*_HAND_CHECKED_MEAN_AND_POSITIONS, *_HAND_CHECKED_INFINITIES, *_HAND_CHECKED_SORTS]
 
 
-@pytest.mark.parametrize(("group_idx", "a", "kwargs", "desired"), _HAND_CHECKED_CALLS)
-def test_hand_checked_answers(impl, group_idx, a, kwargs, desired):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs", "desired"), _HAND_CHECKED_CALLS)
+def test_hand_checked_answers(impl, group_idx, a, func, kwargs, desired):
     """Every backend answers the values checked by hand of a small case."""
-    actual = impl.aggregate(group_idx, a, **kwargs)
+    actual = impl.aggregate(group_idx, a, func=func, **kwargs)
     np.testing.assert_array_equal(np.asarray(actual), desired)
 
 
