@@ -17,6 +17,7 @@ from numpy_groupies.functions import has_one_result_per_item
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
     assert_refuses_alike,
+    first_value,
     is_numpy,
     not_purepy,
     row,
@@ -150,12 +151,8 @@ _UNIT_WITH_A_COUNT = [
 
 
 # a callable of the caller sees the values as they came, and its result comes back in the dtype asked for
-def _first_value(values):
-    return values[0]
-
-
 _CALLABLE_OF_THE_CALLER = [
-    row(np.array([0, 0]), np.array([1, 3], dtype="M8[s]"), _first_value, dtype="M8[s]"),
+    row(np.array([0, 0]), np.array([1, 3], dtype="M8[s]"), first_value, dtype="M8[s]"),
 ]
 
 # the positions and the counts of dates, whatever the fill and the dtype: the numba backend answers them with the

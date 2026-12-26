@@ -1303,9 +1303,10 @@ def test_check_integers_fit_dtype_refuses(values, dtype, message):
     assert str(raised.value) == message
 
 
-def _case_of(check, arguments, case):
-    """The row of a check and the arguments it takes, its id the name of the check and the case."""
-    return pytest.param(check, arguments, id=f"{check.__name__}-{case}")
+def _case_of(check, arguments, *refusal, case):
+    """The row of a check and the arguments it takes, and of a refused one the class and the words of its refusal;
+    its id the name of the check and the case."""
+    return pytest.param(check, arguments, *refusal, id=f"{check.__name__}-{case}")
 
 
 # the checks of the arguments, the labels, the size and the moments of a call that return nothing, one list of the
@@ -1324,7 +1325,7 @@ def _case_of(check, arguments, case):
         (check_string_function, ("sort",)),
         (check_string_function, ("array",)),
         (check_string_function, ("mode",)),
-        _case_of(check_string_function, (last_value,), "a callable"),
+        _case_of(check_string_function, (last_value,), case="a callable"),
         (check_quantile_arguments, ("quantile", 0, "linear")),
         (check_quantile_arguments, ("quantile", 1.0, "nearest")),
         (check_quantile_arguments, ("nanquantile", np.float32(0.5), "higher")),
@@ -1335,23 +1336,23 @@ def _case_of(check, arguments, case):
         (check_group_idx_rows, ((2, 0),)),
         (check_group_idx_rows, ((0,),)),
         (check_group_idx_rows, ((2, 3),)),
-        _case_of(check_topk_shape, (np.zeros((3, 2)), 3, 2), "(3, 2)"),
-        _case_of(check_topk_shape, (np.zeros((3, 0)), 3, 0), "(3, 0)"),
+        _case_of(check_topk_shape, (np.zeros((3, 2)), 3, 2), case="(3, 2)"),
+        _case_of(check_topk_shape, (np.zeros((3, 0)), 3, 0), case="(3, 0)"),
         # every row of labels against its own dimension of the size; a row of no label, and of negative labels
         # alone, names no group
-        _case_of(check_labels_fit_dimensions, (np.array([[0, 2], [0, 1]]), (3, 2)), "within"),
-        _case_of(check_labels_fit_dimensions, (np.zeros((2, 0), dtype=int), (0, 0)), "none"),
-        _case_of(check_labels_fit_dimensions, (np.array([[0, 0], [-1, -1]]), (1, 0)), "negative"),
+        _case_of(check_labels_fit_dimensions, (np.array([[0, 2], [0, 1]]), (3, 2)), case="within"),
+        _case_of(check_labels_fit_dimensions, (np.zeros((2, 0), dtype=int), (0, 0)), case="none"),
+        _case_of(check_labels_fit_dimensions, (np.array([[0, 0], [-1, -1]]), (1, 0)), case="negative"),
         # a negative index of the gather is a row in no group, below minus the number of groups as well
-        _case_of(check_indices_in_range, ([0, -3], 2), "negative"),
-        _case_of(check_indices_in_range, (np.array([], dtype=np.int64), 0), "none"),
-        pytest.param(check_rows_in_no_group_filled, (np.nan, np.dtype(np.float64)), id="check_rows_in_no_group_filled"),
+        _case_of(check_indices_in_range, ([0, -3], 2), case="negative"),
+        _case_of(check_indices_in_range, (np.array([], dtype=np.int64), 0), case="none"),
+        _case_of(check_rows_in_no_group_filled, (np.nan, np.dtype(np.float64)), case="float64"),
         # a result at the memory limit, and a group of no byte counted as one
-        _case_of(check_size_fits_memory, (np.array([0, 2]), 3, 8), "size"),
-        _case_of(check_size_fits_memory, (np.array([0, 1]), count_groups_fitting_memory(8), 8), "at the limit"),
+        _case_of(check_size_fits_memory, (np.array([0, 2]), 3, 8), case="size"),
+        _case_of(check_size_fits_memory, (np.array([0, 1]), count_groups_fitting_memory(8), 8), case="at the limit"),
         (check_result_fits_memory, (0, 8)),
-        _case_of(check_result_fits_memory, (count_groups_fitting_memory(8), 8), "at the limit"),
-        _case_of(check_result_fits_memory, (RESULT_BYTES_LIMIT, 0), "of no byte"),
+        _case_of(check_result_fits_memory, (count_groups_fitting_memory(8), 8), case="at the limit"),
+        _case_of(check_result_fits_memory, (RESULT_BYTES_LIMIT, 0), case="of no byte"),
         # the values of the variance span 2**63 - 1, the deviation int64 holds
         (check_integer_variance_span_overflow, (-(2**62), 2**62 - 1)),
         (check_integer_variance_span_overflow, (0, 2**63 - 1)),
@@ -1417,73 +1418,69 @@ def test_check_takes(check, arguments):
             "group_idx of two dimensions needs one row of labels per output dimension, it has none",
         ),
         # a topk answers a row per group and k columns
-        pytest.param(
+        _case_of(
             check_topk_shape,
             (np.zeros((3, 1)), 3, 2),
             ValueError,
             "the topk of 3 groups with k=2 has the shape (3, 1)",
-            id="check_topk_shape-(3, 1)",
+            case="(3, 1)",
         ),
-        pytest.param(
-            check_topk_shape,
-            (np.zeros(6), 3, 2),
-            ValueError,
-            "the topk of 3 groups with k=2 has the shape (6,)",
-            id="check_topk_shape-(6,)",
+        _case_of(
+            check_topk_shape, (np.zeros(6), 3, 2), ValueError, "the topk of 3 groups with k=2 has the shape (6,)", case="(6,)"
         ),
-        pytest.param(
+        _case_of(
             check_labels_fit_dimensions,
             (np.array([[0, 2], [0, 2**63]], dtype=np.uint64), (3, 2)),
             ValueError,
             "one or more indices are too large for size 2 of dimension 1",
-            id="check_labels_fit_dimensions-beyond int64",
+            case="beyond int64",
         ),
         # the label the dimension counts to
-        pytest.param(
+        _case_of(
             check_labels_fit_dimensions,
             (np.array([[0, 3], [0, 1]]), (3, 2)),
             ValueError,
             "one or more indices are too large for size 3 of dimension 0",
-            id="check_labels_fit_dimensions-at the size",
+            case="at the size",
         ),
         # an index of the gather at the number of groups of the result names no row of it
-        pytest.param(
+        _case_of(
             check_indices_in_range,
             (np.array([0, 2]), 2),
             ValueError,
             "one or more indices are out of range for a result of 2 groups",
-            id="check_indices_in_range-at the number of groups",
+            case="at the number of groups",
         ),
-        pytest.param(
+        _case_of(
             check_indices_in_range,
             ([-1, 2], 2),
             ValueError,
             "one or more indices are out of range for a result of 2 groups",
-            id="check_indices_in_range-a list",
+            case="a list",
         ),
         # a negative index of the gather is a row in no group, which a result without a missing value cannot fill
-        pytest.param(
+        _case_of(
             check_rows_in_no_group_filled,
             (DEFAULT_FILL_VALUE, np.dtype(np.int64)),
             ValueError,
             "group_idx holds negative values, which are rows in no group: a result of int64 has no missing value of "
             "its own, give a fill_value",
-            id="check_rows_in_no_group_filled-int64",
+            case="int64",
         ),
         # a label beyond a size that is beyond the memory is refused as a label beyond the size
-        pytest.param(
+        _case_of(
             check_size_fits_memory,
             (np.array([0, 2**51]), 2**50, 8),
             ValueError,
             "one or more indices are too large for size 1125899906842624",
-            id="check_size_fits_memory-beyond the size",
+            case="beyond the size",
         ),
-        pytest.param(
+        _case_of(
             check_size_fits_memory,
             ([0, 2**50], 2**50, 8),
             ValueError,
             "one or more indices are too large for size 1125899906842624",
-            id="check_size_fits_memory-at the size",
+            case="at the size",
         ),
         # an integer variance whose centering int64 would overflow: a plain OverflowError, a limit of the exact
         # computation, not a value a dtype does not hold

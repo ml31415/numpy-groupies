@@ -113,19 +113,15 @@ _DEFAULT_FILLS = [
     _with_a_row_in_no_group(np.array([0.5, 2.0]), np.array([2.0, np.nan, 0.5]), id="floats"),
     _with_a_row_in_no_group(np.array([1 + 1j, 2.0]), np.array([2.0, complex(np.nan, np.nan), 1 + 1j]), id="complex"),
     _with_a_row_in_no_group(np.array(["x", None], dtype=object), np.array([None, np.nan, "x"], dtype=object), id="objects"),
-    pytest.param(
-        _ONE_ROW_IN_NO_GROUP,
+    _with_a_row_in_no_group(
         np.array(["2021-01-02", "2021-03-04"], dtype="M8[D]"),
-        {},
         np.array(["2021-03-04", "NaT", "2021-01-02"], dtype="M8[D]"),
         id="dates",
     ),
     _with_a_row_in_no_group(np.array([5, 7], dtype="m8[s]"), np.array([7, "NaT", 5], dtype="m8[s]"), id="durations"),
     # the NaT of a result of the other byte order, which unpack_into gathers into an out of that byte order
-    pytest.param(
-        _ONE_ROW_IN_NO_GROUP,
+    _with_a_row_in_no_group(
         np.array([5, 7], dtype=np.dtype("m8[s]").newbyteorder()),
-        {},
         np.array([7, "NaT", 5], dtype="m8[s]"),
         id="durations of the other byte order",
     ),
@@ -139,18 +135,16 @@ _FILLS_OF_THE_CALLER = [
     ),
     _with_a_row_in_no_group(np.array([True, False]), np.array([False, True, True]), fill_value=True, id="flags"),
     _with_a_row_in_no_group(np.array(["a", "bb"]), np.array(["bb", "ccc", "a"]), fill_value="ccc", id="a longer string"),
-    pytest.param(
-        _ONE_ROW_IN_NO_GROUP,
+    _with_a_row_in_no_group(
         np.array([5, 7], dtype="m8[s]"),
-        {"fill_value": np.timedelta64(9000, "ms")},
         np.array([7, 9, 5], dtype="m8[s]"),
+        fill_value=np.timedelta64(9000, "ms"),
         id="a duration of another unit",
     ),
-    pytest.param(
-        _ONE_ROW_IN_NO_GROUP,
+    _with_a_row_in_no_group(
         np.array(["2021-01-02", "2021-03-04"], dtype="M8[D]"),
-        {"fill_value": 0},
         np.array(["2021-03-04", "1970-01-01", "2021-01-02"], dtype="M8[D]"),
+        fill_value=0,
         id="a tick among dates",
     ),
 ]
@@ -192,49 +186,54 @@ def test_unpack_fills_rows_in_no_group(gather_labels, group_idx, ret, kwargs, de
 _RET = np.array([10.0, 20.0])
 
 
-def _refused_index(group_idx, id):
+def _refused_index(group_idx, *, id):
     """A row of labels of which one is beyond the rows of ``_RET``, refused as the package's check refuses it."""
     return pytest.param(group_idx, _RET, {}, partial(check_indices_in_range, group_idx, _RET.size), id=id)
 
 
-def _refused_fill(ret, fill_value, id, requested=False):
+def _refused_fill(group_idx, ret, fill_value, *, id, requested=False):
     """A row of a fill the result does not hold, refused as the fill of the gather is resolved."""
     measure = partial(resolve_gather_dtype_and_fill, ret.dtype, fill_value, requested=requested)
-    return pytest.param(np.array([0, -1]), ret, {"fill_value": fill_value}, measure, id=id)
+    return pytest.param(group_idx, ret, {"fill_value": fill_value}, measure, id=id)
 
 
 # an index at or beyond the number of groups of the result names no row of it
 _INDICES_OUT_OF_RANGE = [
-    _refused_index(np.array([0, 2]), "at the number of groups"),
-    _refused_index(np.array([5, 0]), "beyond the number of groups"),
-    _refused_index(np.array([-3, 5]), "beyond the number of groups, a row in no group before it"),
-    _refused_index(np.array([0, 2], dtype=np.int8), "int8"),
-    _refused_index(np.array([0, 2**63], dtype=np.uint64), "uint64 beyond int64"),
-    _refused_index(np.array([2**64 - 1], dtype=np.uint64), "the largest uint64"),
+    _refused_index(np.array([0, 2]), id="at the number of groups"),
+    _refused_index(np.array([5, 0]), id="beyond the number of groups"),
+    _refused_index(np.array([-3, 5]), id="beyond the number of groups, a row in no group before it"),
+    _refused_index(np.array([0, 2], dtype=np.int8), id="int8"),
+    _refused_index(np.array([0, 2**63], dtype=np.uint64), id="uint64 beyond int64"),
+    _refused_index(np.array([2**64 - 1], dtype=np.uint64), id="the largest uint64"),
 ]
 
 
-def _refused_without_fill(ret, id):
+def _refused_without_fill(group_idx, ret, *, id):
     """A row of a result without a missing value gathered by labels with a row in no group, and no fill."""
     measure = partial(check_rows_in_no_group_filled, DEFAULT_FILL_VALUE, ret.dtype)
-    return pytest.param(np.array([0, -1, 1]), ret, {}, measure, id=id)
+    return pytest.param(group_idx, ret, {}, measure, id=id)
 
 
-# a result without a missing value refuses a negative index without a fill
+# a result without a missing value refuses a negative index without a fill: a row in no group between the groups 0
+# and 1
+_A_ROW_BETWEEN_GROUPS_0_AND_1 = np.array([0, -1, 1])
 _ROWS_IN_NO_GROUP_WITHOUT_FILL = [
-    _refused_without_fill(np.array([10, 20]), "integers"),
-    _refused_without_fill(np.array([True, False]), "flags"),
-    _refused_without_fill(np.array(["a", "bb"]), "strings"),
+    _refused_without_fill(_A_ROW_BETWEEN_GROUPS_0_AND_1, np.array([10, 20]), id="integers"),
+    _refused_without_fill(_A_ROW_BETWEEN_GROUPS_0_AND_1, np.array([True, False]), id="flags"),
+    _refused_without_fill(_A_ROW_BETWEEN_GROUPS_0_AND_1, np.array(["a", "bb"]), id="strings"),
 ]
-# a fill of the wrong kind, and one out of the range of flags, which do not widen
+# a fill of the wrong kind, and one out of the range of flags, which do not widen: a row in no group after the group 0
+_A_ROW_AFTER_GROUP_0 = np.array([0, -1])
 _FILLS_REFUSED = [
-    _refused_fill(_RET, np.datetime64(1, "s"), "a date among floats"),
-    _refused_fill(np.array([10, 20]), None, "None among integers"),
-    _refused_fill(np.array(["a", "bb"]), 1, "a number among strings"),
-    _refused_fill(np.array([True, False]), 3, "3 among flags"),
+    _refused_fill(_A_ROW_AFTER_GROUP_0, _RET, np.datetime64(1, "s"), id="a date among floats"),
+    _refused_fill(_A_ROW_AFTER_GROUP_0, np.array([10, 20]), None, id="None among integers"),
+    _refused_fill(_A_ROW_AFTER_GROUP_0, np.array(["a", "bb"]), 1, id="a number among strings"),
+    _refused_fill(_A_ROW_AFTER_GROUP_0, np.array([True, False]), 3, id="3 among flags"),
 ]
 # the out of unpack_into holds the dtype of the result: a fill the others widen for is refused there
-_FILLS_OUT_DOES_NOT_HOLD = [_refused_fill(np.array([10, 20]), np.nan, "nan in the out of integers", requested=True)]
+_FILLS_OUT_DOES_NOT_HOLD = [
+    _refused_fill(_A_ROW_AFTER_GROUP_0, np.array([10, 20]), np.nan, requested=True, id="nan in the out of integers")
+]
 # labels that are no integers name no row: a float or a flag is no label, a flag no mask
 _LABELS_REFUSED = [
     pytest.param(labels, _RET, {}, partial(resolve_gather_labels, labels), id=id)

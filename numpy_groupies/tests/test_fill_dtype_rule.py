@@ -22,6 +22,7 @@ from numpy_groupies.tests.helpers import (
     assert_result_dtype,
     assert_same_result,
     deselect_when,
+    first_value,
     is_numba,
     is_numpy_dtype_for_purepy,
     is_purepy,
@@ -59,9 +60,6 @@ ROWS_4 = np.zeros(4, dtype=int)
 # asked for is computed in the derived dtype and rounded once
 NOT_IN_FLOAT32 = np.array([2.0**24 + 1, -(2.0**24), 3.0, 5.0])
 SPREAD_NOT_IN_FLOAT32 = 2.0**24 + np.array([1.0, 3.0, 5.0, 7.0])
-# integers beyond 2**53 that float32 rounds to another float through float64 than at once, a value and a sum of two
-# (labels ``[0, 1, 1]``): an integer result asked for in a narrower float or complex dtype is rounded twice
-ROUNDED_TWICE = np.array([2**60 + 2**36 + 1, 2**60, 2**36 + 1])
 # and float16 does not tell apart
 NOT_IN_FLOAT16 = np.array([2.0**11 + 1, -(2.0**11), 3.0, 5.0], dtype=np.float32)
 # float16 values whose squared deviations sum beyond float16, where their variance does not
@@ -109,11 +107,7 @@ _COMPUTING = frozenset(
 _SIZE_BEYOND_THE_MEMORY = (2**30, 2**30)
 
 
-# the callables of the caller the rows below hand over, by name
-def _first_value(values):
-    return values[0]
-
-
+# the callables of the caller the rows below hand over beside first_value, by name
 def _last_value(values):
     return values[-1]
 
@@ -185,9 +179,11 @@ _NOT_WHOLE_POSITION_FILLS_OF_NUMBERS = [
     for fill_value in _NOT_WHOLE_FILLS
 ]
 
-# and of dates alike
+# and of dates alike, of dates of their own, by which pure python's deselection tells these rows
+# (_is_refused_position_fill)
+_DATES_OF_NOT_WHOLE_POSITION_FILLS = INTS.astype("M8[D]")
 _NOT_WHOLE_POSITION_FILLS_OF_DATES = [
-    _three_rows(DATES, func, fill_value=fill_value)
+    _three_rows(_DATES_OF_NOT_WHOLE_POSITION_FILLS, func, fill_value=fill_value)
     for func in _POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL
     for fill_value in _NOT_WHOLE_FILLS
 ]
@@ -510,24 +506,24 @@ _STRINGS_IN_ANOTHER_DTYPE = [
     _three_rows(STRINGS, "len", dtype="U5"),
 ]
 
-# a call wrong twice: the fill, the dtype and the arguments of the
-# function come before the input; the first two FLOATS, the values of many rows here
-_of_two_floats = partial(_three_rows, FLOATS[:2])
+# a call wrong twice: the fill, the dtype and the arguments of the function come before the input; two values for
+# the three labels, the input of many rows here
+_two_floats_for_three_labels = partial(_three_rows, FLOATS[:2])
 _beyond_the_size_3 = partial(row, np.array([0, 1, 5]), FLOATS, size=3)
 _CALLS_WRONG_TWICE = [
-    _of_two_floats("argmax", fill_value=2.5),
-    _of_two_floats("len", fill_value=2.5),
-    _of_two_floats("sum", fill_value=np.datetime64(1, "D")),
-    _of_two_floats("any", dtype=np.int64),
-    _of_two_floats("quantile", q=2),
-    _of_two_floats("nanpercentile", q=200),
-    _of_two_floats("topk", k=-1),
-    _of_two_floats("argmax", fill_value=2.5, skip_negative_idx=True),
-    _of_two_floats(np.ptp, fill_value=1.5, dtype=np.int64),
-    _of_two_floats(_largest_value, fill_value=1.5, dtype=np.int64),
-    _of_two_floats("array", fill_value=1.5, dtype=np.int64),
+    _two_floats_for_three_labels("argmax", fill_value=2.5),
+    _two_floats_for_three_labels("len", fill_value=2.5),
+    _two_floats_for_three_labels("sum", fill_value=np.datetime64(1, "D")),
+    _two_floats_for_three_labels("any", dtype=np.int64),
+    _two_floats_for_three_labels("quantile", q=2),
+    _two_floats_for_three_labels("nanpercentile", q=200),
+    _two_floats_for_three_labels("topk", k=-1),
+    _two_floats_for_three_labels("argmax", fill_value=2.5, skip_negative_idx=True),
+    _two_floats_for_three_labels(np.ptp, fill_value=1.5, dtype=np.int64),
+    _two_floats_for_three_labels(_largest_value, fill_value=1.5, dtype=np.int64),
+    _two_floats_for_three_labels("array", fill_value=1.5, dtype=np.int64),
     # the input alone
-    _of_two_floats("sum"),
+    _two_floats_for_three_labels("sum"),
     row(NEGATIVE, FLOATS, "argmax", fill_value=2.5),
     row(NEGATIVE, FLOATS, "quantile", method="cubic"),
     row(NEGATIVE, FLOATS, "sum"),
@@ -568,7 +564,7 @@ _RESULTS_OF_STRINGS = [
     _of_a_list_of_strings(_last_value, dtype="U1"),
     _of_a_list_of_strings(_last_value, dtype="S2"),
     _of_a_list_of_strings(_count_as_string, dtype=int),
-    _of_a_list_of_strings(_first_value, fill_value=0),
+    _of_a_list_of_strings(first_value, fill_value=0),
     _of_a_list_of_strings(_first_value_or_one),
     _of_a_list_of_strings(_first_value_or_one, dtype="U5"),
 ]
@@ -578,8 +574,8 @@ _RESULTS_OF_STRINGS = [
 # number (also in a dtype of dates asked for), a duration or a date of another unit beside dates, a number
 # beside durations
 _RESULTS_OF_DATES_OR_DURATIONS = [
-    _three_rows(DATES, _first_value, fill_value=1.5),
-    _three_rows(DATES, _first_value, fill_value=np.datetime64(36, "h")),
+    _three_rows(DATES, first_value, fill_value=1.5),
+    _three_rows(DATES, first_value, fill_value=np.datetime64(36, "h")),
     _three_rows(DATES, _first_value_or_one),
     _three_rows(DATES, _first_value_or_one, dtype="M8[D]"),
     _three_rows(DATES, _first_value_or_a_day),
@@ -633,10 +629,10 @@ _RESULTS_BEYOND_THE_MEMORY = [
 # a fill of the caller the answers of a callable do not hold, known after it has run: a complex fill of
 # integers, a nan among flags
 _FILLS_A_CALLABLE_DOES_NOT_HOLD = [
-    _three_rows(INTS, _first_value, fill_value=1j),
+    _three_rows(INTS, first_value, fill_value=1j),
     _three_rows(INTS, _has_more_than_one_value, fill_value=np.nan),
     # no group has a value and the callable refuses none: a float result holds no complex fill
-    row(GROUP_IDX[:0], FLOATS[:0], _first_value, fill_value=1j, size=2),
+    row(GROUP_IDX[:0], FLOATS[:0], first_value, fill_value=1j, size=2),
 ]
 
 # an answer beyond the memory of labels of two dimensions with no column, by their size
@@ -645,10 +641,9 @@ _SIZE_OF_LABELS_WITHOUT_COLUMNS = [
 ]
 
 # labels of two dimensions with no row name no dimension of the result
-_sum_of_no_rows_of_labels = partial(row, np.empty((0, 0), dtype=int), FLOATS[:0], "sum")
 _LABELS_WITHOUT_ROWS = [
-    _sum_of_no_rows_of_labels(size=()),
-    _sum_of_no_rows_of_labels(),
+    row(np.empty((0, 0), dtype=int), FLOATS[:0], "sum", size=()),
+    row(np.empty((0, 0), dtype=int), FLOATS[:0], "sum"),
     row(np.empty((0, 3), dtype=int), FLOATS, "sum"),
 ]
 
@@ -657,7 +652,7 @@ _sum_in_two_dimensions = partial(row, np.array([[0, 1], [0, 1]]), FLOATS[:2], "s
 _SIZES_THAT_COUNT_NO_GROUPS = [
     _three_rows(FLOATS, "sum", size=3.0),
     _three_rows(FLOATS, "cumsum", size=3.0),
-    _three_rows(FLOATS, _first_value, size=3.0),
+    _three_rows(FLOATS, first_value, size=3.0),
     _three_rows(FLOATS, "sum", size=np.float64(3)),
     _three_rows(FLOATS, "sum", size=np.array(3.0)),
     _three_rows(FLOATS, "sum", size=True),
@@ -683,7 +678,7 @@ _SPANS_BEYOND_INT64 = [
 # a dtype of a non-native byte order, of a named function and of a callable of the caller alike
 _DTYPES_OF_ANOTHER_BYTE_ORDER = [
     _three_rows(INTS, "sum", dtype=">f8"),
-    _three_rows(INTS, _first_value, dtype=">f8"),
+    _three_rows(INTS, first_value, dtype=">f8"),
     _three_rows(INTS, "argmax", dtype=np.dtype(">i4")),
     _three_rows(DATES, "max", dtype=">M8[D]"),
     _three_rows(STRINGS, "first", dtype=">U5"),
@@ -864,7 +859,6 @@ _MOMENTS_OF_FLOATS_IN_THEIR_DTYPE = [
 _one_group = partial(row, ROWS_4)
 _one_group_in_float32 = partial(_one_group, dtype=np.float32)
 _one_group_in_complex64 = partial(_one_group, dtype=np.complex64)
-_rounded_twice = partial(row, np.array([0, 1, 1]), ROUNDED_TWICE)
 _NARROWER_FLOAT_DTYPES_ROUNDED_ONCE = [
     _one_group_in_float32(MOMENTS_OF_HALVES, "skew"),
     _one_group_in_float32(MOMENTS_OF_HALVES, "nankurt"),
@@ -876,10 +870,13 @@ _NARROWER_FLOAT_DTYPES_ROUNDED_ONCE = [
         for func in ("sum", "nanprod", "mean", "nantrapezoid", "sumofsquares", "cumsum", "nancumprod")
     ],
     *[_one_group_in_float32(NOT_IN_FLOAT32.astype(np.int64), func) for func in ("sum", "mean", "cumsum")],
-    _rounded_twice("sum", dtype=np.float32),
-    _rounded_twice("max", dtype=np.float32),
-    _rounded_twice("sum", dtype=np.complex64),
-    _rounded_twice("max", dtype=np.complex64),
+    # integers beyond 2**53 that float32 rounds to another float through float64 than at once, a value and a sum of
+    # two: an integer result asked for in a narrower float or complex dtype, which a cast through float64 rounds twice
+    *[
+        row(np.array([0, 1, 1]), np.array([2**60 + 2**36 + 1, 2**60, 2**36 + 1]), func, dtype=dtype)
+        for dtype in (np.float32, np.complex64)
+        for func in ("sum", "max")
+    ],
     _three_rows(SQUARES_BEYOND_INT64, "sumofsquares", dtype=np.float32),
     _three_rows(SQUARES_BEYOND_INT64.astype(np.uint64), "nansumofsquares", dtype=np.complex64),
     *[_one_group_in_complex64(NOT_IN_FLOAT32 * (1 + 1j), func) for func in ("sum", "mean", "cumsum", "sumofsquares")],
@@ -1262,20 +1259,19 @@ def _is_purepy_of_temporal_values(impl, values):
     return is_purepy(impl) and np.asarray(values).dtype.kind in "mM"
 
 
-def _is_refused_position_fill(func, kwargs):
+def _is_refused_position_fill(values):
     """Whether the call is refused for a fill of a position or a count that is no whole number, which pure python
-    refuses before it looks at the values: a function and one of the fills of ``_NOT_WHOLE_POSITION_FILLS_OF_DATES``,
-    the very objects of ``_NOT_WHOLE_FILLS``."""
-    fill_value = kwargs.get("fill_value")
-    return func in _POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL and any(fill_value is fill for fill in _NOT_WHOLE_FILLS)
+    refuses before it looks at the values: a row of ``_NOT_WHOLE_POSITION_FILLS_OF_DATES``, told by the dates no other
+    row has."""
+    return values is _DATES_OF_NOT_WHOLE_POSITION_FILLS
 
 
 @deselect_when(
-    lambda impl, values, func, kwargs: (
+    lambda impl, values, kwargs: (
         is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
         or (is_purepy(impl) and isinstance(kwargs.get("size"), np.ndarray))
         or (is_purepy(impl) and isinstance(kwargs.get("size"), tuple) and kwargs["size"] == _SIZE_BEYOND_THE_MEMORY)
-        or (_is_purepy_of_temporal_values(impl, values) and not _is_refused_position_fill(func, kwargs))
+        or (_is_purepy_of_temporal_values(impl, values) and not _is_refused_position_fill(values))
     ),
     reason="pure python takes python number types alone, no array as the size and no sequence of sizes of valid "
     "numbers and knows no dates or durations, but refuses the fill of a position or a count before it looks at the "
@@ -1416,12 +1412,8 @@ SQUARES_COMPLEX64 = np.array([1 + 3j, 1j * 2.0**90, 1j * 2.0**-90], dtype=np.com
 _NAN_AMONG_REALS = np.array([1.0, np.nan, 3.0, 0.5])
 # a product int8 does not hold
 PRODUCT_BEYOND_INT8 = np.array([100, -3, 5, 7], dtype=np.int8)
-# a complex fill of a real product: the groups and rows without a value take it; the labels of three rows of the
-# group 0 and one of the group 2
+# the labels of three rows of the group 0 and one of the group 2
 _in_groups_0_and_2 = partial(row, np.array([0, 0, 0, 2]))
-_product_with_a_complex_fill = partial(
-    row, np.array([0, 0, 2, -1]), _NAN_AMONG_REALS, dtype=np.complex128, fill_value=1 + 2j, skip_negative_idx=True
-)
 # real values in a complex dtype (_REAL_VALUES_IN_A_COMPLEX_DTYPE), and a nan among reals in every function of a sum
 _third_row_in_group_1 = partial(row, np.array([0, 0, 1, 0]))
 _PRODUCTS_AND_SUMS_OF_REALS_IN_A_COMPLEX_DTYPE = [
@@ -1457,10 +1449,13 @@ _INFINITY_AT_AN_END_OF_A_GROUP = [
 ]
 
 # a complex fill of a real product: the groups and rows without a value take it
+_nan_among_reals_filled_with_1_2j_in_complex128 = partial(
+    row, np.array([0, 0, 2, -1]), _NAN_AMONG_REALS, dtype=np.complex128, fill_value=1 + 2j, skip_negative_idx=True
+)
 _beyond_2_53_and_its_last_row_skipped = partial(row, np.array([0, 0, 0, -1]), BEYOND_2_53, skip_negative_idx=True, fill_value=1.5)
 _COMPLEX_FILLS_OF_REAL_PRODUCTS = [
-    _product_with_a_complex_fill("prod"),
-    _product_with_a_complex_fill("cumprod"),
+    _nan_among_reals_filled_with_1_2j_in_complex128("prod"),
+    _nan_among_reals_filled_with_1_2j_in_complex128("cumprod"),
     _in_groups_0_and_2(BEYOND_2_53, "sum", fill_value=1.5),
     _in_groups_0_and_2(BEYOND_2_53, "nansum", fill_value=0.5),
     _in_groups_0_and_2(BEYOND_2_53, "prod", fill_value=1.5),

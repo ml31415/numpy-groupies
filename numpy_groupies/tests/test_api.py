@@ -30,6 +30,7 @@ from numpy_groupies.tests.helpers import (
     assert_requested_dtype,
     assert_same_result,
     deselect_when,
+    first_value,
     func_list,
     is_numba,
     is_numpy_dtype_for_purepy,
@@ -64,10 +65,6 @@ from numpy_groupies.validation import (
 # the fill value - one value against many - so the topk is measured by the
 # test of the fill value against the group loop instead
 default_fill_funcs = tuple(fn for fn in func_list if "cum" not in fn and fn not in ("sort", "topk"))
-
-
-def _first_value(group):
-    return group[0]
 
 
 # every spelling of "one value instead of a column": python numbers carry no
@@ -226,10 +223,10 @@ def test_default_fill_value_of_float16_result(impl, func):
         ("nancummax", "float64", np.nan),
         ("nancummin", "float64", np.nan),
         # the dtype in any spelling numpy reads: a scalar type, a short name, a python type
-        (_first_value, np.float32, np.nan),
-        (_first_value, np.complex64, complex(np.nan, np.nan)),
-        (_first_value, "f4", np.nan),
-        (_first_value, object, np.nan),
+        (first_value, np.float32, np.nan),
+        (first_value, np.complex64, complex(np.nan, np.nan)),
+        (first_value, "f4", np.nan),
+        (first_value, object, np.nan),
         ("max", np.float16, np.nan),
         ("max", np.int32, 0),
         # a string output holds the empty string, whatever the function (aggregate refuses a sum of strings); the
@@ -549,7 +546,7 @@ def test_shape_mismatch(impl):
         impl.aggregate(np.array((1, 2, 3)), np.array((1, 2)))
 
 
-def _refused_in_words(group_idx, values, func="sum", *, words, error=ValueError, id, **kwargs):
+def _refused_in_words(group_idx, values, func, *, words, error=ValueError, id, **kwargs):
     """The row of a call the validation refuses, ``aggregate(group_idx, values, func, **kwargs)``, with the class of
     the refusal and its whole words: the arguments of ``aggregate`` in its order as in :func:`row`, the rest by
     keyword."""
@@ -562,19 +559,19 @@ _VALUES_OF_TWO_ROWS = np.array([1.0, 2.0])
 _VALUES_OF_THREE_ROWS = np.array([1.0, 2.0, 3.0])
 
 # the axis, and the shapes of the values, the labels and the sizes that do not fit one another
-_of_2_by_2 = functools.partial(_refused_in_words, values=np.zeros((2, 2)))
-_of_two_rows = functools.partial(_refused_in_words, values=_VALUES_OF_TWO_ROWS)
+_sum_of_2_by_2 = functools.partial(_refused_in_words, values=np.zeros((2, 2)), func="sum")
+_sum_of_two_rows = functools.partial(_refused_in_words, values=_VALUES_OF_TWO_ROWS, func="sum")
 _SHAPES_THAT_DO_NOT_FIT = [
-    _of_2_by_2(_TWO_LABELS, words=AXIS_TOO_LARGE, axis=5, id="axis too large"),
-    _of_2_by_2(_TWO_LABELS, words=VALUES_NOT_ONE_DIMENSIONAL, id="a of two dimensions without an axis"),
-    _of_2_by_2(
+    _sum_of_2_by_2(_TWO_LABELS, words=AXIS_TOO_LARGE, axis=5, id="axis too large"),
+    _sum_of_2_by_2(_TWO_LABELS, words=VALUES_NOT_ONE_DIMENSIONAL, id="a of two dimensions without an axis"),
+    _sum_of_2_by_2(
         np.zeros((2, 3), int),
         words=AXIS_GROUP_IDX_NOT_BROADCAST.format(idx_shape=(2, 3), a_shape=(2, 2)),
         axis=0,
         id="labels of another shape than the values",
     ),
-    _of_two_rows(_TWO_LABELS, words=OUTPUT_SIZE_NOT_SCALAR, size=(2,), id="a sequence of sizes with flat labels"),
-    _of_two_rows(
+    _sum_of_two_rows(_TWO_LABELS, words=OUTPUT_SIZE_NOT_SCALAR, size=(2,), id="a sequence of sizes with flat labels"),
+    _sum_of_two_rows(
         np.zeros((2, 2), int),
         words=OUTPUT_SIZE_DIMENSIONS.format(n_sizes=3, n_dims=2),
         size=(2, 2, 2),
@@ -585,11 +582,11 @@ _SHAPES_THAT_DO_NOT_FIT = [
 # one row of labels per dimension of the answer is as deep as labels ever go - a dimension beyond that names no
 # group in any backend, also where the sizes ask for it
 _too_deep = functools.partial(_refused_in_words, words=GROUP_IDX_TOO_MANY_DIMS)
-_three_dimensions = functools.partial(_too_deep, np.zeros((2, 2, 3), int), _VALUES_OF_THREE_ROWS)
+_sum_by_labels_of_three_dimensions = functools.partial(_too_deep, np.zeros((2, 2, 3), int), _VALUES_OF_THREE_ROWS, "sum")
 _LABELS_OF_THREE_DIMENSIONS = [
-    _three_dimensions(id="labels of three dimensions"),
-    _too_deep([[[0, 1]]], _VALUES_OF_TWO_ROWS, id="labels nested three deep in a list"),
-    _three_dimensions(size=(2, 2, 2), id="labels of three dimensions and the sizes they would ask for"),
+    _sum_by_labels_of_three_dimensions(id="labels of three dimensions"),
+    _too_deep([[[0, 1]]], _VALUES_OF_TWO_ROWS, "sum", id="labels nested three deep in a list"),
+    _sum_by_labels_of_three_dimensions(size=(2, 2, 2), id="labels of three dimensions and the sizes they would ask for"),
 ]
 
 # the cells of labels of two dimensions beyond memory, counted before numpy counts them in intp
@@ -597,6 +594,7 @@ _LABELS_BEYOND_THE_MEMORY = [
     _refused_in_words(
         np.array([[0, 2**63], [0, 1]], np.uint64),
         _VALUES_OF_TWO_ROWS,
+        "sum",
         words=RESULT_BEYOND_MEMORY,
         error=OutOfRangeError,
         id="labels of two dimensions of uint64 beyond the memory",
@@ -604,31 +602,36 @@ _LABELS_BEYOND_THE_MEMORY = [
 ]
 
 # labels that are no whole numbers, flags, whole floats or flags in a list
-_not_integers = functools.partial(_refused_in_words, words=NON_INTEGER_GROUP_IDX, error=TypeError)
+_sum_by_labels_of_no_integers = functools.partial(_refused_in_words, func="sum", words=NON_INTEGER_GROUP_IDX, error=TypeError)
 _LABELS_OF_NO_INTEGERS = [
-    _not_integers(np.array([0.5, 1.0]), _VALUES_OF_TWO_ROWS, id="labels that are no numbers"),
-    _not_integers(np.array([True, False]), _VALUES_OF_TWO_ROWS, id="labels that are flags"),
-    _not_integers([0.0, 1.0], [1.0, 2.0], id="labels that are whole floats in a list"),
-    _not_integers([True, False], [1.0, 2.0], id="labels that are flags in a list"),
+    _sum_by_labels_of_no_integers(np.array([0.5, 1.0]), _VALUES_OF_TWO_ROWS, id="labels that are no numbers"),
+    _sum_by_labels_of_no_integers(np.array([True, False]), _VALUES_OF_TWO_ROWS, id="labels that are flags"),
+    _sum_by_labels_of_no_integers([0.0, 1.0], [1.0, 2.0], id="labels that are whole floats in a list"),
+    _sum_by_labels_of_no_integers([True, False], [1.0, 2.0], id="labels that are flags in a list"),
 ]
 
 # an argument the function does not take: misspelled, the reverse of the sort given to the topk, a keyword of a
 # callable of the caller
-_not_taken = functools.partial(_refused_in_words, np.array([0, 0, 1]), _VALUES_OF_THREE_ROWS, error=TypeError)
+_three_rows_refusing_an_argument = functools.partial(
+    _refused_in_words, np.array([0, 0, 1]), _VALUES_OF_THREE_ROWS, error=TypeError
+)
 _ARGUMENTS_NOT_TAKEN = [
-    _not_taken(
-        words=FUNCTION_TAKES_NO_ARGUMENT.format(func="sum", argument="fill_valeu"), fill_valeu=-1, id="a misspelled argument"
+    _three_rows_refusing_an_argument(
+        "sum",
+        words=FUNCTION_TAKES_NO_ARGUMENT.format(func="sum", argument="fill_valeu"),
+        fill_valeu=-1,
+        id="a misspelled argument",
     ),
-    _not_taken(
+    _three_rows_refusing_an_argument(
         "topk",
         words=FUNCTION_TAKES_NO_ARGUMENT.format(func="topk", argument="reverse"),
         k=1,
         reverse=True,
         id="reverse, an argument of the sort, given to the topk (the numpy driver resolves its k apart)",
     ),
-    _not_taken(
-        _first_value,
-        words=CALLABLE_TAKES_NO_ARGUMENT.format(func="_first_value", argument="q"),
+    _three_rows_refusing_an_argument(
+        first_value,
+        words=CALLABLE_TAKES_NO_ARGUMENT.format(func="first_value", argument="q"),
         q=0.5,
         id="a keyword of a callable of the caller, called with the values of a group alone",
     ),
@@ -665,7 +668,7 @@ _SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES = [
         words=SCALAR_INPUT_REFUSED,
         id=f"scalar input of {getattr(func, '__name__', func)}, {value_id}",
     )
-    for func in ("mean", "var", "std", "min", "max", "array", list, _first_value)
+    for func in ("mean", "var", "std", "min", "max", "array", list, first_value)
     for value_id, value in (("python float", 2.5), ("0d array", np.array(2.5)))
 ]
 
@@ -717,7 +720,7 @@ def test_pure_python_path_refuses_temporal_values(dtype):
         npg_purepy.aggregate(group_idx, a, func="min", size=2)
 
 
-@pytest.mark.parametrize("func", ["sum", "array", _first_value], ids=["sum", "array", "callable"])
+@pytest.mark.parametrize("func", ["sum", "array", first_value], ids=["sum", "array", "callable"])
 def test_pure_python_path_refuses_numpy_dtype(func):
     """A dtype of numpy is refused for every function, a named one, the collecting one and a callable of the
     caller alike: the answer is python numbers, which have no width."""
@@ -745,9 +748,9 @@ def _compute_exact_moment(func, values):
 _PEAKED_BEYOND_FLOATS = [2**1100 + offset for offset in (0, 4, 4, 4)]
 
 
-def _exact(values, desired, *, id, func="sum", marks=(), **kwargs):
+def _exact(values, func, desired, *, id, marks=(), **kwargs):
     """The row of the call ``aggregate(labels, values, func, **kwargs)`` of pure python and its exact result, the
-    last value a group of its own."""
+    last value a group of its own: the values, the function and the result positional, the rest by keyword."""
     return pytest.param(values, func, kwargs, desired, id=id, marks=marks)
 
 
@@ -758,30 +761,31 @@ def _exact(values, desired, *, id, func="sum", marks=(), **kwargs):
 # small ints) - no other implementation holds such ints; the long doubles are the ones whose first group float64
 # sums to 0
 _EXACT_VALUES = [
-    _exact([2**70, 1, 5], [2**70 + 1, 5], id="int beyond int64"),
+    _exact([2**70, 1, 5], "sum", [2**70 + 1, 5], id="int beyond int64"),
     _exact(
         np.array([2**53 + 1, -(2**53), 3], dtype=np.longdouble),
+        "sum",
         [1.0, 3.0],
         id="long double",
         marks=pytest.mark.skipif(np.finfo(np.longdouble).nmant <= 52, reason="the long double is a float64 here"),
     ),
-    _exact([2**1100, 1, 5], [math.inf, 5.0], func="mean", id="mean beyond the floats"),
-    _exact([-(2**1100), 1, 5], [-math.inf, 5.0], func="nanmedian", id="median between two ints"),
-    _exact([2**1100, 2**1100, 0, 5], [math.inf, 5.0], func="median", id="median of an odd count"),
-    _exact([-(2**1100), 0, 5], [-math.inf, 5.0], func="quantile", q=0.25, id="quantile"),
-    _exact([-(2**1098), 3 * 2**1098, 5], [0.0, 5.0], func="quantile", q=0.25, id="quantile inside"),
-    _exact([2**1100, 0, 5], [math.inf, 5.0], func="percentile", method="higher", id="percentile"),
-    _exact([2**1100, 1, 5], [math.inf, 0.0], func="trapezoid", id="trapezoid"),
-    _exact([2**1100, 0, 0, 5], [math.nan, math.nan], func="skew", id="skew"),
-    _exact([2**1100, 0, 0, 0, 5], [math.nan, math.nan], func="nankurt", id="kurt"),
+    _exact([2**1100, 1, 5], "mean", [math.inf, 5.0], id="mean beyond the floats"),
+    _exact([-(2**1100), 1, 5], "nanmedian", [-math.inf, 5.0], id="median between two ints"),
+    _exact([2**1100, 2**1100, 0, 5], "median", [math.inf, 5.0], id="median of an odd count"),
+    _exact([-(2**1100), 0, 5], "quantile", [-math.inf, 5.0], q=0.25, id="quantile"),
+    _exact([-(2**1098), 3 * 2**1098, 5], "quantile", [0.0, 5.0], q=0.25, id="quantile inside"),
+    _exact([2**1100, 0, 5], "percentile", [math.inf, 5.0], method="higher", id="percentile"),
+    _exact([2**1100, 1, 5], "trapezoid", [math.inf, 0.0], id="trapezoid"),
+    _exact([2**1100, 0, 0, 5], "skew", [math.nan, math.nan], id="skew"),
+    _exact([2**1100, 0, 0, 0, 5], "nankurt", [math.nan, math.nan], id="kurt"),
     _exact(
         [*_PEAKED_BEYOND_FLOATS, 5],
+        "kurt",
         [_compute_exact_moment("kurt", _PEAKED_BEYOND_FLOATS), math.nan],
-        func="kurt",
         id="kurt of close ints beyond the floats",
     ),
-    _exact([2**1100, 1, 5], [math.inf, 5.0], dtype=float, id="sum in float"),
-    _exact([-(2**1100), 1, 5], [complex(-math.inf), 5 + 0j], dtype=complex, id="sum in complex"),
+    _exact([2**1100, 1, 5], "sum", [math.inf, 5.0], dtype=float, id="sum in float"),
+    _exact([-(2**1100), 1, 5], "sum", [complex(-math.inf), 5 + 0j], dtype=complex, id="sum in complex"),
 ]
 
 
@@ -830,7 +834,7 @@ _ONE_NUMBER_FUNCS = ("sum", "first", "mode")
 
 @pytest.mark.parametrize("dtype", [np.float64, np.float32, np.int64, np.uint8, np.bool_, np.complex128])
 @pytest.mark.parametrize(
-    "func", [*_ONE_NUMBER_FUNCS, "array", "topk", _first_value], ids=[*_ONE_NUMBER_FUNCS, "array", "topk", "callable"]
+    "func", [*_ONE_NUMBER_FUNCS, "array", "topk", first_value], ids=[*_ONE_NUMBER_FUNCS, "array", "topk", "callable"]
 )
 def test_pure_python_path_returns_python_numbers(dtype, func):
     """Without a dtype the pure python path answers python numbers, not the numpy scalars of the values -
@@ -952,11 +956,11 @@ def _a_date(group):
     return np.datetime64(1, "s")
 
 
-_first_value_compiled = nb.njit(_first_value)
+_first_value_compiled = nb.njit(first_value)
 
 
 def _first_value_named_sum(group):
-    return _first_value(group)
+    return first_value(group)
 
 
 # a callable of the caller named like a function of the package is called as it is
@@ -993,67 +997,67 @@ _DTYPES_OF_CALLABLE_RESULTS = [
     _dtype_of(_values(np.int64, 0), _n_values, np.int64, id="count of no values"),
     _dtype_of(_values(np.int64, 0), _half_total, np.float64, id="float of no values"),
     # the callable refuses no values: the default fill of the values
-    _dtype_of(_values(np.float64, 0), _first_value, np.float64, id="refused no values"),
+    _dtype_of(_values(np.float64, 0), first_value, np.float64, id="refused no values"),
     # with a fill of the caller alike, brought into that kind: other values give float64, a list of none too
-    _dtype_of(_values(np.int64, 0), _first_value, np.float64, fill_value=1, id="refused no ints, fill"),
-    _dtype_of([], _first_value, np.float64, fill_value=True, id="refused no values of a list, flag fill"),
-    _dtype_of(_values(np.float32, 0), _first_value, np.float32, fill_value=1, id="refused no float32, fill"),
-    _dtype_of(_values(np.complex64, 0), _first_value, np.complex64, fill_value=1, id="refused no complex64, fill"),
+    _dtype_of(_values(np.int64, 0), first_value, np.float64, fill_value=1, id="refused no ints, fill"),
+    _dtype_of([], first_value, np.float64, fill_value=True, id="refused no values of a list, flag fill"),
+    _dtype_of(_values(np.float32, 0), first_value, np.float32, fill_value=1, id="refused no float32, fill"),
+    _dtype_of(_values(np.complex64, 0), first_value, np.complex64, fill_value=1, id="refused no complex64, fill"),
     _dtype_of(_values(np.int64, 0), _half_total, np.float64, fill_value=1, id="float of no values, fill"),
     _dtype_of(_values(np.int64), _is_pair, np.bool_, skip_negative_idx=True, id="flag, every row skipped"),
     _dtype_of(_values(np.int64), _n_values, np.int64, skip_negative_idx=True, id="count, every row skipped"),
     _dtype_of(_values(np.int64), _half_total, np.float64, skip_negative_idx=True, id="float, every row skipped"),
-    _dtype_of(_values(np.float64), _first_value, np.float64, skip_negative_idx=True, id="refused, every row skipped"),
+    _dtype_of(_values(np.float64), first_value, np.float64, skip_negative_idx=True, id="refused, every row skipped"),
     _dtype_of(_values(np.int64), _mean, np.float64, id="int mean"),
     _dtype_of(_values(np.int64), _is_pair, np.bool_, fill_value=False, id="flag, flag fill"),
     _dtype_of(_values(np.int64), _is_pair, np.bool_, id="flag"),
     _dtype_of(_values(np.float32), _total, np.float32, id="float32 sum"),
     _dtype_of(_values(np.float32), _total_in_float64, np.float64, id="float32 sum in float64"),
     _dtype_of(_values(np.float32), _total, np.float64, fill_value=1e300, id="float32, fill beyond float32"),
-    _dtype_of(_values(np.float16), _first_value, np.float16, id="float16"),
-    _dtype_of(_values(np.float16), _first_value, np.float64, dtype=float, id="float16, dtype asked for"),
+    _dtype_of(_values(np.float16), first_value, np.float16, id="float16"),
+    _dtype_of(_values(np.float16), first_value, np.float64, dtype=float, id="float16, dtype asked for"),
     # the next wider float that holds the fill, as for the named functions
-    _dtype_of(_values(np.float16), _first_value, np.float32, fill_value=1e10, id="float16, fill beyond float16"),
+    _dtype_of(_values(np.float16), first_value, np.float32, fill_value=1e10, id="float16, fill beyond float16"),
     # a function compiled with numba: numba calls it from its loop with the values widened to float32, and
     # hands it to numpy with dates
     _dtype_of(_values(np.float16), _first_value_compiled, np.float16, id="float16, compiled"),
     _dtype_of(_DATES_IN_SECONDS, _first_value_compiled, "M8[s]", dtype="M8[s]", id="dates, compiled"),
     _dtype_of(_values(np.complex64), _total, np.complex64, id="complex64 sum"),
-    _dtype_of(_values(np.complex128), _first_value, np.complex128, id="complex128"),
-    _dtype_of(_values(np.complex128), _first_value, np.complex128, fill_value=1j, id="complex fill"),
+    _dtype_of(_values(np.complex128), first_value, np.complex128, id="complex128"),
+    _dtype_of(_values(np.complex128), first_value, np.complex128, fill_value=1j, id="complex fill"),
     # a real answer beside complex ones: the complex dtype of the answers together
     _dtype_of(_values(np.complex128), _real_of_a_pair, np.complex128, id="complex, a real answer"),
     # a numpy scalar type asked for: its default fill is the nan of its dtype as well
-    _dtype_of(_values(np.complex128), _first_value, np.complex64, dtype=np.complex64, id="complex, dtype asked for"),
+    _dtype_of(_values(np.complex128), first_value, np.complex64, dtype=np.complex64, id="complex, dtype asked for"),
     # a result the loop of numba cannot store (a date, as a duration or a string), or one in a dtype it cannot
     # store in: numba hands the call to numpy
     # (a fill of no nan: nans among objects are not equal)
-    _dtype_of(_values(np.int64), _first_value, object, dtype=object, fill_value=-1, id="int, object asked for"),
-    _dtype_of(_values(np.float64), _first_value, np.float16, dtype=np.float16, id="float16 asked for"),
+    _dtype_of(_values(np.int64), first_value, object, dtype=object, fill_value=-1, id="int, object asked for"),
+    _dtype_of(_values(np.float64), first_value, np.float16, dtype=np.float16, id="float16 asked for"),
     # a dtype of numbers asked for of their kind: integers in a narrower integer dtype that holds them (numba
     # computes in int64 and narrows after its loop) or in a float one, floats in a narrower float one (rounded
     # once, in the loop of numba), flags in any dtype of numbers or flags
-    _dtype_of(_values(np.int64), _first_value, np.int8, dtype=np.int8, id="int, int8 asked for"),
-    _dtype_of(_values(np.float64), _first_value, np.float32, dtype=np.float32, id="float32 asked for"),
+    _dtype_of(_values(np.int64), first_value, np.int8, dtype=np.int8, id="int, int8 asked for"),
+    _dtype_of(_values(np.float64), first_value, np.float32, dtype=np.float32, id="float32 asked for"),
     _dtype_of(_values(np.int64), _n_values, np.float32, dtype=np.float32, id="count, float32 asked for"),
     _dtype_of(_values(np.int64), _is_pair, np.int64, dtype=int, id="flag, int asked for"),
     _dtype_of(_values(np.int64), _is_pair, np.bool_, dtype=bool, id="flag, bool asked for"),
     # a result of strings, as of the named functions that hand out strings: as wide as the longest string and
     # the fill, the empty string as the default fill, also in a dtype asked for and where no group has a value
-    _dtype_of(_STRINGS_OF_THREE_WIDTHS, _first_value, "U3", id="strings"),
-    _dtype_of(_STRINGS_OF_THREE_WIDTHS, _first_value, "U6", fill_value="longer", id="strings, longer fill"),
+    _dtype_of(_STRINGS_OF_THREE_WIDTHS, first_value, "U3", id="strings"),
+    _dtype_of(_STRINGS_OF_THREE_WIDTHS, first_value, "U6", fill_value="longer", id="strings, longer fill"),
     _dtype_of(_STRINGS_OF_THREE_WIDTHS, _first_value_named_sum, "U3", id="strings, callable named sum"),
     _dtype_of(_values(np.int64), _a_string, "U3", dtype="U3", id="string, U3 asked for"),
-    _dtype_of(_STRINGS_OF_THREE_WIDTHS, _first_value, "U5", dtype="U5", id="strings, U5 asked for"),
+    _dtype_of(_STRINGS_OF_THREE_WIDTHS, first_value, "U5", dtype="U5", id="strings, U5 asked for"),
     # objects asked for are the callable's own: its strings are taken as they are
-    _dtype_of(_STRINGS_OF_THREE_WIDTHS, _first_value, object, dtype=object, fill_value="", id="strings, object"),
+    _dtype_of(_STRINGS_OF_THREE_WIDTHS, first_value, object, dtype=object, fill_value="", id="strings, object"),
     _dtype_of(_values(np.int64, 0), _a_string, "U1", id="string of no values"),
     # a result of dates or durations, as of first of them: their dtype, NaT as the default fill (also in a dtype
     # asked for: "dates, compiled"), a fill of another unit read in theirs, an integer fill as a tick
-    _dtype_of(_DATES_IN_SECONDS, _first_value, "M8[s]", id="dates"),
-    _dtype_of(_DATES_IN_SECONDS.view("m8[s]"), _first_value, "m8[s]", id="durations"),
-    _dtype_of(_DATES_IN_SECONDS, _first_value, "M8[s]", fill_value=np.datetime64(7000, "ms"), id="dates, fill of ms"),
-    _dtype_of(_DATES_IN_SECONDS, _first_value, "M8[s]", fill_value=7, id="dates, integer fill"),
+    _dtype_of(_DATES_IN_SECONDS, first_value, "M8[s]", id="dates"),
+    _dtype_of(_DATES_IN_SECONDS.view("m8[s]"), first_value, "m8[s]", id="durations"),
+    _dtype_of(_DATES_IN_SECONDS, first_value, "M8[s]", fill_value=np.datetime64(7000, "ms"), id="dates, fill of ms"),
+    _dtype_of(_DATES_IN_SECONDS, first_value, "M8[s]", fill_value=7, id="dates, integer fill"),
     _dtype_of(_DATES_IN_SECONDS[:0], _a_date, "M8[s]", id="date of no values"),
     # the results decide the kind of the fill, not the values: a date fill of dates made of numbers
     _dtype_of(_values(np.int64), _a_date, "M8[s]", fill_value=np.datetime64(7, "s"), id="date of numbers, date fill"),
@@ -1073,7 +1077,7 @@ _DTYPES_OF_CALLABLE_RESULTS = [
 )
 @xfail_when(
     lambda impl, values, func, kwargs: (
-        is_numba(impl) and func is _first_value and len(values) == 0 and np.asarray(values).dtype.kind not in "fc"
+        is_numba(impl) and func is first_value and len(values) == 0 and np.asarray(values).dtype.kind not in "fc"
     ),
     reason="numba infers the type of x[0] of no integers from their dtype, an integer, and never runs the callable, "
     "which numpy finds refusing no values",

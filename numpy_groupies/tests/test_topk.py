@@ -32,12 +32,6 @@ VALUES = np.array([5.0, 9.0, 1.0, 7.0, 3.0, 4.0])
 # two groups, the second of one value
 FEW_GROUP_IDX = np.array([0, 0, 1])
 FEW_VALUES = np.array([5.0, 9.0, 4.0])
-# a group holding a nan, and a group of nothing but nans
-NAN_GROUP_IDX = np.array([0, 0, 0, 1, 1])
-NAN_VALUES = np.array([5.0, np.nan, 9.0, np.nan, np.nan])
-# dates and a NaT
-DATE_GROUP_IDX = np.array([0, 0, 0, 1])
-DATES = np.array(["2011-01-03", "NaT", "2011-01-01", "2011-01-05"], dtype="datetime64[s]")
 # groups whose values are equal at the border of the selection
 BORDER_GROUP_IDX = np.array([0, 0, 0, 0, 1, 1, 1])
 BORDER_VALUES = np.array([7.0, 7.0, 7.0, 1.0, 5.0, 5.0, 9.0])
@@ -61,7 +55,7 @@ _GROUPS_SHORT_OF_K = [
 # a nan is neither the largest nor the smallest value of a group: the sort of a group puts the missing values last,
 # so they are in no selection, and a group of nothing but them has no value to name at all
 _MISSING_VALUES_IN_NO_SELECTION = [
-    pytest.param(NAN_GROUP_IDX, NAN_VALUES, {"k": 3}, id="missing values"),
+    pytest.param(np.array([0, 0, 0, 1, 1]), np.array([5.0, np.nan, 9.0, np.nan, np.nan]), {"k": 3}, id="missing values"),
 ]
 
 # the result keeps the dtype of the values: an integer result, which holds no nan, is filled with the zero of the
@@ -71,7 +65,12 @@ _DTYPE_OF_THE_VALUES = [
     pytest.param(FEW_GROUP_IDX, FEW_VALUES.astype(np.int32), {"k": 1}, id="dtype of values"),
     pytest.param(FEW_GROUP_IDX, FEW_VALUES.astype(np.int32), {"k": 3}, id="integers filled"),
     pytest.param(FEW_GROUP_IDX, FEW_VALUES.astype(np.float16), {"k": 1}, id="float16"),
-    pytest.param(DATE_GROUP_IDX, DATES, {"k": 2}, id="dates"),
+    pytest.param(
+        np.array([0, 0, 0, 1]),
+        np.array(["2011-01-03", "NaT", "2011-01-01", "2011-01-05"], dtype="datetime64[s]"),
+        {"k": 2},
+        id="dates",
+    ),
 ]
 
 # the k-th value of the group is the border of the selection: a group whose values are equal at the border has as
@@ -143,39 +142,45 @@ def _matrix(group_idx, values, desired, *, id, **kwargs):
     return pytest.param(group_idx, values, kwargs, desired, id=id)
 
 
-# the matrices checked by hand, the input of each bound once above its rows: the largest and the smallest values of
-# every group; the places a group has no value for are filled, of a group without values all of them, and a k of
-# zero selects nothing; a nan is in no selection; an integer result is filled with zero; the border of the
-# selection is a value the group holds
-_of_the_groups = partial(_matrix, GROUP_IDX, VALUES)
-_of_few = partial(_matrix, FEW_GROUP_IDX, FEW_VALUES)
-_of_few_ints = partial(_matrix, FEW_GROUP_IDX, FEW_VALUES.astype(np.int32))
-_of_the_border = partial(_matrix, BORDER_GROUP_IDX, BORDER_VALUES)
+# the matrices checked by hand, the input of each beside its rows: the largest and the smallest values of every
+# group; the places a group has no value for are filled, of a group without values all of them, and a k of zero
+# selects nothing; a nan is in no selection; an integer result is filled with zero; the border of the selection is a
+# value the group holds
+_of_six_values_in_three_groups = partial(_matrix, np.array([0, 0, 1, 1, 1, 2]), np.array([5.0, 9.0, 1.0, 7.0, 3.0, 4.0]))
+_of_three_values_in_two_groups = partial(_matrix, np.array([0, 0, 1]), np.array([5.0, 9.0, 4.0]))
+_of_three_ints_in_two_groups = partial(_matrix, np.array([0, 0, 1]), np.array([5, 9, 4], dtype=np.int32))
+_of_ties_at_the_border = partial(_matrix, np.array([0, 0, 0, 0, 1, 1, 1]), np.array([7.0, 7.0, 7.0, 1.0, 5.0, 5.0, 9.0]))
 _HAND_CHECKED_MATRICES = [
-    _of_the_groups([[9.0, 5.0], [7.0, 3.0], [4.0, np.nan]], k=2, id="largest"),
-    _of_the_groups([[5.0, 9.0], [1.0, 3.0], [4.0, np.nan]], k=2, largest=False, id="smallest"),
-    _of_few([[9.0, 5.0, np.nan], [4.0, np.nan, np.nan]], k=3, id="too few values"),
+    _of_six_values_in_three_groups([[9.0, 5.0], [7.0, 3.0], [4.0, np.nan]], k=2, id="largest"),
+    _of_six_values_in_three_groups([[5.0, 9.0], [1.0, 3.0], [4.0, np.nan]], k=2, largest=False, id="smallest"),
+    _of_three_values_in_two_groups([[9.0, 5.0, np.nan], [4.0, np.nan, np.nan]], k=3, id="too few values"),
     _matrix(
-        FEW_GROUP_IDX[:2],
-        FEW_VALUES[:2],
+        np.array([0, 0]),
+        np.array([5.0, 9.0]),
         [[9.0, 5.0], [np.nan, np.nan], [np.nan, np.nan]],
         k=2,
         size=3,
         id="group without values",
     ),
-    _of_few(np.zeros((2, 0)), k=0, id="k of zero"),
-    _matrix(NAN_GROUP_IDX, NAN_VALUES, [[9.0, 5.0, np.nan], [np.nan, np.nan, np.nan]], k=3, id="missing values"),
-    _of_few_ints([[9], [4]], k=1, id="dtype of values"),
-    _of_few_ints([[9, 5, 0], [4, 0, 0]], k=3, id="integers filled"),
+    _of_three_values_in_two_groups(np.zeros((2, 0)), k=0, id="k of zero"),
     _matrix(
-        DATE_GROUP_IDX,
-        DATES,
+        np.array([0, 0, 0, 1, 1]),
+        np.array([5.0, np.nan, 9.0, np.nan, np.nan]),
+        [[9.0, 5.0, np.nan], [np.nan, np.nan, np.nan]],
+        k=3,
+        id="missing values",
+    ),
+    _of_three_ints_in_two_groups([[9], [4]], k=1, id="dtype of values"),
+    _of_three_ints_in_two_groups([[9, 5, 0], [4, 0, 0]], k=3, id="integers filled"),
+    _matrix(
+        np.array([0, 0, 0, 1]),
+        np.array(["2011-01-03", "NaT", "2011-01-01", "2011-01-05"], dtype="datetime64[s]"),
         np.array([["2011-01-03", "2011-01-01"], ["2011-01-05", "NaT"]], dtype="datetime64[s]"),
         k=2,
         id="dates",
     ),
-    _of_the_border([[7.0, 7.0, 7.0], [9.0, 5.0, 5.0]], k=3, id="border, largest"),
-    _of_the_border([[1.0, 7.0], [5.0, 5.0]], k=2, largest=False, id="border, smallest"),
+    _of_ties_at_the_border([[7.0, 7.0, 7.0], [9.0, 5.0, 5.0]], k=3, id="border, largest"),
+    _of_ties_at_the_border([[1.0, 7.0], [5.0, 5.0]], k=2, largest=False, id="border, smallest"),
 ]
 
 

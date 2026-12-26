@@ -102,9 +102,12 @@ def _compose_widest_values(dtype):
     return np.array([maximum, maximum - 1, maximum // 2, 1], dtype=dtype)
 
 
+# the labels of a group of two rows and of two groups of two rows, which many rows below share
+_in_one_pair = functools.partial(row, np.array([0, 0]))
+_in_two_pairs = functools.partial(row, np.array([0, 0, 1, 1]))
+
 # the sum of the squares of integers is exact in the accumulator of their sign; a signed one fills a third group
 # with -1
-_in_two_pairs = functools.partial(row, np.array([0, 0, 1, 1]))
 _SQUARES_OF_NARROW_INTEGERS = [
     _in_two_pairs(
         _compose_widest_values(dtype),
@@ -124,8 +127,7 @@ _SQUARE_OF_THE_WIDEST_VALUE = [
 
 # a float dtype asked for takes the exact sum of the squares
 _SQUARES_IN_A_FLOAT_DTYPE = [
-    row(
-        np.array([0, 0]),
+    _in_one_pair(
         np.array([[20000, -20000], [10000, -10000]], dtype=np.int16),
         func,
         axis=1,
@@ -182,18 +184,9 @@ _SUMS_AT_THE_EDGES_OF_FLOAT64 = [
         )
         for func in ("sum", "nansum")
     ],
+    *[_in_one_pair(np.array([-(2**52), 2**52]), func, size=1, id=f"{func} inside float64") for func in ("sum", "nansum")],
     *[
-        row(np.zeros(2, dtype=int), np.array([-(2**52), 2**52]), func, size=1, id=f"{func} inside float64")
-        for func in ("sum", "nansum")
-    ],
-    *[
-        row(
-            np.zeros(2, dtype=int),
-            np.array([[2**60 + 1, -(2**60)], [2**53 + 1, -(2**53)]]),
-            func,
-            axis=1,
-            id=f"{func} along an axis",
-        )
+        _in_one_pair(np.array([[2**60 + 1, -(2**60)], [2**53 + 1, -(2**53)]]), func, axis=1, id=f"{func} along an axis")
         for func in ("sum", "nansum")
     ],
 ]
@@ -219,7 +212,6 @@ _MEDIAN_OF_NARROW_INTEGERS = [
 ]
 
 # a position of uint64 values float64 does not tell apart keeps their order, flat and along an axis
-_UINT64_POSITION_LABELS = np.array([0, 0, 2, 2, 2, 2])
 _UINT64_POSITION_CASES = list(itertools.product(("argmin", "argmax", "nanargmin", "nanargmax"), (2**53, 2**63, 2**64 - 8)))
 
 
@@ -227,7 +219,7 @@ def _compose_uint64_values(base):
     return np.array([base + 1, base, base + 2, base + 3, base + 2, base + 3], dtype=np.uint64)
 
 
-_position_of_uint64 = functools.partial(row, _UINT64_POSITION_LABELS, fill_value=-1)
+_position_of_uint64 = functools.partial(row, np.array([0, 0, 2, 2, 2, 2]), fill_value=-1)
 _POSITIONS_OF_UINT64 = [
     _position_of_uint64(_compose_uint64_values(base), func, id=f"{func} of uint64 at {base}")
     for func, base in _UINT64_POSITION_CASES
@@ -256,27 +248,13 @@ _VARIANCE_OF_INTEGERS = [
         for func in ("var", "std", "nanvar", "nanstd")
         for dtype, ddof in itertools.product(map(np.dtype, (np.int64, np.uint64)), (0, 1))
     ],
-    row(
-        np.array([0, 0]),
-        np.array([2**63 + 10**18, 2**63 + 10**18 + 4], dtype=np.uint64),
-        "var",
-        size=1,
-        id="var of uint64 beyond 2**63",
+    _in_one_pair(np.array([2**63 + 10**18, 2**63 + 10**18 + 4], dtype=np.uint64), "var", size=1, id="var of uint64 beyond 2**63"),
+    _in_two_pairs(
+        np.array([2**31 - 1, -(2**31) + 3, 2**31 - 1, -(2**31) + 7], dtype=np.int32), "var", size=2, id="var of int32 at its ends"
     ),
-    row(
-        np.array([0, 0, 1, 1]),
-        np.array([2**31 - 1, -(2**31) + 3, 2**31 - 1, -(2**31) + 7], dtype=np.int32),
-        "var",
-        size=2,
-        id="var of int32 at its ends",
-    ),
-    row(np.array([0, 0, 1, 1]), np.array([100, 103, -50, -46], dtype=np.int16), "var", size=2, id="var"),
-    row(
-        np.array([0, 0]),
-        np.array([[2**60, 2**60 + 1], [2**60 + 10, 2**60 + 13]], dtype=np.int64),
-        "var",
-        axis=1,
-        id="var at 2**60 along an axis",
+    _in_two_pairs(np.array([100, 103, -50, -46], dtype=np.int16), "var", size=2, id="var"),
+    _in_one_pair(
+        np.array([[2**60, 2**60 + 1], [2**60 + 10, 2**60 + 13]], dtype=np.int64), "var", axis=1, id="var at 2**60 along an axis"
     ),
 ]
 
@@ -293,7 +271,7 @@ _MEAN_OF_INTEGERS = [
         )
         for func in ("mean", "nanmean")
     ],
-    row(np.array([0, 0]), np.array([2**52, 2**52]), "mean", size=1, id="mean at 2**53"),
+    _in_one_pair(np.array([2**52, 2**52]), "mean", size=1, id="mean at 2**53"),
     row(np.array([0, 0, 0]), np.array([2**52, 2**52, 2**52]), "mean", size=1, id="mean beyond 2**53"),
     row(np.array([0, 0, 0, 1, 1, 1]), np.array([1, 2, 3, 4, 5, 6]), "mean", size=2, id="mean"),
 ]
@@ -306,7 +284,7 @@ _FLOATS_OF_INTEGERS = [
 
 # flags have a smallest and a largest value, and the positions name them; a product of flags is an integer
 _FLAGS = [
-    row(np.array([0, 0, 1, 1]), np.array([True, False, False, True]), func, size=2, id=func)
+    _in_two_pairs(np.array([True, False, False, True]), func, size=2, id=func)
     for func in ("min", "max", "argmin", "argmax", "prod")
 ]
 
@@ -359,7 +337,7 @@ _SUMS_WIDENED_BY_THE_ROWS = [
         )
         for dtype, func in itertools.product(_NARROW_INTEGER_DTYPES, ("sum", "cumsum"))
     ],
-    *[row(np.array([0, 0, 1, 1]), np.array([True, False, False, True]), func, size=2, id=func) for func in ("sum", "cumsum")],
+    *[_in_two_pairs(np.array([True, False, False, True]), func, size=2, id=func) for func in ("sum", "cumsum")],
 ]
 
 

@@ -246,6 +246,11 @@ def assert_refuses_alike(call, measure):
     assert str(actual.value) == str(desired.value)
 
 
+def first_value(values):
+    """A callable of the caller, named like no function of the package: the first value of a group."""
+    return values[0]
+
+
 def row(group_idx, values, func, *, id=None, **kwargs):
     """The row of the call ``aggregate(group_idx, values, func, **kwargs)``, with an id that reads like it, or the
     one given (named short, not by a verb, so that a row fits a line).
@@ -255,7 +260,7 @@ def row(group_idx, values, func, *, id=None, **kwargs):
     ``row(np.array([0, 1, 1]), INTS, "sum", fill_value=1.5)`` is the id
     ``sum of int64[3], labels=[0, 1, 1], fill_value=1.5``.
     """
-    return pytest.param(group_idx, values, func, kwargs, id=id or _describe_call(group_idx, values, func, kwargs))
+    return pytest.param(group_idx, values, func, kwargs, id=_row_id(group_idx, values, func, kwargs, id=id))
 
 
 def checked(group_idx, values, func, desired, *, id=None, **kwargs):
@@ -263,12 +268,13 @@ def checked(group_idx, values, func, desired, *, id=None, **kwargs):
     and the result positional, the rest by keyword as in :func:`row`. The test takes ``group_idx, values, func,
     kwargs, desired``.
     """
-    row_id = id or _describe_call(group_idx, values, func, kwargs)
-    return pytest.param(group_idx, values, func, kwargs, desired, id=row_id)
+    return pytest.param(group_idx, values, func, kwargs, desired, id=_row_id(group_idx, values, func, kwargs, id=id))
 
 
-def _describe_call(group_idx, values, func, kwargs):
-    """The id of a row of a call: the function, the values, the labels, the keywords."""
+def _row_id(group_idx, values, func, kwargs, *, id):
+    """The id of a row of a call: the one given, or the function, the values, the labels and the keywords."""
+    if id:
+        return id
     words = [f"{_describe_function(func)} of {_describe_values(values)}", f"labels={_describe_labels(group_idx)}"]
     words += [f"{key}={_describe_keyword(value)}" for key, value in kwargs.items()]
     return ", ".join(words)
