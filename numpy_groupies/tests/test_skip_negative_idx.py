@@ -150,7 +150,8 @@ def _too_large_for(size):
     return re.escape(TOO_LARGE_FOR_SIZE.format(size=size))
 
 
-_STRINGS_3, _STRINGS_4 = ["b", "a", "c"], ["b", "a", "c", "d"]
+_STRINGS_3 = ["b", "a", "c"]
+_STRINGS_4 = ["b", "a", "c", "d"]
 
 # a negative label is refused unless its row is skipped, wherever it stands
 _NEGATIVE_LABELS = [
@@ -224,7 +225,8 @@ def test_uaggregate_refuses_what_aggregate_refuses(impl):
 
 
 # the rows of a negative label skipped, and the labels of no negative one asked with a skip and without
-_SKIPPED, _SKIPPED_OR_NOT = (True,), (False, True)
+_SKIPPED = (True,)
+_SKIPPED_OR_NOT = (False, True)
 _UNSIGNED_LABELS = np.array([0, 2, 1, 2], np.uint32)
 _FOUR_FLOATS = [1.0, 2.0, 3.0, 4.0]
 _DATES = np.array([3, 9, 5, 4], dtype="M8[D]")
@@ -347,9 +349,11 @@ _FIVE = np.array([1.0, 2.0, 4.0, 8.0, 16.0])
 # integers whose sums leave the window float64 holds exactly, and whose means
 # it holds: every sum of them is a float64, so the reference rounds none
 _BEYOND_EXACT = np.array([2**62, 2**60, -(2**61), 2**58, 3 * 2**60])
-_EXACT_LABELS, _EXACT_MEANS = [[0, 1, -1, 0, 0], [0, 0, 1, 1, 1]], [[2.0**62, 13 * 2.0**57], [2.0**60, np.nan]]
+_EXACT_LABELS = [[0, 1, -1, 0, 0], [0, 0, 1, 1, 1]]
+_EXACT_MEANS = [[2.0**62, 13 * 2.0**57], [2.0**60, np.nan]]
 _BEYOND_EXACT_ROWS = np.array([[2**62, 5, 2**60, 2**62], [-(2**61), 7, 2**58, 2**61]])
-_ROW_LABELS, _EXACT_ROW_MEANS = [0, -1, 1, 0], [[2.0**62, 2.0**60], [0.0, 2.0**58]]
+_ROW_LABELS = [0, -1, 1, 0]
+_EXACT_ROW_MEANS = [[2.0**62, 2.0**60], [0.0, 2.0**58]]
 
 # a row of labels per dimension, a value with a negative one in no group
 _per_dimension = functools.partial(checked, _FIVE, group_idx=[[0, 1, -1, 1, 0], [0, 0, 1, -1, 1]])
@@ -358,11 +362,9 @@ _skipped_label = functools.partial(checked, _FIVE[:2], "sum", group_idx=[[7, 0],
 # every label along an axis negative
 _negative_along_axis_0 = functools.partial(checked, np.arange(6.0).reshape(2, 3), "sum", np.empty((0, 3)), axis=0)
 # a label of every cell along an axis
-_ROWS_OF_FOUR, _CELL_LABELS, _CELL_SUMS = (
-    np.arange(8.0).reshape(2, 4),
-    [[0, -1, 1, 0], [1, 1, -1, 0]],
-    [[3.0, 2.0], [7.0, 9.0]],
-)
+_ROWS_OF_FOUR = np.arange(8.0).reshape(2, 4)
+_CELL_LABELS = [[0, -1, 1, 0], [1, 1, -1, 0]]
+_CELL_SUMS = [[3.0, 2.0], [7.0, 9.0]]
 _LABELS_OF_MORE_DIMENSIONS = [
     _per_dimension("sum", [[1.0, 16.0], [2.0, 0.0]], id="per dimension"),
     _per_dimension("sum", [[1.0, 16.0], [2.0, 0.0], [0.0, 0.0]], size=(3, 2), id="per dimension with a size"),

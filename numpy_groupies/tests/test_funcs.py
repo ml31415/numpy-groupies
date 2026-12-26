@@ -324,7 +324,8 @@ def test_sort_matches_reference(impl, group_idx, a, reverse):
 
 # the answers checked by hand of small groups: the mean of groups never named among them; an extreme two values of
 # a group share is named by its first position, and a group never named takes the fill value
-_GROUPS_0_AND_3, _VALUES_OF_TIES = np.array([0, 0, 0, 0, 3, 3, 3, 3]), np.array([4, 4, 3, 1, 10, 9, 9, 11])
+_GROUPS_0_AND_3 = np.array([0, 0, 0, 0, 3, 3, 3, 3])
+_VALUES_OF_TIES = np.array([4, 4, 3, 1, 10, 9, 9, 11])
 _HAND_CHECKED_MEAN_AND_POSITIONS = [
     checked(np.arange(8), "mean", [1.5, np.nan, np.nan, 5.5], group_idx=_GROUPS_0_AND_3, id="mean"),
     *[
@@ -354,7 +355,8 @@ _HAND_CHECKED_INFINITIES = [
 # the groups are sorted one by one, whatever the order of their labels; the descending order comes from no negation
 # of the values: the smallest value of a signed dtype survives negation as itself, a zero of an unsigned one stays
 # the smallest key, and flags cannot be negated at all
-_SORT_LABELS, _TO_SORT = np.array([3, 3, 3, 2, 2, 2, 1, 1, 1]), np.array([3, 2, 1, 3, 4, 5, 5, 10, 1])
+_SORT_LABELS = np.array([3, 3, 3, 2, 2, 2, 1, 1, 1])
+_TO_SORT = np.array([3, 2, 1, 3, 4, 5, 5, 10, 1])
 _HAND_CHECKED_SORTS = [
     *[
         checked(_TO_SORT, "sort", desired, group_idx=_SORT_LABELS, reverse=reverse, id=f"sort, reverse {reverse}")

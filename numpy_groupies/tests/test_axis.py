@@ -315,10 +315,13 @@ def test_axis_refuses_label_beyond_size(impl, group_idx):
 # ravel_multi_index and the offsets of the labels along the last axis would refuse in their words or wrap
 # labels of two dimensions: one beyond its dimension of the size, of uint64 beyond int64, beside a skipped row
 _beyond_3_by_2 = functools.partial(row, np.ones(2), "sum", size=(3, 2))
-_SKIPPED_BESIDE_BEYOND, _UINT64_BEYOND = np.array([[0, 5, -1], [0, 1, 1]]), np.array([[0, 2**63], [0, 1]], np.uint64)
+_SKIPPED_BESIDE_BEYOND = np.array([[0, 5, -1], [0, 1, 1]])
+_UINT64_BEYOND = np.array([[0, 2**63], [0, 1]], np.uint64)
 # sizes and labels beyond the memory, and beyond intp of a result per row
-_SQUARE_LABELS, _BEYOND_2_40 = np.array([[0, 1], [0, 1]]), np.array([[0, 1], [0, 2**41]])
-_UINT64_ALONG_AXIS, _LABELS_WRAPPING = np.array([0, 2**63, 1], dtype=np.uint64), np.array([3, 2**62])
+_SQUARE_LABELS = np.array([[0, 1], [0, 1]])
+_BEYOND_2_40 = np.array([[0, 1], [0, 2**41]])
+_UINT64_ALONG_AXIS = np.array([0, 2**63, 1], dtype=np.uint64)
+_LABELS_WRAPPING = np.array([3, 2**62])
 _BEYOND_SIZE_OR_MEMORY = [
     _beyond_3_by_2(np.array([[0, 5], [0, 1]]), id="labels of two dimensions beyond dimension 0"),
     _beyond_3_by_2(np.array([[0, 1], [0, 5]]), id="labels of two dimensions beyond dimension 1"),

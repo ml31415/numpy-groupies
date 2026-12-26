@@ -556,11 +556,16 @@ def _refused(group_idx, a, words, *, id, error=ValueError, func="sum", **kwargs)
     return pytest.param(*row(a, func, group_idx=group_idx, **kwargs).values, error, re.escape(words), id=id)
 
 
-_TWO_LABELS, _THREE_LABELS, _TWO_PAIRS = np.array([0, 1]), np.array([0, 0, 1]), np.array([0, 0, 1, 1])
-_LABELS_2_2, _LABELS_2_3, _LABELS_2_2_3 = np.zeros((2, 2), int), np.zeros((2, 3), int), np.zeros((2, 2, 3), int)
+_TWO_LABELS = np.array([0, 1])
+_THREE_LABELS = np.array([0, 0, 1])
+_TWO_PAIRS = np.array([0, 0, 1, 1])
+_LABELS_2_2 = np.zeros((2, 2), int)
+_LABELS_2_3 = np.zeros((2, 3), int)
+_LABELS_2_2_3 = np.zeros((2, 2, 3), int)
 # labels of two dimensions whose cells the memory does not hold
 _UINT64_LABELS = np.array([[0, 2**63], [0, 1]], np.uint64)
-_TWO_FLOATS, _THREE_FLOATS = np.array([1.0, 2.0]), np.array([1.0, 2.0, 3.0])
+_TWO_FLOATS = np.array([1.0, 2.0])
+_THREE_FLOATS = np.array([1.0, 2.0, 3.0])
 _FOUR_FLOATS = np.array([1.0, 3.0, 7.0, 2.0])
 _FLOATS_2_2 = np.zeros((2, 2))
 # the words of the refusals of a row below that take its numbers

@@ -99,7 +99,8 @@ def test_nan_first_last(impl, first_last, nanoffset):
 
 # the answers checked by hand of small groups holding a nan: a nan of a group wins over its other values at every
 # position, as in np.min and np.max
-_GROUPS_OF_FOUR, _NAN_IN_THE_FIRST_GROUP = np.array([0, 0, 0, 0, 1, 1, 1, 1]), np.array([4, 3, np.nan, 1, 5, 9, 2, 7])
+_GROUPS_OF_FOUR = np.array([0, 0, 0, 0, 1, 1, 1, 1])
+_NAN_IN_THE_FIRST_GROUP = np.array([4, 3, np.nan, 1, 5, 9, 2, 7])
 _NAN_WINS_THE_EXTREME = [
     checked(_NAN_IN_THE_FIRST_GROUP, func, desired, group_idx=_GROUPS_OF_FOUR, fill_value=np.nan, id=func)
     for func, desired in (("min", [np.nan, 2]), ("max", [np.nan, 9]))
@@ -125,7 +126,8 @@ _POSITIONS_OF_GROUPS_WITH_NANS = [
 # out and bridge the gap; a group without a member keeps the fill value
 _LABELS_OF_NINE = np.array([0, 0, 0, 1, 1, 2, 4, 4, 4])
 _NINE_WITH_NANS = np.array([1.0, 5.0, np.nan, 2.0, 8.0, 7.0, 9.0, np.nan, 3.0])
-_TWOS_WITH_A_NAN, _GROUPS_0_1_0 = [2, 2, np.nan, 2, 2, 2, 2], [0, 0, 0, 1, 1, 0, 0]
+_TWOS_WITH_A_NAN = [2, 2, np.nan, 2, 2, 2, 2]
+_GROUPS_0_1_0 = [0, 0, 0, 1, 1, 0, 0]
 _NAN_IN_RUNNING_SUM_MEDIAN_AND_TRAPEZOID = [
     checked(_TWOS_WITH_A_NAN, "nancumsum", [2.0, 4.0, 4.0, 2.0, 4.0, 6.0, 8.0], group_idx=_GROUPS_0_1_0),
     *[
@@ -140,7 +142,8 @@ _NAN_IN_RUNNING_SUM_MEDIAN_AND_TRAPEZOID = [
 ]
 
 # numpy orders a nan as the largest value, so it ends up last, in the descending order as well
-_NANS_TO_SORT, _SORT_LABELS = np.array([np.nan, 2.0, 1.0, np.nan, np.nan, 0.5]), np.array([0, 0, 0, 0, 1, 1])
+_NANS_TO_SORT = np.array([np.nan, 2.0, 1.0, np.nan, np.nan, 0.5])
+_SORT_LABELS = np.array([0, 0, 0, 0, 1, 1])
 _NAN_LAST_IN_SORT = [
     checked(_NANS_TO_SORT, "sort", desired, group_idx=_SORT_LABELS, reverse=reverse, id=f"sort, reverse {reverse}")
     for reverse, desired in (
@@ -151,8 +154,10 @@ _NAN_LAST_IN_SORT = [
 
 # a running extreme fills with a nan, as max and min fill a group of no row: the row of a skipped label, and a row
 # of a nan form before the first value of its group that is not nan
-_SKIPPED_SECOND, _FOUR_FLOATS = np.array([0, -1, 1, 0]), np.array([3.0, 5.0, 7.0, 2.0])
-_NAN_FIRST_OF_THREE, _NANS_FIRST = np.array([np.nan, 1.0, 2.0]), np.array([np.nan, np.nan, 2.0, 1.0])
+_SKIPPED_SECOND = np.array([0, -1, 1, 0])
+_FOUR_FLOATS = np.array([3.0, 5.0, 7.0, 2.0])
+_NAN_FIRST_OF_THREE = np.array([np.nan, 1.0, 2.0])
+_NANS_FIRST = np.array([np.nan, np.nan, 2.0, 1.0])
 _NAN_FILL_OF_RUNNING_EXTREMES = [
     checked(_FOUR_FLOATS, "cummax", [3.0, np.nan, 7.0, 3.0], group_idx=_SKIPPED_SECOND, skip_negative_idx=True),
     checked(_NAN_FIRST_OF_THREE, "nancummax", [np.nan, 1.0, 2.0], group_idx=np.array([0, 0, 0]), id="nancummax"),
