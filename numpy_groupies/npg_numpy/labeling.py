@@ -234,11 +234,12 @@ def order_labels(
 def argsort_values(values: npt.NDArray[Any]) -> npt.NDArray[np.intp]:
     """The order that sorts the values as numpy sorts them, the nan and the NaT last.
 
-    Distinct numbers, dates and strings never sort as equal, so every sort gives the one order and numpy's default
-    sort is taken.  Objects and structured values may be distinct and still sort as equal (two sets, two records
-    with a nan): they keep the stable sort, in the order they come.
+    Distinct numbers and dates never sort as equal, so every sort gives the one order and numpy's default sort,
+    which has vector loops for them, is taken.  Objects and structured values may be distinct and still sort as
+    equal (two sets, two records with a nan): they keep the stable sort, in the order they come, and so do strings,
+    for which numpy has no vector loop.
     """
-    if values.dtype.kind in "OV":
+    if values.dtype.kind in "OVU":
         stable_order: npt.NDArray[np.intp] = np.argsort(values, kind="stable")
         return stable_order
     if values.dtype.kind in "mM":
