@@ -194,7 +194,7 @@ DTYPE_TEMPORAL_KEPT = (
 DTYPE_STRING_NOT_TAKEN = (
     "{func} of {values} values answers no string - dtype {dtype} is the dtype of a function that hands out strings"
 )
-# sort and topk take no dtype, like numpy's sort and partition
+# sort, topk and array take no dtype, like numpy's sort and partition
 DTYPE_NOT_TAKEN = (
     "{func} answers in the dtype of the values and takes no dtype, not {dtype} - cast or view the answer instead"
 )
@@ -386,8 +386,9 @@ FILL_STRING_TOO_LONG = "the fill value {fill!r} is longer than the strings of th
 INTEGER_KINDS = "iu"
 NUMERIC_KINDS = "iufcb"
 
-# the functions that answer in the dtype of the values and take no dtype
-VALUES_DTYPE_FUNCTIONS = frozenset({"sort", "topk"})
+# the functions that answer in the dtype of the values and take no dtype (array: the items of its groups; the object
+# of its result it takes, as it names what the result is)
+VALUES_DTYPE_FUNCTIONS = frozenset({"sort", "topk", "array"})
 # the functions that take no fill: their default and its placeholder, an empty sequence, mean nothing
 FILL_NOT_TAKEN_FUNCTIONS = frozenset({"sort", "array"})
 # the fill a numba driver of a function that takes no fill is handed (the drivers share one call shape) and places
@@ -1208,7 +1209,8 @@ def check_complex_dtype(
 def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None = None) -> None:
     """Refuse a ``dtype`` of another kind than the answer, before anything is computed.
 
-    - position, count: an integer dtype; flag: ``bool``; ``sort``, ``topk``: no dtype
+    - position, count: an integer dtype; flag: ``bool``; ``sort``, ``topk``, ``array``: no dtype (``array``
+      ``object``, the dtype of its result)
     - ``bool``: a flag, or values of flags handed out (``has_values_result``: ``first``, ``max``, ``cummin``, ...)
     - strings handed out: a string dtype at least as wide as the values
     - dates and durations: the dtype of the values (``check_temporal_dtype``)
@@ -1218,11 +1220,12 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
       complex values is refused right after (``check_complex_dtype``)
 
     ``values_dtype`` is None where the values have no dtype yet (a sequence or a number numpy reads as objects):
-    only the rules of the function are asked.  A callable and the collecting function are not
-    asked.
+    only the rules of the function are asked.  A callable is not asked (``check_requested_dtype_of_callable_results``
+    once it has run).
     """
     spec = function_spec(func)
-    if dtype is None or spec is None or spec.result is object:
+    # (``object``, the dtype of the result of the collecting function, names it and asks nothing)
+    if dtype is None or spec is None or (spec.result is object and resolve_dtype_kind(dtype) == "O"):
         return
     kind = resolve_dtype_kind(dtype)
     words = {"func": func, "dtype": name_dtype(dtype)}

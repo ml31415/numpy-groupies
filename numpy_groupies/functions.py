@@ -289,7 +289,8 @@ aggregate_common_doc = """
         argmax, argmin (and nan forms) order complex values lexicographically in every implementation.
         A dtype of another kind than the answer is refused before computing: integer for positions and
         counts, ``bool`` for flags, the dtype of the values for temporal values, a string dtype for
-        strings, ``object`` for ``array`` and callables only.  ``sort`` and ``topk`` take no ``dtype``.
+        strings, ``object`` for ``array`` and callables only.  ``sort``, ``topk`` and ``array`` take no
+        ``dtype`` (``array`` ``object``, the dtype of its result: its items keep the dtype of the values).
     axis: default=None
         aggregate along one axis of a multi-dimensional ``a``.  ``group_idx`` is
         1D of length ``a.shape[axis]``, or of the dimensionality of ``a`` and

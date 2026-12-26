@@ -902,7 +902,7 @@ def _refuse_integer_result_out_of_range(
     name: str, results: dict[int, Any], positions: dict[int, Any], dtype: npt.DTypeLike | None
 ) -> None:
     """Refuse an integer answer the requested integer dtype cannot hold."""
-    if dtype is None or np.dtype(dtype).kind not in "iu" or name == "array":
+    if dtype is None or np.dtype(dtype).kind not in "iu":
         return
     if name in _REF_ONE_PER_ITEM:
         rows = sorted(

@@ -654,9 +654,8 @@ def aggregate(
         )
     _check_values_for_function(funcname, values_type, vals)
     result_type = _resolve_result_type(funcname, values_type)
-    # a requested dtype is the one of the answer, except for the values of ``array``, kept as they are
-    requested_type = None if op is _array else python_dtype
-    fill_dtype: Any = requested_type if requested_type is not None else result_type
+    # a requested dtype is the one of the answer (``array`` takes none)
+    fill_dtype: Any = python_dtype if python_dtype is not None else result_type
     is_default_fill = fill_value is DEFAULT_FILL_VALUE
     fill_value = resolve_fill_value(funcname, fill_value, fill_dtype)
     # the kind of a fill is read from its value, whatever its type
@@ -678,7 +677,7 @@ def aggregate(
         _check_fill_of_derived_result(funcname, vals, values_dtype_at_entry, fill_value, n_rows)
     # the python numbers of the answer: of the dtype asked for, else of the derived one widened for the fill
     # (of a callable of the caller: of its answers, below)
-    number_type = requested_type
+    number_type = python_dtype
     if dtype is None and op is not _array and isinstance(funcname, str):
         number_type = _widen_type_for_fill(result_type, fill_value)
 

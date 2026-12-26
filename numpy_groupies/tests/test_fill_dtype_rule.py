@@ -297,15 +297,19 @@ _REFUSED_CALLS = [
         {"func": "mean", "fill_value": -65520.0, "dtype": np.float16},
     ),
     *_calls(INTS)({"func": "sum", "fill_value": 2**1100}, {"func": "mode", "fill_value": -(2**1100)}),
-    # sort and topk take no dtype, the one of the values neither
+    # sort, topk and array take no dtype, the one of the values neither (array but object: _ANSWERED_CALLS)
     *_calls(INTS)(
         {"func": "sort", "dtype": np.float32},
         {"func": "sort", "dtype": np.int64},
         {"func": "topk", "k": 1, "dtype": np.float32},
         {"func": "topk", "dtype": np.int64, "fill_value": 1.5},
+        {"func": "array", "dtype": np.float64},
+        {"func": "array", "dtype": np.int64},
     ),
-    *_calls(DATES)({"func": "sort", "dtype": np.int64}, {"func": "topk", "dtype": "M8[D]"}),
-    *_calls(STRINGS)({"func": "sort", "dtype": "U5"}),
+    *_calls(DATES)(
+        {"func": "sort", "dtype": np.int64}, {"func": "topk", "dtype": "M8[D]"}, {"func": "array", "dtype": "M8[D]"}
+    ),
+    *_calls(STRINGS)({"func": "sort", "dtype": "U5"}, {"func": "array", "dtype": "U5"}),
     # an object answer is the collecting function's alone
     *[
         (GROUP_IDX, values, {"func": func, "dtype": dtype})
@@ -331,8 +335,8 @@ _REFUSED_CALLS = [
     ),
     *_calls(FLOATS)({"func": "max", "dtype": "m8[s]"}),
     # bool holds flags handed out, not numbers handed out (also of a list, of no dtype before it is read), dates
-    # handed out keep their dtype (of a list as well), and no result of flags that is no flag; sort and topk take no
-    # dtype
+    # handed out keep their dtype (of a list as well), and no result of flags that is no flag; sort, topk and array
+    # take no dtype
     *_calls(INTS)({"func": "first", "dtype": bool}, {"func": "nancummax", "dtype": bool}),
     *_calls(FLOATS)({"func": "mode", "dtype": bool}),
     *_calls([1, 2, 3])({"func": "max", "dtype": bool}),
@@ -344,6 +348,7 @@ _REFUSED_CALLS = [
         {"func": "argmax", "dtype": bool},
         {"func": "sort", "dtype": bool},
         {"func": "topk", "dtype": bool},
+        {"func": "array", "dtype": bool},
     ),
     # the fill of a flag
     *_calls(INTS)(
@@ -822,8 +827,10 @@ _ANSWERED_CALLS = [
         {"func": "nanmin"},
         {"func": "topk", "k": 2, "fill_value": "long string"},
     ),
-    # a group of the array without values holds the empty array, its default given in either spelling
-    *_calls(FLOATS)({"func": "array"}, {"func": "array", "fill_value": []}),
+    # a group of the array without values holds the empty array, its default given in either spelling; object, the
+    # dtype of its result, names it and leaves the items in the dtype of the values
+    *_calls(FLOATS)({"func": "array"}, {"func": "array", "fill_value": []}, {"func": "array", "dtype": object}),
+    *_calls(DATES)({"func": "array", "dtype": "O"}),
     # a skipped row of the sort keeps its own value, its default given in either spelling
     *_calls(STRINGS, NEGATIVE, skip_negative_idx=True)({"func": "sort"}, {"func": "sort", "fill_value": []}),
     *_calls(INTS8, NEGATIVE, skip_negative_idx=True)({"func": "sort", "reverse": True}),

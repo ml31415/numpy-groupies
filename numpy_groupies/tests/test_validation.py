@@ -769,14 +769,14 @@ def test_check_position_or_count_fill_refuses(func, fill, error, message):
         ("sum", "timedelta64[s]", np.dtype("m8[s]")),
         ("argmax", np.int32, np.dtype("M8[D]")),
         ("nanlen", np.uint8, np.dtype("m8[s]")),
-        ("array", np.int64, np.dtype("m8[s]")),
         (np.ptp, np.int64, np.dtype("m8[s]")),
         ("first", "U5", np.dtype("U3")),
         ("first", "U3", np.dtype("U3")),
         ("first", np.float64, np.dtype(object)),
         ("sum", "U3", None),
-        ("array", np.int64, np.dtype("float64")),
+        # object, the dtype of the result of the collection
         ("array", object, np.dtype("float64")),
+        ("array", "O", None),
         (np.ptp, np.int8, np.dtype("float64")),
         (np.ptp, object, np.dtype("float64")),
         ("sort", None, np.dtype("int64")),
@@ -805,7 +805,7 @@ def test_check_position_or_count_fill_refuses(func, fill, error, message):
     ids=_named,
 )
 def test_check_requested_dtype_takes(func, dtype, values):
-    """A dtype of the kind of the answer, a callable of the caller's own with
+    """A dtype of the kind of the answer, ``object`` of the collection, a callable of the caller's own with
     any dtype, and the values' rules only where the values are known - an
     answer of dates or durations in their own dtype alone."""
     check_requested_dtype(func, dtype, values)
@@ -871,7 +871,7 @@ def test_check_requested_dtype_takes(func, dtype, values):
             np.dtype("U3"),
             "the dtype <U1 is narrower than the strings of the values (3 characters)",
         ),
-        # the sort and the topk take no dtype, the one of the values neither
+        # the sort, the topk and the array take no dtype, the one of the values neither
         (
             "sort",
             np.float32,
@@ -889,6 +889,18 @@ def test_check_requested_dtype_takes(func, dtype, values):
             np.int64,
             np.dtype("M8[s]"),
             "sort answers in the dtype of the values and takes no dtype, not int64 - cast or view the answer instead",
+        ),
+        (
+            "array",
+            np.int64,
+            np.dtype("float64"),
+            "array answers in the dtype of the values and takes no dtype, not int64 - cast or view the answer instead",
+        ),
+        (
+            "array",
+            np.int64,
+            np.dtype("m8[s]"),
+            "array answers in the dtype of the values and takes no dtype, not int64 - cast or view the answer instead",
         ),
         # an answer of dates or durations keeps their dtype
         (
