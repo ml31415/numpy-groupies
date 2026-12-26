@@ -74,8 +74,8 @@ NO_VALUE_FILL_FUNCS = ["cumsum", "sort", "max", "nanmax", "first", "mean", "nanm
 
 def _nat_calls(dtype, funcs, **common):
     """The calls of ``funcs`` over :data:`NAT_TICKS` in ``dtype``, with the keywords handed over."""
-    values = NAT_TICKS.view(dtype)
-    return [row(NAT_LABELS, values, func, size=5, **({"q": 0.5} if "quantile" in func else {}), **common) for func in funcs]
+    a = NAT_TICKS.view(dtype)
+    return [row(NAT_LABELS, a, func, size=5, **({"q": 0.5} if "quantile" in func else {}), **common) for func in funcs]
 
 
 def _fill_call(group_idx, kind, func, **kwargs):
@@ -144,8 +144,8 @@ _SORT_OF_THE_LARGEST_TICK_BESIDE_NAT = [
 # a unit with a count, which numba has no type of and hands to numpy: a kernel that takes temporal values as they
 # are, a count (filled with a number), a function answered on the ticks, and a running one
 _UNIT_WITH_A_COUNT = [
-    row(np.array([0, 0, 2, 2]), values, func, fill_value=0 if func == "len" else values[1])
-    for values in (np.array([1, 3, 5, 4]).view("M8[2s]"), np.array([1, 3, 5, 4]).view("m8[7s]"))
+    row(np.array([0, 0, 2, 2]), a, func, fill_value=0 if func == "len" else a[1])
+    for a in (np.array([1, 3, 5, 4]).view("M8[2s]"), np.array([1, 3, 5, 4]).view("m8[7s]"))
     for func in ("max", "len", "mean", "cummin")
 ]
 
@@ -238,14 +238,14 @@ _ANSWERED_CALLS = [
 
 
 @xfail_when(
-    lambda impl, values, func: is_numpy(impl) and values is EXTREME_TICKS and func == "nanargmax",
+    lambda impl, a, func: is_numpy(impl) and a is EXTREME_TICKS and func == "nanargmax",
     reason="the numpy backend stands in the extreme ticks for NaT, which collide with timestamps of their own",
 )
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _ANSWERED_CALLS)
-def test_matches_the_reference(impl, group_idx, values, func, kwargs):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs"), _ANSWERED_CALLS)
+def test_matches_the_reference(impl, group_idx, a, func, kwargs):
     """Every backend answers what the group loop answers, in the dtype of the loop."""
-    actual = impl.aggregate(group_idx, values, func=func, **kwargs)
-    desired = aggregate_ref(group_idx, values, func=func, **kwargs)
+    actual = impl.aggregate(group_idx, a, func=func, **kwargs)
+    desired = aggregate_ref(group_idx, a, func=func, **kwargs)
     np.testing.assert_array_equal(actual, desired, strict=True)
 
 
@@ -490,9 +490,9 @@ def test_timedelta_median(impl):
     # zero, as np.median does: (1 + 4) / 2 is 2, (2 + 5) / 2 is 3, and
     # (-5 + -2) / 2 is -3
     for pair, middle in (([1, 4], 2), ([2, 5], 3), ([-5, -2], -3)):
-        values = np.array(pair, dtype="m8[s]")
-        actual_even = impl.aggregate(np.array([0, 0]), values, func="median", size=1)
-        assert int(np.asarray(actual_even).view(np.int64)[0]) == middle == int(np.median(values).view(np.int64))
+        a = np.array(pair, dtype="m8[s]")
+        actual_even = impl.aggregate(np.array([0, 0]), a, func="median", size=1)
+        assert int(np.asarray(actual_even).view(np.int64)[0]) == middle == int(np.median(a).view(np.int64))
 
 
 def test_timedelta_median_nat_poisons(impl):
@@ -808,22 +808,22 @@ _REFUSED_CALLS = [
 ]
 
 
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _REFUSED_CALLS)
-def test_refuses_what_the_reference_refuses(impl, group_idx, values, func, kwargs):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs"), _REFUSED_CALLS)
+def test_refuses_what_the_reference_refuses(impl, group_idx, a, func, kwargs):
     """Every backend refuses what the group loop refuses, in the same words."""
     assert_refuses_alike(
-        partial(impl.aggregate, group_idx, values, func=func, **kwargs),
-        partial(aggregate_ref, group_idx, values, func=func, **kwargs),
+        partial(impl.aggregate, group_idx, a, func=func, **kwargs),
+        partial(aggregate_ref, group_idx, a, func=func, **kwargs),
     )
 
 
-@pytest.mark.parametrize("values", [np.array([1, 3, 5], dtype="M8[2s]"), np.array([1, 3, 5], dtype=np.longdouble)])
-def test_kernel_refuses_values_numba_has_no_type_of(values):
+@pytest.mark.parametrize("a", [np.array([1, 3, 5], dtype="M8[2s]"), np.array([1, 3, 5], dtype=np.longdouble)])
+def test_kernel_refuses_values_numba_has_no_type_of(a):
     """The python call of a kernel takes no values numba has no type of, in the words of the package."""
-    if values.dtype == np.float64:
+    if a.dtype == np.float64:
         pytest.skip("the longdouble of this platform is a float64")
-    with pytest.raises(NotImplementedError, match=re.escape(KERNEL_NO_NUMBA_TYPE.format(dtype=values.dtype.name))):
-        npg_numba.max(np.array([0, 0, 1]), values)
+    with pytest.raises(NotImplementedError, match=re.escape(KERNEL_NO_NUMBA_TYPE.format(dtype=a.dtype.name))):
+        npg_numba.max(np.array([0, 0, 1]), a)
 
 
 # ---------------------------------------------------------------------------
@@ -842,9 +842,9 @@ def test_temporal_scalar_len(impl):
 
 
 @pytest.mark.parametrize("func", ["mean", "median", "min", "first", "nansum"])
-@pytest.mark.parametrize("value", [np.timedelta64(5, "s"), np.datetime64("2021-01-01")], ids=["duration", "date"])
-def test_temporal_scalar_is_refused_like_number(impl, func, value):
+@pytest.mark.parametrize("a", [np.timedelta64(5, "s"), np.datetime64("2021-01-01")], ids=["duration", "date"])
+def test_temporal_scalar_is_refused_like_number(impl, func, a):
     """A single date or duration stands for a column where a single number
     does - for the sum and the count, and for nothing that needs the values."""
     with pytest.raises(ValueError, match=re.escape(SCALAR_INPUT_REFUSED)):
-        impl.aggregate(np.array([0, 0, 1]), value, func=func, size=2)
+        impl.aggregate(np.array([0, 0, 1]), a, func=func, size=2)

@@ -270,14 +270,14 @@ def test_fill_value_is_its_own_whatever_was_asked_before(impl, fills):
         assert_requested_dtype(impl, actual, int)
 
 
-@pytest.mark.parametrize("value", scalar_input_values)
+@pytest.mark.parametrize("a", scalar_input_values)
 @pytest.mark.parametrize("func", ["sum", "prod"])
-def test_scalar_input(impl, func, value):
+def test_scalar_input(impl, func, a):
     """One value instead of a column is the value of every row, for the sum and the product (the functions that
     refuse it: ``_SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES``)."""
     group_idx = np.arange(0, 100, dtype=int).repeat(5)
-    actual = impl.aggregate(group_idx, value, func=func)
-    desired = aggregate_ref(group_idx, np.full(group_idx.size, value), func=func)
+    actual = impl.aggregate(group_idx, a, func=func)
+    desired = aggregate_ref(group_idx, np.full(group_idx.size, a), func=func)
     np.testing.assert_array_equal(actual, desired)
 
 
@@ -292,12 +292,12 @@ _SEQUENCES = [
 
 
 @not_purepy("pure python answers the python values of a sequence, not the array numpy reads of it")
-@pytest.mark.parametrize(("values", "func"), _SEQUENCES)
-def test_sequence_of_values_is_answered_as_its_array(impl, values, func):
+@pytest.mark.parametrize(("a", "func"), _SEQUENCES)
+def test_sequence_of_values_is_answered_as_its_array(impl, a, func):
     """A list or a tuple of values is answered as the array numpy reads of it, whatever its dtype."""
     group_idx = np.array([0, 0, 2])
-    actual = impl.aggregate(group_idx, values, func=func)
-    desired = aggregate_ref(group_idx, np.asarray(values), func=func)
+    actual = impl.aggregate(group_idx, a, func=func)
+    desired = aggregate_ref(group_idx, np.asarray(a), func=func)
     assert actual.dtype == desired.dtype
     np.testing.assert_array_equal(actual, desired)
 
@@ -309,17 +309,17 @@ def test_sequence_of_values_is_answered_as_its_array(impl, values, func):
 def test_input_arrays_are_not_touched(impl, rng, func):
     """No implementation writes into the data it aggregates, writable or read-only."""
     group_idx = rng.integers(0, 4, 100)
-    a = rng.random(100)
+    original = rng.random(100)
 
     for readonly in (False, True):
         idx = group_idx.copy()
-        values = a.copy()
+        a = original.copy()
         if readonly:
             idx.flags.writeable = False
-            values.flags.writeable = False
-        before = (idx.tobytes(), values.tobytes())
-        impl.aggregate(idx, values, func=func, size=4)
-        assert (idx.tobytes(), values.tobytes()) == before
+            a.flags.writeable = False
+        before = (idx.tobytes(), a.tobytes())
+        impl.aggregate(idx, a, func=func, size=4)
+        assert (idx.tobytes(), a.tobytes()) == before
 
 
 @not_purepy("pure python takes no axis")
@@ -546,11 +546,11 @@ def test_shape_mismatch(impl):
         impl.aggregate(np.array((1, 2, 3)), np.array((1, 2)))
 
 
-def _refused_in_words(group_idx, values, func, *, words, error=ValueError, id, **kwargs):
-    """The row of a call the validation refuses, ``aggregate(group_idx, values, func, **kwargs)``, with the class of
+def _refused_in_words(group_idx, a, func, *, words, error=ValueError, id, **kwargs):
+    """The row of a call the validation refuses, ``aggregate(group_idx, a, func, **kwargs)``, with the class of
     the refusal and its whole words: the arguments of ``aggregate`` in its order as in :func:`row`, the rest by
     keyword."""
-    return pytest.param(group_idx, values, func, kwargs, error, re.escape(words), id=id)
+    return pytest.param(group_idx, a, func, kwargs, error, re.escape(words), id=id)
 
 
 # the labels and the values several rows below share
@@ -559,8 +559,8 @@ _VALUES_OF_TWO_ROWS = np.array([1.0, 2.0])
 _VALUES_OF_THREE_ROWS = np.array([1.0, 2.0, 3.0])
 
 # the axis, and the shapes of the values, the labels and the sizes that do not fit one another
-_sum_of_2_by_2 = functools.partial(_refused_in_words, values=np.zeros((2, 2)), func="sum")
-_sum_of_two_rows = functools.partial(_refused_in_words, values=_VALUES_OF_TWO_ROWS, func="sum")
+_sum_of_2_by_2 = functools.partial(_refused_in_words, a=np.zeros((2, 2)), func="sum")
+_sum_of_two_rows = functools.partial(_refused_in_words, a=_VALUES_OF_TWO_ROWS, func="sum")
 _SHAPES_THAT_DO_NOT_FIT = [
     _sum_of_2_by_2(_TWO_LABELS, words=AXIS_TOO_LARGE, axis=5, id="axis too large"),
     _sum_of_2_by_2(_TWO_LABELS, words=VALUES_NOT_ONE_DIMENSIONAL, id="a of two dimensions without an axis"),
@@ -685,7 +685,7 @@ _VALIDATION_CASES = [
 ]
 
 
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs", "error", "message"), _VALIDATION_CASES)
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs", "error", "message"), _VALIDATION_CASES)
 @deselect_when(
     lambda impl, group_idx, kwargs: (
         is_purepy(impl)
@@ -693,22 +693,22 @@ _VALIDATION_CASES = [
     ),
     reason="pure python takes no axis, no labels of two dimensions and no sequence of sizes",
 )
-def test_refused_input_is_refused_in_words_of_package(impl, group_idx, values, func, kwargs, error, message):
+def test_refused_input_is_refused_in_words_of_package(impl, group_idx, a, func, kwargs, error, message):
     """Every backend refuses the input in the words of ``numpy_groupies.validation``, the whole sentence."""
     with pytest.raises(error, match=f"^{message}$"):
-        impl.aggregate(group_idx, values, func=func, **kwargs)
+        impl.aggregate(group_idx, a, func=func, **kwargs)
 
 
 @pytest.mark.parametrize(
-    "values",
+    "a",
     [{"0": 1, "1": 2}, {1, 2}, frozenset({1, 2}), iter([1, 2]), (x for x in (1, 2))],
     ids=["dict", "set", "frozenset", "iterator", "generator"],
 )
-def test_pure_python_path_refuses_non_sequence_values(values):
+def test_pure_python_path_refuses_non_sequence_values(a):
     """The pure python path refuses values that are no sequence: a mapping or a set
     yields its keys, a generator is spent by the first look."""
     with pytest.raises(ValueError, match=re.escape(VALUES_NOT_ONE_DIMENSIONAL)):
-        npg_purepy.aggregate(np.array([0, 1]), values, func="sum", size=2)
+        npg_purepy.aggregate(np.array([0, 1]), a, func="sum", size=2)
 
 
 @pytest.mark.parametrize("dtype", ["M8[s]", "m8[s]"])
@@ -748,10 +748,10 @@ def _compute_exact_moment(func, values):
 _PEAKED_BEYOND_FLOATS = [2**1100 + offset for offset in (0, 4, 4, 4)]
 
 
-def _exact(values, func, desired, *, id, marks=(), **kwargs):
-    """The row of the call ``aggregate(labels, values, func, **kwargs)`` of pure python and its exact result, the
+def _exact(a, func, desired, *, id, marks=(), **kwargs):
+    """The row of the call ``aggregate(labels, a, func, **kwargs)`` of pure python and its exact result, the
     last value a group of its own: the values, the function and the result positional, the rest by keyword."""
-    return pytest.param(values, func, kwargs, desired, id=id, marks=marks)
+    return pytest.param(a, func, kwargs, desired, id=id, marks=marks)
 
 
 # values pure python computes exactly where the reference refuses them or rounds them: python ints beyond int64,
@@ -789,29 +789,29 @@ _EXACT_VALUES = [
 ]
 
 
-@pytest.mark.parametrize(("values", "func", "kwargs", "desired"), _EXACT_VALUES)
-def test_pure_python_path_computes_exactly(values, func, kwargs, desired):
+@pytest.mark.parametrize(("a", "func", "kwargs", "desired"), _EXACT_VALUES)
+def test_pure_python_path_computes_exactly(a, func, kwargs, desired):
     """The last value is a group of its own, the others are one."""
-    group_idx = [0] * (len(values) - 1) + [1]
-    actual = npg_purepy.aggregate(group_idx, values, func=func, **kwargs)
+    group_idx = [0] * (len(a) - 1) + [1]
+    actual = npg_purepy.aggregate(group_idx, a, func=func, **kwargs)
     np.testing.assert_equal(actual, desired)
     assert [type(value) for value in actual] == [type(value) for value in desired]
 
 
 @pytest.mark.parametrize(
-    ("values", "func"),
+    ("a", "func"),
     [
         pytest.param([2**1100, 1.5], "sum", id="float"),
         pytest.param([2**1100, 1j], "sum", id="complex"),
         pytest.param([1j, -(2**1100)], "len", id="complex first, len"),
     ],
 )
-def test_pure_python_path_refuses_integer_beyond_floats(values, func):
+def test_pure_python_path_refuses_integer_beyond_floats(a, func):
     """A python int beyond the floats among floats or complex numbers, which are computed in floats, is out of
     their range - for every function, as the values are read before anything is computed."""
-    beyond = next(value for value in values if isinstance(value, int))
+    beyond = next(value for value in a if isinstance(value, int))
     with pytest.raises(OutOfRangeError, match=re.escape(PUREPY_INTEGER_BEYOND_FLOATS.format(value=beyond))):
-        npg_purepy.aggregate(np.array([0, 0]), values, func=func)
+        npg_purepy.aggregate(np.array([0, 0]), a, func=func)
 
 
 @pytest.mark.parametrize(
@@ -897,7 +897,7 @@ _TOTAL_FLOATS = np.array([1.0, 2.0, 4.0, 8.0])
 
 
 @pytest.mark.parametrize(
-    ("values", "dtype", "desired"),
+    ("a", "dtype", "desired"),
     [
         pytest.param(_TOTAL_INTEGERS, None, [3.0, np.nan, 12.0], id="integers"),
         pytest.param(_TOTAL_FLOATS, None, [3.0, np.nan, 12.0], id="floats"),
@@ -907,7 +907,7 @@ _TOTAL_FLOATS = np.array([1.0, 2.0, 4.0, 8.0])
     ],
 )
 @numpy_dtypes_not_purepy
-def test_callable_of_caller_fills_absent_group_like_result(impl, values, dtype, desired):
+def test_callable_of_caller_fills_absent_group_like_result(impl, a, dtype, desired):
     """An absent group of a callable of the caller takes the fill of the answer's dtype:
     float64 without ``dtype=``, so a nan; the nan of a float or complex dtype asked for, whatever its spelling."""
     group_idx = np.array([0, 0, 2, 2])  # group 1 is never named
@@ -915,7 +915,7 @@ def test_callable_of_caller_fills_absent_group_like_result(impl, values, dtype, 
     def total(x):
         return float(np.sum(x))
 
-    actual = impl.aggregate(group_idx, values, func=total, dtype=dtype)
+    actual = impl.aggregate(group_idx, a, func=total, dtype=dtype)
     np.testing.assert_array_equal(actual, desired)
     assert_requested_dtype(impl, actual, np.float64 if dtype is None else dtype)
 
@@ -973,15 +973,15 @@ _DATES_IN_SECONDS = np.array([1, 3, 5]).astype("M8[s]")
 
 def _values(dtype, n_values=3):
     """The first ``n_values`` of three values of ``dtype``, complex ones with an imaginary part."""
-    values = np.array([1 + 2j, 3 + 4j, 5 - 6j])
-    return (values if np.dtype(dtype).kind == "c" else values.real).astype(dtype)[:n_values]
+    a = np.array([1 + 2j, 3 + 4j, 5 - 6j])
+    return (a if np.dtype(dtype).kind == "c" else a.real).astype(dtype)[:n_values]
 
 
-def _dtype_of(values, func, result_dtype, *, id, **kwargs):
-    """The row of the call ``aggregate(labels, values, func, size=3, **kwargs)`` of a callable of the caller and the
+def _dtype_of(a, func, result_dtype, *, id, **kwargs):
+    """The row of the call ``aggregate(labels, a, func, size=3, **kwargs)`` of a callable of the caller and the
     dtype of its result, the arguments in the order of :func:`checked` without the labels, which the test makes
     (``dtype=`` is a keyword of the call)."""
-    return pytest.param(values, func, kwargs, result_dtype, id=id)
+    return pytest.param(a, func, kwargs, result_dtype, id=id)
 
 
 # the dtypes of the results of a callable of the caller
@@ -1064,38 +1064,36 @@ _DTYPES_OF_CALLABLE_RESULTS = [
 ]
 
 
-@pytest.mark.parametrize(("values", "func", "kwargs", "dtype"), _DTYPES_OF_CALLABLE_RESULTS)
+@pytest.mark.parametrize(("a", "func", "kwargs", "dtype"), _DTYPES_OF_CALLABLE_RESULTS)
 @deselect_when(
-    lambda impl, values, func, kwargs: (
-        (is_purepy(impl) and func is _total and len(values) == 0)
+    lambda impl, a, func, kwargs: (
+        (is_purepy(impl) and func is _total and len(a) == 0)
         or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
-        or (is_purepy(impl) and (np.asarray(values).dtype.kind in "Mm" or func is _a_date))
-        or (func is _first_value_compiled and values.dtype == np.float16 and not is_numba(impl))
+        or (is_purepy(impl) and (np.asarray(a).dtype.kind in "Mm" or func is _a_date))
+        or (func is _first_value_compiled and a.dtype == np.float16 and not is_numba(impl))
     ),
     reason="pure python asks the callable an empty list, of no dtype, and takes python number types alone and no "
     "dates or durations; a function compiled with numba takes no float16 from a python call",
 )
 @xfail_when(
-    lambda impl, values, func, kwargs: (
-        is_numba(impl) and func is first_value and len(values) == 0 and np.asarray(values).dtype.kind not in "fc"
-    ),
+    lambda impl, a, func, kwargs: is_numba(impl) and func is first_value and len(a) == 0 and np.asarray(a).dtype.kind not in "fc",
     reason="numba infers the type of x[0] of no integers from their dtype, an integer, and never runs the callable, "
     "which numpy finds refusing no values",
 )
-def test_callable_of_caller_takes_dtype_of_its_results(impl, values, func, kwargs, dtype):
+def test_callable_of_caller_takes_dtype_of_its_results(impl, a, func, kwargs, dtype):
     """The answers of a callable of the caller are of the dtype the callable answers, widened for a fill of the
     caller as those of the named functions are; a dtype asked for of their kind is taken. An absent group takes
     the default fill of the answer, as for a named function whose default is a nan: a nan in both parts of a
     complex one, 0 of an integer one, False of a flag, NaT of dates and durations. Where no group has a value,
     the answer is the one of the callable for no values."""
-    group_idx = np.array([0, 0, 2])[: len(values)]
+    group_idx = np.array([0, 0, 2])[: len(a)]
     if kwargs.get("skip_negative_idx"):
-        group_idx = np.full(len(values), -1)
-    actual = impl.aggregate(group_idx, values, func=func, size=3, **kwargs)
+        group_idx = np.full(len(a), -1)
+    actual = impl.aggregate(group_idx, a, func=func, size=3, **kwargs)
     assert_requested_dtype(impl, actual, dtype)
     # the reference runs a function compiled with numba as the python function it is: numba takes no float16
     # from a python call
-    desired = aggregate_ref(group_idx, values, func=getattr(func, "py_func", func), size=3, **kwargs)
+    desired = aggregate_ref(group_idx, a, func=getattr(func, "py_func", func), size=3, **kwargs)
     assert desired.dtype == np.dtype(dtype)
     assert_equal_by_parts(actual, desired)
 

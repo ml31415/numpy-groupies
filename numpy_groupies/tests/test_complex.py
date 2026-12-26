@@ -298,12 +298,12 @@ def test_sort(impl, a_dtype, form, reverse):
     # sorting follows numpy's lexicographic complex order - of a list of
     # python's complex numbers too, which python orders by no comparison
     group_idx = np.array([0, 0, 1, 1])
-    a = np.array([3 + 1j, 1 + 2j, 1 - 5j, 1 + 5j]).astype(a_dtype)
+    array = np.array([3 + 1j, 1 + 2j, 1 - 5j, 1 + 5j]).astype(a_dtype)
 
-    values = a.tolist() if form == _LIST else a
-    actual = np.asarray(impl.aggregate(group_idx, values, func="sort", reverse=reverse))
+    a = array.tolist() if form == _LIST else array
+    actual = np.asarray(impl.aggregate(group_idx, a, func="sort", reverse=reverse))
     assert_result_dtype(impl, actual, a_dtype)
-    desired = aggregate_ref(group_idx, a, func="sort", reverse=reverse)
+    desired = aggregate_ref(group_idx, array, func="sort", reverse=reverse)
     np.testing.assert_array_equal(actual, desired)
 
 
@@ -426,10 +426,10 @@ def test_rejects_non_complex_dtype(impl, func, dtype):
 @pytest.mark.parametrize("as_list", [False, True])
 def test_accepts_complex_scalar_dtype_classes(impl, dtype, func, as_list):
     group_idx = np.array([0, 0, 1, 1, 2])
-    a = np.array([1 + 2j, 3 - 1j, -2 + 4j, 5 + 5j, 6 - 6j], dtype=np.complex64)
-    desired = [getattr(np, func)(a[group_idx == group], dtype=np.dtype(dtype)) for group in range(3)]
-    values = list(a) if as_list else a
-    actual = np.asarray(impl.aggregate(group_idx, values, func=func, dtype=dtype))
+    array = np.array([1 + 2j, 3 - 1j, -2 + 4j, 5 + 5j, 6 - 6j], dtype=np.complex64)
+    desired = [getattr(np, func)(array[group_idx == group], dtype=np.dtype(dtype)) for group in range(3)]
+    a = list(array) if as_list else array
+    actual = np.asarray(impl.aggregate(group_idx, a, func=func, dtype=dtype))
     np.testing.assert_allclose(actual, desired, rtol=1e-6)
     assert_result_dtype(impl, actual, dtype)
 
@@ -516,7 +516,7 @@ def test_order_functions_follow_numpy_lexicographic(impl, func, form):
     # A list of python's complex numbers, which python orders by no
     # comparison, is ordered as numpy orders the array of them
     group_idx = np.array([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
-    a = np.array(
+    array = np.array(
         [
             3 + 0j,  # of the smaller magnitude, but of the larger real part
             1 + 9j,
@@ -533,9 +533,9 @@ def test_order_functions_follow_numpy_lexicographic(impl, func, form):
         ]
     )
 
-    values = a.tolist() if form == _LIST else a
-    actual = np.asarray(impl.aggregate(group_idx, values, func=func, size=6))
-    desired = aggregate_ref(group_idx, a, func=func, size=6)
+    a = array.tolist() if form == _LIST else array
+    actual = np.asarray(impl.aggregate(group_idx, a, func=func, size=6))
+    desired = aggregate_ref(group_idx, array, func=func, size=6)
     np.testing.assert_array_equal(actual, np.asarray(desired))
 
 

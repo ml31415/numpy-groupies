@@ -82,13 +82,13 @@ _INTEGER_SUMS_IN_ACCUMULATOR = [
 
 
 @not_purepy("pure python adds python integers, which do not wrap")
-@pytest.mark.parametrize(("values", "func"), _INTEGER_SUMS_IN_ACCUMULATOR)
-def test_integer_sums_wrap_in_accumulator(impl, values, func):
+@pytest.mark.parametrize(("a", "func"), _INTEGER_SUMS_IN_ACCUMULATOR)
+def test_integer_sums_wrap_in_accumulator(impl, a, func):
     """The sums of integers, and the integer samples a trapezoid adds, wrap in the accumulator of their
     sign, as numpy's do, and are turned into a float once (pure python, with python integers, does not wrap)."""
-    group_idx = np.zeros(values.size, dtype=int)
-    actual = impl.aggregate(group_idx, values, func=func, size=1)
-    desired = aggregate_ref(group_idx, values, func=func, size=1)
+    group_idx = np.zeros(a.size, dtype=int)
+    actual = impl.aggregate(group_idx, a, func=func, size=1)
+    desired = aggregate_ref(group_idx, a, func=func, size=1)
     np.testing.assert_array_equal(actual, desired)
 
 
@@ -141,9 +141,9 @@ _SQUARES_IN_A_FLOAT_DTYPE = [
 def _narrow_product(dtype, func):
     """The row of a product of the widest value of ``dtype`` and two small ones, or of a trapezoid of it and a one."""
     maximum = int(np.iinfo(dtype).max)
-    values = np.array([maximum, 2, 3] if func == "prod" else [maximum, 1], dtype=dtype)
-    one_group = np.zeros(values.size, dtype=int)
-    return row(one_group, values, func, size=1, id=f"{func} of {dtype} not wrapped")
+    a = np.array([maximum, 2, 3] if func == "prod" else [maximum, 1], dtype=dtype)
+    one_group = np.zeros(a.size, dtype=int)
+    return row(one_group, a, func, size=1, id=f"{func} of {dtype} not wrapped")
 
 
 # no product or trapezoid of narrow integers is wrapped in their own dtype: the product of the widest value and two
@@ -312,16 +312,16 @@ _ANSWERED_CALLS = [
     lambda impl, kwargs: is_numpy_dtype_for_purepy(impl, kwargs.get("dtype")),
     reason="pure python takes python number types alone",
 )
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _ANSWERED_CALLS)
-def test_matches_the_reference(impl, group_idx, values, func, kwargs):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs"), _ANSWERED_CALLS)
+def test_matches_the_reference(impl, group_idx, a, func, kwargs):
     """Every backend answers the value of the group loop exactly, in its dtype, and leaves the values as they were."""
-    before = values.copy()
+    before = a.copy()
     reference = aggregate_ref_along_axis if "axis" in kwargs else aggregate_ref
-    actual = impl.aggregate(group_idx, values, func=func, **kwargs)
-    desired = reference(group_idx, values, func=func, **kwargs)
+    actual = impl.aggregate(group_idx, a, func=func, **kwargs)
+    desired = reference(group_idx, a, func=func, **kwargs)
     assert_requested_dtype(impl, actual, desired.dtype)
     np.testing.assert_array_equal(np.asarray(actual), desired)
-    np.testing.assert_array_equal(values, before)
+    np.testing.assert_array_equal(a, before)
 
 
 # no sum or running sum of narrow integers or of flags is wrapped in their own dtype: the widest value twice and a
@@ -341,12 +341,12 @@ _SUMS_WIDENED_BY_THE_ROWS = [
 ]
 
 
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _SUMS_WIDENED_BY_THE_ROWS)
-def test_sums_widened_by_the_rows_match_the_reference(impl, group_idx, values, func, kwargs):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs"), _SUMS_WIDENED_BY_THE_ROWS)
+def test_sums_widened_by_the_rows_match_the_reference(impl, group_idx, a, func, kwargs):
     """Every backend answers the sum of the group loop exactly, in the kind of its dtype: the width of a sum
     widened by the rows is the package's own (``test_fill_dtype_rule``), the reference sums in the accumulator."""
-    actual = impl.aggregate(group_idx, values, func=func, **kwargs)
-    desired = aggregate_ref(group_idx, values, func=func, **kwargs)
+    actual = impl.aggregate(group_idx, a, func=func, **kwargs)
+    desired = aggregate_ref(group_idx, a, func=func, **kwargs)
     np.testing.assert_array_equal(np.asarray(actual), desired)
     if is_purepy(impl):
         assert_requested_dtype(impl, actual, desired.dtype)
@@ -422,10 +422,10 @@ def test_reference_middle_of_even_group(func, kwargs, a, desired):
 @pytest.mark.parametrize("dtype", [np.int64, np.uint64])
 def test_integer_variance_full_span_raises(impl, dtype, func):
     limits = np.iinfo(dtype)
-    values = np.array([limits.min, limits.max], dtype=dtype)
+    a = np.array([limits.min, limits.max], dtype=dtype)
     with pytest.raises(OverflowError, match="span"):
-        impl.aggregate(np.array([0, 0]), values, func=func, size=1)
-    np.testing.assert_array_equal(values, np.array([limits.min, limits.max]))
+        impl.aggregate(np.array([0, 0]), a, func=func, size=1)
+    np.testing.assert_array_equal(a, np.array([limits.min, limits.max]))
 
 
 # the groups of the exact mean, and a small one inside the window of float64,
@@ -434,7 +434,7 @@ MEAN_GROUPS = {"small": np.array([1, 2], dtype=np.int64), **EXACT_MEAN_GROUPS}
 
 
 @pytest.mark.parametrize("func", ["mean", "nanmean"])
-@pytest.mark.parametrize("values", list(MEAN_GROUPS.values()), ids=list(MEAN_GROUPS))
+@pytest.mark.parametrize("a", list(MEAN_GROUPS.values()), ids=list(MEAN_GROUPS))
 @pytest.mark.parametrize(
     ("dtype", "fill_value"),
     [
@@ -446,15 +446,15 @@ MEAN_GROUPS = {"small": np.array([1, 2], dtype=np.int64), **EXACT_MEAN_GROUPS}
     ],
 )
 @numpy_dtypes_not_purepy
-def test_integer_mean_beyond_exact_window_exact(impl, func, values, dtype, fill_value):
+def test_integer_mean_beyond_exact_window_exact(impl, func, a, dtype, fill_value):
     # the mean is the float64 of the exact quotient of the exact total,
     # rounded once; a float32 or a complex dtype takes that float64 as it
     # casts it, and the fill in that dtype - as the reference takes it
     kwargs = {"func": func, "size": 2, "dtype": dtype, "fill_value": fill_value}
-    group_idx = np.zeros(len(values), dtype=int)
-    actual = impl.aggregate(group_idx, values, **kwargs)
+    group_idx = np.zeros(len(a), dtype=int)
+    actual = impl.aggregate(group_idx, a, **kwargs)
     assert_requested_dtype(impl, actual, dtype)
-    desired = aggregate_ref(group_idx, values, **kwargs)
+    desired = aggregate_ref(group_idx, a, **kwargs)
     assert_equal_by_parts(actual, desired)
 
 
@@ -472,9 +472,9 @@ _EXACT_MEAN_OF_NARROW_VALUES = [
 ]
 
 
-@pytest.mark.parametrize(("values", "desired"), _EXACT_MEAN_OF_NARROW_VALUES)
-def test_exact_integer_group_mean_of_narrow_values(values, desired):
-    actual = exact_integer_group_mean(np.array([0, 0, 1]), values, 2, DEFAULT_FILL_VALUE, np.dtype(np.float64))
+@pytest.mark.parametrize(("a", "desired"), _EXACT_MEAN_OF_NARROW_VALUES)
+def test_exact_integer_group_mean_of_narrow_values(a, desired):
+    actual = exact_integer_group_mean(np.array([0, 0, 1]), a, 2, DEFAULT_FILL_VALUE, np.dtype(np.float64))
     np.testing.assert_array_equal(actual, desired)
 
 

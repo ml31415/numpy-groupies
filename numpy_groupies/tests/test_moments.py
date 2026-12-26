@@ -63,7 +63,7 @@ _FEW_OR_EQUAL_INTEGERS = [
     ("nanskew", [0] * 6, np.full(6, _INT64.max), None),
     ("kurt", [0] * 5, np.full(5, _UINT64.max, dtype=np.uint64), None),
 ]
-# (func, group_idx, values, size)
+# (func, group_idx, a, size)
 _GROUP_CASES = [
     *((func, [0] * 4 + [1] * 8, np.array([1, 2, 3, 4, 10, 20, 30, 40, 50, 60, 70, 80]), None) for func in _MOMENTS),
     # the deviations are carried in float64, not in the dtype of the values: a

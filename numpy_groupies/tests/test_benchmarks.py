@@ -134,10 +134,10 @@ MISSING_FUNCS = {
 }
 
 
-@pytest.mark.parametrize("values", [PARTICIPANT_CLEAN, PARTICIPANT_MIXED], ids=["clean", "mixed"])
+@pytest.mark.parametrize("a", [PARTICIPANT_CLEAN, PARTICIPANT_MIXED], ids=["clean", "mixed"])
 @pytest.mark.parametrize("func", func_list, ids=lambda func: getattr(func, "__name__", func))
 @pytest.mark.parametrize("participant", sorted(MISSING_FUNCS))
-def test_participant_matches_package(participant, func, values):
+def test_participant_matches_package(participant, func, a):
     """A number measured on another answer says nothing: a plain function
     answers a group that holds a nan with the nan, a nan function leaves the
     nans out, a group of nans alone is a group without values - or the
@@ -148,10 +148,10 @@ def test_participant_matches_package(participant, func, values):
     func_name = getattr(func, "__name__", func)
     if func_name in MISSING_FUNCS[participant]:
         with pytest.raises(NotImplementedError):
-            module.aggregate(PARTICIPANT_LABELS, values, func=func)
+            module.aggregate(PARTICIPANT_LABELS, a, func=func)
         return
-    desired = aggregate_np(PARTICIPANT_LABELS, values, func=func)
-    _assert_same_result(module.aggregate(PARTICIPANT_LABELS, values, func=func), desired, func_name)
+    desired = aggregate_np(PARTICIPANT_LABELS, a, func=func)
+    _assert_same_result(module.aggregate(PARTICIPANT_LABELS, a, func=func), desired, func_name)
 
 
 @pytest.mark.parametrize("participant", sorted(MISSING_FUNCS))
@@ -159,9 +159,9 @@ def test_participant_refuses_temporal_values(participant):
     """The participants are measured on numbers: a temporal value is a
     function they do not have, and its cell shows "----"."""
     module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}", exc_type=ImportError)
-    values = np.arange(4).astype("datetime64[ns]")
+    a = np.arange(4).astype("datetime64[ns]")
     with pytest.raises(NotImplementedError):
-        module.aggregate(np.array([0, 0, 1, 1]), values, func="min")
+        module.aggregate(np.array([0, 0, 1, 1]), a, func="min")
 
 
 @pytest.mark.parametrize("participant", ["_pandas", "_polars"])
@@ -180,9 +180,9 @@ def test_pandas_callable_numba_refuses_runs_in_interpreter():
     """A callable the numba engine refused once is not handed to it again: a
     timed call would pay for the refusal every time."""
     _pandas = pytest.importorskip("numpy_groupies.benchmarks._pandas", exc_type=ImportError)
-    labels, values = np.array([0, 0, 1]), np.array([1.0, 1.0, 2.0])
+    labels, a = np.array([0, 0, 1]), np.array([1.0, 1.0, 2.0])
     for _ in range(2):
-        np.testing.assert_array_equal(_pandas.aggregate(labels, values, func=_sum_of_distinct), [1.0, 2.0])
+        np.testing.assert_array_equal(_pandas.aggregate(labels, a, func=_sum_of_distinct), [1.0, 2.0])
     assert _sum_of_distinct in _pandas._NOT_COMPILED
 
 
@@ -227,7 +227,7 @@ def test_groups_are_scattered_by_their_labels():
 
 @pytest.mark.parametrize("func", ["sum", "prod"])
 @pytest.mark.parametrize(
-    "values",
+    "a",
     [
         np.array([2**63, 1, 3], dtype=np.uint64),
         np.array([100, 100, 3], dtype=np.uint8),
@@ -235,11 +235,11 @@ def test_groups_are_scattered_by_their_labels():
     ],
     ids=["uint64", "uint8", "int8"],
 )
-def test_ufunc_column_accumulates_integers_exactly(func, values):
+def test_ufunc_column_accumulates_integers_exactly(func, a):
     """The ufunc column sums and multiplies integers in the wide integer of
     their sign, as the package does: no float64 for uint64."""
-    actual = _ufunc.aggregate(np.array([0, 0, 1]), values, func=func)
-    desired = aggregate_np(np.array([0, 0, 1]), values, func=func)
+    actual = _ufunc.aggregate(np.array([0, 0, 1]), a, func=func)
+    desired = aggregate_np(np.array([0, 0, 1]), a, func=func)
     np.testing.assert_array_equal(actual, desired)
     assert actual.dtype.kind == desired.dtype.kind
 

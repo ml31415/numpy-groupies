@@ -312,9 +312,9 @@ def test_axis_refuses_label_beyond_size(impl, group_idx):
 # labels of two dimensions of a sum of two ones in the size (3, 2), of three ones beside a skipped row; a size of two
 # dimensions of two ones beyond the memory, labels beyond it, the result per row of a size beyond intp; labels along
 # an axis of the values beyond intp of a result per row, wrapping into another row, beyond a size beyond the memory
-_sum_in_3_by_2 = functools.partial(row, values=np.ones(2), func="sum", size=(3, 2))
+_sum_in_3_by_2 = functools.partial(row, a=np.ones(2), func="sum", size=(3, 2))
 _SQUARE_LABELS = np.array([[0, 1], [0, 1]])
-_in_2_40_squared = functools.partial(row, values=np.ones(2), size=(2**40, 2**40))
+_in_2_40_squared = functools.partial(row, a=np.ones(2), size=(2**40, 2**40))
 _BEYOND_SIZE_OR_MEMORY = [
     _sum_in_3_by_2(np.array([[0, 5], [0, 1]]), id="labels of two dimensions beyond dimension 0"),
     _sum_in_3_by_2(np.array([[0, 1], [0, 5]]), id="labels of two dimensions beyond dimension 1"),
@@ -359,15 +359,15 @@ _BEYOND_SIZE_OR_MEMORY = [
 ]
 
 
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _BEYOND_SIZE_OR_MEMORY)
-def test_labels_beyond_the_size_or_the_memory_are_refused_as_the_reference_refuses(impl, group_idx, values, func, kwargs):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs"), _BEYOND_SIZE_OR_MEMORY)
+def test_labels_beyond_the_size_or_the_memory_are_refused_as_the_reference_refuses(impl, group_idx, a, func, kwargs):
     """A label beyond its dimension of the size is refused as one beyond the size, also where the size is
     beyond the memory; cells beyond the memory, and the cells of a result per row beyond what intp numbers,
     are refused by the rule of the memory."""
     reference = aggregate_ref_along_axis if "axis" in kwargs else aggregate_ref
     assert_refuses_alike(
-        lambda: impl.aggregate(group_idx, values, func=func, **kwargs),
-        lambda: reference(group_idx, values, func=func, **kwargs),
+        lambda: impl.aggregate(group_idx, a, func=func, **kwargs),
+        lambda: reference(group_idx, a, func=func, **kwargs),
     )
 
 

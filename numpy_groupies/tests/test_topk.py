@@ -92,14 +92,14 @@ _CALLS = [
 
 
 @deselect_when(
-    lambda impl, values: is_purepy(impl) and values.dtype.kind == "M",
+    lambda impl, a: is_purepy(impl) and a.dtype.kind == "M",
     reason="the pure python backend refuses temporal values",
 )
-@pytest.mark.parametrize(("group_idx", "values", "kwargs"), _CALLS)
-def test_matches_the_reference(impl, group_idx, values, kwargs):
+@pytest.mark.parametrize(("group_idx", "a", "kwargs"), _CALLS)
+def test_matches_the_reference(impl, group_idx, a, kwargs):
     """Every backend answers the rows of the group loop, in its dtype."""
-    actual = impl.aggregate(group_idx, values, func="topk", **kwargs)
-    desired = aggregate_ref(group_idx, values, func="topk", **kwargs)
+    actual = impl.aggregate(group_idx, a, func="topk", **kwargs)
+    desired = aggregate_ref(group_idx, a, func="topk", **kwargs)
     np.testing.assert_array_equal(_rows(actual), desired)
     assert_requested_dtype(impl, actual, desired.dtype)
 
@@ -127,19 +127,19 @@ _LABELS_OF_TWO_DIMENSIONS = [
 _REFUSED_CALLS = [*_K_NAMING_NO_COUNT, *_LABELS_OF_TWO_DIMENSIONS]
 
 
-@pytest.mark.parametrize(("group_idx", "values", "kwargs"), _REFUSED_CALLS)
-def test_refuses_what_the_reference_refuses(impl, group_idx, values, kwargs):
+@pytest.mark.parametrize(("group_idx", "a", "kwargs"), _REFUSED_CALLS)
+def test_refuses_what_the_reference_refuses(impl, group_idx, a, kwargs):
     """Every backend refuses what the group loop refuses, in the same words."""
     assert_refuses_alike(
-        lambda: impl.aggregate(group_idx, values, func="topk", **kwargs),
-        lambda: aggregate_ref(group_idx, values, func="topk", **kwargs),
+        lambda: impl.aggregate(group_idx, a, func="topk", **kwargs),
+        lambda: aggregate_ref(group_idx, a, func="topk", **kwargs),
     )
 
 
-def _matrix(group_idx, values, desired, *, id, **kwargs):
-    """The row of the call ``aggregate(group_idx, values, func="topk", **kwargs)`` and its matrix checked by hand: the
+def _matrix(group_idx, a, desired, *, id, **kwargs):
+    """The row of the call ``aggregate(group_idx, a, func="topk", **kwargs)`` and its matrix checked by hand: the
     labels, the values and the matrix positional, the rest by keyword."""
-    return pytest.param(group_idx, values, kwargs, desired, id=id)
+    return pytest.param(group_idx, a, kwargs, desired, id=id)
 
 
 # the matrices checked by hand, the input of each beside its rows: the largest and the smallest values of every
@@ -185,13 +185,13 @@ _HAND_CHECKED_MATRICES = [
 
 
 @deselect_when(
-    lambda impl, values: is_purepy(impl) and values.dtype.kind == "M",
+    lambda impl, a: is_purepy(impl) and a.dtype.kind == "M",
     reason="the pure python backend refuses temporal values",
 )
-@pytest.mark.parametrize(("group_idx", "values", "kwargs", "desired"), _HAND_CHECKED_MATRICES)
-def test_hand_checked_matrices(impl, group_idx, values, kwargs, desired):
+@pytest.mark.parametrize(("group_idx", "a", "kwargs", "desired"), _HAND_CHECKED_MATRICES)
+def test_hand_checked_matrices(impl, group_idx, a, kwargs, desired):
     """Every backend answers the matrix checked by hand of a small case."""
-    actual = _rows(impl.aggregate(group_idx, values, func="topk", **kwargs))
+    actual = _rows(impl.aggregate(group_idx, a, func="topk", **kwargs))
     np.testing.assert_array_equal(actual, desired)
 
 

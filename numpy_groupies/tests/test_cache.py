@@ -969,10 +969,10 @@ def test_identities_are_the_same_with_every_seed_of_the_hashes(tmp_path):
         textwrap.dedent("""\
             import numpy_groupies.npg_numba as npg_numba
 
-            def zscore(group_idx, values):
-                m = npg_numba.mean(group_idx, values)
-                s = npg_numba.std(group_idx, values)
-                return (values - m[group_idx]) / s[group_idx]
+            def zscore(group_idx, a):
+                m = npg_numba.mean(group_idx, a)
+                s = npg_numba.std(group_idx, a)
+                return (a - m[group_idx]) / s[group_idx]
             """)
     )
     script = textwrap.dedent("""\

@@ -21,8 +21,8 @@ pytestmark = pytest.mark.mt
 
 @pytest.mark.parametrize("func", GROUP_PARALLEL)
 def test_group_path_gives_result_of_sequential_one(func, group_data):
-    group_idx, values = group_data
-    parallel, sequential = run_both_ways(group_idx, values, func)
+    group_idx, a = group_data
+    parallel, sequential = run_both_ways(group_idx, a, func)
     # not "to the last bits": every group is worked on by the one thread that
     # was given its range, with the same code the sequential kernel runs, so
     # there is no second order in which anything could add up
@@ -31,12 +31,12 @@ def test_group_path_gives_result_of_sequential_one(func, group_data):
 
 @pytest.mark.parametrize("func", GROUP_PARALLEL)
 def test_groups_of_wildly_different_size_give_same_result(func, group_skewed):
-    group_idx, values = group_skewed
+    group_idx, a = group_skewed
     # the biggest group of this input holds a fifth of all the values: a range
     # that ends in the middle of it, or a range that is given nothing but
     # empty groups, would show here and only here
     assert np.bincount(group_idx).max() > N_VALUES // 10
-    parallel, sequential = run_both_ways(group_idx, values, func)
+    parallel, sequential = run_both_ways(group_idx, a, func)
     assert_same(parallel, sequential, 0)
 
 
@@ -45,7 +45,7 @@ def test_untouched_groups_of_group_path_keep_fill_value(func, group_data):
     # the groups beyond the last index of the input and the ones the input
     # leaves empty: the ranges are cut after the counts, so a range can easily
     # hold nothing but groups that are empty
-    group_idx, values = group_data
+    group_idx, a = group_data
     # the sort writes one value per value and not one per group, so it has no
     # cell a fill value could stand in, and takes none; the topk writes k
     # values per group, so its answer is a matrix with a row per group
@@ -54,12 +54,12 @@ def test_untouched_groups_of_group_path_keep_fill_value(func, group_data):
     # (an integer fill, which a count takes as the values do)
     fills = (DEFAULT_FILL_VALUE, -7) if per_group else (DEFAULT_FILL_VALUE,)
     for fill in fills:
-        parallel, sequential = run_both_ways(group_idx, values, func, size=500, fill_value=fill)
+        parallel, sequential = run_both_ways(group_idx, a, func, size=500, fill_value=fill)
         assert_same(parallel, sequential, 0)
         if per_group:
             assert parallel.shape == ((500, columns) if columns else (500,))
         else:
-            assert parallel.shape == values.shape
+            assert parallel.shape == a.shape
         if fill != DEFAULT_FILL_VALUE and per_group:
             # the fill value has to reach the groups of both paths alike
             assert (parallel[N_GROUPS:] == -7).all()
@@ -68,17 +68,17 @@ def test_untouched_groups_of_group_path_keep_fill_value(func, group_data):
 @pytest.mark.parametrize("q", [0.0, 0.25, 0.5, 0.75, 1.0])
 @pytest.mark.parametrize("func", ["quantile", "nanquantile"])
 def test_quantile_of_every_q(func, q, group_data):
-    group_idx, values = group_data
-    parallel, sequential = run_both_ways(group_idx, values, func, q=q)
+    group_idx, a = group_data
+    parallel, sequential = run_both_ways(group_idx, a, func, q=q)
     assert_same(parallel, sequential, 0)
 
 
 def test_median_is_quantile_of_half(group_data):
     # two kernels that are built separately and have to agree, one with the
     # middle index and one with the quantile of it
-    group_idx, values = group_data
+    group_idx, a = group_data
     nb.set_num_threads(2)
-    assert_same(aggregate(group_idx, values, func="median"), aggregate(group_idx, values, func="quantile", q=0.5))
+    assert_same(aggregate(group_idx, a, func="median"), aggregate(group_idx, a, func="quantile", q=0.5))
 
 
 @pytest.mark.parametrize("func", ["median", "nanmedian", "quantile", "nanquantile"])
@@ -87,28 +87,28 @@ def test_result_of_every_group_is_result_of_group(func, group_clean):
     # ranges run into at their edges: the two values of a group on either side
     # of a boundary of the ranges is the case a range that is one too short
     # cannot survive
-    group_idx, values = group_clean
+    group_idx, a = group_clean
     nb.set_num_threads(2)
     kwargs = {"q": 0.5} if func.endswith("quantile") else {}
-    actual = aggregate(group_idx, values, func=func, **kwargs)
-    desired = np.array([np.quantile(values[group_idx == g], 0.5) for g in range(N_GROUPS)])
+    actual = aggregate(group_idx, a, func=func, **kwargs)
+    desired = np.array([np.quantile(a[group_idx == g], 0.5) for g in range(N_GROUPS)])
     assert_same(actual, desired, 1e-12)
 
 
 @pytest.mark.parametrize("func", ["nunique", "nannunique"])
 def test_distinct_values_are_counted_once(func, group_data):
-    group_idx, values = group_data
-    parallel, sequential = run_both_ways(group_idx, values, func)
+    group_idx, a = group_data
+    parallel, sequential = run_both_ways(group_idx, a, func)
     assert_same(parallel, sequential, 0)
-    keep = ~np.isnan(values) if func.startswith("nan") else np.ones(values.shape, bool)
-    desired = np.array([len(np.unique(values[(group_idx == g) & keep])) for g in range(N_GROUPS)])
+    keep = ~np.isnan(a) if func.startswith("nan") else np.ones(a.shape, bool)
+    desired = np.array([len(np.unique(a[(group_idx == g) & keep])) for g in range(N_GROUPS)])
     assert_same(parallel, desired, 0)
 
 
 @pytest.mark.parametrize("reverse", [False, True])
 def test_sort_is_sorted_within_every_group(reverse, group_clean):
-    group_idx, values = group_clean
-    parallel, sequential = run_both_ways(group_idx, values, "sort", reverse=reverse)
+    group_idx, a = group_clean
+    parallel, sequential = run_both_ways(group_idx, a, "sort", reverse=reverse)
     assert_same(parallel, sequential, 0)
     for g in (0, 37, 99):
         ordered = np.diff(parallel[group_idx == g])
@@ -119,8 +119,8 @@ def test_sort_is_sorted_within_every_group(reverse, group_clean):
 def test_sort_keeps_values_of_group(group_clean):
     # the same values in every group, only put in order - the ranges of the
     # threads may not move a value across the border of a group
-    group_idx, values = group_clean
+    group_idx, a = group_clean
     nb.set_num_threads(2)
-    actual = aggregate(group_idx, values, func="sort")
+    actual = aggregate(group_idx, a, func="sort")
     for g in (0, 37, 99):
-        assert_same(np.sort(actual[group_idx == g]), np.sort(values[group_idx == g]))
+        assert_same(np.sort(actual[group_idx == g]), np.sort(a[group_idx == g]))

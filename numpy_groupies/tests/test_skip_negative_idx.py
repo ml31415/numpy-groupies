@@ -135,10 +135,10 @@ def test_every_label_negative(impl, func, a, labels):
     assert_same_result(actual, aggregate_ref(group_idx, a, func=func, size=3, skip_negative_idx=True), func)
 
 
-def _refused(group_idx, values, func, *, error, id, **kwargs):
-    """The row of a refused call ``aggregate(group_idx, values, func, **kwargs)`` and the pattern of its refusal
+def _refused(group_idx, a, func, *, error, id, **kwargs):
+    """The row of a refused call ``aggregate(group_idx, a, func, **kwargs)`` and the pattern of its refusal
     ``error=``: the arguments of ``aggregate`` in its order as in :func:`row`, the rest by keyword."""
-    return pytest.param(np.array(group_idx), values, func, kwargs, error, id=id)
+    return pytest.param(np.array(group_idx), a, func, kwargs, error, id=id)
 
 
 def _too_large_for(size):
@@ -148,7 +148,7 @@ def _too_large_for(size):
 
 # a negative label is refused unless its row is skipped, wherever it stands
 _negative = functools.partial(_refused, error=NEGATIVE_INDICES)
-_negative_in_a_sum_of_three_floats = functools.partial(_negative, values=np.arange(3.0), func="sum")
+_negative_in_a_sum_of_three_floats = functools.partial(_negative, a=np.arange(3.0), func="sum")
 _NEGATIVE_LABELS = [
     _negative_in_a_sum_of_three_floats([0, -1, 1], id="by default"),
     _negative_in_a_sum_of_three_floats([0, -1, 1], skip_negative_idx=False, id="asked to"),
@@ -202,13 +202,13 @@ _REFUSED = [
 
 
 @deselect_when(lambda impl, kwargs: "axis" in kwargs and is_purepy(impl), reason="the pure python backend takes no axis")
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs", "error"), _REFUSED)
-def test_refused(impl, group_idx, values, func, kwargs, error):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs", "error"), _REFUSED)
+def test_refused(impl, group_idx, a, func, kwargs, error):
     """A negative label is refused unless skipped - along an axis it would be
     a group of the row before; a label beyond the size is refused, and a skip
     leaves that refusal as it is."""
     with pytest.raises(ValueError, match=error):
-        impl.aggregate(group_idx, values, func=func, **kwargs)
+        impl.aggregate(group_idx, a, func=func, **kwargs)
 
 
 def test_uaggregate_refuses_what_aggregate_refuses(impl):
@@ -218,13 +218,13 @@ def test_uaggregate_refuses_what_aggregate_refuses(impl):
 
 
 # the rows of a negative label skipped, and the labels of no negative one asked with a skip and without
-def _form(group_idx, values, func, desired, *, skips, out_dtype, id, **kwargs):
-    """The row of the call ``aggregate(group_idx, values, func, skip_negative_idx=skip, **kwargs)`` for each skip of
+def _form(group_idx, a, func, desired, *, skips, out_dtype, id, **kwargs):
+    """The row of the call ``aggregate(group_idx, a, func, skip_negative_idx=skip, **kwargs)`` for each skip of
     ``skips`` and its desired values, the arguments in the order of :func:`checked`; the labels as they are, the
     values an array unless a scalar; the dtype of the ``out=`` the test makes for the call (:func:`_out_of`), None for
     none."""
-    values = values if np.isscalar(values) else np.asarray(values)
-    return pytest.param(group_idx, values, func, kwargs, skips, out_dtype, desired, id=id)
+    a = a if np.isscalar(a) else np.asarray(a)
+    return pytest.param(group_idx, a, func, kwargs, skips, out_dtype, desired, id=id)
 
 
 # a scalar, unsigned labels, strings, a callable - the labels a list unless said otherwise; the rows below are asked
@@ -285,35 +285,33 @@ _VALUE_PER_ITEM_OF_UAGGREGATE = [
 _FORMS_OF_INPUT_OF_UAGGREGATE = [*_FILLS_OF_UAGGREGATE, *_VALUE_PER_ITEM_OF_UAGGREGATE]
 
 deselect_forms_a_backend_lacks = deselect_when(
-    lambda impl, values, kwargs, out_dtype: (
+    lambda impl, a, kwargs, out_dtype: (
         (out_dtype is not None and not is_numba(impl))
         or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
-        or (is_purepy(impl) and np.asarray(values).dtype.kind in "mM")
+        or (is_purepy(impl) and np.asarray(a).dtype.kind in "mM")
     ),
     reason="only the numba backend writes into an array of the caller; pure python takes python number types alone and no dates",
 )
 
 
 @deselect_forms_a_backend_lacks
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs", "skips", "out_dtype", "desired"), _FORMS_OF_INPUT)
-def test_forms_of_input(impl, group_idx, values, func, kwargs, skips, out_dtype, desired):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs", "skips", "out_dtype", "desired"), _FORMS_OF_INPUT)
+def test_forms_of_input(impl, group_idx, a, func, kwargs, skips, out_dtype, desired):
     """A scalar, unsigned labels, strings, a callable, a narrow position dtype, the exact
     integer mean, an ``out=`` - the labels a list unless said otherwise.
     """
     out = _out_of(out_dtype, desired)
     for skip in skips:
-        _assert_form(_call(impl, group_idx, values, func, skip_negative_idx=skip, **out, **kwargs), out, desired)
+        _assert_form(_call(impl, group_idx, a, func, skip_negative_idx=skip, **out, **kwargs), out, desired)
 
 
 @deselect_forms_a_backend_lacks
-@pytest.mark.parametrize(
-    ("group_idx", "values", "func", "kwargs", "skips", "out_dtype", "desired"), _FORMS_OF_INPUT_OF_UAGGREGATE
-)
-def test_forms_of_input_of_uaggregate(impl, group_idx, values, func, kwargs, skips, out_dtype, desired):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs", "skips", "out_dtype", "desired"), _FORMS_OF_INPUT_OF_UAGGREGATE)
+def test_forms_of_input_of_uaggregate(impl, group_idx, a, func, kwargs, skips, out_dtype, desired):
     """The ``uaggregate`` of the backend: the fill of a skipped row, into an ``out=``, of a value per item."""
     out = _out_of(out_dtype, desired)
     for skip in skips:
-        _assert_form(_call_uaggregate(impl, group_idx, values, func, skip_negative_idx=skip, **out, **kwargs), out, desired)
+        _assert_form(_call_uaggregate(impl, group_idx, a, func, skip_negative_idx=skip, **out, **kwargs), out, desired)
 
 
 def _out_of(out_dtype, desired):
@@ -374,9 +372,7 @@ _per_dimension = functools.partial(checked, [[0, 1, -1, 1, 0], [0, 0, 1, -1, 1]]
 # a skipped label sets no size and is checked against none
 _skipped_label = functools.partial(checked, [[7, 0], [-1, 1]], _FIVE[:2], "sum")
 # every label along an axis negative
-_negative_along_axis_0 = functools.partial(
-    checked, values=np.arange(6.0).reshape(2, 3), func="sum", desired=np.empty((0, 3)), axis=0
-)
+_negative_along_axis_0 = functools.partial(checked, a=np.arange(6.0).reshape(2, 3), func="sum", desired=np.empty((0, 3)), axis=0)
 _LABELS_OF_MORE_DIMENSIONS = [
     _per_dimension("sum", [[1.0, 16.0], [2.0, 0.0]], id="per dimension"),
     _per_dimension("sum", [[1.0, 16.0], [2.0, 0.0], [0.0, 0.0]], size=(3, 2), id="per dimension with a size"),
@@ -410,23 +406,21 @@ _LABELS_OF_MORE_DIMENSIONS = [
 
 
 @not_purepy("the pure python backend takes no axis and no labels of more dimensions")
-@pytest.mark.parametrize("group_idx, values, func, kwargs, desired", _LABELS_OF_MORE_DIMENSIONS)
-def test_labels_of_more_dimensions(impl, group_idx, values, func, kwargs, desired):
+@pytest.mark.parametrize("group_idx, a, func, kwargs, desired", _LABELS_OF_MORE_DIMENSIONS)
+def test_labels_of_more_dimensions(impl, group_idx, a, func, kwargs, desired):
     """A value whose label of any dimension is negative is in no group: its
     labels of the other dimensions set no size and are checked against none."""
-    actual = impl.aggregate(np.array(group_idx), values, func, skip_negative_idx=True, **kwargs)
+    actual = impl.aggregate(np.array(group_idx), a, func, skip_negative_idx=True, **kwargs)
     np.testing.assert_array_equal(actual, desired)
     assert actual.shape == np.shape(desired)
     if "size" in kwargs and not has_position_result(func):
         # the reference takes labels of more dimensions with a size - it
         # answers the positions flat, the package per dimension
-        np.testing.assert_array_equal(
-            desired, aggregate_ref(np.array(group_idx), values, func=func, skip_negative_idx=True, **kwargs)
-        )
+        np.testing.assert_array_equal(desired, aggregate_ref(np.array(group_idx), a, func=func, skip_negative_idx=True, **kwargs))
     if "axis" in kwargs and np.ndim(group_idx) == 1:
         # (the reference knows no order of the memory)
         desired_along_axis = aggregate_ref_along_axis(
-            np.array(group_idx), values, func=func, axis=kwargs["axis"], skip_negative_idx=True
+            np.array(group_idx), a, func=func, axis=kwargs["axis"], skip_negative_idx=True
         )
         np.testing.assert_array_equal(desired, desired_along_axis)
 

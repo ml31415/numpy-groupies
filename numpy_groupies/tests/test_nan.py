@@ -171,10 +171,10 @@ _HAND_CHECKED_NANS = [
 ]
 
 
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs", "desired"), _HAND_CHECKED_NANS)
-def test_hand_checked_answers_of_nans(impl, group_idx, values, func, kwargs, desired):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs", "desired"), _HAND_CHECKED_NANS)
+def test_hand_checked_answers_of_nans(impl, group_idx, a, func, kwargs, desired):
     """Every backend answers the values checked by hand of a small group holding a nan."""
-    actual = impl.aggregate(group_idx, values, func=func, **kwargs)
+    actual = impl.aggregate(group_idx, a, func=func, **kwargs)
     np.testing.assert_array_equal(actual, desired)
 
 

@@ -226,12 +226,12 @@ def test_jitted_kernel_takes_temporal_input():
     the quantile at a half is the middle of the median there too."""
 
     @njit_stable
-    def jitted_mean(group_idx, values):
-        return npg_numba.mean(group_idx, values)
+    def jitted_mean(group_idx, a):
+        return npg_numba.mean(group_idx, a)
 
     @njit_stable
-    def jitted_quantile(group_idx, values):
-        return npg_numba.quantile(group_idx, values, 0.5)
+    def jitted_quantile(group_idx, a):
+        return npg_numba.quantile(group_idx, a, 0.5)
 
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-03", "2011-01-01"], dtype="M8[s]")

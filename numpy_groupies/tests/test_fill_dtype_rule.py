@@ -206,15 +206,15 @@ _FUNCS_OF_TEMPORAL_FILLS_OF_NUMBERS = ("min", "max", "sum", "mean", "len", "nuni
 # a date is no number: numpy casts it into the seconds since the epoch, and a compiled kernel refuses it with a
 # TypingError, which is no TypeError
 _DATE_FILLS_OF_NUMBERS = [
-    _three_rows(values, func, fill_value=np.datetime64("2000-01-01", "s"))
-    for values in (INTS, FLOATS)
+    _three_rows(a, func, fill_value=np.datetime64("2000-01-01", "s"))
+    for a in (INTS, FLOATS)
     for func in _FUNCS_OF_TEMPORAL_FILLS_OF_NUMBERS
 ]
 
 # nor is a duration, which numpy casts into its ticks: five seconds into 5
 _DURATION_FILLS_OF_NUMBERS = [
-    _three_rows(values, func, fill_value=np.timedelta64(5, "s"))
-    for values in (INTS, FLOATS)
+    _three_rows(a, func, fill_value=np.timedelta64(5, "s"))
+    for a in (INTS, FLOATS)
     for func in _FUNCS_OF_TEMPORAL_FILLS_OF_NUMBERS
 ]
 
@@ -370,9 +370,9 @@ _DTYPES_OF_SORT_TOPK_AND_ARRAY = [
 
 # an object answer is a callable's alone: of the named functions of numbers, the dtype in either spelling
 _OBJECT_RESULTS_OF_NUMBERS = [
-    _three_rows(values, func, dtype=dtype)
+    _three_rows(a, func, dtype=dtype)
     for func in ("sum", "max", "first", "mode", "mean", "argmax", "len", "any", "cumsum")
-    for values in (INTS, FLOATS)
+    for a in (INTS, FLOATS)
     for dtype in (object, "O")
 ]
 
@@ -911,8 +911,8 @@ NOT_IN_FLOAT16_AND_7 = np.append(NOT_IN_FLOAT16, 7)
 NOT_IN_FLOAT32_AND_7 = np.append(NOT_IN_FLOAT32, 7.0)
 _RUNNING_FUNCTIONS_IN_FLOAT16 = [
     *[
-        _one_group_and_a_skipped_row(values, "cumsum", dtype=np.float16)
-        for values in (NOT_IN_FLOAT16_AND_7.astype(dtype) for dtype in (np.float64, np.float32, np.float16, np.int64))
+        _one_group_and_a_skipped_row(a, "cumsum", dtype=np.float16)
+        for a in (NOT_IN_FLOAT16_AND_7.astype(dtype) for dtype in (np.float64, np.float32, np.float16, np.int64))
     ],
     _one_group_and_a_skipped_row(NOT_IN_FLOAT16_AND_7, "nancummin", dtype=np.float16),
     _with_a_skipped_row(INTS8, "cummax", dtype=np.float16, fill_value=np.nan),
@@ -939,9 +939,9 @@ _FILLS_THAT_TAKE_INTEGERS_TO_FLOATS = [
     _three_rows(INTS, "sum", fill_value=np.nan),
     _three_rows(INTS, "mode", fill_value=np.inf),
     *[
-        row(group_idx, values, func, fill_value=fill_value, **kwargs)
+        row(group_idx, a, func, fill_value=fill_value, **kwargs)
         for func, group_idx, kwargs in _FILLING
-        for values in (INTS, INTS8)
+        for a in (INTS, INTS8)
         for fill_value in (1.5, 0.1)
     ],
     # (an answer per row holds the fill where it fills no row, too)
@@ -1254,99 +1254,99 @@ def _assert_same_result_and_dtype(impl, actual, desired):
     assert_requested_dtype(impl, actual, desired.dtype)
 
 
-def _is_purepy_of_temporal_values(impl, values):
+def _is_purepy_of_temporal_values(impl, a):
     """Whether pure python is asked for dates or durations, which it does not know."""
-    return is_purepy(impl) and np.asarray(values).dtype.kind in "mM"
+    return is_purepy(impl) and np.asarray(a).dtype.kind in "mM"
 
 
-def _is_refused_position_fill(values):
+def _is_refused_position_fill(a):
     """Whether the call is refused for a fill of a position or a count that is no whole number, which pure python
     refuses before it looks at the values: a row of ``_NOT_WHOLE_POSITION_FILLS_OF_DATES``, told by the dates no other
     row has."""
-    return values is _DATES_OF_NOT_WHOLE_POSITION_FILLS
+    return a is _DATES_OF_NOT_WHOLE_POSITION_FILLS
 
 
 @deselect_when(
-    lambda impl, values, kwargs: (
+    lambda impl, a, kwargs: (
         is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
         or (is_purepy(impl) and isinstance(kwargs.get("size"), np.ndarray))
         or (is_purepy(impl) and isinstance(kwargs.get("size"), tuple) and kwargs["size"] == _SIZE_BEYOND_THE_MEMORY)
-        or (_is_purepy_of_temporal_values(impl, values) and not _is_refused_position_fill(values))
+        or (_is_purepy_of_temporal_values(impl, a) and not _is_refused_position_fill(a))
     ),
     reason="pure python takes python number types alone, no array as the size and no sequence of sizes of valid "
     "numbers and knows no dates or durations, but refuses the fill of a position or a count before it looks at the "
     "values",
 )
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _REFUSED_CALLS)
-def test_backend_refuses_what_the_reference_refuses(impl, group_idx, values, func, kwargs):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs"), _REFUSED_CALLS)
+def test_backend_refuses_what_the_reference_refuses(impl, group_idx, a, func, kwargs):
     """Every backend refuses what the group loop refuses, in the same words."""
     assert_refuses_alike(
-        lambda: impl.aggregate(group_idx, values, func=func, **kwargs),
-        lambda: aggregate_ref(group_idx, values, func=func, **kwargs),
+        lambda: impl.aggregate(group_idx, a, func=func, **kwargs),
+        lambda: aggregate_ref(group_idx, a, func=func, **kwargs),
     )
 
 
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _ANSWERED_CALLS)
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs"), _ANSWERED_CALLS)
 @deselect_when(
-    lambda impl, group_idx, values, kwargs: (
+    lambda impl, group_idx, a, kwargs: (
         is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
-        or _is_purepy_of_temporal_values(impl, values)
+        or _is_purepy_of_temporal_values(impl, a)
         or _is_numba_sparse_call(impl, group_idx)
     ),
     reason="pure python takes python number types alone and knows no dates or durations; the numba kernels keep a "
     "cell per group for a result per row",
 )
-def test_backend_matches_the_reference(impl, group_idx, values, func, kwargs):
+def test_backend_matches_the_reference(impl, group_idx, a, func, kwargs):
     """Every backend answers what the group loop answers, in the same dtype."""
     _assert_same_result_and_dtype(
         impl,
-        impl.aggregate(group_idx, values, func=func, **kwargs),
-        aggregate_ref(group_idx, values, func=func, **kwargs),
+        impl.aggregate(group_idx, a, func=func, **kwargs),
+        aggregate_ref(group_idx, a, func=func, **kwargs),
     )
 
 
 @not_purepy("pure python takes no axis")
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _REFUSED_CALLS_ALONG_AXIS)
-def test_backend_along_an_axis_refuses_what_the_reference_refuses(impl, group_idx, values, func, kwargs):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs"), _REFUSED_CALLS_ALONG_AXIS)
+def test_backend_along_an_axis_refuses_what_the_reference_refuses(impl, group_idx, a, func, kwargs):
     """The same refusals along an axis, against the loop of the slices."""
     assert_refuses_alike(
-        lambda: impl.aggregate(group_idx, values, func=func, **kwargs),
-        lambda: aggregate_ref_along_axis(group_idx, values, func=func, **kwargs),
+        lambda: impl.aggregate(group_idx, a, func=func, **kwargs),
+        lambda: aggregate_ref_along_axis(group_idx, a, func=func, **kwargs),
     )
 
 
 @not_purepy("pure python takes no axis")
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _ANSWERED_CALLS_ALONG_AXIS)
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs"), _ANSWERED_CALLS_ALONG_AXIS)
 @deselect_when(_is_numba_sparse_call, reason="the numba kernels keep a cell per group for a result per row")
-def test_backend_along_an_axis_matches_the_reference(impl, group_idx, values, func, kwargs):
+def test_backend_along_an_axis_matches_the_reference(impl, group_idx, a, func, kwargs):
     """The same answers along an axis, against the loop of the slices."""
     _assert_same_result_and_dtype(
         impl,
-        impl.aggregate(group_idx, values, func=func, **kwargs),
-        aggregate_ref_along_axis(group_idx, values, func=func, **kwargs),
+        impl.aggregate(group_idx, a, func=func, **kwargs),
+        aggregate_ref_along_axis(group_idx, a, func=func, **kwargs),
     )
 
 
 # the functions whose result the derivation widens for a fill it does not
 # hold - a result of flags holds a flag: the values handed out are bools
 _WIDENED_CALLS = [
-    (func, values)
+    (func, a)
     for func in ("sum", "prod", "first", "last", "min", "max", "nansum", "nanprod", "nanfirst", "nanlast", "nanmin")
-    for values in (INTS, INTS8, INTS.astype(np.uint64), np.array([True, False, True]))
-    if values.dtype != bool or func.removeprefix("nan") in ("sum", "prod")
+    for a in (INTS, INTS8, INTS.astype(np.uint64), np.array([True, False, True]))
+    if a.dtype != bool or func.removeprefix("nan") in ("sum", "prod")
 ]
 
 
-@pytest.mark.parametrize(("func", "values"), _WIDENED_CALLS, ids=_named)
+@pytest.mark.parametrize(("func", "a"), _WIDENED_CALLS, ids=_named)
 @pytest.mark.parametrize("fill_value", [1.5, 0.1, 2.0, True, 7])
-def test_derived_dtype_widens_for_fill_alike(impl, func, values, fill_value):
+def test_derived_dtype_widens_for_fill_alike(impl, func, a, fill_value):
     """Without ``dtype=`` a fraction takes a result of integers to floats: the
     values of the group loop, the dtype of the numpy backend (the widening of the integer sums)."""
-    desired = aggregate_ref(GROUP_IDX, values, func=func, fill_value=fill_value)
-    actual = impl.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value)
+    desired = aggregate_ref(GROUP_IDX, a, func=func, fill_value=fill_value)
+    actual = impl.aggregate(GROUP_IDX, a, func=func, fill_value=fill_value)
     np.testing.assert_array_equal(np.asarray(actual, dtype=np.float64), desired.astype(np.float64))
     if not is_purepy(impl):
-        assert np.asarray(actual).dtype == npg_numpy.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value).dtype
+        assert np.asarray(actual).dtype == npg_numpy.aggregate(GROUP_IDX, a, func=func, fill_value=fill_value).dtype
 
 
 # the values and the fills out of the range of the dtype derived from them -
@@ -1369,20 +1369,20 @@ _OUT_OF_RANGE_FILLS = [
 _HANDING_OUT = frozenset({"first", "last", "min", "max", "mode", "topk", "nanfirst", "nanlast", "nanmin", "nanmax"})
 
 
-@deselect_when(lambda func, values: values.dtype == bool and func not in _COMPUTING, reason="a flag handed out holds a flag")
+@deselect_when(lambda func, a: a.dtype == bool and func not in _COMPUTING, reason="a flag handed out holds a flag")
 @pytest.mark.parametrize(("func", "group_idx", "kwargs"), _FILLING, ids=_named)
-@pytest.mark.parametrize(("values", "fill_value"), _OUT_OF_RANGE_FILLS, ids=_named)
-def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx, kwargs, values, fill_value):
+@pytest.mark.parametrize(("a", "fill_value"), _OUT_OF_RANGE_FILLS, ids=_named)
+def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx, kwargs, a, fill_value):
     """Without ``dtype=`` a fill out of the range of the derived dtype widens it:
     the values and the dtype of a value handed out of the
     group loop, the dtype of a sum of the numpy backend (the widening of the integer sums)."""
     kwargs = {"func": func, "fill_value": fill_value, **kwargs}
-    desired = aggregate_ref(group_idx, values, **kwargs)
-    actual = impl.aggregate(group_idx, values, **kwargs)
+    desired = aggregate_ref(group_idx, a, **kwargs)
+    actual = impl.aggregate(group_idx, a, **kwargs)
     # (the python numbers of the pure python backend as the dtype of the loop holds them)
     np.testing.assert_array_equal(np.asarray(actual, dtype=desired.dtype).astype(np.float64), desired.astype(np.float64))
     if not is_purepy(impl):
-        assert np.asarray(actual).dtype == npg_numpy.aggregate(group_idx, values, **kwargs).dtype
+        assert np.asarray(actual).dtype == npg_numpy.aggregate(group_idx, a, **kwargs).dtype
         if func in _HANDING_OUT:
             assert np.asarray(actual).dtype == desired.dtype
 
@@ -1418,8 +1418,8 @@ _in_groups_0_and_2 = partial(row, np.array([0, 0, 0, 2]))
 _third_row_in_group_1 = partial(row, np.array([0, 0, 1, 0]))
 _PRODUCTS_AND_SUMS_OF_REALS_IN_A_COMPLEX_DTYPE = [
     *[
-        _third_row_in_group_1(values, func, dtype=dtype)
-        for values in _REAL_VALUES_IN_A_COMPLEX_DTYPE
+        _third_row_in_group_1(a, func, dtype=dtype)
+        for a in _REAL_VALUES_IN_A_COMPLEX_DTYPE
         for func in ("prod", "cumprod", "nanprod", "nancumprod")
         for dtype in (np.complex64, np.complex128)
     ],
@@ -1521,13 +1521,13 @@ if np.dtype(np.longdouble).itemsize > np.dtype(np.float64).itemsize:
 
 @not_purepy("pure python computes in the kind of the dtype, not in its width")
 @pytest.mark.filterwarnings("ignore:invalid value encountered")
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _CALLS_COMPUTED_IN_RESULT_DTYPE)
-def test_wider_result_is_computed_in_its_dtype(impl, group_idx, values, func, kwargs):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs"), _CALLS_COMPUTED_IN_RESULT_DTYPE)
+def test_wider_result_is_computed_in_its_dtype(impl, group_idx, a, func, kwargs):
     """An answer wider than the values is computed in its dtype, asked for or
     widened for the fill; real and imaginary parts compared apart.
     Pure python computes in the kind of the dtype, not its width."""
-    actual = impl.aggregate(group_idx, values, func=func, **kwargs)
-    desired = aggregate_ref(group_idx, values, func=func, **kwargs)
+    actual = impl.aggregate(group_idx, a, func=func, **kwargs)
+    desired = aggregate_ref(group_idx, a, func=func, **kwargs)
     assert actual.dtype == desired.dtype
     assert_equal_by_parts(actual, desired)
 
@@ -1604,10 +1604,10 @@ def test_derived_dtype_counts_all_rows_of_the_call(
     call, the skipped ones included, and widens for a fill it does not
     hold; the widening is the package's own, so the numpy backend is the measure."""
     group_idx = np.r_[np.zeros(in_groups, int), -np.ones(skipped, int)].astype(labels_dtype)
-    values = np.ones(in_groups + skipped, values_dtype)
+    a = np.ones(in_groups + skipped, values_dtype)
     kwargs = {"func": func, "size": size, "skip_negative_idx": True, "fill_value": fill_value}
-    actual = impl.aggregate(group_idx, values, **kwargs)
-    _assert_same_result_and_dtype(impl, actual, npg_numpy.aggregate(group_idx, values, **kwargs))
+    actual = impl.aggregate(group_idx, a, **kwargs)
+    _assert_same_result_and_dtype(impl, actual, npg_numpy.aggregate(group_idx, a, **kwargs))
     # (200 is no int8: a sum of int8 widens to int32 for it, a wider one holds it)
     desired = np.promote_types(ladder_dtype, np.int32) if fill_value == 200 and ladder_dtype == np.int8 else ladder_dtype
     assert_result_dtype(impl, actual, desired)
@@ -1627,11 +1627,11 @@ _BEYOND_ONE_DIMENSION = [
 
 
 @not_purepy("the pure python backend takes no labels of more dimensions and no axis")
-@pytest.mark.parametrize(("group_idx", "values", "kwargs"), _BEYOND_ONE_DIMENSION)
-def test_derived_dtype_counts_all_rows_of_the_call_beyond_one_dimension(impl, group_idx, values, kwargs):
+@pytest.mark.parametrize(("group_idx", "a", "kwargs"), _BEYOND_ONE_DIMENSION)
+def test_derived_dtype_counts_all_rows_of_the_call_beyond_one_dimension(impl, group_idx, a, kwargs):
     """All rows of the call count with labels of more dimensions and along an axis too."""
     kwargs = {"func": "sum", "skip_negative_idx": True, **kwargs}
-    actual = impl.aggregate(group_idx, values, **kwargs)
-    desired = npg_numpy.aggregate(group_idx, values, **kwargs)
+    actual = impl.aggregate(group_idx, a, **kwargs)
+    desired = npg_numpy.aggregate(group_idx, a, **kwargs)
     np.testing.assert_array_equal(actual, desired)
     assert actual.dtype == desired.dtype == np.int32

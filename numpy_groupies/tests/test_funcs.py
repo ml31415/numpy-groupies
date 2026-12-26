@@ -230,20 +230,20 @@ _SIGNED_ZEROS = [
 ]
 
 
-@pytest.mark.parametrize("values", _SIGNED_ZEROS)
+@pytest.mark.parametrize("a", _SIGNED_ZEROS)
 @pytest.mark.parametrize("func", ["cumsum", "nancumsum", "cumprod", "nancumprod"])
-def test_running_value_keeps_the_sign_of_a_zero(impl, func, values):
-    group_idx = np.zeros(values.size, dtype=int)
-    actual = np.asarray(impl.aggregate(group_idx, values, func=func), dtype=values.dtype)
-    desired = aggregate_ref(group_idx, values, func=func)
+def test_running_value_keeps_the_sign_of_a_zero(impl, func, a):
+    group_idx = np.zeros(a.size, dtype=int)
+    actual = np.asarray(impl.aggregate(group_idx, a, func=func), dtype=a.dtype)
+    desired = aggregate_ref(group_idx, a, func=func)
     np.testing.assert_array_equal(actual, desired)
     for part in (np.real, np.imag):
         np.testing.assert_array_equal(np.signbit(part(actual)), np.signbit(part(desired)))
 
 
-def _samples(group_idx, values, *, id):
+def _samples(group_idx, a, *, id):
     """The row of the labels and the samples of a trapezoid, both as arrays."""
-    return pytest.param(np.array(group_idx), np.array(values), id=id)
+    return pytest.param(np.array(group_idx), np.array(a), id=id)
 
 
 # the samples of a trapezoid are integrated in the order they appear in: one sample integrates to zero, a group
@@ -279,13 +279,13 @@ _TRAPEZOID_CASES = [
 
 @pytest.mark.parametrize("dx", [1.0, -2.0, 0.0])
 @pytest.mark.parametrize("func", ["trapezoid", "nantrapezoid"])
-@pytest.mark.parametrize(("group_idx", "values"), _TRAPEZOID_CASES)
-def test_trapezoid_matches_reference(impl, group_idx, values, func, dx):
+@pytest.mark.parametrize(("group_idx", "a"), _TRAPEZOID_CASES)
+def test_trapezoid_matches_reference(impl, group_idx, a, func, dx):
     """The trapezoidal integral of every group against the group loop: an infinity at an end of a group is its
     integral, a nan where the opposite infinity is among its samples too or ``dx`` is 0."""
-    actual = impl.aggregate(group_idx, values, func=func, dx=dx, fill_value=-1.0)
+    actual = impl.aggregate(group_idx, a, func=func, dx=dx, fill_value=-1.0)
     with np.errstate(all="ignore"):
-        desired = aggregate_ref(group_idx, values, func=func, dx=dx, fill_value=-1.0)
+        desired = aggregate_ref(group_idx, a, func=func, dx=dx, fill_value=-1.0)
     np.testing.assert_allclose(actual, desired)
 
 
@@ -318,10 +318,10 @@ _SORT_CASES = [
 
 
 @pytest.mark.parametrize("reverse", [False, True], ids=["normal", "reverse"])
-@pytest.mark.parametrize(("group_idx", "values"), _SORT_CASES)
-def test_sort_matches_reference(impl, group_idx, values, reverse):
-    actual = impl.aggregate(group_idx, values, func="sort", reverse=reverse)
-    np.testing.assert_array_equal(np.asarray(actual), aggregate_ref(group_idx, values, func="sort", reverse=reverse))
+@pytest.mark.parametrize(("group_idx", "a"), _SORT_CASES)
+def test_sort_matches_reference(impl, group_idx, a, reverse):
+    actual = impl.aggregate(group_idx, a, func="sort", reverse=reverse)
+    np.testing.assert_array_equal(np.asarray(actual), aggregate_ref(group_idx, a, func="sort", reverse=reverse))
 
 
 # the answers checked by hand of small groups, each part's input bound once above its rows: the mean of groups never
@@ -347,9 +347,9 @@ _HAND_CHECKED_INFINITIES = [
 ]
 
 
-def _reversed_in_a_group(values, desired, *, id):
+def _reversed_in_a_group(a, desired, *, id):
     """The row of the descending sort of values in one group and its result checked by hand."""
-    return checked(np.zeros(values.size, dtype=int), values, "sort", desired, reverse=True, id=id)
+    return checked(np.zeros(a.size, dtype=int), a, "sort", desired, reverse=True, id=id)
 
 
 # the groups are sorted one by one, whatever the order of their labels; the descending order comes from no negation
@@ -370,10 +370,10 @@ _HAND_CHECKED_SORTS = [
 _HAND_CHECKED_CALLS = [*_HAND_CHECKED_MEAN_AND_POSITIONS, *_HAND_CHECKED_INFINITIES, *_HAND_CHECKED_SORTS]
 
 
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs", "desired"), _HAND_CHECKED_CALLS)
-def test_hand_checked_answers(impl, group_idx, values, func, kwargs, desired):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs", "desired"), _HAND_CHECKED_CALLS)
+def test_hand_checked_answers(impl, group_idx, a, func, kwargs, desired):
     """Every backend answers the values checked by hand of a small case."""
-    actual = impl.aggregate(group_idx, values, func=func, **kwargs)
+    actual = impl.aggregate(group_idx, a, func=func, **kwargs)
     np.testing.assert_array_equal(np.asarray(actual), desired)
 
 

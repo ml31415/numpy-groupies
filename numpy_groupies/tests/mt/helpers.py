@@ -84,13 +84,13 @@ def assert_same(actual: np.ndarray, desired: np.ndarray, rtol: float = 0) -> Non
     np.testing.assert_allclose(actual, desired, rtol=rtol, atol=0, equal_nan=True)
 
 
-def run_both_ways(group_idx: np.ndarray, values: np.ndarray, func: str, **kwargs: object) -> tuple:
+def run_both_ways(group_idx: np.ndarray, a: np.ndarray, func: str, **kwargs: object) -> tuple:
     """The result of the operation with two threads and the one with one of
     them - the two paths side by side."""
     nb.set_num_threads(2)
-    parallel = aggregate(group_idx, values, func=func, **kwargs)
+    parallel = aggregate(group_idx, a, func=func, **kwargs)
     nb.set_num_threads(1)
-    sequential = aggregate(group_idx, values, func=func, **kwargs)
+    sequential = aggregate(group_idx, a, func=func, **kwargs)
     return parallel, sequential
 
 

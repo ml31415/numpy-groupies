@@ -53,12 +53,12 @@ DESIRED = {
 }
 
 
-def aggregate_strings(impl, group_idx, values, **kwargs):
+def aggregate_strings(impl, group_idx, a, **kwargs):
     """The call of a backend with a column of strings - the pure python one
     takes the sequences of python, or the object column it is given."""
     if not is_purepy(impl):
-        return impl.aggregate(group_idx, values, **kwargs)
-    actual = impl.aggregate(group_idx.tolist(), values if values.dtype == object else values.tolist(), **kwargs)
+        return impl.aggregate(group_idx, a, **kwargs)
+    actual = impl.aggregate(group_idx.tolist(), a if a.dtype == object else a.tolist(), **kwargs)
     # the groups of the collecting function are lists of different length
     return actual if kwargs.get("func") == "array" else np.array(actual)
 
@@ -152,11 +152,11 @@ _CALLS = [
     reason="the pure python backend takes flat labels and python number types alone",
 )
 @all_string_forms
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _CALLS)
-def test_matches_the_reference(impl, group_idx, values, func, kwargs, form):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs"), _CALLS)
+def test_matches_the_reference(impl, group_idx, a, func, kwargs, form):
     """Every backend answers what the group loop answers, in the dtype of the loop."""
-    actual = aggregate_strings(impl, group_idx, values.astype(form), func=func, **kwargs)
-    desired = aggregate_ref(group_idx, values, func=func, **kwargs)
+    actual = aggregate_strings(impl, group_idx, a.astype(form), func=func, **kwargs)
+    desired = aggregate_ref(group_idx, a, func=func, **kwargs)
     assert_same_result(actual, desired, func)
     assert_result_dtype(impl, actual, desired.dtype)
 
@@ -197,12 +197,12 @@ _REFUSED_CALLS = [
     lambda impl, kwargs: is_numpy_dtype_for_purepy(impl, kwargs.get("dtype")),
     reason="the pure python backend takes python number types alone",
 )
-@pytest.mark.parametrize(("group_idx", "values", "func", "kwargs"), _REFUSED_CALLS)
-def test_refuses_what_the_reference_refuses(impl, group_idx, values, func, kwargs):
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs"), _REFUSED_CALLS)
+def test_refuses_what_the_reference_refuses(impl, group_idx, a, func, kwargs):
     """Every backend refuses what the group loop refuses, in the same words."""
     assert_refuses_alike(
-        lambda: aggregate_strings(impl, group_idx, values, func=func, **kwargs),
-        lambda: aggregate_ref(group_idx, values, func=func, **kwargs),
+        lambda: aggregate_strings(impl, group_idx, a, func=func, **kwargs),
+        lambda: aggregate_ref(group_idx, a, func=func, **kwargs),
     )
 
 
@@ -242,11 +242,11 @@ def test_array_hands_out_strings_of_every_group(impl, form):
 
 def test_strings_are_ordered_by_their_characters(impl):
     """The order is the one of the code points, as python and numpy order strings."""
-    values = np.array(["Zebra", "apple", "Äpfel", "", "zoo", "apple pie"])
-    actual = aggregate_strings(impl, np.zeros(6, dtype=int), values, func="sort")
-    assert actual.tolist() == sorted(values.tolist())
-    assert aggregate_strings(impl, np.zeros(6, dtype=int), values, func="min")[0] == ""
-    assert aggregate_strings(impl, np.zeros(6, dtype=int), values, func="max")[0] == "Äpfel"
+    a = np.array(["Zebra", "apple", "Äpfel", "", "zoo", "apple pie"])
+    actual = aggregate_strings(impl, np.zeros(6, dtype=int), a, func="sort")
+    assert actual.tolist() == sorted(a.tolist())
+    assert aggregate_strings(impl, np.zeros(6, dtype=int), a, func="min")[0] == ""
+    assert aggregate_strings(impl, np.zeros(6, dtype=int), a, func="max")[0] == "Äpfel"
 
 
 @not_purepy("the pure python backend answers a list")
@@ -325,11 +325,11 @@ def test_strings_with_two_dimensional_labels(impl):
 )
 def test_function_matches_group_loop_on_strings(impl, rng, func, n_values, letters, prefix, byteorder):
     group_idx = rng.integers(0, 40, n_values)
-    values = compose_words(rng, n_values, 60, letters, prefix)
-    values = values.astype(values.dtype.newbyteorder(byteorder), copy=False)
+    a = compose_words(rng, n_values, 60, letters, prefix)
+    a = a.astype(a.dtype.newbyteorder(byteorder), copy=False)
     kwargs = OWN_ARGUMENTS.get(func, {})
-    actual = aggregate_strings(impl, group_idx, values, func=func, size=40, **kwargs)
-    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, values, func=func, size=40, **kwargs))
+    actual = aggregate_strings(impl, group_idx, a, func=func, size=40, **kwargs)
+    np.testing.assert_array_equal(actual, aggregate_ref(group_idx, a, func=func, size=40, **kwargs))
 
 
 @pytest.mark.parametrize(
@@ -341,24 +341,24 @@ def test_function_matches_group_loop_on_strings(impl, rng, func, n_values, lette
 @pytest.mark.parametrize("reverse", [False, True])
 def test_sort_orders_strings_within_every_group(impl, rng, reverse, n_values, byteorder):
     group_idx = rng.integers(0, 10, n_values)
-    values = compose_words(rng, n_values, 30)
-    values = values.astype(values.dtype.newbyteorder(byteorder), copy=False)
-    actual = aggregate_strings(impl, group_idx, values, func="sort", reverse=reverse)
+    a = compose_words(rng, n_values, 30)
+    a = a.astype(a.dtype.newbyteorder(byteorder), copy=False)
+    actual = aggregate_strings(impl, group_idx, a, func="sort", reverse=reverse)
     # (in the native byte order whatever the one of the values)
     assert actual.dtype.isnative
     for group in range(10):
         positions = np.flatnonzero(group_idx == group)
-        assert actual[positions].tolist() == sorted(values[positions].tolist(), reverse=reverse)
+        assert actual[positions].tolist() == sorted(a[positions].tolist(), reverse=reverse)
 
 
 @not_purepy("the pure python backend gathers nothing")
 def test_array_and_gather_take_many_strings(impl, rng):
     group_idx = rng.integers(0, 40, 250_000)
-    values = compose_words(rng, 250_000, 60)
-    blocks = impl.aggregate(group_idx, values, func="array", size=40)
+    a = compose_words(rng, 250_000, 60)
+    blocks = impl.aggregate(group_idx, a, func="array", size=40)
     for group in range(40):
-        assert blocks[group].tolist() == values[group_idx == group].tolist()
-    largest = impl.aggregate(group_idx, values, func="max", size=40)
+        assert blocks[group].tolist() == a[group_idx == group].tolist()
+    largest = impl.aggregate(group_idx, a, func="max", size=40)
     np.testing.assert_array_equal(impl.unpack(group_idx, largest), largest[group_idx])
 
 
@@ -377,9 +377,9 @@ def test_fill_value_longer_than_list_of_strings_widens_result(impl):
     ],
 )
 def test_strings_along_axis(impl, func, desired):
-    values = VALUES.reshape(2, 3)
+    a = VALUES.reshape(2, 3)
     group_idx = np.array([0, 0, 1])
-    actual = impl.aggregate(group_idx, values, func=func, axis=1)
+    actual = impl.aggregate(group_idx, a, func=func, axis=1)
     np.testing.assert_array_equal(actual, desired)
 
 
@@ -389,12 +389,12 @@ def test_kernel_takes_strings_from_jitted_code(impl):
     they take numbers."""
 
     @nb.njit
-    def call(group_idx, values):
+    def call(group_idx, a):
         return (
-            npg_numba.min(group_idx, values),
-            npg_numba.first(group_idx, values, -1, "none"),
-            npg_numba.len(group_idx, values),
-            npg_numba.argmax(group_idx, values),
+            npg_numba.min(group_idx, a),
+            npg_numba.first(group_idx, a, -1, "none"),
+            npg_numba.len(group_idx, a),
+            npg_numba.argmax(group_idx, a),
         )
 
     smallest, first, counts, positions = call(GROUP_IDX, VALUES)
@@ -404,8 +404,8 @@ def test_kernel_takes_strings_from_jitted_code(impl):
     np.testing.assert_array_equal(positions, DESIRED["argmax"])
 
     @nb.njit
-    def call_sum(group_idx, values):
-        return npg_numba.sum(group_idx, values)
+    def call_sum(group_idx, a):
+        return npg_numba.sum(group_idx, a)
 
     with pytest.raises(nb.TypingError, match=re.escape(STRINGS_NOT_TAKEN.partition("{known}")[0].format(func="sum"))):
         call_sum(GROUP_IDX, VALUES)
@@ -416,14 +416,14 @@ def test_jitted_kernel_refuses_element_of_string_array_as_fill(impl):
     """Compiled code takes a fill of strings as a string, and not as the
     element of an array of them.  (A string longer than the values is refused
     there, where the python call widens them: ``tests/kernels/test_refusals.py``.)"""
-    group_idx, values = np.array([0, 2]), np.array(["ab", "cd"])
+    group_idx, a = np.array([0, 2]), np.array(["ab", "cd"])
 
     @nb.njit
-    def call_with_element(group_idx, values):
-        return npg_numba.first(group_idx, values, -1, values[0])
+    def call_with_element(group_idx, a):
+        return npg_numba.first(group_idx, a, -1, a[0])
 
     with pytest.raises(TypeError, match=re.escape(FILL_IS_STRING_OF_ARRAY)):
-        call_with_element(group_idx, values)
+        call_with_element(group_idx, a)
 
 
 @numba_only("only the numba backend has kernels")
@@ -436,8 +436,8 @@ def test_jitted_kernel_refuses_element_of_string_array_as_fill(impl):
 )
 def test_kernel_sorts_strings_from_jitted_code(impl, reverse, desired):
     @nb.njit
-    def call(group_idx, values, reverse):
-        return npg_numba.sort(group_idx, values, reverse)
+    def call(group_idx, a, reverse):
+        return npg_numba.sort(group_idx, a, reverse)
 
     np.testing.assert_array_equal(call(GROUP_IDX, VALUES, reverse), desired)
 
@@ -461,19 +461,19 @@ def test_kernel_matches_group_loop_on_strings(impl, rng, kernel, jitted, dtype, 
     holds the fill - a string where the kernel answers strings, a number
     for a count or a position."""
     group_idx = rng.integers(-1, 40, 500)
-    values = ORDERED_WORDS.astype(dtype)[rng.integers(0, len(ORDERED_WORDS), 500)]
+    a = ORDERED_WORDS.astype(dtype)[rng.integers(0, len(ORDERED_WORDS), 500)]
     function = getattr(npg_numba, kernel)
     fill_value = None
     if own_fill:
         fill_value = 7 if kernel.removeprefix("nan") in ("nunique", "argmin", "argmax") else "zz"
 
     @nb.njit
-    def call(group_idx, values, size, fill_value, skip_negative_idx):
-        return function(group_idx, values, size, fill_value, skip_negative_idx)
+    def call(group_idx, a, size, fill_value, skip_negative_idx):
+        return function(group_idx, a, size, fill_value, skip_negative_idx)
 
-    actual = (call if jitted else function)(group_idx, values, 41, fill_value, True)
+    actual = (call if jitted else function)(group_idx, a, 41, fill_value, True)
     filled = {} if fill_value is None else {"fill_value": fill_value}
-    desired = aggregate_ref(group_idx, values, func=kernel, size=41, skip_negative_idx=True, **filled)
+    desired = aggregate_ref(group_idx, a, func=kernel, size=41, skip_negative_idx=True, **filled)
     np.testing.assert_array_equal(actual, desired)
 
 

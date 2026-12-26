@@ -30,13 +30,13 @@ def test_uint64_sum_kernel_keeps_integer_precision(name, large):
     kernel = getattr(npg_numba, name)
 
     @njit_stable
-    def compiled(groups, values, size, fill):
-        return kernel(groups, values, size, fill)
+    def compiled(groups, a, size, fill):
+        return kernel(groups, a, size, fill)
 
     groups = np.array([0, 0])
-    values = np.array([large, 1], dtype=np.uint64)
+    a = np.array([large, 1], dtype=np.uint64)
     for call in (kernel, compiled):
-        actual = call(groups, values, 3, 7)
+        actual = call(groups, a, 3, 7)
         assert actual.dtype == np.uint64
         assert [int(value) for value in actual] == [large + 1, 7, 7]
 
@@ -152,10 +152,10 @@ def test_float_ops_match_layer2(name, kwargs):
 def test_percentile_is_quantile_in_percent(name):
     """The percentile kernel is the quantile kernel in percent."""
     group_idx = np.array([0, 0, 1, 1])
-    values = np.array([1.0, 3.0, 5.0, 7.0])
+    a = np.array([1.0, 3.0, 5.0, 7.0])
 
-    percentile = getattr(npg_numba, name)(group_idx, values, 50.0, "linear", 2, None)
-    quantile = getattr(npg_numba, name.replace("percentile", "quantile"))(group_idx, values, 0.5, "linear", 2, None)
+    percentile = getattr(npg_numba, name)(group_idx, a, 50.0, "linear", 2, None)
+    quantile = getattr(npg_numba, name.replace("percentile", "quantile"))(group_idx, a, 0.5, "linear", 2, None)
     np.testing.assert_array_equal(percentile, quantile)
 
 
@@ -190,16 +190,16 @@ def test_njit_composition():
     """Kernels compose within jitted code."""
 
     @njit_stable
-    def zscore(group_idx, values):
-        m = npg_numba.mean(group_idx, values)
-        s = npg_numba.std(group_idx, values)
-        return (values - m[group_idx]) / s[group_idx]
+    def zscore(group_idx, a):
+        m = npg_numba.mean(group_idx, a)
+        s = npg_numba.std(group_idx, a)
+        return (a - m[group_idx]) / s[group_idx]
 
     actual = zscore(np.array([0, 0, 1, 1]), np.array([1.0, 3.0, 10.0, 14.0]))
     np.testing.assert_allclose(actual, [-1.0, 1.0, -1.0, 1.0])
 
 
-# (kernel name, kwargs, group_idx, values) the kernel answers from jitted code
+# (kernel name, kwargs, group_idx, a) the kernel answers from jitted code
 # like the reference: the moments; the median, the quantile and the distinct
 # values order complex values lexicographically, as numpy does, and a nan in
 # either part of a complex value poisons the plain quantile of its group
@@ -220,11 +220,11 @@ _FROM_NJIT_CASES = [
 ]
 
 
-@pytest.mark.parametrize("name,kwargs,group_idx,values", _FROM_NJIT_CASES)
-def test_kernel_from_njit_matches_reference(name, kwargs, group_idx, values):
-    group_idx, values = np.array(group_idx), np.array(values)
-    actual = kernel_result(name, values, group_idx=group_idx, size=2, **kwargs)
-    desired = aggregate_ref(group_idx, values, func=name, size=2, **kwargs)
+@pytest.mark.parametrize("name,kwargs,group_idx,a", _FROM_NJIT_CASES)
+def test_kernel_from_njit_matches_reference(name, kwargs, group_idx, a):
+    group_idx, a = np.array(group_idx), np.array(a)
+    actual = kernel_result(name, a, group_idx=group_idx, size=2, **kwargs)
+    desired = aggregate_ref(group_idx, a, func=name, size=2, **kwargs)
     np.testing.assert_allclose(actual, desired)
 
 
@@ -243,12 +243,12 @@ _EMPTY_FROM_NJIT = frozenset({"sum", "median", "argmax", "cumsum", "array", "top
 def test_every_kernel_matches_reference_on_empty_labels(kernel_name, size, style):
     """Empty labels answer: the fill of every group of a size, no group without one, an empty array of
     a kernel that answers per row."""
-    group_idx, values = GROUP_IDX[:0], FLOAT_A[:0]
+    group_idx, a = GROUP_IDX[:0], FLOAT_A[:0]
     if style == FROM_PYTHON:
-        actual = getattr(npg_numba, kernel_name)(group_idx, values, size=size)
+        actual = getattr(npg_numba, kernel_name)(group_idx, a, size=size)
     else:
-        actual = kernel_result(kernel_name, values, group_idx=group_idx, size=size)
-    desired = aggregate_ref(group_idx, values, func=kernel_name, size=None if size < 0 else size)
+        actual = kernel_result(kernel_name, a, group_idx=group_idx, size=size)
+    desired = aggregate_ref(group_idx, a, func=kernel_name, size=None if size < 0 else size)
     assert_same_result(actual, desired, kernel_name)
 
 
@@ -313,8 +313,8 @@ def test_fill_value_passthrough():
 # the groups of the exact mean (``EXACT_MEAN_GROUPS``), for the doors only
 # the bare kernel has - the call from python and from jitted code; the same
 # groups through ``aggregate`` are rows of test_dtypes
-@pytest.mark.parametrize("values", list(EXACT_MEAN_GROUPS.values()), ids=list(EXACT_MEAN_GROUPS))
-def test_integer_mean_is_exact_from_python_and_njit(values):
+@pytest.mark.parametrize("a", list(EXACT_MEAN_GROUPS.values()), ids=list(EXACT_MEAN_GROUPS))
+def test_integer_mean_is_exact_from_python_and_njit(a):
     """The mean of integers is the float64 of the exact quotient, from python and from
     jitted code.
     """
@@ -324,7 +324,7 @@ def test_integer_mean_is_exact_from_python_and_njit(values):
     def caller(group_idx, a):
         return kernel(group_idx, a, 2)
 
-    group_idx = np.zeros(len(values), dtype=np.int64)
-    desired = aggregate_ref(group_idx, values, func="mean", size=2)
+    group_idx = np.zeros(len(a), dtype=np.int64)
+    desired = aggregate_ref(group_idx, a, func="mean", size=2)
     for call in (lambda g, a: kernel(g, a, 2), caller):
-        np.testing.assert_array_equal(call(group_idx, values), desired)
+        np.testing.assert_array_equal(call(group_idx, a), desired)
