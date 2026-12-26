@@ -520,9 +520,7 @@ for group in groups:
     assert int(compose_int64(*cut_mean_of_words(high, low, len(group)))) == int(exact), group
 """
     env = {**os.environ, "NUMBA_DISABLE_JIT": "1"}
-    done = subprocess.run(
-        [sys.executable, "-c", script], check=False, env=env, capture_output=True, text=True, timeout=600
-    )
+    done = subprocess.run([sys.executable, "-c", script], check=False, env=env, capture_output=True, text=True, timeout=600)
     assert done.returncode == 0, done.stderr
 
 

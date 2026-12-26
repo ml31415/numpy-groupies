@@ -379,9 +379,7 @@ def test_regime_names_values_and_states_against_cache():
     # states of 3.2 MB beside 16 MB of values
     assert mt.regime_of(1_000_000, 100_000, 4, 8, cache) == "the values in the cache, the states in the cache"
     # states of 32 MB
-    assert (
-        mt.regime_of(10_000_000, 1_000_000, 4, 8, cache) == "the values beyond the cache, the states beyond the cache"
-    )
+    assert mt.regime_of(10_000_000, 1_000_000, 4, 8, cache) == "the values beyond the cache, the states beyond the cache"
 
 
 def test_turns_are_measured_round_after_round():

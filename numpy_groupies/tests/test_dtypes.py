@@ -172,10 +172,7 @@ _SUMS_AT_THE_EDGES_OF_FLOAT64 = [
         row(np.array([-(2**52), 2**52]), func, group_idx=np.zeros(2, dtype=int), size=1, id=f"{func} inside float64")
         for func in ("sum", "nansum")
     ],
-    *[
-        row(_ROWS_BEYOND_FLOAT64, func, np.zeros(2, dtype=int), axis=1, id=f"{func} along an axis")
-        for func in ("sum", "nansum")
-    ],
+    *[row(_ROWS_BEYOND_FLOAT64, func, np.zeros(2, dtype=int), axis=1, id=f"{func} along an axis") for func in ("sum", "nansum")],
 ]
 
 # groups of one to five values, so that the median of narrow integers and flags takes both the odd and the even
@@ -200,9 +197,7 @@ _MEDIAN_OF_NARROW_INTEGERS = [
 
 # a position of uint64 values float64 does not tell apart keeps their order, flat and along an axis
 _UINT64_POSITION_LABELS = np.array([0, 0, 2, 2, 2, 2])
-_UINT64_POSITION_CASES = list(
-    itertools.product(("argmin", "argmax", "nanargmin", "nanargmax"), (2**53, 2**63, 2**64 - 8))
-)
+_UINT64_POSITION_CASES = list(itertools.product(("argmin", "argmax", "nanargmin", "nanargmax"), (2**53, 2**63, 2**64 - 8)))
 
 
 def _compose_uint64_values(base):
@@ -468,9 +463,7 @@ INTEGER_DTYPES = ["bool", "int8", "int16", "int32", "int64", "uint8", "uint16", 
 
 # the dtype of the values, the rows, the dtype of their sum: no row and one row keep the dtype of the values, flags
 # counted in int8
-_SUM_LADDER_BOTTOM = [
-    (dtype, n, "int8" if dtype == "bool" else dtype) for dtype, n in itertools.product(INTEGER_DTYPES, (0, 1))
-]
+_SUM_LADDER_BOTTOM = [(dtype, n, "int8" if dtype == "bool" else dtype) for dtype, n in itertools.product(INTEGER_DTYPES, (0, 1))]
 # the first step: the sum of 128 flags leaves int8, two rows of a narrow integer widen to the dtype of 32 bits of its
 # sign, of a 32-bit one to 64 bits
 _SUM_LADDER_FIRST_STEP = [
@@ -537,9 +530,7 @@ def test_dtype_policy_of_running_values_and_products(dtype):
         assert resolve_output_dtype(None, func, a_dtype, n) == a_dtype, func
 
 
-@pytest.mark.parametrize(
-    "func", ["len", "nanlen", "nunique", "nannunique", "argmax", "argmin", "nanargmin", "nanargmax"]
-)
+@pytest.mark.parametrize("func", ["len", "nanlen", "nunique", "nannunique", "argmax", "argmin", "nanargmin", "nanargmax"])
 def test_counts_and_positions_are_of_the_platform_width(func):
     """A count and a position are ``intp``, as numpy's arg reductions."""
     assert resolve_output_dtype(None, func, np.dtype(np.float64), 4) == np.dtype(np.intp)

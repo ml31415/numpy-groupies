@@ -154,11 +154,7 @@ def is_purepy(impl):
 
 def is_numpy_dtype_for_purepy(impl, dtype):
     """True for a ``dtype`` the pure python implementation refuses: any but None and a python number type."""
-    return (
-        is_purepy(impl)
-        and dtype is not None
-        and not any(dtype is python_type for python_type in (bool, int, float, complex))
-    )
+    return is_purepy(impl) and dtype is not None and not any(dtype is python_type for python_type in (bool, int, float, complex))
 
 
 def is_numpy(impl):

@@ -38,18 +38,14 @@ VALUES = ["x", "i", "nullable"]
 def compose_frame(rng, rows=500):
     frame = pl.DataFrame(
         {
-            "name": pl.Series(
-                rng.choice(np.array(["a", "b", "c", None], dtype=object), rows).tolist(), dtype=pl.String
-            ),
+            "name": pl.Series(rng.choice(np.array(["a", "b", "c", None], dtype=object), rows).tolist(), dtype=pl.String),
             "num": rng.integers(0, 4, rows) * 2,
             "fkey": rng.choice([0.5, 1.5, 2.5], rows),
             "cat": pl.Series(rng.choice(["x", "y", "z"], rows), dtype=pl.Categorical),
             "day": pl.Series(rng.choice(np.array(["2021-01-01", "2021-01-02", "NaT"], dtype="M8[D]"), rows)),
             "inull": pl.Series([None if value == 3 else int(value) for value in rng.integers(0, 4, rows)]),
             "flag": rng.random(rows) > 0.5,
-            "x": pl.Series(
-                np.where(rng.random(rows) < 0.2, None, rng.standard_normal(rows).round(1)).tolist(), dtype=pl.Float64
-            ),
+            "x": pl.Series(np.where(rng.random(rows) < 0.2, None, rng.standard_normal(rows).round(1)).tolist(), dtype=pl.Float64),
             "i": rng.integers(-5, 5, rows),
             "nullable": pl.Series([None if value == 4 else int(value) for value in rng.integers(0, 5, rows)]),
         }
@@ -163,9 +159,7 @@ def test_groupby_skipna_decides_about_nulls_and_nans():
 
 def test_groupby_agg_forms(frame):
     actual = frame.npg.groupby("num").agg(total=("x", "sum"), top=("i", "max"))
-    desired = group_with_polars(
-        frame, "num", [pl.col("x").sum().alias("total"), pl.col("i").max().alias("top")], True, True
-    )
+    desired = group_with_polars(frame, "num", [pl.col("x").sum().alias("total"), pl.col("i").max().alias("top")], True, True)
     np.testing.assert_allclose(actual["total"].to_numpy(), desired["total"].to_numpy())
     assert actual["top"].to_list() == desired["top"].to_list()
     assert frame.npg.groupby("num").agg({"x": "mean"}).columns == ["num", "x"]
@@ -199,9 +193,7 @@ def test_package_does_not_import_polars():
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
-@pytest.mark.parametrize(
-    "keys", [[1.0, float("nan"), 2.0, 1.0], [1.0, float("nan"), None, 1.0]], ids=["no null", "a null"]
-)
+@pytest.mark.parametrize("keys", [[1.0, float("nan"), 2.0, 1.0], [1.0, float("nan"), None, 1.0]], ids=["no null", "a null"])
 def test_groupby_drops_nan_key_with_or_without_null(keys):
     """The nan of a key column is a missing key, whether the column holds a
     null beside it or not."""

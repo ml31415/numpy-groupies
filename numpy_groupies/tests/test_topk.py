@@ -48,9 +48,7 @@ _GROUPS_SHORT_OF_K = [
 # a nan is neither the largest nor the smallest value of a group: the sort of a group puts the missing values last,
 # so they are in no selection, and a group of nothing but them has no value to name at all
 _MISSING_VALUES_IN_NO_SELECTION = [
-    pytest.param(
-        np.array([0, 0, 0, 1, 1]), np.array([5.0, np.nan, 9.0, np.nan, np.nan]), {"k": 3}, id="missing values"
-    ),
+    pytest.param(np.array([0, 0, 0, 1, 1]), np.array([5.0, np.nan, 9.0, np.nan, np.nan]), {"k": 3}, id="missing values"),
 ]
 
 # the result keeps the dtype of the values: an integer result, which holds no nan, is filled with the zero of the
@@ -72,9 +70,7 @@ _DTYPE_OF_THE_VALUES = [
 # many of them as the selection needs, and they are values the group holds; of the smallest values the border is
 # the k-th smallest
 _BORDER_OF_THE_SELECTION = [
-    pytest.param(
-        np.array([0, 0, 0, 0, 1, 1, 1]), np.array([7.0, 7.0, 7.0, 1.0, 5.0, 5.0, 9.0]), kwargs, id=f"border, {name}"
-    )
+    pytest.param(np.array([0, 0, 0, 0, 1, 1, 1]), np.array([7.0, 7.0, 7.0, 1.0, 5.0, 5.0, 9.0]), kwargs, id=f"border, {name}")
     for name, kwargs in (("largest", {"k": 3}), ("smallest", {"k": 2, "largest": False}))
 ]
 
@@ -88,9 +84,7 @@ _CALLS = [
 ]
 
 
-@deselect_when(
-    lambda impl, a: is_purepy(impl) and a.dtype.kind == "M", reason="the pure python backend refuses temporal values"
-)
+@deselect_when(lambda impl, a: is_purepy(impl) and a.dtype.kind == "M", reason="the pure python backend refuses temporal values")
 @pytest.mark.parametrize(("group_idx", "a", "kwargs"), _CALLS)
 def test_matches_the_reference(impl, group_idx, a, kwargs):
     """Every backend answers the rows of the group loop, in its dtype."""
@@ -114,12 +108,8 @@ _K_NAMING_NO_COUNT = [
 # group: with a size and without (an axis of a value of more dimensions: test_fill_dtype_rule)
 _LABELS_OF_TWO_DIMENSIONS = [
     pytest.param(np.array([[0, 1, 0, 1], [0, 0, 1, 1]]), np.arange(4.0), {"k": 1}, id="2d labels without a size"),
-    pytest.param(
-        np.array([[0, 1, 0, 1], [0, 0, 1, 1]]), np.arange(4.0), {"k": 1, "size": (2, 2)}, id="2d labels, size sequence"
-    ),
-    pytest.param(
-        np.array([[0, 1, 0, 1], [0, 0, 1, 1]]), np.arange(4.0), {"k": 1, "size": [2, 2]}, id="2d labels, size list"
-    ),
+    pytest.param(np.array([[0, 1, 0, 1], [0, 0, 1, 1]]), np.arange(4.0), {"k": 1, "size": (2, 2)}, id="2d labels, size sequence"),
+    pytest.param(np.array([[0, 1, 0, 1], [0, 0, 1, 1]]), np.arange(4.0), {"k": 1, "size": [2, 2]}, id="2d labels, size list"),
 ]
 
 # the refusals of the topk are a rule of the call, and not of a backend: the same bad call says the same words in
@@ -169,11 +159,7 @@ _HAND_CHECKED_MATRICES = [
     ),
     *[
         pytest.param(
-            np.array([0, 0, 0, 0, 1, 1, 1]),
-            np.array([7.0, 7.0, 7.0, 1.0, 5.0, 5.0, 9.0]),
-            kwargs,
-            desired,
-            id=f"border, {name}",
+            np.array([0, 0, 0, 0, 1, 1, 1]), np.array([7.0, 7.0, 7.0, 1.0, 5.0, 5.0, 9.0]), kwargs, desired, id=f"border, {name}"
         )
         for name, kwargs, desired in (
             ("largest", {"k": 3}, [[7.0, 7.0, 7.0], [9.0, 5.0, 5.0]]),
@@ -183,9 +169,7 @@ _HAND_CHECKED_MATRICES = [
 ]
 
 
-@deselect_when(
-    lambda impl, a: is_purepy(impl) and a.dtype.kind == "M", reason="the pure python backend refuses temporal values"
-)
+@deselect_when(lambda impl, a: is_purepy(impl) and a.dtype.kind == "M", reason="the pure python backend refuses temporal values")
 @pytest.mark.parametrize(("group_idx", "a", "kwargs", "desired"), _HAND_CHECKED_MATRICES)
 def test_hand_checked_matrices(impl, group_idx, a, kwargs, desired):
     """Every backend answers the matrix checked by hand of a small case."""
@@ -239,9 +223,7 @@ def test_package_and_implementation_agree(impl):
 def test_function_is_the_same_as_call(impl):
     """The function of the implementation - the bare kernel of the numba one -
     and the call of the backend answer the same rows."""
-    np.testing.assert_array_equal(
-        impl.topk(GROUP_IDX, VALUES, k=2), impl.aggregate(GROUP_IDX, VALUES, func="topk", k=2)
-    )
+    np.testing.assert_array_equal(impl.topk(GROUP_IDX, VALUES, k=2), impl.aggregate(GROUP_IDX, VALUES, func="topk", k=2))
 
 
 @numba_only("out= is an argument of the numba backend")

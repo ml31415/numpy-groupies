@@ -195,9 +195,7 @@ def test_cumsum_nan(impl):
 
 @numpy_dtypes_not_purepy
 @pytest.mark.parametrize("dtype", [np.float32, float, np.complex64, complex])
-@pytest.mark.parametrize(
-    "func", ["cumsum", "nancumsum", "cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"]
-)
+@pytest.mark.parametrize("func", ["cumsum", "nancumsum", "cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"])
 @pytest.mark.parametrize("large", [2.0**60, np.inf, -np.inf, np.nan])
 def test_running_groups_are_independent(impl, dtype, func, large):
     # a value that dwarfs the others, an infinity or a nan in one group leaves

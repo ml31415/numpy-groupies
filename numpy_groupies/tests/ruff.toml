@@ -1,0 +1,3 @@
+# the tests lay out their rows of calls at 130 characters; everything else is the configuration of the repository
+extend = "../../pyproject.toml"
+line-length = 130

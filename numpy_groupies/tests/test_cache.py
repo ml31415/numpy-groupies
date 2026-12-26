@@ -331,9 +331,7 @@ def test_sweep_old_revisions_leaves_variant_in_use_to_daily_sweep(tmp_path):
 def test_purged_cache_is_a_miss_beside_a_call(tmp_path):
     """A directory purged beside a call makes the load a miss and the save a
     compile not cached - not an error of the call."""
-    cache_file = _ProcessSafeCacheFile(
-        cache_path=str(tmp_path / "cache"), filename_base="probe-purged", source_stamp="stamp"
-    )
+    cache_file = _ProcessSafeCacheFile(cache_path=str(tmp_path / "cache"), filename_base="probe-purged", source_stamp="stamp")
     cache_file.save("key", "compiled")
     shutil.rmtree(tmp_path / "cache")
     assert cache_file.load("key") is None
@@ -575,9 +573,7 @@ def test_jitted_callables_of_backend_are_pinned():
     """Every dispatcher of the backend carries the 16 hex digits of a pinned
     uuid - the 36 of a ``uuid4`` say it was drawn fresh in this process."""
     unpinned = sorted(
-        f"{d.py_func.__module__}.{d.py_func.__qualname__}"
-        for d in _walk_dispatchers()
-        if not _pinned.match(str(d._uuid))
+        f"{d.py_func.__module__}.{d.py_func.__qualname__}" for d in _walk_dispatchers() if not _pinned.match(str(d._uuid))
     )
     assert unpinned == []
 

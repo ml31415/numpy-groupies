@@ -177,9 +177,7 @@ _FILLS_OF_THE_WRONG_KIND = [
 ]
 
 # byte strings are no strings
-_BYTE_STRINGS = [
-    row(np.array([b"pear", b"apple"]), func, group_idx=np.array([0, 0])) for func in ("first", "min", "len", "sort")
-]
+_BYTE_STRINGS = [row(np.array([b"pear", b"apple"]), func, group_idx=np.array([0, 0])) for func in ("first", "min", "len", "sort")]
 
 # nothing is computed with a string: the sum, the mean and the others say so by name, and name the functions that
 # take one

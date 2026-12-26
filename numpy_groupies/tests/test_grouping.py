@@ -135,9 +135,7 @@ def test_groupby_object_keys_with_missing(make_missing, sort):
 
 
 def test_label_keys_restores_codes():
-    key = KeyColumn(
-        "k", np.array([1, -1, 0, 1]), restore=lambda codes: np.array(["x", "y"])[codes], is_missing=lambda c: c < 0
-    )
+    key = KeyColumn("k", np.array([1, -1, 0, 1]), restore=lambda codes: np.array(["x", "y"])[codes], is_missing=lambda c: c < 0)
     grouping = label_keys(read_package_functions(), [key])
     assert grouping.group_idx.tolist() == [1, 2, 0, 1]
     assert grouping.keys[0].tolist() == ["x", "y"]
@@ -229,9 +227,7 @@ def test_groupby_refuses_bad_input():
         npg.groupby([1, 2], "key")
     with pytest.raises(KeyError):
         npg.groupby(DATA, "key")["nope"]
-    with pytest.raises(
-        ValueError, match=re.escape(GROUPBY_FUNCTION_UNKNOWN.partition("{known}")[0].format(func="cumsum"))
-    ):
+    with pytest.raises(ValueError, match=re.escape(GROUPBY_FUNCTION_UNKNOWN.partition("{known}")[0].format(func="cumsum"))):
         npg.groupby(DATA, "key")["i"].agg("cumsum")
     # a keyword goes to the functions that take it, and is named by the function the caller wrote, not
     # by the nan form a skipping groupby computes
@@ -239,9 +235,7 @@ def test_groupby_refuses_bad_input():
         npg.groupby(DATA, "key")["x"].sum(ddof=0)
     with pytest.raises(TypeError, match=re.escape(FUNCTION_TAKES_NO_ARGUMENT.format(func="sum", argument="ddof"))):
         npg.groupby(DATA, "key").agg({"x": "sum", "i": "sum"}, ddof=0)
-    with pytest.raises(
-        TypeError, match=re.escape(FUNCTIONS_TAKE_NO_ARGUMENT.format(funcs="std and sum", argument="ddfo"))
-    ):
+    with pytest.raises(TypeError, match=re.escape(FUNCTIONS_TAKE_NO_ARGUMENT.format(funcs="std and sum", argument="ddfo"))):
         npg.groupby(DATA, "key").agg({"x": "std", "i": "sum"}, ddfo=0)
     # more combinations of the keys than an int64 counts, 64 keys of two labels: refused by combine_labels, with
     # label=False as well

@@ -47,9 +47,7 @@ def _missing_kwargs(missing):
 
 # every column with the default (the missing values of numpy and python) and with missing=() (every value labeled)
 _EVERY_COLUMN = [
-    pytest.param(column, missing, id=f"{column}-{missing}")
-    for missing in ("default", "nothing")
-    for column in SMALL_COLUMN_NAMES
+    pytest.param(column, missing, id=f"{column}-{missing}") for missing in ("default", "nothing") for column in SMALL_COLUMN_NAMES
 ]
 # a missing= of the caller replaces the default, asked of a column where its values occur
 _NAMED_BY_THE_CALLER = [
@@ -98,9 +96,7 @@ _MISSING_OF_PYTHON_AND_PANDAS = [
         [0, -1, -1, 1],
         id="NA of pandas",
     ),
-    pytest.param(
-        lambda: np.array(["b", None, "a", np.nan], dtype=object), lambda: None, [0, -1, 1, 2], id="None alone"
-    ),
+    pytest.param(lambda: np.array(["b", None, "a", np.nan], dtype=object), lambda: None, [0, -1, 1, 2], id="None alone"),
 ]
 
 

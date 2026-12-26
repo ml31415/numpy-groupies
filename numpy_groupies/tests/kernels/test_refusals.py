@@ -199,9 +199,7 @@ _TEMPORAL_TIMEDELTA_KERNELS = frozenset({"cumsum", "median", "nancumsum", "nanme
 @pytest.mark.parametrize("style", [FROM_PYTHON, FROM_JITTED, _THROUGH_AGGREGATE])
 @pytest.mark.parametrize("kernel_name", _FAULT_KERNELS)
 @pytest.mark.parametrize("group_idx, values, size, kernel_words, call_words", _SAME_WORDS)
-def test_every_call_refuses_input_driver_cannot_read(
-    kernel_name, style, group_idx, values, size, kernel_words, call_words
-):
+def test_every_call_refuses_input_driver_cannot_read(kernel_name, style, group_idx, values, size, kernel_words, call_words):
     """The lengths and the bounds of the labels are checked before the driver runs, in the
     words of ``validation``, by every way of calling a kernel.
     """

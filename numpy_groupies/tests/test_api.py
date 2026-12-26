@@ -657,11 +657,7 @@ _VALIDATION_CASES = [
 @deselect_when(
     lambda impl, group_idx, kwargs: (
         is_purepy(impl)
-        and (
-            "axis" in kwargs
-            or np.ndim(group_idx) == 2
-            or (np.ndim(group_idx) == 1 and not np.isscalar(kwargs.get("size", 0)))
-        )
+        and ("axis" in kwargs or np.ndim(group_idx) == 2 or (np.ndim(group_idx) == 1 and not np.isscalar(kwargs.get("size", 0))))
     ),
     reason="pure python takes no axis, no labels of two dimensions and no sequence of sizes",
 )
@@ -711,9 +707,7 @@ def _compute_exact_moment(func, values):
         square = Fraction(n * n * (n - 1), (n - 2) ** 2) * s3**2 / s2**3
         root = Fraction(math.isqrt(square.numerator * 4**64 // square.denominator), 2**64)
         return float(root) if s3 >= 0 else -float(root)
-    excess = Fraction(n * (n + 1) * (n - 1), (n - 2) * (n - 3)) * s4 / s2**2 - Fraction(
-        3 * (n - 1) ** 2, (n - 2) * (n - 3)
-    )
+    excess = Fraction(n * (n + 1) * (n - 1), (n - 2) * (n - 3)) * s4 / s2**2 - Fraction(3 * (n - 1) ** 2, (n - 2) * (n - 3))
     return float(excess)
 
 
@@ -733,9 +727,7 @@ def _exact(values, desired, *, id, func="sum", marks=(), **kwargs):
     return pytest.param(values, func, kwargs, desired, id=id, marks=marks)
 
 
-skip_unless_wider_longdouble = pytest.mark.skipif(
-    np.finfo(np.longdouble).nmant <= 52, reason="the long double is a float64 here"
-)
+skip_unless_wider_longdouble = pytest.mark.skipif(np.finfo(np.longdouble).nmant <= 52, reason="the long double is a float64 here")
 # long doubles whose first group float64 sums to 0
 _LONGDOUBLES = np.array([2**53 + 1, -(2**53), 3], dtype=np.longdouble)
 # the excess kurtosis of the close ints beyond the floats
@@ -967,19 +959,13 @@ def _values(dtype, n_values=3):
         # with a fill of the caller alike, brought into that kind: other values give float64, a list of none too
         pytest.param(_values(np.int64, 0), _first_value, {"fill_value": 1}, np.float64, id="refused no ints, fill"),
         pytest.param([], _first_value, {"fill_value": True}, np.float64, id="refused no values of a list, flag fill"),
-        pytest.param(
-            _values(np.float32, 0), _first_value, {"fill_value": 1}, np.float32, id="refused no float32, fill"
-        ),
-        pytest.param(
-            _values(np.complex64, 0), _first_value, {"fill_value": 1}, np.complex64, id="refused no complex64, fill"
-        ),
+        pytest.param(_values(np.float32, 0), _first_value, {"fill_value": 1}, np.float32, id="refused no float32, fill"),
+        pytest.param(_values(np.complex64, 0), _first_value, {"fill_value": 1}, np.complex64, id="refused no complex64, fill"),
         pytest.param(_values(np.int64, 0), _half_total, {"fill_value": 1}, np.float64, id="float of no values, fill"),
         pytest.param(_values(np.int64), _is_pair, _EVERY_ROW_SKIPPED, np.bool_, id="flag, every row skipped"),
         pytest.param(_values(np.int64), _n_values, _EVERY_ROW_SKIPPED, np.int64, id="count, every row skipped"),
         pytest.param(_values(np.int64), _half_total, _EVERY_ROW_SKIPPED, np.float64, id="float, every row skipped"),
-        pytest.param(
-            _values(np.float64), _first_value, _EVERY_ROW_SKIPPED, np.float64, id="refused, every row skipped"
-        ),
+        pytest.param(_values(np.float64), _first_value, _EVERY_ROW_SKIPPED, np.float64, id="refused, every row skipped"),
         pytest.param(_values(np.int64), _mean, {}, np.float64, id="int mean"),
         pytest.param(_values(np.int64), _is_pair, {"fill_value": False}, np.bool_, id="flag, flag fill"),
         pytest.param(_values(np.int64), _is_pair, {}, np.bool_, id="flag"),
@@ -989,9 +975,7 @@ def _values(dtype, n_values=3):
         pytest.param(_values(np.float16), _first_value, {}, np.float16, id="float16"),
         pytest.param(_values(np.float16), _first_value, {"dtype": float}, np.float64, id="float16, dtype asked for"),
         # the next wider float that holds the fill, as for the named functions
-        pytest.param(
-            _values(np.float16), _first_value, {"fill_value": 1e10}, np.float32, id="float16, fill beyond float16"
-        ),
+        pytest.param(_values(np.float16), _first_value, {"fill_value": 1e10}, np.float32, id="float16, fill beyond float16"),
         # a function compiled with numba: numba calls it from its loop with the values widened to float32, and
         # hands it to numpy with dates
         pytest.param(_values(np.float16), _first_value_compiled, {}, np.float16, id="float16, compiled"),
@@ -1002,15 +986,11 @@ def _values(dtype, n_values=3):
         # a real answer beside complex ones: the complex dtype of the answers together
         pytest.param(_values(np.complex128), _real_of_a_pair, {}, np.complex128, id="complex, a real answer"),
         # a numpy scalar type asked for: its default fill is the nan of its dtype as well
-        pytest.param(
-            _values(np.complex128), _first_value, {"dtype": np.complex64}, np.complex64, id="complex, dtype asked for"
-        ),
+        pytest.param(_values(np.complex128), _first_value, {"dtype": np.complex64}, np.complex64, id="complex, dtype asked for"),
         # a result the loop of numba cannot store (a date, as a duration or a string), or one in a dtype it cannot
         # store in: numba hands the call to numpy
         # (a fill of no nan: nans among objects are not equal)
-        pytest.param(
-            _values(np.int64), _first_value, {"dtype": object, "fill_value": -1}, object, id="int, object asked for"
-        ),
+        pytest.param(_values(np.int64), _first_value, {"dtype": object, "fill_value": -1}, object, id="int, object asked for"),
         pytest.param(_values(np.float64), _first_value, {"dtype": np.float16}, np.float16, id="float16 asked for"),
         # a dtype of numbers asked for of their kind: integers in a narrower integer dtype that holds them (numba
         # computes in int64 and narrows after its loop) or in a float one, floats in a narrower float one (rounded
@@ -1028,23 +1008,17 @@ def _values(dtype, n_values=3):
         pytest.param(_values(np.int64), _a_string, {"dtype": "U3"}, "U3", id="string, U3 asked for"),
         pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value, {"dtype": "U5"}, "U5", id="strings, U5 asked for"),
         # objects asked for are the callable's own: its strings are taken as they are
-        pytest.param(
-            _STRINGS_OF_THREE_WIDTHS, _first_value, {"dtype": object, "fill_value": ""}, object, id="strings, object"
-        ),
+        pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value, {"dtype": object, "fill_value": ""}, object, id="strings, object"),
         pytest.param(_values(np.int64, 0), _a_string, {}, "U1", id="string of no values"),
         # a result of dates or durations, as of first of them: their dtype, NaT as the default fill (also in a dtype
         # asked for: "dates, compiled"), a fill of another unit read in theirs, an integer fill as a tick
         pytest.param(_DATES_IN_SECONDS, _first_value, {}, "M8[s]", id="dates"),
         pytest.param(_DATES_IN_SECONDS.view("m8[s]"), _first_value, {}, "m8[s]", id="durations"),
-        pytest.param(
-            _DATES_IN_SECONDS, _first_value, {"fill_value": np.datetime64(7000, "ms")}, "M8[s]", id="dates, fill of ms"
-        ),
+        pytest.param(_DATES_IN_SECONDS, _first_value, {"fill_value": np.datetime64(7000, "ms")}, "M8[s]", id="dates, fill of ms"),
         pytest.param(_DATES_IN_SECONDS, _first_value, {"fill_value": 7}, "M8[s]", id="dates, integer fill"),
         pytest.param(_DATES_IN_SECONDS[:0], _a_date, {}, "M8[s]", id="date of no values"),
         # the results decide the kind of the fill, not the values: a date fill of dates made of numbers
-        pytest.param(
-            _values(np.int64), _a_date, {"fill_value": np.datetime64(7, "s")}, "M8[s]", id="date of numbers, date fill"
-        ),
+        pytest.param(_values(np.int64), _a_date, {"fill_value": np.datetime64(7, "s")}, "M8[s]", id="date of numbers, date fill"),
     ],
 )
 @deselect_when(

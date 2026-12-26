@@ -114,8 +114,7 @@ _FILLING = [
 ]
 # the ones that hand out no value, and answer a number of flags as well
 _COMPUTING = frozenset(
-    {"sum", "prod", "sumofsquares", "nansum", "nanprod", "nansumofsquares"}
-    | {"cumsum", "cumprod", "nancumsum", "nancumprod"}
+    {"sum", "prod", "sumofsquares", "nansum", "nanprod", "nansumofsquares"} | {"cumsum", "cumprod", "nancumsum", "nancumprod"}
 )
 # a sequence of sizes whose cells the memory does not hold
 _SIZE_BEYOND_THE_MEMORY = (2**30, 2**30)
@@ -199,9 +198,7 @@ _NOT_WHOLE_POSITION_FILLS_OF_NUMBERS = [
 
 # and of dates alike
 _NOT_WHOLE_POSITION_FILLS_OF_DATES = [
-    row(DATES, func, fill_value=fill_value)
-    for func in _POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL
-    for fill_value in _NOT_WHOLE_FILLS
+    row(DATES, func, fill_value=fill_value) for func in _POSITION_AND_COUNT_FUNCS_OF_EVERY_FILL for fill_value in _NOT_WHOLE_FILLS
 ]
 
 # the other functions of a position or a count refuse a fraction as well
@@ -1325,9 +1322,7 @@ def test_derived_dtype_widens_for_fill_alike(impl, func, values, fill_value):
     actual = impl.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value)
     np.testing.assert_array_equal(np.asarray(actual, dtype=np.float64), desired.astype(np.float64))
     if not is_purepy(impl):
-        assert (
-            np.asarray(actual).dtype == npg_numpy.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value).dtype
-        )
+        assert np.asarray(actual).dtype == npg_numpy.aggregate(GROUP_IDX, values, func=func, fill_value=fill_value).dtype
 
 
 # the values and the fills out of the range of the dtype derived from them -
@@ -1350,9 +1345,7 @@ _OUT_OF_RANGE_FILLS = [
 _HANDING_OUT = frozenset({"first", "last", "min", "max", "mode", "topk", "nanfirst", "nanlast", "nanmin", "nanmax"})
 
 
-@deselect_when(
-    lambda func, values: values.dtype == bool and func not in _COMPUTING, reason="a flag handed out holds a flag"
-)
+@deselect_when(lambda func, values: values.dtype == bool and func not in _COMPUTING, reason="a flag handed out holds a flag")
 @pytest.mark.parametrize(("func", "group_idx", "kwargs"), _FILLING, ids=_named)
 @pytest.mark.parametrize(("values", "fill_value"), _OUT_OF_RANGE_FILLS, ids=_named)
 def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx, kwargs, values, fill_value):
@@ -1363,9 +1356,7 @@ def test_derived_dtype_widens_for_fill_out_of_range_alike(impl, func, group_idx,
     desired = aggregate_ref(group_idx, values, **kwargs)
     actual = impl.aggregate(group_idx, values, **kwargs)
     # (the python numbers of the pure python backend as the dtype of the loop holds them)
-    np.testing.assert_array_equal(
-        np.asarray(actual, dtype=desired.dtype).astype(np.float64), desired.astype(np.float64)
-    )
+    np.testing.assert_array_equal(np.asarray(actual, dtype=desired.dtype).astype(np.float64), desired.astype(np.float64))
     if not is_purepy(impl):
         assert np.asarray(actual).dtype == npg_numpy.aggregate(group_idx, values, **kwargs).dtype
         if func in _HANDING_OUT:
@@ -1608,9 +1599,7 @@ def test_derived_dtype_counts_all_rows_of_the_call(
     actual = impl.aggregate(group_idx, values, **kwargs)
     _assert_same_result_and_dtype(impl, actual, npg_numpy.aggregate(group_idx, values, **kwargs))
     # (200 is no int8: a sum of int8 widens to int32 for it, a wider one holds it)
-    desired = (
-        np.promote_types(ladder_dtype, np.int32) if fill_value == 200 and ladder_dtype == np.int8 else ladder_dtype
-    )
+    desired = np.promote_types(ladder_dtype, np.int32) if fill_value == 200 and ladder_dtype == np.int8 else ladder_dtype
     assert_result_dtype(impl, actual, desired)
 
 

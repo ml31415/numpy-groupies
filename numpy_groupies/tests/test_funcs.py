@@ -61,8 +61,7 @@ _FIRST_LAST_AND_COUNT = {"groups of five": (_FIVES, np.arange(_FIVES.size), ("fi
 
 # the nan forms of them leave out a nan first, in the middle and last of every group
 _NAN_FORMS_OF_FIRST_LAST_AND_COUNT = {
-    f"nan at {offset} of five": (_FIVES, _nan_every_fifth(offset), ("nanfirst", "nanlast", "nanlen"))
-    for offset in (0, 2, 4)
+    f"nan at {offset} of five": (_FIVES, _nan_every_fifth(offset), ("nanfirst", "nanlast", "nanlen")) for offset in (0, 2, 4)
 }
 
 # an extreme two values of a group share is named by its first position; the mean of the same groups
@@ -203,9 +202,7 @@ _RUNNING_VALUES = {
     ids=["default", "fill", "dtype", "skip"],
 )
 @pytest.mark.parametrize("values", list(_RUNNING_VALUES))
-@pytest.mark.parametrize(
-    "func", ["cumsum", "nancumsum", "cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"]
-)
+@pytest.mark.parametrize("func", ["cumsum", "nancumsum", "cumprod", "nancumprod", "cummax", "nancummax", "cummin", "nancummin"])
 def test_running_functions_match_reference(impl, func, values, call):
     # the running sum, product and extremes of every group against the group
     # loop, in the dtype the package resolves for them: the sum widened by the rows,

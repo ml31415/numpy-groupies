@@ -168,9 +168,7 @@ _NEGATIVE_LABELS_OF_STRINGS = [
 ]
 
 # a label beyond the size is refused, and a skip leaves that refusal as it is, of the strings as well
-_refused_beyond_the_size_with_a_skip = functools.partial(
-    _refused, [0, 5, -1], _too_large_for(3), size=3, skip_negative_idx=True
-)
+_refused_beyond_the_size_with_a_skip = functools.partial(_refused, [0, 5, -1], _too_large_for(3), size=3, skip_negative_idx=True)
 _LABELS_BEYOND_THE_SIZE = [
     _refused([0, 5], _too_large_for(2), size=2, id="beyond the size"),
     _refused_beyond_the_size_with_a_skip(id="size too small"),
@@ -206,9 +204,7 @@ _REFUSED = [
 ]
 
 
-@deselect_when(
-    lambda impl, kwargs: "axis" in kwargs and is_purepy(impl), reason="the pure python backend takes no axis"
-)
+@deselect_when(lambda impl, kwargs: "axis" in kwargs and is_purepy(impl), reason="the pure python backend takes no axis")
 @pytest.mark.parametrize(("group_idx", "a", "func", "kwargs", "error"), _REFUSED)
 def test_refused(impl, group_idx, a, func, kwargs, error):
     """A negative label is refused unless skipped - along an axis it would be
@@ -281,8 +277,7 @@ deselect_forms_a_backend_lacks = deselect_when(
         or is_numpy_dtype_for_purepy(impl, kwargs.get("dtype"))
         or (is_purepy(impl) and np.asarray(a).dtype.kind in "mM")
     ),
-    reason="only the numba backend writes into an array of the caller; pure python takes python number types alone "
-    "and no dates",
+    reason="only the numba backend writes into an array of the caller; pure python takes python number types alone and no dates",
 )
 
 
@@ -392,9 +387,7 @@ def test_labels_of_more_dimensions(impl, group_idx, a, func, kwargs, desired):
     if "size" in kwargs and not has_position_result(func):
         # the reference takes labels of more dimensions with a size - it
         # answers the positions flat, the package per dimension
-        np.testing.assert_array_equal(
-            desired, aggregate_ref(np.array(group_idx), a, func=func, skip_negative_idx=True, **kwargs)
-        )
+        np.testing.assert_array_equal(desired, aggregate_ref(np.array(group_idx), a, func=func, skip_negative_idx=True, **kwargs))
     if "axis" in kwargs and np.ndim(group_idx) == 1:
         # (the reference knows no order of the memory)
         desired_along_axis = aggregate_ref_along_axis(
@@ -410,9 +403,7 @@ def test_temporal_fill_of_position(impl, dtype):
     no position can be is refused - whether rows are skipped or not.  An
     unsigned dtype holds no mark -1 of an absent group."""
     a = np.array(["2021-01-03", "2021-01-05", "2021-01-02"], dtype="datetime64[D]")
-    actual = impl.aggregate(
-        np.array([0, -1, 2]), a, "argmax", size=4, fill_value=7, skip_negative_idx=True, dtype=dtype
-    )
+    actual = impl.aggregate(np.array([0, -1, 2]), a, "argmax", size=4, fill_value=7, skip_negative_idx=True, dtype=dtype)
     np.testing.assert_array_equal(actual, [0, 7, 2, 7])
     assert dtype is None or actual.dtype == dtype
     for group_idx in (np.array([0, 1, 2]), np.array([0, -1, 2])):
@@ -475,8 +466,8 @@ def test_kernel_skips_negative_label(call_kernels, call_kernel_refusing):
     group_idx = np.array([0, -1, 2, 0])
     a = np.array([1.0, 10.0, 2.0, 3.0])
     dates = np.array(["2021-01-03", "2021-01-09", "2021-01-02", "2021-01-05"], "datetime64[D]")
-    (total, position, running, median, ordered, latest, kept, running_max, earliest, product, integer_product) = (
-        call_kernels(group_idx, a, dates)
+    (total, position, running, median, ordered, latest, kept, running_max, earliest, product, integer_product) = call_kernels(
+        group_idx, a, dates
     )
     np.testing.assert_array_equal(total, [4.0, 0.0, 2.0])
     np.testing.assert_array_equal(total, kept)
@@ -488,9 +479,7 @@ def test_kernel_skips_negative_label(call_kernels, call_kernel_refusing):
     np.testing.assert_array_equal(latest[[0, 2]], np.array(["2021-01-05", "2021-01-02"], "datetime64[D]"))
     # the running extremes fill a skipped row as max and min fill a group of no row
     np.testing.assert_array_equal(running_max, [1.0, np.nan, 2.0, 3.0])
-    np.testing.assert_array_equal(
-        earliest, np.array(["2021-01-03", "NaT", "2021-01-02", "2021-01-03"], "datetime64[D]")
-    )
+    np.testing.assert_array_equal(earliest, np.array(["2021-01-03", "NaT", "2021-01-02", "2021-01-03"], "datetime64[D]"))
     # the running products fill a skipped row with 1, as aggregate() does
     np.testing.assert_array_equal(product, [2.0, 1.0, 3.0, 8.0])
     np.testing.assert_array_equal(integer_product, [2, 1, 3, 8])

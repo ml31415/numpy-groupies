@@ -296,9 +296,7 @@ def test_min_default_fill_depends_on_output_dtype():
     assert actual[1] == 0
     # the marker of aggregate()'s default asks a kernel for its own
     ints = np.array([5, 2, 7, 3], dtype=np.int64)
-    np.testing.assert_array_equal(
-        npg_numba.min(group_idx, ints, -1, DEFAULT_FILL_VALUE), npg_numba.min(group_idx, ints)
-    )
+    np.testing.assert_array_equal(npg_numba.min(group_idx, ints, -1, DEFAULT_FILL_VALUE), npg_numba.min(group_idx, ints))
 
 
 def test_fill_value_passthrough():

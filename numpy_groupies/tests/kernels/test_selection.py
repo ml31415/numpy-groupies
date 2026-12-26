@@ -217,9 +217,7 @@ def test_sort_block_is_the_same_every_call(rng):
 
 @pytest.mark.mt
 @pytest.mark.parametrize("n_chunks", [1, 2, 3, 6, 7])
-@pytest.mark.parametrize(
-    "n_values, size", [(0, 3), (1, 1), (5, 3), (20, 1000), (1000, 7), (100_003, 1000), (50_000, 50_000)]
-)
+@pytest.mark.parametrize("n_values, size", [(0, 3), (1, 1), (5, 3), (20, 1000), (1000, 7), (100_003, 1000), (50_000, 50_000)])
 def test_place_values_mt_matches_sequential(rng, n_values, size, n_chunks):
     group_idx = rng.integers(0, size, n_values)
     values = rng.random(n_values)

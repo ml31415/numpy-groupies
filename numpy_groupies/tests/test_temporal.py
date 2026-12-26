@@ -65,9 +65,7 @@ LARGEST_TICK_BESIDE_NAT = np.array([LARGEST, NAT, 0, 5, LARGEST, NAT, LARGEST]).
 # the labels of the positions and the counts of dates: a NaT, a group of nothing but NaT, an absent group and a
 # skipped row
 POSITION_LABELS = np.array([0, 0, 0, 1, 1, 3, -1, 0])
-POSITION_DATES = np.array(
-    ["2021-01-03", "NaT", "2021-01-05", "NaT", "NaT", "2021-01-02", "2021-01-09", "2021-01-01"], "M8[D]"
-)
+POSITION_DATES = np.array(["2021-01-03", "NaT", "2021-01-05", "NaT", "NaT", "2021-01-02", "2021-01-09", "2021-01-01"], "M8[D]")
 # and the rows of these but the skipped one
 POSITION_LABELS_KEPT = POSITION_LABELS[POSITION_LABELS >= 0]
 POSITION_DATES_KEPT = POSITION_DATES[POSITION_LABELS >= 0]
@@ -80,8 +78,7 @@ def _nat_calls(dtype, funcs, **common):
     """The calls of ``funcs`` over :data:`NAT_TICKS` in ``dtype``, with the keywords handed over."""
     values = NAT_TICKS.view(dtype)
     return [
-        row(values, func, group_idx=NAT_LABELS, size=5, **({"q": 0.5} if "quantile" in func else {}), **common)
-        for func in funcs
+        row(values, func, group_idx=NAT_LABELS, size=5, **({"q": 0.5} if "quantile" in func else {}), **common) for func in funcs
     ]
 
 
@@ -145,8 +142,7 @@ _NAN_POSITIONS_BESIDE_THE_EXTREME_TICKS = [
 # the largest tick stands in for the NaT while a group is sorted: a group that holds that very tick as a value
 # keeps it, and as many NaT as it had, in both orders
 _SORT_OF_THE_LARGEST_TICK_BESIDE_NAT = [
-    row(LARGEST_TICK_BESIDE_NAT, "sort", group_idx=np.array([0, 0, 1, 0, 2, 2, 2]), reverse=reverse)
-    for reverse in (False, True)
+    row(LARGEST_TICK_BESIDE_NAT, "sort", group_idx=np.array([0, 0, 1, 0, 2, 2, 2]), reverse=reverse) for reverse in (False, True)
 ]
 
 # a unit with a count, which numba has no type of and hands to numpy: a kernel that takes temporal values as they
@@ -502,12 +498,8 @@ def test_timedelta_median(impl):
 def test_timedelta_median_nat_poisons(impl):
     group_idx = np.array([0, 0, 1])
     a = np.array([1, "NaT", 7], dtype="m8[s]")
-    np.testing.assert_array_equal(
-        impl.aggregate(group_idx, a, func="median", size=2), np.array(["NaT", 7], dtype=a.dtype)
-    )
-    np.testing.assert_array_equal(
-        impl.aggregate(group_idx, a, func="nanmedian", size=2), np.array([1, 7], dtype=a.dtype)
-    )
+    np.testing.assert_array_equal(impl.aggregate(group_idx, a, func="median", size=2), np.array(["NaT", 7], dtype=a.dtype))
+    np.testing.assert_array_equal(impl.aggregate(group_idx, a, func="nanmedian", size=2), np.array([1, 7], dtype=a.dtype))
 
 
 def test_datetime_quantile_propagates_nat(impl):
@@ -763,9 +755,7 @@ _FILL_OF_THE_OTHER_KIND = [
 
 # a duration names no position and no count - writing its tick into the int64 answer, or bending the answer into
 # the dtype of the fill, would swallow the fill (along an axis: test_fill_dtype_rule)
-_DURATION_FILLS_OF_POSITIONS_AND_COUNTS = _nat_calls(
-    "m8[s]", POSITION_AND_COUNT_FUNCS, fill_value=np.timedelta64(5, "s")
-)
+_DURATION_FILLS_OF_POSITIONS_AND_COUNTS = _nat_calls("m8[s]", POSITION_AND_COUNT_FUNCS, fill_value=np.timedelta64(5, "s"))
 
 # the same with a skipped row, where the mark of an absent group could stand in for the fill on its way
 _THREE_DURATIONS = np.array([10, 20, 30], dtype="m8[s]")

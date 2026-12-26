@@ -201,12 +201,7 @@ _KEPT_AS_THEY_WERE = [
     # a mask that is no boolean one is read as one, and the mask drops the group 0 that the function keeps
     (npg.relabel_groups_masked, (np.array([0, 1, 2]), np.array([0, 0, 1])), [0, 0, 1], _GROUPS_MASKED_WARNING),
     # the gaps closed, the group 0 kept where no row is in it
-    (
-        npg.relabel_groups_unique,
-        (GROUP_IDX,),
-        [0, 3, 3, 3, 0, 2, 4, 2, 0, 1, 1, 0, 3, 4, 4],
-        RELABEL_GROUPS_UNIQUE_DEPRECATED,
-    ),
+    (npg.relabel_groups_unique, (GROUP_IDX,), [0, 3, 3, 3, 0, 2, 4, 2, 0, 1, 1, 0, 3, 4, 4], RELABEL_GROUPS_UNIQUE_DEPRECATED),
     (npg.relabel_groups_unique, (np.array([3, 1, 3]),), [2, 1, 2], RELABEL_GROUPS_UNIQUE_DEPRECATED),
     # every block of true values gets a number of its own, the falsy values 0
     (

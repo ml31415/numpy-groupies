@@ -145,9 +145,7 @@ def test_along_axis_multidim(impl, axis, labels, group_idx):
     np.testing.assert_array_equal(impl.aggregate(group_idx, a, axis=axis, func="sum", size=3), desired)
 
 
-@pytest.mark.parametrize(
-    "func", ["cumsum", np.cumsum, "nancumsum", np.nancumsum, "sort", np.sort, "cumprod", "cummin", "cummax"]
-)
+@pytest.mark.parametrize("func", ["cumsum", np.cumsum, "nancumsum", np.nancumsum, "sort", np.sort, "cumprod", "cummin", "cummax"])
 @pytest.mark.parametrize("axis", [0, -1])
 @pytest.mark.parametrize("order", ["C", "F"])
 def test_one_to_one_axis_shape(impl, func, axis, order):
@@ -213,9 +211,7 @@ def test_ndim_group_idx(impl, size, order):
     np.testing.assert_array_equal(counted, aggregate_ref(group_idx, np.ones(100, dtype=int), func="sum", size=size))
 
     summed = impl.aggregate(group_idx, 2.5, func="sum", size=size, order=order, fill_value=0.0)
-    np.testing.assert_allclose(
-        summed, aggregate_ref(group_idx, np.full(100, 2.5), func="sum", size=size, fill_value=0.0)
-    )
+    np.testing.assert_allclose(summed, aggregate_ref(group_idx, np.full(100, 2.5), func="sum", size=size, fill_value=0.0))
 
 
 def test_the_reference_refuses_more_than_a_row_per_dimension_in_the_same_sentence():
@@ -373,9 +369,7 @@ def test_axis_position_is_not_taken_for_fill_value(impl, func, fill_value, shape
     if "min" in func:
         a = -a
     a = a.astype(dtype)
-    actual = impl.aggregate(
-        np.array([0, 0, 1]), a, func=func, axis=axis, size=3, fill_value=fill_value, dtype=out_dtype
-    )
+    actual = impl.aggregate(np.array([0, 0, 1]), a, func=func, axis=axis, size=3, fill_value=fill_value, dtype=out_dtype)
     fill = -1 if fill_value is DEFAULT_FILL_VALUE else fill_value
     desired = np.broadcast_to(np.array([1, 2, fill], dtype=out_dtype or np.intp), shape[:-1] + (3,))
     # (a bool fill is the integer it is, and turns no position into a bool)
