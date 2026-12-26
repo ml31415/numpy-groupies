@@ -92,8 +92,8 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
 
 - Nothing is labeled before the first answer is asked for (the selection `g["x"]` included), and the labels are kept:
   hold on to `g` and every further answer reuses them. A new `df.npg.groupby(...)` labels anew.
-- A key has one value per row of the data: a key of another length is refused there, for every answer alike, with
-  both lengths named.
+- A key has one value per row of the data (a `Series` once it is read by its index, see below): a key of another
+  length is refused there, for every answer alike, with both lengths named.
 - Integer and boolean keys from zero on are group labels already and are taken as they are - the categorical columns of
   pandas through their codes. The labels no row has are left out of the answer. Several such keys are combined without a
   labeling as long as their combinations are not far more than the rows.
@@ -111,6 +111,7 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
 | Missing keys (nan, NaT, None, `NA`) | the rows are left out; `dropna=False` gives them a group, the last one when sorted |
 | Categorical keys | ordered by their categories, the answer keeps the categorical index; only the categories that occur are groups (`observed=True`) |
 | Several keys | a `MultiIndex` |
+| A `Series` as the keys | read by its index, aligned to the rows of the data (`key.reindex(data.index)`): a row whose label the key lacks has a missing key, and a key of duplicate labels is refused unless its index equals the one of the data; an array or an `Index` is read by position |
 | `std`, `var` | `ddof=1` - `npg.std` itself keeps `ddof=0` |
 | `count` | the values that are not missing; `size` counts the rows |
 | Missing strings (`None`, `nan`, `NA`) | the rows are skipped for that column alone, as the nans of numbers: `first`, `last`, `min`, `max` answer the other strings, and a missing value (`nan` in a `str` column) where a group has none; `count` and `nunique` count the others. `skipna=False`: `first` and `last` answer the missing value where the first or last row of the group has it, `nunique` counts it as one more value (`nunique(dropna=False)`) |

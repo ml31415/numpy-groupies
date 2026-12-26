@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies.tests.helpers import GROUPBY_ACCESSORS, compose_missing_words
+from numpy_groupies.tests.helpers import GROUPBY_ACCESSORS, assert_refuses_alike, compose_missing_words
 from numpy_groupies.validation import LABEL_KEYS_LENGTHS
 
 pd = pytest.importorskip("pandas")
@@ -141,6 +141,12 @@ def test_series_groupby(frame):
     assert_same_groupby_result(actual, frame["x"].groupby(frame["num"]).mean())
     actual = npg.groupby(frame["x"], [frame["num"], frame["cat"]]).max()
     assert_same_groupby_result(actual, frame["x"].groupby([frame["num"], frame["cat"]], observed=True).max())
+    # a Series key is read by its index: of rows in another order, and of every other row only
+    shuffled = frame.sample(frac=1, random_state=0)
+    actual = npg.groupby(shuffled[["x", "i"]], [frame["name"], frame["num"]]).sum()
+    assert_same_groupby_result(actual, shuffled[["x", "i"]].groupby([frame["name"], frame["num"]]).sum())
+    actual = npg.groupby(frame["x"], frame["num"][::2], dropna=False).mean()
+    assert_same_groupby_result(actual, frame["x"].groupby(frame["num"][::2], dropna=False).mean())
 
 
 def test_groupby_keys_as_array(frame):
@@ -153,11 +159,33 @@ AMOUNT = pd.Series([5, 10, 90, 80], index=list("ABCD"))
 CHANNEL = pd.Series(["web", "web", "store", "store"], index=AMOUNT.index)
 SMALL = AMOUNT[AMOUNT < 20]
 
-# keys that have not one value per row of the object grouped, refused when they are labeled
+# a Series key is read by its index, as pandas reads it: the issue's orders filtered, and sorted by their amount;
+# the rows of a label the key lacks have a missing key
+_SERIES_KEYS_BY_INDEX = [
+    pytest.param(SMALL, CHANNEL, "size", {"web": 2}, id="size of the filtered orders"),
+    pytest.param(SMALL, CHANNEL, "sum", {"web": 15}, id="sum of the filtered orders"),
+    pytest.param(AMOUNT.sort_values(), CHANNEL, "sum", {"store": 170, "web": 15}, id="sum of the sorted orders"),
+    pytest.param(
+        AMOUNT.sort_values().to_frame("x"), CHANNEL, "sum", {"x": {"store": 170, "web": 15}}, id="of a DataFrame"
+    ),
+    pytest.param(AMOUNT, CHANNEL[SMALL.index], "sum", {"web": 15}, id="a key of two orders"),
+]
+
+
+@pytest.mark.parametrize(("data", "by", "func", "desired"), _SERIES_KEYS_BY_INDEX)
+def test_groupby_reads_series_key_by_its_index(data, by, func, desired):
+    actual = getattr(npg.groupby(data, by), func)().to_dict()
+    assert actual == desired
+
+
+def test_groupby_refuses_series_key_of_duplicate_labels_as_pandas_does():
+    key = pd.Series(["web", "web", "store"], index=list("AAB"))
+    assert_refuses_alike(lambda: npg.groupby(SMALL, key).size(), lambda: SMALL.groupby(key).size())
+
+
+# keys that have not one value per row of the object grouped, refused when they are labeled; a Series key is
+# read by its index instead
 _KEYS_OF_ANOTHER_LENGTH = [
-    pytest.param(SMALL, CHANNEL, 4, 2, id="Series of 4 keys for a Series of 2"),
-    pytest.param(SMALL.to_frame("x"), CHANNEL, 4, 2, id="Series of 4 keys for a DataFrame of 2"),
-    pytest.param(AMOUNT, CHANNEL[SMALL.index], 2, 4, id="Series of 2 keys for a Series of 4"),
     pytest.param(SMALL, CHANNEL.to_numpy(), 4, 2, id="array of 4 keys"),
     pytest.param(SMALL, pd.Index(CHANNEL), 4, 2, id="Index of 4 keys"),
     pytest.param(SMALL.to_frame("x"), ["x", CHANNEL.to_numpy()], 4, 2, id="a name and an array of 4 keys"),

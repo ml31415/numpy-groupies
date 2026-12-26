@@ -84,6 +84,10 @@ class PandasFrame(Frame[Any]):
     def get_key(self, by: Any) -> KeyColumn:
         if not self._is_series and self.has_column(by):
             return _compose_key(by, self._data[by])
+        if isinstance(by, pd.Series) and not by.index.equals(self._data.index):
+            # a Series of keys is read by its labels, as pandas reads it: the rows of a label it lacks have a
+            # missing key; one of duplicate labels is refused by pandas, as by its own groupby
+            by = by.reindex(self._data.index)
         if isinstance(by, (pd.Series, pd.Index)):
             return _compose_key(by.name, by)
         keys = np.asarray(by)
@@ -145,8 +149,8 @@ def groupby(
 ) -> GroupBy[Any]:
     """The groupby of the rows of a ``DataFrame`` or a ``Series`` by the keys ``by``.
 
-    ``by`` is the name of a column, a ``Series`` or an array of keys, or a
-    list of them; ``functions`` are the ones of the implementation it computes with.  See
+    ``by`` is the name of a column, a ``Series`` of keys (read by its index, as pandas reads it) or an
+    array of keys, or a list of them; ``functions`` are the ones of the implementation it computes with.  See
     :func:`numpy_groupies.groupby`.
     """
     is_series = isinstance(data, pd.Series)
