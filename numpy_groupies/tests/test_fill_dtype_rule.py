@@ -625,6 +625,8 @@ _ANSWERED_CALLS = [
         {"func": "max", "fill_value": 3.5 + 0j},
         {"func": "allnan", "fill_value": 1.0},
     ),
+    # (of a skipped row of a result per row, the dtype asked for as a scalar type)
+    *_calls(BOOLS, NEGATIVE, skip_negative_idx=True)({"func": "cumsum", "fill_value": 1 + 0j, "dtype": np.int64}),
     # and as the fill of a position or a count, of numbers and of dates alike
     *_WHOLE_POSITION_FILLS_OF_NUMBERS,
     *_WHOLE_POSITION_FILLS_OF_DATES,

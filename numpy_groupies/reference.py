@@ -440,9 +440,10 @@ _REF_WIDER_FLOATS = (np.dtype(np.float32), np.dtype(np.float64))
 _REF_WIDER_COMPLEX = (np.dtype(np.complex128),)
 
 
-def _read_fill_in(dtype: np.dtype, fill: Any) -> Any:
-    """The fill as a number of ``dtype``: a complex fill with no imaginary part is real where ``dtype`` is."""
-    if isinstance(fill, (complex, np.complexfloating)) and fill.imag == 0 and dtype.kind in "biuf":
+def _read_fill_in(dtype: npt.DTypeLike, fill: Any) -> Any:
+    """The fill as a number of ``dtype``, in any spelling: a complex fill with no imaginary part is real where
+    ``dtype`` is."""
+    if isinstance(fill, (complex, np.complexfloating)) and fill.imag == 0 and np.dtype(dtype).kind in "biuf":
         return fill.real
     return fill
 
