@@ -5,8 +5,8 @@ is the group loop of the reference, which leaves the row out of its groups
 the same way.
 """
 
+import functools
 import re
-from functools import partial
 
 import numba as nb
 import numpy as np
@@ -19,6 +19,7 @@ from numpy_groupies.npg_numba import gather
 from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.tests.helpers import (
     assert_same_result,
+    checked,
     deselect_when,
     func_list,
     is_numba,
@@ -166,7 +167,9 @@ _NEGATIVE_LABELS_OF_STRINGS = [
 ]
 
 # a label beyond the size is refused, and a skip leaves that refusal as it is, of the strings as well
-_refused_beyond_the_size_with_a_skip = partial(_refused, [0, 5, -1], _too_large_for(3), size=3, skip_negative_idx=True)
+_refused_beyond_the_size_with_a_skip = functools.partial(
+    _refused, [0, 5, -1], _too_large_for(3), size=3, skip_negative_idx=True
+)
 _LABELS_BEYOND_THE_SIZE = [
     _refused([0, 5], _too_large_for(2), size=2, id="beyond the size"),
     _refused_beyond_the_size_with_a_skip(id="size too small"),
@@ -175,7 +178,7 @@ _LABELS_BEYOND_THE_SIZE = [
 ]
 
 # a negative label ahead of one beyond the size is refused as negative, also by the scans of first and argmax
-_ahead_of_beyond_the_size = partial(_refused, [0, -1, 5, 1], NEGATIVE_INDICES, size=3)
+_ahead_of_beyond_the_size = functools.partial(_refused, [0, -1, 5, 1], NEGATIVE_INDICES, size=3)
 _NEGATIVE_AHEAD_OF_BEYOND_THE_SIZE = [
     _ahead_of_beyond_the_size(func="first", id="first, a label beyond the size after it"),
     _ahead_of_beyond_the_size(a=_STRINGS_4, func="argmax", id="argmax of strings, a label beyond the size after it"),
@@ -344,86 +347,40 @@ _FIVE = np.array([1.0, 2.0, 4.0, 8.0, 16.0])
 # integers whose sums leave the window float64 holds exactly, and whose means
 # it holds: every sum of them is a float64, so the reference rounds none
 _BEYOND_EXACT = np.array([2**62, 2**60, -(2**61), 2**58, 3 * 2**60])
-_BEYOND_EXACT_MEANS = [[2.0**62, 13 * 2.0**57], [2.0**60, np.nan]]
+_EXACT_LABELS, _EXACT_MEANS = [[0, 1, -1, 0, 0], [0, 0, 1, 1, 1]], [[2.0**62, 13 * 2.0**57], [2.0**60, np.nan]]
 _BEYOND_EXACT_ROWS = np.array([[2**62, 5, 2**60, 2**62], [-(2**61), 7, 2**58, 2**61]])
+_ROW_LABELS, _EXACT_ROW_MEANS = [0, -1, 1, 0], [[2.0**62, 2.0**60], [0.0, 2.0**58]]
+
+# a row of labels per dimension, a value with a negative one in no group
+_per_dimension = functools.partial(checked, _FIVE, group_idx=[[0, 1, -1, 1, 0], [0, 0, 1, -1, 1]])
+# a skipped label sets no size and is checked against none
+_skipped_label = functools.partial(checked, _FIVE[:2], "sum", group_idx=[[7, 0], [-1, 1]])
+# every label along an axis negative
+_negative_along_axis_0 = functools.partial(checked, np.arange(6.0).reshape(2, 3), "sum", np.empty((0, 3)), axis=0)
+# a label of every cell along an axis
+_ROWS_OF_FOUR, _CELL_LABELS, _CELL_SUMS = (
+    np.arange(8.0).reshape(2, 4),
+    [[0, -1, 1, 0], [1, 1, -1, 0]],
+    [[3.0, 2.0], [7.0, 9.0]],
+)
+_LABELS_OF_MORE_DIMENSIONS = [
+    _per_dimension("sum", [[1.0, 16.0], [2.0, 0.0]], id="per dimension"),
+    _per_dimension("sum", [[1.0, 16.0], [2.0, 0.0], [0.0, 0.0]], size=(3, 2), id="per dimension with a size"),
+    _per_dimension("argmax", [[0, 4], [1, -1]], size=(2, 2), id="position per dimension"),
+    _skipped_label([[0.0, 2.0]], id="skipped label sets no size"),
+    _skipped_label([[0.0, 2.0], [0.0, 0.0], [0.0, 0.0]], size=(3, 2), id="skipped label checked against no size"),
+    checked(_FIVE[:2], "sum", np.empty((0, 0)), group_idx=[[0, -1], [-1, 1]], id="no value in a group"),
+    checked(_ROWS_OF_FOUR, "sum", _CELL_SUMS, group_idx=_CELL_LABELS, axis=1, id="label of every cell along an axis"),
+    _negative_along_axis_0(group_idx=[-1, -2], id="every label along an axis negative"),
+    _negative_along_axis_0(group_idx=[-3, -5], order="F", id="every label along an axis below -1 in fortran order"),
+    # the exact mean of integers whose sums leave the +/-2**53 window
+    checked(_BEYOND_EXACT, "mean", _EXACT_MEANS, group_idx=_EXACT_LABELS, size=(2, 2), id="exact mean per dimension"),
+    checked(_BEYOND_EXACT_ROWS, "mean", _EXACT_ROW_MEANS, group_idx=_ROW_LABELS, axis=1, id="exact mean along an axis"),
+]
 
 
 @not_purepy("the pure python backend takes no axis and no labels of more dimensions")
-@pytest.mark.parametrize(
-    "group_idx, a, func, kwargs, desired",
-    [
-        pytest.param(
-            [[0, 1, -1, 1, 0], [0, 0, 1, -1, 1]], _FIVE, "sum", {}, [[1.0, 16.0], [2.0, 0.0]], id="per dimension"
-        ),
-        pytest.param(
-            [[0, 1, -1, 1, 0], [0, 0, 1, -1, 1]],
-            _FIVE,
-            "sum",
-            {"size": (3, 2)},
-            [[1.0, 16.0], [2.0, 0.0], [0.0, 0.0]],
-            id="per dimension with a size",
-        ),
-        pytest.param(
-            [[0, 1, -1, 1, 0], [0, 0, 1, -1, 1]],
-            _FIVE,
-            "argmax",
-            {"size": (2, 2)},
-            [[0, 4], [1, -1]],
-            id="position per dimension",
-        ),
-        pytest.param([[7, 0], [-1, 1]], _FIVE[:2], "sum", {}, [[0.0, 2.0]], id="skipped label sets no size"),
-        pytest.param(
-            [[7, 0], [-1, 1]],
-            _FIVE[:2],
-            "sum",
-            {"size": (3, 2)},
-            [[0.0, 2.0], [0.0, 0.0], [0.0, 0.0]],
-            id="skipped label checked against no size",
-        ),
-        pytest.param([[0, -1], [-1, 1]], _FIVE[:2], "sum", {}, np.empty((0, 0)), id="no value in a group"),
-        pytest.param(
-            [[0, -1, 1, 0], [1, 1, -1, 0]],
-            np.arange(8.0).reshape(2, 4),
-            "sum",
-            {"axis": 1},
-            [[3.0, 2.0], [7.0, 9.0]],
-            id="label of every cell along an axis",
-        ),
-        pytest.param(
-            [-1, -2],
-            np.arange(6.0).reshape(2, 3),
-            "sum",
-            {"axis": 0},
-            np.empty((0, 3)),
-            id="every label along an axis negative",
-        ),
-        pytest.param(
-            [-3, -5],
-            np.arange(6.0).reshape(2, 3),
-            "sum",
-            {"axis": 0, "order": "F"},
-            np.empty((0, 3)),
-            id="every label along an axis below -1 in fortran order",
-        ),
-        # the exact mean of integers whose sums leave the +/-2**53 window
-        pytest.param(
-            [[0, 1, -1, 0, 0], [0, 0, 1, 1, 1]],
-            _BEYOND_EXACT,
-            "mean",
-            {"size": (2, 2)},
-            _BEYOND_EXACT_MEANS,
-            id="exact mean per dimension",
-        ),
-        pytest.param(
-            [0, -1, 1, 0],
-            _BEYOND_EXACT_ROWS,
-            "mean",
-            {"axis": 1},
-            [[2.0**62, 2.0**60], [0.0, 2.0**58]],
-            id="exact mean along an axis",
-        ),
-    ],
-)
+@pytest.mark.parametrize("group_idx, a, func, kwargs, desired", _LABELS_OF_MORE_DIMENSIONS)
 def test_labels_of_more_dimensions(impl, group_idx, a, func, kwargs, desired):
     """A value whose label of any dimension is negative is in no group: its
     labels of the other dimensions set no size and are checked against none."""
