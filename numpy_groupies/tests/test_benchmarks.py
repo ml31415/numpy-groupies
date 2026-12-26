@@ -311,7 +311,7 @@ def test_crossover_grid_does_not_reach_is_no_number():
 _CROSSOVER_LINES = [
     pytest.param(2000.0, 1000.0, "warm at 2,000 values (below 1,000 values it does not pay)", id="straddled"),
     pytest.param(1000.0, 0.0, "warm at 1,000 values (it pays at every measured size)", id="pays at every size"),
-    pytest.param(math.inf, 8000.0, "warm at beyond the grid (below 8,000 values it does not pay)", id="beyond grid"),
+    pytest.param(math.inf, 8000.0, "warm at beyond the grid (below 8,000 values it does not pay)", id="beyond the grid"),
 ]
 
 

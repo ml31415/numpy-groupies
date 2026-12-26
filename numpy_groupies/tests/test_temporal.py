@@ -66,9 +66,6 @@ LARGEST_TICK_BESIDE_NAT = np.array([LARGEST, NAT, 0, 5, LARGEST, NAT, LARGEST]).
 # skipped row
 POSITION_LABELS = np.array([0, 0, 0, 1, 1, 3, -1, 0])
 POSITION_DATES = np.array(["2021-01-03", "NaT", "2021-01-05", "NaT", "NaT", "2021-01-02", "2021-01-09", "2021-01-01"], "M8[D]")
-# and the rows of these but the skipped one
-POSITION_LABELS_KEPT = POSITION_LABELS[POSITION_LABELS >= 0]
-POSITION_DATES_KEPT = POSITION_DATES[POSITION_LABELS >= 0]
 # a value per row, the values of a group handed out, one answered by the kernel
 # that takes the values as they are, ones answered on the ticks, and a position
 NO_VALUE_FILL_FUNCS = ["cumsum", "sort", "max", "nanmax", "first", "mean", "nanmedian", "quantile", "sum", "argmax"]
@@ -82,9 +79,9 @@ def _nat_calls(dtype, funcs, **common):
     ]
 
 
-def _fill_call(group_idx, kind, func, **kwargs):
-    """A call of ``func`` over four values of ``kind``, with the keywords handed over, a size where the result has
-    a cell per group and the q of a quantile."""
+def _fill_call(kind, func, *, group_idx, **kwargs):
+    """A call of ``func`` over four values of ``kind`` by the labels ``group_idx=`` (as in :func:`row`), with the
+    keywords handed over, a size where the result has a cell per group and the q of a quantile."""
     if not has_one_result_per_item(func):
         kwargs["size"] = 3
     if func == "quantile":
@@ -173,7 +170,14 @@ _POSITION_AND_COUNT_KEYWORDS = ({}, {"fill_value": 7}, {"dtype": np.int32}, {"fi
 
 # a group holding a NaT answers the fill of the plain forms, as for a nan; the nan forms leave the NaT out
 _POSITIONS_AND_COUNTS_OF_DATES = [
-    row(POSITION_DATES_KEPT, func, group_idx=POSITION_LABELS_KEPT, size=4, skip_negative_idx=False, **kwargs)
+    row(
+        POSITION_DATES[POSITION_LABELS >= 0],
+        func,
+        group_idx=POSITION_LABELS[POSITION_LABELS >= 0],
+        size=4,
+        skip_negative_idx=False,
+        **kwargs,
+    )
     for func in _DATE_POSITION_AND_COUNT_FUNCS
     for kwargs in _POSITION_AND_COUNT_KEYWORDS
 ]
@@ -198,14 +202,14 @@ _DURATION_FUNCS_FILLED_WITH_A_VALUE = (*_DATE_FUNCS_FILLED_WITH_A_VALUE, "cumsum
 # a fill that names a duration is taken - and one in another unit: the empty group holds it, and a row of a skipped
 # label of the functions with a result per row
 _FILLS_NAMING_A_DURATION = [
-    _fill_call(np.array([0, 2, 0, -1]), "m8[s]", func, fill_value=fill_value, skip_negative_idx=True)
+    _fill_call("m8[s]", func, group_idx=np.array([0, 2, 0, -1]), fill_value=fill_value, skip_negative_idx=True)
     for func in _DURATION_FUNCS_FILLED_WITH_A_VALUE
     for fill_value in (*_FILLS_NAMING_A_VALUE, np.timedelta64(1000, "ms"))
 ]
 
 # a fill that names a date is taken the same way - and one in another unit
 _FILLS_NAMING_A_DATE = [
-    _fill_call(np.array([0, 2, 0, -1]), "M8[s]", func, fill_value=fill_value, skip_negative_idx=True)
+    _fill_call("M8[s]", func, group_idx=np.array([0, 2, 0, -1]), fill_value=fill_value, skip_negative_idx=True)
     for func in _DATE_FUNCS_FILLED_WITH_A_VALUE
     for fill_value in (*_FILLS_NAMING_A_VALUE, np.datetime64(1000, "ms"))
 ]
@@ -421,7 +425,6 @@ def test_nan_argreductions_of_temporal_group_skip_nat(impl):
         assert ours == numpy
 
 
-_NAT_AT_0_AND_3 = ["NaT", "2020-01-01", "2020-03-01", "NaT", "2020-02-01"]
 _POSITIONS_OF_DATES_BESIDE_NAT = [
     # a group that holds nothing but NaT has nothing to name, and answers
     # the fill value - like the plain forms of a group without any item;
@@ -429,7 +432,9 @@ _POSITIONS_OF_DATES_BESIDE_NAT = [
     pytest.param([0, 0, 1, 1], ["NaT", "NaT", "2020-01-01", "2020-02-01"], [-1, 2], [-1, 3], id="group of NaT alone"),
     # the positions are the ones of the input - the NaT at the position 3
     # is skipped, and does not shift the positions behind it
-    pytest.param([0, 0, 1, 1, 1], _NAT_AT_0_AND_3, [1, 4], [1, 2], id="positions of input"),
+    pytest.param(
+        [0, 0, 1, 1, 1], ["NaT", "2020-01-01", "2020-03-01", "NaT", "2020-02-01"], [1, 4], [1, 2], id="positions of input"
+    ),
 ]
 
 
@@ -758,11 +763,15 @@ _FILL_OF_THE_OTHER_KIND = [
 _DURATION_FILLS_OF_POSITIONS_AND_COUNTS = _nat_calls("m8[s]", POSITION_AND_COUNT_FUNCS, fill_value=np.timedelta64(5, "s"))
 
 # the same with a skipped row, where the mark of an absent group could stand in for the fill on its way
-_THREE_DURATIONS = np.array([10, 20, 30], dtype="m8[s]")
-_SKIPPED_MIDDLE = np.array([0, -1, 2])
-_FIVE_SECONDS = np.timedelta64(5, "s")
 _DURATION_FILLS_OF_POSITIONS_AND_COUNTS_BESIDE_A_SKIPPED_ROW = [
-    row(_THREE_DURATIONS, func, group_idx=_SKIPPED_MIDDLE, size=3, fill_value=_FIVE_SECONDS, skip_negative_idx=True)
+    row(
+        np.array([10, 20, 30], dtype="m8[s]"),
+        func,
+        group_idx=np.array([0, -1, 2]),
+        size=3,
+        fill_value=np.timedelta64(5, "s"),
+        skip_negative_idx=True,
+    )
     for func in POSITION_AND_COUNT_FUNCS
 ]
 
@@ -771,7 +780,7 @@ _FILLS_NAMING_NO_VALUE = (2.5, -0.5, np.float32(1.5), np.inf, np.array(2.5), "5"
 
 # a fill that names no date and no duration is refused with one TypeError before any stage reads it
 _FILLS_NAMING_NO_TEMPORAL_VALUE = [
-    _fill_call(np.array([0, 1, 0, 1]), kind, func, fill_value=fill_value, skip_negative_idx=False)
+    _fill_call(kind, func, group_idx=np.array([0, 1, 0, 1]), fill_value=fill_value, skip_negative_idx=False)
     for kind in ("M8[s]", "m8[s]")
     for func in NO_VALUE_FILL_FUNCS
     for fill_value in _FILLS_NAMING_NO_VALUE
@@ -779,7 +788,7 @@ _FILLS_NAMING_NO_TEMPORAL_VALUE = [
 
 # the same with a skipped label
 _FILLS_NAMING_NO_TEMPORAL_VALUE_BESIDE_A_SKIPPED_LABEL = [
-    _fill_call(np.array([0, -1, 0, 1]), kind, func, fill_value=fill_value, skip_negative_idx=True)
+    _fill_call(kind, func, group_idx=np.array([0, -1, 0, 1]), fill_value=fill_value, skip_negative_idx=True)
     for kind in ("M8[s]", "m8[s]")
     for func in NO_VALUE_FILL_FUNCS
     for fill_value in _FILLS_NAMING_NO_VALUE
@@ -788,7 +797,7 @@ _FILLS_NAMING_NO_TEMPORAL_VALUE_BESIDE_A_SKIPPED_LABEL = [
 # the calls of temporal values the reference refuses: labels, values and keywords, nothing about the refusal
 # the sort takes no fill, of dates and durations neither: a skipped row keeps its own value
 _FILLS_OF_THE_SORT = [
-    _fill_call(np.array([0, 2, 0, -1]), kind, "sort", fill_value=fill_value, skip_negative_idx=True)
+    _fill_call(kind, "sort", group_idx=np.array([0, 2, 0, -1]), fill_value=fill_value, skip_negative_idx=True)
     for kind, fill_value in (("M8[s]", 7), ("m8[s]", np.nan), ("m8[s]", np.timedelta64(1000, "ms")))
 ]
 

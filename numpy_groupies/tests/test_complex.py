@@ -141,7 +141,6 @@ list_form_purepy_only = deselect_when(
 # rounded once into complex64; the positions of the nan forms beside the extreme
 # of the order, inf+infj and not inf+0j, which masks the nans
 _INF = complex(np.inf, np.inf)
-_NAN_BETWEEN_INFINITIES = [complex(-np.inf, 0.5), complex(np.nan, 0), _INF, 1 + 0j]
 _PARTS_CASES = [
     pytest.param("cummax", [1 + 0j, complex(2, np.nan), 3 + 0j], {}, id="cummax-imaginary-nan"),
     pytest.param("cummin", [3 + 0j, complex(2, np.nan), 1 + 0j], {}, id="cummin-imaginary-nan"),
@@ -151,7 +150,7 @@ _PARTS_CASES = [
     pytest.param("nancumprod", [_INF, _INF], {}, id="nancumprod-infinity"),
     pytest.param("cumprod", [2, _INF], {}, id="cumprod-times-infinity"),
     pytest.param("cumprod", [complex(np.nan, 0.5), complex(-np.inf, -0.0)], {}, id="cumprod-nan-times-infinity"),
-    pytest.param("nancumprod", _NAN_BETWEEN_INFINITIES, {}, id="nancumprod-nan-between"),
+    pytest.param("nancumprod", [complex(-np.inf, 0.5), complex(np.nan, 0), _INF, 1 + 0j], {}, id="nancumprod-nan-between"),
     pytest.param("nancumprod", [_INF, complex(np.nan, 0)], {}, id="nancumprod-infinity-then-nan"),
     pytest.param("nancumprod", [complex(np.nan, 0), complex(-0.0, -2.0)], {}, id="nancumprod-nan-then-negative-zero"),
     pytest.param("prod", [_INF], {}, id="prod-infinity"),
@@ -174,34 +173,30 @@ _PARTS_CASES = [
     pytest.param("nanargmin", [complex(np.nan, 0), -_INF], {}, id="nanargmin-nan-then-smallest"),
     pytest.param("nanargmax", [complex(np.nan, 0), -_INF], {}, id="nanargmax-nan-then-smallest"),
 ]
-# the cases a real number divides or scales (the own arguments of a case: fractions of the way other than a half,
-# a spacing of numpy)
+# the cases a real number divides or scales, of one column with a nan in its real part (the own arguments of a case:
+# fractions of the way other than a half, a spacing of numpy)
+_REAL_NAN_SCALED = [complex(np.nan, 1), 2 + 1j]
 _SCALED_PARTS_CASES = [
-    pytest.param("mean", [complex(np.nan, 1), 2 + 1j], {}, id="mean-real-nan"),
-    pytest.param("trapezoid", [complex(np.nan, 1), 2 + 1j], {}, id="trapezoid-real-nan"),
-    pytest.param("trapezoid", [complex(np.nan, 1), 2 + 1j], {"dx": np.float32(0.5)}, id="trapezoid-real-nan-numpy-dx"),
+    pytest.param("mean", _REAL_NAN_SCALED, {}, id="mean-real-nan"),
+    pytest.param("trapezoid", _REAL_NAN_SCALED, {}, id="trapezoid-real-nan"),
+    pytest.param("trapezoid", _REAL_NAN_SCALED, {"dx": np.float32(0.5)}, id="trapezoid-real-nan-numpy-dx"),
 ]
-# every case of an array of either complex dtype, and of a python list
-_PARTS_OF_EVERY_FORM = [
-    *[
-        pytest.param(*case.values, dtype, _ARRAY, id=f"{case.id}-{np.dtype(dtype)}-{_ARRAY}")
-        for case in [*_PARTS_CASES, *_SCALED_PARTS_CASES]
-        for dtype in (np.complex64, np.complex128)
-    ],
-    *[
-        pytest.param(*case.values, np.complex128, _LIST, id=f"{case.id}-complex128-{_LIST}")
-        for case in [*_PARTS_CASES, *_SCALED_PARTS_CASES]
-    ],
+# every case as an array of either complex dtype, and as a python list
+_FORMS_OF_PARTS_CASES = [
+    pytest.param(np.complex64, _ARRAY, id=f"complex64-{_ARRAY}"),
+    pytest.param(np.complex128, _ARRAY, id=f"complex128-{_ARRAY}"),
+    pytest.param(np.complex128, _LIST, id=f"complex128-{_LIST}"),
 ]
 
 
 @list_form_purepy_only
 @xfail_when(
-    lambda impl, values: is_numpy(impl) and any(values is scaled.values[1] for scaled in _SCALED_PARTS_CASES),
+    lambda impl, values: is_numpy(impl) and values is _REAL_NAN_SCALED,
     reason="numpy turns the real divisor or factor into a complex one first, numpy/numpy#20332",
 )
 @pytest.mark.parametrize("skip_negative_idx", [False, True], ids=["all-rows", "skipped-row"])
-@pytest.mark.parametrize(("func", "values", "kwargs", "dtype", "form"), _PARTS_OF_EVERY_FORM)
+@pytest.mark.parametrize(("dtype", "form"), _FORMS_OF_PARTS_CASES)
+@pytest.mark.parametrize(("func", "values", "kwargs"), [*_PARTS_CASES, *_SCALED_PARTS_CASES])
 def test_complex_parts_match_reference(impl, func, values, kwargs, dtype, form, skip_negative_idx):
     """Each part of the answer against the group loop - a nan in one part of
     a complex value is a nan of the whole value to numpy's testing, whatever

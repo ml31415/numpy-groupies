@@ -246,48 +246,61 @@ def assert_refuses_alike(call, measure):
     assert str(actual.value) == str(desired.value)
 
 
-# the labels of a row of a call that names none of its own: three rows, the group 1 absent
+# the labels of a row of a call that names none of its own: three rows, the group 1 absent; write protected, as
+# every such row hands the one array to the call
 GROUP_IDX = np.array([0, 0, 2])
+write_protect(GROUP_IDX)
 
 
-def row(values, func, group_idx=GROUP_IDX, id=None, **kwargs):
+def row(values, func, *, group_idx=GROUP_IDX, id=None, **kwargs):
     """The row of the call ``aggregate(group_idx, values, func, **kwargs)``, with an id that reads like it, or the
     one given (named short, not by a verb, so that a row fits a line).
 
-    The test takes the arguments ``group_idx, values, func, kwargs``:
+    The values and the function come first and positional; the labels ``group_idx=``, the id ``id=`` and the
+    keywords of the call follow by keyword. The test takes the arguments ``group_idx, values, func, kwargs``:
     ``row(INTS, "sum", fill_value=1.5)`` is the id ``sum of int64[3], fill_value=1.5``.
     """
+    return pytest.param(group_idx, values, func, kwargs, id=id or _describe_call(values, func, group_idx, kwargs))
+
+
+def checked(values, func, desired, *, group_idx=GROUP_IDX, id=None, **kwargs):
+    """The row of a call (:func:`row`) and its result checked by hand: the values, the function and the result
+    positional, the rest by keyword as in :func:`row`. The test takes ``group_idx, values, func, kwargs, desired``.
+    """
+    row_id = id or _describe_call(values, func, group_idx, kwargs)
+    return pytest.param(group_idx, values, func, kwargs, desired, id=row_id)
+
+
+def _describe_call(values, func, group_idx, kwargs):
+    """The id of a row of a call: the function, the values, the labels where they are not ``GROUP_IDX``, the
+    keywords."""
     words = [f"{_describe_function(func)} of {_describe_values(values)}"]
     if group_idx is not GROUP_IDX:
         words.append(f"labels={_describe_labels(group_idx)}")
     words += [f"{key}={_describe_keyword(value)}" for key, value in kwargs.items()]
-    return pytest.param(group_idx, values, func, kwargs, id=id or ", ".join(words))
-
-
-def checked(values, func, desired, group_idx=GROUP_IDX, id=None, **kwargs):
-    """The row of a call (:func:`row`) and its result checked by hand, the argument ``desired`` of the test."""
-    call = row(values, func, group_idx=group_idx, id=id, **kwargs)
-    return pytest.param(*call.values, desired, id=call.id)
+    return ", ".join(words)
 
 
 def _describe_function(func):
     """A function in the id of a call: by its name, a callable of numpy or python by its module as well, one
-    compiled with numba as such, anything else by its repr."""
+    compiled with numba as such, a callable without a name (a ``functools.partial``) by its type, anything else by
+    its repr."""
     if isinstance(func, str):
         return func
     if not callable(func):
         return repr(func)
+    name = getattr(func, "__name__", None) or type(func).__name__
     if getattr(func, "py_func", None) is not None:
-        return f"nb.njit({func.__name__})"
-    module = {"numpy": "np.", "builtins": "builtins."}.get(func.__module__, "")
-    return f"{module}{func.__name__}"
+        return f"nb.njit({name})"
+    module = {"numpy": "np.", "builtins": "builtins."}.get(getattr(func, "__module__", None), "")
+    return f"{module}{name}"
 
 
 def _describe_values(values):
-    """Values in the id of a call: a list by its length, a scalar by its type, an array by its dtype and shape and
-    the nan and infinities among its numbers."""
-    if isinstance(values, list):
-        return f"list[{len(values)}]"
+    """Values in the id of a call: a list or a tuple by its length, a scalar by its type, an array by its dtype and
+    shape and the nan and infinities among its numbers."""
+    if isinstance(values, (list, tuple)):
+        return f"{type(values).__name__}[{len(values)}]"
     if np.isscalar(values):
         return type(values).__name__
     words = f"{values.dtype}{list(values.shape)}"
@@ -307,12 +320,14 @@ def _describe_labels(group_idx):
 
 def _describe_keyword(value):
     """A keyword in the id of a call; a date or a duration by its unit and its ticks, since the repr of a date of a
-    unit with a count overflows near the ends of int64."""
+    unit with a count overflows near the ends of int64, and a callable (a type as well) as a function is."""
     if isinstance(value, (np.datetime64, np.timedelta64)):
         return f"{value.dtype}({value.view(np.int64)})"
     if isinstance(value, np.ndarray):
         return f"array({value.tolist()})"
-    return getattr(value, "__name__", None) or repr(value)
+    if callable(value):
+        return _describe_function(value)
+    return repr(value)
 
 
 # the sizes of the sweep: below and above the floor of the parallel path of the

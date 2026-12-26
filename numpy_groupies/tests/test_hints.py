@@ -82,14 +82,14 @@ def _emit_asm(dispatcher):
 
 _GROUP_IDX = np.array([0, 1, 0])
 _FLOAT = np.dtype(np.float64)
-# the driver of the sum and its arguments: labels, values, two groups, the dtypes of the result and of the
-# accumulator, the fill, no skip of negative labels
-_SUM_DRIVER = KERNELS["sum"].plain.driver
-_SUM_DRIVER_ARGS = (_GROUP_IDX, np.ones(3), 2, _FLOAT, _FLOAT, 0.0, False)
+# a function that asks for the alignment, its caller, and the driver of the sum with its arguments: labels, values,
+# two groups, the dtypes of the result and of the accumulator, the fill, no skip of negative labels
 _ALIGNED_CALLS = [
     pytest.param(_aligned_total, (_GROUP_IDX, np.ones(3), np.zeros(2)), 2, id="function"),
     pytest.param(_caller_of_aligned_total, (_GROUP_IDX, np.ones(3), np.zeros(2)), 1, id="caller"),
-    pytest.param(_SUM_DRIVER, _SUM_DRIVER_ARGS, 2, id="kernel of build_kernel"),
+    pytest.param(
+        KERNELS["sum"].plain.driver, (_GROUP_IDX, np.ones(3), 2, _FLOAT, _FLOAT, 0.0, False), 2, id="kernel of build_kernel"
+    ),
 ]
 
 

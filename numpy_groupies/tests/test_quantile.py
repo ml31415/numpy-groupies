@@ -84,15 +84,17 @@ def test_values_of_block_match_reference(impl, block, func, values, kwargs):
     assert_matches_the_group_loop(impl, block.group_idx, a, func, block.size, rtol=1e-12, **kwargs)
 
 
-_CUBIC_UNKNOWN = QUANTILE_METHOD_UNKNOWN.format(method="cubic", known=sorted(QUANTILE_METHODS))
-
-
 @pytest.mark.parametrize(
     ("func", "kwargs", "message"),
     [
         pytest.param("quantile", {"q": 1.5}, QUANTILE_OUT_OF_RANGE, id="quantile beyond 1"),
         pytest.param("percentile", {"q": -1.0}, PERCENTILE_OUT_OF_RANGE, id="percentile below 0"),
-        pytest.param("quantile", {"q": 0.5, "method": "cubic"}, _CUBIC_UNKNOWN, id="unknown method"),
+        pytest.param(
+            "quantile",
+            {"q": 0.5, "method": "cubic"},
+            QUANTILE_METHOD_UNKNOWN.format(method="cubic", known=sorted(QUANTILE_METHODS)),
+            id="unknown method",
+        ),
     ],
 )
 def test_argument_out_of_its_range_is_refused(impl, block, func, kwargs, message):
@@ -120,7 +122,6 @@ def test_integer_values_return_float(impl, a, desired, method):
 
 
 _FLOAT32_MAX = float(np.finfo(np.float32).max)
-_FLOAT32_ENDS = np.array([-_FLOAT32_MAX, _FLOAT32_MAX], dtype=np.float32)
 
 
 @pytest.mark.parametrize(
@@ -136,7 +137,7 @@ _FLOAT32_ENDS = np.array([-_FLOAT32_MAX, _FLOAT32_MAX], dtype=np.float32)
         pytest.param(np.array([2**53, 2**53 + 3], dtype=np.uint64), 0.7, 2.0**53 + 4, 0, id="uint64 wide"),
         # the difference leaves the range of a float, the weighted sum does not
         pytest.param(np.array([-FLOAT_MAX, FLOAT_MAX]), 0.25, -FLOAT_MAX / 2, 1e-15, id="float64"),
-        pytest.param(_FLOAT32_ENDS, 0.25, -_FLOAT32_MAX / 2, 1e-6, id="float32"),
+        pytest.param(np.array([-_FLOAT32_MAX, _FLOAT32_MAX], dtype=np.float32), 0.25, -_FLOAT32_MAX / 2, 1e-6, id="float32"),
     ],
 )
 def test_interpolation_at_end_of_range(impl, a, q, desired, rtol):

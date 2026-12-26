@@ -174,11 +174,9 @@ def test_bare_kernel_returns_mean_and_median_of_durations_on_ticks(func):
 
 
 # a fraction of a tick and a string name no duration
-_FRACTION_NOT_HELD = FILL_NOT_HELD.format(fill=2.5, fill_word="a float", result="durations")
-_STRING_NOT_HELD = FILL_NOT_HELD.format(fill="5", fill_word="a string", result="durations")
 _FILLS_NAMING_NO_DURATION = [
-    pytest.param(2.5, TypeError, _FRACTION_NOT_HELD, id="fraction"),
-    pytest.param("5", TypeError, _STRING_NOT_HELD, id="string"),
+    pytest.param(2.5, TypeError, FILL_NOT_HELD.format(fill=2.5, fill_word="a float", result="durations"), id="fraction"),
+    pytest.param("5", TypeError, FILL_NOT_HELD.format(fill="5", fill_word="a string", result="durations"), id="string"),
 ]
 
 

@@ -66,8 +66,6 @@ def aggregate_strings(impl, group_idx, values, **kwargs):
 # strings whose order is the one of their code points: the empty one, a
 # prefix, a nul inside, capitals before small letters, an umlaut after them
 ORDERED_WORDS = np.array(["", "a", "a\0b", "ab", "Zebra", "apple", "apple pie", "Äpfel"])
-# words out of the order of their code points, one of them empty
-UNORDERED_WORDS = np.array(["Zebra", "apple", "Äpfel", "", "zoo", "apple pie"])
 
 
 def compose_words(rng, n_values, n_words, letters="abcdefghij", prefix=""):
@@ -126,7 +124,10 @@ _DTYPE_OF_THE_CALLER = [
 # the order is the one of the code points, as python and numpy order strings, and a nul inside a string is part
 # of it
 _ORDER_OF_THE_CODE_POINTS = [
-    *[row(UNORDERED_WORDS, func, group_idx=np.zeros(6, dtype=int)) for func in ("sort", "min", "max")],
+    *[
+        row(np.array(["Zebra", "apple", "Äpfel", "", "zoo", "apple pie"]), func, group_idx=np.zeros(6, dtype=int))
+        for func in ("sort", "min", "max")
+    ],
     row(np.array(["a\0b", "a"]), "max", group_idx=np.zeros(2, dtype=int)),
 ]
 
