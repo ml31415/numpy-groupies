@@ -297,7 +297,7 @@ _REFUSED_CALLS = [
         {"func": "mean", "fill_value": -65520.0, "dtype": np.float16},
     ),
     *_calls(INTS)({"func": "sum", "fill_value": 2**1100}, {"func": "mode", "fill_value": -(2**1100)}),
-    # sort, topk and array take no dtype, the one of the values neither (array but object: _ANSWERED_CALLS)
+    # sort, topk and array take no dtype, the one of the values neither, object neither
     *_calls(INTS)(
         {"func": "sort", "dtype": np.float32},
         {"func": "sort", "dtype": np.int64},
@@ -306,11 +306,16 @@ _REFUSED_CALLS = [
         {"func": "array", "dtype": np.float64},
         {"func": "array", "dtype": np.int64},
     ),
+    *_calls(FLOATS)({"func": "sort", "dtype": object}, {"func": "array", "dtype": object}),
     *_calls(DATES)(
-        {"func": "sort", "dtype": np.int64}, {"func": "topk", "dtype": "M8[D]"}, {"func": "array", "dtype": "M8[D]"}
+        {"func": "sort", "dtype": np.int64},
+        {"func": "topk", "dtype": "M8[D]"},
+        {"func": "array", "dtype": "M8[D]"},
+        {"func": "topk", "dtype": "O"},
+        {"func": "array", "dtype": "O"},
     ),
     *_calls(STRINGS)({"func": "sort", "dtype": "U5"}, {"func": "array", "dtype": "U5"}),
-    # an object answer is the collecting function's alone
+    # an object answer is a callable's alone
     *[
         (GROUP_IDX, values, {"func": func, "dtype": dtype})
         for func in ("sum", "max", "first", "mode", "mean", "argmax", "len", "any", "cumsum")
@@ -829,10 +834,8 @@ _ANSWERED_CALLS = [
         {"func": "nanmin"},
         {"func": "topk", "k": 2, "fill_value": "long string"},
     ),
-    # a group of the array without values holds the empty array, its default given in either spelling; object, the
-    # dtype of its result, names it and leaves the items in the dtype of the values
-    *_calls(FLOATS)({"func": "array"}, {"func": "array", "fill_value": []}, {"func": "array", "dtype": object}),
-    *_calls(DATES)({"func": "array", "dtype": "O"}),
+    # a group of the array without values holds the empty array, its default given in either spelling
+    *_calls(FLOATS)({"func": "array"}, {"func": "array", "fill_value": []}),
     # a skipped row of the sort keeps its own value, its default given in either spelling
     *_calls(STRINGS, NEGATIVE, skip_negative_idx=True)({"func": "sort"}, {"func": "sort", "fill_value": []}),
     *_calls(INTS8, NEGATIVE, skip_negative_idx=True)({"func": "sort", "reverse": True}),

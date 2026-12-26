@@ -774,11 +774,10 @@ def test_check_position_or_count_fill_refuses(func, fill, error, message):
         ("first", "U3", np.dtype("U3")),
         ("first", np.float64, np.dtype(object)),
         ("sum", "U3", None),
-        # object, the dtype of the result of the collection
-        ("array", object, np.dtype("float64")),
-        ("array", "O", None),
+        # a callable of the caller's own with any dtype, object too
         (np.ptp, np.int8, np.dtype("float64")),
         (np.ptp, object, np.dtype("float64")),
+        # no dtype, of a function that takes none
         ("sort", None, np.dtype("int64")),
         # flags handed out in bool: asked again where the values have no dtype yet
         ("first", bool, None),
@@ -805,9 +804,8 @@ def test_check_position_or_count_fill_refuses(func, fill, error, message):
     ids=_named,
 )
 def test_check_requested_dtype_takes(func, dtype, values):
-    """A dtype of the kind of the answer, ``object`` of the collection, a callable of the caller's own with
-    any dtype, and the values' rules only where the values are known - an
-    answer of dates or durations in their own dtype alone."""
+    """A dtype of the kind of the answer, a callable of the caller's own with any dtype, and the values' rules
+    only where the values are known - an answer of dates or durations in their own dtype alone."""
     check_requested_dtype(func, dtype, values)
 
 
@@ -902,6 +900,18 @@ def test_check_requested_dtype_takes(func, dtype, values):
             np.dtype("m8[s]"),
             "array answers in the dtype of the values and takes no dtype, not int64 - cast or view the answer instead",
         ),
+        (
+            "array",
+            object,
+            np.dtype("float64"),
+            "array answers in the dtype of the values and takes no dtype, not object - cast or view the answer instead",
+        ),
+        (
+            "array",
+            "O",
+            None,
+            "array answers in the dtype of the values and takes no dtype, not O - cast or view the answer instead",
+        ),
         # an answer of dates or durations keeps their dtype
         (
             "mean",
@@ -940,24 +950,24 @@ def test_check_requested_dtype_takes(func, dtype, values):
                 "cast the answer for their ticks or another unit"
             ),
         ),
-        # an object answer is the collection's and the one of a callable of the caller's own
+        # an object answer is the one of a callable of the caller's own
         (
             "max",
             object,
             np.dtype("M8[s]"),
-            "max answers no objects - dtype object is the dtype of func='array' and of a callable of the caller's own",
+            "max answers no objects - dtype object is the dtype of a callable of the caller's own",
         ),
         (
             "nanargmax",
             "O",
             None,
-            "nanargmax answers no objects - dtype O is the dtype of func='array' and of a callable of the caller's own",
+            "nanargmax answers no objects - dtype O is the dtype of a callable of the caller's own",
         ),
         (
             "first",
             np.object_,
             np.dtype(object),
-            "first answers no objects - dtype object_ is the dtype of func='array' and of a callable of the caller's own",
+            "first answers no objects - dtype object_ is the dtype of a callable of the caller's own",
         ),
         # a float answer takes no integer dtype, nor a complex one: of
         # float or complex values, and of a function that answers a float of
@@ -1017,11 +1027,10 @@ def test_check_requested_dtype_refuses(func, dtype, values, message):
         ("mean", float, np.dtype("float64")),
         ("max", "M8[D]", np.dtype("M8[D]")),
         ("nancumsum", np.dtype("m8[s]"), "m8[s]"),
-        # a position, a count, a flag and the collection answer a type of their own, a callable of the caller its own
+        # a position, a count and a flag answer a type of their own, a callable of the caller its own
         ("argmax", "int64", np.dtype("M8[D]")),
         ("len", np.int8, np.dtype("m8[s]")),
         ("any", bool, np.dtype("M8[D]")),
-        ("array", object, np.dtype("M8[D]")),
         (last_value, float, np.dtype("M8[D]")),
     ],
     ids=_named,

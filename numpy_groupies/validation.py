@@ -201,10 +201,8 @@ DTYPE_NOT_TAKEN = (
 # sort and array take no fill: a row of the sort in no group keeps its own value, a group of array of no row is the
 # empty array
 FILL_NOT_TAKEN = "{func} takes no fill_value, not {fill!r} - leave it out"
-# only 'array' and callables answer objects
-DTYPE_OBJECT_NOT_TAKEN = (
-    "{func} answers no objects - dtype {dtype} is the dtype of func='array' and of a callable of the caller's own"
-)
+# only callables of the caller answer objects
+DTYPE_OBJECT_NOT_TAKEN = "{func} answers no objects - dtype {dtype} is the dtype of a callable of the caller's own"
 # a dtype of a non-native byte order asked for: no result is computed in it
 DTYPE_NOT_NATIVE_ORDER = (
     "dtype {dtype} is of a non-native byte order, in which no result is computed - ask for {native} and cast the "
@@ -386,8 +384,7 @@ FILL_STRING_TOO_LONG = "the fill value {fill!r} is longer than the strings of th
 INTEGER_KINDS = "iu"
 NUMERIC_KINDS = "iufcb"
 
-# the functions that answer in the dtype of the values and take no dtype (array: the items of its groups; the object
-# of its result it takes, as it names what the result is)
+# the functions that answer in the dtype of the values and take no dtype (array: the items of its groups)
 VALUES_DTYPE_FUNCTIONS = frozenset({"sort", "topk", "array"})
 # the functions that take no fill: their default and its placeholder, an empty sequence, mean nothing
 FILL_NOT_TAKEN_FUNCTIONS = frozenset({"sort", "array"})
@@ -1209,8 +1206,8 @@ def check_complex_dtype(
 def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtype: npt.DTypeLike | None = None) -> None:
     """Refuse a ``dtype`` of another kind than the answer, before anything is computed.
 
-    - position, count: an integer dtype; flag: ``bool``; ``sort``, ``topk``, ``array``: no dtype (``array``
-      ``object``, the dtype of its result)
+    - position, count: an integer dtype; flag: ``bool``; ``sort``, ``topk``, ``array``: no dtype
+    - ``object``: the dtype of a callable of the caller's alone
     - ``bool``: a flag, or values of flags handed out (``has_values_result``: ``first``, ``max``, ``cummin``, ...)
     - strings handed out: a string dtype at least as wide as the values
     - dates and durations: the dtype of the values (``check_temporal_dtype``)
@@ -1224,8 +1221,7 @@ def check_requested_dtype(func: object, dtype: npt.DTypeLike | None, values_dtyp
     once it has run).
     """
     spec = function_spec(func)
-    # (``object``, the dtype of the result of the collecting function, names it and asks nothing)
-    if dtype is None or spec is None or (spec.result is object and resolve_dtype_kind(dtype) == "O"):
+    if dtype is None or spec is None:
         return
     kind = resolve_dtype_kind(dtype)
     words = {"func": func, "dtype": name_dtype(dtype)}
