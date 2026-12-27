@@ -75,9 +75,9 @@ them:
   and their `nan` forms) are added up in `float64`, those of `complex64` in `complex128`, and rounded once into the
   dtype of the result, the derived one or the one asked for (`float32` values in `float16` too), in every
   implementation: a million `float32` values of `0.1` sum to `100000.0`. `np.sum` adds them in `float32`, so its last
-  digits may differ. The products and the running sums are computed in the dtype of the values, as in NumPy, except
-  those of `float16` values: `prod` is computed in `float32`, as `np.prod` does, and Numba computes `cumsum` and
-  `cumprod` in it too.
+  digits may differ. The products and the running sums are computed in the dtype of the values. Those of `float16`
+  values are the exception: `prod` is computed in `float32`, and so are `cumsum` and `cumprod` in Numba, which has no
+  `float16`.
 - `bool` is for flags alone: the result of `all`, `any`, …, and flags handed out - `first` of flags takes it, `first` of
   integers and `sum` of flags refuse it. Strings take a dtype of strings ([Strings](#strings)).
 

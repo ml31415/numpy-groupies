@@ -2,7 +2,8 @@
 
 One numpy call per group; no bincount, no ufunc trick, no compiled kernel. Dtypes come from the numpy
 function of the same name, not from the package's widening policy, so the loop stays independent of
-the code it measures. The rules of a call are the package's own, so a refused call is refused in the same words:
+the code it measures; the floats of the functions that add up (``numpy_groupies.functions.ADDING_FUNCTIONS``)
+are widened before that call. The rules of a call are the package's own, so a refused call is refused in the same words:
 the fill, the dtype asked for and the arguments are checked by the entry step of the implementations
 (``numpy_groupies.entry``), the other checks and the refusal texts come from ``numpy_groupies.validation``, the
 default fills from ``numpy_groupies.fills``, and the fill of dates and durations and what numpy refuses of them
@@ -29,6 +30,7 @@ from numpy_groupies.fills import (
     default_fill_value,
     unwrap_scalar_fill,
 )
+from numpy_groupies.functions import ADDING_FUNCTIONS
 from numpy_groupies.inputs import resolve_value_column
 from numpy_groupies.registry import FuncName
 from numpy_groupies.temporal import (
@@ -725,12 +727,6 @@ def _refuse_cells_int64_does_not_number(n_cells: int) -> None:
 _REF_MOMENTS = frozenset({"skew", "kurt", "nanskew", "nankurt"})
 # the spreads computed from the deviations of integers from the first value of their group
 _REF_VARIANCES = frozenset({"var", "std", "nanvar", "nanstd"})
-# the functions of a group that add up its values, or numbers computed from them
-_REF_SUMS = (
-    _REF_VARIANCES
-    | _REF_MOMENTS
-    | frozenset({"sum", "mean", "sumofsquares", "trapezoid", "nansum", "nanmean", "nansumofsquares", "nantrapezoid"})
-)
 
 
 def _refuse_inexact_spreads_of_integers(name: str, values: np.ndarray, rows: npt.NDArray[np.intp]) -> None:
@@ -761,7 +757,7 @@ def _prepare_group_values(values: np.ndarray, name: str, computing: np.dtype | N
         values = _centre_integers_beyond_floats(values)
     if computing is not None:
         values = values.astype(computing)
-    if name in _REF_SUMS and values.dtype.kind in "fc":
+    if name in ADDING_FUNCTIONS and values.dtype.kind in "fc":
         return values.astype(np.result_type(values.dtype, np.float64))
     if computing is None and values.dtype.kind in "iu" and values.dtype.itemsize < 8:
         return values.astype(np.int64 if values.dtype.kind == "i" else np.uint64)
