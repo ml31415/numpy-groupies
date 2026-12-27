@@ -354,9 +354,15 @@ REFERENCE_FUNCTION_UNKNOWN = "aggregate_ref does not know {func!r}"
 
 # the groupby over named columns
 LABEL_KEYS_NONE = "label_keys: at least one key is needed."
-LABEL_KEYS_LENGTHS = "label_keys: a key or column of {length} values for {n_rows} rows; each has one value per row."
+LABEL_KEYS_LENGTHS = (
+    "label_keys: a key or column of length {length} for data of length {n_rows}; each has one value per row."
+)
 LABEL_KEYS_NOT_LABELS = "label_keys: label=False takes keys that are group labels - integers from 0 on."
 GROUPBY_COLUMN_NOT_FOUND = "Column not found: {name!r}"
+GROUPBY_KEY_NOT_TAKEN = (
+    "groupby: {by!r} is no key; a key is a name (of a column, or of a level of the index of pandas) or the keys "
+    "themselves, one per row (an array, a Series, an Index), and a list is several keys."
+)
 GROUPBY_FUNCTION_UNKNOWN = "groupby: unknown function {func!r}; known are {known}."
 GROUPBY_TYPE_UNKNOWN = "groupby: no grouping of a {type_name}; a mapping of arrays, a pandas or a polars object is."
 GROUPBY_POLARS_NOT_EAGER = "groupby: no grouping of a polars {type_name}; collect it into a DataFrame first."

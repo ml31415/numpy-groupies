@@ -16,6 +16,7 @@ from numpy_groupies.validation import (
     FUNCTION_TAKES_NO_ARGUMENT,
     FUNCTIONS_TAKE_NO_ARGUMENT,
     GROUPBY_FUNCTION_UNKNOWN,
+    GROUPBY_KEY_NOT_TAKEN,
     GROUPBY_TYPE_UNKNOWN,
     LABEL_KEYS_LENGTHS,
     LABEL_KEYS_NOT_LABELS,
@@ -250,23 +251,54 @@ def test_groupby_refuses_bad_input():
 
 # keys that have not one value per row of the mapping, refused when they are labeled
 _KEYS_OF_ANOTHER_LENGTH = [
-    pytest.param({"x": np.array([5, 10])}, np.array(["web", "web", "store", "store"]), 4, 2, id="4 keys for 2 rows"),
-    pytest.param({"x": [5, 10], "k": [0, 1]}, ["k", np.array([0, 0, 1])], 3, 2, id="a name and 3 keys for 2 rows"),
+    pytest.param(
+        {"x": np.array([5, 10])},
+        np.array(["web", "web", "store", "store"]),
+        ValueError,
+        LABEL_KEYS_LENGTHS.format(length=4, n_rows=2),
+        id="4 keys for 2 rows",
+    ),
+    pytest.param(
+        {"x": [5, 10], "k": [0, 1]},
+        ["k", np.array([0, 0, 1])],
+        ValueError,
+        LABEL_KEYS_LENGTHS.format(length=3, n_rows=2),
+        id="a name and 3 keys for 2 rows",
+    ),
 ]
 # the columns of one dimension of a mapping have one length, as the ones of a frame: a column of another length
 # than the first is refused when the keys are labeled, whether the groupby asks for it or not
 _COLUMNS_OF_ANOTHER_LENGTH = [
-    pytest.param({"x": [5, 10], "k": [0, 0, 1]}, "k", 3, 2, id="a key column of 3 rows beside 2"),
-    pytest.param({"k": [0, 0, 1], "x": [5, 10]}, "k", 2, 3, id="a column of 2 rows beside 3"),
-    pytest.param({"k": [0, 0, 1], "y": [1, 2, 3], "x": [5, 10]}, "k", 2, 3, id="a column not asked for"),
+    pytest.param(
+        {"x": [5, 10], "k": [0, 0, 1]}, "k", ValueError, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2), id="a key column of 3"
+    ),
+    pytest.param(
+        {"k": [0, 0, 1], "x": [5, 10]}, "k", ValueError, LABEL_KEYS_LENGTHS.format(length=2, n_rows=3), id="a column of 2"
+    ),
+    pytest.param(
+        {"k": [0, 0, 1], "y": [1, 2, 3], "x": [5, 10]},
+        "k",
+        ValueError,
+        LABEL_KEYS_LENGTHS.format(length=2, n_rows=3),
+        id="a column not asked for",
+    ),
+]
+# what is neither a name of a column nor the keys themselves, told as the frames tell it: a name not found, a tuple
+# (a name, as pandas reads it), the values of a list (a list is several keys)
+_KEYS_NOT_TAKEN = [
+    pytest.param({"x": [5, 10]}, "y", KeyError, GROUPBY_KEY_NOT_TAKEN.format(by="y"), id="name not found"),
+    pytest.param({"x": [5, 10]}, ("u", "v"), KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=("u", "v")), id="tuple"),
+    pytest.param({"x": [5, 10]}, [0, 1], KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=0), id="list of values"),
 ]
 
 
 @pytest.mark.parametrize("accessor", GROUPBY_ACCESSORS)
-@pytest.mark.parametrize(("data", "by", "length", "n_rows"), [*_KEYS_OF_ANOTHER_LENGTH, *_COLUMNS_OF_ANOTHER_LENGTH])
-def test_groupby_refuses_key_or_column_of_another_length(data, by, length, n_rows, accessor):
+@pytest.mark.parametrize(
+    ("data", "by", "error", "message"), [*_KEYS_OF_ANOTHER_LENGTH, *_COLUMNS_OF_ANOTHER_LENGTH, *_KEYS_NOT_TAKEN]
+)
+def test_groupby_refuses_key_or_column(data, by, error, message, accessor):
     grouped = npg.groupby(data, by)
-    with pytest.raises(ValueError, match=re.escape(LABEL_KEYS_LENGTHS.format(length=length, n_rows=n_rows))):
+    with pytest.raises(error, match=re.escape(message)):
         accessor(grouped)
 
 
@@ -291,12 +323,6 @@ def test_package_does_not_import_pandas():
         assert 'pandas' not in sys.modules
         """)
     subprocess.run([sys.executable, "-c", code], check=True)
-
-
-def test_groupby_refuses_unknown_column():
-    """A name that is no column of the mapping is told as one, like the frames tell it."""
-    with pytest.raises(KeyError, match="'y'"):
-        npg.groupby({"x": np.array([1, 2])}, "y").sum()
 
 
 def test_groupby_size_column_of_caller_is_no_row_count():

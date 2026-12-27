@@ -27,6 +27,7 @@ from numpy_groupies.validation import (
     FUNCTIONS_TAKE_NO_ARGUMENT,
     GROUPBY_COLUMN_NOT_FOUND,
     GROUPBY_FUNCTION_UNKNOWN,
+    GROUPBY_KEY_NOT_TAKEN,
     GROUPBY_TYPE_UNKNOWN,
     LABEL_KEYS_LENGTHS,
     LABEL_KEYS_NONE,
@@ -129,6 +130,16 @@ SERIES_COLUMN = "__npg_series__"
 def is_code_missing(codes: npt.NDArray[Any]) -> npt.NDArray[np.bool_]:
     """The missing keys of a column a flavour labeled itself: the code -1."""
     return codes < 0
+
+
+def resolve_positional_keys(by: Any) -> npt.NDArray[Any]:
+    """The keys themselves, read by position: one item of ``by`` that is no name of the frame, taken where numpy
+    reads it as one dimension.  A tuple is a name, as pandas reads it, and anything else (a callable, a dict, a
+    name not found) is no key."""
+    keys = None if isinstance(by, tuple) else np.asarray(by)
+    if keys is None or keys.ndim != 1:
+        raise KeyError(GROUPBY_KEY_NOT_TAKEN.format(by=by))
+    return keys
 
 
 class SizeColumn(str):
@@ -400,11 +411,7 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
     def get_key(self, by: Any) -> KeyColumn:
         if self.has_column(by):
             return KeyColumn(by, np.asarray(self._data[by]))
-        keys = np.asarray(by)
-        if keys.ndim != 1:
-            # neither a column of the mapping nor a column of keys
-            raise KeyError(by)
-        return KeyColumn(None, keys)
+        return KeyColumn(None, resolve_positional_keys(by))
 
     def get_values(self, name: Hashable) -> npt.NDArray[Any]:
         return np.asarray(self._data[name])

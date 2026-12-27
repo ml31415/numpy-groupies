@@ -10,7 +10,7 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies.tests.helpers import GROUPBY_ACCESSORS, compose_missing_words
-from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER, LABEL_KEYS_LENGTHS
+from numpy_groupies.validation import GROUPBY_KEY_NOT_TAKEN, GROUPBY_POLARS_NOT_EAGER, LABEL_KEYS_LENGTHS
 
 pl = pytest.importorskip("polars")
 pl_testing = pytest.importorskip("polars.testing")
@@ -178,18 +178,44 @@ def test_series_groupby(frame):
 # keys that have not one value per row of the object grouped, refused when they are labeled, as polars refuses them
 _KEYS_OF_ANOTHER_LENGTH = [
     pytest.param(
-        pl.Series("amount", [5, 10]), pl.Series("channel", ["web", "web", "store", "store"]), 4, 2, id="Series"
+        pl.Series("amount", [5, 10]),
+        pl.Series("channel", ["web", "web", "store", "store"]),
+        ValueError,
+        LABEL_KEYS_LENGTHS.format(length=4, n_rows=2),
+        id="Series",
     ),
-    pytest.param(pl.DataFrame({"x": [5, 10]}), pl.Series("channel", [0, 0, 1, 1]), 4, 2, id="Series for a DataFrame"),
-    pytest.param(pl.DataFrame({"x": [5, 10, 90]}), np.array([0, 1]), 2, 3, id="array for a DataFrame"),
+    pytest.param(
+        pl.DataFrame({"x": [5, 10]}),
+        pl.Series("channel", [0, 0, 1, 1]),
+        ValueError,
+        LABEL_KEYS_LENGTHS.format(length=4, n_rows=2),
+        id="Series for a DataFrame",
+    ),
+    pytest.param(
+        pl.DataFrame({"x": [5, 10, 90]}),
+        np.array([0, 1]),
+        ValueError,
+        LABEL_KEYS_LENGTHS.format(length=2, n_rows=3),
+        id="array for a DataFrame",
+    ),
+]
+# what is neither a name of a column nor the keys themselves: a name not found, a tuple (a name, as pandas reads it,
+# where polars reads several names: a list is several keys here), the values of a list, a callable
+_KEYS_NOT_TAKEN = [
+    pytest.param(pl.DataFrame({"x": [5, 10]}), "nope", KeyError, GROUPBY_KEY_NOT_TAKEN.format(by="nope"), id="name not found"),
+    pytest.param(
+        pl.DataFrame({"x": [5, 10], "k": [0, 1]}), ("x", "k"), KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=("x", "k")), id="tuple"
+    ),
+    pytest.param(pl.Series([5, 10]), [0, 1], KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=0), id="list of values"),
+    pytest.param(pl.Series([5, 10]), str.lower, KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=str.lower), id="callable"),
 ]
 
 
 @pytest.mark.parametrize("accessor", GROUPBY_ACCESSORS)
-@pytest.mark.parametrize(("data", "by", "length", "n_rows"), _KEYS_OF_ANOTHER_LENGTH)
-def test_groupby_refuses_key_of_another_length(data, by, length, n_rows, accessor):
+@pytest.mark.parametrize(("data", "by", "error", "message"), [*_KEYS_OF_ANOTHER_LENGTH, *_KEYS_NOT_TAKEN])
+def test_groupby_refuses_key(data, by, error, message, accessor):
     grouped = npg.groupby(data, by)
-    with pytest.raises(ValueError, match=re.escape(LABEL_KEYS_LENGTHS.format(length=length, n_rows=n_rows))):
+    with pytest.raises(error, match=re.escape(message)):
         accessor(grouped)
 
 

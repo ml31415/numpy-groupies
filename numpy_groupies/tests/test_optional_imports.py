@@ -1,10 +1,11 @@
-"""The packages the package can do without: numpy and numba.
+"""The packages the package can do without: numpy, numba, pandas and polars.
 
 Even importing the package has to work when numpy is missing - that is what
 the import guard in ``__init__`` exists for, and it only holds if neither
 ``npg_purepy`` nor anything it pulls in touches numpy.  Without numba the
 numpy implementation is the one of the package, and everything that is no
-kernel works as it does with it.
+kernel works as it does with it.  Without pandas and polars the groupby of a
+mapping works, its keys checked as the ones of a frame.
 """
 
 import os
@@ -99,9 +100,49 @@ _SCRIPT_WITHOUT_NUMBA = textwrap.dedent(
 )
 
 
-@pytest.mark.parametrize(("blocked", "script"), [("numpy", _SCRIPT_WITHOUT_NUMPY), ("numba", _SCRIPT_WITHOUT_NUMBA)])
+_SCRIPT_WITHOUT_PANDAS_AND_POLARS = textwrap.dedent(
+    """
+    import numpy_groupies as npg
+    from numpy_groupies.validation import GROUPBY_KEY_NOT_TAKEN, LABEL_KEYS_LENGTHS
+
+    for blocked in ("pandas", "polars"):
+        try:
+            __import__(blocked)
+        except ImportError:
+            pass
+        else:
+            raise AssertionError(f"{blocked} should have been blocked")
+
+    # the groupby of a mapping, its keys checked against its rows and refused in the words of the package
+    grouped = npg.groupby({"k": [0, 0, 1], "x": [1.0, 2.0, 3.0]}, "k").sum()
+    assert grouped["k"].tolist() == [0, 1] and grouped["x"].tolist() == [3.0, 3.0]
+    refused = [
+        ({"x": [1.0, 2.0]}, [[0, 0, 1]], ValueError, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2)),
+        ({"x": [1.0, 2.0], "k": [0, 0, 1]}, "k", ValueError, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2)),
+        ({"x": [1.0, 2.0]}, ("u", "v"), KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=("u", "v"))),
+    ]
+    for data, by, error, message in refused:
+        try:
+            npg.groupby(data, by).size()
+        except error as refusal:
+            assert message in str(refusal), refusal
+        else:
+            raise AssertionError(f"{by!r} should have been refused")
+    print("ok")
+    """
+)
+
+
+@pytest.mark.parametrize(
+    ("blocked", "script"),
+    [
+        pytest.param(("numpy",), _SCRIPT_WITHOUT_NUMPY, id="numpy"),
+        pytest.param(("numba",), _SCRIPT_WITHOUT_NUMBA, id="numba"),
+        pytest.param(("pandas", "polars"), _SCRIPT_WITHOUT_PANDAS_AND_POLARS, id="pandas and polars"),
+    ],
+)
 def test_import_and_aggregate_without(tmp_path, blocked, script):
-    (tmp_path / "sitecustomize.py").write_text(compose_import_blocker(blocked))
+    (tmp_path / "sitecustomize.py").write_text(compose_import_blocker(*blocked))
     result = subprocess.run(
         [sys.executable, "-c", script],
         capture_output=True,

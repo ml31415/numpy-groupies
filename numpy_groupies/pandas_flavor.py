@@ -27,6 +27,7 @@ from numpy_groupies.grouping import (
     SizeColumn,
     is_code_missing,
     read_package_functions,
+    resolve_positional_keys,
 )
 
 __all__ = ["PandasFrame", "groupby"]
@@ -82,18 +83,27 @@ class PandasFrame(Frame[Any]):
         return isinstance(name, Hashable) and name in self._data.columns
 
     def get_key(self, by: Any) -> KeyColumn:
+        # a key as pandas reads it: a column, a level of the index by its name, a Series by its index, a
+        # MultiIndex as one key of its tuples, an Index, an array of pandas (of its dtype) and the other keys
+        # themselves by position
         if not self._is_series and self.has_column(by):
+            # a name of a column and of a level of the index alike is refused, in pandas' words (its own check)
+            self._data._check_label_or_level_ambiguity(by)
             return _compose_key(by, self._data[by])
-        if isinstance(by, pd.Series) and not by.index.equals(self._data.index):
-            # a Series of keys is read by its labels, as pandas reads it: the rows of a label it lacks have a
-            # missing key; one of duplicate labels is refused by pandas, as by its own groupby
+        # (None is the name of an unnamed level, and no key)
+        if by is not None and pd.api.types.is_hashable(by) and by in self._data.index.names:
+            by = self._data.index.get_level_values(by)
+        elif isinstance(by, pd.Series) and not by.index.equals(self._data.index):
+            # the rows of a label the key lacks have a missing key; a key of duplicate labels is refused by
+            # pandas, as by its own groupby
             by = by.reindex(self._data.index)
+        elif isinstance(by, pd.api.extensions.ExtensionArray):
+            by = pd.Index(by)
+        if isinstance(by, pd.MultiIndex):
+            by = by.to_flat_index()
         if isinstance(by, (pd.Series, pd.Index)):
             return _compose_key(by.name, by)
-        keys = np.asarray(by)
-        if keys.ndim != 1:
-            raise KeyError(by)
-        return _compose_key(None, pd.Series(keys))
+        return _compose_key(None, pd.Series(resolve_positional_keys(by)))
 
     def is_numeric(self, name: Hashable) -> bool:
         dtype = (self._data if self._is_series else self._data[name]).dtype
@@ -149,9 +159,9 @@ def groupby(
 ) -> GroupBy[Any]:
     """The groupby of the rows of a ``DataFrame`` or a ``Series`` by the keys ``by``.
 
-    ``by`` is the name of a column, a ``Series`` of keys (read by its index, as pandas reads it) or an
-    array of keys, or a list of them; ``functions`` are the ones of the implementation it computes with.  See
-    :func:`numpy_groupies.groupby`.
+    ``by`` is the name of a column or of a level of the index, a ``Series`` of keys (read by its index, as
+    pandas reads it), an ``Index`` or an array of keys (by position), or a list of them; ``functions`` are the
+    ones of the implementation it computes with.  See :func:`numpy_groupies.groupby`.
     """
     is_series = isinstance(data, pd.Series)
     return GroupBy(

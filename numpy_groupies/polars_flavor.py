@@ -30,6 +30,7 @@ from numpy_groupies.grouping import (
     KeyColumn,
     is_code_missing,
     read_package_functions,
+    resolve_positional_keys,
 )
 from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER
 
@@ -100,10 +101,7 @@ class PolarsFrame(Frame["pl.DataFrame"]):
             return _compose_key(by, self._get_column(by))
         if isinstance(by, pl.Series):
             return _compose_key(by.name or None, by)
-        keys = np.asarray(by)
-        if keys.ndim != 1:
-            raise KeyError(by)
-        return KeyColumn(None, keys)
+        return KeyColumn(None, resolve_positional_keys(by))
 
     def get_values(self, name: Hashable) -> npt.NDArray[Any]:
         column = self._get_column(name)
