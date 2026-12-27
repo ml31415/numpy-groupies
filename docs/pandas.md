@@ -51,7 +51,8 @@ as well, with these differences:
 - The answer of `size()` is a column named `size`.
 - **A tuple is a name**, as in pandas: polars reads it as several names, here a list is several keys.
 - **The keys are columns of the answer**, so a result named as a key is refused
-  (see [Without pandas](#without-pandas)).
+  (see [Without pandas](#without-pandas)): `npg.groupby(df, df["k"] > 1).sum()` would have two columns `k`, where
+  polars leaves the values of `k` out without a word. Select other columns or rename the key.
 
 ## Without pandas
 
@@ -96,21 +97,21 @@ Beside it the package has the names a pandas user looks for: `npg.agg` is `npg.a
 ## The keys
 
 `by` is one key or a list of keys; a list is always several keys. Every key has one value per row of the data: one of
-another length is refused when the keys are labeled, by every answer alike and with both lengths named. A column that is
-a key is not among the values.
+another length is refused when the keys are labeled, by every answer alike and with both lengths named.
+
+What a key may hold is what [`npg.to_labels`](functions.md#labels) takes: the keys are labeled by it, missing by its
+default (`None`, nan, NaT, `NA`), and refused in its words (`[1, "1"]`, a masked array, two dimensions).
 
 | Key | How it is read |
 | --- | -------------- |
-| A name | the column of that name; of pandas also a level of the index by its name, the only names a `Series` has. A name of more than one column or level is refused. A tuple is a name |
-| A `Series` with the name of a column (`df["key"]`) | refused, of pandas and of polars: pass the name `"key"` for the column itself, or rename the `Series` where it is another key |
-| A pandas `Series`, for pandas data | by its index, as pandas reads it: aligned to the rows of the data, so that a row whose label the key lacks has a missing key; a key of duplicate labels is refused unless its index equals the one of the data |
+| A name | the column of that name, which is then no value; of pandas also a level of the index by its name, the only names a `Series` has. A name of more than one column or level is refused. A tuple is a name |
+| A pandas `Series`, for pandas data | the keys themselves whatever its name is, so every column stays a value: by its index, as pandas reads it: aligned to the rows of the data, so that a row whose label the key lacks has a missing key; a key of duplicate labels is refused unless its index equals the one of the data |
 | A pandas `Series`, for a mapping or polars data | by position, as an array: there is no index to align it with |
 | A pandas `Index` | by position; a `MultiIndex` as one key of its tuples, as pandas groups by it |
 | An array | by position; for pandas data also an array of pandas (a `pd.Categorical`), in its dtype, and for polars data a `pl.Series` |
-| A list, as a column of a mapping or within the list of keys (`[values]`) | by position, of one kind of items: numbers, strings or dates, `None` and nan are missing. A list numpy would convert is refused (`[1, "1"]`, integers beyond 2**53 beside a nan): pass an array of dtype `object` |
-| A masked array | refused, the ones `npg.groupby` answers among them: fill or drop the masked rows |
-| A column of pandas or polars, for data that is not of its library | a pandas one of a numpy dtype or of strings; any other (categories, nullable numbers, time zones, all of polars) is refused: convert it to a numpy array |
-| Anything else | refused with a `KeyError` that says what a key is: a name that is no column (or level), a callable, a dict, a `pd.Grouper`, an array of two dimensions |
+| A list, as a column of a mapping or within the list of keys (`[values]`) | by position |
+| A column of pandas or polars, for data that is not of its library | by position, as `npg.to_labels` reads it: categories are ordered by their values, integers with a missing one are refused |
+| A name that is no column (or level), a callable, a `pd.Grouper` | refused with a `KeyError` that says what a key is |
 
 ## When the keys are labeled
 
@@ -165,7 +166,10 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
   and a `pd.Grouper` are refused, and `groupby` has no `level=`: `data.index.map(func)` hands such keys over, and a
   level is named as a key. A list is always several keys, where pandas reads a list as long as the rows as one key of
   values unless all of them are columns: `[values]` passes them as one key.
-- **A `Series` key with the name of a column is refused**, where pandas answers `df.groupby(df["key"])`.
+- **A column handed as a `Series` stays a value**: `npg.groupby(df, df["key"])` aggregates `key` as well, where pandas
+  drops it. To group by a column of the frame, pass its name.
+- **Objects that do not compare are not sorted.** An `object` column of mixed kinds (`1` and `"1"`) as a key is refused
+  unless `sort=False`; pandas puts the numbers before the strings.
 - **Integer keys stay integers** where a `Series` key lacks a label of the data; pandas makes floats of them, and one
   key of two beyond 2**53. With `dropna=False` the index is of dtype `object`, the nan beside the integers.
 - **The columns are named by their labels.** A frame with `MultiIndex` columns is refused (flatten them:

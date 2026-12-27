@@ -28,6 +28,11 @@ from numpy_groupies.validation import (
     LABEL_OF_MISSING_NOT_UNSIGNED,
     LABELS_DO_NOT_FIT,
     LABELS_DTYPE_NOT_INTEGER,
+    VALUES_CONVERTED,
+    VALUES_MASKED,
+    VALUES_NOT_1D,
+    VALUES_NOT_ORDERED,
+    VALUES_OF_COLUMN_CONVERTED,
     byte_order_refusal,
 )
 
@@ -70,6 +75,11 @@ _NAMED_BY_THE_CALLER = [
 def _import_pandas():
     """pandas, imported by the rows that need it: without pandas these rows alone are skipped."""
     return pytest.importorskip("pandas")
+
+
+def _import_polars():
+    """polars, as ``_import_pandas``."""
+    return pytest.importorskip("polars")
 
 
 # a date or a duration of python or pandas in missing= is the one of numpy, the NaT of pandas a NaT, the NA of pandas
@@ -210,8 +220,15 @@ _REFUSED_VALUES = [
         np.array(["b", None, "a"], dtype=object),
         {"sort": True, "missing": ()},
         TypeError,
-        "not supported between",
+        re.escape(VALUES_NOT_ORDERED.partition("{")[0]),
         id="sort of uncomparable objects",
+    ),
+    pytest.param(
+        np.array(["b", None], dtype=np.dtypes.StringDType(na_object=None)),
+        {"sort": True, "missing": ()},
+        TypeError,
+        re.escape(VALUES_NOT_ORDERED.partition("{")[0]),
+        id="sort of strings and None",
     ),
     pytest.param(np.array([[1], "a"], dtype=object), {}, TypeError, "unhashable", id="unhashable objects"),
     pytest.param([[1, 2], [3, 4]], {}, ValueError, "1d", id="2d"),
@@ -264,6 +281,81 @@ def test_to_labels_of_dtype(impl, small_columns, small_column_labels, column, dt
     actual = impl.to_labels(small_columns[column], sort=sort, dtype=dtype, **_missing_kwargs(missing))
     assert actual.dtype == np.dtype(dtype)
     assert actual.tolist() == small_column_labels(column, sort, missing).tolist()
+
+
+_NAN = float("nan")
+_BIG = 2**53
+# what numpy would read as other values is read as the items; the values of a list and of a column of pandas or polars
+_VALUES_AS_THEY_ARE = [
+    pytest.param(lambda: ["b", _NAN, "a", _NAN], [1, -1, 0, -1], ["a", "b"], id="nan among strings"),
+    pytest.param(lambda: ["a\0", "a", "a\0"], [1, 0, 1], ["a", "a\0"], id="null character"),
+    pytest.param(lambda: [1.0, 1e300, 1, _NAN], [0, 1, 0, -1], [1.0, 1e300], id="large floats"),
+    pytest.param(
+        lambda: np.array([_BIG, _BIG + 1, _NAN], dtype=object), [0, 1, -1], [_BIG, _BIG + 1], id="large integers as objects"
+    ),
+    pytest.param(
+        lambda: list(np.array(["2021", "2020", "NaT"], dtype="M8[ns]")),
+        [1, 0, -1],
+        list(np.array(["2020", "2021"], dtype="M8[ns]")),
+        id="nanoseconds",
+    ),
+    pytest.param(lambda: _import_pandas().Series([_BIG, _BIG + 1], dtype="Int64"), [0, 1], [_BIG, _BIG + 1], id="Int64"),
+    pytest.param(lambda: _import_pandas().Series([1.5, None], dtype="Float64"), [0, -1], [1.5], id="Float64 with NA"),
+    # by their values, not in the order of the categories
+    pytest.param(lambda: _import_pandas().Categorical(["b", "a"], categories=["b", "a"]), [1, 0], ["a", "b"], id="Categorical"),
+    pytest.param(lambda: _import_polars().Series(["b", None, "a"]), [1, -1, 0], ["a", "b"], id="polars strings"),
+    pytest.param(lambda: _import_polars().Series([2, 1, 2]), [1, 0, 1], [1, 2], id="polars integers"),
+]
+
+
+@pytest.mark.parametrize(("make_values", "labels", "uniques"), _VALUES_AS_THEY_ARE)
+def test_to_labels_reads_values_as_they_are(impl, make_values, labels, uniques):
+    actual = impl.to_labels(make_values(), sort=True, return_uniques=True)
+    assert (actual.labels.tolist(), list(actual.uniques)) == (labels, uniques)
+
+
+# values numpy reads as other ones, which would share a label
+_CONVERTED_VALUES = [
+    pytest.param(lambda: [1, "1"], TypeError, VALUES_CONVERTED, id="number and string"),
+    pytest.param(lambda: [b"a", "a"], TypeError, VALUES_CONVERTED, id="bytes and string"),
+    pytest.param(lambda: [2**63 + 1, -1], TypeError, VALUES_CONVERTED, id="integers made floats"),
+    pytest.param(lambda: [_BIG + 1, _NAN], TypeError, VALUES_CONVERTED, id="large integer and nan"),
+    pytest.param(
+        lambda: [np.datetime64("2500-01-01", "D"), np.datetime64("2020-01-01", "ns")], TypeError, VALUES_CONVERTED, id="far dates"
+    ),
+    pytest.param(lambda: np.ma.array([1, 2], mask=[True, False]), NotImplementedError, VALUES_MASKED, id="masked array"),
+    pytest.param(
+        lambda: _import_pandas().Series([1, None], dtype="Int64"),
+        NotImplementedError,
+        VALUES_OF_COLUMN_CONVERTED.format(dtype="Int64"),
+        id="Int64 with NA",
+    ),
+    pytest.param(
+        lambda: _import_pandas().Categorical([1, None]),
+        NotImplementedError,
+        VALUES_OF_COLUMN_CONVERTED.format(dtype="category"),
+        id="integer categories with NA",
+    ),
+    pytest.param(
+        lambda: _import_polars().Series([1, None]),
+        NotImplementedError,
+        VALUES_OF_COLUMN_CONVERTED.format(dtype="Int64"),
+        id="polars integers with null",
+    ),
+    pytest.param(
+        lambda: _import_polars().Series([datetime.time(1), None]),
+        NotImplementedError,
+        VALUES_OF_COLUMN_CONVERTED.format(dtype="Time"),
+        id="polars times",
+    ),
+    pytest.param(lambda: [[1], [1, 2]], ValueError, VALUES_NOT_1D, id="lists of different lengths"),
+]
+
+
+@pytest.mark.parametrize(("make_values", "error", "message"), _CONVERTED_VALUES)
+def test_to_labels_refuses_converted_values(impl, make_values, error, message):
+    with pytest.raises(error, match=re.escape(message)):
+        impl.to_labels(make_values())
 
 
 def test_to_labels_dtype_is_intp_by_default(impl):

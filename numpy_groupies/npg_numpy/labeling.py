@@ -21,6 +21,7 @@ from numpy_groupies.labeling import (
     combine_dense_labels,
     find_missing_labeled,
     is_direct_span,
+    read_labeled_values,
     resolve_missing_values,
 )
 from numpy_groupies.npg_numpy.gather import unpack
@@ -37,7 +38,7 @@ from numpy_groupies.validation import (
     LABELS_DTYPE_NOT_INTEGER,
     LABELS_NOT_1D,
     LABELS_NOT_INTEGER,
-    VALUES_NOT_1D,
+    VALUES_NOT_ORDERED,
     OutOfRangeError,
     check_requested_byte_order,
     is_integer_dtype,
@@ -152,6 +153,10 @@ def to_labels(
     be hashable, and comparable only for ``sort``. What python calls equal shares a label (``1``, ``1.0``,
     ``True``); with ``missing=()`` ``None`` and ``np.nan`` have a label each.
 
+    Values numpy would read as other ones are refused: a masked array and a column of pandas or polars of integers
+    with a missing value or of times with a ``NotImplementedError``, a list of mixed kinds (``[1, "1"]``, integers
+    beyond 2**53 beside a nan) with a ``TypeError``. A categorical column is sorted by its values, not its categories.
+
     The labels are of ``dtype`` (``intp`` by default); a dtype too narrow for the number of values is an
     ``OutOfRangeError`` (an ``OverflowError``), and so is an unsigned one where a value is in no group; one that is
     no integer dtype a ``TypeError``, one of a non-native byte order a ``ValueError``.
@@ -159,11 +164,10 @@ def to_labels(
     # the dtype asked for before the values, as in aggregate(); the values in native byte order, as those of
     # aggregate()
     labels_dtype = label_dtype(dtype)
-    arr = cast_into_native_order(np.asanyarray(values))
-    if arr.ndim != 1:
-        raise ValueError(VALUES_NOT_1D)
+    arr = read_labeled_values(values)
     check_label_room(arr.shape[0], labels_dtype)
-    if arr.dtype.kind == "O":
+    # (numpy's variable-width strings among the objects: ``np.unique`` misplaces their missing ones)
+    if arr.dtype.kind in "TO":
         labels, first_index = _label_objects(arr)
     else:
         # the strings are told apart by their bytes, which numpy sorts faster
@@ -239,8 +243,12 @@ def argsort_values(values: npt.NDArray[Any]) -> npt.NDArray[np.intp]:
     equal (two sets, two records with a nan): they keep the stable sort, in the order they come, and so do strings,
     for which numpy has no vector loop.
     """
-    if values.dtype.kind in "OVU":
-        stable_order: npt.NDArray[np.intp] = np.argsort(values, kind="stable")
+    if values.dtype.kind in "OTVU":
+        try:
+            stable_order: npt.NDArray[np.intp] = np.argsort(values, kind="stable")
+        except (TypeError, ValueError, OverflowError) as error:
+            # objects that do not compare (a missing one of the strings: a ``ValueError``)
+            raise TypeError(VALUES_NOT_ORDERED.format(error=error)) from error
         return stable_order
     if values.dtype.kind in "mM":
         # numpy sorts dates and durations without its vector loops, their ticks with them: the NaT, the smallest
@@ -257,7 +265,7 @@ def _rank_of(order: npt.NDArray[np.intp]) -> npt.NDArray[np.intp]:
     return rank
 
 
-def _label_objects(values: npt.NDArray[np.object_]) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
+def _label_objects(values: npt.NDArray[Any]) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
     """Labels of an object array and the first row of each, by one dict pass (numpy can only sort objects)."""
     rows = values.shape[0]
     first_rows: dict[Any, int] = {}

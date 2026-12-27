@@ -11,7 +11,6 @@ import pytest
 import numpy_groupies as npg
 from numpy_groupies.tests.helpers import compose_missing_words
 from numpy_groupies.validation import (
-    GROUPBY_KEY_NAME_TAKEN,
     GROUPBY_KEY_NOT_TAKEN,
     GROUPBY_POLARS_NOT_EAGER,
     GROUPBY_RESULT_NAME_TAKEN,
@@ -182,14 +181,9 @@ def test_series_groupby(frame):
 
 
 ORDERS = pl.DataFrame({"x": [5, 10], "k": [0, 1]})
-# a Series of another length; one of the name of a column, be it that column or not; two columns of
-# one name in the result; a tuple, which polars reads as several names and pandas as one
+# a Series of another length; two columns of one name in the result, as polars refuses them; a tuple, which polars reads as several names and pandas as one
 _KEYS_REFUSED = [
     pytest.param(ORDERS, pl.Series("c", [0, 0, 1]), ValueError, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2), id="length"),
-    pytest.param(ORDERS, ORDERS["k"], ValueError, GROUPBY_KEY_NAME_TAKEN.format(name="k"), id="column as a Series"),
-    pytest.param(
-        ORDERS["x"], pl.Series("x", [1, 2]), ValueError, GROUPBY_KEY_NAME_TAKEN.format(name="x"), id="name of the values"
-    ),
     pytest.param(
         ORDERS.rename({"k": "size"}), "size", ValueError, GROUPBY_RESULT_NAME_TAKEN.format(name="size"), id="key named size"
     ),
@@ -201,6 +195,22 @@ _KEYS_REFUSED = [
 def test_groupby_refuses_key(data, by, error, message):
     with pytest.raises(error, match=re.escape(message)):
         npg.groupby(data, by).size()
+
+
+def test_groupby_series_key_named_as_a_column():
+    """The Series is the keys and the column a value: refused where the result has both under the one name."""
+    grouped = npg.groupby(ORDERS, ORDERS["k"] > 0)
+    assert grouped["x"].sum().to_dict(as_series=False) == {"k": [False, True], "x": [5, 10]}
+    assert grouped.size().to_dict(as_series=False) == {"k": [False, True], "size": [1, 1]}
+    with pytest.raises(pl.exceptions.DuplicateError):
+        ORDERS.group_by(ORDERS["k"] > 0).agg(pl.col("k").sum())
+    with pytest.raises(ValueError, match=re.escape(GROUPBY_RESULT_NAME_TAKEN.format(name="k"))):
+        grouped.agg({"k": "sum"})
+
+
+def test_groupby_size_of_series_is_named_size():
+    actual = npg.groupby(ORDERS["x"], ORDERS["k"]).size()
+    assert actual.to_dict(as_series=False) == {"k": [0, 1], "size": [1, 1]}
 
 
 def test_groupby_list_of_strings_and_nan():

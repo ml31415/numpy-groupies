@@ -296,6 +296,16 @@ MULTI_ARANGE_NEGATIVE_COUNT = "multi_arange takes no negative count, got {count}
 # the labeling of values, and of several label vectors combined
 VALUES_NOT_1D = "the values must be a 1d array."
 TO_LABELS_VALUES_NOT_1D = f"to_labels: {VALUES_NOT_1D}"
+VALUES_MASKED = "a masked array is not labeled: fill the masked values or drop them."
+VALUES_CONVERTED = (
+    "the list holds values of mixed kinds, or numbers or dates that no dtype holds together: numpy reads them as other "
+    "values. Pass an array of dtype object."
+)
+VALUES_OF_COLUMN_CONVERTED = (
+    "a column of the dtype {dtype} is read as other values by numpy (integers with a missing value as floats, times "
+    "without their nanoseconds): convert the column."
+)
+VALUES_NOT_ORDERED = "the values have no order ({error}); sort=False takes them in the order they appear."
 TO_LABELS_REFUSED = "to_labels: {error}"
 TO_LABELS_NOT_COMPILED = "to_labels: no labeling of {dtype!r} values in jitted code."
 TO_LABELS_DTYPE_NOT_INTEGER = "to_labels: the dtype of the labels must be a numpy integer type, got {dtype}."
@@ -360,33 +370,17 @@ LABEL_KEYS_LENGTHS = (
 LABEL_KEYS_NOT_LABELS = (
     "label_keys: label=False takes keys that are group labels - integers from 0 on, none of them missing."
 )
-LABEL_KEYS_NOT_ORDERED = (
-    "label_keys: the keys have no order ({error}); sort=False groups them in the order they appear."
-)
 GROUPBY_COLUMN_NOT_FOUND = "Column not found: {name!r}"
 GROUPBY_KEY_NOT_TAKEN = (
     "groupby: {key} is no key; a key is a name the data has, or the keys themselves, one value per row (an array or a "
     "Series), and a list is several keys."
 )
-GROUPBY_KEY_MASKED = (
-    "groupby: {key} is a masked array, which is not taken as keys; fill the masked rows with a key or drop them."
-)
-GROUPBY_KEY_DTYPE_NOT_TAKEN = (
-    "groupby: {key} has the dtype {dtype}, which is not taken as keys here; convert it to an array of a numpy dtype."
-)
-GROUPBY_KEY_ITEMS_CONVERTED = (
-    "groupby: {key} is a list of mixed kinds, or of numbers or dates no dtype holds together, read by numpy as other "
-    "values; pass an array of dtype object."
-)
 GROUPBY_KEY_NAME_AMBIGUOUS = (
-    "groupby: {name!r} is the name of more than one column or level of the index; pass the keys themselves as an array."
-)
-GROUPBY_KEY_NAME_TAKEN = (
-    "groupby: the Series key {name!r} has the name of a column of the data; pass the name for the column itself, or "
-    "rename the Series where it is another key."
+    "groupby: {name!r} is the name of more than one column or level of the index; pass the keys themselves."
 )
 GROUPBY_RESULT_NAME_TAKEN = (
-    "groupby: the result has two columns named {name!r}, one of them a key; give the key or the result another name."
+    "groupby: the result has two columns named {name!r}, one of them a key; give the key or the result another name "
+    "(rename a Series that is the key, or pass its to_numpy())."
 )
 GROUPBY_COLUMNS_NESTED = (
     "groupby: columns of a MultiIndex are not taken; flatten them first (data.columns = data.columns.to_flat_index())."

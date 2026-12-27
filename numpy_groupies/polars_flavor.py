@@ -14,7 +14,7 @@ numpy arrays, which know the one missing value.  ``skipna`` decides about both.
 
 from __future__ import annotations
 
-from collections.abc import Hashable, Iterable, Sequence
+from collections.abc import Hashable
 from typing import Any
 
 import numpy as np
@@ -28,13 +28,12 @@ from numpy_groupies.grouping import (
     Grouping,
     GroupingFunctions,
     KeyColumn,
-    compose_key_names,
-    is_code_missing,
+    compose_result_names,
     read_package_functions,
-    resolve_positional_keys,
+    read_positional_keys,
 )
 from numpy_groupies.labeling import find_missing_labeled
-from numpy_groupies.validation import GROUPBY_KEY_NAME_TAKEN, GROUPBY_POLARS_NOT_EAGER
+from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER
 
 __all__ = ["PolarsFrame", "groupby"]
 
@@ -68,7 +67,14 @@ def _compose_key(name: Hashable, keys: pl.Series) -> KeyColumn:
         positions = pl.Series(uniques, dtype=pl.Int64)
         return categories.gather(pl.when(positions >= 0).then(positions).otherwise(None))
 
-    return KeyColumn(name, codes, restore=restore, is_missing=is_code_missing)
+    return KeyColumn(name, codes, restore=restore, missing=-1)
+
+
+def _restore_objects(uniques: npt.NDArray[Any]) -> npt.NDArray[np.object_]:
+    """The keys among objects as polars reads them: a missing one, a nan among strings as well, is its null."""
+    keys = uniques.astype(object)
+    keys[find_missing_labeled(uniques)] = None
+    return keys
 
 
 class PolarsFrame(Frame["pl.DataFrame"]):
@@ -90,12 +96,9 @@ class PolarsFrame(Frame["pl.DataFrame"]):
 
     def _get_result_name(self, name: Hashable) -> str:
         """The name a column has in the answer: the values of a ``Series`` have the one of the ``Series``."""
-        if isinstance(self._data, pl.Series):
+        if name == SERIES_COLUMN and isinstance(self._data, pl.Series):
             return self._data.name or _UNNAMED_VALUES
         return str(name)
-
-    def check_result_names(self, key_names: Sequence[Hashable], column_names: Iterable[Hashable] = ()) -> None:
-        super().check_result_names(key_names, map(self._get_result_name, column_names))
 
     def count_rows(self) -> int:
         return len(self._data)
@@ -111,15 +114,9 @@ class PolarsFrame(Frame["pl.DataFrame"]):
         if not self._is_series and self.has_column(by):
             return _compose_key(by, self._get_column(by))
         if isinstance(by, pl.Series):
-            if by.name in map(self._get_result_name, self.list_columns()):
-                raise ValueError(GROUPBY_KEY_NAME_TAKEN.format(name=by.name))
             return _compose_key(by.name or None, by)
-        keys = resolve_positional_keys(by)
-        if keys.dtype.kind == "O":
-            # a nan among strings is no string to polars, and None is its null
-            keys = keys.copy()
-            keys[find_missing_labeled(keys)] = None
-        return KeyColumn(None, keys)
+        keys = read_positional_keys(by)
+        return KeyColumn(None, keys, restore=_restore_objects if keys.dtype.kind in "TO" else None)
 
     def get_values(self, name: Hashable) -> npt.NDArray[Any]:
         column = self._get_column(name)
@@ -134,13 +131,10 @@ class PolarsFrame(Frame["pl.DataFrame"]):
     def build_result(
         self, grouping: Grouping, columns: dict[Hashable, npt.NDArray[Any]], *, as_column: bool
     ) -> pl.DataFrame:
-        series: list[pl.Series] = []
-        for name, key in zip(compose_key_names(grouping.names), grouping.keys):
-            series.append(pl.Series(str(name), key))
-        for name, values in columns.items():
-            # polars reads a masked answer (strings with missing ones) with a null where it is masked
-            series.append(pl.Series(self._get_result_name(name), values))
-        return pl.DataFrame(series)
+        names = compose_result_names(grouping.names, map(self._get_result_name, columns))
+        # polars reads a masked answer (strings with missing ones) with a null where it is masked
+        values = [*grouping.keys, *columns.values()]
+        return pl.DataFrame([pl.Series(str(name), column) for name, column in zip(names, values)])
 
 
 def groupby(
