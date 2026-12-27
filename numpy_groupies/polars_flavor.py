@@ -32,7 +32,7 @@ from numpy_groupies.grouping import (
     read_package_functions,
     resolve_positional_keys,
 )
-from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER
+from numpy_groupies.validation import GROUPBY_KEY_NAME_TAKEN, GROUPBY_POLARS_NOT_EAGER
 
 __all__ = ["PolarsFrame", "groupby"]
 
@@ -86,6 +86,12 @@ class PolarsFrame(Frame["pl.DataFrame"]):
             return [SERIES_COLUMN]
         return list(self._data.columns)
 
+    def _list_value_names(self) -> list[str]:
+        """The names the columns have in the answer."""
+        if isinstance(self._data, pl.Series):
+            return [self._data.name or _UNNAMED_VALUES]
+        return list(self._data.columns)
+
     def count_rows(self) -> int:
         return len(self._data)
 
@@ -100,6 +106,9 @@ class PolarsFrame(Frame["pl.DataFrame"]):
         if not self._is_series and self.has_column(by):
             return _compose_key(by, self._get_column(by))
         if isinstance(by, pl.Series):
+            # polars does not tell whether it is that column, and an answer has one column of a name
+            if by.name in self._list_value_names():
+                raise ValueError(GROUPBY_KEY_NAME_TAKEN.format(name=by.name))
             return _compose_key(by.name or None, by)
         return KeyColumn(None, resolve_positional_keys(by))
 
@@ -121,7 +130,7 @@ class PolarsFrame(Frame["pl.DataFrame"]):
             series.append(pl.Series(f"key_{position}" if name is None else str(name), key))
         for name, values in columns.items():
             if name == SERIES_COLUMN:
-                name = self._data.name if isinstance(self._data, pl.Series) and self._data.name else _UNNAMED_VALUES
+                (name,) = self._list_value_names()
             # polars reads a masked answer (strings with missing ones) with a null where it is masked
             series.append(pl.Series(str(name), values))
         return pl.DataFrame(series)

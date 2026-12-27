@@ -360,8 +360,16 @@ LABEL_KEYS_LENGTHS = (
 LABEL_KEYS_NOT_LABELS = "label_keys: label=False takes keys that are group labels - integers from 0 on."
 GROUPBY_COLUMN_NOT_FOUND = "Column not found: {name!r}"
 GROUPBY_KEY_NOT_TAKEN = (
-    "groupby: {by!r} is no key; a key is a name (of a column, or of a level of the index of pandas) or the keys "
-    "themselves, one per row (an array, a Series, an Index), and a list is several keys."
+    "groupby: {by!r} is no key; a key is a name the data has, or the keys themselves, one per row (an array or a "
+    "Series), and a list is several keys."
+)
+GROUPBY_KEY_NAME_AMBIGUOUS = (
+    "groupby: {name!r} is the name of more than one column or level of the index; pass the keys themselves, as a "
+    "Series or an array."
+)
+GROUPBY_KEY_NAME_TAKEN = (
+    "groupby: the Series key {name!r} has the name of a column of the data; pass the name for the column itself, or "
+    "rename the Series where it is another key."
 )
 GROUPBY_FUNCTION_UNKNOWN = "groupby: unknown function {func!r}; known are {known}."
 GROUPBY_TYPE_UNKNOWN = "groupby: no grouping of a {type_name}; a mapping of arrays, a pandas or a polars object is."

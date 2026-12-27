@@ -50,6 +50,8 @@ as well, with these differences:
   the ranks polars gives its values.
 - The answer of `size()` is a column named `size`.
 - **A tuple is a name**, as in pandas: polars reads it as several names, here a list is several keys.
+- **A `Series` key has a name no column has.** `npg.groupby(df, df["key"])` is refused: pass the name `"key"`, or rename
+  the `Series` where it is another key.
 
 ## Without pandas
 
@@ -61,8 +63,7 @@ g["x"].sum()
 # {'key': array(['a', 'b'], dtype='<U1'), 'x': array([2., 4.])}
 ```
 
-Its columns have one length, as the ones of a frame: a column of another length is refused when the keys are labeled,
-whether it is asked for or not.
+Its columns have one length, as the ones of a frame, whether they are asked for or not; a scalar stands for every row.
 
 A missing string (`None`, or a `nan` in an object array) is skipped as in a frame. Where a group answers a missing
 string (`first`, `last`, `min`, `max`), the column is a masked array of numpy strings, masked at those groups:
@@ -89,13 +90,15 @@ Beside it the package has the names a pandas user looks for: `npg.agg` is `npg.a
 
 ## The keys
 
-`by` is one key or a list of keys; a list is always several keys. Every key has one value per row of the data, and a
-key of another length is refused when the keys are labeled.
+`by` is one key or a list of keys; a list is always several keys. Every key has one value per row of the data: one of
+another length is refused when the keys are labeled, by every answer alike and with both lengths named. A column that is
+a key is not among the values, be it given by its name or, for pandas, as the column itself (`df["key"]`).
 
 | Key | How it is read |
 | --- | -------------- |
-| A name | the column of that name; of pandas also a level of the index by its name, the only names a `Series` has. A name of a column and of a level alike is refused, as pandas refuses it. A tuple is a name |
-| A pandas `Series` | by its index, as pandas reads it: aligned to the rows of the data (`key.reindex(data.index)`), so that a row whose label the key lacks has a missing key; a key of duplicate labels is refused unless its index equals the one of the data |
+| A name | the column of that name; of pandas also a level of the index by its name, the only names a `Series` has. A name of more than one column or level is refused. A tuple is a name |
+| A pandas `Series`, for pandas data | by its index, as pandas reads it: aligned to the rows of the data (`key.reindex(data.index)`), so that a row whose label the key lacks has a missing key; a key of duplicate labels is refused unless its index equals the one of the data |
+| A pandas `Series`, for a mapping or polars data | by position, as an array: there is no index to align it with |
 | A pandas `Index` | by position; a `MultiIndex` as one key of its tuples, as pandas groups by it |
 | An array (of numpy, of pandas as a `pd.Categorical`, a `pl.Series`, ...) | by position; an array of pandas in its dtype, as an `Index` of it |
 | Anything else | refused with a `KeyError` that says what a key is: a name that is no column (or level), a callable, a dict, a `pd.Grouper`, an array of two dimensions |
@@ -106,8 +109,6 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
 
 - Nothing is labeled before the first answer is asked for (the selection `g["x"]` included), and the labels are kept:
   hold on to `g` and every further answer reuses them. A new `df.npg.groupby(...)` labels anew.
-- A key has one value per row of the data (a `Series` once it is read by its index): a key of another length is
-  refused there, for every answer alike, with both lengths named.
 - Integer and boolean keys from zero on are group labels already and are taken as they are - the categorical columns of
   pandas through their codes. The labels no row has are left out of the answer. Several such keys are combined without a
   labeling as long as their combinations are not far more than the rows.
@@ -125,7 +126,7 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
 | Missing keys (nan, NaT, None, `NA`) | the rows are left out; `dropna=False` gives them a group, the last one when sorted |
 | Categorical keys | ordered by their categories, the answer keeps the categorical index; only the categories that occur are groups (`observed=True`) |
 | Several keys | a `MultiIndex` |
-| The keys | a column or a level of the index by its name, a `Series` by its index, an `Index` or an array by position, a `MultiIndex` by its tuples (see [The keys](#the-keys)) |
+| The keys | columns or levels of the index by their names, a `Series` by its index, an `Index` or an array by position, a `MultiIndex` by its tuples (see [The keys](#the-keys)) |
 | `std`, `var` | `ddof=1` - `npg.std` itself keeps `ddof=0` |
 | `count` | the values that are not missing; `size` counts the rows |
 | Missing strings (`None`, `nan`, `NA`) | the rows are skipped for that column alone, as the nans of numbers: `first`, `last`, `min`, `max` answer the other strings, and a missing value (`nan` in a `str` column) where a group has none; `count` and `nunique` count the others. `skipna=False`: `first` and `last` answer the missing value where the first or last row of the group has it, `nunique` counts it as one more value (`nunique(dropna=False)`) |
@@ -155,6 +156,9 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
   and a `pd.Grouper` are refused, and `groupby` has no `level=`: `data.index.map(func)` hands such keys over, and a
   level is named as a key. A list is always several keys, where pandas reads a list as long as the rows as one key of
   values unless all of them are columns: `np.asarray(values)` passes them as one key.
+- **A `Series` is a column only of the frame it was taken from.** For `part = df[:100]`, `df["key"]` is a key beside the
+  column `key` of `part`, which stays among the values, as it does for `part = df[mask]`; pandas 3 takes it out of the
+  values for the slice, and leaves it for the mask.
 
 ## Speed
 

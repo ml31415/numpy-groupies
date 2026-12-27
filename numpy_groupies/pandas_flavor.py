@@ -10,7 +10,7 @@ as pandas answers its own groupby.  What differs is said in ``docs/pandas.md``.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Sequence
 from typing import Any
 
 import numpy as np
@@ -26,9 +26,11 @@ from numpy_groupies.grouping import (
     KeyColumn,
     SizeColumn,
     is_code_missing,
+    is_hashable,
     read_package_functions,
     resolve_positional_keys,
 )
+from numpy_groupies.validation import GROUPBY_KEY_NAME_AMBIGUOUS
 
 __all__ = ["PandasFrame", "groupby"]
 
@@ -64,6 +66,21 @@ def _compose_strings(values: np.ma.MaskedArray[Any, Any]) -> Any:
     return pd.Series(values.data).mask(np.ma.getmaskarray(values)).array
 
 
+def _is_same_memory(left: pd.Series, right: pd.Series) -> bool:
+    """Whether two series are the same values in memory, told without a look at the values."""
+    dtype = left.dtype
+    if dtype != right.dtype or len(left) != len(right):
+        return False
+    if isinstance(dtype, np.dtype):
+        arrays = left.to_numpy(), right.to_numpy()
+    elif isinstance(dtype, (pd.DatetimeTZDtype, pd.PeriodDtype)):
+        # (pandas wraps these anew at every access)
+        arrays = left.array.view("i8"), right.array.view("i8")
+    else:
+        return left.array is right.array
+    return bool(arrays[0].ctypes.data == arrays[1].ctypes.data and arrays[0].strides == arrays[1].strides)
+
+
 class PandasFrame(Frame[Any]):
     """The frame of a ``DataFrame``, or of a ``Series`` as its only column."""
 
@@ -80,23 +97,40 @@ class PandasFrame(Frame[Any]):
     def has_column(self, name: Any) -> bool:
         if self._is_series:
             return isinstance(name, str) and name == SERIES_COLUMN
-        return isinstance(name, Hashable) and name in self._data.columns
+        return is_hashable(name) and name in self._data.columns
+
+    def _is_column(self, key: Any) -> bool:
+        """Whether a key is a column of the frame itself, ``df["k"]``.  A ``Series`` that has only the name of a
+        column is another key."""
+        if not isinstance(key, pd.Series) or not self.has_column(key.name):
+            return False
+        column = self._data[key.name]
+        # (several columns of one name are a frame)
+        return column.ndim == 1 and _is_same_memory(key, column) and key.index.equals(column.index)
+
+    def list_key_columns(self, by: Sequence[Any]) -> list[Hashable]:
+        return super().list_key_columns([key.name if self._is_column(key) else key for key in by])
 
     def get_key(self, by: Any) -> KeyColumn:
         # a key as pandas reads it: a column, a level of the index by its name, a Series by its index, a
         # MultiIndex as one key of its tuples, an Index, an array of pandas (of its dtype) and the other keys
         # themselves by position
-        if not self._is_series and self.has_column(by):
-            # a name of a column and of a level of the index alike is refused, in pandas' words (its own check)
-            self._data._check_label_or_level_ambiguity(by)
-            return _compose_key(by, self._data[by])
+        index = self._data.index
         # (None is the name of an unnamed level, and no key)
-        if by is not None and pd.api.types.is_hashable(by) and by in self._data.index.names:
-            by = self._data.index.get_level_values(by)
-        elif isinstance(by, pd.Series) and not by.index.equals(self._data.index):
+        n_levels = list(index.names).count(by) if by is not None and is_hashable(by) else 0
+        is_column = not self._is_series and self.has_column(by)
+        # (several columns of one name are a frame)
+        if is_column + n_levels > 1 or (is_column and self._data[by].ndim != 1):
+            raise ValueError(GROUPBY_KEY_NAME_AMBIGUOUS.format(name=by))
+        if is_column:
+            return _compose_key(by, self._data[by])
+        if n_levels:
+            # (an index of one level reads an int as a position, though it is its name)
+            by = index.get_level_values(by) if isinstance(index, pd.MultiIndex) else index
+        elif isinstance(by, pd.Series) and not by.index.equals(index):
             # the rows of a label the key lacks have a missing key; a key of duplicate labels is refused by
             # pandas, as by its own groupby
-            by = by.reindex(self._data.index)
+            by = by.reindex(index)
         elif isinstance(by, pd.api.extensions.ExtensionArray):
             by = pd.Index(by)
         if isinstance(by, pd.MultiIndex):

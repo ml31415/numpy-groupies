@@ -10,7 +10,6 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies.grouping import KeyColumn, label_keys, read_package_functions
-from numpy_groupies.tests.helpers import GROUPBY_ACCESSORS
 from numpy_groupies.validation import (
     COMBINED_LABELS_TOO_MANY,
     FUNCTION_TAKES_NO_ARGUMENT,
@@ -249,56 +248,56 @@ def test_groupby_refuses_bad_input():
         npg.groupby(keys, list(keys), label=False).size()
 
 
-# keys that have not one value per row of the mapping, refused when they are labeled
-_KEYS_OF_ANOTHER_LENGTH = [
+def test_groupby_mapping_leaves_other_columns_alone():
+    """The rows are counted without a look into a column nobody asked for: lists of different lengths make no array."""
+    data = {"k": [0, 1, 1], "x": [1, 2, 3], "tags": [["a"], ["b", "c"], []], "unit": "cm"}
+    actual = npg.groupby(data, "k")["x"].sum()
+    assert {name: values.tolist() for name, values in actual.items()} == {"k": [0, 1], "x": [1, 5]}
+
+
+# every column and every key has one value per row, whether the groupby asks for the column or not
+_OTHER_LENGTHS = [
+    pytest.param({"x": [5, 10]}, np.zeros(3), ValueError, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2), id="key"),
+    pytest.param({"x": [5, 10]}, [[0, 1], [0, 0, 1]], ValueError, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2), id="second key"),
+    pytest.param({"k": [0, 0, 1], "x": np.ones(2)}, "k", ValueError, LABEL_KEYS_LENGTHS.format(length=2, n_rows=3), id="column"),
     pytest.param(
-        {"x": np.array([5, 10])},
-        np.array(["web", "web", "store", "store"]),
-        ValueError,
-        LABEL_KEYS_LENGTHS.format(length=4, n_rows=2),
-        id="4 keys for 2 rows",
-    ),
-    pytest.param(
-        {"x": [5, 10], "k": [0, 1]},
-        ["k", np.array([0, 0, 1])],
-        ValueError,
-        LABEL_KEYS_LENGTHS.format(length=3, n_rows=2),
-        id="a name and 3 keys for 2 rows",
-    ),
-]
-# the columns of one dimension of a mapping have one length, as the ones of a frame: a column of another length
-# than the first is refused when the keys are labeled, whether the groupby asks for it or not
-_COLUMNS_OF_ANOTHER_LENGTH = [
-    pytest.param(
-        {"x": [5, 10], "k": [0, 0, 1]}, "k", ValueError, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2), id="a key column of 3"
-    ),
-    pytest.param(
-        {"k": [0, 0, 1], "x": [5, 10]}, "k", ValueError, LABEL_KEYS_LENGTHS.format(length=2, n_rows=3), id="a column of 2"
-    ),
-    pytest.param(
-        {"k": [0, 0, 1], "y": [1, 2, 3], "x": [5, 10]},
-        "k",
-        ValueError,
-        LABEL_KEYS_LENGTHS.format(length=2, n_rows=3),
-        id="a column not asked for",
+        {"k": [0], "x": [["a"], ["b", "c"]]}, "k", ValueError, LABEL_KEYS_LENGTHS.format(length=2, n_rows=1), id="lists"
     ),
 ]
-# what is neither a name of a column nor the keys themselves, told as the frames tell it: a name not found, a tuple
-# (a name, as pandas reads it), the values of a list (a list is several keys)
+# what is neither a name of the data nor the keys themselves, one per row: the rule the three frames share
 _KEYS_NOT_TAKEN = [
     pytest.param({"x": [5, 10]}, "y", KeyError, GROUPBY_KEY_NOT_TAKEN.format(by="y"), id="name not found"),
-    pytest.param({"x": [5, 10]}, ("u", "v"), KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=("u", "v")), id="tuple"),
-    pytest.param({"x": [5, 10]}, [0, 1], KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=0), id="list of values"),
+    pytest.param({"x": [5, 10]}, ("u", "v"), KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=("u", "v")), id="tuple, a name"),
+    pytest.param({"x": [5, 10]}, ([1], [2]), KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=([1], [2])), id="tuple no name can be"),
+    pytest.param({"x": [5, 10]}, [0, 1], KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=0), id="list of values, several keys"),
+    pytest.param({"x": [5, 10]}, [[[1], [1, 2]]], KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=[[1], [1, 2]]), id="uneven lists"),
+    pytest.param({"x": [5, 10]}, np.eye(1), KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=np.eye(1)), id="2-D array"),
+    pytest.param({"x": [5, 10], "k": 0}, "k", KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=0), id="column of a scalar"),
 ]
 
 
-@pytest.mark.parametrize("accessor", GROUPBY_ACCESSORS)
-@pytest.mark.parametrize(
-    ("data", "by", "error", "message"), [*_KEYS_OF_ANOTHER_LENGTH, *_COLUMNS_OF_ANOTHER_LENGTH, *_KEYS_NOT_TAKEN]
-)
-def test_groupby_refuses_key_or_column(data, by, error, message, accessor):
-    grouped = npg.groupby(data, by)
+@pytest.mark.parametrize(("data", "by", "error", "message"), [*_OTHER_LENGTHS, *_KEYS_NOT_TAKEN])
+def test_groupby_refuses_key_or_column(data, by, error, message):
     with pytest.raises(error, match=re.escape(message)):
+        npg.groupby(data, by).size()
+
+
+@pytest.mark.parametrize(
+    "accessor",
+    [
+        pytest.param(lambda grouped: grouped.size(), id="size"),
+        pytest.param(lambda grouped: grouped.ngroups, id="ngroups"),
+        pytest.param(lambda grouped: grouped.grouping, id="grouping"),
+        pytest.param(lambda grouped: grouped["x"], id="selection"),
+        pytest.param(lambda grouped: grouped.sum(), id="sum"),
+        pytest.param(lambda grouped: grouped.agg("size"), id="agg size"),
+        pytest.param(lambda grouped: grouped.agg(total=("x", "sum")), id="agg named"),
+    ],
+)
+def test_groupby_checks_keys_for_every_accessor(accessor):
+    """``size`` does not answer what ``sum`` refuses."""
+    grouped = npg.groupby({"x": [5, 10]}, np.array([0, 0, 1]))
+    with pytest.raises(ValueError, match=re.escape(LABEL_KEYS_LENGTHS.format(length=3, n_rows=2))):
         accessor(grouped)
 
 

@@ -10,7 +10,8 @@ binds (``bind_groupby``, ``GroupingFunctions``).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence, Sized
+from collections.abc import Set as AbstractSet
 from typing import Any, Generic, NamedTuple, Self, TypeVar, cast
 
 import numpy as np
@@ -135,11 +136,35 @@ def is_code_missing(codes: npt.NDArray[Any]) -> npt.NDArray[np.bool_]:
 def resolve_positional_keys(by: Any) -> npt.NDArray[Any]:
     """The keys themselves, read by position: one item of ``by`` that is no name of the frame, taken where numpy
     reads it as one dimension.  A tuple is a name, as pandas reads it, and anything else (a callable, a dict, a
-    name not found) is no key."""
-    keys = None if isinstance(by, tuple) else np.asarray(by)
+    name not found, lists of different lengths) is no key."""
+    try:
+        keys = None if isinstance(by, tuple) else np.asarray(by)
+    except ValueError:
+        # lists of different lengths
+        keys = None
     if keys is None or keys.ndim != 1:
         raise KeyError(GROUPBY_KEY_NOT_TAKEN.format(by=by))
     return keys
+
+
+def is_hashable(name: Any) -> bool:
+    """Whether the name can be one of a column: a tuple is only where its items are."""
+    try:
+        hash(name)
+    except TypeError:
+        return False
+    return True
+
+
+def _count_column_rows(column: Any) -> int | None:
+    """The rows of a column of a mapping, read without converting it; None of what numpy reads as one item, which
+    has no rows: a scalar, a string, a set, a dict, an object without a length."""
+    shape = getattr(column, "shape", None)
+    if shape is not None:
+        return int(shape[0]) if len(shape) else None
+    if isinstance(column, (str, bytes, AbstractSet, Mapping)) or not isinstance(column, Sized):
+        return None
+    return len(column)
 
 
 class SizeColumn(str):
@@ -363,6 +388,10 @@ class Frame(Generic[TResult]):
         """The key column of one item of ``by``: the name of a column, or the keys themselves."""
         raise NotImplementedError
 
+    def list_key_columns(self, by: Sequence[Any]) -> list[Hashable]:
+        """The names of the columns among the items of ``by``: a column that is a key is no value."""
+        return [key for key in by if self.has_column(key)]
+
     def get_values(self, name: Hashable) -> npt.NDArray[Any]:
         """The values of a column as an array ``aggregate`` takes."""
         raise NotImplementedError
@@ -396,9 +425,9 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
         return list(self._data)
 
     def count_rows(self) -> int | None:
-        # the length every column of one dimension has, as the columns of a frame have one; a scalar is broadcast
-        # by ``aggregate``, and a mapping of no column of one dimension does not tell the rows
-        lengths = [int(shape[0]) for shape in map(np.shape, self._data.values()) if len(shape) == 1]
+        # the length every column has, as the columns of a frame have one; one without rows does not count: a scalar
+        # is broadcast by ``aggregate``, which refuses what it does not take where the column is asked for
+        lengths = [length for length in map(_count_column_rows, self._data.values()) if length is not None]
         if not lengths:
             return None
         for length in lengths[1:]:
@@ -406,11 +435,13 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
         return lengths[0]
 
     def has_column(self, name: Any) -> bool:
-        return isinstance(name, Hashable) and name in self._data
+        return is_hashable(name) and name in self._data
 
     def get_key(self, by: Any) -> KeyColumn:
         if self.has_column(by):
-            return KeyColumn(by, np.asarray(self._data[by]))
+            values = self._data[by]
+            # (a tuple is a name among the keys, and values as a column)
+            return KeyColumn(by, resolve_positional_keys(list(values) if isinstance(values, tuple) else values))
         return KeyColumn(None, resolve_positional_keys(by))
 
     def get_values(self, name: Hashable) -> npt.NDArray[Any]:
@@ -594,7 +625,7 @@ class GroupBy(Generic[TResult]):
         """The selected columns - without a selection every column that is no key, numeric where asked."""
         if self._selection is not None:
             return list(self._selection)
-        key_names = [by for by in self._by if self._frame.has_column(by)]
+        key_names = self._frame.list_key_columns(self._by)
         names = [name for name in self._frame.list_columns() if name not in key_names]
         if numeric_only:
             names = [name for name in names if self._frame.is_numeric(name)]

@@ -118,7 +118,6 @@ _SCRIPT_WITHOUT_PANDAS_AND_POLARS = textwrap.dedent(
     assert grouped["k"].tolist() == [0, 1] and grouped["x"].tolist() == [3.0, 3.0]
     refused = [
         ({"x": [1.0, 2.0]}, [[0, 0, 1]], ValueError, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2)),
-        ({"x": [1.0, 2.0], "k": [0, 0, 1]}, "k", ValueError, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2)),
         ({"x": [1.0, 2.0]}, ("u", "v"), KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=("u", "v"))),
     ]
     for data, by, error, message in refused:
