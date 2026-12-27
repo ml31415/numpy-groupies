@@ -16,8 +16,8 @@ The rules every implementation follows, and the decisions behind them. The code 
 2. **NumPy is the orientation, its bugs are not.** Where a rule is open, the package does what NumPy does for the same
    values; where NumPy's result is a bug or a quirk of its implementation, the package gives the right result and does
    not rebuild it: a complex number with a real one is computed part by part ([Complex values](#complex-values)), the
-   median of dates equals `quantile(0.5)` ([Dates and durations](#dates-and-durations)). No quirk of pandas or of
-   another package is rebuilt either.
+   median of dates equals `quantile(0.5)` ([Dates and durations](#dates-and-durations)). No quirk of another
+   package is rebuilt either.
 3. **Nothing is lost silently.** A conversion that loses information is left to the caller, who casts the values before
    the call or the result after it.
 4. **Refuse before computing.** A refusal comes before the computation and, wherever possible, depends only on the
