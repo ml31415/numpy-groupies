@@ -334,6 +334,8 @@ _FRACTIONS_ROUNDED_ONCE = [
     _fractions_in_float32(np.array([0.1, 0.3, 0.3], np.float32), "sumofsquares", np.float32([0.19000001]), id="sumofsquares"),
     _fractions_in_float32(np.array([0.1, 0.7, 0.4], np.float32), "trapezoid", np.float32([0.95]), id="trapezoid"),
     checked(np.array([0, 0]), np.array([0.1, 0.3], np.float32), "var", np.float32([0.010000001]), id="var"),
+    checked(np.array([0, 0, 0, 0]), np.array([0.1, 0.2, np.nan, 0.4], np.float32), "nansum", np.float32([0.7]), id="nansum"),
+    _fractions_in_float32(np.array([0.1, 0.7, 0.3], np.float32), "std", np.float32([0.24944381]), id="std"),
     checked(
         np.zeros(4, dtype=int), np.array([1.1, 1.3, 1.7, 1.9], np.float16), "prod", np.float16([4.617]), id="prod of float16"
     ),
