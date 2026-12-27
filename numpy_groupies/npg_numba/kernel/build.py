@@ -22,7 +22,7 @@ from numpy_groupies.npg_numba.kernel.checks import (
     resolve_max_groups,
     write_narrowed,
 )
-from numpy_groupies.npg_numba.kernel.rules import resolve_result_array
+from numpy_groupies.npg_numba.kernel.rules import create_result_array
 from numpy_groupies.npg_numba.kernel.stub import make_stub
 from numpy_groupies.npg_numba.kernel.temporal import TickKernel, tick_call, tick_handle, tick_python_call
 from numpy_groupies.npg_numba.mt import (
@@ -350,18 +350,9 @@ def build_kernel(
         gate_c(st, n_values)
         # the array is bound to a local: a write through the field of a
         # state that came out of a list lands in a copy of it and is lost
-        out = resolve_result_array(st.out, out_dtype)
-        # results in the first half of the memory of their sums are written in
-        # ranges of 1, 1, 2, 4, 8, ... groups: the results of such a range lie
-        # before its own sums, so the compiler may compute several at once (and
-        # does where the index is unsigned: a negative one counts from the end)
-        is_first_half = read_itemsize(st.out.dtype) != read_itemsize(out_dtype)
-        first = 0
-        while first < n_groups:
-            last = min(max(1, 2 * first), n_groups) if is_first_half else n_groups
-            for g in range(np.uint64(first), np.uint64(last)):
-                out[g] = finish_c(st, g, fill_value, extra)
-            first = last
+        out = create_result_array(st.out, out_dtype)
+        for g in range(n_groups):
+            out[g] = finish_c(st, g, fill_value, extra)
         fill_untouched(st, out, n_groups, fill_value)
         return out
 

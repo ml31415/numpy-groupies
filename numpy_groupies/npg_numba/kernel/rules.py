@@ -131,17 +131,16 @@ def _resolve_sum_dtype_overload(dtype: Any) -> Callable[..., np.dtype]:
     return _widen
 
 
-def resolve_result_array(state_out: AResult, out_dtype: np.dtype) -> AResult:
-    """The array the results of the groups are written into, in the order of the groups: ``state_out`` itself where it
-    has the dtype of the result; where it holds sums in a wider dtype (``dtypes.resolve_sum_dtype``), the first half
-    of its memory in the dtype of the result: the result of a group is written once its sum is read, before the
-    memory of the next sum begins.  No second array: the call allocates what the one of a float64 result does.
-    Implemented by the overload below."""
-    raise NotImplementedError("the overload of resolve_result_array provides the implementation")
+def create_result_array(state_out: AResult, out_dtype: np.dtype) -> AResult:
+    """The array the results of the groups are written into: ``state_out`` itself where it has the dtype of the result,
+    a new one where it holds sums in a wider dtype (``dtypes.resolve_sum_dtype``), which are freed with the call.  An
+    overload, below, because the two are arrays of different types: compiled code chooses between them when it is
+    compiled, by the dtypes, not by an ``if`` when it runs."""
+    raise NotImplementedError("the overload of create_result_array provides the implementation")
 
 
-@register_overload(resolve_result_array)
-def _resolve_result_array_overload(state_out: Any, out_dtype: Any) -> Callable[..., AResult]:
+@register_overload(create_result_array)
+def _create_result_array_overload(state_out: Any, out_dtype: Any) -> Callable[..., AResult]:
     if state_out.dtype == out_dtype.dtype:
 
         def _reuse(state_out: Any, out_dtype: Any) -> AResult:
@@ -150,8 +149,7 @@ def _resolve_result_array_overload(state_out: Any, out_dtype: Any) -> Callable[.
 
         return _reuse
 
-    def _reuse_first_half(state_out: Any, out_dtype: Any) -> AResult:
-        out: AResult = state_out.view(out_dtype)[: state_out.shape[0]]
-        return out
+    def _allocate(state_out: Any, out_dtype: Any) -> AResult:
+        return np.empty(state_out.shape[0], out_dtype)
 
-    return _reuse_first_half
+    return _allocate
