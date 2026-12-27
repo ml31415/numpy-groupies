@@ -22,8 +22,8 @@ largest values, the missing values (nans, NaT) in no selection.
 
 Against ``aggregate()`` the kernels are restricted to flat 1d input: sum
 overflow guesses widen to int64, float16 is widened to float32 in the python
-entry (the values survive that cast exactly, an inexact result is rounded
-back once - from jitted code a float16 never arrives).  Datetime64 and
+entry, for a sum to float64 (the values survive that cast exactly, an inexact
+result is rounded back once - from jitted code a float16 never arrives).  Datetime64 and
 timedelta64 run on their int64 ticks: the ``aggregate()`` entry composes the
 policy of ``numpy_groupies.temporal`` with the operations of this implementation
 (refusing what numpy refuses, carrying NaT, returning the unit), while the

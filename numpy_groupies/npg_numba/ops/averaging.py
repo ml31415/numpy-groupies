@@ -488,7 +488,6 @@ tick_mean_k = build_kernel(
 
 mean_k = build_kernel(
     "mean",
-    adds_up=True,
     init=_mean_init,
     update=_mean_update,
     combine=_mean_combine,
@@ -732,7 +731,6 @@ def _std_finish(st: StdState, g: int, fill_value: float, ddof: int) -> float:
 
 std_k = build_kernel(
     "std",
-    adds_up=True,
     init=_std_init,
     update=_std_update,
     seed=seed_extrema,
@@ -756,7 +754,6 @@ def _var_finish(st: StdState, g: int, fill_value: float, ddof: int) -> float:
 
 var_k = build_kernel(
     "var",
-    adds_up=True,
     init=_std_init,
     update=_std_update,
     seed=seed_extrema,

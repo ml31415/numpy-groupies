@@ -239,7 +239,7 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
         # (the tick mean fills with a tick)
         (averaging.tick_mean_k, averaging._tick_mean_init, None, 7, 33, 33, "float32"),
         (averaging.var_k, averaging._std_init, None, np.nan, 32, 28, "float64"),
-        (moments.skew_k, moments._moment_init, None, np.nan, 48, 44, "float32"),
+        (moments.skew_k, moments._moment_init, None, np.nan, 48, 48, "float64"),
     ],
 )
 def test_the_declared_state_bytes_match_the_state(operation, init, values, fill, desired_f64, desired_f32, state_f32):

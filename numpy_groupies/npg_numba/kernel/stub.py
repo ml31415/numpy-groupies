@@ -12,10 +12,11 @@ import numpy as np
 
 from numpy_groupies.dtypes import (
     is_temporal_input,
+    resolve_sum_dtype,
     widen_strings,
 )
 from numpy_groupies.fills import unwrap_scalar_fill
-from numpy_groupies.functions import Extras, ExtraValue, func_extras
+from numpy_groupies.functions import ADDING_FUNCTIONS, Extras, ExtraValue, func_extras
 from numpy_groupies.npg_numba.jit import register_overload
 from numpy_groupies.npg_numba.kernel.checks import (
     FLAT_INPUT,
@@ -232,17 +233,19 @@ def _typing_prologue(
     return prepare
 
 
-# numba has no float16: its values are computed in float32 (dtypes rather than scalar types: a cast into a
-# dtype skips the reading of the type)
+# numba has no float16: its values are computed in float32, those of a sum in float64 (dtypes rather than scalar types:
+# a cast into a dtype skips the reading of the type)
 FLOAT16 = np.dtype(np.float16)
 FLOAT32 = np.dtype(np.float32)
 
 
-def widen_float16(a: Any, fill_value: Any, dtype: Any = None) -> tuple[Any, bool]:
-    """The values numba computes on, and whether their result is rounded back to float16 (``round_float16``):
-    float16 values widened to float32, which holds every one of them exactly, rounded back where no dtype was
-    asked for and the fill of the caller, one of no dimension the scalar it holds, is no number beyond the range
-    of float16 (``is_float16_fill``); any other values as they are, not rounded.
+def widen_float16(a: Any, func: str | None, fill_value: Any, dtype: Any = None) -> tuple[Any, bool]:
+    """The values numba computes ``func`` on (None: a callable of the caller), and whether their result is rounded
+    back to float16 (``round_float16``): float16 values widened to float32, which holds every one of them exactly,
+    rounded back where no dtype was asked for and the fill of the caller, one of no dimension the scalar it holds,
+    is no number beyond the range of float16 (``is_float16_fill``); any other values as they are, not rounded.
+    The values of a sum that is rounded back are widened to the dtype it is added up in
+    (``dtypes.resolve_sum_dtype``): the kernel hands it out in that one, and it is rounded once.
     ``array([1.5], dtype=float16)`` becomes ``(array([1.5], dtype=float32), True)``, with ``fill_value=1e5``
     ``(array([1.5], dtype=float32), False)``.
     """
@@ -253,11 +256,13 @@ def widen_float16(a: Any, fill_value: Any, dtype: Any = None) -> tuple[Any, bool
         fill_value = unwrap_scalar_fill(cast("AFillValue", fill_value))
     # (asked of the fill of the caller: the float32 the driver takes may round it onto the edge of the range of
     # float16)
-    return a.astype(FLOAT32), dtype is None and is_float16_fill(fill_value)
+    is_rounded_back = dtype is None and is_float16_fill(fill_value)
+    width = resolve_sum_dtype(FLOAT32) if is_rounded_back and func in ADDING_FUNCTIONS else FLOAT32
+    return a.astype(width), is_rounded_back
 
 
 def is_float16_fill(fill_value: Any) -> bool:
-    """Whether the answer of float16 values, computed in float32 by the
+    """Whether the answer of float16 values, computed in a wider dtype by the
     kernel, is rounded back to float16 where no dtype was asked for: unless
     the fill is beyond the range of float16, which widens the answer to
     float32 at least (``dtypes.widen_for_fill``)."""
@@ -269,7 +274,7 @@ def round_float16(ret: AResult) -> AResult: ...
 @overload
 def round_float16(ret: list[AResult]) -> list[AResult]: ...
 def round_float16(ret: AResult | list[AResult]) -> AResult | list[AResult]:
-    """The result of a kernel that ran on the float32 its float16 input was
+    """The result of a kernel that ran on the wider floats its float16 input was
     widened to: float results are rounded back to the input dtype (every
     float16 survives the widening exactly), other kinds pass through - and the
     collecting function's list of group arrays, rounded entry by entry.  A
@@ -301,6 +306,7 @@ def _pick_driver(
 
 
 def _call_kernel_stub(
+    name: str,
     call: Callable[..., AResult | list[AResult]],
     resolve: _PythonPrologue,
     group_idx: Any,
@@ -312,9 +318,9 @@ def _call_kernel_stub(
 ) -> AResult | list[AResult]:
     """The answer of the python call of a kernel, the own arguments of the
     operation handed to the drivers as one tuple.  A float16 input is widened
-    to float32 for the driver (exactly) and the answer rounded back.
+    for the driver (exactly) and the answer rounded back (``widen_float16``).
     """
-    a, rounds_to_float16 = widen_float16(a, fill_value)
+    a, rounds_to_float16 = widen_float16(a, name, fill_value)
     group_idx, a, out_dtype, aux_dtype, fill = resolve(group_idx, a, size, fill_value)
     ret = call(group_idx, a, size, out_dtype, aux_dtype, fill, extra_args, skip_negative_idx)
     return round_float16(ret) if rounds_to_float16 else ret
@@ -339,7 +345,7 @@ def build(name, driver, call, resolve, prepare, tick, tick_python, default_is_na
             ticks = a.view(np.int64)
             fill = tick_fill(fill_value, a.dtype, default_is_nat)
             return tick_python(group_idx, ticks, {names}size, fill, skip_negative_idx).view(a.dtype)
-        return _call_kernel_stub(call, resolve, group_idx, a, size, fill_value, skip_negative_idx{arguments})
+        return _call_kernel_stub(name, call, resolve, group_idx, a, size, fill_value, skip_negative_idx{arguments})
 
     def typing(
         group_idx: Any, a: Any, {parameters}size: int = -1, fill_value: float | None = None, skip_negative_idx: bool = False

@@ -65,7 +65,6 @@ def _trapezoid_untouched(st: TrapezoidState) -> npt.NDArray[np.bool_]:
 
 trapezoid_k = build_kernel(
     "trapezoid",
-    adds_up=True,
     init=_trapezoid_init,
     update=_trapezoid_update,
     untouched=_trapezoid_untouched,

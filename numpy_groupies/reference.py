@@ -726,8 +726,10 @@ _REF_MOMENTS = frozenset({"skew", "kurt", "nanskew", "nankurt"})
 # the spreads computed from the deviations of integers from the first value of their group
 _REF_VARIANCES = frozenset({"var", "std", "nanvar", "nanstd"})
 # the functions of a group that add up its values, or numbers computed from them
-_REF_SUMS = _REF_VARIANCES | frozenset(
-    {"sum", "mean", "sumofsquares", "trapezoid", "nansum", "nanmean", "nansumofsquares", "nantrapezoid"}
+_REF_SUMS = (
+    _REF_VARIANCES
+    | _REF_MOMENTS
+    | frozenset({"sum", "mean", "sumofsquares", "trapezoid", "nansum", "nanmean", "nansumofsquares", "nantrapezoid"})
 )
 
 

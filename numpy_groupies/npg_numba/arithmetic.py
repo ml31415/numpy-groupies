@@ -1,8 +1,9 @@
 """The width the kernels add values up in (``widen``), and their products and
-quotients, chosen by the types of the two operands when a kernel is compiled: real with real plainly, a complex number
-with a real one part by part (C99 Annex G, mixed-mode arithmetic), so that a nan
-or an infinity stays in its part, and two complex numbers by numpy's formulas.
-numba's own arithmetic turns the real operand into a complex number first."""
+quotients, chosen by the types of the two operands when a kernel is compiled:
+real with real plainly, a complex number with a real one part by part (C99
+Annex G, mixed-mode arithmetic), so that a nan or an infinity stays in its
+part, and two complex numbers by numpy's formulas.  numba's own arithmetic
+turns the real operand into a complex number first."""
 
 from typing import Any
 

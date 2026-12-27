@@ -36,8 +36,9 @@ from numpy_groupies.validation import NEGATIVE_INDICES, check_size_fits_memory, 
 
 class ReductionState(NamedTuple):
     """The state of the streaming reductions: ``out`` accumulates and is the
-    answer (sums of float32 values in float64, rounded into it); ``untouched`` marks the groups without a value, kept only if
-    ``track`` (a non-default fill needs it; the complex ``prod`` always, for
+    answer (the sums of float32 values in float64, rounded into it by the
+    finishing pass); ``untouched`` marks the groups without a value, kept only
+    if ``track`` (a non-default fill needs it; the complex ``prod`` always, for
     ``_prod_combine``)."""
 
     out: npt.NDArray[np.number]
@@ -165,7 +166,6 @@ def _combine_sums(acc: ReductionState, other: ReductionState, fill_value: float,
 
 sum_k = build_kernel(
     "sum",
-    adds_up=True,
     init=_init_zeros,
     update=_sum_update,
     update_nan=_sum_update_nan,
@@ -790,7 +790,6 @@ def _sumofsquares_update_nan(
 
 sumofsquares_k = build_kernel(
     "sumofsquares",
-    adds_up=True,
     init=_init_zeros,
     update=_sumofsquares_update,
     update_nan=_sumofsquares_update_nan,

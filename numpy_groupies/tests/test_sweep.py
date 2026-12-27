@@ -3,6 +3,7 @@
 
 import pytest
 
+from numpy_groupies.functions import ADDING_FUNCTIONS
 from numpy_groupies.npg_numba import mt
 from numpy_groupies.tests.helpers import (
     SWEEP_SIZES,
@@ -12,16 +13,12 @@ from numpy_groupies.tests.helpers import (
 from numpy_groupies.tests.mt.helpers import is_planned_parallel
 from numpy_groupies.tests.test_complex import complex_funcs
 
-# the functions that add up values: in float64 (complex128), rounded once into the narrower dtype of the values.
-# (The running sums and the products are computed in that dtype, one rounding per value, as in numpy: pure
-# python, which computes in python floats, and the chunks of the parallel products round otherwise.)
-_ADDING_FUNCS = tuple(
-    prefix + name for prefix in ("", "nan") for name in ("sum", "mean", "sumofsquares", "var", "std", "trapezoid")
-)
-
 # the values of the block and the functions asked of them: the complex values
 # only of the functions defined for them, the narrower floats of those that add
-# them up
+# them up, in float64 (complex128) and rounded once.  (The running sums and the
+# products are computed in the dtype of the values, one rounding per value, as
+# in numpy: pure python, which computes in python floats, and the chunks of the
+# parallel products round otherwise.)
 _SWEEPS = (
     ("a", func_list),
     ("a_nans", func_list),
@@ -29,9 +26,9 @@ _SWEEPS = (
     ("a_ints", func_list),
     ("a_ints8", func_list),
     ("a_uints", func_list),
-    ("a_floats32", _ADDING_FUNCS),
-    ("a_floats16", _ADDING_FUNCS),
-    ("a_complex64", _ADDING_FUNCS),
+    ("a_floats32", sorted(ADDING_FUNCTIONS)),
+    ("a_floats16", sorted(ADDING_FUNCTIONS)),
+    ("a_complex64", sorted(ADDING_FUNCTIONS & set(complex_funcs))),
 )
 
 _CASES = [pytest.param(values, func, id=f"{values}-{func}") for values, funcs in _SWEEPS for func in funcs]

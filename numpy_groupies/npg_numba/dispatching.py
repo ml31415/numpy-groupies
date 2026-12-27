@@ -425,7 +425,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         rounds_to_float16 = False
         if not handle.assembles:
             # (the collecting function hands its values out as they are)
-            a, rounds_to_float16 = widen_float16(a, fill_value, dtype)
+            a, rounds_to_float16 = widen_float16(a, func, fill_value, dtype)
         if is_extreme and dtype is not None and is_complex_dtype(dtype) and _has_real_dtype(a):
             a = _widen_real_into_complex(cast("npt.NDArray[np.number]", a), dtype)
         if (handle.fallback is not None or handle.refusal is not None) and _should_fall_back(handle, a):
@@ -670,7 +670,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         call_dtype = scalar_dtype(a)
         # numba has no float16: a float32 answer is rounded back to the dtype
         # of the input, an answer of another dtype is the callable's own
-        a, rounds_to_float16 = widen_float16(a, fill_value, dtype)
+        a, rounds_to_float16 = widen_float16(a, None, fill_value, dtype)
         values_dtype = scalar_dtype(a)
         # dates and strings the loop takes from no function the caller compiled
         signature = (

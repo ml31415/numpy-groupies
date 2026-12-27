@@ -889,8 +889,8 @@ _REAL_VALUES_IN_COMPLEX64 = [
     *[_one_group_in_complex64(NOT_IN_FLOAT32.astype(np.int64), func) for func in ("nansum", "cumsum")],
 ]
 
-# float32 values asked for in float16, and float16 values, which numba widens to float32 (it has no
-# float16): computed in float32 and rounded once
+# float32 values asked for in float16, and float16 values, which numba widens (it has no float16): computed in a wider
+# dtype, the sums in float64, and rounded once
 _one_group_in_float16 = partial(_one_group, dtype=np.float16)
 _RESULTS_IN_FLOAT16 = [
     _one_group_in_float16(NOT_IN_FLOAT16, "sum"),

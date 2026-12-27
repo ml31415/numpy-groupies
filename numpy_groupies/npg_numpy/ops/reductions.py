@@ -298,6 +298,25 @@ def anynan_op(
     return any_op(group_idx, np.isnan(a), size, fill_value=fill_value, dtype=dtype)
 
 
+# the complex values ``_square_widened_magnitudes`` widens at a time: a megabyte of complex128
+_WIDENED_VALUES = 65536
+
+
+def _square_widened_magnitudes(a: npt.NDArray[np.number], dtype: np.dtype) -> npt.NDArray[np.floating]:
+    """The squared magnitudes ``|a|^2`` of complex values in the float ``dtype``, wider than their parts.
+
+    The values are widened block by block: the widened parts of all of them leave the cache (the sum of squares of a
+    million complex64 values took a quarter longer, of four million twice as long).
+    """
+    squares = np.empty(a.size, dtype)
+    for start in range(0, a.size, _WIDENED_VALUES):
+        block = slice(start, start + _WIDENED_VALUES)
+        parts = a[block].astype(np.result_type(a.dtype, dtype)).view(dtype)
+        np.square(parts, out=parts)
+        np.add(parts[::2], parts[1::2], out=squares[block])
+    return squares
+
+
 def sumofsquares_op(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
@@ -315,10 +334,13 @@ def sumofsquares_op(
     else:
         # squared in the dtype they are added up in: the square of a narrower float rounds, overflows or underflows
         # in its own dtype; the squared magnitude |a|^2 of a complex value is real, like np.var
-        square_dtype = np.longdouble if has_wide_longdouble(a.dtype, dtype) else np.float64
-        squares = np.square(a.real, dtype=square_dtype)
-        if is_complex_input(a):
-            squares += np.square(a.imag, dtype=square_dtype)
+        square_dtype = np.dtype(np.longdouble if has_wide_longdouble(a.dtype, dtype) else np.float64)
+        if a.size > _WIDENED_VALUES and is_complex_input(a) and a.real.dtype != square_dtype:
+            squares = _square_widened_magnitudes(a, square_dtype)
+        else:
+            squares = np.square(a.real, dtype=square_dtype)
+            if is_complex_input(a):
+                squares += np.square(a.imag, dtype=square_dtype)
         ret = sum_real_groups(group_idx, squares, size)
     result = ret.astype(dtype, copy=False)
     if fill_value != 0:
