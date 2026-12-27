@@ -299,6 +299,9 @@ def _read_converted(values: Any) -> npt.NDArray[Any]:
             raise
         # lists of different lengths
         raise ValueError(VALUES_NOT_1D) from error
+    except OverflowError as error:
+        # a duration out of the range of the finest unit among them
+        raise TypeError(VALUES_CONVERTED) from error
     if arr.ndim != 1:
         return arr
     if dtype is None:
@@ -327,35 +330,39 @@ def _check_column_held(column: Any, arr: npt.NDArray[Any]) -> None:
 def _read_items(values: Any, arr: npt.NDArray[Any]) -> npt.NDArray[Any]:
     """The items of a list numpy read as ``arr``: that array where it holds them, the items as objects where they are
     strings and it does not (a nan among them, a null character at an end), else refused with a ``TypeError``: ``1``
-    read as ``"1"``, an integer beyond 2**53 as a float."""
+    read as ``"1"``, an integer beyond 2**53 as a float, a date out of the range of nanoseconds."""
     kind = arr.dtype.kind
+    if kind in "mM":
+        if not _is_date_held(values, arr.dtype):
+            raise TypeError(VALUES_CONVERTED)
+        return arr
     # what costs little tells that the items are held, for all but few lists
     if kind in "SU":
         is_held = _is_text_held(values, kind)
-    elif kind in "fc":
-        is_held = bool(np.fmax.reduce(np.abs(arr), initial=0) < 2.0**53)
     else:
-        # the dates of python are held in days or microseconds; a finer unit does not hold every date of numpy
-        is_held = kind not in "mM" or np.datetime_data(arr.dtype)[0] in ("Y", "M", "W", "D", "h", "m", "s", "ms", "us")
+        is_held = kind not in "fc" or bool(np.fmax.reduce(np.abs(arr), initial=0) < 2.0**53)
     if is_held:
         return arr
     items = np.fromiter(values, dtype=object, count=len(arr))
     is_present = ~_find_missing_labeled_objects(items, _DEFAULT_MISSING)
     present = items[is_present]
-    if kind in "SU":
-        if all(isinstance(item, bytes if kind == "S" else str) for item in present):
-            return items
-        raise TypeError(VALUES_CONVERTED)
-    # (the dates as numpy's own, which python's do not hold)
-    read = np.fromiter(arr, dtype=object, count=len(arr)) if kind in "mM" else arr.astype(object)
-    try:
-        is_converted = bool(np.asarray(read[is_present] != present, dtype=bool).any())
-    except OverflowError:
-        # a date the unit of the others does not hold
-        is_converted = True
-    if is_converted:
+    if kind in "SU" and all(isinstance(item, bytes if kind == "S" else str) for item in present):
+        return items
+    if kind in "SU" or bool(np.any(arr[is_present].astype(object) != present)):
         raise TypeError(VALUES_CONVERTED)
     return arr
+
+
+def _is_date_held(values: Any, dtype: np.dtype[Any]) -> bool:
+    """Whether the dtype numpy found for the dates in a list holds them: a unit finer than microseconds wraps the far
+    dates of a coarser unit around without a word (durations are refused by numpy)."""
+    unit = np.datetime_data(dtype)[0]
+    if dtype.kind == "m" or unit not in ("ns", "ps", "fs", "as"):
+        return True
+    seconds = np.fromiter(values, dtype="M8[s]", count=len(values)).view("m8[s]")
+    largest = np.array(np.iinfo(np.int64).max, dtype=f"m8[{unit}]").astype("m8[s]")
+    # (``fmax`` leaves the NaT out)
+    return bool(np.fmax.reduce(np.abs(seconds), initial=np.timedelta64(0, "s")) < largest)
 
 
 def _is_text_held(values: Any, kind: str) -> bool:

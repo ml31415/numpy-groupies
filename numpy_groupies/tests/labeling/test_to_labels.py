@@ -323,6 +323,7 @@ _CONVERTED_VALUES = [
     pytest.param(
         lambda: [np.datetime64("2500-01-01", "D"), np.datetime64("2020-01-01", "ns")], TypeError, VALUES_CONVERTED, id="far dates"
     ),
+    pytest.param(lambda: [np.timedelta64(10**6, "D"), np.timedelta64(1, "ns")], TypeError, VALUES_CONVERTED, id="far duration"),
     pytest.param(lambda: np.ma.array([1, 2], mask=[True, False]), NotImplementedError, VALUES_MASKED, id="masked array"),
     pytest.param(
         lambda: _import_pandas().Series([1, None], dtype="Int64"),
