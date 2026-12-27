@@ -100,7 +100,9 @@ def test_groupby_single_column_returns_series(frame):
     assert_same_groupby_result(actual, frame.groupby("num")["x"].mean())
 
 
-@pytest.mark.parametrize(("func", "kwargs"), [("mean", {"numeric_only": True}), ("first", {})], ids=["mean", "first"])
+@pytest.mark.parametrize(
+    ("func", "kwargs"), [pytest.param("mean", {"numeric_only": True}, id="mean"), pytest.param("first", {}, id="first")]
+)
 def test_groupby_all_columns(frame, func, kwargs):
     """Without a selection: every numeric column, and for ``first`` every column, the strings with missing
     ones included.  The categorical and the nullable column keep their dtype in pandas alone."""

@@ -86,25 +86,25 @@ def _jitted_caller(name, own):
     return _make_jitted_caller_with_extra(stub, own, name=f"caller_{name}_{own!r}")
 
 
-def kernel_result(name, values, group_idx=GROUP_IDX, size=-1, **kwargs):
+def kernel_result(name, a, group_idx=GROUP_IDX, size=-1, **kwargs):
     """Call the kernel of ``name`` from jitted code (fill default via None)."""
     own = _kernel_arguments(name, kwargs)
     caller = _jitted_caller(name, own if own else None)
-    return caller(group_idx, values, size, None)
+    return caller(group_idx, a, size, None)
 
 
-def python_kernel_result(name, values, group_idx=GROUP_IDX, **kwargs):
+def python_kernel_result(name, a, group_idx=GROUP_IDX, **kwargs):
     """Call the kernel of ``name`` from python - one argument per position.
 
     The other way into the very same kernel: the same signature, the same
     compiled driver, only no jitted caller around it.
     """
-    return getattr(npg_numba, name)(group_idx, values, *_kernel_arguments(name, kwargs), -1, None)
+    return getattr(npg_numba, name)(group_idx, a, *_kernel_arguments(name, kwargs), -1, None)
 
 
-def layer2_result(name, values, **kwargs):
+def layer2_result(name, a, **kwargs):
     """The python-level aggregate of the same function and the same arguments."""
-    return npg_numba.aggregate(GROUP_IDX, values, func=name, **kwargs)
+    return npg_numba.aggregate(GROUP_IDX, a, func=name, **kwargs)
 
 
 # the modules of the operations of the numba backend

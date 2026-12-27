@@ -13,18 +13,18 @@ from numpy_groupies.tests.mt.helpers import N_GROUPS, N_VALUES
 @pytest.fixture(scope="module")
 def data(rng_mod):
     group_idx = rng_mod.integers(0, N_GROUPS, N_VALUES)
-    values = rng_mod.random(N_VALUES)
-    write_protect(group_idx, values)
-    return group_idx, values
+    a = rng_mod.random(N_VALUES)
+    write_protect(group_idx, a)
+    return group_idx, a
 
 
 def _with_values(rng, group_idx: np.ndarray, nans: bool = True) -> tuple[np.ndarray, np.ndarray]:
     """The labels and whole values beside them, a nan in every tenth one, both write protected."""
-    values = rng.integers(-1000, 1000, len(group_idx)).astype(np.float64)
+    a = rng.integers(-1000, 1000, len(group_idx)).astype(np.float64)
     if nans:
-        values[::10] = np.nan
-    write_protect(group_idx, values)
-    return group_idx, values
+        a[::10] = np.nan
+    write_protect(group_idx, a)
+    return group_idx, a
 
 
 @pytest.fixture(scope="module")

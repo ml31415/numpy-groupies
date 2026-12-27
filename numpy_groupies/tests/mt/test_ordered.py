@@ -18,14 +18,14 @@ def test_ordered_values_take_parallel_path(data):
     # the tests below compare the two paths with each other, and they would
     # compare the sequential path with itself if the cost model kept the
     # call single threaded
-    _group_idx, values = data
-    assert is_planned_parallel(N_GROUPS, 2, len(values), 1)
+    _group_idx, a = data
+    assert is_planned_parallel(N_GROUPS, 2, len(a), 1)
 
 
 @pytest.mark.parametrize("func", ORDERED)
 def test_ordered_values_give_result_of_sequential_one(func, data):
-    group_idx, values = data
-    parallel, sequential = run_both_ways(group_idx, values, func)
+    group_idx, a = data
+    parallel, sequential = run_both_ways(group_idx, a, func)
     # not "to the last bits": every value of a group is looked for by the
     # one chunk that has it, and the fold picks the chunk that comes first
     # (or last) in the input - the very same value the sequential path
@@ -37,11 +37,11 @@ def test_ordered_values_give_result_of_sequential_one(func, data):
 def test_ordered_value_of_every_group_is_value_of_group(func, data):
     # the reference is the definition itself: the first (or the last) value
     # of the group in the order of the input
-    group_idx, values = data
-    parallel, _ = run_both_ways(group_idx, values, func)
+    group_idx, a = data
+    parallel, _ = run_both_ways(group_idx, a, func)
     desired = []
     for g in range(N_GROUPS):
-        block = values[group_idx == g]
+        block = a[group_idx == g]
         if func.startswith("nan"):
             # the nan variants look for the first (the last) value that is
             # not a nan
@@ -59,6 +59,6 @@ def test_ordered_value_of_every_group_is_value_of_group(func, data):
 def test_ordered_values_with_nans_give_result_of_sequential_one(func, group_data):
     # the nan variants leave the NaNs out, the plain ones do not - and both
     # have to say on the parallel path what the sequential one says
-    group_idx, values = group_data
-    parallel, sequential = run_both_ways(group_idx, values, func)
+    group_idx, a = group_data
+    parallel, sequential = run_both_ways(group_idx, a, func)
     assert_same(parallel, sequential, 0)

@@ -36,7 +36,7 @@ _GROUP_NS_PER_VALUE = [
 ]
 
 
-def _calls(name, group_idx, values):
+def _calls(name, group_idx, a):
     """The sequential and the parallel driver of ``name``, called as
     ``kernel.call`` calls them: the dtypes the stub resolves, a zero fill of
     the dtype of the answer, the arguments of the operation at their defaults
@@ -45,26 +45,26 @@ def _calls(name, group_idx, values):
     handle = _HANDLES[name]
     if "tick_" in name:
         # the kernels of the ticks take int64 ticks
-        values = np.nan_to_num(values).astype(np.int64)
+        a = np.nan_to_num(a).astype(np.int64)
     else:
         # below one in magnitude, by a power of two: the sums stay exact, and
         # no product of a chunk overflows - an infinite chunk times a zero one
         # is a nan the sequential product never meets
-        values = values / 1024
+        a = a / 1024
     extra = driver_arguments(name)
     slot = 0 if not extra else extra[0] if len(extra) == 1 else extra
-    out_dtype = handle.stub(group_idx[:10], values[:10], *extra).dtype
+    out_dtype = handle.stub(group_idx[:10], a[:10], *extra).dtype
     fill = out_dtype.type(0)
-    state_bytes = handle.state_bytes_per_group_of(StateLayout(out_dtype, out_dtype, values.dtype))
+    state_bytes = handle.state_bytes_per_group_of(StateLayout(out_dtype, out_dtype, a.dtype))
 
     def sequential(n_groups_requested):
-        return handle.driver(group_idx, values, n_groups_requested, out_dtype, out_dtype, fill, False, *extra)
+        return handle.driver(group_idx, a, n_groups_requested, out_dtype, out_dtype, fill, False, *extra)
 
     def parallel(n_threads, n_groups_requested, machine):
         return handle.mt_driver(
             n_threads,
             group_idx,
-            values,
+            a,
             n_groups_requested,
             out_dtype,
             out_dtype,

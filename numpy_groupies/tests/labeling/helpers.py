@@ -68,12 +68,8 @@ def compose_small_columns(rng: np.random.Generator) -> dict[str, np.ndarray]:
         "complex128": np.array(
             [complex(np.nan, 9), 1 + 2j, 0j, -0j, complex(0, -0.0), complex(np.nan, 1), complex(2, np.nan), 1 + 2j, 3j]
         ),
-        "complex64": (np.round(rng.standard_normal(_ROWS)) + 1j * np.round(rng.standard_normal(_ROWS))).astype(
-            np.complex64
-        ),
-        "datetime64[D]": np.array(
-            ["2021-01-02", "NaT", "2021-01-01", "2021-01-02", "NaT", "1960-03-01"], dtype="M8[D]"
-        ),
+        "complex64": (np.round(rng.standard_normal(_ROWS)) + 1j * np.round(rng.standard_normal(_ROWS))).astype(np.complex64),
+        "datetime64[D]": np.array(["2021-01-02", "NaT", "2021-01-01", "2021-01-02", "NaT", "1960-03-01"], dtype="M8[D]"),
         "datetime64[ns]": (rng.integers(0, 50, _ROWS) * 10**9).astype("M8[ns]"),
         "timedelta64": np.array([2, 1, "NaT", 2, -5], dtype="m8[s]"),
         "unicode": np.array([f"k{i}" for i in rng.integers(0, 60, _ROWS)]),

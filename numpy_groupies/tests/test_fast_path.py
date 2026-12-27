@@ -175,9 +175,7 @@ def test_slow_path_reachable(rng):
     group_idx = rng.integers(0, 4, 100)
     a = rng.random(100)
     # scalar input
-    np.testing.assert_array_equal(
-        aggregate(group_idx, 2.0, func="sum"), [2.0 * np.sum(group_idx == i) for i in range(4)]
-    )
+    np.testing.assert_array_equal(aggregate(group_idx, 2.0, func="sum"), [2.0 * np.sum(group_idx == i) for i in range(4)])
     # custom fill value forces the finalize machinery
     desired = aggregate(group_idx, a, func="sum", fill_value=-1.0, size=np.int64(5))
     np.testing.assert_array_equal(aggregate(group_idx, a, func="sum", fill_value=-1.0, size=5), desired)

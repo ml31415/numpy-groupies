@@ -17,9 +17,7 @@ pytestmark = pytest.mark.mt
 # ranges: every group runs on one thread, so the answer is the sequential one
 
 
-def _both_ways_with_the_pool(
-    group_idx: np.ndarray, values: np.ndarray, func: str | Callable[..., Any], **kwargs: object
-) -> tuple:
+def _both_ways_with_the_pool(group_idx: np.ndarray, a: np.ndarray, func: str | Callable[..., Any], **kwargs: object) -> tuple:
     """The result of the callable with the whole pool of threads and with one.
 
     The path over the groups needs three threads to pay for the region of
@@ -30,9 +28,9 @@ def _both_ways_with_the_pool(
     if threads < 4:
         pytest.skip("the machine has too few threads for the path over the groups")
     nb.set_num_threads(threads)
-    parallel = aggregate(group_idx, values, func=func, **kwargs)
+    parallel = aggregate(group_idx, a, func=func, **kwargs)
     nb.set_num_threads(1)
-    sequential = aggregate(group_idx, values, func=func, **kwargs)
+    sequential = aggregate(group_idx, a, func=func, **kwargs)
     return parallel, sequential
 
 
@@ -40,17 +38,17 @@ def test_callable_of_caller_takes_parallel_path(group_data):
     # the tests below compare the two paths with each other, and they would
     # compare the sequential path with itself if the cost model kept the
     # call single threaded
-    _group_idx, values = group_data
+    _group_idx, a = group_data
     threads = nb.config.NUMBA_NUM_THREADS
     if threads < 4:
         pytest.skip("the machine has too few threads for the path over the groups")
-    assert mt.should_use_group_mt(N_GROUPS, threads, len(values), 18.0)
+    assert mt.should_use_group_mt(N_GROUPS, threads, len(a), 18.0)
 
 
 @pytest.mark.parametrize("func", CUSTOM)
 def test_callable_of_caller_gives_result_of_sequential_one(func, group_data):
-    group_idx, values = group_data
-    parallel, sequential = _both_ways_with_the_pool(group_idx, values, func)
+    group_idx, a = group_data
+    parallel, sequential = _both_ways_with_the_pool(group_idx, a, func)
     assert_same(parallel, sequential, 0)
 
 
@@ -58,7 +56,7 @@ def test_callable_of_caller_gives_result_of_sequential_one(func, group_data):
 def test_callable_of_caller_gives_value_of_every_group(func, group_data):
     # the reference is the callable applied to the values of the group, the
     # long way round
-    group_idx, values = group_data
-    parallel, _ = _both_ways_with_the_pool(group_idx, values, func)
-    desired = np.array([func(values[group_idx == g]) for g in range(N_GROUPS)])
+    group_idx, a = group_data
+    parallel, _ = _both_ways_with_the_pool(group_idx, a, func)
+    desired = np.array([func(a[group_idx == g]) for g in range(N_GROUPS)])
     assert_same(parallel, desired, 0)

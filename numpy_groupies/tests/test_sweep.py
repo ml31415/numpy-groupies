@@ -23,13 +23,13 @@ _SWEEPS = (
     ("a_uints", func_list),
 )
 
-_CASES = [(values, func) for values, funcs in _SWEEPS for func in funcs]
+_CASES = [pytest.param(values, func, id=f"{values}-{func}") for values, funcs in _SWEEPS for func in funcs]
 
 
 @pytest.mark.filterwarnings("ignore:numpy.ufunc size changed")
 @pytest.mark.filterwarnings("ignore:overflow encountered")
 @pytest.mark.filterwarnings("ignore:invalid value encountered")
-@pytest.mark.parametrize(("values", "func"), _CASES, ids=[f"{values}-{func}" for values, func in _CASES])
+@pytest.mark.parametrize(("values", "func"), _CASES)
 def test_matches_group_loop(impl, func, scaled_block, n_values, values):
     """Every function over the values of the block against the group loop.
 

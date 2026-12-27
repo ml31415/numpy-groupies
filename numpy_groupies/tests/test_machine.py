@@ -111,7 +111,9 @@ def test_every_machine_file_is_read():
     assert sorted(path.stem for path in _MACHINES.glob("*.txt")) == sorted(_MACHINE_READINGS)
 
 
-@pytest.mark.parametrize(("name", "readings"), _MACHINE_READINGS.items(), ids=list(_MACHINE_READINGS))
+@pytest.mark.parametrize(
+    ("name", "readings"), [pytest.param(name, readings, id=name) for name, readings in _MACHINE_READINGS.items()]
+)
 def test_machine_is_read_from_its_files(tmp_path, name, readings):
     """The physical cores of the topology of sysfs, else of ``/proc/cpuinfo``, else guessed; the memory
     limit of the cgroup the process is in, through the mount of its hierarchy, the smallest one above."""

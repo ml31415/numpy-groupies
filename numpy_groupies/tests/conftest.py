@@ -199,12 +199,7 @@ def pytest_collection_modifyitems(config, items):
         if _is_deselected_case(item, params):
             removed.append(item)
             continue
-        if (
-            "impl" in params
-            and "n_values" in params
-            and is_purepy(params["impl"])
-            and params["n_values"] > SWEEP_SIZES["small"]
-        ):
+        if "impl" in params and "n_values" in params and is_purepy(params["impl"]) and params["n_values"] > SWEEP_SIZES["small"]:
             removed.append(item)
             continue
         for marker in _hit_markers(item, params, "xfail_when"):

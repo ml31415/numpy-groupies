@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from numpy_groupies.reference import aggregate_ref
-from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when, is_numba
+from numpy_groupies.tests.helpers import assert_refuses_alike, deselect_when, first_value, is_numba
 
 GROUP_IDX = np.array([0, 0, 1, 3, 1])
 
@@ -34,32 +34,26 @@ _REFUSED_LISTS = {
     "list with Decimal after a float": [1.5, Decimal("1.5"), 2, 3, 4],
 }
 _REFUSED_VALUES = [
-    *[np.array(values, dtype=object) for values in _REFUSED_COLUMNS.values()],
+    *[np.array(a, dtype=object) for a in _REFUSED_COLUMNS.values()],
     *_REFUSED_LISTS.values(),
 ]
 _REFUSED_IDS = [*_REFUSED_COLUMNS, *_REFUSED_LISTS]
 
 
-def _first_value(x):
-    return x[0]
-
-
 @deselect_when(
-    lambda impl, door, values: (
-        (door == "kernel" and not is_numba(impl)) or (door == "callable" and not isinstance(values, list))
-    ),
+    lambda impl, door, a: (door == "kernel" and not is_numba(impl)) or (door == "callable" and not isinstance(a, list)),
     reason="the kernels are numba's; an object array is refused by its dtype whatever the function",
 )
-@pytest.mark.parametrize("values", _REFUSED_VALUES, ids=_REFUSED_IDS)
+@pytest.mark.parametrize("a", _REFUSED_VALUES, ids=_REFUSED_IDS)
 @pytest.mark.parametrize("door", ["aggregate", "callable", "kernel"])
-def test_object_column_of_no_strings_is_refused_like_the_reference_refuses_it(impl, door, values):
+def test_object_column_of_no_strings_is_refused_like_the_reference_refuses_it(impl, door, a):
     """Refused by the first value that is no string, before anything is computed - by ``aggregate``, for a
     callable of the caller as well, and by the python call of a numba kernel."""
-    func = _first_value if door == "callable" else "first"
+    func = first_value if door == "callable" else "first"
 
     def call():
         if door == "kernel":
-            return impl.first(GROUP_IDX, values, 4)
-        return impl.aggregate(GROUP_IDX, values, func=func)
+            return impl.first(GROUP_IDX, a, 4)
+        return impl.aggregate(GROUP_IDX, a, func=func)
 
-    assert_refuses_alike(call, lambda: aggregate_ref(GROUP_IDX, values, func=func))
+    assert_refuses_alike(call, lambda: aggregate_ref(GROUP_IDX, a, func=func))

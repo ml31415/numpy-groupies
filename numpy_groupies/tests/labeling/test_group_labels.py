@@ -46,14 +46,14 @@ def _relabel_by_sort(labels):
 
 # the labels counted densely in their ascending order; a negative label stays as it is and is in no group
 _DENSE_LABELS = [
-    ([3, 1, 3, 2], [2, 0, 2, 1]),
-    ([10, 20, 30], [0, 1, 2]),
-    (GROUP_IDX, [0, 3, 3, 3, 0, 2, 4, 2, 0, 1, 1, 0, 3, 4, 4]),
-    ([0, 3], [0, 1]),
-    ([3, -1, 1, -5, 3], [1, -1, 0, -5, 1]),
-    ([-1, -2], [-1, -2]),
-    ([], []),
-    (np.array([7, 2], dtype=np.uint8), [1, 0]),
+    pytest.param([3, 1, 3, 2], [2, 0, 2, 1], id="unordered"),
+    pytest.param([10, 20, 30], [0, 1, 2], id="ordered"),
+    pytest.param(GROUP_IDX, [0, 3, 3, 3, 0, 2, 4, 2, 0, 1, 1, 0, 3, 4, 4], id="a gap"),
+    pytest.param([0, 3], [0, 1], id="ids of combine_labels"),
+    pytest.param([3, -1, 1, -5, 3], [1, -1, 0, -5, 1], id="negative labels"),
+    pytest.param([-1, -2], [-1, -2], id="negative labels only"),
+    pytest.param([], [], id="empty"),
+    pytest.param(np.array([7, 2], dtype=np.uint8), [1, 0], id="unsigned"),
 ]
 
 # the paths: a table where the span is below twice the rows (or 1024), a sort from there on - the same labels; the
@@ -64,26 +64,12 @@ _SPANS = {
     "span at twice the rows": np.r_[np.where(_rng.random(4999) < 0.1, -1, _rng.integers(0, 9999, 4999)), 9999],
     "labels up to 1e9": np.where(_rng.random(5000) < 0.1, -1, _rng.integers(0, 10**9, 5000)),
 }
-_LABELS_OF_A_SPAN = [(labels, _relabel_by_sort(labels)) for labels in _SPANS.values()]
+_LABELS_OF_A_SPAN = [pytest.param(labels, _relabel_by_sort(labels), id=name) for name, labels in _SPANS.items()]
 
 _RELABELED = [*_DENSE_LABELS, *_LABELS_OF_A_SPAN]
 
 
-@pytest.mark.parametrize(
-    ("labels", "desired"),
-    _RELABELED,
-    ids=[
-        "unordered",
-        "ordered",
-        "a gap",
-        "ids of combine_labels",
-        "negative labels",
-        "negative labels only",
-        "empty",
-        "unsigned",
-        *_SPANS,
-    ],
-)
+@pytest.mark.parametrize(("labels", "desired"), _RELABELED)
 def test_relabel_dense(labels, desired):
     """The labels by default; with ``return_uniques`` the same labels and the label each of them was, the negative
     ones not among them."""
@@ -99,29 +85,19 @@ def test_relabel_dense(labels, desired):
 @pytest.mark.parametrize(
     ("columns", "labels"),
     [
-        ([[0, 0, 1, 1], [0, 1, 0, 1]], [0, 1, 2, 3]),
+        pytest.param([[0, 0, 1, 1], [0, 1, 0, 1]], [0, 1, 2, 3], id="all combinations"),
         # equal combinations share an id
-        ([[0, 0, 1], [5, 5, 7]], [0, 0, 3]),
+        pytest.param([[0, 0, 1], [5, 5, 7]], [0, 0, 3], id="equal combinations"),
         # the labels of the columns do not have to be dense, and one column is
         # the column relabeled
-        ([[7, 7, 9], [1, 2, 1]], [0, 1, 2]),
-        ([[30, 10, 20]], [2, 0, 1]),
+        pytest.param([[7, 7, 9], [1, 2, 1]], [0, 1, 2], id="not dense"),
+        pytest.param([[30, 10, 20]], [2, 0, 1], id="one column"),
         # two columns of two labels each are four ids, and two of them occur
-        ([[0, 1], [0, 1]], [0, 3]),
+        pytest.param([[0, 1], [0, 1]], [0, 3], id="ids not dense"),
         # a row with a negative label in any column is in no group
-        ([[0, -1, 1, 1], [0, 1, -3, 1]], [0, -1, -1, 3]),
-        ([[-1, -1], [0, 1]], [-1, -1]),
-        ([[], []], []),
-    ],
-    ids=[
-        "all combinations",
-        "equal combinations",
-        "not dense",
-        "one column",
-        "ids not dense",
-        "negative labels",
-        "a column of negative labels",
-        "empty",
+        pytest.param([[0, -1, 1, 1], [0, 1, -3, 1]], [0, -1, -1, 3], id="negative labels"),
+        pytest.param([[-1, -1], [0, 1]], [-1, -1], id="a column of negative labels"),
+        pytest.param([[], []], [], id="empty"),
     ],
 )
 def test_combine_labels(columns, labels):
@@ -225,12 +201,7 @@ _KEPT_AS_THEY_WERE = [
     # a mask that is no boolean one is read as one, and the mask drops the group 0 that the function keeps
     (npg.relabel_groups_masked, (np.array([0, 1, 2]), np.array([0, 0, 1])), [0, 0, 1], _GROUPS_MASKED_WARNING),
     # the gaps closed, the group 0 kept where no row is in it
-    (
-        npg.relabel_groups_unique,
-        (GROUP_IDX,),
-        [0, 3, 3, 3, 0, 2, 4, 2, 0, 1, 1, 0, 3, 4, 4],
-        RELABEL_GROUPS_UNIQUE_DEPRECATED,
-    ),
+    (npg.relabel_groups_unique, (GROUP_IDX,), [0, 3, 3, 3, 0, 2, 4, 2, 0, 1, 1, 0, 3, 4, 4], RELABEL_GROUPS_UNIQUE_DEPRECATED),
     (npg.relabel_groups_unique, (np.array([3, 1, 3]),), [2, 1, 2], RELABEL_GROUPS_UNIQUE_DEPRECATED),
     # every block of true values gets a number of its own, the falsy values 0
     (

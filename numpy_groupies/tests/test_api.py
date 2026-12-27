@@ -30,6 +30,7 @@ from numpy_groupies.tests.helpers import (
     assert_requested_dtype,
     assert_same_result,
     deselect_when,
+    first_value,
     func_list,
     is_numba,
     is_numpy_dtype_for_purepy,
@@ -64,10 +65,6 @@ from numpy_groupies.validation import (
 # the fill value - one value against many - so the topk is measured by the
 # test of the fill value against the group loop instead
 default_fill_funcs = tuple(fn for fn in func_list if "cum" not in fn and fn not in ("sort", "topk"))
-
-
-def _first_value(group):
-    return group[0]
 
 
 # every spelling of "one value instead of a column": python numbers carry no
@@ -226,10 +223,10 @@ def test_default_fill_value_of_float16_result(impl, func):
         ("nancummax", "float64", np.nan),
         ("nancummin", "float64", np.nan),
         # the dtype in any spelling numpy reads: a scalar type, a short name, a python type
-        (_first_value, np.float32, np.nan),
-        (_first_value, np.complex64, complex(np.nan, np.nan)),
-        (_first_value, "f4", np.nan),
-        (_first_value, object, np.nan),
+        (first_value, np.float32, np.nan),
+        (first_value, np.complex64, complex(np.nan, np.nan)),
+        (first_value, "f4", np.nan),
+        (first_value, object, np.nan),
         ("max", np.float16, np.nan),
         ("max", np.int32, 0),
         # a string output holds the empty string, whatever the function (aggregate refuses a sum of strings); the
@@ -273,34 +270,34 @@ def test_fill_value_is_its_own_whatever_was_asked_before(impl, fills):
         assert_requested_dtype(impl, actual, int)
 
 
-@pytest.mark.parametrize("value", scalar_input_values)
+@pytest.mark.parametrize("a", scalar_input_values)
 @pytest.mark.parametrize("func", ["sum", "prod"])
-def test_scalar_input(impl, func, value):
+def test_scalar_input(impl, func, a):
     """One value instead of a column is the value of every row, for the sum and the product (the functions that
     refuse it: ``_SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES``)."""
     group_idx = np.arange(0, 100, dtype=int).repeat(5)
-    actual = impl.aggregate(group_idx, value, func=func)
-    desired = aggregate_ref(group_idx, np.full(group_idx.size, value), func=func)
+    actual = impl.aggregate(group_idx, a, func=func)
+    desired = aggregate_ref(group_idx, np.full(group_idx.size, a), func=func)
     np.testing.assert_array_equal(actual, desired)
 
 
 # sequences of numpy scalars and of strings, each of a dtype with a path of its own
 _SEQUENCES = [
-    ("sum", [np.float16(1.5), np.float16(2), np.float16(3)]),
-    ("max", [np.datetime64(1, "D"), np.datetime64("NaT", "D"), np.datetime64(3, "D")]),
-    ("sum", [np.timedelta64(1, "s"), np.timedelta64(2, "s"), np.timedelta64(3, "s")]),
-    ("len", ["a", "bb", "c"]),
-    ("mean", (np.longdouble(2**53 + 1), np.longdouble(-(2**53)), np.longdouble(3))),
+    pytest.param([np.float16(1.5), np.float16(2), np.float16(3)], "sum", id="float16"),
+    pytest.param([np.datetime64(1, "D"), np.datetime64("NaT", "D"), np.datetime64(3, "D")], "max", id="datetime64"),
+    pytest.param([np.timedelta64(1, "s"), np.timedelta64(2, "s"), np.timedelta64(3, "s")], "sum", id="timedelta64"),
+    pytest.param(["a", "bb", "c"], "len", id="str"),
+    pytest.param((np.longdouble(2**53 + 1), np.longdouble(-(2**53)), np.longdouble(3)), "mean", id="longdouble"),
 ]
 
 
 @not_purepy("pure python answers the python values of a sequence, not the array numpy reads of it")
-@pytest.mark.parametrize(("func", "values"), _SEQUENCES, ids=[type(values[0]).__name__ for _, values in _SEQUENCES])
-def test_sequence_of_values_is_answered_as_its_array(impl, func, values):
+@pytest.mark.parametrize(("a", "func"), _SEQUENCES)
+def test_sequence_of_values_is_answered_as_its_array(impl, a, func):
     """A list or a tuple of values is answered as the array numpy reads of it, whatever its dtype."""
     group_idx = np.array([0, 0, 2])
-    actual = impl.aggregate(group_idx, values, func=func)
-    desired = aggregate_ref(group_idx, np.asarray(values), func=func)
+    actual = impl.aggregate(group_idx, a, func=func)
+    desired = aggregate_ref(group_idx, np.asarray(a), func=func)
     assert actual.dtype == desired.dtype
     np.testing.assert_array_equal(actual, desired)
 
@@ -312,17 +309,17 @@ def test_sequence_of_values_is_answered_as_its_array(impl, func, values):
 def test_input_arrays_are_not_touched(impl, rng, func):
     """No implementation writes into the data it aggregates, writable or read-only."""
     group_idx = rng.integers(0, 4, 100)
-    a = rng.random(100)
+    original = rng.random(100)
 
     for readonly in (False, True):
         idx = group_idx.copy()
-        values = a.copy()
+        a = original.copy()
         if readonly:
             idx.flags.writeable = False
-            values.flags.writeable = False
-        before = (idx.tobytes(), values.tobytes())
-        impl.aggregate(idx, values, func=func, size=4)
-        assert (idx.tobytes(), values.tobytes()) == before
+            a.flags.writeable = False
+        before = (idx.tobytes(), a.tobytes())
+        impl.aggregate(idx, a, func=func, size=4)
+        assert (idx.tobytes(), a.tobytes()) == before
 
 
 @not_purepy("pure python takes no axis")
@@ -428,7 +425,7 @@ _UNCOMPILABLE_FUNCTIONS = [
 
 @pytest.mark.parametrize(("factory", "kwargs"), _CALLABLE_OBJECTS + _COMPILED_FUNCTIONS + _UNCOMPILABLE_FUNCTIONS)
 @deselect_when(
-    lambda impl, factory: is_purepy(impl) and any(factory is row[0] for row in _COMPILED_FUNCTIONS),
+    lambda impl, factory: is_purepy(impl) and any(factory is listed[0] for listed in _COMPILED_FUNCTIONS),
     reason="pure python hands a group as a list, which a compiled function takes as a reflected list at best",
 )
 @deselect_when(lambda impl, kwargs: is_purepy(impl) and "axis" in kwargs, reason="pure python takes no axis")
@@ -454,8 +451,10 @@ def _first_two_values(x):
 
 @pytest.mark.parametrize(
     ("func", "error"),
-    [(_unknown_attribute, AttributeError), (_first_two_values, ValueError)],
-    ids=["fails to compile", "tuple result"],
+    [
+        pytest.param(_unknown_attribute, AttributeError, id="fails to compile"),
+        pytest.param(_first_two_values, ValueError, id="tuple result"),
+    ],
 )
 @deselect_when(
     lambda impl, func: is_purepy(impl) and func is _first_two_values,
@@ -547,16 +546,107 @@ def test_shape_mismatch(impl):
         impl.aggregate(np.array((1, 2, 3)), np.array((1, 2)))
 
 
+def _refused_in_words(group_idx, a, func, *, words, error=ValueError, id, **kwargs):
+    """The row of a call the validation refuses, ``aggregate(group_idx, a, func, **kwargs)``, with the class of
+    the refusal and its whole words: the arguments of ``aggregate`` in its order as in :func:`row`, the rest by
+    keyword."""
+    return pytest.param(group_idx, a, func, kwargs, error, re.escape(words), id=id)
+
+
+# the labels and the values several rows below share
+_TWO_LABELS = np.array([0, 1])
+_VALUES_OF_TWO_ROWS = np.array([1.0, 2.0])
+_VALUES_OF_THREE_ROWS = np.array([1.0, 2.0, 3.0])
+
+# the axis, and the shapes of the values, the labels and the sizes that do not fit one another
+_sum_of_2_by_2 = functools.partial(_refused_in_words, a=np.zeros((2, 2)), func="sum")
+_sum_of_two_rows = functools.partial(_refused_in_words, a=_VALUES_OF_TWO_ROWS, func="sum")
+_SHAPES_THAT_DO_NOT_FIT = [
+    _sum_of_2_by_2(_TWO_LABELS, words=AXIS_TOO_LARGE, axis=5, id="axis too large"),
+    _sum_of_2_by_2(_TWO_LABELS, words=VALUES_NOT_ONE_DIMENSIONAL, id="a of two dimensions without an axis"),
+    _sum_of_2_by_2(
+        np.zeros((2, 3), int),
+        words=AXIS_GROUP_IDX_NOT_BROADCAST.format(idx_shape=(2, 3), a_shape=(2, 2)),
+        axis=0,
+        id="labels of another shape than the values",
+    ),
+    _sum_of_two_rows(_TWO_LABELS, words=OUTPUT_SIZE_NOT_SCALAR, size=(2,), id="a sequence of sizes with flat labels"),
+    _sum_of_two_rows(
+        np.zeros((2, 2), int),
+        words=OUTPUT_SIZE_DIMENSIONS.format(n_sizes=3, n_dims=2),
+        size=(2, 2, 2),
+        id="a sequence of sizes of another length",
+    ),
+]
+
+# one row of labels per dimension of the answer is as deep as labels ever go - a dimension beyond that names no
+# group in any backend, also where the sizes ask for it
+_too_deep = functools.partial(_refused_in_words, words=GROUP_IDX_TOO_MANY_DIMS)
+_sum_by_labels_of_three_dimensions = functools.partial(_too_deep, np.zeros((2, 2, 3), int), _VALUES_OF_THREE_ROWS, "sum")
+_LABELS_OF_THREE_DIMENSIONS = [
+    _sum_by_labels_of_three_dimensions(id="labels of three dimensions"),
+    _too_deep([[[0, 1]]], _VALUES_OF_TWO_ROWS, "sum", id="labels nested three deep in a list"),
+    _sum_by_labels_of_three_dimensions(size=(2, 2, 2), id="labels of three dimensions and the sizes they would ask for"),
+]
+
+# the cells of labels of two dimensions beyond memory, counted before numpy counts them in intp
+_LABELS_BEYOND_THE_MEMORY = [
+    _refused_in_words(
+        np.array([[0, 2**63], [0, 1]], np.uint64),
+        _VALUES_OF_TWO_ROWS,
+        "sum",
+        words=RESULT_BEYOND_MEMORY,
+        error=OutOfRangeError,
+        id="labels of two dimensions of uint64 beyond the memory",
+    ),
+]
+
+# labels that are no whole numbers, flags, whole floats or flags in a list
+_sum_by_labels_of_no_integers = functools.partial(_refused_in_words, func="sum", words=NON_INTEGER_GROUP_IDX, error=TypeError)
+_LABELS_OF_NO_INTEGERS = [
+    _sum_by_labels_of_no_integers(np.array([0.5, 1.0]), _VALUES_OF_TWO_ROWS, id="labels that are no numbers"),
+    _sum_by_labels_of_no_integers(np.array([True, False]), _VALUES_OF_TWO_ROWS, id="labels that are flags"),
+    _sum_by_labels_of_no_integers([0.0, 1.0], [1.0, 2.0], id="labels that are whole floats in a list"),
+    _sum_by_labels_of_no_integers([True, False], [1.0, 2.0], id="labels that are flags in a list"),
+]
+
+# an argument the function does not take: misspelled, the reverse of the sort given to the topk, a keyword of a
+# callable of the caller
+_three_rows_refusing_an_argument = functools.partial(
+    _refused_in_words, np.array([0, 0, 1]), _VALUES_OF_THREE_ROWS, error=TypeError
+)
+_ARGUMENTS_NOT_TAKEN = [
+    _three_rows_refusing_an_argument(
+        "sum",
+        words=FUNCTION_TAKES_NO_ARGUMENT.format(func="sum", argument="fill_valeu"),
+        fill_valeu=-1,
+        id="a misspelled argument",
+    ),
+    _three_rows_refusing_an_argument(
+        "topk",
+        words=FUNCTION_TAKES_NO_ARGUMENT.format(func="topk", argument="reverse"),
+        k=1,
+        reverse=True,
+        id="reverse, an argument of the sort, given to the topk (the numpy driver resolves its k apart)",
+    ),
+    _three_rows_refusing_an_argument(
+        first_value,
+        words=CALLABLE_TAKES_NO_ARGUMENT.format(func="first_value", argument="q"),
+        q=0.5,
+        id="a keyword of a callable of the caller, called with the values of a group alone",
+    ),
+]
+
 # a func that names no function, whether it cannot be a key of the dispatch table or only is no key of it: the
 # table is no mistake the caller made, and no implementation reports it as one
 _FUNCS_NAMING_NOTHING = [
-    (
-        f"func {name}",
+    _refused_in_words(
         np.array([0, 0, 1, 1]),
         np.array([1.0, 3.0, 7.0, 2.0]),
-        {"func": func, "size": 2},
-        ValueError,
-        re.escape(FUNC_NOT_A_FUNCTION.format(func=func)),
+        func,
+        words=FUNC_NOT_A_FUNCTION.format(func=func),
+        size=2,
+        id=f"func {name}",
     )
     for name, func in [
         ("int", 42),
@@ -571,185 +661,54 @@ _FUNCS_NAMING_NOTHING = [
 # values of the rows: the functions of one number, a callable of the caller and the collecting function, of a python
 # number and of a 0d array
 _SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES = [
-    (
-        f"scalar input of {getattr(func, '__name__', func)}, {value_id}",
+    _refused_in_words(
         np.arange(3).repeat(2),
         value,
-        {"func": func},
-        ValueError,
-        re.escape(SCALAR_INPUT_REFUSED),
+        func,
+        words=SCALAR_INPUT_REFUSED,
+        id=f"scalar input of {getattr(func, '__name__', func)}, {value_id}",
     )
-    for func in ("mean", "var", "std", "min", "max", "array", list, _first_value)
+    for func in ("mean", "var", "std", "min", "max", "array", list, first_value)
     for value_id, value in (("python float", 2.5), ("0d array", np.array(2.5)))
 ]
 
-# the input the validation of the package refuses - the words are the ones of
-# ``numpy_groupies.validation``, and every path into a computation says the
-# same ones.
+# the input the validation of the package refuses - the words are the ones of ``numpy_groupies.validation``, and
+# every path into a computation says the same ones
 _VALIDATION_CASES = [
-    # (name, group_idx, a, kwargs, error, message)
-    ("axis too large", np.array([0, 1]), np.zeros((2, 2)), {"axis": 5}, ValueError, re.escape(AXIS_TOO_LARGE)),
-    (
-        "a of two dimensions without an axis",
-        np.array([0, 1]),
-        np.zeros((2, 2)),
-        {},
-        ValueError,
-        re.escape(VALUES_NOT_ONE_DIMENSIONAL),
-    ),
-    (
-        "labels of another shape than the values",
-        np.zeros((2, 3), dtype=int),
-        np.zeros((2, 2)),
-        {"axis": 0},
-        ValueError,
-        re.escape(AXIS_GROUP_IDX_NOT_BROADCAST.format(idx_shape=(2, 3), a_shape=(2, 2))),
-    ),
-    (
-        "a sequence of sizes with flat labels",
-        np.array([0, 1]),
-        np.array([1.0, 2.0]),
-        {"size": (2,)},
-        ValueError,
-        re.escape(OUTPUT_SIZE_NOT_SCALAR),
-    ),
-    (
-        "a sequence of sizes of another length",
-        np.zeros((2, 2), dtype=int),
-        np.array([1.0, 2.0]),
-        {"size": (2, 2, 2)},
-        ValueError,
-        re.escape(OUTPUT_SIZE_DIMENSIONS.format(n_sizes=3, n_dims=2)),
-    ),
-    # one row of labels per dimension of the answer is as deep as labels ever
-    # go - a dimension beyond that names no group in any backend
-    (
-        "labels of three dimensions",
-        np.zeros((2, 2, 3), dtype=int),
-        np.array([1.0, 2.0, 3.0]),
-        {},
-        ValueError,
-        re.escape(GROUP_IDX_TOO_MANY_DIMS),
-    ),
-    (
-        "labels nested three deep in a list",
-        [[[0, 1]]],
-        np.array([1.0, 2.0]),
-        {},
-        ValueError,
-        re.escape(GROUP_IDX_TOO_MANY_DIMS),
-    ),
-    (
-        "labels of three dimensions and the sizes they would ask for",
-        np.zeros((2, 2, 3), dtype=int),
-        np.array([1.0, 2.0, 3.0]),
-        {"size": (2, 2, 2)},
-        ValueError,
-        re.escape(GROUP_IDX_TOO_MANY_DIMS),
-    ),
-    # the cells of labels of two dimensions beyond memory, counted before numpy counts them in intp
-    (
-        "labels of two dimensions of uint64 beyond the memory",
-        np.array([[0, 2**63], [0, 1]], dtype=np.uint64),
-        np.array([1.0, 2.0]),
-        {},
-        OutOfRangeError,
-        re.escape(RESULT_BEYOND_MEMORY),
-    ),
-    (
-        "labels that are no numbers",
-        np.array([0.5, 1.0]),
-        np.array([1.0, 2.0]),
-        {},
-        TypeError,
-        re.escape(NON_INTEGER_GROUP_IDX),
-    ),
-    (
-        "labels that are flags",
-        np.array([True, False]),
-        np.array([1.0, 2.0]),
-        {},
-        TypeError,
-        re.escape(NON_INTEGER_GROUP_IDX),
-    ),
-    (
-        "labels that are whole floats in a list",
-        [0.0, 1.0],
-        [1.0, 2.0],
-        {},
-        TypeError,
-        re.escape(NON_INTEGER_GROUP_IDX),
-    ),
-    (
-        "labels that are flags in a list",
-        [True, False],
-        [1.0, 2.0],
-        {},
-        TypeError,
-        re.escape(NON_INTEGER_GROUP_IDX),
-    ),
-    (
-        "a misspelled argument",
-        np.array([0, 0, 1]),
-        np.array([1.0, 2.0, 3.0]),
-        {"fill_valeu": -1},
-        TypeError,
-        re.escape(FUNCTION_TAKES_NO_ARGUMENT.format(func="sum", argument="fill_valeu")),
-    ),
-    (
-        "reverse, an argument of the sort, given to the topk (the numpy driver resolves its k apart)",
-        np.array([0, 0, 1]),
-        np.array([1.0, 2.0, 3.0]),
-        {"func": "topk", "k": 1, "reverse": True},
-        TypeError,
-        re.escape(FUNCTION_TAKES_NO_ARGUMENT.format(func="topk", argument="reverse")),
-    ),
-    (
-        "a keyword of a callable of the caller, called with the values of a group alone",
-        np.array([0, 0, 1]),
-        np.array([1.0, 2.0, 3.0]),
-        {"func": _first_value, "q": 0.5},
-        TypeError,
-        re.escape(CALLABLE_TAKES_NO_ARGUMENT.format(func="_first_value", argument="q")),
-    ),
+    *_SHAPES_THAT_DO_NOT_FIT,
+    *_LABELS_OF_THREE_DIMENSIONS,
+    *_LABELS_BEYOND_THE_MEMORY,
+    *_LABELS_OF_NO_INTEGERS,
+    *_ARGUMENTS_NOT_TAKEN,
     *_FUNCS_NAMING_NOTHING,
     *_SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES,
 ]
 
 
-@pytest.mark.parametrize(
-    ("name", "group_idx", "a", "kwargs", "error", "message"),
-    _VALIDATION_CASES,
-    ids=[case[0] for case in _VALIDATION_CASES],
-)
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs", "error", "message"), _VALIDATION_CASES)
 @deselect_when(
     lambda impl, group_idx, kwargs: (
         is_purepy(impl)
-        and (
-            "axis" in kwargs
-            or np.ndim(group_idx) == 2
-            or (np.ndim(group_idx) == 1 and not np.isscalar(kwargs.get("size", 0)))
-        )
+        and ("axis" in kwargs or np.ndim(group_idx) == 2 or (np.ndim(group_idx) == 1 and not np.isscalar(kwargs.get("size", 0))))
     ),
     reason="pure python takes no axis, no labels of two dimensions and no sequence of sizes",
 )
-def test_refused_input_is_refused_in_words_of_package(impl, name, group_idx, a, kwargs, error, message):
+def test_refused_input_is_refused_in_words_of_package(impl, group_idx, a, func, kwargs, error, message):
     """Every backend refuses the input in the words of ``numpy_groupies.validation``, the whole sentence."""
     with pytest.raises(error, match=f"^{message}$"):
-        kwargs = {"func": "sum"} | kwargs  # a row names its own func where it is not sum
-        impl.aggregate(group_idx, a, **kwargs)
+        impl.aggregate(group_idx, a, func=func, **kwargs)
 
 
 @pytest.mark.parametrize(
-    "values",
+    "a",
     [{"0": 1, "1": 2}, {1, 2}, frozenset({1, 2}), iter([1, 2]), (x for x in (1, 2))],
     ids=["dict", "set", "frozenset", "iterator", "generator"],
 )
-def test_pure_python_path_refuses_non_sequence_values(values):
+def test_pure_python_path_refuses_non_sequence_values(a):
     """The pure python path refuses values that are no sequence: a mapping or a set
     yields its keys, a generator is spent by the first look."""
     with pytest.raises(ValueError, match=re.escape(VALUES_NOT_ONE_DIMENSIONAL)):
-        npg_purepy.aggregate(np.array([0, 1]), values, func="sum", size=2)
+        npg_purepy.aggregate(np.array([0, 1]), a, func="sum", size=2)
 
 
 @pytest.mark.parametrize("dtype", ["M8[s]", "m8[s]"])
@@ -761,7 +720,7 @@ def test_pure_python_path_refuses_temporal_values(dtype):
         npg_purepy.aggregate(group_idx, a, func="min", size=2)
 
 
-@pytest.mark.parametrize("func", ["sum", "array", _first_value], ids=["sum", "array", "callable"])
+@pytest.mark.parametrize("func", ["sum", "array", first_value], ids=["sum", "array", "callable"])
 def test_pure_python_path_refuses_numpy_dtype(func):
     """A dtype of numpy is refused for every function, a named one, the collecting one and a callable of the
     caller alike: the answer is python numbers, which have no width."""
@@ -780,9 +739,7 @@ def _compute_exact_moment(func, values):
         square = Fraction(n * n * (n - 1), (n - 2) ** 2) * s3**2 / s2**3
         root = Fraction(math.isqrt(square.numerator * 4**64 // square.denominator), 2**64)
         return float(root) if s3 >= 0 else -float(root)
-    excess = Fraction(n * (n + 1) * (n - 1), (n - 2) * (n - 3)) * s4 / s2**2 - Fraction(
-        3 * (n - 1) ** 2, (n - 2) * (n - 3)
-    )
+    excess = Fraction(n * (n + 1) * (n - 1), (n - 2) * (n - 3)) * s4 / s2**2 - Fraction(3 * (n - 1) ** 2, (n - 2) * (n - 3))
     return float(excess)
 
 
@@ -790,70 +747,80 @@ def _compute_exact_moment(func, values):
 # floats, so the moment is the exact one rounded once on any platform
 _PEAKED_BEYOND_FLOATS = [2**1100 + offset for offset in (0, 4, 4, 4)]
 
+
+def _exact(a, func, desired, *, id, marks=(), **kwargs):
+    """The row of the call ``aggregate(labels, a, func, **kwargs)`` of pure python and its exact result, the
+    last value a group of its own: the values, the function and the result positional, the rest by keyword."""
+    return pytest.param(a, func, kwargs, desired, id=id, marks=marks)
+
+
 # values pure python computes exactly where the reference refuses them or rounds them: python ints beyond int64,
 # which numpy reads as objects, long doubles, which keep their width (float64 would sum the first group to 0), and
 # the moments of ints beyond the floats, whose deviations are exact; a float the ints give beyond the floats is the
 # infinity of its sign, as a float overflow gives it, a deviation as well (a nan of the moments of ``2**1100`` and
-# small ints) - no other implementation holds such ints
+# small ints) - no other implementation holds such ints; the long doubles are the ones whose first group float64
+# sums to 0
 _EXACT_VALUES = [
-    pytest.param([2**70, 1, 5], {}, [2**70 + 1, 5], id="int beyond int64"),
-    pytest.param(
+    _exact([2**70, 1, 5], "sum", [2**70 + 1, 5], id="int beyond int64"),
+    _exact(
         np.array([2**53 + 1, -(2**53), 3], dtype=np.longdouble),
-        {},
+        "sum",
         [1.0, 3.0],
         id="long double",
         marks=pytest.mark.skipif(np.finfo(np.longdouble).nmant <= 52, reason="the long double is a float64 here"),
     ),
-    pytest.param([2**1100, 1, 5], {"func": "mean"}, [math.inf, 5.0], id="mean beyond the floats"),
-    pytest.param([-(2**1100), 1, 5], {"func": "nanmedian"}, [-math.inf, 5.0], id="median between two ints"),
-    pytest.param([2**1100, 2**1100, 0, 5], {"func": "median"}, [math.inf, 5.0], id="median of an odd count"),
-    pytest.param([-(2**1100), 0, 5], {"func": "quantile", "q": 0.25}, [-math.inf, 5.0], id="quantile"),
-    pytest.param([-(2**1098), 3 * 2**1098, 5], {"func": "quantile", "q": 0.25}, [0.0, 5.0], id="quantile inside"),
-    pytest.param([2**1100, 0, 5], {"func": "percentile", "method": "higher"}, [math.inf, 5.0], id="percentile"),
-    pytest.param([2**1100, 1, 5], {"func": "trapezoid"}, [math.inf, 0.0], id="trapezoid"),
-    pytest.param([2**1100, 0, 0, 5], {"func": "skew"}, [math.nan, math.nan], id="skew"),
-    pytest.param([2**1100, 0, 0, 0, 5], {"func": "nankurt"}, [math.nan, math.nan], id="kurt"),
-    pytest.param(
+    _exact([2**1100, 1, 5], "mean", [math.inf, 5.0], id="mean beyond the floats"),
+    _exact([-(2**1100), 1, 5], "nanmedian", [-math.inf, 5.0], id="median between two ints"),
+    _exact([2**1100, 2**1100, 0, 5], "median", [math.inf, 5.0], id="median of an odd count"),
+    _exact([-(2**1100), 0, 5], "quantile", [-math.inf, 5.0], q=0.25, id="quantile"),
+    _exact([-(2**1098), 3 * 2**1098, 5], "quantile", [0.0, 5.0], q=0.25, id="quantile inside"),
+    _exact([2**1100, 0, 5], "percentile", [math.inf, 5.0], method="higher", id="percentile"),
+    _exact([2**1100, 1, 5], "trapezoid", [math.inf, 0.0], id="trapezoid"),
+    _exact([2**1100, 0, 0, 5], "skew", [math.nan, math.nan], id="skew"),
+    _exact([2**1100, 0, 0, 0, 5], "nankurt", [math.nan, math.nan], id="kurt"),
+    _exact(
         [*_PEAKED_BEYOND_FLOATS, 5],
-        {"func": "kurt"},
+        "kurt",
         [_compute_exact_moment("kurt", _PEAKED_BEYOND_FLOATS), math.nan],
         id="kurt of close ints beyond the floats",
     ),
-    pytest.param([2**1100, 1, 5], {"dtype": float}, [math.inf, 5.0], id="sum in float"),
-    pytest.param([-(2**1100), 1, 5], {"dtype": complex}, [complex(-math.inf), 5 + 0j], id="sum in complex"),
+    _exact([2**1100, 1, 5], "sum", [math.inf, 5.0], dtype=float, id="sum in float"),
+    _exact([-(2**1100), 1, 5], "sum", [complex(-math.inf), 5 + 0j], dtype=complex, id="sum in complex"),
 ]
 
 
-@pytest.mark.parametrize(("values", "kwargs", "desired"), _EXACT_VALUES)
-def test_pure_python_path_computes_exactly(values, kwargs, desired):
+@pytest.mark.parametrize(("a", "func", "kwargs", "desired"), _EXACT_VALUES)
+def test_pure_python_path_computes_exactly(a, func, kwargs, desired):
     """The last value is a group of its own, the others are one."""
-    group_idx = [0] * (len(values) - 1) + [1]
-    actual = npg_purepy.aggregate(group_idx, values, **{"func": "sum"} | kwargs)
+    group_idx = [0] * (len(a) - 1) + [1]
+    actual = npg_purepy.aggregate(group_idx, a, func=func, **kwargs)
     np.testing.assert_equal(actual, desired)
     assert [type(value) for value in actual] == [type(value) for value in desired]
 
 
 @pytest.mark.parametrize(
-    ("values", "func"),
-    [([2**1100, 1.5], "sum"), ([2**1100, 1j], "sum"), ([1j, -(2**1100)], "len")],
-    ids=["float", "complex", "complex first, len"],
+    ("a", "func"),
+    [
+        pytest.param([2**1100, 1.5], "sum", id="float"),
+        pytest.param([2**1100, 1j], "sum", id="complex"),
+        pytest.param([1j, -(2**1100)], "len", id="complex first, len"),
+    ],
 )
-def test_pure_python_path_refuses_integer_beyond_floats(values, func):
+def test_pure_python_path_refuses_integer_beyond_floats(a, func):
     """A python int beyond the floats among floats or complex numbers, which are computed in floats, is out of
     their range - for every function, as the values are read before anything is computed."""
-    beyond = next(value for value in values if isinstance(value, int))
+    beyond = next(value for value in a if isinstance(value, int))
     with pytest.raises(OutOfRangeError, match=re.escape(PUREPY_INTEGER_BEYOND_FLOATS.format(value=beyond))):
-        npg_purepy.aggregate(np.array([0, 0]), values, func=func)
+        npg_purepy.aggregate(np.array([0, 0]), a, func=func)
 
 
 @pytest.mark.parametrize(
     ("group_idx", "size"),
     [
-        ([0, 1], np.array(3)),
-        ([0, 1], np.array(3.0)),
-        (np.array([[0, 1], [0, 1]]), np.array([3, 2])),
+        pytest.param([0, 1], np.array(3), id="0-d"),
+        pytest.param([0, 1], np.array(3.0), id="0-d of floats"),
+        pytest.param(np.array([[0, 1], [0, 1]]), np.array([3, 2]), id="1-d of labels of two dimensions"),
     ],
-    ids=["0-d", "0-d of floats", "1-d of labels of two dimensions"],
 )
 def test_pure_python_path_refuses_array_as_size(group_idx, size):
     """An array of numpy is no size here, of any dimension and dtype, before the labels are looked at."""
@@ -867,7 +834,7 @@ _ONE_NUMBER_FUNCS = ("sum", "first", "mode")
 
 @pytest.mark.parametrize("dtype", [np.float64, np.float32, np.int64, np.uint8, np.bool_, np.complex128])
 @pytest.mark.parametrize(
-    "func", [*_ONE_NUMBER_FUNCS, "array", "topk", _first_value], ids=[*_ONE_NUMBER_FUNCS, "array", "topk", "callable"]
+    "func", [*_ONE_NUMBER_FUNCS, "array", "topk", first_value], ids=[*_ONE_NUMBER_FUNCS, "array", "topk", "callable"]
 )
 def test_pure_python_path_returns_python_numbers(dtype, func):
     """Without a dtype the pure python path answers python numbers, not the numpy scalars of the values -
@@ -902,18 +869,14 @@ def test_out_argument_is_of_numba_backend(impl):
 # combos are dropped here at the collection, where they show up as
 # deselected instead of as a skip at the runtime
 _FILL_CASES = [
-    (func, fill)
+    pytest.param(func, fill, id=f"{func}-{fill}")
     for func in default_fill_funcs
     for fill in (0, np.nan)
     if fill != default_fill_value(func, np.float64) or fill != fill
 ]
 
 
-@pytest.mark.parametrize(
-    ("func", "fill_value"),
-    _FILL_CASES,
-    ids=[f"{func}-{fill}" for func, fill in _FILL_CASES],
-)
+@pytest.mark.parametrize(("func", "fill_value"), _FILL_CASES)
 def test_fill_value_matches_group_loop(impl, func, fill_value, block):
     """An absent group takes the fill value as the group loop fills it; a nan for a count,
     a flag or a position is refused before anything is computed."""
@@ -934,18 +897,17 @@ _TOTAL_FLOATS = np.array([1.0, 2.0, 4.0, 8.0])
 
 
 @pytest.mark.parametrize(
-    ("values", "dtype", "desired"),
+    ("a", "dtype", "desired"),
     [
-        (_TOTAL_INTEGERS, None, [3.0, np.nan, 12.0]),
-        (_TOTAL_FLOATS, None, [3.0, np.nan, 12.0]),
+        pytest.param(_TOTAL_INTEGERS, None, [3.0, np.nan, 12.0], id="integers"),
+        pytest.param(_TOTAL_FLOATS, None, [3.0, np.nan, 12.0], id="floats"),
         # a numpy scalar type is read as its dtype
-        (_TOTAL_FLOATS, np.float32, [3.0, np.nan, 12.0]),
-        (_TOTAL_FLOATS, np.complex64, [3.0, complex(np.nan, np.nan), 12.0]),
+        pytest.param(_TOTAL_FLOATS, np.float32, [3.0, np.nan, 12.0], id="float32 scalar type"),
+        pytest.param(_TOTAL_FLOATS, np.complex64, [3.0, complex(np.nan, np.nan), 12.0], id="complex64 scalar type"),
     ],
-    ids=["integers", "floats", "float32 scalar type", "complex64 scalar type"],
 )
 @numpy_dtypes_not_purepy
-def test_callable_of_caller_fills_absent_group_like_result(impl, values, dtype, desired):
+def test_callable_of_caller_fills_absent_group_like_result(impl, a, dtype, desired):
     """An absent group of a callable of the caller takes the fill of the answer's dtype:
     float64 without ``dtype=``, so a nan; the nan of a float or complex dtype asked for, whatever its spelling."""
     group_idx = np.array([0, 0, 2, 2])  # group 1 is never named
@@ -953,7 +915,7 @@ def test_callable_of_caller_fills_absent_group_like_result(impl, values, dtype, 
     def total(x):
         return float(np.sum(x))
 
-    actual = impl.aggregate(group_idx, values, func=total, dtype=dtype)
+    actual = impl.aggregate(group_idx, a, func=total, dtype=dtype)
     np.testing.assert_array_equal(actual, desired)
     assert_requested_dtype(impl, actual, np.float64 if dtype is None else dtype)
 
@@ -994,19 +956,16 @@ def _a_date(group):
     return np.datetime64(1, "s")
 
 
-_first_value_compiled = nb.njit(_first_value)
+_first_value_compiled = nb.njit(first_value)
 
 
 def _first_value_named_sum(group):
-    return _first_value(group)
+    return first_value(group)
 
 
 # a callable of the caller named like a function of the package is called as it is
 _first_value_named_sum.__name__ = "sum"
 
-
-# every label negative and skipped: no group has a value
-_EVERY_ROW_SKIPPED = {"skip_negative_idx": True}
 
 _STRINGS_OF_THREE_WIDTHS = np.array(["a", "bb", "ccc"])
 _DATES_IN_SECONDS = np.array([1, 3, 5]).astype("M8[s]")
@@ -1014,108 +973,98 @@ _DATES_IN_SECONDS = np.array([1, 3, 5]).astype("M8[s]")
 
 def _values(dtype, n_values=3):
     """The first ``n_values`` of three values of ``dtype``, complex ones with an imaginary part."""
-    values = np.array([1 + 2j, 3 + 4j, 5 - 6j])
-    return (values if np.dtype(dtype).kind == "c" else values.real).astype(dtype)[:n_values]
+    a = np.array([1 + 2j, 3 + 4j, 5 - 6j])
+    return (a if np.dtype(dtype).kind == "c" else a.real).astype(dtype)[:n_values]
 
 
-@pytest.mark.parametrize(
-    ("a", "func", "kwargs", "dtype"),
-    [
-        pytest.param(_values(np.int64), _total, {"fill_value": 0}, np.int64, id="int sum, fill 0"),
-        # the default fill is the one of the answer, as for a named function whose default is a nan: 0 here
-        pytest.param(_values(np.int64), _total, {}, np.int64, id="int sum"),
-        # a fill of the caller the answer does not hold widens it, as for the named functions
-        pytest.param(_values(np.int64), _total, {"fill_value": np.nan}, np.float64, id="int sum, fill nan"),
-        # no group answers: the answer of the callable for no values, as numba infers it from their dtype
-        pytest.param(_values(np.int64, 0), _total, {}, np.int64, id="int sum of no values"),
-        pytest.param(_values(np.int64, 0), _is_pair, {}, np.bool_, id="flag of no values"),
-        pytest.param(_values(np.int64, 0), _n_values, {}, np.int64, id="count of no values"),
-        pytest.param(_values(np.int64, 0), _half_total, {}, np.float64, id="float of no values"),
-        # the callable refuses no values: the default fill of the values
-        pytest.param(_values(np.float64, 0), _first_value, {}, np.float64, id="refused no values"),
-        # with a fill of the caller alike, brought into that kind: other values give float64, a list of none too
-        pytest.param(_values(np.int64, 0), _first_value, {"fill_value": 1}, np.float64, id="refused no ints, fill"),
-        pytest.param([], _first_value, {"fill_value": True}, np.float64, id="refused no values of a list, flag fill"),
-        pytest.param(
-            _values(np.float32, 0), _first_value, {"fill_value": 1}, np.float32, id="refused no float32, fill"
-        ),
-        pytest.param(
-            _values(np.complex64, 0), _first_value, {"fill_value": 1}, np.complex64, id="refused no complex64, fill"
-        ),
-        pytest.param(_values(np.int64, 0), _half_total, {"fill_value": 1}, np.float64, id="float of no values, fill"),
-        pytest.param(_values(np.int64), _is_pair, _EVERY_ROW_SKIPPED, np.bool_, id="flag, every row skipped"),
-        pytest.param(_values(np.int64), _n_values, _EVERY_ROW_SKIPPED, np.int64, id="count, every row skipped"),
-        pytest.param(_values(np.int64), _half_total, _EVERY_ROW_SKIPPED, np.float64, id="float, every row skipped"),
-        pytest.param(
-            _values(np.float64), _first_value, _EVERY_ROW_SKIPPED, np.float64, id="refused, every row skipped"
-        ),
-        pytest.param(_values(np.int64), _mean, {}, np.float64, id="int mean"),
-        pytest.param(_values(np.int64), _is_pair, {"fill_value": False}, np.bool_, id="flag, flag fill"),
-        pytest.param(_values(np.int64), _is_pair, {}, np.bool_, id="flag"),
-        pytest.param(_values(np.float32), _total, {}, np.float32, id="float32 sum"),
-        pytest.param(_values(np.float32), _total_in_float64, {}, np.float64, id="float32 sum in float64"),
-        pytest.param(_values(np.float32), _total, {"fill_value": 1e300}, np.float64, id="float32, fill beyond float32"),
-        pytest.param(_values(np.float16), _first_value, {}, np.float16, id="float16"),
-        pytest.param(_values(np.float16), _first_value, {"dtype": float}, np.float64, id="float16, dtype asked for"),
-        # the next wider float that holds the fill, as for the named functions
-        pytest.param(
-            _values(np.float16), _first_value, {"fill_value": 1e10}, np.float32, id="float16, fill beyond float16"
-        ),
-        # a function compiled with numba: numba calls it from its loop with the values widened to float32, and
-        # hands it to numpy with dates
-        pytest.param(_values(np.float16), _first_value_compiled, {}, np.float16, id="float16, compiled"),
-        pytest.param(_DATES_IN_SECONDS, _first_value_compiled, {"dtype": "M8[s]"}, "M8[s]", id="dates, compiled"),
-        pytest.param(_values(np.complex64), _total, {}, np.complex64, id="complex64 sum"),
-        pytest.param(_values(np.complex128), _first_value, {}, np.complex128, id="complex128"),
-        pytest.param(_values(np.complex128), _first_value, {"fill_value": 1j}, np.complex128, id="complex fill"),
-        # a real answer beside complex ones: the complex dtype of the answers together
-        pytest.param(_values(np.complex128), _real_of_a_pair, {}, np.complex128, id="complex, a real answer"),
-        # a numpy scalar type asked for: its default fill is the nan of its dtype as well
-        pytest.param(
-            _values(np.complex128), _first_value, {"dtype": np.complex64}, np.complex64, id="complex, dtype asked for"
-        ),
-        # a result the loop of numba cannot store (a date, as a duration or a string), or one in a dtype it cannot
-        # store in: numba hands the call to numpy
-        # (a fill of no nan: nans among objects are not equal)
-        pytest.param(
-            _values(np.int64), _first_value, {"dtype": object, "fill_value": -1}, object, id="int, object asked for"
-        ),
-        pytest.param(_values(np.float64), _first_value, {"dtype": np.float16}, np.float16, id="float16 asked for"),
-        # a dtype of numbers asked for of their kind: integers in a narrower integer dtype that holds them (numba
-        # computes in int64 and narrows after its loop) or in a float one, floats in a narrower float one (rounded
-        # once, in the loop of numba), flags in any dtype of numbers or flags
-        pytest.param(_values(np.int64), _first_value, {"dtype": np.int8}, np.int8, id="int, int8 asked for"),
-        pytest.param(_values(np.float64), _first_value, {"dtype": np.float32}, np.float32, id="float32 asked for"),
-        pytest.param(_values(np.int64), _n_values, {"dtype": np.float32}, np.float32, id="count, float32 asked for"),
-        pytest.param(_values(np.int64), _is_pair, {"dtype": int}, np.int64, id="flag, int asked for"),
-        pytest.param(_values(np.int64), _is_pair, {"dtype": bool}, np.bool_, id="flag, bool asked for"),
-        # a result of strings, as of the named functions that hand out strings: as wide as the longest string and
-        # the fill, the empty string as the default fill, also in a dtype asked for and where no group has a value
-        pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value, {}, "U3", id="strings"),
-        pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value, {"fill_value": "longer"}, "U6", id="strings, longer fill"),
-        pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value_named_sum, {}, "U3", id="strings, callable named sum"),
-        pytest.param(_values(np.int64), _a_string, {"dtype": "U3"}, "U3", id="string, U3 asked for"),
-        pytest.param(_STRINGS_OF_THREE_WIDTHS, _first_value, {"dtype": "U5"}, "U5", id="strings, U5 asked for"),
-        # objects asked for are the callable's own: its strings are taken as they are
-        pytest.param(
-            _STRINGS_OF_THREE_WIDTHS, _first_value, {"dtype": object, "fill_value": ""}, object, id="strings, object"
-        ),
-        pytest.param(_values(np.int64, 0), _a_string, {}, "U1", id="string of no values"),
-        # a result of dates or durations, as of first of them: their dtype, NaT as the default fill (also in a dtype
-        # asked for: "dates, compiled"), a fill of another unit read in theirs, an integer fill as a tick
-        pytest.param(_DATES_IN_SECONDS, _first_value, {}, "M8[s]", id="dates"),
-        pytest.param(_DATES_IN_SECONDS.view("m8[s]"), _first_value, {}, "m8[s]", id="durations"),
-        pytest.param(
-            _DATES_IN_SECONDS, _first_value, {"fill_value": np.datetime64(7000, "ms")}, "M8[s]", id="dates, fill of ms"
-        ),
-        pytest.param(_DATES_IN_SECONDS, _first_value, {"fill_value": 7}, "M8[s]", id="dates, integer fill"),
-        pytest.param(_DATES_IN_SECONDS[:0], _a_date, {}, "M8[s]", id="date of no values"),
-        # the results decide the kind of the fill, not the values: a date fill of dates made of numbers
-        pytest.param(
-            _values(np.int64), _a_date, {"fill_value": np.datetime64(7, "s")}, "M8[s]", id="date of numbers, date fill"
-        ),
-    ],
-)
+def _dtype_of(a, func, result_dtype, *, id, **kwargs):
+    """The row of the call ``aggregate(labels, a, func, size=3, **kwargs)`` of a callable of the caller and the
+    dtype of its result, the arguments in the order of :func:`checked` without the labels, which the test makes
+    (``dtype=`` is a keyword of the call)."""
+    return pytest.param(a, func, kwargs, result_dtype, id=id)
+
+
+# the dtypes of the results of a callable of the caller
+_DTYPES_OF_CALLABLE_RESULTS = [
+    _dtype_of(_values(np.int64), _total, np.int64, fill_value=0, id="int sum, fill 0"),
+    # the default fill is the one of the answer, as for a named function whose default is a nan: 0 here
+    _dtype_of(_values(np.int64), _total, np.int64, id="int sum"),
+    # a fill of the caller the answer does not hold widens it, as for the named functions
+    _dtype_of(_values(np.int64), _total, np.float64, fill_value=np.nan, id="int sum, fill nan"),
+    # no group answers: the answer of the callable for no values, as numba infers it from their dtype
+    _dtype_of(_values(np.int64, 0), _total, np.int64, id="int sum of no values"),
+    _dtype_of(_values(np.int64, 0), _is_pair, np.bool_, id="flag of no values"),
+    _dtype_of(_values(np.int64, 0), _n_values, np.int64, id="count of no values"),
+    _dtype_of(_values(np.int64, 0), _half_total, np.float64, id="float of no values"),
+    # the callable refuses no values: the default fill of the values
+    _dtype_of(_values(np.float64, 0), first_value, np.float64, id="refused no values"),
+    # with a fill of the caller alike, brought into that kind: other values give float64, a list of none too
+    _dtype_of(_values(np.int64, 0), first_value, np.float64, fill_value=1, id="refused no ints, fill"),
+    _dtype_of([], first_value, np.float64, fill_value=True, id="refused no values of a list, flag fill"),
+    _dtype_of(_values(np.float32, 0), first_value, np.float32, fill_value=1, id="refused no float32, fill"),
+    _dtype_of(_values(np.complex64, 0), first_value, np.complex64, fill_value=1, id="refused no complex64, fill"),
+    _dtype_of(_values(np.int64, 0), _half_total, np.float64, fill_value=1, id="float of no values, fill"),
+    _dtype_of(_values(np.int64), _is_pair, np.bool_, skip_negative_idx=True, id="flag, every row skipped"),
+    _dtype_of(_values(np.int64), _n_values, np.int64, skip_negative_idx=True, id="count, every row skipped"),
+    _dtype_of(_values(np.int64), _half_total, np.float64, skip_negative_idx=True, id="float, every row skipped"),
+    _dtype_of(_values(np.float64), first_value, np.float64, skip_negative_idx=True, id="refused, every row skipped"),
+    _dtype_of(_values(np.int64), _mean, np.float64, id="int mean"),
+    _dtype_of(_values(np.int64), _is_pair, np.bool_, fill_value=False, id="flag, flag fill"),
+    _dtype_of(_values(np.int64), _is_pair, np.bool_, id="flag"),
+    _dtype_of(_values(np.float32), _total, np.float32, id="float32 sum"),
+    _dtype_of(_values(np.float32), _total_in_float64, np.float64, id="float32 sum in float64"),
+    _dtype_of(_values(np.float32), _total, np.float64, fill_value=1e300, id="float32, fill beyond float32"),
+    _dtype_of(_values(np.float16), first_value, np.float16, id="float16"),
+    _dtype_of(_values(np.float16), first_value, np.float64, dtype=float, id="float16, dtype asked for"),
+    # the next wider float that holds the fill, as for the named functions
+    _dtype_of(_values(np.float16), first_value, np.float32, fill_value=1e10, id="float16, fill beyond float16"),
+    # a function compiled with numba: numba calls it from its loop with the values widened to float32, and
+    # hands it to numpy with dates
+    _dtype_of(_values(np.float16), _first_value_compiled, np.float16, id="float16, compiled"),
+    _dtype_of(_DATES_IN_SECONDS, _first_value_compiled, "M8[s]", dtype="M8[s]", id="dates, compiled"),
+    _dtype_of(_values(np.complex64), _total, np.complex64, id="complex64 sum"),
+    _dtype_of(_values(np.complex128), first_value, np.complex128, id="complex128"),
+    _dtype_of(_values(np.complex128), first_value, np.complex128, fill_value=1j, id="complex fill"),
+    # a real answer beside complex ones: the complex dtype of the answers together
+    _dtype_of(_values(np.complex128), _real_of_a_pair, np.complex128, id="complex, a real answer"),
+    # a numpy scalar type asked for: its default fill is the nan of its dtype as well
+    _dtype_of(_values(np.complex128), first_value, np.complex64, dtype=np.complex64, id="complex, dtype asked for"),
+    # a result the loop of numba cannot store (a date, as a duration or a string), or one in a dtype it cannot
+    # store in: numba hands the call to numpy
+    # (a fill of no nan: nans among objects are not equal)
+    _dtype_of(_values(np.int64), first_value, object, dtype=object, fill_value=-1, id="int, object asked for"),
+    _dtype_of(_values(np.float64), first_value, np.float16, dtype=np.float16, id="float16 asked for"),
+    # a dtype of numbers asked for of their kind: integers in a narrower integer dtype that holds them (numba
+    # computes in int64 and narrows after its loop) or in a float one, floats in a narrower float one (rounded
+    # once, in the loop of numba), flags in any dtype of numbers or flags
+    _dtype_of(_values(np.int64), first_value, np.int8, dtype=np.int8, id="int, int8 asked for"),
+    _dtype_of(_values(np.float64), first_value, np.float32, dtype=np.float32, id="float32 asked for"),
+    _dtype_of(_values(np.int64), _n_values, np.float32, dtype=np.float32, id="count, float32 asked for"),
+    _dtype_of(_values(np.int64), _is_pair, np.int64, dtype=int, id="flag, int asked for"),
+    _dtype_of(_values(np.int64), _is_pair, np.bool_, dtype=bool, id="flag, bool asked for"),
+    # a result of strings, as of the named functions that hand out strings: as wide as the longest string and
+    # the fill, the empty string as the default fill, also in a dtype asked for and where no group has a value
+    _dtype_of(_STRINGS_OF_THREE_WIDTHS, first_value, "U3", id="strings"),
+    _dtype_of(_STRINGS_OF_THREE_WIDTHS, first_value, "U6", fill_value="longer", id="strings, longer fill"),
+    _dtype_of(_STRINGS_OF_THREE_WIDTHS, _first_value_named_sum, "U3", id="strings, callable named sum"),
+    _dtype_of(_values(np.int64), _a_string, "U3", dtype="U3", id="string, U3 asked for"),
+    _dtype_of(_STRINGS_OF_THREE_WIDTHS, first_value, "U5", dtype="U5", id="strings, U5 asked for"),
+    # objects asked for are the callable's own: its strings are taken as they are
+    _dtype_of(_STRINGS_OF_THREE_WIDTHS, first_value, object, dtype=object, fill_value="", id="strings, object"),
+    _dtype_of(_values(np.int64, 0), _a_string, "U1", id="string of no values"),
+    # a result of dates or durations, as of first of them: their dtype, NaT as the default fill (also in a dtype
+    # asked for: "dates, compiled"), a fill of another unit read in theirs, an integer fill as a tick
+    _dtype_of(_DATES_IN_SECONDS, first_value, "M8[s]", id="dates"),
+    _dtype_of(_DATES_IN_SECONDS.view("m8[s]"), first_value, "m8[s]", id="durations"),
+    _dtype_of(_DATES_IN_SECONDS, first_value, "M8[s]", fill_value=np.datetime64(7000, "ms"), id="dates, fill of ms"),
+    _dtype_of(_DATES_IN_SECONDS, first_value, "M8[s]", fill_value=7, id="dates, integer fill"),
+    _dtype_of(_DATES_IN_SECONDS[:0], _a_date, "M8[s]", id="date of no values"),
+    # the results decide the kind of the fill, not the values: a date fill of dates made of numbers
+    _dtype_of(_values(np.int64), _a_date, "M8[s]", fill_value=np.datetime64(7, "s"), id="date of numbers, date fill"),
+]
+
+
+@pytest.mark.parametrize(("a", "func", "kwargs", "dtype"), _DTYPES_OF_CALLABLE_RESULTS)
 @deselect_when(
     lambda impl, a, func, kwargs: (
         (is_purepy(impl) and func is _total and len(a) == 0)
@@ -1127,9 +1076,7 @@ def _values(dtype, n_values=3):
     "dates or durations; a function compiled with numba takes no float16 from a python call",
 )
 @xfail_when(
-    lambda impl, a, func, kwargs: (
-        is_numba(impl) and func is _first_value and len(a) == 0 and np.asarray(a).dtype.kind not in "fc"
-    ),
+    lambda impl, a, func, kwargs: is_numba(impl) and func is first_value and len(a) == 0 and np.asarray(a).dtype.kind not in "fc",
     reason="numba infers the type of x[0] of no integers from their dtype, an integer, and never runs the callable, "
     "which numpy finds refusing no values",
 )

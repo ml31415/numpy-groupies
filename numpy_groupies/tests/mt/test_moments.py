@@ -17,7 +17,7 @@ pytestmark = pytest.mark.mt
 # accumulation: the tests compare with a tolerance
 
 
-def _reference_moment(group_idx: np.ndarray, values: np.ndarray, func: str, n_groups: int) -> np.ndarray:
+def _reference_moment(group_idx: np.ndarray, a: np.ndarray, func: str, n_groups: int) -> np.ndarray:
     """The moment of every group, computed the long way round.
 
     The central moments of the group are taken from the deviations of its
@@ -27,7 +27,7 @@ def _reference_moment(group_idx: np.ndarray, values: np.ndarray, func: str, n_gr
     wanted = 3 if func.endswith("skew") else 4
     out = np.full(n_groups, np.nan)
     for g in range(n_groups):
-        block = values[group_idx == g]
+        block = a[group_idx == g]
         if func.startswith("nan"):
             block = block[~np.isnan(block)]
         n = len(block)
@@ -64,14 +64,14 @@ def test_moments_take_parallel_path(data, state_bytes):
     # compare the sequential path with itself if the cost model kept the
     # call single threaded - the state of the moments is the widest of the
     # package, and the model counts it
-    _group_idx, values = data
-    assert is_planned_parallel(N_GROUPS, 2, len(values), state_bytes=state_bytes)
+    _group_idx, a = data
+    assert is_planned_parallel(N_GROUPS, 2, len(a), state_bytes=state_bytes)
 
 
 @pytest.mark.parametrize("func", MOMENTS)
 def test_moments_give_result_of_sequential_one(func, data):
-    group_idx, values = data
-    parallel, sequential = run_both_ways(group_idx, values, func)
+    group_idx, a = data
+    parallel, sequential = run_both_ways(group_idx, a, func)
     np.testing.assert_allclose(parallel, sequential, rtol=1e-9, atol=1e-9, equal_nan=True)
 
 
@@ -80,9 +80,9 @@ def test_moments_of_every_group_are_moments_of_group(func, group_data):
     # the reference of the moments is the definition itself - the merge of
     # the states of the chunks has to give the moment of the group and not
     # the moment of a chunk of it
-    group_idx, values = group_data
-    parallel, _ = run_both_ways(group_idx, values, func)
-    desired = _reference_moment(group_idx, values, func, N_GROUPS)
+    group_idx, a = group_data
+    parallel, _ = run_both_ways(group_idx, a, func)
+    desired = _reference_moment(group_idx, a, func, N_GROUPS)
     np.testing.assert_allclose(parallel, desired, rtol=1e-9, atol=1e-9, equal_nan=True)
 
 
@@ -108,8 +108,8 @@ def test_moments_keep_result_of_integer_input(func, skip_negative_idx, values_of
     group_idx = rng.integers(0, N_GROUPS, N_VALUES)
     if skip_negative_idx:
         group_idx[::2] = -1
-    values = values_of(rng)
-    parallel, sequential = run_both_ways(group_idx, values, func, skip_negative_idx=skip_negative_idx)
+    a = values_of(rng)
+    parallel, sequential = run_both_ways(group_idx, a, func, skip_negative_idx=skip_negative_idx)
     np.testing.assert_allclose(parallel, sequential, rtol=1e-10, atol=0, equal_nan=True)
 
 
@@ -118,8 +118,8 @@ def test_moments_refuse_complex_input(func, rng):
     # the skewness and the kurtosis are not defined for the complex values,
     # and the complaint has to be the same one whichever path the call takes
     group_idx = rng.integers(0, 10, 1000)
-    values = rng.random(1000) + 1j * rng.random(1000)
+    a = rng.random(1000) + 1j * rng.random(1000)
     for threads in (1, 2):
         nb.set_num_threads(threads)
         with pytest.raises(TypeError, match=MOMENTS_NOT_FOR_COMPLEX):
-            aggregate(group_idx, values, func=func)
+            aggregate(group_idx, a, func=func)

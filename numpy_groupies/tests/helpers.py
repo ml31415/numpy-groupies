@@ -154,11 +154,7 @@ def is_purepy(impl):
 
 def is_numpy_dtype_for_purepy(impl, dtype):
     """True for a ``dtype`` the pure python implementation refuses: any but None and a python number type."""
-    return (
-        is_purepy(impl)
-        and dtype is not None
-        and not any(dtype is python_type for python_type in (bool, int, float, complex))
-    )
+    return is_purepy(impl) and dtype is not None and not any(dtype is python_type for python_type in (bool, int, float, complex))
 
 
 def is_numpy(impl):
@@ -248,6 +244,89 @@ def assert_refuses_alike(call, measure):
         call()
     assert actual.type is desired.type
     assert str(actual.value) == str(desired.value)
+
+
+def first_value(values):
+    """A callable of the caller, named like no function of the package: the first value of a group."""
+    return values[0]
+
+
+def row(group_idx, a, func, *, id=None, **kwargs):
+    """The row of the call ``aggregate(group_idx, a, func, **kwargs)``, with an id that reads like it, or the
+    one given (named short, not by a verb, so that a row fits a line).
+
+    The arguments of ``aggregate``, in its order: the labels, the values and the function positional, the keywords
+    of the call and the id ``id=`` by keyword. The test takes the arguments ``group_idx, a, func, kwargs``:
+    ``row(np.array([0, 1, 1]), INTS, "sum", fill_value=1.5)`` is the id
+    ``sum of int64[3], labels=[0, 1, 1], fill_value=1.5``.
+    """
+    return pytest.param(group_idx, a, func, kwargs, id=_row_id(group_idx, a, func, kwargs, id=id))
+
+
+def checked(group_idx, a, func, desired, *, id=None, **kwargs):
+    """The row of a call (:func:`row`) and its result checked by hand: the arguments of ``aggregate`` in its order
+    and the result positional, the rest by keyword as in :func:`row`. The test takes ``group_idx, a, func,
+    kwargs, desired``.
+    """
+    return pytest.param(group_idx, a, func, kwargs, desired, id=_row_id(group_idx, a, func, kwargs, id=id))
+
+
+def _row_id(group_idx, a, func, kwargs, *, id):
+    """The id of a row of a call: the one given, or the function, the values, the labels and the keywords."""
+    if id:
+        return id
+    words = [f"{_describe_function(func)} of {_describe_values(a)}", f"labels={_describe_labels(group_idx)}"]
+    words += [f"{key}={_describe_keyword(value)}" for key, value in kwargs.items()]
+    return ", ".join(words)
+
+
+def _describe_function(func):
+    """A function in the id of a call: by its name, a callable of numpy or python by its module as well, one
+    compiled with numba as such, a callable without a name (a ``functools.partial``) by its type, anything else by
+    its repr."""
+    if isinstance(func, str):
+        return func
+    if not callable(func):
+        return repr(func)
+    name = getattr(func, "__name__", None) or type(func).__name__
+    if getattr(func, "py_func", None) is not None:
+        return f"nb.njit({name})"
+    module = {"numpy": "np.", "builtins": "builtins."}.get(getattr(func, "__module__", None), "")
+    return f"{module}{name}"
+
+
+def _describe_values(a):
+    """Values in the id of a call: a list or a tuple by its length, a scalar by its type, an array by its dtype and
+    shape and the nan and infinities among its numbers."""
+    if isinstance(a, (list, tuple)):
+        return f"{type(a).__name__}[{len(a)}]"
+    if np.isscalar(a):
+        return type(a).__name__
+    words = f"{a.dtype}{list(a.shape)}"
+    if a.dtype.kind in "fc":
+        missing = [word for word, is_in in (("nan", np.isnan(a).any()), ("inf", np.isinf(a).any())) if is_in]
+        words += f" with {' and '.join(missing)}" if missing else ""
+    return words
+
+
+def _describe_labels(group_idx):
+    """Labels in the id of a call: a few of them as they are, more by their dtype and shape."""
+    group_idx = np.asarray(group_idx)
+    if group_idx.size <= 6:
+        return str(group_idx.tolist())
+    return _describe_values(group_idx)
+
+
+def _describe_keyword(value):
+    """A keyword in the id of a call; a date or a duration by its unit and its ticks, since the repr of a date of a
+    unit with a count overflows near the ends of int64, and a callable (a type as well) as a function is."""
+    if isinstance(value, (np.datetime64, np.timedelta64)):
+        return f"{value.dtype}({value.view(np.int64)})"
+    if isinstance(value, np.ndarray):
+        return f"array({value.tolist()})"
+    if callable(value):
+        return _describe_function(value)
+    return repr(value)
 
 
 # the sizes of the sweep: below and above the floor of the parallel path of the

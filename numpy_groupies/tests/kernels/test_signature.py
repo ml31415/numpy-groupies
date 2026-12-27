@@ -99,7 +99,7 @@ def test_python_call_returns_dtype_of_jitted_one():
 
 
 @pytest.mark.parametrize(
-    "kernel_name, values, desired_dtype",
+    "kernel_name, a, desired_dtype",
     [
         ("mean", FLOAT_A.astype(np.float32), np.float32),
         ("mean", INT_A, np.float64),
@@ -109,22 +109,22 @@ def test_python_call_returns_dtype_of_jitted_one():
         ("min", INT_A, np.int64),
     ],
 )
-def test_dtype_rules(kernel_name, values, desired_dtype):
+def test_dtype_rules(kernel_name, a, desired_dtype):
     stub = getattr(npg_numba, kernel_name)
 
     @njit_stable
     def caller(group_idx, a):
         return stub(group_idx, a)
 
-    assert caller(GROUP_IDX, values).dtype == desired_dtype
+    assert caller(GROUP_IDX, a).dtype == desired_dtype
 
 
 def test_layer1_layer2_share_driver():
     """The python-level aggregate() and the kernels use one compiled artifact
     - spot-check that both paths return bit-identical values."""
-    name, values = "var", FLOAT_A
-    desired = layer2_result(name, values, ddof=1)
-    actual = kernel_result(name, values, ddof=1)
+    name, a = "var", FLOAT_A
+    desired = layer2_result(name, a, ddof=1)
+    actual = kernel_result(name, a, ddof=1)
     assert actual.dtype == desired.dtype
     assert actual.tobytes() == desired.tobytes()
 
@@ -166,13 +166,13 @@ _FILL_SPELLINGS = [
 _UINT16_GROUP_IDX = GROUP_IDX.astype(np.uint16)
 
 
-def _aggregate_with_fill(name, values, fill):
+def _aggregate_with_fill(name, a, fill):
     kwargs = {} if fill is None else {"fill_value": fill}
-    return npg_numba.aggregate(_UINT16_GROUP_IDX, values, func=name, **kwargs)
+    return npg_numba.aggregate(_UINT16_GROUP_IDX, a, func=name, **kwargs)
 
 
-def _python_kernel_with_fill(name, values, fill):
-    return getattr(npg_numba, name)(_UINT16_GROUP_IDX, values, fill_value=fill)
+def _python_kernel_with_fill(name, a, fill):
+    return getattr(npg_numba, name)(_UINT16_GROUP_IDX, a, fill_value=fill)
 
 
 @cache
@@ -188,8 +188,8 @@ def _uncached_jitted_caller(name):
     return nb.njit(caller)
 
 
-def _jitted_kernel_with_fill(name, values, fill):
-    return _uncached_jitted_caller(name)(_UINT16_GROUP_IDX, values, fill)
+def _jitted_kernel_with_fill(name, a, fill):
+    return _uncached_jitted_caller(name)(_UINT16_GROUP_IDX, a, fill)
 
 
 @pytest.mark.parametrize(
@@ -197,14 +197,14 @@ def _jitted_kernel_with_fill(name, values, fill):
     [_aggregate_with_fill, _python_kernel_with_fill, _jitted_kernel_with_fill],
     ids=["aggregate", FROM_PYTHON, FROM_JITTED],
 )
-@pytest.mark.parametrize("name, values", [("sum", FLOAT_A.astype(np.float32)), ("max", INT_A.astype(np.int8))])
-def test_fill_of_any_type_compiles_one_driver_per_result_dtype(name, values, call):
+@pytest.mark.parametrize("name, a", [("sum", FLOAT_A.astype(np.float32)), ("max", INT_A.astype(np.int8))])
+def test_fill_of_any_type_compiles_one_driver_per_result_dtype(name, a, call):
     """The driver takes the fill as a number of the dtype of the result,
     whatever its type: one compiled driver per result dtype, not one per type
     of the fill.  (From jitted code a float fill among integers gives float64,
     a result dtype of its own; the rows share the driver, and each reads the
     signatures of the rows before it too.)"""
-    result_types = {nb.from_dtype(call(name, values, fill).dtype) for fill in _FILL_SPELLINGS}
+    result_types = {nb.from_dtype(call(name, a, fill).dtype) for fill in _FILL_SPELLINGS}
     labels_type = nb.typeof(_UINT16_GROUP_IDX)
     signatures = [types for types in _HANDLES[name].driver.signatures if types[0] == labels_type]
     result_and_fill_types = {(types[3].dtype, types[5]) for types in signatures}
@@ -217,12 +217,12 @@ def test_fill_of_any_type_compiles_one_driver_per_result_dtype(name, values, cal
     [_aggregate_with_fill, _python_kernel_with_fill, _jitted_kernel_with_fill],
     ids=["aggregate", FROM_PYTHON, FROM_JITTED],
 )
-@pytest.mark.parametrize("name, values", [("sort", INT_A.astype(np.int16)), ("array", FLOAT_A)])
-def test_driver_of_a_function_that_takes_no_fill_is_handed_one_fill(name, values, call):
+@pytest.mark.parametrize("name, a", [("sort", INT_A.astype(np.int16)), ("array", FLOAT_A)])
+def test_driver_of_a_function_that_takes_no_fill_is_handed_one_fill(name, a, call):
     """The driver of a function that takes no fill is handed ``UNTAKEN_DRIVER_FILL`` on every path, whatever the
     dtype: one type of fill, not one per path.  (The rows share the driver, and each reads the signatures of the
     rows before it too.)"""
-    call(name, values, None)
+    call(name, a, None)
     labels_type = nb.typeof(_UINT16_GROUP_IDX)
     signatures = [types for types in _HANDLES[name].driver.signatures if types[0] == labels_type]
     assert {types[5] for types in signatures} == {nb.typeof(UNTAKEN_DRIVER_FILL)}
@@ -324,25 +324,25 @@ def _call_sequential_driver(name, group_idx, n_groups_requested, skip_negative_i
     """The sequential driver of ``name`` called directly, with the dtypes its
     stub resolves for the values and a zero fill of the dtype of the answer."""
     handle = _HANDLES[name]
-    values = _values_of(name)[: len(group_idx)]
+    a = _values_of(name)[: len(group_idx)]
     extra = driver_arguments(name)
     # (the collecting function hands out the list of its groups, of the
     # object dtype of its rule)
     stub_result = handle.stub(GROUP_IDX, _values_of(name), *extra)
     out_dtype = stub_result.dtype if isinstance(stub_result, np.ndarray) else np.dtype(object)
     fill = out_dtype.type(0)
-    return handle.driver(group_idx, values, n_groups_requested, out_dtype, out_dtype, fill, skip_negative_idx, *extra)
+    return handle.driver(group_idx, a, n_groups_requested, out_dtype, out_dtype, fill, skip_negative_idx, *extra)
 
 
 def _reference(name, group_idx, n_groups_requested, skip_negative_idx):
     """The answer of the reference to the call of the driver - for a kernel of
     the ticks the answer to the durations of the ticks, in ticks."""
-    values = _values_of(name)[: len(group_idx)]
+    a = _values_of(name)[: len(group_idx)]
     kwargs = {arg: default for arg, _annotation, default in func_extras(name)}
     # the requested number of the groups is the size of the call, -1 none
     size = None if n_groups_requested < 0 else n_groups_requested
     if "tick_" in name:
-        durations = values.view("m8[ns]")
+        durations = a.view("m8[ns]")
         desired = aggregate_ref(
             group_idx,
             durations,
@@ -357,10 +357,8 @@ def _reference(name, group_idx, n_groups_requested, skip_negative_idx):
         # the collecting function and the sort take no fill: a group without
         # a value holds the empty sequence, a skipped row of the sort its own
         # value
-        return aggregate_ref(group_idx, values, func=name, size=size, skip_negative_idx=skip_negative_idx, **kwargs)
-    return aggregate_ref(
-        group_idx, values, func=name, size=size, fill_value=0, skip_negative_idx=skip_negative_idx, **kwargs
-    )
+        return aggregate_ref(group_idx, a, func=name, size=size, skip_negative_idx=skip_negative_idx, **kwargs)
+    return aggregate_ref(group_idx, a, func=name, size=size, fill_value=0, skip_negative_idx=skip_negative_idx, **kwargs)
 
 
 def _assert_matches_reference(name, actual, desired):
@@ -371,9 +369,7 @@ def _assert_matches_reference(name, actual, desired):
         for actual_group, desired_group in zip(actual, desired):
             # strict: an empty group is the empty sequence, not a scalar that
             # an empty array would broadcast against
-            np.testing.assert_array_equal(
-                actual_group, np.asarray(desired_group, dtype=actual_group.dtype), strict=True
-            )
+            np.testing.assert_array_equal(actual_group, np.asarray(desired_group, dtype=actual_group.dtype), strict=True)
         return
     np.testing.assert_allclose(actual, desired, rtol=1e-12, equal_nan=True)
 
@@ -392,10 +388,9 @@ def test_sequential_driver_resolves_n_groups_itself(name, n_groups_requested):
 @pytest.mark.parametrize(
     "group_idx, n_groups_requested, message",
     [
-        (np.array([0, -1, 1]), -1, NEGATIVE_INDICES),
-        (GROUP_IDX, 2, TOO_LARGE_FOR_SIZE.format(size=2)),
+        pytest.param(np.array([0, -1, 1]), -1, NEGATIVE_INDICES, id="negative"),
+        pytest.param(GROUP_IDX, 2, TOO_LARGE_FOR_SIZE.format(size=2), id="too-large"),
     ],
-    ids=["negative", "too-large"],
 )
 @pytest.mark.parametrize("name", sorted(_HANDLES))
 def test_sequential_driver_complains_about_indices(name, group_idx, n_groups_requested, message):

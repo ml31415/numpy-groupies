@@ -38,10 +38,7 @@ _DTYPE_OF_THE_VALUES = [
     pytest.param(np.array([0, 0, 0, 1]), np.array([1 + 9j, 3 + 1j, 1 + 2j, 2 + 2j]), {}, id="complex"),
     pytest.param(np.array([0, 0, 1]), np.array([5.0, 5.0, 4.0], dtype=np.float16), {}, id="float16"),
     pytest.param(
-        np.array([0, 0, 0, 1]),
-        np.array(["2011-01-01", "NaT", "2011-01-01", "2011-01-05"], dtype="datetime64[s]"),
-        {},
-        id="dates",
+        np.array([0, 0, 0, 1]), np.array(["2011-01-01", "NaT", "2011-01-01", "2011-01-05"], dtype="datetime64[s]"), {}, id="dates"
     ),
 ]
 
@@ -49,9 +46,7 @@ _DTYPE_OF_THE_VALUES = [
 _CALLS = [*_MOST_FREQUENT_VALUE, *_MISSING_VALUES_IN_NO_SELECTION, *_DTYPE_OF_THE_VALUES]
 
 
-@deselect_when(
-    lambda impl, a: is_purepy(impl) and a.dtype.kind == "M", reason="the pure python backend refuses temporal values"
-)
+@deselect_when(lambda impl, a: is_purepy(impl) and a.dtype.kind == "M", reason="the pure python backend refuses temporal values")
 @pytest.mark.parametrize(("group_idx", "a", "kwargs"), _CALLS)
 def test_matches_the_reference(impl, group_idx, a, kwargs):
     """Every backend answers the mode of the group loop, in its dtype."""
@@ -61,9 +56,7 @@ def test_matches_the_reference(impl, group_idx, a, kwargs):
     assert_requested_dtype(impl, actual, desired.dtype)
 
 
-@pytest.mark.parametrize(
-    "values", [[-0.0, 0.0], [0.0, -0.0], [-0.0, 0.0, 0.0]], ids=["minus-first", "plus-first", "three"]
-)
+@pytest.mark.parametrize("values", [[-0.0, 0.0], [0.0, -0.0], [-0.0, 0.0, 0.0]], ids=["minus-first", "plus-first", "three"])
 def test_sign_of_zero_is_sign_of_first_one(impl, values):
     """A zero answered keeps the sign of the first zero of the group (``0.0 == -0.0``)."""
     group_idx = np.zeros(len(values), dtype=int)

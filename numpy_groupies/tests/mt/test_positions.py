@@ -21,7 +21,7 @@ pytestmark = pytest.mark.mt
 # so the answer is the sequential one bit for bit
 
 
-def _reference_arg(group_idx: np.ndarray, values: np.ndarray, func: str, n_groups: int) -> np.ndarray:
+def _reference_arg(group_idx: np.ndarray, a: np.ndarray, func: str, n_groups: int) -> np.ndarray:
     """The index of the best value of every group, the long way round.
 
     The plain variants are poisoned by a nan: a group that has one keeps
@@ -30,7 +30,7 @@ def _reference_arg(group_idx: np.ndarray, values: np.ndarray, func: str, n_group
     out = np.full(n_groups, -1, dtype=np.int64)
     for g in range(n_groups):
         where = np.where(group_idx == g)[0]
-        block = values[where]
+        block = a[where]
         if func.startswith("nan"):
             keep = ~np.isnan(block)
             where = where[keep]
@@ -50,14 +50,14 @@ def test_arguments_take_parallel_path(data):
     # the tests below compare the two paths with each other, and they would
     # compare the sequential path with itself if the cost model kept the
     # call single threaded
-    _group_idx, values = data
-    assert is_planned_parallel(N_GROUPS, 2, len(values), 2)
+    _group_idx, a = data
+    assert is_planned_parallel(N_GROUPS, 2, len(a), 2)
 
 
 @pytest.mark.parametrize("func", ARGUMENTS)
 def test_arguments_give_result_of_sequential_one(func, data):
-    group_idx, values = data
-    parallel, sequential = run_both_ways(group_idx, values, func)
+    group_idx, a = data
+    parallel, sequential = run_both_ways(group_idx, a, func)
     assert_same(parallel, sequential, 0)
 
 
@@ -68,10 +68,10 @@ def test_arguments_keep_first_of_two_equal_values(func, rng):
     # chunk that comes first
     group_idx = rng.integers(0, N_GROUPS, N_VALUES)
     # a handful of values only, so that the groups hold many equal values
-    values = np.round(rng.random(N_VALUES) * 3)
-    parallel, sequential = run_both_ways(group_idx, values, func)
+    a = np.round(rng.random(N_VALUES) * 3)
+    parallel, sequential = run_both_ways(group_idx, a, func)
     assert_same(parallel, sequential, 0)
-    desired = _reference_arg(group_idx, values, func, N_GROUPS)
+    desired = _reference_arg(group_idx, a, func, N_GROUPS)
     assert_same(parallel, desired, 0)
 
 
@@ -79,9 +79,9 @@ def test_arguments_keep_first_of_two_equal_values(func, rng):
 def test_argument_of_every_group_is_index_of_best_value(func, group_data):
     # the reference is the definition itself: the index of the best value of
     # the group, and the first of them if there are several
-    group_idx, values = group_data
-    parallel, _ = run_both_ways(group_idx, values, func)
-    desired = _reference_arg(group_idx, values, func, N_GROUPS)
+    group_idx, a = group_data
+    parallel, _ = run_both_ways(group_idx, a, func)
+    desired = _reference_arg(group_idx, a, func, N_GROUPS)
     assert_same(parallel, desired, 0)
 
 

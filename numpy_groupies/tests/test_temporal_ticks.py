@@ -71,9 +71,7 @@ def test_cut_of_durations_matches_reference(impl, func, extra, layout, axis):
         a = ticks.view("m8[s]")
         group_idx = np.array([0, 0, 1, 1, 2, 2]) if axis == 1 else np.array([0, 0, 1])
         actual = impl.aggregate(group_idx, a, func=func, axis=axis, size=3, **kwargs)
-        np.testing.assert_array_equal(
-            actual, aggregate_ref_along_axis(group_idx, a, func=func, axis=axis, size=3, **kwargs)
-        )
+        np.testing.assert_array_equal(actual, aggregate_ref_along_axis(group_idx, a, func=func, axis=axis, size=3, **kwargs))
         return
     group_idx, ticks = _grouped(HALVES)
     if layout == SKIPPED_ROWS:
@@ -116,9 +114,7 @@ def test_mean_and_median_of_extreme_ticks_are_exact(impl, rng, func, kind):
         # (a call of its own per group: the answer of one group alone is the
         # one asked of the backend)
         ticks = np.array(group, dtype=np.int64)
-        actual = int(
-            np.asarray(impl.aggregate(np.zeros(len(group), dtype=int), ticks.view(kind), func=func)).view(np.int64)[0]
-        )
+        actual = int(np.asarray(impl.aggregate(np.zeros(len(group), dtype=int), ticks.view(kind), func=func)).view(np.int64)[0])
         desired = aggregate_ref(np.zeros(len(group), dtype=int), ticks.view(kind), func=func)
         assert actual == int(desired.view(np.int64)[0]), (group, func)
 
@@ -184,9 +180,7 @@ def test_mean_nat_semantics(impl, func):
 def test_timedelta_mean_nat_semantics(impl):
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1, "NaT", 3, 5], dtype="m8[s]")
-    np.testing.assert_array_equal(
-        impl.aggregate(group_idx, a, func="mean", size=2), np.array(["NaT", 4], dtype=a.dtype)
-    )
+    np.testing.assert_array_equal(impl.aggregate(group_idx, a, func="mean", size=2), np.array(["NaT", 4], dtype=a.dtype))
     np.testing.assert_array_equal(impl.aggregate(group_idx, a, func="nanmean", size=2), np.array([1, 4], dtype=a.dtype))
 
 
