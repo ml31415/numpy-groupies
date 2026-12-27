@@ -357,19 +357,39 @@ LABEL_KEYS_NONE = "label_keys: at least one key is needed."
 LABEL_KEYS_LENGTHS = (
     "label_keys: a key or column of length {length} for data of length {n_rows}; each has one value per row."
 )
-LABEL_KEYS_NOT_LABELS = "label_keys: label=False takes keys that are group labels - integers from 0 on."
+LABEL_KEYS_NOT_LABELS = (
+    "label_keys: label=False takes keys that are group labels - integers from 0 on, none of them missing."
+)
+LABEL_KEYS_NOT_ORDERED = (
+    "label_keys: the keys have no order ({error}); sort=False groups them in the order they appear."
+)
 GROUPBY_COLUMN_NOT_FOUND = "Column not found: {name!r}"
 GROUPBY_KEY_NOT_TAKEN = (
-    "groupby: {by!r} is no key; a key is a name the data has, or the keys themselves, one per row (an array or a "
+    "groupby: {key} is no key; a key is a name the data has, or the keys themselves, one value per row (an array or a "
     "Series), and a list is several keys."
 )
+GROUPBY_KEY_MASKED = (
+    "groupby: {key} is a masked array, which is not taken as keys; fill the masked rows with a key or drop them."
+)
+GROUPBY_KEY_DTYPE_NOT_TAKEN = (
+    "groupby: {key} has the dtype {dtype}, which is not taken as keys here; convert it to an array of a numpy dtype."
+)
+GROUPBY_KEY_ITEMS_CONVERTED = (
+    "groupby: {key} is a list of mixed kinds, or of numbers or dates no dtype holds together, read by numpy as other "
+    "values; pass an array of dtype object."
+)
 GROUPBY_KEY_NAME_AMBIGUOUS = (
-    "groupby: {name!r} is the name of more than one column or level of the index; pass the keys themselves, as a "
-    "Series or an array."
+    "groupby: {name!r} is the name of more than one column or level of the index; pass the keys themselves as an array."
 )
 GROUPBY_KEY_NAME_TAKEN = (
     "groupby: the Series key {name!r} has the name of a column of the data; pass the name for the column itself, or "
     "rename the Series where it is another key."
+)
+GROUPBY_RESULT_NAME_TAKEN = (
+    "groupby: the result has two columns named {name!r}, one of them a key; give the key or the result another name."
+)
+GROUPBY_COLUMNS_NESTED = (
+    "groupby: columns of a MultiIndex are not taken; flatten them first (data.columns = data.columns.to_flat_index())."
 )
 GROUPBY_FUNCTION_UNKNOWN = "groupby: unknown function {func!r}; known are {known}."
 GROUPBY_TYPE_UNKNOWN = "groupby: no grouping of a {type_name}; a mapping of arrays, a pandas or a polars object is."

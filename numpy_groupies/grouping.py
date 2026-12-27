@@ -10,7 +10,7 @@ binds (``bind_groupby``, ``GroupingFunctions``).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Mapping, Sequence, Sized
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence, Sized
 from collections.abc import Set as AbstractSet
 from typing import Any, Generic, NamedTuple, Self, TypeVar, cast
 
@@ -28,11 +28,16 @@ from numpy_groupies.validation import (
     FUNCTIONS_TAKE_NO_ARGUMENT,
     GROUPBY_COLUMN_NOT_FOUND,
     GROUPBY_FUNCTION_UNKNOWN,
+    GROUPBY_KEY_DTYPE_NOT_TAKEN,
+    GROUPBY_KEY_ITEMS_CONVERTED,
+    GROUPBY_KEY_MASKED,
     GROUPBY_KEY_NOT_TAKEN,
+    GROUPBY_RESULT_NAME_TAKEN,
     GROUPBY_TYPE_UNKNOWN,
     LABEL_KEYS_LENGTHS,
     LABEL_KEYS_NONE,
     LABEL_KEYS_NOT_LABELS,
+    LABEL_KEYS_NOT_ORDERED,
     NEGATIVE_INDICES,
     NUMERIC_KINDS,
 )
@@ -133,18 +138,56 @@ def is_code_missing(codes: npt.NDArray[Any]) -> npt.NDArray[np.bool_]:
     return codes < 0
 
 
-def resolve_positional_keys(by: Any) -> npt.NDArray[Any]:
-    """The keys themselves, read by position: one item of ``by`` that is no name of the frame, taken where numpy
-    reads it as one dimension.  A tuple is a name, as pandas reads it, and anything else (a callable, a dict, a
-    name not found, lists of different lengths) is no key."""
+def resolve_positional_keys(by: Any, column: str | None = None) -> npt.NDArray[Any]:
+    """The keys themselves, read by position: one item of ``by`` that is no name of the frame, or the ``column`` a
+    refusal names, taken where numpy reads it as one dimension.
+
+    A tuple is a name, as pandas reads it, and anything else (a callable, a dict, a name not found, lists of
+    different lengths) is no key.  What numpy reads as other keys than it holds is refused: a masked array, an array
+    of a dtype of pandas or polars (their strings are read as objects), a list whose items it converts.
+    """
+    key = "a key" if column is None else column
+    if isinstance(by, np.ma.MaskedArray):
+        raise NotImplementedError(GROUPBY_KEY_MASKED.format(key=key))
+    dtype = getattr(by, "dtype", None)
+    if dtype is not None and not isinstance(dtype, np.dtype) and getattr(dtype, "type", None) is not str:
+        raise NotImplementedError(GROUPBY_KEY_DTYPE_NOT_TAKEN.format(key=key, dtype=dtype))
     try:
         keys = None if isinstance(by, tuple) else np.asarray(by)
     except ValueError:
         # lists of different lengths
         keys = None
     if keys is None or keys.ndim != 1:
-        raise KeyError(GROUPBY_KEY_NOT_TAKEN.format(by=by))
+        raise KeyError(GROUPBY_KEY_NOT_TAKEN.format(key=repr(by) if column is None else column))
+    # (numpy reads integers and bools alone as integers and bools, and objects as they are)
+    if dtype is None and keys.dtype.kind not in "biuO":
+        keys = _read_items(by, keys)
+        if keys is None:
+            raise TypeError(GROUPBY_KEY_ITEMS_CONVERTED.format(key=key))
     return keys
+
+
+def _read_items(by: Any, keys: npt.NDArray[Any]) -> npt.NDArray[Any] | None:
+    """The keys of a list numpy read as ``keys``, None where one of them is not equal to its item: ``1`` read as
+    ``"1"``, an integer beyond 2**53 as a float.  A nan among strings is no string, and the items are the keys."""
+    items = np.array(by, dtype=object)
+    # (dates as numpy's own, which python's do not hold)
+    read = np.fromiter(keys, dtype=object, count=len(keys)) if keys.dtype.kind in "mM" else keys.astype(object)
+    try:
+        is_converted = np.asarray(read != items, dtype=bool)
+    except OverflowError:
+        # a date the unit of the others does not hold
+        return None
+    converted = items[is_converted]
+    if not find_missing_objects(converted).all():
+        return None
+    return items if keys.dtype.kind in "US" and len(converted) else keys
+
+
+def compose_key_names(names: Sequence[Hashable]) -> list[Hashable]:
+    """The names of the key columns in a result that has them beside the others: ``key_0`` for a first one without a
+    name."""
+    return [f"key_{position}" if name is None else name for position, name in enumerate(names)]
 
 
 def is_hashable(name: Any) -> bool:
@@ -197,7 +240,10 @@ def _label_key(functions: GroupingFunctions, key: KeyColumn, sort: bool, dropna:
     order = np.concatenate([np.flatnonzero(keep), np.flatnonzero(~keep)])
     if sort and not should_sort:
         kept = order[: keep.sum()]
-        order[: len(kept)] = kept[np.argsort(uniques[kept], kind="stable")]
+        try:
+            order[: len(kept)] = kept[np.argsort(uniques[kept], kind="stable")]
+        except (TypeError, OverflowError) as error:
+            raise TypeError(LABEL_KEYS_NOT_ORDERED.format(error=error)) from error
     remap = np.empty(len(uniques), dtype=np.intp)
     remap[order] = np.arange(len(uniques), dtype=np.intp)
     if is_dropping:
@@ -207,13 +253,19 @@ def _label_key(functions: GroupingFunctions, key: KeyColumn, sort: bool, dropna:
     return remap[labels], uniques[order], False
 
 
-def _find_label_span(values: npt.NDArray[Any], *, check_negative: bool) -> int | None:
+def _find_label_span(values: npt.NDArray[Any], *, label: bool | None, check_negative: bool) -> int | None:
     """The number of labels the values span where they can be group labels as they are, else None.
 
-    Integers not far beyond the number of rows qualify.  A negative value is left to ``aggregate``,
-    except with ``check_negative`` (keys that are combined).
+    Integers not far beyond the number of rows qualify, with ``label=False`` any from zero on.  A negative
+    value is left to ``aggregate``, except with ``label=False`` or ``check_negative`` (keys that are combined).
     """
-    if values.dtype.kind not in "iub" or values.ndim != 1 or len(values) == 0:
+    if values.dtype.kind not in "iub" or values.ndim != 1:
+        return None
+    if label is False:
+        if len(values) == 0:
+            return 0
+        return None if values.min() < 0 else int(values.max()) + 1
+    if len(values) == 0:
         return None
     if values.dtype.kind == "b":
         return 2
@@ -262,7 +314,8 @@ def label_keys(
     a key of another length is refused.  ``sort`` orders the groups by their keys (the first most
     significant), else by first appearance.  ``dropna`` takes rows with a missing key out.  Integer keys
     from zero on are taken as labels; a negative one found by ``aggregate`` makes them labeled.
-    ``label=True`` always labels; ``label=False`` never does, and every label up to the largest is a group.
+    ``label=True`` always labels; ``label=False`` never does: a negative or a missing key is refused, and every
+    label up to the largest is a group, in the order of the labels.
     """
     if not keys:
         raise ValueError(LABEL_KEYS_NONE)
@@ -317,7 +370,7 @@ def _label_each_key(
     is_taken: list[bool] = []
     for key in keys:
         _check_rows(len(key.values), n_rows)
-        span = None if label else _find_label_span(key.values, check_negative=len(keys) > 1)
+        span = None if label else _find_label_span(key.values, label=label, check_negative=len(keys) > 1)
         is_taken.append(span is not None)
         if span is not None:
             # (in native byte order, as ``to_labels`` answers the keys it labels)
@@ -388,9 +441,13 @@ class Frame(Generic[TResult]):
         """The key column of one item of ``by``: the name of a column, or the keys themselves."""
         raise NotImplementedError
 
-    def list_key_columns(self, by: Sequence[Any]) -> list[Hashable]:
-        """The names of the columns among the items of ``by``: a column that is a key is no value."""
-        return [key for key in by if self.has_column(key)]
+    def check_result_names(self, key_names: Sequence[Hashable], column_names: Iterable[Hashable] = ()) -> None:
+        """Refuse a result of two columns of one name, its keys being columns beside the others."""
+        seen: set[Hashable] = set()
+        for name in [*compose_key_names(key_names), *column_names]:
+            if name in seen:
+                raise ValueError(GROUPBY_RESULT_NAME_TAKEN.format(name=name))
+            seen.add(name)
 
     def get_values(self, name: Hashable) -> npt.NDArray[Any]:
         """The values of a column as an array ``aggregate`` takes."""
@@ -426,7 +483,7 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
 
     def count_rows(self) -> int | None:
         # the length every column has, as the columns of a frame have one; one without rows does not count: a scalar
-        # is broadcast by ``aggregate``, which refuses what it does not take where the column is asked for
+        # stands for every row, and what ``aggregate`` does not take is refused where the column is asked for
         lengths = [length for length in map(_count_column_rows, self._data.values()) if length is not None]
         if not lengths:
             return None
@@ -441,7 +498,8 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
         if self.has_column(by):
             values = self._data[by]
             # (a tuple is a name among the keys, and values as a column)
-            return KeyColumn(by, resolve_positional_keys(list(values) if isinstance(values, tuple) else values))
+            keys = resolve_positional_keys(list(values) if isinstance(values, tuple) else values, f"the column {by!r}")
+            return KeyColumn(by, keys)
         return KeyColumn(None, resolve_positional_keys(by))
 
     def get_values(self, name: Hashable) -> npt.NDArray[Any]:
@@ -450,11 +508,7 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
     def build_result(
         self, grouping: Grouping, columns: dict[Hashable, npt.NDArray[Any]], *, as_column: bool
     ) -> dict[Hashable, Any]:
-        result: dict[Hashable, Any] = {}
-        for position, (name, key) in enumerate(zip(grouping.names, grouping.keys)):
-            result[f"key_{position}" if name is None else name] = key
-        result.update(columns)
-        return result
+        return {**dict(zip(compose_key_names(grouping.names), grouping.keys)), **columns}
 
 
 # the functions of the groupby: the plain form and the nan form
@@ -586,6 +640,7 @@ class GroupBy(Generic[TResult]):
         """The groups of the rows; labeled at the first use."""
         if self._grouping is None:
             keys = [self._frame.get_key(by) for by in self._by]
+            self._frame.check_result_names([key.name for key in keys])
             self._grouping = label_keys(
                 self._functions,
                 keys,
@@ -625,7 +680,7 @@ class GroupBy(Generic[TResult]):
         """The selected columns - without a selection every column that is no key, numeric where asked."""
         if self._selection is not None:
             return list(self._selection)
-        key_names = self._frame.list_key_columns(self._by)
+        key_names = [key for key in self._by if self._frame.has_column(key)]
         names = [name for name in self._frame.list_columns() if name not in key_names]
         if numeric_only:
             names = [name for name in names if self._frame.is_numeric(name)]
@@ -636,6 +691,9 @@ class GroupBy(Generic[TResult]):
         _check_reduction_known(func)
         values = self._frame.get_values(name)
         grouping = self.grouping
+        if values.ndim == 0:
+            # a scalar of a mapping stands for every row
+            values = np.broadcast_to(values, grouping.group_idx.shape)
         own = {**_DEFAULT_KWARGS.get(func, {}), **kwargs}
         if values.dtype.kind == "O":
             missing = self._frame.find_missing_objects(name, values)
@@ -659,14 +717,15 @@ class GroupBy(Generic[TResult]):
         to the functions that take it: ``agg({"x": "std", "y": "sum"}, ddof=0)``.
         """
         skip = self._skipna if skipna is None else skipna
-        columns: dict[Hashable, npt.NDArray[Any]] = {}
+        # the column, the function and its arguments, by the name in the answer
+        asked: dict[Hashable, tuple[Hashable, str, dict[str, Any]]] = {}
+        as_column = False
         if func is None:
             if not kwargs:
                 raise TypeError(AGG_NOTHING_ASKED)
             for out_name, (name, column_func) in kwargs.items():
-                columns[out_name] = self._reduce_column(name, column_func, skip, {})
-            return self._frame.build_result(self.grouping, columns, as_column=False)
-        if isinstance(func, Mapping):
+                asked[out_name] = name, column_func, {}
+        elif isinstance(func, Mapping):
             for column_func in func.values():
                 _check_reduction_known(column_func)
             _check_agg_arguments(list(func.values()), kwargs)
@@ -676,29 +735,36 @@ class GroupBy(Generic[TResult]):
                     for argument, value in kwargs.items()
                     if argument in func_argument_names(column_func)
                 }
-                columns[name] = self._reduce_column(name, column_func, skip, own)
-            return self._frame.build_result(self.grouping, columns, as_column=False)
-        if not isinstance(func, str):
+                asked[name] = name, column_func, own
+        elif not isinstance(func, str):
             raise TypeError(AGG_FUNCTION_NOT_NAMED)
-        if func != "size":
-            _check_reduction_known(func)
-        _check_agg_arguments([func], kwargs)
-        if func == "size":
-            return self.size()
-        for name in self._list_value_columns(numeric_only=func not in ("count", "nunique", "first", "last")):
-            columns[name] = self._reduce_column(name, func, skip, kwargs)
-        return self._frame.build_result(self.grouping, columns, as_column=self._as_column)
+        else:
+            if func != "size":
+                _check_reduction_known(func)
+            _check_agg_arguments([func], kwargs)
+            if func == "size":
+                return self.size()
+            for name in self._list_value_columns(numeric_only=func not in ("count", "nunique", "first", "last")):
+                asked[name] = name, func, kwargs
+            as_column = self._as_column
+        self._frame.check_result_names(self.grouping.names, asked)
+        columns = {
+            out_name: self._reduce_column(name, column_func, skip, own)
+            for out_name, (name, column_func, own) in asked.items()
+        }
+        return self._frame.build_result(self.grouping, columns, as_column=as_column)
 
     aggregate = agg
 
     def size(self) -> TResult:
         """The number of the rows of every group."""
         grouping = self.grouping
+        name = SizeColumn(self._selection[0] if self._as_column and self._selection else None)
+        self._frame.check_result_names(grouping.names, [name])
         counts = grouping.select(
             _aggregate(self._functions, grouping.group_idx, grouping.group_idx, "len", grouping.size)
         )
-        selected = self._selection[0] if self._as_column and self._selection else None
-        return self._frame.build_result(grouping, {SizeColumn(selected): counts}, as_column=True)
+        return self._frame.build_result(grouping, {name: counts}, as_column=True)
 
     sum = _reduce_by_name("sum")
     prod = _reduce_by_name("prod")

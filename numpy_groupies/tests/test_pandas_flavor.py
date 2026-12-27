@@ -7,7 +7,13 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies.tests.helpers import compose_missing_words
-from numpy_groupies.validation import GROUPBY_KEY_NAME_AMBIGUOUS, GROUPBY_KEY_NOT_TAKEN, LABEL_KEYS_LENGTHS
+from numpy_groupies.validation import (
+    GROUPBY_COLUMNS_NESTED,
+    GROUPBY_KEY_NAME_AMBIGUOUS,
+    GROUPBY_KEY_NAME_TAKEN,
+    GROUPBY_KEY_NOT_TAKEN,
+    LABEL_KEYS_LENGTHS,
+)
 
 pd = pytest.importorskip("pandas")
 import numpy_groupies.pandas_flavor
@@ -165,14 +171,17 @@ BY_CHANNEL_AND_DAY = pd.MultiIndex.from_arrays([["web", None, "store", "web"], [
         pytest.param(RANKED, CHANNEL, "sum", {"store": 170, "web": 15}, id="sum of the ranked orders"),
         # (the groupby of pandas takes the 1 for a position and fails)
         pytest.param(SMALL.rename_axis(1), 1, "sum", {"A": 5, "B": 10}, id="level named by an int"),
+        # (pandas makes floats of the integers, the two of them one key)
+        pytest.param(
+            AMOUNT, pd.Series([2**53, 2**53 + 1], index=["B", "A"]), "sum", {2**53: 10, 2**53 + 1: 5}, id="large ints, fewer rows"
+        ),
     ],
 )
 def test_groupby_key_by_hand(data, by, func, desired):
     assert getattr(npg.groupby(data, by), func)().to_dict() == desired
 
 
-# a Series is read by its index: the rows of a label it lacks have a missing key; one that has the name of a column
-# and is another one leaves that column among the values
+# a Series is read by its index: the rows of a label it lacks have a missing key
 _SERIES_KEYS = [
     pytest.param(RANKED, CHANNEL[["D", "A"]], id="fewer rows in another order"),
     pytest.param(ORDERS, CHANNEL[["D", "A"]].astype("category"), id="categorical"),
@@ -182,7 +191,7 @@ _SERIES_KEYS = [
         id="by dates",
     ),
     pytest.param(AMOUNT.set_axis(list("AABC")), pd.Series([1, 0, 1, 0], index=list("AABC")), id="equal duplicate labels"),
-    pytest.param(ORDERS, pd.Series([2, 2, 1, 1], index=ORDERS.index, name="day"), id="name of a column"),
+    pytest.param(ORDERS, pd.Series([2, 1], index=list("DA"), name="week"), id="ints, fewer rows"),
 ]
 # an Index and an array of pandas are read by position, a MultiIndex as one key of its tuples
 _POSITIONAL_KEYS = [
@@ -212,24 +221,6 @@ def test_groupby_key_forms_match_pandas(data, by, options):
     assert_same_groupby_result(actual, desired)
 
 
-@pytest.mark.parametrize(
-    "keys",
-    [
-        pytest.param([1, 2, 1], id="numbers"),
-        pytest.param(["a", "b", "a"], id="strings"),
-        pytest.param(pd.Categorical(["a", "b", "a"]), id="categorical"),
-        pytest.param(pd.date_range("2024", periods=3, tz="UTC"), id="time zone"),
-        pytest.param(pd.period_range("2024", periods=3), id="period"),
-    ],
-)
-def test_groupby_own_column_as_series(keys):
-    """A column of the frame itself is a key and no value, though a level of the index has its name.  It is known by
-    its memory, which pandas hands out in another way for each of these."""
-    data = pd.DataFrame({"k": keys, "x": [1, 2, 3]}).rename_axis("k")
-    actual = npg.groupby(data, data["k"]).count()
-    assert_same_groupby_result(actual, data.groupby(data["k"], observed=True).count())
-
-
 # refused by pandas with the same class of error, where the words may be other ones
 _KEYS_PANDAS_REFUSES = [
     pytest.param(SMALL, CHANNEL.set_axis(list("AABC")), ValueError, "duplicate labels", id="duplicate labels"),
@@ -240,7 +231,7 @@ _KEYS_PANDAS_REFUSES = [
     pytest.param(
         ORDERS[["day", "day"]], "day", ValueError, GROUPBY_KEY_NAME_AMBIGUOUS.format(name="day"), id="two columns of a name"
     ),
-    pytest.param(ORDERS, "nope", KeyError, GROUPBY_KEY_NOT_TAKEN.format(by="nope"), id="name not found"),
+    pytest.param(ORDERS, "nope", KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=repr("nope")), id="name not found"),
 ]
 
 
@@ -252,7 +243,9 @@ def test_groupby_refuses_key_as_pandas_does(data, by, error, message):
         npg.groupby(data, by).size()
 
 
-# taken by pandas and refused here: two levels of one name (pandas takes the first), what pandas applies to the index
+DATED = pd.DataFrame([[1, 5], [2, 6]], columns=pd.date_range("2024-01-01", periods=2))
+# refused here whatever pandas does: a Series with the name of a column, two levels of one name (pandas takes the
+# first), what pandas applies to the index, a column by a part of its label, a column without a name
 _KEYS_REFUSED_HERE = [
     pytest.param(
         AMOUNT.set_axis(BY_CHANNEL_AND_DAY.set_names(["day", "day"])),
@@ -261,12 +254,18 @@ _KEYS_REFUSED_HERE = [
         GROUPBY_KEY_NAME_AMBIGUOUS.format(name="day"),
         id="two levels of a name",
     ),
-    pytest.param(SMALL, str.lower, KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=str.lower), id="callable"),
+    pytest.param(ORDERS, ORDERS["day"], ValueError, GROUPBY_KEY_NAME_TAKEN.format(name="day"), id="column as a Series"),
+    pytest.param(
+        pd.concat({"a": ORDERS}, axis=1), ("a", "day"), NotImplementedError, GROUPBY_COLUMNS_NESTED, id="MultiIndex columns"
+    ),
+    pytest.param(DATED, "2024-01-01", KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=repr("2024-01-01")), id="date by its string"),
+    pytest.param(DATED.set_axis([None, "x"], axis=1), [None], KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=None), id="no name"),
+    pytest.param(SMALL, str.lower, KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=repr(str.lower)), id="callable"),
 ]
 
 
 @pytest.mark.parametrize(("data", "by", "error", "message"), _KEYS_REFUSED_HERE)
-def test_groupby_refuses_key_pandas_takes(data, by, error, message):
+def test_groupby_refuses_key_whatever_pandas_does(data, by, error, message):
     with pytest.raises(error, match=re.escape(message)):
         npg.groupby(data, by).size()
 

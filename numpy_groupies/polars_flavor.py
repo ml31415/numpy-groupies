@@ -14,7 +14,7 @@ numpy arrays, which know the one missing value.  ``skipna`` decides about both.
 
 from __future__ import annotations
 
-from collections.abc import Hashable
+from collections.abc import Hashable, Iterable, Sequence
 from typing import Any
 
 import numpy as np
@@ -28,10 +28,12 @@ from numpy_groupies.grouping import (
     Grouping,
     GroupingFunctions,
     KeyColumn,
+    compose_key_names,
     is_code_missing,
     read_package_functions,
     resolve_positional_keys,
 )
+from numpy_groupies.labeling import find_missing_labeled
 from numpy_groupies.validation import GROUPBY_KEY_NAME_TAKEN, GROUPBY_POLARS_NOT_EAGER
 
 __all__ = ["PolarsFrame", "groupby"]
@@ -86,11 +88,14 @@ class PolarsFrame(Frame["pl.DataFrame"]):
             return [SERIES_COLUMN]
         return list(self._data.columns)
 
-    def _list_value_names(self) -> list[str]:
-        """The names the columns have in the answer."""
+    def _get_result_name(self, name: Hashable) -> str:
+        """The name a column has in the answer: the values of a ``Series`` have the one of the ``Series``."""
         if isinstance(self._data, pl.Series):
-            return [self._data.name or _UNNAMED_VALUES]
-        return list(self._data.columns)
+            return self._data.name or _UNNAMED_VALUES
+        return str(name)
+
+    def check_result_names(self, key_names: Sequence[Hashable], column_names: Iterable[Hashable] = ()) -> None:
+        super().check_result_names(key_names, map(self._get_result_name, column_names))
 
     def count_rows(self) -> int:
         return len(self._data)
@@ -106,11 +111,15 @@ class PolarsFrame(Frame["pl.DataFrame"]):
         if not self._is_series and self.has_column(by):
             return _compose_key(by, self._get_column(by))
         if isinstance(by, pl.Series):
-            # polars does not tell whether it is that column, and an answer has one column of a name
-            if by.name in self._list_value_names():
+            if by.name in map(self._get_result_name, self.list_columns()):
                 raise ValueError(GROUPBY_KEY_NAME_TAKEN.format(name=by.name))
             return _compose_key(by.name or None, by)
-        return KeyColumn(None, resolve_positional_keys(by))
+        keys = resolve_positional_keys(by)
+        if keys.dtype.kind == "O":
+            # a nan among strings is no string to polars, and None is its null
+            keys = keys.copy()
+            keys[find_missing_labeled(keys)] = None
+        return KeyColumn(None, keys)
 
     def get_values(self, name: Hashable) -> npt.NDArray[Any]:
         column = self._get_column(name)
@@ -126,13 +135,11 @@ class PolarsFrame(Frame["pl.DataFrame"]):
         self, grouping: Grouping, columns: dict[Hashable, npt.NDArray[Any]], *, as_column: bool
     ) -> pl.DataFrame:
         series: list[pl.Series] = []
-        for position, (name, key) in enumerate(zip(grouping.names, grouping.keys)):
-            series.append(pl.Series(f"key_{position}" if name is None else str(name), key))
+        for name, key in zip(compose_key_names(grouping.names), grouping.keys):
+            series.append(pl.Series(str(name), key))
         for name, values in columns.items():
-            if name == SERIES_COLUMN:
-                (name,) = self._list_value_names()
             # polars reads a masked answer (strings with missing ones) with a null where it is masked
-            series.append(pl.Series(str(name), values))
+            series.append(pl.Series(self._get_result_name(name), values))
         return pl.DataFrame(series)
 
 

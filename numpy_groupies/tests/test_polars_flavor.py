@@ -14,6 +14,7 @@ from numpy_groupies.validation import (
     GROUPBY_KEY_NAME_TAKEN,
     GROUPBY_KEY_NOT_TAKEN,
     GROUPBY_POLARS_NOT_EAGER,
+    GROUPBY_RESULT_NAME_TAKEN,
     LABEL_KEYS_LENGTHS,
 )
 
@@ -181,15 +182,18 @@ def test_series_groupby(frame):
 
 
 ORDERS = pl.DataFrame({"x": [5, 10], "k": [0, 1]})
-# a Series of another length; one of the name of a column, be it that column or not (polars does not tell which, and
-# an answer has one column of a name); a tuple, which polars reads as several names and pandas as one
+# a Series of another length; one of the name of a column, be it that column or not; two columns of
+# one name in the result; a tuple, which polars reads as several names and pandas as one
 _KEYS_REFUSED = [
     pytest.param(ORDERS, pl.Series("c", [0, 0, 1]), ValueError, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2), id="length"),
     pytest.param(ORDERS, ORDERS["k"], ValueError, GROUPBY_KEY_NAME_TAKEN.format(name="k"), id="column as a Series"),
     pytest.param(
         ORDERS["x"], pl.Series("x", [1, 2]), ValueError, GROUPBY_KEY_NAME_TAKEN.format(name="x"), id="name of the values"
     ),
-    pytest.param(ORDERS, ("x", "k"), KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=("x", "k")), id="tuple"),
+    pytest.param(
+        ORDERS.rename({"k": "size"}), "size", ValueError, GROUPBY_RESULT_NAME_TAKEN.format(name="size"), id="key named size"
+    ),
+    pytest.param(ORDERS, ("x", "k"), KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=("x", "k")), id="tuple"),
 ]
 
 
@@ -197,6 +201,12 @@ _KEYS_REFUSED = [
 def test_groupby_refuses_key(data, by, error, message):
     with pytest.raises(error, match=re.escape(message)):
         npg.groupby(data, by).size()
+
+
+def test_groupby_list_of_strings_and_nan():
+    """A nan among the strings of a list is a null."""
+    actual = npg.groupby(pl.Series("x", [1, 2, 4]), [["b", float("nan"), "b"]], dropna=False).sum()
+    assert actual.to_dict(as_series=False) == {"key_0": ["b", None], "x": [5, 2]}
 
 
 def test_groupby_refuses_lazy_frame(frame):

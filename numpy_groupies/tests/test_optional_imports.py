@@ -102,6 +102,11 @@ _SCRIPT_WITHOUT_NUMBA = textwrap.dedent(
 
 _SCRIPT_WITHOUT_PANDAS_AND_POLARS = textwrap.dedent(
     """
+    import sys
+
+    # python's own mark of a package that cannot be imported
+    sys.modules.update(pandas=None, polars=None)
+
     import numpy_groupies as npg
     from numpy_groupies.validation import GROUPBY_KEY_NOT_TAKEN, LABEL_KEYS_LENGTHS
 
@@ -118,7 +123,7 @@ _SCRIPT_WITHOUT_PANDAS_AND_POLARS = textwrap.dedent(
     assert grouped["k"].tolist() == [0, 1] and grouped["x"].tolist() == [3.0, 3.0]
     refused = [
         ({"x": [1.0, 2.0]}, [[0, 0, 1]], ValueError, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2)),
-        ({"x": [1.0, 2.0]}, ("u", "v"), KeyError, GROUPBY_KEY_NOT_TAKEN.format(by=("u", "v"))),
+        ({"x": [1.0, 2.0]}, ("u", "v"), KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=("u", "v"))),
     ]
     for data, by, error, message in refused:
         try:
