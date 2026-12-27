@@ -354,12 +354,12 @@ def _read_items(values: Any, arr: npt.NDArray[Any]) -> npt.NDArray[Any]:
 
 
 def _is_date_held(values: Any, dtype: np.dtype[Any]) -> bool:
-    """Whether the dtype numpy found for the dates in a list holds them: a unit finer than microseconds wraps the far
-    dates of a coarser unit around without a word (durations are refused by numpy)."""
+    """Whether the dtype numpy found for the dates or durations in a list holds them: a unit finer than microseconds
+    wraps the far ones of a coarser unit around without a word (durations not in every numpy)."""
     unit = np.datetime_data(dtype)[0]
-    if dtype.kind == "m" or unit not in ("ns", "ps", "fs", "as"):
+    if unit not in ("ns", "ps", "fs", "as"):
         return True
-    seconds = np.fromiter(values, dtype="M8[s]", count=len(values)).view("m8[s]")
+    seconds = np.fromiter(values, dtype=f"{dtype.kind}8[s]", count=len(values)).view("m8[s]")
     largest = np.array(np.iinfo(np.int64).max, dtype=f"m8[{unit}]").astype("m8[s]")
     # (``fmax`` leaves the NaT out)
     return bool(np.fmax.reduce(np.abs(seconds), initial=np.timedelta64(0, "s")) < largest)
