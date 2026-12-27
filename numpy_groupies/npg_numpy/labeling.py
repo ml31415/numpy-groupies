@@ -154,8 +154,9 @@ def to_labels(
     ``True``); with ``missing=()`` ``None`` and ``np.nan`` have a label each.
 
     Values numpy would read as other ones are refused: a masked array and a column of pandas or polars of integers
-    with a missing value or of times with a ``NotImplementedError``, a list of mixed kinds (``[1, "1"]``, integers
-    beyond 2**53 beside a nan) with a ``TypeError``. A categorical column is sorted by its values, not its categories.
+    with a missing value or of times with a ``NotImplementedError``, a list of mixed kinds (``[1, "1"]``, a duration
+    beside a date or a number, integers beyond 2**53 beside a nan) or of a date out of the range of the unit with a
+    ``TypeError``. A categorical column is sorted by its values, not its categories.
 
     The labels are of ``dtype`` (``intp`` by default); a dtype too narrow for the number of values is an
     ``OutOfRangeError`` (an ``OverflowError``), and so is an unsigned one where a value is in no group; one that is

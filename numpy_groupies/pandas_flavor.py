@@ -10,7 +10,7 @@ as pandas answers its own groupby.  What differs is said in ``docs/pandas.md``.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from functools import partial
 from typing import Any
 
@@ -31,7 +31,11 @@ from numpy_groupies.grouping import (
     read_positional_keys,
 )
 from numpy_groupies.labeling import is_missing_object
-from numpy_groupies.validation import GROUPBY_COLUMNS_NESTED, GROUPBY_KEY_NAME_AMBIGUOUS
+from numpy_groupies.validation import (
+    GROUPBY_COLUMNS_NESTED,
+    GROUPBY_KEY_NAME_AMBIGUOUS,
+    GROUPBY_SERIES_KEY_NOT_UNIQUE,
+)
 
 __all__ = ["PandasFrame", "groupby"]
 
@@ -49,6 +53,13 @@ def _compose_key(
     restore: Callable[[npt.NDArray[Any]], Any]
     dtype = keys.dtype
     is_lacking = None if positions is None or positions.min(initial=0) >= 0 else positions < 0
+    integers = getattr(dtype, "numpy_dtype", None)
+    if is_lacking is None and isinstance(integers, np.dtype) and integers.kind in "iu" and not keys.hasnans:
+        # the integers of pandas without a missing one are the keys as they are, as the ones of numpy
+        values = keys.to_numpy(dtype=integers)
+        return KeyColumn(
+            name, values if positions is None else values[positions], restore=partial(pd.Index, dtype=dtype)
+        )
     if isinstance(dtype, np.dtype) and (dtype.kind == "O" or is_lacking is None):
         values = keys.to_numpy()
         if positions is not None:
@@ -87,6 +98,18 @@ def _compose_key(
     return KeyColumn(name, codes, restore=restore, missing=-1)
 
 
+def _find_positions(labels: pd.Index, index: pd.Index) -> npt.NDArray[np.intp] | None:
+    """The position in ``labels`` of every label of ``index``, -1 where it is not there; None where the two are equal.
+    Aligned as pandas aligns a ``Series``, which joins a flat index with the level of its name in a ``MultiIndex``
+    (``Index.reindex`` does not); duplicate ``labels`` are refused, as by its own groupby."""
+    if labels.equals(index):
+        return None
+    if not labels.is_unique:
+        raise ValueError(GROUPBY_SERIES_KEY_NOT_UNIQUE)
+    positions = pd.Series(np.arange(len(labels), dtype=np.intp), index=labels)
+    return np.asarray(positions.reindex(index, fill_value=-1).to_numpy())
+
+
 def _restore_objects(uniques: npt.NDArray[Any], dtype: np.dtype[Any] | None = None) -> pd.Index:
     """The keys among objects as pandas has them in its index, a missing one the nan: of the ``dtype`` of their column,
     without one the dtype pandas finds (strings are ``str``)."""
@@ -103,9 +126,6 @@ def _compose_strings(values: np.ma.MaskedArray[Any, Any]) -> Any:
 
 class PandasFrame(Frame[Any]):
     """The frame of a ``DataFrame``, or of a ``Series`` as its only column."""
-
-    # (they are the index, whose names are apart from the ones of the columns)
-    has_key_columns = False
 
     def __init__(self, data: pd.DataFrame | pd.Series) -> None:
         self._is_series = isinstance(data, pd.Series)
@@ -133,10 +153,7 @@ class PandasFrame(Frame[Any]):
         # a key as pandas reads it: a Series by its index, an Index and the other keys themselves by position (an
         # array of pandas in its dtype, a MultiIndex as one key of its tuples), anything hashable as a name
         if isinstance(by, pd.Series):
-            # None where the index is the one of the data; a key of duplicate labels is refused by pandas, as by its
-            # own groupby
-            _, positions = by.index.reindex(self._data.index)
-            return _compose_key(by.name, by, positions)
+            return _compose_key(by.name, by, _find_positions(by.index, self._data.index))
         if isinstance(by, pd.api.extensions.ExtensionArray):
             by = pd.Index(by)
         elif not isinstance(by, pd.Index) and is_hashable(by):
@@ -185,17 +202,20 @@ class PandasFrame(Frame[Any]):
         # the nan of ``str``, the NA of ``string`` and None alike
         return np.asarray(column.isna().to_numpy(), dtype=bool)
 
-    def build_result(self, grouping: Grouping, columns: dict[Hashable, npt.NDArray[Any]], *, as_column: bool) -> Any:
+    def compose_result_names(self, key_names: Sequence[Hashable], column_names: Iterable[Hashable]) -> list[Hashable]:
+        # the keys are the index, whose names are apart from the ones of the columns
+        return list(column_names)
+
+    def build_result(
+        self, grouping: Grouping, names: list[Hashable], columns: list[npt.NDArray[Any]], *, as_column: bool
+    ) -> Any:
         if len(grouping.keys) == 1:
             index = pd.Index(grouping.keys[0], name=grouping.names[0])
         else:
             index = pd.MultiIndex.from_arrays(grouping.keys, names=grouping.names)
-        columns = {
-            name: _compose_strings(values) if isinstance(values, np.ma.MaskedArray) else values
-            for name, values in columns.items()
-        }
+        composed = [_compose_strings(values) if isinstance(values, np.ma.MaskedArray) else values for values in columns]
         if as_column or self._is_series:
-            (name, values), *_ = columns.items()
+            name, values = names[0], composed[0]
             if self._is_series:
                 name = self._data.name
             elif isinstance(name, SizeColumn):
@@ -203,7 +223,7 @@ class PandasFrame(Frame[Any]):
                 # was selected, and none without one
                 name = name.column
             return pd.Series(values, index=index, name=name)
-        return pd.DataFrame(columns, index=index)
+        return pd.DataFrame(dict(zip(names, composed)), index=index)
 
 
 def groupby(

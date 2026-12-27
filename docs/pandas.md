@@ -48,6 +48,8 @@ as well, with these differences:
 - **The key columns.** Numbers and booleans without a null are read as they are, without a copy - integers from zero on
   are group labels already. Every other key column (strings, categories, dates, columns with a null) is labeled through
   the ranks polars gives its values.
+- **Keys that are an array of dates or durations** have a unit polars has as well: days, `ms`, `us` or `ns` for dates,
+  `ms`, `us` or `ns` for durations. Any other (`datetime64[s]`) is refused; `keys.astype("M8[ms]")` converts it.
 - The answer of `size()` is a column named `size`.
 - **A tuple is a name**, as in pandas: polars reads it as several names, here a list is several keys.
 - **The keys are columns of the answer**, so a result named as a key is refused
@@ -105,7 +107,7 @@ default (`None`, nan, NaT, `NA`), and refused in its words (`[1, "1"]`, a masked
 | Key | How it is read |
 | --- | -------------- |
 | A name | the column of that name, which is then no value; of pandas also a level of the index by its name, the only names a `Series` has. A name of more than one column or level is refused. A tuple is a name |
-| A pandas `Series`, for pandas data | the keys themselves whatever its name is, so every column stays a value: by its index, as pandas reads it: aligned to the rows of the data, so that a row whose label the key lacks has a missing key; a key of duplicate labels is refused unless its index equals the one of the data |
+| A pandas `Series`, for pandas data | the keys themselves whatever its name is, so every column stays a value. It is aligned to the rows of the data by its index, as pandas aligns it, an index named like a level of a `MultiIndex` by that level. A row whose label the key lacks has a missing key. A key of duplicate labels is refused unless its index equals the one of the data |
 | A pandas `Series`, for a mapping or polars data | by position, as an array: there is no index to align it with |
 | A pandas `Index` | by position; a `MultiIndex` as one key of its tuples, as pandas groups by it |
 | An array | by position; for pandas data also an array of pandas (a `pd.Categorical`), in its dtype, and for polars data a `pl.Series` |
@@ -124,9 +126,11 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
   labeling as long as their combinations are not far more than the rows.
 - Everything else is labeled by `to_labels`: floats, datetimes, negative or far apart integers, and the keys with a
   missing value.
-- `label=True` labels in any case. `label=False` never does: the keys have to be labels, integers from zero on however
-  large (a negative or a missing one is refused), and every label up to the largest is a group of the answer, whether a
-  row has it or not - the answer of `aggregate` itself, in the order of the labels whatever `sort` says.
+- `label=True` labels in any case. `label=False` never does: the keys are group labels already, as the `group_idx` of
+  `aggregate`, integers from zero on however large. Every other key is refused, whatever its dtype: strings, categories,
+  booleans, dates, floats, objects, a negative or a missing integer. Every label up to the largest is a group of the
+  answer, whether a row has it or not - the answer of `aggregate` itself, in the order of the labels whatever `sort`
+  says.
 
 ## Where it answers as pandas does
 
@@ -168,8 +172,10 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
   values unless all of them are columns: `[values]` passes them as one key.
 - **A column handed as a `Series` stays a value**: `npg.groupby(df, df["key"])` aggregates `key` as well, where pandas
   drops it. To group by a column of the frame, pass its name.
-- **Objects that do not compare are not sorted.** An `object` column of mixed kinds (`1` and `"1"`) as a key is refused
-  unless `sort=False`; pandas puts the numbers before the strings.
+- **Objects that do not compare are not sorted.** Keys without an order are refused unless `sort=False`: an `object`
+  column of mixed kinds (`1` and `"1"`), where pandas puts the numbers before the strings, and tuples or a `MultiIndex`
+  with a missing item beside strings (`(2, "B")` and `(2, nan)`), where pandas puts the missing item last. With
+  `sort=False` the groups are the ones of pandas.
 - **Integer keys stay integers** where a `Series` key lacks a label of the data; pandas makes floats of them, and one
   key of two beyond 2**53. With `dropna=False` the index is of dtype `object`, the nan beside the integers.
 - **The columns are named by their labels.** A frame with `MultiIndex` columns is refused (flatten them:

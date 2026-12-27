@@ -290,8 +290,11 @@ def _read_converted(values: Any) -> npt.NDArray[Any]:
         # polars alone hands its strings over in a fixed width, unless one is missing
         items = np.asanyarray(values, dtype=object)
         return _compose_text(items) if _is_text_held(items, "U") else items
-    if isinstance(values, (list, tuple)) and values and isinstance(values[0], str) and _is_text_held(values, "U"):
-        return _compose_text(values)
+    if isinstance(values, (list, tuple)) and values:
+        if isinstance(values[0], str) and _is_text_held(values, "U"):
+            return _compose_text(values)
+        if type(values[0]) in (np.datetime64, np.timedelta64) and len(set(map(type, values))) == 1:
+            return _read_dates(values)
     try:
         arr: npt.NDArray[Any] = np.asanyarray(values)
     except ValueError as error:
@@ -300,7 +303,7 @@ def _read_converted(values: Any) -> npt.NDArray[Any]:
         # lists of different lengths
         raise ValueError(VALUES_NOT_1D) from error
     except OverflowError as error:
-        # a duration out of the range of the finest unit among them
+        # an integer beside a duration, out of the range of its unit
         raise TypeError(VALUES_CONVERTED) from error
     if arr.ndim != 1:
         return arr
@@ -315,6 +318,42 @@ def _compose_text(strings: Sequence[str] | npt.NDArray[np.object_]) -> npt.NDArr
     return np.array(strings, dtype=f"U{max(map(len, strings), default=1)}")
 
 
+def _read_dates(dates: Sequence[Any]) -> npt.NDArray[Any]:
+    """The dates or the durations of numpy in a list, of one unit or of several.  A date out of the range of the finest
+    unit among them, which numpy wraps around without a word (a duration in some of its versions), is refused with a
+    ``TypeError``."""
+    # the ticks of every item in its own unit: an item of another unit has other ticks, but for 0 and NaT, which are the
+    # same in every unit, and for the -1 of a finer unit, which is rounded to the one of a coarser
+    ticks = np.frombuffer(b"".join(dates), dtype=np.int64)
+    dtype = dates[0].dtype
+    if np.datetime_data(dtype)[0] != "generic":
+        # all in the unit of the first one, faster than numpy finds the unit
+        try:
+            arr = np.fromiter(dates, dtype=dtype, count=len(dates))
+        except (OverflowError, TypeError):
+            arr = None
+        if (
+            arr is not None
+            and np.array_equal(arr.view(np.int64), ticks)
+            and all(dates[row].dtype == dtype for row in np.flatnonzero(ticks == -1).tolist())
+        ):
+            return arr
+    try:
+        arr = np.asanyarray(dates)
+        # (years beside days stay objects)
+        is_converted = np.zeros(len(dates), dtype=bool) if arr.dtype.kind == "O" else arr.view(np.int64) != ticks
+        while is_converted.any():
+            # one unit after the other: back in it, a date that was wrapped around is another
+            dtype = dates[int(is_converted.argmax())].dtype
+            is_of_unit = is_converted & (np.fromiter(dates, dtype=dtype, count=len(dates)).view(np.int64) == ticks)
+            if np.any(arr.astype(dtype).view(np.int64)[is_of_unit] != ticks[is_of_unit]):
+                raise TypeError(VALUES_CONVERTED)
+            is_converted &= ~is_of_unit
+    except OverflowError as error:
+        raise TypeError(VALUES_CONVERTED) from error
+    return arr
+
+
 def _check_column_held(column: Any, arr: npt.NDArray[Any]) -> None:
     """Refuse a column of another library that numpy reads as ``arr`` with other values: integers with a missing one,
     which become floats (2**53 and 2**53 + 1 one value), and times of day, of nanoseconds in polars and of
@@ -323,17 +362,20 @@ def _check_column_held(column: Any, arr: npt.NDArray[Any]) -> None:
         return
     items = column if arr.dtype.kind == "f" else arr
     first = next((item for item in items if not _is_missing_labeled_object(item, _DEFAULT_MISSING)), None)
-    if isinstance(first, datetime.time) or (arr.dtype.kind == "f" and isinstance(first, numbers.Integral)):
+    # (a dtype of integers is refused as well where its library hands over objects, as pandas before 2.2 did)
+    is_of_integers = arr.dtype.kind == "f" or getattr(column.dtype, "kind", None) in ("i", "u")
+    if isinstance(first, datetime.time) or (is_of_integers and isinstance(first, numbers.Integral)):
         raise NotImplementedError(VALUES_OF_COLUMN_CONVERTED.format(dtype=column.dtype))
 
 
 def _read_items(values: Any, arr: npt.NDArray[Any]) -> npt.NDArray[Any]:
     """The items of a list numpy read as ``arr``: that array where it holds them, the items as objects where they are
-    strings and it does not (a nan among them, a null character at an end), else refused with a ``TypeError``: ``1``
-    read as ``"1"``, an integer beyond 2**53 as a float, a date out of the range of nanoseconds."""
+    strings and it does not (a nan among them, a null character at an end, a member of an enum), else refused with a
+    ``TypeError``: ``1`` read as ``"1"`` or as a duration, a duration as a date, an integer beyond 2**53 as a float."""
     kind = arr.dtype.kind
     if kind in "mM":
-        if not _is_date_held(values, arr.dtype):
+        # (a list of dates or of durations alone is read by ``_read_dates``, an array of pyarrow has them alone)
+        if isinstance(values, (list, tuple)):
             raise TypeError(VALUES_CONVERTED)
         return arr
     # what costs little tells that the items are held, for all but few lists
@@ -353,22 +395,14 @@ def _read_items(values: Any, arr: npt.NDArray[Any]) -> npt.NDArray[Any]:
     return arr
 
 
-def _is_date_held(values: Any, dtype: np.dtype[Any]) -> bool:
-    """Whether the dtype numpy found for the dates or durations in a list holds them: a unit finer than microseconds
-    wraps the far ones of a coarser unit around without a word (durations not in every numpy)."""
-    unit = np.datetime_data(dtype)[0]
-    if unit not in ("ns", "ps", "fs", "as"):
-        return True
-    seconds = np.fromiter(values, dtype=f"{dtype.kind}8[s]", count=len(values)).view("m8[s]")
-    largest = np.array(np.iinfo(np.int64).max, dtype=f"m8[{unit}]").astype("m8[s]")
-    # (``fmax`` leaves the NaT out)
-    return bool(np.fmax.reduce(np.abs(seconds), initial=np.timedelta64(0, "s")) < largest)
-
-
 def _is_text_held(values: Any, kind: str) -> bool:
     """Whether a fixed-width array of strings (the kind ``U``) or bytes (``S``) holds the values: they are all of that
-    type and none has a null character, which such an array drops at an end."""
+    type, none is written in another way than its value (a member of an ``enum``), and none has a null character, which
+    such an array drops at an end."""
     try:
-        return b"\0" not in b"".join(values) if kind == "S" else "\0" not in "".join(values)
+        if kind == "S":
+            return b"\0" not in b"".join(values)
+        is_as_written = {item_type.__str__ for item_type in set(map(type, values))} <= {str.__str__, np.str_.__str__}
+        return is_as_written and "\0" not in "".join(values)
     except TypeError:
         return False

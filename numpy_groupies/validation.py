@@ -368,7 +368,8 @@ LABEL_KEYS_LENGTHS = (
     "label_keys: a key or column of length {length} for data of length {n_rows}; each has one value per row."
 )
 LABEL_KEYS_NOT_LABELS = (
-    "label_keys: label=False takes keys that are group labels - integers from 0 on, none of them missing."
+    "label_keys: label=False takes keys that are group labels - integers from 0 on, none of them missing; keys of another "
+    "dtype (strings, categories, booleans, objects) are labeled without it."
 )
 GROUPBY_COLUMN_NOT_FOUND = "Column not found: {name!r}"
 GROUPBY_KEY_NOT_TAKEN = (
@@ -377,6 +378,10 @@ GROUPBY_KEY_NOT_TAKEN = (
 )
 GROUPBY_KEY_NAME_AMBIGUOUS = (
     "groupby: {name!r} is the name of more than one column or level of the index; pass the keys themselves."
+)
+GROUPBY_SERIES_KEY_NOT_UNIQUE = (
+    "groupby: a Series key is read by its index, which has duplicate labels and is not the one of the data; pass its "
+    "to_numpy() to read it by position."
 )
 GROUPBY_RESULT_NAME_TAKEN = (
     "groupby: the result has two columns named {name!r}, one of them a key; give the key or the result another name "
@@ -387,6 +392,10 @@ GROUPBY_COLUMNS_NESTED = (
 )
 GROUPBY_FUNCTION_UNKNOWN = "groupby: unknown function {func!r}; known are {known}."
 GROUPBY_TYPE_UNKNOWN = "groupby: no grouping of a {type_name}; a mapping of arrays, a pandas or a polars object is."
+GROUPBY_POLARS_UNIT_NOT_HELD = (
+    "groupby: polars has no column of {dtype} for the keys of the result, only dates of days and dates and durations of "
+    "ms, us and ns; convert the key to one of these units."
+)
 GROUPBY_POLARS_NOT_EAGER = "groupby: no grouping of a polars {type_name}; collect it into a DataFrame first."
 AGG_NOTHING_ASKED = "agg: a function or named aggregations are needed."
 AGG_FUNCTION_NOT_NAMED = "agg: the function is given by its name, or a dict of the names by column."
