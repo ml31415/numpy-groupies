@@ -4,6 +4,7 @@ columns, the properties of a labeling, below and above the thread floor of numba
 
 from __future__ import annotations
 
+import collections
 import datetime
 import enum
 import re
@@ -226,6 +227,23 @@ _VALUES_AS_THEY_ARE = [
         ([0, 1], np.array([-(10**9), -1], dtype="M8[ns]")),
         id="dates of two units",
     ),
+    # (the ticks of 1970 and of a NaT are the same in every unit)
+    *(
+        pytest.param(
+            lambda dates=dates: dates, _SORTED, ([0, 0, -1], np.array(["1970"], dtype="M8[ns]")), id=f"1970 in two units, {name}"
+        )
+        for name, dates in [
+            ("days first", [np.datetime64(0, "D"), np.datetime64(0, "ns"), np.datetime64("NaT", "D")]),
+            ("nanoseconds first", [np.datetime64(0, "ns"), np.datetime64(0, "D"), np.datetime64("NaT", "D")]),
+            ("nanoseconds of a NaT", [np.datetime64(0, "D"), np.datetime64(0, "D"), np.datetime64("NaT", "ns")]),
+        ]
+    ),
+    pytest.param(
+        lambda: [np.array("2021", dtype="M8[D]"), np.datetime64("2020-01-01", "D"), np.array("2021", dtype=">M8[D]")],
+        _SORTED,
+        ([1, 0, 1], np.array(["2020-01-01", "2021-01-01"], dtype="M8[D]")),
+        id="dates as arrays without a dimension",
+    ),
     pytest.param(
         lambda: _import_pandas().Series([_BIG, _BIG + 1], dtype="Int64"), _SORTED, ([0, 1], [_BIG, _BIG + 1]), id="Int64"
     ),
@@ -244,6 +262,9 @@ def test_to_labels_of_list_or_column(impl, make_values, kwargs, desired):
     actual = impl.to_labels(make_values(), **kwargs)
     assert isinstance(actual, Labeling) is kwargs.get("return_uniques", False)
     np.testing.assert_equal(actual, desired)
+    if isinstance(actual, Labeling) and isinstance(desired[1], np.ndarray):
+        # (dates of different units are equal)
+        assert actual.uniques.dtype == desired[1].dtype
 
 
 @pytest.mark.parametrize(
@@ -347,6 +368,7 @@ _CONVERTED_VALUES = [
             ("date far for ns", [np.datetime64("2500-01-01"), np.datetime64("2020-01-01", "ns")]),
             ("date far for us", [np.datetime64(1, "us"), np.datetime64("300000-01-01", "D")]),
             ("far duration", [np.timedelta64(10**6, "D"), np.timedelta64(1, "ns")]),
+            ("date far for ns in a deque", collections.deque([np.datetime64("2500-01-01"), np.datetime64(1, "ns")])),
         ]
     ),
     pytest.param(

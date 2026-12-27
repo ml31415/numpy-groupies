@@ -118,7 +118,7 @@ class PolarsFrame(Frame["pl.DataFrame"]):
             return _compose_key(by.name or None, by)
         keys = read_positional_keys(by)
         if keys.dtype.kind in "mM" and keys.dtype not in _HELD_TIMES:
-            raise NotImplementedError(GROUPBY_POLARS_UNIT_NOT_HELD.format(dtype=keys.dtype))
+            raise NotImplementedError(GROUPBY_POLARS_UNIT_NOT_HELD.format(dtype=keys.dtype, kind=keys.dtype.kind))
         return KeyColumn(None, keys, restore=_restore_objects if keys.dtype.kind in "TO" else None)
 
     def get_values(self, name: Hashable) -> npt.NDArray[Any]:

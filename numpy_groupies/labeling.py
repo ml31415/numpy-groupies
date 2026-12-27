@@ -319,9 +319,9 @@ def _compose_text(strings: Sequence[str] | npt.NDArray[np.object_]) -> npt.NDArr
 
 
 def _read_dates(dates: Sequence[Any]) -> npt.NDArray[Any]:
-    """The dates or the durations of numpy in a list, of one unit or of several.  A date out of the range of the finest
-    unit among them, which numpy wraps around without a word (a duration in some of its versions), is refused with a
-    ``TypeError``."""
+    """The dates or the durations of numpy in a list, in the finest unit among them, whatever their order.  A date out
+    of the range of that unit, which numpy wraps around without a word (a duration in some of its versions), is refused
+    with a ``TypeError``."""
     # the ticks of every item in its own unit: an item of another unit has other ticks, but for 0 and NaT, which are the
     # same in every unit, and for the -1 of a finer unit, which is rounded to the one of a coarser
     ticks = np.frombuffer(b"".join(dates), dtype=np.int64)
@@ -330,14 +330,13 @@ def _read_dates(dates: Sequence[Any]) -> npt.NDArray[Any]:
         # all in the unit of the first one, faster than numpy finds the unit
         try:
             arr = np.fromiter(dates, dtype=dtype, count=len(dates))
+            if np.array_equal(arr.view(np.int64), ticks):
+                # the ticks that do not tell their unit: numpy finds the one of these items
+                rows = np.flatnonzero((ticks == 0) | (ticks == -1) | np.isnat(arr))
+                if np.asanyarray([dates[0], *(dates[row] for row in rows.tolist())]).dtype == dtype:
+                    return arr
         except (OverflowError, TypeError):
-            arr = None
-        if (
-            arr is not None
-            and np.array_equal(arr.view(np.int64), ticks)
-            and all(dates[row].dtype == dtype for row in np.flatnonzero(ticks == -1).tolist())
-        ):
-            return arr
+            pass
     try:
         arr = np.asanyarray(dates)
         # (years beside days stay objects)
@@ -374,10 +373,13 @@ def _read_items(values: Any, arr: npt.NDArray[Any]) -> npt.NDArray[Any]:
     ``TypeError``: ``1`` read as ``"1"`` or as a duration, a duration as a date, an integer beyond 2**53 as a float."""
     kind = arr.dtype.kind
     if kind in "mM":
-        # (a list of dates or of durations alone is read by ``_read_dates``, an array of pyarrow has them alone)
-        if isinstance(values, (list, tuple)):
+        # (an array of pyarrow has dates or durations alone)
+        if not isinstance(values, Sequence):
+            return arr
+        if any(getattr(getattr(item, "dtype", None), "kind", None) != kind for item in values):
             raise TypeError(VALUES_CONVERTED)
-        return arr
+        # dates alone, but not a list of numpy's scalars: a deque, or arrays without a dimension among them
+        return _read_dates(list(values))
     # what costs little tells that the items are held, for all but few lists
     if kind in "SU":
         is_held = _is_text_held(values, kind)

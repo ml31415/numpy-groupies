@@ -238,10 +238,14 @@ _UNITS_NOT_HELD = [
         np.array([1, 2], dtype=dtype),
         "size",
         NotImplementedError,
-        GROUPBY_POLARS_UNIT_NOT_HELD.format(dtype=dtype),
+        GROUPBY_POLARS_UNIT_NOT_HELD.format(dtype=dtype, kind=kind),
         id=name,
     )
-    for name, dtype in [("seconds", "datetime64[s]"), ("tens of us", "datetime64[10us]"), ("durations of days", "timedelta64[D]")]
+    for name, dtype, kind in [
+        ("seconds", "datetime64[s]", "M"),
+        ("tens of us", "datetime64[10us]", "M"),
+        ("durations of days", "timedelta64[D]", "m"),
+    ]
 ]
 
 

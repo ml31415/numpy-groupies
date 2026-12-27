@@ -394,7 +394,7 @@ GROUPBY_FUNCTION_UNKNOWN = "groupby: unknown function {func!r}; known are {known
 GROUPBY_TYPE_UNKNOWN = "groupby: no grouping of a {type_name}; a mapping of arrays, a pandas or a polars object is."
 GROUPBY_POLARS_UNIT_NOT_HELD = (
     "groupby: polars has no column of {dtype} for the keys of the result, only dates of days and dates and durations of "
-    "ms, us and ns; convert the key to one of these units."
+    "ms, us and ns; convert the key, as with keys.astype('{kind}8[ms]')."
 )
 GROUPBY_POLARS_NOT_EAGER = "groupby: no grouping of a polars {type_name}; collect it into a DataFrame first."
 AGG_NOTHING_ASKED = "agg: a function or named aggregations are needed."

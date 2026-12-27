@@ -49,7 +49,8 @@ as well, with these differences:
   are group labels already. Every other key column (strings, categories, dates, columns with a null) is labeled through
   the ranks polars gives its values.
 - **Keys that are an array of dates or durations** have a unit polars has as well: days, `ms`, `us` or `ns` for dates,
-  `ms`, `us` or `ns` for durations. Any other (`datetime64[s]`) is refused; `keys.astype("M8[ms]")` converts it.
+  `ms`, `us` or `ns` for durations. Any other (`datetime64[s]`) is refused; `keys.astype("M8[ms]")` converts dates,
+  `keys.astype("m8[ms]")` durations.
 - The answer of `size()` is a column named `size`.
 - **A tuple is a name**, as in pandas: polars reads it as several names, here a list is several keys.
 - **The keys are columns of the answer**, so a result named as a key is refused
@@ -128,9 +129,11 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
   missing value.
 - `label=True` labels in any case. `label=False` never does: the keys are group labels already, as the `group_idx` of
   `aggregate`, integers from zero on however large. Every other key is refused, whatever its dtype: strings, categories,
-  booleans, dates, floats, objects, a negative or a missing integer. Every label up to the largest is a group of the
-  answer, whether a row has it or not - the answer of `aggregate` itself, in the order of the labels whatever `sort`
-  says.
+  booleans, dates, floats, objects, a negative or a missing integer. The dtype of the key as handed over tells: for
+  pandas data integers are the dtypes of NumPy and `Int64` and its like, not a `Sparse` column or categories of
+  integers; a column of a mapping is read as an array of NumPy first, which has integers for both. Every label up to
+  the largest is a group of the answer, whether a row has it or not - the answer of `aggregate` itself, in the order of
+  the labels whatever `sort` says.
 
 ## Where it answers as pandas does
 

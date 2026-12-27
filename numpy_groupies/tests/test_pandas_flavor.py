@@ -218,6 +218,10 @@ _SERIES_KEYS = [
     ),
     pytest.param(AMOUNT.set_axis(list("AABC")), pd.Series([1, 0, 1, 0], index=list("AABC")), id="equal duplicate labels"),
     pytest.param(ORDERS, pd.Series([2, 1], index=list("DA"), name="week"), id="ints, fewer rows"),
+    # no row of the data has a key (``object`` is the dtype of a Series without a row)
+    pytest.param(ORDERS, pd.Series([], dtype=object), id="no key"),
+    pytest.param(AMOUNT, pd.Series([], dtype=object), id="no key of a Series"),
+    pytest.param(ORDERS, [pd.Series([], dtype=object), "day"], id="no key, and a second key"),
     # an index named like a level of the MultiIndex of the data is joined with that level
     pytest.param(PRICES, SECTOR, id="level of a DataFrame"),
     pytest.param(PRICES["price"], [SECTOR[["XOM"]], "day"], id="level of a Series, fewer rows, and a second key"),
@@ -316,10 +320,14 @@ _KEYS_REFUSED_HERE = [
 ]
 # label=False takes integers from zero on, whatever the dtype of the other keys
 _KEYS_NO_LABELS = [
-    pytest.param(
-        SMALL, pd.Index(["a", "b"], dtype=dtype), {"label": False}, ValueError, LABEL_KEYS_NOT_LABELS, id=f"{dtype} labels"
-    )
-    for dtype in ("object", "str", "category")
+    pytest.param(SMALL, pd.array(keys, dtype=dtype), {"label": False}, ValueError, LABEL_KEYS_NOT_LABELS, id=f"{dtype} of {keys}")
+    for keys, dtype in [
+        (["a", "b"], "object"),
+        (["a", "b"], "str"),
+        (["a", "b"], "category"),
+        ([0, 1], "category"),
+        ([0, 1], "Sparse[int]"),
+    ]
 ]
 
 
@@ -329,6 +337,13 @@ _KEYS_NO_LABELS = [
 def test_groupby_refuses_key(data, by, options, error, message):
     with pytest.raises(error, match=re.escape(message)):
         npg.groupby(data, by, **options).size()
+
+
+@pytest.mark.parametrize("dtype", ["category", "Sparse[int]", "Int64"])
+def test_groupby_label_false_reads_mapping_as_numpy(dtype):
+    """A column of a mapping is an array of numpy first: integers, where a pandas object has categories or a sparse key."""
+    actual = npg.groupby({"k": pd.Series([2, 0], dtype=dtype), "x": [5, 10]}, "k", label=False).sum()
+    assert {name: values.tolist() for name, values in actual.items()} == {"k": [0, 1, 2], "x": [10, 0, 5]}
 
 
 def test_groupby_keeps_name_of_column_called_size():

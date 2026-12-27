@@ -52,22 +52,21 @@ def _compose_key(
     """
     restore: Callable[[npt.NDArray[Any]], Any]
     dtype = keys.dtype
-    is_lacking = None if positions is None or positions.min(initial=0) >= 0 else positions < 0
+    is_lacking = positions is not None and bool(positions.min(initial=0) < 0)
     integers = getattr(dtype, "numpy_dtype", None)
-    if is_lacking is None and isinstance(integers, np.dtype) and integers.kind in "iu" and not keys.hasnans:
+    if not is_lacking and isinstance(integers, np.dtype) and integers.kind in "iu" and not keys.hasnans:
         # the integers of pandas without a missing one are the keys as they are, as the ones of numpy
         values = keys.to_numpy(dtype=integers)
         return KeyColumn(
             name, values if positions is None else values[positions], restore=partial(pd.Index, dtype=dtype)
         )
-    if isinstance(dtype, np.dtype) and (dtype.kind == "O" or is_lacking is None):
+    if isinstance(dtype, np.dtype) and (dtype.kind == "O" or not is_lacking):
         values = keys.to_numpy()
         if positions is not None:
-            values = values[positions]
+            # (a nan at -1, also of a key without a row)
+            values = pd.api.extensions.take(values, positions, allow_fill=True)
         if dtype.kind != "O":
             return KeyColumn(name, values)
-        if is_lacking is not None:
-            values[is_lacking] = None
         # (the hash table of pandas, twice as fast as a dict)
         codes, distinct = pd.factorize(values)
         restore = partial(_restore_objects, dtype=dtype)
