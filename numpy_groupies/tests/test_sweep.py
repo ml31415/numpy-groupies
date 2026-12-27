@@ -1,4 +1,4 @@
-"""Every function of the package against the group loop, over the six sets of values of
+"""Every function of the package against the group loop, over the sets of values of
 ``block`` and two sizes (the sequential and the parallel path of numba)."""
 
 import pytest
@@ -12,8 +12,16 @@ from numpy_groupies.tests.helpers import (
 from numpy_groupies.tests.mt.helpers import is_planned_parallel
 from numpy_groupies.tests.test_complex import complex_funcs
 
+# the functions that add up values: in float64 (complex128), rounded once into the narrower dtype of the values.
+# (The running sums and the products are computed in that dtype, one rounding per value, as in numpy: pure
+# python, which computes in python floats, and the chunks of the parallel products round otherwise.)
+_ADDING_FUNCS = tuple(
+    prefix + name for prefix in ("", "nan") for name in ("sum", "mean", "sumofsquares", "var", "std", "trapezoid")
+)
+
 # the values of the block and the functions asked of them: the complex values
-# only of the functions defined for them
+# only of the functions defined for them, the narrower floats of those that add
+# them up
 _SWEEPS = (
     ("a", func_list),
     ("a_nans", func_list),
@@ -21,6 +29,9 @@ _SWEEPS = (
     ("a_ints", func_list),
     ("a_ints8", func_list),
     ("a_uints", func_list),
+    ("a_floats32", _ADDING_FUNCS),
+    ("a_floats16", _ADDING_FUNCS),
+    ("a_complex64", _ADDING_FUNCS),
 )
 
 _CASES = [pytest.param(values, func, id=f"{values}-{func}") for values, funcs in _SWEEPS for func in funcs]

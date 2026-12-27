@@ -227,20 +227,22 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
 
 
 @pytest.mark.parametrize(
-    ("operation", "init", "values", "fill", "desired_f64", "desired_f32"),
+    ("operation", "init", "values", "fill", "desired_f64", "desired_f32", "state_f32"),
     [
-        (reductions.sum_k, reductions._init_zeros, None, np.nan, 9, 5),
-        (averaging.mean_k, averaging._mean_init, None, np.nan, 16, 12),
+        # the state of a float32 result adds up in float64, a product of it is multiplied in float32
+        (reductions.sum_k, reductions._init_zeros, None, np.nan, 9, 9, "float64"),
+        (reductions.prod_k, reductions._prod_init, None, np.nan, 9, 5, "float32"),
+        (averaging.mean_k, averaging._mean_init, None, np.nan, 16, 16, "float64"),
         # the mean of integers keeps the two words of the exact sum beside the
         # answer and the count
-        (averaging.mean_k, averaging._mean_init, "int64", np.nan, 32, 28),
+        (averaging.mean_k, averaging._mean_init, "int64", np.nan, 32, 32, "float64"),
         # (the tick mean fills with a tick)
-        (averaging.tick_mean_k, averaging._tick_mean_init, None, 7, 33, 33),
-        (averaging.var_k, averaging._std_init, None, np.nan, 32, 24),
-        (moments.skew_k, moments._moment_init, None, np.nan, 48, 44),
+        (averaging.tick_mean_k, averaging._tick_mean_init, None, 7, 33, 33, "float32"),
+        (averaging.var_k, averaging._std_init, None, np.nan, 32, 28, "float64"),
+        (moments.skew_k, moments._moment_init, None, np.nan, 48, 44, "float32"),
     ],
 )
-def test_the_declared_state_bytes_match_the_state(operation, init, values, fill, desired_f64, desired_f32):
+def test_the_declared_state_bytes_match_the_state(operation, init, values, fill, desired_f64, desired_f32, state_f32):
     """The bytes an operation declares are the bytes its state holds.
 
     The declaration is what the cost model measures the state against the
@@ -267,7 +269,7 @@ def test_the_declared_state_bytes_match_the_state(operation, init, values, fill,
     # value of its own, which is the case the bookkeeping of the groups
     # without a value runs in
     assert declared(f64_layout) == _measured_state_bytes(init, f64, f64, in64, fill, 0.0)
-    assert declared(f32_layout) == _measured_state_bytes(init, f32, aux32, in32, fill, 0.0)
+    assert declared(f32_layout) == _measured_state_bytes(init, np.dtype(state_f32), aux32, in32, fill, 0.0)
 
 
 def test_ratio_gets_better_with_more_values():

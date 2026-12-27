@@ -14,7 +14,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
-from numpy_groupies.npg_numba.arithmetic import divide
+from numpy_groupies.npg_numba.arithmetic import divide, widen
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
@@ -488,6 +488,7 @@ tick_mean_k = build_kernel(
 
 mean_k = build_kernel(
     "mean",
+    adds_up=True,
     init=_mean_init,
     update=_mean_update,
     combine=_mean_combine,
@@ -544,7 +545,7 @@ def _accumulate_std_overload(val: float, st: StdState, ri: int) -> Callable[...,
         # centered too: the plain sums cancel (mean^2 - sum^2/n)
         if st.counts[ri] == 1:
             st.first[ri] = val
-        dev = val - st.first[ri]
+        dev = widen(val) - st.first[ri]
         st.dev[ri] += dev
         # the squared magnitude: real for complex input, as np.var
         st.out[ri] += dev.real * dev.real + dev.imag * dev.imag
@@ -632,7 +633,8 @@ def _anchor_difference_overload(later: float, earlier: float) -> Callable[..., f
         return _impl_integer
 
     def _impl_inexact(later: float, earlier: float) -> float:
-        return later - earlier
+        distance: float = widen(later) - earlier
+        return distance
 
     return _impl_inexact
 
@@ -730,6 +732,7 @@ def _std_finish(st: StdState, g: int, fill_value: float, ddof: int) -> float:
 
 std_k = build_kernel(
     "std",
+    adds_up=True,
     init=_std_init,
     update=_std_update,
     seed=seed_extrema,
@@ -753,6 +756,7 @@ def _var_finish(st: StdState, g: int, fill_value: float, ddof: int) -> float:
 
 var_k = build_kernel(
     "var",
+    adds_up=True,
     init=_std_init,
     update=_std_update,
     seed=seed_extrema,

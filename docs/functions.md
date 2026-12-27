@@ -71,6 +71,10 @@ them:
 - The products and the squared sums accumulate in `int64` or `uint64` by the sign of the input; the functions that hand
   out values of the group (`min`, `max`, `sort`, `cummin`, `cummax`, `topk`, `mode`, `first`, `last`) keep the dtype of
   the values, widened for a `fill_value` it does not hold.
+- The sums of floats narrower than `float64` (`sum`, `mean`, `sumofsquares`, `var`, `std`, `trapezoid` and their `nan`
+  forms) are added up in `float64`, those of `complex64` in `complex128`, and rounded once into the dtype of the result,
+  in every implementation: a million `float32` values of `0.1` sum to `100000.0`. `np.sum` adds them in `float32`, so
+  its last digits may differ. The products and the running sums are computed in the dtype of the values, as in NumPy.
 - `bool` is for flags alone: the result of `all`, `any`, …, and flags handed out - `first` of flags takes it, `first` of
   integers and `sum` of flags refuse it. Strings take a dtype of strings ([Strings](#strings)).
 

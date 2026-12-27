@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
-from numpy_groupies.npg_numba.arithmetic import multiply
+from numpy_groupies.npg_numba.arithmetic import multiply, widen
 from numpy_groupies.npg_numba.hints import align_function_and_loops
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import _raise_fault, build_custom_kernel, build_kernel
@@ -36,7 +36,7 @@ from numpy_groupies.validation import NEGATIVE_INDICES, check_size_fits_memory, 
 
 class ReductionState(NamedTuple):
     """The state of the streaming reductions: ``out`` accumulates and is the
-    answer; ``untouched`` marks the groups without a value, kept only if
+    answer (sums of float32 values in float64, rounded into it); ``untouched`` marks the groups without a value, kept only if
     ``track`` (a non-default fill needs it; the complex ``prod`` always, for
     ``_prod_combine``)."""
 
@@ -165,6 +165,7 @@ def _combine_sums(acc: ReductionState, other: ReductionState, fill_value: float,
 
 sum_k = build_kernel(
     "sum",
+    adds_up=True,
     init=_init_zeros,
     update=_sum_update,
     update_nan=_sum_update_nan,
@@ -752,43 +753,34 @@ def _sumofsquares_update(st: ReductionState, ri: int, i: int, val: float, fill_v
     if st.track:
         st.untouched[ri] = False
     # squared magnitude - real for complex like np.var; bool keeps the plain
-    # val * val product (isinstance resolves at compile time per dtype)
-    if isinstance(val, (np.float32, np.complex64)) and isinstance(st.out[ri], (np.float64, np.complex128)):
-        # a wider dtype is computed in from the start: the square of a
-        # float32 rounds, overflows or underflows in float32
-        real = np.float64(val.real)
-        imag = np.float64(val.imag)
-        st.out[ri] += real * real + imag * imag
-    elif isinstance(val, bool):
+    # val * val product (isinstance resolves at compile time per dtype).  The
+    # square of a float32 rounds, overflows or underflows in float32
+    wide = widen(val)
+    if isinstance(val, bool):
         st.out[ri] += val * val
-    elif not isinstance(val, (float, complex, np.float32, np.complex64)) and isinstance(
-        st.out[ri], (float, complex, np.float32, np.complex64)
-    ):
+    elif not isinstance(wide, (float, complex)) and isinstance(st.out[ri], (float, complex)):
         # integers asked for in a float or complex dtype are squared in it: their square leaves int64
         part = type(st.out[ri].real)(val)
         st.out[ri] += part * part
     else:
-        st.out[ri] += val.real * val.real + val.imag * val.imag
+        st.out[ri] += wide.real * wide.real + wide.imag * wide.imag
 
 
 def _sumofsquares_update_nan(
     st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot
 ) -> None:
-    valid = val == val
     if st.track:
         st.untouched[ri] = st.untouched[ri] & (val != val)
-    if isinstance(val, (np.float32, np.complex64)) and isinstance(st.out[ri], (np.float64, np.complex128)):
-        # Select between two float64 values, keeping the conversion out of the select.
-        real = np.float64(val.real)
-        imag = np.float64(val.imag)
-        st.out[ri] += real * real + imag * imag if valid else np.float64(0)
-    elif isinstance(val, bool):
+    if isinstance(val, bool):
         st.out[ri] += val * val
     elif isinstance(val, (float, complex, np.float32, np.complex64)):
-        # the 0 of the type of the square, see _sum_update_nan
-        square = val.real * val.real + val.imag * val.imag
-        st.out[ri] += square if valid else type(square)(0)
-    elif isinstance(st.out[ri], (float, complex, np.float32, np.complex64)):
+        wide = widen(val)
+        square = wide.real * wide.real + wide.imag * wide.imag
+        # the square of a nan is a nan, and the one comparison of it quicker
+        # than those of the two parts of a complex value; the 0 of the type of
+        # the square, see _sum_update_nan
+        st.out[ri] += square if square == square else type(square)(0)
+    elif isinstance(st.out[ri], (float, complex)):
         # integer input has no nan, see _sum_update_nan; squared in a float or complex dtype asked for
         part = type(st.out[ri].real)(val)
         st.out[ri] += part * part
@@ -798,6 +790,7 @@ def _sumofsquares_update_nan(
 
 sumofsquares_k = build_kernel(
     "sumofsquares",
+    adds_up=True,
     init=_init_zeros,
     update=_sumofsquares_update,
     update_nan=_sumofsquares_update_nan,

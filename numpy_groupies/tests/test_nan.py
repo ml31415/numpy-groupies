@@ -14,10 +14,12 @@ import pytest
 
 from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
+    assert_equal_by_parts,
     checked,
     deselect_when,
     fail_on_runtime_warning,
     is_numpy_dtype_for_purepy,
+    is_purepy,
     not_purepy,
     numpy_dtypes_not_purepy,
 )
@@ -56,17 +58,20 @@ def test_nan_input(impl, rng, func, dtype, groups):
 @pytest.mark.parametrize("func", ["nansum", "nanprod", "nansumofsquares", "nancumsum", "nancumprod"])
 def test_nan_counterparts_leave_nans_out(impl, rng, func, dtype, kwargs):
     # the nans at random rows, a group of nothing but nans among them; the
-    # counterparts skip them in the narrower dtypes, which the sweep of
-    # float64 values does not reach.  The tolerance is a few units of float32
-    # and pins the nans left out, not the width the values are computed in
-    # (the order and the width of the roundings differ between the backends)
+    # counterparts skip them in the narrower dtypes, which the sweep reaches
+    # without a nan among the values.  The products and the running sums have
+    # a tolerance of a few units of float32 for pure python, which computes
+    # them in the width of a python float
     group_idx = np.arange(0, 100, dtype=int).repeat(5)
     a = rng.standard_normal(group_idx.size).astype(dtype)
     a[rng.random(a.size) < 0.3] = np.nan
     a[group_idx == 0] = np.nan
     actual = impl.aggregate(group_idx, a, func=func, **kwargs)
     desired = aggregate_ref(group_idx, a, func=func, **kwargs)
-    np.testing.assert_allclose(actual, desired, rtol=1e-6, atol=1e-6)
+    if is_purepy(impl) and func in ("nanprod", "nancumsum", "nancumprod"):
+        np.testing.assert_allclose(actual, desired, rtol=1e-6, atol=1e-6)
+    else:
+        assert_equal_by_parts(actual, desired)
 
 
 @pytest.mark.parametrize("groups", [2, 100])

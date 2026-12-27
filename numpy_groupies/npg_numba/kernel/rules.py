@@ -2,10 +2,15 @@
 for the type of the values, resolved at compile time.
 """
 
-from typing import cast
+from collections.abc import Callable
+from typing import Any, cast
 
 import numba as nb
 import numpy as np
+
+from numpy_groupies.dtypes import resolve_sum_dtype
+from numpy_groupies.npg_numba.jit import register_overload
+from numpy_groupies.typing import AResult
 
 # ---------------------------------------------------------------------------
 # compile-time dtype rules - run inside the overload builders on numba types,
@@ -101,3 +106,52 @@ def rule_int64(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
     """Positions, counts and the ticks of temporal values: int64."""
     out = np.dtype(np.int64)
     return out, out
+
+
+# ---------------------------------------------------------------------------
+# the width the kernels that add values up add them up in
+
+
+@register_overload(resolve_sum_dtype)
+def _resolve_sum_dtype_overload(dtype: Any) -> Callable[..., np.dtype]:
+    """``dtypes.resolve_sum_dtype`` in compiled code, of a dtype argument, resolved when it is compiled."""
+    own = nb.np.numpy_support.as_dtype(dtype.dtype)
+    wide = resolve_sum_dtype(own)
+    if wide == own:
+
+        def _keep(dtype: Any) -> np.dtype:
+            kept: np.dtype = dtype
+            return kept
+
+        return _keep
+
+    def _widen(dtype: Any) -> np.dtype:
+        return wide
+
+    return _widen
+
+
+def resolve_result_array(state_out: AResult, out_dtype: np.dtype) -> AResult:
+    """The array the results of the groups are written into, in the order of the groups: ``state_out`` itself where it
+    has the dtype of the result; where it holds sums in a wider dtype (``dtypes.resolve_sum_dtype``), the first half
+    of its memory in the dtype of the result: the result of a group is written once its sum is read, before the
+    memory of the next sum begins.  No second array: the call allocates what the one of a float64 result does.
+    Implemented by the overload below."""
+    raise NotImplementedError("the overload of resolve_result_array provides the implementation")
+
+
+@register_overload(resolve_result_array)
+def _resolve_result_array_overload(state_out: Any, out_dtype: Any) -> Callable[..., AResult]:
+    if state_out.dtype == out_dtype.dtype:
+
+        def _reuse(state_out: Any, out_dtype: Any) -> AResult:
+            out: AResult = state_out
+            return out
+
+        return _reuse
+
+    def _reuse_first_half(state_out: Any, out_dtype: Any) -> AResult:
+        out: AResult = state_out.view(out_dtype)[: state_out.shape[0]]
+        return out
+
+    return _reuse_first_half

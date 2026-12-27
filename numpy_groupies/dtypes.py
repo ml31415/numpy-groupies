@@ -78,6 +78,13 @@ def has_wide_longdouble(values_dtype: np.dtype | None, dtype: npt.DTypeLike | No
     )
 
 
+def resolve_sum_dtype(dtype: np.dtype) -> np.dtype:
+    """The dtype a sum is added up in before it is rounded once into ``dtype``: at least float64 for a float result,
+    at least complex128 for a complex one, any other dtype itself.
+    Example: the float32 result of float32 values adds up in float64."""
+    return np.promote_types(dtype, np.float64) if dtype.kind in "fc" else dtype
+
+
 def is_temporal_input(a: Any) -> bool:
     """Whether the input carries datetime64 or timedelta64 values (asked by kind: runs on every call)."""
     kind = getattr(getattr(a, "dtype", None), "kind", None)

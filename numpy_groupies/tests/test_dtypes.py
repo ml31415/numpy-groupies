@@ -25,6 +25,7 @@ from numpy_groupies.tests.helpers import (
     assert_equal_by_parts,
     assert_requested_dtype,
     assert_result_dtype,
+    checked,
     deselect_when,
     is_numpy_dtype_for_purepy,
     is_purepy,
@@ -322,6 +323,29 @@ def test_matches_the_reference(impl, group_idx, a, func, kwargs):
     assert_requested_dtype(impl, actual, desired.dtype)
     np.testing.assert_array_equal(np.asarray(actual), desired)
     np.testing.assert_array_equal(a, before)
+
+
+# fractions, whose partial sums (and products) their dtype does not hold: the exact result, rounded once into it. One
+# rounded at every step, as np.sum of so few values does it, is the float beside it (0.70000005)
+_fractions_in_float32 = functools.partial(checked, np.zeros(3, dtype=int))
+_ROUNDED_ONCE = [
+    _fractions_in_float32(np.array([0.1, 0.2, 0.4], np.float32), "sum", np.float32([0.7]), id="sum"),
+    _fractions_in_float32(np.array([0.1, 0.2, 0.4], np.float32), "nanmean", np.float32([0.23333333]), id="nanmean"),
+    _fractions_in_float32(np.array([0.1, 0.3, 0.3], np.float32), "sumofsquares", np.float32([0.19000001]), id="sumofsquares"),
+    _fractions_in_float32(np.array([0.1, 0.7, 0.4], np.float32), "trapezoid", np.float32([0.95]), id="trapezoid"),
+    checked(np.array([0, 0]), np.array([0.1, 0.3], np.float32), "var", np.float32([0.010000001]), id="var"),
+    checked(
+        np.zeros(4, dtype=int), np.array([1.1, 1.3, 1.7, 1.9], np.float16), "prod", np.float16([4.617]), id="prod of float16"
+    ),
+]
+
+
+@pytest.mark.parametrize(("group_idx", "a", "func", "kwargs", "desired"), _ROUNDED_ONCE)
+def test_result_of_narrow_floats_is_rounded_once(impl, group_idx, a, func, kwargs, desired):
+    """Every backend, and the reference they are measured against, rounds the exact result once into the dtype of the
+    values (pure python's float is rounded by its caller)."""
+    assert_equal_by_parts(impl.aggregate(group_idx, a, func=func, **kwargs), desired)
+    assert_equal_by_parts(aggregate_ref(group_idx, a, func=func, **kwargs), desired)
 
 
 # no sum or running sum of narrow integers or of flags is wrapped in their own dtype: the widest value twice and a

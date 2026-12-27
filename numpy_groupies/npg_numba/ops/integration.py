@@ -5,7 +5,7 @@ from typing import NamedTuple
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.npg_numba.arithmetic import multiply
+from numpy_groupies.npg_numba.arithmetic import multiply, widen
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.checks import fill_differs
@@ -55,7 +55,7 @@ def _trapezoid_update(st: TrapezoidState, ri: int, i: int, val: float, fill_valu
     if st.pending[ri]:
         st.pending[ri] = False
     else:
-        st.out[ri] += multiply(st.prev[ri] + val, 0.5 * dx)
+        st.out[ri] += multiply(st.prev[ri] + widen(val), 0.5 * dx)
     st.prev[ri] = val
 
 
@@ -65,6 +65,7 @@ def _trapezoid_untouched(st: TrapezoidState) -> npt.NDArray[np.bool_]:
 
 trapezoid_k = build_kernel(
     "trapezoid",
+    adds_up=True,
     init=_trapezoid_init,
     update=_trapezoid_update,
     untouched=_trapezoid_untouched,

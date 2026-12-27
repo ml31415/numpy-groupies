@@ -228,7 +228,8 @@ def test_matches_reference(impl, func, a_dtype):
     """The group 1 holds no value: its fill is a nan in *both* parts wherever numpy's own default is a nan at all,
     so the parts are compared apart."""
     group_idx = np.array([0, 2, 2, 3, 3, 3])
-    a = np.array([1 + 2j, 3 + 1j, 5 + 5j, -2 + 0j, 4 - 3j, 6 - 6j]).astype(a_dtype)
+    # (fractions: the sum of whole numbers is exact in every width it is added up in)
+    a = (np.array([1 + 2j, 3 + 1j, 5 + 5j, -2 + 0j, 4 - 3j, 6 - 6j]) / 10).astype(a_dtype)
 
     actual = impl.aggregate(group_idx, a, func=func, size=4)
     # the group loop of the reference is the yardstick - the same one every
@@ -248,8 +249,10 @@ def test_matches_reference(impl, func, a_dtype):
         assert_result_dtype(impl, actual, desired_real_dtype)
     else:
         assert_result_dtype(impl, actual, a_dtype)
+    # (pure python multiplies in the width of a python float, and its caller rounds its numbers)
+    rtol = 1e-6 if is_purepy(impl) and func in ("prod", "nanprod") else 1e-10
     for part in (np.real, np.imag):
-        np.testing.assert_allclose(part(actual), part(desired), rtol=1e-5)
+        np.testing.assert_allclose(part(actual.astype(desired.dtype)), part(desired), rtol=rtol)
 
 
 @pytest.mark.parametrize("a_dtype", [np.complex64, np.complex128], ids=["complex64", "complex128"])

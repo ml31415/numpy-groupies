@@ -47,6 +47,23 @@ class Block(typing.NamedTuple):
         """The values as flags, ``a > 0``."""
         return self.a > 0
 
+    # the values in the narrower floats. They are fractions: the sum of a group shows the width it is added up
+    # in, where the sum of whole numbers is exact in every width
+    @property
+    def a_floats32(self) -> npt.NDArray[np.float32]:
+        """The values in float32."""
+        return self.a.astype(np.float32)
+
+    @property
+    def a_floats16(self) -> npt.NDArray[np.float16]:
+        """The values in float16."""
+        return self.a.astype(np.float16)
+
+    @property
+    def a_complex64(self) -> npt.NDArray[np.complex64]:
+        """The values as the real parts, and in the opposite order as the imaginary ones, in complex64."""
+        return (self.a + 1j * self.a[::-1]).astype(np.complex64)
+
     def write_protected(self) -> "Block":
         """The block, its arrays write protected."""
         write_protect(*(field for field in self if isinstance(field, np.ndarray)))
