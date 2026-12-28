@@ -10,7 +10,7 @@ import pytest
 from numpy_groupies import uaggregate
 from numpy_groupies.npg_numba import aggregate
 from numpy_groupies.tests.helpers import TWO_DIMENSIONS
-from numpy_groupies.validation import OUT_ONLY_NAMED, OUT_SHAPE_OR_DTYPE, UNPACK_OUT_DTYPE, UNPACK_OUT_SHAPE
+from numpy_groupies.validation import OUT_ONLY_NAMED, OUT_SHAPE_OR_DTYPE, UNPACK_OUT_DTYPE, UNPACK_OUT_SHAPE, VALUES_MASKED
 
 _ENTRIES = {"aggregate": aggregate, "uaggregate": uaggregate}
 # the kinds of input: real or complex values, real values with labels of two dimensions
@@ -80,6 +80,9 @@ def test_result_is_written_into_out(rng, entry, func, kind, out_dtype):
             TypeError,
             OUT_SHAPE_OR_DTYPE.format(shape=(6,), dtype="complex128", out_shape=(6,), out_dtype="float64"),
         ),
+        # what lies below a mask would be written
+        ("aggregate", "sum", _REAL, np.ma.empty(6), NotImplementedError, VALUES_MASKED),
+        ("uaggregate", "sum", _REAL, np.ma.empty(300), NotImplementedError, VALUES_MASKED),
         # custom callables do not support out
         ("aggregate", lambda x: np.sum(x), _REAL, np.empty(6), NotImplementedError, OUT_ONLY_NAMED),
         # the shape of ret[group_idx] is enforced

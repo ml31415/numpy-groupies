@@ -14,6 +14,7 @@ from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.functions import aggregate_common_doc
 from numpy_groupies.inputs import (
     cast_into_native_order,
+    check_not_masked,
     finish_result,
     read_values,
     resolve_values,
@@ -38,6 +39,7 @@ def _into_out(ret: AResult, out: AResult | None) -> AResult:
     """The answer of the call, written into the caller's array where one was given."""
     if out is None:
         return ret
+    check_not_masked(out)
     if out.shape != ret.shape or out.dtype != ret.dtype:
         raise TypeError(
             OUT_SHAPE_OR_DTYPE.format(shape=ret.shape, dtype=ret.dtype, out_shape=out.shape, out_dtype=out.dtype)
@@ -122,11 +124,13 @@ def aggregate(
     # number the array of it, before anything asks for their dtype; the labels in native byte order, which numba
     # compiles alone; the fill, the dtype and the own arguments are checked before the input, as in every
     # implementation
+    given = a
     a = read_values(a)
     group_idx = cast_into_native_order(group_idx)
     call_fill = fill_value
     a_dtype = getattr(a, "dtype", None)
     fill_value, kwargs = resolve_call_arguments(funcname, fill_value, dtype, a_dtype, kwargs)
+    check_not_masked(group_idx, given)
     if out is not None and not isinstance(funcname, str):
         raise NotImplementedError(OUT_ONLY_NAMED)
 

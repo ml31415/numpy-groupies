@@ -29,6 +29,7 @@ from numpy_groupies.fills import (
     resolve_call_fill_value,
     resolve_fill_value,
 )
+from numpy_groupies.inputs import check_not_masked
 from numpy_groupies.npg_numba.kernel.temporal import resolve_unit_ratio
 from numpy_groupies.npg_numpy.gather import check_rows_in_no_group_filled
 from numpy_groupies.tests.helpers import assert_refuses_alike, compose_import_blocker, numba_only
@@ -1507,6 +1508,22 @@ def test_check_takes(check, arguments):
             ValueError,
             "one or more indices are too large for size 1125899906842624",
             case="at the size",
+        ),
+        # a masked array, whether an item is masked or not, as the first or the second array of a call
+        *(
+            _case_of(
+                check_not_masked,
+                arrays,
+                NotImplementedError,
+                "a masked array is not taken: pass arr.filled(value) (for out= its arr.data), or leave the masked rows "
+                "out of every group: aggregate skips the rows of a negative label in group_idx with "
+                "skip_negative_idx=True.",
+                case=case,
+            )
+            for arrays, case in [
+                ((np.ma.array([1, 2], mask=[True, False]),), "masked item"),
+                ((np.array([0, 1]), np.ma.array(["a", "b"])), "no masked item"),
+            ]
         ),
         # an integer variance whose centering int64 would overflow: a plain OverflowError, a limit of the exact
         # computation, not a value a dtype does not hold

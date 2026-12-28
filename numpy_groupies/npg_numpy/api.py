@@ -23,6 +23,7 @@ from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.functions import aggregate_common_doc, has_one_result_per_item, has_position_result
 from numpy_groupies.inputs import (
     check_call_result_fits_memory,
+    check_not_masked,
     drop_skipped_rows,
     fill_after_skipping,
     finish_result,
@@ -94,9 +95,11 @@ def _aggregate(
     # an object column is a column of strings, any other one in native byte order, and a sequence or a python
     # number the array of it, before anything asks for their dtype; the fill, the dtype and the function's own
     # arguments are checked before the input, as in every implementation
+    given = a
     a = read_values(a)
     values_dtype = getattr(a, "dtype", None)
     fill_value, kwargs = resolve_call_arguments(funcname, fill_value, dtype, values_dtype, kwargs)
+    check_not_masked(group_idx, given)
     if values_dtype is None:
         # a sequence or a number numpy reads as objects
         a = resolve_values(a)

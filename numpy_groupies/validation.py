@@ -298,7 +298,10 @@ MULTI_ARANGE_NEGATIVE_COUNT = "multi_arange takes no negative count, got {count}
 # the labeling of values, and of several label vectors combined
 VALUES_NOT_1D = "the values must be a 1d array."
 TO_LABELS_VALUES_NOT_1D = f"to_labels: {VALUES_NOT_1D}"
-VALUES_MASKED = "a masked array is not taken: fill the masked values or drop them."
+VALUES_MASKED = (
+    "a masked array is not taken: pass arr.filled(value) (for out= its arr.data), or leave the masked rows out of every "
+    "group: aggregate skips the rows of a negative label in group_idx with skip_negative_idx=True."
+)
 VALUES_CONVERTED = (
     "the list holds values of mixed kinds, or numbers or dates that no dtype holds together: numpy reads them as other "
     "values. Pass an array of the dtype meant (object for keys of mixed kinds)."

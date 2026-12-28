@@ -12,7 +12,7 @@ import numpy.typing as npt
 
 from numpy_groupies.dtypes import cast_into_requested, has_wide_longdouble, resolve_dtype_and_fill
 from numpy_groupies.fills import memoize_by_fill
-from numpy_groupies.inputs import cast_into_native_order, resolve_value_column
+from numpy_groupies.inputs import cast_into_native_order, check_not_masked, resolve_value_column
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.temporal import NAT_TICK
 from numpy_groupies.typing import AFillScalar, AFillValue, AResult, AScalar
@@ -106,6 +106,7 @@ def has_no_numba_type(values_dtype: np.dtype | None, dtype: npt.DTypeLike | None
 def resolve_kernel_inputs(group_idx: Any, a: Any) -> tuple[Any, Any]:
     """The two arrays of a python call of a kernel, contiguous and checked:
     what the typing function refuses by type for jitted code."""
+    check_not_masked(group_idx, a)
     ndim_group_idx = _ndim(group_idx)
     ndim_a = _ndim(a)
     if ndim_a == 0:

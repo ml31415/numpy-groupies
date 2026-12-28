@@ -72,16 +72,23 @@ def default_fill_value(func: FuncName | Callable[..., AScalar], dtype: npt.DType
 
 def unwrap_scalar_fill(fill_value: AFillValue) -> AFillValue:
     """The scalar a 0-d array holds (``np.array(300)`` is the ``300`` of its dtype); every
-    other fill as it is.  Asked once at the entry of every implementation.
+    other fill as it is.  A masked one is refused, ``np.ma.masked`` too, whose value is a ``0.0``.
+    Asked once at the entry of every implementation.
     """
-    # (a numpy scalar has no dimension either, and keeps its type)
-    if getattr(fill_value, "ndim", None) != 0:
+    if getattr(fill_value, "ndim", None) is None:
         return fill_value
     import numpy as np
 
-    if isinstance(fill_value, np.ndarray):
-        return cast("AFillValue", fill_value[()])
-    return fill_value
+    # (a numpy scalar has no dimension either, and keeps its type)
+    if not isinstance(fill_value, np.ndarray):
+        return fill_value
+    if type(fill_value) is not np.ndarray:
+        # (asked for the subclasses alone: the import, here as ``inputs`` imports this module, costs a call of 10
+        # values 10 %)
+        from numpy_groupies.inputs import check_not_masked
+
+        check_not_masked(fill_value)
+    return cast("AFillValue", fill_value[()] if fill_value.ndim == 0 else fill_value)
 
 
 def resolve_fill_value(

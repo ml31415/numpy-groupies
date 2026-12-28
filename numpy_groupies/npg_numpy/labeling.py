@@ -14,7 +14,7 @@ from typing import Any, Literal, NamedTuple, cast, overload
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.inputs import cast_into_native_order
+from numpy_groupies.inputs import cast_into_native_order, check_not_masked
 from numpy_groupies.labeling import (
     MISSING_VALUES,
     can_be_missing,
@@ -75,7 +75,7 @@ class Labeling(NamedTuple):
         """
         if labels is None:
             return self.uniques
-        return cast("npt.NDArray[Any]", unpack(np.asarray(labels), self.uniques, fill_value))
+        return cast("npt.NDArray[Any]", unpack(cast("npt.NDArray[np.intp]", labels), self.uniques, fill_value))
 
 
 def label_dtype(dtype: npt.DTypeLike) -> np.dtype[np.integer[Any]]:
@@ -337,6 +337,7 @@ def relabel_dense(labels: npt.ArrayLike, *, return_uniques: bool = False) -> npt
 def _relabel_dense_labeling(labels: npt.ArrayLike) -> Labeling:
     """The ``Labeling`` of ``relabel_dense``, whose labels are the array of the labels itself where they are dense
     already, of the dtype of the labels: ``combine_labels`` only reads them."""
+    check_not_masked(labels)
     arr = cast_into_native_order(np.asanyarray(labels))
     if arr.ndim != 1:
         raise ValueError(LABELS_NOT_1D)
@@ -449,6 +450,7 @@ def label_periods(
     starts; they are compared with the datetimes before these are cut to their periods. Timezone-aware pandas
     columns arrive as objects and are refused: convert them first (``column.dt.tz_localize(None)``).
     """
+    check_not_masked(values)
     arr = np.asanyarray(values)
     if arr.ndim != 1:
         raise ValueError(DATETIMES_NOT_1D)

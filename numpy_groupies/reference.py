@@ -31,7 +31,7 @@ from numpy_groupies.fills import (
     unwrap_scalar_fill,
 )
 from numpy_groupies.functions import ADDING_FUNCTIONS
-from numpy_groupies.inputs import resolve_value_column
+from numpy_groupies.inputs import check_not_masked, resolve_value_column
 from numpy_groupies.registry import FuncName
 from numpy_groupies.temporal import (
     TEMPORAL_NAT_FILL,
@@ -1020,8 +1020,11 @@ def _check_call_before_the_loop(
     """
     values_dtype = getattr(a, "dtype", None)
     fill_value = unwrap_scalar_fill(fill_value)
+    given = (group_idx, a)
     group_idx = _as_labels(group_idx)
-    a = np.asarray(a)
+    if axis is not None:
+        group_idx = group_idx.ravel()
+    a = np.asanyarray(a)
     if values_dtype is None and a.dtype.kind != "O":
         # a sequence or a python number is the array of it: its fill and the dtype asked for are checked as an
         # array's, before the labels
@@ -1039,6 +1042,7 @@ def _check_call_before_the_loop(
     # fill, dtype and arguments before labels and values, in the entry step of the implementations; the loop
     # reads the fill as the caller gave it, in the dtype of its result
     _, kwargs = resolve_call_arguments(func if is_callers else name, fill_value, dtype, values_dtype, kwargs)
+    check_not_masked(*given)
     # (the sort takes no fill: its placeholder is its default)
     fill_value = resolve_untaken_fill(name, fill_value)
     if a.dtype.kind == "O":
@@ -1242,10 +1246,10 @@ def aggregate_ref_along_axis(
 
     The axis dimension holds the groups; per-item functions keep it; topk needs a 1-d input.
     """
-    labels = _as_labels(group_idx).ravel()
     checked = _check_call_before_the_loop(
-        labels, a, func, axis, size, fill_value, dtype, skip_negative_idx, order, kwargs
+        group_idx, a, func, axis, size, fill_value, dtype, skip_negative_idx, order, kwargs
     )
+    labels = _as_labels(group_idx).ravel()
     moved, n_groups = checked.values, checked.labels.n_groups
     slice_kwargs = {"fill_value": fill_value, "dtype": dtype, "skip_negative_idx": skip_negative_idx, **kwargs}
     results = [

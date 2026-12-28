@@ -9,6 +9,7 @@ from numba.core.dispatcher import Dispatcher
 from numpy_groupies import npg_numba, npg_numpy, npg_purepy
 from numpy_groupies.functions import FUNCTIONS
 from numpy_groupies.gathering import bind_uaggregate
+from numpy_groupies.inputs import check_not_masked
 from numpy_groupies.npg_numba import gather, mt
 from numpy_groupies.npg_numba.gather import _gather_1d
 from numpy_groupies.npg_numpy.gather import (
@@ -239,18 +240,29 @@ _LABELS_REFUSED = [
     pytest.param(labels, _RET, {}, partial(resolve_gather_labels, labels), id=id)
     for labels, id in [(np.array([0.0, 1.0]), "floats"), (np.array([True, False]), "flags")]
 ]
+# a masked array, also without a masked item, as the labels or as the result
+_MASKED_REFUSED = [
+    pytest.param(group_idx, ret, {}, partial(check_not_masked, group_idx, ret), id=id)
+    for group_idx, ret, id in [
+        (np.ma.array([0, 1], mask=[False, True]), _RET, "masked labels"),
+        (np.array([0, 1]), np.ma.array(_RET), "masked result"),
+    ]
+]
 
 
 def _is_answered_by_the_door(gather_labels, measure):
-    """Whether a door answers a refused row: a result of objects holds any fill, and a fill a dtype does not hold is
-    refused by the out of unpack_into alone, where the others widen for it."""
+    """Whether a door answers a refused row: a result of objects holds any fill, a fill a dtype does not hold is
+    refused by the out of unpack_into alone, where the others widen for it, and the labels the door of the parallel path
+    puts others in front of are masked no more."""
+    if measure.func is check_not_masked:
+        return gather_labels is _unpack_on_parallel_path
     if measure.keywords.get("requested"):
         return gather_labels is not _unpack_into
     is_fill_refused = measure.func in (check_rows_in_no_group_filled, resolve_gather_dtype_and_fill)
     return gather_labels is _unpack_object_result and is_fill_refused
 
 
-@deselect_when(_is_answered_by_the_door, reason="the door answers the call: it holds the fill")
+@deselect_when(_is_answered_by_the_door, reason="the door answers the call")
 @pytest.mark.parametrize(
     ("group_idx", "ret", "kwargs", "measure"),
     [
@@ -259,13 +271,14 @@ def _is_answered_by_the_door(gather_labels, measure):
         *_FILLS_REFUSED,
         *_FILLS_OUT_DOES_NOT_HOLD,
         *_LABELS_REFUSED,
+        *_MASKED_REFUSED,
     ],
 )
 @pytest.mark.parametrize("gather_labels", _GATHERS)
 def test_gather_refuses(gather_labels, group_idx, ret, kwargs, measure):
     """Every backend and every path of the numba gather refuses what the checks of the package refuse: an index
     beyond the rows of the result, a negative one without a fill, a fill the result does not hold, labels that are
-    no integers."""
+    no integers, a masked array."""
     assert_refuses_alike(lambda: gather_labels(group_idx, ret, **kwargs), measure)
 
 

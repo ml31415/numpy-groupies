@@ -29,6 +29,7 @@ from numpy_groupies.validation import (
     OUTPUT_SIZE_NOT_SCALAR,
     RESULT_BEYOND_MEMORY,
     TOO_LARGE_FOR_SIZE,
+    VALUES_MASKED,
     VALUES_NOT_ONE_DIMENSIONAL,
     DefaultFillMarker,
     OutOfRangeError,
@@ -43,6 +44,25 @@ from numpy_groupies.validation import (
     is_result_beyond_memory,
     object_column_refusal,
 )
+
+
+def is_masked(values: Any) -> bool:
+    """Whether the values are a masked array, or a list or a tuple that holds one: ``(labels, np.ma.array(labels))``."""
+    if isinstance(values, (list, tuple)):
+        # (the first item tells rows, which are few, from numbers and strings, which are not looked at one by one)
+        is_of_rows = len(values) > 0 and hasattr(values[0], "__len__") and not isinstance(values[0], (str, bytes))
+        return is_of_rows and any(map(is_masked, values))
+    return isinstance(values, np.ma.MaskedArray)
+
+
+def check_not_masked(array: Any, other: Any = None) -> None:
+    """Refuse a masked array, whatever its dtype and whether an item of it is masked, also inside a list or a tuple:
+    numpy and the kernels compute with what lies below the mask.  Asked of the arrays as the caller gave them (the
+    array numpy makes of a list has no mask), of the labels and the values at once: a call for each costs the smallest
+    calls."""
+    # (an array of numpy itself is none)
+    if (type(array) is not np.ndarray and is_masked(array)) or (type(other) is not np.ndarray and is_masked(other)):
+        raise NotImplementedError(VALUES_MASKED)
 
 
 def cast_into_native_order(x: Any) -> Any:
@@ -83,6 +103,7 @@ def resolve_value_column(a: Any) -> Any:
         return cast_into_native_order(a)
     if getattr(dtype, "kind", None) != "O":
         return a
+    check_not_masked(a)
     values = np.asarray(a)
     flat = values.ravel()
     if not are_strings(flat):
