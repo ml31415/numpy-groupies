@@ -9,11 +9,17 @@ import numpy_groupies as npg
 from numpy_groupies.tests.helpers import compose_missing_words
 from numpy_groupies.validation import (
     GROUPBY_COLUMNS_NESTED,
-    GROUPBY_KEY_NAME_AMBIGUOUS,
+    GROUPBY_DTYPE_NOT_TAKEN,
+    GROUPBY_FLAG_UNDECIDED,
+    GROUPBY_INTEGERS_NOT_HELD,
     GROUPBY_KEY_NOT_TAKEN,
+    GROUPBY_NAME_AMBIGUOUS,
+    GROUPBY_SERIES_INDEXES_DIFFER,
     GROUPBY_SERIES_KEY_NOT_UNIQUE,
+    GROUPBY_TYPE_UNKNOWN,
     LABEL_KEYS_LENGTHS,
     LABEL_KEYS_NOT_LABELS,
+    OBJECT_COLUMN_NOT_STRINGS,
     VALUES_NOT_ORDERED,
 )
 
@@ -244,10 +250,16 @@ _POSITIONAL_KEYS = [
     pytest.param(RANKED, pd.Categorical(["v", "u", None, "v"], categories=["v", "u"]), id="Categorical"),
     pytest.param(RANKED, BY_CHANNEL_AND_DAY[[0, 2, 3, 0]], id="MultiIndex"),
 ]
+# more combinations than an int64 counts, a missing key among them
+WIDE = pd.DataFrame({f"k{column}": [1000, 0, column, 1000] for column in range(9)}).assign(flaw=[2.5, None, 1.5, 2.5], x=1)
+# columns whose position pandas answers as an integer of numpy
+SPANS = pd.DataFrame([[5, 7], [6, 8], [9, 7]], index=pd.Index([1, 2, 1], name="k"), columns=pd.interval_range(0, 2))
 # a name is the one of a column or of a level of the index
-_LEVELS = [
+_KEYS_BY_NAME = [
     pytest.param(ORDERS, ["day", "order"], id="column and level"),
     pytest.param(AMOUNT.set_axis(BY_CHANNEL_AND_DAY), ["day", "channel"], id="levels of a MultiIndex"),
+    pytest.param(WIDE, [*WIDE.columns[:8], "flaw", "k8"], id="many keys"),
+    pytest.param(SPANS, SPANS.columns[1], id="column named by an interval"),
 ]
 
 
@@ -259,7 +271,7 @@ _LEVELS = [
         pytest.param({"dropna": False}, id="missing kept"),
     ],
 )
-@pytest.mark.parametrize(("data", "by"), [*_SERIES_KEYS, *_KEYS_NAMED_AS_A_COLUMN, *_POSITIONAL_KEYS, *_LEVELS])
+@pytest.mark.parametrize(("data", "by"), [*_SERIES_KEYS, *_KEYS_NAMED_AS_A_COLUMN, *_POSITIONAL_KEYS, *_KEYS_BY_NAME])
 def test_groupby_key_forms_match_pandas(data, by, options):
     actual = npg.groupby(data, by, **options).first()
     desired = data.groupby(by, observed=True, **options).first()
@@ -279,10 +291,10 @@ _KEYS_PANDAS_REFUSES = [
     ),
     pytest.param(SMALL, pd.Index([1, 2, 3]), {}, ValueError, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2), id="Index of 3"),
     pytest.param(
-        ORDERS.rename_axis("day"), "day", {}, ValueError, GROUPBY_KEY_NAME_AMBIGUOUS.format(name="day"), id="column and level"
+        ORDERS.rename_axis("day"), "day", {}, ValueError, GROUPBY_NAME_AMBIGUOUS.format(name="day"), id="column and level"
     ),
     pytest.param(
-        ORDERS[["day", "day"]], "day", {}, ValueError, GROUPBY_KEY_NAME_AMBIGUOUS.format(name="day"), id="two columns of a name"
+        ORDERS[["day", "day"]], "day", {}, ValueError, GROUPBY_NAME_AMBIGUOUS.format(name="day"), id="two columns of a name"
     ),
     pytest.param(ORDERS, "nope", {}, KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=repr("nope")), id="name not found"),
 ]
@@ -295,7 +307,7 @@ _KEYS_REFUSED_HERE = [
         "day",
         {},
         ValueError,
-        GROUPBY_KEY_NAME_AMBIGUOUS.format(name="day"),
+        GROUPBY_NAME_AMBIGUOUS.format(name="day"),
         id="two levels of a name",
     ),
     pytest.param(
@@ -318,6 +330,13 @@ _KEYS_REFUSED_HERE = [
     ),
     pytest.param(SMALL, str.lower, {}, KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=repr(str.lower)), id="callable"),
 ]
+# data without columns, and Series of a mapping that are not aligned
+_DATA_REFUSED = [
+    pytest.param(pd.Index([1, 2]), "k", {}, TypeError, GROUPBY_TYPE_UNKNOWN.format(type_name="Index"), id="data of an Index"),
+    pytest.param(
+        {"k": SMALL, "x": SMALL.set_axis(["B", "A"])}, "k", {}, ValueError, GROUPBY_SERIES_INDEXES_DIFFER, id="two indexes"
+    ),
+]
 # label=False takes integers from zero on, whatever the dtype of the other keys
 _KEYS_NO_LABELS = [
     pytest.param(SMALL, pd.array(keys, dtype=dtype), {"label": False}, ValueError, LABEL_KEYS_NOT_LABELS, id=f"{dtype} of {keys}")
@@ -332,11 +351,158 @@ _KEYS_NO_LABELS = [
 
 
 @pytest.mark.parametrize(
-    ("data", "by", "options", "error", "message"), [*_KEYS_PANDAS_REFUSES, *_KEYS_REFUSED_HERE, *_KEYS_NO_LABELS]
+    ("data", "by", "options", "error", "message"), [*_KEYS_PANDAS_REFUSES, *_KEYS_REFUSED_HERE, *_KEYS_NO_LABELS, *_DATA_REFUSED]
 )
 def test_groupby_refuses_key(data, by, options, error, message):
     with pytest.raises(error, match=re.escape(message)):
         npg.groupby(data, by, **options).size()
+
+
+class _OwnFrame(pd.DataFrame):
+    """A class over the one of pandas, as ``GeoDataFrame`` is."""
+
+
+SALES = pd.DataFrame([[1, 5, 7], [2, 6, 8], [1, 9, 3]], columns=["k", "x", "y"])
+TWICE = SALES.set_axis(["k", "x", "x"], axis=1)
+
+
+@pytest.mark.parametrize(
+    ("data", "aggregate"),
+    [
+        # several columns of one name, by position
+        pytest.param(TWICE, lambda grouped: grouped.sum(), id="two columns of a name"),
+        pytest.param(TWICE, lambda grouped: grouped["x"].max(), id="two columns of a name selected"),
+        pytest.param(TWICE, lambda grouped: grouped.agg({"x": "sum"}), id="two columns of a name in a dict"),
+        pytest.param(SALES, lambda grouped: grouped[["y", "x", "y"]].min(), id="selected twice"),
+        pytest.param(SPANS, lambda grouped: grouped[list(SPANS.columns)].sum(), id="named by intervals"),
+        pytest.param(SPANS, lambda grouped: grouped.agg({SPANS.columns[1]: "sum"}), id="named by intervals in a dict"),
+        # the column index keeps its name and its type
+        pytest.param(SALES.rename_axis(columns="field"), lambda grouped: grouped.sum(), id="named columns"),
+        pytest.param(SALES.rename_axis(columns="field"), lambda grouped: grouped.agg({"y": "sum"}), id="named columns in a dict"),
+        pytest.param(
+            SALES.set_axis(pd.CategoricalIndex(["k", "x", "y"]), axis=1), lambda grouped: grouped.sum(), id="categories"
+        ),
+        pytest.param(SALES.set_axis(pd.Index(["k", 1, 2.5]), axis=1), lambda grouped: grouped.sum(), id="names of two kinds"),
+        # the named results
+        pytest.param(SALES, lambda grouped: grouped["x"].agg(total="sum", top="max"), id="named of one column"),
+        pytest.param(SALES, lambda grouped: grouped.agg(total=pd.NamedAgg("x", "sum"), rows=("y", "size")), id="NamedAgg"),
+        pytest.param(SALES, lambda grouped: grouped.agg({"x": "size", "y": "sum"}), id="size in a dict"),
+        pytest.param(_OwnFrame(SALES), lambda grouped: grouped.sum(), id="subclass"),
+    ],
+)
+def test_groupby_result_columns_match_pandas(data, aggregate):
+    actual = aggregate(npg.groupby(data, "k"))
+    pd.testing.assert_frame_equal(actual, pd.DataFrame(aggregate(data.groupby("k"))))
+
+
+# the value columns a frame and a mapping read alike; the second group is one row
+GRADES = pd.Categorical(["mid", "high", "low"], ["low", "mid", "high"], ordered=True)
+LARGE = pd.array([2**53 + 1, 2**53, None], dtype="Int64")
+
+
+@pytest.mark.parametrize("compose", [pd.DataFrame, dict], ids=["frame", "mapping"])
+@pytest.mark.parametrize(
+    ("values", "func", "options"),
+    [
+        # what counts or hands out needs no order of the categories
+        pytest.param(GRADES, "first", {}, id="first of categories"),
+        pytest.param(GRADES, "nunique", {}, id="nunique of categories"),
+        # a float holds the integer, or the function needs no more than whether it is there
+        pytest.param(pd.array([2**53, None, -(2**63)], dtype="Int64"), "max", {}, id="large integers a float holds"),
+        pytest.param(pd.array([2**63, None, 2**53 + 2], dtype="UInt64"), "nunique", {}, id="unsigned ones a float holds"),
+        pytest.param(LARGE, "count", {}, id="count of large integers"),
+        # the group is decided without the missing value
+        pytest.param(pd.array([5, None, 0], dtype="Int64"), "any", {"skipna": False}, id="any with a true value"),
+        # a nan of numpy is a true value, in an array of pandas as well
+        pytest.param(pd.Series([0.0, None, 1.0]).array, "any", {"skipna": False}, id="any with a nan of numpy"),
+    ],
+)
+def test_groupby_values_match_pandas(compose, values, func, options):
+    data = {"k": np.array([0, 0, 1]), "x": values}
+    actual = getattr(npg.groupby(compose(data), "k")["x"], func)(**options)
+    if compose is dict:
+        actual = actual["x"]
+    desired = getattr(pd.DataFrame(data).groupby("k")["x"], func)(**options)
+    assert actual.tolist() == desired.tolist()
+
+
+def compose_dtype_refusal(func, values):
+    return GROUPBY_DTYPE_NOT_TAKEN.format(func=func, dtype=pd.Series(values).dtype)
+
+
+_ZONED = pd.Series(pd.date_range("2024", periods=3, tz="Europe/Berlin"))
+_PERIODS = pd.Series(pd.period_range("2024", periods=3, freq="D"))
+_INTERVALS = pd.Series(pd.interval_range(0, 3))
+_SPARSE = pd.Series([1, 0, 2], dtype="Sparse[int]")
+# the dtype tells, whatever the values are
+_DTYPES_NOT_TAKEN = [
+    pytest.param(values, func, {}, NotImplementedError, compose_dtype_refusal(func, values), id=f"{func} of {name}")
+    for name, values, func in [
+        ("ordered categories", GRADES, "min"),
+        ("periods", _PERIODS, "count"),
+        ("intervals", _INTERVALS, "first"),
+        ("sparse numbers", _SPARSE, "sum"),
+        ("dates with a time zone", _ZONED, "count"),
+        ("missing dates", pd.Series([pd.NaT] * 3, dtype=_ZONED.dtype), "last"),
+    ]
+]
+# a float holds 53 bits of an integer
+_INTEGERS_NOT_HELD = [
+    pytest.param(values, func, {}, npg.LossyConversionError, GROUPBY_INTEGERS_NOT_HELD, id=f"{func} of {name}")
+    for name, values, func in [
+        ("2**53 + 1", LARGE, "max"),
+        ("2**53 + 1", LARGE, "nunique"),
+        ("a negative one", pd.array([-(2**53) - 1, 0, None], dtype="Int64"), "min"),
+        ("the largest unsigned one", pd.array([2**64 - 1, 0, None], dtype="UInt64"), "first"),
+        ("categories", pd.Categorical([2**53 + 1, 2**53, None]), "nunique"),
+    ]
+]
+_OTHER_VALUES_REFUSED = [
+    pytest.param(
+        pd.array([True, None, False], dtype="boolean"),
+        "all",
+        {"skipna": False},
+        NotImplementedError,
+        GROUPBY_FLAG_UNDECIDED.format(func="all"),
+        id="flags",
+    ),
+    pytest.param(
+        pd.Categorical(pd.array([0, None, 1], dtype="Int64")),
+        "any",
+        {"skipna": False},
+        NotImplementedError,
+        GROUPBY_FLAG_UNDECIDED.format(func="any"),
+        id="any of categories",
+    ),
+    pytest.param(
+        np.array([1, 2, 3], dtype=object), "count", {}, TypeError, OBJECT_COLUMN_NOT_STRINGS.format(type_name="int"), id="objects"
+    ),
+]
+
+
+@pytest.mark.parametrize("compose", [pd.DataFrame, dict], ids=["frame", "mapping"])
+@pytest.mark.parametrize(
+    ("values", "func", "options", "error", "message"), [*_DTYPES_NOT_TAKEN, *_INTEGERS_NOT_HELD, *_OTHER_VALUES_REFUSED]
+)
+def test_groupby_refuses_values(compose, values, func, options, error, message):
+    grouped = npg.groupby(compose({"k": np.array([0, 0, 1]), "x": values}), "k")
+    with pytest.raises(error, match=re.escape(f"the column 'x' is not aggregated: {message}")):
+        getattr(grouped["x"], func)(**options)
+
+
+@pytest.mark.parametrize("sort", [True, False])
+@pytest.mark.parametrize(
+    "keys",
+    [pytest.param([3.5, None, 1.5, 3.5], id="missing"), pytest.param([3, 1, 5, 3], id="labels without a row")],
+)
+def test_aggregate_with_the_labels_of_a_groupby(keys, sort):
+    """The recipe of docs/pandas.md for a function of the caller's own."""
+    data = pd.DataFrame({"k": keys, "x": [1, 2, 4, 8]})
+    a = data["x"].to_numpy()
+    labels = npg.groupby(data, "k", sort=sort).grouping
+    by_label = npg.aggregate(labels.group_idx, a, func=np.sum, size=labels.size)
+    actual = pd.Series(labels.select(by_label), index=labels.keys[0])
+    pd.testing.assert_series_equal(actual, data.groupby("k", sort=sort)["x"].sum(), check_names=False)
 
 
 @pytest.mark.parametrize("dtype", ["category", "Sparse[int]", "Int64"])

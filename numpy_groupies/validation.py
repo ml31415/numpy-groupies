@@ -211,6 +211,7 @@ DTYPE_NOT_NATIVE_ORDER = (
 # the arguments of the quantile and the percentile
 QUANTILE_OUT_OF_RANGE = "Quantiles must be in the range [0, 1]"
 PERCENTILE_OUT_OF_RANGE = "Percentiles must be in the range [0, 100]"
+QUANTILE_NOT_A_NUMBER = "{func}: q must be a single real number, got {q!r}"
 QUANTILE_METHOD_UNKNOWN = "unknown interpolation method '{method}' - use one of {known}"
 # the fraction of ``interpolate_ticks``, compiled too
 INTERPOLATION_FRACTION_OUT_OF_RANGE = "the fraction of the way between two neighbours must be in the range [0, 1]"
@@ -296,10 +297,10 @@ MULTI_ARANGE_NEGATIVE_COUNT = "multi_arange takes no negative count, got {count}
 # the labeling of values, and of several label vectors combined
 VALUES_NOT_1D = "the values must be a 1d array."
 TO_LABELS_VALUES_NOT_1D = f"to_labels: {VALUES_NOT_1D}"
-VALUES_MASKED = "a masked array is not labeled: fill the masked values or drop them."
+VALUES_MASKED = "a masked array is not taken: fill the masked values or drop them."
 VALUES_CONVERTED = (
     "the list holds values of mixed kinds, or numbers or dates that no dtype holds together: numpy reads them as other "
-    "values. Pass an array of dtype object."
+    "values. Pass an array of the dtype meant (object for keys of mixed kinds)."
 )
 VALUES_OF_COLUMN_CONVERTED = (
     "a column of the dtype {dtype} is read as other values by numpy (integers with a missing value as floats, times "
@@ -371,34 +372,69 @@ LABEL_KEYS_NOT_LABELS = (
     "label_keys: label=False takes keys that are group labels - integers from 0 on, none of them missing; keys of another "
     "dtype (strings, categories, booleans, objects) are labeled without it."
 )
-GROUPBY_COLUMN_NOT_FOUND = "Column not found: {name!r}"
+GROUPBY_COLUMN_NOT_FOUND = "Column not found: {name!r} is no column of the data, or not one of the selected ones."
+GROUPBY_SELECTED_TWICE = (
+    "groupby: the columns are selected already (a Series is its only column); select all of them at once, as a list."
+)
+GROUPBY_NOT_ITERATED = (
+    "groupby: the groups are not iterated over, nor searched for a name; g.grouping has the labels of the rows and the "
+    "keys of the groups."
+)
 GROUPBY_KEY_NOT_TAKEN = (
     "groupby: {key} is no key; a key is a name the data has, or the keys themselves, one value per row (an array or a "
     "Series), and a list is several keys."
 )
-GROUPBY_KEY_NAME_AMBIGUOUS = (
-    "groupby: {name!r} is the name of more than one column or level of the index; pass the keys themselves."
+GROUPBY_NAME_AMBIGUOUS = (
+    "groupby: {name!r} is the name of more than one column or level of the index; rename all of them but one."
 )
 GROUPBY_SERIES_KEY_NOT_UNIQUE = (
     "groupby: a Series key is read by its index, which has duplicate labels and is not the one of the data; pass its "
     "to_numpy() to read it by position."
 )
+GROUPBY_SERIES_INDEXES_DIFFER = (
+    "groupby: the Series of a mapping have different indexes; align them (pd.DataFrame(data)), or pass their to_numpy() "
+    "to read them by position."
+)
 GROUPBY_RESULT_NAME_TAKEN = (
-    "groupby: the result has two columns named {name!r}, one of them a key; give the key or the result another name "
+    "groupby: the result has two columns named {name!r}, of the keys and the results; give one of them another name "
     "(rename a Series that is the key, or pass its to_numpy())."
 )
 GROUPBY_COLUMNS_NESTED = (
     "groupby: columns of a MultiIndex are not taken; flatten them first (data.columns = data.columns.to_flat_index())."
 )
 GROUPBY_FUNCTION_UNKNOWN = "groupby: unknown function {func!r}; known are {known}."
-GROUPBY_TYPE_UNKNOWN = "groupby: no grouping of a {type_name}; a mapping of arrays, a pandas or a polars object is."
+GROUPBY_TYPE_UNKNOWN = (
+    "groupby: no grouping of the type {type_name}; a mapping of arrays, a DataFrame or a Series of pandas or polars is "
+    "(collect a LazyFrame first)."
+)
+GROUPBY_OPTION_NOT_BOOL = "groupby: {option} is True or False, not {value!r}."
 GROUPBY_POLARS_UNIT_NOT_HELD = (
     "groupby: polars has no column of {dtype} for the keys of the result, only dates of days and dates and durations of "
     "ms, us and ns; convert the key, as with keys.astype('{kind}8[ms]')."
 )
-GROUPBY_POLARS_NOT_EAGER = "groupby: no grouping of a polars {type_name}; collect it into a DataFrame first."
+# a column that is not aggregated: which one, and why
+GROUPBY_COLUMN_REFUSED = "groupby: the column {name} is not aggregated: {error}"
+GROUPBY_DTYPE_NOT_TAKEN = (
+    "no {func} of values of the dtype {dtype}, which numpy does not hold as they are; convert the column (categories to "
+    "their values or codes, dates to ones without a time zone, others to numbers or strings) or leave it out."
+)
+GROUPBY_INTEGERS_NOT_HELD = (
+    "integers with a missing one are computed as float64, which does not hold all of these (beyond 2**53); fill or drop "
+    "the missing ones."
+)
+GROUPBY_FLAG_UNDECIDED = (
+    "without skipna the {func} of a group depends on a missing value, and a flag has none; fill the missing values, or "
+    "skip them."
+)
 AGG_NOTHING_ASKED = "agg: a function or named aggregations are needed."
-AGG_FUNCTION_NOT_NAMED = "agg: the function is given by its name, or a dict of the names by column."
+AGG_FUNCTION_NOT_NAMED = (
+    "agg: a function is given by its name ('sum'), for every column or by column in a dict; no callable, and no list of "
+    "functions."
+)
+AGG_RESULT_NOT_READ = (
+    "agg: a result is asked for as name=(column, function), or as name=function of one selected column, not as "
+    "{name}={asked!r}."
+)
 
 # strings are counted, ordered and handed out, never computed with
 STRING_KINDS = "U"
@@ -1403,11 +1439,19 @@ def check_integers_fit_dtype(values: Iterable[SupportsInt], dtype: npt.DTypeLike
 
 
 def check_quantile_arguments(func: str, q: Any, method: Any) -> None:
-    """Refuse a quantile outside [0, 1], a percentile outside [0, 100], or an unknown method."""
+    """Refuse what is no single real number (a list, a string, None), a quantile outside [0, 1], a percentile outside
+    [0, 100], or an unknown method."""
     is_percentile = func.removeprefix("nan") == "percentile"
-    if not 0.0 <= q <= (100.0 if is_percentile else 1.0):
+    try:
+        # (an array without a dimension is a number)
+        if getattr(q, "shape", ()) != ():
+            raise TypeError
+        is_within = 0.0 <= q <= (100.0 if is_percentile else 1.0)
+    except TypeError:
+        raise TypeError(QUANTILE_NOT_A_NUMBER.format(func=func, q=q)) from None
+    if not is_within:
         raise ValueError(PERCENTILE_OUT_OF_RANGE if is_percentile else QUANTILE_OUT_OF_RANGE)
-    if method not in QUANTILE_METHODS:
+    if not isinstance(method, str) or method not in QUANTILE_METHODS:
         raise ValueError(QUANTILE_METHOD_UNKNOWN.format(method=method, known=sorted(QUANTILE_METHODS)))
 
 

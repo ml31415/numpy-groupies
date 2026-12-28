@@ -1331,6 +1331,7 @@ def _case_of(check, arguments, *refusal, case):
         (check_quantile_arguments, ("nanquantile", np.float32(0.5), "higher")),
         (check_quantile_arguments, ("percentile", 100, "midpoint")),
         (check_quantile_arguments, ("nanpercentile", 0.5, "lower")),
+        _case_of(check_quantile_arguments, ("quantile", np.array(0.5), "linear"), case="array without a dimension"),
         (check_topk_input, (1,)),
         # labels of two dimensions without a label are taken, without a row not
         (check_group_idx_rows, ((2, 0),)),
@@ -1393,11 +1394,27 @@ def test_check_takes(check, arguments):
         (check_quantile_arguments, ("nanpercentile", -1, "linear"), ValueError, "Percentiles must be in the range [0, 100]"),
         (check_quantile_arguments, ("quantile", 1.000001, "linear"), ValueError, "Quantiles must be in the range [0, 1]"),
         (check_quantile_arguments, ("quantile", np.nan, "linear"), ValueError, "Quantiles must be in the range [0, 1]"),
+        *(
+            _case_of(
+                check_quantile_arguments,
+                ("quantile", q, "linear"),
+                TypeError,
+                f"quantile: q must be a single real number, got {q!r}",
+                case=repr(q),
+            )
+            for q in ([0.5], np.array([0.5]), "0.5", None, 1j)
+        ),
         (
             check_quantile_arguments,
             ("nanquantile", 0.5, "Linear"),
             ValueError,
             "unknown interpolation method 'Linear' - use one of ['higher', 'linear', 'lower', 'midpoint', 'nearest']",
+        ),
+        (
+            check_quantile_arguments,
+            ("quantile", 0.5, ["linear"]),
+            ValueError,
+            "unknown interpolation method '['linear']' - use one of ['higher', 'linear', 'lower', 'midpoint', 'nearest']",
         ),
         (
             check_topk_input,
