@@ -44,11 +44,12 @@ def test_temporal_functions_are_split_by_dtype_of_their_data():
     by_type = select_temporal_funcs(None)
     datetime = [getattr(func, "__name__", func) for func in by_type["datetime64"]]
     timedelta = [getattr(func, "__name__", func) for func in by_type["timedelta64"]]
-    # the sum and the accumulations and the middles are refused for the
+    # the sum and the accumulations are refused for the
     # points in time - they belong to the durations alone
-    assert "sum" not in datetime and "cumsum" not in datetime and "median" not in datetime
-    assert "sum" in timedelta and "cumsum" in timedelta and "median" in timedelta
+    assert "sum" not in datetime and "cumsum" not in datetime
+    assert "sum" in timedelta and "cumsum" in timedelta
     assert "mean" in datetime and "mean" in timedelta
+    assert "median" in datetime and "median" in timedelta
     # a selection by name lands in the blocks that know the name, in the
     # order the caller named them
     chosen = select_temporal_funcs("min,sum,mean")

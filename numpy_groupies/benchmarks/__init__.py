@@ -171,9 +171,9 @@ func_list = (
 )
 
 # the functions of datetime64 values, and those of timedelta64 values beyond
-# them: sums, accumulations and the median are refused for datetime64 as in
-# numpy, and the moments have no temporal unit.  ``nan`` in the name sends a
-# function to the NaT data.
+# them: sums and accumulations are refused for datetime64 as in numpy, and the
+# moments have no temporal unit.  ``nan`` in the name sends a function to the
+# NaT data.
 temporal_datetime_funcs = (
     np.min,
     np.max,
@@ -197,6 +197,8 @@ temporal_datetime_funcs = (
     "anynan",
     np.mean,
     "nanmean",
+    np.median,
+    np.nanmedian,
     "quantile",
     "nanquantile",
     "mode",
@@ -211,8 +213,6 @@ temporal_timedelta_funcs = temporal_datetime_funcs + (
     "nancumsum",
     "cummax",
     "cummin",
-    np.median,
-    np.nanmedian,
 )
 TEMPORAL_TABLE = (("datetime64", "M", temporal_datetime_funcs), ("timedelta64", "m", temporal_timedelta_funcs))
 # nanosecond ticks one day after the epoch, see temporal_benchmark_data

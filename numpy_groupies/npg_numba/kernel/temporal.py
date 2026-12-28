@@ -58,7 +58,6 @@ if TYPE_CHECKING:
 _KERNEL_ONLY_REFUSED = frozenset({"sort", "all", "any"})
 _TEMPORAL_KERNEL_REFUSED = TEMPORAL_TIMEDELTA_REJECTED | _KERNEL_ONLY_REFUSED
 # what numpy refuses for a datetime64 alone: a date has no unit to accumulate
-# and no middle of two to average
 _TEMPORAL_DATETIME_REFUSED = TEMPORAL_DATETIME_REJECTED - TEMPORAL_TIMEDELTA_REJECTED
 
 

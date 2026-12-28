@@ -85,7 +85,6 @@ def test_cut_of_durations_matches_reference(impl, func, extra, layout, axis):
     np.testing.assert_array_equal(actual, aggregate_ref(group_idx, a, func=func, **kwargs))
 
 
-@deselect_when(lambda func, kind: kind.startswith("M") and "median" in func, reason="numpy refuses the median of dates")
 @pytest.mark.parametrize("func", ["mean", "nanmean", "median", "nanmedian"])
 @pytest.mark.parametrize("kind", ["M8[ns]", "m8[ns]"])
 def test_mean_and_median_of_extreme_ticks_are_exact(impl, rng, func, kind):

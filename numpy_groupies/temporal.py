@@ -81,14 +81,14 @@ TEMPORAL_VALUE_FUNCS = frozenset(
         "cummin",
     }
 )
-# what numpy refuses for datetime64, plain and nan forms (not the quantile: numpy computes it, numpy/numpy#11620)
+# what numpy refuses for datetime64, plain and nan forms, but for the mean and the median, which are answered here: the
+# exact ones of the ticks, the median as the quantile at a half, which numpy computes of dates (numpy/numpy#11620)
 TEMPORAL_DATETIME_REJECTED = frozenset(
     {
         "sum",
         "prod",
         "cumsum",
         "cumprod",
-        "median",
         "var",
         "std",
         "skew",

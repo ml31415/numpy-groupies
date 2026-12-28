@@ -46,7 +46,8 @@ as well, with these differences:
 - **A nan key is a missing key**, as a null is: polars has a group for each of the two. Its rows are left out, and with
   `dropna=False` the nans and the nulls are one group, its key the null (the nan in a column without a null).
 - **`quantile` interpolates** between two values, as pandas does; the default of polars is the nearest one. The
-  `quantile` and the `mean` of a `Date` column are dates, cut to the day; polars answers the time of the day as well.
+  `quantile`, the `median` and the `mean` of a `Date` column are dates, cut to the day; polars answers the time of the
+  day as well.
 - **The groups are sorted by their keys** unless `sort=False` asks for the order of their first appearance (the
   `maintain_order=True` of polars). The rows of a null key are left out; `dropna=False` keeps them as the last group.
 - **No `LazyFrame` and no expressions.** The functions are given by their names; collect a lazy frame first.
@@ -114,7 +115,7 @@ A reduction covers the columns that are no key and that it is defined for:
 | --------- | ------- |
 | `count`, `nunique`, `first`, `last` | every one; a column whose values are not taken (see [The values](#the-values)) is refused by its name |
 | `min`, `max` | numbers, booleans, dates, durations and strings, python objects that are all strings but for the missing ones among them; every other column is left out, as categories and dates with a time zone |
-| the others | numbers and booleans; `g["day"].mean()` or `g.agg({"day": "mean"})` asks for the mean of dates |
+| the others | numbers and booleans; `g["day"].median()` or `g.agg({"day": "median"})` asks for the one of dates |
 
 Beside it the package has the names a pandas user looks for: `npg.agg` is `npg.aggregate`, and `npg.count` and
 `npg.size` are `npg.len`.

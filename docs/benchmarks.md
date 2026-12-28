@@ -165,7 +165,7 @@ The same table for 2,000,000 values in 1,000 groups (`--numbagg --pandas --polar
 - 500,000 values in 1,000 groups as above, `datetime64[ns]` and `timedelta64[ns]`.
 - The dates lie one day after the epoch, in a window as wide as the data is long; the durations stay below a millisecond, so no sum leaves `int64`.
 - As in the numeric table, a fifth of the values are the tick `0`, and the `nan…` functions run on a copy where about 20% of the rest are `NaT`.
-- A function a dtype refuses is left out of its block: the sums, the accumulations and the median belong to the durations alone, the moments to neither.
+- A function a dtype refuses is left out of its block: the sums and the accumulations belong to the durations alone, the moments to neither.
 
 | function                |        numpy |        numba |
 | ----------------------- | -----------: | -----------: |
